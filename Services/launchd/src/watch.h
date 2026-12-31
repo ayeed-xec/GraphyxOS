@@ -62,8 +62,9 @@ struct watch {
 /*
  * From now on changed is called with what the path is, first and whenever that is
  * another. The program runs as uid and is started when it is needed; one that ends is
- * started again. 0, ENOMEM, or ENOSPC when the uid has too many. changed is never called
- * within the call.
+ * started again. 0, ENOMEM, ENOSPC when the uid has too many, or EINVAL for a watch that was
+ * added already and for a path that is not absolute or has WATCH_PATH_MAX bytes or more.
+ * changed is never called within the call.
  */
 int watch_add(struct runtime *rt, struct watch *watch, uid_t uid, enum watch_kind kind,
               const char *path, watch_changed *changed, void *owner);

@@ -9070,4 +9070,4 @@ never sends to a port that a client chose, so one that does not read holds up no
 ### ADR-427 — launchd raises its own descriptor limit and jobs keep the old one
 
 **Accepted.** Sockets of all jobs stay open in launchd, more than its soft limit of 256. The limits
-from before are what `launchctl limit` shows and what every process that launchd starts gets.
+from before are what `launchctl limit` shows and what every job gets.

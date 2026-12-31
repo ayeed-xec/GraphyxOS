@@ -12,6 +12,7 @@
 
 #include "manage.h"
 #include "platform.h"
+#include "sockets.h"
 #include "usage.h"
 
 #include <errno.h>
@@ -356,10 +357,30 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
     return 0;
 }
 
+_Static_assert(JOB_SOCKETS_MAX <= ENDPOINT_SOCKETS_MAX, "one answer has all sockets of a job");
+
+static int activate_socket(void *ctx, const struct endpoint_request *req,
+                           bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count)
+{
+    switch (sockets_activate(ctx, req->pid, req->name, ports, count)) {
+    case 0:
+        return 0;
+    case ENOENT:
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    case EALREADY:
+        return BOOTSTRAP_SERVICE_ACTIVE;
+    case ENOMEM:
+        return BOOTSTRAP_NO_MEMORY;
+    default:
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+}
+
 void process_attach(struct runtime *rt)
 {
     struct endpoint_clients clients = {
         .ctx = rt,
+        .activate_socket = activate_socket,
     };
 
     manage_set_callbacks(&clients);

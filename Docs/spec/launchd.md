@@ -1028,12 +1028,13 @@ It has one socketpair with launchd. Messages have a length of 4 bytes, a type an
 
 | To the watcher | From the watcher |
 | --- | --- |
-| `watch` id, kind, path | `state` id, stamp (16 bytes), and for `content` the bytes |
+| `watch` id, kind, path | `state` id, stamp (16 bytes); `content` id, stamp, bytes |
 | `forget` id | `forgotten` id |
+| | `note` id, code: something for the log |
 
 `stamp` is a digest of what the path is now: for `change` device, inode, generation, size, mtime
-and ctime of the last component's target, and of the names in it for a directory; for `exists` and
-`not-empty` one bit. The watcher always arms the kernel first and looks afterwards, and says `state`
+and ctime of the last component's target, and of the names in it for a directory (the first 16384);
+for `exists` and `not-empty` one bit. Zeros say that nothing is there. The watcher always arms the kernel first and looks afterwards, and says `state`
 only when the stamp is a new one. So what happens between looking and watching is seen, and a
 message that says the same twice starts nothing. launchd keeps the last stamp. When a watcher dies,
 launchd starts another after 1 s, then 2, up to 60 s, and sends all requests again: a stamp that
@@ -1047,8 +1048,15 @@ each directory on the way to it, links included, but never more than 64 for one 
 - A file replaced by `rename`: the directory says so, and the new file is opened.
 - A link: the directory of the link and that of its target are both watched.
 
-Changes within 100 ms are one look at the path, and a directory that never stops changing is
-looked at once in 100 ms.
+A descriptor is good for one event; the next look opens the path again. Pipes, sockets and devices
+are never opened, as `O_EVTONLY` counts as a reader for them: their stamp is their identity.
+
+Changes within 100 ms are one look at the path. News wait for a look during which nothing happened,
+so a file that is swapped is one change and never gone in between, but for 1 s at most: a file that
+never stops changing is reported once a second. Where the file system keeps times in coarse steps (FAT,
+HFS+), a second look is needed after the step, and that can take 3 s. No event comes from a network file
+system, without the right to open, or for more than 64 descriptors for a path: there it looks
+every 5 s. A watcher that sends far more than its paths can explain is ended and started again.
 
 Mounts need no path: launchd asks for `EVFILT_FS` itself, while a job with `StartOnMount` is
 loaded, and starts them for `VQ_MOUNT`.
@@ -1059,7 +1067,7 @@ Names of hosts need a resolver and `SockPathName` a disk. `/usr/libexec/launchd_
 sockets of one job: launchd starts it for the load, it takes on the uid of the domain (root for
 `system`), reads the definitions from its socketpair, and answers with the descriptors in
 `SCM_RIGHTS` messages and an error for each that failed. One runs for a uid at a time, at most 8 at
-all, for 30 s at most.
+all, for 30 s at most; one of the 8 is for root. A disabled job has no sockets until it is enabled.
 
 The job does not start before the answer: its start waits like one without a free process.
 What failed is tried again after 1 s, then 2, up to 60 s, and after each mount, and the job starts
@@ -1072,16 +1080,19 @@ without it when something else asks for the job; `launch_activate_socket` then s
 - `SockPassive` false connects, else `bind` and `listen` (backlog 128, `SO_REUSEADDR`).
 - `SockPathName`: a path of at most 103 bytes. What is there is removed only when it is a socket
   that nobody listens on and that belongs to the uid or to root's job; anything else is `EADDRINUSE`
-  and stays. `bind` is done under a umask of 0177 in the directory that was opened first, then
-  owner, group and `SockPathMode` (default: 0666 without the umask, pending-probe R101) are set, and
-  only then `listen`, so nobody connects before the rights are right. `SockPathOwner` and
-  `SockPathGroup` are for the system domain. Neither launchd nor its programs make directories.
+  and stays. The socket is made under a random name beside the path, with a umask from `SockPathMode`
+  (default: 0666 without the umask, pending-probe R101), listens, and is then renamed to the path without
+  replacing anything: `bind` would follow a link there, and a mode set later by name could reach another
+  file. So nobody connects before the rights are right, and `getsockname` shows the random name.
+  `SockPathOwner` and `SockPathGroup` are for the system domain; then the socket is made in a private
+  directory of mode 0700 beside the path, which is removed again. No other directory is ever made.
 - When the job is unloaded, the path is removed if it still is the same socket.
 - Limits: 64 descriptors for a job, 256 for a user, 4096 in all.
 
 launchd keeps every descriptor until the job is unloaded, so nothing is lost when a process ends. It
 watches them with `EVFILT_READ` as long as the job has no process, one-shot, and stops at the
-start: a service that does not accept costs one start for each throttle and no loop.
+start: a service that does not accept costs one start for each throttle and no loop. A connected
+socket (`SockPassive` false) is watched until the job took it: its end would start the job for ever.
 
 `launch_activate_socket` is a new routine of the bootstrap protocol, 409: the name in, up to 64
 ports out, which are fileports of the descriptors (`fileport_makeport` in launchd,
@@ -1094,7 +1105,7 @@ job gets them, each name once in its life.
 | the caller is no process of a job | `ESRCH` |
 | the job has no such name, or it failed | `ENOENT` |
 | this process had it | `EALREADY` |
-| no memory, descriptor or port | `ENOMEM`; may be asked again |
+| no memory, descriptor or port | `ENOMEM`; may be asked again, unless only the process itself had no room for the descriptors: then it had them |
 
 ### XPC activities (ADR-426)
 
@@ -1124,7 +1135,7 @@ start of the job, `XPC_ACTIVITY_CHECK_IN` as criteria finds the activity again.
 
 launchd's own soft limit of descriptors is 256, too few for the sockets of all jobs. It raises it at
 its start to 10240, or to what the kernel allows. The limits it had before are what `launchctl limit`
-shows and what every job, xpcproxy and helper gets, so no program sees a difference.
+shows and what every job gets, so no job sees a difference.
 
 ### What one user can take, continued
 

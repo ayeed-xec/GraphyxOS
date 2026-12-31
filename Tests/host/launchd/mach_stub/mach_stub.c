@@ -38,7 +38,7 @@ NDR_record_t NDR_record = {0};
 #define MK_MAX_PORTS 128
 #define MK_MAX_ENTRIES 1024
 #define MK_MAX_MSG_BYTES (4096u * 1024u)
-#define MK_MAX_DESCRIPTORS 16u
+#define MK_MAX_DESCRIPTORS 64u
 #define MK_QLIMIT 5 /* MACH_PORT_QLIMIT_DEFAULT */
 
 struct mk_msg {
@@ -872,7 +872,7 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         for (int i = 0; i < n; i++) {
             struct mk_entry *de;
 
-            if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR) {
+            if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR || descs[i].name == MACH_PORT_NULL) {
                 continue;
             }
             de = tab_name(lents, descs[i].name);
@@ -972,6 +972,9 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
             }
             memcpy(copy, ool->address, ool->size);
             ool->address = copy;
+            continue;
+        }
+        if (descs[i].name == MACH_PORT_NULL) {
             continue;
         }
         de = tab_name(lents, descs[i].name);
@@ -1398,7 +1401,8 @@ mach_msg_return_t mk_client_send(mach_port_name_t dest_client_send,
         }
         body = (mach_msg_body_t *)(void *)(head + 1);
         desc_count = body->msgh_descriptor_count;
-        if (desc_count > MK_MAX_DESCRIPTORS || size < desc_off + desc_count * 16u) {
+        if (desc_count > MK_MAX_DESCRIPTORS ||
+            size < desc_off + desc_count * sizeof(mach_msg_port_descriptor_t)) {
             free(copy);
             return MACH_SEND_INVALID_DATA;
         }

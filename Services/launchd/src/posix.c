@@ -17,6 +17,7 @@
  * same descriptor (Docs/spec/launchd.md, ADR-250).
  */
 
+#include "helper.h"
 #include "jobwire.h"
 #include "mach.h"
 #include "map.h"
@@ -534,6 +535,10 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
             *woken |= WAKE_DEMAND;
         }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
+            if (helper_event(&ev[i])) {
+                *woken |= WAKE_HELPER;
+                continue;
+            }
             if (!state_program_event(&ev[i])) {
                 channel_event(&ev[i]);
             }
@@ -1342,6 +1347,12 @@ static const char *const *posix_environ(void *ctx)
     return (const char *const *)environ;
 }
 
+static int posix_helper_start(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid)
+{
+    (void)ctx;
+    return helper_start(state.kq, &channel_mem, name, uid, channel, pid);
+}
+
 static struct platform platform = {
     .ctx = NULL,
     .alloc = posix_alloc,
@@ -1350,6 +1361,11 @@ static struct platform platform = {
     .clock_monotonic_ms = posix_clock_monotonic,
     .clock_continuous_ms = posix_clock_continuous,
     .clock_realtime_ms = posix_clock_realtime,
+    .helper_start = posix_helper_start,
+    .helper_send = helper_send,
+    .helper_receive = helper_receive,
+    .helper_close = helper_close,
+    .next_helper_ready = helper_next_ready,
     .socket_watch = posix_socket_watch,
     .socket_unwatch = posix_socket_unwatch,
     .next_socket_ready = posix_next_socket_ready,

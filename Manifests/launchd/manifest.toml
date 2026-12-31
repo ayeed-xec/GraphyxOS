@@ -27,6 +27,7 @@ sources = [
     "src/calendar.c",
     "src/watch.c",
     "src/sockets.c",
+    "src/sockets_wire.c",
     "src/activity.c",
     "src/helper.c",
     "src/spawn.c",

@@ -24,3 +24,8 @@ argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc_priv.h", "$
 outputs = ["vproc.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/vproc.h", "$out"]
+
+[[generate]]
+outputs = ["launch.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/liblaunch-headers/include/launch.h", "$out"]

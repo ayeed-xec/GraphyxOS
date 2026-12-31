@@ -609,6 +609,55 @@ kern_return_t bootstrap_handle_look_up_bundle(mach_port_t bootstrap, mach_port_t
     return request_send_right(&req, service);
 }
 
+static void retire_send_slot(uint32_t token)
+{
+    struct slot *t = slot_get(token);
+    struct slot *root;
+
+    if (t == NULL || t->kind != TK_SEND) {
+        return;
+    }
+    if (t->name != MACH_PORT_NULL) {
+        t->name = MACH_PORT_NULL;
+    }
+    root = slot_get(t->root);
+    if (root != NULL && root->ext_sends > 0) {
+        root->ext_sends--;
+    }
+    slot_free(token);
+}
+
+/* The rights go into the reply and leave with it; release_reply_descriptors has them else. */
+kern_return_t bootstrap_handle_activate_socket(mach_port_t bootstrap, service_name_t name,
+                                               socket_ports_t sockets,
+                                               mach_msg_type_number_t *socketsCnt)
+{
+    struct endpoint_request req;
+    bootstrap_port_t tokens[ENDPOINT_SOCKETS_MAX];
+    size_t count = 0;
+    int error;
+
+    _Static_assert(SOCKET_PORTS_MAX == ENDPOINT_SOCKETS_MAX, "the size of the array");
+    (void)bootstrap;
+    *socketsCnt = 0;
+    for (size_t i = 0; i < SOCKET_PORTS_MAX; i++) {
+        sockets[i] = MACH_PORT_NULL;
+    }
+    fill_request(&req, ENDPOINT_ROUTINE_ACTIVATE_SOCKET, name, 0, false, 0, 0, 0, 0, 0);
+    error = endpoint_activate_socket(M.domain, &req, tokens, &count);
+    if (error != 0) {
+        return (kern_return_t)error;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const struct slot *slot = slot_get(tokens[i]);
+
+        sockets[i] = slot != NULL ? slot->name : MACH_PORT_NULL;
+        retire_send_slot(tokens[i]);
+    }
+    *socketsCnt = (mach_msg_type_number_t)count;
+    return KERN_SUCCESS;
+}
+
 kern_return_t bootstrap_handle_parent(mach_port_t bootstrap, mach_port_t *parent_port)
 {
     struct endpoint_request req;
@@ -774,6 +823,8 @@ static int expected_request_size(mach_msg_id_t id)
         return (int)sizeof(__Request__switch_session_t);
     case 407:
         return (int)sizeof(__Request__look_up_bundle_t);
+    case 409:
+        return (int)sizeof(__Request__activate_socket_t);
     default:
         return -1;
     }
@@ -788,24 +839,6 @@ static void destroy_received(mach_msg_header_t *head)
     head->msgh_bits &= ~MACH_MSGH_BITS_REMOTE_MASK;
     head->msgh_remote_port = MACH_PORT_NULL;
     mach_msg_destroy(head);
-}
-
-static void retire_send_slot(uint32_t token)
-{
-    struct slot *t = slot_get(token);
-    struct slot *root;
-
-    if (t == NULL || t->kind != TK_SEND) {
-        return;
-    }
-    if (t->name != MACH_PORT_NULL) {
-        t->name = MACH_PORT_NULL;
-    }
-    root = slot_get(t->root);
-    if (root != NULL && root->ext_sends > 0) {
-        root->ext_sends--;
-    }
-    slot_free(token);
 }
 
 static void reclaim_check_in_reply(uint32_t token, mach_msg_header_t *reply)
@@ -1009,6 +1042,13 @@ static void drain_bootstrap(uint32_t token)
         case 407: {
             __Request__look_up_bundle_t *r = (__Request__look_up_bundle_t *)(void *)in;
             if (!token_name_valid(r->name) || !token_path_valid(r->path)) {
+                code = MIG_BAD_ARGUMENTS;
+            }
+            break;
+        }
+        case 409: {
+            __Request__activate_socket_t *r = (__Request__activate_socket_t *)(void *)in;
+            if (!token_name_valid(r->name)) {
                 code = MIG_BAD_ARGUMENTS;
             }
             break;

@@ -1260,6 +1260,145 @@ static void test_descriptor_ports(void)
     stop_launchd();
 }
 
+/* ---- activate_socket (409) ---- */
+
+static int activate_error;
+static size_t activate_count;
+static int activate_calls;
+
+static int test_activate_socket(void *ctx, const struct endpoint_request *req,
+                                bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count)
+{
+    (void)ctx;
+    seen = *req;
+    snprintf(seen_name, sizeof(seen_name), "%s", req->name);
+    activate_calls++;
+    *count = 0;
+    if (activate_error != 0) {
+        return activate_error;
+    }
+    for (size_t i = 0; i < activate_count; i++) {
+        check_int(mach_descriptor_port(NULL, (int)i, &ports[i]), 0, "port of a socket");
+    }
+    *count = activate_count;
+    return 0;
+}
+
+static void start_with_sockets(void)
+{
+    static const struct endpoint_clients clients = {.activate_socket = test_activate_socket};
+
+    start_launchd();
+    endpoint_set_clients(dom, &clients);
+    base_rights = mk_launchd_right_count();
+    activate_error = 0;
+    activate_count = 1;
+    activate_calls = 0;
+}
+
+static void activate_request(__Request__activate_socket_t *req, mach_port_name_t reply)
+{
+    memset(req, 0, sizeof(*req));
+    req->Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req->Head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req->Head.msgh_local_port = reply;
+    req->Head.msgh_id = 409;
+    req->NDR = NDR_record;
+    snprintf(req->name, sizeof(req->name), "Listeners");
+}
+
+/* The code of the answer, and how many rights came with it. */
+static int send_activate(void *message, size_t size, mach_port_name_t reply, size_t *rights)
+{
+    unsigned char bytes[2048];
+    const __Reply__activate_socket_t *answer = (const void *)bytes;
+    mach_msg_header_t *head = message;
+    size_t length = 0;
+
+    *rights = 0;
+    check_int(mk_client_send(head->msgh_remote_port, reply, message, size), 0, "send activate");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, bytes, sizeof(bytes), &length), 0, "recv activate reply");
+    check_int(answer->Head.msgh_id, 509, "reply id");
+    if ((answer->Head.msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        return ((const mig_reply_error_t *)(const void *)bytes)->RetCode;
+    }
+    /* What MIG makes for LP64 (Docs/spec/libxpc.md). */
+    check_int((long long)sizeof(*answer), 808, "layout");
+    check_int((long long)length, sizeof(*answer), "reply size");
+    for (size_t i = 0; i < SOCKET_PORTS_MAX; i++) {
+        bool given = answer->sockets[i].name != MACH_PORT_NULL;
+
+        check_true(given == (i < answer->socketsCnt), "the rights come first");
+        *rights += given;
+    }
+    return 0;
+}
+
+static void test_activate_reply(void)
+{
+    static const size_t counts[] = {1, 2, 63, 64};
+    static const int errors[] = {BOOTSTRAP_NOT_PRIVILEGED, BOOTSTRAP_UNKNOWN_SERVICE,
+                                 BOOTSTRAP_SERVICE_ACTIVE, BOOTSTRAP_NO_MEMORY};
+    __Request__activate_socket_t req;
+    mach_port_name_t reply;
+    size_t rights;
+
+    start_with_sockets();
+    reply = mk_client_reply_port();
+    mk_set_client_identity(502, 777);
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        activate_count = counts[i];
+        activate_request(&req, reply);
+        check_int(send_activate(&req, sizeof(req), reply, &rights), 0, "activate_socket");
+        check_int((long long)rights, (long long)counts[i], "every right arrives");
+        check_int(mk_launchd_right_count(), base_rights, "launchd keeps none");
+    }
+    check_int(strcmp(seen_name, "Listeners"), 0, "name");
+    check_token(502, 777);
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        activate_error = errors[i];
+        activate_request(&req, reply);
+        check_int(send_activate(&req, sizeof(req), reply, &rights), errors[i], "an error");
+        check_int((long long)rights, 0, "no right with it");
+    }
+    activate_error = 0;
+
+    /* A name without an end, an empty one, a wrong size, and rights that nobody asked for. */
+    activate_calls = 0;
+    activate_request(&req, reply);
+    memset(req.name, 'a', sizeof(req.name));
+    check_int(send_activate(&req, sizeof(req), reply, &rights), MIG_BAD_ARGUMENTS, "no end");
+    activate_request(&req, reply);
+    memset(req.name, 0, sizeof(req.name));
+    check_true(send_activate(&req, sizeof(req), reply, &rights) != 0, "an empty name");
+    activate_request(&req, reply);
+    check_int(send_activate(&req, sizeof(req) - 4, reply, &rights), MIG_BAD_ARGUMENTS, "short");
+    check_int(activate_calls, 0, "none of them was served");
+    check_int(mk_launchd_right_count(), base_rights, "nor left a right");
+    stop_launchd();
+}
+
+/* The caller is gone: the rights must not stay with launchd. */
+static void test_activate_reply_failure(void)
+{
+    __Request__activate_socket_t req;
+
+    start_with_sockets();
+    activate_count = 64;
+    for (int i = 0; i < 20; i++) {
+        mach_port_name_t reply = mk_client_reply_port();
+
+        activate_request(&req, reply);
+        check_int(mk_client_send(req.Head.msgh_remote_port, reply, &req, sizeof(req)), 0, "send");
+        mk_client_destroy_receive(reply);
+        wake(boot_token);
+        check_int(activate_calls, i + 1, "served");
+        check_int(mk_launchd_right_count(), base_rights, "rights after a reply nobody gets");
+    }
+    stop_launchd();
+}
+
 int main(void)
 {
     memset(&pf, 0, sizeof(pf));
@@ -1304,6 +1443,8 @@ int main(void)
     test_look_up_bundle_reply();
     test_look_up_bundle_complex();
     test_look_up_bundle_reply_failure();
+    test_activate_reply();
+    test_activate_reply_failure();
     test_registered_name_is_served();
     test_alias_keeps_service_reachable();
     test_full_reply_queue_releases_right();
