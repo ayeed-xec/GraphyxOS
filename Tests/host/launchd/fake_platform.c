@@ -424,7 +424,7 @@ static const char *const *fake_environ(void *ctx)
     return f->env_base[0] == NULL ? NULL : f->env_base;
 }
 
-static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
+static int fake_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failure)
 {
     struct fake_platform *f = ctx;
 
@@ -432,8 +432,9 @@ static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *erro
         struct fake_child *c = &f->children[i];
 
         if (c->pid == pid && c->setup_step != NULL) {
-            *step = c->setup_step;
-            *error = c->setup_error;
+            failure->step = c->setup_step;
+            failure->error = c->setup_error;
+            snprintf(failure->reason, sizeof(failure->reason), "%s", f->setup_reason);
             c->setup_step = NULL;
             return 1;
         }
@@ -442,12 +443,9 @@ static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *erro
         return 0;
     }
     f->setup_fail_pending = false;
-    if (step != NULL) {
-        *step = f->setup_step != NULL ? f->setup_step : "request";
-    }
-    if (error != NULL) {
-        *error = f->setup_error;
-    }
+    failure->step = f->setup_step != NULL ? f->setup_step : "request";
+    failure->error = f->setup_error;
+    snprintf(failure->reason, sizeof(failure->reason), "%s", f->setup_reason);
     return 1;
 }
 

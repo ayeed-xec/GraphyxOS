@@ -449,10 +449,12 @@ static void test_end_seen_by_watch(void)
 static void test_refusal(void)
 {
     static const char *const steps[] = {"request", "groups", "user", "bundle", "session", "exec"};
-    static const int shortages[] = {ENOMEM, EAGAIN, EMFILE, ENFILE};
+    /* EPIPE: something killed xpcproxy before it read the request. */
+    static const int shortages[] = {ENOMEM, EAGAIN, EMFILE, ENFILE, EPIPE};
     struct service *svc;
     bootstrap_port_t port;
     char name[32];
+    char line[128];
 
     open_world(0);
     fake_client_start(&w.f, alice.pid, alice.version);
@@ -463,8 +465,12 @@ static void test_refusal(void)
         port = fake_port_find(&w.f, name);
         send_to(alice.pid, name);
         fake_fail_child(&w.f, fake_last_child(&w.f), steps[i], i == 0 ? EPROTO : EPERM);
+        snprintf(w.f.setup_reason, sizeof(w.f.setup_reason), "%s", i % 2 == 0 ? "" : "a reason");
         w.f.spawn_calls = 0;
         turn();
+        snprintf(line, sizeof(line), "%s: setup failed at %s: %d%s", name, steps[i],
+                 i == 0 ? EPROTO : EPERM, i % 2 == 0 ? "" : " (a reason)");
+        CHECK_INT(fake_log_count_with(&w.f, line), 1);
         svc = service_of(alice.pid, name);
         CHECK(svc != NULL && svc->refused && svc->pid == 0);
         CHECK_INT(fake_port_find(&w.f, name), 0);
@@ -494,7 +500,8 @@ static void test_refusal(void)
         w.f.spawn_calls = 0;
         for (int n = 0; n < 200; n++) {
             if (fake_child_of(&w.f, fake_last_child(&w.f)) != NULL) {
-                fake_fail_child(&w.f, fake_last_child(&w.f), "bundle", shortages[i]);
+                fake_fail_child(&w.f, fake_last_child(&w.f),
+                                shortages[i] == EPIPE ? "request" : "bundle", shortages[i]);
             }
             turn();
             w.f.now_ms += 100;
@@ -507,6 +514,37 @@ static void test_refusal(void)
     /* The new process has the name again. */
     fake_client_exec(&w.f, alice.pid, 20);
     CHECK_INT(ask_bundle((struct who){alice.pid, 20, 501}, "com.refused.0"), 0);
+    close_world();
+}
+
+static size_t logs_at(enum log_level level, const char *needle)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < w.f.nlogs; i++) {
+        if (w.f.logs[i].level == level && strstr(w.f.logs[i].line, needle) != NULL) {
+            n++;
+        }
+    }
+    return n;
+}
+
+/* A client that ends while its service is set up is no error of the bundle. */
+static void test_client_ends_in_setup(void)
+{
+    open_world(0);
+    fake_client_start(&w.f, alice.pid, alice.version);
+    (void)start_service(alice, "com.late");
+    fake_fail_child(&w.f, fake_last_child(&w.f), "bundle", ESRCH);
+    turn();
+    CHECK_INT(logs_at(LOG_INFO, "com.late: setup failed at bundle"), 1);
+    (void)start_service(alice, "com.later");
+    fake_client_exit(&w.f, alice.pid);
+    turn();
+    fake_fail_child(&w.f, fake_last_child(&w.f), "bundle", EACCES);
+    turn();
+    CHECK_INT(logs_at(LOG_INFO, "com.later: setup failed at bundle"), 1);
+    CHECK_INT(logs_at(LOG_ERROR, ""), 0);
     close_world();
 }
 
@@ -1196,6 +1234,7 @@ void run_process_tests(void)
     test_new_version();
     test_end_seen_by_watch();
     test_refusal();
+    test_client_ends_in_setup();
     test_spawn_error();
     test_start_burst();
     test_limits();

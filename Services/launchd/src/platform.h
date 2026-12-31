@@ -57,6 +57,13 @@ struct dir_entry {
 
 struct endpoint_domain;
 
+/* Why xpcproxy could not start a job. */
+struct spawn_failure {
+    const char *step; /* a static name */
+    int error;
+    char reason[80]; /* empty when there is none */
+};
+
 struct platform {
     void *ctx;
 
@@ -110,11 +117,11 @@ struct platform {
 
     /*
      * Called for every reaped pid before the exit is delivered. Returns 1
-     * when xpcproxy reported a setup failure before exec, with the step name
-     * and errno in *step and *error; 0 when the job itself ran (or the pid is
-     * unknown). Closes the job's setup channel either way.
+     * and fills in *failure when xpcproxy reported a setup failure before exec;
+     * 0 when the job itself ran (or the pid is unknown). Closes the job's setup
+     * channel either way.
      */
-    int (*spawn_failure)(void *ctx, pid_t pid, const char **step, int *error);
+    int (*spawn_failure)(void *ctx, pid_t pid, struct spawn_failure *failure);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */

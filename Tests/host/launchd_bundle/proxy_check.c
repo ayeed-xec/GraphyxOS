@@ -174,6 +174,7 @@ struct result {
     bool failed; /* xpcproxy reported a failure */
     enum jobwire_step step;
     int error;
+    char reason[JOBWIRE_REASON_MAX];
     int status;
     char report[16384]; /* what service.c wrote */
 };
@@ -206,7 +207,7 @@ static void run(const struct jobwire_spec *request, struct result *result)
     char output[TREE_PATH_MAX];
     struct jobwire_spec spec = *request;
     unsigned char *bytes = NULL;
-    unsigned char record[64];
+    unsigned char record[JOBWIRE_FAILURE_MAX];
     size_t length = 0;
     size_t used = 0;
     ssize_t n;
@@ -244,7 +245,8 @@ static void run(const struct jobwire_spec *request, struct result *result)
     CHECK_INT(waitpid(pid, &result->status, 0), pid);
     if (used > 0) {
         result->failed = true;
-        CHECK_INT(jobwire_parse_failure(record, used, &result->step, &result->error), 0);
+        CHECK_INT(
+            jobwire_parse_failure(record, used, &result->step, &result->error, result->reason), 0);
         CHECK(WIFEXITED(result->status) && WEXITSTATUS(result->status) == 127);
         return;
     }
@@ -678,6 +680,7 @@ static void test_refusals(void)
         }
         run(&spec, &result);
         FAILS(&result, JOBWIRE_STEP_BUNDLE, error);
+        CHECK(result.reason[0] != '\0');
         CHECK_INT(model->sessions_made, 0);
         if (failures != before) {
             printf("  refusal %u\n", i);

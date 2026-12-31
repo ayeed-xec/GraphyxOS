@@ -446,28 +446,56 @@ static void test_bundle_no_memory(void)
 
 static void test_failure_record(void)
 {
-    char rec[64];
+    static const char *const bad[] = {
+        "nope",
+        "JOBFAIL nosuch 1\n",
+        "JOBFAIL 3\n",
+        "JOBFAIL 3 1",
+        "JOBFAIL 3 1\nX",
+        "JOBFAIL 3 1 \n",
+        "JOBFAIL 3 1 a\033[2Jb\n",
+        "JOBFAIL 3 1 two\nlines\n",
+        "JOBFAIL 99 1\n",
+    };
+    char rec[JOBWIRE_FAILURE_MAX];
     char expected[64];
+    char reason[JOBWIRE_REASON_MAX];
+    char longest[200];
     enum jobwire_step step = JOBWIRE_STEP_REQUEST;
-    const char *bad = "JOBFAIL nosuch 1\n";
     int err = 0;
     int n;
 
-    n = jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, rec, sizeof(rec));
+    n = jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, NULL, rec, sizeof(rec));
     snprintf(expected, sizeof(expected), JOBWIRE_FAIL_PREFIX "%d %d\n", (int)JOBWIRE_STEP_USER,
              EPERM);
     CHECK_INT(n, (int)strlen(expected));
     CHECK(strcmp(rec, expected) == 0);
-    CHECK_INT(jobwire_parse_failure((const unsigned char *)rec, strlen(rec), &step, &err), 0);
+    CHECK_INT(jobwire_parse_failure((const unsigned char *)rec, strlen(rec), &step, &err, reason),
+              0);
     CHECK(step == JOBWIRE_STEP_USER);
     CHECK_INT(err, EPERM);
-    CHECK(jobwire_parse_failure((const unsigned char *)"JOBFAIL user 1\nX",
-                                strlen("JOBFAIL user 1\nX"), &step, &err) != 0);
-    CHECK(jobwire_parse_failure((const unsigned char *)"nope", 4, &step, &err) != 0);
-    CHECK(jobwire_parse_failure((const unsigned char *)bad, strlen(bad), &step, &err) != 0);
-    CHECK(jobwire_parse_failure((const unsigned char *)"JOBFAIL user\n", strlen("JOBFAIL user\n"),
-                                &step, &err) != 0);
-    CHECK(jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, rec, 4) < 0);
+    CHECK(reason[0] == '\0');
+
+    /* With a reason, and with one that is too long. */
+    n = jobwire_format_failure(JOBWIRE_STEP_BUNDLE, EINVAL, "no name (at all)", rec, sizeof(rec));
+    CHECK_INT(jobwire_parse_failure((const unsigned char *)rec, (size_t)n, &step, &err, reason), 0);
+    CHECK(step == JOBWIRE_STEP_BUNDLE && err == EINVAL);
+    CHECK(strcmp(reason, "no name (at all)") == 0);
+    memset(longest, 'x', sizeof(longest) - 1);
+    longest[sizeof(longest) - 1] = '\0';
+    n = jobwire_format_failure(JOBWIRE_STEP_EXEC, 1000000, longest, rec, sizeof(rec));
+    CHECK(n > 0 && n < JOBWIRE_FAILURE_MAX);
+    CHECK_INT(jobwire_parse_failure((const unsigned char *)rec, (size_t)n, &step, &err, reason), 0);
+    CHECK_INT(strlen(reason), JOBWIRE_REASON_MAX - 1);
+
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK(jobwire_parse_failure((const unsigned char *)bad[i], strlen(bad[i]), &step, &err,
+                                    reason) != 0);
+    }
+    /* A NUL ends no record early. */
+    CHECK(jobwire_parse_failure((const unsigned char *)"JOBFAIL 3 1\n\0X", 14, &step, &err,
+                                reason) != 0);
+    CHECK(jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, NULL, rec, 4) < 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_ROOT), "root") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_EXEC), "exec") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_STDERR), "stderr") == 0);

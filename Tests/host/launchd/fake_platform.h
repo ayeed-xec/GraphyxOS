@@ -152,6 +152,7 @@ struct fake_platform {
     bool setup_fail_pending;
     int setup_error;
     const char *setup_step;
+    char setup_reason[80]; /* goes with every failure */
     char last_program[256];
     int last_argc;
     char last_argv[4][256];

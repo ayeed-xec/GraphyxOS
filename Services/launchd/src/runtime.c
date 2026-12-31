@@ -242,18 +242,18 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         if (rt->platform->spawn_failure != NULL) {
-            const char *step = NULL;
-            int setup_error = 0;
+            struct spawn_failure failure = {"unknown", 0, ""};
 
-            if (rt->platform->spawn_failure(rt->platform->ctx, pid, &step, &setup_error) > 0) {
+            if (rt->platform->spawn_failure(rt->platform->ctx, pid, &failure) > 0) {
                 svc = find_pid(rt, pid);
                 if (svc == NULL) {
                     log_message(&rt->log, LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
-                                (int)pid, step != NULL ? step : "unknown", setup_error);
+                                (int)pid, failure.step, failure.error);
                     continue;
                 }
-                a.error = setup_error;
-                a.spawn_step = step;
+                a.error = failure.error;
+                a.spawn_step = failure.step;
+                a.spawn_reason = failure.reason;
                 (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
                 continue;
             }

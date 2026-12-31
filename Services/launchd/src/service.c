@@ -836,10 +836,14 @@ static uint32_t handle_spawn_ok(struct service *svc, const struct event_arg *arg
     return ACT_NONE;
 }
 
-/* What may be there again the next time; every other error of a bundle is an answer. */
+/*
+ * What may be there again the next time; every other error of a bundle is an
+ * answer. EPIPE: something ended xpcproxy before it looked at the bundle.
+ */
 static bool is_shortage(int error)
 {
-    return error == ENOMEM || error == EAGAIN || error == EMFILE || error == ENFILE;
+    return error == ENOMEM || error == EAGAIN || error == EMFILE || error == ENFILE ||
+           error == EPIPE;
 }
 
 static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *arg, struct log *log)
@@ -852,8 +856,14 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
         return ACT_NONE;
     }
     if (arg->spawn_step != NULL) {
-        log_message(log, LOG_ERROR, "%s: setup failed at %s: %d", svc->def.label, arg->spawn_step,
-                    arg->error);
+        bool explained = arg->spawn_reason != NULL && arg->spawn_reason[0] != '\0';
+        /* Nobody wants the job any more, or the client of the service has ended. */
+        bool late = (was_exiting && svc->remove_requested) ||
+                    (svc->def.bundle_path != NULL && arg->error == ESRCH);
+
+        log_message(log, late ? LOG_INFO : LOG_ERROR, "%s: setup failed at %s: %d%s%s%s",
+                    svc->def.label, arg->spawn_step, arg->error, explained ? " (" : "",
+                    explained ? arg->spawn_reason : "", explained ? ")" : "");
     }
     else {
         log_message(log, LOG_ERROR, "%s: spawn failed: %d", svc->def.label, arg->error);

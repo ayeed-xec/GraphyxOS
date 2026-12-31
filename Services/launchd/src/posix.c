@@ -530,7 +530,7 @@ static int spawn_proc_type(enum process_type type)
 }
 
 #define POSIX_INITIAL_CHANNELS 64
-#define POSIX_CHANNEL_BUFFER 128
+#define POSIX_CHANNEL_BUFFER JOBWIRE_FAILURE_MAX
 #define POSIX_PENDING_FAILURES 2048
 
 struct job_channel {
@@ -547,9 +547,11 @@ struct job_channel {
 
 struct pending_failure {
     pid_t pid;
-    enum jobwire_step step;
-    int error;
+    struct spawn_failure failure;
 };
+
+_Static_assert(sizeof(((struct spawn_failure *)0)->reason) == JOBWIRE_REASON_MAX,
+               "a reason fits in both");
 
 static struct job_channel *channels;
 static size_t nchannels;
@@ -580,29 +582,27 @@ static int ensure_jobs_coalition(void)
     return 0;
 }
 
-static void failure_add(pid_t pid, enum jobwire_step step, int error)
+static void failure_add(pid_t pid, enum jobwire_step step, int error, const char *reason)
 {
+    struct spawn_failure *failure = &pending_failures[npending_failures].failure;
+
     if (npending_failures >= POSIX_PENDING_FAILURES) {
         return;
     }
     pending_failures[npending_failures].pid = pid;
-    pending_failures[npending_failures].step = step;
-    pending_failures[npending_failures].error = error;
+    failure->step = jobwire_step_name(step);
+    failure->error = error;
+    (void)strlcpy(failure->reason, reason, sizeof(failure->reason));
     npending_failures++;
 }
 
-static int failure_take(pid_t pid, enum jobwire_step *step, int *error)
+static int failure_take(pid_t pid, struct spawn_failure *failure)
 {
     size_t i;
 
     for (i = 0; i < npending_failures; i++) {
         if (pending_failures[i].pid == pid) {
-            if (step != NULL) {
-                *step = pending_failures[i].step;
-            }
-            if (error != NULL) {
-                *error = pending_failures[i].error;
-            }
+            *failure = pending_failures[i].failure;
             pending_failures[i] = pending_failures[npending_failures - 1];
             npending_failures--;
             return 1;
@@ -636,15 +636,14 @@ static void channel_finish(size_t slot)
     if (ch->length > 0) {
         enum jobwire_step step = JOBWIRE_STEP_REQUEST;
         int error = EPROTO;
+        char reason[JOBWIRE_REASON_MAX] = "";
 
-        if (jobwire_parse_failure(ch->buffer, ch->length, &step, &error) != 0) {
-            step = JOBWIRE_STEP_REQUEST;
-            error = EPROTO;
-        }
-        failure_add(ch->pid, step, error);
+        /* It leaves these alone when it cannot read the record. */
+        (void)jobwire_parse_failure(ch->buffer, ch->length, &step, &error, reason);
+        failure_add(ch->pid, step, error, reason);
     }
     else if (ch->out != NULL) {
-        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, EPIPE);
+        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, EPIPE, "");
     }
     channel_release(ch);
 }
@@ -701,7 +700,7 @@ static void channel_write(size_t slot)
                 EV_SET(&ev, (uintptr_t)ch->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0,
                        (void *)(uintptr_t)slot);
                 if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
-                    failure_add(ch->pid, JOBWIRE_STEP_REQUEST, errno);
+                    failure_add(ch->pid, JOBWIRE_STEP_REQUEST, errno, "");
                     (void)kill(ch->pid, SIGKILL);
                     channel_release(ch);
                     return;
@@ -710,7 +709,7 @@ static void channel_write(size_t slot)
             }
             return;
         }
-        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, n < 0 ? errno : EIO);
+        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, n < 0 ? errno : EIO, "");
         (void)kill(ch->pid, SIGKILL);
         channel_release(ch);
         return;
@@ -1098,34 +1097,22 @@ static int posix_next_client_end(void *ctx, pid_t *pid)
     return 1;
 }
 
-static int posix_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
+static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failure)
 {
-    enum jobwire_step failed_step = JOBWIRE_STEP_REQUEST;
-    int failed_error = 0;
-    size_t i;
-
     (void)ctx;
-    if (!failure_take(pid, &failed_step, &failed_error)) {
-        for (i = 0; i < nchannels; i++) {
-            if (channels[i].used && channels[i].pid == pid) {
-                channel_read(i);
-                if (channels[i].used) {
-                    return 0;
-                }
-                break;
+    if (failure_take(pid, failure)) {
+        return 1;
+    }
+    for (size_t i = 0; i < nchannels; i++) {
+        if (channels[i].used && channels[i].pid == pid) {
+            channel_read(i);
+            if (channels[i].used) {
+                return 0;
             }
-        }
-        if (!failure_take(pid, &failed_step, &failed_error)) {
-            return 0;
+            break;
         }
     }
-    if (step != NULL) {
-        *step = jobwire_step_name(failed_step);
-    }
-    if (error != NULL) {
-        *error = failed_error;
-    }
-    return 1;
+    return failure_take(pid, failure);
 }
 
 static int posix_kill_pid(void *ctx, pid_t pid, int signal)

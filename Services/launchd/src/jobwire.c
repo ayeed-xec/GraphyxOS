@@ -833,14 +833,19 @@ const char *jobwire_step_name(enum jobwire_step step)
     }
 }
 
-int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity)
+int jobwire_format_failure(enum jobwire_step step, int error, const char *reason, char *buffer,
+                           size_t capacity)
 {
     int n;
 
     if (buffer == NULL || capacity == 0) {
         return -1;
     }
-    n = snprintf(buffer, capacity, JOBWIRE_FAIL_PREFIX "%d %d\n", (int)step, error);
+    if (reason == NULL) {
+        reason = "";
+    }
+    n = snprintf(buffer, capacity, JOBWIRE_FAIL_PREFIX "%d %d%s%.*s\n", (int)step, error,
+                 reason[0] != '\0' ? " " : "", JOBWIRE_REASON_MAX - 1, reason);
     if (n < 0 || (size_t)n >= capacity) {
         return -1;
     }
@@ -870,10 +875,11 @@ static bool take_uint(const char **cursor, int *out)
 }
 
 int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
-                          int *error)
+                          int *error, char reason[JOBWIRE_REASON_MAX])
 {
-    char text[64];
+    char text[JOBWIRE_FAILURE_MAX];
     const char *p;
+    size_t n = 0;
     int a = 0;
     int b = 0;
 
@@ -890,10 +896,23 @@ int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwir
         return -1;
     }
     p++;
-    if (!take_uint(&p, &b) || p[0] != '\n' || p[1] != '\0' || a < JOBWIRE_STEP_REQUEST ||
-        a > JOBWIRE_STEP_EXEC) {
+    if (!take_uint(&p, &b) || a < JOBWIRE_STEP_REQUEST || a > JOBWIRE_STEP_EXEC) {
         return -1;
     }
+    if (*p == ' ') {
+        p++;
+        while (p[n] >= ' ' && p[n] <= '~') {
+            n++;
+        }
+        if (n == 0 || n >= JOBWIRE_REASON_MAX) {
+            return -1;
+        }
+    }
+    if (p[n] != '\n' || p + n + 1 != text + length) {
+        return -1;
+    }
+    memcpy(reason, p, n);
+    reason[n] = '\0';
     *step = (enum jobwire_step)a;
     *error = b;
     return 0;

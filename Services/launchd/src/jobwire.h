@@ -128,10 +128,17 @@ int jobwire_write_all(int fd, const unsigned char *bytes, size_t length);
  */
 int jobwire_write_deadline(int fd, const unsigned char *bytes, size_t length, int timeout_ms);
 
-/* The failure record is one line: "JOBFAIL <step> <errno>\n". Both return 0
- * on success; format returns the length or -1, parse returns 0 or -1. */
-int jobwire_format_failure(enum jobwire_step step, int error, char *buffer, size_t capacity);
+#define JOBWIRE_REASON_MAX 80   /* with the NUL; a longer reason is cut */
+#define JOBWIRE_FAILURE_MAX 128 /* the longest record, with a NUL */
+
+/*
+ * The failure record is one line, "JOBFAIL <step> <errno>[ <reason>]\n", the
+ * reason in printable ASCII. reason may be NULL. Returns the length or -1.
+ */
+int jobwire_format_failure(enum jobwire_step step, int error, const char *reason, char *buffer,
+                           size_t capacity);
+/* Returns 0 or -1; reason is empty when the record has none. */
 int jobwire_parse_failure(const unsigned char *bytes, size_t length, enum jobwire_step *step,
-                          int *error);
+                          int *error, char reason[JOBWIRE_REASON_MAX]);
 
 #endif

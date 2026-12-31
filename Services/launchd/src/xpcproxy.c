@@ -86,15 +86,21 @@ static const struct alloc bundle_mem = {
     proxy_free,
 };
 
-static void __attribute__((noreturn)) report_failure(int fd, enum jobwire_step step, int error)
+static void __attribute__((noreturn)) report_refusal(int fd, enum jobwire_step step, int error,
+                                                     const char *reason)
 {
-    char record[64];
-    int n = jobwire_format_failure(step, error, record, sizeof(record));
+    char record[JOBWIRE_FAILURE_MAX];
+    int n = jobwire_format_failure(step, error, reason, record, sizeof(record));
 
     if (n > 0) {
         (void)jobwire_write_all(fd, (const unsigned char *)record, (size_t)n);
     }
     _exit(127);
+}
+
+static void __attribute__((noreturn)) report_failure(int fd, enum jobwire_step step, int error)
+{
+    report_refusal(fd, step, error, NULL);
 }
 
 static int limit_resource(int key)
@@ -409,6 +415,7 @@ static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *
     char client_program[PROC_PIDPATHINFO_MAXSIZE];
     struct bundle_request request;
     struct bundle_files files;
+    const char *why = NULL;
     audit_token_t token;
     int root;
     int error;
@@ -416,11 +423,12 @@ static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *
     memcpy(&token, spec->client_token, sizeof(token));
     errno = 0;
     if (proc_pidpath_audittoken(&token, client_program, sizeof(client_program)) <= 0) {
-        report_failure(fd, JOBWIRE_STEP_BUNDLE, errno != 0 ? errno : ESRCH);
+        report_refusal(fd, JOBWIRE_STEP_BUNDLE, errno != 0 ? errno : ESRCH,
+                       "the client's program cannot be found");
     }
     root = open("/", O_EXEC | O_DIRECTORY | O_CLOEXEC);
     if (root < 0) {
-        report_failure(fd, JOBWIRE_STEP_BUNDLE, errno);
+        report_refusal(fd, JOBWIRE_STEP_BUNDLE, errno, "/ cannot be opened");
     }
     request.path = spec->bundle_path;
     request.name = spec->service_name;
@@ -431,9 +439,9 @@ static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *
     files.close = node_close;
 
     take_client_rights(fd, spec);
-    error = bundle_read(&bundle_mem, &files, &request, bundle, NULL);
+    error = bundle_read(&bundle_mem, &files, &request, bundle, &why);
     if (error != 0) {
-        report_failure(fd, JOBWIRE_STEP_BUNDLE, error);
+        report_refusal(fd, JOBWIRE_STEP_BUNDLE, error, why);
     }
     if (seteuid(0) != 0) {
         report_failure(fd, JOBWIRE_STEP_USER, errno);

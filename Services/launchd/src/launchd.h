@@ -323,6 +323,7 @@ struct event_arg {
     int signal;
     int error;
     const char *spawn_step;
+    const char *spawn_reason; /* NULL or empty: none */
     bool retry;
 };
 

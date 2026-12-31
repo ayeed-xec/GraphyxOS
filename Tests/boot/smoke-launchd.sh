@@ -292,13 +292,13 @@ boot() {
 		"^xpc-watch: the path of another program's bundle is refused\$" \
 		'^xpc-(root|user): service [0-9]+ has only '
 	expect_count "$log" \
-		'^\[E\] launchd: org\.graphyx\.bundle\.echo: setup failed at bundle: [0-9]+$' 1
+		'^\[E\] launchd: org\.graphyx\.bundle\.echo: setup failed at bundle: [0-9]+ \(.+\)$' 1
 
 	# Every bad bundle: one line of launchd, and an invalid connection.
 	local bad
 	for bad in wrong-id link open damaged system; do
 		expect_in_order "$log" \
-			"^\[E\] launchd: org\.graphyx\.bundle\.$bad: setup failed at bundle: [0-9]+\$" \
+			"^\[E\] launchd: org\.graphyx\.bundle\.$bad: setup failed at bundle: [0-9]+ \(.+\)\$" \
 			"^xpc-bad: org\.graphyx\.bundle\.$bad is refused for good\$"
 		expect_count "$log" "launchd: org\.graphyx\.bundle\.$bad: setup failed at " 1
 	done

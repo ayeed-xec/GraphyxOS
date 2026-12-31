@@ -23,6 +23,7 @@ sources = [
     "src/service.c",
     "src/domain.c",
     "src/runtime.c",
+    "src/process.c",
     "src/spawn.c",
     "src/jobwire.c",
     "src/endpoint.c",
