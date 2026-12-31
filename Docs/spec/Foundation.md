@@ -59,6 +59,30 @@ they are recorded and settle no x86_64 claim (`Tests/probes/REQUESTS.md`).
 | O8 | probe `Tests/probes/foundation/archives`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085442Z-Mac15,6-25D125-disk.txt`, section `foundation/archives arch=x86_64 translated=1` |
 | O9 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=arm64 translated=0` |
 | O10 | probe `Tests/probes/foundation/classes`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261229T085920Z-Mac15,6-25D125-disk.txt`, section `foundation/classes arch=x86_64 translated=1` |
+| O11 | probe `Tests/probes/foundation/nslog`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt`, section `foundation/nslog arch=arm64 translated=0` |
+| O12 | probe `Tests/probes/foundation/nslog`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt`, section `foundation/nslog arch=x86_64 translated=1` |
+| O13 | probe `Tests/probes/foundation/f1a`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt`, section `foundation/f1a arch=arm64 translated=0` |
+| O14 | probe `Tests/probes/foundation/f1a`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt`, section `foundation/f1a arch=x86_64 translated=1` |
+| O15 | probe `Tests/probes/foundation/uuid`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/uuid arch=arm64 translated=0` |
+| O16 | probe `Tests/probes/foundation/uuid`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/uuid arch=x86_64 translated=1` |
+| O17 | probe `Tests/probes/foundation/decimal`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/decimal arch=arm64 translated=0` |
+| O18 | probe `Tests/probes/foundation/decimal`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/decimal arch=x86_64 translated=1` |
+| O19 | probe `Tests/probes/foundation/decimal-number`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/decimal-number arch=arm64 translated=0` |
+| O20 | probe `Tests/probes/foundation/decimal-number`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/decimal-number arch=x86_64 translated=1` |
+| O21 | probe `Tests/probes/foundation/affine-transform`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/affine-transform arch=arm64 translated=0` |
+| O22 | probe `Tests/probes/foundation/affine-transform`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/affine-transform arch=x86_64 translated=1` |
+| O23 | probe `Tests/probes/foundation/invocation`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/invocation arch=arm64 translated=0` |
+| O24 | probe `Tests/probes/foundation/invocation`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/invocation arch=x86_64 translated=1` |
+| O25 | probe `Tests/probes/foundation/proxy`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/proxy arch=arm64 translated=0` |
+| O26 | probe `Tests/probes/foundation/proxy`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/proxy arch=x86_64 translated=1` |
+| O27 | probe `Tests/probes/foundation/notifications`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/notifications arch=arm64 translated=0` |
+| O28 | probe `Tests/probes/foundation/notifications`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/notifications arch=x86_64 translated=1` |
+| O29 | probe `Tests/probes/foundation/undo`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/undo arch=arm64 translated=0` |
+| O30 | probe `Tests/probes/foundation/undo`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/undo arch=x86_64 translated=1` |
+| O31 | probe `Tests/probes/foundation/kvc`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/kvc arch=arm64 translated=0` |
+| O32 | probe `Tests/probes/foundation/kvc`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/kvc arch=x86_64 translated=1` |
+| O33 | probe `Tests/probes/foundation/kvo`, macOS 26.3 (25D125), Mac15,6, arm64, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/kvo arch=arm64 translated=0` |
+| O34 | probe `Tests/probes/foundation/kvo`, macOS 26.3 (25D125), Mac15,6, x86_64 under Rosetta, output `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`, section `foundation/kvo arch=x86_64 translated=1` |
 
 ## Class table and availability
 
@@ -793,6 +817,20 @@ open point.
 
 `NSLog` writes one line per call to standard error. The system log is an open point
 until there is a daemon to receive the message. Formatting is
-delegated to CoreFoundation (ADR-318, ADR-319). The exact stderr line format, time
-zone and fractional-second digits are open (ADR-319): the `foundation/nslog` probe
-records the line on macOS 26.5 before this spec fixes it.
+delegated to CoreFoundation (ADR-318, ADR-319). On macOS 26.3 the line is
+`2026-12-30 23:04:35.419 foundation-nslog-arm64[68841:817081] graphyx-nslog 42` (O11,
+`nslog-begin`): the local date and time with three digits after the second, the program,
+the process and thread numbers in brackets, and the message. The same on 26.5 is open
+(ADR-319).
+
+### What the Mac answered to the assumptions of F1a
+
+Request R15 asked for the values that the F1a programs mark as assumed. On macOS 26.3
+(O13) these differ from the code on `main`; not every marked value has been compared
+yet. A change of its own has to correct them after the same run on 26.5:
+
+| Question | macOS 26.3 | F1a |
+|---|---|---|
+| `[string hasPrefix:@""]` (`string-empty`) | NO | YES |
+| `[value isEqual:number]`, both holding the int 5 (`value-equal`) | YES; the reverse is NO | NO both ways |
+| Two bytes of UTF-16 without a mark, `NSUnicodeStringEncoding` (`mark case=utf16-none`) | read as big-endian | read in the order of the machine |
