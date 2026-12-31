@@ -8,12 +8,13 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
 **143** exports on `x86_64-graphyx` and **143** on `arm64-graphyx` (measured
-with `llvm-nm -gUj`); both targets export the same 143 symbols. The library
+with `llvm-nm -gUj` before `_launch_activate_socket` was added, which makes
+**144**); both targets export the same symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 143 here are among
+records **798** symbols for each of its targets, and all 144 here are among
 them. Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
@@ -41,7 +42,8 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
   `__xpc_type_string`, `__xpc_type_uint64`, `__xpc_type_uuid`,
   `_bootstrap_check_in`, `_bootstrap_look_up`, `_bootstrap_look_up2`,
   `_bootstrap_parent`, `_bootstrap_register`, `_bootstrap_register2`,
-  `_bootstrap_strerror`, `_vproc_swap_integer`, `_xpc_array_append_value`,
+  `_bootstrap_strerror`, `_launch_activate_socket`, `_vproc_swap_integer`,
+  `_xpc_array_append_value`,
   `_xpc_array_apply`, `_xpc_array_create`, `_xpc_array_create_empty`,
   `_xpc_array_get_array`, `_xpc_array_get_bool`, `_xpc_array_get_count`,
   `_xpc_array_get_data`, `_xpc_array_get_date`, `_xpc_array_get_dictionary`,
@@ -92,9 +94,9 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 655 of them, in these families (the survey counts
+dylib does not export 654 of them, in these families (the survey counts
 below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
-since, as is `__vprocmgr_detach_from_console`):
+since, as are `__vprocmgr_detach_from_console` and `_launch_activate_socket`):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:
@@ -114,7 +116,7 @@ since, as is `__vprocmgr_detach_from_console`):
   `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
   `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
   entries): launchd's own ABI, not the XPC API. The bootstrap calls,
-  `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
+  `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets), `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
   (`Docs/spec/libxpc.md`, Bootstrap).
 - 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions: the activity
   scheduler, which talks to launchd.

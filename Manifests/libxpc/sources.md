@@ -29,6 +29,7 @@ on both targets:
 - `src/files.c`: the file access of `bundles.c`.
 - `src/image.c`: what the library asks of dyld: the program, the images loaded
   and `CFRunLoopRun`.
+- `src/launch.c`: `launch_activate_socket`.
 - `src/main.c`: `xpc_main`.
 - `src/misc.c`: the error objects.
 - `src/runtime.c`: the start-up and fork hooks and the sandbox question.
@@ -40,10 +41,10 @@ public headers are `include/xpc/base.h`, `include/xpc/xpc.h`,
 sysroot as `<xpc/*.h>`. Internal helpers are built with hidden visibility so
 the dylib exports only its public symbols.
 
-Exports: 143 per target, measured with `llvm-nm -gUj` and enforced against
+Exports: 144 per target, listed with `llvm-nm -gUj` and enforced against
 `Docs/spec/libxpc-exports.md`. Apple's `libxpc.tbd` (macOS 26.5) records 798
 symbols per target, to be rerun under ADR-13 as amended (2026-12-22); the
-655 not implemented (activities, sessions, file transfer, private helpers, the
+654 not implemented (activities, sessions, file transfer, private helpers, the
 rest of the launchd ABI and the undocumented helpers removed in ADR-158) are listed by family under Gap in
 that exports document. The install name and versions are `pending-probe`
 (R8 of `Tests/probes/REQUESTS.md`).

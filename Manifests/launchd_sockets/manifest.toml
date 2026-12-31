@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/libexec/launchd_sockets: makes the sockets of a job with the rights of its owner, so
+# that a name server or a disk that does not answer never holds up process 1
+# (Docs/spec/launchd.md, ADR-424).
+name    = "launchd_sockets"
+layer   = "server"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "executable"
+source_root = "Services/launchd"
+sources = ["src/launchd_sockets.c", "src/sockets_wire.c"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]
