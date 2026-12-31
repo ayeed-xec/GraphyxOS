@@ -6,6 +6,7 @@
 # memory, with a fuzzer, and xpcproxy.c as a process of root with real files,
 # users and groups. Built with AddressSanitizer and UndefinedBehaviorSanitizer,
 # and optimised without them. FUZZ_SECONDS (3) and FUZZ_SEED (1) set the fuzzer.
+# The second part needs root. SUITE_SUDO=1 takes it with sudo, as CI does.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -34,11 +35,16 @@ files=("$src/bundle.c" "$src/plist.c" "$src/jobwire.c" "$here/main.c" "$here/bun
 "$cc" "${warnings[@]}" -O2 "${includes[@]}" \
 	-o "$dir/check-opt" "${files[@]}" "$dir/xpcproxy-opt.o"
 
+as_root=()
+if [ "$(id -u)" -ne 0 ] && [ "${SUITE_SUDO:-0}" = 1 ]; then
+	as_root=(sudo -n)
+fi
+
 # Another user has to reach the trees, and .scratch may be closed to it.
 trees_for_root()
 {
 	real=()
-	if [ "$(id -u)" -eq 0 ]; then
+	if [ "$(id -u)" -eq 0 ] || [ "${#as_root[@]}" -gt 0 ]; then
 		tree=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/launchd_bundle.XXXXXX")" && pwd -P)
 		chmod 755 "$tree"
 		real=("$tree" "$dir/service")
@@ -46,11 +52,11 @@ trees_for_root()
 }
 
 trees_for_root
-ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
+${as_root[@]+"${as_root[@]}"} env ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 \
 	"$dir/check-asan" "$fuzz_ms" "$fuzz_seed" ${real[@]+"${real[@]}"}
 trees_for_root
-"$dir/check-opt" 500 "$fuzz_seed" ${real[@]+"${real[@]}"}
+${as_root[@]+"${as_root[@]}"} "$dir/check-opt" 500 "$fuzz_seed" ${real[@]+"${real[@]}"}
 if [ "${#real[@]}" -eq 0 ]; then
-	echo "launchd_bundle: PARTIAL SKIP: xpcproxy with real users and files needs root"
+	echo "launchd_bundle: PARTIAL SKIP xpcproxy: real users and files need root (SUITE_SUDO=1)"
 fi
 echo "launchd_bundle: both builds passed"
