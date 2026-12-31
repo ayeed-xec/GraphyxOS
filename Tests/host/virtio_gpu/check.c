@@ -565,12 +565,20 @@ static void check_lost_part(void)
     static const struct vgpu_rect two[2] = {{0, 0, W, 1}, {0, 1, W, 1}}, third = {0, 2, W, 1};
     static const struct vgpu_rect outside = {0, H, W, 1};
 
-    for (uint32_t count = 0; count < 2; count++) {
+    /* The device never had the buffer, or had all of it before. */
+    for (uint32_t round = 0; round < 4; round++) {
+        const uint32_t count = round & 1;
         struct machine m;
         struct vgpu_events events;
 
         prepare(&m);
         CHECK(begin(&m) == VGPU_OK, "begins");
+        if (round & 2) {
+            for (uint32_t i = 1; i <= 2; i++)
+                CHECK(virtio_gpu_present(&m.gpu, m.id[i], two, 2, i) == VGPU_OK &&
+                          complete(&m, &events) == VGPU_OK && screen_is(&m, (int)i),
+                      "had all of it");
+        }
         fill(&m, 1, 0x900000);
         m.model.refuse_after = (int)m.model.commands;
         CHECK(virtio_gpu_present(&m.gpu, m.id[1], two, 2, 1) == VGPU_OK &&
@@ -584,6 +592,26 @@ static void check_lost_part(void)
               "all of it is there");
         finish(&m, "a lost part");
     }
+}
+
+/* A reset takes the pixels of every buffer from the device. */
+static void check_reset_buffers(void)
+{
+    static const struct vgpu_rect line = {0, 2, W, 1};
+    struct machine m;
+    struct vgpu_events events;
+
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    for (uint32_t i = 1; i <= 2; i++)
+        CHECK(virtio_gpu_present(&m.gpu, m.id[i], &line, 1, i) == VGPU_OK &&
+                  complete(&m, &events) == VGPU_OK,
+              "both are there");
+    CHECK(virtio_gpu_start(&m.gpu) == VGPU_OK && screen_is(&m, 2), "a reset");
+    CHECK(virtio_gpu_present(&m.gpu, m.id[1], &line, 1, 3) == VGPU_OK &&
+              complete(&m, &events) == VGPU_OK && screen_is(&m, 1),
+          "all of the other one is sent again");
+    finish(&m, "a reset");
 }
 
 /* Waiting for a frame ends, however often the display changes meanwhile. */
@@ -728,6 +756,7 @@ int main(void)
     check_half_shown();
     check_done_and_failed();
     check_lost_part();
+    check_reset_buffers();
     check_restless();
     check_takeover();
     check_pointer(false);
