@@ -7,9 +7,10 @@ Status: 2026-12-30. Scope: `Libraries/libcommonCrypto/lib` against our own
 corecrypto (`Kernel/libcc_kext`). No Apple corecrypto source or header was
 consulted; names and signatures below come only from the published
 CommonCrypto callers in this tree and from public standards. The design
-record is ADR-340, amended for the symmetric modes by ADR-341, in
+record is ADR-340, amended for the symmetric modes by ADR-341 and for the public-key
+part and the library by ADR-350 to ADR-356, in
 [Docs/DECISIONS.md](../DECISIONS.md); its summary and trade-offs are in
-[Design](#design) below. Groups A and B are done, Group C is not started.
+[Design](#design) below. Groups A, B and C are done.
 
 The 2026-12-22 owner request in `Docs/STATUS.md` is still the starting list,
 but a fresh scan of the callers found three things it does not say:
@@ -85,17 +86,13 @@ but a fresh scan of the callers found three things it does not say:
 - `ccgcm_set_iv_legacy()` — `corecryptoSymmetricBridge.c:406`. Done (Group B): as
   `ccgcm_set_iv`, and an empty IV is accepted, which SP 800-38D does not allow
   and `CCRegression/CommonCrypto/CommonCryptoSymGCM.c` has a vector for.
-- `ccdh_gp_rfc3526group05()`, `ccdh_gp_prime_bitlen()`, `ccdh_generate_key()`,
-  `ccdh_compute_shared_secret()` — `CommonDH.c`.
-- `ccec_generate_key()`, `ccec_sign()`, `ccec_verify()`,
-  `ccecdh_compute_shared_secret()`, `ccec_keysize_is_supported()`,
-  `ccec_diversify_min_entropy_len()` and the diversify key functions —
-  `CommonECCryptor.c`.
-- `cch2c_p256_sha256_sswu_ro_info()`, `cch2c_p384_sha512_sswu_ro_info()`,
-  `cch2c_p521_sha512_sswu_ro_info()` — `CommonECCryptor.c:560-568`
-  (RFC 9380 hash-to-curve, existing `cch2c.h`/`cch2c` code).
-- `ccrsa_*` family listed in `CommonRSACryptor.c` and `ccz_*` family in
-  `CommonBigNum.c`.
+- Group C, done: `ccdh_gp.h` for `CommonDH.c`; `ccec_priv.h` and `cch2c.h` for
+  `CommonECCryptor.c`, without the `ccec_diversify_*` calls; `ccrsa_priv.h` for
+  `CommonRSACryptor.c`; `ccz.h` for `CommonBigNum.c`; `ccrng_system.h`; the checksum
+  `ccdes_cbc_cksum()`, `ccchacha20()` and an `oid` in every digest's descriptor, without
+  which a PKCS #1 v1.5 signature names no digest. Every published source except
+  `CommonCollabKeyGen.c` compiles and links, and `Tests/host/libcommonCrypto` runs Apple's
+  own tests and ours over all of it.
 
 ## Symmetric modes
 
@@ -107,8 +104,8 @@ standards or the callers leave a choice, and what settled it:
 |---|---|---|
 | Block size reported | The cipher's for ECB, CBC and XTS; 1 for the rest, which then take any length in any pieces | `CommonCryptor.c`, `ccIsStreaming` |
 | CFB | Full-block feedback, 16 or 8 bytes; a short last block is the head of a whole one | SP 800-38A section 6.3; CCRegression |
-| CTR counter | Big-endian, the last 64 bits of the block, wraps without a carry | `CommonCryptoSymCTR.c` vector for AES; for 8-byte blocks it is the whole block (pending-probe `commoncrypto/modes:ctr-wrap-des`) |
-| CTR options | `kCCModeOptionCTR_BE` changes nothing | `CommonCryptor.h`; pending-probe `commoncrypto/modes:ctr-no-option-aes` |
+| CTR counter | Big-endian, the last 64 bits of the block, wraps without a carry | `CommonCryptoSymCTR.c` vector for AES; for 8-byte blocks it is the whole block (`commoncrypto/modes:ctr-wrap-des`, macOS 26.3) |
+| CTR options | `kCCModeOptionCTR_BE` changes nothing | `CommonCryptor.h`; `commoncrypto/modes:ctr-no-option-aes`, macOS 26.3 |
 | CCM | Nonce 7 to 13 bytes, tag 4 to 16 and even, associated data below 2^64 with all three length forms; declared lengths have to be kept or there is no tag | SP 800-38C appendix A |
 | GCM IV | Any length from 1 byte; empty through the legacy call | SP 800-38D; `CommonCryptoSymGCM.c` |
 | GCM IVs made here (`ccgcm_inc_iv`) | One more than the last, 4 fixed bytes and a 64-bit counter; refused without `ccgcm_init_with_iv` and once the counter is used up | xnu `esp_rijndael.c`; RFC 4106; SP 800-38D section 8.2.1 |
@@ -117,9 +114,10 @@ standards or the callers leave a choice, and what settled it:
 | XTS, equal keys | Reported, and the context works | `CommonCryptor.c`, `ccInitCryptor` |
 | CBC with stealing | CS3, always swapped; one block alone is plain CBC | RFC 3962 section 5; `CommonCryptoCTSPadding.c` |
 | RC2 | Effective key bits are eight times the key's length | `CommonCryptoSymRC2.c` |
-| RC4 | Keys of 1 byte up; the schedule reads 256 bytes of a longer one | the algorithm; `CommonCryptor.h` allows 512; pending-probe `commoncrypto/modes:key-512-rc4` |
-| DES weak keys, 3DES equal keys | Accepted | `CommonCryptor.c` ignores the error either way; pending-probe `commoncrypto/modes:equal-keys-3des` |
-| Wrong key length | An error from setup | SP 800-38A; RFC 2144; RFC 2268 |
+| RC4 | Keys of 1 byte up; the schedule reads 256 bytes of a longer one | the algorithm; `CommonCryptor.h` allows 512; `commoncrypto/modes:key-512-rc4`, macOS 26.3 |
+| DES weak keys, 3DES equal keys | Accepted | `CommonCryptor.c` ignores the error either way; `commoncrypto/modes:equal-keys-3des`, macOS 26.3 |
+| Wrong key length | An error from setup; -4310 (`kCCKeySizeError`) for AES | SP 800-38A; RFC 2144; RFC 2268; `commoncrypto/modes:key-17-aes`, macOS 26.3 |
+| A message that ends inside a block, no padding | CFB, CFB8, OFB and CTR give every byte; CBC ends with -4303 (`kCCAlignmentError`) after the whole blocks | `commoncrypto/modes:cbc-partial-aes`, `cfb-pieces-aes`, macOS 26.3 |
 
 AES has no secret-dependent branch or index. CAST, RC2, Blowfish and RC4 are
 defined by tables indexed with secret bytes, and are written that way.
@@ -135,8 +133,49 @@ CAST, RC2 and Blowfish), and Apple's own CCRegression programs.
 
 ### Answers only a Mac has
 
-Request R16 in `Tests/probes/REQUESTS.md` asks for the rows above that say
-pending-probe, and for the status codes of messages that end inside a block.
+Request R16 in `Tests/probes/REQUESTS.md` ran on macOS 26.3 (25D125), arm64 and x86_64
+under Rosetta, which agree. Our library prints the same 43 lines, and
+`Tests/host/libcommonCrypto/run.sh` holds it to them. The same on 26.5 is not verified.
+
+Request R50 asks about numbers, DH, EC and RSA. Until it has run, these are our own
+choice (`commoncrypto/publickey` run over our library; the third column has the check):
+
+| Subject | What we do (pending-probe) | Check |
+|---|---|---|
+| Division, remainder and power modulo zero | `kCCParamError`, result 0 | `divide-by-zero`, `modulo-zero`, `power-zero` |
+| Power with an even modulus | Computed | `power-even` |
+| Text of a number: empty, `-1a`, `+1a`, upper case, leading zeros | 0; negative; refused; read; read | `number-text` |
+| `CCBigNumCreateRandom` | At most `top` bits; NULL when `bottom` is above `top` | `number-random` |
+| DH public value and shared secret | The public value always 192 bytes | `dh-public`, `dh-peer` |
+| EC key components | Always the bytes of the field | `ec-components` |
+| Compact export of any key | Accepted, and it reads back | `ec-compact` |
+| RSA private exponent | Modulo lcm(p-1, q-1) | `rsa-exponent` |
+| `CCRSACryptorCrypt` with a larger buffer | Accepted, length set to the modulus | `rsa-crypt` |
+| `CCRSACryptorDecrypt` with a padding it does not know | `kCCSuccess` and no output, as published | `rsa-decrypt-padding` |
+| Import of SubjectPublicKeyInfo and PKCS #8 | The first is read, the second is not | `rsa-containers` |
+| Primes that do not make the modulus | Accepted, the modulus given is not looked at | `rsa-from-data` |
+| Exponents 3 and below, odd sizes, 512 bits | Refused with `kCCDecodeError` | `rsa-generate` |
+| DES checksum of part of a block, keys not of 8 bytes | Padded with zeros; 0 | `checksum` |
+| The library's version | 65535.0.0 | `library-version` |
+
+## Public keys
+
+What the published callers and tests fix, read from them before any code was written:
+
+| Subject | Behaviour | Settled by |
+|---|---|---|
+| `ccrsa_ctx_n`, `CCZP_N` | Assignable; the caller sets the capacity before an import or a make | `CommonRSACryptor.c`; xnu `corecrypto_rsa.c` |
+| `ccrsa_import_priv_n`, `ccrsa_import_pub_n` | Limbs of the modulus, 0 when it is not such a key; no upper limit, since an 8192-bit key has to fail as `kCCMemoryFailure` | `CommonRSA.c` in CCRegression |
+| Bytes after an RSA public key | Accepted | the AirTunes key in the same file has two |
+| `p < q` | Accepted and exchanged; `CCRSAGetCRTComponents` refuses `p <= q` | the same file; `CommonRSACryptor.c` |
+| Equal primes, a wrong length, a missing part | Refused | the same file |
+| EC hash length | Any; the leftmost bits of a long one | `CommonEC.c` signs 16 bytes; FIPS 186-5 6.4.1 |
+| EC signature that does not verify | No error and `valid = false` | `CommonEC.c` |
+| Point off the curve, scalar out of range | `kCCInvalidKey` | `CommonEC.c` |
+| Compact EC key | The x coordinate, 32 bytes for P-256 | `CommonEC.c`; draft-jivsov-ecc-compact |
+| DH shared secret | No leading zero bytes | `CommonDH.c` |
+| Text of a number | Lower-case hexadecimal or decimal, no leading zeros | `CommonBigNum.c` in CCRegression |
+| `ccz_cmp` | -1, 0 or 1 | the same file |
 
 ## Undefined by public material (not invented)
 
@@ -146,8 +185,9 @@ pending-probe, and for the status codes of messages that end inside a block.
 2. **EC key diversification** (`CCECCryptorTwinDiversifyEntropySize`,
    `CCECCryptorTwinDiversifyKey`, `ccec_diversify_key_*`) — the transform
    that maps entropy to a diversified scalar has no public specification.
-   It blocks the TwinDiversify entry points; key generation, ECDH, ECDSA and
-   hash-to-curve are specified elsewhere and do not depend on it.
+   It blocks the TwinDiversify entry points and nothing else.
+   Correction (2026-12-30): the published `CommonECCryptor.h` does define the
+   transform. It stays out until the owner decides (ADR-354).
 3. **`cc_absolute_time` on non-Android platforms** — no target-value is
    defined; Darwin callers use `mach_absolute_time` directly.
 
@@ -187,7 +227,7 @@ Constraints that shape the design:
 flowchart LR
   subgraph Userland
     CC["libcommonCrypto<br/>(CommonCryptor, CommonKeyDerivation, CommonCMAC, ...)"]
-    DYL["libcommonCrypto.dylib<br/>(Group C: install name, reexported by libSystem)"]
+    DYL["libcommonCrypto.dylib<br/>(reexported by libSystem)"]
   end
   subgraph libcc_kext
     Compat["src/compat/commoncrypto_compat.c<br/>Group A wrappers + private headers"]
@@ -246,10 +286,10 @@ published answers.
   OFB and CTR for every block cipher, streaming CCM, and `ccmode_factory.h`.
   Rollback: revert; the bridge has no user yet, but the kernel faults listed in
   ADR-341 come back with it.
-- Group C: `ccz` allocating big-number class over `ccn`, then DH, EC, RSA
-  and hash-to-curve adapters; then build the dylib with install name
-  `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem, and
-  boot `smoke-userland.sh` on both targets.
+- Group C (done): the `ccz` allocating big-number class over `ccn`, DH, EC, RSA and
+  hash-to-curve; then `libcommonCrypto.dylib` for x86_64 and arm64, reexported by libSystem
+  (`Docs/spec/libcommonCrypto-exports.md`), and `/bin/commoncrypto` in the image that
+  `Tests/boot/smoke-userland.sh` boots on both.
 - Blocked permanently until a public specification exists: `ccckg2`,
   `CCECCryptorTwinDiversify*`.
 

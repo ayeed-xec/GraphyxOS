@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# What Tests/probes/commoncrypto/modes printed on macOS 26.3 (25D125, SDK 26.5), a
+# Mac15,6, on 2026-12-30 (request R16). arm64, and x86_64 under Rosetta: the same.
+ctr-wrap-aes create=0 update=0 final=0 moved=48 out=ac25d772c58e1562c52abc3995cc0abb241e99ff8604f6d7e4705f3a3d3291b42701c5505a05efb447457e22edfe8364
+ctr-no-option-aes create=0 update=0 final=0 moved=48 out=ac25d772c58e1562c52abc3995cc0abb241e99ff8604f6d7e4705f3a3d3291b42701c5505a05efb447457e22edfe8364
+cfb-pieces-aes create=0 update=0 final=0 moved=35 out=ac25d772c58e1562c52abc3995cc0abb26e139d37285cfdf9f7957b7a7885637e771b0
+cfb8-pieces-aes create=0 update=0 final=0 moved=35 out=ac9865f853a149c1746eb6d7343e64f3d9c2826917bd4369abc702c73cd9d17ee9fe78
+ofb-pieces-aes create=0 update=0 final=0 moved=35 out=ac25d772c58e1562c52abc3995cc0abbc17fafed179f04b46f1f6a8d1ab90cc81312bb
+cbc-partial-aes create=0 update=0 final=-4303 moved=16 out=065e51c13184d4860c744ef6641cbfb1
+ctr-wrap-des create=0 update=0 final=0 moved=24 out=5c65ce193cb7bde52de9dc9eac57d36edfd71ae63b52f401
+ctr-no-option-des create=0 update=0 final=0 moved=24 out=5c65ce193cb7bde52de9dc9eac57d36edfd71ae63b52f401
+cfb-pieces-des create=0 update=0 final=0 moved=19 out=5c65ce193cb7bde50e715062d89cd4ef17c3a1
+cfb8-pieces-des create=0 update=0 final=0 moved=19 out=5c02c01221ff6f7e2e69a2886371b6a4cd1f41
+ofb-pieces-des create=0 update=0 final=0 moved=19 out=5c65ce193cb7bde5684cd5a5cd8f078ce91b12
+cbc-partial-des create=0 update=0 final=-4303 moved=8 out=b3de8c6f4611ac65
+ctr-wrap-3des create=0 update=0 final=0 moved=24 out=929b352365a04d8a8a4ce8cd1980d058d659b4274f08d348
+ctr-no-option-3des create=0 update=0 final=0 moved=24 out=929b352365a04d8a8a4ce8cd1980d058d659b4274f08d348
+cfb-pieces-3des create=0 update=0 final=0 moved=19 out=929b352365a04d8a3cd4a4cbc92c31210bc1b8
+cfb8-pieces-3des create=0 update=0 final=0 moved=19 out=92a8a4261e80ec78551d67e9abc9f08b20e57f
+ofb-pieces-3des create=0 update=0 final=0 moved=19 out=929b352365a04d8a6f9bd499bdefb9a31b947a
+cbc-partial-3des create=0 update=0 final=-4303 moved=8 out=9707cc48dbe87a43
+ctr-wrap-cast create=0 update=0 final=0 moved=24 out=a0ed3c4e628fba1494d838bb88c15116d5f6413b75f7f49b
+ctr-no-option-cast create=0 update=0 final=0 moved=24 out=a0ed3c4e628fba1494d838bb88c15116d5f6413b75f7f49b
+cfb-pieces-cast create=0 update=0 final=0 moved=19 out=a0ed3c4e628fba14db385a25e92fd74a1868f3
+cfb8-pieces-cast create=0 update=0 final=0 moved=19 out=a086cb5897c9f0aac604d6e36ee454334f4920
+ofb-pieces-cast create=0 update=0 final=0 moved=19 out=a0ed3c4e628fba144814f4abb1a0b3608f4685
+cbc-partial-cast create=0 update=0 final=-4303 moved=8 out=cb0a3324a546c701
+ctr-wrap-rc2 create=0 update=0 final=0 moved=24 out=40f5aba5587cdf9fb31cc55ec75f708c64ceb7c84171a480
+ctr-no-option-rc2 create=0 update=0 final=0 moved=24 out=40f5aba5587cdf9fb31cc55ec75f708c64ceb7c84171a480
+cfb-pieces-rc2 create=0 update=0 final=0 moved=19 out=40f5aba5587cdf9f0d62ec8033dceb9cc749ed
+cfb8-pieces-rc2 create=0 update=0 final=0 moved=19 out=40c8dad9392545dc2b818aacac3eaef2d43838
+ofb-pieces-rc2 create=0 update=0 final=0 moved=19 out=40f5aba5587cdf9fc7817cc8b694449138fbda
+cbc-partial-rc2 create=0 update=0 final=-4303 moved=8 out=65ca72bcf533c716
+ctr-wrap-blowfish create=0 update=0 final=0 moved=24 out=ed66b2cbbec5b74dd8b3fe384d580b8c57a9709c43291732
+ctr-no-option-blowfish create=0 update=0 final=0 moved=24 out=ed66b2cbbec5b74dd8b3fe384d580b8c57a9709c43291732
+cfb-pieces-blowfish create=0 update=0 final=0 moved=19 out=ed66b2cbbec5b74de927ce042d946a6396576f
+cfb8-pieces-blowfish create=0 update=0 final=0 moved=19 out=ed3548fe80317f30730fccde6b07c1e7552c87
+ofb-pieces-blowfish create=0 update=0 final=0 moved=19 out=ed66b2cbbec5b74d444ec214b830f29355fae9
+cbc-partial-blowfish create=0 update=0 final=-4303 moved=8 out=15cf11bf87e8e028
+equal-keys-3des create=0 update=0 final=0 moved=8 out=88cb99f5e3fb5edc
+weak-key-des create=0 update=0 final=0 moved=8 out=491e890de9ace932
+key-256-rc4 create=0 update=0 final=0 moved=16 out=8f3ae9dd0debd666680d0837e6e9b449
+key-512-rc4 create=0 update=0 final=0 moved=16 out=8f3ae9dd0debd666680d0837e6e9b449
+key-5-rc2 create=0 update=0 final=0 moved=8 out=442123855f823858
+key-128-rc2 create=0 update=0 final=0 moved=8 out=18b98d2e02bda9c4
+key-17-aes create=-4310

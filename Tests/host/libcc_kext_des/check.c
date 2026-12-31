@@ -367,22 +367,22 @@ static void test_cbc_cksum(void)
     unhex("0123456789abcdef", in);
     ccdes_init(&key, 8, raw);
 
-    ccdes_cbc_cksum(&key, in, 8, out);
+    ccdes_cbc_mac(&key, in, 8, out);
     expect("CBC-MAC one block", "56cc09e7cfdc4cef", out, 8);
 
     unhex("0123456789abcdeffedcba9876543210", in);
-    ccdes_cbc_cksum(&key, in, 16, out);
+    ccdes_cbc_mac(&key, in, 16, out);
     expect("CBC-MAC two blocks", "67fa7ac1e76356af", out, 8);
 
     memset(out, 0xff, sizeof(out));
-    expect_true("CBC-MAC rejects a zero length", ccdes_cbc_cksum(&key, in, 0, out) != 0);
+    expect_true("CBC-MAC rejects a zero length", ccdes_cbc_mac(&key, in, 0, out) != 0);
     {
         static const unsigned char zero[8] = {0};
         expect_true("CBC-MAC zeroes the output on error", memcmp(out, zero, 8) == 0);
     }
 
     memset(out, 0xff, sizeof(out));
-    expect_true("CBC-MAC rejects a partial block", ccdes_cbc_cksum(&key, in, 12, out) != 0);
+    expect_true("CBC-MAC rejects a partial block", ccdes_cbc_mac(&key, in, 12, out) != 0);
     {
         static const unsigned char zero[8] = {0};
         expect_true("CBC-MAC partial error zeroes the output", memcmp(out, zero, 8) == 0);
@@ -392,17 +392,17 @@ static void test_cbc_cksum(void)
     ccdes_init(&key, 24, raw);
 
     unhex("0123456789abcdef", in);
-    ccdes3_cbc_cksum(&key, in, 8, out);
+    ccdes3_cbc_mac(&key, in, 8, out);
     expect("3DES CBC-MAC one block", "f2afd84ee809e2b5", out, 8);
 
     unhex("0123456789abcdeffedcba9876543210", in);
-    ccdes3_cbc_cksum(&key, in, 16, out);
+    ccdes3_cbc_mac(&key, in, 16, out);
     expect("3DES CBC-MAC two blocks", "4323c84321bd5a51", out, 8);
 
     memset(out, 0xff, sizeof(out));
-    expect_true("3DES CBC-MAC rejects a zero length", ccdes3_cbc_cksum(&key, in, 0, out) != 0);
+    expect_true("3DES CBC-MAC rejects a zero length", ccdes3_cbc_mac(&key, in, 0, out) != 0);
     memset(out, 0xff, sizeof(out));
-    expect_true("3DES CBC-MAC rejects a partial block", ccdes3_cbc_cksum(&key, in, 15, out) != 0);
+    expect_true("3DES CBC-MAC rejects a partial block", ccdes3_cbc_mac(&key, in, 15, out) != 0);
 }
 
 int main(void)

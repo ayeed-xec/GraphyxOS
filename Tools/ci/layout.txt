@@ -129,6 +129,7 @@ comp  Libraries/libsystem_trace
 comp  Libraries/libsystem_trace-headers
 comp  Libraries/libcache
 comp  Libraries/libcommonCrypto
+comp  Libraries/libcommonCrypto-headers
 comp  Libraries/libcopyfile
 comp  Libraries/libmacho
 comp  Libraries/libmacho-headers

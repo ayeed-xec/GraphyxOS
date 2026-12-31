@@ -65,16 +65,16 @@ static void expect_true(const char *what, int condition)
 static void stream(const unsigned char *msg, size_t len, const size_t *cuts, size_t ncuts,
                    unsigned char *out)
 {
-    ccdigest_di_decl(ccripemd160_di(), ctx);
+    ccdigest_di_decl(&ccrmd160_di, ctx);
     size_t off = 0;
 
-    ccdigest_init(ccripemd160_di(), ctx);
+    ccdigest_init(&ccrmd160_di, ctx);
     for (size_t i = 0; i < ncuts; i++) {
-        ccdigest_update(ccripemd160_di(), ctx, cuts[i], msg + off);
+        ccdigest_update(&ccrmd160_di, ctx, cuts[i], msg + off);
         off += cuts[i];
     }
-    ccdigest_update(ccripemd160_di(), ctx, len - off, msg + off);
-    ccdigest_final(ccripemd160_di(), ctx, out);
+    ccdigest_update(&ccrmd160_di, ctx, len - off, msg + off);
+    ccdigest_final(&ccrmd160_di, ctx, out);
 }
 
 int main(void)
@@ -98,7 +98,7 @@ int main(void)
     unsigned char out[20];
 
     for (size_t i = 0; i < sizeof(examples) / sizeof(examples[0]); i++) {
-        ccdigest(ccripemd160_di(), strlen(examples[i].msg), examples[i].msg, out);
+        ccdigest(&ccrmd160_di, strlen(examples[i].msg), examples[i].msg, out);
         expect(examples[i].msg, examples[i].want, out, 20);
     }
 
@@ -111,7 +111,7 @@ int main(void)
             return 1;
         }
         memset(million, 'a', MILLION);
-        ccdigest(ccripemd160_di(), MILLION, million, out);
+        ccdigest(&ccrmd160_di, MILLION, million, out);
         expect("million-a", "52783243c1697bdbe16d37f97f68f08325dc1528", out, 20);
         stream(million, 130, cuts, 1, out);
         free(million);
@@ -125,7 +125,7 @@ int main(void)
         for (size_t i = 0; i < sizeof(msg); i++) {
             msg[i] = (unsigned char)('A' + (i % 26));
         }
-        ccdigest(ccripemd160_di(), sizeof(msg), msg, out);
+        ccdigest(&ccrmd160_di, sizeof(msg), msg, out);
         expect("130-byte one-shot", "9160cd120ea0da243c28fe498a7b6c0d53eaac08", out, 20);
         {
             unsigned char streamed[20];
@@ -137,15 +137,15 @@ int main(void)
     }
 
     {
-        ccdigest(ccripemd160_di(), 0, "", out);
+        ccdigest(&ccrmd160_di, 0, "", out);
         stream((const unsigned char *)"", 0, NULL, 0, out);
         expect("empty streaming", "9c1185a5c5e9fc54612808977ee8f548b2258d31", out, 20);
     }
 
-    expect_true("context fits ccdigest_di_decl", ccdigest_di_size(ccripemd160_di()) <= CCK_MAX_CTX);
-    expect_true("block size is 64", ccripemd160_di()->block_size == 64);
-    expect_true("output size is 20", ccripemd160_di()->output_size == 20);
-    expect_true("state size is 20", ccripemd160_di()->state_size == 20);
+    expect_true("context fits ccdigest_di_decl", ccdigest_di_size(&ccrmd160_di) <= CCK_MAX_CTX);
+    expect_true("block size is 64", ccrmd160_di.block_size == 64);
+    expect_true("output size is 20", ccrmd160_di.output_size == 20);
+    expect_true("state size is 20", ccrmd160_di.state_size == 20);
 
     if (passed + failed != EXPECTED_CHECKS) {
         fprintf(stderr, "  expected %d checks, ran %d\n", EXPECTED_CHECKS, passed + failed);

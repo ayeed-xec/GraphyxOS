@@ -29,7 +29,7 @@
 #ifndef _CORECRYPTO_CCSIGMA_H_
 #define _CORECRYPTO_CCSIGMA_H_
 
-#include <corecrypto/ccec.h>
+#include <corecrypto/ccp256.h>
 
 #define CCSIGMA_POINT_NBYTES CCEC_P256_POINT_NBYTES
 #define CCSIGMA_KEY_NBYTES 32

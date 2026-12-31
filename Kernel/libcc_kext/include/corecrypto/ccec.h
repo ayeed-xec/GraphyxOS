@@ -2,116 +2,114 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * NIST P-256 (secp256r1) key agreement and signatures.
+ * Keys, ECDSA and ECDH on the NIST curves P-192, P-224, P-256, P-384 and P-521
+ * (FIPS 186-5, SP 800-56A, SP 800-186).
  *
- * P-256 is the first curve in this `ccec` family. A private key is a 32-byte
- * big-endian scalar in [1, n-1]; a public key is the 64-byte concatenation of
- * the affine coordinates X || Y, each 32 bytes big-endian, with no SEC1 0x04
- * prefix. Every function returns 0 on success and -1 on any rejection: a
- * public key that does not decode to a point on y^2 = x^3 - 3x + b over GF(p),
- * a scalar out of range, or an r/s pair outside [1, n-1]. Nothing aborts.
+ * A key is a context of ccec_pub_ctx_size() or ccec_full_ctx_size() bytes, for
+ * a curve of ccec_ccn_size() bytes: the curve, x and y of the public point, and
+ * in a full one the private number after them, each of ccec_cp_n() limbs.
  *
- * ECDH returns the X coordinate of [d]Q, as NIST SP 800-56A and RFC 5114 use
- * it. ECDSA signing derives its nonce with RFC 6979 (HMAC-SHA256) from the
- * private key and the message hash; `nonce32` is optional extra input to that
- * derivation (RFC 6979 section 3.6), not the nonce itself. Pass NULL to get the
- * deterministic signature the RFC's test vectors specify.
- *
- * The implementation is src/ecc/p256.c and the base-point table beside it:
- * fixed-size limb arithmetic, no allocation, and fixed-window scalar
- * multiplications whose control flow does not depend on the scalar.
+ * Functions return CCERR_OK or an error. Lengths go in as the room there is and
+ * come back as what was written; when the room is too small they come back as
+ * what it takes, with CCERR_BUFFER_TOO_SMALL and nothing written.
  */
 
 #ifndef _CORECRYPTO_CCEC_H_
 #define _CORECRYPTO_CCEC_H_
 
 #include <corecrypto/cc.h>
+#include <corecrypto/cc_priv.h>
+#include <corecrypto/ccn.h>
+#include <corecrypto/ccrng.h>
 
-#define CCEC_P256_PUBKEY_NBYTES 64
-#define CCEC_P256_PRIVKEY_NBYTES 32
-#define CCEC_P256_HASH_NBYTES 32
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
-size_t ccec_p256_pubkey_nbytes(void);
-size_t ccec_p256_privkey_nbytes(void);
+typedef const struct ccec_cp *ccec_const_cp_t;
 
-/*
- * Derives a key pair from 32 caller-supplied random bytes. The bytes are
- * reduced modulo n (one conditional subtraction); the impossible zero scalar
- * is replaced by one. `pub` is written as X || Y.
- */
-int ccp256_keygen(unsigned char pub[CCEC_P256_PUBKEY_NBYTES],
-                  unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
-                  const unsigned char random32[CCEC_P256_PRIVKEY_NBYTES]);
+ccec_const_cp_t ccec_cp_192(void);
+ccec_const_cp_t ccec_cp_224(void);
+ccec_const_cp_t ccec_cp_256(void);
+ccec_const_cp_t ccec_cp_384(void);
+ccec_const_cp_t ccec_cp_521(void);
 
-/* out = X([priv]pub), 32 bytes big-endian. */
-int ccp256_ecdh(unsigned char out[CCEC_P256_HASH_NBYTES],
-                const unsigned char pub[CCEC_P256_PUBKEY_NBYTES],
-                const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES]);
+/* The curve of a size in bits, NULL for any other size. */
+ccec_const_cp_t ccec_get_cp(size_t nbits);
+bool ccec_keysize_is_supported(size_t nbits);
 
-/*
- * Signs the 32-byte message hash. `nonce32` may be NULL; when non-NULL its 32
- * bytes are additional data for the RFC 6979 nonce derivation.
- */
-int ccp256_ecdsa_sign(unsigned char r[CCEC_P256_HASH_NBYTES],
-                      unsigned char s[CCEC_P256_HASH_NBYTES],
-                      const unsigned char msg_hash32[CCEC_P256_HASH_NBYTES],
-                      const unsigned char priv[CCEC_P256_PRIVKEY_NBYTES],
-                      const unsigned char nonce32[CCEC_P256_PRIVKEY_NBYTES]);
+cc_size ccec_cp_n(ccec_const_cp_t cp);
+size_t ccec_cp_prime_bitlen(ccec_const_cp_t cp);
+size_t ccec_cp_order_bitlen(ccec_const_cp_t cp);
+size_t ccec_cp_prime_size(ccec_const_cp_t cp); /* bytes of a coordinate */
 
-/* Returns 0 only for a valid signature with 1 <= r,s < n. */
-int ccp256_ecdsa_verify(const unsigned char r[CCEC_P256_HASH_NBYTES],
-                        const unsigned char s[CCEC_P256_HASH_NBYTES],
-                        const unsigned char msg_hash32[CCEC_P256_HASH_NBYTES],
-                        const unsigned char pub[CCEC_P256_PUBKEY_NBYTES]);
+struct ccec_pub_ctx {
+    ccec_const_cp_t cp;
+    cc_unit xy[];
+};
+struct ccec_full_ctx {
+    ccec_const_cp_t cp;
+    cc_unit xy[]; /* and k */
+};
+typedef struct ccec_pub_ctx *ccec_pub_ctx_t;
+typedef struct ccec_full_ctx *ccec_full_ctx_t;
 
-/*
- * Full-point and scalar-field arithmetic, for the password-authenticated key
- * exchanges (ccspake, ccsae) and collaborative key generation (ccckg), which
- * need P + Q and [k]P as points and arithmetic modulo the group order rather
- * than ECDH's X coordinate alone.
- *
- * A point here is SEC1 uncompressed, 0x04 || X || Y, 65 bytes: the wire format
- * those protocols hash and transmit. Every point function returns 0 on success
- * and -1 when an input is not on the curve or a result is infinity; the scalar
- * functions take any 32 bytes, reduce them modulo n and are total over Z_n.
- */
-#define CCEC_P256_POINT_NBYTES 65
+#define ccec_ccn_size(_cp_) ccn_sizeof_n(ccec_cp_n(_cp_))
+#define ccec_pub_ctx_size(_size_) (sizeof(struct ccec_pub_ctx) + 2 * ccn_sizeof_size(_size_))
+#define ccec_full_ctx_size(_size_) (sizeof(struct ccec_full_ctx) + 3 * ccn_sizeof_size(_size_))
+#define ccec_pub_ctx_decl_cp(_cp_, _name_)                                                         \
+    cc_ctx_decl_vla(struct ccec_pub_ctx, ccec_pub_ctx_size(ccec_ccn_size(_cp_)), _name_)
+#define ccec_full_ctx_decl_cp(_cp_, _name_)                                                        \
+    cc_ctx_decl_vla(struct ccec_full_ctx, ccec_full_ctx_size(ccec_ccn_size(_cp_)), _name_)
 
-int ccp256_point_add(unsigned char out[CCEC_P256_POINT_NBYTES],
-                     const unsigned char a[CCEC_P256_POINT_NBYTES],
-                     const unsigned char b[CCEC_P256_POINT_NBYTES]);
+/* These take either context, as long as it has the field. */
+#define ccec_ctx_cp(_ctx_) ((_ctx_)->cp)
+#define ccec_ctx_n(_ctx_) ccec_cp_n(ccec_ctx_cp(_ctx_))
+#define ccec_ctx_x(_ctx_) ((_ctx_)->xy)
+#define ccec_ctx_y(_ctx_) ((_ctx_)->xy + ccec_ctx_n(_ctx_))
+#define ccec_ctx_k(_full_) ((_full_)->xy + 2 * ccec_ctx_n(_full_))
+#define ccec_ctx_public(_full_) ((ccec_pub_ctx_t)(void *)(_full_))
 
-/* out = -a, the point with the same X and Y negated modulo p. */
-int ccp256_point_neg(unsigned char out[CCEC_P256_POINT_NBYTES],
-                     const unsigned char a[CCEC_P256_POINT_NBYTES]);
+static inline void ccec_ctx_init(ccec_const_cp_t cp, ccec_pub_ctx_t key)
+{
+    key->cp = cp;
+}
 
-/* out = [k]p, and out = [k]G for the base point. */
-int ccp256_point_mul(unsigned char out[CCEC_P256_POINT_NBYTES],
-                     const unsigned char k[CCEC_P256_PRIVKEY_NBYTES],
-                     const unsigned char p[CCEC_P256_POINT_NBYTES]);
-int ccp256_point_mul_base(unsigned char out[CCEC_P256_POINT_NBYTES],
-                          const unsigned char k[CCEC_P256_PRIVKEY_NBYTES]);
-
-/* 0 when the 65 bytes decode to a point on the curve. */
-int ccp256_point_valid(const unsigned char p[CCEC_P256_POINT_NBYTES]);
-
-int ccp256_scalar_add(unsigned char out[32], const unsigned char a[32], const unsigned char b[32]);
-int ccp256_scalar_sub(unsigned char out[32], const unsigned char a[32], const unsigned char b[32]);
-int ccp256_scalar_mul(unsigned char out[32], const unsigned char a[32], const unsigned char b[32]);
-
-/* out = a^-1 mod n; -1 for a zero scalar. */
-int ccp256_scalar_inv(unsigned char out[32], const unsigned char a[32]);
-
-/* out = in mod n, for any 32 bytes. */
-void ccp256_scalar_reduce(unsigned char out[32], const unsigned char in[32]);
+/* A new key pair (FIPS 186-5 A.2.2). One that cannot be made leaves no private
+   number behind. */
+int ccec_generate_key(ccec_const_cp_t cp, struct ccrng_state *rng, ccec_full_ctx_t key);
 
 /*
- * The point with the given X coordinate and Y parity: RFC 7664's hunting and
- * pecking needs "is x^3 + ax + b a square, and which root". Returns -1 when X
- * is not below p or the right-hand side is not a quadratic residue, so the
- * caller can move to the next candidate.
+ * The numbers of a key, big-endian and as long as the curve's coordinates.
+ * *nbits is the size of the curve.
  */
-int ccp256_point_from_x(unsigned char out[CCEC_P256_POINT_NBYTES],
-                        const unsigned char x[CCEC_P256_PRIVKEY_NBYTES], int y_lsb);
+int ccec_get_pubkey_components(ccec_pub_ctx_t key, size_t *nbits, uint8_t *x, size_t *x_len,
+                               uint8_t *y, size_t *y_len);
+int ccec_get_fullkey_components(ccec_full_ctx_t key, size_t *nbits, uint8_t *x, size_t *x_len,
+                                uint8_t *y, size_t *y_len, uint8_t *k, size_t *k_len);
+
+/* A public key from its coordinates, of any length. A point that is not on the
+   curve is refused, here and in the imports below. */
+int ccec_make_pub(size_t nbits, size_t x_len, const uint8_t *x, size_t y_len, const uint8_t *y,
+                  ccec_pub_ctx_t key);
+
+/*
+ * A signature of a digest, as DER (RFC 3279 section 2.2.3). A digest longer
+ * than the curve's order counts with its leftmost bits. The nonce comes from
+ * the key and the digest (RFC 6979) with bytes of rng mixed in.
+ */
+size_t ccec_sign_max_size(ccec_const_cp_t cp);
+int ccec_sign(ccec_full_ctx_t key, size_t digest_len, const uint8_t *digest, size_t *sig_len,
+              uint8_t *sig, struct ccrng_state *rng);
+
+/* *valid is the answer. CCERR_OK means that sig was a signature at all, a good
+   one or not; an error always comes with false. */
+int ccec_verify(ccec_pub_ctx_t key, size_t digest_len, const uint8_t *digest, size_t sig_len,
+                const uint8_t *sig, bool *valid);
+
+/* ECDH: the x coordinate, as long as the curve's coordinates. No randomness is
+   needed: the work is the same for every key. */
+int ccecdh_compute_shared_secret(ccec_full_ctx_t private_key, ccec_pub_ctx_t public_key,
+                                 size_t *out_len, uint8_t *out, struct ccrng_state *rng);
 
 #endif /* _CORECRYPTO_CCEC_H_ */

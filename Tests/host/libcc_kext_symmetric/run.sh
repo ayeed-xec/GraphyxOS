@@ -126,6 +126,9 @@ cross=""
 if [ "$(uname -m)" = x86_64 ]; then
 	cross=$(first -static "${CC_AARCH64:-aarch64-linux-gnu-gcc}")
 	qemu=${QEMU_AARCH64:-qemu-aarch64}
+	# Not plain max: QEMU 8.2.10 with 2048-bit SVE gives wrong AES from the portable
+	# code, at some addresses only. Nothing here uses SVE.
+	qemu_cpu=max,sve=off,sme=off
 	command -v "$qemu" >/dev/null 2>&1 || cross=""
 	[ -n "$cross" ] || skip "arm64: no cross compiler or qemu"
 fi
@@ -151,8 +154,8 @@ if [ -n "$msan" ]; then
 fi
 if [ -n "$cross" ]; then
 	build arm64 "$cross" -O2 -static
-	lane "arm64 under qemu" arm64 "$qemu" -cpu max
-	lane "arm64 under qemu, CC_NO_ACCEL=1" arm64 env CC_NO_ACCEL=1 "$qemu" -cpu max
+	lane "arm64 under qemu" arm64 "$qemu" -cpu "$qemu_cpu"
+	lane "arm64 under qemu, CC_NO_ACCEL=1" arm64 env CC_NO_ACCEL=1 "$qemu" -cpu "$qemu_cpu"
 fi
 
 # count <log> <pattern>: the number in the line that says all passed, or nothing.

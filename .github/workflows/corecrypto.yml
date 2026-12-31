@@ -24,6 +24,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -59,6 +61,8 @@ on:
       - "Manifests/libcorecrypto/**"
       - "Manifests/libcc_kext/**"
       - "Tests/host/libcc_kext*/**"
+      - "Manifests/libcommonCrypto/**"
+      - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
@@ -304,7 +308,8 @@ jobs:
                 "$PWD/.scratch/bench/$side-build/bench" >".scratch/bench/$side-$run.log"
             done
           done
-          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new
+          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
+            .scratch/bench/old-build/bench .scratch/bench/new-build/bench
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'

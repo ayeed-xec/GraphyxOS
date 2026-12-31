@@ -82,7 +82,7 @@ static const struct table_bindings {
     .random_uniform = random_uniform,
     .random_kmem_ctx_size = random_kmem_ctx_size,
     .random_kmem_init = random_kmem_init,
-    .ccrng = ccrng_get_fn,
+    .ccrng = ccrng,
 };
 
 static unsigned hexval(char c)
@@ -394,7 +394,7 @@ static void test_drbg(void)
     size_t i;
 
     /* Nothing is seeded yet: the failure path must report, not assert. */
-    rng = ccrng_get_fn(&error);
+    rng = ccrng(&error);
     CHECK(rng == NULL);
     CHECK(error == -1);
 
@@ -415,7 +415,7 @@ static void test_drbg(void)
      * independently (Python, over the openssl AES oracle) from entropy 00..1f. */
     CHECK(ccrng_seed(sizeof(entropy), entropy, 0, NULL, 0, NULL) == 0);
     error = 123;
-    rng = ccrng_get_fn(&error);
+    rng = ccrng(&error);
     CHECK(rng != NULL);
     CHECK(error == 0);
     memset(out, 0, sizeof(out));
@@ -424,7 +424,7 @@ static void test_drbg(void)
 
     /* Re-seeding with the same input reproduces the stream. */
     CHECK(ccrng_seed(sizeof(entropy), entropy, 0, NULL, 0, NULL) == 0);
-    rng = ccrng_get_fn(&error);
+    rng = ccrng(&error);
     CHECK(rng != NULL);
     memset(out, 0, sizeof(out));
     CHECK(ccrng_generate(rng, sizeof(out), out) == 0);
@@ -473,7 +473,7 @@ int main(void)
     CHECK(bindings.random_uniform == random_uniform);
     CHECK(bindings.random_kmem_ctx_size == random_kmem_ctx_size);
     CHECK(bindings.random_kmem_init == random_kmem_init);
-    CHECK(bindings.ccrng == ccrng_get_fn);
+    CHECK(bindings.ccrng == ccrng);
 
     test_mode_sizes();
     test_digests();
