@@ -216,7 +216,7 @@ was deleted takes a new one at once.
   is written, and if there are none, the pager reports the error to `msync` and `fsync`.
 - **Compressed files** are decompressed when they are opened for writing (I.4), a few MiB at a
   time, so that others get at the volume in between. Setting one of the two attributes that such a
-  file is made of decompresses it as well, as Apple's published HFS does; `macos.sh` asks macOS.
+  file is made of decompresses it as well, as macOS does (probes Q.5).
 
 ## 8. What the calls promise
 

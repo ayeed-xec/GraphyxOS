@@ -749,6 +749,7 @@ static void check_attributes(void)
 {
     static const char name[] = VOLUME "/attributes";
     long when[4] = {1000000000, 250000, 1000000001, 500000};
+    long later[4] = {1000000002, 0, 1000000001, 500000};
     long fd;
     long got;
 
@@ -765,6 +766,13 @@ static void check_attributes(void)
     check("the time of the last write", st.modify.seconds, 1000000001);
     check("to the microsecond", st.modify.nanoseconds, 500000000);
     check("it was made no later than that", st.birth.seconds, 1000000001);
+    check("a read", check_file(name, 20, 1000), 0);
+    get_status(name);
+    check("moves a time that is older than the write", st.access.seconds > 1000000002, 1);
+    check("utimes again", call2(SYS_utimes, name, later), 0);
+    check("another read", check_file(name, 20, 1000), 0);
+    get_status(name);
+    check("leaves a later one, however old", st.access.seconds, 1000000002);
     check("chflags uchg", call2(SYS_chflags, name, (void *)UF_IMMUTABLE), 0);
     check("a file that must not change", open_file(name, O_RDWR), -NOTPERMITTED);
     check("nor go", call1(SYS_unlink, name), -NOTPERMITTED);

@@ -475,28 +475,24 @@ void apfs_node_modified(struct apfs_node *node)
 }
 
 /*
- * The access time is kept as mount(8) allows: it moves when the file was changed since it was last
- * read, or a day has passed, unless the mount wants every access in it. When macOS does is not
- * known (ADR-223).
+ * The access time moves when it is older than the last write, unless the mount wants every access
+ * in it. How old it is says nothing, nor does a change of anything but the contents (probes Q.5).
  */
 void apfs_node_accessed(struct apfs_node *node)
 {
     struct apfs_mounted *m = node->mounted;
     struct apfs_file_change change = {.set = APFS_SET_ACCESS_TIME, .access_time = apfs_now()};
     const uint64_t flags = vfs_flags(m->mp);
-    uint64_t last;
+    bool wanted;
     int rc;
 
     if (m->writer == NULL || atomic_load(&m->stopped) || (flags & (MNT_NOATIME | MNT_RDONLY)) != 0)
         return;
     lck_mtx_lock(node->leaf);
-    last = node->info.access_time;
-    if ((flags & MNT_STRICTATIME) == 0 && last > node->info.mod_time &&
-        last > node->info.change_time && change.access_time - last < 86400ull * NSEC_PER_SEC) {
-        lck_mtx_unlock(node->leaf);
-        return;
-    }
+    wanted = (flags & MNT_STRICTATIME) != 0 || node->info.access_time < node->info.mod_time;
     lck_mtx_unlock(node->leaf);
+    if (!wanted)
+        return;
     if (!vnode_isdir(node->vp)) {
         apfs_node_pend(node, &change);
         return;

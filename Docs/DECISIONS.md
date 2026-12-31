@@ -5357,8 +5357,8 @@ them.
   `CSR_ALLOW_UNAUTHENTICATED_ROOT`, as `csrutil authenticated-root disable` sets it on a Mac. The
   loader hands that over in `/chosen/asmb` as `lp-sip1`: 0, unless the boot arguments have
   `authenticated-root=0`.
-- When access times are written is not known of macOS. Ours are written when the last one is older
-  than the last change of the file, or older than a day.
+- The time of the last read moves when it is older than that of the last write, as Apple's reference
+  says and macOS does (probes Q.5), and at every read with `strictatime`.
 - A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).
 - A full node gives its last record to its right neighbour, and to a new node only when that is
   full too (probes E.1). A new node each time left folders with one record in most leaves. Without a

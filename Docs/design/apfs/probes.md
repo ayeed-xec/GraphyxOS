@@ -1765,3 +1765,19 @@ for 8, a record of the pool queue for 8. That gives every row here and in B.7.
   exits 64. What those six need is open; ours refuses them with 69.
 - `newfs_apfs -A` on a container that is attached as a disk image fails with `unable to format volume
   inside /dev/disk6: Result too large` and 73.
+
+### Q.5 What macOS says to our kernel's volumes, and two of its rules
+
+`Tests/boot/apfswrite/macos.sh` in CI on **macOS 15.8.3**, run once. *high* for the verdicts,
+*medium* for the rules.
+
+- `fsck_apfs -n` exits 0 without a warning for the eight volumes that our kernel wrote: the root and
+  the data volume, x86_64 and arm64, after the first start and after the power cut. macOS mounts the
+  data volumes with the contents, holes, owners, flags, times and attributes that were written.
+- **The time of the last read** moves when it is older than that of the last write, for a file and a
+  folder. A file with a later one kept it, though it was from 2020 and the change time was new, and
+  so did one of 25 hours ago. A second read moved nothing. Two equal times were not tried; Apple's
+  reference says "older".
+- **Setting `com.apple.ResourceFork` or `com.apple.decmpfs` on a compressed file** succeeds and
+  decompresses it: the flag 0x20 is gone, the contents are the same, and the only attribute is then
+  the one that was set.
