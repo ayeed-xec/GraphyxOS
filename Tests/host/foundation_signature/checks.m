@@ -344,5 +344,83 @@ int main(void)
     debug_case("v@:{a=dd}");
     debug_case("^v@:");
     debug_case("v@:t");
+
+    /* arm64 frame layout: stack arguments, aggregates, pointers and indirect values. */
+    debug_case("v@:qqqqqqqqqq");
+    debug_case("v@:dddddddddd");
+    debug_case("v@:iiiiiiiiii");
+    debug_case("v@:ccccccccc");
+    debug_case("v@:fffffffff");
+    debug_case("v@:{T=qqqq}");
+    debug_case("v@:{L=qqqqq}");
+    debug_case("v@:{C=cic}");
+    debug_case("v@:{N={C=ci}[2{D=ds}]}");
+    debug_case("v@:{R={S=qd}q}");
+    debug_case("{T=qqqq}@:");
+    debug_case("{T=qqqq}i@:");
+    debug_case("{L=qqqqq}@:");
+    debug_case("{a=dd}@:");
+    debug_case("{a=fff}@:");
+    debug_case("{a=dddd}@:");
+    debug_case("{a=ddd}i@:");
+    debug_case("{F=ffff}@:");
+    debug_case("{F=fffff}@:");
+    debug_case("{R={O=dd}{S=dd}}@:");
+    debug_case("t@:");
+    debug_case("D@:");
+    debug_case("v@:^v");
+    debug_case("v@:r^v");
+    debug_case("v@:i^v");
+    debug_case("v@:o^@");
+    debug_case("v@:^[4i]");
+    debug_case("v@:^^{T=ii}");
+    debug_case("v@:^{N={C=ci}[2{D=ds}]}");
+    debug_case("v@:^{A=[2i]}");
+    debug_case("v@:r{T=qqqq}");
+    debug_case("v@:o{T=qqqq}");
+    debug_case("v@:N{T=qqqq}");
+    debug_case("v@:r{P=ii}");
+    debug_case("v@:iiiiiiii{T=qqqq}");
+    debug_case("v@:iiiiiiii^v");
+    debug_case("v@:{A=[2i]}");
+    debug_case("v@:{A=[2{T=ii}]}");
+    debug_case("v@:{A=[2q]}i");
+    debug_case("v@:i{A=[2q]}");
+    debug_case("v@:{F=fffff}");
+    debug_case("v@:{a=ddddd}");
+    debug_case("v@:dddddddd{a=dd}");
+    debug_case("v@:ddddddd{a=ddd}");
+    debug_case("v@:{a=ddd}");
+    debug_case("v@:dd{a=ddd}");
+    debug_case("v@:{}");
+    debug_case("v@:{E=}");
+    debug_case("{E=}@:i");
+    debug_case("v@:{B=b3b5}");
+    debug_case("v@:{Z={E=}}");
+    debug_case("v@:r{T=ii}");
+    debug_case("v@:@?");
+    debug_case("v@:fD");
+
+#ifdef OURS
+    {
+        /* Deliberate difference from macOS: a homogeneous float aggregate that does not fit
+           in the eight vector registers goes on the stack (AAPCS64). macOS places it past
+           the end of the save area instead. Print a line only when our frame is wrong. */
+        struct {
+            const char *types;
+            unsigned long frame;
+        } const spill[] = {
+            {"v@:dddddd{a=ddd}", 248},
+            {"v@:dddddd{F=fff}", 240},
+            {"v@:dddddd{F=ffff}", 240},
+        };
+        for (size_t i = 0; i < sizeof(spill) / sizeof(spill[0]); i++) {
+            NSMethodSignature *const s = [NSMethodSignature signatureWithObjCTypes:spill[i].types];
+            if ([s frameLength] != spill[i].frame)
+                printf("ours-spill %s: frame %lu, expected %lu\n", spill[i].types,
+                       (unsigned long)[s frameLength], spill[i].frame);
+        }
+    }
+#endif
     return 0;
 }

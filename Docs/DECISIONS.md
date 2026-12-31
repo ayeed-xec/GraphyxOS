@@ -9977,9 +9977,16 @@ run loop timer does not guarantee).
   (`NSGetSizeAndAlignment(): ...` and `+[NSMethodSignature signatureWithObjCTypes:]: ...`)
   and their text match the probe.
 
-*Consequences.* 216 cases (types, errors, frame lengths, equality, hashing, index bounds,
-debugDescription) match Apple in one process (`Tests/host/foundation_signature`). The
-x86_64 frame layout is not provided (not verified on x86_64).
+*Consequences.* 270 cases (types, errors, frame lengths, equality, hashing, index bounds,
+debugDescription for stack spills, homogeneous aggregates, byref and pointer values) match
+Apple in one process (`Tests/host/foundation_signature`). One deliberate difference: macOS
+(probe R66 follow-up) still places a homogeneous float aggregate in vector slots past the
+eighth register when six vector registers are used and the aggregate has 3 or 4 members
+(`v@:dddddd{a=ddd}` at offset 176 + 48 with frame size 224), so a real callee reads
+garbage; we spill it to the stack per AAPCS64 (frame 248) and the suite asserts that frame
+length under `OURS`. Each placement is also exposed as `struct ns_sig_arg` through
+`NSMethodSignaturePrivate.h` for `NSInvocation`. The x86_64 frame layout is not provided
+(not verified on x86_64).
 
 *Alternatives considered.* Reusing `TypeEncoding.c` for layout (it accepts unions and
 rejects bitfields inside structs, while macOS does the opposite in this API, and it does

@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+#include "NSMethodSignaturePrivate.h"
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -45,13 +46,9 @@ struct sig_type {
     size_t nfields;
     int hfa;
     char hfa_base;
-};
-
-struct sig_place {
-    long offset;
-    long size;
-    long adjust;
-    bool on_stack;
+    bool has_bitfield;
+    struct sig_type *element;
+    size_t count;
 };
 
 struct sig_data {
@@ -60,7 +57,8 @@ struct sig_data {
     size_t count;
     size_t frame;
     bool oneway;
-    struct sig_place ret_place;
+    struct ns_sig_arg ret_info;
+    struct ns_sig_arg *arg_infos;
 };
 
 struct sig_parser {
@@ -260,7 +258,7 @@ static bool scalar_lookup(char code, struct sig_type *out)
 static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_level);
 
 /* The text after a pointer: it may be an unknown type (`^?`) or a union, which have no size. */
-static void parse_pointee(struct sig_parser *ps)
+static void parse_pointee(struct sig_parser *ps, struct sig_type *out)
 {
     struct sig_type inner;
 
@@ -286,17 +284,14 @@ static void parse_pointee(struct sig_parser *ps)
         raise_size_malformed(start, "union");
     }
     parse_type(ps, &inner, false);
-    free(inner.text);
-    free(inner.key);
-    free(inner.class_name);
-    for (size_t i = 0; i < inner.nfields; i++) {
-        free(inner.fields[i]->text);
-        free(inner.fields[i]->key);
-        free(inner.fields[i]->class_name);
-        free(inner.fields[i]);
-    }
-    free(inner.fields);
-    free(inner.field_offsets);
+    out->fields = calloc(1, sizeof(*out->fields));
+    out->field_offsets = calloc(1, sizeof(*out->field_offsets));
+    out->fields[0] = malloc(sizeof(struct sig_type));
+    if (out->fields == NULL || out->field_offsets == NULL || out->fields[0] == NULL)
+        abort();
+    *out->fields[0] = inner;
+    out->field_offsets[0] = 0;
+    out->nfields = 1;
 }
 
 static void parse_object(struct sig_parser *ps, struct sig_type *out, const char *start)
@@ -491,6 +486,20 @@ static bool tolerant_struct_layout(const char *p, const char *end, size_t *out_s
     return true;
 }
 
+/* A struct or array text as macOS keeps it: the qualifiers in front of the type stay part
+   of its encoding. */
+static char *sig_text_with_mods(const struct sig_type *type, const char *text)
+{
+    const size_t length = strlen(text);
+    char *const full = malloc(type->nmods + length + 1);
+
+    if (full == NULL)
+        abort();
+    memcpy(full, type->mods, type->nmods);
+    memcpy(full + type->nmods, text, length + 1);
+    return full;
+}
+
 static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char *start)
 {
     const char *name_start;
@@ -535,8 +544,8 @@ static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char
         size_t align = 1;
         (void)tolerant_struct_layout(name_start, ps->p, &size, &align);
         ps->p++;
-        out->text = strdup("{}");
-        out->key = strdup("{}");
+        out->text = sig_text_with_mods(out, "{}");
+        out->key = strdup(out->text);
         out->size = size;
         out->align = align;
         out->kind = SIG_STRUCT;
@@ -588,6 +597,8 @@ static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char
         if (field == NULL)
             abort();
         parse_type(ps, field, false);
+        if (field->has_bitfield)
+            bitfield = true;
         struct sig_type **const grown = realloc(fields, (nfields + 1) * sizeof(*fields));
         if (grown == NULL)
             abort();
@@ -627,6 +638,7 @@ static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char
     out->kind = SIG_STRUCT;
     out->code = '{';
     out->incomplete = false;
+    out->has_bitfield = bitfield || broken;
     (void)values;
 
     struct sig_buf text = {0};
@@ -638,7 +650,8 @@ static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char
             sig_buf_add(&text, fields[i]->text);
     }
     sig_buf_addc(&text, '}');
-    out->text = text.text;
+    out->text = sig_text_with_mods(out, text.text);
+    free(text.text);
     out->key = strdup(out->text);
     if (out->key == NULL)
         abort();
@@ -737,17 +750,11 @@ static void parse_array(struct sig_parser *ps, struct sig_type *out, const char 
     out->kind = SIG_ARRAY;
     out->regs = 0;
     out->spill = 0;
-    free(element.text);
-    free(element.key);
-    free(element.class_name);
-    for (size_t i = 0; i < element.nfields; i++) {
-        free(element.fields[i]->text);
-        free(element.fields[i]->key);
-        free(element.fields[i]->class_name);
-        free(element.fields[i]);
-    }
-    free(element.fields);
-    free(element.field_offsets);
+    out->element = malloc(sizeof(element));
+    if (out->element == NULL)
+        abort();
+    *out->element = element;
+    out->count = count;
 }
 
 static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_level)
@@ -771,7 +778,7 @@ static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_lev
         ps->p++;
         if (*ps->p == '\0')
             raise_top_unsupported(caret, '^');
-        parse_pointee(ps);
+        parse_pointee(ps, out);
         out->text = strndup(start, (size_t)(ps->p - start));
         out->key = strdup(out->text);
         if (out->text == NULL || out->key == NULL)
@@ -839,6 +846,10 @@ static void free_type(struct sig_type *type)
     }
     free(type->fields);
     free(type->field_offsets);
+    if (type->element != NULL) {
+        free_type(type->element);
+        free(type->element);
+    }
     memset(type, 0, sizeof(*type));
 }
 
@@ -848,6 +859,7 @@ static void free_data(struct sig_data *data)
     for (size_t i = 0; i < data->count; i++)
         free_type(&data->args[i]);
     free(data->args);
+    free(data->arg_infos);
     free(data);
 }
 
@@ -878,69 +890,152 @@ static size_t align_up(size_t value, size_t alignment)
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
-static struct sig_place place_argument(const struct sig_type *type, int *gpr, int *fpr,
-                                       size_t *stack)
-{
-    struct sig_place place = {0, 0, 0, false};
+/* The frame macOS lays out: x0-x7 at 0..56, the struct return pointer x8 at 64, q0-q7 at
+   80..192, and stack arguments from the first 16-byte boundary after that, 224. */
+#define SIG_STACK_BASE 224
 
+static struct ns_sig_place zero_place(void)
+{
+    struct ns_sig_place place;
+
+    memset(&place, 0, sizeof(place));
+    place.slot = NS_SIG_SLOT_NONE;
+    return place;
+}
+
+/* The stack alignment of a value of this type, capped at 16 bytes. */
+static size_t stack_alignment(const struct sig_type *type)
+{
+    if (type->align > 16)
+        return 16;
+    return type->align < 1 ? 1 : type->align;
+}
+
+static struct ns_sig_place place_stack(const struct sig_type *type, size_t *stack)
+{
+    struct ns_sig_place place = zero_place();
+
+    *stack = align_up(*stack, stack_alignment(type));
+    place.slot = NS_SIG_SLOT_STACK;
+    place.offset = SIG_STACK_BASE + (long)*stack;
+    place.size = (long)type->size;
+    *stack += type->size;
+    return place;
+}
+
+/* An aggregate that does not fit in registers is passed as a pointer to a copy. */
+static bool type_is_byref(const struct sig_type *type)
+{
+    return type->kind == SIG_STRUCT && type->size > 16;
+}
+
+/* An aggregate of one kind of floating value: float or double members, up to four of them. */
+static bool type_is_hfa(const struct sig_type *type)
+{
+    return type->kind == SIG_FPR && type->code == '{' && type->hfa > 0;
+}
+
+static struct ns_sig_place place_argument(const struct sig_type *type, int *gpr, int *fpr,
+                                          size_t *stack, bool *indirect)
+{
+    struct ns_sig_place place = zero_place();
+
+    *indirect = false;
     if (type->kind == SIG_VOID || type->kind == SIG_ARRAY)
         return place;
+    if (type->kind == SIG_STRUCT && type->size == 0) {
+        /* An empty, bitfield-only or incomplete struct takes a zero-size floating slot. */
+        place.slot = NS_SIG_SLOT_FPR;
+        place.offset = 80 + (long)*fpr * 16;
+        return place;
+    }
+    if (type_is_byref(type)) {
+        *indirect = true;
+        if (*gpr + 1 <= 8) {
+            place.slot = NS_SIG_SLOT_GPR;
+            place.offset = *gpr * 8;
+            place.size = 8;
+            *gpr += 1;
+        }
+        else {
+            *stack = align_up(*stack, stack_alignment(type));
+            place.slot = NS_SIG_SLOT_STACK;
+            place.offset = SIG_STACK_BASE + (long)*stack;
+            place.size = 8;
+            *stack += 8;
+        }
+        place.indirect = true;
+        return place;
+    }
     if (type->kind == SIG_FPR) {
+        /* Floating scalars and homogeneous float aggregates, unless the eight vector
+           registers cannot hold them all; then the value goes on the stack in memory order
+           (AAPCS64; macOS allows one aggregate past the eighth register, which a callee
+           built to the ABI never reads). */
         if (*fpr + type->regs <= 8) {
-            place.offset = 80 + *fpr * 16;
-            place.size = type->regs * 16;
-            place.adjust = (type->regs == 1 && type->hfa == 0) ? (long)type->size - place.size : 0;
+            place.slot = NS_SIG_SLOT_FPR;
+            place.offset = 80 + (long)*fpr * 16;
+            place.size = (long)type->regs * 16;
+            place.adjust = type->hfa == 0 ? (long)type->size - place.size : 0;
             *fpr += type->regs;
         }
         else {
-            *stack = align_up(*stack, type->align > 8 ? 8 : type->align);
-            place.on_stack = true;
-            place.offset = 64 + (long)*stack;
-            place.size = (long)type->size;
-            *stack += type->size;
+            place = place_stack(type, stack);
         }
         return place;
     }
     /* Integer class: scalars, pointers and non-homogeneous structs. */
-    if (*gpr + type->regs <= 8) {
-        place.offset = *gpr * 8;
-        if (type->kind == SIG_STRUCT) {
-            place.size = type->regs * 8;
-            if (type->size > 16)
-                place.size = 8;
-        }
-        else {
-            place.size = type->regs * 8;
-            place.adjust = (long)type->size - place.size;
-        }
+    if (type->regs > 0 && *gpr + type->regs <= 8) {
+        place.slot = NS_SIG_SLOT_GPR;
+        place.offset = (long)*gpr * 8;
+        place.size = (long)type->regs * 8;
+        place.adjust = (long)type->size - place.size;
         *gpr += type->regs;
     }
     else {
-        size_t alignment = type->align > 8 ? 8 : type->align;
-        *stack = align_up(*stack, alignment);
-        place.on_stack = true;
-        place.offset = 64 + (long)*stack;
-        place.size = (long)(type->kind == SIG_STRUCT ? type->spill : type->size);
-        *stack += (size_t)place.size;
+        place = place_stack(type, stack);
     }
     return place;
 }
 
-static struct sig_place place_return(const struct sig_type *type)
+static struct ns_sig_place place_return(const struct sig_type *type, bool *indirect)
 {
-    struct sig_place place = {0, 0, 0, false};
-    static int zero = 0;
-    static size_t zero_stack = 0;
-    int gpr = zero;
-    int fpr = zero;
-    size_t stack = zero_stack;
+    struct ns_sig_place place = zero_place();
 
+    *indirect = false;
     if (type->kind == SIG_VOID || type->kind == SIG_ARRAY)
         return place;
-    place = place_argument(type, &gpr, &fpr, &stack);
-    if (place.on_stack) {
-        place.on_stack = false;
-        place.offset = 0;
+    if (type->kind == SIG_STRUCT && type->size == 0) {
+        place.slot = NS_SIG_SLOT_FPR;
+        place.offset = 80;
+        return place;
+    }
+    if (type_is_byref(type)) {
+        /* Written through the caller's buffer in x8. */
+        *indirect = true;
+        place.indirect = true;
+        return place;
+    }
+    if (type->kind == SIG_FPR) {
+        place.slot = NS_SIG_SLOT_FPR;
+        place.offset = 80;
+        if (type->hfa > 0) {
+            place.size = (long)type->hfa * 16;
+        }
+        else {
+            place.size = (long)type->regs * 16;
+            place.adjust = (long)type->size - place.size;
+        }
+        return place;
+    }
+    place.slot = NS_SIG_SLOT_GPR;
+    place.offset = 0;
+    if (type->kind == SIG_STRUCT) {
+        place.size = (long)type->size;
+    }
+    else {
+        place.size = 8;
+        place.adjust = (long)type->size - 8;
     }
     return place;
 }
@@ -954,6 +1049,8 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     struct sig_data *_data;
 }
 - (instancetype)_initWithData:(struct sig_data *)data;
+- (const struct ns_sig_arg *)_returnInfo;
+- (const struct ns_sig_arg *)_argumentInfoAtIndex:(unsigned long)index;
 @end
 
 @implementation NSMethodSignature
@@ -1030,12 +1127,45 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     int gpr = 0;
     int fpr = 0;
     size_t stack = 0;
-    data->ret_place = place_return(&data->ret);
-    for (size_t i = 0; i < data->count; i++) {
-        /* frameLength is computed in a pass below; placement only orders the register use. */
-        (void)place_argument(&data->args[i], &gpr, &fpr, &stack);
+    bool indirect = false;
+
+    memset(&data->ret_info, 0, sizeof(data->ret_info));
+    data->ret_info.place = place_return(&data->ret, &indirect);
+    data->ret_info.size = data->ret.size;
+    data->ret_info.code = data->ret.code;
+    data->ret_info.object = data->ret.code == '@';
+    data->ret_info.block = data->ret.code == '@' && data->ret.is_block;
+    data->ret_info.cstring = data->ret.code == '*';
+    data->ret_info.hfa = type_is_hfa(&data->ret);
+    if (data->ret_info.hfa) {
+        data->ret_info.units = (unsigned short)data->ret.hfa;
+        data->ret_info.unit_size = data->ret.hfa_base == 'f' ? 4 : 8;
     }
-    data->frame = data->count == 0 ? 0 : 224 + align_up(stack, 8);
+    data->ret_info.unknown = data->ret.code == '{' && data->ret.size == 0;
+    if (data->count > 0) {
+        data->arg_infos = calloc(data->count, sizeof(*data->arg_infos));
+        if (data->arg_infos == NULL)
+            abort();
+    }
+    for (size_t i = 0; i < data->count; i++) {
+        struct sig_type *const arg = &data->args[i];
+        struct ns_sig_arg *const info = &data->arg_infos[i];
+
+        info->place = place_argument(arg, &gpr, &fpr, &stack, &indirect);
+        info->size = arg->size;
+        info->code = arg->code;
+        info->object = arg->code == '@';
+        info->block = arg->code == '@' && arg->is_block;
+        info->cstring = arg->code == '*';
+        /* An aggregate on the stack is ordinary memory, not vector slots. */
+        info->hfa = type_is_hfa(arg) && info->place.slot == NS_SIG_SLOT_FPR;
+        if (info->hfa) {
+            info->units = (unsigned short)arg->hfa;
+            info->unit_size = arg->hfa_base == 'f' ? 4 : 8;
+        }
+        info->unknown = arg->code == '{' && arg->size == 0;
+    }
+    data->frame = data->count == 0 ? 0 : SIG_STACK_BASE + align_up(stack, 8);
 
     NSMethodSignature *const signature = [[NSMethodSignature alloc] _initWithData:data];
     if (key != nil) {
@@ -1123,111 +1253,252 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     return [NSString stringWithFormat:@"<NSMethodSignature: %p>", (void *)self];
 }
 
-/* Whether a placement belongs to a value in a register slot (frame size larger than the bytes
-   the value uses), for scalars. */
-- (void)_appendType:(const struct sig_type *)type
-              place:(struct sig_place)place
-       memoryOffset:(size_t)memoryOffset
-              frame:(long)frameOffset
-             indent:(size_t)indent
-                 to:(NSMutableString *)text
+- (const struct ns_sig_arg *)_returnInfo
 {
-    NSString *const pad = [@"" stringByPaddingToLength:indent withString:@" " startingAtIndex:0];
+    return &_data->ret_info;
+}
+
+- (const struct ns_sig_arg *)_argumentInfoAtIndex:(unsigned long)index
+{
+    return &_data->arg_infos[index];
+}
+
+/* How a type is placed for the debug description, as macOS prints it. */
+enum sig_print_mode {
+    SIG_PRINT_PLACE,   /* in a register or on the stack */
+    SIG_PRINT_HFA,     /* member slots of a homogeneous float aggregate in vector registers */
+    SIG_PRINT_MEMORY,  /* inside an indirect struct: frame is the memory offset and size */
+    SIG_PRINT_POINTER, /* below an explicit pointer: zero frames, memory offsets only */
+    SIG_PRINT_INDIRECT /* the struct behind a byref argument or return value */
+};
+
+struct sig_print_pos {
+    struct ns_sig_place place;
+    size_t memory;
+};
+
+static NSString *sig_pad(size_t indent)
+{
+    return [@"" stringByPaddingToLength:indent withString:@" " startingAtIndex:0];
+}
+
+static void append_flags(NSMutableString *text, NSString *pad, const struct sig_type *type,
+                         bool pointer_flag)
+{
+    NSMutableArray *const flags = [NSMutableArray array];
+    const char code = type->code;
+
+    if (code == '@') {
+        [flags addObject:@"isObject"];
+        if (type->is_block)
+            [flags addObject:@"isBlock"];
+    }
+    else if (code == 'c' || code == 's' || code == 'i' || code == 'l' || code == 'q' ||
+             code == 't') {
+        [flags addObject:@"isSigned"];
+    }
+    else if (code == 'C' || code == 'S' || code == 'I' || code == 'L' || code == 'Q' ||
+             code == 'T' || code == 'B') {
+        [flags addObject:@"isUnsigned"];
+    }
+    else if (code == 'f' || code == 'd' || code == 'D') {
+        [flags addObject:@"isFloat"];
+    }
+    else if (code == '*') {
+        [flags addObject:@"isCString"];
+    }
+    else if (code == '{') {
+        [flags addObject:@"isStruct"];
+    }
+    else if (code == '[') {
+        [flags addObject:@"isArray"];
+    }
+    if (pointer_flag)
+        [flags addObject:@"isPointer"];
+    [text appendFormat:@"%@flags {%@}\n", pad, [flags componentsJoinedByString:@", "]];
+}
+
+static void append_modifiers(NSMutableString *text, NSString *pad, const struct sig_type *type)
+{
+    NSMutableArray *const modifiers = [NSMutableArray array];
+
+    for (size_t i = 0; i < type->nmods; i++) {
+        switch (type->mods[i]) {
+        case 'r':
+            [modifiers addObject:@"const"];
+            break;
+        case 'n':
+            [modifiers addObject:@"in"];
+            break;
+        case 'N':
+            [modifiers addObject:@"inout"];
+            break;
+        case 'o':
+            [modifiers addObject:@"out"];
+            break;
+        case 'O':
+            [modifiers addObject:@"bycopy"];
+            break;
+        case 'R':
+            [modifiers addObject:@"byref"];
+            break;
+        case 'V':
+            [modifiers addObject:@"oneway"];
+            break;
+        default:
+            break;
+        }
+    }
+    [text appendFormat:@"%@modifiers {%@}\n", pad, [modifiers componentsJoinedByString:@", "]];
+}
+
+static void append_type(NSMutableString *text, const struct sig_type *type,
+                        enum sig_print_mode mode, struct sig_print_pos pos, size_t indent,
+                        bool pointer_flag)
+{
+    NSString *const pad = sig_pad(indent);
+    long offset = 0;
+    long size = 0;
+    long adjust = 0;
+
+    switch (mode) {
+    case SIG_PRINT_PLACE:
+    case SIG_PRINT_HFA:
+        offset = pos.place.offset;
+        size = pos.place.size;
+        adjust = pos.place.adjust;
+        break;
+    case SIG_PRINT_MEMORY:
+        offset = (long)pos.memory;
+        size = (long)type->size;
+        break;
+    case SIG_PRINT_POINTER:
+    case SIG_PRINT_INDIRECT:
+    default:
+        break;
+    }
+
+    /* macOS leaves the pointer flag off a pointer to void; every other pointer carries it. */
+    const bool is_pointer =
+        pointer_flag ||
+        (type->code == '^' && !(type->nfields > 0 && type->fields[0]->kind == SIG_VOID));
 
     [text appendFormat:@"%@type encoding (%c) '%s'\n", pad, type->code, type->text];
-    {
-        NSMutableArray *const flags = [NSMutableArray array];
-        const char code = type->code;
-        if (code == '@') {
-            [flags addObject:@"isObject"];
-            if (type->is_block)
-                [flags addObject:@"isBlock"];
-        }
-        else if (code == 'c' || code == 's' || code == 'i' || code == 'l' || code == 'q' ||
-                 code == 't') {
-            [flags addObject:@"isSigned"];
-        }
-        else if (code == 'C' || code == 'S' || code == 'I' || code == 'L' || code == 'Q' ||
-                 code == 'T' || code == 'B') {
-            [flags addObject:@"isUnsigned"];
-        }
-        else if (code == 'f' || code == 'd' || code == 'D') {
-            [flags addObject:@"isFloat"];
-        }
-        else if (code == '*') {
-            [flags addObject:@"isCString"];
-        }
-        else if (code == '{') {
-            [flags addObject:@"isStruct"];
-        }
-        [text appendFormat:@"%@flags {%@}\n", pad, [flags componentsJoinedByString:@", "]];
-    }
-    {
-        NSMutableArray *const modifiers = [NSMutableArray array];
-        for (size_t i = 0; i < type->nmods; i++) {
-            switch (type->mods[i]) {
-            case 'r':
-                [modifiers addObject:@"const"];
-                break;
-            case 'n':
-                [modifiers addObject:@"in"];
-                break;
-            case 'N':
-                [modifiers addObject:@"inout"];
-                break;
-            case 'o':
-                [modifiers addObject:@"out"];
-                break;
-            case 'O':
-                [modifiers addObject:@"bycopy"];
-                break;
-            case 'R':
-                [modifiers addObject:@"byref"];
-                break;
-            case 'V':
-                [modifiers addObject:@"oneway"];
-                break;
-            default:
-                break;
-            }
-        }
-        [text appendFormat:@"%@modifiers {%@}\n", pad, [modifiers componentsJoinedByString:@", "]];
-    }
+    append_flags(text, pad, type, is_pointer);
+    append_modifiers(text, pad, type);
     [text
         appendFormat:@"%@frame {offset = %ld, offset adjust = 0, size = %ld, size adjust = %ld}\n",
-                     pad, place.offset, place.size, place.adjust];
-    [text appendFormat:@"%@memory {offset = %zu, size = %zu}\n", pad, memoryOffset, type->size];
+                     pad, offset, size, adjust];
+    [text appendFormat:@"%@memory {offset = %zu, size = %zu}\n", pad, pos.memory, type->size];
     if (type->class_name != NULL)
         [text appendFormat:@"%@    class '%s'\n", pad, type->class_name];
 
-    if (type->code == '{' && type->nfields > 0) {
-        for (size_t i = 0; i < type->nfields; i++) {
-            const struct sig_type *const field = type->fields[i];
-            struct sig_place child;
-            if (type->hfa > 0) {
-                child.offset = place.offset + (long)(i * 16);
-                child.size = 16;
-                child.adjust =
-                    (field->hfa == 0 && field->kind == SIG_FPR) ? (long)field->size - 16 : 0;
-                if (field->hfa > 0) {
-                    child.size = field->regs * 16;
-                    child.adjust = 0;
-                }
+    if (type->code == '^') {
+        if (type->nfields > 0 && type->fields[0]->kind != SIG_VOID) {
+            struct sig_print_pos const child = {{0, 0, 0, 0, false}, 0};
+            append_type(text, type->fields[0], SIG_PRINT_POINTER, child, indent + 4,
+                        type->fields[0]->code == '[');
+        }
+        return;
+    }
+    if (type->code == '[') {
+        for (size_t i = 0; i < type->count; i++) {
+            struct sig_print_pos child = pos;
+            const size_t step = i * type->element->size;
+            child.memory = pos.memory + step;
+            if (mode == SIG_PRINT_PLACE) {
+                child.place.offset = pos.place.offset + (long)step;
+                child.place.size = (long)type->element->size;
+                child.place.adjust = 0;
+                append_type(text, type->element, SIG_PRINT_PLACE, child, indent + 4, false);
+            }
+            else if (mode == SIG_PRINT_MEMORY) {
+                append_type(text, type->element, SIG_PRINT_MEMORY, child, indent + 4, false);
             }
             else {
-                child.offset = place.offset + (long)type->field_offsets[i];
-                child.size = (long)field->size;
-                child.adjust = field->kind == SIG_STRUCT ? 0 : 0;
+                append_type(text, type->element, SIG_PRINT_POINTER, child, indent + 4, false);
             }
-            child.on_stack = false;
-            [self _appendType:field
-                        place:child
-                 memoryOffset:memoryOffset + type->field_offsets[i]
-                        frame:frameOffset
-                       indent:indent + 4
-                           to:text];
+        }
+        return;
+    }
+    /* A struct of size zero has unknown contents (empty, or only bitfields); macOS prints no
+       children for it. */
+    if (type->code != '{' || type->nfields == 0 || type->size == 0)
+        return;
+
+    if (mode == SIG_PRINT_HFA) {
+        size_t unit = 0;
+        for (size_t i = 0; i < type->nfields; i++) {
+            const struct sig_type *const field = type->fields[i];
+            struct sig_print_pos child = pos;
+            size_t units = 1;
+
+            child.memory = pos.memory + type->field_offsets[i];
+            child.place.offset = pos.place.offset + (long)(unit * 16);
+            child.place.adjust = 0;
+            if (field->code == '{') {
+                units = field->hfa > 0 ? (size_t)field->hfa : 0;
+                child.place.size = (long)units * 16;
+                append_type(text, field, SIG_PRINT_HFA, child, indent + 4, false);
+            }
+            else {
+                child.place.size = 16;
+                child.place.adjust = (long)field->size - 16;
+                append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false);
+            }
+            unit += units;
+        }
+        return;
+    }
+    for (size_t i = 0; i < type->nfields; i++) {
+        const struct sig_type *const field = type->fields[i];
+        struct sig_print_pos child = pos;
+        const size_t step = type->field_offsets[i];
+
+        child.memory = pos.memory + step;
+        if (mode == SIG_PRINT_MEMORY) {
+            append_type(text, field, SIG_PRINT_MEMORY, child, indent + 4, false);
+        }
+        else if (mode == SIG_PRINT_POINTER) {
+            append_type(text, field, SIG_PRINT_POINTER, child, indent + 4, false);
+        }
+        else {
+            child.place.offset = pos.place.offset + (long)step;
+            child.place.size = (long)field->size;
+            child.place.adjust = 0;
+            append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false);
         }
     }
+}
+
+/* Prints the return value or one argument at `indent`. A struct passed or returned by
+   reference prints as an `out` pointer to the struct. */
+static void append_value(NSMutableString *text, const struct sig_type *type,
+                         const struct ns_sig_arg *info, size_t indent)
+{
+    struct sig_print_pos pos;
+
+    memset(&pos, 0, sizeof(pos));
+    pos.place = info->place;
+    if (info->place.indirect && info->place.slot != NS_SIG_SLOT_NONE) {
+        NSString *const pad = sig_pad(indent);
+        const struct sig_print_pos child = {{0, 0, 0, 0, false}, 0};
+
+        [text appendFormat:@"%@type encoding (^) '^%s'\n", pad, type->text];
+        [text appendFormat:@"%@flags {isPointer}\n", pad];
+        [text appendFormat:@"%@modifiers {out}\n", pad];
+        [text
+            appendFormat:@"%@frame {offset = %ld, offset adjust = 0, size = 8, size adjust = 0}\n",
+                         pad, info->place.offset];
+        [text appendFormat:@"%@memory {offset = 0, size = 8}\n", pad];
+        append_type(text, type, SIG_PRINT_INDIRECT, child, indent + 4, false);
+        return;
+    }
+    if (info->place.indirect) {
+        append_type(text, type, SIG_PRINT_INDIRECT, pos, indent, false);
+        return;
+    }
+    append_type(text, type, info->hfa ? SIG_PRINT_HFA : SIG_PRINT_PLACE, pos, indent, false);
 }
 
 - (NSString *)debugDescription
@@ -1237,21 +1508,27 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     [text appendFormat:@"<NSMethodSignature: %p>\n", (void *)self];
     [text appendFormat:@"    number of arguments = %lu\n", (unsigned long)_data->count];
     [text appendFormat:@"    frame size = %lu\n", (unsigned long)_data->frame];
-    const bool special = _data->ret.kind == SIG_STRUCT && _data->ret.size > 16;
-    [text appendFormat:@"    is special struct return? %@\n", special ? @"YES" : @"NO"];
+    [text appendString:@"    is special struct return? NO\n"];
 
     [text appendString:@"    return value: -------- -------- -------- --------\n"];
-    [self _appendType:&_data->ret place:_data->ret_place memoryOffset:0 frame:0 indent:8 to:text];
-    int gpr = 0;
-    int fpr = 0;
-    size_t stack = 0;
+    append_value(text, &_data->ret, &_data->ret_info, 8);
     for (size_t i = 0; i < _data->count; i++) {
-        struct sig_place const place = place_argument(&_data->args[i], &gpr, &fpr, &stack);
         [text appendFormat:@"    argument %lu: -------- -------- -------- --------\n",
                            (unsigned long)i];
-        [self _appendType:&_data->args[i] place:place memoryOffset:0 frame:0 indent:8 to:text];
+        append_value(text, &_data->args[i], &_data->arg_infos[i], 8);
     }
     return text;
 }
 
 @end
+
+const struct ns_sig_arg *_NSMethodSignatureReturnInfo(NSMethodSignature *signature)
+{
+    return [signature _returnInfo];
+}
+
+const struct ns_sig_arg *_NSMethodSignatureArgumentInfo(NSMethodSignature *signature,
+                                                        unsigned long index)
+{
+    return [signature _argumentInfoAtIndex:index];
+}

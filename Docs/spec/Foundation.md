@@ -1314,7 +1314,7 @@ lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter
 `NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
 type underneath); the queue is a plain Foundation class, not a toll-free bridge.
 `NSMethodSignature` is in `Frameworks/Foundation/src/NSMethodSignature.m`, compared against
-Apple in `Tests/host/foundation_signature` (216 cases, 0 failed on macOS 26.3 arm64).
+Apple in `Tests/host/foundation_signature` (270 cases, 0 failed on macOS 26.3 arm64).
 Measured and matched (R66 and the follow-up probe): `signatureWithObjCTypes:` returns nil
 for NULL and ""; the same type string returns the same instance; offsets between types
 (`16`, `+0`) are skipped and are not part of the stored type, so `v@:` equals `v16@0:8`
@@ -1335,12 +1335,25 @@ union, a leading quote or digit, return arrays and array counts.
 bytes spilled past 8 integer and 8 vector registers, following AAPCS64: scalars and
 non-homogeneous structs up to 16 bytes take 1 or 2 integer registers, larger structs one
 register by reference, a homogeneous float aggregate of 1 to 4 same-type `f`/`d` members
-takes that many vector registers, arrays take none, and spilled arguments are stacked with
-natural alignment rounded to 8. `debugDescription` reproduces macOS's frame, memory, flags
-and modifiers lines (register offsets 0, 8, ...; vector offsets 80, 96, ...; class line for
-`@"..."`). Differences from macOS 26.3 (deliberate): the x86_64 frame layout is not
-implemented or verified (F2 targets arm64); `_typeString` and other private methods are
-not provided.
+takes that many vector registers, arrays take none, empty and bitfield-only structs take a
+zero-size vector slot at 80 + 16·fpr and no register, and spilled arguments are stacked from
+224 with natural alignment capped at 16 bytes, advancing by the memory size, rounded up to
+8. `debugDescription` reproduces macOS's frame, memory, flags and modifiers lines: register
+offsets 0, 8, ...; vector offsets 80, 96, ...; a struct on the stack or in integer registers
+prints its fields at its own offset plus the field offset with adjust 0; a homogeneous
+aggregate in vector registers prints each member at a 16-byte slot (size 16, adjust = size
+− 16 for floats); a struct passed or returned by reference prints as an `out` pointer
+`^{...}` with `modifiers {out}` in front of the struct at frame 0/0 whose fields print at
+their memory offsets; below an explicit pointer every node prints frame 0/0 and memory
+offsets only (an array that is the direct pointee also prints `isPointer`); a pointer to
+void has no child and no flags; qualifiers stay part of the stored type text; characters
+sit at the front of a struct's text. `is special struct return?` is always NO on arm64.
+Differences from macOS 26.3 (deliberate): the x86_64 frame layout is not implemented or
+verified (F2 targets arm64). macOS lets a homogeneous float aggregate whose vector
+registers run past the eighth still take vector slots past the end of the save area
+(`v@:dddddd{a=ddd}` ends at 176 + 48 with frame size 224); we place it on the stack per
+AAPCS64 (frame 248), because a real callee reads the stack copy. `_typeString` and other
+private methods are not provided.
 Open in F2: `NSInvocation` and message forwarding, `NSProxy`, `NSProtocolChecker`,
 key-value coding, key-value observing with shared observers, `NSUndoManager`.
 
