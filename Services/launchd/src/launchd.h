@@ -504,7 +504,8 @@ struct runtime {
     struct store store;
     struct limit job_limits[LIMIT_COUNT]; /* launchctl limit; for jobs, never for launchd */
     struct timer_heap timers;
-    struct start_queue deferred; /* starts that wait for a free descriptor or process */
+    struct start_queue deferred;       /* starts that wait for a free descriptor or process */
+    struct start_queue deferred_users; /* the same of ordinary users; the system's go first */
     bool shutting_down;
     unsigned loop_turns;
 

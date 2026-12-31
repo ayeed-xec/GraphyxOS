@@ -63,6 +63,12 @@ static void set_queue(struct service *svc, struct start_queue *queue)
     }
 }
 
+/* Where a start waits for what the whole system lacks. */
+static struct start_queue *start_queue_of(struct runtime *rt, const struct service *svc)
+{
+    return svc->usage == NULL || svc->usage->uid == 0 ? &rt->deferred : &rt->deferred_users;
+}
+
 /*
  * Lets the user's next start try again when there is room for it. It comes after every
  * change of a service of that user, so a start that never happened passes its turn on.
@@ -74,7 +80,7 @@ static void wake_user(struct runtime *rt, struct usage *usage)
     /* One at a time, so that they keep their order. */
     if (next != NULL && usage->next == NULL && usage_may_start(rt, usage)) {
         next->user_deferred = false;
-        set_queue(next, &rt->deferred);
+        set_queue(next, start_queue_of(rt, next));
         usage->next = next;
     }
 }
@@ -104,7 +110,7 @@ static void sync_service(struct runtime *rt, struct service *svc)
         set_queue(svc, NULL);
     }
     else {
-        set_queue(svc, svc->user_deferred ? &svc->usage->waiting : &rt->deferred);
+        set_queue(svc, svc->user_deferred ? &svc->usage->waiting : start_queue_of(rt, svc));
     }
     if (svc->usage != NULL) {
         usage_update(svc);
@@ -437,7 +443,8 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
 /* Whether a job of any domain has a process or waits for one, or a file is written. */
 static bool any_active(const struct runtime *rt)
 {
-    return rt->services_by_pid.count != 0 || rt->deferred.first != NULL || store_busy(rt);
+    return rt->services_by_pid.count != 0 || rt->deferred.first != NULL ||
+           rt->deferred_users.first != NULL || store_busy(rt);
 }
 
 static void control_request(void *handler, const struct control_request *request)
@@ -536,6 +543,7 @@ void runtime_free(struct runtime *rt)
     map_free(&rt->services_by_pid, &rt->mem);
     rt->timers.first = NULL;
     memset(&rt->deferred, 0, sizeof(rt->deferred));
+    memset(&rt->deferred_users, 0, sizeof(rt->deferred_users));
     if (rt->platform->bootstrap_attach != NULL) {
         rt->platform->bootstrap_attach(rt->platform->ctx, NULL);
     }
@@ -643,9 +651,10 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
 /* In the order they were deferred, until the system refuses one again. */
 static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 {
-    while (rt->deferred.first != NULL) {
-        struct service *svc = rt->deferred.first;
+    struct service *svc;
 
+    while ((svc = rt->deferred.first != NULL ? rt->deferred.first : rt->deferred_users.first) !=
+           NULL) {
         svc->spawn_deferred = false;
         do_spawn(rt, svc, now_ms);
         if (svc->state == STATE_WAITING && svc->spawn_deferred && !svc->user_deferred) {
@@ -756,7 +765,8 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
             }
         }
     }
-    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) && rt->deferred.first != NULL) {
+    if ((wait_ms < 0 || wait_ms > DEFERRED_RETRY_MS) &&
+        (rt->deferred.first != NULL || rt->deferred_users.first != NULL)) {
         wait_ms = DEFERRED_RETRY_MS;
     }
     if (more || more_ends) {

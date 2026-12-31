@@ -144,6 +144,7 @@ boot() {
 	expect_in_order "$log" \
 		'^\[I\] launchd: org\.graphyx\.session: starting$' \
 		'^\[I\] launchd: org\.graphyx\.session: started pid [0-9]+$' \
+		'^job: session nofile=256$' \
 		'^job: session sid=self pgrp=self$' \
 		'^\[N\] launchd: org\.graphyx\.session: exited with status 0$'
 

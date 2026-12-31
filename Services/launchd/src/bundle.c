@@ -338,8 +338,10 @@ static int enter_path(struct reader *r, int *directory, const char *path, const 
 /*
  * Below the client's main bundle, which path names up to below. The directories
  * of the client's program tell who owns it, and stay open for the bundle. They
- * tell nothing about a client that changed its ids: its program can be a link
- * that another user made to a set-user-ID program, in a bundle of their own.
+ * tell nothing about a client that changed its ids: its program can be a link that a user
+ * made to a set-user-ID or set-group-ID program, in a bundle of their own. With the second
+ * kind that user is even the client, and has a group that is not theirs. Only what root
+ * made is good enough then.
  */
 static int open_in_main_bundle(struct reader *r, const char *path, const char *below,
                                const struct bundle_request *request, int *directory,
@@ -352,7 +354,7 @@ static int open_in_main_bundle(struct reader *r, const char *path, const char *b
     struct bundle_node nodes[LEVELS];
     struct bundle_node node;
     const char *program = strrchr(request->client_program, '/') + 1;
-    struct way way = {request->client_uid, false, 0};
+    struct way way = {request->client_changed_ids ? 0 : request->client_uid, false, 0};
     int shared = 0;
     int file;
     int error;
@@ -376,7 +378,7 @@ static int open_in_main_bundle(struct reader *r, const char *path, const char *b
         error = open_node(r, handles[LEVELS - 1], program, BUNDLE_NODE_FILE, &any, &file, &node);
     }
     if (error == 0) {
-        rule->owner = request->client_changed_ids ? request->client_uid : node.uid;
+        rule->owner = request->client_changed_ids ? 0 : node.uid;
         r->files->close(r->files->ctx, file);
         error = check_node(r, &nodes[0], BUNDLE_NODE_DIRECTORY, rule);
     }
