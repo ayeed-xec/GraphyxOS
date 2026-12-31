@@ -8491,6 +8491,11 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
   server connection instead.
 
+*Measured.* A full frame of 1920 x 1080, from `present` until the device has shown it: median
+1135 µs, 95 of 100 under 1451 µs, the worst of 200 2234 µs (`DISPLAY_PLANS=speed
+Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Intel Xeon at
+2.30 GHz). At 60 frames a second one has 16667 µs.
+
 *Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
 the device can read a buffer half drawn. *Alternative considered.* The names of
 `IOMobileFramebuffer`: private, and only known from disassembly.
