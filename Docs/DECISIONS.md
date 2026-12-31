@@ -8327,31 +8327,43 @@ used for is still a decision of its own.
 *Alternative considered.* The number of files without a notice for each tree. It is one line
 a tree, and nobody would read the files.
 
-### ADR-622 — Input: Apple's licensed IOHIDFamily files, and our own for the rest
+### ADR-622 — Input: Apple's IOHIDFamily without its confidential files
 
 **Accepted.** The keyboard and mouse stand on Apple's IOHIDFamily and IOHIDSystem, not on a
-family of our own. The project has no licence file, so only files that carry the APSL 2.0
-notice are taken. The others are not read; what is needed of them is written from the public
-documents and from what the licensed files call.
+family of our own.
+
+*Files without a notice.* 198 of the project's 388 source files carry the APSL 2.0 notice,
+many of the main ones among them, and there is no licence file at the root. APSL 2.0,
+section 1.7, speaks of works "expressly identified by Apple as such in the header file(s) of
+such work", and Apple publishes the project in its open source collection. The owner decided
+to use the files without a notice as well. That is a decision and not a certainty: such a
+file is probably covered, and nothing in it says so. Each one gets a reviewed line in
+`Tools/ci/licence-notices.txt` that points here.
+
+*Files that stay out.* A file that calls itself confidential, proprietary or an unpublished
+work is neither taken nor copied from. In the kernel part these are all of `IOFastPath`,
+`IOHIDComplexEventDriver` and `IOHIDAsyncReportTestDriver`, whose text forbids reproduction
+without Apple's written permission. `IOLLEvent.h` has such words of NeXT below an APSL notice
+of Apple, which covers it. A file of another owner is judged by its own licence.
 
 *Release.* `IOHIDFamily-2238.120.5`, the tag that Apple's list for macOS 26.5
 (`distribution-macOS`, tag `macos-265`) names. `IOKitUser` and the other I/O Kit families of
 that list have their versions from there too.
 
 *Measured* with a trial build against our Kernel.framework, for x86_64 and arm64, with small
-stand-ins for what is missing. The numbers are the same on both.
+stand-ins for the headers that are missing. The numbers are the same on both.
 
-- Licensed: 88 source files of 48,857 lines and 77 headers of 18,247 lines in the folders
-  `IOHIDFamily` and `IOHIDSystem`. 84 of the 88 compile. The stand-ins say nothing about
+- With a notice: 88 source files of 48,857 lines and 77 headers of 18,247 lines in the folders
+  `IOHIDFamily` and `IOHIDSystem`. With the three source files below, 87 of 91 compile. The stand-ins say nothing about
   behaviour, and nothing was linked or run.
 - Two of the other four, `IOHIDEvent.cpp` and `IOHIDEventDriver.cpp`, wait for the event
   headers below. `IOHIDEventSystem.cpp` uses members that this release's classes do not
   have, and `IOBSDConsole.cpp` does not fit this release's kernel headers.
-- Files without a notice that the licensed ones need: eight, 1,259 lines at Apple.
-  `IOHIDElementContainer` and `IOHIDDeviceElementContainer` (the elements of a device and
-  its reports) are the real work. `IOHIDDebug.h`, `IOHIDWorkLoop` and
-  `IOHIDPointingEventDevice.h` are small. `IOHIDEventServiceFastPathUserClient` is named in
-  one place.
+- Without a notice and needed: `IOHIDElementContainer`, `IOHIDDeviceElementContainer` (the
+  elements of a device and its reports), `IOHIDDebug.h`, `IOHIDWorkLoop` and
+  `IOHIDPointingEventDevice.h`: eight files, 1,259 lines. They compile unchanged.
+- `IOHIDEventService.cpp` names `IOHIDEventServiceFastPathUserClient` in one place. Its
+  header is not in the release. The user client is left out by a patch.
 
 *Event headers.* `IOHIDEventTypes.h`, `IOHIDEventFieldDefs.h`, `IOHIDEventStructDefs.h` and
 `IOHIDEventMacroDefs.h` are not in this release. The last one that has them is
@@ -8376,5 +8388,6 @@ marked so.
 - `iig`: it declares `LOCALONLY` methods of a kext's class in the kernel class, where a call
   then fits two functions, and it does not write `CreateAction_CompleteReport`.
 
-*Alternative considered.* A family of our own with the same class names and user clients. It
-would replace about 49,000 lines to avoid writing about 1,300.
+*Alternative considered.* Files with a notice only, and our own for the eight. That was the
+first decision; it left no doubt about the licence and cost 1,300 lines that would have had
+to behave like Apple's.
