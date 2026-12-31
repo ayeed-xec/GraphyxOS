@@ -40,6 +40,16 @@ int xpcproxy_main(int argc, char **argv);
 #define TREE_PATH_MAX 512
 
 /* Shared with the process that runs xpcproxy. */
+/* Moments at which another process can act. */
+enum { AFTER_PROGRAM_PATH, AFTER_CHECKS, SWAPS };
+
+/* `old` is kept as `kept`, and `new` takes its place. */
+struct rename {
+    char old[TREE_PATH_MAX * 2];
+    char new[TREE_PATH_MAX * 2];
+    char kept[TREE_PATH_MAX * 2];
+};
+
 struct model {
     char client_program[TREE_PATH_MAX + 64];
     int audit_error;
@@ -53,20 +63,39 @@ struct model {
     gid_t gids[3];
     short flags;
     unsigned inherited;
-    int leaked; /* a descriptor that is not closed on exec, or -1 */
+    int leaked;                 /* a descriptor that is not closed on exec, or -1 */
+    struct rename swaps[SWAPS]; /* by another process, at each of these moments */
 };
 
 static struct model *model;
+
+static void swap_now(int moment)
+{
+    const struct rename *swap = &model->swaps[moment];
+    uid_t euid = geteuid();
+
+    if (swap->old[0] == '\0') {
+        return;
+    }
+    if (seteuid(0) != 0 || rename(swap->old, swap->kept) != 0 ||
+        rename(swap->new, swap->old) != 0 || seteuid(euid) != 0) {
+        abort();
+    }
+}
 
 /* ---- Darwin ---- */
 
 int proc_pidpath_audittoken(audit_token_t *token, void *buffer, uint32_t size)
 {
+    int length;
+
     if (token->val[7] != CLIENT_VERSION) {
         errno = ESRCH;
         return 0;
     }
-    return snprintf(buffer, size, "%s", model->client_program);
+    length = snprintf(buffer, size, "%s", model->client_program);
+    swap_now(AFTER_PROGRAM_PATH);
+    return length;
 }
 
 static bool audit_refuses(void)
@@ -97,6 +126,7 @@ int setaudit_addr(const struct auditinfo_addr *info, int length)
     }
     model->made = *info;
     model->sessions_made++;
+    swap_now(AFTER_CHECKS);
     return 0;
 }
 
@@ -803,6 +833,72 @@ static void test_jobs(void)
     FAILS(&result, JOBWIRE_STEP_EXEC, ENOENT);
 }
 
+static void as_root_client(struct jobwire_spec *spec)
+{
+    spec->uid = 0;
+    spec->gid = 0;
+    spec->ngroups = 0;
+    spec->groups = NULL;
+}
+
+/*
+ * The client is a set-user-ID program of root that a user linked into a bundle
+ * of their own. They put a file of theirs in its place once the kernel has
+ * named the path, so that the bundle seems to have the client's owner.
+ */
+static void test_replaced_program(void)
+{
+    struct app app;
+    struct jobwire_spec spec;
+    struct result result;
+    struct rename *swap = &model->swaps[AFTER_PROGRAM_PATH];
+    char mine[TREE_PATH_MAX * 2];
+
+    make_app(&app, "");
+    make_request(&spec, &app);
+    as_root_client(&spec);
+    spec.client_changed_ids = true;
+    CHECK_INT(chown(model->client_program, 0, 0), 0);
+    CHECK_INT(chmod(model->client_program, 04755), 0);
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_BUNDLE, EACCES);
+
+    snprintf(mine, sizeof(mine), "%s/mine", app.top);
+    make_file(mine, "", 0, 0755, CLIENT_UID);
+    strcpy(swap->old, model->client_program);
+    strcpy(swap->new, mine);
+    snprintf(swap->kept, sizeof(swap->kept), "%s/kept", app.top);
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_BUNDLE, EACCES);
+}
+
+/* A user who can rename root's bundle could replace it after the checks. */
+static void test_replaced_bundle(void)
+{
+    struct app app;
+    struct app other;
+    struct jobwire_spec spec;
+    struct result result;
+    struct rename *swap = &model->swaps[AFTER_CHECKS];
+    char command[TREE_PATH_MAX * 2];
+
+    make_app(&other, "");
+    make_app(&app, "");
+    make_request(&spec, &app);
+    as_root_client(&spec);
+    snprintf(command, sizeof(command), "chown -Rh 0 '%s'", app.main_bundle);
+    CHECK_INT(system(command), 0);
+    run(&spec, &result);
+    RUNS(&result);
+
+    CHECK_INT(chown(app.top, CLIENT_UID, CLIENT_GID), 0);
+    strcpy(swap->old, app.main_bundle);
+    strcpy(swap->new, other.main_bundle);
+    snprintf(swap->kept, sizeof(swap->kept), "%s/kept", app.top);
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_BUNDLE, EACCES);
+}
+
 void run_proxy_tests(const char *top, const char *program)
 {
     directory = top;
@@ -820,6 +916,8 @@ void run_proxy_tests(const char *top, const char *program)
     test_sessions();
     test_refusals();
     test_client_rights();
+    test_replaced_program();
+    test_replaced_bundle();
     test_shortage_and_exec();
     test_jobs();
 }

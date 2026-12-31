@@ -12,6 +12,7 @@
 
 #include <errno.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define COMPONENT_MAX 256 /* with the NUL */
 #define CLIENT_PATH_MAX 4096
@@ -34,10 +35,24 @@ struct reader {
     const char *why;
 };
 
+#define ADMINISTRATORS 80 /* the group admin; its members can become root */
+
 /* Who may own a file besides root. Without strict, only directories are asked for. */
 struct rule {
     bool strict;
     uid_t owner;
+};
+
+/*
+ * The directories that lead to a bundle. Whoever can rename an entry of one can
+ * put another bundle in the place of the one that was checked, so only root,
+ * the client, the owner of the bundle and the administrators may. The owner is
+ * known only at the end of the way: until then `other` is who it has to be.
+ */
+struct way {
+    uid_t client;
+    bool has_other;
+    uid_t other;
 };
 
 static void *watched_allocate(void *ctx, size_t size)
@@ -250,49 +265,106 @@ static int enter(struct reader *r, int *directory, const char *name, const struc
     return error;
 }
 
-/*
- * Enters the components of a plain path up to end, below *directory. The
- * directories that end at or after strict_from obey rule, the others are only
- * walked through. *node describes the last one.
- */
-static int enter_path(struct reader *r, int *directory, const char *path, const char *end,
-                      const char *strict_from, const struct rule *rule, struct bundle_node *node)
+/* node leads to the bundle. */
+static int check_way(struct reader *r, struct way *way, const struct bundle_node *node)
 {
-    static const struct rule any = {false, 0};
-    char name[COMPONENT_MAX];
+    uint32_t writers = node->mode & 022;
 
-    while (path < end) {
-        int error;
-
-        (void)take_component(&path, name);
-        error = enter(r, directory, name, path >= strict_from ? rule : &any, node);
-        if (error != 0) {
-            return error;
+    if (node->uid != 0 && node->uid != way->client) {
+        if (way->has_other && way->other != node->uid) {
+            return refuse(r, EACCES, "below a directory of another user");
         }
+        way->has_other = true;
+        way->other = node->uid;
+    }
+    /* In a sticky directory only an entry's owner can rename it. */
+    if (writers == 0 || (node->mode & S_ISVTX) != 0 ||
+        (writers == 020 && node->gid == ADMINISTRATORS)) {
+        return 0;
+    }
+    return refuse(r, EACCES, "below a directory that others can write");
+}
+
+static int check_way_end(struct reader *r, const struct way *way, const struct rule *rule)
+{
+    if (way->has_other && way->other != rule->owner) {
+        return refuse(r, EACCES, "below a directory of another user");
     }
     return 0;
 }
 
+/* Enters the directories above the last component of a plain path that ends at end. */
+static int enter_way(struct reader *r, int *directory, const char **path, const char *end,
+                     struct way *way)
+{
+    static const struct rule any = {false, 0};
+    struct bundle_node node;
+    char name[COMPONENT_MAX];
+
+    for (;;) {
+        const char *next = *path;
+        int error;
+
+        (void)take_component(&next, name);
+        if (next >= end) {
+            return 0;
+        }
+        *path = next;
+        error = enter(r, directory, name, &any, &node);
+        if (error == 0) {
+            error = check_way(r, way, &node);
+        }
+        if (error != 0) {
+            leave(r, directory);
+            return error;
+        }
+    }
+}
+
+/* Enters the components of a plain path, which all obey rule, below *directory. */
+static int enter_path(struct reader *r, int *directory, const char *path, const struct rule *rule)
+{
+    struct bundle_node node;
+    char name[COMPONENT_MAX];
+    int error = 0;
+
+    while (error == 0 && *path != '\0') {
+        (void)take_component(&path, name);
+        error = enter(r, directory, name, rule, &node);
+    }
+    return error;
+}
+
 /*
  * Below the client's main bundle, which path names up to below. The directories
- * of the client's program tell who owns it, and stay open for the bundle.
+ * of the client's program tell who owns it, and stay open for the bundle. They
+ * tell nothing about a client that changed its ids: its program can be a link
+ * that another user made to a set-user-ID program, in a bundle of their own.
  */
 static int open_in_main_bundle(struct reader *r, const char *path, const char *below,
-                               const char *program, int *directory, struct rule *rule)
+                               const struct bundle_request *request, int *directory,
+                               struct rule *rule)
 {
     static const struct rule any = {false, 0};
     static const char *const names[] = {"Contents", "MacOS"};
     enum { LEVELS = 3 };
-    const char *end = path + strlen(path);
     int handles[LEVELS] = {ROOT_DIRECTORY, ROOT_DIRECTORY, ROOT_DIRECTORY};
     struct bundle_node nodes[LEVELS];
     struct bundle_node node;
+    const char *program = strrchr(request->client_program, '/') + 1;
+    struct way way = {request->client_uid, false, 0};
     int shared = 0;
     int file;
     int error;
     int i;
 
-    error = enter_path(r, &handles[0], path, below, end, &any, &nodes[0]);
+    error = enter_way(r, &handles[0], &path, below, &way);
+    if (error == 0) {
+        char name[COMPONENT_MAX];
+
+        (void)take_component(&path, name);
+        error = enter(r, &handles[0], name, &any, &nodes[0]);
+    }
     for (i = 1; error == 0 && i < LEVELS; i++) {
         error = open_node(r, handles[i - 1], names[i - 1], BUNDLE_NODE_DIRECTORY, &any, &handles[i],
                           &nodes[i]);
@@ -304,9 +376,12 @@ static int open_in_main_bundle(struct reader *r, const char *path, const char *b
         error = open_node(r, handles[LEVELS - 1], program, BUNDLE_NODE_FILE, &any, &file, &node);
     }
     if (error == 0) {
-        rule->owner = node.uid;
+        rule->owner = request->client_changed_ids ? request->client_uid : node.uid;
         r->files->close(r->files->ctx, file);
         error = check_node(r, &nodes[0], BUNDLE_NODE_DIRECTORY, rule);
+    }
+    if (error == 0) {
+        error = check_way_end(r, &way, rule);
     }
     while (error == 0 && shared < LEVELS - 1) {
         const char *next = below;
@@ -326,7 +401,7 @@ static int open_in_main_bundle(struct reader *r, const char *path, const char *b
     for (i = 0; i < LEVELS; i++) {
         leave(r, &handles[i]);
     }
-    return error != 0 ? error : enter_path(r, directory, below, end, below, rule, &node);
+    return error != 0 ? error : enter_path(r, directory, below, rule);
 }
 
 /* Checks 1 to 3: opens the bundle's directory and says who may own its files. */
@@ -335,20 +410,28 @@ static int open_bundle(struct reader *r, const struct bundle_request *request, i
 {
     const char *path = request->path;
     size_t length = main_bundle_length(request->client_program);
-    struct bundle_node node;
+    struct way way = {0, false, 0};
+    int error;
 
     *directory = ROOT_DIRECTORY;
     rule->strict = true;
     rule->owner = 0;
     if (length > 0 && strncmp(path, request->client_program, length) == 0 && path[length] == '/') {
-        return open_in_main_bundle(r, path, path + length,
-                                   strrchr(request->client_program, '/') + 1, directory, rule);
+        return open_in_main_bundle(r, path, path + length, request, directory, rule);
     }
     length = frameworks_length(path);
     if (length == 0) {
         return refuse(r, EPERM, "not in the client's bundle nor in a system framework");
     }
-    return enter_path(r, directory, path, path + strlen(path), path + length, rule, &node);
+    error = enter_way(r, directory, &path, path + length, &way);
+    if (error == 0) {
+        error = check_way_end(r, &way, rule);
+    }
+    if (error != 0) {
+        leave(r, directory);
+        return error;
+    }
+    return enter_path(r, directory, path, rule);
 }
 
 /* ---- Info.plist ---- */

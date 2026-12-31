@@ -296,6 +296,7 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     copy_str(f->last_stdout, sizeof(f->last_stdout), req->stdout_path);
     f->last_user_set = req->user_set;
     f->last_uid = req->uid;
+    f->last_client_changed_ids = req->client_changed_ids;
     f->last_gid = req->gid;
     f->last_init_groups = req->init_groups;
     f->last_proc_type = req->process_type;
@@ -993,7 +994,15 @@ static int fake_client_watch(void *ctx, struct client *client)
     }
     memcpy(client->groups, c->groups, sizeof(c->groups));
     client->ngroups = c->ngroups;
+    client->changed_ids = f->client_changed_ids;
     return 0;
+}
+
+static unsigned fake_user_process_limit(void *ctx)
+{
+    const struct fake_platform *f = ctx;
+
+    return f->process_limit;
 }
 
 static void fake_client_unwatch(void *ctx, pid_t pid)
@@ -1119,6 +1128,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.bootstrap_port_service_name = fake_port_service_name;
     f->p.next_bootstrap_event = fake_next_bootstrap_event;
     f->p.client_watch = fake_client_watch;
+    f->p.user_process_limit = fake_user_process_limit;
     f->p.client_unwatch = fake_client_unwatch;
     f->p.next_client_end = fake_next_client_end;
     f->next_pid = 100;

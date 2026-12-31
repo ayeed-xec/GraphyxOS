@@ -35,9 +35,10 @@
 #define ENDPOINT_KERN_INVALID_ARGUMENT 4
 #define ENDPOINT_KERN_FAILURE 5
 
-/* bootstrap_priv.h flag bits. */
-#define BOOTSTRAP_PRIVILEGED_SERVER 0x10000u
-#define BOOTSTRAP_PER_PID_SERVICE 0x40000u
+/* bootstrap_priv.h flag bits, word for word: mach.c includes both headers, and a
+ * difference does not compile. */
+#define BOOTSTRAP_PER_PID_SERVICE (1 << 0)
+#define BOOTSTRAP_PRIVILEGED_SERVER (1 << 3)
 
 /* vproc_priv.h key defined by Docs/spec/vproc-priv.md. */
 #define VPROC_GSK_IS_MANAGED 5

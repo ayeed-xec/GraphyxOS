@@ -791,6 +791,69 @@ static void test_dropped_privileges(void)
     close_world();
 }
 
+/*
+ * Nor does it reach a service it has already: with the rights that it gave up,
+ * that service would act for whoever took the process over. Root loses nothing.
+ */
+static void test_service_after_dropped_privileges(void)
+{
+    struct who root = {200, 7, 0};
+    struct who dropped = {200, 7, 501};
+    struct who other_group = {200, 7, 501};
+    struct endpoint_request req;
+    pid_t child;
+
+    open_world(0);
+    fake_client_start(&w.f, root.pid, root.version);
+    child = start_service(root, "com.root");
+    CHECK_INT(check_in(child, "com.root"), 0);
+    CHECK_INT(ask_bundle(dropped, "com.root"), BOOTSTRAP_NOT_PRIVILEGED);
+    CHECK_INT(look_up(dropped, "com.root", 0), BOOTSTRAP_UNKNOWN_SERVICE);
+    CHECK_INT(look_up(dropped, "com.root", BOOTSTRAP_PER_PID_SERVICE), BOOTSTRAP_UNKNOWN_SERVICE);
+    CHECK_INT(ask_bundle(root, "com.root"), 0);
+    CHECK_INT(look_up(root, "com.root", 0), 0);
+
+    CHECK_INT(ask_bundle(dropped, "com.user"), 0);
+    CHECK_INT(look_up(dropped, "com.user", 0), 0);
+    CHECK_INT(look_up(root, "com.user", 0), 0);
+    req = request_from(other_group, ENDPOINT_ROUTINE_LOOK_UP, "com.user");
+    req.token[2] = 21;
+    CHECK_INT(ask(&req), BOOTSTRAP_UNKNOWN_SERVICE);
+    close_world();
+}
+
+/* launchd leaves the system room for its own processes. */
+static void test_process_limit(void)
+{
+    struct who who = {1000, 1, 501};
+    struct who root = {2000, 1, 0};
+    char name[ENDPOINT_NAME_MAX];
+
+    open_world(0);
+    w.f.process_limit = 40;
+    fake_client_start(&w.f, who.pid, who.version);
+    fake_client_start(&w.f, root.pid, root.version);
+    for (int i = 0; i < 12; i++) {
+        snprintf(name, sizeof(name), "com.%d", i);
+        CHECK_INT(ask_bundle(who, name), i < 10 ? 0 : BOOTSTRAP_NO_MEMORY);
+        CHECK_INT(ask_bundle(root, name), 0);
+    }
+    close_world();
+}
+
+/* xpcproxy hears that the client's program tells nothing about its user. */
+static void test_changed_ids(void)
+{
+    open_world(0);
+    fake_client_start(&w.f, alice.pid, alice.version);
+    (void)start_service(alice, "com.plain");
+    CHECK(!w.f.last_client_changed_ids);
+    w.f.client_changed_ids = true;
+    (void)start_service(alice, "com.changed");
+    CHECK(w.f.last_client_changed_ids);
+    close_world();
+}
+
 /* A service has services: they end with it, and it ends with its client. */
 static void test_service_is_a_client(void)
 {
@@ -964,7 +1027,7 @@ static struct cost cost_among(int count)
         double spent;
 
         for (int i = 0; i < n; i++) {
-            struct who who = {1000 + i * 7919 % count, 1, 501};
+            struct who who = {1000 + i * 7919 % count, 1, 501 + (uid_t)(i * 7919 % count) / 500};
 
             CHECK_INT(ask_bundle(who, "com.a.one"), 0);
             CHECK_INT(look_up(who, "com.a.one", 0), 0);
@@ -1241,6 +1304,9 @@ void run_process_tests(void)
     test_failures();
     test_end_without_memory();
     test_dropped_privileges();
+    test_service_after_dropped_privileges();
+    test_process_limit();
+    test_changed_ids();
     test_service_is_a_client();
     test_shutdown();
     test_many_ends();

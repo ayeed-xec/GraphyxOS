@@ -538,7 +538,14 @@ then, with `openat` and `O_NOFOLLOW` for each component:
 3. From there down to the program, every directory and file is a real one, no
    symbolic link, and not writable by group or others. Its owner is root, or, below
    the client's main bundle, the owner of the client's program: who can change that
-   program needs no service to act for the client.
+   program needs no service to act for the client. When the client changed its ids
+   since it was executed (`P_SUGID`), its program proves nothing: a user can link a
+   set-user-ID program of root into a bundle of their own. The owner is then root or the
+   client's uid.
+   Every directory above, from `/` on, belongs to root, to the client or to that owner,
+   and is not writable by others, nor by a group except `admin` (80), unless it is sticky.
+   Whoever can rename one of them could replace the bundle between the check and the
+   start, and later the libraries that the service loads by path.
 4. `Contents/Info.plist` is at most 1 MB and parses within the limits of `plist.c`.
    `CFBundleIdentifier` is the name, `CFBundlePackageType` is `XPC!`, and
    `CFBundleExecutable` is one file name.
@@ -557,7 +564,12 @@ throttle. `ESRCH`, the client has ended, is logged as information.
 
 Each service keeps the uid, gid, groups and token that its client had when it asked for
 that service. A client that gives up its privileges gets no new service with the old
-ones.
+ones, and does not find the ones it has: only root, or the same effective uid and gid,
+reach a service by name. A send right it already holds stays a send right.
+
+One user has at most 1024 private services, and no more than a quarter of
+`kern.maxprocperuid`: launchd starts them as root, where the kernel's own limit does not
+count, and must leave the system processes for its own jobs.
 
 ### Keys of the `XPCService` dictionary (ADR-259)
 

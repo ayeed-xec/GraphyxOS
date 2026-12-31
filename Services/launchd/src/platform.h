@@ -178,7 +178,7 @@ struct platform {
     void (*bootstrap_attach)(void *ctx, struct endpoint_domain *domain);
     /*
      * Watches a client that is no child of launchd until it exits or calls
-     * exec, and fills in its supplementary groups. Returns ESRCH, and watches
+     * exec, and fills in groups, ngroups and changed_ids. Returns ESRCH, and watches
      * nothing, unless the process with client->pid has client->pid_version
      * after the watch was set. next_client_end gives the pid of one watched
      * client that ended (1), or none (0); its watch is gone with it.
@@ -186,6 +186,8 @@ struct platform {
     int (*client_watch)(void *ctx, struct client *client);
     void (*client_unwatch)(void *ctx, pid_t pid);
     int (*next_client_end)(void *ctx, pid_t *pid);
+    /* How many processes the kernel lets one user have; 0 when it does not say. */
+    unsigned (*user_process_limit)(void *ctx);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

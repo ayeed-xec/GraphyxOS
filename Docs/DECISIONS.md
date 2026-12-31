@@ -5783,6 +5783,10 @@ passes it to `xpcproxy`, which takes on the client's rights, checks that the bun
 client's program or to a framework of the system, and reads the `Info.plist`. A wrong path or name
 costs the client its own service and nobody else anything.
 
+What was checked is executed by path, because xnu starts programs by path only. So the check covers
+every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
+may be able to rename one. A bundle in a directory that any user can write is refused.
+
 *Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
 every user, into process 1. Believing what the client says about the bundle would let any program
 run the service of another one, with whatever rights that service has later.

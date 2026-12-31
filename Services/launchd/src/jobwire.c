@@ -294,7 +294,11 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
         error = put_string(&b, TAG_SERVICE, spec->service_name);
     }
     if (error == 0 && spec->bundle_path != NULL) {
-        error = put_u32_array(&b, TAG_CLIENT, spec->client_token, CLIENT_TOKEN_WORDS);
+        uint32_t client[CLIENT_TOKEN_WORDS + 1];
+
+        memcpy(client, spec->client_token, sizeof(spec->client_token));
+        client[CLIENT_TOKEN_WORDS] = spec->client_changed_ids ? 1 : 0;
+        error = put_u32_array(&b, TAG_CLIENT, client, CLIENT_TOKEN_WORDS + 1);
     }
     if (error == 0) {
         error = put_frame(&b, TAG_END, NULL, 0);
@@ -452,11 +456,17 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
     case TAG_SERVICE:
         return set_text(mem, payload, length, &spec->service_name);
     case TAG_CLIENT: {
+        uint32_t changed_ids;
         size_t i;
 
-        if (length != 4 * CLIENT_TOKEN_WORDS || *client_set) {
+        if (length != 4 * (CLIENT_TOKEN_WORDS + 1) || *client_set) {
             return EPROTO;
         }
+        changed_ids = get_u32(payload + 4 * CLIENT_TOKEN_WORDS);
+        if (changed_ids > 1) {
+            return EPROTO;
+        }
+        spec->client_changed_ids = changed_ids != 0;
         for (i = 0; i < CLIENT_TOKEN_WORDS; i++) {
             spec->client_token[i] = get_u32(payload + 4 * i);
         }

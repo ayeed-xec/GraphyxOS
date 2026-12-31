@@ -166,6 +166,9 @@ struct fake_platform {
     char last_stdout[256];
     bool last_user_set;
     uid_t last_uid;
+    bool last_client_changed_ids;
+    bool client_changed_ids; /* what a client_watch finds */
+    unsigned process_limit;  /* 0: the kernel does not say */
     gid_t last_gid;
     bool last_init_groups;
     bool last_new_session;

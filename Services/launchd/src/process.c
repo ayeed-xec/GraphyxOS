@@ -42,7 +42,7 @@ struct private_service {
     struct private_count *count;
     /*
      * The client when it asked for the service. A process that gave up its
-     * privileges since its first request must not get a service that has them.
+     * privileges since then gets neither this service nor a new one with them.
      */
     struct client client;
 };
@@ -107,11 +107,21 @@ static struct domain *domain_of(struct runtime *rt, const struct endpoint_reques
     return domain;
 }
 
+/* Whether the client may still do itself what the service can do for it. */
+static bool has_rights_of(const struct endpoint_request *req, const struct service *svc)
+{
+    const struct client *client = &private_of(svc)->client;
+
+    return req->token[TOKEN_EUID] == 0 ||
+           (req->token[TOKEN_EUID] == client->uid && req->token[TOKEN_EGID] == client->gid);
+}
+
 static uint64_t scope_of(void *ctx, const struct endpoint_request *req)
 {
-    const struct domain *domain = domain_of(ctx, req);
+    struct domain *domain = domain_of(ctx, req);
+    const struct service *svc = domain != NULL ? domain_find(domain, req->name) : NULL;
 
-    return domain != NULL ? domain->scope : 0;
+    return svc != NULL && has_rights_of(req, svc) ? domain->scope : 0;
 }
 
 /* The name goes into log lines, so it is one that a bundle identifier can be. */
@@ -168,12 +178,31 @@ static void *alloc_zeroed(const struct alloc *mem, size_t size)
     return object;
 }
 
+/*
+ * launchd starts services as root, so the kernel's limit on a user's processes
+ * does not stop it. A quarter of that limit on top of it still leaves the
+ * system processes to start its own jobs with.
+ */
+static unsigned user_limit(const struct runtime *rt, uid_t uid)
+{
+    const struct platform *p = rt->platform;
+    unsigned processes = p->user_process_limit != NULL ? p->user_process_limit(p->ctx) : 0;
+
+    if (uid == 0) {
+        return ROOT_PRIVATE_SERVICES_MAX;
+    }
+    if (processes == 0 || processes / 4 > USER_PRIVATE_SERVICES_MAX) {
+        return USER_PRIVATE_SERVICES_MAX;
+    }
+    return processes < 4 ? 1 : processes / 4;
+}
+
 /* Checks both limits, and logs the first time that a client or a user meets one. */
 static bool within_limits(struct runtime *rt, struct domain *domain, struct private_count *count,
                           const struct endpoint_request *req)
 {
     uid_t uid = req->token[TOKEN_EUID];
-    unsigned user_max = uid == 0 ? ROOT_PRIVATE_SERVICES_MAX : USER_PRIVATE_SERVICES_MAX;
+    unsigned user_max = user_limit(rt, uid);
 
     if (domain != NULL && domain->count >= CLIENT_SERVICES_MAX) {
         struct private_domain *pd = (struct private_domain *)domain;
@@ -333,7 +362,7 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
     if (svc->refused) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
-    if (strcmp(svc->def.bundle_path, req->path) != 0) {
+    if (strcmp(svc->def.bundle_path, req->path) != 0 || !has_rights_of(req, svc)) {
         return BOOTSTRAP_NOT_PRIVILEGED;
     }
     *scope = domain->scope;
@@ -394,6 +423,7 @@ void process_spawn_request(const struct service *svc, struct spawn_request *req)
     req->bundle_path = svc->def.bundle_path;
     req->service_name = svc->def.label;
     req->client_token = client->token;
+    req->client_changed_ids = client->changed_ids;
     req->groups = client->groups;
     req->ngroups = client->ngroups;
     req->groups_set = true;

@@ -323,6 +323,7 @@ static int node_open(void *ctx, int directory, const char *component, int *handl
                  : S_ISDIR(st.st_mode) ? BUNDLE_NODE_DIRECTORY
                                        : BUNDLE_NODE_OTHER;
     node->uid = st.st_uid;
+    node->gid = st.st_gid;
     node->mode = st.st_mode & 07777;
     node->size = st.st_size > 0 ? (uint64_t)st.st_size : 0;
     *handle = fd;
@@ -433,6 +434,8 @@ static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *
     request.path = spec->bundle_path;
     request.name = spec->service_name;
     request.client_program = client_program;
+    request.client_uid = (uid_t)spec->uid;
+    request.client_changed_ids = spec->client_changed_ids;
     files.ctx = &root;
     files.open = node_open;
     files.read = node_read;

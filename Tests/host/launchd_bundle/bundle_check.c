@@ -71,6 +71,7 @@ struct tree_node {
     char path[PATH_BYTES];
     enum bundle_node_type type;
     uid_t uid;
+    gid_t gid;
     uint32_t mode;
     bool link;
     unsigned opened; /* in the current bundle_read */
@@ -81,6 +82,8 @@ struct tree {
     size_t count;
     int handles[HANDLES_MAX]; /* node, or -1 */
     size_t open_handles;
+    uid_t client_uid;
+    bool client_changed_ids;
     bool misuse; /* a handle that is not open, or no directory */
     const unsigned char *info;
     size_t info_length;
@@ -196,6 +199,7 @@ static int tree_open(void *ctx, int directory, const char *component, int *handl
     *handle = i;
     out->type = node->type;
     out->uid = node->uid;
+    out->gid = node->gid;
     out->mode = node->mode;
     out->size = t->info_size != 0 ? t->info_size : t->info_length;
     return 0;
@@ -248,7 +252,7 @@ static int tree_bundle(struct tree *t, const char *path, const char *name, const
                        struct bundle *out, const char **why)
 {
     struct bundle_files files = {t, tree_open, tree_read, tree_close};
-    struct bundle_request request = {path, name, client};
+    struct bundle_request request = {path, name, client, t->client_uid, t->client_changed_ids};
     struct alloc mem = tree_memory(t);
     static const struct bundle empty;
     size_t i;
@@ -476,7 +480,10 @@ static void tree_init(struct tree *t)
             t->nodes[i].uid = USER;
         }
     }
+    /* as macOS has it: root's, and the administrators may write */
     tree_find(t, "/Applications")->mode = 0775;
+    tree_find(t, "/Applications")->gid = 80;
+    t->client_uid = USER;
     set_info(t, INFO(""));
 }
 
@@ -731,8 +738,10 @@ static void check_each_node(const struct tree *fresh, const char *path, const ch
 
     for (i = 0; i < fresh->count; i++) {
         const char *at = fresh->nodes[i].path;
-        /* The way to the client's own program is only walked. */
-        bool checked = is_below(at, strict_from) && (is_below(path, at) || is_below(at, path));
+        /* The way from the bundle to the client's own program is only walked. */
+        bool above = is_below(strict_from, at) && strcmp(strict_from, at) != 0;
+        bool checked =
+            above || (is_below(at, strict_from) && (is_below(path, at) || is_below(at, path)));
         bool on_the_way =
             is_below(path, at) || is_below(at, path) || (user_may_own && is_below(client, at));
         struct tree t = *fresh;
@@ -741,7 +750,8 @@ static void check_each_node(const struct tree *fresh, const char *path, const ch
         int before = failures;
 
         node->mode |= 020;
-        CHECK_INT(tree_try(&t, path, NAME, client), checked ? EACCES : 0);
+        CHECK_INT(tree_try(&t, path, NAME, client),
+                  checked && !(above && node->gid == 80) ? EACCES : 0);
         node->mode = (node->mode & ~020u) | 002;
         CHECK_INT(tree_try(&t, path, NAME, client), checked ? EACCES : 0);
         node->mode &= ~002u;
@@ -804,6 +814,75 @@ static void test_owners_and_modes(void)
     set_info(&s, INFO(""));
     /* A framework belongs to root, whoever owns the client's program. */
     check_each_node(&s, SYSTEM_SERVICE, CLIENT, FRAMEWORKS, false);
+}
+
+/* Whoever can rename a directory above the bundle can replace the bundle. */
+static void test_way(void)
+{
+    static const struct {
+        uid_t uid;
+        gid_t gid;
+        uint32_t mode;
+        int error;
+    } cases[] = {
+        {0, 0, 0755, 0},         {USER, 0, 0755, 0},    {777, 0, 0755, EACCES},
+        {0, 80, 0775, 0},        {USER, 80, 0775, 0},   {777, 80, 0775, EACCES},
+        {0, 0, 0775, EACCES},    {0, 20, 0775, EACCES}, {0, 80, 0757, EACCES},
+        {0, 80, 0777, EACCES},   {0, 0, 01777, 0},      {USER, 20, 01775, 0},
+        {777, 0, 01777, EACCES},
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct tree t;
+        struct tree_node *node;
+
+        tree_init(&t);
+        node = tree_find(&t, "/Applications");
+        node->uid = cases[i].uid;
+        node->gid = cases[i].gid;
+        node->mode = cases[i].mode;
+        CHECK_INT(tree_try(&t, SERVICE, NAME, CLIENT), cases[i].error);
+    }
+}
+
+/* The user runs a program of somebody else, from that one's own directory. */
+static void test_way_of_owner(void)
+{
+#define HOME_APP "/Users/ann/Foo.app"
+#define HOME_SERVICE HOME_APP "/Contents/XPCServices/w.xpc"
+    enum { ANN = 600, EVE = 777 };
+    const char *client = HOME_APP "/Contents/MacOS/foo";
+    struct tree t;
+    size_t i;
+
+    tree_init(&t);
+    tree_add(&t, client, BUNDLE_NODE_FILE);
+    tree_add(&t, HOME_SERVICE "/Contents/Info.plist", BUNDLE_NODE_FILE);
+    tree_add(&t, HOME_SERVICE "/Contents/MacOS/worker", BUNDLE_NODE_FILE);
+    for (i = 0; i < t.count; i++) {
+        if (strncmp(t.nodes[i].path, "/Users/ann", strlen("/Users/ann")) == 0) {
+            t.nodes[i].uid = ANN;
+        }
+    }
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), 0);
+    tree_find(&t, "/Users")->uid = EVE;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    tree_find(&t, "/Users")->uid = 0;
+    tree_find(&t, "/Users/ann")->uid = EVE;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    tree_find(&t, "/Users/ann")->uid = USER;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), 0);
+
+    /* A set-user-ID program that ann linked there: she is not the client. */
+    t.client_changed_ids = true;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    t.client_uid = 0;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES);
+    t.client_uid = ANN;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), EACCES); /* below USER's directory */
+    tree_find(&t, "/Users/ann")->uid = ANN;
+    CHECK_INT(tree_try(&t, HOME_SERVICE, NAME, client), 0);
 }
 
 /* ---- keys ---- */
@@ -1276,6 +1355,8 @@ void run_bundle_tests(void)
     test_requests();
     test_long_program_path();
     test_owners_and_modes();
+    test_way();
+    test_way_of_owner();
     test_keys();
     test_environment_limits();
     test_info_size();

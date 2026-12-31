@@ -28,6 +28,7 @@ enum bundle_node_type {
 struct bundle_node {
     enum bundle_node_type type;
     uid_t uid;
+    gid_t gid;
     uint32_t mode;
     uint64_t size;
 };
@@ -50,6 +51,8 @@ struct bundle_request {
     const char *path;           /* of the bundle, as the client named it */
     const char *name;           /* the service's name */
     const char *client_program; /* the client's program, as the kernel names it */
+    uid_t client_uid;
+    bool client_changed_ids; /* its ids are not those it was executed with */
 };
 
 enum bundle_run_loop {

@@ -19,6 +19,7 @@
 
 #include "jobwire.h"
 #include "mach.h"
+#include "map.h"
 #include "platform.h"
 
 #include <dirent.h>
@@ -529,39 +530,36 @@ static int spawn_proc_type(enum process_type type)
     }
 }
 
-#define POSIX_INITIAL_CHANNELS 64
-#define POSIX_CHANNEL_BUFFER JOBWIRE_FAILURE_MAX
-#define POSIX_PENDING_FAILURES 2048
-
+/*
+ * What launchd shares with the process of one job until that process has run its
+ * program or ended. A reported failure stays here until the process is reaped,
+ * so it cannot be lost, and there are never more of these than children.
+ */
 struct job_channel {
-    bool used;
+    struct map_node by_fd; /* while fd is open */
+    struct map_node by_pid;
+    pid_t pid; /* 0 until it is spawned */
+    int fd;    /* -1 once it is closed */
     bool watching_write;
-    pid_t pid;
-    int fd;
-    unsigned char buffer[POSIX_CHANNEL_BUFFER];
+    bool failed;
+    struct spawn_failure failure;
+    unsigned char buffer[JOBWIRE_FAILURE_MAX];
     size_t length;
     unsigned char *out;
     size_t out_length;
     size_t out_offset;
 };
 
-struct pending_failure {
-    pid_t pid;
-    struct spawn_failure failure;
-};
-
 _Static_assert(sizeof(((struct spawn_failure *)0)->reason) == JOBWIRE_REASON_MAX,
                "a reason fits in both");
 
-static struct job_channel *channels;
-static size_t nchannels;
-static size_t channels_cap;
-static struct pending_failure pending_failures[POSIX_PENDING_FAILURES];
-static size_t npending_failures;
+static struct map channels_by_fd;
+static struct map channels_by_pid;
 static uint64_t jobs_coalition;
 static bool jobs_coalition_ready;
 
 static const struct jobwire_alloc wire_mem = {NULL, posix_alloc, posix_realloc, posix_free};
+static const struct alloc channel_mem = {NULL, posix_alloc, posix_realloc, posix_free};
 
 static int ensure_jobs_coalition(void)
 {
@@ -582,57 +580,44 @@ static int ensure_jobs_coalition(void)
     return 0;
 }
 
-static void failure_add(pid_t pid, enum jobwire_step step, int error, const char *reason)
+static struct job_channel *channel_of(pid_t pid)
 {
-    struct spawn_failure *failure = &pending_failures[npending_failures].failure;
-
-    if (npending_failures >= POSIX_PENDING_FAILURES) {
-        return;
-    }
-    pending_failures[npending_failures].pid = pid;
-    failure->step = jobwire_step_name(step);
-    failure->error = error;
-    (void)strlcpy(failure->reason, reason, sizeof(failure->reason));
-    npending_failures++;
+    return MAP_ENTRY(map_first(&channels_by_pid, (uint64_t)pid), struct job_channel, by_pid);
 }
 
-static int failure_take(pid_t pid, struct spawn_failure *failure)
+static void channel_close(struct job_channel *ch)
 {
-    size_t i;
-
-    for (i = 0; i < npending_failures; i++) {
-        if (pending_failures[i].pid == pid) {
-            *failure = pending_failures[i].failure;
-            pending_failures[i] = pending_failures[npending_failures - 1];
-            npending_failures--;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void channel_release(struct job_channel *ch)
-{
-    if (ch->out != NULL) {
-        wire_mem.free(NULL, ch->out);
-        ch->out = NULL;
-    }
+    posix_free(NULL, ch->out);
+    ch->out = NULL;
     if (ch->fd >= 0) {
+        map_remove(&channels_by_fd, &ch->by_fd);
         (void)close(ch->fd);
+        ch->fd = -1;
     }
-    ch->used = false;
-    ch->watching_write = false;
-    ch->fd = -1;
-    ch->pid = 0;
-    ch->length = 0;
-    ch->out_length = 0;
-    ch->out_offset = 0;
 }
 
-static void channel_finish(size_t slot)
+static void channel_free(struct job_channel *ch)
 {
-    struct job_channel *ch = &channels[slot];
+    channel_close(ch);
+    if (ch->pid != 0) {
+        map_remove(&channels_by_pid, &ch->by_pid);
+    }
+    posix_free(NULL, ch);
+}
 
+static void channel_fail(struct job_channel *ch, enum jobwire_step step, int error,
+                         const char *reason)
+{
+    ch->failed = true;
+    ch->failure.step = jobwire_step_name(step);
+    ch->failure.error = error;
+    (void)strlcpy(ch->failure.reason, reason, sizeof(ch->failure.reason));
+    channel_close(ch);
+}
+
+/* The other end is closed: the program runs, or the process reported why not. */
+static void channel_finish(struct job_channel *ch)
+{
     if (ch->length > 0) {
         enum jobwire_step step = JOBWIRE_STEP_REQUEST;
         int error = EPROTO;
@@ -640,23 +625,24 @@ static void channel_finish(size_t slot)
 
         /* It leaves these alone when it cannot read the record. */
         (void)jobwire_parse_failure(ch->buffer, ch->length, &step, &error, reason);
-        failure_add(ch->pid, step, error, reason);
+        channel_fail(ch, step, error, reason);
     }
     else if (ch->out != NULL) {
-        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, EPIPE, "");
+        channel_fail(ch, JOBWIRE_STEP_REQUEST, EPIPE, "");
     }
-    channel_release(ch);
+    else {
+        channel_free(ch);
+    }
 }
 
-static void channel_read(size_t slot)
+/* These two can free the channel. */
+static void channel_read(struct job_channel *ch)
 {
-    struct job_channel *ch = &channels[slot];
-
     for (;;) {
         ssize_t n;
 
         if (ch->length >= sizeof(ch->buffer)) {
-            channel_finish(slot);
+            channel_finish(ch);
             return;
         }
         n = read(ch->fd, ch->buffer + ch->length, sizeof(ch->buffer) - ch->length);
@@ -665,7 +651,7 @@ static void channel_read(size_t slot)
             continue;
         }
         if (n == 0) {
-            channel_finish(slot);
+            channel_finish(ch);
             return;
         }
         if (errno == EINTR) {
@@ -674,15 +660,13 @@ static void channel_read(size_t slot)
         if (errno == EAGAIN || errno == EWOULDBLOCK) {
             return;
         }
-        channel_finish(slot);
+        channel_finish(ch);
         return;
     }
 }
 
-static void channel_write(size_t slot)
+static void channel_write(struct job_channel *ch)
 {
-    struct job_channel *ch = &channels[slot];
-
     while (ch->out != NULL && ch->out_offset < ch->out_length) {
         ssize_t n = write(ch->fd, ch->out + ch->out_offset, ch->out_length - ch->out_offset);
 
@@ -697,21 +681,18 @@ static void channel_write(size_t slot)
             if (!ch->watching_write) {
                 struct kevent ev;
 
-                EV_SET(&ev, (uintptr_t)ch->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0,
-                       (void *)(uintptr_t)slot);
+                EV_SET(&ev, (uintptr_t)ch->fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
                 if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
-                    failure_add(ch->pid, JOBWIRE_STEP_REQUEST, errno, "");
+                    channel_fail(ch, JOBWIRE_STEP_REQUEST, errno, "");
                     (void)kill(ch->pid, SIGKILL);
-                    channel_release(ch);
                     return;
                 }
                 ch->watching_write = true;
             }
             return;
         }
-        failure_add(ch->pid, JOBWIRE_STEP_REQUEST, n < 0 ? errno : EIO, "");
+        channel_fail(ch, JOBWIRE_STEP_REQUEST, n < 0 ? errno : EIO, "");
         (void)kill(ch->pid, SIGKILL);
-        channel_release(ch);
         return;
     }
     if (ch->out != NULL) {
@@ -730,100 +711,46 @@ static void channel_write(size_t slot)
     (void)shutdown(ch->fd, SHUT_WR);
 }
 
+/* An event can be older than what an earlier one of the same batch did. */
 static void channel_event(const struct kevent *ev)
 {
-    size_t slot = (size_t)(uintptr_t)ev->udata;
+    struct job_channel *ch =
+        MAP_ENTRY(map_first(&channels_by_fd, ev->ident), struct job_channel, by_fd);
 
-    if (slot >= nchannels) {
-        return;
-    }
-    if (!channels[slot].used || channels[slot].fd != (int)ev->ident) {
+    if (ch == NULL) {
         return;
     }
     if (ev->filter == EVFILT_WRITE) {
-        channel_write(slot);
+        channel_write(ch);
     }
     else {
-        channel_read(slot);
+        channel_read(ch);
     }
 }
 
-static int channel_grow(void)
+/* Takes over fd and out when it returns 0. */
+static int channel_open(int fd, unsigned char *out, size_t out_length, struct job_channel **opened)
 {
-    size_t cap = channels_cap == 0 ? POSIX_INITIAL_CHANNELS : channels_cap * 2;
-    struct job_channel *grown;
-    size_t i;
-
-    if (cap < channels_cap || cap > SIZE_MAX / sizeof(*grown)) {
-        return ENOMEM;
-    }
-    grown = posix_realloc(NULL, channels, cap * sizeof(*grown));
-    if (grown == NULL) {
-        return ENOMEM;
-    }
-    for (i = channels_cap; i < cap; i++) {
-        memset(&grown[i], 0, sizeof(grown[i]));
-        grown[i].fd = -1;
-    }
-    channels = grown;
-    channels_cap = cap;
-    return 0;
-}
-
-static int channel_slot_take(size_t i, pid_t pid, int fd, unsigned char *out, size_t out_length)
-{
+    struct job_channel *ch = posix_alloc(NULL, sizeof(*ch));
     struct kevent ev;
 
-    channels[i].used = true;
-    channels[i].watching_write = false;
-    channels[i].pid = pid;
-    channels[i].fd = fd;
-    channels[i].length = 0;
-    channels[i].out = out;
-    channels[i].out_length = out_length;
-    channels[i].out_offset = 0;
-    if (i + 1 > nchannels) {
-        nchannels = i + 1;
+    if (ch == NULL) {
+        return ENOMEM;
     }
-    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, (void *)(uintptr_t)i);
+    EV_SET(&ev, (uintptr_t)fd, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
     if (kevent(state.kq, &ev, 1, NULL, 0, NULL) != 0) {
-        int saved = errno != 0 ? errno : EIO;
+        int error = errno;
 
-        channels[i].used = false;
-        channels[i].fd = -1;
-        channels[i].pid = 0;
-        channels[i].out = NULL;
-        channels[i].out_length = 0;
-        channels[i].out_offset = 0;
-        errno = saved;
-        return -1;
+        posix_free(NULL, ch);
+        return error;
     }
-    return (int)i;
-}
-
-static int channel_reserve(pid_t pid, int fd, unsigned char *out, size_t out_length)
-{
-    size_t i;
-
-    for (i = 0; i < channels_cap; i++) {
-        if (!channels[i].used) {
-            return channel_slot_take(i, pid, fd, out, out_length);
-        }
-    }
-    {
-        size_t fresh;
-        int error = channel_grow();
-
-        if (error != 0) {
-            errno = error;
-            return -1;
-        }
-        fresh = channels_cap / 2;
-        if (channels_cap == POSIX_INITIAL_CHANNELS) {
-            fresh = 0;
-        }
-        return channel_slot_take(fresh, pid, fd, out, out_length);
-    }
+    memset(ch, 0, sizeof(*ch));
+    ch->fd = fd;
+    ch->out = out;
+    ch->out_length = out_length;
+    map_insert(&channels_by_fd, &channel_mem, &ch->by_fd, (uint64_t)fd);
+    *opened = ch;
+    return 0;
 }
 
 static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pid)
@@ -844,7 +771,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     int r;
     int sig;
     bool fa_ready;
-    size_t slot = (size_t)-1;
+    struct job_channel *channel = NULL;
 
     (void)ctx;
     memset(&spec, 0, sizeof(spec));
@@ -868,6 +795,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     spec.service_name = req->service_name;
     if (req->client_token != NULL) {
         memcpy(spec.client_token, req->client_token, sizeof(spec.client_token));
+        spec.client_changed_ids = req->client_changed_ids;
     }
     spec.stdin_path = req->stdin_path;
     spec.stdout_path = req->stdout_path;
@@ -978,15 +906,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_setflags(&attr, flags);
     }
     if (r == 0) {
-        r = channel_reserve(0, sv[0], bytes, length);
-        if (r >= 0) {
-            slot = (size_t)r;
-            bytes = NULL;
-            r = 0;
-        }
-        else {
-            r = errno != 0 ? errno : ENOMEM;
-        }
+        r = channel_open(sv[0], bytes, length, &channel);
     }
     if (r == 0) {
         r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
@@ -997,27 +917,27 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
 
     close(sv[1]);
     if (r != 0) {
-        if (slot != (size_t)-1) {
-            channel_release(&channels[slot]);
+        if (channel != NULL) {
+            channel_free(channel);
         }
         else {
             close(sv[0]);
-        }
-        if (bytes != NULL) {
             wire_mem.free(NULL, bytes);
         }
         return r;
     }
-    channels[slot].pid = *pid;
-    channel_write(slot);
+    channel->pid = *pid;
+    map_insert(&channels_by_pid, &channel_mem, &channel->by_pid, (uint64_t)*pid);
+    channel_write(channel);
     return 0;
 }
 
 /*
- * The supplementary groups of the process that has the pid now. The kernel puts
- * them in the credential of the process's entry in the process table.
+ * The supplementary groups of the process that has the pid now, and whether it
+ * changed its ids since it was executed. The kernel puts the groups in the credential of the
+ * process's entry in the process table.
  */
-static int read_groups(struct client *client)
+static int read_credential(struct client *client)
 {
     int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, client->pid};
     struct kinfo_proc info;
@@ -1036,6 +956,7 @@ static int read_groups(struct client *client)
     }
     memcpy(client->groups, info.kp_eproc.e_ucred.cr_groups, (size_t)count * sizeof(gid_t));
     client->ngroups = (size_t)count;
+    client->changed_ids = (info.kp_proc.p_flag & P_SUGID) != 0;
     return 0;
 }
 
@@ -1068,7 +989,7 @@ static void posix_client_unwatch(void *ctx, pid_t pid)
 static int posix_client_watch(void *ctx, struct client *client)
 {
     struct kevent ev;
-    int error = read_groups(client);
+    int error = read_credential(client);
 
     if (error == 0) {
         EV_SET(&ev, (uintptr_t)client->pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT,
@@ -1097,22 +1018,38 @@ static int posix_next_client_end(void *ctx, pid_t *pid)
     return 1;
 }
 
+static unsigned posix_user_process_limit(void *ctx)
+{
+    int limit = 0;
+    size_t size = sizeof(limit);
+
+    (void)ctx;
+    if (sysctlbyname("kern.maxprocperuid", &limit, &size, NULL, 0) != 0 || limit < 0) {
+        return 0;
+    }
+    return (unsigned)limit;
+}
+
 static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failure)
 {
+    struct job_channel *ch = channel_of(pid);
+    bool failed;
+
     (void)ctx;
-    if (failure_take(pid, failure)) {
-        return 1;
+    if (ch != NULL && ch->fd >= 0) {
+        channel_read(ch);
+        ch = channel_of(pid);
     }
-    for (size_t i = 0; i < nchannels; i++) {
-        if (channels[i].used && channels[i].pid == pid) {
-            channel_read(i);
-            if (channels[i].used) {
-                return 0;
-            }
-            break;
-        }
+    if (ch == NULL) {
+        return 0;
     }
-    return failure_take(pid, failure);
+    failed = ch->failed;
+    if (failed) {
+        *failure = ch->failure;
+    }
+    /* The process has ended: nothing more comes. */
+    channel_free(ch);
+    return failed ? 1 : 0;
 }
 
 static int posix_kill_pid(void *ctx, pid_t pid, int signal)
@@ -1221,6 +1158,7 @@ static struct platform platform = {
     .client_watch = posix_client_watch,
     .client_unwatch = posix_client_unwatch,
     .next_client_end = posix_next_client_end,
+    .user_process_limit = posix_user_process_limit,
     .bootstrap_set_log = mach_set_log,
     .exit = posix_exit,
     .environ = posix_environ,

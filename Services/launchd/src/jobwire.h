@@ -72,12 +72,13 @@ struct jobwire_spec {
     size_t ngroups;
     /*
      * An XPC service (Docs/spec/launchd.md, "Checks of xpcproxy"): the bundle
-     * and the service's name instead of program and argv, and the audit token
-     * of the client it runs for.
+     * and the service's name instead of program and argv, the audit token of
+     * the client it runs for, and whether that client changed its ids.
      */
     const char *bundle_path;
     const char *service_name;
     uint32_t client_token[8];
+    bool client_changed_ids;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;

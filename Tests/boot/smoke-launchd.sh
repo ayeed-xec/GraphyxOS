@@ -295,10 +295,17 @@ boot() {
 		'^\[E\] launchd: org\.graphyx\.bundle\.echo: setup failed at bundle: [0-9]+ \(.+\)$' 1
 
 	# Every bad bundle: one line of launchd, and an invalid connection.
-	local bad
-	for bad in wrong-id link open damaged system; do
+	local bad why
+	for bad in \
+		"wrong-id:22 \(CFBundleIdentifier is not the service's name\)" \
+		'link:62 \(a symbolic link\)' \
+		'open:13 \(writable by group or others\)' \
+		'damaged:22 \(expected tag\)' \
+		'system:45 \(ServiceType User and System are not supported yet\)'; do
+		why=${bad#*:}
+		bad=${bad%%:*}
 		expect_in_order "$log" \
-			"^\[E\] launchd: org\.graphyx\.bundle\.$bad: setup failed at bundle: [0-9]+ \(.+\)\$" \
+			"^\[E\] launchd: org\.graphyx\.bundle\.$bad: setup failed at bundle: $why\$" \
 			"^xpc-bad: org\.graphyx\.bundle\.$bad is refused for good\$"
 		expect_count "$log" "launchd: org\.graphyx\.bundle\.$bad: setup failed at " 1
 	done

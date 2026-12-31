@@ -168,7 +168,9 @@ static void handle(xpc_connection_t peer, xpc_object_t request)
         op = "";
     }
     if (strcmp(op, "crash") == 0) {
-        raise(SIGSEGV);
+        /* Not raise(): xnu lets no thread of a work queue be signalled alone. */
+        (void)kill(getpid(), SIGSEGV);
+        pause();
     }
     if (strcmp(op, "exit") == 0) {
         _exit(0);

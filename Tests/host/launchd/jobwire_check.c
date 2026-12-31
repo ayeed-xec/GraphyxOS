@@ -168,6 +168,7 @@ static void make_bundle_spec(struct jobwire_spec *spec)
     for (i = 0; i < 8; i++) {
         spec->client_token[i] = 0x01020304u * (i + 1);
     }
+    spec->client_changed_ids = true;
 }
 
 /* Encodes spec, and returns the result of decoding it again into *out. */
@@ -197,6 +198,11 @@ static void test_bundle_roundtrip(void)
     CHECK(out.bundle_path != NULL && strcmp(out.bundle_path, spec.bundle_path) == 0);
     CHECK(out.service_name != NULL && strcmp(out.service_name, spec.service_name) == 0);
     CHECK(memcmp(out.client_token, spec.client_token, sizeof(out.client_token)) == 0);
+    CHECK(out.client_changed_ids);
+    jobwire_spec_free(&test_mem, &out);
+    spec.client_changed_ids = false;
+    CHECK_INT(recode(&spec, &out), 0);
+    CHECK(!out.client_changed_ids);
     CHECK(out.groups_set && out.ngroups == 4);
     CHECK(out.groups != NULL && memcmp(out.groups, test_groups, sizeof(test_groups)) == 0);
     CHECK(out.envp != NULL && out.envp[0] != NULL && strcmp(out.envp[0], "A=1") == 0);

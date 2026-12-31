@@ -15,6 +15,7 @@
 
 #include "mach.h"
 
+#include <bootstrap_priv.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/message.h>

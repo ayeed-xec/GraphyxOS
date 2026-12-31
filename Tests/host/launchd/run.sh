@@ -34,11 +34,12 @@ mach=("$src/mach.c" "$src/map.c" "$src/endpoint.c" "$src/log.c" "$here/mach_stub
 	"$here/mach_stub/bootstrap_protocolServer.c" "$here/mach_check.c")
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
-	-fno-omit-frame-pointer -I"$here/mach_stub" -I"$src" \
+	-fno-omit-frame-pointer -I"$here/mach_stub" -I"$src" -idirafter "$root/Manifests/Libc/include" \
 	-o "$dir/mach-asan" "${mach[@]}"
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
 "$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \
-	-I"$here/mach_stub" -I"$src" -o "$dir/mach-opt" "${mach[@]}"
+	-I"$here/mach_stub" -I"$src" -idirafter "$root/Manifests/Libc/include" \
+	-o "$dir/mach-opt" "${mach[@]}"
 "$dir/mach-opt" >/dev/null
 
 "$cc" -std=gnu11 -O2 -fno-inline -Wall -Wextra -Werror -Wshadow \

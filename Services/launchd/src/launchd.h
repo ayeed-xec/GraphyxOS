@@ -221,6 +221,7 @@ struct client {
     gid_t gid;
     gid_t groups[CLIENT_GROUPS_MAX];
     size_t ngroups;
+    bool changed_ids; /* its ids are not those it was executed with */
 };
 
 struct spawn_request {
@@ -243,6 +244,7 @@ struct spawn_request {
     const char *bundle_path; /* an XPC service, with the next two */
     const char *service_name;
     const uint32_t *client_token;
+    bool client_changed_ids;
     const char *stdin_path;
     const char *stdout_path;
     const char *stderr_path;
