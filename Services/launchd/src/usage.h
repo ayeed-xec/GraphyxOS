@@ -32,8 +32,7 @@ struct usage {
     size_t processes;
     size_t set_ups;
     size_t watches;             /* counted by watch.c, */
-    size_t descriptors;         /* sockets.c */
-    size_t activities;          /* and activity.c */
+    size_t descriptors;         /* and sockets.c */
     struct start_queue waiting; /* until one of its processes ends or is set up */
     struct service *next;       /* the one of them whose turn it is, in the runtime's queue */
     bool services_logged;

@@ -30,6 +30,7 @@ on both targets:
 - `src/image.c`: what the library asks of dyld: the program, the images loaded
   and `CFRunLoopRun`.
 - `src/launch.c`: `launch_activate_socket`.
+- `src/activity.c`, `include/xpc/activity.h`: `xpc_activity_register` and the other activity calls.
 - `src/main.c`: `xpc_main`.
 - `src/misc.c`: the error objects.
 - `src/runtime.c`: the start-up and fork hooks and the sandbox question.

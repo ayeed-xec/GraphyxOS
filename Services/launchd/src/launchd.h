@@ -348,23 +348,24 @@ struct service {
     struct service_waiter *waiters;
     unsigned crashes;
 
-    bool started;              /* last_start_ms holds the time of a start */
-    bool pending_start;        /* a start is wanted once the current run ends */
-    bool start_now;            /* a start by hand waits for the process to end */
-    bool halted;               /* launchd is shutting down: never again */
-    bool demand;               /* a message, socket or path waits for a started job */
-    bool spawn_deferred;       /* waiting for a spawn channel to become free */
-    bool user_deferred;        /* and that is for its user's processes, not the system's */
-    bool stop_requested;       /* exiting because of stop */
-    bool remove_requested;     /* exiting because of remove */
-    bool disabled_by_override; /* L3; the flag exists from L1 */
-    bool disabled_flag;        /* Disabled set while running/spawning */
-    bool killed_by_us;         /* SIGKILL sent after ExitTimeOut */
-    bool spent;                /* LaunchOnlyOnce and it has run */
-    bool keep_alive_demand;    /* its last exit was one that KeepAlive names */
-    bool condition_holds;      /* a path, a queue or a job that keeps it alive (demand.h) */
-    bool sockets_deferred;     /* its start waits for its sockets */
-    struct demand *conditions; /* these three belong to the files with their names */
+    bool started;                /* last_start_ms holds the time of a start */
+    bool pending_start;          /* a start is wanted once the current run ends */
+    bool start_now;              /* a start by hand waits for the process to end */
+    bool halted;                 /* launchd is shutting down: never again */
+    bool demand;                 /* a message, socket or path waits for a started job */
+    enum start_reason demand_by; /* which of them */
+    bool spawn_deferred;         /* waiting for a spawn channel to become free */
+    bool user_deferred;          /* and that is for its user's processes, not the system's */
+    bool stop_requested;         /* exiting because of stop */
+    bool remove_requested;       /* exiting because of remove */
+    bool disabled_by_override;   /* L3; the flag exists from L1 */
+    bool disabled_flag;          /* Disabled set while running/spawning */
+    bool killed_by_us;           /* SIGKILL sent after ExitTimeOut */
+    bool spent;                  /* LaunchOnlyOnce and it has run */
+    bool keep_alive_demand;      /* its last exit was one that KeepAlive names */
+    bool condition_holds;        /* a path, a queue or a job that keeps it alive (demand.h) */
+    bool sockets_deferred;       /* its start waits for its sockets */
+    struct demand *conditions;   /* these three belong to the files with their names */
     struct service_sockets *sockets;
     struct service_activities *activities;
 

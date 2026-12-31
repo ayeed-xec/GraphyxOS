@@ -155,6 +155,7 @@ XPC_EXPORT xpc_connection_t xpc_dictionary_get_remote_connection(xpc_object_t xd
 
 XPC_END_DECLS
 
+#include <xpc/activity.h>
 #include <xpc/connection.h>
 #include <xpc/endpoint.h>
 

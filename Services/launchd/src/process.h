@@ -25,6 +25,11 @@ void process_attach(struct runtime *rt);
  * there may be more.
  */
 bool process_client_ends(struct runtime *rt, uint64_t now_ms);
+/*
+ * The process ended or runs another program now: its domain and its activities go,
+ * and with them the one watch that both need.
+ */
+void process_gone(struct runtime *rt, pid_t pid, uint64_t now_ms);
 /* Closes every private domain: launchd is stopping. */
 void process_close_all(struct runtime *rt, uint64_t now_ms);
 

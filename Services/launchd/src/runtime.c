@@ -874,7 +874,8 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     bool more;
 
     handle_signals(rt, now_ms);
-    more_ends = rt->clients.count != 0 && process_client_ends(rt, now_ms);
+    more_ends =
+        (rt->clients.count != 0 || rt->activities != NULL) && process_client_ends(rt, now_ms);
     reap_children(rt, now_ms);
     process_timers(rt, now_ms);
     more_ends = process_demand(rt, now_ms) || more_ends;

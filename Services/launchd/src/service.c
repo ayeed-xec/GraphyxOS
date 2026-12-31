@@ -154,7 +154,10 @@ static const struct key_phase known_keys[] = {
     {"StartOnMount", 1},
     {"StartInterval", 1},
     {"StartCalendarInterval", 1},
-    {"EnablePressuredExit", 5},
+    /* Not supported, which demand.c says in the log. */
+    {"EnablePressuredExit", 1},
+    {"LaunchEvents", 1},
+    {"inetdCompatibility", 1},
     {"LowPriorityIO", 5},
 };
 
@@ -768,13 +771,21 @@ static uint32_t enter_waiting(struct service *svc, struct log *log)
         svc->because = svc->wanted_by;
     }
     else {
-        svc->because = svc->demand ? REASON_MESSAGE : REASON_KEEP_ALIVE;
+        svc->because = svc->demand ? svc->demand_by : REASON_KEEP_ALIVE;
     }
     log_message(log, LOG_INFO, "%s: starting", svc->def.label);
     svc->state = STATE_WAITING;
     clear_pending(svc);
     svc->ignore_logged = false;
     return ACT_SPAWN | ACT_CANCEL_TIMERS;
+}
+
+static void set_demand(struct service *svc, enum start_reason reason)
+{
+    if (!svc->demand) {
+        svc->demand_by = reason;
+    }
+    svc->demand = true;
 }
 
 static uint32_t settle_idle(struct service *svc)
@@ -955,6 +966,10 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
         (svc->def.keep_alive_crash_set && !svc->def.keep_alive_crash)) {
         svc->keep_alive_demand = true;
     }
+    /* The job has not seen it, and it does not come again as the word of a port does. */
+    if (svc->because == REASON_EVENT) {
+        set_demand(svc, REASON_EVENT);
+    }
     if (wanted(svc) || arg->retry) {
         /* Without a pause a job that can never start would take all of launchd's time. */
         uint64_t pause_ms =
@@ -1121,24 +1136,36 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
     case STATE_LOADED:
         svc->wanted_by = reason;
         svc->pending_start = true;
-        svc->demand = lasting;
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         return start_or_throttle(svc, arg->now_ms, log);
     case STATE_WAITING:
         /* The start that it waits for is the one for this, too. */
-        svc->demand = svc->demand || lasting;
+        if (svc->because == REASON_KEEP_ALIVE) {
+            svc->because = reason;
+        }
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         return ACT_NONE;
     case STATE_SPAWNING:
-        svc->demand = svc->demand || lasting;
+    case STATE_THROTTLED:
+        if (lasting) {
+            set_demand(svc, reason);
+        }
+        svc->wanted_by = reason;
         svc->pending_start = true;
         return ACT_NONE;
     case STATE_RUNNING:
     case STATE_EXITING:
-    case STATE_THROTTLED:
         svc->wanted_by = reason;
         svc->pending_start = true;
         return ACT_NONE;
     case STATE_DISABLED:
-        svc->demand = svc->demand || lasting;
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         set_ignored(svc, event, log);
         return ACT_NONE;
     case STATE_REMOVED:
@@ -1272,10 +1299,11 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                 return ACT_NONE;
             }
             if (svc->def.run_at_load || wanted(svc)) {
+                /* A condition that holds is a reason only as long as it holds. */
                 if (svc->def.run_at_load) {
                     svc->wanted_by = REASON_LOAD;
+                    svc->pending_start = true;
                 }
-                svc->pending_start = true;
                 return start_or_throttle(svc, arg->now_ms, log);
             }
             return ACT_NONE;

@@ -11,6 +11,7 @@
 
 #include "map.h"
 #include "platform.h"
+#include "process.h"
 
 #include <errno.h>
 #include <string.h>
@@ -283,7 +284,7 @@ static struct service_activities *find_owner(struct runtime *rt,
                       struct service_activities, by_pid);
     if (owner != NULL && owner->pid_version != caller->pid_version) {
         /* The pid is another process now, or another program. */
-        remove_owner(rt, owner);
+        process_gone(rt, caller->pid, rt->platform->clock_monotonic_ms(rt->platform->ctx));
         return NULL;
     }
     return owner;
@@ -336,6 +337,10 @@ static int make_owner(struct runtime *rt, const struct activity_caller *caller,
         }
         rt->mem.free(rt->mem.ctx, owner);
         engine_stop(rt);
+        if (error == ESRCH) {
+            /* The watch is gone, and a private domain of the process needed it, too. */
+            process_gone(rt, caller->pid, rt->platform->clock_monotonic_ms(rt->platform->ctx));
+        }
         return error;
     }
     owner->pid = caller->pid;
@@ -736,6 +741,11 @@ void activity_process_gone(struct runtime *rt, pid_t pid)
     if (owner != NULL) {
         remove_owner(rt, owner);
     }
+}
+
+bool activity_watches(const struct runtime *rt, pid_t pid)
+{
+    return rt->activities != NULL && map_first(&rt->activities->processes, (uint64_t)pid) != NULL;
 }
 
 void activity_free(struct runtime *rt)

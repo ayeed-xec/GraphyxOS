@@ -1232,6 +1232,90 @@ static void test_waiting(void)
     close_world();
 }
 
+/* What asked for a start that failed is not lost, and is still its reason. */
+static void test_failed_start(void)
+{
+    struct service *svc;
+
+    for (int what = 0; what < 4; what++) {
+        open_world();
+        svc = load("j", INTERVAL(30) WATCHES("/w") THROTTLE(10));
+        say("/w", WATCH_CHANGE, false);
+        f.spawn_error = ENOENT;
+        if (what == 0) {
+            pass(30000);
+        }
+        else {
+            /* Seen while the job runs, or while it waits for the throttle. */
+            f.spawn_error = 0;
+            event(svc, EV_START);
+            settle();
+            if (what == 1) {
+                say("/w", WATCH_CHANGE, false);
+                settle();
+            }
+            end(svc);
+            if (what == 2) {
+                event(svc, EV_START);
+                settle();
+                end(svc);
+                event(svc, EV_PATH);
+            }
+            if (what == 3) {
+                say("/w", WATCH_CHANGE, false);
+                settle();
+            }
+            f.spawn_error = ENOENT;
+            pass(10000);
+        }
+        CHECK_INT(svc->pid, 0);
+        CHECK_INT(svc->state, STATE_THROTTLED);
+        f.spawn_error = 0;
+        pass(10000);
+        CHECK(svc->pid > 0);
+        CHECK(strcmp(manage_because(svc), "event") == 0);
+        /* And it is served by one start. */
+        end(svc);
+        CHECK_INT(svc->state, STATE_LOADED);
+        close_world();
+    }
+}
+
+/* A condition that held when the job was enabled is no reason after it went. */
+static void test_enable_while_held(void)
+{
+    struct service *svc;
+
+    open_world();
+    svc = load("j", QUEUE("/q") THROTTLE(10));
+    say("/q", WATCH_NOT_EMPTY, true);
+    settle();
+    CHECK(svc->pid > 0);
+    event(svc, EV_JOB_DISABLE);
+    end(svc);
+    CHECK_INT(svc->state, STATE_DISABLED);
+    event(svc, EV_JOB_ENABLE);
+    CHECK_INT(svc->state, STATE_THROTTLED);
+    say("/q", WATCH_NOT_EMPTY, false);
+    settle();
+    CHECK_INT(svc->state, STATE_LOADED);
+    pass(20000);
+    CHECK_INT(svc->runs, 1);
+
+    /* A change that came while it was disabled does start it, and says so. */
+    unload(svc);
+    svc = load("k", WATCHES("/w"));
+    say("/w", WATCH_CHANGE, false);
+    event(svc, EV_JOB_DISABLE);
+    say("/w", WATCH_CHANGE, false);
+    settle();
+    event(svc, EV_JOB_ENABLE);
+    settle();
+    CHECK(svc->pid > 0);
+    CHECK(strcmp(manage_because(svc), "event") == 0);
+    close_world();
+}
+
 static void test_path_state(void)
 {
     struct service *svc;
@@ -1490,8 +1574,7 @@ struct model {
     bool disabled;
     bool removing;
     bool running;
-    bool exited;  /* since the last turn */
-    bool enabled; /* that is why its start is due */
+    bool exited; /* since the last turn */
     bool throttled;
     bool started;
     uint64_t last_start_ms;
@@ -1612,7 +1695,7 @@ static void model_settle(struct model *m)
             m->demand = m->demand || m->path_hit;
         }
         else {
-            m->demand = m->demand || (!m->running && !m->throttled && m->path_hit);
+            m->demand = m->demand || (!m->running && m->path_hit);
             m->pending = true;
         }
         m->path_hit = false;
@@ -1631,6 +1714,7 @@ static void model_settle(struct model *m)
         return;
     }
     if (spawns_fail) {
+        m->demand = m->demand || m->pending;
         m->pending = false;
         m->throttled = m->demand || holds;
         if (m->throttled) {
@@ -1640,13 +1724,12 @@ static void model_settle(struct model *m)
         return;
     }
     /* With one reason alone it is clear what a start has to show. */
-    m->by_event = m->pending && !m->demand && !holds && !m->enabled && !together;
+    m->by_event = m->pending && !m->demand && !holds && !together;
     m->by_level = !m->pending && !m->demand && !together;
     m->pending = false;
     m->demand = false;
     m->throttled = false;
     m->running = true;
-    m->enabled = false;
     m->started = true;
     m->last_start_ms = f.now_ms;
     m->starts++;
@@ -2005,10 +2088,8 @@ static bool random_step(void)
         if (m->loaded && !m->removing) {
             event(m->svc, m->disabled ? EV_JOB_ENABLE : EV_JOB_DISABLE);
             m->disabled = !m->disabled;
-            /* service.c: the start of an enabled job stays due, also when its reason goes. */
-            m->enabled = !m->disabled && !m->running && (m->demand || model_level(m));
             if (!m->running) {
-                m->pending = m->enabled;
+                m->pending = false;
             }
         }
         break;
@@ -2111,6 +2192,8 @@ int main(int argc, char **argv)
     test_mounts();
     test_queue();
     test_waiting();
+    test_failed_start();
+    test_enable_while_held();
     test_path_state();
     test_other_jobs();
     test_after_initial_demand();

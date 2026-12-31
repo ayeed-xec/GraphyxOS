@@ -952,6 +952,11 @@ start. A level is looked at whenever the job could start: when it becomes true, 
 the job is enabled. It stops being a reason as soon as it is false, also while the job waits for
 its throttle. Nothing stops a job because its condition went away.
 
+A moment whose start failed is tried again under the throttle, and still named as the reason. The
+watcher is another process, so its last word on a directory may come after the exit of the job that
+emptied it. A job that ran for longer than its throttle can then start once more and find nothing to
+do.
+
 The conditions of `KeepAlive` and `QueueDirectories` are OR-ed. `Crashed` true means an exit by
 `SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV` or `SIGSYS`, and false every other
 exit. A `SIGKILL` or `SIGTERM` that launchd sent is no crash. `AfterInitialDemand` keeps all
@@ -1110,25 +1115,34 @@ job gets them, each name once in its life.
 ### XPC activities (ADR-426)
 
 launchd keeps the time and libxpc the handlers. The requests are operations of the control
-protocol: `activity-set` (`identifier`, `criteria`), `activity-unset`, `activity-state`
-(`identifier`, `state`) and `activity-next`, which waits and is answered with the identifier and
+protocol: `activity-set` (`identifier`, and `check_in` or `delay`, `grace_period`, `interval` in
+seconds, `repeating`, `unsupported`), `activity-unset` (`identifier`), `activity-state`
+(`identifier`, and `state` or none to ask) and `activity-next`, which waits and is answered with the identifier and
 the new state when there is something to do. A process has at most one of these waiting. So launchd
 never sends to a port that a client chose, and one that does not read holds up nothing.
 
 An activity belongs to a job when a process of the job registered it: it stays when the process
 ends, and starts the job when it is due. One of another process goes with that process. After the
-start of the job, `XPC_ACTIVITY_CHECK_IN` as criteria finds the activity again.
+start of the job, `XPC_ACTIVITY_CHECK_IN` as criteria finds the activity again. All four operations
+act on the caller alone, known by its audit token, so there is no target and no right to check. A
+process is told only of activities that it registered or checked in itself. When the job was started
+for one that it never claims, the activity is put off as with `DEFER` once the process ends.
+
+A process that is no job's is watched until it ends. Its private domain (L2b) needs the same watch,
+so both go together, when the process ends or runs another program (`process_gone`).
 
 - `Delay`, `GracePeriod`, `Interval`, `Repeating` are obeyed: due after the delay, and for a
   repeating one once in each interval, which goes on in sleep. With a grace period the start may be
   later by up to that; launchd uses it to put several activities on one wake.
 - States: `WAIT`, `RUN`, then `DEFER` (due again after a tenth of the interval, 60 s at least),
   `CONTINUE` or `DONE`. A process that ends in `RUN` or `CONTINUE` leaves the activity due again under
-  the throttle of its job.
+  the throttle of its job. Until libxpc has confirmed `RUN`, another state is a late word about an
+  earlier run and is refused.
 - Conditions of hardware that launchd cannot see (battery, screen, disk, processor) are logged as
   unsupported the first time a job names one, and do not hold the activity back.
 - `xpc_activity_should_defer` is true while launchd shuts down.
-- Limits: 64 activities for a job or process, 256 for a user, identifiers of 127 bytes.
+- Limits: 64 activities for a job or process, 256 for a user but root, identifiers of 127 bytes,
+  4096 waiting `activity-next` in all, of which 1024 are for root.
 - They are not kept over a restart of the machine: a job registers them again when it runs.
 
 ### Descriptors (ADR-427)

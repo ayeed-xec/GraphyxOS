@@ -74,8 +74,10 @@ void activity_clock_changed(struct runtime *rt);
 /* The service has a process now, or none any more; or it is about to be freed. */
 void activity_service_changed(struct runtime *rt, struct service *svc);
 void activity_service_gone(struct runtime *rt, struct service *svc);
-/* A process that is no job's ended. */
+/* A process that is no job's ended. Only process_gone calls it. */
 void activity_process_gone(struct runtime *rt, pid_t pid);
+/* Whether such a process has activities, so that its end must be watched. */
+bool activity_watches(const struct runtime *rt, pid_t pid);
 void activity_free(struct runtime *rt);
 
 #endif
