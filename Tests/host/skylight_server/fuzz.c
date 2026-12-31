@@ -77,7 +77,7 @@ static void client_come(struct reader *in, uint32_t at)
     ws_client_id id;
     if (alive(clients[at]) || M.peer_count >= PEERS_MAX - 2)
         return;
-    if (ws_server_connect(M.server, pids[at], &id) != WS_OK) {
+    if (ws_server_connect(M.server, process(pids[at]), &id) != WS_OK) {
         CHECK(alloc_failed);
         return;
     }

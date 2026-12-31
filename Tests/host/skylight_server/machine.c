@@ -822,15 +822,25 @@ void machine_restart(void)
         M.displays[i].next = now + M.displays[i].period;
 }
 
+struct ws_program_id process(uint32_t pid)
+{
+    return (struct ws_program_id){.pid = pid, .version = pid + 70000, .user = 501};
+}
+
 struct peer *peer_connect(uint32_t pid)
 {
+    return peer_connect_as(process(pid));
+}
+
+struct peer *peer_connect_as(struct ws_program_id program)
+{
     ws_client_id id = 0;
-    enum ws_status status = ws_server_connect(M.server, pid, &id);
+    enum ws_status status = ws_server_connect(M.server, program, &id);
     CHECK(status == WS_OK && id != 0 && peer_find(id) == NULL);
     if (status != WS_OK || M.peer_count == PEERS_MAX)
         abort();
     struct peer *peer = &M.peers[M.peer_count++];
-    *peer = (struct peer){.id = id, .pid = pid, .room = -1};
+    *peer = (struct peer){.id = id, .pid = program.pid, .room = -1};
     return peer;
 }
 

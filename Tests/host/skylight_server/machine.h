@@ -141,7 +141,10 @@ enum ws_status machine_displays_try(const struct ws_display *displays, size_t co
 void seal_bytes(void *context, const uint8_t *bytes, size_t length,
                 uint8_t out[WS_WIRE_TOKEN_SIZE]);
 
-struct peer *peer_connect(uint32_t pid);       // connected only
+// The process of a pid as most tests have it: its version goes with it, and all have one user.
+struct ws_program_id process(uint32_t pid);
+struct peer *peer_connect(uint32_t pid); // connected only
+struct peer *peer_connect_as(struct ws_program_id program);
 struct peer *peer_ready(uint32_t pid);         // and greeted
 void peer_reads(struct peer *peer, long room); // it has room for so many messages now
 void peer_disconnect(struct peer *peer);
