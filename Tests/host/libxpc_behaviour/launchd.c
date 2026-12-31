@@ -71,6 +71,7 @@ static struct service *service_create(const char *name)
                                MACH_MSG_TYPE_MAKE_SEND) != 0) {
         abort();
     }
+    port_is_service(service->port);
     task_enter(task);
     return service;
 }

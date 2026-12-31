@@ -158,13 +158,19 @@ limited to 64 levels; a value that cannot be encoded (a connection, a
 malformed length) fails the send rather than sending a partial message. Only a
 dictionary can be sent as a message.
 
-A payload of at most 4096 bytes without endpoints is inline after the Mach header.
-Any other makes the message complex: one out-of-line memory descriptor
-(`MACH_MSG_VIRTUAL_COPY`) holds the payload, then one `MACH_MSG_PORT_DESCRIPTOR` per
-endpoint, at most 32, carries a send right (`MACH_MSG_TYPE_COPY_SEND`). So a message
-always fits the receiver's 8 KB buffer, whatever its payload.
+A payload of at most 4096 bytes without endpoints is inline, at the end of the message.
+Any other is in one out-of-line memory descriptor (`MACH_MSG_VIRTUAL_COPY`), which comes
+first. Then one `MACH_MSG_PORT_DESCRIPTOR` per endpoint, at most 32, carries a send right
+(`MACH_MSG_TYPE_COPY_SEND`), and a last one the right to the sender's inbox
+(Connections, below). So a message always fits the receiver's 8 KB buffer, whatever its
+payload.
 
-A receiver takes exactly those two shapes. Anything else, and any payload that does not
+The header carries a reply port for a pipe and nothing for a connection. launchd makes the
+ports of services with `MPO_ENFORCE_REPLY_PORT_SEMANTICS`, and xnu kills a client that puts
+an ordinary port there (`kGUARD_EXC_REQUIRE_REPLY_PORT_SEMANTICS`,
+`osfmk/ipc/ipc_policy.c`).
+
+A receiver takes exactly those shapes. Anything else, and any payload that does not
 decode to a dictionary, is destroyed with the rights and memory it carried. A Mach
 message too large for the buffer is dropped by the kernel. Neither ends the connection.
 A decoded endpoint has a reference of its own on its port; one whose listener is gone
@@ -189,8 +195,8 @@ A connection is an object of type `connection`, one of these kinds:
 Listeners and clients start suspended. `xpc_connection_resume` or
 `xpc_connection_activate` starts the receive thread.
 
-Every message a client sends carries a send right to its inbox, made for that message
-(`MACH_MSG_TYPE_MAKE_SEND`); the client keeps none itself. The listener tells peers apart
+Every message a client sends carries a send right to its inbox in its last descriptor, made
+for that message (`MACH_MSG_TYPE_MAKE_SEND`); the client keeps none itself. The listener tells peers apart
 by the name of that right. The first message with an unknown one creates a peer, which
 the listener's event handler gets as an event; messages wait on it until the handler
 gives it an event handler and activates it. The listener keeps a reference on the peer

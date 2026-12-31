@@ -382,17 +382,41 @@ static void test_async_replies(void)
 static void raw_send(mach_port_t to, mach_port_t inbox, uint32_t inbox_disposition, int id,
                      const void *body, size_t length, uint32_t bits)
 {
-    unsigned char *buffer = calloc(1, sizeof(mach_msg_header_t) + length);
+    mach_msg_port_descriptor_t right = {0};
+    mach_msg_body_t count = {0};
+    unsigned char *buffer =
+        calloc(1, sizeof(mach_msg_header_t) + sizeof(count) + length + sizeof(right));
     mach_msg_header_t *header = (mach_msg_header_t *)(void *)buffer;
+    unsigned char *cursor = (unsigned char *)(header + 1);
 
-    header->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, inbox_disposition) | bits;
-    header->msgh_size = (mach_msg_size_t)(sizeof(*header) + length);
-    header->msgh_remote_port = to;
-    header->msgh_local_port = inbox;
-    header->msgh_id = id;
-    if (length != 0) {
-        memcpy(header + 1, body, length);
+    /* The body has descriptors of its own only when `bits` says so; the inbox
+     * is the last, before a payload. */
+    if (bits != 0) {
+        memcpy(&count, body, sizeof(count));
+        memcpy(cursor, body, length);
+        cursor += length;
     }
+    if (inbox != MACH_PORT_NULL) {
+        bits |= MACH_MSGH_BITS_COMPLEX;
+        count.msgh_descriptor_count++;
+        memcpy(header + 1, &count, sizeof(count));
+        if (cursor == (unsigned char *)(header + 1)) {
+            cursor += sizeof(count);
+        }
+        right.name = inbox;
+        right.disposition = inbox_disposition & 0xffu;
+        right.type = MACH_MSG_PORT_DESCRIPTOR;
+        memcpy(cursor, &right, sizeof(right));
+        cursor += sizeof(right);
+    }
+    if (length != 0 && count.msgh_descriptor_count <= 1) {
+        memcpy(cursor, body, length);
+        cursor += length;
+    }
+    header->msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | bits;
+    header->msgh_size = (mach_msg_size_t)(cursor - buffer);
+    header->msgh_remote_port = to;
+    header->msgh_id = id;
     (void)mach_msg(header, MACH_SEND_MSG, header->msgh_size, 0, 0, 0, 0);
     free(buffer);
 }
@@ -1277,7 +1301,8 @@ static void *pipe_serve(void *argument)
         request = xpc_deserialize(received.payload + sizeof(received.wire),
                                   received.wire.body_length, received.ports, received.port_count);
         (void)xpc_serialize(request, 0, XPC_MSG_FLAG_REPLY, &serialized);
-        reply = xpc_message_build(header->msgh_remote_port, MACH_PORT_NULL, 0, &serialized, 0);
+        reply = xpc_message_build(header->msgh_remote_port, MACH_PORT_NULL, MACH_PORT_NULL,
+                                  &serialized, 0);
         ((mach_msg_header_t *)(void *)reply)->msgh_bits =
             (((mach_msg_header_t *)(void *)reply)->msgh_bits & ~0x1fu) |
             MACH_MSG_TYPE_MOVE_SEND_ONCE;

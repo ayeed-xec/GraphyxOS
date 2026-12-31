@@ -30,6 +30,8 @@ void task_kill(int task);
 int task_names(int task);
 /* Gives `to` a send right to `from`'s port; returns its name there. */
 mach_port_t task_copy_send(int from, mach_port_t name, int to);
+/* The port is one that launchd made for a service. */
+void port_is_service(mach_port_t name);
 /* Moves a receive right, with the messages in the port; returns its name. */
 mach_port_t task_move_receive(int from, mach_port_t name, int to);
 /* Messages waiting on a port the task receives on. */

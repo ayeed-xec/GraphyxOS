@@ -816,11 +816,10 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         return;
     }
     if (state->is_listener) {
-        if (!MACH_PORT_VALID(header->msgh_remote_port) ||
-            MACH_MSGH_BITS_REMOTE(header->msgh_bits) != MACH_MSG_TYPE_PORT_SEND) {
+        if (!MACH_PORT_VALID(received.inbox)) {
             return;
         }
-        peer = listener_find_peer(state, header->msgh_remote_port, false);
+        peer = listener_find_peer(state, received.inbox, false);
         if (peer != NULL && !connection_admit(connection_state(peer), token)) {
             xpc_release(peer);
             return;
@@ -864,9 +863,8 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         return;
     }
     if (peer == NULL) {
-        peer = listener_add_peer(connection, header->msgh_remote_port, token,
+        peer = listener_add_peer(connection, xpc_message_take_inbox(buffer, &received), token,
                                  received.wire.message_id);
-        header->msgh_remote_port = MACH_PORT_NULL;
     }
     else {
         int cancelled;
@@ -876,13 +874,12 @@ static void connection_process_message(xpc_connection_t connection, mach_msg_hea
         pthread_mutex_unlock(&connection_state(peer)->lock);
         if (cancelled && state->is_service) {
             /* The client may go on: this message starts another session. */
-            xpc_connection_t ended = listener_find_peer(state, header->msgh_remote_port, true);
+            xpc_connection_t ended = listener_find_peer(state, received.inbox, true);
 
             xpc_release(ended);
             xpc_release(peer);
-            peer = listener_add_peer(connection, header->msgh_remote_port, token,
+            peer = listener_add_peer(connection, xpc_message_take_inbox(buffer, &received), token,
                                      received.wire.message_id);
-            header->msgh_remote_port = MACH_PORT_NULL;
         }
         else if (cancelled) {
             /* It has not seen the first notice, or its inbox was full. */
