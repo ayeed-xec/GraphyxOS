@@ -6,11 +6,12 @@
 #
 #   Tests/probes/launchd-probe.sh | tee launchd-probe.txt
 #
-# It answers the open questions of Docs/spec/launchd.md, R17, R26 and R95 to R99 in
+# It answers the open questions of Docs/spec/launchd.md, R17, R26 and R95 to R104 in
 # Tests/probes/REQUESTS.md: launchctl exit statuses and text, event order,
 # throttle and ExitTimeOut timing, the environment of a launchd job, bootstrap
-# services, the XPC services of an application, and what launchctl says and does
-# with domains and disabled jobs. It takes up to fifteen minutes.
+# services, the XPC services of an application, what launchctl says and does with
+# domains and disabled jobs, and what times, paths and sockets start. It takes up
+# to twenty minutes. A few sockets are open meanwhile, only inside this Mac.
 #
 # It is read-only for the system. It creates only jobs whose label starts with
 # org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, and keeps their
@@ -616,6 +617,253 @@ say "  it took $(($(now) - begin)) s"
 job_state "$kick"
 wait_gone "$kick" || say "still present after 15s"
 
+# build OUTPUT SOURCE [FLAG]...: the Mac's own compiler, its messages on failure.
+build() {
+	_out=$1
+	_src=$2
+	shift 2
+	if xcrun clang -std=gnu11 -fblocks -O1 -Wno-deprecated-declarations "$@" \
+		-o "$_out" "$_src" >"$TMPDIR_PROBE/build.log" 2>&1; then
+		return 0
+	fi
+	say "build-failed: ${_out##*/}"
+	redact <"$TMPDIR_PROBE/build.log" | head -n 12 | indent
+	return 1
+}
+
+say ""
+say "== starting on demand (R100 to R104) =="
+
+# counted FILE: how often a job wrote a line.
+counted() {
+	if [ -f "$1" ]; then
+		grep -c . "$1"
+	else
+		echo 0
+	fi
+}
+
+# demand_job NAME COMMAND XML: loads a job; $demand is its label and $log what it writes.
+demand_job() {
+	demand="$PREFIX.$1.$$"
+	log="$TMPDIR_PROBE/$1.log"
+	job_plist "$TMPDIR_PROBE/$1.plist" "$demand" "$2" "$3"
+	provide_plist "$demand" "$TMPDIR_PROBE/$1.plist"
+}
+
+STAMP='date +%s'
+SHORT='<key>ThrottleInterval</key><integer>1</integer>'
+
+say "R100: a time that comes while the job runs (these two are read at the end)"
+demand_job calendar "$STAMP &gt;&gt;$TMPDIR_PROBE/calendar.log; sleep 70; $STAMP &gt;&gt;$TMPDIR_PROBE/calendar.end" \
+	"$SHORT<key>RunAtLoad</key><true/><key>StartCalendarInterval</key><dict/>"
+calendar=$demand
+demand_job interval "$STAMP &gt;&gt;$TMPDIR_PROBE/interval.log; sleep 28; $STAMP &gt;&gt;$TMPDIR_PROBE/interval.end" \
+	"$SHORT<key>RunAtLoad</key><true/><key>StartInterval</key><integer>20</integer>"
+interval=$demand
+demand_begin=$(now)
+
+say "R103: conditions of KeepAlive; runs in the first 5 s, and in 5 s after a kickstart"
+i=0
+for conditions in \
+	"<key>SuccessfulExit</key><true/>" \
+	"<key>SuccessfulExit</key><false/>" \
+	"<key>Crashed</key><true/>" \
+	"<key>Crashed</key><false/>" \
+	"<key>AfterInitialDemand</key><true/><key>SuccessfulExit</key><true/>" \
+	"<key>PathState</key><dict><key>/bin</key><true/></dict>" \
+	"<key>AfterInitialDemand</key><true/><key>PathState</key><dict><key>/bin</key><true/></dict>" \
+	"<key>OtherJobEnabled</key><dict><key>$calendar</key><true/></dict>" \
+	"<key>OtherJobEnabled</key><dict><key>$PREFIX.missing</key><false/></dict>"; do
+	for load in "" "<key>RunAtLoad</key><true/>"; do
+		# No signal here makes a crash report, so those of a crash are not tried.
+		for end in "exit 0" "exit 3" "kill -TERM \$\$" "kill -KILL \$\$"; do
+			case "$conditions$end" in
+			*Crashed*) ;;
+			*SuccessfulExit*exit*) ;;
+			*Path*"exit 0" | *Other*"exit 0") ;;
+			*) continue ;;
+			esac
+			i=$((i + 1))
+			demand_job "keep$i" "echo run &gt;&gt;$TMPDIR_PROBE/keep$i.log; $end" \
+				"$SHORT$load<key>KeepAlive</key><dict>$conditions</dict>"
+			printf '%s|%s|%s|%s\n' "keep$i" "$conditions" "${load:+RunAtLoad}" "$end" \
+				>>"$TMPDIR_PROBE/keep.list"
+		done
+	done
+done
+sleep 5
+while IFS='|' read -r name conditions load end; do
+	counted "$TMPDIR_PROBE/$name.log" >"$TMPDIR_PROBE/$name.first"
+	"$LC" kickstart "$DOMAIN/$PREFIX.$name.$$" >/dev/null 2>&1 </dev/null || true
+done <"$TMPDIR_PROBE/keep.list"
+sleep 5
+while IFS='|' read -r name conditions load end; do
+	first=$(cat "$TMPDIR_PROBE/$name.first")
+	say "  $conditions ${load:-no RunAtLoad}, $end -> $first, then $(($(counted "$TMPDIR_PROBE/$name.log") - first))" |
+		redact
+	"$LC" bootout "$DOMAIN/$PREFIX.$name.$$" >/dev/null 2>&1 </dev/null || true
+done <"$TMPDIR_PROBE/keep.list"
+
+say "R104: paths; the number of runs after each step (3 s each)"
+watched="$TMPDIR_PROBE/watched"
+demand_job paths "echo run &gt;&gt;$TMPDIR_PROBE/paths.log" \
+	"$SHORT<key>WatchPaths</key><array><string>$watched</string></array>"
+path_step() {
+	sleep 3
+	say "  $1 -> $(counted "$TMPDIR_PROBE/paths.log")"
+}
+path_step "a path that does not exist"
+echo 1 >"$watched"
+path_step "it is made"
+echo 2 >>"$watched"
+path_step "it is written"
+chmod 600 "$watched"
+path_step "its mode changes"
+touch "$watched"
+path_step "it is touched"
+cat "$watched" >/dev/null
+path_step "it is read"
+echo 3 >"$watched.new"
+path_step "another file is made next to it"
+mv "$watched.new" "$watched"
+path_step "that is renamed over it"
+echo 4 >>"$watched"
+path_step "the new one is written"
+mv "$watched" "$watched.gone"
+path_step "it is renamed away"
+echo 5 >>"$watched.gone"
+path_step "the one renamed away is written"
+mkdir "$watched"
+path_step "a directory is made at the path"
+echo 1 >"$watched/file"
+path_step "a file is made in it"
+echo 2 >>"$watched/file"
+path_step "that file is written"
+mv "$watched" "$watched.dir"
+ln -s watched.dir "$watched"
+path_step "the directory is replaced by a link to it"
+echo 1 >"$watched.dir/other"
+path_step "a file is made in the directory behind the link"
+"$LC" bootout "$DOMAIN/$demand" >/dev/null 2>&1 || true
+
+mkdir "$TMPDIR_PROBE/queue"
+demand_job queue "echo run &gt;&gt;$TMPDIR_PROBE/queue.log" \
+	"$SHORT<key>QueueDirectories</key><array><string>$TMPDIR_PROBE/queue</string></array>"
+sleep 3
+say "  an empty queue -> $(counted "$log")"
+mkdir "$TMPDIR_PROBE/queue/directory"
+sleep 5
+say "  it holds a directory for 5 s -> $(counted "$log")"
+rmdir "$TMPDIR_PROBE/queue/directory"
+sleep 2
+before=$(counted "$log")
+echo 1 >"$TMPDIR_PROBE/queue/.hidden"
+sleep 5
+say "  it holds a hidden file for 5 s -> $(($(counted "$log") - before)) more"
+"$LC" bootout "$DOMAIN/$demand" >/dev/null 2>&1 || true
+
+say "R101 and R102: sockets"
+SOCKET_HELPER="$TMPDIR_PROBE/socket_probe"
+cat >"$TMPDIR_PROBE/socket_probe.c" <<'EOF'
+#include <launch.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static void activate(const char *name)
+{
+	int *fds = NULL;
+	size_t count = 0;
+	int error = launch_activate_socket(name, &fds, &count);
+
+	printf("activate %s -> %d, %zu\n", name, error, error == 0 ? count : 0);
+	for (size_t i = 0; error == 0 && i < count; i++) {
+		struct sockaddr_storage address;
+		socklen_t length = sizeof(address), size = sizeof(int);
+		int type = -1, listens = -1, only = -1;
+
+		memset(&address, 0, sizeof(address));
+		getsockname(fds[i], (struct sockaddr *)&address, &length);
+		getsockopt(fds[i], SOL_SOCKET, SO_TYPE, &type, &size);
+		size = sizeof(int);
+		getsockopt(fds[i], SOL_SOCKET, SO_ACCEPTCONN, &listens, &size);
+		size = sizeof(int);
+		if (address.ss_family == AF_INET6) {
+			getsockopt(fds[i], IPPROTO_IPV6, IPV6_V6ONLY, &only, &size);
+		}
+		printf("  family %d type %d listens %d v6only %d\n", address.ss_family, type,
+		    listens != 0, only);
+	}
+	free(fds);
+}
+
+int main(int argc, char **argv)
+{
+	if (argc > 2 && strcmp(argv[1], "connect") == 0) {
+		struct sockaddr_un address = {.sun_family = AF_UNIX};
+		int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+
+		snprintf(address.sun_path, sizeof(address.sun_path), "%s", argv[2]);
+		printf("connect -> %d\n",
+		    connect(fd, (struct sockaddr *)&address, sizeof(address)));
+		return 0;
+	}
+	for (int i = 1; i < argc; i++) {
+		activate(argv[i]);
+	}
+	return 0;
+}
+EOF
+if build "$SOCKET_HELPER" "$TMPDIR_PROBE/socket_probe.c"; then
+	sock="$TMPDIR_PROBE/s"
+	echo "not a socket" >"$sock.file"
+	"$SOCKET_HELPER" Any 2>&1 | indent
+	demand_job sockets \
+		"$SOCKET_HELPER Path Path Mode File Lost Names Missing &gt;&gt;$TMPDIR_PROBE/sockets.log" \
+		"$SHORT<key>Sockets</key><dict>
+<key>Path</key><dict><key>SockPathName</key><string>$sock.path</string></dict>
+<key>Mode</key><dict><key>SockPathName</key><string>$sock.mode</string><key>SockPathMode</key><integer>384</integer></dict>
+<key>File</key><dict><key>SockPathName</key><string>$sock.file</string></dict>
+<key>Lost</key><dict><key>SockPathName</key><string>$TMPDIR_PROBE/none/s</string></dict>
+<key>Names</key><dict><key>SockNodeName</key><string>localhost</string><key>SockServiceName</key><string>0</string></dict>
+</dict>"
+	sleep 1
+	for file in path mode file; do
+		stat -f "%Sp %N" "$sock.$file" 2>&1 | redact | indent
+	done
+	say "  runs before a connection -> $(counted "$log")"
+	"$SOCKET_HELPER" connect "$sock.path" 2>&1 | indent
+	sleep 5
+	say "  what the job got; nobody accepts the connection, so more than one run shows a repeat"
+	[ ! -f "$log" ] || redact <"$log" | head -n 40 | indent
+	say "  lines after 5 s -> $(counted "$log")"
+	"$LC" bootout "$DOMAIN/$demand" >/dev/null 2>&1 || true
+	wait_gone "$demand" || say "still present after 15s"
+	for file in path mode file; do
+		stat -f "after unload: %Sp %N" "$sock.$file" 2>&1 | redact | indent
+	done
+fi
+
+left=$((165 - ($(now) - demand_begin)))
+[ "$left" -le 0 ] || sleep "$left"
+for name in calendar interval; do
+	say "R100: $name, seconds after the load: starts, then ends"
+	for file in log end; do
+		[ -f "$TMPDIR_PROBE/$name.$file" ] || continue
+		while read -r stamp; do
+			printf ' %d' $((stamp - demand_begin))
+		done <"$TMPDIR_PROBE/$name.$file"
+		echo
+	done
+done
+"$LC" bootout "$DOMAIN/$calendar" >/dev/null 2>&1 || true
+"$LC" bootout "$DOMAIN/$interval" >/dev/null 2>&1 || true
+
 say ""
 say "== bootstrap services (R17) =="
 say "codes: 0 success, 1100 not privileged, 1101 unknown, 1102 active, 1103 bad count"
@@ -713,20 +961,6 @@ int main(int argc, char **argv)
 	return 0;
 }
 EOF
-
-# build OUTPUT SOURCE [FLAG]...: the Mac's own compiler, its messages on failure.
-build() {
-	_out=$1
-	_src=$2
-	shift 2
-	if xcrun clang -std=gnu11 -fblocks -O1 -Wno-deprecated-declarations "$@" \
-		-o "$_out" "$_src" >"$TMPDIR_PROBE/build.log" 2>&1; then
-		return 0
-	fi
-	say "build-failed: ${_out##*/}"
-	redact <"$TMPDIR_PROBE/build.log" | head -n 12 | indent
-	return 1
-}
 
 # run_tool DESCRIPTION PROGRAM ARGUMENT...
 run_tool() {
