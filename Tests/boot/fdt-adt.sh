@@ -17,20 +17,16 @@ command -v qemu-system-aarch64 >/dev/null 2>&1 || {
 	echo "fdt-adt: qemu-system-aarch64 not installed" >&2
 	exit 1
 }
-# The machine options of Boot/run-xnu-arm64.sh (design 4.5), RAM 2 GiB.
-qemu-system-aarch64 -machine "virt,gic-version=3,virtualization=off,secure=off,acpi=off,dumpdtb=$WORK/virt.dtb" \
-	-cpu max -smp 1 -m 2048 -display none >"$WORK/qemu.log" 2>&1 || true
-[[ -s "$WORK/virt.dtb" ]] || {
-	echo "fdt-adt: QEMU dumped no DTB: $(cat "$WORK/qemu.log")" >&2
-	exit 1
-}
-# The same machine with two CPUs, which the loader must refuse.
-qemu-system-aarch64 -machine "virt,gic-version=3,virtualization=off,secure=off,acpi=off,dumpdtb=$WORK/virt-smp2.dtb" \
-	-cpu max -smp 2 -m 2048 -display none >"$WORK/qemu-smp2.log" 2>&1 || true
-[[ -s "$WORK/virt-smp2.dtb" ]] || {
-	echo "fdt-adt: QEMU dumped no two-CPU DTB: $(cat "$WORK/qemu-smp2.log")" >&2
-	exit 1
-}
+# The machine options of Boot/run-xnu-arm64.sh (design 4.5), RAM 2 GiB. The 18
+# processors are two clusters.
+for smp in 1 8 18; do
+	qemu-system-aarch64 -machine "virt,gic-version=3,virtualization=off,secure=off,acpi=off,dumpdtb=$WORK/virt-smp$smp.dtb" \
+		-cpu max -smp "$smp" -m 2048 -display none >"$WORK/qemu-smp$smp.log" 2>&1 || true
+	[[ -s "$WORK/virt-smp$smp.dtb" ]] || {
+		echo "fdt-adt: QEMU dumped no DTB for $smp CPUs: $(cat "$WORK/qemu-smp$smp.log")" >&2
+		exit 1
+	}
+done
 
 clang -O2 -std=gnu11 -Wall -Wextra -Wshadow -Wconversion -Werror -fuse-ld=lld \
 	-I"$ROOT/Boot/loader" -I"$ROOT/Boot/include" \
@@ -39,4 +35,4 @@ clang -O2 -std=gnu11 -Wall -Wextra -Wshadow -Wconversion -Werror -fuse-ld=lld \
 	"$ROOT/Boot/loader/pci.c" \
 	"$ROOT/Boot/loader/dtree.c"
 
-"$WORK/fdt-adt" "$WORK/virt.dtb" "$WORK/virt-smp2.dtb"
+"$WORK/fdt-adt" "$WORK/virt-smp1.dtb" "$WORK/virt-smp8.dtb" "$WORK/virt-smp18.dtb"

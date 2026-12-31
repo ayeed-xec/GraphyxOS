@@ -9,7 +9,8 @@ phase F9 in [Foundation.md](Foundation.md)). Apple does not publish the current 
 design from public documents, RFCs and measurements. It covers HTTP/1.1, HTTP/2, HTTP/3, TLS, proxies,
 cookies, caches and hostile servers.
 
-**Status: proposed.** Nothing is built. The decisions are ADR-530 to ADR-539. Phases are N1 to N29, some in
+**Status: design, nothing built.** The decisions are ADR-530 to ADR-539. On 2026-12-31 the owner accepted
+531, 532 and 533; the others are proposed. Phases are N1 to N29, some in
 parts.
 
 ## Sources
@@ -181,8 +182,7 @@ phase that adds a path names the rule it falls under, and its review checks that
   `CFStreamCreatePairWithSocketToHost` and `CFStreamCreatePairWithPeerSocketSignature` log and then call a null
   pointer (T: `CFSocketStream.c` 157 to 191; found by reading, not run). Supplying the function in N3 is not enough,
   because `dlopen` can still fail. CoreFoundation needs a **permanent** check that returns no streams. It is a
-  patch of its own, by agreement with the owner of CoreFoundation, and N3 to N6 wait for it. It has no phase number
-  and nobody to do it yet (question 14).
+  patch of its own, done by the Foundation work after its current phase, and N3 to N6 wait for it (ADR-530).
 - The commit that creates `Frameworks/CFNetwork` (N1) also changes `Tools/ci/layout.txt` and
   `Docs/DESIGN.md` 3.2 (ADR-313).
 
@@ -212,7 +212,7 @@ default always works.
 
 | Where | Works | Fails the task by name until its phase | Absent |
 |---|---|---|---|
-| Configuration | timeouts, cache policy, additional fields, connections per host, own cookie, cache and credential stores, `HTTPShouldSetCookies`, accept policy, `protocolClasses` (N14a) | `usesClassicLoadingMode` NO (N23), `connectionProxyDictionary` (below), TLS versions that leave no 1.3 (N18a, N28), `enablesEarlyData`, `requiresDNSSECValidation`, `waitsForConnectivity` YES; NO for cellular, expensive, constrained or ultra-constrained access, because we cannot tell what a network costs | background, shared container, launch events, `discretionary` |
+| Configuration | timeouts, cache policy, additional fields, connections per host, own cookie, cache and credential stores, `HTTPShouldSetCookies`, accept policy, `protocolClasses` (N14a), `waitsForConnectivity` (N11) | `usesClassicLoadingMode` NO (N23), `connectionProxyDictionary` (below), TLS versions that leave no 1.3 (N18a, N28), `enablesEarlyData`, `requiresDNSSECValidation`; NO for cellular, expensive, constrained or ultra-constrained access, because we cannot tell what a network costs | background, shared container, launch events, `discretionary` |
 | `NSURLRequest` | URL, method, fields, body, body stream, timeout, cache policy, `HTTPShouldHandleCookies`, main document | the same four access limits set to NO, `requiresDNSSECValidation`, `attribution` other than developer, `allowsPersistentDNS`, `cookiePartitionIdentifier` | archiving (F5) |
 | Task | delegate, description, `progress` | `earliestBeginDate` until it works (F3) | resume data until N13 |
 | Values that H1 calls a hint | `networkServiceType`, `priority`, `prefersIncrementalDelivery`: kept and read back. They promise nothing, so nothing is pretended. Which other values qualify (`assumesHTTP3Capable`, `HTTPShouldUsePipelining`, the expected byte counts) is decided in N11 from the header's text; in doubt they fail | — | — |
@@ -234,7 +234,7 @@ and exceptions instead of errors.
 
 ### Where we refuse and macOS does not (ADR-532)
 
-**Owner decision.** Recommended: refuse all of these with an error, never with a crash.
+Decided (ADR-532): we refuse these with an error, never with a crash. The one exception is D16.
 
 | # | Case | macOS classic | Ours | RFC |
 |---|---|---|---|---|
@@ -253,8 +253,8 @@ and exceptions instead of errors.
 | D13 | Space before the colon, no colon, or NUL in a value (`framing header-space-colon`, `header-no-colon`, `header-nul`) | the line is dropped; NUL is kept | -1017 | 9112 5.1, 9110 5.5 |
 | D14 | Redirect from https to http | not measured | **any redirect that would resend a body** fails the task, -1011: 307 and 308, and 301 and 302 for every method but POST (R83 `301-PUT`, `302-PUT`). Without a body to resend: followed, but only `Accept`, `Accept-Language` and `User-Agent` of the program's fields go along | 9110 15.4 |
 | D15 | Any transfer coding but one `chunked`: unknown, stacked (`gzip, chunked`), `chunked` not last or twice, `identity`, or any of them on HTTP/1.0 | accepted; the inner coding is not decoded (`chunked-gzip-list`, `chunked-identity`, `chunked-on-1.0`) | -1017 | 9112 6.1 calls the HTTP/1.0 case faulty; stacked codings are allowed by it, but we never ask for them |
-| D16 | Chunk extensions | refused, -1017 | the same. **Breaks a MUST of the RFC** in both | 9112 7.1.1 |
-| D17 | `__Host-` or `__Secure-` cookie that breaks its rules | accepted | refused, if the owner agrees (question 6) | none in RFC 6265 |
+| D16 | Chunk extensions | refused, -1017 | skipped within the line limit, as modern does | 9112 7.1.1 |
+| D17 | `__Host-` or `__Secure-` cookie that breaks its rules | accepted | refused | none in RFC 6265 |
 | D18 | Body over 1 GiB for a completion handler | no limit known | -1103; downloads and delegates have no such limit | none |
 | D19 | Body that ends with the connection | not measured over TLS | https: -1005 without `close_notify`. Never cached, http too | 9112 9.8 |
 
@@ -263,13 +263,12 @@ Not -1022: that code names App Transport Security, which comes only with N18d, a
 a setting that does not govern this. Not -1200: the TLS connection was good.
 
 The limits in D8, D9, D10 and D18 are our choice, not measurements. D8 is above anything we know of, but a program
-that works on a Mac could fail here. D3, D6 and D7 also hit old, careless servers. If the owner wants the
+that works on a Mac could fail here. D3, D6 and D7 also hit old, careless servers. To go back to the
 Mac's behaviour, each row is one switch in one file and one test; D1 should stay in any case.
 
-Where classic is stricter than modern (length with chunked, chunk extensions) we copy classic. RFC 9112 7.1.1
-says a recipient MUST ignore unknown chunk extensions, so here both classic and we break the RFC (D16, question
-12). The other way is to skip them within the line limit, as modern does. Folded lines are joined with one space, as
-classic does (R83 `framing header-fold`) and as RFC 9112 5.2 demands.
+Where classic is stricter than modern (length with chunked) we copy classic. Chunk extensions are the exception:
+RFC 9112 7.1.1 says a recipient MUST ignore unknown ones, so we skip them within the line limit (D16). Folded
+lines are joined with one space, as classic does (R83 `framing header-fold`) and as RFC 9112 5.2 demands.
 
 ### HTTP/1.1 (N1, N5, N11)
 
@@ -368,7 +367,7 @@ the Security design. Without an answer the connection fails. CFNetwork has no li
 was not measured. Ours does **not** until N29: a stated difference if macOS does. A program that asks for `http` gets `http`.
 N29 needs a place to keep the hosts, so it comes with or after N24, or keeps them per session in memory.
 
-**TLS 1.2 (owner decision).** macOS offers it; picotls has no 1.2 handshake. Recommended: N18a speaks 1.3 only and fails with
+**TLS 1.2.** macOS offers it; picotls has no 1.2 handshake. Decided (ADR-533): N18a speaks 1.3 only and fails with
 -1200 against older servers; a client for 1.2 with ECDHE and AEAD ciphers only is a later phase of its own
 (N28), after counting which servers need it.
 
@@ -420,8 +419,8 @@ QUIC goes through the same wrapper and the same three records (rule a). `Alt-Svc
 N8 has the cookie class and private stores in memory. The rules are RFC 6265 with the measured limits.
 
 - Cookies are sent and stored per host, not per port (R83 `other-host-other-port`), longest path first.
-- `__Host-` and `__Secure-`: macOS does not enforce them (R82 `host-prefix-insecure`). **Recommended: enforce** (D17,
-  question 6). It is stricter, and we know of no program that needs the opposite.
+- `__Host-` and `__Secure-`: macOS does not enforce them (R82 `host-prefix-insecure`). **We enforce them** (D17,
+  ADR-532). It is stricter, and we know of no program that needs the opposite.
 - A cookie whose domain attribute does not match the host is **refused** (RFC 6265 5.3 step 6; R82 `storage-policy`
   `wrong-domain=0`).
 - **Public suffixes (ADR-537, owner decision).** Without a list, a page on `a.co.uk` can set a cookie for all of
@@ -520,7 +519,7 @@ no growing memory.
 | Huge head | 1 MiB in total, 64 KiB for one line | N1 | one byte under and over |
 | Many fields | 2,000 | N1 | 2,000 and 2,001 |
 | 1xx answers without end | 20 per request | N5 | server sends 21 |
-| Chunk extensions | refused (-1017), line at most 4 KiB before that | N1 | R83 case; endless line |
+| Chunk extensions | skipped, line at most 4 KiB; a longer line is refused (-1017) | N1 | R83 case; endless line |
 | Chunk size or length overflow | checked arithmetic; more than 16 hex digits is an error | N1 | 2^63, 2^64, 17 digits, sign, spaces |
 | Trailers | same limits as the head; never merged into it | N1 | `Content-Length` in a trailer |
 | Smuggling: length with chunked, two different lengths, D5, D13, D15 | -1005 as classic for the first, else -1017; connection closed | N1 | one case each, then a second request must use a new connection |
@@ -650,9 +649,9 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 
 | Phase | Gives | Needs | Startable | Stays absent |
 |---|---|---|---|---|
-| **N1** HTTP/1 core | Static library: heads, fields, framing, limits; fuzzers; directory and layout entry | — | **yes**, after ADR-532 | everything public |
+| **N1** HTTP/1 core | Static library: heads, fields, framing, limits; fuzzers; directory and layout entry | — | **yes** | everything public |
 | **N2** Messages | The framework, `CFHTTPMessage`, headers, list and gate | N1 | after N1 | loading |
-| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main and has no owner (question 14) | TLS, SOCKS (setting them returns false) |
+| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main | TLS, SOCKS (setting them returns false) |
 | **N4** Host look-up | `CFHost` | N3 | after N3 | reachability; names need a DNS daemon |
 | **N5** HTTP stream | `CFReadStreamCreateForHTTPRequest`, connection reuse; http only | N3 | after N3 | https: error |
 | **N6** Login, C part | `CFHTTPAuthentication`: Basic, Digest | N5 | after N5 | NTLM, Negotiate: reported as unsupported, as Bearer is on macOS |
@@ -660,7 +659,7 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 | **N8** Cookies | `NSHTTPCookie`, private `NSHTTPCookieStorage` | N7, F2, F3 | no | the shared store |
 | **N9** Credentials | `NSURLCredential`, `NSURLProtectionSpace`, `NSURLAuthenticationChallenge`, private store in memory | N7, F2 | no | shared and permanent storage; client identities |
 | **N10** Memory cache | `NSURLCache` | N7, F3 | no | disk, shared cache |
-| **N11** Sessions | `NSURLSession`, its configuration, data tasks, delegate and handlers, redirects, errors, timeouts, the table of settings | N5, N7, F2, F6 | no | https, http/2; `earliestBeginDate` fails by name until F3 is on main |
+| **N11** Sessions | `NSURLSession`, its configuration, data tasks, delegate and handlers, redirects, errors, timeouts, `waitsForConnectivity`, the table of settings | N5, N7, F2, F6 | no | https, http/2; `earliestBeginDate` fails by name until F3 is on main |
 | **N12** Sessions with state | Cookies, cache and login connected to the loader | N6, N8 to N11 | no | shared stores |
 | **N13** Up and down | Upload, download with resume, metrics | N12, F4 (files) | no | background |
 | **N14a** Custom protocols | `NSURLProtocol` | N12 | no | — |
@@ -682,7 +681,7 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 | **N25** Background sessions | The agent loads | N24 | no | — |
 | **N26** Bonjour | `NSNetService`, its browser, `CFNetServices`, `NSHost` | F2, F6, N7, the mDNSResponder daemon | no | — |
 | **N27** System proxies | `CFNetworkCopySystemProxySettings` and use of it | configd, SystemConfiguration.framework | no | PAC |
-| **N28** TLS 1.2 | A client for ECDHE with AEAD ciphers only, under rule a | N18a, question 3, a design of its own | no | everything older |
+| **N28** TLS 1.2 | A client for ECDHE with AEAD ciphers only, under rule a | N18a, a count of servers that need it, a design of its own | no | everything older |
 | **N29** HSTS | RFC 6797 | N18a; N24 to keep it on disk; a measurement | no | a list shipped with the system |
 
 Going back is a revert of one pull request in each case. N7 and N18a are the two that change
@@ -770,17 +769,17 @@ Second: that picotls with our cryptography is complete enough for real servers. 
 
 ## Open points
 
-Owner decisions:
+Decided by the owner on 2026-12-31: 1, 2, 3, 4, 6, 12 and 14. The others wait for an answer.
 
-1. **Refuse what classic lets through** (D1 to D19)? Recommended: yes, all but D16, which is question 12. At least D1.
-2. **TLS protocol**: picotls with our cryptography, or our own? Recommended: picotls, core files only.
-3. **TLS 1.2**: leave out at first? Recommended: yes, 1.3 only, and decide after counting servers.
-4. **Settings we cannot honour** fail the task? Recommended: yes (option D). This is not only
-   `usesClassicLoadingMode = NO`. `waitsForConnectivity = YES`, and cellular, expensive or constrained access set to NO,
-   also fail **every** task of such a session or request, and ordinary programs may well set them.
+1. **Refuse what classic lets through** (D1 to D19): yes, all but D16 (ADR-532).
+2. **TLS protocol**: picotls with our cryptography, core files only (ADR-533).
+3. **TLS 1.2**: left out at first; decided again after counting servers (N28).
+4. **Settings we cannot honour** fail the task with an error that names the setting (ADR-531).
+   `waitsForConnectivity` is not one of them: it works from N11 on. Cellular, expensive or constrained access set
+   to NO still fail **every** task of such a session or request.
 5. **Public suffixes**: exact host only, or an exception for the MPL list as separate data? Recommended:
    exact host now, and look at the exception, because shared logins matter to users.
-6. **`__Host-` and `__Secure-`**: copy macOS, or enforce? Recommended: enforce (D17).
+6. **`__Host-` and `__Secure-`**: enforced (D17, ADR-532).
 7. **Limits** in D8, D9, D10, D18 and the limits table, among them 1 GiB for a completion handler. Recommended: as proposed, correct with experience.
 8. **N18a before Security S6 and S8**: ship `https` that reaches only servers whose anchor the program supplies? Recommended: yes; it
    is honest and lets N18a to N22 be tested.
@@ -788,13 +787,11 @@ Owner decisions:
 10. **POST and DELETE answers from the cache**: do not copy? Recommended: do not copy.
 11. **Who builds** the DNS daemon, address configuration and `configd`? Without them CFNetwork talks to itself. Recommended: a
     network stage of its own, before N18a.
-12. **Chunk extensions** (D16): refuse as classic, or skip as the RFC demands and modern does? Recommended: skip them within the
-    line limit. It is the one row where following classic helps nobody; the table shows classic until you decide.
+12. **Chunk extensions** (D16): skipped within the line limit (ADR-532).
 13. **Permanent credentials** without a keychain: refuse visibly, or keep them for the session with a log line? Recommended:
     refuse, because a password that seems saved and is not is a wrong promise.
-14. **The CoreFoundation patch** (the permanent check for a missing CFNetwork): it has no phase number and no owner, and N3 to
-    N6 wait for it. Who does it, and under which number? Recommended: a small pull request of its own by the owner of
-    CoreFoundation, before N3.
+14. **The CoreFoundation patch** (the permanent check for a missing CFNetwork): a small pull request of its own by
+    the Foundation work, after its current phase and before N3 (ADR-530).
 
 Still to measure, none needing a decision:
 

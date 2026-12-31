@@ -906,6 +906,7 @@ int e82574_reset(struct e82574 *c)
 uint32_t e82574_interrupt(struct e82574 *c)
 {
     uint32_t icr;
+    uint32_t status;
     uint32_t ev = 0;
     int err;
 
@@ -921,9 +922,12 @@ uint32_t e82574_interrupt(struct e82574 *c)
     /* With MSI-X a read leaves ICR as it is, and a cause that stays set does not
        interrupt again. The causes are cleared before the work they stand for is
        looked at, so one that arrives from here on is either seen now or
-       interrupts again. */
-    if (reg_wr(c, E82574_REG_ICR, icr) != E82574_OK)
+       interrupts again. For that the write has to be at the card, which the
+       answer to a read says, and the rings are read after it. */
+    if (reg_wr(c, E82574_REG_ICR, icr) != E82574_OK ||
+        reg_rd(c, E82574_REG_STATUS, &status) != E82574_OK)
         return E82574_EV_GONE;
+    dma_rmb(c);
     if ((icr & (E82574_ICR_TXDW | E82574_ICR_TXQE | E82574_ICR_TXQ0 | E82574_ICR_TXQ1)) != 0)
         ev |= E82574_EV_TX;
     if ((icr & (E82574_ICR_RXT0 | E82574_ICR_RXQ0 | E82574_ICR_RXQ1)) != 0)
