@@ -40,13 +40,15 @@ if [ "$(id -u)" -ne 0 ] && [ "${SUITE_SUDO:-0}" = 1 ]; then
 	as_root=(sudo -n)
 fi
 
-# Another user has to reach the trees, and .scratch may be closed to it.
+# Another user has to reach the trees, and .scratch may be closed to it. Root makes
+# them: xpcproxy refuses a bundle below a directory of some third user.
 trees_for_root()
 {
 	real=()
 	if [ "$(id -u)" -eq 0 ] || [ "${#as_root[@]}" -gt 0 ]; then
-		tree=$(cd "$(mktemp -d "${TMPDIR:-/tmp}/launchd_bundle.XXXXXX")" && pwd -P)
-		chmod 755 "$tree"
+		tree=$(${as_root[@]+"${as_root[@]}"} mktemp -d "${TMPDIR:-/tmp}/launchd_bundle.XXXXXX")
+		${as_root[@]+"${as_root[@]}"} chmod 755 "$tree"
+		tree=$(cd "$tree" && pwd -P)
 		real=("$tree" "$dir/service")
 	fi
 }
