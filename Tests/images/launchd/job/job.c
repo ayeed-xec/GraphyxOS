@@ -28,6 +28,7 @@
 #include <mach/mig_errors.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,8 +37,6 @@
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
-
-#define MARKER_DIR "/private/tmp"
 
 /* Counts the starts of a job that launchd restarts, up to three: <tag>-1 to <tag>-3. */
 static void mark_start(const char *tag)
@@ -230,6 +229,7 @@ static void run_stopper(void)
     char boot_arguments[1024] = "";
     size_t size = sizeof(boot_arguments) - 1;
     const int count = (int)(sizeof(wait_for) / sizeof(wait_for[0]));
+    struct timespec last = {0, 0};
     int missing = count;
     int quiet = 0;
     int i;
@@ -240,16 +240,22 @@ static void run_stopper(void)
         return;
     }
 
-    /* A slow machine may take long for the whole. But when no part has ended for ten minutes,
-     * the test stands still: say which parts are missing, and end the machine all the same. */
+    /* A slow machine may take long for the whole. But when nobody has made a marker for ten
+     * minutes, the test stands still: say which parts are missing, and end the machine all the
+     * same. */
     while (missing != 0 && quiet < 6000 && !marker_exists("xpc-failed")) {
-        int before = missing;
+        struct stat st;
+        bool made = stat(MARKER_DIR, &st) == 0 && (st.st_mtimespec.tv_sec != last.tv_sec ||
+                                                   st.st_mtimespec.tv_nsec != last.tv_nsec);
 
+        if (made) {
+            last = st.st_mtimespec;
+        }
         missing = 0;
         for (i = 0; i < count; i++) {
             missing += marker_exists(wait_for[i]) ? 0 : 1;
         }
-        quiet = missing < before ? 0 : quiet + 1;
+        quiet = made ? 0 : quiet + 1;
         if (missing != 0) {
             usleep(100000);
         }
