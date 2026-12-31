@@ -115,4 +115,4 @@ sent to the service itself, with `kIOReturnNotPrivileged`.
   value kind, and refusing a plist the kernel would refuse (duplicate key, unknown element,
   unknown entity, truncated, over 16 KiB).
 - `Tests/boot/smoke-userland.sh` (boots with `--nic` on x86_64 and arm64): expects `/bin/en0`
-  to name the interface `en0` and `/bin/en0-denied` to be refused, 21 programs.
+  to name the interface `en0` and `/bin/en0-denied` to be refused, 22 programs.

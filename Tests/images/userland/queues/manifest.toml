@@ -8,6 +8,7 @@ state   = "working"
 kind    = "executable"
 source_root = "Tests/images/userland"
 sources = ["queues.c"]
+private_headers = true
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 

@@ -15,8 +15,10 @@
  * are the raw 256-byte values, and the digests are the hex OpenSSL prints.
  */
 
-#include <corecrypto/ccrsa.h>
 #include <corecrypto/ccsha.h>
+
+#include "keys.h"
+#include "words.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -104,9 +106,9 @@ static const char sha1_hex[] = "f3aff8bbd0bcf3066b377a73ef7484b65bbd0cbf";
 
 static void test_verify(void)
 {
-    struct ccrsa_pub_ctx ctx;
+    struct rsa_public ctx;
     static const uint8_t exponent[] = {0x01, 0x00, 0x01};
-    uint8_t mod[CCRSA_MAX_MODULUS_BYTES];
+    uint8_t mod[CCRSA_MAX_MODULUS_BYTES + 1] = {0};
     uint8_t sig[CCRSA_MAX_MODULUS_BYTES];
     uint8_t bad[CCRSA_MAX_MODULUS_BYTES];
     uint8_t digest256[32];
@@ -123,60 +125,59 @@ static void test_verify(void)
     ok("sha256 digest parses", parse_hex(sha256_hex, digest256, sizeof(digest256)) == 32);
     ok("sha1 digest parses", parse_hex(sha1_hex, digest1, sizeof(digest1)) == 20);
 
-    ok("ctx init", ccrsa_pub_ctx_init(&ctx, 2048, mod, exponent, sizeof(exponent)) == 0);
+    ok("ctx init", rsa_public_init(&ctx, sizeof(exponent), exponent, 256, mod) == 0);
     ok("ctx modulus length", ctx.modulus_len == 256);
     ok("ctx exponent length", ctx.exponent_len == 3);
 
-    ok("verify sha256", ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len, sig) == 0);
+    ok("verify sha256", rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len, sig) == 0);
     {
         uint8_t sig1[CCRSA_MAX_MODULUS_BYTES];
         size_t len1 = parse_hex(sig_sha1_hex, sig1, sizeof(sig1));
 
         ok("sha1 signature is 256 bytes", len1 == 256);
-        ok("verify sha1", ccrsa_verify_pkcs1v15(&ctx, ccsha1_di(), digest1, len1, sig1) == 0);
+        ok("verify sha1", rsa_verify_pkcs1(&ctx, ccsha1_di(), digest1, len1, sig1) == 0);
         ok("sha1 signature under sha256 di rejected",
-           ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest1, len1, sig1) != 0);
+           rsa_verify_pkcs1(&ctx, ccsha256_di(), digest1, len1, sig1) != 0);
     }
 
     /* One flipped signature byte is no longer the ciphertext of EM. */
     memcpy(bad, sig, sig_len);
     bad[100] ^= 0x01;
     ok("flipped signature byte rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
 
     /* s >= n: the modulus itself is out of range. */
     ok("signature equal to n rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, mod_len, mod) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, mod_len, mod) != 0);
     memset(bad, 0xff, sig_len);
     ok("all-ones signature rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
 
     /* Wrong and truncated lengths. */
     ok("short signature rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len - 1, sig) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len - 1, sig) != 0);
     ok("truncated signature rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, 200, sig) != 0);
-    ok("empty signature rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, 0, sig) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, 200, sig) != 0);
+    ok("empty signature rejected", rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, 0, sig) != 0);
     ok("long signature rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len + 1, sig) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len + 1, sig) != 0);
 
     /* A digest that differs, an unknown digest and a small s (m = 1) all fail. */
     memcpy(digest_bad, digest256, sizeof(digest_bad));
     digest_bad[0] ^= 0x01;
     ok("wrong digest rejected",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest_bad, sig_len, sig) != 0);
-    ok("null digest info rejected",
-       ccrsa_verify_pkcs1v15(&ctx, NULL, digest256, sig_len, sig) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest_bad, sig_len, sig) != 0);
+    ok("null digest info rejected", rsa_verify_pkcs1(&ctx, NULL, digest256, sig_len, sig) != 0);
     memset(bad, 0, sizeof(bad));
     bad[sig_len - 1] = 1;
     ok("m = 1 rejected (bad padding)",
-       ccrsa_verify_pkcs1v15(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
+       rsa_verify_pkcs1(&ctx, ccsha256_di(), digest256, sig_len, bad) != 0);
 
     /* init rejects keys that cannot fit or make no sense. */
-    ok("init rejects 0 bits", ccrsa_pub_ctx_init(&ctx, 0, mod, exponent, 3) != 0);
-    ok("init rejects 4097 bits", ccrsa_pub_ctx_init(&ctx, 4097, mod, exponent, 3) != 0);
-    ok("init rejects empty exponent", ccrsa_pub_ctx_init(&ctx, 2048, mod, exponent, 0) != 0);
+    ok("init rejects 0 bits", rsa_public_init(&ctx, 3, exponent, 0, mod) != 0);
+    memset(mod + mod_len, 0x01, sizeof(mod) - mod_len);
+    ok("init rejects 4104 bits", rsa_public_init(&ctx, 3, exponent, sizeof(mod), mod) != 0);
+    ok("init rejects empty exponent", rsa_public_init(&ctx, 0, exponent, 256, mod) != 0);
 }
 
 static void test_bn(void)
@@ -188,7 +189,7 @@ static void test_bn(void)
         static const uint32_t exp[1] = {5};
         static const uint32_t mod[1] = {7};
 
-        ok("mod_exp 3^5 mod 7", ccbn_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 5);
+        ok("mod_exp 3^5 mod 7", rsa_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 5);
     }
     /* 2^10 mod 1001 = 23. */
     {
@@ -197,7 +198,7 @@ static void test_bn(void)
         static const uint32_t exp[1] = {10};
         static const uint32_t mod[1] = {1001};
 
-        ok("mod_exp 2^10 mod 1001", ccbn_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 23);
+        ok("mod_exp 2^10 mod 1001", rsa_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 23);
     }
     /* x^0 mod n = 1. */
     {
@@ -206,7 +207,7 @@ static void test_bn(void)
         static const uint32_t exp[1] = {0};
         static const uint32_t mod[1] = {7};
 
-        ok("mod_exp x^0 mod 7", ccbn_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 1);
+        ok("mod_exp x^0 mod 7", rsa_mod_exp(dst, base, exp, mod, 1) == 0 && dst[0] == 1);
     }
     /* dst may alias base. */
     {
@@ -214,7 +215,7 @@ static void test_bn(void)
         static const uint32_t exp[1] = {5};
         static const uint32_t mod[1] = {7};
 
-        ok("mod_exp aliasing", ccbn_mod_exp(x, x, exp, mod, 1) == 0 && x[0] == 5);
+        ok("mod_exp aliasing", rsa_mod_exp(x, x, exp, mod, 1) == 0 && x[0] == 5);
     }
     /* An even modulus has no Montgomery inverse and is refused. */
     {
@@ -223,9 +224,9 @@ static void test_bn(void)
         static const uint32_t exp[1] = {5};
         static const uint32_t mod[1] = {8};
 
-        ok("mod_exp rejects even modulus", ccbn_mod_exp(dst, base, exp, mod, 1) != 0);
+        ok("mod_exp rejects even modulus", rsa_mod_exp(dst, base, exp, mod, 1) != 0);
     }
-    ok("mod_exp rejects zero words", ccbn_mod_exp(NULL, NULL, NULL, NULL, 0) != 0);
+    ok("mod_exp rejects zero words", rsa_mod_exp(NULL, NULL, NULL, NULL, 0) != 0);
 }
 
 int main(void)

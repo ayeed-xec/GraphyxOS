@@ -41,8 +41,8 @@ QEMU `virt` without Apple's closed Kernel Debug Kit board archive, up to the T0 
 7. the arm64 kernel ABI rule for everything linked into or loaded by the kernel (BTI).
 
 Non-goals: Apple Silicon hardware (ADR-18); hardware-accelerated QEMU (KVM, HVF): VIRTBOARD
-is a **TCG-only** board (D-13); the ACPI arm64 path (S07 W3); SMP beyond one CPU (kept
-possible, gate runs `-smp 1`); arm64e user binaries; SPTM, PPL, TXM, exclaves; the
+is a **TCG-only** board (D-13); the ACPI arm64 path (S07 W3); SMP beyond one CPU (added
+since: `design-smp-arm64.md`, which replaces what is said here about processors); arm64e user binaries; SPTM, PPL, TXM, exclaves; the
 generic link toolchain (Apple ld64, `setsegname`, `kextsymboltool`, compiler-rt kext
 builtins, `libfirehose_kernel`) and the kernel collection builder, which other agents
 own (this document states what it requires of them); display, NVRAM, RTC, PCIe.
@@ -439,9 +439,9 @@ New `fdt.c`/`fdt.h` (FDT reader) and `adt-arm64.c` (Apple tree through `dt_*`,
 | `/chosen` `random-seed` | 64 bytes, `EFI_RNG_PROTOCOL` mixed with FDT `rng-seed`; refuse with neither | |
 | `/chosen` `debug-enabled` | u32 1 only when the boot image is DEVELOPMENT and boot-args contain `debug=` (D-11); absent otherwise | image manifest |
 | `/chosen/memory-map` | `RAMDisk`, `DeviceTree` ranges | loader |
-| `/cpus/cpu0` | `device_type "cpu"`, `state "running"`, `reg` = MPIDR affinity, `cpu-id` 0, `timebase-frequency` = `CNTFRQ_EL0`, `AAPL,phandle`, `interrupt-parent` = gic phandle, `interrupts` = **three** cells `<SGI 0> <PPI 23 (PMU)> <SGI 1>` (IPI, PMI, deferred IPI; 2.9 step 3) | FDT `/cpus`, FDT PMU node |
+| `/cpus/cpuN` (`design-smp-arm64.md` 3 and 5) | `device_type "cpu"`, `state "running"` or `"waiting"`, `reg` = MPIDR affinity, `cpu-id` N, `timebase-frequency` = `CNTFRQ_EL0`, `AAPL,phandle`, `interrupt-parent` = gic phandle, `interrupts` = **three** cells, 1024 + 32N + `<SGI 0> <PPI 23 (PMU)> <SGI 1>` (IPI, PMI, deferred IPI; 2.9 step 3) | FDT `/cpus`, FDT PMU node |
 | `/arm-io` | `device_type "virtboard-io"`, `ranges` = {0, 0x08000000, 0x38000000} | FDT `reg`s |
-| `/arm-io/gic` | `compatible "arm,gic-v3"`, `reg` four u64, `interrupt-controller` (empty), `#interrupt-cells` = 1 (cell = GIC INTID), `AAPL,phandle` | FDT `arm,gic-v3` |
+| `/arm-io/gic` | `compatible "arm,gic-v3"`, `reg` four u64, `interrupt-controller` (empty), `#interrupt-cells` = 1 (cell = GIC INTID; a private one has a number for each processor, ADR-574), `AAPL,phandle` | FDT `arm,gic-v3` |
 | `/arm-io/uart0` | `compatible "arm,pl011"`, `reg`, `AAPL,phandle`, `interrupts` = <SPI 1 = INTID 33>, `interrupt-parent` | FDT pl011 |
 | `/arm-io/psci` | `compatible "arm,psci-1.0"`, `method` | FDT `/psci` |
 | `/defaults` | `serial-device` = uart0 phandle | |
@@ -530,7 +530,7 @@ Under `Kernel/Extensions/`, BSD-2-Clause, `org.graphyx.driver.VirtualBoard*`, bu
   collection header), `P`, `physBase`, `virtBase`, or a refusal code.
 - `struct kernel_image` gains `uint32_t nsegs; struct seg segs[]` covering all
   fileset members.
-- CPU nub interrupt specifier: one u32 cell = GIC INTID (0-15 SGI, 16-31 PPI, 32+ SPI).
+- CPU nub interrupt specifier: one u32 cell = 1024 + 32 * `cpu-id` + GIC INTID (0-15 SGI, 16-31 PPI; ADR-574).
 - `GICv3` IPI encoding: SGI 0 = immediate IPI, SGI 1 = deferred IPI.
 
 ## 6. Test plan

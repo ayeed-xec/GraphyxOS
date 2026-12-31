@@ -6,7 +6,7 @@
 volume     = "ObjC"
 compress   = true
 # The tests load these; nothing that forge builds for this volume does.
-components = ["dyld", "objc4", "objc4-trampolines", "libcxx"]
+components = ["CoreFoundation", "Foundation", "dyld", "libcxx", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"     = "test-objc-suite"
@@ -27,3 +27,7 @@ components = ["dyld", "objc4", "objc4-trampolines", "libcxx"]
 "/usr/lib/libSystem.dylib" = "libSystem.B.dylib"
 "/usr/lib/libc++.dylib"    = "libc++.1.dylib"
 "/usr/lib/libobjc.dylib"   = "libobjc.A.dylib"
+"/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
+"/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
+"/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"

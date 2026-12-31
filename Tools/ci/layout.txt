@@ -121,6 +121,7 @@ comp  Libraries/libpthread_static
 comp  Libraries/libpthread_dyld
 comp  Libraries/libdyld
 comp  Libraries/libamfi
+comp  Libraries/libapfs_static
 comp  Libraries/libsystem_sandbox_static
 comp  Libraries/libsyscall_static
 comp  Libraries/AvailabilityVersions
@@ -133,6 +134,7 @@ comp  Libraries/libsystem_trace
 comp  Libraries/libsystem_trace-headers
 comp  Libraries/libcache
 comp  Libraries/libcommonCrypto
+comp  Libraries/libcommonCrypto-headers
 comp  Libraries/libcopyfile
 comp  Libraries/libmacho
 comp  Libraries/libmacho-headers
@@ -185,6 +187,7 @@ comp  Services/Libnotify
 comp  Services/mDNSResponder
 dir   Commands
 comp  Commands/adv_cmds
+comp  Commands/apfs_cmds
 comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
 comp  Commands/kext_tools

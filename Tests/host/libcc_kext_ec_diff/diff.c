@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-#include <corecrypto/ccec.h>
 #include <corecrypto/cced25519.h>
+#include <corecrypto/ccp256.h>
 #include <corecrypto/ccp384.h>
 
 #include <stdint.h>

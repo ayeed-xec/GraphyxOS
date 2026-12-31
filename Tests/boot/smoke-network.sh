@@ -7,7 +7,8 @@
 # (ADR-380). Nothing names the interface en0 yet: that takes a program with an
 # entitlement. The kernel cache, disk.img and trustcache.img, built by
 # Tools/ci/gates.sh, are beside each other; XNU_KERNELCACHE and
-# XNU_ARM64_KERNELCACHE name the kernel collections.
+# XNU_ARM64_KERNELCACHE name the kernel collections. BOOT_CPUS (1 without it) is
+# the number of processors.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -27,7 +28,7 @@ fail() {
 
 # boot ARCH: the serial log must show the MAC address and the link.
 boot() {
-	local arch=$1 collection run timeout machine=()
+	local arch=$1 collection run timeout machine=(--smp "${BOOT_CPUS:-1}")
 	local from out=$BUILD/network-$arch file
 	case $arch in
 	x86_64)
@@ -39,7 +40,7 @@ boot() {
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
 		run="run-xnu-arm64.sh"
 		timeout=600
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac

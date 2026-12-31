@@ -6,6 +6,7 @@
 
 #include <IOKit/IOInterruptController.h>
 #include <IOKit/IOMemoryDescriptor.h>
+#include <machine/machine_routines.h>
 
 class GICv3ITS;
 
@@ -15,9 +16,11 @@ class GICv3ITS;
  * The GICv3 driver of the VIRTBOARD board (design-arm64-board.md 2.9, 4.6):
  * the child controller of xnu's PassthruInterruptController. It owns the
  * group 1 interrupts (IRQ): SGIs, PPIs other than the group 0 timer that
- * pe_fiq.c keeps, and SPIs. A source's vector number is its INTID, the one
- * cell of an "interrupts" entry whose interrupt-parent is the GIC. IPIs are
- * SGI 0 (immediate) and SGI 1 (deferred).
+ * pe_fiq.c keeps, and SPIs. A source's vector number is the one cell of an
+ * "interrupts" entry whose interrupt-parent is the GIC. For an SPI it is the
+ * INTID. An INTID below 32 is another interrupt on each processor, so there it
+ * is 1024 + 32 * the processor's "cpu-id" + INTID (ADR-574). IPIs are SGI 0
+ * (immediate) and SGI 1 (deferred).
  */
 class GICv3 : public IOInterruptController {
     OSDeclareDefaultStructors(GICv3);
@@ -29,20 +32,27 @@ class GICv3 : public IOInterruptController {
     volatile uint8_t *_gicd;
     volatile uint8_t *_gicr;
     uint64_t _gicrSize;
-    uint32_t _numVectors;
+    uint32_t _numIntids;  // SPIs end here
+    uint32_t _numVectors; // with every processor's private ones
     uint64_t _bootAffinity;
     const OSSymbol *_name;
     uint32_t _spurious;
-    // The MPIDR of each logical CPU, taken at start from the CPU nubs (they
-    // exist before /arm-io's): sendIPI runs with interrupts off and cannot
-    // take the registry's locks.
-    uint64_t _cpuPhys[GIC_MAX_CPUS];
-    bool _cpuKnown[GIC_MAX_CPUS];
+    // The processors by logical id, taken at start from the CPU nubs (they
+    // exist before /arm-io's): sendIPI and handleInterrupt run with interrupts
+    // off and cannot take the registry's locks.
+    struct {
+        uint64_t mpidr;
+        uint32_t vectors; // of its INTID 0; 0 when there is no such processor
+    } _cpus[GIC_MAX_CPUS];
+    // By "cpu-id", as the vectors are; NULL when there is no such processor.
+    volatile uint8_t *_redistributors[GIC_MAX_CPUS];
 
+    bool findProcessors(void);
+    bool isVector(IOInterruptVectorNumber number) const;
     volatile uint8_t *redistributorFor(uint64_t mpidr);
-    volatile uint8_t *redistributorOf(IOInterruptVector *vector);
     void waitDistributor(void);
-    static void enableCPUInterface(void);
+    void enableProcessor(unsigned int cpu_id);
+    static bool processorEvent(void *me, enum cpu_event event, unsigned int cpu_id);
 
   public:
     /* The controller of message interrupts, or NULL without an ITS. */

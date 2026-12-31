@@ -245,6 +245,11 @@ static void values(void)
         isEqualToString:@"NSRect: {{1, 2}, {3, 4}}"]);
     CHECK([[NSValue valueWithRect:NSMakeRect(1, 2, 3, 4)] rectValue].size.height == 4);
     CHECK([[NSValue valueWithPoint:NSMakePoint(1.5, -2.25)] pointValue].y == -2.25);
+    CHECK(NSEdgeInsetsEqual(
+        [[NSValue valueWithEdgeInsets:NSEdgeInsetsMake(1, 2, 3, 4)] edgeInsetsValue],
+        NSEdgeInsetsMake(1, 2, 3, 4)));
+    CHECK(strcmp([[NSValue valueWithEdgeInsets:NSEdgeInsetsZero] objCType],
+                 "{NSEdgeInsets=dddd}") == 0);
     CHECK([[NSValue valueWithSize:NSMakeSize(3, 4.5)] sizeValue].width == 3);
     /* Assumed. */
     CHECK([[[NSValue valueWithBytes:&(short){0x0102} objCType:"s"] description]
@@ -357,6 +362,153 @@ static void geometry(void)
     CHECK(NSEqualSizes(NSZeroSize, NSMakeSize(0, 0)) && !NSEqualSizes(one.size, NSZeroSize));
 }
 
+/* Documented: an empty rectangle has nothing in common with any, and only touching is nothing. */
+static void two_rectangles(void)
+{
+    static struct {
+        NSRect one, other, both;
+        BOOL contains;
+    } const rows[] = {
+        {{{0, 0}, {4, 4}}, {{1, 1}, {2, 2}}, {{1, 1}, {2, 2}}, YES},
+        {{{0, 0}, {4, 4}}, {{0, 0}, {4, 4}}, {{0, 0}, {4, 4}}, YES},
+        {{{0, 0}, {4, 4}}, {{2, 3}, {5, 5}}, {{2, 3}, {2, 1}}, NO},
+        {{{0, 0}, {4, 4}}, {{-1, 1}, {9, 1}}, {{0, 1}, {4, 1}}, NO},
+        {{{0, 0}, {4, 4}}, {{4, 0}, {4, 4}}, {{0, 0}, {0, 0}}, NO},
+        {{{0, 0}, {4, 4}}, {{0, 4}, {4, 4}}, {{0, 0}, {0, 0}}, NO},
+        {{{0, 0}, {4, 4}}, {{1, 1}, {0, 2}}, {{0, 0}, {0, 0}}, NO},
+        {{{0, 0}, {4, 4}}, {{3, 3}, {-1, 1}}, {{0, 0}, {0, 0}}, NO},
+        {{{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}, {{0, 0}, {0, 0}}, NO},
+    };
+
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        NSRect const one = rows[i].one, other = rows[i].other;
+
+        CHECK(NSEqualRects(NSIntersectionRect(one, other), rows[i].both));
+        CHECK(NSEqualRects(NSIntersectionRect(other, one), rows[i].both));
+        CHECK(NSIntersectsRect(one, other) == !NSIsEmptyRect(rows[i].both));
+        CHECK(NSIntersectsRect(other, one) == !NSIsEmptyRect(rows[i].both));
+        CHECK(NSContainsRect(one, other) == rows[i].contains);
+    }
+
+    /* The first row of pixels: on the lower edge when the y axis goes down, else on the upper. */
+    NSRect const square = NSMakeRect(0, 0, 4, 4);
+    CHECK(NSMouseInRect(NSMakePoint(1, 0), square, YES));
+    CHECK(!NSMouseInRect(NSMakePoint(1, 4), square, YES));
+    CHECK(!NSMouseInRect(NSMakePoint(1, 0), square, NO));
+    CHECK(NSMouseInRect(NSMakePoint(1, 4), square, NO));
+    for (int flipped = 0; flipped < 2; flipped++) {
+        CHECK(NSMouseInRect(NSMakePoint(0, 1), square, flipped != 0));
+        CHECK(!NSMouseInRect(NSMakePoint(4, 1), square, flipped != 0));
+    }
+    CHECK(NSEdgeInsetsEqual(NSEdgeInsetsMake(0, 0, 0, 0), NSEdgeInsetsZero));
+    CHECK(!NSEdgeInsetsEqual(NSEdgeInsetsMake(0, 0, 0, 1), NSEdgeInsetsZero));
+}
+
+/* The slice is on the named side, and never more than there is. */
+static void divided_rectangles(void)
+{
+    static struct {
+        CGFloat amount;
+        NSRectEdge edge;
+        NSRect slice, rest;
+    } const rows[] = {
+        {3, NSRectEdgeMinX, {{1, 2}, {3, 8}}, {{4, 2}, {7, 8}}},
+        {3, NSRectEdgeMaxX, {{8, 2}, {3, 8}}, {{1, 2}, {7, 8}}},
+        {3, NSRectEdgeMinY, {{1, 2}, {10, 3}}, {{1, 5}, {10, 5}}},
+        {3, NSRectEdgeMaxY, {{1, 7}, {10, 3}}, {{1, 2}, {10, 5}}},
+        {0, NSRectEdgeMinX, {{1, 2}, {0, 8}}, {{1, 2}, {10, 8}}},
+        {10, NSRectEdgeMinX, {{1, 2}, {10, 8}}, {{11, 2}, {0, 8}}},
+        {99, NSRectEdgeMaxY, {{1, 2}, {10, 8}}, {{1, 2}, {10, 0}}},
+        {-1, NSRectEdgeMinY, {{1, 2}, {10, 0}}, {{1, 2}, {10, 8}}}, /* assumed */
+    };
+
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        NSRect slice, rest;
+
+        NSDivideRect(NSMakeRect(1, 2, 10, 8), &slice, &rest, rows[i].amount, rows[i].edge);
+        CHECK(NSEqualRects(slice, rows[i].slice) && NSEqualRects(rest, rows[i].rest));
+    }
+}
+
+/* Documented: which way each edge goes. Assumed: half way goes up, and down when flipped. */
+static void whole_rectangles(void)
+{
+    static struct {
+        NSAlignmentOptions options;
+        NSRect of, is;
+    } const rows[] = {
+        {NSAlignAllEdgesInward, {{0.25, -1.5}, {3, 3}}, {{1, -1}, {2, 2}}},
+        {NSAlignAllEdgesOutward, {{0.25, -1.5}, {3, 3}}, {{0, -2}, {4, 4}}},
+        {NSAlignAllEdgesNearest, {{0.25, -1.75}, {3, 3}}, {{0, -2}, {3, 3}}},
+        {NSAlignAllEdgesNearest, {{0.5, 0.5}, {2, 2}}, {{1, 1}, {2, 2}}},
+        {NSAlignAllEdgesNearest | NSAlignRectFlipped, {{0.5, 0.5}, {2, 2}}, {{1, 0}, {2, 2}}},
+        {NSAlignAllEdgesInward, {{0.25, 0.25}, {0.5, 0.5}}, {{1, 1}, {0, 0}}},
+        {NSAlignAllEdgesOutward, {{1, 2}, {3, 4}}, {{1, 2}, {3, 4}}},
+        {NSAlignMinXOutward | NSAlignWidthInward | NSAlignMinYInward | NSAlignHeightOutward,
+         {{0.5, 0.5}, {2.5, 2.5}},
+         {{0, 1}, {2, 3}}},
+        {NSAlignMaxXOutward | NSAlignWidthInward | NSAlignMaxYInward | NSAlignHeightOutward,
+         {{0.5, 0.75}, {2.75, 2.5}},
+         {{2, 0}, {2, 3}}},
+    };
+    static NSAlignmentOptions const wrong[] = {
+        0,
+        NSAlignMinXInward,
+        NSAlignAllEdgesInward | NSAlignWidthInward,
+        NSAlignAllEdgesInward | NSAlignMinXOutward,
+        NSAlignMinXInward | NSAlignMaxXInward,
+        NSAlignWidthInward | NSAlignHeightInward,
+    };
+
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++)
+        CHECK(NSEqualRects(NSIntegralRectWithOptions(rows[i].of, rows[i].options), rows[i].is));
+    for (size_t i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+        NSString *name = nil;
+
+        @try {
+            (void)NSIntegralRectWithOptions(NSMakeRect(0, 0, 1, 1), wrong[i]);
+        }
+        @catch (NSException *exception) {
+            name = [exception name];
+        }
+        CHECK([name isEqualToString:NSInvalidArgumentException]);
+    }
+}
+
+static void geometry_texts(void)
+{
+    static struct {
+        NSString *text;
+        NSRect rect;
+    } const rows[] = {
+        {@"{{1, 2}, {3.25, 4}}", {{1, 2}, {3.25, 4}}},
+        {@"{{-0.5, 1e+300}, {0, -4}}", {{-0.5, 1e300}, {0, -4}}},
+        {@"1 2 3 4 5", {{1, 2}, {3, 4}}},
+        {@"{{-.5, +.25}, {--3, .}}", {{-0.5, 0.25}, {-3, 0}}},
+        {@"{{1, 2}}", {{1, 2}, {0, 0}}},
+        {@"x=1, y=\u00e92", {{1, 2}, {0, 0}}},
+        {@"no number -", {{0, 0}, {0, 0}}},
+        {@"", {{0, 0}, {0, 0}}},
+    };
+    static CGFloat const values[] = {0, -1, 0.1, 1.0 / 3, 1e-300, 1.7976931348623157e308};
+
+    CHECK([NSStringFromPoint(NSMakePoint(1, -2.5)) isEqualToString:@"{1, -2.5}"]);
+    CHECK([NSStringFromSize(NSMakeSize(1, -2.5)) isEqualToString:@"{1, -2.5}"]);
+    CHECK([NSStringFromRect(rows[0].rect) isEqualToString:rows[0].text]);
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        CHECK(NSEqualRects(NSRectFromString(rows[i].text), rows[i].rect));
+        CHECK(NSEqualPoints(NSPointFromString(rows[i].text), rows[i].rect.origin));
+        CHECK(NSSizeFromString(rows[i].text).height == rows[i].rect.origin.y);
+    }
+    /* What a rectangle is written as reads as the same one. */
+    for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++) {
+        NSRect const rect = NSMakeRect(values[i], -values[i], 1, values[i]);
+
+        CHECK(NSEqualRects(NSRectFromString(NSStringFromRect(rect)), rect));
+    }
+    CHECK(NSEqualRects(NSRectFromString((id _Nonnull)nil), NSZeroRect));
+}
+
 struct tally value_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -393,6 +545,10 @@ struct tally value_checks(void)
     values();
     ranges();
     geometry();
+    two_rectangles();
+    divided_rectangles();
+    whole_rectangles();
+    geometry_texts();
     [pool drain];
     return (struct tally){checks, failures};
 }

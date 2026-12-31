@@ -42,9 +42,9 @@ side() {
 	done
 }
 
-expect() { # expect <wanted exit> <wanted text> <label> <old> <new>
+expect() { # expect <wanted exit> <wanted text> <label> <old> <new> [<old program> <new program>]
 	local want=$1 text=$2 label=$3 rc=0 out
-	out=$(bash "$gate" "$work/$4" "$work/$5" 2>&1) || rc=$?
+	out=$(bash "$gate" "$work/$4" "$work/$5" "${@:6}" 2>&1) || rc=$?
 	if [ "$rc" -eq "$want" ] && [[ $out == *"$text"* ]]; then
 		passed=$((passed + 1))
 		echo "ok: $label"
@@ -90,6 +90,22 @@ expect 1 "no OpenSSL ratio" "a parent run without an OpenSSL ratio fails" no-rat
 expect 1 "at least 5" "an unequal number of runs fails" parent four
 expect 1 "at least 5" "four runs a side fail" four four
 expect 1 "at least 5" "no runs at all fail" empty empty
+printf 'one program' >"$work/program"
+printf 'one program' >"$work/program-again"
+printf 'two program' >"$work/program-other"
+: >"$work/program-empty"
+expect 0 "the same program" "a program is not slower than itself" parent slower \
+	"$work/program" "$work/program-again"
+expect 1 "$slow" "another program 6% slower fails" parent slower \
+	"$work/program" "$work/program-other"
+expect 1 "missing from a run" "a row the same program lost fails" parent lost-once \
+	"$work/program" "$work/program-again"
+expect 1 "no OpenSSL ratio" "the same program without an OpenSSL ratio fails" \
+	parent no-ratio-once "$work/program" "$work/program-again"
+expect 1 "missing or empty" "two empty programs are not the same program" parent slower \
+	"$work/program-empty" "$work/program-empty"
+expect 1 "missing or empty" "a program that is not there fails" parent same \
+	"$work/program" "$work/program-lost"
 rc=0
 bash "$gate" "$work/parent" "$work/broken" >"$work/broken.txt" 2>&1 || rc=$?
 if [ "$rc" -ne 0 ]; then

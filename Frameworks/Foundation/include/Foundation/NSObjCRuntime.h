@@ -112,6 +112,10 @@
 #define NS_DESIGNATED_INITIALIZER __attribute__((objc_designated_initializer))
 #endif
 
+#ifndef NS_NOESCAPE
+#define NS_NOESCAPE __attribute__((noescape))
+#endif
+
 #ifndef NS_REQUIRES_SUPER
 #define NS_REQUIRES_SUPER __attribute__((objc_requires_super))
 #endif
@@ -122,7 +126,46 @@ typedef NS_ENUM(NSInteger, NSComparisonResult) {
     NSOrderedDescending = 1L
 };
 
+#if __has_feature(blocks)
+typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
+#endif
+
+typedef NS_OPTIONS(NSUInteger, NSEnumerationOptions) {
+    NSEnumerationConcurrent = 1UL << 0,
+    NSEnumerationReverse = 1UL << 1
+};
+
+typedef NS_OPTIONS(NSUInteger, NSSortOptions) {
+    NSSortConcurrent = 1UL << 0,
+    NSSortStable = 1UL << 4
+};
+
 static const NSInteger NSNotFound = NSIntegerMax;
+
+/* Each argument once, whatever it does. */
+#if !defined(MIN)
+#define MIN(A, B)                                                                                  \
+    ({                                                                                             \
+        __typeof__(A) __min_a = (A);                                                               \
+        __typeof__(B) __min_b = (B);                                                               \
+        __min_a < __min_b ? __min_a : __min_b;                                                     \
+    })
+#endif
+#if !defined(MAX)
+#define MAX(A, B)                                                                                  \
+    ({                                                                                             \
+        __typeof__(A) __max_a = (A);                                                               \
+        __typeof__(B) __max_b = (B);                                                               \
+        __max_a < __max_b ? __max_b : __max_a;                                                     \
+    })
+#endif
+#if !defined(ABS)
+#define ABS(A)                                                                                     \
+    ({                                                                                             \
+        __typeof__(A) __abs_a = (A);                                                               \
+        __abs_a < 0 ? -__abs_a : __abs_a;                                                          \
+    })
+#endif
 
 typedef struct _NSZone NSZone;
 

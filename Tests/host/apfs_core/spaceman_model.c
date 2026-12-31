@@ -151,9 +151,22 @@ static const struct geom_row g_rows[] = {
     {"7TiB", 4096, 1879048192ull, 57344, 456, 0, 173400, 6, 153, 512, 8192},
     {"8TiB", 4096, 2147483648ull, 65536, 521, 2, 198177, 7, 175, 512, 4096},
     {"16TiB", 4096, 4294967296ull, 131072, 1041, 3, 396348, 13, 349, 512, 4096},
-    /* The space manager object occupies one block when the fields fit. */
-    {"16MiB/8K", 8192, 16384ull, 1, 1, 0, 6, 1, 1, 4, 8192},
-    {"1GiB/64K", 65536, 16384ull, 1, 1, 0, 6, 1, 1, 8, 65536},
+    /* Other block sizes, from probes Q.1. A larger node has more records of a queue. */
+    {"64MiB/8K", 8192, 8192ull, 1, 1, 0, 6, 1, 1, 1, 8192},
+    {"64MiB/16K", 16384, 4096ull, 1, 1, 0, 6, 1, 1, 1, 16384},
+    {"64MiB/64K", 65536, 1024ull, 1, 1, 0, 6, 1, 1, 1, 65536},
+};
+
+/* The nodes that the queues may have, from probes Q.4. */
+static const struct limit_row {
+    uint32_t block_size;
+    uint64_t mebibytes;
+    uint32_t pool_nodes;
+    uint32_t main_nodes;
+} g_limits[] = {
+    {8192, 128, 1, 3},   {8192, 512, 1, 8},   {8192, 2048, 1, 57},  {8192, 5120, 1, 143},
+    {16384, 256, 1, 1},  {16384, 2048, 1, 8}, {16384, 5120, 1, 36}, {65536, 512, 1, 1},
+    {65536, 2048, 1, 1}, {65536, 5120, 1, 3}, {65536, 20480, 1, 9},
 };
 
 static void test_geometry(void)
@@ -185,6 +198,17 @@ static void test_geometry(void)
               g.main_node_limit, row->main_nodes);
         CHECK(g.sm_bytes == row->sm_bytes, "%s: sm_bytes %u expected %u", row->name, g.sm_bytes,
               row->sm_bytes);
+    }
+    for (r = 0; r < sizeof(g_limits) / sizeof(g_limits[0]); r++) {
+        const struct limit_row *row = &g_limits[r];
+
+        CHECK(apfs_sm_geometry(row->block_size, (row->mebibytes << 20) / row->block_size, &g) ==
+                  APFS_ERR_OK,
+              "%llu MiB", (unsigned long long)row->mebibytes);
+        CHECK(g.pool_node_limit == row->pool_nodes && g.main_node_limit == row->main_nodes,
+              "%llu MiB, blocks of %u: %u and %u nodes, not %u and %u",
+              (unsigned long long)row->mebibytes, row->block_size, g.pool_node_limit,
+              g.main_node_limit, row->pool_nodes, row->main_nodes);
     }
     CHECK(apfs_sm_geometry(2048u, 1024, &g) == APFS_ERR_INVAL, "block size 2048 refused");
     CHECK(apfs_sm_geometry(131072u, 1024, &g) == APFS_ERR_INVAL, "block size 131072 refused");

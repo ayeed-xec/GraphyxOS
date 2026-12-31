@@ -55,6 +55,7 @@ boot() {
 		--kernel "$collection" \
 		--ramdisk "$from/apfs/$image.img" \
 		--trustcache "$from/trustcache.img" \
+		--smp "${BOOT_CPUS:-1}" \
 		--out "$out" \
 		--timeout "$timeout" \
 		--until 'initproc failed to start'

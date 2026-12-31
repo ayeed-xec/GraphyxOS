@@ -637,3 +637,24 @@ int ccchacha20_crypt(struct ccchacha20_ctx *ctx, size_t nbytes, const void *in, 
     }
     return 0;
 }
+
+int ccchacha20(const void *key, const void *nonce, uint32_t counter, size_t nbytes, const void *in,
+               void *out)
+{
+    struct ccchacha20_ctx ctx;
+    int status;
+
+    if (key == NULL || nonce == NULL || (nbytes != 0 && (in == NULL || out == NULL)) ||
+        nbytes / CCCHACHA20_BLOCK_SIZE + (nbytes % CCCHACHA20_BLOCK_SIZE != 0) >
+            0x100000000ULL - counter) {
+        return -1;
+    }
+    status = ccchacha20_init(&ctx, CCCHACHA20_KEY_SIZE, key);
+    status |= ccchacha20_set_nonce(&ctx, nonce);
+    status |= ccchacha20_set_counter(&ctx, counter);
+    if (status == 0) {
+        status = ccchacha20_crypt(&ctx, nbytes, in, out);
+    }
+    cc_clear(sizeof(ctx), &ctx);
+    return status;
+}

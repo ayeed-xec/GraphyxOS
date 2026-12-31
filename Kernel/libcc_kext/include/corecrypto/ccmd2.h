@@ -8,6 +8,6 @@
 
 #include <corecrypto/ccdigest.h>
 
-const struct ccdigest_info *ccmd2_di(void);
+extern const struct ccdigest_info ccmd2_di;
 
 #endif /* _CORECRYPTO_CCMD2_H_ */

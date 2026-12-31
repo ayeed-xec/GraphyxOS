@@ -46,8 +46,16 @@ static void crash_report(int number, siginfo_t *info, void *context)
     signal(number, SIG_DFL);
     fprintf(stderr, "%s: signal %d at address %p\n", getprogname(), number, info->si_addr);
     crash_frame(pc);
+    /* Who called a function that has no frame of its own, such as objc_msgSend. */
 #if defined(__arm64__)
     crash_frame(state->uc_mcontext->__ss.__lr);
+#else
+    uintptr_t const *const top = (uintptr_t const *)state->uc_mcontext->__ss.__rsp;
+    Dl_info image;
+
+    if ((uintptr_t)top % 8 == 0 && (uintptr_t)top < frame &&
+        dladdr((const void *)*top, &image) != 0)
+        crash_frame(*top);
 #endif
     for (int i = 0; i < CRASH_FRAMES && frame != 0 && frame % 16 == 0; i++) {
         const uintptr_t *link = (const uintptr_t *)frame;

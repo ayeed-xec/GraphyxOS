@@ -3,6 +3,7 @@
 
 /* SHA-1 (FIPS 180-4): the compression function `ccsha1_di` runs. */
 
+#include <corecrypto/ccasn1.h>
 #include <corecrypto/ccmem.h>
 #include <corecrypto/ccsha1.h>
 #include <stdint.h>
@@ -134,6 +135,8 @@ const struct ccdigest_info ccsha1_ltc_di = {
     .output_size = CCSHA1_OUTPUT_SIZE,
     .state_size = CCSHA1_STATE_SIZE,
     .block_size = CCSHA1_BLOCK_SIZE,
+    .oid_size = CCASN1_OID_SHA1_LEN,
+    .oid = (const unsigned char *)CCASN1_OID_SHA1,
     .compress = sha1_compress,
     .final = sha1_final,
     .initial_state = sha1_iv,

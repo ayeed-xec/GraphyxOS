@@ -13,6 +13,7 @@
 #
 #   smoke-display.sh [x86_64|arm64]...      (both without an argument)
 #
+# BOOT_CPUS (1 without it) is the number of processors.
 # DISPLAY_PLANS names other plans; "speed" times a frame of 1920 x 1080. The kernel
 # collection, display.img and trustcache.img are beside each other, as
 # Tools/ci/gates.sh builds them; XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the
@@ -58,7 +59,7 @@ pointer() {
 # boot ARCH PLAN: one machine, looked at while it runs.
 boot() {
 	local arch=$1 plan=$2 collection run timeout args device from file look status=0 runner looker trace=
-	local out=$BUILD/display-$arch-$plan socket=$SOCKETS/$arch-$plan machine=() last=()
+	local out=$BUILD/display-$arch-$plan socket=$SOCKETS/$arch-$plan machine=(--smp "${BOOT_CPUS:-1}") last=()
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
@@ -75,7 +76,7 @@ boot() {
 		args="debug=0x14e -v keepsyms=1 -noprogress ml-timeout-global-scale=20"
 		device=ramfb
 		last=("Panicked task " "Stackshot Succeeded")
-		machine=(--cpu cortex-a710)
+		machine+=(--cpu cortex-a710)
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac

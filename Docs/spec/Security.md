@@ -5,7 +5,8 @@
 
 **Status: design, nothing built.** `Manifests/Security/manifest.toml` says `incomplete` with
 `sources = []`. This page says what macOS does, what the published source needs, and in which order
-it can be built. The decisions are proposed as ADR-520 to ADR-527; the owner has not accepted them.
+it can be built. The decisions are ADR-520 to ADR-527. On 2026-12-31 the owner accepted 521, 523, 525
+and item 5 of 522; the others are proposed.
 
 Certificate parsing and trust come first. The keychain comes later and gets its own design.
 
@@ -342,7 +343,7 @@ fall back to them when trustd does not answer. Cutting one use at a time has fai
 removed at its origin**: the file is not built, every user has to be patched before anything links, and the
 client functions are on the missing list. The [list](Security-inventory.md#compiled-in-certificates-keys-and-hashes)
 has the users and all other compiled-in certificates, some of which would otherwise ship in S2. The removal
-stands until the owner has answered the root store question. Policies for Apple's own services are absent.
+stands (ADR-523). Policies for Apple's own services are absent.
 
 P: `SecPolicyServer.c` also skips the expiry check for these certificates, for a list of "external" Apple
 roots and for one compiled-in root of another company (`_ShouldSkipExpirationCheck`, lines 488 to 540).
@@ -440,7 +441,7 @@ the 26.5 stub, so both stand on the missing list, and a test checks that the bui
 
 | Option | For | Against | Verdict |
 |---|---|---|---|
-| A. Only the modern implementation | One key type; no CDSA; no crash without a size | Differs from macOS for `SecKeyCreateRandomKey` without the data protection option | **Chosen** (ADR-525), owner to confirm |
+| A. Only the modern implementation | One key type; no CDSA; no crash without a size | Differs from macOS for `SecKeyCreateRandomKey` without the data protection option | **Chosen** (ADR-525) |
 | B. Both, as on macOS | Full parity | CDSA, its plug-in and securityd for a deprecated path | Later, with the file keychain, if ever |
 
 ### Chosen design (container view)
@@ -623,7 +624,7 @@ Trust handles only public data, so the rules below concern keys (S7).
 - P: trustd enters the sandbox profile `com.apple.trustd` and **exits if that fails**. Our
   `libsystem_sandbox` always reports failure, because there is no sandbox in the kernel yet (ADR-149). So
   an unchanged trustd ends at once. We do not make the call pretend to succeed.
-  [Open question 5](#open-questions) decides between waiting and running without it.
+  It is built and tested without one, and is not released before the sandbox confines it (ADR-522).
 - trustd runs as its own user `_trustd`, not as root, in either case. The agent, once it exists, runs as the
   user.
 - P: changing **stored** settings needs an entitlement, or for the settings files an Authorization right. Several
@@ -634,7 +635,7 @@ Trust handles only public data, so the rules below concern keys (S7).
   never from the message.
 - If the entitlement cannot be read, the answer is "no".
 
-If the owner accepts trustd without a sandbox, all of these must hold, each with a test:
+While trustd is built and tested without a sandbox, all of these must hold, each with a test:
 
 1. It is the user `_trustd`, with no shell, no home and no entitlement of its own.
 2. It cannot write its program, its job file or the trust data; it writes only its own two directories.
@@ -642,9 +643,10 @@ If the owner accepts trustd without a sandbox, all of these must hold, each with
 4. The job sets hard limits: no child processes, few open files, small files, bounded memory.
 5. No memory is writable and executable, and only code from the system image is loaded, as far as our kernel
    enforces this; what it does not enforce is written down.
-6. Before S5c ships, and before trustd is in any released image: the fuzzing of S4c and S5a is finished and the
+6. **No released image contains trustd, and S5c does not ship, before the sandbox confines it.** Before S5c is
+   merged, the fuzzing of S4c and S5a is finished and the
    limits of S5b are in place. S5a and S5b themselves are built and tested without this condition.
-7. The missing sandbox is in the release notes, trustd logs it at each start, and the change is removed by
+7. trustd logs the missing sandbox at each start, and the change is removed by
    the pull request that brings the sandbox.
 
 ### Exports, headers, version
@@ -681,10 +683,9 @@ A root store is a list of who may vouch for every web site. It is a policy, not 
 | C. No store until one is decided | Nothing wrong can be trusted | Only anchors given by the program work; no public web site does |
 
 **Recommended: C now, then B** (ADR-523). Comparing only the fingerprints of D6 with ours
-would help review B; whether even that comparison is acceptable is part of the owner's
-decision. Without a store, and with the [compiled-in anchors](#trust-data) patched out, trustd has no
-system anchor, and a public chain is reported as **not trusted**, which is true. Keeping Apple's six
-compiled-in roots is part of the same question.
+would help review B; whether even that comparison is acceptable has not been decided.
+Without a store, and with the [compiled-in anchors](#trust-data) patched out, trustd has no system anchor, and a public chain is reported as **not trusted**, which is true. Apple's six
+compiled-in roots are not kept.
 
 ## Dependencies
 
@@ -716,11 +717,11 @@ One pull request each. No phase starts before what it needs is on main.
 | **S4a** Trust data | The resource, its digest and version, the loader with strict types and constraints; no roots in it | S2, its [inventory](#rules-that-hold-for-every-path) | Missing, cut, damaged, unknown or badly constrained data is an error | Revert; nothing reads it |
 | **S4b** Engine | Path builder and policy checks as a library for host tests; `SecAnchorCache.m`, reading our resource; every cut of the inventory; the rule on signatures | S3, S4a, Foundation, **the complete inventory** | Accepted chains of R77; refused ones by RFC 5280; no anchor unless given | Revert; nothing shipped uses it |
 | **S4c** Limits | Deadline, size and work limits measured on real chains; fuzzer | S4b | Worst inputs end in time; 24 hours without a finding | Revert; S4b stands, still not shipped |
-| **S5a** Protocol | The daemon: account, directories, job, CF-to-XPC conversion, positive lists, request decoder and its fuzzer | S4c, launchd L2a, libxpc, `SecTask`, question 5 | The protocol, driven by a test client on a booted system, both processors | Remove the job; no program uses it |
+| **S5a** Protocol | The daemon: account, directories, job, CF-to-XPC conversion, positive lists, request decoder and its fuzzer | S4c, launchd L2a, libxpc, `SecTask` | The protocol, driven by a test client on a booted system, both processors | Remove the job; no program uses it |
 | **S5b** Protection | Limits per caller, queue, crash record | S5a | Every row of [that table](#denial-of-service) | Revert; still no client |
 | **S5c** SecTrust | The client functions in the framework | S5b | Trust with the program's own anchors, forged and aged results evaluated again, the forbidden names absent | Revert the client; the daemon idles |
-| **S6** Root store | Roots with constraints, distrust list, CT as decided | S5c, question 2, the three [conditions](#trust-data) | Public chains verify at a fixed date; a distrusted key and a broken constraint are refused | Replace by data without roots; public chains are refused |
-| **S7** Modern keys | Create, sign, decrypt, exchange, without storage | Group C private half, question 4 | R75 | Revert; public keys stand |
+| **S6** Root store | Roots with constraints, distrust list, CT as decided | S5c, who removes a distrusted root, the three [conditions](#trust-data) | Public chains verify at a fixed date; a distrusted key and a broken constraint are refused | Replace by data without roots; public chains are refused |
+| **S7** Modern keys | Create, sign, decrypt, exchange, without storage | Group C private half | R75 | Revert; public keys stand |
 | **S8** Revocation | OCSP on libDER, cache, network limits, the revocation policies and options | CFNetwork, S5c, a sandbox, question 6 | Good, revoked, unknown, stale and absent answers from a server of our own | Remove the policies again; requests that ask are refused again |
 | **S9** Keychain | Design only | S5c, S7 | — | — |
 
@@ -838,15 +839,14 @@ If it fails, ADR-521 falls back to our own reader and nothing after S1 has been 
    - (a) allow one non-public call, `SecTrustSetKeychainsAllowed(false)`, in a probe;
    - (b) allow trustd's search of the keychains;
    - (c) measure on a Mac or an account whose keychains are empty.
-2. **Root store.** Origin and licence: A, B or C above, and who removes a distrusted root, how fast.
-3. **libDER.** Is vendoring from a second, older Security release acceptable?
-4. **Keys.** (a) May `SecKeyCreateRandomKey` give a modern key where macOS gives a CDSA one? Until that is
-   answered, the function is absent. (b) Equal keys with unequal hashes: copy, or correct and record the
+2. **Root store.** Decided: C now, then B (ADR-523). Open before S6: who removes a distrusted root, and how fast.
+3. **libDER.** Decided: vendored from the 2018 release and fuzzed before it is merged (ADR-521).
+4. **Keys.** (a) Decided: `SecKeyCreateRandomKey` gives a modern key (ADR-525).
+   Open: (b) Equal keys with unequal hashes: copy, or correct and record the
    difference? Recommended: correct, after a check on 26.5. (c) `perm=true` on a key that is not
    stored: copy? Recommended: say `false`.
-5. **trustd without a sandbox.** Wait for the kernel sandbox, which holds up S5a, or run as `_trustd`
-   without one, under the seven [conditions](#sandbox-entitlements-and-users)? Recommended: wait, unless
-   CFNetwork's TLS is needed earlier. S8 waits for the sandbox in any case.
+5. **trustd without a sandbox.** Decided: build and test it under the seven
+   [conditions](#sandbox-entitlements-and-users), release it only with the sandbox (ADR-522).
 6. **SQLite.** Not needed before S8. Then: vendor it as a component of its own, or a small cache of ours and
    no stored trust settings?
 7. **Repeat on 26.5**, above all `IPADDRESSES`, the hashes of equal keys and the SSL policy's limits.
