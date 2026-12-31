@@ -15,3 +15,4 @@
 0011-foundation-string-and-number-bridge.patch
 0012-foundation-strings-and-numbers.patch
 0013-geometry-types.patch
+0017-socket-streams-without-cfnetwork.patch
