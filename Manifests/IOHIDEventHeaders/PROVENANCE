@@ -11,4 +11,4 @@
 * License: APSL-2.0 (each of the four has the notice)
 * Local patches: Manifests/IOHIDEventHeaders/patches (quilt-style, applied to a build copy
   only)
-* Built from it: nothing yet
+* Built from it: IOHIDFamily.kext (Kernel/families.sh)

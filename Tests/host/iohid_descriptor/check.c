@@ -32,6 +32,19 @@ static const unsigned char long_item[] = {0xfe, 0x08, 0x10, 0xff, 0xff, 0xff, 0x
 static const unsigned char push_pop[] = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0xa4, 0x75, 0x08, 0x95,
                                          0x01, 0xb4, 0x75, 0x10, 0x95, 0x01, 0x81, 0x02, 0xc0};
 
+/* One input item: so many fields of so many bits. */
+static struct walk fields(unsigned int bits, unsigned int count)
+{
+    unsigned char descriptor[] = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x30, 0x77, 0,   0,
+                                  0,    0,    0x97, 0,    0,    0,    0,    0x81, 0x02, 0xc0};
+
+    for (size_t i = 0; i < 4; i++) {
+        descriptor[9 + i] = (unsigned char)(bits >> (8 * i));
+        descriptor[14 + i] = (unsigned char)(count >> (8 * i));
+    }
+    return walk_descriptor(descriptor, sizeof(descriptor));
+}
+
 static int checks;
 static int failed;
 static long allocations;
@@ -114,6 +127,14 @@ int main(void)
     check(nested(32).status == kHIDSuccess, "nesting: 32 levels parse");
     check(nested(33).status == kHIDInvalidPreparsedDataErr, "nesting: 33 levels are refused");
     check(nested(256).status == kHIDInvalidPreparsedDataErr, "nesting: 256 levels are refused");
+
+    walk = fields(8, 65535);
+    check(walk.status == kHIDSuccess && walk.caps.inputReportByteLength == 65535,
+          "size: the longest report there is");
+    check(fields(8, 65537).status == kHIDBufferTooSmallErr, "size: a longer one is refused");
+    check(fields(0x10000000, 7).status == kHIDBufferTooSmallErr, "size: a field of 32 MB");
+    check(fields(0, 0xffffffff).status != kHIDSuccess, "size: fields of no bits");
+    check(fields(1, 0xffffffff).status == kHIDBufferTooSmallErr, "size: every bit there is");
 
     allocations = 0;
     (void)walk_descriptor(keyboard, sizeof(keyboard));

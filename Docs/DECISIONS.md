@@ -9663,8 +9663,17 @@ Six keys are in the registry and four in the personalities. The others nobody co
 patch gives them words of ours and says so, because the code needs the behavior and not the
 word. Two lists of properties, which decide what a client can set on a device, are not known
 either; there nothing is passed on, because a wrong guess would give a client more than Apple
-does. With this all 90 source files compile for both architectures, with stand-ins for IOGraphics,
-IOReporter, CoreAnalytics and the USB headers.
+does. With this all 90 source files compile, and `Kernel/families.sh` links them into one
+`IOHIDFamily.kext` for both architectures, as macOS has it: IOHIDSystem is in the same bundle.
+The headers of IOGraphics are Apple's (ADR-610). Two names are ours, in `IOHIDFamily-support`:
+`IOReporter.h` leads to the classes xnu has, and `IOUSBHostFamily.h` holds one vendor number.
+
+*Fixed point.* This release stores positions, pressures and angles as floating point numbers.
+Up to IOHIDFamily-2115 only the code for one headset did, and the header that goes with it now
+is not published. The one we have keeps 16.16 fixed point, and so does an event that macOS 26.3
+writes out (R130). Patch 0014 stores the value as it is. Without it a movement by 5 arrived as
+5/65536; the boot test found that. Whether macOS has fixed point in the queue of the kernel too
+is not shown.
 
 *An event from outside.* `IOHIDEvent::withBytes` took a type without a layout at any size, so
 the header of the event could be larger than the memory asked for. It refuses such a type now.
@@ -9706,8 +9715,95 @@ change what a descriptor can do to the kernel by patch:
 undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
 every length and every value of every byte of them, a failing allocation, and a fuzzer.
 
-*Open.* The number of elements one item may ask for (its report count) has no limit of its own
-yet, and the C++ that makes the elements and reads reports is not in the host suite.
+- A report is at most 65,535 bytes and its number long, as a transfer is (patch 0011). The
+  sizes are added up without an overflow.
+- A device has at most 69,632 elements: one item can name all 65,536 usages of a page, and the
+  rest is for everything else (patch 0012).
+
+*Open.* The C++ that makes the elements and reads reports is not in the host suite, so the
+limit of patch 0012 is compiled and not shown by a test.
 
 *Alternative considered.* A parser of our own. It would have to give the same elements for
 every odd descriptor that is sold, and only Apple's parser says what those are.
+
+### ADR-624 — Input: the way of a key, and who starts its driver
+
+**Accepted.** A key goes from the device to the window server through Apple's classes, all in
+`IOHIDFamily.kext`:
+
+1. A transport makes an `IOHIDDevice` with the report descriptor. For USB that is a work
+   package of its own. `IOHIDResource` makes one for a program that may (ADR-625), and the
+   boot test uses it.
+2. `IOHIDDevice` parses the descriptor (ADR-623) and publishes an `IOHIDInterface`.
+3. `IOHIDEventDriver`, an `IOHIDEventService`, matches the interface by usage and turns each
+   report into events.
+4. A client of `IOHIDEventServiceUserClient` maps a queue and reads the events in the layout of
+   `Docs/spec/iohid.md`. In macOS that is the event system of IOKit.framework inside of the
+   window server; here it is the window server too.
+
+`IOHIDSystem` is beside this way. It holds the parameters (ADR-626), the state of the lock
+keys, the pointer's place and the shared memory of the older programming interface.
+
+*Which driver.* On macOS 26.3 the event service of keyboards and mice is
+`AppleUserHIDEventService`, the kernel's side of `AppleUserHIDEventDriver`, a program outside of
+the kernel (S5 of the spec). Apple does not publish that program. The release has the kernel's own
+driver with two lists of devices for it, `Info-IOHIDEventDriver.plist` and
+`Info-IOHIDEventDriverSafeBoot.plist`. We use both lists as they are. Each is a bundle
+without code. `Tools/kernelcache` takes such a bundle: it becomes an entry of the collection
+with personalities and no executable, which is what xnu expects
+(`OSKext::initWithPrelinkedInfoDict`). Its libraries are checked like those of any other.
+
+*When it starts.* The personalities for keyboards and mice say `IOMatchDefer`. The kernel then
+waits until every personality has arrived, so that a better driver can win, and learns that
+from `kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the
+request `loadfilesetkc` with an empty list, since all our personalities are in the boot
+collection, and ends. The kernel takes it only from root with the entitlement
+`com.apple.private.security.kext-collection-management`. A second request does no harm.
+Without this program there is no keyboard; launchd has to start it early.
+
+*Alternatives considered.* To delete `IOMatchDefer` from Apple's lists: a driver outside of the
+kernel could then never win, and every other deferred driver would still wait. To send the
+request from launchd: launchd would hold an entitlement over kernel extensions.
+
+### ADR-625 — Input: who may listen, and who may act for the user
+
+**Accepted.** What opens which door, in the kernel:
+
+| Door | Who |
+|---|---|
+| events of a service, `IOHIDEventServiceUserClient` | `com.apple.hid.system.user-access-service` |
+| the kernel's own events, `IOHIDEventSystemUserClient` | the same |
+| events and the pointer as the server, `IOHIDUserClient` | `com.apple.hid.system.server-access` |
+| a virtual device, `IOHIDResource` | `com.apple.hid.manager.user-access-device`; or `com.apple.developer.hid.virtual.device` |
+| reports of a device, `IOHIDLibUserClient` | root; `com.apple.hid.manager.user-access-privileged` or `-keyboard`; the user at the console, but not for a keyboard, a keypad, a mouse or a touch pad |
+| post an event, move the pointer, set a lock key, `IOHIDParamUserClient` | root |
+
+The entitlements are Apple's and in Apple's code. Two rows are narrower than that code, by patch
+0013. In macOS a program of the user may listen to a keyboard or post an event only after the
+user agreed. Apple's family marks such devices with `RequiresTCCAuthorization`, all but a keypad
+of its own, and leaves the question to others. We have no part that asks. Without the patch every program of the user at
+the console could read each key, passwords too. So the answer is no until there is one that can
+ask; it then replaces the two checks. Root may still listen, as in Apple's code.
+
+A client that was refused gets nothing another way: reports and element values need an open
+client, and a queue made before stays disabled.
+
+### ADR-626 — Input: repeat, modifiers and acceleration are data
+
+**Accepted.** The kernel does not repeat keys and does not accelerate the pointer for a client
+of the event queue. The code of this release that did it for older clients is switched off with
+the words "Window Server is doing the work for this" (`IOHIDSystem::start`). The kernel hands
+out:
+
+- a key as it is, usage page, usage, down or up. A modifier is a key like any other.
+- a movement as the device reports it, in 16.16 fixed point.
+- the settings, as properties: `HIDInitialKeyRepeat` and `HIDKeyRepeat` in nanoseconds,
+  `HIDPointerAcceleration`, `HIDScrollAcceleration` and the rest in the `HIDParameters` of
+  `IOHIDSystem`, and the curves in `HIDAccelCurves` of each service.
+
+The window server applies them. A new curve or a new repeat rate is then a change of data and
+needs no new kernel.
+
+*The border to graphics.* `IOHIDSystem` calls four functions of `IOGraphicsDevice`: `showCursor`,
+`hideCursor`, `moveCursor` and `getBoundingRect`. ADR-611 has the other side. Without a display
+there is no such device, and events flow all the same.

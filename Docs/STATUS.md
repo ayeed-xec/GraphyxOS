@@ -2286,8 +2286,8 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Libraries/CarbonHeaders | foundation | CarbonHeaders-18.1 | 12 | MacTypes.h and 3 more staged (ADR-96) | 1 (imported 2026-12-17) |
 | Libraries/libdispatch | foundation | libdispatch-1542.100.32 | 234 | headers staged (ADR-96); library built as `libdispatch.dylib` from its C members (ADR-124, ADR-125), `forge test libdispatch` | 1 (imported 2026-12-17) |
 | Kernel/Extensions/IOUSBFamily | kernel | IOUSBFamily-560.4.2 | 331 | IOKit.framework usb headers staged; kext not built (ADR-96) | 1 (imported 2026-12-17) |
-| Kernel/Extensions/IOHIDFamily | kernel | IOHIDFamily-2238.120.5 | 173 | not built yet (ADR-622) | 1 (imported 2026-12-31) |
-| Kernel/Extensions/IOHIDEventHeaders | kernel | IOHIDFamily-1915.140.3 | 4 | not built yet (ADR-622) | 1 (imported 2026-12-31) |
+| Kernel/Extensions/IOHIDFamily | kernel | IOHIDFamily-2238.120.5 | 173 | builds into IOHIDFamily.kext: `smoke-input.sh` types on a virtual keyboard and moves a virtual mouse; no USB device yet (ADR-622 to 626) | 1 (imported 2026-12-31) |
+| Kernel/Extensions/IOHIDEventHeaders | kernel | IOHIDFamily-1915.140.3 | 4 | builds into IOHIDFamily.kext: `smoke-input.sh` types on a virtual keyboard and moves a virtual mouse; no USB device yet (ADR-622 to 626) | 1 (imported 2026-12-31) |
 | Kernel/Extensions/IOFireWireFamily | kernel | IOFireWireFamily-492 | 189 | IOKit.framework firewire headers staged; kext not built (ADR-96) | 1 (imported 2026-12-17) |
 | Libraries/dyld | foundation | dyld-1378 | 485 | headers staged; built as `/usr/lib/dyld` (ARM64, X86_64 `MH_DYLINKER`) by `forge build` (ADR-133, ADR-134) | 1 |
 | Libraries/libcxx | foundation | llvmorg-21.1.6 | 1933 | headers staged as `libcxx-headers`; `/usr/lib/libc++.1.dylib` with LLVM's ABI list of exports for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |

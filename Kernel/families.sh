@@ -4,12 +4,13 @@
 #
 # Build the I/O Kit families the disk, network and display stacks stand on
 # (ADR-201, ADR-380, ADR-610), from Apple's published sources: IOPCIFamily.kext,
-# IOStorageFamily.kext, IONetworkingFamily.kext and IOGraphicsFamily.kext. A
-# family has two products, the kext and the headers its drivers include, so <out>
-# holds
+# IOStorageFamily.kext, IONetworkingFamily.kext, IOGraphicsFamily.kext and
+# IOHIDFamily.kext (ADR-622). A family has two products, the kext and the headers
+# its drivers include, so <out> holds
 #
 #   IOPCIFamily.kext  IOStorageFamily.kext  IONetworkingFamily.kext
-#   IOGraphicsFamily.kext
+#   IOGraphicsFamily.kext  IOHIDFamily.kext  IOHIDEventDriver.kext
+#   IOHIDEventDriverSafeBoot.kext
 #   include/          IOKit/pci, IOKit/storage, IOKit/network, IOKit/graphics,
 #                     IOKit/i2c and what iig writes of the DriverKit classes; a
 #                     driver passes it as --include-first
@@ -43,16 +44,20 @@ FORGE=${FORGE:?set FORGE to the forge binary}
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
 
-# The build works on copies: IOPCIFamily and IOGraphicsFamily take a patch series.
+# The build works on copies: IOPCIFamily, IOGraphicsFamily and IOHIDFamily take a patch series.
 pci=$out/src/IOPCIFamily
 storage=$out/src/IOStorageFamily
 networking=$out/src/IONetworkingFamily
 graphics=$out/src/IOGraphicsFamily
+hid=$out/src/IOHIDFamily
+hid_events=$out/src/IOHIDEventHeaders
 mkdir -p "$out/src"
 cp -R Kernel/Extensions/IOPCIFamily "$pci"
 cp -R Kernel/Extensions/IOStorageFamily "$storage"
 cp -R Kernel/Extensions/IONetworkingFamily "$networking"
 cp -R Kernel/Extensions/IOGraphicsFamily "$graphics"
+cp -R Kernel/Extensions/IOHIDFamily "$hid"
+cp -R Kernel/Extensions/IOHIDEventHeaders "$hid_events"
 patch_series() { # <component> <copy>
     local entry
     while read -r entry; do
@@ -64,10 +69,12 @@ patch_series() { # <component> <copy>
 }
 patch_series IOPCIFamily "$pci"
 patch_series IOGraphicsFamily "$graphics"
+patch_series IOHIDFamily "$hid"
+patch_series IOHIDEventHeaders "$hid_events"
 
 # The headers, under the names Apple's projects install them.
 include=$out/include
-mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/network,IOKit/graphics,IOKit/i2c,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,BlockStorageDeviceDriverKit}
+mkdir -p "$include"/{IOKit/storage,IOKit/pci,IOKit/network,IOKit/graphics,IOKit/i2c,IOKit/hid,IOKit/hidevent,IOKit/hidsystem,IOKit/perfcontrol,os,DriverKit,PCIDriverKit,HIDDriverKit,BlockStorageDeviceDriverKit}
 cp "$pci"/IOKit/pci/*.h "$include/IOKit/pci/"
 cp "$storage"/*.h "$include/IOKit/storage/"
 cp "$networking"/*.h "$include/IOKit/network/"
@@ -76,6 +83,14 @@ cp "$graphics"/IOGraphicsFamily/IOKit/i2c/*.h "$include/IOKit/i2c/"
 # Ours, beside the family's: what a framebuffer driver says about its modes, and
 # the connection that swaps buffers (ADR-612, ADR-616).
 cp Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebuffer{Modes,Swap}.h "$include/IOKit/graphics/"
+# Apple installs the headers of the HID family under two names, and the types of a
+# device and of an event service for drivers outside the kernel too.
+for name in hid hidevent; do
+    cp "$hid"/IOHIDFamily/*.h "$hid_events"/IOHIDFamily/*.h "$include/IOKit/$name/"
+done
+cp "$hid"/IOHIDSystem/IOKit/hidsystem/*.h "$hid"/IOHIDSystem/*.h \
+    "$hid/IOHIDFamily/IOHIDUsageTables.h" "$include/IOKit/hidsystem/"
+cp "$hid"/IOHIDFamily/IOHID{Device,EventService}Types.h "$include/HIDDriverKit/"
 # xnu exports this one to families only, not in Kernel.framework.
 cp "$xnu_src/iokit/IOKit/perfcontrol/IOPerfControl.h" "$include/IOKit/perfcontrol/"
 # Apple's Kernel.framework has AvailabilityVersions' headers too
@@ -86,17 +101,26 @@ for name in Availability AvailabilityInternal AvailabilityInternalLegacy Availab
 done
 "$FORGE" availability preprocess "$versions/availability.dsl" "$versions/templates/os_availability.h" "$include/os/availability.h"
 
-interface() { # <framework> <input>
+interface() { # <framework> <input> [flag...]
     local stem
     stem=$(basename "$2" .iig)
-    "$iig" --def "$2" --header "$include/$1/$stem.h" --impl "$out/src/$stem.iig.cpp" \
-        --framework-name "$1" -- --target="$arch-graphyx-macosx" \
+    local framework=$1 input=$2
+    shift 2
+    "$iig" --def "$input" --header "$include/$framework/$stem.h" --impl "$out/src/$stem.iig.cpp" \
+        --framework-name "$framework" -- --target="$arch-graphyx-macosx" \
         -I "$xnu_src/iokit" -I "$include" -I "$kframework/Headers" -I "$xnu_src/EXTERNAL_HEADERS" \
-        -nostdinc -xc++ -std=gnu++2b -D__IIG=1 -DDRIVERKIT_PRIVATE=1
+        -nostdinc -xc++ -std=gnu++2b -D__IIG=1 -DDRIVERKIT_PRIVATE=1 "$@"
 }
 interface DriverKit "$xnu_src/iokit/DriverKit/OSObject.iig"
 interface PCIDriverKit "$pci/PCIDriverKit/IOPCIDevice.iig"
 interface BlockStorageDeviceDriverKit "$storage/BlockStorageDeviceDriverKit/IOUserBlockStorageDevice.iig"
+for name in IOHIDDevice IOHIDInterface IOHIDEventService; do
+    # iig gives the word KERNEL a meaning that the headers these include do not
+    # expect, so they are read before.
+    interface HIDDriverKit "$hid/HIDDriverKit/$name.iig" -I "$hid" \
+        -isystem Libraries/TargetConditionals/include \
+        -include DriverKit/IOTypes.h -include TargetConditionals.h
+done
 
 # IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
 clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
@@ -113,6 +137,18 @@ fill_placeholder PRODUCT_BUNDLE_IDENTIFIER com.apple.iokit.IONetworkingFamily \
     "$networking/Info.plist" "$out/src/IONetworkingFamily.plist"
 fill_placeholder CURRENT_PROJECT_VERSION 600 \
     "$graphics/Info-IOGraphicsFamily.plist" "$out/src/IOGraphicsFamily.plist"
+# These have three: a version from Apple's build, which the release does not name, so
+# it is the release's own number, and a copyright line that nothing reads. One has a
+# condition too, for a feature that no published header turns on.
+for name in IOHIDFamily IOHIDEventDriver IOHIDEventDriverSafeBoot; do
+    clang -E -P -traditional-cpp -x c "$hid/IOHIDFamily/Info-$name.plist" -o "$out/src/$name.0.plist"
+    fill_placeholder PRODUCT_BUNDLE_IDENTIFIER "com.apple.iokit.$name" \
+        "$out/src/$name.0.plist" "$out/src/$name.1.plist"
+    fill_placeholder IOHIDFAMILY_VERSION 2238.120.5 \
+        "$out/src/$name.1.plist" "$out/src/$name.2.plist"
+    fill_placeholder IOHIDFAMILY_COPYRIGHT "Apple Inc." \
+        "$out/src/$name.2.plist" "$out/src/$name.plist"
+done
 
 common=(--arch "$arch" --kernel-framework "$kframework" --xnu-src "$xnu_src" --private-first --vendored --no-module
     --include-first "$include" --cflag -Wno-inconsistent-missing-override --cflag -Wno-availability)
@@ -143,3 +179,26 @@ FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --start IOGraphicsFamilyModuleSt
     --source "$graphics/GTrace/Kernel/GTrace.cpp" \
     --source "$graphics/IOGraphicsFamily/IOKit/graphics/tl/osmemory.cpp" \
     --plist "$out/src/IOGraphicsFamily.plist" --out "$out/IOGraphicsFamily.kext"
+# IOHIDFamily and IOHIDSystem are one kext, as in macOS (Docs/spec/iohid.md).
+support=$root/Kernel/Extensions/IOHIDFamily-support
+sources=()
+for source in "$hid"/IOHIDSystem/*.cpp "$out"/src/IOHID{Device,Interface,EventService}.iig.cpp; do
+    sources+=(--source "$source")
+done
+FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" \
+    --src "$hid/IOHIDFamily" --library-src "$hid/IOHIDSystem/IOHIDDescriptorParser" \
+    --include-first "$support/include" \
+    --include-first "$hid/IOHIDFamily" --include-first "$hid_events/IOHIDFamily" \
+    --include-first "$hid/IOHIDSystem" --include-first "$hid/IOHIDSystem/IOHIDDescriptorParser" \
+    --include-first "$hid/IOHIDSystem/IOKit/hidsystem" --include-first "$include/HIDDriverKit" \
+    "${sources[@]}" \
+    --plist "$out/src/IOHIDFamily.plist" --out "$out/IOHIDFamily.kext"
+
+# Two bundles without code say which devices its event driver takes. macOS gives
+# keyboards and mice to a driver outside the kernel and uses the second when that
+# cannot run; we have none, so ours are always both there (ADR-624).
+for name in IOHIDEventDriver IOHIDEventDriverSafeBoot; do
+    mkdir -p "$out/$name.kext/Contents"
+    cp "$out/src/$name.plist" "$out/$name.kext/Contents/Info.plist"
+    echo "kext: $out/$name.kext"
+done

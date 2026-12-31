@@ -12,3 +12,8 @@
 0007-names-the-release-does-not-define.patch
 0008-no-unknown-lists-of-properties.patch
 0009-an-event-without-a-size-is-refused.patch
+0010-no-libraries-that-are-not-there.patch
+0011-a-report-is-as-long-as-a-transfer.patch
+0012-the-number-of-elements-has-an-end.patch
+0013-no-listening-or-posting-without-consent.patch
+0014-an-event-keeps-fixed-point.patch
