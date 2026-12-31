@@ -22,10 +22,19 @@ struct ws_devices *ws_devices_create(void); // NULL: no memory, or no IOKit
 void ws_devices_destroy(struct ws_devices *devices);
 // A message comes to this port when there may be another one.
 mach_port_t ws_devices_port(const struct ws_devices *devices);
-// The next framebuffer that came, opened; true with NULL when there is no other. One that somebody
-// else has open is left out. false: no memory, and it is still there to be asked for.
+// The next framebuffer that came, not opened yet; true with NULL when there is no other. false: no
+// memory, and it is still there to be asked for.
 bool ws_devices_next(struct ws_devices *devices, struct ws_device **out);
 
+enum ws_device_opening {
+    WS_DEVICE_OPENED,
+    // Somebody else has it, or memory is short: ask again. A server that was killed is somebody
+    // else until the kernel has ended its connections, which it does after its parent was told.
+    WS_DEVICE_HELD,
+    WS_DEVICE_LOST, // the framebuffer has gone
+};
+// Until it is OPENED only this, ws_device_port, ws_device_read and ws_device_close are allowed.
+enum ws_device_opening ws_device_open(struct ws_device *device);
 void ws_device_close(struct ws_device *device);
 // Everything that happens to the device is a message to this port.
 mach_port_t ws_device_port(const struct ws_device *device);

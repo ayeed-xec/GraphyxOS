@@ -9764,6 +9764,13 @@ so every order of events runs on a host.
   `kIOFBProcessConnectChangeAttribute`, the mode its driver calls the default,
   `kIOFBEndConnectChangeAttribute`. A display that is not there is not looked for again and again:
   its message comes. What failed for want of memory is tried again after a second.
+- **A framebuffer that cannot be opened is kept, and tried again** after 10 ms, 20 ms and so on up to
+  a second. The kernel tells the parent of a killed server of its death before it has ended its
+  connections to the driver, so the next server can find the framebuffer in use; and IOKit gives a
+  service to who watches for it once only. The same holds when memory is short, and for the
+  connection that swaps buffers: only a driver that says that it has none is copied to. The server
+  does not wait for any of it, so another display is there at once.
+- **More displays than there is room for** wait on IOKit's list, and get the place of one that goes.
 - **A display that sleeps** gets no frames, but the server goes on as if it did, so that no program
   stands still or runs into the limit of its commits. After waking everything is drawn again.
 - **The mode that is on is set once after opening** a driver without buffers to swap. Apple's family

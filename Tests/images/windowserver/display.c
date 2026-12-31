@@ -12,6 +12,7 @@
 #include "programs.h"
 #include "roles.h"
 #include "scene.h"
+#include "ws_port_device.h"
 #include "ws_port_displays.h"
 
 #define BACKGROUND 0xFF204060u
@@ -45,6 +46,25 @@ static void control_ready(void *context, mach_msg_header_t *message)
     }
 }
 
+// The framebuffer as a server has it that is not ended yet.
+static struct ws_device *display_hold(void)
+{
+    struct ws_devices *devices = ws_devices_create();
+    struct ws_device *device = NULL;
+    CHECK(devices != NULL && ws_devices_next(devices, &device) && device != NULL);
+    enum ws_device_opening opening = WS_DEVICE_HELD;
+    int tries = 0;
+    while (device != NULL && opening == WS_DEVICE_HELD && tries < 1000) {
+        if (tries++ > 0)
+            usleep(1000);
+        opening = ws_device_open(device);
+    }
+    CHECK(opening == WS_DEVICE_OPENED);
+    printf("display: held, after %d tries\n", tries);
+    ws_devices_destroy(devices);
+    return device;
+}
+
 int display_server_main(void)
 {
     const mach_port_t self = mach_task_self();
@@ -62,9 +82,22 @@ int display_server_main(void)
         .service = role.service};
     const struct ws_port_server_host host = ws_port_displays_host(S.displays);
     struct ws_port_server *port = ws_port_server_create(&config, &host);
-    CHECK(port != NULL && ws_port_displays_start(S.displays, port));
+    CHECK(port != NULL);
     if (port == NULL)
         return 1;
+    // Every other server finds it in use, and gets it a little later without being told.
+    struct ws_device *held = role.epoch % 2 == 0 ? display_hold() : NULL;
+    CHECK(ws_port_displays_start(S.displays, port));
+    if (held != NULL) {
+        CHECK(ws_port_displays_count(S.displays) == 0);
+        const uint64_t from = ws_port_now();
+        while (ws_port_now() - from < 50000000) { // the timer ends each turn
+            ws_port_server_turn(port, true);
+            ws_port_displays_settle(S.displays);
+        }
+        CHECK(ws_port_displays_count(S.displays) == 0);
+        ws_device_close(held);
+    }
     S.logic = ws_port_server_logic(port);
     CHECK(ws_port_server_add_source(port, role.control, WS_PORT_SOURCE_INPUT, control_ready, NULL));
     while (!S.end) {

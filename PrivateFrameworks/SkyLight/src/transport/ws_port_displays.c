@@ -11,6 +11,7 @@
 
 #define FAILURES_MAX 3u               // of frames in a row, before the buffers are made anew
 #define AGAIN_NS UINT64_C(1000000000) // to what failed
+#define HELD_NS UINT64_C(10000000) // to a device that somebody else has, and each time twice that
 #define REFRESH_LONGEST_NS UINT64_C(50000000) // a display that says less than 20 Hz has none
 
 struct screen {
@@ -25,10 +26,13 @@ struct screen {
     } drawn[WS_SWAP_BUFFERS_MAX];
     uint64_t refresh_ns;
     uint64_t refresh_at; // that the server is told of; 0 when nobody waits
-    uint64_t again_at;   // to look for its picture; 0 when it need not
+    uint64_t again_at;   // to open it, or to look for its picture; 0 when it need not
+    uint64_t held_ns;    // that it was waited the last time
     uint64_t number;     // of the frame that is on its way
     uint32_t failures;
     uint32_t want_width, want_height; // 0 when nobody asked
+    bool heard;                       // its messages come here
+    bool opened;                      // until then it has no picture, and nothing else counts
     bool stale;                       // the buffers are no good
     bool plugged;                     // the device must look at its display
     bool asleep;
@@ -147,6 +151,8 @@ static void device_ready(void *context, mach_msg_header_t *message)
 {
     struct screen *s = context;
     const struct ws_device_event event = ws_device_read(s->device, message);
+    if (!s->opened && event.kind != WS_DEVICE_GONE)
+        return; // it is looked at when it is opened
     switch (event.kind) {
     case WS_DEVICE_SHOWN:
     case WS_DEVICE_FAILED:
@@ -215,12 +221,13 @@ static void timer_ready(void *context, mach_msg_header_t *message)
 static void screen_remove(struct ws_port_displays *d, size_t index)
 {
     struct screen *s = d->screens[index];
-    if (d->server != NULL)
+    if (d->server != NULL && s->heard)
         ws_port_server_remove_source(d->server, ws_device_port(s->device));
     ws_device_close(s->device);
     free(s);
     d->count--;
     memmove(&d->screens[index], &d->screens[index + 1], (d->count - index) * sizeof(d->screens[0]));
+    d->arrived = true; // one may have found no place before
 }
 
 static bool screens_add(struct ws_port_displays *d)
@@ -236,12 +243,6 @@ static bool screens_add(struct ws_port_displays *d)
             free(s);
             return true;
         }
-        if (!ws_port_server_add_source(d->server, ws_device_port(device), WS_PORT_SOURCE_DISPLAY,
-                                       device_ready, s)) {
-            free(s);
-            ws_device_close(device);
-            return false;
-        }
         s->owner = d;
         s->device = device;
         s->id = ++d->ids;
@@ -249,6 +250,22 @@ static bool screens_add(struct ws_port_displays *d)
         d->screens[d->count++] = s;
     }
     return true;
+}
+
+// Whatever fails here is tried again: nobody tells of this device a second time.
+static void screen_open(struct ws_port_displays *d, struct screen *s, uint64_t now)
+{
+    enum ws_device_opening opening = WS_DEVICE_HELD;
+    s->heard = s->heard || ws_port_server_add_source(d->server, ws_device_port(s->device),
+                                                     WS_PORT_SOURCE_DISPLAY, device_ready, s);
+    if (s->heard)
+        opening = ws_device_open(s->device);
+    s->opened = opening == WS_DEVICE_OPENED;
+    s->gone = s->gone || opening == WS_DEVICE_LOST;
+    s->held_ns = s->held_ns == 0 ? HELD_NS : s->held_ns * 2;
+    if (s->held_ns > AGAIN_NS)
+        s->held_ns = AGAIN_NS;
+    s->again_at = s->opened ? 0 : now + s->held_ns;
 }
 
 static void picture_take(struct screen *s, uint64_t now)
@@ -304,17 +321,22 @@ static void timer_set(struct ws_port_displays *d, uint64_t now)
 void ws_port_displays_settle(struct ws_port_displays *d)
 {
     const uint64_t now = ws_port_now();
+    for (size_t i = d->count; i-- > 0;) {
+        if (d->screens[i]->gone) {
+            screen_remove(d, i);
+            d->changed = true;
+        }
+    }
     if (d->arrived) {
         d->arrived = !screens_add(d);
         d->changed = d->changed || d->arrived;
     }
     for (size_t i = d->count; i-- > 0;) {
         struct screen *s = d->screens[i];
-        if (s->gone) {
-            screen_remove(d, i);
-            d->changed = true;
-            continue;
-        }
+        if (!s->opened && s->again_at <= now)
+            screen_open(d, s, now);
+        if (!s->opened)
+            continue; // also when it is gone: that is seen when it would be tried again
         if (s->plugged)
             ws_device_plugged(s->device);
         if (s->want_width != 0) {
@@ -377,14 +399,14 @@ bool ws_port_displays_start(struct ws_port_displays *displays, struct ws_port_se
         return false;
     displays->arrived = true;
     ws_port_displays_settle(displays);
-    return !displays->arrived && !displays->changed;
+    return true; // what failed now is tried again
 }
 
 bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t display, uint32_t width,
                                uint32_t height)
 {
     struct screen *s = screen_find(displays, display);
-    if (s == NULL || width == 0 || height == 0)
+    if (s == NULL || !s->opened || width == 0 || height == 0)
         return false;
     s->want_width = width;
     s->want_height = height;
