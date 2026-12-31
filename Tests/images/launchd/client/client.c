@@ -781,6 +781,35 @@ static void run_by_hand(char *const *environment, const char *what)
     say("%s: aborted after [%s]", what, text);
 }
 
+/*
+ * A child of fork has its own names for ports. Exit status: 0 when bootstrap_port is its name
+ * for the bootstrap port and launchd answers there.
+ */
+static void run_forked(void)
+{
+    mach_port_t own = MACH_PORT_NULL;
+    mach_port_t port = MACH_PORT_NULL;
+    int status = 0;
+    pid_t pid = fork();
+
+    check(pid >= 0, "fork: %d", errno);
+    if (pid == 0) {
+        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &own) != KERN_SUCCESS) {
+            _exit(10);
+        }
+        if (own != bootstrap_port) {
+            _exit(11);
+        }
+        _exit(bootstrap_look_up(bootstrap_port, "org.graphyx.nobody.has.this", &port) ==
+                      BOOTSTRAP_UNKNOWN_SERVICE
+                  ? 0
+                  : 12);
+    }
+    check(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the bootstrap port of a forked child: %#x", (unsigned)status);
+    say("a forked child has its own name for the bootstrap port");
+}
+
 static void run_hand(void)
 {
     char *none[] = {"PATH=/usr/bin:/bin", NULL};
@@ -790,6 +819,7 @@ static void run_hand(void)
     check(name != NULL && strcmp(name, "org.graphyx.xpc-hand") == 0,
           "XPC_SERVICE_NAME of a job is %s", name != NULL ? name : "(unset)");
     say("XPC_SERVICE_NAME of a job is its label");
+    run_forked();
     run_by_hand(none, "xpc_main without a name");
     run_by_hand(borrowed, "xpc_main with the name of others");
 }
