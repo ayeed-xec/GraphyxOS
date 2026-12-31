@@ -4,8 +4,9 @@
 #
 # Libraries/libxpc on the host: its own sources, built against a model of Mach
 # ports, libdispatch and the blocks runtime (mach.c, dispatch.c), exchanging
-# messages between simulated tasks. launchd.c stands in for launchd. Once with AddressSanitizer and
-# UndefinedBehaviorSanitizer, once with ThreadSanitizer.
+# messages between simulated tasks. launchd.c stands in for launchd and dyld.c for
+# dyld. Once with AddressSanitizer and UndefinedBehaviorSanitizer, once with
+# ThreadSanitizer.
 #
 # LIBXPC_SRC names another source directory to test instead. BLOCKS_CC names the
 # compiler: XPC's interface is made of Blocks, which GCC has not, so a job whose
@@ -36,6 +37,9 @@ build() {
 		case $file in
 		"$library"/*)
 			"$cc" "${flags[@]}" "$@" -Dpthread_create=task_thread_create \
+				-Ddlopen=model_dlopen -Ddlsym=model_dlsym \
+				-Dmalloc=library_malloc -Dcalloc=library_calloc \
+				-Drealloc=library_realloc -Dstrdup=library_strdup \
 				-c -o "$object" "$file"
 			;;
 		*) "$cc" "${flags[@]}" "$@" -c -o "$object" "$file" ;;
@@ -57,6 +61,9 @@ links() {
 		"$cc" -x c "-fsanitize=$1" -o "$dir/probe-$1" - >/dev/null 2>&1
 }
 
+# The bundles the search for services is tried on.
+mkdir -p "$dir/trees"
+export SCAN_DIR=$dir/trees
 status=0
 build check-asan -fsanitize=address,undefined -fno-sanitize-recover=undefined
 ASAN_OPTIONS=detect_leaks=1 "$dir/check-asan" "" "$@" &

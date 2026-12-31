@@ -16,6 +16,7 @@
 typedef uint32_t mach_port_t;
 typedef uint32_t mach_port_name_t;
 typedef uint32_t mach_port_right_t;
+typedef uint32_t mach_port_type_t;
 typedef uint32_t mach_port_mscount_t;
 typedef uint32_t mach_msg_bits_t;
 typedef uint32_t mach_msg_size_t;
@@ -47,6 +48,7 @@ typedef size_t vm_size_t;
 
 #define MACH_PORT_RIGHT_SEND 0u
 #define MACH_PORT_RIGHT_RECEIVE 1u
+#define MACH_PORT_RIGHT_PORT_SET 3u
 
 #define MACH_PORT_LIMITS_INFO 1
 #define MACH_PORT_LIMITS_INFO_COUNT 1u
@@ -150,7 +152,14 @@ _Static_assert(sizeof(mach_msg_audit_trailer_t) == 52, "audit trailer");
 #define MACH_RCV_PORT_DIED 0x10004009
 #define MACH_RCV_IN_SET 0x1000400a
 
+#define MACH_PORT_TYPE_SEND (1u << 16)
+#define MACH_PORT_TYPE_RECEIVE (1u << 17)
+#define MACH_PORT_TYPE_SEND_ONCE (1u << 18)
+#define MACH_PORT_TYPE_DEAD_NAME (1u << 20)
+
 mach_port_t mach_task_self(void);
+kern_return_t mach_port_insert_member(mach_port_t task, mach_port_t name, mach_port_t set);
+kern_return_t mach_port_type(mach_port_t task, mach_port_t name, mach_port_type_t *type);
 kern_return_t mach_port_allocate(mach_port_t task, mach_port_right_t right, mach_port_t *name);
 kern_return_t mach_port_insert_right(mach_port_t task, mach_port_t name, mach_port_t right,
                                      mach_msg_type_name_t type);

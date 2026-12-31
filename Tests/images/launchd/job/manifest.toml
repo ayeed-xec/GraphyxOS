@@ -6,8 +6,8 @@ layer   = "test"
 license = "BSD-2-Clause"
 state   = "working"
 kind    = "executable"
-source_root = "Tests/images/launchd/job"
-sources = ["job.c"]
+source_root = "Tests/images/launchd"
+sources = ["job/job.c", "shared/guest.c"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [deps]
@@ -37,3 +37,9 @@ argv    = ["stage", "$tree/Tests/images/launchd/etc", "$out"]
 outputs = ["data"]
 tool    = "forge"
 argv    = ["stage", "$tree/Tests/images/launchd/data", "$out"]
+
+# The Info.plists of the application and its XPC services.
+[[generate]]
+outputs = ["bundles"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/launchd/bundles", "$out"]

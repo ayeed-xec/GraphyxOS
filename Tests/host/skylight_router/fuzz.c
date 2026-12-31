@@ -111,7 +111,7 @@ static int pop_one(struct ws_router *r, ws_client_id c, struct tracker *t)
             t->in_window[c][w] = false;
         }
     }
-    else if (w != 0) {
+    else if (w != 0 && ev.type != WS_EVENT_KEY_UP) {
         ASSERT(!t->gone[w], "event for a gone window", c, w);
     }
     return 1;
@@ -294,6 +294,10 @@ static void run(const uint8_t *data, size_t len)
             t.app_to = (int)next;
             ws_router_activate(r, next, pos * 1000000ULL);
             active = next;
+            if (next == 1 || next == 2) {
+                ws_window_id key = (ws_window_id)(next * 2 - 1 + (b >> 2) % 2);
+                ws_router_set_key_window(r, next, t.gone[key] ? 0 : key);
+            }
             drain_all(r, &t);
             t.app_from = -1;
             t.app_to = -1;
@@ -313,7 +317,7 @@ static void run(const uint8_t *data, size_t len)
                         t.owner[btn] <= CLIENT_LIMIT)
                         t.allowed_up[t.owner[btn]][w]++;
                 }
-                ws_router_window_gone(r, w);
+                ws_router_windows_gone(r, w <= 2 ? 1 : 2, &w, 1);
                 t.gone[w] = true;
                 visible[w] = false;
             }

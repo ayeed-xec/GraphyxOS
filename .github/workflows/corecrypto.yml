@@ -54,8 +54,13 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "PrivateFrameworks/SkyLight/**"
+      - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -94,8 +99,13 @@ on:
       - "Libraries/libxpc/**"
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
+      - "Services/launchd/**"
+      - "Tests/host/launchd/**"
+      - "Tests/host/launchd_bundle/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "PrivateFrameworks/SkyLight/**"
+      - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -131,7 +141,12 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            skip: ""
+            # The window server's suites build with gcc-14 beside clang by
+            # themselves, in the clang jobs.
+            skip: >-
+              skylight_client skylight_composite skylight_hid skylight_joined
+              skylight_pacer skylight_region skylight_router skylight_scene
+              skylight_server skylight_shadow skylight_wire
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang
@@ -202,6 +217,8 @@ jobs:
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
           BLOCKS_CC: ${{ matrix.blocks_cc }}
+          # xpcproxy is checked with real users, groups and owners.
+          SUITE_SUDO: "1"
         run: |
           set -euo pipefail
           bash Tools/ci/run-host-suites.sh

@@ -388,6 +388,9 @@ struct boot_tree {
     int memory_map;
     int runtime_services;
     int platform;
+    const struct video_mode *video; // the firmware's framebuffer, or null
+    int video_on_pci;               // a PCI device has its memory
+    uint64_t panic_region;          // arm64: where a panic goes, or 0
 };
 
 // A blank CHRP v2 NVRAM bank for /chosen/nvram-proxy-data. IONVRAM's CHRP
@@ -456,6 +459,8 @@ static int tree_begin(struct boot_tree *tree)
     tree->memory_map = -1;
     tree->runtime_services = -1;
     tree->platform = -1;
+    tree->video_on_pci = 0;
+    tree->panic_region = 0;
     if (tree->root < 0 || tree->options < 0 || tree->chosen < 0)
         return -1;
 #if defined(__x86_64__)
@@ -582,6 +587,21 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     int debug_enabled = boot_args_have("debug=");
     if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
                         debug_enabled) != 0)
+        return -1;
+    tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
+    const uint64_t kernel_page = 0x4000;
+    // Without this region arm64 xnu has nowhere to write a panic, and its
+    // report of one fails in turn, again and again (ADR-615). The kernel looks
+    // at the memory before it clears it.
+    if (gBS->allocate_pages(EFI_ALLOCATE_ANY_PAGES, EfiReservedMemoryType,
+                            EFI_SIZE_TO_PAGES(ADT_PANIC_LOG_SIZE + kernel_page),
+                            &tree->panic_region) != EFI_SUCCESS) {
+        serial_puts("LOADER ERR panic region\n");
+        return -1;
+    }
+    tree->panic_region = (tree->panic_region + kernel_page - 1) & ~(kernel_page - 1);
+    fill_bytes((void *)(uintptr_t)tree->panic_region, 0, ADT_PANIC_LOG_SIZE);
+    if (adt_panic_region(dt, tree->root, tree->chosen, tree->panic_region) != 0)
         return -1;
     // /chosen/memory-map: {physical address, length} as two 64-bit words
     // (DTMemoryMapRange); filled in once the arena is laid out.
@@ -738,6 +758,8 @@ static int tree_pci(struct boot_tree *tree)
         host.ecam = window.base + ((uint64_t)host.bus_start << 20);
         host.ecam_size = (uint64_t)(host.bus_end - host.bus_start + 1) << 20;
         result = pci_host_node(&tree->dt, tree->root, &host);
+        if (tree->video != 0 && pci_host_has(&host, tree->video->base))
+            tree->video_on_pci = 1;
         serial_field("LOADER pci-host ecam=", host.ecam);
         serial_field(" size=", host.ecam_size);
         serial_puts("\n");
@@ -1074,7 +1096,8 @@ static int parse_any(const uint8_t *data, uint64_t size, struct kernel_image *im
 }
 
 // The part of boot_args that does not depend on the final memory map.
-static void boot_args_begin(const struct boot_plan *plan, struct xnu_boot_args *ba)
+static void boot_args_begin(const struct boot_plan *plan, const struct video_mode *video,
+                            struct xnu_boot_args *ba)
 {
     ba->Version = BOOT_ARGS_VERSION;
     ba->Revision = BOOT_ARGS_REVISION;
@@ -1120,9 +1143,9 @@ static void boot_args_begin(const struct boot_plan *plan, struct xnu_boot_args *
     serial_hex16(pci.end_bus);
     serial_puts("\n");
 #endif
-    // S04: boot_args.Video is the firmware's GOP mode, read while boot services
-    // and the protocol are still there.
-    video_init(gBS, ba);
+    // S04: boot_args.Video is the firmware's GOP mode.
+    if (video != 0)
+        video_boot_args(video, ba);
 }
 
 efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_table)
@@ -1283,6 +1306,8 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
 
     // The tree, from what the firmware can tell the loader now.
     static struct boot_tree tree;
+    static struct video_mode video;
+    tree.video = video_find(gBS, &video) ? &video : 0;
     int tree_ok = tree_begin(&tree) == 0;
 #if defined(__x86_64__)
     int xnu_entry = plan.image.kind == KERNEL_MACHO;
@@ -1330,6 +1355,16 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     if (!virtboard)
 #endif
         tree_ok = tree_ok && tree_cpus(&tree) == 0;
+#if defined(__aarch64__)
+    int xnu_tree = virtboard;
+#elif defined(__x86_64__)
+    int xnu_tree = xnu_entry;
+#else
+    int xnu_tree = 0;
+#endif
+    if (tree_ok && xnu_tree && tree.video != 0 &&
+        video_node(&tree.dt, tree.root, tree.video, tree.video_on_pci) != 0)
+        tree_ok = 0;
     uint32_t tree_size = tree_ok ? dt_size(&tree.dt) : 0;
     if (tree_size == 0) {
         boot_fail("device-tree", EFI_BAD_BUFFER_SIZE);
@@ -1459,7 +1494,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     }
 
     struct xnu_boot_args *ba = staged_address(&plan, plan.arena.boot_args);
-    boot_args_begin(&plan, ba);
+    boot_args_begin(&plan, tree.video, ba);
 #if defined(__aarch64__)
     // S04: the kernel reads the tree through its own virtual base.
     ba->deviceTreeP = ba->virtBase + (plan.arena.device_tree - ba->physBase);
@@ -1579,8 +1614,16 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
 
 #if defined(__aarch64__)
     // arm_vm_init.c takes the memory window as [physBase, physBase + memSize).
-    ba->memSize = physical_memory_top(&map) - ba->physBase;
-    ba->memSizeActual = ba->memSize;
+    uint64_t memory_top = physical_memory_top(&map);
+    ba->memSizeActual = memory_top - ba->physBase;
+    uint64_t window =
+        memory_window_end(memory_top, plan.arena.end, tree.video != 0 ? tree.video->base : 0);
+    window = memory_window_end(window, plan.arena.end, tree.panic_region);
+    if (window == 0) {
+        boot_fail("memory-window", EFI_BAD_BUFFER_SIZE);
+        halt_forever();
+    }
+    ba->memSize = window - ba->physBase;
 #else
     ba->MemoryMap = (uint32_t)plan.arena.memory_map;
     ba->MemoryMapSize = (uint32_t)map.size;
@@ -1619,6 +1662,8 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     // coherency before the hand-off turns the MMU and the caches off; after
     // that nothing can write back.
     arm64_flush(plan.image.base_paddr, plan.arena.end);
+    if (tree.panic_region != 0)
+        arm64_flush(tree.panic_region, tree.panic_region + ADT_PANIC_LOG_SIZE);
     if (plan.image.kind == KERNEL_MACHO)
         macho_handoff(plan.image.entry_paddr, bootargs);
 #endif

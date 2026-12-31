@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <xpc/private.h>
 
+#include "bundles.h"
 #include "internal.h"
 
 XPC_EXPORT void _libxpc_initializer(void);
@@ -54,6 +55,7 @@ void xpc_atfork_parent(void) {}
 void xpc_atfork_child(void)
 {
     fork_generation++;
+    xpc_bundles_fork_child();
 }
 
 /* The entitlements in the process's code signature, or NULL without any. */

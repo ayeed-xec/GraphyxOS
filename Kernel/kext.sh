@@ -22,6 +22,7 @@ defines=()
 cflags=()
 private_first=0
 no_module=0
+start=
 first=()
 excludes=()
 extra=()
@@ -36,6 +37,9 @@ while [ "$#" -gt 0 ]; do
         --xnu-src) xnu_src=${2:-}; shift 2 ;;
         --module) module=${2:-}; shift 2 ;;
         --no-module) no_module=1; shift ;;
+        # Xcode's MODULE_START without a MODULE_STOP: the runtime calls it once the
+        # classes are there.
+        --start) no_module=1; start=${2:-}; shift 2 ;;
         --library-src) libraries+=("${2:-}"); shift 2 ;;
         --include) includes+=(-I"${2:-}"); shift 2 ;;
         --define) defines+=(-D"${2:-}"); shift 2 ;;
@@ -47,7 +51,7 @@ while [ "$#" -gt 0 ]; do
         # They go first: Availability.h there is newer than xnu's.
         --families)
             first+=(-I"${2:-}")
-            for prefix in IOKit/pci IOKit/storage IOKit/network PCIDriverKit BlockStorageDeviceDriverKit; do
+            for prefix in IOKit/pci IOKit/storage IOKit/network IOKit/graphics IOKit/i2c PCIDriverKit BlockStorageDeviceDriverKit; do
                 cflags+=("--system-header-prefix=$prefix/")
             done
             shift 2
@@ -206,11 +210,16 @@ if [ "$no_module" = 1 ]; then
     # A kext of classes alone has no functions of its own to start and stop, so
     # the runtime's do it, as they do for Xcode's empty MODULE_START.
     runtime+=(c_start c_stop)
+    realmain='kmod_start_func_t *_realmain;'
+    if [ -n "$start" ]; then
+        realmain="extern kern_return_t $start(struct kmod_info *ki, void *data);
+kmod_start_func_t *_realmain = $start;"
+    fi
     printf '%s\n' \
         '#include <mach/kmod.h>' \
         'extern kern_return_t _start(struct kmod_info *ki, void *data);' \
         'extern kern_return_t _stop(struct kmod_info *ki, void *data);' \
-        'kmod_start_func_t *_realmain;' \
+        "$realmain" \
         'kmod_stop_func_t *_antimain;' \
         "KMOD_EXPLICIT_DECL($bundle_id, \"$bundle_version\", _start, _stop);" \
         >"$kmod_info_c"

@@ -15,7 +15,8 @@ static void *fake_alloc(void *ctx, size_t size)
     void *p;
 
     f->alloc_calls++;
-    if (f->fail_at > 0 && f->alloc_calls == f->fail_at) {
+    if (f->fail_at > 0 &&
+        (f->alloc_calls == f->fail_at || (f->fail_sticky && f->alloc_calls > f->fail_at))) {
         f->failed_allocs++;
         return NULL;
     }
@@ -32,7 +33,8 @@ static void *fake_realloc(void *ctx, void *ptr, size_t size)
     void *p;
 
     f->alloc_calls++;
-    if (f->fail_at > 0 && f->alloc_calls == f->fail_at) {
+    if (f->fail_at > 0 &&
+        (f->alloc_calls == f->fail_at || (f->fail_sticky && f->alloc_calls > f->fail_at))) {
         f->failed_allocs++;
         return NULL;
     }
@@ -195,6 +197,11 @@ static void fake_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32_
 
     (void)events;
     f->last_wait_ms = timeout_ms;
+    if (f->nclient_ends > 0) {
+        *woken = f->wake_mask | WAKE_CLIENT;
+        f->wake_mask = 0;
+        return;
+    }
     if (f->release_channels_on_wait && f->channels_open > 0) {
         f->channels_open = 0;
         *woken = WAKE_SOCKET;
@@ -249,14 +256,20 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     if (req->new_session && req->new_pgroup) {
         return EPERM;
     }
-    if (f->nchildren >= FAKE_MAX_CHILDREN) {
-        return EAGAIN;
+    c = NULL;
+    for (size_t i = 0; i < f->nchildren && c == NULL; i++) {
+        c = f->children[i].reaped ? &f->children[i] : NULL;
     }
-    c = &f->children[f->nchildren++];
+    if (c == NULL) {
+        if (f->nchildren >= FAKE_MAX_CHILDREN) {
+            return EAGAIN;
+        }
+        c = &f->children[f->nchildren++];
+    }
+    memset(c, 0, sizeof(*c));
     c->pid = f->next_pid++;
-    c->status = 0;
-    c->exited = false;
-    c->reaped = false;
+    f->last_pid = c->pid;
+    c->set_up_due = true;
     *pid = c->pid;
     f->channels_open++;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
@@ -284,15 +297,59 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     copy_str(f->last_stdout, sizeof(f->last_stdout), req->stdout_path);
     f->last_user_set = req->user_set;
     f->last_uid = req->uid;
+    f->last_client_changed_ids = req->client_changed_ids;
     f->last_gid = req->gid;
     f->last_init_groups = req->init_groups;
     f->last_proc_type = req->process_type;
+    copy_str(f->last_bundle_path, sizeof(f->last_bundle_path), req->bundle_path);
+    copy_str(f->last_service_name, sizeof(f->last_service_name), req->service_name);
+    memset(f->last_client_token, 0, sizeof(f->last_client_token));
+    if (req->client_token != NULL) {
+        memcpy(f->last_client_token, req->client_token, sizeof(f->last_client_token));
+    }
+    f->last_groups_set = req->groups_set;
+    f->last_ngroups = req->ngroups;
+    if (req->ngroups > 0) {
+        memcpy(f->last_groups, req->groups, req->ngroups * sizeof(gid_t));
+    }
+    return 0;
+}
+
+struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid)
+{
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (f->children[i].pid == pid && !f->children[i].reaped) {
+            return &f->children[i];
+        }
+    }
+    return NULL;
+}
+
+static int fake_next_set_up(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+
+    for (size_t i = 0; i < f->nchildren && !f->hold_set_up; i++) {
+        struct fake_child *c = &f->children[i];
+
+        if (c->set_up_due && !c->reaped && c->setup_step == NULL) {
+            c->set_up_due = false;
+            *pid = c->pid;
+            return 1;
+        }
+    }
     return 0;
 }
 
 static int fake_kill_pid(void *ctx, pid_t pid, int sig)
 {
     struct fake_platform *f = ctx;
+    struct fake_child *c = fake_child_of(f, pid);
+
+    if (c != NULL) {
+        c->terminated = c->terminated || sig == SIGTERM;
+        c->killed = c->killed || sig == SIGKILL;
+    }
 
     if (f->nkills < FAKE_MAX_KILLS) {
         f->kills[f->nkills].group = false;
@@ -385,21 +442,28 @@ static const char *const *fake_environ(void *ctx)
     return f->env_base[0] == NULL ? NULL : f->env_base;
 }
 
-static int fake_spawn_failure(void *ctx, pid_t pid, const char **step, int *error)
+static int fake_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failure)
 {
     struct fake_platform *f = ctx;
 
-    (void)pid;
+    for (size_t i = 0; i < f->nchildren; i++) {
+        struct fake_child *c = &f->children[i];
+
+        if (c->pid == pid && c->setup_step != NULL) {
+            failure->step = c->setup_step;
+            failure->error = c->setup_error;
+            snprintf(failure->reason, sizeof(failure->reason), "%s", f->setup_reason);
+            c->setup_step = NULL;
+            return 1;
+        }
+    }
     if (!f->setup_fail_pending) {
         return 0;
     }
     f->setup_fail_pending = false;
-    if (step != NULL) {
-        *step = f->setup_step != NULL ? f->setup_step : "request";
-    }
-    if (error != NULL) {
-        *error = f->setup_error;
-    }
+    failure->step = f->setup_step != NULL ? f->setup_step : "request";
+    failure->error = f->setup_error;
+    snprintf(failure->reason, sizeof(failure->reason), "%s", f->setup_reason);
     return 1;
 }
 
@@ -412,7 +476,7 @@ static struct fake_port *port_lookup(struct fake_platform *f, bootstrap_port_t t
         return NULL;
     }
     idx = (size_t)(token & 0xffffu) - 1;
-    if (idx >= FAKE_MAX_PORTS) {
+    if (idx >= f->nports) {
         return NULL;
     }
     p = &f->ports[idx];
@@ -431,28 +495,32 @@ static bootstrap_port_t port_token(struct fake_platform *f, const struct fake_po
 
 static struct fake_port *port_alloc(struct fake_platform *f, enum fake_port_kind kind)
 {
-    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
-        struct fake_port *p = &f->ports[i];
+    struct fake_port *p;
+    uint32_t gen;
 
-        if (p->used) {
-            continue;
-        }
-        uint32_t gen = p->gen + 1;
-        if ((gen & 0xffffu) == 0) {
-            gen = 1;
-        }
-        memset(p, 0, sizeof(*p));
-        p->used = true;
-        p->kind = kind;
-        p->gen = gen;
-        return p;
+    if (f->free_ports != 0) {
+        p = &f->ports[f->free_ports - 1];
+        f->free_ports = p->next_free;
     }
-    return NULL;
+    else if (f->nports < f->ports_cap) {
+        p = &f->ports[f->nports++];
+    }
+    else {
+        return NULL;
+    }
+    gen = (p->gen + 1) & 0xffffu;
+    memset(p, 0, sizeof(*p));
+    p->used = true;
+    p->kind = kind;
+    p->gen = gen != 0 ? gen : 1;
+    return p;
 }
 
-static void port_free(struct fake_port *p)
+static void port_free(struct fake_platform *f, struct fake_port *p)
 {
     p->used = false;
+    p->next_free = f->free_ports;
+    f->free_ports = (uint32_t)(p - f->ports) + 1;
 }
 
 static struct fake_port *port_root(struct fake_platform *f, const struct fake_port *p)
@@ -507,10 +575,10 @@ static void drop_send(struct fake_platform *f, struct fake_port *root)
             notify_root(f, root, BOOTSTRAP_EVENT_DEAD_NAME);
         }
         if (notify_of(f, root) != NULL) {
-            port_free(notify_of(f, root));
+            port_free(f, notify_of(f, root));
             root->notify = 0;
         }
-        port_free(root);
+        port_free(f, root);
     }
     else if (root->kind == FAKE_PORT_SERVICE) {
         if (root->armed_no_senders && root->moved) {
@@ -524,15 +592,20 @@ static int fake_port_create(void *ctx, const char *name, uint64_t guard,
                             bootstrap_port_t *service_port, bootstrap_port_t *notify_port)
 {
     struct fake_platform *f = ctx;
-    struct fake_port *svc = port_alloc(f, FAKE_PORT_SERVICE);
+    struct fake_port *svc;
     struct fake_port *notify;
+
+    if (f->fail_port_at > 0 && --f->fail_port_at == 0) {
+        return ENOMEM;
+    }
+    svc = port_alloc(f, FAKE_PORT_SERVICE);
 
     if (svc == NULL) {
         return ENOMEM;
     }
     notify = port_alloc(f, FAKE_PORT_NOTIFY);
     if (notify == NULL) {
-        port_free(svc);
+        port_free(f, svc);
         return ENOMEM;
     }
     copy_str(svc->name, sizeof(svc->name), name);
@@ -631,7 +704,7 @@ static void fake_port_release_send(void *ctx, bootstrap_port_t send)
     if (root == NULL || root->ext_sends == 0) {
         f->bad_releases++;
     }
-    port_free(p);
+    port_free(f, p);
     drop_send(f, root);
 }
 
@@ -654,7 +727,7 @@ static void fake_port_release(void *ctx, bootstrap_port_t port)
         if (root != NULL && root->notify == port) {
             root->notify = 0;
         }
-        port_free(p);
+        port_free(f, p);
         return;
     }
     if (p->kind == FAKE_PORT_REGISTERED) {
@@ -664,9 +737,9 @@ static void fake_port_release(void *ctx, bootstrap_port_t port)
     if (p->kind == FAKE_PORT_SERVICE) {
         notify = notify_of(f, p);
         if (notify != NULL) {
-            port_free(notify);
+            port_free(f, notify);
         }
-        port_free(p);
+        port_free(f, p);
     }
 }
 
@@ -684,7 +757,7 @@ static void fake_port_notify_release(void *ctx, bootstrap_port_t notify_port)
         root->notify = 0;
         root->armed_dead_name = false;
     }
-    port_free(p);
+    port_free(f, p);
 }
 
 static int fake_port_has_messages(void *ctx, bootstrap_port_t port)
@@ -738,7 +811,7 @@ static int fake_next_bootstrap_event(void *ctx, struct bootstrap_event *event)
 
 bootstrap_port_t fake_port_find(const struct fake_platform *f, const char *name)
 {
-    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+    for (size_t i = 0; i < f->nports; i++) {
         const struct fake_port *p = &f->ports[i];
 
         if (p->used && p->kind == FAKE_PORT_SERVICE && !p->destroyed &&
@@ -766,7 +839,7 @@ bootstrap_port_t fake_send_message(struct fake_platform *f, bootstrap_port_t por
 
 void fake_kill_process(struct fake_platform *f, pid_t pid)
 {
-    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+    for (size_t i = 0; i < f->nports; i++) {
         struct fake_port *p = &f->ports[i];
 
         if (!p->used || p->kind != FAKE_PORT_SERVICE || !p->moved || p->holder_pid != pid) {
@@ -842,7 +915,7 @@ size_t fake_live_ports(const struct fake_platform *f)
 {
     size_t n = 0;
 
-    for (size_t i = 0; i < FAKE_MAX_PORTS; i++) {
+    for (size_t i = 0; i < f->nports; i++) {
         if (f->ports[i].used) {
             n++;
         }
@@ -902,9 +975,139 @@ void fake_take_messages(struct fake_platform *f, bootstrap_port_t port, uint32_t
     root->messages -= count;
 }
 
+static struct fake_client *client_slot(struct fake_platform *f, pid_t pid)
+{
+    return &f->clients[(size_t)pid % FAKE_MAX_CLIENTS];
+}
+
+/*
+ * As EVFILT_PROC: the watch is on the process, not on the pid, and setting one
+ * where one is does not move it to the process that has the pid now.
+ */
+static int fake_client_watch(void *ctx, struct client *client)
+{
+    struct fake_platform *f = ctx;
+    struct fake_client *c = client_slot(f, client->pid);
+
+    if (f->watch_error != 0) {
+        int error = f->watch_error;
+
+        f->watch_error = 0;
+        if (error == ESRCH && c->watched) {
+            c->watched = false;
+            f->nwatches--;
+        }
+        return error;
+    }
+    if (!c->watched && c->pid == client->pid) {
+        c->watched = true;
+        c->watched_version = c->version;
+        f->nwatches++;
+    }
+    if (c->pid != client->pid || c->version != client->pid_version) {
+        f->nwatches -= c->watched ? 1 : 0;
+        c->watched = false;
+        return ESRCH;
+    }
+    memcpy(client->groups, c->groups, sizeof(c->groups));
+    client->ngroups = c->ngroups;
+    client->changed_ids = f->client_changed_ids;
+    return 0;
+}
+
+static unsigned fake_user_process_limit(void *ctx)
+{
+    const struct fake_platform *f = ctx;
+
+    return f->process_limit;
+}
+
+static void fake_client_unwatch(void *ctx, pid_t pid)
+{
+    struct fake_platform *f = ctx;
+    struct fake_client *c = client_slot(f, pid);
+
+    if (c->watched) {
+        c->watched = false;
+        f->nwatches--;
+    }
+    /* An event that was not taken goes with its watch. */
+    for (size_t i = 0; i < f->nclient_ends; i++) {
+        size_t at = (f->client_ends_head + i) % FAKE_MAX_CLIENTS;
+
+        if (f->client_ends[at] == pid) {
+            f->client_ends[at] = f->client_ends[f->client_ends_head];
+            f->client_ends_head = (f->client_ends_head + 1) % FAKE_MAX_CLIENTS;
+            f->nclient_ends--;
+            return;
+        }
+    }
+}
+
+static int fake_next_client_end(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+    struct fake_client *c;
+
+    if (f->nclient_ends == 0) {
+        return 0;
+    }
+    *pid = f->client_ends[f->client_ends_head];
+    f->client_ends_head = (f->client_ends_head + 1) % FAKE_MAX_CLIENTS;
+    f->nclient_ends--;
+    c = client_slot(f, *pid);
+    if (c->watched) {
+        c->watched = false;
+        f->nwatches--;
+    }
+    return 1;
+}
+
+void fake_client_start(struct fake_platform *f, pid_t pid, uint32_t version)
+{
+    struct fake_client *c = client_slot(f, pid);
+
+    c->pid = pid;
+    c->version = version;
+    c->ngroups = 1;
+    c->groups[0] = 20;
+}
+
+static void end_watched(struct fake_platform *f, struct fake_client *c)
+{
+    if (c->watched && c->watched_version == c->version) {
+        f->client_ends[(f->client_ends_head + f->nclient_ends) % FAKE_MAX_CLIENTS] = c->pid;
+        f->nclient_ends++;
+    }
+}
+
+void fake_client_exec(struct fake_platform *f, pid_t pid, uint32_t version)
+{
+    struct fake_client *c = client_slot(f, pid);
+
+    end_watched(f, c);
+    c->version = version;
+}
+
+void fake_client_exit(struct fake_platform *f, pid_t pid)
+{
+    struct fake_client *c = client_slot(f, pid);
+
+    end_watched(f, c);
+    c->pid = 0;
+}
+
+void fake_more_ports(struct fake_platform *f, size_t count)
+{
+    f->ports = calloc(count, sizeof(*f->ports));
+    f->ports_cap = count;
+}
+
 void fake_platform_init(struct fake_platform *f)
 {
     memset(f, 0, sizeof(*f));
+    f->ports = f->few_ports;
+    f->ports_cap = FAKE_MAX_PORTS;
     f->p.ctx = f;
     f->p.alloc = fake_alloc;
     f->p.realloc = fake_realloc;
@@ -922,6 +1125,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.ignore_signal = fake_ignore_signal;
     f->p.spawn_job = fake_spawn;
     f->p.spawn_failure = fake_spawn_failure;
+    f->p.next_set_up = fake_next_set_up;
     f->p.kill_pid = fake_kill_pid;
     f->p.kill_group = fake_kill_group;
     f->p.reap = fake_reap;
@@ -941,12 +1145,20 @@ void fake_platform_init(struct fake_platform *f)
     f->p.bootstrap_port_send_count = fake_port_send_count;
     f->p.bootstrap_port_service_name = fake_port_service_name;
     f->p.next_bootstrap_event = fake_next_bootstrap_event;
+    f->p.client_watch = fake_client_watch;
+    f->p.user_process_limit = fake_user_process_limit;
+    f->p.client_unwatch = fake_client_unwatch;
+    f->p.next_client_end = fake_next_client_end;
     f->next_pid = 100;
 }
 
 void fake_platform_free(struct fake_platform *f)
 {
     f->p = (struct platform){0};
+    if (f->ports != f->few_ports) {
+        free(f->ports);
+        f->ports = NULL;
+    }
 }
 
 void fake_add_raw_file(struct fake_platform *f, const char *path, const unsigned char *data,
@@ -1029,7 +1241,7 @@ void fake_exit_child(struct fake_platform *f, pid_t pid, int status)
     size_t i;
 
     for (i = 0; i < f->nchildren; i++) {
-        if (f->children[i].pid == pid) {
+        if (f->children[i].pid == pid && !f->children[i].reaped) {
             f->children[i].status = status;
             f->children[i].exited = true;
             if (f->sigchld_ignored) {
@@ -1040,12 +1252,20 @@ void fake_exit_child(struct fake_platform *f, pid_t pid, int status)
     }
 }
 
+void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error)
+{
+    struct fake_child *c = fake_child_of(f, pid);
+
+    if (c != NULL) {
+        c->setup_step = step;
+        c->setup_error = error;
+        fake_exit_child(f, pid, 127 << 8);
+    }
+}
+
 pid_t fake_last_child(struct fake_platform *f)
 {
-    if (f->nchildren == 0) {
-        return 0;
-    }
-    return f->children[f->nchildren - 1].pid;
+    return f->last_pid;
 }
 
 size_t fake_log_count_with(const struct fake_platform *f, const char *needle)

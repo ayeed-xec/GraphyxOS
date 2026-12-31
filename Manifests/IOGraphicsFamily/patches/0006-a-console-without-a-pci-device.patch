@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: findConsole() took only framebuffers under an IOPCIDevice, which every
+#      display of Apple's Intel machines is. The framebuffer firmware leaves on
+#      arm64 is memory with no device, so the kernel's console was never given
+#      back. A class that says isConsoleDevice() is one without that proof.
+--- a/IOGraphicsFamily/IOFramebuffer.cpp
++++ b/IOGraphicsFamily/IOFramebuffer.cpp
+@@ -10431,7 +10431,7 @@ IOReturn IOFramebuffer::switchBackingFramebuffer(uint32_t bufferIndex)
+         ||  !look->__private->framebufferHeight
+         ||  !look->__private->online
+         ||  !look->__private->controller
+-        ||  !look->__private->controller->fDevice
++        || (!look->__private->controller->fDevice && !look->isConsoleDevice())
+         ||  !look->__private->consoleDepth
+         ||   look->__private->consoleDepth > 32)
+             continue;

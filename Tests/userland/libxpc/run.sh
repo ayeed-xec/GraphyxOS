@@ -8,7 +8,7 @@
 #   1. has install name /usr/lib/system/libxpc.dylib, current version
 #      3102.120.13, compatibility version 1.0.0 and umbrella System
 #      (MH_DYLIB);
-#   2. loads exactly the eight declared sibling dylibs and no other;
+#   2. loads exactly the nine declared sibling dylibs and no other;
 #   3. passes forge check-links: every undefined symbol is exported by a declared
 #      dependency;
 #   4. exports exactly the symbols in Docs/spec/libxpc-exports.md for both
@@ -62,6 +62,7 @@ links_siblings() {
     want=$(printf '%s\n' \
         /usr/lib/system/libcompiler_rt.dylib \
         /usr/lib/system/libdispatch.dylib \
+        /usr/lib/system/libdyld.dylib \
         /usr/lib/system/libsystem_blocks.dylib \
         /usr/lib/system/libsystem_c.dylib \
         /usr/lib/system/libsystem_kernel.dylib \

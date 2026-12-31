@@ -5859,6 +5859,66 @@ changes no state. Every other `swap_integer` key or direction and every
 performing the action. A later phase that implements a key replaces that error
 with the action and its test.
 
+### ADR-257 — A client's private services live in a domain keyed by pid and pid version
+
+**Accepted.** The first look-up of a bundled XPC service creates a domain for the calling
+process. Its key is the pid and the pid version of the kernel's audit token, so a pid that is
+used again never reaches the domain of the process before it. launchd watches the client with a
+process event on a kqueue of its own; the domain, its names and its services end with the client.
+Only the client itself can look a private name up. A privileged look-up never sees private names.
+
+*Alternatives.* A bootstrap port for each client would make the port the key, but a port can be
+sent to another process and then the domain with it. Waiting for the client's rights to die says
+when it dropped a right, not when it ended.
+
+### ADR-258 — launchd opens no file for a client; xpcproxy checks the bundle
+
+**Accepted.** libxpc in the client finds the bundle and names its path. launchd notes the path and
+passes it to `xpcproxy`, which takes on the client's rights, checks that the bundle belongs to the
+client's program or to a framework of the system, and reads the `Info.plist`. A wrong path or name
+costs the client its own service and nobody else anything.
+
+What was checked is executed by path, because xnu starts programs by path only. So the check covers
+every directory from `/` on: nobody but root, the client, the bundle's owner and the administrators
+may be able to rename one. A bundle in a directory that any user can write is refused.
+A client that changed its ids may be a set-user-ID or set-group-ID program that a user linked into
+a bundle of their own, so for it everything has to belong to root.
+
+xpcproxy runs with the client's rights, so the client's user can stop it, and it then keeps the
+descriptor with which it reports to launchd. No more than 16 programs of one user are being set up at
+a time; the next ones wait, and only for that user. A deadline would also end a job that rightly
+waits for a FIFO.
+
+*Alternatives.* Reading bundles in launchd puts a disk that does not answer, and a parser fed by
+every user, into process 1. Believing what the client says about the bundle would let any program
+run the service of another one, with whatever rights that service has later.
+
+### ADR-259 — One instance for each client; keys that need other domains are refused
+
+**Accepted.** `ServiceType` `Application` is supported. `User` and `System` name one instance for
+many clients. Running one for each client instead would break what such a service promises, so the
+bundle is refused with a log line until the domain for it exists.
+
+### ADR-260 — An XPC service may start five times in one ThrottleInterval
+
+**Accepted.** A job of a property list starts once in `ThrottleInterval`, as `launchd.plist(5)`
+says. An XPC service crashes because of what one client sent, and that client's next message should
+not wait ten seconds, so the first five starts in an interval are immediate. The number is ours;
+the probe R26 measures what macOS does.
+
+### ADR-261 — `xpc_main` finds its name in XPC_SERVICE_NAME and never runs unnamed
+
+**Accepted.** launchd sets `XPC_SERVICE_NAME` for every job. `xpc_main` checks that name in and
+aborts with a message when there is none or launchd refuses it. An anonymous listener, which it
+made before, can never have a peer: the program would run for ever and serve nobody.
+
+### ADR-262 — launchd's indexes and timers live inside the objects
+
+**Accepted.** With a domain for each client there can be thousands of names, and process 1 may not
+walk them for each event. Names, ports, processes and services are in hash tables and deadlines in
+a pairing heap, all with their nodes inside the objects. Entering one allocates nothing and cannot
+fail; a table that cannot grow has longer chains until it can.
+
 ### ADR-273 — Components are built with `-Os` unless they say otherwise
 
 **Accepted (2026-12-29).**
@@ -8913,6 +8973,636 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 (`_dyld_get_swift_prespecialized_data`) and builds the metadata itself when there is none.
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
+
+### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
+
+**Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
+under the APSL 2.0 that is at its root. ADR-17 and ADR-24 allow it. The import is pinned and is
+never edited; our changes are the series in `Manifests/IOGraphicsFamily/patches`, and each
+patch says why it exists.
+
+| Files | Taken | Why |
+|---|---|---|
+| `IOGraphicsFamily`, `IONDRVSupport` headers with the APSL notice | yes | clearly licensed |
+| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | yes | no notice of their own, only an author and a date. The project's `APPLE_LICENSE`, APSL 2.0, is at its root, and none of the seven is marked confidential. The owner decided on 2026-12-31 to use them; the decision is for these seven only |
+| `IOBootFramebuffer/IOBootFramebuffer.c` | no | an empty file |
+| `GMetric` | no | its header calls itself confidential and unpublished |
+| `AppleLogo.h`, `AppleLogo2X.h` | no | a trade mark; the screen at boot has no logo |
+| `tools`, `iogdiagnose` | no | not needed |
+
+`Kernel/Extensions/IOGraphicsFamily-support` is ours, under BSD-2-Clause. It holds the names
+the published files use and no published version defines: about 45 constants and types, an
+XXH64 from its public specification, and a recorder that takes the place of `GMetric`. The recorder was
+written from what the APSL files call, without reading the files that were left out. The
+recorder records nothing, which is what the family does when its boot argument is absent.
+
+*Not checked.* The numbers Apple gives the unpublished event codes. They only reach the trace
+buffer, so a trace tool of Apple's would name those events wrongly.
+
+### ADR-611 — The display does not need the input side, and says where it begins
+
+**Accepted.** The published family calls nothing of `IOHIDSystem`. It includes one HID header and
+uses no type from it. So the family runs with no input driver at all, and the border is this:
+
+- `IODisplayWrangler` is a service named `IODisplayWrangler`. The input side calls its
+  `activityTickle(type, x, y)` for every event, which keeps the displays on. Without input,
+  nobody calls it, and only the power management timers move.
+- `IOFramebuffer` is an `IOGraphicsDevice`: `moveCursor`, `hideCursor`, `showCursor`,
+  `getVBLTime` and `getBoundingRect` are called by who tracks the pointer. In macOS that is
+  `IOHIDSystem`. The family then draws the pointer itself or asks the driver.
+- The shared cursor memory (`StdFBShmem_t`) is made by the display side when the window server
+  asks for it, and holds the pointer's position for both.
+
+`wp/input-family` builds the callers. This work builds none of them.
+
+### ADR-612 — What programs use to find displays, and what they need from the kernel
+
+**Accepted.** `IOFramebuffer` is not what a modern program calls. Apple's documentation says of
+the class that it is the base of devices "made available as part of the desktop", and its header
+says that its user client exists for the CoreGraphics server.
+
+| Who | What it uses | Source |
+|---|---|---|
+| Most programs | `CGDisplay…` functions, answered by the window server | Apple's CoreGraphics documentation |
+| SDL 2, for a display's name | `CGDisplayIOServicePort`, then `IODisplayCreateInfoDictionary` | `SDL_cocoamodes.m` |
+| GLFW, for a name and a rate | `IODisplayConnect` services; `IOFBCurrentPixelClock` and `IOFBCurrentPixelCount` of `IOFramebuffer` | `cocoa_monitor.m` |
+| ddcctl, on Intel | `IOFramebuffer` services, `IOFBDependentID`, `IOFBDependentIndex`, `IOFBGetI2CInterfaceCount` | `ddcctl` |
+| m1ddc, on Apple silicon | CoreDisplay's dictionary, `DisplayAttributes`, `ProductAttributes`, and a service whose `Location` is `External` | `m1ddc.m` |
+| Our `IOKitUser` | `IODisplayEDID`, `IODisplayAttributes`, `IOFBTransform`, `IODisplayParameters`, `IOFBI2CInterfaceIDs` | `Frameworks/IOKitUser/graphics.subproj` |
+
+Apple deprecated `CGDisplayIOServicePort` and says that there is no replacement. So:
+
+- **Old programs** need the classes and properties of the family itself: `IOFramebuffer`,
+  `IODisplayConnect`, `AppleDisplay` and the EDID below them. Apple's code publishes them once a
+  driver reports its modes and its EDID.
+- **The window server** needs more than the family has: several buffers, a way to show one
+  without tearing, and the time it was shown. Apple does that in `IOAccelerator` and
+  `IOMobileFramebuffer`, which are not published. ADR-616 is ours.
+- The names Apple silicon uses belong to drivers of Apple's own display hardware. No machine we
+  run on has it, so nothing here publishes them.
+
+*Not checked.* Which of these properties a Mac with macOS 26.5 still publishes. Nothing here
+depends on it, because the names come from the family that is published.
+
+### ADR-613 — The firmware's framebuffer comes in the device tree, and GOPFramebuffer drives it
+
+**Accepted.** `boot_args` describes the framebuffer for the kernel's console. On x86_64 it has
+32 bits for the address, and on neither processor does it say in which order the colours are.
+The loader therefore adds a node `/framebuffer`: `base` and `size` (64 bits), `width`, `height`,
+`row-bytes`, `depth`, `masks`, and `edid` when the firmware has one. What the loader measured in
+QEMU, with the firmware CI uses:
+
+| Device | x86_64 | arm64 |
+|---|---|---|
+| `VGA`, `virtio-vga`, `bochs-display` | memory of the PCI device | no driver in the firmware |
+| `ramfb` | reserved RAM | reserved RAM |
+| `virtio-gpu-pci` | drawing calls only | drawing calls only |
+
+- `GOPFramebuffer` is an `IOFramebuffer` with one mode. When a PCI device has the memory, the
+  driver stands on that `IOPCIDevice`, so that a better driver of the same device can win the
+  match. Otherwise it stands on the node.
+- It checks the node again before it maps anything: the mode fits in the size, the size in the
+  device's memory, and nothing wraps.
+- **RAM the display reads is not free memory.** On arm64 xnu takes all memory between two
+  addresses as its own, whatever the firmware's map says, and `ramfb`'s memory was between them.
+  The loader now ends the kernel's memory below the framebuffer, and stops when no page is
+  left between the two.
+- UEFI has no signal for the vertical blank, and one buffer cannot be flipped. So this driver
+  cannot promise a picture without tearing. It says so (ADR-616), and the window server copies
+  the finished frame in one pass. On a PC without a driver for its graphics chip that is the
+  best there is, on any system.
+
+### ADR-614 — The first display device with modes and buffers is virtio-gpu
+
+**Accepted.** `VirtIOGPU` follows the Virtual I/O Device specification 1.2 of OASIS (5.7 GPU
+Device, 4.1 PCI, 2.7 split queues).
+
+| | virtio-gpu | bochs-display, std VGA | A real PC's chip |
+|---|---|---|---|
+| Public specification | complete, OASIS | a list of registers | thousands of pages, one generation at a time |
+| Real PCs have it | no | no | yes |
+| Runs in our tests | both architectures | x86_64 only with firmware support | never |
+| Shows a finished buffer at once | yes, and says when it is done | changes an offset, with no signal | yes |
+| Hot-plug, EDID, hardware pointer | yes | EDID only | yes |
+
+No display QEMU offers is in a real PC. There, `GOPFramebuffer` works from the first day.
+virtio-gpu teaches what a real chip will need (command queues, fences, hot-plug, buffers) and is
+the display of the machines that run us now.
+
+- The part that speaks to the device is C without a kernel in it, as `nvme.c` is, and
+  `Tests/host/virtio_gpu` runs it against a hostile device. `Tests/host/virtio_gpu_driver`
+  builds the IOKit part too, on a stand-in for the kernel, and lets each allocation and each
+  start fail in turn.
+- **Nothing the device says is trusted.** Lengths, indexes, identifiers, modes and capabilities
+  are checked. A used ring that lies, an answer to a question nobody asked, or an answer of the
+  wrong length marks the device as failed; the driver then resets it and builds the state
+  again, at most once in ten seconds. A second failure in that time, or a reset that fails,
+  turns the display off, and the machine runs on. The device can write to all of the queues'
+  memory, the descriptors included: the driver reads nothing there but the used rings and the
+  answers.
+- **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
+  the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
+- Every command has a deadline. A device that disappears answers with ones and is let go.
+- One command buffer belongs to the device until its answer is there, also when the driver has
+  given up on it: memory is only used again after a reset.
+- The modes are the display's preferred size, then the usual sizes that fit in it or in
+  1920 x 1200: a larger one costs memory that no display asked for. The driver makes
+  the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
+  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+  gigabyte. A size that cannot be allocated when the driver starts is no mode either.
+- A frame that the device refuses half way leaves its screen unknown. The driver shows the
+  picture of before again, and tells the client only then.
+
+### ADR-615 — Who owns the screen, and how a panic is read
+
+**Accepted.** One memory, one owner at a time:
+
+| Time | Owner | What happens |
+|---|---|---|
+| Until a display driver starts | the kernel's console | it draws in the memory `boot_args` names |
+| A driver starts | the family | it pauses the console, takes the memory, and tells the kernel the new address |
+| A program opens the display | that program | the console lets go; text goes to the log only |
+| The program closes it, or dies | the kernel's console | it takes the screen again |
+| A panic | the kernel's console | it takes the screen from anybody |
+
+- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
+  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- **Panic.** Before, a panic under a window server left the last picture on the screen and no
+  text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
+  take the screen without the buffers for scrolling back. Each driver registers an
+  `IOPlatformPanicAction`: at the beginning it shows the console's buffer and asks for the
+  screen, and says at which address that buffer is: the family drops its mapping while it
+  changes a mode, so the address the console knows may lead nowhere just then. Once the text is
+  complete the driver sends the buffer again. In a panic there are no
+  interrupts and no other processors, so it waits by reading the ring, with a limit, and does
+  nothing when the device is silent.
+- Without those buffers xnu's console copies lines of pixels to scroll, and copied four times as
+  much as a line has. Past the end of a screen in RAM there may be no memory, and the panic
+  faulted. A third patch copies one line.
+- **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
+  sets aside: `/pram` and `/chosen/embedded-panic-log-size`. Our loader set none aside, so the
+  report failed an assertion of xnu's, which is a panic again, five times, and the reason
+  moved off the screen and was hard to find in the serial log. The loader now takes 512 KiB
+  from the firmware, clears it, and ends the kernel's memory below it, as it does for a
+  framebuffer in RAM.
+- With a serial console (`serial=3`) the text goes there and the screen is left alone.
+- While the family changes a mode, the kernel's text is paused. On Intel xnu also switches to
+  the serial console for that time. On arm64 it tried to, and wrote the new screen into the
+  boot state. Both are read-only there once the kernel is up, so the first `IOFramebuffer`
+  made the kernel fault. Another patch leaves both alone: a paused screen draws nothing, and
+  the screen of now has a variable of its own.
+
+### ADR-616 — Buffers for the window server are a user client of ours
+
+**Accepted.** The published family lets a program map one buffer and has no call that shows
+another one. `IOFramebufferSwap.h` in our support component defines the missing part: a third
+type of connection to an `IOFramebuffer`, beside Apple's server and shared types.
+
+- `getInfo` gives the size, the row length, the pixel format, the number of buffers, the one on
+  the screen, and a generation that changes with every mode.
+- Memory type *n* is buffer *n*. The client maps it cached: the device reads through the caches.
+- `present(buffer, generation, rectangles)` sends the changed rectangles of a buffer that is not
+  on the screen, then shows it, and answers through a port when the device has done both, with
+  the time. **Whoever looks at the display sees the old frame or the new one.** Presenting the
+  buffer that is on the screen is refused. The first time a buffer is presented all of it is
+  sent, whatever the rectangles say, because the device has none of it yet. So it is
+  after a reset, and after a frame of that buffer that failed.
+- The framebuffer of Apple's server connection is RAM here, too. The family maps every
+  framebuffer write-combined; our patch lets a driver say that its memory is cached. Memory of
+  a PCI device stays write-combined, and a program asks for that when it maps it.
+- IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
+  framebuffer before it changes the mode; one that does not keeps the old memory until its
+  connection closes. It never sees memory that is used for something else.
+- One connection at a time, for a process with the right to be an administrator. When it closes
+  or its process dies, the console's buffer is shown again, and a call of it that comes later is
+  refused.
+- A frame with more rectangles than the device's queue takes is sent as one around them all.
+- A driver with one buffer refuses this type, and the client draws in the memory of Apple's
+  server connection instead.
+
+*Measured.* A full frame of 1920 x 1080, from `present` until the device has shown it: median
+1135 µs, 95 of 100 under 1451 µs, the worst of 200 2234 µs (`DISPLAY_PLANS=speed
+Tests/boot/smoke-display.sh x86_64`; QEMU 8.2.2 without KVM on 4 cores of an Intel Xeon at
+2.30 GHz). At 60 frames a second one has 16667 µs.
+
+*Alternative considered.* Drawing in the visible buffer and sending changes 60 times a second:
+the device can read a buffer half drawn. *Alternative considered.* The names of
+`IOMobileFramebuffer`: private, and only known from disassembly.
+
+### ADR-401 — Window server: a reconnecting client proves its last WELCOME, with a token the server can check after its own death
+
+Two holes in the design's Security section share one root: the server could not tell whether
+a HELLO that names a former connection names it truly. After a restart a client could claim
+another program's window numbers (hole 1); the words "take its numbers back" trusted the
+client's word.
+
+Options. (a) Believe the HELLO. Rejected: that is the hole. (b) Identify the program from the
+kernel's audit token alone, pid and start time. Right in principle and the design keeps it as
+the owner identity, but the transport that carries it (WS-20) is not built, a program that
+crashed and restarted has a new pid, so its old numbers would be lost, and a server restart
+must not cost programs their windows (claim 29). (c) A secret the server gave this very
+connection, presented back on return, checked against something that survives a crash.
+Chosen.
+
+The form of (c): the server draws no per-client secrets and stores none. Its WELCOME carries
+32 bytes that are a keyed function of the epoch and the client number, HMAC-SHA-256 under a
+key that lives in the epoch file, mode 0600, owner `_windowserver`. A HELLO that claims
+`former_epoch` and `former_client` presents the bytes; the server computes the same function
+for that pair and compares. It works identically for a claim on the current epoch (the client
+reconnected under the same server) and for a claim on an older one (the server itself
+restarted in between): in both cases the check needs no memory. The key survives the server's
+crash on disk; other programs cannot read it (owner and mode), cannot guess the bytes, and
+learn nothing from their own tokens, which are functions of their own pair. A wrong or zero
+token makes the HELLO a first contact: new numbers, nothing restored, nothing of the other
+program's touched. The wire carries the bytes since version 2 (`ws_wire.h`,
+`WS_WIRE_TOKEN_SIZE`); `ws_server_config` takes the function as `token`, so SkyLight keeps no
+crypto of its own and Services/WindowServer implements it with libcommonCrypto (WS-24). Host
+tests give a plain function of the pair.
+
+What is decided here is the check of a connection's identity. Who the program behind the
+connection is stays with the kernel's audit token (design, Security): the token proves the
+connection was greeted, the audit token says whose it is. A client that never had a WELCOME
+cannot claim anything, because a first HELLO has former_epoch 0 and all-zero token bytes, and
+any other combination must verify.
+
+*Riskiest assumption first.* That 32 keyed bytes are unguessable in practice and that the
+epoch file's mode is enough on a single-user desktop. Both are checked in WS-11's joined
+tests (a wrong token never restores) and reviewed again when WS-24 lands the real key
+handling.
+
+*Not yet.* The libcommonCrypto implementation and the key file's format, which come with
+WS-24; the transport-level audit-token identity, which comes with WS-20.
+
+### ADR-402 — Window server: window numbers are never reused within an epoch
+
+Hole 2 in one half: any reuse inside an epoch lets a program that keeps connecting collect
+numbers another program may still hold. The design's allocator had a free list.
+
+Options. (a) Free list with a per-connection limit only. Rejected: the limit slows one
+connection; a program may open as many as it likes over time. (b) Free list, but numbers of a
+dead connection are quarantined until the epoch ends. Rejected: quarantine is a free list
+that forgot to be one, and the epoch can last days. (c) A counter that only grows: every
+CREATE_WINDOW and every granted RESTORE takes the next number, none comes back, and the epoch
+gives 2^24 of them. Chosen.
+
+With (c) a number that belonged to a connection is that connection's or its restore's alone
+for the whole epoch, which is what ADR-401's check can then promise: presenting the token
+gives back exactly the numbers the client remembers, and nothing else can hold them. A client
+that exhausts its epoch's 2^24 gets WS_ERR_LIMIT; a server restart starts a new epoch and a
+fresh counter, which is the designed way numbers become many again. The budget of ADR-403
+sits on top of this and does not replace it.
+
+*Riskiest assumption first.* That 2^24 numbers in one epoch are enough. At 60 creations a
+second an epoch lasts four days; a program that truly churns windows at that rate for days is
+past every budget of ADR-403 first, and the design's restart test watches the counter.
+
+*Not yet.* Nothing.
+
+### ADR-403 — Window server: a program's created windows are budgeted over all its connections, not per connection
+
+Hole 2 in the other half: the per-connection limit of 1,048,576 created windows did not slow
+a program that reconnects, because every connection started with a full budget.
+
+Options. (a) A global budget for all programs together. Rejected: one heavy program starves
+the rest, which is exactly what the rules say must not happen. (b) A per-connection budget,
+smaller. Rejected again: reconnecting refills it. (c) The budget follows the program, counted
+over every connection it has made in this epoch, keyed by the audit token the transport
+gives. Chosen.
+
+The count never falls while the epoch lasts: creations accumulate, RESTORE of numbers the
+program already had does not count twice (the numbers exist; ADR-401 checked whose they are),
+and a disconnect returns nothing. A program that hits the budget gets WS_ERR_LIMIT and its
+state is otherwise unchanged; other programs are untouched. On the host, where the audit
+token does not exist yet, `pid` stands in for it; when WS-20 lands, the key becomes the audit
+token and the counts move with it, which is a behaviour change only for programs that lie
+about who they are, and none can.
+
+*Riskiest assumption first.* That counting per program over an epoch cannot be grown into a
+denial of service itself: the count is one integer per program, in a table of at most
+WS_SCENE_CLIENTS_MAX rows, and the check is a comparison.
+
+*Not yet.* Moving the key from `pid` to the audit token, with WS-20.
+
+### ADR-404 — Window server: what a disconnect takes, and what a HELLO gives back
+
+Reading the headers against the design found them saying different things about a
+disconnected client's windows: `ws_scene.h` and `ws_server.h` say its windows go, the design's
+failure table said it may "take its windows' numbers back" under the same epoch. Settled, and
+the table corrected.
+
+One rule everywhere: a disconnect (the transport died, the client misbehaved) removes that
+client's windows, surfaces, capture, focus and pending events. A HELLO afterwards is either a
+first contact (new numbers) or a claim. A claim on the current epoch stands only when that
+client number is still connected with the same pid and the same token — that is the takeover
+`ws_server_disconnect` already describes, and the old connection goes first. A claim on an
+older epoch stands only when ADR-401's token check passes, and then RESTORE_WINDOW may take
+those numbers, because ADR-402 kept them free. Nothing else ever hands out a number of a
+connection this epoch has seen.
+
+The doc fixes that came with this reading: the "What exists today" table in WINDOWSERVER.md
+(listed parts that were since written, and launchd and libxpc are on main now); STATUS.md
+named the branch the work grew from; the two Known-hole entries became the rules of ADR-401
+to 403. The wire grew from 28 to 60 bytes for HELLO and WELCOME, so the version is 2 and any
+older end fails in words, with WS_ERR_VERSION, as the design requires.
+
+*Not yet.* Nothing.
+
+### ADR-590 — Window server: a window number comes back only to the process it was made for
+
+ADR-401's token proves that a connection was greeted. It says nothing about which windows that
+connection had, and after a restart the new server has never seen any owner. So a program with a
+true token could ask for any number of an earlier epoch and take another program's window.
+
+Options. (a) Keep the owner of each number on disk. Rejected: a write for every window, a file
+that can be torn by the very crash it is for, and a list of who has what on disk. (b) Put the
+client in the number. Rejected: 24 bits hold too few of both. (c) One token that lists all of a
+client's windows. Rejected: it grows, and every CREATE makes the last one stale. (d) Give out a
+ticket with each number: a keyed function of the number and the process it was made for. Chosen.
+
+- CREATE_WINDOW is answered by WINDOW_CREATED: the number and its ticket, 32 bytes.
+  RESTORE_WINDOW carries both back. The server computes the ticket again from the number and the
+  process that asks, as the kernel names it, and compares in constant time. A wrong one is
+  WS_ERR_NOT_OWNER.
+- Nothing is kept for a window. What survives a restart is one key of 32 random bytes, in the
+  epoch file, mode 0600, owner `_windowserver`. Only the server can read it. A new key is made
+  when there is no file, and when the epochs start again at 1, so that a ticket of an earlier
+  round is worth nothing. A client holds its own tickets only; no message shows another's.
+- The process is part of the ticket, so one that leaks is of no use to another process, also not
+  to one that later gets the same number of a dead one, unless it has the ticket too.
+- The ticket alone decides, in this epoch as in the next: whether the server or the client first
+  saw that a connection was dead no longer changes what comes back. This replaces the sentence of
+  ADR-404 that a claim on this epoch needs the former connection to be there still. A program that
+  was cut off for sending nonsense may restore its windows; it could make them again anyway.
+- The claim in the HELLO now does one thing: it ends the client's former connection when that is
+  still here. It stands with the same process and token. One that does not stand changes nothing,
+  and the connection is a new one with a WELCOME.
+- Both values come from one callback, `seal`, which is HMAC-SHA-256 under the key. The server
+  makes its input and puts the kind first, so a ticket can never pass for a token.
+
+*Riskiest assumption first.* That a process keeps its identity while the server restarts. `exec`
+ends its windows in any case (claim 59). `pid` stands in for the audit token until WS-20.
+
+*Not yet.* The key file and libcommonCrypto (WS-24).
+
+### ADR-591 — Window server: limits belong to a program that is here, and give back what it leaves
+
+A client's number was also its place in a table of 4096, never used again, so 4096 connections
+ended the service for everyone until a restart. The table of ADR-403 had the same fault: 4096
+programs that each made one window, in days of normal use, and no other could make any.
+
+Options. (a) A larger table. Rejected: the same, later. (b) A limit on connections a second.
+Rejected: it needs a clock and slows an honest program after a restart, when all come at once.
+(c) Limits on what is held at one time, for each program, given back when it goes. Chosen.
+
+- A client number is a count of 32 bits and no place in anything. At its end it starts again and
+  passes over 0 and numbers in use. That is safe because nothing outlives a connection under its
+  number: a claim also needs the same process, and tickets do not name the client.
+- A program has at most 8 connections at one time, and 4096 windows over all of them. The server
+  has at most 4096 connections, so one program cannot come near to filling it.
+- The count of windows made (ADR-403) stays with a program while it is connected, and for the 4096
+  programs that left after making the most. A program that leaves and returns finds its count; to
+  lose it, 4096 others must have made more.
+- Memory for a client is taken when it connects and given back when it goes.
+
+*Riskiest assumption first.* That a program is a process. One that makes hundreds of processes can
+still use up connections, and 16 can use up an epoch's 2^24 numbers. The kernel limits processes
+for a user, and only the transport knows the user.
+
+*Not yet.* A limit for each user, with the audit token (WS-20). Until then the host may end the
+server when numbers run low, since a restart loses nothing.
+
+### ADR-592 — Window server: frames, what they cover, and when a commit was shown
+
+The server kept no account of frames: it forgot no damage, ignored how old a buffer was, lost a
+frame that could not be drawn, and said PRESENTED for commits that no frame had shown.
+
+- **A frame's name is its refresh.** `end_frame` gets the refresh the frame is meant for, and for
+  one display each is later than the one before. The host gives that value back as `shown` when
+  the frame is on the glass. A separate frame number was considered: it says the same thing and
+  must then be carried beside the time.
+- **A frame covers all that was applied before it was composed.** Each display has the damage it
+  still owes. A composed frame takes all of it; a frame that fails, or finds no buffer, takes
+  nothing, and the display asks the pacer for the next refresh by itself.
+- **Older buffers.** The damage of the last 3 frames is kept for each display. A buffer of age n is
+  drawn with what is owed and the damage of the n - 1 frames after it. Age 0, one that reaches
+  further back, or no memory for the list, means the whole display.
+- **Each commit is in one of three states**, by the main display. It changed something there: it
+  waits for a frame. A frame took it: it waits for `shown` to reach that frame. It changed nothing
+  there: it waits for the first refresh after it. PRESENTED carries the time of the refresh that
+  ended the wait. The states are independent, so one commit never holds up another.
+- **The host must report refreshes while any commit waits**, so `wants_vsync` is true for the main
+  display then, and for any display that has something to draw.
+- **When the main display changes**, frames of the old one are not waited for: their commits wait
+  for a frame of the new one. With no display all are PRESENTED at once.
+- **The pointer** is drawn from where it is now; the server remembers the place it last made dirty,
+  so moving, changing and hiding it are one step: the old place and the new one are owed.
+
+*Riskiest assumption first.* That a host always reports a frame it accepted. If the display fails
+for good, commits stay unpaid and the client's 1025th is refused; the host must then take the
+display away, which pays them.
+
+### ADR-593 — Window server: what waits for a client lies in what it is about
+
+Answers and notices were copies in a ring of 1024. A stopped client's ring filled with old
+notices, and one that was replaced left a hole that was sent as bytes nobody had written.
+
+*Decision.* What waits is a list, and its links lie in the thing it is about: the window has the
+place for its one VISIBILITY, the surface for its one SURFACE_RELEASED, the commit for its one
+PRESENTED, the client for its one DISPLAYS_CHANGED, and each request brings its answer. So a
+notice needs no memory when it is made and cannot fail, a newer one replaces the older by moving
+to the end, and what a client that never reads costs is bounded by what it has. Bytes are made
+when they are sent. Events stay in the router's queue until then; only one that `send` refused is
+kept beside it. The memory of an answer is taken before the request does anything; each
+connection has one spare answer for a request that finds no memory for its own, and when that is
+under way too the connection is ended.
+
+A list is one answer: the server takes a copy of what it will say and writes one entry at a time.
+The client half is built the same way, so losing the connection, which must tell the program of
+every key, button, surface and commit under way, needs no memory at all.
+
+The server calls `send` by itself at the end of every call that made something to send, until it
+says WS_SEND_FULL. Then only `ws_server_writable` starts it again.
+
+### ADR-594 — Window server: the client half keeps two states of its windows
+
+The client kept what the program asked for, what was sent, and a list of changes, and mended one
+from another after a loss or a refusal. Destroyed windows came back and changes were lost.
+
+*Decision.* It keeps two states of the same shape: what all commits sent so far make, and what the
+waiting changes make of that. Every change runs through one function, on the second state at once
+and on the first when it is committed.
+
+- After a refused commit it sends the first state again; after a loss the second becomes the first
+  and is sent when the server is back. Nothing else is remembered of what was sent.
+- Changes made before READY are part of the restore. The header said so of the time offline and
+  the opposite of the time after `ws_client_connected`; one rule for both is simpler, and a
+  program cannot tell the difference.
+- A surface is in use while a waiting change, a commit without its answer, an accepted commit
+  without its release, the state that would be restored, or the cursor shows it. It is reported
+  released once, when the last of these ends, and can then be shown again. Its memory is let go
+  only when the program removes it or the server refuses it.
+- Of the key window, the cursor and the activity one message each is under way; a newer wish waits
+  for its answer and replaces the wish before it. That bounds them without refusing the program.
+- Input waiting for the program is limited to 4096 events. Then a message is not taken, and the
+  transport gives it again later; so the server's queue fills, and joins what may be joined.
+
+### ADR-595 — Window server: a program has a share of see-through drawing in each frame
+
+A pixel under an opaque layer costs nothing, so opaque windows cost at most the display. A
+see-through layer hides nothing: every one is blended, and 4096 windows of the display's size, all
+showing one surface of a single pixel, took the server 21 s for each frame. Nobody else's window
+moved in that time.
+
+Options. (a) Compose on a second thread. Rejected as the answer: input would go on, and the
+picture would still stand still for everyone. (b) Fewer windows for a program. Rejected: 4096 small
+ones are cheap and some programs have many. (c) Skip a program that is slow. Rejected: it needs a
+clock, and the picture would depend on the machine. (d) A share, counted in what the drawing takes.
+Chosen.
+
+- In one frame of a display the layers of one program that are not opaque, shadows too, take at
+  most 16 times what one window of the display's size takes that shows a surface of as many pixels.
+  They are counted from its front window back. Contents that
+  would go past that are not drawn, and neither is their shadow. When only the shadow would go
+  past it, only the shadow is left out. Smaller ones behind may still be drawn.
+- Only what is drawn counts: the part on the display, no window that is wholly covered, and none
+  with opacity 0. An
+  ordinary window with round corners is not opaque and counts, so 16 such windows of the whole
+  display lie over each other before one is missing, and it is the one at the back.
+- To count the points alone is not enough: 427 windows of 64 by 2112 points, all showing one surface
+  of 16384 by 8192, have fewer points than the share and took 1.6 s a frame, because each pixel is
+  read from memory of its own. `ws_layer_cost` counts the pixels, the rows, and the cache lines that
+  are read; its numbers are measured and fixed, so the picture depends on no machine. The same
+  windows now take 0.09 s, and the back ones are missing. A stretched pixel counts twice: a program
+  that knows nothing of scale 2 has room for about 9 windows of the whole display, not 16.
+- The share is the program's, over all its connections, and no other program's changes with it.
+- What is missing can change far from the damage. The server remembers it for each window and
+  display, and where it changes, the window's place is drawn again. A pointer that moves over
+  windows of which some are missing costs what it touches, 0.09 ms where a whole frame takes 313.
+- A program inside its share can still make a frame take about 0.3 s: 1710x1112 at scale 2,
+  16 layers deep, on the Linux machine of the design's table. Blending 122 million pixels takes
+  that long on one processor. A smaller share would cut honest windows, so only a GPU or more
+  threads shorten it. Until then the picture stands still that long when all of it changes, and
+  input does not: every few ms the server stops for a moment and the host may hand on what has come
+  (`during_frame`). The longest wait we measured is 16 ms, with 32760 windows of eight programs: to
+  find what is seen of them is one step. Nothing but input may come then, and the server refuses it.
+- The program is not told. The window is there for input, and its visibility says what it did.
+
+*Riskiest assumption first.* That 16 is more than any honest program needs. When one does, a GPU
+allows a higher number at this one place. Several processes together have several shares, as with
+the connections of ADR-591.
+
+### ADR-596 — Window server: what covers what is found row by row, and once a frame
+
+The compositor and the scene kept a list of the uncovered rectangles and cut each opaque window
+out of it. The list grows with the square of the windows, so past 1024 pieces both gave up: the
+scene let windows further back cover nothing, and the compositor painted every layer over the
+last. That was the way round ADR-595: 68 opaque lines of one point in front of 4000 opaque windows
+of the display's size, all of one program, took 76 s for one frame. And because the scene looked
+at every commit, 60 such lines before 4000 tiny windows made every commit of every other program
+take 34 ms instead of 0.4.
+
+Options. (a) Count opaque windows in the share, too. Rejected: a desktop has many, and nearly all
+of them cost nothing. (b) Stop at the frontmost opaque window that covers the clip. Rejected: many
+that are all but as large as the display get past it. (c) A depth value for each pixel. Rejected:
+every layer is still met at every pixel, which is what took the 76 s. (d) A sweep. Chosen.
+
+- `ws_cover` goes down the rows. In each band of rows in which no layer begins or ends it goes
+  through the layers front to back and gives each covering one the columns that are still open. It
+  stops when none is. A column is given once, so the work is at most rows times layers, plus the
+  pixels.
+- An opaque pixel is stored once, whatever the flags, sizes and number of the windows. So a frame
+  paints at most the display and each program's share.
+- The compositor still makes the list of pieces first, which is as fast as before for windows as
+  people have them, and changes to the sweep at its limits. Both give the same pixels.
+- The scene finds what is seen with the sweep alone. The answer is exact now: nothing is called
+  visible because cover was too complex.
+- It is found once for a frame, before it is drawn, and no longer at a commit. All that can change
+  it makes damage, so a frame follows. A program's VISIBILITY comes with that frame.
+- One piece of memory is taken at the start. Without it the frame fails and is made good later. It is
+  not drawn as if all were visible: hidden windows would then use up the share of seen ones.
+
+*Riskiest assumption first.* That rows times layers is little enough: 4096 windows on a display of
+1112 rows took 13 to 75 ms for a frame in the worst arrangements of opaque windows we found. Several
+programs with 4096 windows each add up; a limit for all of them together would be the next step if
+that is ever seen.
+
+### ADR-620 — A vendored file without a licence notice needs a licence file or a review
+
+**Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the
+prohibited ones. It says nothing about a file that has none, and a file without a grant may
+not be safe to copy. `Tools/ci/check-licence-notices.sh` closes that gap in about three
+seconds, over every tree of VENDORS that is in the repository:
+
+- *Notice.* A source file without a licence notice is accepted when its tree has a licence
+  file at the root. In the 19 trees without one, a line of `Tools/ci/licence-notices.txt`
+  must name the file, or its directory and the number of such files.
+- *A licence file further down* covers nothing by itself. A line says that it was read and
+  which directory it covers.
+- *Wording.* A file that calls itself confidential, proprietary or an unpublished work, or
+  that limits its use to an agreement, needs a reviewed line even under a licence file and
+  even beside a notice. The line pins the file's sha256.
+- *Old and new notice in one file.* NeXT's sentence "The NEXTSTEP Software License Agreement
+  specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
+  owns what NeXT owned and published the file under the later notice.
+- A line pins what was read: the licence file, or the files it accepts, by sha256. A file
+  that is added, changed or removed fails the gate. Only a `licence` line lets files be
+  added, below the directory that its licence file covers.
+- A source file is known by its extension, in either case, or by `#!` when it has none.
+- *CMU and OSF.* Twenty files of xnu's build say "The CMU software License Agreement
+  specifies the terms and conditions for use and redistribution", and
+  `osfmk/conf/copyright.osf` is a notice of the OSF Research Institute for research and
+  internal use. xnu has Apple's licence at its root, CMU's later free grant is in
+  `osfmk/conf/copyright.cmu`, and the owner decided to keep xnu as Apple publishes it. Each
+  of the files has a reviewed line.
+- *Baseline.* 1,183 files without a notice were in 16 of those trees before the gate. The
+  owner decided to keep them, with Apple's own publication of the projects and their use in
+  other products as the reason. `Tools/ci/licence-baseline.txt` names each of them by tree.
+  That is a decision and not a finding: most are probably covered by the licence of their
+  project, and nothing in them says so. The baseline does not cover wording.
+
+A notice is recognised by the words that grant something. A copyright line, "All rights
+reserved" and the name of a licence in `VENDORS` are not a grant.
+
+*Risk.* The words are a list, and a notice in other words is reported although it is good;
+that costs a review, not a mistake. Limiting words that are not on the list are missed, and
+so is a sentence that denies a licence it names. Archives are not unpacked. A root licence file covers files that say "All rights
+reserved" and nothing else, because Apple put it there for the project; what such a file is
+used for is still a decision of its own.
+
+*Alternative considered.* The number of files without a notice for each tree. It is one line
+a tree, and nobody would read the files.
+
+### ADR-621 — 159 files with terms we cannot meet are removed
+
+**Accepted.** The first run of the licence notice gate found 109 files whose own text limits
+their use. They and the files that came with them, 159 in all, are pruned.
+
+- *FEE, 150 files* (`Security/OSX/libsecurity_cryptkit/lib` and its copy
+  `OSX/include/security_cryptkit`). Use is subject to a signed evaluation agreement, and the
+  README puts the accompanying files under it as well. Four files in each directory carry the
+  APSL notice and stay: `CryptKitDER` and `HmacSha1Legacy`.
+- *Seven profiles* in the tests of `si-27-cms-parse`: "Apple Confidential Profile. Do not
+  distribute." When that test runs here, it gets samples of our own.
+- *`adv_cmds/cap_mkdb/cap_mkdb.c`*: its licence is a reference to the NEXTSTEP Software
+  License Agreement. FreeBSD has the command, if it is needed.
+- *`xnu/tools/lldbmacros/sysregdoc/AArch64-esr_el1.xml`*: a text of Arm, to be passed on only
+  under an agreement with Arm. The debugger macros install it, so a patch takes it out, and
+  `decode_sysreg` says that it has no description of the register.
+
+The CSP of Security (`libsecurity_apple_csp`) uses FEE only where `CRYPTKIT_CSP_ENABLE` is
+defined: `AppleCSP`, `MacContext`, `deriveKey`, `miscAlgFactory`, the `FEE*` files and
+`cryptkitcsp` were read for it, and `libsecurity_sd_cspdl` and `libsecurity_apple_cspdl` have
+their use inside `#if 0`. A later build leaves the switch off. That has a cost: ECDSA and ECDH
+of the CSP are inside the switch as well, so a build of the CSP has to take them from
+corecrypto's public interface or do without. The history of the repository still holds the
+files.
+
+`OSX/libsecurity_comcryption` was looked at and stays. The README of the CSP lists Apple
+Secure Compression among the algorithms that are not published, but its files are here and
+`comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
+`OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
+not compile by themselves.
 
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 

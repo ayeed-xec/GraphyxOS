@@ -14,6 +14,7 @@
 #include <time.h>
 
 #include "ws_composite.h"
+#include "ws_cover.h"
 #include "ws_region.h"
 
 #define MAX_LAYERS 8u
@@ -24,6 +25,7 @@
 #define FIXED_SEED 0x243f6a8885a308d3ULL
 
 static unsigned long checks;
+static unsigned long plain_scenes;
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -61,6 +63,12 @@ void ws_test_work(unsigned long n)
     lib_work += n;
 }
 
+// Library export, see ws_composite.c. Hosted only: no caller in the window server.
+void ws_composite_force_plain(int enable);
+void ws_composite_force_sweep(int enable);
+
+void *ws_test_malloc(size_t size);
+
 void *ws_test_realloc(void *ptr, size_t size);
 
 void *ws_test_realloc(void *ptr, size_t size)
@@ -69,6 +77,11 @@ void *ws_test_realloc(void *ptr, size_t size)
     if (alloc_fail_at != 0 && alloc_calls >= alloc_fail_at)
         return NULL;
     return realloc(ptr, size);
+}
+
+void *ws_test_malloc(size_t size)
+{
+    return ws_test_realloc(NULL, size);
 }
 
 // --- deterministic random numbers ---------------------------------------------------
@@ -458,7 +471,7 @@ static void check_reference_scene(const struct mem_image *target, struct ws_rect
                ref_mem, &expected);
     struct ws_composite_stats stats = {7, 7};
     enum ws_status status = ws_composite(&target->img, display, scale, layers, layer_count, &region,
-                                         background, &stats);
+                                         background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target->mem, ref_mem, target->bytes) == 0);
     CHECK(padding_intact(target));
@@ -479,7 +492,7 @@ static void run_random_scene(void)
                sc.damage.count, sc.background, ref_mem, &expected);
     struct ws_composite_stats stats = {7, 7};
     enum ws_status status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers,
-                                         sc.layer_count, &sc.damage, sc.background, &stats);
+                                         sc.layer_count, &sc.damage, sc.background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(sc.target.mem, ref_mem, sc.target.bytes) == 0);
     CHECK(padding_intact(&sc.target));
@@ -492,6 +505,49 @@ static void run_random_scene(void)
     CHECK(images_ok);
     CHECK(stats.pixels_written == expected.pixels_written &&
           stats.pixels_blended == expected.pixels_blended);
+
+    // The same scene forced through the plain kernels must paint the very same bytes.
+    // Not counted in `checks`: the suite's summary count is pinned by test.toml.
+    memcpy(sc.target.mem, sc.target.before, sc.target.bytes);
+    ws_composite_force_plain(1);
+    struct ws_composite_stats plain_stats = {0, 0};
+    status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
+                          &sc.damage, sc.background, &plain_stats, NULL);
+    ws_composite_force_plain(0);
+    if (status != WS_OK || memcmp(sc.target.mem, ref_mem, sc.target.bytes) != 0 ||
+        plain_stats.pixels_written != expected.pixels_written ||
+        plain_stats.pixels_blended != expected.pixels_blended || !padding_intact(&sc.target)) {
+        fprintf(stderr, "FAIL %s:%d: plain path pixels differ from the vector path\n", __FILE__,
+                __LINE__);
+        exit(1);
+    }
+    plain_scenes++;
+
+    // And by the sweep. It stores a pixel for one covering layer at most, as before, and
+    // see-through ones also where they are hidden.
+    memcpy(sc.target.mem, sc.target.before, sc.target.bytes);
+    ws_composite_force_sweep(1);
+    struct ws_composite_stats swept = {0, 0};
+    status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
+                          &sc.damage, sc.background, &swept, NULL);
+    ws_composite_force_sweep(0);
+    uint64_t glass = 0;
+    for (size_t d = 0; d < sc.damage.count; d++) {
+        for (size_t i = 0; i < sc.layer_count; i++) {
+            const struct ws_layer *layer = &sc.layers[i];
+            struct ws_rect part;
+            uint32_t alpha = ref_alpha_byte(layer->alpha);
+            if (layer->image.pixels != NULL && alpha != 0 && !(layer->opaque && alpha == 255) &&
+                ref_intersect(sc.damage.rects[d], sc.display, &part) &&
+                ref_intersect(part, layer->bounds, &part))
+                glass += (uint64_t)part.width * (uint64_t)part.height * sc.scale * sc.scale;
+        }
+    }
+    CHECK(status == WS_OK && memcmp(sc.target.mem, ref_mem, sc.target.bytes) == 0);
+    CHECK(padding_intact(&sc.target));
+    CHECK(swept.pixels_written - swept.pixels_blended <=
+          expected.pixels_written - expected.pixels_blended);
+    CHECK(swept.pixels_blended <= glass);
     free(ref_mem);
     random_scene_free(&sc);
 }
@@ -531,7 +587,7 @@ static void test_invalid_arguments(void)
     do {                                                                                           \
         mem_image_restore(&target);                                                                \
         enum ws_status st =                                                                        \
-            ws_composite((tgt), (disp), (sc), (ls), (cnt), (reg), background, NULL);               \
+            ws_composite((tgt), (disp), (sc), (ls), (cnt), (reg), background, NULL, NULL);         \
         CHECK(st == WS_ERR_INVALID);                                                               \
         CHECK(memcmp(target.mem, target.before, target.bytes) == 0);                               \
     } while (0)
@@ -708,7 +764,7 @@ static void test_empty_and_offscreen_damage(void)
     struct ws_composite_stats stats = {7, 7};
     mem_image_restore(&target);
     enum ws_status status =
-        ws_composite(&target.img, display, 2, &layer, 1, &empty, background, &stats);
+        ws_composite(&target.img, display, 2, &layer, 1, &empty, background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, target.before, target.bytes) == 0);
     CHECK(stats.pixels_written == 0 && stats.pixels_blended == 0);
@@ -717,7 +773,8 @@ static void test_empty_and_offscreen_damage(void)
     struct ws_region off_region = {&off, 1, 1};
     mem_image_restore(&target);
     stats = (struct ws_composite_stats){7, 7};
-    status = ws_composite(&target.img, display, 2, &layer, 1, &off_region, background, &stats);
+    status =
+        ws_composite(&target.img, display, 2, &layer, 1, &off_region, background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, target.before, target.bytes) == 0);
     CHECK(stats.pixels_written == 0 && stats.pixels_blended == 0);
@@ -743,7 +800,7 @@ static void test_hidden_layers_and_null_stats(void)
     mem_image_create(&mid_img, 12, 8, 48);
     struct mem_image bottom_img;
     mem_image_create(&bottom_img, 12, 8, 48);
-    struct ws_layer layers[5] = {{0}};
+    struct ws_layer layers[5] = {{.alpha = 0}};
     layers[0].bounds = display;
     layers[0].alpha = 0.9f;
     layers[0].opaque = true; // pixels NULL, draws nothing
@@ -774,7 +831,7 @@ static void test_hidden_layers_and_null_stats(void)
     ref_render(&target.img, display, scale, layers, 5, &dmg, 1, background, ref_mem, &expected);
     struct ws_composite_stats stats = {0, 0};
     enum ws_status status =
-        ws_composite(&target.img, display, scale, layers, 5, &region, background, &stats);
+        ws_composite(&target.img, display, scale, layers, 5, &region, background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
     CHECK(stats.pixels_written == 96 && stats.pixels_blended == 0);
@@ -785,7 +842,8 @@ static void test_hidden_layers_and_null_stats(void)
     // Only the translucent layer: background plus one blended store per pixel.
     mem_image_restore(&target);
     stats = (struct ws_composite_stats){0, 0};
-    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, &stats);
+    status =
+        ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(stats.pixels_written == 192 && stats.pixels_blended == 96);
 
@@ -794,7 +852,8 @@ static void test_hidden_layers_and_null_stats(void)
     ref_mem = xmalloc(target.bytes);
     memcpy(ref_mem, target.before, target.bytes);
     ref_render(&target.img, display, scale, &layers[3], 1, &dmg, 1, background, ref_mem, NULL);
-    status = ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, NULL);
+    status =
+        ws_composite(&target.img, display, scale, &layers[3], 1, &region, background, NULL, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
     free(ref_mem);
@@ -884,18 +943,13 @@ static void test_uncovered_piece_limit(unsigned stripes)
     ref_render(&target.img, display, 1, layers, count, &dmg, 1, background, ref_mem, NULL);
     struct ws_composite_stats stats = {0, 0};
     enum ws_status status =
-        ws_composite(&target.img, display, 1, layers, count, &region, background, &stats);
+        ws_composite(&target.img, display, 1, layers, count, &region, background, &stats, NULL);
     CHECK(status == WS_OK);
     CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
 
-    if (stripes <= 1024u) {
-        CHECK(stats.pixels_written == (uint64_t)width * height);
-        CHECK(stats.pixels_blended == 0);
-    }
-    else {
-        CHECK(stats.pixels_written > (uint64_t)width * height);
-        CHECK(stats.pixels_blended > 0);
-    }
+    // Also past the limit of pieces, where the sweep draws.
+    CHECK(stats.pixels_written == (uint64_t)width * height);
+    CHECK(stats.pixels_blended == 0);
     CHECK(memcmp(stripe_px, stripe_before, (size_t)stripes * 2u * sizeof(uint32_t)) == 0);
     CHECK(memcmp(bottom_px, bottom_before, (size_t)width * height * sizeof(uint32_t)) == 0);
 
@@ -908,8 +962,9 @@ static void test_uncovered_piece_limit(unsigned stripes)
     mem_image_destroy(&target);
 }
 
-static void test_failed_allocation(void)
+static void test_failed_allocation(int sweep)
 {
+    ws_composite_force_sweep(sweep);
     rng_seed(FIXED_SEED ^ 0x6666ULL);
     struct random_scene sc;
     random_scene_build(&sc);
@@ -941,8 +996,9 @@ static void test_failed_allocation(void)
         alloc_calls = 0;
         alloc_fail_at = i;
         struct ws_composite_stats stats = {0, 0};
-        enum ws_status status = ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers,
-                                             sc.layer_count, &sc.damage, sc.background, &stats);
+        enum ws_status status =
+            ws_composite(&sc.target.img, sc.display, sc.scale, sc.layers, sc.layer_count,
+                         &sc.damage, sc.background, &stats, NULL);
         alloc_fail_at = 0;
         CHECK(status == WS_OK || status == WS_ERR_NO_MEMORY);
         if (status == WS_ERR_NO_MEMORY) {
@@ -956,14 +1012,148 @@ static void test_failed_allocation(void)
     CHECK(saw_no_memory);
     alloc_fail_at = 0;
     alloc_calls = 0;
+    ws_composite_force_sweep(0);
     free(ref_mem);
     random_scene_free(&sc);
 }
 
-// See-through layers never cut the uncovered region down, so without a piece budget each of
-// them is split by every uncovered piece made before it. Past the budget each layer is
-// painted once over the clip, with the same pixels; planned pieces stay bounded by a
-// constant plus one per layer.
+// ws_cover.h against a grid of cells, each asked for by itself.
+static void test_cover(void)
+{
+    enum { SIDE = 24, LAYERS = 20 };
+    rng_seed(FIXED_SEED ^ 0x7777ULL);
+    size_t wrong = 0;
+    for (int round = 0; round < 400; round++) {
+        struct ws_region area = {0};
+        for (uint64_t n = rng_next() % 6; n > 0; n--) {
+            struct ws_rect r = {(int32_t)(rng_next() % SIDE), (int32_t)(rng_next() % SIDE),
+                                (int32_t)(rng_next() % 9), (int32_t)(rng_next() % 9)};
+            CHECK(ws_region_add(&area, r) == WS_OK);
+        }
+        struct ws_cover_layer layers[LAYERS];
+        size_t count = (size_t)(rng_next() % (LAYERS + 1));
+        for (size_t i = 0; i < count; i++) {
+            layers[i].bounds =
+                (struct ws_rect){(int32_t)(rng_next() % 30) - 5, (int32_t)(rng_next() % 30) - 5,
+                                 (int32_t)(rng_next() % 20), (int32_t)(rng_next() % 20)};
+            layers[i].covers = rng_next() % 2 == 0;
+        }
+        uint32_t rows_max = (uint32_t)(rng_next() % 5);
+        struct ws_cover cover;
+        CHECK(ws_cover_start(&cover, area.rects, area.count, layers, count, rows_max) == WS_OK);
+        int32_t row = -1; // the last one given
+        uint64_t cells = 0;
+        while (ws_cover_next(&cover)) {
+            wrong += cover.top <= row || cover.bottom <= cover.top || cover.column_count == 0 ||
+                     (uint32_t)(cover.bottom - cover.top) > (rows_max == 0 ? 1 : rows_max);
+            row = cover.bottom - 1;
+            for (size_t k = 0; k < cover.column_count; k++)
+                wrong += cover.columns[k].left >= cover.columns[k].right ||
+                         (k > 0 && cover.columns[k].left <= cover.columns[k - 1].right);
+            for (int32_t y = cover.top; y < cover.bottom; y++) {
+                for (int32_t x = -5; x < SIDE + 10; x++) {
+                    bool inside = false;
+                    for (size_t k = 0; k < cover.column_count; k++)
+                        inside =
+                            inside || (x >= cover.columns[k].left && x < cover.columns[k].right);
+                    wrong += inside != ws_region_contains(&area, x, y);
+                    // The covering layer that is seen here, and the spans that say so.
+                    size_t seen = 0;
+                    while (seen < count &&
+                           !(layers[seen].covers && ws_rect_contains(layers[seen].bounds, x, y)))
+                        seen++;
+                    size_t given = 0;
+                    size_t before = 0;
+                    for (size_t s = 0; s < cover.span_count; s++) {
+                        const struct ws_cover_span *span = &cover.spans[s];
+                        bool here = x >= span->left && x < span->right;
+                        bool covers = span->layer == WS_COVER_NOTHING || layers[span->layer].covers;
+                        wrong += s > 0 && span->layer < cover.spans[s - 1].layer;
+                        given += here && covers;
+                        wrong += here && covers &&
+                                 span->layer != (seen == count ? WS_COVER_NOTHING : seen);
+                        before += here && !covers && span->layer < seen;
+                    }
+                    wrong += given != (inside ? 1 : 0);
+                    size_t glass = 0;
+                    for (size_t i = 0; i < seen; i++)
+                        glass += ws_rect_contains(layers[i].bounds, x, y);
+                    wrong += inside && before != glass;
+                    cells += inside;
+                }
+            }
+        }
+        CHECK(cells == ws_region_area(&area));
+        ws_cover_end(&cover);
+        ws_region_free(&area);
+    }
+    CHECK(wrong == 0);
+}
+
+static unsigned long pauses;
+
+static void count_pause(void *context)
+{
+    CHECK(context == &pauses);
+    pauses++;
+}
+
+// Windows that cut the picture into more than a thousand pieces in front of hundreds that are
+// opaque, all but as large as the display, and none of which covers it: every pixel is still stored
+// once. And a caller with something else to do is asked again and again, whoever draws.
+static void test_many_opaque(void)
+{
+    enum { WIDTH = 1200, HEIGHT = 900, LINES = 34, BEHIND = 600, COUNT = 2 * LINES + BEHIND };
+    const struct ws_rect display = {0, 0, WIDTH, HEIGHT};
+    struct mem_image target;
+    mem_image_create(&target, WIDTH, HEIGHT, WIDTH * 4);
+    static struct ws_layer layers[COUNT];
+    static uint32_t colours[COUNT];
+    for (int i = 0; i < COUNT; i++) {
+        colours[i] = 0xFF000000u | (uint32_t)i * 0x3579Bu;
+        layers[i] = (struct ws_layer){.image = {&colours[i], 1, 1, 4}, .alpha = 1, .opaque = true};
+        if (i < LINES)
+            layers[i].bounds = (struct ws_rect){i * 35 + 5, 0, 1, HEIGHT};
+        else if (i < 2 * LINES)
+            layers[i].bounds = (struct ws_rect){0, (i - LINES) * 26 + 5, WIDTH, 1};
+        else
+            layers[i].bounds = (struct ws_rect){i % 7, i % 5, WIDTH - 7, HEIGHT - 5};
+    }
+    struct ws_rect all = display;
+    const struct ws_region damage = {&all, 1, 1};
+    const struct ws_composite_pause pause = {count_pause, &pauses};
+    struct ws_composite_stats stats;
+    pauses = 0;
+    CHECK(ws_composite(&target.img, display, 1, layers, COUNT, &damage, 0xFF102030u, &stats,
+                       &pause) == WS_OK);
+    CHECK(stats.pixels_written == WIDTH * HEIGHT && stats.pixels_blended == 0);
+    CHECK(pauses > 0);
+    size_t wrong = 0;
+    for (int y = 0; y < HEIGHT; y++) {
+        for (int x = 0; x < WIDTH; x++) {
+            int k = 0;
+            while (k < COUNT && !ws_rect_contains(layers[k].bounds, x, y))
+                k++;
+            wrong +=
+                image_row(&target.img, (uint32_t)y)[x] != (k == COUNT ? 0xFF102030u : colours[k]);
+        }
+    }
+    CHECK(wrong == 0);
+    // Seen through, and few enough to be drawn as pieces.
+    for (int i = 0; i < 20; i++) {
+        layers[i].bounds = display;
+        layers[i].alpha = 0.5f;
+    }
+    pauses = 0;
+    CHECK(ws_composite(&target.img, display, 1, layers, 20, &damage, 0, &stats, &pause) == WS_OK);
+    CHECK(stats.pixels_blended == 20ull * WIDTH * HEIGHT);
+    CHECK(pauses >= 60 && pauses <= 100); // for stretched pixels it counts the time they take
+    mem_image_destroy(&target);
+}
+
+// See-through layers never cut the uncovered region down, so without a limit each of them is split
+// by every uncovered piece made before it. Past the limit the sweep draws: a span for each layer in
+// each row at most, and no pixel more than the see-through layers have.
 static void test_scattered_pieces(void)
 {
     rng_seed(FIXED_SEED ^ 0x7777ULL);
@@ -1010,10 +1200,11 @@ static void test_scattered_pieces(void)
         lib_work = 0;
         struct ws_composite_stats stats = {0, 0};
         enum ws_status status = ws_composite(&target.img, display, 1, layers, OPAQUE + COLUMNS,
-                                             &region, background, &stats);
+                                             &region, background, &stats, NULL);
         CHECK(status == WS_OK);
         CHECK(memcmp(target.mem, ref_mem, target.bytes) == 0);
-        CHECK(lib_work <= (unsigned long long)(OPAQUE + COLUMNS) + 4096);
+        CHECK(lib_work <= (unsigned long long)(OPAQUE + COLUMNS + (int)width) * height + 4096);
+        CHECK(stats.pixels_written <= (uint64_t)width * height + COLUMNS * height);
         free(ref_mem);
         mem_image_destroy(&target);
     }
@@ -1055,11 +1246,12 @@ static void test_scattered_pieces(void)
         mem_image_restore(&target);
         lib_work = 0;
         struct ws_composite_stats stats = {0, 0};
-        enum ws_status status =
-            ws_composite(&target.img, display, 1, layers, count, &region, 0xff070809u, &stats);
+        enum ws_status status = ws_composite(&target.img, display, 1, layers, count, &region,
+                                             0xff070809u, &stats, NULL);
         CHECK(status == WS_OK);
         CHECK(stats.pixels_blended > 0);
-        CHECK(lib_work <= (unsigned long long)count + 4096);
+        CHECK(lib_work <= (unsigned long long)(count + width) * height + 4096);
+        CHECK(stats.pixels_written <= (uint64_t)width * height + COLUMNS * height);
         free(column_px);
         free(opaque_px);
         free(layers);
@@ -1115,11 +1307,15 @@ int main(void)
     test_uncovered_piece_limit(1024u);
     test_uncovered_piece_limit(1025u);
     test_scattered_pieces();
-    test_failed_allocation();
+    test_failed_allocation(0);
+    test_failed_allocation(1);
+    test_many_opaque();
+    test_cover();
     for (uint32_t i = 0; i < RANDOM_SCENES; i++) {
         rng_seed(FIXED_SEED + (uint64_t)i * 0x100000001b3ULL);
         run_random_scene();
     }
+    printf("skylight_composite: plain pixels identical on %lu random scenes\n", plain_scenes);
     printf("skylight_composite: %lu checks, 0 failed\n", checks);
     return 0;
 }
