@@ -922,7 +922,8 @@ static void drain_bootstrap(uint32_t token)
         }
         if (mr == MACH_RCV_TOO_LARGE) {
             if (M.log != NULL) {
-                log_message(M.log, LOG_ERROR, "bootstrap: oversized message dropped");
+                log_message_for(M.log, LOG_NOBODY, LOG_ERROR,
+                                "bootstrap: oversized message dropped");
             }
             continue;
         }

@@ -303,8 +303,8 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
         return ESHUTDOWN;
     }
     if (rt->domains_by_scope.count >= DOMAINS_MAX) {
-        log_message(&rt->log, LOG_ERROR, "there are %u domains of users; no more for now",
-                    DOMAINS_MAX);
+        log_message_for(&rt->log, uid, LOG_ERROR, "there are %u domains of users; no more for now",
+                        DOMAINS_MAX);
         return ENOSPC;
     }
     if (p->domain_port_create == NULL) {
@@ -322,7 +322,7 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
     (void)target_format(&target, name);
     error = p->domain_port_create(p->ctx, name, domain->scope, &domain->port);
     if (error != 0) {
-        log_message(&rt->log, LOG_ERROR, "%s: no bootstrap port: %d", name, error);
+        log_message_for(&rt->log, uid, LOG_ERROR, "%s: no bootstrap port: %d", name, error);
         rt->mem.free(rt->mem.ctx, domain);
         return error == ENOMEM ? ENOMEM : EAGAIN;
     }
@@ -335,7 +335,7 @@ static int make_domain(struct runtime *rt, enum domain_kind kind, uid_t uid, str
     rt->next_scope = domain->scope;
     map_insert(&rt->domains_by_uid, &rt->mem, &domain->by_uid, uid);
     map_insert(&rt->domains_by_scope, &rt->mem, &domain->by_scope, domain->scope);
-    log_message(&rt->log, LOG_INFO, "%s: domain made", name);
+    log_message_for(&rt->log, uid, LOG_INFO, "%s: domain made", name);
     *made = domain;
     return 0;
 }
@@ -504,7 +504,7 @@ void manage_apply_override(struct runtime *rt, struct service *svc)
     }
 }
 
-int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
+static int load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
                 size_t length, bool force, struct service **out, const char **why)
 {
     struct service *svc = NULL;
@@ -572,6 +572,17 @@ int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *
     runtime_start_loaded(rt, svc);
     *out = svc;
     return 0;
+}
+
+int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *bytes,
+                size_t length, bool force, struct service **out, const char **why)
+{
+    const bool of_user = domain->kind == DOMAIN_USER || domain->kind == DOMAIN_GUI;
+    uid_t before = log_about(&rt->log, of_user ? domain->owner.uid : rt->log.subject);
+    int error = load(rt, domain, bytes, length, force, out, why);
+
+    (void)log_about(&rt->log, before);
+    return error;
 }
 
 int manage_remove(struct runtime *rt, struct service *svc, struct service_waiter *waiter)

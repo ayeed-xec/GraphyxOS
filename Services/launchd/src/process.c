@@ -198,16 +198,17 @@ static bool within_limits(struct runtime *rt, struct domain *domain, struct usag
 
         if (!pd->limit_logged) {
             pd->limit_logged = true;
-            log_message(&rt->log, LOG_ERROR, "pid %d: has %u XPC services; no more for it",
-                        (int)req->pid, CLIENT_SERVICES_MAX);
+            log_message_for(&rt->log, uid, LOG_ERROR, "pid %d: has %u XPC services; no more for it",
+                            (int)req->pid, CLIENT_SERVICES_MAX);
         }
         return false;
     }
     if (usage != NULL && usage->private_services >= user_max) {
         if (!usage->services_logged) {
             usage->services_logged = true;
-            log_message(&rt->log, LOG_ERROR, "user %u: has %u XPC services; no more for now",
-                        (unsigned)uid, user_max);
+            log_message_for(&rt->log, uid, LOG_ERROR,
+                            "user %u: has %u XPC services; no more for now", (unsigned)uid,
+                            user_max);
         }
         return false;
     }

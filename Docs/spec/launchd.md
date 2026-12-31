@@ -263,9 +263,11 @@ the line.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LOG_LINE_MAX` bytes and rate-limited per level (at most `LOG_BURST`
-lines per second, then `[N] launchd: (log lines suppressed)` at the next
-window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
+`LOG_LINE_MAX` bytes. A write to the console can block, so the lines of one second are limited. The
+system has 100 of each level, which nobody can take from it. What a user's job or request is
+about counts for that user, who has 5 lines and shares 60 more with all other users; from the eighth
+user in one second on they count as one. The number that was lost is said with the first line after
+that second: `launchd: user 501: 8935 log lines suppressed`, without the user for the system. Job lifecycle lines are `<label>: starting`, `<label>: throttled for
 <n> ms`, `<label>: started pid <pid>`, `<label>: setup failed at <step>:
 <errno>`, `<label>: spawn failed: <errno>`, `<label>: exited with status <n>`,
 `<label>: exited on signal <n>`, `<label>: did not exit on SIGTERM; sending
@@ -756,7 +758,7 @@ success, else a number that `launchctl error` explains) and, when there is more 
 | `kickstart` | `kill` (bool) | `pid`; answered when the process runs |
 | `kill` | `signal` (int64) | none |
 | `print` | none | `domain` or `service` (below) |
-| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled) |
+| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled); `problem` (string) and `problem_error` (int64) when settings of the file do not count |
 | `blame` | none | `because` (string) |
 | `list` | `label` (string, optional) | `services` (array) or `service` |
 | `setenv`, `getenv`, `unsetenv` | `name`, `value` (strings) | `value` |
@@ -824,7 +826,7 @@ the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the u
 
 | What | Limit | Over it |
 | --- | --- | --- |
-| the text of one definition | 1 MB, as more does not fit in the request to xpcproxy | `ENOSPC` |
+| the strings of one definition, in every domain | 704 KB, so that it fits in the request to xpcproxy with all the variables its domain can get (`jobwire.h`) | `ENOSPC` |
 | the text of all definitions and their records | 16 MB | `ENOSPC` |
 | `MachServices` names | 4096 | `ENOSPC` |
 | processes that launchd started | half of `kern.maxprocperuid`, 1024 at most | the job waits until one ends |
@@ -869,8 +871,13 @@ input is never written. The new file is `<name>.new-<16 hex digits>`.
 
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
 user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
-root's or writable by others is reported in the log, renamed to `<name>.damaged` with the next
-write and counts as empty; launchd starts all the same.
+root's or writable by others counts as empty, and launchd starts all the same. The next write keeps it
+as `<name>.damaged`, and moves what is there and cannot be replaced, such as a directory, to
+`<name>.damaged-<16 hex digits>`. When nothing can keep it, the setting is saved all the same: what
+the user asked for counts more than a file that nobody can use. A file with entries of no use, as one
+without a valid label, is kept in the same way, and its other entries count. A second link to the file is
+no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
+the reason as long as settings of the file do not count.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
@@ -913,6 +920,7 @@ was not saved, are said on standard error with status 1.
 | `target.h`, `target.c` | `system/x`, `gui/501/x`: parsing and writing, shared with `launchctl` |
 | `access.h`, `access.c` | the table of rights above, and session types |
 | `environment.h`, `environment.c` | the variables of a domain |
+| `hash.h`, `hash.c` | the hash of names (SipHash-2-4), with a key that is random at each start, as users choose the names |
 | `overrides.h`, `overrides.c` | the sets of enabled and disabled labels and when they are written |
 | `state_file.h`, `state_file.c`, `launchd_state.c` | reading and writing one file safely, and the program that does it |
 | `control_wire.h`, `control_wire.c` | the wire format, bounded and kernel-free |
@@ -932,7 +940,8 @@ was not saved, are said on standard error with status 1.
 
 A job gets the variables set in its own domain with `setenv`, after launchd's own and before
 its `EnvironmentVariables`. Those of a parent domain are not passed on: `launchctl(1)` says
-that `setenv` is for the caller's context.
+that `setenv` is for the caller's context. One variable has at most 65536 bytes with its name, and all
+of a domain 256 KB; more is `E2BIG`.
 
 ## Service state machine
 

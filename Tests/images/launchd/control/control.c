@@ -15,6 +15,7 @@
 #include "../shared/guest.h"
 #include "../shared/test.h"
 
+#include <bootstrap_priv.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/semaphore.h>

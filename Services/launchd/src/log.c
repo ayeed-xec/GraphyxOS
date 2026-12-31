@@ -76,7 +76,7 @@ static void next_window(struct log *log, uint64_t now)
     for (size_t i = 0; i < log->nusers; i++) {
         const struct log_user *user = &log->users[i];
 
-        if (user->lost != 0 && i == OTHERS) {
+        if (user->lost != 0 && (i == OTHERS || user->uid == LOG_NOBODY)) {
             say(log, LOG_NOTE, "other users: %u log lines suppressed", user->lost);
         }
         else if (user->lost != 0) {
@@ -149,12 +149,20 @@ log_line(struct log *log, uid_t uid, enum log_level level, const char *format, v
     }
 }
 
+uid_t log_about(struct log *log, uid_t uid)
+{
+    uid_t before = log->subject;
+
+    log->subject = uid;
+    return before;
+}
+
 void log_message(struct log *log, enum log_level level, const char *format, ...)
 {
     va_list args;
 
     va_start(args, format);
-    log_line(log, 0, level, format, args);
+    log_line(log, log != NULL ? log->subject : 0, level, format, args);
     va_end(args);
 }
 

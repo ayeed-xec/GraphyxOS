@@ -704,6 +704,8 @@ static int run_print_disabled(struct request *r)
     struct override_list list = {.w = &r->out};
     const struct domain *domain = find_domain(r);
     const struct overrides *set;
+    const char *problem;
+    int error = 0;
 
     if (domain == NULL) {
         return MANAGE_NO_DOMAIN;
@@ -716,6 +718,13 @@ static int run_print_disabled(struct request *r)
     control_close(&r->out);
     if (list.truncated) {
         control_put_bool(&r->out, "truncated", true);
+    }
+    problem = set != NULL ? overrides_problem(set, &error) : NULL;
+    if (problem != NULL) {
+        control_put_string(&r->out, "problem", problem);
+        if (error != 0) {
+            control_put_int64(&r->out, "problem_error", error);
+        }
     }
     return 0;
 }
@@ -764,6 +773,9 @@ static int run_environment(struct request *r)
         error = control_get_string(&r->view, "value", value, size - used) == 0
                     ? environment_set(env, mem, name, value)
                     : fail(r, EINVAL, "\"value\" has to be a string");
+        if (error == E2BIG) {
+            r->reason = "a job of the domain could not start with it";
+        }
     }
     else if (r->op == OP_UNSETENV) {
         error = environment_unset(env, mem, name);
@@ -1064,6 +1076,7 @@ void control_handle(struct control *control, const struct control_request *reque
     struct request r;
     struct small small;
     struct alloc mem;
+    uid_t before;
     int error;
 
     memset(&r, 0, sizeof(r));
@@ -1086,7 +1099,9 @@ void control_handle(struct control *control, const struct control_request *reque
     }
     mem = entry->large ? r.rt->mem : small_memory(&small);
     begin(&r.out, &mem, 0);
+    before = log_about(&r.rt->log, request->euid);
     error = entry->run(&r);
+    (void)log_about(&r.rt->log, before);
     if (error == ANSWERED_LATER) {
         control_writer_dispose(&r.out);
         return;

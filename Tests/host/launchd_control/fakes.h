@@ -74,5 +74,7 @@ control_reply_t world_send(struct world *w, const unsigned char *bytes, size_t l
 /* Calls every waiter there is. */
 void world_answer(struct world *w, int error, pid_t pid);
 void overrides_fill(struct overrides *set, const char *label, bool enabled);
+/* What overrides_problem says from now on. */
+void overrides_break(struct overrides *set, const char *problem, int error);
 
 #endif

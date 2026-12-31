@@ -228,7 +228,21 @@ struct overrides {
         bool enabled;
     } *entries;
     size_t count;
+    const char *problem;
+    int problem_error;
 };
+
+void overrides_break(struct overrides *set, const char *problem, int error)
+{
+    set->problem = problem;
+    set->problem_error = error;
+}
+
+const char *overrides_problem(const struct overrides *set, int *error)
+{
+    *error = set->problem_error;
+    return set->problem;
+}
 
 void overrides_fill(struct overrides *set, const char *label, bool enabled)
 {

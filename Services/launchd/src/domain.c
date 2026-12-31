@@ -11,6 +11,7 @@
 
 #include "launchd.h"
 
+#include "environment.h"
 #include "hash.h"
 #include "platform.h"
 
@@ -215,6 +216,11 @@ int domain_load_plist(const struct platform *platform, struct log *log, struct d
     if (error != 0) {
         *why = "the property list describes no job that can run";
         return error;
+    }
+    if (!environment_leaves_room(&def)) {
+        *why = "the job is too large to start";
+        definition_free(&mem, &def);
+        return ENOSPC;
     }
     if (domain_find(domain, def.label) != NULL) {
         *why = "label already loaded";

@@ -1140,6 +1140,105 @@ static void test_slow_disk(void)
     CHECK_INT(c.error, ECANCELED);
 }
 
+/* A process that no job knows comes to launchd, and has ended. */
+static void orphan(void)
+{
+    char *argv[] = {(char *)(uintptr_t) "/a", NULL};
+    char *envp[] = {NULL};
+    struct spawn_request req = {.program = "/a", .argv = argv, .envp = envp};
+    pid_t pid = 0;
+
+    CHECK_INT(f.p.spawn_job(&f.p, &req, &pid), 0);
+    fake_exit_child(&f, pid, 0);
+}
+
+/* What users make launchd say takes nothing from what it says about the system. */
+static void test_log_of_users(void)
+{
+    static const char bad[] = "<plist><dict><key>Label</key><string>%s</string>"
+                              "<key>Program</key><string>/a</string>"
+                              "<key>Nice</key><string>x</string></dict></plist>";
+    struct service *svc;
+    struct service *sys;
+    struct domain *gui;
+    char text[512];
+    char label[32];
+    const char *why;
+
+    open_world();
+    gui = make("gui/501");
+    svc = load(gui, LABEL("noisy"));
+    sys = load(&rt.system, LABEL("sys"));
+    f.now_ms += 5000;
+    f.nlogs = 0;
+    for (int i = 0; i < 200; i++) {
+        struct service *loaded = NULL;
+
+        /* Its job starts and ends, and so do processes that it left behind. */
+        CHECK_INT(manage_start(&rt, svc, false, NULL), 0);
+        fake_exit_child(&f, svc->pid, 1);
+        turn();
+        orphan();
+        turn();
+        snprintf(label, sizeof(label), "bad%d", i);
+        snprintf(text, sizeof(text), bad, label);
+        CHECK_INT(
+            manage_load(&rt, gui, (const unsigned char *)text, strlen(text), false, &loaded, &why),
+            0);
+    }
+    CHECK(f.nlogs <= LOG_USER_LINES * 2 + LOG_SHARED_LINES);
+    f.nlogs = 0;
+    CHECK_INT(manage_start(&rt, sys, false, NULL), 0);
+    CHECK_INT(fake_log_count_with(&f, "sys: started pid"), 1);
+    f.now_ms += 1000;
+    fake_exit_child(&f, sys->pid, 0);
+    turn();
+    CHECK_INT(fake_log_count_with(&f, "sys: exited with status 0"), 1);
+    CHECK_INT(fake_log_count_with(&f, "user 501: "), 1);
+    CHECK_INT(fake_log_count_with(&f, "other users: "), 1);
+    CHECK_INT(rt.log.subject, 0);
+    close_world();
+}
+
+/* A job that could not start with all the variables its domain can get is not taken. */
+static void test_too_large(void)
+{
+    enum { ARGUMENTS = 20, LENGTH = 40000 };
+    struct domain *gui;
+    const char *why = NULL;
+    struct service *svc = NULL;
+    size_t size = ARGUMENTS * (LENGTH + 64) + 512;
+    char *text = malloc(size);
+    size_t at;
+
+    if (text == NULL) {
+        abort();
+    }
+    open_world();
+    gui = make("gui/501");
+    for (int n = 10; n <= ARGUMENTS; n += 10) {
+        struct domain *domains[] = {&rt.system, gui};
+
+        at = (size_t)snprintf(text, size,
+                              "<plist><dict><key>Label</key><string>large%d</string>"
+                              "<key>ProgramArguments</key><array><string>/a</string>",
+                              n);
+        for (int i = 0; i < n; i++) {
+            at += (size_t)snprintf(text + at, size - at, "<string>%0*d</string>", LENGTH, i);
+        }
+        at += (size_t)snprintf(text + at, size - at, "</array></dict></plist>");
+        for (int i = 0; i < 2; i++) {
+            int error =
+                manage_load(&rt, domains[i], (const unsigned char *)text, at, false, &svc, &why);
+
+            CHECK_INT(error, n == ARGUMENTS ? ENOSPC : 0);
+        }
+    }
+    CHECK(why != NULL && strcmp(why, "the job is too large to start") == 0);
+    free(text);
+    close_world();
+}
+
 static void test_shutdown(void)
 {
     struct domain *gui;
@@ -1851,6 +1950,8 @@ void run_manage_tests(void)
     test_queue();
     test_system_file();
     test_slow_disk();
+    test_log_of_users();
+    test_too_large();
     test_shutdown();
     test_client_domain();
     test_no_memory();

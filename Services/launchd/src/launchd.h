@@ -377,6 +377,8 @@ struct event_arg {
 /* ---- logging (log.c) ---- */
 
 #define LOG_LINE_MAX 400
+/* The owner of what cannot be told any more: a process that is gone, a message cut short. */
+#define LOG_NOBODY ((uid_t) - 2)
 /* In one second: */
 #define LOG_BURST 100u       /* lines of the system, for each level */
 #define LOG_USER_LINES 5u    /* that nobody can take from a user */
@@ -391,6 +393,7 @@ struct log_user {
 
 struct log {
     const struct platform *platform;
+    uid_t subject;      /* whose lines those of log_message are */
     uint64_t window_ms; /* the start of this second; the rest is about it */
     unsigned count[3];  /* the system's, by level */
     unsigned lost[3];
@@ -400,10 +403,14 @@ struct log {
 };
 
 void log_init(struct log *log, const struct platform *platform);
-/* What the system does or has. */
+/*
+ * From now on lines are about a job or a request of the user, 0 for the system. Returns
+ * whom they were about, for the caller to put back.
+ */
+uid_t log_about(struct log *log, uid_t uid);
 void log_message(struct log *log, enum log_level level, const char *format, ...)
     __attribute__((format(printf, 3, 4)));
-/* What a job or a request of the user is about. For root this is log_message. */
+/* One line about somebody else. */
 void log_message_for(struct log *log, uid_t uid, enum log_level level, const char *format, ...)
     __attribute__((format(printf, 4, 5)));
 

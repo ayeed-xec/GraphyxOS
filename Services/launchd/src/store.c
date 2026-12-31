@@ -124,8 +124,8 @@ static bool start_next(struct runtime *rt, struct saved_set *set)
                   rt->platform->clock_monotonic_ms(rt->platform->ctx) + STORE_TIMEOUT_MS);
         return true;
     }
-    log_message(&rt->log, LOG_ERROR, "%s: cannot be %s: %d", name,
-                request.write ? "written" : "read", error);
+    log_message_for(&rt->log, set->uid, LOG_ERROR, "%s: cannot be %s: %d", name,
+                    request.write ? "written" : "read", error);
     if (request.write) {
         overrides_written(set->overrides, error);
     }
@@ -164,7 +164,8 @@ static void finish_running(struct runtime *rt, const struct state_result *result
             char name[64];
 
             overrides_file_name(set->overrides, name);
-            log_message(&rt->log, LOG_ERROR, "%s: cannot be written: %d", name, result->error);
+            log_message_for(&rt->log, set->uid, LOG_ERROR, "%s: cannot be written: %d", name,
+                            result->error);
         }
         overrides_written(set->overrides, result->error);
     }
