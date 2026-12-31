@@ -30,6 +30,13 @@ on:
     workflows: [stage1-llvm]
     types: [completed]
 
+# A run takes hours. A newer push to a branch or a pull request makes the older run of the
+# same event useless, so that one is stopped and its runners are free. Each run on main
+# has a group of its own: every push there is checked to the end.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   actions: read
