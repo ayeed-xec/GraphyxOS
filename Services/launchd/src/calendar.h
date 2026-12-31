@@ -50,7 +50,8 @@ int32_t zone_offset(const struct zone *zone, int64_t utc);
 
 /*
  * The first moment after `after` at which one of the entries is due, in seconds since 1970.
- * False when there is none. The work does not depend on how far away it is.
+ * False when there is none within nine years, or when `after` is more than half of what an
+ * int64_t holds, which no clock shows. The work does not depend on how far away it is.
  */
 bool calendar_next(const struct calendar_entry *entries, size_t count, const struct zone *zone,
                    int64_t after, int64_t *next);
