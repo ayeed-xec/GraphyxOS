@@ -33,7 +33,7 @@ cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
 cp "$root/Manifests/liblaunch-headers/include/"vproc*.h "$dir/include/"
 
 warnings=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE)
-core=(map timer plist log service domain runtime process usage spawn jobwire endpoint target
+core=(map hash timer plist log service domain runtime process usage spawn jobwire endpoint target
 	access environment overrides manage store control control_wire demand calendar watch sockets
 	sockets_wire activity)
 

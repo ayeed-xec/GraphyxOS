@@ -21,7 +21,7 @@ cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
 launchd="$root/Tests/host/launchd"
-common=("$src/watch_paths.c" "$src/map.c" "$src/timer.c")
+common=("$src/watch_paths.c" "$src/map.c" "$src/hash.c" "$src/timer.c")
 program=("${common[@]}" "$src/launchd_watch.c" "$here/linux/kqueue.c")
 files=("${common[@]}" "$src/watch.c" "$src/log.c" "$src/endpoint.c" "$launchd/fake_platform.c"
 	"$here/main.c" "$here/files.c" "$here/paths_check.c" "$here/model_check.c"

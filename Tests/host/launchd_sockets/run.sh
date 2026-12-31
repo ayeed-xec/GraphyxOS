@@ -22,7 +22,7 @@ fake="$root/Tests/host/launchd"
 xpc="$root/Libraries/libxpc"
 # demand.c is not here: demand_stub.c stands for it.
 files=()
-for name in map timer plist log service domain runtime process usage spawn jobwire endpoint \
+for name in map hash timer plist log service domain runtime process usage spawn jobwire endpoint \
 	target access environment overrides manage store control control_wire calendar watch \
 	activity sockets sockets_wire helper; do
 	files+=("$src/$name.c")
@@ -56,7 +56,7 @@ check()
 	"$cc" "${warnings[@]}" "$@" -I"$here/include" -I"$src" -I"$fake" -I"$here" \
 		-DHELPER_DIRECTORY="\"$dir/$name/\"" -o "$dir/check-$name" "${files[@]}"
 	"$cc" "${warnings[@]}" "$@" -I"$here/include" -I"$src" -o "$dir/messages-$name" \
-		"$here/message_check.c" "$src/map.c"
+		"$here/message_check.c" "$src/map.c" "$src/hash.c"
 	"$dir/messages-$name"
 	# A path of a socket has 103 bytes, and another account must get to it.
 	place=$(${as_root[@]+"${as_root[@]}"} mktemp -d "${TMPDIR:-/tmp}/sockets.XXXXXX")
