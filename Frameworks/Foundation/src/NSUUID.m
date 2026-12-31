@@ -64,7 +64,7 @@ static BOOL ParseUUID(NSString *string, uuid_t bytes)
 + (id)allocWithZone:(nullable NSZone *)zone
 {
     (void)zone;
-    return _NSCreateInstance(self == [NSUUID class] ? [__NSConcreteUUID class] : self);
+    return _NSCreateInstance(self == [NSUUID class] ? [__NSConcreteUUID class] : self, _cmd);
 }
 
 + (instancetype)UUID

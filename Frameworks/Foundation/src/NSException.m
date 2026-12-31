@@ -33,16 +33,6 @@ void _NSRaiseRange(NSString *receiver, SEL selector, NSRange range, NSUInteger l
     __builtin_unreachable();
 }
 
-id _NSCreateInstance(Class cls, SEL selector)
-{
-    id const object = class_createInstance(cls, 0);
-
-    if (object == nil)
-        _NSRaise(NSMallocException, @"*** +[%s %s]: no memory for the object", class_getName(cls),
-                 sel_getName(selector));
-    return object;
-}
-
 void _NSRaiseNotConcrete(id receiver, SEL selector)
 {
     _NSRaise(NSInvalidArgumentException,

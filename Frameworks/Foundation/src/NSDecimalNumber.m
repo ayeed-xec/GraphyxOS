@@ -216,7 +216,8 @@ static void MakeConstants(void)
 
 static NSDecimalNumber *Create(Decimal value)
 {
-    NSDecimalNumber *const number = _NSCreateInstance([NSDecimalNumber class]);
+    NSDecimalNumber *const number =
+        _NSCreateInstance([NSDecimalNumber class], @selector(allocWithZone:));
 
     decimal_compact(&value);
     number->_decimal = Public(value);
@@ -280,7 +281,7 @@ static NSDecimalNumber *Calculate(SEL selector, Operation *operation, NSDecimalN
 {
     (void)zone;
     if (self != [NSDecimalNumber class])
-        return _NSCreateInstance(self);
+        return _NSCreateInstance(self, _cmd);
     pthread_once(&constantsOnce, MakeConstants);
     return (id)(void *)&placeholder;
 }
@@ -786,7 +787,7 @@ UNSIGNED_TYPES(INIT_UNSIGNED)
 + (id)allocWithZone:(nullable NSZone *)zone
 {
     (void)zone;
-    return _NSCreateInstance(self);
+    return _NSCreateInstance(self, _cmd);
 }
 
 static pthread_once_t handlerOnce = PTHREAD_ONCE_INIT;
