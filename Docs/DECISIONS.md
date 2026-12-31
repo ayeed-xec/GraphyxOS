@@ -8439,3 +8439,26 @@ out by a patch and gets no guessed value.
 *Alternative considered.* Files with a notice only, and our own for the eight. That was the
 first decision; it left no doubt about the licence and cost 1,300 lines that would have had
 to behave like Apple's.
+
+### ADR-623 — Input: a report descriptor is hostile input
+
+**Accepted.** A device describes its reports in up to 65,535 bytes of its own choice, and the
+kernel parses them before anybody has agreed to the device. We keep Apple's parser
+(`IOHIDSystem/IOHIDDescriptorParser`), because programs see its results in the elements, and
+change what a descriptor can do to the kernel by patch:
+
+- It reads and writes only its own memory. A collection or an item without a usage reads the
+  usage zero where nothing follows it, and as before the next usage in the table where one does.
+- Collections nest at most 32 deep. The elements are walked with one call for each level, and a
+  kernel stack is 16 KB. The boot keyboard has one level and the boot mouse two.
+- A descriptor that fails after it was parsed leaves nothing allocated.
+
+`Tests/host/iohid_descriptor` runs the patched parser on the host with the address and
+undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
+every length and every value of every byte of them, a failing allocation, and a fuzzer.
+
+*Open.* The number of elements one item may ask for (its report count) has no limit of its own
+yet, and the C++ that makes the elements and reads reports is not in the host suite.
+
+*Alternative considered.* A parser of our own. It would have to give the same elements for
+every odd descriptor that is sold, and only Apple's parser says what those are.

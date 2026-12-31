@@ -7,3 +7,5 @@
 0002-fast-path-user-client-is-not-published.patch
 0003-usages-no-release-publishes.patch
 0004-kernel-has-no-math-header.patch
+0005-descriptor-parser-stays-in-its-memory.patch
+0006-parsed-descriptor-is-freed-on-failure.patch
