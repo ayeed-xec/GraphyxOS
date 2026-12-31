@@ -8158,6 +8158,33 @@ libDER's names: another model, an adapter for every template.
 accept and reject with the Mac for randomly changed certificates. Whether macOS accepts other length forms
 inside a certificate has not been measured.
 
+### ADR-358 — What importing libDER changed in ADR-521
+
+**Accepted** as the execution of ADR-521; it changes numbers and adds one fault, not the decision.
+
+*Counted again from the object file.* `oids.h` of the pinned xnu declares 173 identifiers and the source of
+2018 defines 133 of them, so 40 were missing and not 55. We add 38. No published source gives the value of
+`oidAppleCertExtTrustCacheSigning` and `oidAppleCertExtTrustCacheSigningTest`; nothing in the tree uses
+them, and they stay undefined.
+
+*Functions.* Besides the five, the headers declare seven more that were missing: `DERParseSequenceToObject`,
+the two integers with a sign, and the calls ending in `Sized` for lengths, items and digests are written too,
+so that every function the headers declare can be linked. The older calls go through the new ones.
+
+*A fault of the published source.* The arc 132 of Certicom was one byte. `oidAnsip384r1` and `oidAnsip521r1`
+therefore matched no certificate with a key on P-384 or P-521. OpenSSL and Apple's own `oidsbase.h` have the
+two bytes `81 04`, and so have we now. All 171 values are in the test, not only ours, because of this.
+`oidApplePushServiceClient` is odd too, it has the bytes of another identifier; nothing uses it and the value
+on macOS is unknown, so it is as published.
+
+*Sums.* A length near the largest `DERSize` wrapped in `DEREncodeItem` and `DEREncodeSequence`, passed the
+check of the buffer and was then copied. It is `DR_BufOverflow` now.
+
+*Headers.* Those of the pinned xnu are the only ones a build sees, as the component `libDER-headers`.
+
+*Not known.* The error numbers for an object that is too small (`DR_ParamErr`) are our choice; the headers do
+not say.
+
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
 **Proposed**, except item 5, which the owner decided on 2026-12-31.
