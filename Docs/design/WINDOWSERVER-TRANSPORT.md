@@ -68,7 +68,8 @@ rule covers every right and every byte of memory in it, known to us or not.
 
 The last line is not a formality. A task that sends an ordinary message to a kernel object, or
 in some cases to a timer, is ended by the kernel with a guard exception **[K]**. So the type of the
-port is asked for (`mach_port_kobject`) before anything is sent to it.
+port is asked for (`mach_port_kobject`) before anything is sent to it. A program asks the same of the
+right in an ACCEPT.
 
 ## Sending
 
@@ -76,6 +77,10 @@ port is asked for (`mach_port_kobject`) before anything is sent to it.
   arms a SEND_POSSIBLE request (`MACH_SEND_NOTIFY`), which the server made when it accepted M. That is
   WS_SEND_FULL; the notification is `ws_server_writable`, after the request is made again. The same
   request tells when M dies. Any other failure is WS_SEND_GONE.
+- When M dies its name in the server gets one reference more, for the notification, whether or not
+  that is ever read **[K]**. The end of M's sender can be read first, and then C goes with the
+  notification in it. So a right whose room was watched is ended with all its references
+  (`ws_port_forget`): first the request is taken back, then what is left is counted.
 - Both notifications of a connection come to its own C. So they are found without a table, take their
   turn with its messages, and vanish with C: none can come late and name a port of another
   connection.
@@ -85,8 +90,9 @@ port is asked for (`mach_port_kobject`) before anything is sent to it.
 
 ## The loop
 
-One thread. All ports of the server are in one port set, and those that must not wait also in a
-second one: input, a display's completions, the timer.
+One thread. All ports of the server are in one port set. Those that must not wait, which are
+input, a display's completions and the timer, are also in a second one, and those of input in a
+third.
 
 ```
  forever:
@@ -98,7 +104,7 @@ second one: input, a display's completions, the timer.
 
 The kernel takes from a port set in turn: a port that gave a message goes behind the others
 **[K]**. So a program that sends without end gets one message for each of everybody else's.
-`during_frame` takes from the urgent set only. The wait ends by an `mk_timer` in the urgent set
+`during_frame` takes from the set of input alone, for nothing else may be handed on then. The wait ends by an `mk_timer` in the urgent set
 and not by a timeout of the receive, which counts whole milliseconds.
 
 ## Limits

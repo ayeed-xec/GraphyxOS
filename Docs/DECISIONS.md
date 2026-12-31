@@ -9703,7 +9703,7 @@ takes it. (d) One port set, from which the kernel takes the ports in turn. Chose
 `waitq_set_first_prepost` does, and one call waits for everything.
 
 Input, a display's completions and the timer are in a second set as well, which is emptied
-between two messages and in `during_frame` without waiting. Notifications of a connection come to
+between two messages without waiting. Input is in a third, for `during_frame`. Notifications of a connection come to
 its own port, so they need no table and die with it.
 
 The time to compose comes from an `mk_timer`. The timeout of a receive counts milliseconds and may
