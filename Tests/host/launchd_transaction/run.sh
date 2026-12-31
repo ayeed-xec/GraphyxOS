@@ -18,7 +18,8 @@ src=${LAUNCHD_SRC:-$root/Services/launchd/src}
 kernel=$root/Tests/host/libxpc_transaction
 
 flags=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -I"$src" -I"$kernel")
-files=("$src/transaction.c" "$src/plist.c" "$src/log.c" "$kernel/kernel.c" "$here/check.c")
+files=("$src/transaction.c" "$src/plist.c" "$src/hash.c" "$src/log.c"
+	"$kernel/kernel.c" "$here/check.c")
 
 "$cc" "${flags[@]}" -O1 -g \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

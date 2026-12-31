@@ -60,7 +60,10 @@ static struct model {
     int spawn_error;
     pid_t next_pid;
     posix_spawnattr_t attr;
-    int proxy; /* the end of xpcproxy */
+    int proxy;      /* the end of xpcproxy */
+    int exec_kq;    /* where launchd waits for the program to be executed */
+    pid_t set_up;   /* the process that it waits for */
+    pid_t executed; /* an event that was not read yet */
 
     pid_t continued;
 
@@ -123,7 +126,7 @@ int model_dup2(int from, int to)
 
 int kqueue(void)
 {
-    return eventfd(0, EFD_CLOEXEC); /* never ready */
+    return eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK); /* ready only for a program that was executed */
 }
 
 int kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
@@ -131,8 +134,25 @@ int kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *ev
 {
     int n = 0;
 
-    (void)kq;
     (void)timeout;
+    for (int i = 0; i < nchanges; i++) {
+        if (changes[i].filter == EVFILT_PROC && (changes[i].flags & EV_ADD) != 0) {
+            CHECK((changes[i].fflags & NOTE_EXEC) != 0);
+            m.exec_kq = kq;
+            m.set_up = (pid_t)changes[i].ident;
+        }
+    }
+    if (m.exec_kq != 0 && kq == m.exec_kq) {
+        eventfd_t count;
+
+        if (nevents == 0 || m.executed == 0) {
+            return 0;
+        }
+        EV_SET(&events[0], (uintptr_t)m.executed, EVFILT_PROC, 0, NOTE_EXEC, 0, NULL);
+        m.executed = 0;
+        (void)eventfd_read(m.exec_kq, &count); /* not ready any more */
+        return 1;
+    }
     for (int i = 0; i < nchanges; i++) {
         if (changes[i].filter == EVFILT_READ && (changes[i].flags & EV_ADD) != 0) {
             if (m.nwatched == sizeof(m.watched) / sizeof(m.watched[0])) {
@@ -459,11 +479,13 @@ static void free_request(struct jobwire_spec *spec)
     jobwire_spec_free(&mem, spec);
 }
 
-/* The program runs, or xpcproxy ended. */
+/* The program runs: the kernel says that it was executed, and its end of the channel closes. */
 static void close_proxy(void)
 {
     uint32_t woken = 0;
 
+    m.executed = m.set_up;
+    (void)eventfd_write(m.exec_kq, 1);
     (void)close(m.proxy);
     p->wait_events(p->ctx, 0, 0, &woken);
     CHECK((woken & WAKE_SOCKET) != 0);
