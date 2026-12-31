@@ -48,12 +48,14 @@ enum ws_port_source {
 // Calls `ready` for each message that comes to a port of the caller's, which may not be guarded, up
 // to WS_PORT_SOURCE_BYTES_MAX with its trailer. A longer one is dropped. The message is destroyed
 // afterwards; rights that `ready` keeps it takes out. false: no memory, or too many sources.
-#define WS_PORT_SOURCES_MAX 16u
+#define WS_PORT_SOURCES_MAX 32u
 #define WS_PORT_SOURCE_BYTES_MAX 4096u
 bool ws_port_server_add_source(struct ws_port_server *server, mach_port_t port,
                                enum ws_port_source kind,
                                void (*ready)(void *context, mach_msg_header_t *message),
                                void *context);
+// Before the port is destroyed. Not from within a `ready`.
+void ws_port_server_remove_source(struct ws_port_server *server, mach_port_t port);
 
 // One turn: all that sources have, a frame that is due, and one message of one client. It waits
 // for something to do when `wait` is true; otherwise false is returned when there was nothing.

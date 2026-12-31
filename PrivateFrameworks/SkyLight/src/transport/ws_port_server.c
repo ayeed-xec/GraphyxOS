@@ -241,6 +241,20 @@ bool ws_port_server_add_source(struct ws_port_server *server, mach_port_t port,
     return false;
 }
 
+void ws_port_server_remove_source(struct ws_port_server *server, mach_port_t port)
+{
+    const mach_port_t self = mach_task_self();
+    size_t i = 0;
+    while (i < server->source_count && server->sources[i].port != port)
+        i++;
+    if (i == server->source_count)
+        return;
+    mach_port_extract_member(self, port, server->all);
+    mach_port_extract_member(self, port, server->urgent);
+    mach_port_extract_member(self, port, server->input);
+    server->sources[i] = server->sources[--server->source_count];
+}
+
 // ---- connections ----
 
 static struct program *program_join(struct ws_port_server *s, uint32_t version)

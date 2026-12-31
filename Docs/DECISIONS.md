@@ -9723,3 +9723,45 @@ failures at every call, and has no threads, so that every run is the same.
 
 *Riskiest assumption first.* That the model does what the kernel does. So the same script runs in a
 booted GRAPHYX, and that image also checks each thing the design takes from reading the kernel.
+
+### ADR-656 — Window server: the buffers of a display are a state machine without calls
+
+`ws_swap` says which buffer of a display is drawn in, sent and seen, and has no call and no clock.
+A buffer goes free, drawn, ready, sent, seen, and is free again when another one is seen.
+
+- **Frames are sent in the order they were drawn, and none is left out.** The device is told what
+  changed in a buffer since that buffer was last sent, so a frame that is skipped would leave a
+  hole in it. With three buffers there is never more than one that waits while another is seen and
+  one is on its way.
+- **A frame is sent as soon as it is drawn**, not at its refresh: a device that waits for its own
+  refresh needs it before that, and one that does not shows it a few ms earlier. The server is
+  told of it at the refresh it was named after.
+- **A frame that failed is sent again at the next refresh.** After three in a row the buffers are
+  made anew.
+- **One buffer** means a picture in memory: the frame is drawn there and only what changed is
+  copied to the screen. Nobody sees a half-drawn window, and the screen's memory, which is slow to
+  read, is never read.
+
+*Alternative considered.* The newest frame replaces one that waits: less delay when the device is
+slow, but the rectangles of both must then be joined for every buffer. A device that is slower than
+its refresh makes the server wait for a free buffer instead, which is the same rate.
+
+### ADR-657 — Window server: displays that come, change and go
+
+`ws_port_device` makes the calls, and `ws_port_displays` decides. The devices of a test are played,
+so every order of events runs on a host.
+
+- **Nothing changes within a frame.** What a message says is written down, and done after the turn.
+  So every frame that was begun is ended, once, in the buffers it was begun in.
+- **An answer names its frame.** One for a buffer of the mode before is dropped.
+- **Until the server has taken a new set of displays it gets no buffers**, so it never draws a
+  picture of one size into a buffer of another.
+- **A display that is plugged in or out** goes the family's published way: its message, then
+  `kIOFBProcessConnectChangeAttribute`, the mode its driver calls the default,
+  `kIOFBEndConnectChangeAttribute`. A display that is not there is not looked for again and again:
+  its message comes. What failed for want of memory is tried again after a second.
+- **A display that sleeps** gets no frames, but the server goes on as if it did, so that no program
+  stands still or runs into the limit of its commits. After waking everything is drawn again.
+- **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
+  points of more than one pixel come with the display functions of WS-25.
+- **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.

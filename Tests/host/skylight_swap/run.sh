@@ -21,9 +21,13 @@ check_with() { # <compiler>
     "$out/check-$1"
 }
 
+# Both at the same time.
+gnu=
 if command -v gcc-14 >/dev/null 2>&1; then
-    check_with gcc-14
+    check_with gcc-14 &
+    gnu=$!
 else
     echo "skylight_swap: PARTIAL SKIP gcc-14: not installed"
 fi
 check_with clang
+[ -z "$gnu" ] || wait "$gnu"
