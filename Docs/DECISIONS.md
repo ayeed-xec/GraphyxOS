@@ -8984,7 +8984,7 @@ patch says why it exists.
 | Files | Taken | Why |
 |---|---|---|
 | `IOGraphicsFamily`, `IONDRVSupport` headers with the APSL notice | yes | clearly licensed |
-| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | in the tree, **open** | no notice of their own, only an author and a date. The licence file at the root of the published project covers the project; whether that is enough for these seven files is not decided |
+| `GTrace/Kernel/GTrace.cpp`, `.hpp`, `IOGraphicsDiagnose.h`, `IOGraphicsKTrace.h`, `GTraceTypes.hpp`, `IOBacklightDisplayTrace.h`, `IONDRVLibraries.h` | yes | no notice of their own, only an author and a date. The project's `APPLE_LICENSE`, APSL 2.0, is at its root, and none of the seven is marked confidential. The owner decided on 2026-12-31 to use them; the decision is for these seven only |
 | `IOBootFramebuffer/IOBootFramebuffer.c` | no | an empty file |
 | `GMetric` | no | its header calls itself confidential and unpublished |
 | `AppleLogo.h`, `AppleLogo2X.h` | no | a trade mark; the screen at boot has no logo |
