@@ -185,6 +185,7 @@ comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
 comp  Commands/kext_tools
 comp  Commands/misc_cmds
+comp  Commands/launchctl
 comp  Commands/mount_tmpfs
 comp  Commands/network_cmds
 comp  Commands/shell_cmds
