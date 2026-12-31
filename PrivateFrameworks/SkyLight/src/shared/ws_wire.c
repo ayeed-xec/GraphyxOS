@@ -13,7 +13,7 @@
  * Header, 16 bytes:
  *   off size field
  *     0    4 magic (WS_WIRE_MAGIC, the bytes "WSV1")
- *     4    2 version (WS_WIRE_VERSION, 2)
+ *     4    2 version (WS_WIRE_VERSION, 3)
  *     6    2 type (enum ws_message_type)
  *     8    4 length of the whole message, header included
  *    12    4 serial
@@ -29,8 +29,9 @@
  *
  * CREATE_WINDOW, type 2, 16 bytes: header alone.
  *
- * RESTORE_WINDOW, type 3, 20 bytes:
+ * RESTORE_WINDOW, type 3, 52 bytes:
  *    16    4 window (ws_window_id)
+ *    20   32 ticket
  *
  * COMMIT, type 4, 20 + 40 * count bytes:
  *    16    4 count (0..WS_WIRE_MAX_OPS)
@@ -171,12 +172,13 @@
  *    40    4 refresh_mhz
  *
  * DISPLAYS_CHANGED, type 0x108, 16 bytes: header alone.
+ * WINDOW_CREATED, type 0x109, 52 bytes: 16 window, 20 ticket[32].
  *
  * Invalid and refused here: an unknown type, a cursor shape above WS_CURSOR_SURFACE, a
  * non-surface cursor with any field below shape not 0, a flag (all, active, visible,
  * on_screen, repeat) above 1, an unknown place, OUT with a relative, an unknown op kind,
  * an unknown event type, unknown modifier bits, an unknown reply status, a WELCOME
- * version other than 1, a HELLO with version_min above version_max, an ADD_SURFACE
+ * version other than WS_WIRE_VERSION, a HELLO with version_min above version_max, an ADD_SURFACE
  * with surface 0, any non-finite binary32 or binary64, a nonzero reserved or unused
  * byte, and any length other than the size above. A HELLO with former_epoch 0 and a
  * former_token that is not all zero is refused, as is the reverse combination on the
@@ -551,12 +553,18 @@ enum ws_status ws_wire_decode(const void *buffer, size_t length, struct ws_messa
         if (msg_len != WS_WIRE_HEADER_SIZE)
             return WS_ERR_INVALID;
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         if (msg_len != 20u)
             return WS_ERR_INVALID;
         msg.u.window.window = read_u32(p + 16);
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        if (msg_len != 52u)
+            return WS_ERR_INVALID;
+        msg.u.ticket.window = read_u32(p + 16);
+        memcpy(msg.u.ticket.ticket, p + 20, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_COMMIT: {
         uint32_t count;
@@ -752,10 +760,13 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_DISPLAYS_CHANGED:
         len = WS_WIRE_HEADER_SIZE;
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         len = 20u;
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        len = 52u;
         break;
     case WS_MSG_LIST_WINDOWS:
         if (message->u.list.all > 1u)
@@ -839,10 +850,14 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
     case WS_MSG_LIST_DISPLAYS:
     case WS_MSG_DISPLAYS_CHANGED:
         break;
-    case WS_MSG_RESTORE_WINDOW:
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         write_u32(p + 16, message->u.window.window);
+        break;
+    case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        write_u32(p + 16, message->u.ticket.window);
+        memcpy(p + 20, message->u.ticket.ticket, WS_WIRE_TOKEN_SIZE);
         break;
     case WS_MSG_LIST_WINDOWS:
         write_u32(p + 16, message->u.list.all);
@@ -919,6 +934,26 @@ size_t ws_wire_encode(const struct ws_message *message, void *buffer, size_t cap
         return 0;
     }
     return len;
+}
+
+size_t ws_wire_refuse_hello(const void *hello, size_t length, void *buffer, size_t capacity)
+{
+    const uint8_t *from = (const uint8_t *)hello;
+    struct ws_message reply;
+    size_t written;
+
+    if (from == NULL || length < WS_WIRE_HEADER_SIZE || read_u32(from) != WS_WIRE_MAGIC ||
+        read_u16(from + 4) == WS_WIRE_VERSION || read_u16(from + 6) != WS_MSG_HELLO ||
+        read_u32(from + 8) != length || read_u32(from + 12) == 0)
+        return 0;
+    memset(&reply, 0, sizeof(reply));
+    reply.type = WS_MSG_REPLY;
+    reply.serial = read_u32(from + 12);
+    reply.u.reply.status = WS_ERR_VERSION;
+    written = ws_wire_encode(&reply, buffer, capacity);
+    if (written != 0)
+        write_u16((uint8_t *)buffer + 4, read_u16(from + 4));
+    return written;
 }
 
 bool ws_wire_next_op(const struct ws_message *commit, size_t *offset, struct ws_op *out)

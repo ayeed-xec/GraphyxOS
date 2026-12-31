@@ -122,6 +122,9 @@ static bool messages_equal(const struct ws_message *a, const struct ws_message *
                a->u.welcome.epoch == b->u.welcome.epoch &&
                memcmp(a->u.welcome.token, b->u.welcome.token, WS_WIRE_TOKEN_SIZE) == 0;
     case WS_MSG_RESTORE_WINDOW:
+    case WS_MSG_WINDOW_CREATED:
+        return a->u.ticket.window == b->u.ticket.window &&
+               memcmp(a->u.ticket.ticket, b->u.ticket.ticket, WS_WIRE_TOKEN_SIZE) == 0;
     case WS_MSG_QUERY_WINDOW:
     case WS_MSG_SET_KEY_WINDOW:
         return a->u.window.window == b->u.window.window;
@@ -225,7 +228,7 @@ static void make_messages(struct ws_message *m)
 {
     unsigned i;
 
-    memset(m, 0, sizeof(*m) * 21u);
+    memset(m, 0, sizeof(*m) * 22u);
     m[0].type = WS_MSG_HELLO;
     m[0].serial = 0x10203040;
     m[0].u.hello.version_min = 3;
@@ -239,7 +242,9 @@ static void make_messages(struct ws_message *m)
 
     m[2].type = WS_MSG_RESTORE_WINDOW;
     m[2].serial = 0x10203042;
-    m[2].u.window.window = 0x12345678;
+    m[2].u.ticket.window = 0x12345678;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m[2].u.ticket.ticket[i] = (uint8_t)(0x41 + i);
 
     m[3].type = WS_MSG_QUERY_WINDOW;
     m[3].serial = 0x10203043;
@@ -359,6 +364,12 @@ static void make_messages(struct ws_message *m)
     m[20].u.hello.version_max = 5;
     m[20].u.hello.former_epoch = 0;
     m[20].u.hello.former_client = 0;
+
+    m[21].type = WS_MSG_WINDOW_CREATED;
+    m[21].serial = 0x10203055;
+    m[21].u.ticket.window = 0x07000001;
+    for (i = 0; i < WS_WIRE_TOKEN_SIZE; i++)
+        m[21].u.ticket.ticket[i] = (uint8_t)(0x71 + i);
 }
 
 static void test_hand_bytes(void)
@@ -366,7 +377,7 @@ static void test_hand_bytes(void)
     // HELLO, 60 bytes, written by hand from the table in ws_wire.c.
     static const uint8_t hello_bytes[60] = {
         0x57, 0x53, 0x56, 0x31, //  0 magic "WSV1"
-        0x02, 0x00,             //  4 version 2
+        0x03, 0x00,             //  4 version 3
         0x01, 0x00,             //  6 type HELLO
         0x3c, 0x00, 0x00, 0x00, //  8 length 60
         0x44, 0x33, 0x22, 0x11, // 12 serial 0x11223344
@@ -380,7 +391,7 @@ static void test_hand_bytes(void)
     // COMMIT of two changes: SET_BOUNDS and SET_SURFACE, 100 bytes.
     static const uint8_t commit_bytes[100] = {
         0x57, 0x53, 0x56, 0x31, //   0 magic
-        0x02, 0x00,             //   4 version 2
+        0x03, 0x00,             //   4 version 3
         0x04, 0x00,             //   6 type COMMIT
         0x64, 0x00, 0x00, 0x00, //   8 length 100
         0xef, 0xbe, 0xad, 0xde, //  12 serial 0xDEADBEEF
@@ -494,13 +505,13 @@ static void test_hand_bytes(void)
 
 static void test_roundtrip_all_types(void)
 {
-    struct ws_message m[21];
+    struct ws_message m[22];
     uint8_t buf[128];
     struct ws_message out;
     unsigned i;
 
     make_messages(m);
-    for (i = 0; i < 21; i++)
+    for (i = 0; i < 22; i++)
         roundtrip_message(&m[i]);
 
     // Every event type, reply status, cursor shape and list flag there and back.
@@ -554,14 +565,14 @@ static void test_roundtrip_all_types(void)
     m[15].u.visibility.visible = 0;
     roundtrip_message(&m[15]);
 
-    // Header version is 2 for every message.
+    // Header version is 3 for every message.
     make_messages(m);
     CHECK(ws_wire_encode(&m[0], buf, sizeof(buf)) == 60);
-    CHECK(buf[4] == 2 && buf[5] == 0);
+    CHECK(buf[4] == 3 && buf[5] == 0);
     CHECK(ws_wire_encode(&m[11], buf, sizeof(buf)) == 60);
-    CHECK(buf[4] == 2 && buf[5] == 0);
+    CHECK(buf[4] == 3 && buf[5] == 0);
     CHECK(ws_wire_encode(&m[12], buf, sizeof(buf)) == 24);
-    CHECK(buf[4] == 2 && buf[5] == 0);
+    CHECK(buf[4] == 3 && buf[5] == 0);
     // Serial order and serial 0 are not checked by the wire.
     memset(&out, 0, sizeof(out));
     CHECK(ws_wire_decode(buf, 24, &out) == WS_OK);
@@ -726,14 +737,14 @@ struct sample {
 
 static size_t build_samples(struct sample *samples)
 {
-    struct ws_message m[21];
+    struct ws_message m[22];
     struct ws_op ops[7];
     struct ws_commit_writer w;
     unsigned i;
     size_t n = 0;
 
     make_messages(m);
-    for (i = 0; i < 21; i++) {
+    for (i = 0; i < 22; i++) {
         size_t len = ws_wire_encode(&m[i], samples[n].bytes, sizeof(samples[n].bytes));
 
         CHECK(len > 0);
@@ -752,7 +763,7 @@ static size_t build_samples(struct sample *samples)
 
 static void test_cuts(void)
 {
-    struct sample samples[22];
+    struct sample samples[23];
     size_t n = build_samples(samples);
     size_t s;
 
@@ -993,7 +1004,7 @@ static void test_limits(void)
 static void test_header_checks(void)
 {
     static const uint8_t hello_bytes[60] = {
-        0x57, 0x53, 0x56, 0x31, 0x02, 0x00, 0x01, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22,
+        0x57, 0x53, 0x56, 0x31, 0x03, 0x00, 0x01, 0x00, 0x3c, 0x00, 0x00, 0x00, 0x44, 0x33, 0x22,
         0x11, 0x01, 0x00, 0x03, 0x00, 0xd4, 0xc3, 0xb2, 0xa1, 0x88, 0x77, 0x66, 0x55, 1,    2,
         3,    4,    5,    6,    7,    8,    9,    10,   11,   12,   13,   14,   15,   16,   17,
         18,   19,   20,   21,   22,   23,   24,   25,   26,   27,   28,   29,   30,   31,   32};
@@ -1011,7 +1022,7 @@ static void test_header_checks(void)
     expect_invalid(buf, 60);
 
     memcpy(buf, hello_bytes, 60);
-    t_put_u16(buf + 4, 3);
+    t_put_u16(buf + 4, 4);
     expect_status(buf, 60, WS_ERR_VERSION);
     t_put_u16(buf + 4, 1);
     expect_status(buf, 60, WS_ERR_VERSION);
@@ -1021,10 +1032,10 @@ static void test_header_checks(void)
     // Magic before version, version before limit, limit before truncated.
     memcpy(buf, hello_bytes, 60);
     buf[0] ^= 1;
-    t_put_u16(buf + 4, 3);
+    t_put_u16(buf + 4, 4);
     expect_invalid(buf, 60);
     memcpy(buf, hello_bytes, 60);
-    t_put_u16(buf + 4, 3);
+    t_put_u16(buf + 4, 4);
     t_put_u32(buf + 8, 70000);
     expect_status(buf, 60, WS_ERR_VERSION);
 
@@ -1054,7 +1065,7 @@ static void test_header_checks(void)
     expect_invalid(buf, 16);
     put_header(buf, 0xFF, 16, 1);
     expect_invalid(buf, 16);
-    put_header(buf, 0x109, 16, 1);
+    put_header(buf, 0x10A, 16, 1);
     expect_invalid(buf, 16);
 }
 
@@ -1075,9 +1086,9 @@ static void test_rejections(void)
             WS_MSG_SET_KEY_WINDOW, WS_MSG_ACTIVATE,       WS_MSG_SET_CURSOR,
             WS_MSG_WELCOME,        WS_MSG_REPLY,          WS_MSG_WINDOW_INFO,
             WS_MSG_EVENT,          WS_MSG_VISIBILITY,     WS_MSG_SURFACE_RELEASED,
-            WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO};
-        static const uint32_t sizes[] = {60, 20, 20, 20,  32, 20, 20, 20, 36,
-                                         60, 24, 60, 100, 24, 24, 32, 44};
+            WS_MSG_PRESENTED,      WS_MSG_DISPLAY_INFO,   WS_MSG_WINDOW_CREATED};
+        static const uint32_t sizes[] = {60, 52, 20, 20,  32, 20, 20, 20, 36,
+                                         60, 24, 60, 100, 24, 24, 32, 44, 52};
         static const uint16_t header_only[] = {WS_MSG_CREATE_WINDOW, WS_MSG_LIST_DISPLAYS,
                                                WS_MSG_DISPLAYS_CHANGED};
 
@@ -1131,7 +1142,7 @@ static void test_rejections(void)
     t_put_u16(buf + 18, 0);
     expect_status(buf, 60, WS_OK);
 
-    // WELCOME version other than 2.
+    // WELCOME version other than 3.
     memset(&m, 0, sizeof(m));
     m.type = WS_MSG_WELCOME;
     m.u.welcome.version = 1;
@@ -1145,6 +1156,8 @@ static void test_rejections(void)
     t_put_u16(buf + 16, 0);
     expect_invalid(buf, 60);
     t_put_u16(buf + 16, 2);
+    expect_invalid(buf, 60);
+    t_put_u16(buf + 16, 3);
     expect_status(buf, 60, WS_OK);
 
     // REPLY status enumeration.
@@ -1544,7 +1557,7 @@ static void test_writer_failures(void)
 
     // Count field and header written by end/begin.
     CHECK(buf[0] == 0x57 && buf[1] == 0x53 && buf[2] == 0x56 && buf[3] == 0x31);
-    CHECK(buf[4] == 2 && buf[5] == 0);
+    CHECK(buf[4] == 3 && buf[5] == 0);
     CHECK(buf[6] == 4 && buf[7] == 0);
     CHECK(buf[8] == 60 && buf[9] == 0 && buf[10] == 0 && buf[11] == 0);
     CHECK(buf[12] == 1 && buf[13] == 0 && buf[14] == 0 && buf[15] == 0);
@@ -1593,7 +1606,7 @@ static void test_connection_token(void)
         CHECK(out.u.hello.former_token[i] == (uint8_t)(save ^ 0x80));
         buf[28 + i] = save;
     }
-    // A WELCOME with a token round trips the same way, and version must be 2.
+    // A WELCOME with a token round trips the same way, and version must be 3.
     memset(&m, 0, sizeof(m));
     m.type = WS_MSG_WELCOME;
     m.serial = 10;
@@ -1610,8 +1623,44 @@ static void test_connection_token(void)
     CHECK(ws_wire_encode(&m, buf, sizeof(buf)) == 0);
 }
 
+// A HELLO of another version is refused in words its sender can read: the bytes come from
+// the table (REPLY, type 0x101, 24 bytes), with the version of the HELLO in the header.
+static void test_refused_versions(void)
+{
+    static const uint16_t versions[] = {1, 2, 4, 0xffff};
+    uint8_t hello[64];
+    uint8_t want[24];
+    uint8_t got[64];
+    struct ws_message out;
+
+    for (size_t i = 0; i < sizeof(versions) / sizeof(versions[0]); i++) {
+        memset(hello, 0xEE, sizeof(hello)); // the rest of another version is not known
+        put_header(hello, WS_MSG_HELLO, 28, 0x01020304);
+        t_put_u16(hello + 4, versions[i]);
+        CHECK(ws_wire_decode(hello, 28, &out) == WS_ERR_VERSION);
+        memset(want, 0, sizeof(want));
+        put_header(want, WS_MSG_REPLY, 24, 0x01020304);
+        t_put_u16(want + 4, versions[i]);
+        t_put_u32(want + 16, WS_ERR_VERSION);
+        CHECK(ws_wire_refuse_hello(hello, 28, got, sizeof(got)) == 24);
+        CHECK(memcmp(got, want, 24) == 0);
+        CHECK(ws_wire_refuse_hello(hello, 28, got, 23) == 0);
+        CHECK(ws_wire_refuse_hello(hello, 27, got, sizeof(got)) == 0); // a cut message
+        CHECK(ws_wire_refuse_hello(hello, 15, got, sizeof(got)) == 0);
+        t_put_u32(hello + 12, 0); // serial 0 has no answer
+        CHECK(ws_wire_refuse_hello(hello, 28, got, sizeof(got)) == 0);
+        put_header(hello, WS_MSG_COMMIT, 28, 5);
+        t_put_u16(hello + 4, versions[i]);
+        CHECK(ws_wire_refuse_hello(hello, 28, got, sizeof(got)) == 0);
+    }
+    put_header(hello, WS_MSG_HELLO, 28, 5); // our own version is decoded, not refused here
+    CHECK(ws_wire_refuse_hello(hello, 28, got, sizeof(got)) == 0);
+    CHECK(ws_wire_refuse_hello(NULL, 28, got, sizeof(got)) == 0);
+}
+
 int main(void)
 {
+    test_refused_versions();
     test_hand_bytes();
     test_roundtrip_all_types();
     test_commit_ops();
