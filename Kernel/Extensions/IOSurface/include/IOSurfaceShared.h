@@ -1,0 +1,77 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+#ifndef IOSURFACESHARED_H
+#define IOSURFACESHARED_H
+
+#include <stdint.h>
+
+/*
+ * Between IOSurface.framework and IOSurface.kext (Docs/design/IOSURFACE.md). Nobody
+ * else uses it. The service is IOSurfaceRoot, and every process has one connection
+ * of type 0.
+ */
+
+struct IOSurfacePlaneInfo {
+    uint64_t width, height;
+    uint64_t elementWidth, elementHeight;
+    uint64_t bytesPerElement;
+    uint64_t bytesPerRow;
+    uint64_t offset;
+    uint64_t size;
+};
+#define kIOSurfaceSharedPlanes 4
+
+enum {
+    kIOSurfaceCreateGlobal = 1, /* its number is enough for any process */
+    kIOSurfaceCreateOffsetsGiven = 2,
+};
+
+struct IOSurfaceCreateRequest { /* 0 in what was not asked for */
+    struct IOSurfacePlaneInfo whole;
+    struct IOSurfacePlaneInfo planes[kIOSurfaceSharedPlanes];
+    uint64_t allocSize;
+    uint32_t planeCount;
+    uint32_t pixelFormat;
+    uint32_t cacheMode; /* as kIOSurfaceMapCacheMode: kIOMap...Cache >> kIOMapCacheShift */
+    uint32_t flags;
+};
+
+struct IOSurfaceInfo {
+    struct IOSurfacePlaneInfo whole;
+    struct IOSurfacePlaneInfo planes[kIOSurfaceSharedPlanes];
+    uint64_t allocSize;
+    uint32_t planeCount;
+    uint32_t pixelFormat;
+    uint32_t cacheMode;
+    uint32_t identifier;
+};
+
+/* A process has a reference for each create and each lookup, and gives it back with
+ * a release. With the last one goes everything else it has done to that surface. */
+enum {
+    kIOSurfaceMethodCreate,       /* struct in: IOSurfaceCreateRequest, out: IOSurfaceInfo */
+    kIOSurfaceMethodLookup,       /* in: number; struct out: IOSurfaceInfo */
+    kIOSurfaceMethodLookupPort,   /* in: name of a send right; struct out: IOSurfaceInfo */
+    kIOSurfaceMethodRelease,      /* in: number */
+    kIOSurfaceMethodMakePort,     /* in: number; out: name of a new send right */
+    kIOSurfaceMethodLock,         /* in: number, 1 for reading only */
+    kIOSurfaceMethodUnlock,       /* the same */
+    kIOSurfaceMethodUse,          /* in: number */
+    kIOSurfaceMethodUnuse,        /* in: number */
+    kIOSurfaceMethodSetPurgeable, /* in: number, state; out: the state before */
+    kIOSurfaceMethodSetValues,    /* in: number; struct in: bytes, all there are from now on */
+    kIOSurfaceMethodCopyValues,   /* in: number; struct out: the bytes; out: how many */
+    kIOSurfaceMethodCount
+};
+#define kIOSurfaceValuesMax 65536
+
+/* Memory types: the surface's number times four, and one of these. */
+enum {
+    kIOSurfaceMemoryPixels,
+    kIOSurfaceMemoryPixelsReadOnly,
+    kIOSurfaceMemoryState, /* struct surface_page, for reading */
+};
+#define kIOSurfaceNumberMax 0x3fffffffu
+
+#endif
