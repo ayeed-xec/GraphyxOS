@@ -10,5 +10,6 @@
   kernel headers no longer fit, and everything that runs outside the kernel (ADR-622)
 * License: APSL-2.0 (the notice of the files; the project has no licence file, and the files
   without a notice are used by decision of the owner, ADR-622)
-* Local patches: none
+* Local patches: Manifests/IOHIDFamily/patches (quilt-style, applied to a build copy
+  only)
 * Built from it: nothing yet

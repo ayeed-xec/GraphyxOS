@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOHIDFamily tree takes, applied in order (ADR-622).
+
+0001-usages-of-apples-own-pages.patch
+0002-fast-path-user-client-is-not-published.patch
+0003-usages-no-release-publishes.patch
+0004-kernel-has-no-math-header.patch
