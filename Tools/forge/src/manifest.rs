@@ -215,7 +215,9 @@ pub struct Variant {
 /// directory and `inputs` are read under its sources; an input written
 /// `gen:<path>` is another step's output, which chains two steps. In `argv`, the words
 /// `$in` and `$out` stand for those files, and `$src`, `$gen` and `$tree`
-/// inside a word for the two directories and the tree root. `tool = "forge"` runs
+/// inside a word for the two directories and the tree root. A word
+/// `$tree/<path>` is an input too, with everything below it if it is a
+/// directory. `tool = "forge"` runs
 /// forge itself with `argv` as its arguments (`forge syscalls`); without it
 /// `argv[0]` is the program.
 #[derive(Debug, Deserialize, Default, Clone)]

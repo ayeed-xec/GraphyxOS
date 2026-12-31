@@ -13,20 +13,23 @@
 #include <stdint.h>
 
 /*
- * Return codes the published CommonCrypto bridge switches on. The numeric
- * values are ours (the callers only compare equality), with OK and
- * VALID_SIGNATURE both zero so the existing -1 failure convention of the
- * kernel entry points stays intact.
+ * Return codes. Callers compare them by name; everything that is not 0 is a
+ * failure. Security writes the number into the text of its errors, so the ones
+ * a run on a Mac showed there (R75) have the values it showed, ADR-647. The
+ * others are ours.
  */
 #define CCERR_OK 0
 #define CCERR_VALID_SIGNATURE 0
-#define CCERR_PARAMETER -1
+#define CCERR_KEY_MISMATCH -1 /* observed: two keys of different curves */
 #define CCERR_INVALID_SIGNATURE -2
-#define CCERR_INTEGRITY -3
 #define CCERR_CALL_SEQUENCE -4
 #define CCERR_INTERNAL -5 /* no randomness, or a result that failed its own check */
 #define CCERR_MEMORY_ALLOC_FAIL -6
-#define CCERR_BUFFER_TOO_SMALL -7
+#define CCERR_PARAMETER -7 /* observed: also malformed signatures and points */
+#define CCERR_BUFFER_TOO_SMALL -8
+#define CCERR_RSA_MESSAGE_SIZE -23 /* observed: a message too long for the key */
+#define CCERR_RSA_PADDING -27      /* observed: a decryption without its padding */
+#define CCERR_INTEGRITY -69        /* observed: a wrong GCM tag */
 
 /* Big-endian load of four bytes, as used by CommonBigNum.c:290. */
 #define CC_LOAD32_BE(_v_, _p_)                                                                     \

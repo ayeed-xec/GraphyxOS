@@ -319,14 +319,11 @@ static NSString *FinishInit(id self, CFStringRef result)
     }
 
     /* UTF-16 of no given byte order says it with a mark, which is not of the text. Without one it
-       has the order of the machine. */
-    const UInt8 *const first = bytes;
-    BOOL const marked =
-        encoding == NSUnicodeStringEncoding && len >= 2 &&
-        ((first[0] == 0xFF && first[1] == 0xFE) || (first[0] == 0xFE && first[1] == 0xFF));
-    return FinishInit(
-        self, CFStringCreateWithBytes(kCFAllocatorDefault, first, (CFIndex)len,
-                                      CFStringConvertNSStringEncodingToEncoding(encoding), marked));
+       is big-endian. CoreFoundation does both for bytes from outside. */
+    return FinishInit(self,
+                      CFStringCreateWithBytes(kCFAllocatorDefault, bytes, (CFIndex)len,
+                                              CFStringConvertNSStringEncodingToEncoding(encoding),
+                                              encoding == NSUnicodeStringEncoding));
 }
 
 - (nullable instancetype)initWithBytesNoCopy:(void *)bytes
@@ -638,9 +635,8 @@ static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string
     CheckArgument(self, _cmd, str);
     NSUInteger const length = [str length];
 
-    return length <= [self length] && [self compare:str
-                                            options:NSLiteralSearch
-                                              range:NSMakeRange(0, length)] == NSOrderedSame;
+    return length > 0 && length <= [self length] &&
+           [self compare:str options:NSLiteralSearch range:NSMakeRange(0, length)] == NSOrderedSame;
 }
 
 - (BOOL)hasSuffix:(NSString *)str
@@ -648,9 +644,9 @@ static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string
     CheckArgument(self, _cmd, str);
     NSUInteger const length = [str length], own = [self length];
 
-    return length <= own && [self compare:str
-                                  options:NSLiteralSearch
-                                    range:NSMakeRange(own - length, length)] == NSOrderedSame;
+    return length > 0 && length <= own &&
+           [self compare:str options:NSLiteralSearch
+                   range:NSMakeRange(own - length, length)] == NSOrderedSame;
 }
 
 #pragma mark Searching
