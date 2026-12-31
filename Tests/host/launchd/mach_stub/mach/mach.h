@@ -335,6 +335,17 @@ kern_return_t mach_port_get_attributes(mach_port_t task, mach_port_name_t name, 
 kern_return_t task_set_special_port(mach_port_t task, int which, mach_port_name_t port);
 kern_return_t task_get_special_port(mach_port_t task, int which, mach_port_t *port);
 
+/* The flags of mach_msg2 that say what the sender takes the destination for. */
+typedef uint64_t mach_msg_option64_t;
+#define MACH64_SEND_MSG 0x0000000000000001ull
+#define MACH64_SEND_TIMEOUT 0x0000000000000010ull
+#define MACH64_SEND_MQ_CALL 0x0000000400000000ull
+#define MACH64_SEND_ANY 0x0000000800000000ull
+#define MACH_SEND_INVALID_OPTIONS 0x10000013
+
+mach_msg_return_t mach_msg2(void *data, mach_msg_option64_t option, mach_msg_header_t header,
+                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
+                            mach_port_t receive_name, uint64_t timeout, uint32_t priority);
 mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
                            mach_port_t receive_name, mach_msg_timeout_t timeout,

@@ -429,6 +429,13 @@ inserted).
   it holds a copy of the supplied send right and is removed when the
   registering job exits. `register` of a name that is in any job's
   `MachServices` is `SERVICE_ACTIVE`.
+  `bootstrap_register` copies the caller's send right, so the kernel stops a
+  caller whose right may not move. A root job that builds the message by
+  hand can make such a right from its receive right; the kernel tells
+  launchd nothing about it, and handing it out would end launchd. Only a
+  root job can do that, and root can end the system anyway.
+- A request with a reply right that is no send-once right is destroyed
+  unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
   nonzero target) never resolves a system name; see "The per-process domain".
 - User/session domains (`user/<uid>`, `gui/<uid>`), per-user

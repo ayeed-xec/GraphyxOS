@@ -9881,3 +9881,17 @@ root, so the kernel's own limits do not stop a user from filling the process tab
 descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
 refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
 refused, as waiting would not help it.
+
+### ADR-418 — launchd answers only to a send-once right, and says that it does not know the port
+
+**Accepted.** A request whose reply right is a plain send right is destroyed unanswered, before anything
+in it is read. A send-once right comes from whoever receives at the port, and every client of the
+bootstrap protocol and of the control protocol sends one. A send right may name any port at all.
+
+The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks between that flag and
+`MACH64_SEND_MQ_CALL` by whether libdispatch carries activity data in messages, and the second one is a
+promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
+breaks the promise, and process 1 must not end.
+
+*Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
+kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.

@@ -9,7 +9,20 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+/*
+ * What a port is to the kernel. A message to anything but a queue raises a guard in the
+ * sender, which is the end of process 1, unless the send says that it knows.
+ */
+enum mk_kind {
+    MK_QUEUE,
+    MK_KERNEL_OBJECT,
+    MK_TIMER,
+};
+
 void mk_reset(void);
+/* The guards launchd raised, and the messages it sent to kernel objects. */
+int mk_guards(void);
+int mk_kernel_calls(void);
 int mk_launchd_right_count(void);
 /* Bytes beside out-of-line data that a receiver got to see. */
 int mk_ool_leaks(void);
@@ -19,6 +32,7 @@ mach_port_name_t mk_service_recv_name(int index);
 mach_port_name_t mk_service_send_name(int index);
 mach_port_name_t mk_client_send_right_for_launchd_name(mach_port_name_t launchd_name);
 mach_port_name_t mk_client_reply_port(void);
+mach_port_name_t mk_client_port(enum mk_kind kind);
 kern_return_t mk_client_make_send(mach_port_name_t client_recv);
 kern_return_t mk_client_destroy_receive(mach_port_name_t client_recv);
 kern_return_t mk_client_dealloc(mach_port_name_t client_name);
