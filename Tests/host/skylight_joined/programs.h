@@ -70,12 +70,15 @@ void server_check(const struct ws_cursor cursors[PROGRAMS]);
 // Lets the machine go on until it is so. false, and a failure, when it takes too long.
 #define UNTIL(condition)                                                                           \
     do {                                                                                           \
+        bool so = false; /* asked once a turn, for asking may take the answer */                   \
         int turns = 0;                                                                             \
-        for (carry(); !(condition) && turns < UNTIL_TURNS; turns++) {                              \
+        for (carry(); !(so = (condition)) && turns < UNTIL_TURNS; turns++) {                       \
             refresh();                                                                             \
             carry();                                                                               \
         }                                                                                          \
-        CHECK(condition);                                                                          \
+        checks++;                                                                                  \
+        if (!so)                                                                                   \
+            check_failed(__FILE__, __LINE__, #condition);                                          \
     } while (0)
 
 ws_window_id program_window(struct program *p);

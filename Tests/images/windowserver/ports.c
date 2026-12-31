@@ -117,6 +117,16 @@ void trouble_over(void)
                       .msgh_id = TROUBLE_OVER_ID}};
     CHECK(mach_msg(&m.header, MACH_SEND_MSG | MACH_RCV_MSG, sizeof m.header, sizeof m,
                    m.header.msgh_local_port, 0, MACH_PORT_NULL) == MACH_MSG_SUCCESS);
+    UNTIL(all_ready());
+    // What a program believes can be of the server before. The cursor and the activity follow the
+    // windows in messages of their own, and an answer comes after all that was sent before it.
+    for (size_t i = 0; i < PROGRAMS; i++) {
+        uint32_t serial = 0;
+        struct ws_message answer = {0};
+        CHECK(ws_client_request(P[i].client, WS_MSG_LIST_WINDOWS, 0, &serial) == WS_OK);
+        UNTIL(ws_client_take_reply(P[i].client, serial, &answer));
+        CHECK(answer.type == WS_MSG_REPLY && answer.u.reply.status == WS_OK);
+    }
     UNTIL(all_ready() && all_ended() && P[0].active && !P[1].active);
 }
 
