@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: A client that registered with the modern protocol and then acknowledged
+#      with no scalar at all made the kernel read the word before the
+#      argument array, scalars[-1], as the message number.
+--- a/IOGraphicsFamily/IOFramebuffer.cpp
++++ b/IOGraphicsFamily/IOFramebuffer.cpp
+@@ -8646,7 +8646,7 @@ extAcknowledgeNotificationImpl(IOExternalMethodArguments * args)
+     const int maxInputs = 2 * kIOPreviewImageCount + hasModernAcks;
+     // Round to even number if server isn't using modern acks or we ignore them
+     const int numInputs = args->scalarInputCount & ~(!hasModernAcks);
+-    if (numInputs > maxInputs) {
++    if (numInputs > maxInputs || numInputs < hasModernAcks) {
+         IOLog("IOFB::extAcknowledgeNotificationImpl %s"
+               " Bad scalar argument list %d\n", thisName, numInputs);
+         DEBG1(thisName, " Bad scalar argument list %d\n", numInputs);

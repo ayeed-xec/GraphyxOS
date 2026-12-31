@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: IOFramebufferShared.h includes IOHIDTypes.h and uses nothing from it:
+#      IOGPoint, IOGSize and IOGBounds are in IOGraphicsTypes.h. Without it the
+#      family builds before IOHIDFamily.
+--- a/IOGraphicsFamily/IOKit/graphics/IOFramebufferShared.h
++++ b/IOGraphicsFamily/IOKit/graphics/IOFramebufferShared.h
+@@ -23,7 +23,6 @@
+ #ifndef _IOKIT_IOFRAMEBUFFERSHARED_H
+ #define _IOKIT_IOFRAMEBUFFERSHARED_H
+ 
+-#include <IOKit/hidsystem/IOHIDTypes.h>
+ #include <IOKit/graphics/IOGraphicsTypes.h>
+ #include <libkern/OSAtomic.h>
+ 

@@ -12,6 +12,7 @@
  * so both modes share everything else.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccchacha20poly1305.h>
 #include <corecrypto/ccmem.h>
 
@@ -28,11 +29,11 @@ static int setkey(const struct ccmode_chacha20poly1305 *mode, void *vctx, size_t
 
     (void)mode;
     if (ctx == NULL || key == NULL || key_len != CCCHACHA20POLY1305_KEY_SIZE) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     memset(ctx, 0, sizeof(*ctx));
     if (ccchacha20_init(&ctx->chacha, key_len, key) != 0) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     ctx->flags = CCCHACHA20POLY1305_KEY_SET;
     return 0;
@@ -44,12 +45,15 @@ static int set_iv(const struct ccmode_chacha20poly1305 *mode, void *vctx, const 
     unsigned char block[CCCHACHA20_BLOCK_SIZE];
 
     (void)mode;
-    if (ctx == NULL || nonce == NULL || (ctx->flags & CCCHACHA20POLY1305_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL || nonce == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20POLY1305_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     if (ccchacha20_set_nonce(&ctx->chacha, nonce) != 0 ||
         ccchacha20_set_counter(&ctx->chacha, 0) != 0) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
     ccchacha20_block(ctx->chacha.state, block);
     ctx->chacha.state[12] = ctx->chacha.state[12] + 1;
@@ -77,15 +81,18 @@ static int aad(const struct ccmode_chacha20poly1305 *mode, void *vctx, size_t aa
     size_t left = aad_len;
 
     (void)mode;
-    if (ctx == NULL || (ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0 ||
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0 ||
         (ctx->flags & CCCHACHA20POLY1305_AAD_DONE) != 0) {
-        return -1;
+        return CCERR_CALL_SEQUENCE;
     }
     if (aad_len != 0 && vaad == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     if (aad_len > UINT64_MAX - ctx->aad_len) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     ctx->aad_len += (uint64_t)aad_len;
     while (left > 0) {
@@ -125,14 +132,17 @@ static int crypt_common(void *vctx, size_t nbytes, const void *in, void *out, in
     unsigned char *dst = (unsigned char *)out;
     size_t left = nbytes;
 
-    if (ctx == NULL || (ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0) {
-        return -1;
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     if (nbytes != 0 && (in == NULL || out == NULL)) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     if (nbytes > UINT64_MAX - ctx->text_len) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     close_aad(ctx);
     ctx->text_len += (uint64_t)nbytes;
@@ -162,7 +172,7 @@ static int crypt_common(void *vctx, size_t nbytes, const void *in, void *out, in
             ccpoly1305_update(&ctx->poly, take, src);
         }
         if (ccchacha20_crypt(&ctx->chacha, take, src, dst) != 0) {
-            return -1;
+            return CCERR_PARAMETER;
         }
         if (encrypt) {
             ccpoly1305_update(&ctx->poly, take, dst);
@@ -182,7 +192,7 @@ static int crypt_common(void *vctx, size_t nbytes, const void *in, void *out, in
             memcpy(ctx->text_buf + ctx->text_used, src, take);
         }
         if (ccchacha20_crypt(&ctx->chacha, take, src, dst) != 0) {
-            return -1;
+            return CCERR_PARAMETER;
         }
         if (encrypt) {
             memcpy(ctx->text_buf + ctx->text_used, dst, take);
@@ -220,9 +230,11 @@ static int finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size
     unsigned char lens[16];
 
     (void)mode;
-    if (ctx == NULL || tag == NULL || tag_size != CCCHACHA20POLY1305_TAG_SIZE ||
-        (ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0) {
-        return -1;
+    if (ctx == NULL || tag == NULL || tag_size != CCCHACHA20POLY1305_TAG_SIZE) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20POLY1305_IV_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     close_aad(ctx);
     flush_padding(ctx, ctx->text_buf, ctx->text_used);
@@ -237,7 +249,8 @@ static int finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size
     cc_clear(sizeof(lens), lens);
     /* Drop what the message derived and keep the key schedule, so `reset` can
        start a new message from the same key (the contract in
-       ccchacha_compat.h). The IV flag goes, so a second finalize returns -1. */
+       ccchacha_compat.h). The IV flag goes, so a second finalize is out of
+       sequence. */
     memset(&ctx->poly, 0, sizeof(ctx->poly));
     cc_clear(sizeof(ctx->aad_buf), ctx->aad_buf);
     cc_clear(sizeof(ctx->text_buf), ctx->text_buf);
@@ -295,7 +308,7 @@ int ccchacha20poly1305_one_shot_impl(const struct ccmode_chacha20poly1305 *mode,
     int rc;
 
     if (mode == NULL) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     rc = mode->setkey(mode, &ctx, key_len, key);
     if (rc == 0) {

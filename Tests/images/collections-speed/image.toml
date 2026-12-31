@@ -10,6 +10,7 @@ components = ["dyld"]
 [programs]
 "/sbin/launchd" = "test-cf-speed"
 "/bin/objects"  = "test-collections-speed"
+"/bin/start"    = "test-start-speed"
 
 [directories]
 "/dev"               = "755"

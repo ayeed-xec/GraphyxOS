@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 /*
- * Timing benchmark for the input router: ws_router_window_gone with a queue holding
+ * Timing benchmark for the input router: ws_router_windows_gone with a queue holding
  * 3900 events of one window, the case the review found quadratic in the queue. It
  * reports numbers and never fails the test.
  */
@@ -95,7 +95,7 @@ int main(void)
         }
         pending = ws_router_pending(r, 1);
         double start = now_ms();
-        ws_router_window_gone(r, 1);
+        ws_router_windows_gone(r, 1, &(ws_window_id){1}, 1);
         double end = now_ms();
         times[run] = end - start;
         left = ws_router_pending(r, 1);

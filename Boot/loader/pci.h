@@ -66,6 +66,9 @@ int pci_add_window(struct pci_host *host, uint32_t space, uint64_t pci, uint64_t
  */
 int pci_from_resources(const uint8_t *list, uint32_t limit, struct pci_host *host);
 
+/* Whether a memory window of the bridge has the address of the CPU. */
+int pci_host_has(const struct pci_host *host, uint64_t cpu);
+
 /* Adds the node of a host bridge under `parent`. Returns 0 or -1. */
 int pci_host_node(struct device_tree *dt, int parent, const struct pci_host *host);
 

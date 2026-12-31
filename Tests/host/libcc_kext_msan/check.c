@@ -15,6 +15,7 @@
 #include <string.h>
 
 #include <corecrypto/cc.h>
+#include <corecrypto/ccder_decode_eckey.h>
 #include <corecrypto/ccdes.h>
 #include <corecrypto/ccdh_gp.h>
 #include <corecrypto/ccec_priv.h>
@@ -24,6 +25,7 @@
 #include <corecrypto/ccsrp.h>
 
 #include "../libcc_kext_rsa/keys.h"
+#include "../libcc_kext_rsa_openssl/keys.h"
 
 static int passed;
 static int failed;
@@ -396,13 +398,13 @@ static void test_srp(void)
    which MSan counts as known. */
 static int tainted_generate(struct ccrng_state *rng, size_t len, void *out)
 {
-    static uint8_t next = 1;
+    static uint32_t next = 1; /* no short period: RSA-8192 takes 1024 at once */
     uint8_t *bytes = out;
 
     (void)rng;
     for (size_t i = 0; i < len; i++) {
-        bytes[i] = (uint8_t)(next * 167u + 13u);
-        next++;
+        next = next * 1664525u + 1013904223u;
+        bytes[i] = (uint8_t)(next >> 24);
     }
     __msan_poison(out, len);
     return 0;
@@ -462,6 +464,167 @@ static void test_curve(size_t bits)
            "EC point after unblinding");
 }
 
+/* A key file of SEC 1 whose number is tainted, with its point and without. */
+static void test_ec_file(size_t bits)
+{
+    ccec_const_cp_t cp = ccec_get_cp(bits);
+    const size_t bytes = ccec_cp_prime_size(cp);
+    uint8_t x963[1 + 3 * 66], file[300], again[1 + 3 * 66];
+    static const uint8_t version = 1;
+    static const uint8_t no_bits = 0;
+    ccec_full_ctx_decl_cp(cp, a);
+    ccec_full_ctx_decl_cp(cp, b);
+
+    printf("SEC 1, P-%zu\n", bits);
+    expect(declassified(ccec_generate_key(cp, &tainted, a)) == 0, "EC key for a file");
+    __msan_unpoison(ccec_ctx_x(ccec_ctx_public(a)), 2 * ccn_sizeof_n(ccec_cp_n(cp)));
+    ccec_x963_export(1, x963, a);
+    for (int with_point = 0; with_point < 2; with_point++) {
+        uint8_t *const all = file + sizeof file;
+        uint8_t *end = all;
+
+        if (with_point) {
+            end = ccder_encode_body(1 + 2 * bytes, x963, file, end);
+            end = ccder_encode_body(1, &no_bits, file, end);
+            end = ccder_encode_tl(CCDER_BIT_STRING, 2 + 2 * bytes, file, end);
+            end = ccder_encode_constructed_tl(CCDER_CONTEXT_SPECIFIC | CCDER_CONSTRUCTED | 1, all,
+                                              file, end);
+        }
+        end = ccder_encode_body(bytes, x963 + 1 + 2 * bytes, file, end);
+        end = ccder_encode_tl(CCDER_OCTET_STRING, bytes, file, end);
+        end = ccder_encode_body(1, &version, file, end);
+        end = ccder_encode_tl(CCDER_INTEGER, 1, file, end);
+        end = ccder_encode_constructed_tl(CCDER_CONSTRUCTED_SEQUENCE, all, file, end);
+        expect(end != NULL && __msan_test_shadow(end, (size_t)(all - end)) >= 0,
+               "the number in the file is tainted");
+        expect(declassified(ccec_der_import_priv(cp, (size_t)(all - end), end, b)) == 0,
+               "SEC 1 import of a tainted key");
+        ccec_x963_export(1, again, b);
+        __msan_unpoison(again, sizeof again);
+        __msan_unpoison(x963, sizeof x963);
+        expect(memcmp(again, x963, 1 + 3 * bytes) == 0, "SEC 1 key after its import");
+        __msan_poison(x963 + 1 + 2 * bytes, bytes);
+    }
+}
+
+/* RFC 6637 with a tainted key on either side and a tainted session key. */
+static void test_rfc6637(void)
+{
+    static const uint8_t fingerprint[20] = "a fingerprint";
+    ccec_const_cp_t cp = ccec_cp_256();
+    uint8_t session[32], wrapped[200], out[32], algorithm = 0;
+    size_t len = sizeof out, size;
+    ccec_full_ctx_decl_cp(cp, key);
+
+    expect(declassified(ccec_generate_key(cp, &tainted, key)) == 0, "EC key for a session key");
+    __msan_unpoison(ccec_ctx_x(ccec_ctx_public(key)), 2 * ccn_sizeof_n(ccec_cp_n(cp)));
+    memset(session, 0x35, sizeof session);
+    __msan_poison(session, sizeof session);
+    size = ccec_rfc6637_wrap_key_size(ccec_ctx_public(key), 0, sizeof session);
+    expect(declassified(ccec_rfc6637_wrap_key(ccec_ctx_public(key), wrapped, 0, 9, sizeof session,
+                                              session, &ccec_rfc6637_dh_curve_p256,
+                                              &ccec_rfc6637_wrap_sha256_kek_aes128, fingerprint,
+                                              &tainted)) == 0,
+           "wrapping a tainted session key");
+    __msan_unpoison(wrapped, sizeof wrapped);
+    for (int damaged = 0; damaged < 2; damaged++) {
+        wrapped[size - 3] ^= (uint8_t)damaged;
+        expect((declassified(ccec_rfc6637_unwrap_key(
+                    key, &len, out, 0, &algorithm, &ccec_rfc6637_dh_curve_p256,
+                    &ccec_rfc6637_unwrap_sha256_kek_aes128, fingerprint, size, wrapped)) == 0) ==
+                   (damaged == 0),
+               "unwrapping with a tainted key");
+    }
+    __msan_unpoison(session, sizeof session);
+    __msan_unpoison(out, sizeof out);
+    expect(len == sizeof session && memcmp(out, session, len) == 0, "the session key");
+}
+
+/* The decoders alone, on tainted blocks, good and bad. */
+static void test_rsa_decoders(void)
+{
+    static const uint8_t message[] = "a message";
+    static const uint8_t bytes[] = "random enough, and none of them zero";
+    const struct ccdigest_info *di = ccsha256_di();
+    struct rsa_salt rng = rsa_fixed_salt(bytes, sizeof bytes - 1);
+    uint8_t out[256];
+    cc_unit block[ccn_nof(2048)];
+
+    for (int oaep = 0; oaep < 2; oaep++) {
+        expect((oaep ? ccrsa_oaep_encode(di, &rng.state, 256, block, sizeof message, message)
+                     : ccrsa_eme_pkcs1v15_encode(&rng.state, 256, block, sizeof message,
+                                                 message)) == 0,
+               "an RSA block");
+        for (int damaged = 0; damaged < 2; damaged++) {
+            size_t len = sizeof out;
+            int rc;
+
+            __msan_unpoison(block, sizeof block);
+            block[31] ^= (cc_unit)damaged << 48;
+            __msan_poison(block, sizeof block);
+            rc = declassified(oaep ? ccrsa_oaep_decode(di, &len, out, 256, block)
+                                   : ccrsa_eme_pkcs1v15_decode(&len, out, 256, block));
+            __msan_unpoison(&len, sizeof len);
+            __msan_unpoison(out, sizeof out);
+            expect(damaged ? rc == CCERR_RSA_PADDING && len == sizeof out
+                           : rc == 0 && len == sizeof message &&
+                                 memcmp(out, message, sizeof message) == 0,
+                   "an RSA decoder on a tainted block");
+        }
+        __msan_unpoison(block, sizeof block);
+    }
+}
+
+/* Tainted primes at the lengths only user space has: the key from them, from d,
+   the private operation, and a decryption that never says whether it was one. */
+static void test_rsa_long(size_t i)
+{
+    static cc_unit first[2][ccrsa_full_ctx_n_(ccn_nof(8192))];
+    static uint8_t p[512], q[512], d[1024], m[1024], out[2][1024];
+    static cc_unit x[2][ccn_nof(8192)];
+    const size_t k = (long_keys[i].bits + 7) / 8;
+    const cc_size n = ccn_nof_size(k);
+    const uint8_t e[3] = {long_keys[i].e >> 16 & 0xff, long_keys[i].e >> 8 & 0xff,
+                          long_keys[i].e & 0xff};
+    ccrsa_full_ctx_t fk = (ccrsa_full_ctx_t)first[0];
+    ccrsa_full_ctx_t again = (ccrsa_full_ctx_t)first[1];
+    size_t len = k - 11;
+
+    printf("RSA-%zu\n", long_keys[i].bits);
+    memcpy(p, long_keys[i].p, long_keys[i].p_len);
+    memcpy(q, long_keys[i].q, long_keys[i].q_len);
+    __msan_poison(p, sizeof p);
+    __msan_poison(q, sizeof q);
+    ccrsa_ctx_n(fk) = n;
+    expect(declassified(ccrsa_make_priv(fk, 3, e, long_keys[i].p_len, p, long_keys[i].q_len, q)) ==
+               0,
+           "a long RSA key from tainted primes");
+    __msan_unpoison(ccrsa_ctx_m(fk), ccn_sizeof_n(n));
+    ccn_write_uint_padded(n, ccrsa_ctx_m(fk), k, m);
+    ccn_write_uint_padded(n, ccrsa_ctx_d(fk), k, d);
+    ccrsa_ctx_n(again) = n;
+    expect(declassified(ccrsa_recover_priv(again, k, m, 3, e, k, d, &tainted)) == 0,
+           "a long RSA key from a tainted d");
+    ccn_seti(n, x[0], 0x123456789);
+    expect(declassified(ccrsa_priv_crypt(fk, x[1], x[0])) == 0, "a long private operation");
+    /* The block itself stays tainted: it is never padded right. */
+    for (int j = 0; j < 2; j++) {
+        expect(declassified(
+                   ccrsa_eme_pkcs1v15_decode_safe(j ? again : fk, &len, out[j], k, x[1])) == 0,
+               "a decryption that does not tell");
+        __msan_unpoison(&len, sizeof len);
+        __msan_unpoison(out[j], sizeof out[j]);
+        expect(len <= k - 11, "the length it makes up");
+        if (j == 0) {
+            len = k - 11;
+        }
+    }
+    expect(memcmp(out[0], out[1], len) == 0, "the same answer from both keys");
+    __msan_unpoison(x[1], sizeof x[1]);
+    expect(ccrsa_pub_crypt(ccrsa_ctx_public(fk), x[1], x[1]) == 0 && ccn_cmp(n, x[0], x[1]) == 0,
+           "the public operation undoes it");
+}
+
 /* A password is hashed to a curve in SPAKE2+ and its like. */
 static void test_h2c(const struct cch2c_info *info, size_t bits)
 {
@@ -515,11 +678,16 @@ int main(void)
     test_srp();
     for (int i = 0; i < 5; i++) {
         test_curve(bits[i]);
+        test_ec_file(bits[i]);
     }
     test_h2c(&cch2c_p256_sha256_sswu_ro_info, 256);
     test_h2c(&cch2c_p384_sha384_sswu_ro_info, 384);
     test_h2c(&cch2c_p521_sha512_sswu_ro_info, 521);
     test_dh();
+    test_rfc6637();
+    test_rsa_decoders();
+    test_rsa_long(0);
+    test_rsa_long(4);
     printf("libcc_kext_msan: %d passed, %d failed\n", passed, failed);
     return failed == 0 ? 0 : 1;
 }

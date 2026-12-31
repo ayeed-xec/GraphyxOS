@@ -159,10 +159,10 @@ int main(void)
         int rc;
 
         rc = t->ccrsa_verify_pkcs1v15_fn(NULL, CC_DIGEST_OID_MD5, 16, digest, 0, digest, &valid);
-        ok(rc == -1 && !valid, "registry: rsa refuses an unverifiable OID");
+        ok(rc == CCERR_PARAMETER && !valid, "registry: rsa refuses an unverifiable OID");
         valid = true;
         rc = t->ccrsa_verify_pkcs1v15_fn(NULL, CC_DIGEST_OID_SHA256, 20, digest, 0, digest, &valid);
-        ok(rc == -1 && !valid, "registry: rsa refuses a digest of the wrong length");
+        ok(rc == CCERR_PARAMETER && !valid, "registry: rsa refuses a digest of the wrong length");
     }
 
     printf("libcc_kext_registry: %d passed, %d failed\n", passed, failed);

@@ -263,8 +263,8 @@ static void values(void)
     CHECK([[probe description] isEqualToString:@"NSRange: {2, 3}"]);
     CHECK(![value isEqual:nil] && ![value isEqual:@"x"]);
     CHECK(![value isEqualToValue:[NSValue valueWithPoint:NSMakePoint(2, 3)]]);
-    /* Assumed. */
-    CHECK(![[NSValue valueWithBytes:&number objCType:"i"] isEqual:@5]);
+    /* Measured (macOS 26.3): the value is equal to the number, and the number not to the value. */
+    CHECK([[NSValue valueWithBytes:&number objCType:"i"] isEqual:@5]);
     CHECK(![@5 isEqual:[NSValue valueWithBytes:&number objCType:"i"]]);
 
     CHECK(raises(NSInvalidArgumentException, ^{

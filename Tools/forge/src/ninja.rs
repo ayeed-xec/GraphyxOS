@@ -652,7 +652,9 @@ fn compile_edges(
 /// Writes a component's `generate` edges and returns every file they write,
 /// relative to `build/<target>/`. Each output lies under `<name>/gen/`. A file
 /// an argument names as `$tree/<path>` is an input of the step, so an edit to
-/// it runs the step again.
+/// it runs the step again; so is everything below a directory named that way
+/// (`tree_inputs`). `-I$tree/<dir>` is a search path, not such an argument: it
+/// may name a tree of thousands of files of which the step reads a few.
 fn generate_edges(
     root: &Path,
     m: &Manifest,
@@ -688,9 +690,16 @@ fn generate_edges(
         // `stage`; the manifest check allows no other tool.
         let own = g.tool == "forge";
         let mut implicit: Vec<String> = Vec::new();
+        let mut reads_dir = false;
         for word in &g.argv {
             if let Some(path) = word.strip_prefix("$tree/") {
-                if !root.join(path).is_dir() {
+                let path = path.trim_end_matches('/');
+                if root.join(path).is_dir() {
+                    reads_dir = true;
+                    for input in tree_inputs(root, path)? {
+                        implicit.push(esc(&format!("{tree}/{input}"))?);
+                    }
+                } else {
                     implicit.push(esc(&format!("{tree}/{path}"))?);
                 }
             }
@@ -726,9 +735,39 @@ fn generate_edges(
             if own { "$forge " } else { "" },
             shell_words(&argv)?
         ));
+        // `forge stage` leaves an unchanged copy alone. Without restat ninja
+        // would find it older than a source that was only touched, every time.
+        if reads_dir {
+            edges.push_str("  restat = 1\n");
+        }
         written.extend(outs);
     }
     Ok(written)
+}
+
+/// The directory `dir` of the tree, every directory below it and every regular
+/// file in them, sorted and relative to `root`. An edit changes a file's mtime,
+/// and a file added or removed changes that of the directory it is in, which
+/// need not be `dir` itself.
+fn tree_inputs(root: &Path, dir: &str) -> Result<Vec<String>, String> {
+    let mut inputs = Vec::new();
+    let mut pending = vec![dir.to_string()];
+    while let Some(dir) = pending.pop() {
+        let failed = |e: std::io::Error| format!("error: read {}: {e}", root.join(&dir).display());
+        for entry in std::fs::read_dir(root.join(&dir)).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let below = format!("{dir}/{}", entry.file_name().to_string_lossy());
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(below);
+            } else if path.is_file() {
+                inputs.push(below);
+            }
+        }
+        inputs.push(dir);
+    }
+    inputs.sort();
+    Ok(inputs)
 }
 
 /// The edges of a component's install list for `target`: (sysroot path, the
@@ -2214,6 +2253,37 @@ mod tests {
                 || ninja.contains("libg/gen/stubs.s.o libg/src_x.c.o"),
             "the generated object is linked: {ninja}"
         );
+    }
+
+    /// A directory argument makes the directory, those below it and every file
+    /// in them inputs of the step, in order; a search path does not.
+    #[test]
+    fn a_directory_argument_is_an_input_with_everything_below_it() {
+        let (tree, manifests) = install_fixture(
+            "gendir",
+            "* - usr/include/b.h include/b.h\n",
+            "[[generate]]\noutputs = [\"plists\"]\ntool = \"forge\"\n\
+             argv = [\"stage\", \"$tree/Tests/plists\", \"$out\"]\n\
+             [[generate]]\noutputs = [\"d.h\"]\n\
+             argv = [\"mig\", \"-I$tree/Tests/plists\", \"$out\"]\n",
+        );
+        fs::create_dir_all(tree.join("Tests/plists/sub/empty")).unwrap();
+        for file in ["b.plist", "a b.plist", "sub/c.plist"] {
+            fs::write(tree.join("Tests/plists").join(file), "\n").unwrap();
+        }
+        let ninja = emit_fixture(&tree, &manifests, "x86_64-graphyx");
+        fs::remove_dir_all(&tree).ok();
+        let ninja = ninja.unwrap().text;
+        for line in [
+            "build hdrs/gen/plists: generate  | ../../Tests/plists \
+             ../../Tests/plists/a$ b.plist ../../Tests/plists/b.plist \
+             ../../Tests/plists/sub ../../Tests/plists/sub/c.plist \
+             ../../Tests/plists/sub/empty $forge\n  \
+             argv = $forge stage ../../Tests/plists hdrs/gen/plists\n  restat = 1\n",
+            "build hdrs/gen/d.h: generate \n  argv = mig -I../../Tests/plists hdrs/gen/d.h\n",
+        ] {
+            assert!(ninja.contains(line), "missing {line:?} in {ninja}");
+        }
     }
 
     /// A dependent finds an install-list component's `usr/include` like an

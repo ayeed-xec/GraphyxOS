@@ -67,6 +67,31 @@ fail() {
 	exit 1
 }
 
+# show_log FILE LINE: what the log has after LINE, and its end, for whoever reads
+# the failure: the log itself is gone with the machine that ran the test. The
+# line that dyld causes at each start of a program is left out.
+show_log() {
+	local file=$1 line=$2
+	{
+		echo "smoke-launchd: ---- $file after line $line ----"
+		tail -n "+$((line + 1))" "$file" | grep -avE '^shared_region: ' | head -n 40 || true
+		echo "smoke-launchd: ---- the end of $file ----"
+		grep -avE '^shared_region: ' "$file" | tail -n 40 || true
+		echo "smoke-launchd: ----"
+	} >&2
+}
+
+# show_like FILE REGEX: the lines that hold the longest plain word of the pattern.
+show_like() {
+	local file=$1 text word longest=''
+	text=${2//\\./.}
+	for word in ${text//[^[:alnum:]._-]/ }; do
+		[[ ${#word} -le ${#longest} ]] || longest=$word
+	done
+	echo "smoke-launchd: ---- the lines with '$longest' ----" >&2
+	grep -anF -- "$longest" "$file" | head -n 20 >&2 || true
+}
+
 # expect_in_order FILE REGEX...: each pattern matches a line after the match of
 # the pattern before it.
 expect_in_order() {
@@ -75,6 +100,8 @@ expect_in_order() {
 	for want in "$@"; do
 		line=$(grep -anE -- "$want" "$file" | head -n 1 | cut -d: -f1 || true)
 		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			show_like "$file" "$want"
+			show_log "$file" "$prev"
 			fail "the serial log lacks (or has out of order): $want"
 		fi
 		prev=$line
@@ -87,6 +114,7 @@ expect_absent() {
 	shift
 	for want in "$@"; do
 		if grep -aqE -- "$want" "$file"; then
+			grep -anE -- "$want" "$file" | head -n 20 >&2 || true
 			fail "the serial log has a line that must not appear: $want"
 		fi
 	done
@@ -97,6 +125,7 @@ expect_count() {
 	local file=$1 want=$2 count=$3 have
 	have=$(grep -acE -- "$want" "$file" || true)
 	if [[ "$have" != "$count" ]]; then
+		show_like "$file" "$want"
 		fail "the serial log has $have lines matching ($want), wanted $count"
 	fi
 }
@@ -106,6 +135,7 @@ expect_at_least() {
 	local file=$1 want=$2 count=$3 have
 	have=$(grep -acE -- "$want" "$file" || true)
 	if [[ "$have" -lt "$count" ]]; then
+		show_like "$file" "$want"
 		fail "the serial log has $have lines matching ($want), wanted at least $count"
 	fi
 }
@@ -140,7 +170,7 @@ boot() {
 		--timeout "$timeout" \
 		"${machine[@]}" \
 		--until 'CPU halted'
-	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
+	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
 	# The stopper ends a test that stands still, and names what never ended.
@@ -455,7 +485,7 @@ restarts() {
 		"$@" \
 		--until 'BSD root: md0,' --restarts "$RESTARTS"
 	log=$out/serial.txt
-	tr -d '\000\r' <"$out/serial.log" >"$log"
+	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$log"
 	for state in users services rest disks kernel; do
 		expect_count "$log" "launchd: shutdown: $state\$" "$RESTARTS"
 	done

@@ -121,7 +121,7 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
   windows; one replaced twice in a commit; a failing change at each index, after which nothing
   can be seen to differ. **Fuzz:** random commits of several clients against a simple model on a
   small grid: order, owner, and damage and cover cell by cell. Damage may be too large, never
-  too small; cover must be exact below 1024 pieces. Also: displays added, moved and taken away;
+  too small; cover must be exact. Also: displays added, moved and taken away;
   the 4096 limit; numbers not used again; NaN, unknown flags and kinds; damage outside the
   surface; ORDER beside another client's window, and beside one that is gone; at most 64 damage
   rectangles; shadow damage, and none of it for a change inside the contents; the order of
@@ -217,7 +217,8 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
 ## Step 2
 
 ### WS-9 Client half
-- **Files:** `client/ws_client.c`; `Tests/host/skylight_client/{check.c,fuzz.c,run.sh,test.toml}`.
+- **Files:** `client/ws_client.c`;
+  `Tests/host/skylight_client/{check.c,fuzz.c,stand.c,run.sh,test.toml}`.
 - **Headers:** `ws_client.h`, `ws_wire.h`. **Claims:** 7, 8, 15, 37, 61. **Needs:** WS-2.
 - **Test** with a small server written in the test, which decodes with `ws_wire`: many changes
   become one commit, and which of them replace each other; ORDERs all stay; what the program
@@ -232,7 +233,8 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
   **Fuzz:** any bytes from the server.
 
 ### WS-10 Server
-- **Files:** `server/ws_server.c`; `Tests/host/skylight_server/{check.c,fuzz.c,run.sh,test.toml}`.
+- **Files:** `server/ws_server.c`, `server/ws_screen.c`;
+  `Tests/host/skylight_server/{check.c,fuzz.c,bench.c,machine.c,testing.c,run.sh,test.toml}`.
 - **Header:** `ws_server.h` and all it joins. **Needs:** WS-1 to WS-8. **Claims:** 8 to 18, 37,
   48 to 50, 57 to 61.
 - **Build notes:** the design's sections "Commits and frame timing", "Messages", "Failure" and
@@ -255,7 +257,7 @@ Step 1 is done: WS-1 to WS-8 are built and each host suite passes, on branch
 ## Step 3
 
 ### WS-11 Both ends
-- **Files:** `Tests/host/skylight_joined/{check.c,bench.c,run.sh,test.toml}`.
+- **Files:** `Tests/host/skylight_joined/{check.c,fuzz.c,bench.c,programs.c,run.sh,test.toml}`.
 - **Needs:** WS-9, WS-10. **Claims:** all with a host test in the spec's table.
 - **Test:** `ws_client` and `ws_server` joined by queues that can be delayed, filled and cut.
   Two programs with several windows: the picture is compared with one drawn by a simple
@@ -274,7 +276,7 @@ second column.
 
 | Package | Waits for | Done when |
 |---|---|---|
-| WS-20 Mach transport, both ends: messages, surface ports, death notices, audit token, `ws_*_host` | WS-11. Can be written and tested on a Mac between two processes of ours, under a service name of ours | the joined test passes across two processes |
+| WS-20 Mach transport, both ends: messages, surface ports, death notices, audit token, `ws_*_host`. The host maps no more bytes for one program than a limit of its own; takes one message of each client in turn, with input and due frames between them; hands on input in `during_frame` | WS-11. Can be written and tested on a Mac between two processes of ours, under a service name of ours | the joined test passes across two processes |
 | WS-21 IOSurface: kernel part, framework, use counts | a design; claims 25 to 33 | `windowserver/drawing` gives the same lines |
 | WS-22 Framebuffer display: `boot_args.Video` to user space, `begin_frame`, `end_frame`, 60 Hz beat | a kernel framebuffer service | a test picture in QEMU, compared by checksum |
 | WS-23 HID input: USB keyboard and mouse to `ws_hid` | the USB host controller and IOHIDFamily | keys typed into QEMU arrive |
@@ -298,3 +300,18 @@ which packages must look again.
 
 | Date | Header | Change | Look again |
 |---|---|---|---|
+| 2026-12-30 | `shared/ws_wire.h` | version 2; `WS_WIRE_TOKEN_SIZE` 32; HELLO and WELCOME carry a connection token (ADR-401) | WS-9, WS-10, WS-11 |
+| 2026-12-30 | `server/ws_server.h` | `ws_server_config.token`; disconnect keeps numbers free, HELLO claims are checked (ADR-401, ADR-402, ADR-404); created-window budget per program | WS-10, WS-11, WS-24 |
+| 2026-12-30 | `client/ws_client.h` | the client keeps its last WELCOME token and presents it in every HELLO after the first | WS-9, WS-11 |
+| 2026-12-31 | `shared/ws_wire.h` | version 3; CREATE_WINDOW is answered by WINDOW_CREATED with a ticket, RESTORE_WINDOW carries it (ADR-590); SURFACE_RELEASED has only the surface, its place in the order says the rest | WS-9, WS-10, WS-11, WS-20 |
+| 2026-12-31 | `server/ws_server.h` | the callback `token` becomes `seal`; `end_frame` names its refresh and `ws_server_vsync` says which is shown (ADR-592); limits on connections (ADR-591); the server calls `send` by itself | WS-11, WS-20 to WS-24 |
+| 2026-12-31 | `client/ws_client.h` | what is remembered and restored (ADR-594); `ws_client_receive` may ask for a message again; LIST and DISPLAY answers are given whole; which refusals wait, and what their value is | WS-11, WS-20, WS-26 |
+| 2026-12-31 | `server/ws_router.h` | new: `ws_router_waiting`; `ws_router_window_gone` becomes `ws_router_windows_gone`, for all windows of a commit | WS-5, WS-10 |
+| 2026-12-31 | `server/ws_cover.h` | new: what is seen of rectangles over each other, row by row (ADR-596) | WS-3, WS-4 |
+| 2026-12-31 | `server/ws_composite.h` | `ws_composite` takes a `pause` to call while it draws; `ws_layer_draws`; opaque pixels are stored once in every case | WS-4, WS-7, WS-10 |
+| 2026-12-31 | `server/ws_scene.h` | `visible` is found by the new `ws_scene_update_visibility`, once a frame, and is exact | WS-3, WS-10 |
+| 2026-12-31 | `server/ws_server.h` | the callback `during_frame`; VISIBILITY comes with a frame; opacity 0 and shadows in the share (ADR-595); what the host must limit: mapped bytes, messages in turn | WS-20, WS-22, WS-24 |
+| 2026-12-31 | `server/ws_composite.h`, `server/ws_cover.h` | `ws_layer_cost`, what a layer takes (ADR-595); `pause` also while the drawing is planned; `ws_cover.steps` | WS-4, WS-7, WS-10 |
+| 2026-12-31 | `server/ws_scene.h` | `ws_scene_update_visibility` returns a status and changes nothing without memory; windows off screen are reported in no set order | WS-3, WS-10 |
+| 2026-12-31 | `server/ws_server.h` | the share counts what drawing takes, not points; `during_frame` may come before `begin_frame`, and everything but input is refused in it | WS-20, WS-22, WS-24 |
+| 2026-12-31 | `server/ws_screen.h`, `shared/ws_table.h` | new, used by `ws_server` and `ws_client` alone | WS-9, WS-10 |

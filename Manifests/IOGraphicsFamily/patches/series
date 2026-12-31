@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOGraphicsFamily tree takes, applied in order (ADR-610).
+
+0001-names-the-published-files-lack.patch
+0002-no-logo-on-the-boot-screen.patch
+0003-lid-needs-ioacpifamily.patch
+0004-no-type-of-the-hid-system-is-used.patch
+0005-an-acknowledgement-names-its-message.patch
+0006-a-console-without-a-pci-device.patch
+0007-a-framebuffer-in-ram-is-cached.patch
+0008-link-the-private-kernel-interface.patch

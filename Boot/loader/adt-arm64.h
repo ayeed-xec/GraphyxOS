@@ -128,4 +128,12 @@ struct adt_arm64 {
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled);
 
+// What iBoot sets aside for the text of a panic (PE_init_panicheader's comment
+// in pexpert/arm/pe_init.c gives this size).
+#define ADT_PANIC_LOG_SIZE 0x80000u
+
+// Names the memory arm64 xnu writes a panic to: /pram and
+// /chosen/embedded-panic-log-size. Returns 0, or -1 when the storage is full.
+int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base);
+
 #endif

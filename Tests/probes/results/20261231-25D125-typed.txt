@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# Two commands typed on a Mac, without Tests/probes/run.sh, and what they printed.
+# Tests/probes/foundation/linked asks the same, and more.
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+hardware.arch: arm64
+hw.model: not noted
+== typed late.c: a C program that prints the classes before and after dlopen() of Foundation
+$ clang late.c -framework CoreFoundation -lobjc
+before Foundation loaded: yes
+before string: __NSCFString NSMutableString NSString NSObject | hasPrefix: yes
+before number: __NSCFNumber NSNumber NSValue NSObject | stringValue yes
+# The lines after dlopen() were the same.
+== typed dyld_info -linked_dylibs of CoreFoundation, arm64e
+re-export  /usr/lib/libobjc.A.dylib
+upward     /System/Library/PrivateFrameworks/CoreServicesInternal.framework/Versions/A/CoreServicesInternal
+upward     /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+weak-link  /usr/lib/liboah.dylib
+           /usr/lib/libfakelink.dylib
+           /usr/lib/libicucore.A.dylib
+           /usr/lib/libSystem.B.dylib
+           /System/Library/PrivateFrameworks/SoftLinking.framework/Versions/A/SoftLinking
