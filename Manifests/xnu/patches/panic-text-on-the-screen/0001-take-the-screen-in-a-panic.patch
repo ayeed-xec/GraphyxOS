@@ -1,0 +1,110 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Once a program has the display, the kernel's text is off, and a panic
+#      stays invisible. kPEAcquireScreen turns the text on, but it allocates
+#      with Z_WAITOK and takes a lock that a stopped processor may hold. In the
+#      debugger it now does neither: the text starts on a clear screen, without
+#      the scroll-back buffers. A framebuffer driver asks for it when a panic
+#      begins (ADR-615). A serial console keeps the text, as before.
+# fate: delete when Apple's xnu gives the screen back in a panic by itself.
+--- a/osfmk/console/video_console.c
+--- a/osfmk/console/video_console.c
++++ b/osfmk/console/video_console.c
+@@ -148,6 +148,11 @@
+ static uint32_t gc_buffer_rows;
+ static uint32_t gc_buffer_size;
+ 
++/* The screen shows a panic: one processor, no allocator, no scroll-back. */
++static boolean_t gc_panicked;
++/* The text went to the serial port for as long as the screen is paused. */
++static boolean_t gc_paused_text;
++
+ 
+ LCK_GRP_DECLARE(vconsole_lck_grp, "vconsole");
+ static lck_ticket_t vcputc_lock;
+@@ -303,7 +308,7 @@
+ gc_clear_screen(unsigned int xx, unsigned int yy, int top, unsigned int bottom,
+     int which)
+ {
+-	if (!gc_buffer_size) {
++	if (!gc_buffer_size && !gc_panicked) {
+ 		return;
+ 	}
+ 
+@@ -1105,7 +1110,7 @@
+ static void
+ gc_scroll_up(int num, unsigned int top, unsigned int bottom)
+ {
+-	if (!gc_buffer_size) {
++	if (!gc_buffer_size && !gc_panicked) {
+ 		return;
+ 	}
+ 
+@@ -2779,6 +2784,38 @@
+ 	simple_unlock(&vc_progress_lock);
+ }
+ 
++/*
++ * Take the screen back for the text of a panic, whoever had it. The other
++ * processors stand still, possibly with our lock or one of the allocator's held.
++ */
++static void
++gc_panic_screen(void)
++{
++	if (gc_panicked || !gc_initialized || !vinfo.v_depth || !vinfo.v_baseaddr) {
++		return;
++	}
++	if (gc_paused_text) {
++		(void)switch_to_video_console();
++	} else if (console_is_serial()) {
++		return;
++	}
++
++	VCPUTC_LOCK_INIT();
++	vc_progress_enable = FALSE;
++	gc_buffer_columns = 0;
++	gc_buffer_rows = 0;
++	gc_buffer_size = 0;
++	gc_buffer_tab_stops = NULL;
++	gc_panicked = TRUE;
++
++	gc_reset_screen();
++	gc_ops.clear_screen(gc_x, gc_y, 0, vinfo.v_rows, 2);
++	gc_ops.show_cursor(gc_x, gc_y);
++	gc_acquired = TRUE;
++	gc_enabled = TRUE;
++	disableConsoleOutput = FALSE;
++}
++
+ static void
+ vc_initialize(__unused struct vc_info * vinfo_p)
+ {
+@@ -2942,6 +2979,10 @@
+ 		break;
+ 
+ 	case kPEAcquireScreen:
++		if (debug_mode_active()) {
++			gc_panic_screen();
++			break;
++		}
+ 		if (gc_acquired) {
+ 			break;
+ 		}
+@@ -2972,12 +3013,17 @@
+ 		break;
+ 
+ 	case kPEDisableScreen:
++		/* The caller switches to the serial console next. */
++		if (!console_is_serial()) {
++			gc_paused_text = TRUE;
++		}
+ 		if (gc_acquired) {
+ 			gc_pause( TRUE, graphics_now );
+ 		}
+ 		break;
+ 
+ 	case kPEEnableScreen:
++		gc_paused_text = FALSE;
+ 		if (gc_acquired) {
+ 			gc_pause( FALSE, graphics_now );
+ 		}
