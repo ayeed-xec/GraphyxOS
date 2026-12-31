@@ -171,6 +171,164 @@ static void test_story(void)
     CHECK_INT(dropped, 0);
 }
 
+/* ---- the end ---- */
+
+static pid_t start_job(const char *target, const char *label, const char *keys)
+{
+    char plist[512];
+    char want[128];
+
+    snprintf(plist, sizeof(plist),
+             "<plist><dict><key>Label</key><string>%s</string><key>Program</key>"
+             "<string>/bin/j</string><key>RunAtLoad</key><true/>%s</dict></plist>",
+             label, keys);
+    snprintf(want, sizeof(want), "{version:1u error:0 label:\"%s\" disabled:false}", label);
+    ASK(0, want, "op", "s", "bootstrap", "target", "s", target, "plist", "d", plist, strlen(plist));
+    return f.last_pid;
+}
+
+static bool asked(pid_t pid)
+{
+    const struct fake_child *c = fake_child_of(&f, pid);
+
+    return c != NULL && c->terminated;
+}
+
+static bool killed(pid_t pid)
+{
+    const struct fake_child *c = fake_child_of(&f, pid);
+
+    return c != NULL && c->killed;
+}
+
+/* A job of a user, two of the system and one process that is no job's: all in their order. */
+static void test_reboot(void)
+{
+    pid_t user;
+    pid_t kept;
+    pid_t plain;
+    struct fake_helper *disks;
+
+    open_world();
+    ASK(0, "{version:1u error:0}", "op", "s", "bootstrap", "target", "s", "gui/501");
+    user = start_job("gui/501", "u", "");
+    kept = start_job("system", "k", "<key>KeepAlive</key><true/>");
+    plain = start_job("system", "p", "");
+    f.strangers[f.nstrangers++] = 90001;
+
+    ASK(501, "{version:1u error:1}", "op", "s", "reboot");
+    CHECK(!rt.shutting_down);
+    begin();
+    message_add(&m, "op", "s", "reboot", "mode", "s", "halt", NULL);
+    send(0, 0);
+    expect(__LINE__, "{version:1u error:0}");
+    CHECK(!asked(user) && !asked(kept) && !asked(plain)); /* the answer goes first */
+    turn();
+    CHECK(asked(user) && !asked(kept) && !asked(plain));
+    begin();
+    message_add(&m, "op", "s", "reboot", NULL);
+    send(0, 0);
+    CHECK(strstr(last, "error:114") != NULL || strstr(last, "error:37") != NULL);
+
+    /* A service that ends while the users' jobs are asked does not come back. */
+    fake_exit_child(&f, kept, 0);
+    turn();
+    CHECK_INT(f.last_pid, plain);
+    CHECK(!asked(plain));
+    fake_exit_child(&f, user, 0);
+    turn();
+    CHECK(asked(plain));
+    CHECK_INT(f.nstrangers, 1);
+    fake_exit_child(&f, plain, 0);
+    turn();
+    CHECK_INT(f.nstrangers, 0);
+    for (int i = 0; i < 4 && fake_helper_of(&f, "launchd_unmount") == NULL; i++) {
+        runtime_turn(&rt, -1);
+    }
+    disks = fake_helper_of(&f, "launchd_unmount");
+    CHECK(disks != NULL);
+    CHECK_INT(f.machine_ends, 0);
+    if (disks != NULL) {
+        fake_helper_ends(&f, disks, 0);
+        turn();
+        turn();
+    }
+    CHECK_INT(f.machine_ends, 1);
+    CHECK(f.machine_halt && !f.machine_quick);
+    close_world();
+    CHECK_INT(fake_coalition_count(&f), 0);
+}
+
+/* Nobody ends by himself, and the disk hangs. */
+static void test_reboot_that_hangs(void)
+{
+    uint64_t begun;
+    pid_t user;
+    pid_t plain;
+
+    open_world();
+    ASK(0, "{version:1u error:0}", "op", "s", "bootstrap", "target", "s", "gui/501");
+    user = start_job("gui/501", "u", "<key>ExitTimeOut</key><integer>0</integer>");
+    plain = start_job("system", "p", "<key>ExitTimeOut</key><integer>600</integer>");
+    f.strangers[f.nstrangers++] = 90001;
+    f.strangers_stay = true;
+    begun = f.now_ms;
+    ASK(0, "{version:1u error:0}", "op", "s", "reboot");
+    while (!killed(user) && f.now_ms - begun < 100000) {
+        runtime_turn(&rt, -1);
+    }
+    CHECK_INT(f.now_ms - begun, SHUTDOWN_USERS_MS - 2000);
+    fake_exit_child(&f, user, SIGKILL);
+    turn();
+    CHECK(asked(plain) && !killed(plain));
+    while (f.machine_ends == 0 && f.now_ms - begun < 100000) {
+        runtime_turn(&rt, -1);
+    }
+    CHECK(killed(plain)); /* and it stays in the kernel */
+    CHECK_INT(f.machine_ends, 1);
+    CHECK(!f.machine_halt && f.machine_quick);
+    CHECK(f.now_ms - begun <= SHUTDOWN_TOTAL_MS);
+    f.machine_error = EPERM;
+    runtime_run(&rt, 0);
+    CHECK_INT(f.machine_ends, 3);
+    CHECK_INT(rt.shutdown.state, SHUTDOWN_STAYED);
+    close_world();
+}
+
+/* Each run has a coalition, and none is left, whatever becomes of the run. */
+static void test_coalitions(void)
+{
+    open_world();
+    ASK(0, "{version:1u error:0 label:\"j\" disabled:false}", "op", "s", "bootstrap", "target", "s",
+        "system", "plist", "d", job, sizeof(job) - 1);
+    for (int i = 0; i < 3000; i++) {
+        sent = answered = 0;
+        memset(replied, 0, 2);
+        begin();
+        message_add(&m, "op", "s", "kickstart", "target", "s", "system/j", NULL);
+        f.spawn_error = i % 5 == 1 ? EACCES : 0;
+        f.hold_set_up = i % 5 == 2;
+        f.now_ms += 20000;
+        send(0, 0);
+        turn();
+        if (i % 5 == 1) {
+            continue;
+        }
+        CHECK_INT(fake_coalition_count(&f), 1);
+        CHECK(fake_child_of(&f, f.last_pid)->coalition != 0);
+        if (i % 5 == 2) {
+            fake_fail_child(&f, f.last_pid, "exec", ENOENT);
+        }
+        else {
+            fake_exit_child(&f, f.last_pid, i % 5 == 3 ? SIGSEGV : 0);
+        }
+        turn();
+        CHECK_INT(fake_coalition_count(&f), 0);
+    }
+    f.spawn_error = 0;
+    close_world();
+}
+
 static const char *pick(const char *const *from, size_t count, uint32_t *seed)
 {
     return from[next_random(seed) % count];
@@ -182,6 +340,8 @@ static const char *const ops[] = {
     "bootstrap", "bootstrap",      "bootstrap", "bootout", "enable", "disable",  "kickstart",
     "kickstart", "kill",           "print",     "blame",   "list",   "submit",   "remove",
     "start",     "print-disabled", "stop",      "setenv",  "getenv", "unsetenv", "limit"};
+/* Once in a while, as nothing else happens after it. */
+#define REBOOT_IN 400
 static const char *const labels[] = {"a", "b", "c"};
 static const char *const extras[] = {
     "",
@@ -207,6 +367,13 @@ static void random_request(uint32_t *state)
         ((strcmp(op, "print") == 0 || strcmp(op, "bootout") == 0) && next_random(&seed) % 4 != 0);
     char target[64];
 
+    if (next_random(&seed) % REBOOT_IN == 0) {
+        begin();
+        message_add(&m, "op", "s", "reboot", NULL);
+        send(uid, 0);
+        *state = seed;
+        return;
+    }
     snprintf(target, sizeof(target), of_service ? "%s/%s" : "%s", domain, label);
     begin();
     message_add(&m, "op", "s", op, "target", "s", target, NULL);
@@ -323,6 +490,9 @@ static void test_random(uint32_t seed, bool no_memory)
 void run_whole_tests(void)
 {
     test_story();
+    test_reboot();
+    test_reboot_that_hangs();
+    test_coalitions();
     for (uint32_t seed = 1; seed <= 300; seed++) {
         test_random(seed, seed % 2 == 0);
     }
