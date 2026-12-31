@@ -335,7 +335,7 @@ boot() {
 		'^job: stopper calling reboot\(RB_HALT\)$'
 	expect_at_least "$log" \
 		'^\[N\] launchd: org\.graphyx\.bundle\.echo: exited on signal 15$' 200
-	grep -aE '^xpc-many: times: ' "$log" | sed "s/^/smoke-launchd: $arch: /"
+	echo "smoke-launchd: $arch: $(grep -aE '^xpc-many: times: ' "$log")"
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to

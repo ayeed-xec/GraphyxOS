@@ -561,7 +561,7 @@ run_tool() {
 
 job_pid() {
 	"$LC" print "$DOMAIN/$1" 2>/dev/null |
-		sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -n 1
+		grep -m 1 -E '^[[:space:]]*pid = [0-9]+$' | grep -oE '[0-9]+'
 }
 
 # service_job LABEL KEY COMMAND...: a job that owns the Mach service LABEL with one key.
