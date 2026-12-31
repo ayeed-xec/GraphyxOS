@@ -19,14 +19,27 @@
  * without running the job. On a successful exec the descriptor is still
  * close-on-exec, so launchd sees EOF and no record: the exit status launchd
  * later reaps is the job's own.
+ *
+ * An XPC service comes as a bundle and the audit token of its client
+ * ("Checks of xpcproxy"). After the standard streams xpcproxy takes on the
+ * client's groups, gid and uid as effective ids, so that the kernel opens files
+ * for it as for the client, reads the bundle, goes back to root for the audit
+ * session, and then drops root for good.
  */
 
+#include "bundle.h"
 #include "jobwire.h"
+#include "launchd.h"
 
+#include <bsm/audit.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <libproc.h>
+#include <mach/message.h>
+#include <pwd.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -36,6 +49,10 @@
 #ifndef POSIX_SPAWN_SETEXEC
 #define POSIX_SPAWN_SETEXEC 0x0040
 #endif
+
+/* The words of an audit token, as set_security_token of xnu fills them. */
+#define TOKEN_AUDIT_USER 0
+#define TOKEN_AUDIT_SESSION 6
 
 static void *proxy_alloc(void *ctx, size_t size)
 {
@@ -56,6 +73,13 @@ static void proxy_free(void *ctx, void *ptr)
 }
 
 static const struct jobwire_alloc proxy_mem = {
+    NULL,
+    proxy_alloc,
+    proxy_realloc,
+    proxy_free,
+};
+
+static const struct alloc bundle_mem = {
     NULL,
     proxy_alloc,
     proxy_realloc,
@@ -143,6 +167,35 @@ static void apply_limits(int fd, const struct jobwire_spec *spec)
     }
 }
 
+/*
+ * xnu keeps the effective gid in the first place of the list, so the list has
+ * to start with it: setgid would write over another group there.
+ */
+static void set_exact_groups(int fd, const struct jobwire_spec *spec, gid_t gid)
+{
+    gid_t groups[JOBWIRE_MAX_GROUPS + 1];
+    size_t count = 1;
+    bool seen = false;
+    size_t i;
+
+    groups[0] = gid;
+    for (i = 0; i < spec->ngroups; i++) {
+        if (!seen && spec->groups[i] == gid) {
+            seen = true;
+            continue;
+        }
+        groups[count++] = spec->groups[i];
+    }
+    if (setgroups((int)count, groups) != 0) {
+        report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
+    }
+}
+
+/*
+ * A job without InitGroups has its own group and no other. It is never given an
+ * empty list: xnu keeps the effective gid in the first place of the list and
+ * makes that place 0, the group of root, when the list is empty.
+ */
 static void apply_groups_and_user(int fd, const struct jobwire_spec *spec)
 {
     if (spec->group_set) {
@@ -150,20 +203,15 @@ static void apply_groups_and_user(int fd, const struct jobwire_spec *spec)
             report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
         }
     }
-    if (spec->user_set) {
-        if (spec->init_groups) {
-            if (spec->user_name != NULL) {
-                if (initgroups(spec->user_name, (gid_t)spec->gid) != 0) {
-                    report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
-                }
-            }
-            else if (setgroups(0, NULL) != 0) {
-                report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
-            }
-        }
-        else if (setgroups(0, NULL) != 0) {
+    if (spec->user_set && !spec->groups_set && spec->init_groups && spec->user_name != NULL) {
+        if (initgroups(spec->user_name, (gid_t)spec->gid) != 0) {
             report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
         }
+    }
+    else if (spec->user_set || spec->groups_set) {
+        set_exact_groups(fd, spec, spec->group_set ? (gid_t)spec->gid : getegid());
+    }
+    if (spec->user_set) {
         if (setuid((uid_t)spec->uid) != 0) {
             report_failure(fd, JOBWIRE_STEP_USER, errno);
         }
@@ -232,18 +280,326 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     (void)close(err_fd);
 }
 
+/* ---- XPC services ---- */
+
+static int node_open(void *ctx, int directory, const char *component, int *handle,
+                     struct bundle_node *node)
+{
+    const int root = *(const int *)ctx;
+    int flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+    struct stat st;
+    int fd;
+
+    for (;;) {
+        fd = openat(directory < 0 ? root : directory, component, flags);
+        if (fd >= 0) {
+            break;
+        }
+        if (errno == EACCES && (flags & O_EXEC) == 0) {
+            /* The right to search a directory or run a program is enough. */
+            flags |= O_EXEC;
+        }
+        else if (errno != EINTR) {
+            return errno;
+        }
+    }
+    if (fstat(fd, &st) != 0) {
+        int error = errno;
+
+        (void)close(fd);
+        return error;
+    }
+    if (S_ISLNK(st.st_mode)) {
+        (void)close(fd);
+        return ELOOP;
+    }
+    node->type = S_ISREG(st.st_mode)   ? BUNDLE_NODE_FILE
+                 : S_ISDIR(st.st_mode) ? BUNDLE_NODE_DIRECTORY
+                                       : BUNDLE_NODE_OTHER;
+    node->uid = st.st_uid;
+    node->mode = st.st_mode & 07777;
+    node->size = st.st_size > 0 ? (uint64_t)st.st_size : 0;
+    *handle = fd;
+    return 0;
+}
+
+static int node_read(void *ctx, int handle, size_t cap, unsigned char **bytes, size_t *length)
+{
+    unsigned char *buffer;
+    struct stat st;
+    size_t size;
+    size_t used = 0;
+
+    (void)ctx;
+    if (fstat(handle, &st) != 0) {
+        return errno;
+    }
+    if (!S_ISREG(st.st_mode)) {
+        return EINVAL;
+    }
+    if (st.st_size < 0 || (uint64_t)st.st_size > cap) {
+        return EFBIG;
+    }
+    size = (size_t)st.st_size + 1; /* one more shows that the file has grown */
+    buffer = malloc(size);
+    if (buffer == NULL) {
+        return ENOMEM;
+    }
+    while (used < size) {
+        ssize_t n = read(handle, buffer + used, size - used);
+
+        if (n == 0) {
+            break;
+        }
+        if (n < 0) {
+            int error = errno;
+
+            if (error == EINTR) {
+                continue;
+            }
+            free(buffer);
+            return error;
+        }
+        used += (size_t)n;
+    }
+    if (used == size) {
+        free(buffer);
+        return EBUSY;
+    }
+    *bytes = buffer;
+    *length = used;
+    return 0;
+}
+
+static void node_close(void *ctx, int handle)
+{
+    (void)ctx;
+    (void)close(handle);
+}
+
+/* The real and saved ids stay root's, so that the way back is open. */
+static void take_client_rights(int fd, const struct jobwire_spec *spec)
+{
+    set_exact_groups(fd, spec, (gid_t)spec->gid);
+    if (setegid((gid_t)spec->gid) != 0) {
+        report_failure(fd, JOBWIRE_STEP_GROUPS, errno);
+    }
+    if (seteuid((uid_t)spec->uid) != 0) {
+        report_failure(fd, JOBWIRE_STEP_USER, errno);
+    }
+}
+
+static void drop_rights(int fd, const struct jobwire_spec *spec)
+{
+    uid_t uid = (uid_t)spec->uid;
+    gid_t gid = (gid_t)spec->gid;
+
+    apply_groups_and_user(fd, spec);
+    if (getgid() != gid || getegid() != gid ||
+        (uid != 0 && gid != 0 && (setgid(0) == 0 || setegid(0) == 0))) {
+        report_failure(fd, JOBWIRE_STEP_GROUPS, EPERM);
+    }
+    if (getuid() != uid || geteuid() != uid || (uid != 0 && (setuid(0) == 0 || seteuid(0) == 0))) {
+        report_failure(fd, JOBWIRE_STEP_USER, EPERM);
+    }
+}
+
+static void read_bundle(int fd, const struct jobwire_spec *spec, struct bundle *bundle)
+{
+    char client_program[PROC_PIDPATHINFO_MAXSIZE];
+    struct bundle_request request;
+    struct bundle_files files;
+    audit_token_t token;
+    int root;
+    int error;
+
+    memcpy(&token, spec->client_token, sizeof(token));
+    errno = 0;
+    if (proc_pidpath_audittoken(&token, client_program, sizeof(client_program)) <= 0) {
+        report_failure(fd, JOBWIRE_STEP_BUNDLE, errno != 0 ? errno : ESRCH);
+    }
+    root = open("/", O_EXEC | O_DIRECTORY | O_CLOEXEC);
+    if (root < 0) {
+        report_failure(fd, JOBWIRE_STEP_BUNDLE, errno);
+    }
+    request.path = spec->bundle_path;
+    request.name = spec->service_name;
+    request.client_program = client_program;
+    files.ctx = &root;
+    files.open = node_open;
+    files.read = node_read;
+    files.close = node_close;
+
+    take_client_rights(fd, spec);
+    error = bundle_read(&bundle_mem, &files, &request, bundle, NULL);
+    if (error != 0) {
+        report_failure(fd, JOBWIRE_STEP_BUNDLE, error);
+    }
+    if (seteuid(0) != 0) {
+        report_failure(fd, JOBWIRE_STEP_USER, errno);
+    }
+    (void)close(root);
+}
+
+static int new_session(const struct jobwire_spec *spec)
+{
+    struct auditinfo_addr info;
+
+    memset(&info, 0, sizeof(info));
+    info.ai_auid = spec->client_token[TOKEN_AUDIT_USER];
+    info.ai_termid.at_type = AU_IPv4;
+    info.ai_asid = AU_ASSIGN_ASID;
+    return setaudit_addr(&info, sizeof(info)) != 0 ? errno : 0;
+}
+
+/*
+ * Through the session's port: setaudit_addr with the id of a session wants its
+ * user, terminal and flags repeated, and makes a new session under the old id
+ * when the last process has just left it.
+ */
+static int join_client_session(const struct jobwire_spec *spec)
+{
+    au_asid_t session = (au_asid_t)spec->client_token[TOKEN_AUDIT_SESSION];
+    struct auditinfo_addr own;
+    mach_port_name_t port = MACH_PORT_NULL;
+
+    if (getaudit_addr(&own, sizeof(own)) != 0) {
+        return errno;
+    }
+    if (own.ai_asid == session) {
+        return 0;
+    }
+    if (audit_session_port(session, &port) != 0) {
+        return errno;
+    }
+    errno = 0;
+    if (audit_session_join(port) != session) {
+        return errno != 0 ? errno : EINVAL;
+    }
+    return 0;
+}
+
+struct environment {
+    const char **entries; /* then NULL */
+    size_t count;
+};
+
+static void set_variable(struct environment *env, const char *entry)
+{
+    size_t n = strcspn(entry, "=") + 1;
+    size_t i;
+
+    for (i = 0; i < env->count; i++) {
+        if (strncmp(env->entries[i], entry, n) == 0) {
+            env->entries[i] = entry;
+            return;
+        }
+    }
+    env->entries[env->count++] = entry;
+}
+
+static void set_value(int fd, struct environment *env, const char *name, const char *value)
+{
+    char *entry;
+
+    if (asprintf(&entry, "%s=%s", name, value) < 0) {
+        report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
+    }
+    set_variable(env, entry);
+}
+
+/* What launchd gave, then the account, then the bundle, then the service's name. */
+static const char *const *build_environment(int fd, const struct jobwire_spec *spec,
+                                            const struct bundle *bundle)
+{
+    enum { ADDED_MAX = 5 };
+    struct environment env = {NULL, 0};
+    const struct passwd *account;
+    size_t nbase = 0;
+    size_t i;
+
+    while (spec->envp[nbase] != NULL) {
+        nbase++;
+    }
+    env.entries = calloc(nbase + ADDED_MAX + bundle->nenvp + 1, sizeof(*env.entries));
+    if (env.entries == NULL) {
+        report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
+    }
+    for (i = 0; i < nbase; i++) {
+        set_variable(&env, spec->envp[i]);
+    }
+    account = getpwuid((uid_t)spec->uid);
+    if (account != NULL) {
+        set_value(fd, &env, "HOME", account->pw_dir);
+        set_value(fd, &env, "USER", account->pw_name);
+        set_value(fd, &env, "LOGNAME", account->pw_name);
+        /* passwd(5): an empty field is the Bourne shell. */
+        set_value(fd, &env, "SHELL", account->pw_shell[0] != '\0' ? account->pw_shell : "/bin/sh");
+    }
+    endpwent();
+    for (i = 0; i < bundle->nenvp; i++) {
+        set_variable(&env, bundle->envp[i]);
+    }
+    set_value(fd, &env, "XPC_SERVICE_NAME", spec->service_name);
+    return env.entries;
+}
+
+static void __attribute__((noreturn)) run_program(int fd, const char *program,
+                                                  const char *const *argv, const char *const *envp,
+                                                  bool only_stdio)
+{
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attr;
+    short flags = POSIX_SPAWN_SETEXEC;
+    pid_t pid = 0;
+    int r = posix_spawnattr_init(&attr);
+    int i;
+
+    if (r == 0 && only_stdio) {
+        /* Whatever a library has left open does not reach the service. */
+        flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
+        r = posix_spawn_file_actions_init(&actions);
+        for (i = STDIN_FILENO; r == 0 && i <= STDERR_FILENO; i++) {
+            r = posix_spawn_file_actions_addinherit_np(&actions, i);
+        }
+    }
+    if (r == 0) {
+        r = posix_spawnattr_setflags(&attr, flags);
+    }
+    if (r == 0) {
+        r = posix_spawn(&pid, program, only_stdio ? &actions : NULL, &attr, (char *const *)argv,
+                        (char *const *)envp);
+    }
+    report_failure(fd, JOBWIRE_STEP_EXEC, r != 0 ? r : EIO);
+}
+
+static void __attribute__((noreturn)) run_service(int fd, const struct jobwire_spec *spec)
+{
+    struct bundle bundle;
+    const char *argv[2];
+    int error;
+
+    read_bundle(fd, spec, &bundle);
+    error = bundle.join_existing_session ? join_client_session(spec) : new_session(spec);
+    /* A kernel without audit has one session for everybody. */
+    if (error != 0 && error != ENOSYS) {
+        report_failure(fd, JOBWIRE_STEP_SESSION, error);
+    }
+    drop_rights(fd, spec);
+    argv[0] = bundle.program;
+    argv[1] = NULL;
+    run_program(fd, bundle.program, argv, build_environment(fd, spec, &bundle), true);
+}
+
 int main(int argc, char **argv)
 {
     unsigned char *bytes = NULL;
     size_t length = 0;
     struct jobwire_spec spec;
-    posix_spawnattr_t attr;
     int error;
     int default_stdin = -1;
     int default_stdout = -1;
     int default_stderr = -1;
-    int r;
-    pid_t pid = 0;
 
     (void)argc;
     (void)argv;
@@ -291,6 +647,9 @@ int main(int argc, char **argv)
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
         }
     }
+    else if (spec.bundle_path != NULL && chdir("/") != 0) {
+        report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
+    }
     apply_limits(JOBWIRE_FD, &spec);
     if (spec.nice_set) {
         errno = 0;
@@ -302,21 +661,9 @@ int main(int argc, char **argv)
         (void)umask((mode_t)spec.umask_value);
     }
     apply_stdio(JOBWIRE_FD, &spec, default_stdin, default_stdout, default_stderr);
+    if (spec.bundle_path != NULL) {
+        run_service(JOBWIRE_FD, &spec);
+    }
     apply_groups_and_user(JOBWIRE_FD, &spec);
-
-    r = posix_spawnattr_init(&attr);
-    if (r != 0) {
-        report_failure(JOBWIRE_FD, JOBWIRE_STEP_EXEC, r);
-    }
-    r = posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC);
-    if (r != 0) {
-        report_failure(JOBWIRE_FD, JOBWIRE_STEP_EXEC, r);
-    }
-    r = posix_spawn(&pid, spec.program, NULL, &attr, (char *const *)spec.argv,
-                    (char *const *)spec.envp);
-    if (r != 0) {
-        report_failure(JOBWIRE_FD, JOBWIRE_STEP_EXEC, r);
-    }
-    report_failure(JOBWIRE_FD, JOBWIRE_STEP_EXEC, EIO);
-    return 127;
+    run_program(JOBWIRE_FD, spec.program, spec.argv, spec.envp, false);
 }

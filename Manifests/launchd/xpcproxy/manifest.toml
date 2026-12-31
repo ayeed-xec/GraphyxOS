@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # /usr/libexec/xpcproxy: child-side job setup for /sbin/launchd
-# (Docs/spec/launchd.md, ADR-250).
+# and the checks of XPC service bundles (Docs/spec/launchd.md, ADR-250, ADR-258).
 name    = "xpcproxy"
 layer   = "server"
 license = "BSD-2-Clause"
@@ -11,7 +11,9 @@ kind    = "executable"
 source_root = "Services/launchd"
 sources = [
     "src/xpcproxy.c",
+    "src/bundle.c",
     "src/jobwire.c",
+    "src/plist.c",
 ]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
