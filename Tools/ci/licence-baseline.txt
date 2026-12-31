@@ -9,8 +9,7 @@
 # The list only gets shorter. A file that a new version of a tree brings needs a
 # reviewed line in licence-notices.txt.
 
-# Commands/adv_cmds: 11
-Commands/adv_cmds/cap_mkdb/cap_mkdb.c
+# Commands/adv_cmds: 10
 Commands/adv_cmds/locale/locale.cc
 Commands/adv_cmds/ps/tasks.c
 Commands/adv_cmds/ps/tests/33386332_test.sh

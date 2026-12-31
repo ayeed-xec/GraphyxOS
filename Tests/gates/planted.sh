@@ -785,6 +785,7 @@ test_licence_notice_gate() {
 	for wording in ' * Apple Confidential' ' * CONFIDENTIAL\n' \
 		' * this is an unpublished\n * work of Somebody' ' * PROPRIETARY information' \
 		' * SUBJECT\n * TO THE TERMS OF THE SIGNED "X' ' * should not be used\n   for commercial purposes' \
+		' * only in accordance with\n * the terms of the agreement with Arm' \
 		' * The NEXTSTEP Software License Agreement specifies the terms\n * and conditions for redistribution.'; do
 		n=$((n + 1))
 		p=$(copy_of "$d" "notice-wording-$n")
