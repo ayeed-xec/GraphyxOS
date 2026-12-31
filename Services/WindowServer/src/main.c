@@ -14,6 +14,7 @@
 #include "epoch.h"
 #include "seal.h"
 #include "ws_port_displays.h"
+#include "ws_scene.h"
 
 #define SERVICE "org.graphyx.windowserver"
 #define DIRECTORY "/private/var/run/windowserver"
@@ -60,8 +61,8 @@ int main(int count, char **arguments)
     struct ws_port_server *server = ws_port_server_create(&config, &host);
     if (server == NULL || !ws_port_displays_start(displays, server))
         give_up("no memory");
-    fprintf(stderr, "WindowServer: epoch %u, %zu displays\n", epoch.number,
-            ws_port_displays_count(displays));
+    fprintf(stderr, "WindowServer: epoch %u, displays: %zu, with buffers to swap: %zu\n",
+            epoch.number, ws_port_displays_count(displays), ws_port_displays_swapped(displays));
     for (;;) {
         ws_port_server_turn(server, true);
         ws_port_displays_settle(displays);

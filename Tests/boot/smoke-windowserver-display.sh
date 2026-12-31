@@ -39,6 +39,18 @@ LOOK=$(mktemp -d "$BUILD/look.XXXXXX")/look
 clang -std=gnu11 -O2 -Wall -Wextra -Werror -fuse-ld=lld \
 	-I "$ROOT/Kernel/xnu/osfmk/console" -o "$LOOK" "$ROOT/Tests/boot/display/look.c"
 
+# servers LOG: every server that came up had the display, and the driver's buffers to swap.
+servers() {
+	local line count=0
+	while IFS= read -r line; do
+		[[ $line == *"WindowServer: epoch "* ]] || continue
+		[[ $line == *"displays: 1, with buffers to swap: 1"* ]] || return 1
+		count=$((count + 1))
+	done < <(tr -d '\000\r' <"$1")
+	echo "smoke-windowserver-display: $count servers had the display"
+	[[ $count -gt 1 ]]
+}
+
 # boot ARCH PLAN: one machine, looked at while it runs.
 boot() {
 	local arch=$1 plan=$2 collection run timeout args device from file image=windowserver.img status=0 runner looker
@@ -91,6 +103,8 @@ boot() {
 	[[ $status = 0 ]] || tail -n 3 "$BUILD/$name.txt" >&2
 	[[ $status = 0 ]] ||
 		fail "$arch: $plan: the screen is not what it must be ($BUILD/$name/serial.log)"
+	[[ $plan != service ]] || servers "$BUILD/$name/serial.log" ||
+		fail "$arch: a server did not get the display and its buffers ($BUILD/$name/serial.log)"
 	echo "smoke-windowserver-display: $arch: $plan: ok"
 }
 

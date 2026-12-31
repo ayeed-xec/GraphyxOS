@@ -98,13 +98,22 @@ static kern_return_t attribute(const struct ws_device *device, uint64_t which)
     return call(device->server, GET_ATTRIBUTE, &which, 1, NULL, 0, &value);
 }
 
+// Both connections there are for one process. That of a server that died just now is still being
+// ended when the next one starts, and the driver is busy until it is.
 static mach_port_t connection_open(io_object_t service, uint32_t type)
 {
-    kern_return_t result = KERN_FAILURE;
-    mach_port_t connection = MACH_PORT_NULL;
-    kern_return_t kr = io_service_open_extended(service, mach_task_self(), type, NDR_record, NULL,
-                                                0, &result, &connection);
-    return kr == KERN_SUCCESS && result == KERN_SUCCESS ? connection : MACH_PORT_NULL;
+    kern_return_t result = kIOReturnExclusiveAccess;
+    for (int tries = 0; tries < 3 && result == kIOReturnExclusiveAccess; tries++) {
+        mach_port_t connection = MACH_PORT_NULL;
+        if (tries > 0)
+            io_service_wait_quiet(service, (mach_timespec_t){.tv_sec = 1});
+        if (io_service_open_extended(service, mach_task_self(), type, NDR_record, NULL, 0, &result,
+                                     &connection) != KERN_SUCCESS)
+            break;
+        if (result == KERN_SUCCESS)
+            return connection;
+    }
+    return MACH_PORT_NULL;
 }
 
 static void connection_close(mach_port_t connection)

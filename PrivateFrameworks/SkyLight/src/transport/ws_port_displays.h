@@ -32,5 +32,7 @@ bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t displ
                                uint32_t height);
 
 size_t ws_port_displays_count(const struct ws_port_displays *displays); // that are on
+// Those of them whose driver swaps buffers. The others get a copy of each frame.
+size_t ws_port_displays_swapped(const struct ws_port_displays *displays);
 
 #endif

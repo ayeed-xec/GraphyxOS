@@ -28,7 +28,8 @@
 #define SERVER_USER 88
 #define USER 1001
 
-static int to_root, from_root; // the programs' ends of two pipes
+// The programs' ends of two pipes, as this program is given them when it runs as the programs.
+enum { TO_ROOT = 3, FROM_ROOT = 4 };
 
 // ---- the programs ----
 
@@ -42,8 +43,8 @@ static mach_port_t look_up(void)
 static void server_kill(void)
 {
     char answer = 0;
-    CHECK(write(to_root, "k", 1) == 1);
-    CHECK(read(from_root, &answer, 1) == 1 && answer == 'k');
+    CHECK(write(TO_ROOT, "k", 1) == 1);
+    CHECK(read(FROM_ROOT, &answer, 1) == 1 && answer == 'k');
 }
 
 static int programs_play(void)
@@ -66,20 +67,25 @@ static int programs_play(void)
            (unsigned long long)(ws_port_now() - start) / 1000000);
     scene_look(1, screen, 2);
 
-    // Under load: both programs draw all the time.
-    for (uint32_t i = 0; i < 40; i++) {
+    // Under load: both programs draw all the time. Three of four servers are killed with frames of
+    // theirs on the way, and the fourth as soon as it is there, perhaps before it is one.
+    for (uint32_t i = 0; i < 80; i++) {
         scene_small.x = 101 + (int32_t)(i * 7 % 90);
         scene_paint(0, 10 + i, screen);
         scene_paint(1, 60 + i, scene_small);
-        if (i % 5 == 4)
+        if (i % 20 == 19)
             server_kill();
+        if (i % 5 == 4) {
+            UNTIL(all_ready());
+            server_kill();
+        }
         else
             scene_stay(i % 7 * 9);
     }
     scene_paint(0, 1, screen);
     scene_paint(1, 3, scene_small);
     UNTIL(all_ready() && all_ended());
-    CHECK(P[0].restores >= 3 && P[1].restores >= 3);
+    CHECK(P[0].restores >= 18 && P[1].restores >= 18);
     scene_look(1, screen, 3);
     programs_stop();
     return failures != 0;
@@ -143,8 +149,14 @@ static void run(const char *const *arguments)
           waitpid(child, &status, 0) == child && status == 0);
 }
 
-int main(void)
+int main(int count, char **arguments)
 {
+    (void)arguments;
+    if (count > 1) {
+        const int status = programs_play();
+        fflush(stdout);
+        return status;
+    }
     static const char *const mount[] = {"/sbin/mount_tmpfs", "/private/var/run", NULL};
     struct file first, last;
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -159,19 +171,26 @@ int main(void)
     CHECK(file_read(&first) && first.words[2] == 1);
 
     int out[2], in[2];
+    const int spare[2] = {open("/dev/null", O_RDONLY), open("/dev/null", O_RDONLY)}; // 3 and 4
     CHECK(pipe(out) == 0 && pipe(in) == 0);
-    fflush(stdout);
-    pid_t programs = fork();
-    if (programs == 0) {
-        checks = failures = 0;
-        close(out[0]);
-        close(in[1]);
-        to_root = out[1];
-        from_root = in[0];
-        int status = programs_play();
-        fflush(stdout);
-        _exit(status);
+    close(spare[0]);
+    close(spare[1]);
+    // A program of its own, as launchd's port is not a child's before it has one.
+    extern char **environ;
+    char *const programs_arguments[] = {"/bin/windows", "programs", NULL};
+    posix_spawn_file_actions_t files;
+    pid_t programs = 0;
+    CHECK(out[1] > FROM_ROOT && in[0] > FROM_ROOT);
+    CHECK(posix_spawn_file_actions_init(&files) == 0 &&
+          posix_spawn_file_actions_adddup2(&files, out[1], TO_ROOT) == 0 &&
+          posix_spawn_file_actions_adddup2(&files, in[0], FROM_ROOT) == 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK(posix_spawn_file_actions_addclose(&files, out[i]) == 0);
+        CHECK(posix_spawn_file_actions_addclose(&files, in[i]) == 0);
     }
+    CHECK(posix_spawn(&programs, programs_arguments[0], &files, NULL, programs_arguments,
+                      environ) == 0);
+    posix_spawn_file_actions_destroy(&files);
     close(out[1]);
     close(in[0]);
     uint32_t kills = 0;
@@ -186,7 +205,7 @@ int main(void)
     CHECK(waitpid(programs, &status, 0) == programs && status == 0);
     // Each server took an epoch of its own, some perhaps died before that, and the key is the same.
     CHECK(file_read(&last) && memcmp(last.key, first.key, sizeof last.key) == 0);
-    CHECK(last.words[2] > 1 && last.words[2] <= 1 + kills);
+    CHECK(last.words[2] >= 18 && last.words[2] <= 1 + kills);
     printf("display: %u servers were killed, and the last has epoch %u\n", kills, last.words[2]);
     printf("display: %lu checks, %lu failed\n", checks, failures);
     printf("display: done\n");

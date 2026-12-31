@@ -398,3 +398,11 @@ size_t ws_port_displays_count(const struct ws_port_displays *displays)
         on += displays->screens[i]->picture.count != 0;
     return on;
 }
+
+size_t ws_port_displays_swapped(const struct ws_port_displays *displays)
+{
+    size_t swapped = 0;
+    for (size_t i = 0; i < displays->count; i++)
+        swapped += displays->screens[i]->picture.count > 1;
+    return swapped;
+}

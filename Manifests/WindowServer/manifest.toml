@@ -47,6 +47,11 @@ tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypes.h", "$out"]
 
 [[generate]]
+outputs = ["IOKit/graphics/IOGraphicsTypesPrivate.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/IOKit/graphics/IOGraphicsTypesPrivate.h", "$out"]
+
+[[generate]]
 outputs = ["IOFramebufferSwap.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebufferSwap.h", "$out"]
@@ -57,10 +62,10 @@ tool    = "forge"
 argv    = ["stage", "$tree/Services/WindowServer/launchd/org.graphyx.windowserver.plist", "$out"]
 
 [flags.x86_64-graphyx]
-cflags = ["-DIOKIT=1"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DIOKIT=1"]
 
 [flags.arm64-graphyx]
-cflags = ["-DIOKIT=1"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DIOKIT=1"]
 
 [deps]
 internal = [
@@ -73,5 +78,6 @@ internal = [
     "libpthread-headers",
     "libsyscall-headers",
     "libmalloc-headers",
+    "libsystem_m-headers",
     "libSystem",
 ]
