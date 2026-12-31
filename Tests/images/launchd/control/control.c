@@ -32,6 +32,7 @@
 #define AGENT_PORT "org.graphyx.agent.port"
 #define AGENTS "/System/Library/LaunchAgents/"
 #define SYSTEM_NAME "com.graphyx.mach.echo"
+#define LOUD_DIRECTORY "/private/var/db/loud"
 #define DISABLED "/private/var/db/com.apple.xpc.launchd/disabled.1001.plist"
 
 /* What launchctl exits with: launchd's number (Docs/spec/launchd.md). */
@@ -175,6 +176,24 @@ static void run_report(const char *name)
 
 /* ---- every command ---- */
 
+/*
+ * dyld makes this file when a program starts with the job's variables. The first one that
+ * does is the job's, as its user: xpcproxy runs as root before it, and must not have them.
+ */
+static void test_loud(void)
+{
+    struct stat st;
+
+    check(mkdir(LOUD_DIRECTORY, 0777) == 0 && chmod(LOUD_DIRECTORY, 0777) == 0,
+          "cannot make " LOUD_DIRECTORY);
+    expect(0, 0, "kickstart " GUI "/" AGENT ".loud", NULL);
+    wait_marker("loud");
+    check(stat(LOUD_DIRECTORY "/log", &st) == 0, "dyld made no file");
+    check(st.st_uid == USER, "the variables of a user's job reached a program of uid %u",
+          (unsigned)st.st_uid);
+    say("the variables of a user's job reach no program of root");
+}
+
 static void test_state(void)
 {
     char *mount[] = {"mount_tmpfs", "/private/var/db", NULL};
@@ -236,6 +255,7 @@ static void test_commands(void)
     expect(0, NO_SERVICE, "kickstart " GUI "/org.graphyx.nobody", NULL);
 
     test_state();
+    test_loud();
     expect(0, SERVICE_DISABLED, "kickstart " GUI "/" AGENT, NULL);
     expect(USER, 0, "print-disabled user/1001", "\"" AGENT "\" => disabled");
     expect(USER, 0, "enable user/1001/" AGENT, NULL);

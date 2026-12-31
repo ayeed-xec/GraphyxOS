@@ -109,6 +109,7 @@ Tests/images/launchd/plists/org.graphyx.baduser.plist
 Tests/images/launchd/plists/org.graphyx.control.plist
 Tests/images/launchd/agents/org.graphyx.agent.plist
 Tests/images/launchd/agents/org.graphyx.agent.background.plist
+Tests/images/launchd/agents/org.graphyx.agent.loud.plist
 Tests/images/launchd/plists/org.graphyx.init.plist
 Tests/images/launchd/plists/org.graphyx.job.plist
 Tests/images/launchd/plists/org.graphyx.mach-bad.plist
