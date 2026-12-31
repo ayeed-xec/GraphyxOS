@@ -629,7 +629,7 @@ Not asked yet: a bundle that its group can write, unknown values of `RunLoopType
 
 ## Domains and `launchctl` (L3)
 
-This section is the design of L3 (ADR-410 to ADR-417). What the public man pages
+This section is the design of L3 (ADR-410 to ADR-416). What the public man pages
 `launchctl(1)` and `launchd.plist(5)` do not settle is marked `pending-probe` below.
 
 ### Domains (ADR-410)
@@ -658,18 +658,25 @@ parents up to `system`. `BOOTSTRAP_PRIVILEGED_SERVER` looks in `system` alone an
 only jobs of root there, so no other domain can stand in for a system name.
 `bootstrap_parent` gives the parent's port to root and `BOOTSTRAP_NOT_PRIVILEGED` to
 everybody else. `switch_session` gives root the port of `user/<uid>`, which it makes when
-it is missing; anybody else gets `BOOTSTRAP_NOT_PRIVILEGED`.
+it is missing; anybody else gets `BOOTSTRAP_NOT_PRIVILEGED`. The uid is the caller's audit
+user, which `login(1)` sets before it gives up root, and without one its real uid.
 
 A label is 1 to 255 printable ASCII characters without `/`. A job with another one is refused
 when it is loaded, because no target could name it.
 
 Jobs of `user/<uid>` and `gui/<uid>` run with that uid, the account's group and its
-groups. `UserName`, `GroupName`, `RootDirectory` and `HardResourceLimits` are for the
-system domain: in another they are ignored with a log line.
+groups (ADR-416). `UserName`, `GroupName`, `RootDirectory`, `HardResourceLimits` and a
+`Nice` below 0 are for the system domain: in another they are ignored with a log line. `HOME`,
+`USER`, `LOGNAME` and `SHELL` come from the account unless the domain or the job sets them. A
+uid without an account cannot run a job: its set-up fails at `user`.
+
+An XPC service of `pid/<pid>` gets the bootstrap port of the domain that its client's port
+belonged to.
 
 Ending a domain ends its children first, then its services like `bootout` of each. The
 domain is refused to new requests from the start of its end; its name is free again when
-its last service has been reaped.
+its last service has been reaped, and until then making it is `EBUSY`. `system` does not end
+(`ENOTSUP`).
 
 ### Which jobs a domain takes (ADR-411)
 
@@ -709,7 +716,7 @@ of a reply is out of line, as libxpc expects.
 | request | 1 MB and 64 KB for the frame, 16 levels, 8192 values | `EMSGSIZE`; a message that is over the whole limit is dropped by the kernel, with its reply right |
 | reply | 1 MB | `truncated` is true and the list ends at a whole entry |
 | requests in one turn of the loop | 16 | the next turn |
-| requests that wait for an event | 256, 16 for one uid but root | `EAGAIN` |
+| requests that wait for an event | 256, 16 for one uid but root, and 32 places that only root takes | `EAGAIN` |
 
 Rights and memory in a request that launchd does not expect are destroyed. Every request
 has `version` (uint64, 1), `op` (string) and, but for a few, `target` (string). An unknown
@@ -720,7 +727,7 @@ success, else a number that `launchctl error` explains) and, when there is more 
 
 | `op` | Further keys of the request | Further keys of the reply |
 | --- | --- | --- |
-| `bootstrap` | `plist` (data) for a service, none for a domain | `label`, `disabled` (bool) |
+| `bootstrap` | `plist` (data) for a service, none for a domain; `force` (bool) | `label`, `disabled` (bool) |
 | `bootout` | none | none; answered when the process is gone |
 | `enable`, `disable` | none | `saved` (bool) |
 | `kickstart` | `kill` (bool) | `pid`; answered when the process runs |
@@ -734,6 +741,18 @@ success, else a number that `launchctl error` explains) and, when there is more 
 | `submit` | `plist` (data) | `label` |
 | `remove`, `start`, `stop` | `label` (string) | none |
 | `reboot` | `mode` (string) | none: `ENOTSUP` until L5 |
+
+`bootstrap` with a `plist` needs no `target`: without one the job goes into the domain that a
+short target means. `force` is `launchctl load -F`: the job may start although its property
+list or the saved word disables it, until it is loaded again; the saved word does not change.
+A job whose names find no memory is not loaded.
+
+Numbers that are not in the tables: `EALREADY` for a domain that exists and for the start of a
+`LaunchOnlyOnce` job that has run; `ENOSPC` for too many domains or services; `ESHUTDOWN` while
+launchd shuts down; `ESRCH` for `stop` and `kill` of a job without a process; `ENOENT` for a
+variable that is not set; `ECANCELED` for who waits when somebody else stops or disables the
+job; `EPROTO` for a body that is not what its header says. A header that cannot be read gets no
+answer: its reply right is destroyed.
 
 `print` describes the state in one turn of the loop, so it is one consistent picture. A
 service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
@@ -762,6 +781,13 @@ Rights are checked before anything is looked up, and `EPERM` for a domain of ano
 comes whether it exists or not. So `pid/<pid>` is for root alone: who owns it is known only after
 a look-up. Nothing is protected from root.
 
+### Limits (ADR-415)
+
+`launchctl limit` sets what the jobs that start from now on get when their property list does
+not say a limit: `xpcproxy` applies it. launchd's own limits never change. A soft limit above
+the hard one is `EINVAL`, one number stands for both, and no limit is -1. `limit` without a
+number says what a new job would get.
+
 ### Enabled and disabled (ADR-414)
 
 `enable` and `disable` set an override for a label in `system`, `user/<uid>` or
@@ -770,7 +796,8 @@ exists without the service, and lasts. `disable` does not stop a running job.
 
 The file is `/private/var/db/com.apple.xpc.launchd/disabled.plist`, and `disabled.<uid>.plist`
 for a user: a dictionary of label to boolean, mode 0644, owner root. A set has at most 4096
-labels.
+labels and its file at most 1 MB, which about 3650 labels of the greatest length fill; more is
+`ENOSPC`.
 
 launchd never waits for a disk. It keeps the sets in memory, and `/usr/libexec/launchd_state`,
 a program of its own that launchd starts for each change, writes the file: a new file beside it,
@@ -780,17 +807,27 @@ change, with `saved` false and the reason when it failed, for example on a read-
 `launchctl` then says that the setting will be lost at the next restart. After a failure the
 next change writes the whole set again.
 
+The program has 20 s. Then it is killed and who waits hears `ETIMEDOUT`. A process that waits
+for a broken disk can outlive that signal and still change its file, so until it is reaped no
+other one starts, and every request that needs the disk fails at once.
+
+`launchd_state read <name>` and `launchd_state write <name> [aside]` take a name without a
+path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
+input is never written. The new file is `<name>.new-<16 hex digits>`.
+
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
 user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
 root's or writable by others is reported in the log, renamed to `<name>.damaged` with the next
-write and counts as empty; launchd starts all the same.
+write and counts as empty; launchd starts all the same. Known limit: when the write that
+renames it fails only in its last `fsync` of the directory, the next write renames our own new
+file to the same name, and the damaged one is lost.
 
 ### Answers that wait
 
 `bootout` and `remove` answer when the process has been reaped, `kickstart` when the program
 runs or could not be started, `enable` and `disable` when the state is written. Such a request
 is a record on the service it waits for, with the reply right and a deadline: the service's
-`ExitTimeOut` and 5 s, or 30 s. At the deadline the answer is `EINPROGRESS`. When the service
+`ExitTimeOut` (10 minutes at most) and 5 s, or 30 s. At the deadline the answer is `EINPROGRESS`. When the service
 goes, everything that waits for it is answered. No command says that it did what it did not do.
 
 ### `launchctl`
@@ -801,6 +838,13 @@ other one of the man page ends with "not supported" and status 1, never with sil
 targets of the older commands (`load`, `unload`, `start`, `stop`, `list`, `submit`, `remove`,
 `setenv`, `getenv`, `unsetenv`) mean the caller's domain: `system` for root, else the domain of
 the bootstrap port.
+
+The exit status is 0, launchd's number when it is 1 to 255, else 1; bad usage is 64. A
+property list has to belong to root or to who runs `launchctl`, and neither its group nor
+others may write it. Root does not follow a link in the last component of a path, so that a
+user cannot put another file in its place. `load` and `bootstrap` say when a job is
+disabled, and with a file by name that is status 119. A list that was cut, and a setting that
+was not saved, are said on standard error with status 1.
 
 ### Files
 

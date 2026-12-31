@@ -8382,3 +8382,16 @@ answer to the command waits for its result, so `launchctl` can say whether the s
 
 *Alternatives.* A thread in launchd breaks the rule of one loop without locks. Writing without
 `fsync` loses the setting in a power cut after the command reported success.
+
+### ADR-415 — `launchctl limit` never changes launchd's own limits
+
+**Accepted.** The numbers are kept for the jobs that start later, and `xpcproxy` applies them. A low
+limit of open files or processes on launchd itself would stop process 1 from starting anything,
+and nothing could raise a hard limit again but root's rights in that same process.
+
+### ADR-416 — A user's job takes on its account before any path is opened
+
+**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the limits,
+then the account's groups, gid and uid, and only then opens the files, the directory and the program
+that the property list names. The kernel then checks every path for the user. Opening first would let
+a user read or create files as root through a link.
