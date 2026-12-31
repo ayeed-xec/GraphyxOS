@@ -10,6 +10,8 @@
  */
 
 #include "launchd.h"
+
+#include "hash.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -35,7 +37,7 @@ void domain_init_system(struct domain *domain)
 
 struct service *domain_find(struct domain *domain, const char *label)
 {
-    struct map_node *node = map_first(&domain->labels, map_hash_string(0, label));
+    struct map_node *node = map_first(&domain->labels, hash_string(0, label));
 
     while (node != NULL) {
         struct service *s = MAP_ENTRY(node, struct service, by_label);
@@ -61,7 +63,7 @@ void domain_add(struct domain *domain, const struct alloc *mem, struct service *
     domain->last = service;
     service->domain = domain;
     domain->count++;
-    map_insert(&domain->labels, mem, &service->by_label, map_hash_string(0, service->def.label));
+    map_insert(&domain->labels, mem, &service->by_label, hash_string(0, service->def.label));
 }
 
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service)

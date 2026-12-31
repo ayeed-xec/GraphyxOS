@@ -29,10 +29,11 @@ enum start {
     START_NOTHING,
     START_OLD,
     START_LEFTOVERS,
-    START_DAMAGED,        /* the old file is to be set aside */
-    START_DAMAGED_TWICE,  /* and there is one from another time */
-    START_DAMAGED_LINKED, /* and an earlier try has linked it already */
-    START_NO_LINKS,       /* and the file system has no links */
+    START_DAMAGED,           /* the old file is to be set aside */
+    START_DAMAGED_TWICE,     /* and there is one from another time */
+    START_DAMAGED_LINKED,    /* and an earlier try has linked it already */
+    START_DAMAGED_DIRECTORY, /* and its second name is that of a directory */
+    START_NO_LINKS,          /* and the file system has no links */
     STARTS,
 };
 
@@ -64,6 +65,9 @@ static void start_disk(struct disk *disk, enum start start, bool no_medium)
     }
     if (start == START_DAMAGED_TWICE) {
         disk_put(disk, DAMAGED, S_IFREG | 0644, older_text);
+    }
+    if (start == START_DAMAGED_DIRECTORY) {
+        disk_put(disk, DAMAGED, S_IFDIR | 0755, "with something in it");
     }
     if (start == START_DAMAGED_LINKED) {
         for (size_t i = 0; i < DISK_NAMES; i++) {
@@ -132,6 +136,8 @@ static int write_text(struct disk *disk, const char *text, bool set_aside)
 static void check_state(struct disk *disk, enum start start, bool saved)
 {
     enum content content = read_name(disk, NAME);
+    bool renamed =
+        (disk->failed_kinds & (1u << CALL_LINK | 1u << CALL_RENAME | 1u << CALL_RANDOM)) != 0;
 
     if (saved) {
         CHECK_INT(content, NEW);
@@ -143,10 +149,15 @@ static void check_state(struct disk *disk, enum start start, bool saved)
         CHECK(content == OLD || content == NEW);
     }
     else if (content != NEW) {
-        /* The damaged one is there; it can have two names now, and is refused then. */
-        CHECK(peek(disk, NAME) == OLD || (start == START_NO_LINKS && content == MISSING));
+        /* The damaged one is there, or it was renamed when a link was not to be had. */
+        CHECK(content == OLD || (content == MISSING && (start == START_NO_LINKS || renamed)));
     }
-    if (aside(start) && peek(disk, NAME) != OLD) {
+    if (start == START_NO_LINKS && (disk->failed_kinds & 1u << CALL_RENAME) != 0) {
+        return; /* the only way to keep it did not work */
+    }
+    /* A rename loses the file only on this disk, which keeps one name and not the other. */
+    if (aside(start) && peek(disk, NAME) != OLD &&
+        !(renamed && !disk->ordered && content == MISSING)) {
         CHECK_INT(peek(disk, DAMAGED), OLD);
     }
 }
@@ -344,8 +355,9 @@ static void test_refusals(void)
     node->mode = S_IFLNK | 0755;
     CHECK_INT(read_error(&disk, NAME, CAP), EPERM);
     node->mode = S_IFREG | 0644;
+    /* Anybody can make a link. */
     node->counted = 2;
-    CHECK_INT(read_error(&disk, NAME, CAP), EPERM);
+    CHECK_INT(read_name(&disk, NAME), OLD);
     node->counted = 0;
 
     /* A directory that others can write in, or of somebody else. */
@@ -376,6 +388,53 @@ static void test_refusals(void)
     name[256 - 21] = '\0';
     CHECK_INT(read_error(&disk, name, CAP), EINVAL);
     CHECK_INT(disk.bad_calls, 0);
+}
+
+/* Whatever has the second name, and whatever the damaged file is, the write is made. */
+static void test_second_name(void)
+{
+    static const mode_t types[] = {S_IFREG, S_IFLNK, S_IFIFO, S_IFDIR};
+    static struct disk disk;
+    const size_t ntypes = sizeof(types) / sizeof(types[0]);
+
+    for (size_t i = 0; i < ntypes * ntypes * 3; i++) {
+        mode_t old = types[i % ntypes];
+        mode_t second = types[i / ntypes % ntypes];
+        const char *held = i / (ntypes * ntypes) == 0 ? "" : "kept";
+        bool moves = second == S_IFDIR ? old != S_IFDIR || held[0] != '\0' : old == S_IFDIR;
+        int before;
+        int node;
+
+        disk_init(&disk);
+        disk.no_links = i / (ntypes * ntypes) == 2;
+        node = disk_put(&disk, NAME, old | 0644, old_text);
+        before = disk_put(&disk, DAMAGED, second | 0755, held);
+        CHECK_INT(write_text(&disk, new_text, true), 0);
+        CHECK_INT(read_name(&disk, NAME), NEW);
+        CHECK_INT(disk_find(&disk, DAMAGED), node);
+        /* No directory is lost. */
+        CHECK_INT(disk_count(&disk, DAMAGED "-"), moves);
+        CHECK(!moves || disk.nodes[before].size == strlen(held));
+        CHECK_INT(disk_count(&disk, NEW_PART), 0);
+        CHECK_INT(disk.bad_calls, 0);
+    }
+
+    /* Nothing can have the second name: the write counts more. */
+    start_disk(&disk, START_DAMAGED_DIRECTORY, false);
+    disk.busy = DAMAGED;
+    CHECK_INT(write_text(&disk, new_text, true), 0);
+    CHECK_INT(read_name(&disk, NAME), NEW);
+    CHECK_INT(disk_count(&disk, NEW_PART), 0);
+
+    /* No room for one more name in the directory. */
+    start_disk(&disk, START_DAMAGED_TWICE, false);
+    disk.kinds = 1u << CALL_LINK;
+    disk.fail_at = 1;
+    disk.sticky = true;
+    disk.error = ENOSPC;
+    CHECK_INT(write_text(&disk, new_text, true), 0);
+    CHECK_INT(read_name(&disk, NAME), NEW);
+    CHECK_INT(peek(&disk, DAMAGED), OLD);
 }
 
 /* Writes that never get to clean up must not fill the directory. */
@@ -419,6 +478,7 @@ void run_file_tests(void)
     test_write_faults();
     test_read_faults();
     test_refusals();
+    test_second_name();
     test_leftovers();
     printf("state_file: %lu disks after a power cut\n", cuts);
     free(record);

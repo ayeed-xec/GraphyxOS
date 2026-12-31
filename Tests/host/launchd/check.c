@@ -526,6 +526,8 @@ void run_plist_tests(void)
 
 int main(void)
 {
+    run_hash_tests();
+    run_log_tests();
     run_map_tests();
     run_plist_tests();
     run_definition_tests();

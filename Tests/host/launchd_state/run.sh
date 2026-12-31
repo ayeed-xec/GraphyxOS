@@ -16,7 +16,7 @@ dir=$(mktemp -d "$root/.scratch/launchd_state/run.XXXXXX")
 cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
-set_files=("$src/overrides.c" "$src/map.c" "$src/plist.c" "$src/log.c" "$src/target.c"
+set_files=("$src/overrides.c" "$src/map.c" "$src/hash.c" "$src/plist.c" "$src/log.c" "$src/target.c"
 	"$here/overrides_check.c")
 files=("${set_files[@]}" "$src/state_file.c" "$here/main.c" "$here/disk.c" "$here/file_check.c"
 	"$here/program_check.c")

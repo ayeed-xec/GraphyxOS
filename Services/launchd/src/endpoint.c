@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "endpoint.h"
+#include "hash.h"
 
 struct endpoint_domain {
     const struct platform *p;
@@ -193,7 +194,7 @@ static void insert_endpoint(struct endpoint_domain *d, struct endpoint *ep,
         ep->owner_next->owner_link = &ep->owner_next;
     }
     owner->endpoints = ep;
-    map_insert(&d->names, &d->mem, &ep->by_name, map_hash_string(owner->scope, ep->name));
+    map_insert(&d->names, &d->mem, &ep->by_name, hash_string(owner->scope, ep->name));
     d->count++;
 }
 
@@ -282,7 +283,7 @@ struct endpoint *endpoint_find_in(struct endpoint_domain *d, uint64_t scope, con
     if (d == NULL || !valid_name(name)) {
         return NULL;
     }
-    for (node = map_first(&d->names, map_hash_string(scope, name)); node != NULL;
+    for (node = map_first(&d->names, hash_string(scope, name)); node != NULL;
          node = map_next(node)) {
         struct endpoint *ep = MAP_ENTRY(node, struct endpoint, by_name);
 

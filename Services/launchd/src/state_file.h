@@ -21,12 +21,16 @@ struct state_files; /* openat, fstat, read, write, fsync, renameat, unlinkat: st
 
 /*
  * directory is an open directory, name one component. The file must be a regular one of
- * root with one link, that group and others cannot write, of at most cap bytes: else
- * EPERM or EFBIG. *bytes is from malloc.
+ * root that group and others cannot write, of at most cap bytes: else EPERM or EFBIG.
+ * *bytes is from malloc.
  */
 int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
                     unsigned char **bytes, size_t *length);
-/* set_aside: the old file is kept as "<name>.damaged". Returns 0 when it will survive. */
+/*
+ * Returns 0 when the new file will survive. set_aside: the old file, whatever it is, is
+ * kept as "<name>.damaged" if there is a way, and the write does not fail for want of one.
+ * What is in the way there and cannot be replaced becomes "<name>.damaged-<16 hex digits>".
+ */
 int state_file_write(const struct state_files *files, int directory, const char *name,
                      const unsigned char *bytes, size_t length, bool set_aside);
 

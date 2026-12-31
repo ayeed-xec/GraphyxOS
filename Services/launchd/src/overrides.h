@@ -36,14 +36,22 @@ struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t o
 void overrides_destroy(struct overrides *set);
 
 /*
- * The bytes of the file, or error (ENOENT: there is none). Logs a damaged one, which
- * is empty and is to be set aside by the next write: EPERM and EFBIG say that it is one.
+ * The bytes of the file, or error (ENOENT: there is none). A damaged one is empty and is to be
+ * set aside by the next write, as is one with entries that are of no use: EPERM and EFBIG say
+ * that it is one. All that keeps a label of the file from counting is logged as an error.
  * After any other error the file is still to be read: until then there is no write, and
  * the waiters hear the error. A label set before this counts more than the file.
  */
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
                       size_t length, int error);
 bool overrides_were_read(const struct overrides *set);
+/*
+ * Why labels of the file do not count, a static text such as "it is too large", or NULL
+ * when all of them do. *error is the errno value when it could not be read, else 0. A file
+ * that was read in the end is no problem any more; a damaged one is until launchd ends, as
+ * nothing brings its labels back.
+ */
+const char *overrides_problem(const struct overrides *set, int *error);
 /* Whether a change waits to be written. */
 bool overrides_wait(const struct overrides *set);
 enum override overrides_get(const struct overrides *set, const char *label);

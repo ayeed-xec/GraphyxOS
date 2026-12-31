@@ -197,6 +197,7 @@ static void test_limits(void)
     struct environment env = {NULL, 0, 0};
     struct test_memory m;
     char name[16];
+    size_t left;
 
     test_memory_init(&m);
     for (int i = 0; i < ENVIRONMENT_VARIABLES_MAX; i++) {
@@ -212,21 +213,33 @@ static void test_limits(void)
     CHECK(strcmp(env.entries[env.count - 1], "W=1") == 0);
     environment_free(&env, &m.mem);
 
-    /* "A=" and NUL are 3 bytes: exactly full, and one more. */
+    /* "A=" and NUL are 3 bytes. One string is not larger than a request can carry. */
     memset(big, 'x', sizeof(big) - 1);
-    big[ENVIRONMENT_TOTAL_MAX - 3] = '\0';
-    CHECK_INT(environment_set(&env, &m.mem, "A", big), 0);
-    CHECK_INT(env.bytes, ENVIRONMENT_TOTAL_MAX);
-    CHECK_INT(environment_set(&env, &m.mem, "B", ""), E2BIG);
-    big[ENVIRONMENT_TOTAL_MAX - 3] = 'x';
-    big[ENVIRONMENT_TOTAL_MAX - 2] = '\0';
+    big[JOBWIRE_MAX_STRING - 1] = '\0';
     CHECK_INT(environment_set(&env, &m.mem, "A", big), E2BIG);
+    CHECK_INT(environment_set(&env, &m.mem, big, "A"), E2BIG);
+    CHECK(env.entries == NULL && env.count == 0 && env.bytes == 0);
+    big[JOBWIRE_MAX_STRING - 2] = '\0';
+    CHECK_INT(environment_set(&env, &m.mem, "A", big), 0);
+    CHECK_INT(env.bytes, JOBWIRE_MAX_STRING + 1);
+    CHECK_INT(environment_set(&env, &m.mem, "B", big), 0);
+    CHECK_INT(environment_set(&env, &m.mem, "C", big), 0);
+    /* All of it exactly full, and one more. */
+    big[JOBWIRE_MAX_STRING - 2] = 'x';
+    left = ENVIRONMENT_TOTAL_MAX - env.bytes - 3;
+    big[left] = '\0';
+    CHECK_INT(environment_set(&env, &m.mem, "D", big), 0);
+    CHECK_INT(env.bytes, ENVIRONMENT_TOTAL_MAX);
+    CHECK_INT(environment_set(&env, &m.mem, "E", ""), E2BIG);
+    big[left] = 'x';
+    big[left + 1] = '\0';
+    CHECK_INT(environment_set(&env, &m.mem, "D", big), E2BIG);
     CHECK_INT(env.bytes, ENVIRONMENT_TOTAL_MAX);
     /* What the old value held is free for the new one. */
-    big[ENVIRONMENT_TOTAL_MAX - 3] = '\0';
-    CHECK_INT(environment_set(&env, &m.mem, "A", big), 0);
-    big[ENVIRONMENT_TOTAL_MAX - 3] = 'x';
-    big[ENVIRONMENT_TOTAL_MAX - 2] = 'x';
+    big[left] = '\0';
+    CHECK_INT(environment_set(&env, &m.mem, "D", big), 0);
+    big[left] = 'x';
+    big[left + 1] = 'x';
     CHECK_INT(environment_set(&env, &m.mem, big, ""), E2BIG);
     CHECK_INT(environment_set(&env, &m.mem, "B", big), E2BIG);
     environment_free(&env, &m.mem);
