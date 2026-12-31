@@ -4,8 +4,10 @@
 #
 # Boot xnu from an APFS volume that Boot/mkapfs wrote: apfs.kext mounts the
 # ramdisk as the root, and Tests/boot/apfsroot runs from it as /sbin/launchd and
-# checks what the file system answers. Once with the files stored as they are,
-# once with them compressed as on a macOS system volume, the program included.
+# checks what the file system answers. Then it restarts the machine, which has to
+# unmount the root with everything that was read still in the cache. Once with the
+# files stored as they are, once with them compressed as on a macOS system volume,
+# the program included.
 #
 #   smoke-apfs.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -46,7 +48,7 @@ boot() {
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
-	local from out=$BUILD/apfs-$arch-$image file
+	local from out=$BUILD/apfs-$arch-$image file status=0
 	from=$(dirname "$collection")
 	for file in "$collection" "$from/apfs/$image.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
@@ -58,9 +60,11 @@ boot() {
 		--smp "${BOOT_CPUS:-1}" \
 		--out "$out" \
 		--timeout "$timeout" \
-		--until 'initproc failed to start'
+		--until 'MACH Reboot' || status=$?
+	[[ -f "$out/serial.log" ]] || fail "$arch, $image: the machine did not start"
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	grep -a -o 'apfsroot: .*FAILED.*' "$out/serial.txt" >&2 || true
+	[[ $status = 0 ]] || fail "$arch, $image: the machine did not restart (status $status)"
 	local prev=0 line want
 	for want in "$@"; do
 		line=$(grep -anE "$want" "$out/serial.txt" | head -n 1 | cut -d: -f1 || true)
@@ -83,7 +87,7 @@ for arch in "$@"; do
 			'^apfsroot: the root is apfs: ok$' \
 			"^apfsroot: $compressed\$" \
 			'^apfsroot: all checks passed$' \
-			'initproc failed to start .*\(signal 0, exit status 42 \)$'
+			'^MACH Reboot$'
 	done
 done
 echo "smoke-apfs: xnu ran from an APFS root ($*)"
