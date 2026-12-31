@@ -3,7 +3,9 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Run every Tests/host/libcc_kext*/, Tests/host/libcommonCrypto/, Tests/host/apfs_core/,
-# Tests/host/apfs_crash/, Tests/host/apfs_read/, Tests/host/apfs_codec/, Tests/host/mkapfs/,
+# Tests/host/apfs_crash/, Tests/host/apfs_files/, Tests/host/apfs_tools/,
+# Tests/host/apfs_read/,
+# Tests/host/apfs_codec/, Tests/host/mkapfs/,
 # Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_behaviour/ and
 # Tests/host/libxpc_plist/, Tests/host/launchd/ and
 # Tests/host/foundation_decimal/ run.sh suites,
@@ -75,7 +77,9 @@ stated_verdict()
 
 for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
 	"$root"/Tests/host/apfs_core/ \
-	"$root"/Tests/host/apfs_crash/ "$root"/Tests/host/mkapfs/ \
+	"$root"/Tests/host/apfs_crash/ "$root"/Tests/host/apfs_files/ \
+	"$root"/Tests/host/apfs_tools/ \
+	"$root"/Tests/host/mkapfs/ \
 	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
 	"$root"/Tests/host/libkeymgr_behaviour/ "$root"/Tests/host/libxpc_behaviour/ \
 	"$root"/Tests/host/libxpc_plist/ "$root"/Tests/host/launchd/ \

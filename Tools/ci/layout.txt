@@ -117,6 +117,7 @@ comp  Libraries/libpthread_static
 comp  Libraries/libpthread_dyld
 comp  Libraries/libdyld
 comp  Libraries/libamfi
+comp  Libraries/libapfs_static
 comp  Libraries/libsystem_sandbox_static
 comp  Libraries/libsyscall_static
 comp  Libraries/AvailabilityVersions
@@ -182,6 +183,7 @@ comp  Services/Libnotify
 comp  Services/mDNSResponder
 dir   Commands
 comp  Commands/adv_cmds
+comp  Commands/apfs_cmds
 comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
 comp  Commands/kext_tools

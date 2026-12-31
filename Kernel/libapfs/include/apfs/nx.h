@@ -28,6 +28,9 @@ struct apfs_nx {
 };
 
 int apfs_nx_open(struct apfs_host *host, struct apfs_nx *nx);
+/* The same, but takes a checkpoint older than this transaction, 0 for any: the newer ones count as
+ * damaged, for a caller that found them so. */
+int apfs_nx_open_before(struct apfs_host *host, uint64_t before, struct apfs_nx *nx);
 int apfs_nx_checkpoint_lookup(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out);
 /* Finds any checkpoint object by oid, including ones larger than a block. */
 int apfs_nx_checkpoint_lookup_size(const struct apfs_nx *nx, uint64_t oid, uint64_t *paddr_out,
