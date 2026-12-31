@@ -103,6 +103,8 @@ enum {
     F_FULLFSYNC = 51,
     F_BARRIERFSYNC = 85,
     F_PUNCHHOLE = 99,
+    FSCTL_SYNC_FULLSYNC = 1,
+    FSCTL_SYNC_WAIT = 2,
     RENAME_SWAP = 2,
     RENAME_EXCL = 4,
     MNT_RDONLY = 1,
@@ -118,6 +120,8 @@ enum {
     UF_IMMUTABLE = 2,
     UF_HIDDEN = 0x8000,
 };
+
+#define FSCTL_SYNC_VOLUME 0x80044101l /* fsctl(2) */
 
 struct times {
     long long seconds, nanoseconds;

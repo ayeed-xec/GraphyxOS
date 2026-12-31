@@ -422,6 +422,7 @@ static int fork_write(struct apfs_node *node, uio_t uio, int options)
     struct apfs_mounted *m = node->mounted;
     uint64_t size = 0;
     uint8_t *buffer;
+    unsigned round;
     int error;
     int rc;
 
@@ -448,15 +449,20 @@ static int fork_write(struct apfs_node *node, uio_t uio, int options)
         const size_t part = (size_t)MIN((uint64_t)uio_resid(uio), (uint64_t)ATTRIBUTE_BUFFER);
 
         error = uiomove((char *)buffer, (int)part, uio);
-        if (error == 0)
-            error = apfs_change_begin(m);
         if (error != 0)
             break;
-        do
-            rc = apfs_volume_write_fork(&m->volume, node->ino, offset, buffer, part, apfs_now());
-        while (apfs_change_again(m, &rc));
-        apfs_node_stale(node);
-        error = apfs_change_end(m, rc);
+        round = 0;
+        do {
+            error = apfs_change_begin(m);
+            if (error != 0)
+                break;
+            do
+                rc =
+                    apfs_volume_write_fork(&m->volume, node->ino, offset, buffer, part, apfs_now());
+            while (apfs_change_again(m, &rc));
+            apfs_node_stale(node);
+            error = apfs_change_end(m, rc);
+        } while (apfs_room_make(m, error, &round));
     }
     IOFreeData(buffer, ATTRIBUTE_BUFFER);
     return error;
@@ -469,6 +475,7 @@ int apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
     uio_t uio = ap->a_uio;
     uint8_t *value = NULL;
     uint32_t flags = 0;
+    unsigned round = 0;
     size_t size;
     int error = 0;
     int rc;
@@ -481,11 +488,14 @@ int apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
     /* What a compressed file is made of makes room for the caller's own, as in Apple's HFS. */
     if (node->data != NULL &&
         attribute_hidden(ap->a_vp, apfs_node_compressed(node), ap->a_name, 0)) {
-        lck_rw_lock_exclusive(node->data);
-        error = node->gone ? ENOENT : apfs_file_expand(node);
-        lck_rw_unlock_exclusive(node->data);
+        do {
+            lck_rw_lock_exclusive(node->data);
+            error = node->gone ? ENOENT : apfs_file_expand(node);
+            lck_rw_unlock_exclusive(node->data);
+        } while (apfs_room_make(m, error, &round));
         if (error != 0)
             return error;
+        round = 0;
     }
     if (strcmp(ap->a_name, XATTR_RESOURCEFORK_NAME) == 0) {
         if (!vnode_isreg(ap->a_vp))
@@ -507,9 +517,10 @@ int apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
         flags |= APFS_XATTR_CREATE;
     if (ap->a_options & XATTR_REPLACE)
         flags |= APFS_XATTR_REPLACE;
-    if (error == 0)
+    while (error == 0) {
         error = apfs_change_begin(m);
-    if (error == 0) {
+        if (error != 0)
+            break;
         do
             rc = apfs_volume_setxattr(&m->volume, node->ino, ap->a_name, strlen(ap->a_name), value,
                                       size, flags, apfs_now());
@@ -518,6 +529,9 @@ int apfs_vnop_setxattr(struct vnop_setxattr_args *ap)
         error = apfs_change_end(m, rc);
         if (rc == APFS_ERR_NOTFOUND)
             error = ENOATTR;
+        if (!apfs_room_make(m, error, &round))
+            break;
+        error = 0;
     }
     if (value != NULL)
         IOFreeData(value, size);

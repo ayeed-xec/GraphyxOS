@@ -28,10 +28,6 @@
 #define UNPACK_SIZE 262144
 /* With more pieces than this waiting, all of them are written. */
 #define DIRTY_PIECES 512u
-/* How often pages are sent again that were turned away, and the ms between while the mount changes.
- */
-#define PUSH_ROUNDS 64u
-#define PUSH_SLEEP 10u
 
 /* ---- Compressed files ---- */
 
@@ -289,6 +285,13 @@ static void dirty_add(struct apfs_node *node, uint64_t start, uint64_t end)
     apfs_node_queue(node);
 }
 
+/* The pages of a file have to come once more, for no fault of their own. */
+static void turned_away(struct apfs_node *node)
+{
+    atomic_fetch_add(&node->turned_away, 1);
+    atomic_fetch_add(&node->mounted->turned_away, 1);
+}
+
 /*
  * Sends the pages of a range that are dirty. The pager gives them their blocks. Until it has seen
  * all of them they count as on their way, for nothing else tells of them to somebody who waits.
@@ -332,7 +335,7 @@ static void push_dirty(struct apfs_node *node)
  */
 static int push_wait(struct apfs_node *node)
 {
-    for (unsigned round = 0; round < PUSH_ROUNDS; round++) {
+    for (unsigned round = 0; round < APFS_PUSH_ROUNDS; round++) {
         const unsigned before = atomic_load(&node->turned_away);
         int error;
 
@@ -342,7 +345,7 @@ static int push_wait(struct apfs_node *node)
         if (error != 0 || atomic_load(&node->turned_away) == before)
             return error;
         if (vfs_isrdonly(node->mounted->mp))
-            IOSleep(PUSH_SLEEP);
+            IOSleep(APFS_PUSH_SLEEP);
     }
     atomic_store(&node->write_error, EIO);
     return EIO;
@@ -494,7 +497,7 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
             UPL_ABORT_FREE_ON_EMPTY | (held || (!wanted && !past) ? 0 : UPL_ABORT_DUMP_PAGES));
     if (held) {
         dirty_add(node, start, asked);
-        atomic_fetch_add(&node->turned_away, 1);
+        turned_away(node);
         error = EAGAIN;
     }
     else if (!wanted && !past) {
@@ -545,7 +548,7 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
         if (refused) {
             run_undo(node, &added);
             dirty_add(node, at, end);
-            atomic_fetch_add(&node->turned_away, 1);
+            turned_away(node);
         }
         apfs_ranges_remove(&added, 0, UINT64_MAX);
         apfs_gate_leave(m);
@@ -559,7 +562,7 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
                                     (upl_size_t)(end - at), UPL_ABORT_FREE_ON_EMPTY);
             dirty_add(node, at, end);
             if (rc == APFS_ERR_EXIST) {
-                atomic_fetch_add(&node->turned_away, 1);
+                turned_away(node);
                 error = error == 0 ? EAGAIN : error;
                 break;
             }
@@ -721,7 +724,8 @@ int apfs_vnop_offtoblk(struct vnop_offtoblk_args *ap)
 static void transfer_done(buf_t bp, void *next)
 {
     struct apfs_node *node = apfs_node_of(buf_vnode(bp));
-    const int error = buf_error(bp);
+    /* A transfer that ends early is one that failed, as the cluster layer sees it too. */
+    const int error = buf_error(bp) != 0 ? buf_error(bp) : buf_resid(bp) != 0 ? EIO : 0;
 
     if (next != NULL)
         ((void (*)(buf_t, void *))next)(bp, NULL);
@@ -1015,12 +1019,17 @@ static int write_prepare(struct apfs_node *node, uint64_t start, uint64_t end,
         if (error != 0)
             return error;
     }
-    /* The page that holds the old end is written whole, and has more blocks in it now. */
+    /* The page that holds the old end is written whole if it still has to be, and has more blocks
+     * in it now. Nobody would come for the blocks if it did not. */
     if (size > node->size && (node->size & PAGE_MASK_64) != 0 &&
         apfs_block_up(m, node->size) < round_page_64(node->size)) {
         const uint64_t page = trunc_page_64(node->size);
+        bool waits;
 
-        if (page < from) {
+        lck_mtx_lock(node->leaf);
+        (void)apfs_ranges_run(&node->dirty, page, page + PAGE_SIZE, &waits);
+        lck_mtx_unlock(node->leaf);
+        if (page < from && waits) {
             error = reserve(node, page, MIN(page + PAGE_SIZE, block_end), added);
             if (error != 0)
                 return error;
@@ -1067,6 +1076,7 @@ int apfs_vnop_write(struct vnop_write_args *ap)
     const user_ssize_t asked = uio_resid(uio);
     struct apfs_file_info info;
     bool exclusive;
+    bool written;
     uint64_t before;
     uint64_t start;
     uint64_t end;
@@ -1167,6 +1177,9 @@ int apfs_vnop_write(struct vnop_write_args *ap)
             apfs_ranges_remove(&added, trunc_page_64(before), round_page_64(before));
         write_unpromise(node, &added);
     }
+    /* The caller of a write that is all or nothing hears of nothing, but what it reached inside the
+     * file is different now. */
+    written = uio_resid(uio) != asked;
     if (error != 0 && (ap->a_ioflag & IO_UNIT)) {
         if (node->size > before)
             (void)apfs_file_set_size(node, before);
@@ -1174,7 +1187,7 @@ int apfs_vnop_write(struct vnop_write_args *ap)
         uio_setresid(uio, asked);
     }
     apfs_ranges_remove(&added, 0, UINT64_MAX);
-    if (uio_resid(uio) != asked) {
+    if (written) {
         apfs_node_modified(node);
         /* A program that somebody else has written to does not run as its owner any more. */
         if ((info.mode & (S_ISUID | S_ISGID)) != 0 && !vfs_context_issuser(ap->a_context)) {
@@ -1477,6 +1490,8 @@ static int sync_fully(struct apfs_node *node)
 int apfs_vnop_ioctl(struct vnop_ioctl_args *ap)
 {
     struct apfs_node *node = apfs_node_of(ap->a_vp);
+    unsigned round = 0;
+    int error;
 
     switch (ap->a_command) {
     case FSIOC_FIOSEEKHOLE:
@@ -1489,8 +1504,15 @@ int apfs_vnop_ioctl(struct vnop_ioctl_args *ap)
             return EINVAL;
         if (node->mounted->writer == NULL)
             return EROFS;
-        return punch(node, (const struct fpunchhole *)(const void *)ap->a_data);
+        do
+            error = punch(node, (const struct fpunchhole *)(const void *)ap->a_data);
+        while (apfs_room_make(node->mounted, error, &round));
+        return error;
     case F_FULLFSYNC:
+        /* The end of fsync_volume_np(3), and the only part whose error the VFS hands on. */
+        if (node->ino == APFS_ROOT_INODE)
+            return apfs_sync_all(node->mounted);
+        return sync_fully(node);
     case F_BARRIERFSYNC:
         return sync_fully(node);
     case SPOTLIGHT_IOC_GET_MOUNT_TIME:

@@ -5361,7 +5361,11 @@ them.
   than the last change of the file, or older than a day.
 - A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).
 - A full node gives its last record to its right neighbour, and to a new node only when that is
-  full too (probes E.1). A new node each time left folders with one record in most leaves.
+  full too (probes E.1). A new node each time left folders with one record in most leaves. Without a
+  neighbour below the same parent it is divided in the middle, except at the end of the tree.
+- A block that is promised to a file is promised together with what the trees can need for it. When
+  that is refused, what waits is written first and it is tried again: `write` says `ENOSPC`, no later
+  step (`read-write.md`, section 6).
 
 *Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine three times with one disk, the last time
 after a power cut, and Apple's tools judge the volumes on macOS CI. `Tests/host/apfs_ranges` tests

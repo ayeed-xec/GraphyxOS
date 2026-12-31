@@ -148,7 +148,11 @@ as ADR-212 has it for the writer:
 
 There is no panic. A write of file contents that fails is the business of that file: `EIO`
 to the caller or to the next `fsync`, and the volume goes on. Its blocks belong to the file and
-hold what the disk gives back.
+hold what the disk gives back. The pages stay dirty and the file stays on the list of what the next sync
+has to write, so whoever asks again is told again, or the contents get there.
+
+A barrier of the device that fails stops the container like a failed commit, also when nothing
+waited for one: nobody knows what the device has lost then.
 
 ## 6. Space
 
@@ -157,6 +161,28 @@ blocks that the file does not have yet, a **reservation**. The blocks are chosen
 are written out, for the whole reserved run at once, so a file written in small pieces is
 still one extent, and one that is deleted at once never reaches the disk. When there is not
 enough left to reserve, `write` gives `ENOSPC`, never a later step.
+
+*What the trees need for it.* A reservation has to hold however many pieces the contents end up in,
+and each piece adds records. So `apfs_volume_reserve` holds everything that is promised, together,
+against the blocks and against the most nodes that the trees can grow by. A promised block is
+at worst an extent of its own behind a new hole, and the first of its file: 192 bytes in at most
+3 leaves of the file-system tree and 40 in the extent-reference tree. A full leaf makes one new leaf,
+and a third one needs half a node of records. So a tree grows by at most the leaves that are
+reached, or by all it has if that is less, and by one for each half node of records; then the
+nodes above, and the object map for all of them. Entries, attributes and contents without a
+reservation leave the same amount alone.
+
+That is far more than is used in the end, so a refusal is the last word only when nothing is promised.
+Before that the kext writes out what waits, which turns the promises into what they really take,
+and tries again (`apfs_room_make`). Each round leaves a part of the rest, so the rounds before a
+volume is full are few. One limit stays: a single `write` that asks for nearly all that is
+free is refused although its blocks would just fit.
+
+*Full leaves.* The bound holds because records that go into a full node soon fill the new one (E.1). They do
+not when the full node is the last one below its parent: the new node can end up below the next parent,
+where the next record cannot be moved, and each record would leave a node with one record
+behind. A file whose holes were filled from its end did that, and took the space that deleting needs.
+Such a node is divided in the middle, unless it is the last of the tree, which grows at its end.
 
 *What a program is told.* `f_bavail` is what is free, plus what the queue will give back, less
 reservations and the amount held back (B.5: it rises in the call that deletes).
@@ -206,6 +232,12 @@ This is what macOS does (C.1), including that `fsync` alone does not make a new 
 manual page says so and names `F_FULLFSYNC` for it. Ours differs in one point: our commit always
 waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
 
+`sync` returns nothing. `fsync_volume_np` and `unmount` give an error if anything of any file did not get
+to the disk. The VFS drops what the file system says to the first; it ends with an `F_FULLFSYNC` of the
+root directory, which therefore speaks for the whole volume here. An `unmount` that would lose
+something fails while the files are still there, and `umount -f` does it anyway. A volume that has
+stopped (section 5) has said so already and can always go.
+
 ## 9. Deleting
 
 - The last name of a file that is in use goes to the private directory as `0x<inode>-dead`
@@ -228,6 +260,15 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
 `mount -u` from read-only to read-write opens the writer; the other way commits and closes it, and
 gives `EBUSY` while a file is open or mapped for writing. The VFS remembers who may write to a vnode, so those
 answers are forgotten then.
+
+### A limit of the cluster layer
+
+A program can map a file and give that mapping to `write` for the same file. A fault on a page that
+the write itself holds would never end, so contents go through a buffer of the kernel when the
+file is mapped. That is looked at before each part of 1 MiB. A mapping that another thread
+makes while a part is being copied is not seen, and that program then waits for itself. The cluster
+layer of xnu has the same in each of its own writes; no interface for kexts copies without a
+fault, and `VNOP_MMAP` cannot wait for the write, for it is called with the map locked.
 
 ## 11. Limits on hostile disks
 
@@ -261,6 +302,9 @@ files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
   everything back, the checker, and `inspect.c`.
 - The crash suite with files in its workload, a cut at each barrier.
 - Every read, write, barrier and allocation fails once; the disk must hold the last checkpoint.
+- Files of one block, and files in 512 pieces, filled forwards, backwards and anyhow, until nothing is promised
+  any more: each promise is kept, everything can be deleted on the full volume, and it then takes as
+  much again (`files promises`).
 - Fuzzing of records behind good checksums, through the operations that change them.
 - On macOS in CI: `fsck_apfs -n` and a mount of images that `newfs_apfs` made and images that the
   model run and our kernel wrote.

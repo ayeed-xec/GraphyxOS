@@ -247,6 +247,7 @@ static int make(vnode_t dvp, struct componentname *cnp, struct vnode_attr *vap, 
         file.target_len = strlen(target);
     }
 
+again:
     error = apfs_change_begin(m);
     if (error != 0)
         return error;
@@ -261,8 +262,12 @@ static int make(vnode_t dvp, struct componentname *cnp, struct vnode_attr *vap, 
     error = apfs_change_end(m, rc);
     if (rc == APFS_ERR_INVAL)
         error = EILSEQ;
-    if (error == 0)
+    if (error == 0) {
         error = apfs_node_get(m, ino, vpp);
+        /* Somebody has removed it already. The caller wants one, and the name is free again. */
+        if (error == ENOENT)
+            goto again;
+    }
     if (error == 0) {
         lck_mtx_lock(m->core_lock);
         if (version == dir->version ||

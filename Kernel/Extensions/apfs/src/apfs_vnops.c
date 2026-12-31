@@ -106,6 +106,42 @@ static int apfsspec_close(struct vnop_close_args *ap)
     return spec_close(ap);
 }
 
+/* Operations that can need space and that a refusal has changed nothing for (apfs_room_make). */
+#define WITH_ROOM(name, vnode)                                                                     \
+    static int name##_with_room(struct vnop_##name##_args *ap)                                     \
+    {                                                                                              \
+        unsigned round = 0;                                                                        \
+        int error;                                                                                 \
+                                                                                                   \
+        do                                                                                         \
+            error = apfs_vnop_##name(ap);                                                          \
+        while (apfs_room_make(apfs_node_of(ap->vnode)->mounted, error, &round));                   \
+        return error;                                                                              \
+    }
+WITH_ROOM(create, a_dvp)
+WITH_ROOM(mknod, a_dvp)
+WITH_ROOM(mkdir, a_dvp)
+WITH_ROOM(symlink, a_dvp)
+WITH_ROOM(link, a_tdvp)
+WITH_ROOM(rename, a_fdvp)
+WITH_ROOM(renamex, a_fdvp)
+WITH_ROOM(open, a_vp)
+WITH_ROOM(setattr, a_vp)
+WITH_ROOM(allocate, a_vp)
+
+/* A write goes on where it was when there was no more, unless the caller has all of it back. */
+static int write_with_room(struct vnop_write_args *ap)
+{
+    unsigned round = 0;
+    int error;
+
+    do
+        error = apfs_vnop_write(ap);
+    while (uio_resid(ap->a_uio) > 0 &&
+           apfs_room_make(apfs_node_of(ap->a_vp)->mounted, error, &round));
+    return error;
+}
+
 int (**apfs_vnodeop_p)(void *);
 int (**apfs_specop_p)(void *);
 int (**apfs_fifoop_p)(void *);
@@ -116,14 +152,14 @@ int (**apfs_fifoop_p)(void *);
 static const struct vnodeopv_entry_desc vnodeop_entries[] = {
     {&vnop_default_desc, (vnop_t)(void *)vn_default_error},
     {OP(lookup, apfs_vnop_lookup)},
-    {OP(create, apfs_vnop_create)},
-    {OP(mknod, apfs_vnop_mknod)},
-    {OP(open, apfs_vnop_open)},
+    {OP(create, create_with_room)},
+    {OP(mknod, mknod_with_room)},
+    {OP(open, open_with_room)},
     {OP(close, apfs_vnop_nothing)},
     {OP(getattr, apfs_vnop_getattr)},
-    {OP(setattr, apfs_vnop_setattr)},
+    {OP(setattr, setattr_with_room)},
     {OP(read, apfs_vnop_read)},
-    {OP(write, apfs_vnop_write)},
+    {OP(write, write_with_room)},
     {OP(ioctl, apfs_vnop_ioctl)},
     {OP(select, apfs_vnop_select)},
     {OP(revoke, nop_revoke)},
@@ -131,19 +167,19 @@ static const struct vnodeopv_entry_desc vnodeop_entries[] = {
     {OP(mnomap, apfs_vnop_mnomap)},
     {OP(fsync, apfs_vnop_fsync)},
     {OP(remove, apfs_vnop_remove)},
-    {OP(link, apfs_vnop_link)},
-    {OP(rename, apfs_vnop_rename)},
-    {OP(renamex, apfs_vnop_renamex)},
-    {OP(mkdir, apfs_vnop_mkdir)},
+    {OP(link, link_with_room)},
+    {OP(rename, rename_with_room)},
+    {OP(renamex, renamex_with_room)},
+    {OP(mkdir, mkdir_with_room)},
     {OP(rmdir, apfs_vnop_rmdir)},
-    {OP(symlink, apfs_vnop_symlink)},
+    {OP(symlink, symlink_with_room)},
     {OP(readdir, apfs_vnop_readdir)},
     {OP(readlink, apfs_vnop_readlink)},
     {OP(inactive, apfs_vnop_inactive)},
     {OP(reclaim, apfs_vnop_reclaim)},
     {OP(strategy, apfs_vnop_strategy)},
     {OP(pathconf, apfs_vnop_pathconf)},
-    {OP(allocate, apfs_vnop_allocate)},
+    {OP(allocate, allocate_with_room)},
     {OP(pagein, apfs_vnop_pagein)},
     {OP(pageout, apfs_vnop_pageout)},
     {OP(blktooff, apfs_vnop_blktooff)},
@@ -162,7 +198,7 @@ static const struct vnodeopv_entry_desc specop_entries[] = {
     {OP(open, spec_open)},
     {OP(close, apfsspec_close)},
     {OP(getattr, apfs_vnop_getattr)},
-    {OP(setattr, apfs_vnop_setattr)},
+    {OP(setattr, setattr_with_room)},
     {OP(read, spec_read)},
     {OP(write, spec_write)},
     {OP(ioctl, spec_ioctl)},
@@ -189,7 +225,7 @@ static const struct vnodeopv_entry_desc fifoop_entries[] = {
     {OP(open, fifo_open)},
     {OP(close, fifo_close)},
     {OP(getattr, apfs_vnop_getattr)},
-    {OP(setattr, apfs_vnop_setattr)},
+    {OP(setattr, setattr_with_room)},
     {OP(read, fifo_read)},
     {OP(write, fifo_write)},
     {OP(ioctl, fifo_ioctl)},

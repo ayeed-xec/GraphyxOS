@@ -22,6 +22,7 @@
  * (read-write.md, 3.2). */
 #define CHANGED_SECONDS 5
 #define MAPPED_SECONDS 30
+#define ROOM_ROUNDS 8u /* others may be promised what one round has made room for */
 
 struct apfs_removed {
     struct apfs_removed *next;
@@ -107,10 +108,34 @@ void apfs_write_begin(struct apfs_node *node)
     lck_mtx_unlock(node->mounted->gate_lock);
 }
 
+static void write_failed_locked(struct apfs_mounted *m, int error)
+{
+    m->write_failures++;
+    m->write_failure = error;
+}
+
+void apfs_write_failed(struct apfs_mounted *m, int error)
+{
+    lck_mtx_lock(m->gate_lock);
+    write_failed_locked(m, error);
+    lck_mtx_unlock(m->gate_lock);
+}
+
+uint64_t apfs_write_failures(struct apfs_mounted *m)
+{
+    uint64_t count;
+
+    lck_mtx_lock(m->gate_lock);
+    count = m->write_failures;
+    lck_mtx_unlock(m->gate_lock);
+    return count;
+}
+
 /* The node may be gone as soon as the lock is let go of. */
 static void write_end_locked(struct apfs_node *node, int error)
 {
     if (error != 0) {
+        write_failed_locked(node->mounted, error);
         atomic_store(&node->write_error, error);
         /* Which pages stay dirty then is known to the VM alone. */
         atomic_store(&node->all_dirty, true);
@@ -123,6 +148,8 @@ void apfs_write_end(struct apfs_node *node, int error)
 {
     struct apfs_mounted *m = node->mounted;
 
+    if (error != 0)
+        apfs_node_queue(node); /* the pages are dirty still, and the next sync tries again */
     lck_mtx_lock(m->gate_lock);
     write_end_locked(node, error);
     lck_mtx_unlock(m->gate_lock);
@@ -142,6 +169,8 @@ void apfs_transfer_end(struct apfs_node *node, int error)
 {
     struct apfs_mounted *m = node->mounted;
 
+    if (error != 0)
+        apfs_node_queue(node);
     lck_mtx_lock(m->gate_lock);
     write_end_locked(node, error);
     leave_locked(m);
@@ -193,7 +222,7 @@ int apfs_commit(struct apfs_mounted *m, bool barrier)
 
         rc = apfs_container_commit(m->writer);
         if (rc == APFS_ERR_OK && !changed && barrier)
-            error = m->host.barrier(m->host.dev) == APFS_ERR_OK ? 0 : EIO;
+            rc = apfs_container_barrier(m->writer);
         stop_check(m);
     }
     lck_mtx_unlock(m->core_lock);
@@ -217,6 +246,7 @@ static void flush_all(struct apfs_mounted *m)
 {
     struct apfs_node_list now;
     struct apfs_node *node;
+    int error;
 
     LIST_INIT(&now);
     lck_mtx_lock(m->flush_lock);
@@ -226,7 +256,7 @@ static void flush_all(struct apfs_mounted *m)
         const vnode_t vp = node->vp;
         const uint32_t vid = vp != NULLVP ? vnode_vid(vp) : 0;
 
-        /* Whoever takes a vnode away does the same for it before. */
+        /* Whoever takes a vnode away does the same for it before, and this waits for that. */
         LIST_REMOVE(node, changed_link);
         atomic_store(&node->queued, false);
         lck_mtx_unlock(m->node_lock);
@@ -241,7 +271,9 @@ static void flush_all(struct apfs_mounted *m)
                     apfs_work(m, APFS_WORK_MAPPED);
                 }
             }
-            (void)apfs_node_settle(node);
+            error = apfs_node_settle(node);
+            if (error != 0 && !node->gone)
+                apfs_write_failed(m, error);
             vnode_put(vp);
         }
         lck_mtx_lock(m->node_lock);
@@ -254,8 +286,40 @@ int apfs_sync_all(struct apfs_mounted *m)
 {
     if (m->writer == NULL)
         return 0;
+    for (unsigned round = 0; round < APFS_PUSH_ROUNDS; round++) {
+        const unsigned away = atomic_load(&m->turned_away);
+        const uint64_t failures = apfs_write_failures(m);
+        int error;
+
+        flush_all(m);
+        error = apfs_commit(m, true);
+        lck_mtx_lock(m->gate_lock);
+        if (error == 0 && m->write_failures != failures)
+            error = m->write_failure;
+        lck_mtx_unlock(m->gate_lock);
+        /* Pages that were turned away are nobody's failure, but they are not on the disk. */
+        if (error != 0 || atomic_load(&m->turned_away) == away)
+            return error;
+        if (vfs_isrdonly(m->mp))
+            IOSleep(APFS_PUSH_SLEEP);
+    }
+    return EIO;
+}
+
+bool apfs_room_make(struct apfs_mounted *m, int error, unsigned *round)
+{
+    bool promises;
+
+    if (error != ENOSPC || *round == ROOM_ROUNDS)
+        return false;
+    (*round)++;
+    lck_mtx_lock(m->core_lock);
+    promises = m->writer != NULL && apfs_container_promises(m->writer) != 0;
+    lck_mtx_unlock(m->core_lock);
+    if (!promises)
+        return false;
     flush_all(m);
-    return apfs_commit(m, true);
+    return apfs_commit(m, false) == 0;
 }
 
 /* ---- Inodes without a name ---- */

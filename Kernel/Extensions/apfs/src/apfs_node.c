@@ -597,8 +597,12 @@ void apfs_node_reclaim(vnode_t vp)
     m = node->mounted;
     apfs_node_inactive(vp);
     /* Whoever looks for the inode next reads it from the tree. */
-    if (!vnode_isdir(vp) && !node->gone)
-        (void)apfs_node_settle(node);
+    if (!vnode_isdir(vp) && !node->gone) {
+        const int error = apfs_node_settle(node);
+
+        if (error != 0)
+            apfs_write_failed(m, error);
+    }
     if (node->data != NULL) {
         apfs_write_wait(node);
         apfs_file_unreserve(node, 0, UINT64_MAX);

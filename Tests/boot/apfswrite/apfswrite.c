@@ -448,6 +448,7 @@ static void check_contents(void)
 /* A write whose memory ends early takes no blocks for what it did not write. */
 static void check_bad_memory(void)
 {
+    static const long when[4] = {1000000000, 0, 1000000000, 0};
     const long fd = open_file(VOLUME "/sparse", O_RDWR | O_CREAT);
     const long at =
         trap(SYS_mmap, 0, 131072, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
@@ -456,15 +457,119 @@ static void check_bad_memory(void)
     check("a file that is all hole", trap(SYS_ftruncate, fd, 64 * MIB, 0, 0, 0, 0), 0);
     fill((u8 *)at, 7, 0, 65536);
     trap(SYS_munmap, at + 65536, 65536, 0, 0, 0, 0);
+    call2(SYS_utimes, VOLUME "/sparse", when);
     got = write_at(fd, (const void *)at, MIB, 0);
     check("a write from memory that ends", got == 65536 || got == -FAULT, 1);
     trap(SYS_fstat64, fd, P(&st), 0, 0, 0, 0);
     check("takes no blocks for the rest", st.blocks <= 65536 / 512, 1);
+    if (read_at(fd, buffer, 65536, 0) == 65536 && not_zero(buffer, 65536) != 0)
+        check("and what it reached is a change", st.modify.seconds > when[0], 1);
     if (got > 0)
         check("and has what was there", read_range(fd, 7, 0, (u64)got), 0);
     trap(SYS_munmap, at, 65536, 0, 0, 0, 0);
     close_file(fd);
     check("that file goes", call1(SYS_unlink, VOLUME "/sparse"), 0);
+}
+
+/* fsync_volume_np(3) */
+static long sync_volume(void)
+{
+    u32 how = FSCTL_SYNC_FULLSYNC | FSCTL_SYNC_WAIT;
+
+    return trap(SYS_fsctl, P(VOLUME), FSCTL_SYNC_VOLUME, P(&how), 0, 0, 0);
+}
+
+static long remount(void)
+{
+    const long error = unmount_volume();
+
+    return error != 0 ? error : mount_volume(0);
+}
+
+/*
+ * What a write was told it has room for gets there, though each block is a file or an extent of
+ * its own, and nothing is synced before the volume is full. What a mapping writes to a hole was
+ * told nothing, and whoever asks for it on the disk hears that there is no room.
+ */
+static void check_promises(void)
+{
+    const u64 before = free_blocks();
+    char name[64];
+    u64 files = 0;
+    u64 pieces = 0;
+    u64 left;
+    long wrong = 0;
+    long got;
+    long fd;
+    u8 *map;
+
+    call2(SYS_mkdir, VOLUME "/tight", (void *)0755);
+    fd = open_file(VOLUME "/tight/hole", O_RDWR | O_CREAT);
+    check("a hole", trap(SYS_ftruncate, fd, MIB, 0, 0, 0, 0), 0);
+    close_file(fd);
+    check("most of the space is taken", make_file(VOLUME "/tight/most", 8, (before - 5000) * 4096),
+          0);
+    fd = open_file(VOLUME "/tight/pieces", O_RDWR | O_CREAT);
+    /* A piece is a page, which can be four blocks. */
+    for (got = 0; got == 0 && pieces < 700; pieces += got == 0)
+        got = write_range(fd, 9, pieces * 32768, pieces * 32768 + 4096, 4096);
+    check("a file in pieces", got, 0);
+    close_file(fd);
+    for (got = 0; got == 0 && files < 20000; files += got == 0)
+        got = make_file(path(name, VOLUME "/tight/", "", files), files, 4096);
+    call1(SYS_unlink, name);
+    check("small files, until the volume is full", got, -NOSPC);
+    say("apfswrite: it took so many of them: ");
+    say_number((long long)files);
+    say(", blocks left: ");
+    say_number((long long)free_blocks());
+    say("\n");
+    fd = open_file(VOLUME "/tight/pieces", O_RDWR);
+    check("fsync of the pieces", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    close_file(fd);
+    for (u64 i = 0; i < files; i++) {
+        fd = open_file(path(name, VOLUME "/tight/", "", i), O_RDWR);
+        wrong += trap(SYS_fsync, fd, 0, 0, 0, 0, 0) != 0;
+        close_file(fd);
+    }
+    check("fsync of each file", wrong, 0);
+    check("the volume is synced", sync_volume(), 0);
+    left = free_blocks();
+    check("it is mounted again", remount(), 0);
+    check("nothing was held for nobody", free_blocks() <= left + 64, 1);
+    for (u64 i = 0; i < files; i++)
+        wrong += check_file(path(name, VOLUME "/tight/", "", i), i, 4096) != 0;
+    fd = open_file(VOLUME "/tight/pieces", O_RDWR);
+    for (u64 i = 0; i < pieces; i++)
+        wrong += read_range(fd, 9, i * 32768, i * 32768 + 4096) != 0;
+    close_file(fd);
+    check("and has all of them", wrong, 0);
+
+    say("apfswrite: free blocks then: ");
+    say_number((long long)free_blocks());
+    say("\n");
+    fd = open_file(VOLUME "/tight/hole", O_RDWR);
+    map = (u8 *)trap(SYS_mmap, 0, MIB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (P(map) > 0) {
+        fill(map, 10, 0, MIB);
+        trap(SYS_munmap, P(map), MIB, 0, 0, 0, 0);
+    }
+    check("fsync of a mapping without room", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), -NOSPC);
+    check("and again", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), -NOSPC);
+    close_file(fd);
+    check("so says a sync of the volume", sync_volume(), -NOSPC);
+    check("and unmount, which would lose it", unmount_volume(), -NOSPC);
+    check("there is room", call1(SYS_unlink, VOLUME "/tight/most"), 0);
+    check("now it is synced", sync_volume(), 0);
+    check("and mounted again", remount(), 0);
+    check("with what the mapping wrote", check_file(VOLUME "/tight/hole", 10, MIB), 0);
+    for (u64 i = 0; i < files; i++)
+        wrong += call1(SYS_unlink, path(name, VOLUME "/tight/", "", i)) != 0;
+    check("they can be deleted", wrong, 0);
+    call1(SYS_unlink, VOLUME "/tight/pieces");
+    call1(SYS_unlink, VOLUME "/tight/hole");
+    check("the folder goes", call1(SYS_rmdir, VOLUME "/tight"), 0);
+    check("the space is back after them", sync_volume() == 0 && before - free_blocks() < 200, 1);
 }
 
 static void check_space(void)
@@ -521,7 +626,7 @@ static void check_space(void)
     say("apfswrite: free blocks then: ");
     say_number((long long)free_blocks());
     say("\n");
-    check("sync on it", trap(SYS_sync, 0, 0, 0, 0, 0, 0), 0);
+    check("all of it gets to the disk", sync_volume(), 0);
     got = 0;
     for (int i = 0; i < files; i++) {
         const long error = call1(SYS_unlink, path(name, VOLUME "/full/", "", (u64)i));
@@ -1334,6 +1439,7 @@ int t0_main(long *stack)
         check_names();
         check_attributes();
         check_space();
+        check_promises();
         make_kept();
         check("a mark for the next start", make_file(VOLUME "/started once", 0, 0), 0);
         return restart();

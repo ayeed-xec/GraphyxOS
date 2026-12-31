@@ -458,16 +458,29 @@ static int apfs_vfs_unmount(mount_t mp, int flags, vfs_context_t context)
     struct apfs_mounted *m = apfs_mounted_of(mp);
     const bool force = (flags & MNT_FORCE) != 0;
     const bool writing = m->writer != NULL;
+    /* Of a volume that has stopped everybody was told, and it can only go. */
+    const bool strict = writing && !force && !atomic_load(&m->stopped);
+    uint64_t failures;
     int error;
     int rc;
 
     (void)context;
     if (writing) {
+        error = apfs_sync_all(m);
+        if (error != 0 && strict)
+            return error; /* the files are there still, and what they hold */
         /* The worker has vnodes in use while it works. */
-        (void)apfs_sync_all(m);
         apfs_worker_pause(m);
     }
+    failures = apfs_write_failures(m);
     error = vflush(mp, NULLVP, force ? FORCECLOSE : 0);
+    if (error == 0 && strict) {
+        /* What came with the end of the last users is written too, or the caller hears of it. */
+        apfs_removed_reap(m);
+        error = apfs_sync_all(m);
+        if (error == 0 && apfs_write_failures(m) != failures)
+            error = EIO;
+    }
     if (error != 0) {
         if (writing)
             apfs_worker_resume(m);

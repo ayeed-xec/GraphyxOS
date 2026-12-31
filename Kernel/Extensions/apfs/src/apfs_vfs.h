@@ -49,6 +49,10 @@
 #define APFS_PRIVATE_INODE 3ull
 #define APFS_DECMPFS_XATTR "com.apple.decmpfs"
 #define APFS_SYMLINK_XATTR "com.apple.fs.symlink"
+/* How often pages that were turned away are sent again, and the ms between when that is due to
+ * `mount -u`. */
+#define APFS_PUSH_ROUNDS 64u
+#define APFS_PUSH_SLEEP 10u
 #define APFS_SPAN 1048576u /* the most contents that one call to the pages covers */
 /* The last block of a file ends where an extent can still reach. */
 #define APFS_MAX_FILE 0x00ffffffffff0000ull
@@ -76,10 +80,13 @@ struct apfs_mounted {
 
     lck_mtx_t *gate_lock;
     uint32_t gate_holders;
-    bool gate_closed;       /* a commit is waiting for the holders, or being written */
-    bool commit_barrier;    /* the next commit writes the device's cache in any case */
-    uint64_t commits_begun; /* so that all who wait share the one that begins after their call */
-    uint64_t commit_failed; /* the last of them that did not get everything to the disk */
+    bool gate_closed;        /* a commit is waiting for the holders, or being written */
+    bool commit_barrier;     /* the next commit writes the device's cache in any case */
+    uint64_t commits_begun;  /* so that all who wait share the one that begins after their call */
+    uint64_t commit_failed;  /* the last of them that did not get everything to the disk */
+    uint64_t write_failures; /* of contents and attributes of files, since the mount */
+    int write_failure;       /* the last of them */
+    atomic_uint turned_away; /* counts what apfs_node.turned_away does, for all files */
 
     lck_mtx_t *node_lock;
     struct apfs_node_list *nodes;
@@ -225,8 +232,17 @@ void apfs_write_wait(struct apfs_node *node);
 /* Writes a checkpoint. With `barrier` the device's own cache is written even when there is nothing
  * new, for contents that went to blocks which the file had already. */
 int apfs_commit(struct apfs_mounted *m, bool barrier);
-/* Everything that is in memory only, of all files. */
+/* Everything that is in memory only, of all files. An error if any of it did not get there. */
 int apfs_sync_all(struct apfs_mounted *m);
+/* What a file had in memory did not get to the disk. */
+void apfs_write_failed(struct apfs_mounted *m, int error);
+uint64_t apfs_write_failures(struct apfs_mounted *m);
+/*
+ * Whether an operation that ended with this error is worth another try. What is promised to files
+ * is held against more than it will take, so ENOSPC is not said before the promises are kept.
+ * With no lock held.
+ */
+bool apfs_room_make(struct apfs_mounted *m, int error, unsigned *round);
 
 void apfs_work(struct apfs_mounted *m, unsigned what);
 int apfs_worker_start(struct apfs_mounted *m);
