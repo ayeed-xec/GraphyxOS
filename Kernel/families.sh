@@ -122,8 +122,9 @@ for name in IOHIDDevice IOHIDInterface IOHIDEventService; do
         -include DriverKit/IOTypes.h -include TargetConditionals.h
 done
 
-# IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs.
-clang -E -P -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
+# IOStorageFamily's Info.plist has preprocessor conditions, which Xcode runs. -undef: a
+# word such as `unix` in a property list is not a macro.
+clang -E -P -undef -traditional-cpp -x c -DTARGET_OS_OSX=1 "$storage/Info.plist" -o "$out/src/IOStorageFamily.plist"
 # The other two keep a placeholder that Xcode fills in: the bundle identifier, and
 # the version, which is the number of the release.
 fill_placeholder() { # <name> <value> <input> <output>
@@ -141,7 +142,7 @@ fill_placeholder CURRENT_PROJECT_VERSION 600 \
 # it is the release's own number, and a copyright line that nothing reads. One has a
 # condition too, for a feature that no published header turns on.
 for name in IOHIDFamily IOHIDEventDriver IOHIDEventDriverSafeBoot; do
-    clang -E -P -traditional-cpp -x c "$hid/IOHIDFamily/Info-$name.plist" -o "$out/src/$name.0.plist"
+    clang -E -P -undef -traditional-cpp -x c "$hid/IOHIDFamily/Info-$name.plist" -o "$out/src/$name.0.plist"
     fill_placeholder PRODUCT_BUNDLE_IDENTIFIER "com.apple.iokit.$name" \
         "$out/src/$name.0.plist" "$out/src/$name.1.plist"
     fill_placeholder IOHIDFAMILY_VERSION 2238.120.5 \
