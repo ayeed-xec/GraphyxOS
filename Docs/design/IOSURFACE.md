@@ -99,9 +99,15 @@ surfaces, and the memory is on the account of the process that made it while tha
 ## The window server
 
 The right that goes with ADD_SURFACE is opaque to both halves of SkyLight (ADR-653).
-`ws_port_map` asks the kernel for its type: a memory entry as today, or a surface, which it looks up,
-marks as used, checks against the width, height and row length in the message, and maps for reading.
-Neither the bytes of the message nor `ws_client.h` change.
+The server asks the kernel for its type: a memory entry (`ws_port_memory`), or a surface
+(`ws_port_iosurface`), which it looks up, checks against the width, height and row length in the
+message, marks as used and maps for reading. It takes one plane of `'BGRA'`, and refuses the rest.
+Neither the bytes of the message nor `ws_client.h` changed.
+
+The server does not load the framework: `IOSurfaceConnection.c` and `trap.S`, which speak to the
+kernel part, are built into it. The kernel gives one process one mapping of a surface, so the server
+keeps a table of the surfaces it has mapped, and unmaps one with its last holder. The bytes count for
+each program that gave the surface, as they do for a memory entry.
 
 ## Order of the work
 

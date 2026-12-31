@@ -6,7 +6,7 @@
 #include <objc/runtime.h>
 #include <stdlib.h>
 
-#include "connection.h"
+#include "IOSurfaceConnection.h"
 
 // The objects that there are, by number. `gone` is told of each that is taken out.
 static struct {

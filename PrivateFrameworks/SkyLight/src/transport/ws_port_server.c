@@ -18,6 +18,7 @@
 #include <sys/sysctl.h>
 
 #include "../shared/ws_table.h"
+#include "ws_port_iosurface.h"
 #include "ws_port_memory.h"
 
 #define CONNECTION_QUEUE 16u // messages of a client that wait in the kernel
@@ -79,6 +80,7 @@ struct ws_port_server {
     struct ws_table connections;
     struct ws_table clients;
     struct ws_table programs;
+    struct ws_table iosurfaces;
     struct ws_link ending;
 
     // While an ADD_SURFACE is received: the right that came with it.
@@ -130,27 +132,34 @@ static bool host_map_surface(void *context, ws_client_id client, const struct ws
     struct connection *c = connection_of(s, client);
     const uint64_t bytes = (uint64_t)info->height * info->row_bytes;
     const uint64_t whole = ws_port_mapping_size(bytes);
-    if (c == NULL || whole == 0 || whole > s->mapped_max - c->program->mapped)
+    if (c == NULL)
+        return false;
+    const uint64_t left = s->mapped_max - c->program->mapped;
+    if (whole == 0 || whole > left)
         return false;
     struct surface *surface = calloc(1, sizeof *surface);
     if (surface == NULL || !ws_table_reserve(&c->surfaces, 1) ||
-        !ws_port_map(s->offered, bytes, &surface->mapping)) {
+        (!ws_port_map(s->offered, bytes, &surface->mapping) &&
+         !ws_port_iosurface_map(&s->iosurfaces, s->offered, info, left, &surface->mapping))) {
         free(surface);
         return false;
     }
     surface->number = info->surface;
     ws_table_add(&c->surfaces, surface);
     c->program->mapped += surface->mapping.size;
-    *out = (struct ws_image){.pixels = (void *)(uintptr_t)surface->mapping.address,
+    *out = (struct ws_image){.pixels = (void *)(uintptr_t)surface->mapping.pixels,
                              .width = info->width,
                              .height = info->height,
                              .row_bytes = info->row_bytes};
     return true;
 }
 
-static void surface_end(struct connection *c, struct surface *surface)
+static void surface_end(struct ws_port_server *s, struct connection *c, struct surface *surface)
 {
-    ws_port_unmap(&surface->mapping);
+    if (surface->mapping.iosurface != 0)
+        ws_port_iosurface_unmap(&s->iosurfaces, &surface->mapping);
+    else
+        ws_port_unmap(&surface->mapping);
     c->program->mapped -= surface->mapping.size;
     ws_table_remove(&c->surfaces, surface);
     free(surface);
@@ -161,7 +170,7 @@ static void host_unmap_surface(void *context, ws_client_id client, uint32_t numb
     struct connection *c = connection_of(context, client);
     struct surface *surface = c == NULL ? NULL : ws_table_find(&c->surfaces, number);
     if (surface != NULL)
-        surface_end(c, surface);
+        surface_end(context, c, surface);
 }
 
 static bool host_begin_frame(void *context, uint32_t display, struct ws_image *out, uint32_t *age)
@@ -294,7 +303,7 @@ static void connection_end(struct ws_port_server *s, struct connection *c)
         free(c->entry);
     }
     while (c->surfaces.count > 0) // none, for ws_server gave them back
-        surface_end(c, c->surfaces.items[c->surfaces.count - 1]);
+        surface_end(s, c, c->surfaces.items[c->surfaces.count - 1]);
     free(c->surfaces.items);
     if (c->port != MACH_PORT_NULL) {
         ws_table_remove(&s->connections, c);
@@ -608,6 +617,7 @@ void ws_port_server_destroy(struct ws_port_server *server)
     free(server->connections.items);
     free(server->clients.items);
     free(server->programs.items);
+    free(server->iosurfaces.items);
     free(server);
 }
 

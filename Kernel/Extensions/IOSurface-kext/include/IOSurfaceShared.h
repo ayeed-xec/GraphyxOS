@@ -7,8 +7,8 @@
 #include <stdint.h>
 
 /*
- * Between IOSurface.framework and IOSurface.kext (Docs/design/IOSURFACE.md). Nobody
- * else uses it. The service is IOSurfaceRoot, and every process has one connection
+ * Between IOSurface.framework and IOSurface.kext (Docs/design/IOSURFACE.md). The
+ * window server uses it as well. The service is IOSurfaceRoot, and every process has one connection
  * of type 0.
  */
 

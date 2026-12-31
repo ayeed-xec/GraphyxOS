@@ -52,6 +52,7 @@ static int programs_play(void)
     CHECK(setgid(USER) == 0 && setuid(USER) == 0 && geteuid() == USER);
     CHECK(open(DIRECTORY "/epoch", O_RDONLY) < 0 && errno == EACCES); // the key is the server's
     service_find = look_up;
+    memory_other = memory_of_surface;
     programs_connect();
     struct ws_rect screen = scene_display();
     if (screen.width == 0)

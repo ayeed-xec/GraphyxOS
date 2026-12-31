@@ -56,11 +56,12 @@ void carry(void);   // until nothing is under way
 void refresh(void); // time goes on to the next refresh of the display
 void pointer(double x, double y);
 void button(uint16_t number, bool down);
-void *memory_new(size_t size, uint32_t **pixels); // zero
-void memory_free(void *memory);                   // NULL is allowed
-void trouble_over(void);       // whatever was to break has broken: what follows only looks
-bool server_idle(void);        // no frame is due
-uint64_t server_picture(void); // the sum of the last frame
+// Four bytes a pixel, no byte between the rows, all zero.
+void *memory_new(uint32_t width, uint32_t height, uint32_t **pixels);
+void memory_free(void *memory); // NULL is allowed
+void trouble_over(void);        // whatever was to break has broken: what follows only looks
+bool server_idle(void);         // no frame is due
+uint64_t server_picture(void);  // the sum of the last frame
 void server_check(const struct ws_cursor cursors[PROGRAMS]);
 
 // ---- what programs do ----

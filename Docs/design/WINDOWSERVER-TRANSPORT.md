@@ -17,6 +17,7 @@ includes system headers.
 |---|---|
 | `ws_port_message` | the three messages below: written, and read with every check. No calls |
 | `ws_port_memory` | the memory of a surface: made by a client, mapped and unmapped by the server |
+| `ws_port_iosurface` | the same for an IOSurface (WS-21, [IOSURFACE.md](IOSURFACE.md)); the server's half only |
 | `ws_port_server` | `struct ws_server_host`'s `send`, `map_surface`, `unmap_surface`, `during_frame`; connections; the loop |
 | `ws_port_client` | `struct ws_client_host`; connecting, and connecting again |
 | `ws_port_displays` | the other callbacks: which buffer a frame is drawn in, when it is sent, displays that come, change and go (ADR-656, ADR-657) |
@@ -125,9 +126,9 @@ another program. A connection that was not greeted yet counts.
 ## The memory of a surface
 
 The wire carries one send right beside ADD_SURFACE and says nothing about what it is. The server
-asks the kernel for its type and has a function to map each type it knows. Today that is one, a
-memory entry; IOSurface's port is the second (WS-21), and neither the bytes nor the client's calls
-change with it.
+asks the kernel for its type and has a function to map each type it knows: a memory entry, and an
+IOSurface's port (WS-21). What follows is about the first; for the second, see
+[IOSURFACE.md](IOSURFACE.md).
 
 - The client makes an entry of its own memory that allows only reading. The server maps it reading
   only, and the kernel refuses a size past the entry's.
@@ -146,7 +147,8 @@ change with it.
 
 ## Tests
 
-- `Tests/host/skylight_transport`: this code against a model of the kernel's ports, with every
+- `Tests/host/skylight_transport`: this code against a model of the kernel's ports and of the surface
+  driver, with every
   allocation and every kernel call failing in turn, hostile messages, and fuzzing. The model counts
   rights, so each test ends by proving that none is left.
 - `Tests/images/windowserver`: the script of `skylight_joined` with the server and the programs in

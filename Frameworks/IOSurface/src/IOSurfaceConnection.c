@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-#include "connection.h"
+#include "IOSurfaceConnection.h"
 
 #include <IOKit/IOReturn.h>
 #include <IOKit/IOTypes.h>

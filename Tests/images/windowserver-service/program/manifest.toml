@@ -10,7 +10,7 @@ kind    = "executable"
 source_root = "."
 private_headers = true # mach/mk_timer.h
 sources = [
-    "Tests/images/windowserver-service/main.c",
+    "Tests/images/windowserver-service/*.c",
     "Tests/images/windowserver/ports.c",
     "Tests/images/windowserver/scene.c",
     "Tests/images/windowserver/shared.c",
@@ -52,6 +52,16 @@ cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=
 
 [deps]
 internal = [
+    "IOSurface",
+    "IOSurface-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "libplatform-headers",
+    "libSystem-headers",
+    "libsystem_m-headers",
+    "CarbonHeaders-headers",
     "AvailabilityVersions",
     "TargetConditionals",
     "Libc-headers",

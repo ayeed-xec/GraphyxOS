@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// This process's one connection to IOSurface.kext, and its calls (IOSurfaceShared.h).
+// This process's one connection to IOSurface.kext, and its calls (IOSurfaceShared.h). The window
+// server has it built in without the framework, and maps for reading only.
 
-#ifndef CONNECTION_H
-#define CONNECTION_H
+#ifndef IOSURFACECONNECTION_H
+#define IOSURFACECONNECTION_H
 
 #include <mach/mach.h>
 #include <stdbool.h>

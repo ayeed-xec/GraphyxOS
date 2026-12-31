@@ -5,7 +5,7 @@
 
 #include <stdlib.h>
 
-#include "connection.h"
+#include "IOSurfaceConnection.h"
 #include "surface.h"
 
 // What there is, to be changed; empty when there is nothing. NULL: no memory.
