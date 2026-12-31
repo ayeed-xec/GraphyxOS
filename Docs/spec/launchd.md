@@ -895,7 +895,7 @@ each allocation.
   200 clients one after the other leave launchd with the ports and memory it had.
 - Recorded for L2b, x86_64 in QEMU without hardware help on a 4-processor cloud machine:
   look-up 2.9 ms, first message with the start of its service 1.8 s (two `exec`s), round
-  trip 2.5 ms. In the host suite, 20 against 1000 services: look-up 0.34 and 0.36 us;
+  trip 2.5 ms; arm64 there: 1.2 ms, 0.8 s and 1.9 ms. In the host suite, 20 against 1000 services: look-up 0.34 and 0.36 us;
   look-up of a bundle and its name 0.9 and 1.1 us.
 - The old `Tests/images/userland` test init becomes a job that launchd starts
   and `Tests/boot/smoke-userland.sh` keeps every check. The L1 image does not
