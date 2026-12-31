@@ -210,7 +210,7 @@ are not built. No NSS header or template is brought back or retyped.
 The certificate code stands on **libDER**, Apple's small DER reader. Its 11 headers are in
 `Kernel/xnu/EXTERNAL_HEADERS/libDER`. Its implementation is not in release
 61901.120.67 and not published as a project of its own. It was last published in D5, from where it is in
-`Libraries/libDER` with five patches (ADR-358).
+`Libraries/libDER` with five patches (ADR-690).
 
 | Check | Result |
 |---|---|
@@ -218,14 +218,14 @@ The certificate code stands on **libDER**, Apple's small DER reader. Its 11 head
 | The six D5 sources compiled alone with `-Wall -Wextra`, arm64 and x86_64 | exit 0, no warning |
 | The same sources against the newer xnu headers | five of six exit 0; `oids.c` fails, it wants `oidsPriv.h` |
 | libDER functions used by our certificate, policy, trust and key files | 25, of which 5 are not in D5 |
-| Object identifiers declared by the headers | 173, of which 40 are not in D5 (counted from the object file; ADR-358) |
+| Object identifiers declared by the headers | 173, of which 40 are not in D5 (counted from the object file; ADR-690) |
 
 The five: `DERDecodeSequenceWithBlock`, `DERDecodeSequenceContentWithBlock`,
 `DERParseSequenceContentToObject`, `DEREncodeSequenceFromObject` and
 `DERLengthOfEncodedSequenceFromObject`. The published headers declare them. `DEROidCompare` is in D5
 (`oids.c` line 841) but returns `bool`; the newer header says `DERBool`, so a patch changes it.
 
-**Two weaknesses.** The identifiers of P-384 and P-521 were wrong in D5 (ADR-358). And `DER_Decode.c`
+**Two weaknesses.** The identifiers of P-384 and P-521 were wrong in D5 (ADR-690). And `DER_Decode.c`
 (lines 145 and 241) refuses a length that starts with a zero byte but accepted the long form where the short
 one is required, such as `81 05` for five. X.690 section 10.1 forbids that. Our patch refuses it everywhere; see [strictness](#hostile-certificates).
 

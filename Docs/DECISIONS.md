@@ -8158,7 +8158,7 @@ libDER's names: another model, an adapter for every template.
 accept and reject with the Mac for randomly changed certificates. Whether macOS accepts other length forms
 inside a certificate has not been measured.
 
-### ADR-358 — What importing libDER changed in ADR-521
+### ADR-690 — What importing libDER changed in ADR-521
 
 **Accepted** as the execution of ADR-521; it changes numbers and adds one fault, not the decision.
 

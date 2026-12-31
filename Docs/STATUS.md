@@ -2292,7 +2292,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | `/usr/lib/libc++abi.dylib` for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/objc4 | foundation | objc4-951.7 | 417 | no | 0 (re-pinned, wave 1) |
 | Frameworks/Security | frameworks | Security-61901.120.67 | 15435 | no | 1 |
-| Libraries/libDER | foundation | Security-58286.41.2, one directory | 17 | `libDER.a` for both targets with five patches (ADR-521, ADR-358), headers from xnu; `forge test libDER` | 1 |
+| Libraries/libDER | foundation | Security-58286.41.2, one directory | 17 | `libDER.a` for both targets with five patches (ADR-521, ADR-690), headers from xnu; `forge test libDER` | 1 |
 | Services/configd | server | configd-1405.120.5 | 412 | no | 1 |
 | Services/Libnotify | server | Libnotify-348.120.4 | 102 | no | 1 |
 | Services/mDNSResponder | server | mDNSResponder-2881.120.11 | 550 | no | 1 |
