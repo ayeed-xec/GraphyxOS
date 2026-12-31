@@ -69,7 +69,7 @@ struct Kext {
     plist: Plist,
     version: u64,
     compat: u64,
-    libs: Vec<(String, String, u64)>,
+    libs: Vec<Library>,
     bundle_path: String,
     exec_rel: String,
     exec_name: String,
@@ -135,6 +135,52 @@ fn pseudo_plugin_dir(root: &Path) -> PathBuf {
     }
 }
 
+/// An entry of the collection that has no code.
+fn pseudo_kext(plist: Plist, path: &Path) -> Result<(String, Pseudo), String> {
+    let id = plist
+        .get_str("CFBundleIdentifier")
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            fail(&format!(
+                "pseudo-kext {}: missing CFBundleIdentifier",
+                path.display()
+            ))
+        })?
+        .to_string();
+    let version_str = plist
+        .get_str("CFBundleVersion")
+        .ok_or_else(|| fail(&format!("pseudo-kext {id}: missing CFBundleVersion")))?
+        .to_string();
+    // Codeless pseudo kexts such as AppleNMI carry no
+    // OSBundleCompatibleVersion, and the kernel's own carry a Darwin
+    // version string.
+    let compat_str = plist
+        .get_str("OSBundleCompatibleVersion")
+        .unwrap_or(&version_str)
+        .to_string();
+    let pseudo_version = |value: &str, what: &str| {
+        version::parse(value)
+            .or_else(|| version::parse_kernel_version(value))
+            .ok_or_else(|| {
+                fail(&format!(
+                    "pseudo-kext {id} {what}: version '{value}' is not a valid OSKext or kernel version"
+                ))
+            })
+    };
+    let version = pseudo_version(&version_str, "CFBundleVersion")?;
+    let compat = pseudo_version(&compat_str, "OSBundleCompatibleVersion")?;
+    Ok((
+        id,
+        Pseudo {
+            plist,
+            version,
+            compat,
+            version_str,
+            compat_str,
+        },
+    ))
+}
+
 fn load_pseudo(root: Option<&Path>) -> Result<BTreeMap<String, Pseudo>, String> {
     let mut pseudos = BTreeMap::new();
     let Some(root) = root else {
@@ -165,51 +211,8 @@ fn load_pseudo(root: Option<&Path>) -> Result<BTreeMap<String, Pseudo>, String> 
             )));
         }
         let plist = read_plist(&info, "pseudo-kext")?;
-        let id = plist
-            .get_str("CFBundleIdentifier")
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                fail(&format!(
-                    "pseudo-kext {}: missing CFBundleIdentifier",
-                    path.display()
-                ))
-            })?
-            .to_string();
-        let version_str = plist
-            .get_str("CFBundleVersion")
-            .ok_or_else(|| fail(&format!("pseudo-kext {id}: missing CFBundleVersion")))?
-            .to_string();
-        // Codeless pseudo kexts such as AppleNMI carry no
-        // OSBundleCompatibleVersion, and the kernel's own carry a Darwin
-        // version string.
-        let compat_str = plist
-            .get_str("OSBundleCompatibleVersion")
-            .unwrap_or(&version_str)
-            .to_string();
-        let pseudo_version = |value: &str, what: &str| {
-            version::parse(value)
-                .or_else(|| version::parse_kernel_version(value))
-                .ok_or_else(|| {
-                    fail(&format!(
-                        "pseudo-kext {id} {what}: version '{value}' is not a valid OSKext or kernel version"
-                    ))
-                })
-        };
-        let version = pseudo_version(&version_str, "CFBundleVersion")?;
-        let compat = pseudo_version(&compat_str, "OSBundleCompatibleVersion")?;
-        if pseudos
-            .insert(
-                id.clone(),
-                Pseudo {
-                    plist,
-                    version,
-                    compat,
-                    version_str,
-                    compat_str,
-                },
-            )
-            .is_some()
-        {
+        let (id, pseudo) = pseudo_kext(plist, &path)?;
+        if pseudos.insert(id.clone(), pseudo).is_some() {
             return Err(fail(&format!("duplicate pseudo-kext id {id}")));
         }
     }
@@ -386,6 +389,103 @@ fn file_type_name(filetype: u32) -> &'static str {
     }
 }
 
+/// Name, requested version as written, and as a number.
+type Library = (String, String, u64);
+
+fn libraries(plist: &Plist, id: &str) -> Result<Vec<Library>, String> {
+    let mut libs = Vec::new();
+    if let Some(libraries) = plist.get("OSBundleLibraries") {
+        let dict = libraries
+            .as_dict()
+            .ok_or_else(|| fail(&format!("kext {id}: OSBundleLibraries is not a dictionary")))?;
+        for (library, requested) in dict {
+            let requested_str = requested.as_str().ok_or_else(|| {
+                fail(&format!(
+                    "kext {id}: OSBundleLibraries entry {library} is not a version string"
+                ))
+            })?;
+            let requested_version = parse_version_field(
+                requested_str,
+                &format!("kext {id} OSBundleLibraries {library}"),
+            )?;
+            libs.push((
+                library.clone(),
+                requested_str.to_string(),
+                requested_version,
+            ));
+        }
+    }
+    Ok(libs)
+}
+
+/// Where the bundle is on the system the collection is for.
+fn installed_path(bundle: &Path) -> String {
+    let name = bundle
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("/System/Library/Extensions/{name}")
+}
+
+/// The Info.plist of a bundle that has personalities and no code, or None for one with
+/// an executable. IOHIDFamily keeps the personalities of its event driver this way.
+fn codeless_plist(path: &Path) -> Result<Option<Plist>, String> {
+    let info_path = info_plist_path(path);
+    if !info_path.is_file() {
+        return Ok(None); // load_kext says what is wrong with it
+    }
+    let mut plist = read_plist(&info_path, "kext")?;
+    if plist.get("CFBundleExecutable").is_some() {
+        return Ok(None);
+    }
+    let id = plist.get_str("CFBundleIdentifier").unwrap_or("");
+    // A name left out by mistake would lose the driver without a word.
+    if path.join("Contents").join("MacOS").exists() {
+        return Err(fail(&format!(
+            "kext {id}: has Contents/MacOS and no CFBundleExecutable"
+        )));
+    }
+    if plist.get_str("CFBundlePackageType") != Some("KEXT") {
+        return Err(fail(&format!("kext {id}: CFBundlePackageType is not KEXT")));
+    }
+    plist.insert("_PrelinkBundlePath", Plist::String(installed_path(path)));
+    Ok(Some(plist))
+}
+
+/// The kexts with code, and the order to link them in. Those without join `pseudos`,
+/// which are entries without code already.
+fn load_members(
+    paths: &[PathBuf],
+    cpu: u32,
+    pseudos: &mut BTreeMap<String, Pseudo>,
+    sets: &SymbolSets,
+) -> Result<(Vec<Kext>, Vec<usize>), String> {
+    let mut kexts = Vec::new();
+    let mut codeless = Vec::new();
+    for path in paths {
+        let Some(plist) = codeless_plist(path)? else {
+            kexts.push(load_kext(path, cpu)?);
+            continue;
+        };
+        let (id, pseudo) = pseudo_kext(plist, path)?;
+        codeless.push(id.clone());
+        if pseudos.insert(id.clone(), pseudo).is_some() {
+            return Err(fail(&format!("duplicate kext id {id}")));
+        }
+    }
+    if let Some(kext) = kexts.iter().find(|kext| codeless.contains(&kext.id)) {
+        return Err(fail(&format!("duplicate kext id {}", kext.id)));
+    }
+    let order = resolve_dependencies(pseudos, sets, &mut kexts)?;
+    let index_by_id = index_by_id(&kexts);
+    for id in &codeless {
+        for library in &libraries(&pseudos[id].plist, id)? {
+            check_library(id, library, &kexts, &index_by_id, pseudos, sets)?;
+        }
+    }
+    Ok((kexts, order))
+}
+
 fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
     if !path.is_dir() {
         return Err(fail(&format!(
@@ -559,32 +659,7 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
             )));
         }
     }
-    let mut libs = Vec::new();
-    if let Some(libraries) = plist.get("OSBundleLibraries") {
-        let dict = libraries
-            .as_dict()
-            .ok_or_else(|| fail(&format!("kext {id}: OSBundleLibraries is not a dictionary")))?;
-        for (library, requested) in dict {
-            let requested_str = requested.as_str().ok_or_else(|| {
-                fail(&format!(
-                    "kext {id}: OSBundleLibraries entry {library} is not a version string"
-                ))
-            })?;
-            let requested_version = parse_version_field(
-                requested_str,
-                &format!("kext {id} OSBundleLibraries {library}"),
-            )?;
-            libs.push((
-                library.clone(),
-                requested_str.to_string(),
-                requested_version,
-            ));
-        }
-    }
-    let bundle_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| format!("{id}.kext"));
+    let libs = libraries(&plist, &id)?;
     let old_segments = mach.segments.clone();
     let old_linkedit_data = mach.linkedit_data.clone();
     Ok(Kext {
@@ -593,7 +668,7 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
         version,
         compat,
         libs,
-        bundle_path: format!("/System/Library/Extensions/{bundle_name}"),
+        bundle_path: installed_path(path),
         exec_rel,
         exec_name,
         mach,
@@ -627,16 +702,59 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
     })
 }
 
+fn index_by_id(kexts: &[Kext]) -> HashMap<String, usize> {
+    kexts
+        .iter()
+        .enumerate()
+        .map(|(index, kext)| (kext.id.clone(), index))
+        .collect()
+}
+
+/// A library is there, and in a version that serves the one that asks for it.
+fn check_library(
+    id: &str,
+    (library, requested_str, requested): &Library,
+    kexts: &[Kext],
+    index_by_id: &HashMap<String, usize>,
+    pseudos: &BTreeMap<String, Pseudo>,
+    sets: &SymbolSets,
+) -> Result<(), String> {
+    if library == "com.apple.kernel" {
+        return Err(fail(&format!(
+            "kext {}: dependency on com.apple.kernel is refused",
+            id
+        )));
+    }
+    let (available_version, compatible_version) = if let Some(other) = index_by_id.get(library) {
+        (kexts[*other].version, kexts[*other].compat)
+    } else if let Some(pseudo) = pseudos.get(library) {
+        (pseudo.version, pseudo.compat)
+    } else if let Some(set) = sets.sets.get(library) {
+        (set.version, set.compat)
+    } else {
+        return Err(fail(&format!("kext {}: missing library {library}", id)));
+    };
+    if *requested > available_version {
+        return Err(fail(&format!(
+            "kext {}: library {library} version too new: requested {requested_str}, available version does not satisfy it",
+            id
+        )));
+    }
+    if *requested < compatible_version {
+        return Err(fail(&format!(
+            "kext {}: library {library} compat too old: requested {requested_str}, library compatible version is newer",
+            id
+        )));
+    }
+    Ok(())
+}
+
 fn resolve_dependencies(
     pseudos: &BTreeMap<String, Pseudo>,
     sets: &SymbolSets,
     kexts: &mut [Kext],
 ) -> Result<Vec<usize>, String> {
-    let index_by_id: HashMap<String, usize> = kexts
-        .iter()
-        .enumerate()
-        .map(|(index, kext)| (kext.id.clone(), index))
-        .collect();
+    let index_by_id = index_by_id(kexts);
     if index_by_id.len() != kexts.len() {
         let mut seen = BTreeSet::new();
         for kext in kexts.iter() {
@@ -648,38 +766,9 @@ fn resolve_dependencies(
     let mut edges: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); kexts.len()];
     let mut indegree = vec![0usize; kexts.len()];
     for (index, kext) in kexts.iter().enumerate() {
-        for (library, requested_str, requested) in &kext.libs {
-            if library == "com.apple.kernel" {
-                return Err(fail(&format!(
-                    "kext {}: dependency on com.apple.kernel is refused",
-                    kext.id
-                )));
-            }
-            let (available_version, compatible_version) =
-                if let Some(other) = index_by_id.get(library) {
-                    (kexts[*other].version, kexts[*other].compat)
-                } else if let Some(pseudo) = pseudos.get(library) {
-                    (pseudo.version, pseudo.compat)
-                } else if let Some(set) = sets.sets.get(library) {
-                    (set.version, set.compat)
-                } else {
-                    return Err(fail(&format!(
-                        "kext {}: missing library {library}",
-                        kext.id
-                    )));
-                };
-            if *requested > available_version {
-                return Err(fail(&format!(
-                    "kext {}: library {library} version too new: requested {requested_str}, available version does not satisfy it",
-                    kext.id
-                )));
-            }
-            if *requested < compatible_version {
-                return Err(fail(&format!(
-                    "kext {}: library {library} compat too old: requested {requested_str}, library compatible version is newer",
-                    kext.id
-                )));
-            }
+        for needed in &kext.libs {
+            let (library, _, _) = needed;
+            check_library(&kext.id, needed, kexts, &index_by_id, pseudos, sets)?;
             if let Some(dep_index) = index_by_id.get(library) {
                 if *dep_index != index && edges[*dep_index].insert(index) {
                     indegree[index] += 1;
@@ -1660,13 +1749,9 @@ pub fn build_inner(
         },
         None => return Err(fail("kernel has no __LINKINFO,__symbolsets section")),
     };
-    let pseudos = load_pseudo(pseudo_path)?;
+    let mut pseudos = load_pseudo(pseudo_path)?;
     check_pseudo_versions(&pseudos, &sets)?;
-    let mut kexts = Vec::new();
-    for path in kext_paths {
-        kexts.push(load_kext(path, kernel.cputype)?);
-    }
-    let order = resolve_dependencies(&pseudos, &sets, &mut kexts)?;
+    let (mut kexts, order) = load_members(kext_paths, kernel.cputype, &mut pseudos, &sets)?;
     for kext in &kexts {
         if !kext
             .old_segments
@@ -2341,6 +2426,67 @@ mod tests {
         let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
         let out = build_collection(kernel_fixture(), Some(&pseudo), kexts).unwrap();
         check_collection(&out.bytes).unwrap();
+    }
+
+    fn write_codeless(
+        dir: &TestDir,
+        bundle: &str,
+        id: &str,
+        libraries: &[(&str, &str)],
+    ) -> PathBuf {
+        let root = dir.path.join(bundle);
+        let plist = bundle_info_xml(id, "none", libraries).replace(
+            "<key>CFBundleExecutable</key><string>none</string>",
+            "<key>IOKitPersonalities</key><dict><key>Keys</key><dict/></dict>",
+        );
+        fs::create_dir_all(root.join("Contents")).unwrap();
+        fs::write(root.join("Contents").join("Info.plist"), plist).unwrap();
+        root
+    }
+
+    #[test]
+    fn a_kext_without_code_is_an_entry_and_no_member() {
+        let dir = TestDir::new("codeless");
+        let binary = kext_fixture("_tk_print");
+        let family = write_kext(&dir, "f.kext", KEXT_ID, "f", &binary, &[(KPI_ID, "1.0")]);
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let build = |rules: &PathBuf| {
+            build_collection(
+                kernel_fixture(),
+                Some(&pseudo),
+                vec![rules.clone(), family.clone()],
+            )
+        };
+
+        let needs = [(KEXT_ID, "1.0"), (KPI_ID, "1.0")];
+        let rules = write_codeless(&dir, "rules.kext", "org.graphyx.rules", &needs);
+        let out = build(&rules).unwrap();
+        check_collection(&out.bytes).unwrap();
+        let xml = prelink_xml(&out.bytes);
+        assert_eq!(xml.matches("IOKitPersonalities").count(), 1);
+        assert!(xml.contains("/System/Library/Extensions/rules.kext"));
+        assert_eq!(xml.matches("_PrelinkExecutableLoadAddr").count(), 1);
+
+        let absent = [("org.example.absent", "1.0")];
+        let rules = write_codeless(&dir, "absent.kext", "org.graphyx.rules", &absent);
+        let err = build(&rules).unwrap_err();
+        assert!(err.contains("missing library org.example.absent"), "{err}");
+
+        let newer = [(KEXT_ID, "2.0")];
+        let rules = write_codeless(&dir, "newer.kext", "org.graphyx.rules", &newer);
+        let err = build(&rules).unwrap_err();
+        assert!(err.contains("version too new"), "{err}");
+
+        for id in [KEXT_ID, KPI_ID] {
+            let rules = write_codeless(&dir, &format!("{id}-2.kext"), id, &[]);
+            let err = build(&rules).unwrap_err();
+            assert!(err.contains("duplicate kext id"), "{err}");
+        }
+
+        let rules = write_codeless(&dir, "forgotten.kext", "org.graphyx.rules", &needs);
+        fs::create_dir_all(rules.join("Contents").join("MacOS")).unwrap();
+        let err = build(&rules).unwrap_err();
+        assert!(err.contains("no CFBundleExecutable"), "{err}");
     }
 
     #[test]

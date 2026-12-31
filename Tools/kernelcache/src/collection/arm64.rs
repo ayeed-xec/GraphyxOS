@@ -751,13 +751,9 @@ pub(super) fn build(
             weak_fallback: "_gOSKextUnresolved".to_string(),
         },
     };
-    let pseudos = load_pseudo(pseudo_path)?;
+    let mut pseudos = load_pseudo(pseudo_path)?;
     check_pseudo_versions(&pseudos, &sets)?;
-    let mut plain = Vec::new();
-    for path in kext_paths {
-        plain.push(load_kext(path, CPU_TYPE_ARM64)?);
-    }
-    let order = resolve_dependencies(&pseudos, &sets, &mut plain)?;
+    let (plain, order) = load_members(kext_paths, CPU_TYPE_ARM64, &mut pseudos, &sets)?;
     let mut kexts = Vec::new();
     for kext in plain {
         for segment in &kext.old_segments {
