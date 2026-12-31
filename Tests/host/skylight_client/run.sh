@@ -2,54 +2,74 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The client half of the window server on the host: greet and welcome, requests and replies,
-# changes and commits, surfaces and their release, notices, the crash of the connection, the
-# restore steps, garbage, and allocation failures in turn, with sanitizers, then a fuzz round.
-
+# The client half of the window server on the host, against a simple server (stand.c). Address and
+# undefined sanitizers, with clang and, where it is installed, gcc-14; and fuzzing.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
-shared="$root/PrivateFrameworks/SkyLight/src/shared"
-client="$root/PrivateFrameworks/SkyLight/src/client"
+src="$root/PrivateFrameworks/SkyLight/src"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 
-inc=(-I "$shared" -I "$client" -I "$here")
-sources=("$here/check.c" "$client/ws_client.c" "$shared/ws_wire.c")
-warn=(-std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion
-      -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
-san=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+inc=(-I "$src/client" -I "$src/shared" -I "$here/../skylight_server" -I "$here")
+warn=(-std=c11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
+    -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
+san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
+# Every allocation of the client goes through testing.c, which can fail it.
+wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
+library=("$here/stand.c" "$here/../skylight_server/testing.c" "$src/client/ws_client.c"
+    "$src/shared/ws_wire.c")
 
-have_gcc14=0
+build() { # <compiler> <output> <source> <flags>...
+    local compiler="$1" output="$2" source="$3"
+    shift 3
+    "$compiler" "${warn[@]}" "$@" "${inc[@]}" "$source" "${library[@]}" "${wrap[@]}" -lm \
+        -o "$out/$output"
+}
+
+check_with() { # <compiler>
+    build "$1" "check-$1" "$here/check.c" "${san[@]}"
+    "$out/check-$1"
+}
+
+fuzz_same() { # the same sessions each time
+    build clang fuzz-same "$here/fuzz.c" "${san[@]}" -DSTANDALONE
+    "$out/fuzz-same" "${FUZZ_SESSIONS:-4000}"
+}
+
+fuzz_new() { # a few seconds of new ones
+    if ! build clang fuzz-new "$here/fuzz.c" "${san[@]}" -fsanitize=fuzzer 2>/dev/null; then
+        echo "skylight_client: PARTIAL SKIP libFuzzer: not in this clang"
+        return 0
+    fi
+    mkdir -p "$out/corpus"
+    "$out/fuzz-new" -max_total_time="${FUZZ_SECONDS:-5}" -max_len=4096 -verbosity=0 \
+        -artifact_prefix="$out/" "$out/corpus"
+}
+
+# The parts do not depend on each other and run at the same time.
+parts=()
+start() { # <name> <command>...
+    local name="$1"
+    shift
+    ("$@") >"$out/$name.log" 2>&1 &
+    parts+=("$name:$!")
+}
 if command -v gcc-14 >/dev/null 2>&1; then
-	have_gcc14=1
-fi
-
-# The alloc-failure loop needs --wrap=malloc, a clang linker feature; the gcc build runs
-# everything else.
-clang "${warn[@]}" "${san[@]}" "${inc[@]}" \
-	-Wl,--wrap=malloc -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free \
-	-o "$out/check-clang" "${sources[@]}"
-if [ "$have_gcc14" -eq 1 ]; then
-	gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check-gcc" "${sources[@]}"
+    start gnu check_with gcc-14
 else
-	echo "skylight_client: PARTIAL SKIP gcc-14: not installed"
+    echo "skylight_client: PARTIAL SKIP gcc-14: not installed"
 fi
+start fuzz-same fuzz_same
+start fuzz-new fuzz_new
+start clang check_with clang
 
-fuzz_sources=("$here/fuzz.c" "$client/ws_client.c" "$shared/ws_wire.c")
-if clang "${warn[@]}" "${inc[@]}" -fsanitize=fuzzer,address,undefined \
-	-fno-sanitize-recover=all -o "$out/fuzz-libfuzzer" "${fuzz_sources[@]}" \
-	>/dev/null 2>&1; then
-	"$out/fuzz-libfuzzer" -max_total_time=3 -max_len=1024 -print_final_stats=0 \
-		>/dev/null
-else
-	clang "${warn[@]}" "${san[@]}" -DSKYLIGHT_FUZZ_STANDALONE "${inc[@]}" \
-		-o "$out/fuzz" "${fuzz_sources[@]}"
-	"$out/fuzz"
-fi
+status=0
+for part in "${parts[@]}"; do
+    wait "${part##*:}" || status=1
+    cat "$out/${part%%:*}.log"
+done
+[ "$status" -eq 0 ] || exit "$status"
 
-"$out/check-clang"
-if [ "$have_gcc14" -eq 1 ]; then
-	"$out/check-gcc"
-fi
+grep -h '^skylight_client: .* checks' "$out/clang.log"

@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../shared/ws_table.h"
 #include "ws_scene.h"
 #include "ws_screen.h"
 
@@ -27,105 +28,6 @@
 #define EVENT_BYTES_MAX 128u
 #define ARROW_WIDTH 12
 #define ARROW_HEIGHT 19
-
-// ---- tables: things that begin with their uint32_t number, sorted by it ----
-
-struct table {
-    void **items;
-    size_t count;
-    size_t capacity;
-};
-
-static uint32_t number_of(const void *item)
-{
-    return *(const uint32_t *)item;
-}
-
-// The place of the first thing whose number is not below `number`.
-static size_t table_place(const struct table *table, uint32_t number)
-{
-    size_t low = 0;
-    size_t high = table->count;
-    if (high > 0 && number_of(table->items[high - 1]) < number)
-        return high; // new numbers are usually the highest
-    while (low < high) {
-        size_t middle = low + (high - low) / 2;
-        if (number_of(table->items[middle]) < number)
-            low = middle + 1;
-        else
-            high = middle;
-    }
-    return low;
-}
-
-static void *table_find(const struct table *table, uint32_t number)
-{
-    size_t at = table_place(table, number);
-    if (at == table->count || number_of(table->items[at]) != number)
-        return NULL;
-    return table->items[at];
-}
-
-// Room for one more, so that the table_add that follows cannot fail.
-static bool table_reserve(struct table *table)
-{
-    if (table->count < table->capacity)
-        return true;
-    size_t capacity = table->capacity == 0 ? 8 : table->capacity * 2;
-    void **items = realloc(table->items, capacity * sizeof *items);
-    if (items == NULL)
-        return false;
-    table->items = items;
-    table->capacity = capacity;
-    return true;
-}
-
-static void table_add(struct table *table, void *item)
-{
-    size_t at = table_place(table, number_of(item));
-    memmove(&table->items[at + 1], &table->items[at], (table->count - at) * sizeof *table->items);
-    table->items[at] = item;
-    table->count++;
-}
-
-static void table_remove(struct table *table, const void *item)
-{
-    size_t at = table_place(table, number_of(item));
-    table->count--;
-    memmove(&table->items[at], &table->items[at + 1], (table->count - at) * sizeof *table->items);
-}
-
-// ---- lists: the links lie in the things themselves ----
-
-struct link {
-    struct link *previous;
-    struct link *next;
-};
-
-static void list_init(struct link *list)
-{
-    list->previous = list;
-    list->next = list;
-}
-
-static bool list_empty(const struct link *list)
-{
-    return list->next == list;
-}
-
-static void list_append(struct link *list, struct link *item)
-{
-    item->previous = list->previous;
-    item->next = list;
-    list->previous->next = item;
-    list->previous = item;
-}
-
-static void list_remove(struct link *item)
-{
-    item->previous->next = item->next;
-    item->next->previous = item->previous;
-}
 
 // ---- what the server knows ----
 
@@ -141,7 +43,7 @@ enum notice_kind {
 // Something for a client. `link` comes first, so that a link is its notice, and the notice comes
 // first in what it is a part of, or is reached through `owner`.
 struct notice {
-    struct link link;
+    struct ws_link link;
     void *owner;
     enum notice_kind kind;
     bool waiting; // in an outbox
@@ -209,8 +111,8 @@ struct surface {
 };
 
 struct client {
-    ws_client_id id;        // the table's key
-    struct link flush_link; // in the server's `to_flush` while `to_flush`
+    ws_client_id id;           // the table's key
+    struct ws_link flush_link; // in the server's `to_flush` while `to_flush`
     bool to_flush;
     struct program *program;
     bool greeted; // had its WELCOME
@@ -218,12 +120,12 @@ struct client {
     bool full;    // `send` had no room; ws_server_writable comes
     bool gone;    // `send` said so; ws_server_disconnect comes
     uint32_t open_requests;
-    uint32_t unpresented; // commits, up to WS_PRESENTED_MAX
-    uint32_t last_serial; // of its last COMMIT or SET_CURSOR that was applied
-    struct link outbox;   // of notices
-    struct link commits;  // that wait for the display, oldest first
-    struct table windows;
-    struct table surfaces;
+    uint32_t unpresented;   // commits, up to WS_PRESENTED_MAX
+    uint32_t last_serial;   // of its last COMMIT or SET_CURSOR that was applied
+    struct ws_link outbox;  // of notices
+    struct ws_link commits; // that wait for the display, oldest first
+    struct ws_table windows;
+    struct ws_table surfaces;
     struct ws_cursor cursor;
     struct surface *cursor_surface;
     struct notice displays_changed;
@@ -239,12 +141,12 @@ struct ws_server {
     struct ws_server_host host;
     struct ws_scene *scene;
     struct ws_router *router;
-    struct table clients;
-    struct table programs;
+    struct ws_table clients;
+    struct ws_table programs;
     size_t programs_gone; // those without a connection
     ws_client_id last_client;
-    size_t commits_waiting; // in all clients' `commits`
-    struct link to_flush;   // clients whose outbox this call put something in
+    size_t commits_waiting;  // in all clients' `commits`
+    struct ws_link to_flush; // clients whose outbox this call put something in
 
     struct ws_screen *screens; // the main one first
     size_t screen_count;
@@ -284,7 +186,7 @@ static void notice_init(struct notice *notice, enum notice_kind kind, void *owne
 static void notice_finish(struct client *c, struct notice *notice)
 {
     if (notice->waiting)
-        list_remove(&notice->link);
+        ws_list_remove(&notice->link);
     notice->waiting = false;
     switch (notice->kind) {
     case NOTICE_ANSWER:
@@ -318,18 +220,18 @@ static void notice_post(struct ws_server *s, struct client *c, struct notice *no
         return;
     }
     if (notice->waiting)
-        list_remove(&notice->link);
+        ws_list_remove(&notice->link);
     notice->waiting = true;
-    list_append(&c->outbox, &notice->link);
+    ws_list_append(&c->outbox, &notice->link);
     if (!c->to_flush) {
         c->to_flush = true;
-        list_append(&s->to_flush, &c->flush_link);
+        ws_list_append(&s->to_flush, &c->flush_link);
     }
 }
 
 static void outbox_clear(struct client *c)
 {
-    while (!list_empty(&c->outbox))
+    while (!ws_list_empty(&c->outbox))
         notice_finish(c, (struct notice *)c->outbox.next);
 }
 
@@ -455,7 +357,7 @@ static void client_flush(struct ws_server *s, struct client *c)
     uint8_t bytes[EVENT_BYTES_MAX];
     if (c->full || c->gone)
         return;
-    while (!list_empty(&c->outbox)) {
+    while (!ws_list_empty(&c->outbox)) {
         struct notice *notice = (struct notice *)c->outbox.next;
         if (!client_send(s, c, bytes, notice_encode(notice, bytes, sizeof bytes)))
             return;
@@ -474,7 +376,7 @@ static void client_flush(struct ws_server *s, struct client *c)
 static void flush_done(struct client *c)
 {
     if (c->to_flush)
-        list_remove(&c->flush_link);
+        ws_list_remove(&c->flush_link);
     c->to_flush = false;
 }
 
@@ -482,16 +384,15 @@ static void flush_done(struct client *c)
 // clients that get nothing.
 static void flush(struct ws_server *s)
 {
-    while (!list_empty(&s->to_flush)) {
-        struct link *first = s->to_flush.next;
-        struct client *c =
-            (struct client *)(void *)((char *)first - offsetof(struct client, flush_link));
+    while (!ws_list_empty(&s->to_flush)) {
+        struct ws_link *first = s->to_flush.next;
+        struct client *c = WS_LINK_OWNER(first, struct client, flush_link);
         flush_done(c);
         client_flush(s, c);
     }
     for (ws_client_id id = ws_router_waiting(s->router, 0); id != 0;
          id = ws_router_waiting(s->router, id))
-        client_flush(s, table_find(&s->clients, id));
+        client_flush(s, ws_table_find(&s->clients, id));
 }
 
 // ---- surfaces ----
@@ -501,7 +402,7 @@ static void surface_destroy(struct ws_server *s, struct client *c, struct surfac
     if (surface->released.waiting)
         notice_finish(c, &surface->released);
     s->host.unmap_surface(s->host.context, c->id, surface->number);
-    table_remove(&c->surfaces, surface);
+    ws_table_remove(&c->surfaces, surface);
     free(surface);
 }
 
@@ -530,7 +431,7 @@ static void surface_dropped(struct ws_server *s, struct client *c, struct surfac
 // The surface when the client may use it: it was added and not removed since.
 static struct surface *surface_known(const struct client *c, uint32_t number)
 {
-    struct surface *surface = table_find(&c->surfaces, number);
+    struct surface *surface = ws_table_find(&c->surfaces, number);
     return surface == NULL || surface->removed ? NULL : surface;
 }
 
@@ -602,7 +503,7 @@ static struct ws_rect cursor_rect(const struct ws_server *s, const struct client
 // cursor: the place the cursor leaves and the one it comes to are drawn again.
 static void cursor_update(struct ws_server *s, bool new_picture, uint64_t now)
 {
-    const struct client *c = table_find(&s->clients, ws_router_active(s->router));
+    const struct client *c = ws_table_find(&s->clients, ws_router_active(s->router));
     ws_client_id id = c == NULL ? 0 : c->id;
     struct ws_rect place = cursor_rect(s, c);
     struct ws_rect old = s->cursor_place;
@@ -619,7 +520,7 @@ static void cursor_update(struct ws_server *s, bool new_picture, uint64_t now)
 
 static struct client *client_find(const struct ws_server *s, ws_client_id id)
 {
-    return table_find(&s->clients, id);
+    return ws_table_find(&s->clients, id);
 }
 
 // Hands on what the scene has to report. True when the main display must be drawn again. `moved`:
@@ -630,14 +531,14 @@ static bool scene_settle(struct ws_server *s, bool moved, uint64_t now)
     uint32_t number;
     while (ws_scene_next_released(s->scene, &id, &number)) {
         struct client *c = client_find(s, id);
-        struct surface *surface = table_find(&c->surfaces, number);
+        struct surface *surface = ws_table_find(&c->surfaces, number);
         surface_dropped(s, c, surface, &surface->shown);
     }
     ws_window_id window_id;
     bool visible;
     while (ws_scene_next_visibility(s->scene, &window_id, &visible)) {
         struct client *c = client_find(s, ws_scene_find(s->scene, window_id)->client);
-        struct window *window = table_find(&c->windows, window_id);
+        struct window *window = ws_table_find(&c->windows, window_id);
         window->visible = visible;
         notice_post(s, c, &window->visibility);
     }
@@ -689,7 +590,7 @@ static void catch_up(struct ws_server *s, uint64_t now)
 static void commit_present(struct ws_server *s, struct client *c, struct commit *commit,
                            uint64_t time)
 {
-    list_remove(&commit->notice.link);
+    ws_list_remove(&commit->notice.link);
     s->commits_waiting--;
     commit->presented_at = time;
     notice_post(s, c, &commit->notice);
@@ -713,7 +614,7 @@ static void commits_refresh(struct ws_server *s, uint64_t vsync_ns, uint64_t sho
 {
     for (size_t i = 0; i < s->clients.count && s->commits_waiting > 0; i++) {
         struct client *c = s->clients.items[i];
-        for (struct link *at = c->commits.next, *next; at != &c->commits; at = next) {
+        for (struct ws_link *at = c->commits.next, *next; at != &c->commits; at = next) {
             struct commit *commit = ((struct notice *)at)->owner;
             next = at->next;
             if (commit_due(commit, vsync_ns, shown))
@@ -727,7 +628,7 @@ static void commits_framed(struct ws_server *s, uint64_t frame)
 {
     for (size_t i = 0; i < s->clients.count && s->commits_waiting > 0; i++) {
         struct client *c = s->clients.items[i];
-        for (struct link *at = c->commits.next; at != &c->commits; at = at->next) {
+        for (struct ws_link *at = c->commits.next; at != &c->commits; at = at->next) {
             struct commit *commit = ((struct notice *)at)->owner;
             if (commit->state == COMMIT_NEEDS_FRAME) {
                 commit->state = COMMIT_IN_FRAME;
@@ -742,7 +643,7 @@ static void commits_move(struct ws_server *s, uint64_t now)
 {
     for (size_t i = 0; i < s->clients.count && s->commits_waiting > 0; i++) {
         struct client *c = s->clients.items[i];
-        for (struct link *at = c->commits.next, *next; at != &c->commits; at = next) {
+        for (struct ws_link *at = c->commits.next, *next; at != &c->commits; at = next) {
             struct commit *commit = ((struct notice *)at)->owner;
             next = at->next;
             if (s->screen_count == 0)
@@ -757,15 +658,15 @@ static void commits_move(struct ws_server *s, uint64_t now)
 
 static struct program *program_join(struct ws_server *s, uint32_t pid)
 {
-    struct program *program = table_find(&s->programs, pid);
+    struct program *program = ws_table_find(&s->programs, pid);
     if (program == NULL) {
-        if (!table_reserve(&s->programs))
+        if (!ws_table_reserve(&s->programs, 1))
             return NULL;
         program = calloc(1, sizeof *program);
         if (program == NULL)
             return NULL;
         program->pid = pid;
-        table_add(&s->programs, program);
+        ws_table_add(&s->programs, program);
     }
     else if (program->connections == 0) {
         s->programs_gone--;
@@ -777,7 +678,7 @@ static struct program *program_join(struct ws_server *s, uint32_t pid)
 static void program_forget(struct ws_server *s, struct program *program)
 {
     s->programs_gone--;
-    table_remove(&s->programs, program);
+    ws_table_remove(&s->programs, program);
     free(program);
 }
 
@@ -805,7 +706,7 @@ static void window_destroy(struct ws_server *s, struct client *c, struct window 
 {
     if (window->visibility.waiting)
         notice_finish(c, &window->visibility);
-    table_remove(&c->windows, window);
+    ws_table_remove(&c->windows, window);
     c->program->windows--;
     s->window_count--;
     free(window);
@@ -816,9 +717,9 @@ static void client_free(struct ws_server *s, struct client *c)
 {
     flush_done(c);
     outbox_clear(c);
-    while (!list_empty(&c->commits)) {
+    while (!ws_list_empty(&c->commits)) {
         struct notice *notice = (struct notice *)c->commits.next;
-        list_remove(&notice->link);
+        ws_list_remove(&notice->link);
         s->commits_waiting--;
         notice_finish(c, notice);
     }
@@ -829,7 +730,7 @@ static void client_free(struct ws_server *s, struct client *c)
     free(c->windows.items);
     free(c->surfaces.items);
     program_leave(s, c->program);
-    table_remove(&s->clients, c);
+    ws_table_remove(&s->clients, c);
     free(c);
 }
 
@@ -837,10 +738,10 @@ enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_clie
 {
     if (server->clients.count >= WS_SERVER_CONNECTIONS_MAX)
         return WS_ERR_LIMIT;
-    const struct program *known = table_find(&server->programs, pid);
+    const struct program *known = ws_table_find(&server->programs, pid);
     if (known != NULL && known->connections >= WS_SERVER_PROGRAM_CONNECTIONS_MAX)
         return WS_ERR_LIMIT;
-    if (!table_reserve(&server->clients))
+    if (!ws_table_reserve(&server->clients, 1))
         return WS_ERR_NO_MEMORY;
     struct client *c = calloc(1, sizeof *c);
     if (c == NULL)
@@ -854,10 +755,10 @@ enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_clie
         server->last_client++;
     } while (server->last_client == 0 || client_find(server, server->last_client) != NULL);
     c->id = server->last_client;
-    list_init(&c->outbox);
-    list_init(&c->commits);
+    ws_list_init(&c->outbox);
+    ws_list_init(&c->commits);
     notice_init(&c->displays_changed, NOTICE_DISPLAYS_CHANGED, c);
-    table_add(&server->clients, c);
+    ws_table_add(&server->clients, c);
     *out = c->id;
     return WS_OK;
 }
@@ -972,7 +873,7 @@ static void handle_new_window(struct ws_server *s, struct client *c,
         return;
     }
     struct window *window = calloc(1, sizeof *window);
-    if (window == NULL || !table_reserve(&c->windows) || !view_reserve(s)) {
+    if (window == NULL || !ws_table_reserve(&c->windows, 1) || !view_reserve(s)) {
         free(window);
         reply(s, c, answer, message->serial, WS_ERR_NO_MEMORY, 0);
         return;
@@ -989,7 +890,7 @@ static void handle_new_window(struct ws_server *s, struct client *c,
     s->window_count++;
     program->windows++;
     notice_init(&window->visibility, NOTICE_VISIBILITY, window);
-    table_add(&c->windows, window);
+    ws_table_add(&c->windows, window);
     if (restore) {
         reply(s, c, answer, message->serial, WS_OK, window->id);
         return;
@@ -1057,7 +958,7 @@ static void handle_commit(struct ws_server *s, struct client *c, const struct ws
     for (uint32_t i = 0; i < message->u.commit.count; i++) {
         const struct ws_op *op = &s->ops[i];
         if (op->kind == WS_OP_SET_SURFACE) {
-            struct surface *surface = table_find(&c->surfaces, op->u.contents.surface);
+            struct surface *surface = ws_table_find(&c->surfaces, op->u.contents.surface);
             if (surface != NULL)
                 surface_used(c, surface, &surface->shown);
         }
@@ -1066,7 +967,7 @@ static void handle_commit(struct ws_server *s, struct client *c, const struct ws
         }
         if (op->kind == WS_OP_DESTROY) {
             ws_router_window_gone(s->router, op->window);
-            window_destroy(s, c, table_find(&c->windows, op->window));
+            window_destroy(s, c, ws_table_find(&c->windows, op->window));
         }
     }
     bool main_display = scene_settle(s, moved, now);
@@ -1078,7 +979,7 @@ static void handle_commit(struct ws_server *s, struct client *c, const struct ws
     commit->frame = 0;
     c->unpresented++;
     s->commits_waiting++;
-    list_append(&c->commits, &commit->notice.link);
+    ws_list_append(&c->commits, &commit->notice.link);
     if (s->screen_count == 0)
         commit_present(s, c, commit, now);
 }
@@ -1127,7 +1028,7 @@ static void list_off_screen(const struct ws_server *s, struct list_answer *list)
         const struct client *c = s->clients.items[i];
         for (size_t k = 0; k < c->windows.count; k++) {
             const struct ws_window *window =
-                ws_scene_find(s->scene, number_of(c->windows.items[k]));
+                ws_scene_find(s->scene, ws_table_number(c->windows.items[k]));
             if (!window->on_screen)
                 list->entries[list->count++].info.window = window->id;
         }
@@ -1189,12 +1090,12 @@ static enum ws_status surface_add(struct ws_server *s, struct client *c,
         info->height == 0 || info->height > WS_SURFACE_SIDE_MAX || info->row_bytes % 4 != 0 ||
         info->row_bytes < info->width * 4 || info->row_bytes > WS_ROW_BYTES_MAX)
         return WS_ERR_INVALID;
-    if (table_find(&c->surfaces, info->surface) != NULL)
+    if (ws_table_find(&c->surfaces, info->surface) != NULL)
         return WS_ERR_INVALID;
     if (c->surfaces.count >= WS_SURFACES_MAX)
         return WS_ERR_LIMIT;
     struct surface *surface = calloc(1, sizeof *surface);
-    if (surface == NULL || !table_reserve(&c->surfaces)) {
+    if (surface == NULL || !ws_table_reserve(&c->surfaces, 1)) {
         free(surface);
         return WS_ERR_NO_MEMORY;
     }
@@ -1206,7 +1107,7 @@ static enum ws_status surface_add(struct ws_server *s, struct client *c,
     surface->number = info->surface;
     surface->image = (struct ws_image){image.pixels, info->width, info->height, info->row_bytes};
     notice_init(&surface->released, NOTICE_RELEASED, surface);
-    table_add(&c->surfaces, surface);
+    ws_table_add(&c->surfaces, surface);
     if (image.pixels == NULL || (uintptr_t)image.pixels % 4 != 0) {
         surface_destroy(s, c, surface);
         return WS_ERR_INVALID;
@@ -1284,7 +1185,7 @@ static void handle_key_window(struct ws_server *s, struct client *c,
 {
     ws_window_id id = message->u.window.window;
     enum ws_status status = WS_OK;
-    if (id != 0 && table_find(&c->windows, id) == NULL)
+    if (id != 0 && ws_table_find(&c->windows, id) == NULL)
         status = ws_scene_find(s->scene, id) == NULL ? WS_ERR_NOT_FOUND : WS_ERR_NOT_OWNER;
     if (status == WS_OK)
         status = ws_router_set_key_window(s->router, c->id, id);
@@ -1567,7 +1468,7 @@ static size_t window_layers(const struct ws_server *s, const struct ws_screen *s
     if (window->visible &&
         !ws_rect_empty(ws_rect_intersect(window->bounds, screen->display.bounds))) {
         const struct client *c = client_find(s, window->client);
-        const struct surface *surface = table_find(&c->surfaces, window->surface);
+        const struct surface *surface = ws_table_find(&c->surfaces, window->surface);
         out[count++] = (struct ws_layer){window->bounds, surface->image, window->alpha,
                                          (window->flags & WS_WINDOW_OPAQUE) != 0};
     }
@@ -1677,7 +1578,7 @@ struct ws_server *ws_server_create(const struct ws_server_config *config,
     struct ws_server *s = calloc(1, sizeof *s);
     if (s == NULL)
         return NULL;
-    list_init(&s->to_flush);
+    ws_list_init(&s->to_flush);
     s->config = *config;
     s->host = *host;
     s->scene = ws_scene_create(config->epoch);

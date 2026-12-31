@@ -13,25 +13,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "testing.h"
 #include "ws_server.h"
 #include "ws_shadow.h"
-
-extern unsigned long checks;
-extern unsigned long failures;
-void check_failed(const char *file, int line, const char *what);
-
-#define CHECK(condition)                                                                           \
-    do {                                                                                           \
-        checks++;                                                                                  \
-        if (!(condition))                                                                          \
-            check_failed(__FILE__, __LINE__, #condition);                                          \
-    } while (0)
-
-// The linker sends every allocation of the server through these (--wrap).
-void *__real_malloc(size_t size);
-void *__real_realloc(void *old, size_t size);
-extern long alloc_countdown; // the allocation that brings it to 0 fails; negative: none does
-extern bool alloc_failed;    // one did
 
 #define NOW_START UINT64_C(1000000000)
 #define REFRESH_NS UINT64_C(16666666) // of 60 Hz

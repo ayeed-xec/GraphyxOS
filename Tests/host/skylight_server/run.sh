@@ -17,9 +17,9 @@ inc=(-I "$src/server" -I "$src/shared" -I "$here")
 warn=(-std=c11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
     -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
 san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
-# Every allocation of the server goes through machine.c, which can fail it.
+# Every allocation of the server goes through testing.c, which can fail it.
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
-library=("$here/machine.c" "$src/shared/ws_wire.c")
+library=("$here/machine.c" "$here/testing.c" "$src/shared/ws_wire.c")
 for part in server screen scene router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
 done
