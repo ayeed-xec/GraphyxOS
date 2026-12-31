@@ -9,3 +9,6 @@
 0004-kernel-has-no-math-header.patch
 0005-descriptor-parser-stays-in-its-memory.patch
 0006-parsed-descriptor-is-freed-on-failure.patch
+0007-names-the-release-does-not-define.patch
+0008-no-unknown-lists-of-properties.patch
+0009-an-event-without-a-size-is-refused.patch

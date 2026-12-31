@@ -833,7 +833,8 @@ windows they open themselves, take no picture and ask for no permission.
   names and the length of the serialized event); `bytes` (a new event); `field` (the bytes
   that change when one field is set to 1, to all ones and to the real number 1.0).
 - Run: `Tests/probes/run.sh iokit/hid-events`. It creates events in memory and sends none.
-- State: open
+- State: observed in `results/20261231T105334Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`; under Rosetta the lines are the same. Open: the same on 26.5.
 
 ### R131 iokit/hid-registry: the classes and property names of input and USB devices
 - Needed by: IOHIDFamily (ADR-622), whose private property keys have no published spelling, and
@@ -846,4 +847,6 @@ windows they open themselves, take no picture and ask for no permission.
 - Run: `Tests/probes/run.sh iokit/hid-registry`. Connect a USB keyboard or mouse first if there
   is one. It opens no device and asks for no permission. It prints no serial number, address,
   location or product name, and of the drivers of other companies only how many there are.
-- State: open
+- State: observed in `results/20261231T105334Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and the classes and properties of a
+  USB keyboard or mouse, because none was connected.

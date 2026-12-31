@@ -8421,6 +8421,19 @@ property keys are probe requests R130 and R131 (`Docs/spec/iohid.md`). What is l
 usages of sensors, headphones and watches; no probe shows them, and what reads them is left
 out by a patch and gets no guessed value.
 
+*What the probes gave.* macOS 26.3 shows the size of every event and the place of every field.
+A patch to the event headers follows it, and `Tests/host/iohid_events` compares all of them.
+Six keys are in the registry and four in the personalities. The others nobody could see: a
+patch gives them words of ours and says so, because the code needs the behavior and not the
+word. Two lists of properties, which decide what a client can set on a device, are not known
+either; there nothing is passed on, because a wrong guess would give a client more than Apple
+does. With this all 90 source files compile for both architectures, with stand-ins for IOGraphics,
+IOReporter, CoreAnalytics and the USB headers.
+
+*An event from outside.* `IOHIDEvent::withBytes` took a type without a layout at any size, so
+the header of the event could be larger than the memory asked for. It refuses such a type now.
+The patch is compiled and not yet run; the host test of the event code comes with ADR-624.
+
 *What it asks of others.*
 
 - IOReportFamily: `IOKit/IOReporter.h`, for a counter in `IOHIDDevice` and the cursor's
