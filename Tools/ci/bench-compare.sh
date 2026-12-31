@@ -23,15 +23,34 @@
 # a row without an OpenSSL ratio in any run, is a defect and fails whatever the
 # speeds are.
 #
+# Given the two programs as well, it first asks whether they are the same file,
+# byte for byte, as they are after a commit that touches tests only. A program
+# is not slower than itself, so the speeds are then printed and not judged. A
+# lost row or ratio fails all the same.
+#
 # Exit: 0 pass, 1 fail.
 #
-# Usage: Tools/ci/bench-compare.sh OLD_DIR NEW_DIR
+# Usage: Tools/ci/bench-compare.sh OLD_DIR NEW_DIR [OLD_PROGRAM NEW_PROGRAM]
 set -euo pipefail
 
-usage="usage: bench-compare.sh OLD_DIR NEW_DIR"
+usage="usage: bench-compare.sh OLD_DIR NEW_DIR [OLD_PROGRAM NEW_PROGRAM]"
 old_dir=${1:?$usage}
 new_dir=${2:?$usage}
 limit=${BENCH_SLOWDOWN_MAX:-5}
+same_program=0
+if [ "$#" -gt 2 ]; then
+	old_program=${3:?$usage}
+	new_program=${4:?$usage}
+	for program in "$old_program" "$new_program"; do
+		[ -s "$program" ] || {
+			echo "error: $program is missing or empty" >&2
+			exit 1
+		}
+	done
+	if cmp -s "$old_program" "$new_program"; then
+		same_program=1
+	fi
+fi
 
 if ! command -v jq >/dev/null 2>&1; then
 	echo "error: jq is required for the benchmark comparison." >&2
@@ -90,6 +109,11 @@ fi
 echo "check-bench-slowdown: upper quartile of ${#old[@]} runs a side, MiB or operations a second:"
 jq -r '.[] | if .kind == "added" then "  \(.name): new, not compared"
 	else "  \(.name): \(.before) -> \(.after) (\(.change * 10 | round / 10)%)" end' <<<"$verdicts"
+
+if [ "$same_program" -eq 1 ]; then
+	echo "check-bench-slowdown: both sides ran the same program, byte for byte; nothing to judge"
+	exit 0
+fi
 
 slow=$(names slow)
 if [ -n "$slow" ]; then

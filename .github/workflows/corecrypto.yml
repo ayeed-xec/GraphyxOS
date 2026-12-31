@@ -304,7 +304,8 @@ jobs:
                 "$PWD/.scratch/bench/$side-build/bench" >".scratch/bench/$side-$run.log"
             done
           done
-          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new
+          bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
+            .scratch/bench/old-build/bench .scratch/bench/new-build/bench
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'
