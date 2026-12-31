@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pwd.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -216,8 +217,7 @@ static bool everybody_comes(void)
     return true;
 }
 
-/* Whether the program has the file open, so that events come of it. */
-static bool has_open(const char *path)
+static bool look_for_open(const char *path)
 {
     for (int fd = 0; fd < 100; fd++) {
         char name[60];
@@ -231,6 +231,27 @@ static bool has_open(const char *path)
         }
     }
     return false;
+}
+
+/* Whether the program, which runs as nobody, has the file open, so that events come of it.
+ * Root in a container may not look into a process of another user; nobody may. */
+static bool has_open(const char *path)
+{
+    const struct passwd *nobody = getpwuid(NOBODY);
+    int status = -1;
+    pid_t looks;
+
+    CHECK(nobody != NULL);
+    looks = fork();
+    if (looks == 0) {
+        if (setgid(nobody->pw_gid) != 0 || setuid(NOBODY) != 0) {
+            _exit(100);
+        }
+        _exit(look_for_open(path) ? 0 : 1);
+    }
+    CHECK_INT(waitpid(looks, &status, 0), looks);
+    CHECK(status == 0 || (WIFEXITED(status) && WEXITSTATUS(status) == 1));
+    return status == 0;
 }
 
 /* As root: it took on the uid before it looked. */

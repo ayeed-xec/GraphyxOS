@@ -8,9 +8,11 @@
 
 #include <fcntl.h>
 #include <stdint.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <time.h>
+#include <unistd.h>
 
 #define O_EVTONLY 0
 /* Linux has no O_SEARCH; this one can be looked into and not be read, like it. */
@@ -28,5 +30,15 @@ static inline uint64_t clock_gettime_nsec_np(clockid_t clock)
     clock_gettime(clock, &now);
     return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
 }
+
+/* A process that gave up root is closed to its own user on Linux, and so to the leak
+ * checker in it, unless it says otherwise. */
+static inline int set_user_id(uid_t uid)
+{
+    int error = setuid(uid);
+
+    return error != 0 ? error : prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
+}
+#define setuid set_user_id
 
 #endif
