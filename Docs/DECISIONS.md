@@ -8295,7 +8295,7 @@ measures it.
 
 **Accepted.** `check-vendored-licenses.sh` pins the licence texts that exist and refuses the
 prohibited ones. It says nothing about a file that has none, and a file without a grant may
-not be copied at all. `Tools/ci/check-licence-notices.sh` closes that gap in about three
+not be safe to copy. `Tools/ci/check-licence-notices.sh` closes that gap in about three
 seconds, over every tree of VENDORS that is in the repository:
 
 - *Notice.* A source file without a licence notice is accepted when its tree has a licence
@@ -8310,6 +8310,11 @@ seconds, over every tree of VENDORS that is in the repository:
   specifies the terms" is accepted where Apple put an APSL notice into the same file: Apple
   owns what NeXT owned and published the file under the later notice.
 - A line that no longer fits fails the gate, so a new version of a tree is read again.
+- *Baseline.* 1,148 files without a notice were in 16 of those trees before the gate. The
+  owner decided to keep them, with Apple's own publication of the projects and their use in
+  other products as the reason. `Tools/ci/licence-baseline.txt` names each of them by tree.
+  That is a decision and not a finding: most are probably covered by the licence of their
+  project, and nothing in them says so. The baseline does not cover wording.
 
 A notice is recognised by the words that grant something. A copyright line, "All rights
 reserved" and the name of a licence in `VENDORS` are not a grant.

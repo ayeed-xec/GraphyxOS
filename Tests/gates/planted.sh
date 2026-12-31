@@ -705,7 +705,7 @@ test_licence_notice_gate() {
 	local d p sha wording n=0 gate=Tools/ci/check-licence-notices.sh
 	local apsl='/* This file is subject to the Apple Public\n * Source License Version 2.0. */\n'
 	d=$(fresh notice check-licence-notices.sh)
-	mkdir -p "$d/Vendored/whole/src" "$d/Vendored/bare/src" "$d/Vendored/bare/part"
+	mkdir -p "$d/Vendored/whole/src" "$d/Vendored/bare/src" "$d/Vendored/bare/part" "$d/Vendored/bare/kept"
 	cat >"$d/VENDORS" <<-'EOF'
 		[[vendor]]
 		name     = "whole"
@@ -740,6 +740,8 @@ test_licence_notice_gate() {
 		printf 'notice\tVendored/bare/src/e.c\t1\tone line that declares a number\n'
 		printf 'wording\tVendored/whole/src/plug.h\t%s\ta plug is called proprietary\n' "${sha%% *}"
 	} >"$d/Tools/ci/licence-notices.txt"
+	printf 'int k;\n' >"$d/Vendored/bare/kept/k.c"
+	printf '# kept\nVendored/bare/kept/k.c\n' >"$d/Tools/ci/licence-baseline.txt"
 	expect_clean "$d/$gate" "licence notice gate passes covered and reviewed files"
 
 	p=$(copy_of "$d" notice-bare)
@@ -747,6 +749,21 @@ test_licence_notice_gate() {
 		>"$p/Vendored/bare/src/bad.c"
 	expect_caught "$p/$gate" "licence notice gate catches a file without a notice" \
 		"Vendored/bare/src/bad.c: no licence notice"
+
+	# The baseline names files, not directories, and a line of it that no longer
+	# accepts a file has to go. It does not excuse wording.
+	p=$(copy_of "$d" notice-baseline-new)
+	printf 'int k;\n' >"$p/Vendored/bare/kept/k2.c"
+	expect_caught "$p/$gate" "licence notice gate catches a new file beside the baseline" \
+		"Vendored/bare/kept/k2.c: no licence notice"
+	p=$(copy_of "$d" notice-baseline-stale)
+	printf '%b' "${apsl}int k;\n" >"$p/Vendored/bare/kept/k.c"
+	expect_caught "$p/$gate" "licence notice gate catches a baseline line that accepts nothing" \
+		"licence-baseline.txt:2: Vendored/bare/kept/k.c is gone"
+	p=$(copy_of "$d" notice-baseline-wording)
+	printf '/* CONFIDENTIAL */\nint k;\n' >"$p/Vendored/bare/kept/k.c"
+	expect_caught "$p/$gate" "licence notice gate reads the wording of a baseline file" \
+		"Vendored/bare/kept/k.c: says it is confidential"
 
 	# The licence file is what covers a tree: without it, or with an empty one,
 	# its files are on their own.
