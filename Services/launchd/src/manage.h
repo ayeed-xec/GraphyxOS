@@ -45,8 +45,13 @@ struct domain *manage_parent(struct runtime *rt, const struct domain *domain);
 struct overrides *manage_overrides(struct runtime *rt, const struct domain *domain);
 struct environment *manage_environment(struct domain *domain);
 
-/* EALREADY when it is there. Makes user/<uid> for gui/<uid>. */
-int manage_create_domain(struct runtime *rt, const struct target *target, struct domain **out);
+/*
+ * EALREADY when it is there. Makes user/<uid> for gui/<uid>. Takes the waiter when
+ * it returns 0, and calls it when the domain takes services: the saved state of its
+ * user is read first. Until then manage_load returns EAGAIN.
+ */
+int manage_create_domain(struct runtime *rt, const struct target *target,
+                         struct service_waiter *waiter);
 /* Loads a job from the bytes of its property list; *why is a static text. */
 int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *plist,
                 size_t length, struct service **out, const char **why);
