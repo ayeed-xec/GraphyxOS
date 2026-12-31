@@ -43,7 +43,8 @@ declaration answers. It is the contract between the tool (ADR-61), the vendored
    `NATIVE`, `LOCAL`, `LOCALONLY`, `REMOTE`, `LOCALHOST`, `INVOKEREPLY`, `REPLY`,
    `PORTMAKESEND`, `PORTCOPYSEND`, `TARGET`, `TYPE(C::M)`, `EXTENDS(C)`, `QUEUENAME(x)`
    and `NAME(x)` (O). They arrive in the AST as `annotate(...)` attributes, which is why
-   the generator reads the AST rather than the tokens (ADR-61).
+   the generator reads the AST rather than the tokens (ADR-61). A `TYPE` that names no
+   message, in its own class or in an included one, is an error.
 7. A `/*! @iig implementation ... @iig end */` block is copied verbatim into the
    `.iig.cpp`, after the header include, in file order (U).
 8. `#define NAME value` in the input is carried to the header unchanged (O).

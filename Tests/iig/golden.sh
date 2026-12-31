@@ -75,6 +75,19 @@ generate() {  # $1 = output root
 generate "$scratch/one"
 generate "$scratch/two"
 
+# A class that EXTENDS another adds its messages to it, and TYPE() finds them there.
+mkdir -p "$scratch/extended"
+{
+	while IFS= read -r line; do
+		printf '%s\n' "$line"
+	done <"$tree/Tests/iig/family/TestFamilyDevice.iig"
+	printf '%s\n' 'class EXTENDS (TestFamilyDevice) TestFamilyDevicePrivate' '{' \
+		'	virtual void Ready(OSAction * action TARGET) LOCAL;' \
+		'	virtual void _Ready(OSAction * action) LOCAL TYPE(Ready);' '};'
+} >"$scratch/extended/TestFamilyDevice.iig"
+"$iig" --def "$scratch/extended/TestFamilyDevice.iig" --header "$scratch/extended/out.h" \
+	--impl "$scratch/extended/out.cpp" --framework-name TestDriverKit -- "${flags[@]}"
+
 # A TYPE() with a wrong name is refused, in its own class and in another.
 mkdir -p "$scratch/wrong"
 for target in TestFamilyDevice::Completed Completed Nothing::CompleteReport IOService::Nothing; do

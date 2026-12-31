@@ -958,8 +958,13 @@ bool hasMessage(CXTranslationUnit tu, const std::string &className, const std::s
 		    auto *s = static_cast<Search *>(data);
 		    CXCursorKind kind = clang_getCursorKind(cursor);
 		    if (kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl) {
-			    return take(clang_getCursorSpelling(cursor)) == s->className ? CXChildVisit_Recurse
-			                                                                 : CXChildVisit_Continue;
+			    // What EXTENDS() a class adds its methods to it.
+			    std::string of = take(clang_getCursorSpelling(cursor));
+			    for (const std::string &a : annotationsOf(cursor, s->tu)) {
+				    std::string extended = attrValue(a, "extends");
+				    of = extended.empty() ? of : extended;
+			    }
+			    return of == s->className ? CXChildVisit_Recurse : CXChildVisit_Continue;
 		    }
 		    if (kind != CXCursor_CXXMethod || clang_getCursorKind(parent) == CXCursor_TranslationUnit ||
 		        take(clang_getCursorSpelling(cursor)) != s->name) {
