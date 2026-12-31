@@ -47,7 +47,9 @@ elif [ "$what" = image ] && [ "$#" -eq 3 ]; then
 	mkdir -p "$(dirname "$3")" "$work/root/sbin" "$work/root/dev" "$work/root/mnt"
 	cp "$1" "$work/root/sbin/launchd"
 	chmod 755 "$work/root/sbin/launchd"
-	"$2" -s 64 "$work/root" "$3"
+	# Lines of 16 bytes that count, for check_packed().
+	printf 'packed %08d\n' $(seq 0 131071) >"$work/root/packed"
+	"$2" -s 64 -z "$work/root" "$3"
 	echo "apfswrite: wrote $3"
 else
 	usage

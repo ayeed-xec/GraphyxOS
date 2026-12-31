@@ -19,6 +19,8 @@
 #include <sys/uio.h>
 #include <sys/xattr.h>
 
+#include <vfs/vfs_support.h>
+
 #include <IOKit/IOLib.h>
 #include <libkern/libkern.h>
 
@@ -67,7 +69,13 @@ static int pages_run(upl_page_info_t *pages, int from, int length, bool *valid)
     return to;
 }
 
-/* Brings pages of a compressed file into the cache. Those that are there stay as they are. */
+/* What the kernel put into pages through a mapping of its own is not a change of the file. */
+#define UNPACKED (UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_WRITTEN_BY_KERNEL | UPL_COMMIT_FREE_ON_EMPTY)
+
+/*
+ * Brings pages of a compressed file into the cache. Those that are there stay as they are, but are
+ * committed with the others: on arm64 a page counts as modified once it is mapped for writing.
+ */
 static int unpack_pages(vnode_t vp, off_t offset, int length)
 {
     struct apfs_node *node = apfs_node_of(vp);
@@ -92,15 +100,17 @@ static int unpack_pages(vnode_t vp, off_t offset, int length)
                            (size_t)(to - from));
     }
     ubc_upl_unmap(upl);
-    for (int from = 0, to; from < length; from = to) {
-        to = pages_run(pages, from, length, &valid);
-        /* The pages that were valid keep their contents. */
-        if (valid || error != 0)
-            ubc_upl_abort_range(upl, (upl_offset_t)from, (upl_size_t)(to - from),
-                                UPL_ABORT_FREE_ON_EMPTY | (valid ? 0 : UPL_ABORT_ERROR));
+    if (error == 0) {
+        ubc_upl_commit_range(upl, 0, (upl_size_t)length, UNPACKED | UPL_COMMIT_SPECULATE);
+        return 0;
+    }
+    /* The pages that were valid keep their contents; the others are given up. */
+    for (int at = 0; at < length; at += PAGE_SIZE) {
+        if (upl_valid_page(pages, at / PAGE_SIZE))
+            ubc_upl_commit_range(upl, (upl_offset_t)at, PAGE_SIZE, UNPACKED);
         else
-            ubc_upl_commit_range(upl, (upl_offset_t)from, (upl_size_t)(to - from),
-                                 UPL_COMMIT_FREE_ON_EMPTY | UPL_COMMIT_SPECULATE);
+            ubc_upl_abort_range(upl, (upl_offset_t)at, PAGE_SIZE,
+                                UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
     }
     return error;
 }
@@ -475,8 +485,17 @@ int apfs_vnop_pageout(struct vnop_pageout_args *ap)
     int error = 0;
 
     apfs_ranges_init(&added);
-    if (ap->a_pl == NULL || ap->a_size == 0 || !vnode_isreg(ap->a_vp))
+    if (ap->a_pl == NULL || ap->a_size == 0)
         return EINVAL;
+    if (!vnode_isreg(ap->a_vp))
+        return err_pageout(ap);
+    if (apfs_node_compressed(node)) {
+        /* It is expanded before anybody can change it, so the pages only look modified: the
+         * kernel had them in a mapping of its own, as a ramdisk does. */
+        if (commit)
+            ubc_upl_commit_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)ap->a_size, UNPACKED);
+        return 0;
+    }
     lck_mtx_lock(node->leaf);
     size = node->size;
     end = MIN(asked, round_page_64(size));
@@ -608,8 +627,7 @@ int apfs_vnop_pagein(struct vnop_pagein_args *ap)
                                 (upl_size_t)(ap->a_size - length),
                                 UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
         if (error == 0)
-            ubc_upl_commit_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length,
-                                 UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
+            ubc_upl_commit_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length, UNPACKED);
         else
             ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length,
                                 UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);

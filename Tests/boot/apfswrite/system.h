@@ -39,6 +39,7 @@ enum {
     SYS_readlink = 58,
     SYS_msync = 65,
     SYS_munmap = 73,
+    SYS_madvise = 75,
     SYS_fcntl = 92,
     SYS_select = 93,
     SYS_fsync = 95,
@@ -116,8 +117,11 @@ enum {
     MAP_PRIVATE = 2,
     MAP_ANON = 0x1000,
     SEEK_HOLE = 3,
+    MADV_RANDOM = 1,
+    MS_INVALIDATE = 2,
     MS_SYNC = 0x10,
     UF_IMMUTABLE = 2,
+    UF_COMPRESSED = 0x20,
     UF_HIDDEN = 0x8000,
 };
 

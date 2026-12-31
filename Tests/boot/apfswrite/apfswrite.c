@@ -472,11 +472,11 @@ static void check_bad_memory(void)
 }
 
 /* fsync_volume_np(3) */
-static long sync_volume(void)
+static long sync_volume(const char *name)
 {
     u32 how = FSCTL_SYNC_FULLSYNC | FSCTL_SYNC_WAIT;
 
-    return trap(SYS_fsctl, P(VOLUME), FSCTL_SYNC_VOLUME, P(&how), 0, 0, 0);
+    return trap(SYS_fsctl, P(name), FSCTL_SYNC_VOLUME, P(&how), 0, 0, 0);
 }
 
 static long remount(void)
@@ -533,7 +533,7 @@ static void check_promises(void)
         close_file(fd);
     }
     check("fsync of each file", wrong, 0);
-    check("the volume is synced", sync_volume(), 0);
+    check("the volume is synced", sync_volume(VOLUME), 0);
     left = free_blocks();
     check("it is mounted again", remount(), 0);
     check("nothing was held for nobody", free_blocks() <= left + 64, 1);
@@ -557,10 +557,10 @@ static void check_promises(void)
     check("fsync of a mapping without room", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), -NOSPC);
     check("and again", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), -NOSPC);
     close_file(fd);
-    check("so says a sync of the volume", sync_volume(), -NOSPC);
+    check("so says a sync of the volume", sync_volume(VOLUME), -NOSPC);
     check("and unmount, which would lose it", unmount_volume(), -NOSPC);
     check("there is room", call1(SYS_unlink, VOLUME "/tight/most"), 0);
-    check("now it is synced", sync_volume(), 0);
+    check("now it is synced", sync_volume(VOLUME), 0);
     check("and mounted again", remount(), 0);
     check("with what the mapping wrote", check_file(VOLUME "/tight/hole", 10, MIB), 0);
     for (u64 i = 0; i < files; i++)
@@ -569,7 +569,8 @@ static void check_promises(void)
     call1(SYS_unlink, VOLUME "/tight/pieces");
     call1(SYS_unlink, VOLUME "/tight/hole");
     check("the folder goes", call1(SYS_rmdir, VOLUME "/tight"), 0);
-    check("the space is back after them", sync_volume() == 0 && before - free_blocks() < 200, 1);
+    check("the space is back after them", sync_volume(VOLUME) == 0 && before - free_blocks() < 200,
+          1);
 }
 
 static void check_space(void)
@@ -626,7 +627,7 @@ static void check_space(void)
     say("apfswrite: free blocks then: ");
     say_number((long long)free_blocks());
     say("\n");
-    check("all of it gets to the disk", sync_volume(), 0);
+    check("all of it gets to the disk", sync_volume(VOLUME), 0);
     got = 0;
     for (int i = 0; i < files; i++) {
         const long error = call1(SYS_unlink, path(name, VOLUME "/full/", "", (u64)i));
@@ -1368,6 +1369,64 @@ static void check_mounts(void)
 }
 
 /* The volume the program is on: it was mounted read-only, and becomes writable like any other. */
+/* The bytes of /packed that are not what build.sh wrote. */
+static u64 packed_differences(const u8 *p, u64 at, u64 size)
+{
+    u64 wrong = 0;
+
+    for (u64 i = 0; i < size; i++) {
+        const u64 column = (at + i) % 16;
+        u64 line = (at + i) / 16;
+        u8 want = column < 7 ? (u8) "packed "[column] : '\n';
+
+        if (column >= 7 && column < 15) {
+            for (u64 n = column; n < 14; n++)
+                line /= 10;
+            want = (u8)('0' + line % 10);
+        }
+        wrong += p[i] != want;
+    }
+    return wrong;
+}
+
+/*
+ * A compressed file of which single pages are in the cache when the rest is read. The kernel maps
+ * those with the others, and on arm64 they look modified after that. Nothing may come of it: the
+ * file is as it was, and the volume has nothing that it could not write.
+ */
+static void check_packed(void)
+{
+    const u64 size = 2 * MIB;
+    const long fd = open_file("/packed", O_RDONLY);
+    const long map = trap(SYS_mmap, 0, (long)size, PROT_READ, MAP_SHARED, fd, 0);
+    long long blocks;
+    u64 wrong = 0;
+    u64 pages = 0;
+
+    check("a compressed file", get_status("/packed") == 0 ? st.size : -1, (long long)size);
+    check("it is one", (st.flags & UF_COMPRESSED) != 0, 1);
+    blocks = st.blocks;
+    check("it is mapped", map > 0, 1);
+    if (map <= 0)
+        return;
+    check("for single pages", trap(SYS_madvise, map, (long)size, MADV_RANDOM, 0, 0, 0), 0);
+    for (u64 at = 100000; at < size; at += 200000, pages++)
+        wrong += packed_differences((const u8 *)map + at, at, 1);
+    check("which are right", wrong == 0 && pages > 0, 1);
+    for (u64 at = 0; at < size; at += MIB)
+        wrong += read_at(fd, buffer, MIB, at) == MIB ? packed_differences(buffer, at, MIB) : MIB;
+    check("a read of all of it", (long long)wrong, 0);
+    check("a sync of the mapping",
+          trap(SYS_msync, map, (long)size, MS_SYNC | MS_INVALIDATE, 0, 0, 0), 0);
+    check("nothing of it failed", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    check("the volume can be synced", sync_volume("/"), 0);
+    check("the mapping again", (long long)packed_differences((const u8 *)map, 0, size), 0);
+    check("it is compressed still",
+          get_status("/packed") == 0 && (st.flags & UF_COMPRESSED) != 0 && st.blocks == blocks, 1);
+    trap(SYS_munmap, map, (long)size, 0, 0, 0, 0);
+    close_file(fd);
+}
+
 static void check_root(int first)
 {
     static const char *const device = "/dev/disk0s1";
@@ -1377,6 +1436,7 @@ static void check_root(int first)
         check("a file on the root", make_file("/kept", 70, 100000), 0);
     else
         check("the file on the root", check_file("/kept", 70, 100000), 0);
+    check_packed();
 }
 
 static int finish(void)
