@@ -8449,6 +8449,9 @@ the display of the machines that run us now.
   complete the driver sends the buffer again. In a panic there are no
   interrupts and no other processors, so it waits by reading the ring, with a limit, and does
   nothing when the device is silent.
+- Without those buffers xnu's console copies lines of pixels to scroll, and copied four times as
+  much as a line has. Past the end of a screen in RAM there may be no memory, and the panic
+  faulted. A third patch copies one line.
 - **On arm64 a panic needs memory of its own.** xnu writes its report to a region that iBoot
   sets aside: `/pram` and `/chosen/embedded-panic-log-size`. Our loader set none aside, so the
   report failed an assertion of xnu's, which is a panic again, five times, and the reason
