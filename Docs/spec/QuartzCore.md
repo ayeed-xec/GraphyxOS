@@ -571,7 +571,8 @@ phases that follow Foundation's.
 ### What phase 1 leaves out
 
 The classes compile for both targets and have **not run** anywhere yet: this needs a Mac or a
-booted GRAPHYX. The C core under them is what the host suites prove. In phase 1:
+booted GRAPHYX. `Tests/images/userland/quartzcore.m` is their first run, in the boot job. The C
+core under them is what the host suites prove. In phase 1:
 
 - `CGColor` and `CGPath` are kept and given back. Their numbers are not read before CoreGraphics
   has them, so an animation of a color or along a path times and ends, and shows no steps.
