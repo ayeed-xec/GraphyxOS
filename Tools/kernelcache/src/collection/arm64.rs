@@ -230,6 +230,7 @@ impl Moved {
         &self,
         file: &mut [u8],
         link: u64,
+        sites: &mut Vec<u64>,
         log: &mut Vec<String>,
     ) -> Result<BTreeSet<u64>, String> {
         let sections = self.sections();
@@ -297,6 +298,7 @@ impl Moved {
                         )));
                     }
                     put_u64(file, at, to_new);
+                    sites.push(link + at as u64);
                     pointer_sites.insert(from_old);
                 }
                 split::KIND_DELTA_64 => {
@@ -381,6 +383,7 @@ impl Moved {
         file: &mut [u8],
         link: u64,
         covered: &BTreeSet<u64>,
+        sites: &mut Vec<u64>,
         log: &mut Vec<String>,
     ) -> Result<(), String> {
         let base = self.mach.segments[0].vmaddr;
@@ -416,6 +419,7 @@ impl Moved {
                 ))
             })?;
             put_u64(file, at, new_value);
+            sites.push(new_site);
             moved += 1;
         }
         log.push(format!(
@@ -651,6 +655,7 @@ fn build_header(
     tops: &[(&str, u64, u64)],
     info_size: u64,
     members: &[(String, u64)],
+    chains: (u32, u32),
 ) -> Result<Vec<u8>, String> {
     let mut commands = Vec::new();
     for (name, va, size) in tops {
@@ -681,6 +686,12 @@ fn build_header(
             &sections,
         );
     }
+    let mut fixups = vec![0u8; 16];
+    put_u32(&mut fixups, 0, LC_DYLD_CHAINED_FIXUPS);
+    put_u32(&mut fixups, 4, 16);
+    put_u32(&mut fixups, 8, chains.0);
+    put_u32(&mut fixups, 12, chains.1);
+    commands.extend_from_slice(&fixups);
     for (id, vmaddr) in members {
         append_fileset_entry(&mut commands, id, *vmaddr, *vmaddr - link);
     }
@@ -698,14 +709,14 @@ fn build_header(
     put_u32(&mut region, 4, CPU_TYPE_ARM64);
     put_u32(&mut region, 8, cpusubtype);
     put_u32(&mut region, 12, MH_FILESET);
-    put_u32(&mut region, 16, (tops.len() + members.len() + 1) as u32);
+    put_u32(&mut region, 16, (tops.len() + members.len() + 2) as u32);
     put_u32(&mut region, 20, commands.len() as u32);
     region[32..32 + commands.len()].copy_from_slice(&commands);
     Ok(region)
 }
 
 fn header_estimate(order: &[usize], kexts: &[ArmKext]) -> u64 {
-    let mut bytes = 32 + TOP_SEGMENTS.len() * 72 + 80 + 24;
+    let mut bytes = 32 + TOP_SEGMENTS.len() * 72 + 80 + 24 + 16;
     bytes += round_up(32 + KERNEL_ID.len() + 1, 8);
     for index in order {
         bytes += round_up(32 + kexts[*index].kext.id.len() + 1, 8);
@@ -907,6 +918,48 @@ pub(super) fn build(
         let le = seg_index(&entry.moved, "__LINKEDIT").unwrap();
         entry.moved.new_va[le] = entry.blob_va;
     }
+    // The chains (BOOT-TRUST.md section 10): xnu on arm64 moves every address
+    // of the collection itself, the kernel's as well as the kexts', and
+    // counts each from the collection's header. Their data is the last thing
+    // in the link-edit segment; its size depends on the segments' sizes only.
+    let chain_frame = chain::Frame {
+        header_va: link,
+        file_va: link,
+        target_base: link,
+        end_va: 0,
+        page_size: PAGE,
+        format: chain::PTR_64_KERNEL_CACHE,
+        segment_count: TOP_SEGMENTS.len(),
+    };
+    let chain_regions = [
+        chain::Region {
+            index: 0,
+            vmaddr: link,
+            vmsize: text_end - link,
+        },
+        chain::Region {
+            index: 1,
+            vmaddr: ptext_va,
+            vmsize: ptext_end - ptext_va,
+        },
+        chain::Region {
+            index: 3,
+            vmaddr: dc_va,
+            vmsize: dc_end - dc_va,
+        },
+        chain::Region {
+            index: 4,
+            vmaddr: tx_va,
+            vmsize: tx_end - tx_va,
+        },
+        chain::Region {
+            index: 5,
+            vmaddr: data_va,
+            vmsize: data_end - data_va,
+        },
+    ];
+    let chain_size = chain::blob_size(&chain_frame, &chain_regions)?;
+    let chain_va = cursor.place(chain_size as u64);
     let le_end = cursor.here().max(le_va + PAGE);
     for (index, segment) in km.mach.segments.iter().enumerate() {
         if !km.placed(index) {
@@ -924,8 +977,10 @@ pub(super) fn build(
     // The kernel: bytes, references, header, linkedit, entry.
     km.copy_into(&mut file, link)?;
     let mut klog = Vec::new();
-    let covered = km.apply_splits(&mut file, link, &mut klog)?;
-    km.apply_local_relocs(&mut file, link, &covered, &mut klog)?;
+    // Every place that holds an address of the collection, for the chains.
+    let mut sites: Vec<u64> = Vec::new();
+    let covered = km.apply_splits(&mut file, link, &mut sites, &mut klog)?;
+    km.apply_local_relocs(&mut file, link, &covered, &mut sites, &mut klog)?;
     let kernel_ext = kernel_exports(&km)?;
     let mut kheader = km.rewritten_header(link)?;
     let kle = seg_index(&km, "__LINKEDIT")
@@ -1035,8 +1090,8 @@ pub(super) fn build(
         let moved = &entry.moved;
         moved.copy_into(&mut file, link)?;
         let mut log = Vec::new();
-        let covered = moved.apply_splits(&mut file, link, &mut log)?;
-        moved.apply_local_relocs(&mut file, link, &covered, &mut log)?;
+        let covered = moved.apply_splits(&mut file, link, &mut sites, &mut log)?;
+        moved.apply_local_relocs(&mut file, link, &covered, &mut sites, &mut log)?;
         let base = moved.mach.segments[0].vmaddr;
         for reloc in &entry.kext.old_relocs {
             if !reloc.external {
@@ -1079,6 +1134,7 @@ pub(super) fn build(
             let addend = rd64(&file, at);
             let value = target.wrapping_add(addend);
             put_u64(&mut file, at, value);
+            sites.push(new_site);
             log.push(format!(
                 "  bind  0x{new_site:016x} {:<48} = 0x{value:016x}",
                 symbol.name
@@ -1090,7 +1146,10 @@ pub(super) fn build(
         let kmod_va = moved
             .map_va(entry.kext.old_kmod_va)
             .ok_or_else(|| fail(&format!("kext {id}: _kmod_info is outside every segment")))?;
+        // kmod_info.address is written plain: xnu adds the slide to it by
+        // hand when it reads the prelink info, so it is in no chain.
         put_u64(&mut file, (kmod_va - link + KMOD_ADDRESS) as usize, text_va);
+        sites.retain(|site| *site != kmod_va + KMOD_ADDRESS);
         put_u64(&mut file, (kmod_va - link + KMOD_SIZE) as usize, text_size);
 
         let mut header = moved.rewritten_header(link)?;
@@ -1159,8 +1218,20 @@ pub(super) fn build(
         &tops,
         xml_len as u64 + 1,
         &members,
+        ((chain_va - link) as u32, chain_size as u32),
     )?;
     file[..header.len()].copy_from_slice(&header);
+    let chain_blob = chain::write(
+        &mut file,
+        &chain::Frame {
+            end_va: le_end,
+            ..chain_frame
+        },
+        &chain_regions,
+        &sites,
+    )?;
+    let chain_at = (chain_va - link) as usize;
+    file[chain_at..chain_at + chain_blob.len()].copy_from_slice(&chain_blob);
     let entries = order
         .iter()
         .map(|i| kexts[*i].kext.clone())
@@ -1499,8 +1570,15 @@ mod tests {
     #[test]
     fn kernel_moves_and_regroups_with_its_references() {
         let out = build_one(kernel_spec().build(), None).unwrap();
-        let bytes = &out.bytes;
-        crate::check::check_collection(bytes).unwrap();
+        // The file holds every address chained. The test reads what xnu's
+        // walk at slide 0 gives, and checks that the file itself differs.
+        let walked = crate::check::resolve_chains(&out.bytes).unwrap();
+        assert_ne!(walked, out.bytes);
+        let top = MachFile::parse("collection", out.bytes.clone()).unwrap();
+        assert_eq!(top.linkedit_data.len(), 1);
+        assert_eq!(top.linkedit_data[0].cmd, LC_DYLD_CHAINED_FIXUPS);
+        let bytes = &walked;
+        crate::check::check_collection(&out.bytes).unwrap();
         let top = MachFile::parse("collection", bytes.clone()).unwrap();
         assert_eq!(top.filetype, MH_FILESET);
         assert_eq!(top.segment("__TEXT").unwrap().vmaddr, L);
@@ -1562,7 +1640,8 @@ mod tests {
     #[test]
     fn kext_segments_land_in_the_kext_ranges_and_bind() {
         let out = build_one(kernel_spec().build(), Some(kext_binary(true))).unwrap();
-        let bytes = &out.bytes;
+        let walked = crate::check::resolve_chains(&out.bytes).unwrap();
+        let bytes = &walked;
         let top = MachFile::parse("collection", bytes.clone()).unwrap();
         let kernel_entry = &top.filesets[0];
         let kernel =

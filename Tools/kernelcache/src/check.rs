@@ -669,8 +669,11 @@ pub(crate) fn resolve_chains(bytes: &[u8]) -> Result<Vec<u8>, String> {
             "collection header carries link-edit data other than one chain command",
         ));
     }
-    if top.cputype != CPU_TYPE_X86_64 {
-        return Err(bad("chains are read for an x86_64 collection only"));
+    let arm64 = top.cputype == CPU_TYPE_ARM64;
+    if !arm64 && top.cputype != CPU_TYPE_X86_64 {
+        return Err(bad(
+            "chains are read for an x86_64 or arm64 collection only",
+        ));
     }
     let linkedit = top
         .segment("__LINKEDIT")
@@ -692,17 +695,58 @@ pub(crate) fn resolve_chains(bytes: &[u8]) -> Result<Vec<u8>, String> {
         .map(|segment| segment.vmaddr.saturating_add(segment.vmsize))
         .max()
         .unwrap_or(0);
-    let frame = crate::chain::Frame {
-        header_va: X86_KERNEL_BASE + hdr_off as u64,
-        file_va: X86_KERNEL_BASE,
-        target_base,
-        end_va,
-        page_size: PAGE_SIZE as u64,
-        format: crate::chain::PTR_X86_64_KERNEL_CACHE,
-        segment_count: top.segments.len(),
+    // x86_64: the file is the image from the kernel's base, and xnu counts
+    // from the lowest top-level segment. arm64: the header is the start of
+    // the file and of the collection, and xnu counts from it.
+    let frame = if arm64 {
+        let text = top
+            .segment("__TEXT")
+            .ok_or_else(|| bad("collection has chains and no top-level __TEXT"))?;
+        if hdr_off != 0 || text.fileoff != 0 || text.vmaddr != target_base {
+            return Err(bad(
+                "an arm64 collection with chains does not begin with its header",
+            ));
+        }
+        crate::chain::Frame {
+            header_va: text.vmaddr,
+            file_va: text.vmaddr,
+            target_base,
+            end_va,
+            page_size: crate::util::ARM64_PAGE_SIZE as u64,
+            format: crate::chain::PTR_64_KERNEL_CACHE,
+            segment_count: top.segments.len(),
+        }
+    } else {
+        crate::chain::Frame {
+            header_va: X86_KERNEL_BASE + hdr_off as u64,
+            file_va: X86_KERNEL_BASE,
+            target_base,
+            end_va,
+            page_size: PAGE_SIZE as u64,
+            format: crate::chain::PTR_X86_64_KERNEL_CACHE,
+            segment_count: top.segments.len(),
+        }
     };
     let blob = &bytes[dataoff as usize..(dataoff + datasize) as usize];
     let sites = crate::chain::resolve(&mut resolved, &frame, blob)?;
+    if arm64 {
+        // xnu moves every address itself: a place may be in any segment but
+        // the two that hold no code or data of a member.
+        for site in sites {
+            let inside = top.segments.iter().any(|segment| {
+                segment.name != "__LINKEDIT"
+                    && segment.name != "__PRELINK_INFO"
+                    && site >= segment.vmaddr
+                    && site + 8 <= segment.vmaddr + segment.vmsize
+            });
+            if !inside {
+                return Err(bad(&format!(
+                    "chained place 0x{site:x} lies in no segment that holds a member's bytes"
+                )));
+            }
+        }
+        return Ok(resolved);
+    }
     // Only a kext's own bytes are chained: the kernel proper keeps its
     // relocation records, and nothing else in the collection holds an address.
     let kexts = top
