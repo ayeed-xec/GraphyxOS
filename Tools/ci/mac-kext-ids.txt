@@ -21,5 +21,5 @@ Image4	org.graphyx.kec.Image4	open	R280 kernel/kexts: how macOS loads AppleImage
 Pthread	com.apple.kec.pthread	apple	Libraries/libpthread/xcodescripts/kext.xcconfig (MODULE_NAME)
 VirtBoardPlatform	org.graphyx.driver.VirtBoardPlatform	ours	the platform expert of the arm64 virtual board
 VirtIOGPU	org.graphyx.driver.VirtIOGPU	ours	the virtio display of a virtual machine
-apfs	com.apple.filesystems.apfs	apple	published kextstat listings of macOS; not yet in a results file: R280 kernel/kexts confirms it
+apfs	com.apple.filesystems.apfs	apple	the loaded kexts in a published macOS crash log, https://gist.github.com/kenorb/335fd4a5663148c8f0187075a6843100; not yet in a results file: R280 kernel/kexts confirms it
 tmpfs	org.graphyx.driver.tmpfs	open	R280 kernel/kexts: the identifier of macOS's tmpfs kext
