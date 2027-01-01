@@ -9924,6 +9924,52 @@ moment is too short to meet from a program; 0026, 0028 and 0029.
 The parameter calls of `IOHIDSystem` and the report handlers of the event driver were not part of
 that review and have no fuzzer.
 
+### ADR-630 — USB: Apple's published family above a controller driver of ours
+
+**Accepted (2027-01-01).** A USB keyboard needs four things under the input family: a driver for
+the controller, a hub driver that finds and numbers devices, the objects a driver matches on,
+and a driver that turns an interface of class 3 into an `IOHIDDevice`. macOS 26.5 has them in
+IOUSBHostFamily, which Apple does not publish. What Apple does publish is IOUSBFamily-560.4.2
+(OS X 10.8, APSL 2.0), already pinned here for its headers (ADR-96).
+
+- **The family is Apple's, by patch series.** `IOUSBFamily`, `AppleUSBHub`,
+  `IOUSBCompositeDriver`, `IOUSBHIDDriver`, `AppleUSBMergeNub` and `IOUSBUserClient` are built
+  from the pinned tree: 29 files, 49,019 lines, every one with the APSL notice. A trial with the
+  flags of `Kernel/kext.sh` compiled 17 of them unchanged for both architectures; the rest stop
+  at five type errors and at include paths. Changes are patches in
+  `Manifests/IOUSBFamily/patches`, as for the input family (ADR-622). This gives programs the
+  published `IOUSBLib` interfaces with Apple's own code on both sides of the call.
+- **The controller driver is ours.** `AppleUSBXHCI`, `AppleUSBEHCI`, `AppleUSBOHCI` and
+  `AppleUSBUHCI` in that tree are not built, and `AppleUSBXHCI` is not read. Our driver is
+  written from the xHCI specification as a subclass of `IOUSBControllerV3`, the class Apple's
+  family gives a controller: the family already has what a controller of this kind needs (two
+  root hubs, one per speed; an address the controller chooses; endpoints for SuperSpeed). Its
+  core knows no kernel and is tested on the host against a hostile controller (ADR-631).
+- **The names are those of macOS 26.** A program finds a device by class name, and IOKitUser's
+  HID code asks for `IOUSBHostDevice` and `IOUSBHostInterface` (`IOHIDDevice.c:2692`). On macOS
+  26.3 these are `IOUSBHostDevice : IOUSBDevice : IOService` and
+  `IOUSBHostInterface : IOUSBInterface : IOService` (probe S5). Our objects get these names as
+  subclasses of the family's `IOUSBDevice` and `IOUSBInterface`, with the properties macOS
+  shows on them. Which properties a USB keyboard has there is open: the probe ran with no USB
+  device connected (R131).
+- **A device is hostile input.** Descriptors, hub status and every transfer come from a device
+  anyone can plug in. The family's parsing of them gets a host suite and a fuzzer before the
+  first device is read in a boot test, as the report descriptor did (ADR-623).
+- **Left out.** `IOUSBAppleIDs.h` has no licence notice and nothing we build includes it. ACPI
+  is used by the family to learn which ports are inside the machine; we have no ACPI family, and
+  the patch that takes this out says what is lost.
+
+*Rejected:* a family of our own after the documentation of IOUSBHostFamily (no published code
+above the controller would be Apple's, and programs would need a second implementation of
+`IOUSBLib`); Apple's controller drivers (the owner's decision: "Do not use, build or read
+AppleUSBXHCI"; the three older ones drive hardware QEMU's `qemu-xhci` does not present);
+a keyboard driver that talks to the controller without the family (a workaround: a hub, a
+second device or a program that opens the device would each need another one).
+
+*Open:* the in-kernel interface of IOUSBHostFamily (`IOUSBHostDevice::deviceRequest`,
+`IOUSBHostPipe::io`) that a kext built for macOS 26 calls is not provided by this decision; the
+classes have the names but the family's own methods.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.
