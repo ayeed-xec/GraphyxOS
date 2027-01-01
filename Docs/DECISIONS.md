@@ -10529,3 +10529,64 @@ writer to the flash, with its own flash code in the loader.
 query table and status (`cfi_flash.c`) and of the store image in the loader (`nvram.c`) is C with
 no kernel headers, reached through function pointers. Each has a host suite under ASan and UBSan
 that plays a lying firmware, a failing flash and a hostile image. The C++ drivers hold no parsing.
+
+
+### ADR-774 — The NVRAM controller programs a bank's first word last and clears it first
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's V3 handler writes a new bank as one write from offset 0. In that order a power
+cut leaves a sound header with the higher generation over variables that are only half there.
+
+*Decision.* `NORNVRAMController` programs everything behind the first word of a bank first and
+the first word, the store's signature, last. Before a bank is erased its first word is programmed
+to zero. A bank is a store only with its signature, so at every instant one bank holds a whole
+store. The order is plain C (`nvram_flash.c`) and the host suite cuts the power after every step.
+
+*Rejected.* Patching xnu's handler to write the header last: the fix belongs to the device, which
+is ours, and leaves xnu as published.
+
+### ADR-775 — The loader splits the firmware's runtime code regions by the memory attributes table
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu maps `EfiRuntimeServicesCode` regions read-and-execute. edk2 firmware reports its
+runtime images, data sections included, as one code region (measured: 0x100 pages, of which 0x11
+are code; Docs/design/platform-nvram.md 5.1).
+
+*Decision.* Before the hand-off the x86_64 loader rewrites each runtime code descriptor by the
+firmware's `EFI_MEMORY_ATTRIBUTES_TABLE`: pages the table holds read-only and executable stay
+code, all other pages become runtime data. Without a table that covers every page of every code
+region, the loader withholds the runtime services from the kernel and says so on the console; the
+machine then starts without NVRAM.
+
+*Rejected.* Mapping runtime code writable in xnu (a patch, and pages both written and executed);
+treating every code region as data (the firmware could not run); going on without a table and
+hoping the calls used do not write.
+
+### ADR-776 — `EFINVRAM` applies xnu's NVRAM access rules from a mirrored table, tested against xnu
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's rules for who may read, write, delete and reset which variable are static in
+`IONVRAM.cpp`. A platform whose store is the firmware's replaces `IODTNVRAM` and cannot call them.
+
+*Decision.* `nvram_rules.c` holds the same tables and the same decision in plain C.
+`Tests/host/nvram-rules` parses xnu's tables out of its source at every run and fails on any
+difference. `ResetNVRam` and `ObliterateNVRam` clear Apple's GUID only. One rule is added:
+`csr-active-config`, `csr-data` and `boot-args` are changed by the kernel or where
+`csr_check(CSR_ALLOW_UNRESTRICTED_NVRAM)` allows.
+
+*Rejected.* An xnu patch that exports the rules: it would have to be carried over every xnu
+update, and the drift test gives the same assurance without touching the vendored tree.
+
+### ADR-777 — A program's NVRAM write on x86_64 leaves a reserve for the kernel
+
+**Accepted (2027-01-01).**
+
+*Decision.* A write that does not come from the kernel is refused with "no space" when it would
+leave less than min(16 KiB, store/8) free by `QueryVariableInfo`. Deletes are never refused.
+Firmware that cannot answer the query holds nothing back.
+
+*Why 16 KiB.* Eight of the kernel's largest single writes known today (sleep image keys, about
+1.9 KiB each) on a 256 KiB store, at a cost of 6 % of it.
