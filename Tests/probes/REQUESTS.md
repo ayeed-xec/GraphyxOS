@@ -1556,4 +1556,58 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/syscall/files`, on APFS.
 - Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
   `long-apart-unlink`.
+
+### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
+- Needed by: CoreServices C1, and the order of all phases.
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/library`
+- Asks: `id`, `link` and `link-count` (CoreServices and every part inside it); `export`, `reexport` and
+  `export-total` (their export lists); `home` (the image of each name that measured programs bind);
+  `service` and `mach-service` (the jobs of macOS that belong to it).
+- State: open
+
+### R481 coreservices/events: what FSEventStream reports, and what a slow client gets
+- Needed by: CoreServices C1 and C2 (ADR-1111).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/events`
+- Asks: `event` and `events` by case (each kind of change slowly and at once, with and without `NoDefer`, in
+  three path forms; a missing path; `WatchRoot`; past and future ids; `IgnoreSelf`, `MarkSelf`, an
+  excluded folder); `current-id`, `latest-id`, `device-uuid`; `delivery-time`; `burst` (10,000 files,
+  also with a callback that stands still); `hidden` (counts only, no path).
+- State: open
+
+### R482 coreservices/files: what an FSRef follows, and the errors of the File Manager calls
+- Needed by: CoreServices C3 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/files`
+- Asks: `make`, `path`, `compare`, `bytes`, `small-buffer` (rename, move, delete, links, damaged references);
+  `make-options`, `iterator-open`, `iterator-bulk`, `iterator-close`, `status-comment`;
+  `folder` (15 folder types in five domains; nothing is created).
+- State: open
+
+### R483 coreservices/text: encodings, conversion, sniffing, and UCKeyTranslate
+- Needed by: CoreServices C3 and C4 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/text`
+- Asks: `encoding`, `encoding-list`; `convert`, `convert-flush` (19 inputs, with bad and cut ones); `sniff`,
+  `sniff-rank`; `key` (a keyboard table built by the probe: modifiers, dead keys, sequences).
+- State: open
+
+### R484 coreservices/types: the types macOS declares, and which type a tag gives
+- Needed by: CoreServices C5 (ADR-1113).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/types`
+- Asks: `type`, `conforms`, `tag`, `preferred-tag` for each type that a bundle under `/System/` declares;
+  `for-tag`, `all-for-tag`; `dynamic` (names for tags that no type has); `compare`, `ostype-string`, `time`.
+  A type that another application declares is never named.
+- State: open
+
+### R485 coreservices/launch: answers of the Launch Services queries, and Apple event data
+- Needed by: CoreServices C6, C8 and C9 (ADR-1114, ADR-1115).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/launch`
+- Asks: `by-identifier`, `default-for-url`, `all-for-url`, `default-for-type`, `handler`, `role-handlers`,
+  `scheme-handlers`, `display-name`, `time`; `constant`
+  (quarantine keys); `flatten`, `unflatten`, `coerce`, `attribute`, `permission`. Applications that are
+  not part of macOS are never named.
 - State: open
