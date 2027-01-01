@@ -34,8 +34,7 @@ void _NSInvocationReturnForwarded(NSInvocation *invocation, void *registers, voi
 + (NSMethodSignature *)methodSignatureForSelector:(SEL)selector;
 + (NSMethodSignature *)instanceMethodSignatureForSelector:(SEL)selector;
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)selector;
-+ (void)doesNotRecognizeSelector:(SEL)selector;
-- (void)doesNotRecognizeSelector:(SEL)selector;
+
 @end
 
 static NSMethodSignature *signature_from_method(Method method)

@@ -1351,17 +1351,25 @@ their memory offsets; below an explicit pointer every node prints frame 0/0 and 
 offsets only (an array that is the direct pointee also prints `isPointer`); a pointer to
 void has no child and no flags; qualifiers stay part of the stored type text; characters
 sit at the front of a struct's text. `is special struct return?` is always NO on arm64.
-Differences from macOS 26.3 (deliberate): the x86_64 frame layout is not implemented or
-verified (F2 targets arm64). macOS lets a homogeneous float aggregate whose vector
+On x86_64 the places follow the System V standard (`MethodFrame.c`): the six general
+registers at 0, the count of vector registers in `rax` at 48, the eight vector registers
+from 64, the stack from 192 in words of 8 bytes; a structure is passed by its eightbytes
+in general or vector registers, in memory above 16 bytes, a `long double` on the stack and
+returned on the x87 stack, and a result in memory has its address in the first register
+(`is special struct return?` is YES). These offsets are this project's own and are not
+compared with macOS (request R240); what a program can see of them is `frameLength` and
+`debugDescription`. Differences from macOS 26.3 (deliberate): macOS lets a homogeneous float aggregate whose vector
 registers run past the eighth still take vector slots past the end of the save area
 (`v@:dddddd{a=ddd}` ends at 176 + 48 with frame size 224); we place it on the stack per
 AAPCS64 (frame 248), because a real callee reads the stack copy. `_typeString` and other
 private methods are not provided.
-`NSInvocation` is in `Frameworks/Foundation/src/NSInvocation.m`, its arm64 call and return
-trampoline in `NSInvocationTrampoline.c` and the forwarding half in `NSForwarding.m`
-(`+methodSignatureForSelector:`, `+instanceMethodSignatureForSelector:`,
-`-forwardingTargetForSelector:`, `-forwardInvocation:`, `-doesNotRecognizeSelector:` and
-the process-wide forward handler installed with `objc_setForwardHandler`); the header is
+`NSInvocation` is in `Frameworks/Foundation/src/NSInvocation.m`, its call and the entries
+of forwarding for arm64 and x86_64 in `NSInvocationTrampoline.c`, where each argument is in
+`MethodFrame.c` (plain C, tested on any host by `Tests/host/foundation_frame`), and the
+forwarding half in `NSForwarding.m` (`+methodSignatureForSelector:`,
+`+instanceMethodSignatureForSelector:`, `-methodSignatureForSelector:` and the process-wide
+forward handlers installed with `objc_setForwardHandler`: one, and on x86_64 a second for a
+result in memory; `-doesNotRecognizeSelector:` is CoreFoundation's); the header is
 `NSInvocation.h`. Measured and matched on macOS 26.3 arm64: `invocationWithMethodSignature:`
 returns nil for nil and raises `NSInvalidArgumentException` from the private frame initializer;
 `alloc`/`init` is nil; `methodSignature` is the same object; arguments and the return value
@@ -1371,7 +1379,11 @@ are read from the saved registers (vectors at 80 + 16·index) or the indirect bu
 (SIGTRAP) for a void return as macOS does; `retainArguments` retains object, block and
 copied C-string arguments whether it is called before or after `setArgument:`, can be called
 again, and retains an object return value when called after `invoke`; the target is not
-retained by `setTarget:` (`argumentsRetained` stays NO); `invokeUsingIMP:` with a nil target
+retained by `setTarget:` (`argumentsRetained` stays NO; after `retainArguments` it is
+retained like any argument, and the value an argument had is let go when it is set again,
+request R241); an integer narrower than a register is passed widened by its sign; an
+invocation made for a forwarded message has its own copy of what the sender passed by
+address, so it may be kept; `invokeUsingIMP:` with a nil target
 passes nil as the receiver and a NULL implementation ends the process (SIGSEGV) as on macOS;
 `description` is `<NSInvocation: 0x…>` and `debugDescription` lists `return value`, `target`,
 `selector` and one `argument N` line per argument with the same layout; `copy` returns the

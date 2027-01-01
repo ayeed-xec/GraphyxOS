@@ -1044,3 +1044,25 @@ windows they open themselves, take no picture and ask for no permission.
   and operations on it), `alloc init` (the class of an empty alloc/init).
 - State: observed in `results/20261231T155408Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R240 foundation/invocation-frame: the frame of a method signature on x86_64
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSMethodSignature`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `processor`; `frame` (for each type string: `frameLength`, `methodReturnLength`,
+  or the exception) and `layout` (each row of `debugDescription`), run as x86_64
+  (`arch -x86_64` under Rosetta, and a native x86_64 Mac if there is one) and as arm64:
+  `Tests/probes/run.sh foundation/invocation-frame`.
+- State: open. The x86_64 offsets in `MethodFrame.c` are this project's own until then.
+
+### R241 foundation/invocation-frame: what an invocation holds after -retainArguments
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSInvocation`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `retain` (retain counts after each step: arguments set, retained, an argument
+  replaced, the target replaced, invoked, the return value set, invoked three times).
+  Settles whether a replaced argument and target are released, whether `setTarget:`
+  retains once arguments are retained, and whether results pile up.
+- State: open. The code retains the target like an argument and holds one reference for
+  each argument and the result.
+

@@ -53,6 +53,18 @@ static void raise_null(const char *direction)
     _NSRaise(NSInvalidArgumentException, @"-[NSInvocation %s]: NULL address argument", direction);
 }
 
+static void release_owned(const struct inv_owned *owned)
+{
+    if (owned->pointer == NULL)
+        return;
+    if (owned->kind == INV_OWNED_OBJECT)
+        [(id)owned->pointer release];
+    else if (owned->kind == INV_OWNED_BLOCK)
+        _Block_release(owned->pointer);
+    else
+        free(owned->pointer);
+}
+
 static void *allocate(size_t size)
 {
     void *const memory = calloc(1, size > 0 ? size : 1);
@@ -136,9 +148,8 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     NSInteger _count;
     BOOL _retained;
     BOOL _invoked;
+    /* What -retainArguments holds: one entry for the result, then one for each argument. */
     struct inv_owned *_owned;
-    size_t _ownedCount;
-    size_t _ownedCapacity;
 }
 - (instancetype)_initWithMethodSignature:(NSMethodSignature *)signature;
 @end
@@ -204,15 +215,8 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
 
 - (void)dealloc
 {
-    for (size_t i = 0; i < _ownedCount; i++) {
-        void *const pointer = _owned[i].pointer;
-        if (_owned[i].kind == INV_OWNED_OBJECT)
-            [(id)pointer release];
-        else if (_owned[i].kind == INV_OWNED_BLOCK)
-            _Block_release(pointer);
-        else
-            free(pointer);
-    }
+    for (NSInteger i = 0; _owned != NULL && i <= _count; i++)
+        release_owned(&_owned[i]);
     free(_owned);
     for (NSInteger i = 0; _copies != NULL && i < _count; i++)
         free(_copies[i]);
@@ -233,19 +237,14 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     return _retained;
 }
 
-- (void)_noteOwned:(void *)pointer kind:(unsigned char)kind
+/* Holds `pointer` for the result (-1) or an argument, in place of what was held for it. */
+- (void)_noteOwned:(void *)pointer kind:(unsigned char)kind atIndex:(NSInteger)idx
 {
-    if (_ownedCount == _ownedCapacity) {
-        size_t const capacity = _ownedCapacity == 0 ? 8 : _ownedCapacity * 2;
-        struct inv_owned *const grown = realloc(_owned, capacity * sizeof(*grown));
-        if (grown == NULL)
-            _NSRaise(NSMallocException, @"*** NSInvocation: out of memory");
-        _owned = grown;
-        _ownedCapacity = capacity;
-    }
-    _owned[_ownedCount].pointer = pointer;
-    _owned[_ownedCount].kind = kind;
-    _ownedCount++;
+    struct inv_owned const old = _owned[idx + 1];
+
+    _owned[idx + 1].pointer = pointer;
+    _owned[idx + 1].kind = kind;
+    release_owned(&old);
 }
 
 - (void)_readArgument:(const struct ns_sig_arg *)info into:(void *)destination
@@ -298,36 +297,50 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
         write_pieces(_result, &info->place, source);
 }
 
-/* Takes a reference of its own to what the argument names, and gives what to store. */
-- (void *)_own:(void *)pointer for:(const struct ns_sig_arg *)info
+/* Takes a reference of its own to what the result (-1) or an argument names, lets go of the
+   one it had for it, and gives what to store. */
+- (void *)_own:(void *)pointer for:(const struct ns_sig_arg *)info atIndex:(NSInteger)idx
 {
+    void *kept = pointer;
+    unsigned char kind = INV_OWNED_OBJECT;
+
     if (pointer == NULL)
-        return NULL;
-    if (info->block) {
-        void *const copy = _Block_copy(pointer);
-        [self _noteOwned:copy kind:INV_OWNED_BLOCK];
-        return copy;
+        ;
+    else if (info->block) {
+        kept = _Block_copy(pointer);
+        kind = INV_OWNED_BLOCK;
     }
-    if (info->object) {
+    else if (info->object)
         [(id)pointer retain];
-        [self _noteOwned:pointer kind:INV_OWNED_OBJECT];
-        return pointer;
-    }
-    {
-        char *const copy = strdup(pointer);
-        if (copy == NULL)
+    else {
+        kept = strdup(pointer);
+        kind = INV_OWNED_CSTRING;
+        if (kept == NULL)
             _NSRaise(NSMallocException, @"*** NSInvocation: out of memory");
-        [self _noteOwned:copy kind:INV_OWNED_CSTRING];
-        return copy;
     }
+    [self _noteOwned:kept kind:kind atIndex:idx];
+    return kept;
+}
+
+/* The result belongs to the invocation as the arguments do. */
+- (void)_ownResult
+{
+    const struct ns_sig_arg *const result = _NSMethodSignatureReturnInfo(_signature);
+    void *object;
+
+    if (!_retained || !result->object || result->place.indirect)
+        return;
+    [self _readResult:result into:&object];
+    if (object != NULL)
+        [(id)object retain];
+    [self _noteOwned:object kind:INV_OWNED_OBJECT atIndex:-1];
 }
 
 - (void)retainArguments
 {
-    const struct ns_sig_arg *result;
-
     if (_retained)
         return;
+    _owned = allocate(((size_t)_count + 1) * sizeof(*_owned));
     _retained = YES;
     for (NSInteger i = 0; i < _count; i++) {
         const struct ns_sig_arg *const info =
@@ -337,19 +350,12 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
         if (!info->object && !info->cstring)
             continue;
         [self _readArgument:info into:&pointer];
-        kept = [self _own:pointer for:info];
+        kept = [self _own:pointer for:info atIndex:i];
         if (kept != pointer)
             [self _writeArgument:info from:&kept];
     }
-    result = _NSMethodSignatureReturnInfo(_signature);
-    if (_invoked && result->object) {
-        id object;
-        [self _readResult:result into:&object];
-        if (object != nil) {
-            [object retain];
-            [self _noteOwned:object kind:INV_OWNED_OBJECT];
-        }
-    }
+    if (_invoked)
+        [self _ownResult];
 }
 
 - (id)target
@@ -435,12 +441,13 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
                                                         verb:"setting"];
     if (idx < 0) {
         [self _writeResult:info from:argumentLocation];
+        [self _ownResult];
         return;
     }
     if (_retained && (info->object || info->cstring)) {
         void *pointer;
         memcpy(&pointer, argumentLocation, sizeof(pointer));
-        pointer = [self _own:pointer for:info];
+        pointer = [self _own:pointer for:info atIndex:idx];
         [self _writeArgument:info from:&pointer];
         return;
     }
@@ -457,14 +464,7 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
         _frame[_rules->vector_count] = (unsigned char)_NSMethodSignatureVectorCount(_signature);
     NSInvocationInvokeFrame(_frame, imp, _stackBytes, _result, result->place.x87);
     _invoked = YES;
-    if (_retained && result->object) {
-        id object;
-        [self _readResult:result into:&object];
-        if (object != nil) {
-            [object retain];
-            [self _noteOwned:object kind:INV_OWNED_OBJECT];
-        }
-    }
+    [self _ownResult];
 }
 
 - (void)invoke
@@ -479,6 +479,8 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
         memset(_result, 0, FRAME_RESULT_BYTES);
         if (_resultMemory != NULL)
             memset(_resultMemory, 0, result->size);
+        _invoked = YES;
+        [self _ownResult];
         return;
     }
     if (selector == NULL) {

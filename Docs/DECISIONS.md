@@ -10215,3 +10215,34 @@ already tests the F2 classes in one process.
 *Consequences.* The host suite now covers 1106 cases. Not verified: the GRAPHYX build,
   x86_64, and the KVO Notifying proxies. Next in F2: key-value observing with shared
   observers, then `NSUndoManager`, then F3 and F4.
+
+### ADR-722 — Foundation: one description of where a call's arguments are, for arm64 and x86_64
+
+**Accepted (January 2027).** Replaces the frame layout of ADR-716 and the trampoline of ADR-717.
+
+- `MethodFrame.c` is plain C and knows nothing of Objective-C: given the scalars of a value
+  it says which registers or which stack bytes hold it, for arm64 as Apple uses it and for
+  System V x86_64. `NSMethodSignature` turns a type string into such values and keeps the
+  places; `NSInvocation` and forwarding copy bytes to and from those places and have no
+  rule of their own. A processor is one table (`struct frame_rules`), so a third one is a
+  table and a trampoline, and the rules are tested on any host, for both processors, by
+  `Tests/host/foundation_frame` (on an x86_64 host also by calling native functions
+  through the trampoline and through both forwarding entries, and by a C++ exception
+  through each).
+- x86_64 was a handler that stopped the program. It now has the call, the forwarding entry
+  and the second entry the runtime uses for a result in memory; the x87 results are read
+  and given back; `rax` carries the count of vector registers for a call.
+- A forwarded invocation copies what its sender passed by address, so it can be kept after
+  the message returns. `-retainArguments` holds one reference for each argument and for
+  the result, and lets go of the old one when a value is set again, so an invocation that
+  is used many times does not grow.
+- A processor with no table builds (the architecture gate compiles for riscv64):
+  `+signatureWithObjCTypes:` raises there, so no frame is ever made.
+- `-doesNotRecognizeSelector:` has one definition, CoreFoundation's. CoreFoundation also
+  installs a forward handler of its own first (`__CFInitializeObjC`), which Foundation's
+  replaces when it is loaded; making that one handler is a change to CoreFoundation and is
+  left to its owner.
+
+*Consequences.* The x86_64 offsets of `debugDescription` are this project's own until a Mac
+  is asked (R240). Not verified in this record: a booted GRAPHYX on either processor;
+  `Tests/images/userland/foundation-invocation.m` is the check.
