@@ -242,6 +242,7 @@ jobs:
             Tests/boot/smoke-macho.sh
             Tests/boot/smoke-kernelcache.sh
             Tests/boot/smoke-xnu-handoff.sh
+            Tests/boot/smoke-trust.sh
             Tests/boot/smoke-xnu.sh
             Tests/boot/smoke-machipc.sh
             Tests/boot/smoke-xnu-trustcache.sh
