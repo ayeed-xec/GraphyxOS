@@ -11,6 +11,10 @@
 
 use crate::{flags, hostinfo};
 
+/// What the kernel's `kern.osproductversion` holds beside its NUL; launchd refuses
+/// a file with a longer value.
+const MAX_LENGTH: usize = 47;
+
 const COPYRIGHT: &str = "Copyright (c) 2026 The GRAPHYX Authors";
 
 fn plist(name: &str, version: &str, build: &str) -> Result<String, String> {
@@ -27,7 +31,10 @@ fn plist(name: &str, version: &str, build: &str) -> Result<String, String> {
         ("ProductUserVisibleVersion", version),
         ("ProductVersion", version),
     ] {
-        if value.is_empty() || value.contains(['<', '>', '&']) {
+        if value.is_empty()
+            || value.len() > MAX_LENGTH
+            || value.contains(|c: char| c.is_control() || matches!(c, '<' | '>' | '&'))
+        {
             return Err(format!("error: system-version: {key} is '{value}'"));
         }
         text.push_str(&format!("\t<key>{key}</key>\n\t<string>{value}</string>\n"));
@@ -78,5 +85,8 @@ mod tests {
     fn a_value_that_would_break_the_file_is_refused() {
         assert!(plist("macOS", "", "25F71").is_err());
         assert!(plist("macOS", "26.5</string>", "25F71").is_err());
+        assert!(plist("macOS", "26.5\n", "25F71").is_err());
+        assert!(plist("macOS", "26.5", &"2".repeat(MAX_LENGTH)).is_ok());
+        assert!(plist("macOS", "26.5", &"2".repeat(MAX_LENGTH + 1)).is_err());
     }
 }

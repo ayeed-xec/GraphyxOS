@@ -4,12 +4,14 @@
 /*
  * Which system an image says it is (ADR-841): the keys of SystemVersion.plist that programs look
  * up, read through CoreFoundation as they do, and that the copyright in it is not Apple's.
+ * launchd trusts the file only when it is a regular file of root that nobody else may write.
  */
 
 #include <CoreFoundation/CFPriv.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 
 #include "check.h"
 
@@ -31,8 +33,11 @@ int main(void)
     CFStringRef text;
     CFStringRef copyright;
     char line[128] = "";
+    char build[256] = "";
+    size_t size = sizeof(build) - 1;
 
-    CHECK(stat(PATH, &info) == 0 && S_ISREG(info.st_mode) && (info.st_mode & 0777) == 0644);
+    CHECK(lstat(PATH, &info) == 0 && S_ISREG(info.st_mode) && (info.st_mode & 07777) == 0644);
+    CHECK(info.st_uid == 0);
     CHECK(is(_kCFSystemVersionProductNameKey, CFSTR("macOS")));
     CHECK(is(_kCFSystemVersionProductVersionKey, CFSTR("26.5")));
     CHECK(is(_kCFSystemVersionProductUserVisibleVersionKey, CFSTR("26.5")));
@@ -51,5 +56,8 @@ int main(void)
         CFRelease(text);
     }
     printf("system-version: %s\n", line);
+    /* init.c is process 1 here, not launchd, so nothing has written this one yet. */
+    CHECK(sysctlbyname("kern.osversion", build, &size, NULL, 0) == 0);
+    printf("system-version: kern.osversion is \"%s\" before launchd sets it\n", build);
     return finish("system-version");
 }

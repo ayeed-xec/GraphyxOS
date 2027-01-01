@@ -62,8 +62,8 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
     `26.5` and `25F71`. The build is the one of Apple's release page
     (<https://developer.apple.com/news/releases/release-20260511c/>). The values as the file has
     them: `pending-probe`, `system/version:file`.
-16. launchd, and no other process, sets the version sysctls, once (A1,
-    `bsd/kern/kern_sysctl.c`): `kern.osproductversion` is `ProductVersion`, `kern.osversion` the
+16. launchd sets the version sysctls at start (A1, `bsd/kern/kern_sysctl.c`). The kernel
+    takes each from process 1 only, and once, except `kern.osversion`, which root may write: `kern.osproductversion` is `ProductVersion`, `kern.osversion` the
     build, `kern.osreleasetype` is `ReleaseType`, `kern.iossupportversion` is
     `iOSSupportVersion`, and `kern.osproductversioncompat` is `ProductVersion` of
     `SystemVersionCompat.plist`. A system for customers has no `ReleaseType`
