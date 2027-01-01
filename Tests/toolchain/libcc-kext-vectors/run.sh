@@ -5,6 +5,8 @@
 # Builds libcc_kext.a for x86_64 and arm64 as the kernel links it, and checks that the
 # compiler put vector instructions only into the units whose source asks for them: one that
 # includes the intrinsics. The kernel calls the others before it turns the vector unit on.
+# The PRNG's spinning lock has to mask interrupts in the built archive too: an instruction
+# that the assembler took for a comment is missing only there.
 #
 # Each run builds into a new directory (AGENTS.md).
 
@@ -68,6 +70,25 @@ for arch in x86_64 arm64; do
     done < <(llvm-objdump -d --no-show-raw-insn "$archive" | grep -E "file format|^ .*$vector")
     check "$arch: vector instructions in units that do not ask for them:$unasked" test -z "$unasked"
     check "$arch: the vector code is in the archive" test "$with" -gt 0
+
+    # Each place that takes the PRNG's lock saves the interrupt state and then masks.
+    save='[[:space:]]pushfq' mask='[[:space:]]cli([[:space:]]|$)'
+    [ "$arch" = x86_64 ] || { save='mrs[[:space:]]+x[0-9]+, DAIF' mask='msr[[:space:]]+DAIFSet, #0x3'; }
+    member=
+    saved=0
+    masked=0
+    while IFS= read -r line; do
+        if [[ $line == *"file format"* ]]; then
+            member=${line##*(}
+            member=${member%%)*}
+        elif [ "$member" = src_rand_kprng.c.o ]; then
+            if [[ $line =~ $save ]]; then saved=$((saved + 1)); fi
+            # a mask counts only for the last state saved
+            if [[ $line =~ $mask ]] && [ "$masked" -eq $((saved - 1)) ]; then masked=$saved; fi
+        fi
+    done < <(llvm-objdump -d --no-show-raw-insn "$archive" | grep -E "file format|$save|$mask")
+    check "$arch: the PRNG masks interrupts at $masked of the $saved places that take its lock" \
+        test "$saved" -gt 0 -a "$masked" -eq "$saved"
 done
 
 echo "libcc-kext-vectors: work in $work"
