@@ -6,7 +6,7 @@
 //! MakeInc.cmd asks exactly two kinds of question
 //! (`Kernel/xnu/makedefs/MakeInc.cmd:127-252`): where the SDK is, and where a
 //! tool is. Both are facts forge already owns — the staged sysroot
-//! (`build/<target>/sysroot`) and the stage-1 bin — so this is a lookup, not an
+//! (`<build>/<target>/sysroot`) and the stage-1 bin — so this is a lookup, not an
 //! emulation.
 //!
 //! The tree's makedefs patch (`Manifests/xnu/patches/xcrun-from-environment`) lets
@@ -155,7 +155,9 @@ pub fn sdk_front_end(tree: &Path, target: &str, args: &[String]) -> Result<(), S
         }
     }
 
-    let sysroot = tree.join("build").join(&target).join(crate::flags::SYSROOT);
+    let sysroot = crate::build_root(tree)
+        .join(&target)
+        .join(crate::flags::SYSROOT);
     let version = std::env::var("SDK_VERSION").unwrap_or_else(|_| String::from("0.1"));
     let path = std::env::var_os("PATH");
     let ctx = Context {
