@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The code-generation flags the crypto library is shipped with (ADR-762), which
+# Tests/host/libcc_kext_bench/run.sh compiles it with: what `forge flags` prints
+# for libcorecrypto (the user lane) and libcc_kext (the kernel lane) on x86_64
+# and arm64. One row a line: component, target, the file or * for every file
+# without a row of its own, then the flags.
+#
+# Not written by hand. After a change of the level or the flags of either
+# component (Manifests/libcorecrypto, Manifests/libcc_kext, Tools/forge/src/flags.rs),
+# measure (Docs/design/BUILD-SETTINGS.md) and replace the rows with forge's:
+#
+#   for c in libcorecrypto libcc_kext; do for t in x86_64-graphyx arm64-graphyx; do
+#       forge flags -t $t $c; done; done
+#
+# Tests/toolchain/shipped-flags fails while the rows are not forge's.
+
+libcorecrypto x86_64-graphyx * -ffreestanding -fno-builtin -O2 -falign-functions=64
+libcorecrypto arm64-graphyx * -ffreestanding -fno-builtin -O2
+libcc_kext x86_64-graphyx * -ffreestanding -fno-builtin -O2 -mno-red-zone -mno-implicit-float -falign-functions=64
+libcc_kext arm64-graphyx * -ffreestanding -fno-builtin -O2 -mbranch-protection=bti -mno-implicit-float

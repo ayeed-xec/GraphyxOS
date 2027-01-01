@@ -15,6 +15,14 @@ sources = [
 
 deps.internal = []
 
+# Built for speed, as xnu is, which this archive is linked into
+# (makedefs/MakeInc.def: -O2). With -Os AES-256-GCM ran at 36% of the speed and
+# P-256 at 52 to 60% (ADR-761, Docs/design/BUILD-SETTINGS.md).
+# Tests/host/libcc_kext_bench is compiled with what `forge flags` prints for this
+# component and for libcorecrypto; Tests/toolchain/shipped-flags holds the two
+# together, so a change here changes what the speed gate measures.
+optimize = "speed"
+
 targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
 
 # The archive runs inside the kernel: without these the sources take their
@@ -32,8 +40,12 @@ targets = ["x86_64-graphyx", "arm64-graphyx", "riscv64-graphyx"]
 # its own, to clear a buffer for instance. The kernel uses this library before it
 # turns the vector unit on (cchmac_init stopped the x86_64 boot), and the registers
 # belong to the program that runs. The files with vector code ask for it themselves.
+# -falign-functions=64: every function starts on a cache line. With the compiler's
+# 16 bytes the same objects, linked in another order, ran up to 7% apart in single
+# rows (Docs/design/LIBCC_KEXT-PROGRESS.md, "Placement"); the speed of a signature
+# must not hang on where the linker put it.
 [flags.x86_64-graphyx]
-cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone", "-mno-implicit-float"]
+cflags = ["-DKERNEL", "-D__KERNEL__", "-mno-red-zone", "-mno-implicit-float", "-falign-functions=64"]
 
 [flags.arm64-graphyx]
 cflags = ["-DKERNEL", "-D__KERNEL__", "-mbranch-protection=bti", "-mno-implicit-float"]
