@@ -36,6 +36,10 @@ IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score)
     return result;
 }
 
+/* The mappings acpi_parse asked for, held until it has returned: it keeps no
+ * pointer into a table. Only start() uses it, before anything else runs. */
+static OSArray *gTableMaps;
+
 int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *out)
 {
     const uint64_t page_size = 4096;
@@ -52,11 +56,14 @@ int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *o
     map_len = (offset + len + page_size - 1) & ~(page_size - 1);
     desc = IOMemoryDescriptor::withAddressRange(page, map_len, kIODirectionIn | kIOMemoryMapperNone,
                                                 NULL);
-    if (!desc)
+    if (!desc || !gTableMaps)
         return -1;
     map = desc->map();
+    desc->release();
     if (!map)
         return -1;
+    gTableMaps->setObject(map);
+    map->release();
     out->base = (const uint8_t *)map->getVirtualAddress() + offset;
     out->phys = phys;
     out->len = len;
@@ -122,7 +129,9 @@ bool ACPIPlatformExpert::start(IOService *provider)
         return false;
     }
     _bootAPICID = bspAPICID();
+    gTableMaps = OSArray::withCapacity(8);
     err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, _bootAPICID, &_acpi);
+    OSSafeReleaseNULL(gTableMaps);
     if (err != ACPI_OK) {
         /* xnu counts one processor for such a table too (ADR-364). */
         IOLog("ACPIPlatform: ACPI tables unreadable (%d); using the boot processor only\n", err);
