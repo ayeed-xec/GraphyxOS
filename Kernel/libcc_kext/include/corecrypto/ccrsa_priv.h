@@ -23,7 +23,9 @@ int ccrsa_generate_fips186_key(size_t nbits, ccrsa_full_ctx_t fk, size_t e_nbyte
                                struct ccrng_state *rng, struct ccrng_state *rng_test);
 
 /* A private key from its primes, in either order, and from m, e and d, which
-   takes a random number to find the primes. */
+   takes a random number to find the primes. ccrsa_make_priv()
+   refuses p and q whose lengths are a byte or more apart, but does not look whether
+   they are prime: a key of others gives CCERR_INTEGRITY when it is used. */
 int ccrsa_make_priv(ccrsa_full_ctx_t fk, size_t e_nbytes, const uint8_t *e, size_t p_nbytes,
                     const uint8_t *p, size_t q_nbytes, const uint8_t *q);
 int ccrsa_recover_priv(ccrsa_full_ctx_t fk, size_t m_nbytes, const uint8_t *m, size_t e_nbytes,

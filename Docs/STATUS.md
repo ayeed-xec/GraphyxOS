@@ -1411,6 +1411,9 @@ no code at all.)
   macOS 26.3 (25D125), not the 26.5 target, in
   `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt` and
   `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`.
+  2026-12-31, request R50: `commoncrypto/publickey` ran on macOS 26.3 (25D125), in
+  `Tests/probes/results/20261231T112923Z-Mac15,6-25D125-disk.txt`, and libcommonCrypto now
+  answers as it did (ADR-357). R51 asks for the rest; 26.5 and native x86_64 are open.
 
 **Repository-wide**
 - GAP-60 Closed. The tree is now the section 3.2 layout (ADR-30): the imported desktop

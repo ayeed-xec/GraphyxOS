@@ -15,4 +15,4 @@
 name = "libcommonCrypto"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcommonCrypto: regression 2585853 passed, interface 1289 passed, 0 failed in every lane"
+expect = "libcommonCrypto: regression 2585853 passed, interface 1350 passed, 0 failed in every lane"
