@@ -593,6 +593,7 @@ static void test_faults(const char *path, long rounds)
     struct workload w = {.aligned = 1};
     long stopped = 0;
     long refused = 0;
+    long at_rest;
     long i;
 
     g_inspector = inspector_new(base.blocks);
@@ -680,6 +681,34 @@ static void test_faults(const char *path, long rounds)
     CHECK(apfs_container_barrier(w.c) == APFS_ERR_IO);
     apfs_volume_detach(&w.vol, w.time);
     apfs_container_close(w.c);
+    /* What an unmount leaves on the disk. Whichever of its writes fails, the caller hears of it
+     * while the volume is still attached; and once it is there, nothing is written a second time.
+     */
+    for (at_rest = 1; at_rest < 1000; at_rest++) {
+        struct disk d = disk_copy(&base);
+        struct apfs_space space;
+        int left;
+        int rc;
+
+        w.disk = &d;
+        w.device = host_on(&d);
+        CHECK(work_open(&w) == APFS_ERR_OK);
+        REPEAT(&w, rc, apfs_volume_set_name(&w.vol, "at rest", ++w.time));
+        CHECK(rc == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
+        d.fail = (int)at_rest;
+        rc = apfs_volume_rest(&w.vol, ++w.time);
+        left = d.fail;
+        CHECK((rc == APFS_ERR_OK) == (left != 0));
+        CHECK(apfs_volume_space(&w.vol, &space) == APFS_ERR_OK);
+        CHECK((rc == APFS_ERR_OK) == (apfs_container_error(w.c) == APFS_ERR_OK));
+        CHECK(apfs_volume_rest(&w.vol, ++w.time) == rc && d.fail == left);
+        CHECK(apfs_volume_detach(&w.vol, ++w.time) == rc && d.fail == left);
+        apfs_container_close(w.c);
+        disk_free(&d);
+        if (rc == APFS_ERR_OK)
+            break;
+    }
+    CHECK(at_rest > 3 && at_rest < 1000);
     printf("files faults: %ld faults, %ld stopped the container, %ld were refused: "
            "%ld checks passed, %d failed\n",
            i, stopped, refused, checks - failures, failures);
