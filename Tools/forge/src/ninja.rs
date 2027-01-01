@@ -499,8 +499,17 @@ fn compile_edges(
     // A dependency that stages a framework's headers is searched as a
     // framework directory, so `<IOKit/IOReturn.h>` finds IOKit.framework.
     let mut framework_deps = Vec::new();
-    for dep in &m.deps.internal {
-        let frameworks = sysroot_path(dep, "System/Library/Frameworks");
+    let dirs = [
+        "System/Library/Frameworks",
+        "System/Library/PrivateFrameworks",
+    ];
+    for (dep, dir) in m
+        .deps
+        .internal
+        .iter()
+        .flat_map(|dep| dirs.map(|dir| (dep, dir)))
+    {
+        let frameworks = sysroot_path(dep, dir);
         let headers: Vec<(&String, &str)> = staged
             .get(dep.as_str())
             .map(|s| {
@@ -2421,6 +2430,20 @@ mod tests {
             assert!(ninja.contains(line), "missing {line:?} in {ninja}");
         }
         assert!(!ninja.contains("-iframework sysroot/"), "{ninja}");
+        // A private framework is found as a public one is.
+        let ninja = merged(
+            "private",
+            "* - System/Library/PrivateFrameworks/P.framework/PrivateHeaders/sub/c.h include/os/c.h\n",
+        )
+        .unwrap();
+        for line in [
+            "build libuser/frameworks/K.framework/Headers/b.h: stage \
+             sysroot/hdrs/System/Library/Frameworks/K.framework/Headers/b.h\n",
+            "build libuser/frameworks/P.framework/PrivateHeaders/sub/c.h: stage \
+             sysroot/more/System/Library/PrivateFrameworks/P.framework/PrivateHeaders/sub/c.h\n",
+        ] {
+            assert!(ninja.contains(line), "missing {line:?} in {ninja}");
+        }
         let clash = merged(
             "clash",
             "* - System/Library/Frameworks/K.framework/Headers/b.h include/b.h\n",
