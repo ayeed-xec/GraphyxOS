@@ -284,7 +284,7 @@ void sockets_service_changed(struct runtime *r, struct service *svc)
     (void)svc;
 }
 
-int sockets_activate(struct runtime *r, pid_t pid, const char *name, uint32_t *ports, size_t *count)
+int sockets_activate(struct runtime *r, pid_t pid, const char *name, uint64_t *ports, size_t *count)
 {
     (void)r;
     (void)pid;

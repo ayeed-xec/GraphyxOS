@@ -9,7 +9,7 @@
  * Everything here runs on the one event loop in posix.c. A kqueue
  * EVFILT_MACHPORT event wakes the loop; messages are received with a zero
  * timeout, replies are sent with a zero timeout and never block. Tokens are
- * opaque 32-bit handles (index into a growable slot table plus a generation)
+ * opaque 64-bit handles (index into a growable slot table plus a generation)
  * that stay valid across a receive right leaving launchd and coming back.
  */
 
@@ -76,16 +76,16 @@ enum kq_watch {
 
 struct slot {
     enum token_kind kind;
-    unsigned gen;
+    uint32_t gen;
     bool live;
     bool holds_receive;
     bool notified; /* first-message event already queued */
     bool armed_destroyed;
     bool armed_no_senders;
     bool armed_dead_name;
-    uint32_t ev_due; /* event kinds an allocation failure could not enqueue */
-    uint32_t root;   /* owning root token for NOTIFY and SEND */
-    uint32_t notify; /* notification token of a service port */
+    uint32_t ev_due;         /* event kinds an allocation failure could not enqueue */
+    bootstrap_port_t root;   /* owning root token for NOTIFY and SEND */
+    bootstrap_port_t notify; /* notification token of a service port */
     uint32_t ext_sends;
     uint64_t scope; /* BOOTSTRAP: whose port it is; 0 is the system domain */
     uint64_t guard;
@@ -122,10 +122,10 @@ static struct {
     size_t capslots;
     int32_t free_head;
     struct event_ring events;
-    bool events_due; /* a slot has an event in ev_due */
-    bool watch_due;  /* a slot has a watch kqueue refused */
-    uint32_t clock;  /* the port on which the kernel says that the wall clock changed */
-    bool clock_told; /* it will send one message there at the next change */
+    bool events_due;        /* a slot has an event in ev_due */
+    bool watch_due;         /* a slot has a watch kqueue refused */
+    bootstrap_port_t clock; /* the port on which the kernel says that the wall clock changed */
+    bool clock_told;        /* it will send one message there at the next change */
 } M;
 
 /* The request being served right now (single loop, one message at a time). */
@@ -151,21 +151,31 @@ static union {
     char bytes[1024];
 } outbox;
 
-static uint32_t token_make(size_t idx, unsigned gen)
+/*
+ * The place in the table and how often the place was given out. The count has 32 bits: a
+ * handle that somebody kept names no later port before its place was used 4 thousand
+ * million times.
+ */
+static bootstrap_port_t token_make(size_t idx, uint32_t gen)
 {
-    return ((uint32_t)(gen & 0xfffu) << 20) | (uint32_t)(idx + 1);
+    return ((bootstrap_port_t)gen << 32) | (bootstrap_port_t)(idx + 1);
 }
 
-static struct slot *slot_get(uint32_t token)
+static size_t token_index(bootstrap_port_t token)
+{
+    return (size_t)(token & 0xffffffffu);
+}
+
+static struct slot *slot_get(bootstrap_port_t token)
 {
     size_t idx;
-    unsigned gen;
+    uint32_t gen;
 
     if (token == 0) {
         return NULL;
     }
-    idx = (size_t)(token & 0xfffffu);
-    gen = token >> 20;
+    idx = token_index(token);
+    gen = (uint32_t)(token >> 32);
     if (idx == 0 || idx > M.nslots) {
         return NULL;
     }
@@ -208,11 +218,11 @@ static int slots_reserve(size_t extra)
     return 0;
 }
 
-static uint32_t slot_alloc(enum token_kind kind)
+static bootstrap_port_t slot_alloc(enum token_kind kind)
 {
     size_t idx;
     struct slot *s;
-    unsigned gen;
+    uint32_t gen;
 
     if (M.free_head >= 0) {
         idx = (size_t)M.free_head;
@@ -228,7 +238,7 @@ static uint32_t slot_alloc(enum token_kind kind)
     if (M.free_head >= 0) {
         M.free_head = s->next_free;
     }
-    gen = (s->gen % 0xfffu) + 1;
+    gen = s->gen == UINT32_MAX ? 1 : s->gen + 1;
     memset(s, 0, sizeof(*s));
     s->gen = gen;
     s->kind = kind;
@@ -237,7 +247,7 @@ static uint32_t slot_alloc(enum token_kind kind)
     return token_make(idx, gen);
 }
 
-static void slot_free(uint32_t token)
+static void slot_free(bootstrap_port_t token)
 {
     struct slot *s = slot_get(token);
     size_t idx;
@@ -245,7 +255,7 @@ static void slot_free(uint32_t token)
     if (s == NULL) {
         return;
     }
-    idx = (size_t)(token & 0xfffffu) - 1;
+    idx = token_index(token) - 1;
     s->live = false;
     s->kind = TK_FREE;
     s->next_free = M.free_head;
@@ -320,7 +330,7 @@ static bool event_pop(struct bootstrap_event *ev)
 
 /* --- kqueue ------------------------------------------------------------ */
 
-static int kq_watch(struct slot *s, uint32_t token, enum kq_watch watch)
+static int kq_watch(struct slot *s, bootstrap_port_t token, enum kq_watch watch)
 {
     struct kevent ev;
 
@@ -340,7 +350,7 @@ static int kq_watch(struct slot *s, uint32_t token, enum kq_watch watch)
  * use, so there is no caller to refuse: a watch the kernel has no memory for
  * is logged and tried again on every turn of the loop.
  */
-static void kq_rewatch(struct slot *s, uint32_t token)
+static void kq_rewatch(struct slot *s, bootstrap_port_t token)
 {
     int error = kq_watch(s, token, KW_FIRST_MESSAGE);
 
@@ -574,7 +584,7 @@ kern_return_t bootstrap_handle_register(mach_port_t bootstrap, mach_port_t servi
     struct endpoint_reply rep;
     struct slot *s;
     mach_port_name_t service_name = (mach_port_name_t)service;
-    uint32_t token;
+    bootstrap_port_t token;
     int error;
 
     (void)bootstrap;
@@ -625,7 +635,7 @@ kern_return_t bootstrap_handle_look_up_bundle(mach_port_t bootstrap, mach_port_t
     return request_send_right(&req, service);
 }
 
-static void retire_send_slot(uint32_t token)
+static void retire_send_slot(bootstrap_port_t token)
 {
     struct slot *t = slot_get(token);
     struct slot *root;
@@ -860,7 +870,7 @@ static void destroy_received(mach_msg_header_t *head)
     mach_msg_destroy(head);
 }
 
-static void reclaim_check_in_reply(uint32_t token, mach_msg_header_t *reply)
+static void reclaim_check_in_reply(bootstrap_port_t token, mach_msg_header_t *reply)
 {
     struct slot *s;
     mach_msg_body_t *body;
@@ -928,7 +938,7 @@ static bool take_control(mach_msg_header_t *in)
     return true;
 }
 
-static void drain_bootstrap(uint32_t token)
+static void drain_bootstrap(bootstrap_port_t token)
 {
     unsigned controls = 0;
 
@@ -1133,7 +1143,7 @@ static void drain_bootstrap(uint32_t token)
 
 /* --- notifications ----------------------------------------------------- */
 
-static void drain_notify(struct slot *ns, uint32_t notify_token)
+static void drain_notify(struct slot *ns, bootstrap_port_t notify_token)
 {
     for (unsigned turn = 0; turn < MACH_TURN_MESSAGES; turn++) {
         mach_msg_header_t *in = &inbox.head;
@@ -1262,7 +1272,7 @@ static bool clock_ask(void)
     mach_port_t host;
 
     if (s == NULL) {
-        uint32_t token;
+        bootstrap_port_t token;
         mach_port_options_t opts;
         mach_port_name_t name = MACH_PORT_NULL;
 
@@ -1365,13 +1375,13 @@ void mach_set_domain(void *ctx, struct endpoint_domain *domain)
 
 bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken)
 {
-    uint32_t token;
+    bootstrap_port_t token;
     struct slot *s;
 
     if (ev->filter != EVFILT_MACHPORT) {
         return false;
     }
-    token = (uint32_t)(uintptr_t)ev->udata;
+    token = (bootstrap_port_t)(uintptr_t)ev->udata;
     s = slot_get(token);
     if (s == NULL) {
         return false;
@@ -1416,8 +1426,8 @@ int mach_port_create(void *ctx, const char *name, uint64_t guard, bootstrap_port
     mach_port_name_t send = MACH_PORT_NULL;
     mach_port_name_t notify = MACH_PORT_NULL;
     kern_return_t kr;
-    uint32_t stok;
-    uint32_t ntok;
+    bootstrap_port_t stok;
+    bootstrap_port_t ntok;
     struct slot *s;
     struct slot *n;
     bool bootstrap;
@@ -1498,7 +1508,7 @@ int mach_domain_port_create(void *ctx, const char *name, uint64_t scope, bootstr
     mach_port_name_t recv;
     mach_port_name_t send = MACH_PORT_NULL;
     kern_return_t kr;
-    uint32_t token;
+    bootstrap_port_t token;
     struct slot *s;
     int error;
 
@@ -1617,7 +1627,7 @@ int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_
 {
     (void)ctx;
     mach_port_name_t notify;
-    uint32_t ntok;
+    bootstrap_port_t ntok;
     struct slot *n;
     int error;
 
@@ -1728,7 +1738,7 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
     mach_port_name_t base;
     mach_port_name_t send;
     kern_return_t kr;
-    uint32_t tok;
+    bootstrap_port_t tok;
 
     if (!M.ready || out_send == NULL) {
         return EINVAL;
@@ -1768,7 +1778,7 @@ int mach_port_copy_send(void *ctx, bootstrap_port_t port, bootstrap_port_t *out_
 int mach_descriptor_port(void *ctx, int descriptor, bootstrap_port_t *port)
 {
     fileport_t send = FILEPORT_NULL;
-    uint32_t token;
+    bootstrap_port_t token;
 
     (void)ctx;
     if (!M.ready) {
@@ -1833,7 +1843,7 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
         return;
     }
     if (s->kind == TK_SERVICE || s->kind == TK_BOOTSTRAP) {
-        uint32_t ntok = s->notify;
+        bootstrap_port_t ntok = s->notify;
 
         s->notify = 0;
         if (ntok != 0) {

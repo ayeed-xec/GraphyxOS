@@ -26,7 +26,7 @@ enum wake {
 };
 
 /* A bootstrap port handle. 0 is none. The backend owns the real right. */
-typedef uint32_t bootstrap_port_t;
+typedef uint64_t bootstrap_port_t;
 
 enum bootstrap_event_kind {
     BOOTSTRAP_EVENT_MESSAGE = 1, /* a message is queued on a service port */

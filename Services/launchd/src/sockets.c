@@ -1354,7 +1354,7 @@ void sockets_service_changed(struct runtime *rt, struct service *svc)
     }
 }
 
-int sockets_activate(struct runtime *rt, pid_t pid, const char *name, uint32_t *ports,
+int sockets_activate(struct runtime *rt, pid_t pid, const char *name, uint64_t *ports,
                      size_t *count)
 {
     const struct platform *p = rt->platform;

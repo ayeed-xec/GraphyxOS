@@ -84,7 +84,7 @@ void sockets_service_changed(struct runtime *rt, struct service *svc);
  * launch_activate_socket of the process: 0 and up to JOB_SOCKETS_MAX ports, which are the
  * caller's to give away, or ESRCH, ENOENT, EALREADY, ENOMEM.
  */
-int sockets_activate(struct runtime *rt, pid_t pid, const char *name, uint32_t *ports,
+int sockets_activate(struct runtime *rt, pid_t pid, const char *name, uint64_t *ports,
                      size_t *count);
 /* For print: the names and how many descriptors each has. False at the end. */
 bool sockets_describe(const struct service *svc, size_t index, const char **name,
