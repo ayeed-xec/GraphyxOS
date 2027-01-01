@@ -1403,8 +1403,10 @@ coretext/manager coretext/speed`.
 - Asks: `constant`, `constant-string`, `supported`, `scope`, `descriptors-from-url`,
   `descriptors-from-data`, `data-only`, `lists`, `register`, `unregister`, `lookup`, `held-font`,
   `notification`, `register-graphics-font`, `register-urls`, `register-descriptors`,
-  `auto-activation`.
-- Note: process scope only; the Mac's own fonts and settings are not changed. Temporary files are
+  `auto-activation`, `group`, `stopped`.
+- Note: each group of questions runs in a process of its own, because the first run (macOS 26.3)
+  ended with signal 6 part of the way; `stopped` names the group, the signal and the call.
+  Process scope only; the Mac's own fonts and settings are not changed. Temporary files are
   removed at the end.
 - State: open
 
@@ -1414,4 +1416,15 @@ coretext/manager coretext/speed`.
 - Probe: `Tests/probes/coretext/speed`
 - Asks: `speed` (one line a row of the plan, nanoseconds for one unit), `speed-frame`, `speed-breaks`.
 - Run: on a Mac that is otherwise idle; its rows under Rosetta settle nothing.
+- State: open
+
+### R340 coretext/widths: how wide the characters of the system font are
+- Needed by: the system font, ADR-936 and ADR-946 (the user's decision of 2027-01-01).
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/widths`
+- Asks: `font` (what each way to ask for a weight gives), `set` (one number over all widths of a
+  set), `widths` (the advances, sixteen characters a line): ASCII from 6 to 40 points and at larger
+  sizes in two weights, and Latin, Greek, Cyrillic and signs at nine weights and four sizes. It asks
+  CTFont for advances only; it opens no font file and reads no table.
+- Run: `Tests/probes/run.sh coretext/widths`. It is not one of the ten above.
 - State: open
