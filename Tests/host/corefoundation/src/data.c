@@ -41,10 +41,13 @@ static void data_finalize(CFTypeRef cf)
 {
     CFDataRef data = cf;
 
-    if (data->deallocator != NULL)
+    if (data->deallocator != NULL) {
         CFAllocatorDeallocate(data->deallocator, data->bytes);
-    else
+        CFRelease(data->deallocator);
+    }
+    else {
         free(data->bytes);
+    }
 }
 
 static Boolean data_equal(CFTypeRef cf1, CFTypeRef cf2)
@@ -130,7 +133,8 @@ CFDataRef CFDataCreateWithBytesNoCopy(CFAllocatorRef allocator, const UInt8 *byt
     if (data != NULL) {
         data->bytes = (UInt8 *)(uintptr_t)bytes;
         data->length = length;
-        data->deallocator = bytesDeallocator != NULL ? bytesDeallocator : CFAllocatorGetDefault();
+        data->deallocator =
+            CFRetain(bytesDeallocator != NULL ? bytesDeallocator : CFAllocatorGetDefault());
     }
     return data;
 }

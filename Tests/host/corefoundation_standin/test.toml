@@ -6,4 +6,4 @@
 name = "corefoundation_standin"
 kind = "script"
 run = "bash run.sh"
-expect = "corefoundation_standin: 286 checks, 0 failed"
+expect = "corefoundation_standin: 289 checks, 0 failed"

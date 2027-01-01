@@ -10,8 +10,9 @@
 // - Wrong use aborts with a message: NULL, a pointer that is not an object, a freed object, one
 //   release too many, and a retain of an object while its finalize runs, which the real runtime
 //   allows.
-// - There are no custom allocators. kCFAllocatorDefault, SystemDefault and Malloc are malloc;
-//   kCFAllocatorNull gives nothing, so creating an object with it returns NULL.
+// - kCFAllocatorDefault, SystemDefault and Malloc are malloc; kCFAllocatorNull gives nothing, so
+//   creating an object with it returns NULL. An allocator made by CFAllocatorCreate can only give
+//   memory back, as the deallocator of bytes that were not copied; anything else with it aborts.
 // - A class with a custom reference count, a reclaim function or an alignment is refused.
 // - There is no Objective-C bridge and no autorelease.
 #include "cf_standin.h"
@@ -79,12 +80,26 @@ bool standin_range_ok(CFRange range, CFIndex count)
 struct __CFAllocator {
     CFRuntimeBase base;
     bool gives_memory;
+    bool is_custom;
+    CFAllocatorContext context; // of a custom one
 };
 
-static const struct __CFAllocator system_allocator = {STATIC_BASE(TYPE_ALLOCATOR), true};
-static const struct __CFAllocator malloc_allocator = {STATIC_BASE(TYPE_ALLOCATOR), true};
-static const struct __CFAllocator null_allocator = {STATIC_BASE(TYPE_ALLOCATOR), false};
-static const CFRuntimeClass allocator_class = {.className = "CFAllocator"};
+static const struct __CFAllocator system_allocator = {.base = STATIC_BASE(TYPE_ALLOCATOR),
+                                                      .gives_memory = true};
+static const struct __CFAllocator malloc_allocator = {.base = STATIC_BASE(TYPE_ALLOCATOR),
+                                                      .gives_memory = true};
+static const struct __CFAllocator null_allocator = {.base = STATIC_BASE(TYPE_ALLOCATOR)};
+
+static void allocator_finalize(CFTypeRef cf)
+{
+    CFAllocatorRef allocator = cf;
+
+    if (allocator->context.release != NULL)
+        allocator->context.release(allocator->context.info);
+}
+
+static const CFRuntimeClass allocator_class = {.className = "CFAllocator",
+                                               .finalize = allocator_finalize};
 
 const CFAllocatorRef kCFAllocatorDefault = NULL;
 const CFAllocatorRef kCFAllocatorSystemDefault = &system_allocator;
@@ -106,6 +121,8 @@ static bool gives_memory(CFAllocatorRef allocator, const char *function)
     if (allocator == NULL)
         return true;
     standin_check(allocator, TYPE_ALLOCATOR, function);
+    if (allocator->is_custom)
+        standin_die("%s: a custom allocator can only deallocate", function);
     return allocator->gives_memory;
 }
 
@@ -119,8 +136,33 @@ void *CFAllocatorAllocate(CFAllocatorRef allocator, CFIndex size, CFOptionFlags 
 
 void CFAllocatorDeallocate(CFAllocatorRef allocator, void *ptr)
 {
+    if (allocator != NULL) {
+        standin_check(allocator, TYPE_ALLOCATOR, __func__);
+        if (allocator->is_custom) {
+            if (ptr != NULL && allocator->context.deallocate != NULL)
+                allocator->context.deallocate(ptr, allocator->context.info);
+            return;
+        }
+    }
     if (gives_memory(allocator, __func__))
         free(ptr);
+}
+
+CFAllocatorRef CFAllocatorCreate(CFAllocatorRef allocator, CFAllocatorContext *context)
+{
+    struct __CFAllocator *made;
+
+    if (context == NULL || context->version != 0)
+        standin_die("%s: no context, or a version other than 0", __func__);
+    made = (struct __CFAllocator *)(uintptr_t)_CFRuntimeCreateInstance(
+        allocator, TYPE_ALLOCATOR, sizeof(*made) - sizeof(CFRuntimeBase), NULL);
+    if (made == NULL)
+        return NULL;
+    made->is_custom = true;
+    made->context = *context;
+    if (context->retain != NULL)
+        made->context.info = (void *)(uintptr_t)context->retain(context->info);
+    return made;
 }
 
 // CFNull

@@ -344,6 +344,24 @@ static void check_formats(void)
     CFRelease(string);
 }
 
+// Counts of the calls that an allocator gets: retain, release, deallocate.
+static const void *lender_retain(const void *info)
+{
+    ((int *)(uintptr_t)info)[0]++;
+    return info;
+}
+
+static void lender_release(const void *info)
+{
+    ((int *)(uintptr_t)info)[1]++;
+}
+
+static void lender_take_back(void *bytes, void *info)
+{
+    (void)bytes;
+    ((int *)info)[2]++;
+}
+
 static void check_data(void)
 {
     static const UInt8 bytes[] = {1, 2, 3, 4, 5};
@@ -380,6 +398,21 @@ static void check_data(void)
     data = CFDataCreateWithBytesNoCopy(NULL, owned, 3, kCFAllocatorMalloc);
     CHECK(CFDataGetBytePtr(data) == owned);
     CFRelease(data);
+
+    // An allocator of the caller: the data keeps it, and it gets the bytes back once.
+    int counts[3] = {0, 0, 0};
+    CFAllocatorContext context = {.info = counts,
+                                  .retain = lender_retain,
+                                  .release = lender_release,
+                                  .deallocate = lender_take_back};
+    CFAllocatorRef lender = CFAllocatorCreate(NULL, &context);
+
+    CHECK(CFGetTypeID(lender) == CFAllocatorGetTypeID() && counts[0] == 1);
+    data = CFDataCreateWithBytesNoCopy(NULL, bytes, 5, lender);
+    CFRelease(lender);
+    CHECK(CFDataGetBytePtr(data) == bytes && counts[1] == 0 && counts[2] == 0);
+    CFRelease(data);
+    CHECK(counts[0] == 1 && counts[1] == 1 && counts[2] == 1);
 
     CFMutableDataRef grown = CFDataCreateMutable(NULL, 0);
 
