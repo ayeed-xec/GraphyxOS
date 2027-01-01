@@ -11,3 +11,4 @@
 0007-logging-without-the-daemons.patch
 0008-random-bytes-and-error-texts.patch
 0009-errors-without-the-icloud-keychain.patch
+0010-headers-declare-what-is-built.patch

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The public headers of certificates, policies, random bytes and error texts, and the CDSA
+# types that SecCertificate.h and SecPolicy.h name. Security.h waits for the headers of the
+# later phases.
+* - System/Library/Frameworks/Security.framework/Headers/SecBase.h header_symlinks/Security/SecBase.h
+* - System/Library/Frameworks/Security.framework/Headers/SecCertificate.h header_symlinks/Security/SecCertificate.h
+* - System/Library/Frameworks/Security.framework/Headers/SecPolicy.h header_symlinks/Security/SecPolicy.h
+* - System/Library/Frameworks/Security.framework/Headers/SecRandom.h header_symlinks/Security/SecRandom.h
+* - System/Library/Frameworks/Security.framework/Headers/cssmconfig.h header_symlinks/macOS/Security/cssmconfig.h
+* - System/Library/Frameworks/Security.framework/Headers/cssmtype.h header_symlinks/macOS/Security/cssmtype.h
+* - System/Library/Frameworks/Security.framework/Headers/x509defs.h header_symlinks/macOS/Security/x509defs.h
