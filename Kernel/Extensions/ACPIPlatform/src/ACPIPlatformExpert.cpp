@@ -17,6 +17,7 @@
 #include "ACPICPU.h"
 #include "ACPICPUInterruptController.h"
 #include "ACPIPlatformExpert.h"
+#include "EFINVRAM.h"
 #include "x86_io.h"
 
 #define super IODTPlatformExpert
@@ -287,6 +288,9 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
+    IORegistryEntry *options;
+    EFINVRAM *nvram = NULL;
+
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
 
@@ -297,8 +301,30 @@ bool ACPIPlatformExpert::configure(IOService *provider)
         else
             IOLog("ACPIPlatform: no message interrupts\n");
     }
-    if (!super::configure(provider))
+    /*
+     * NVRAM on this platform is the firmware's variable store. The object for
+     * /options has to be there before IODTPlatformExpert looks for one: it
+     * uses what it finds and only otherwise makes xnu's own, which on x86
+     * stands aside and stores nothing (IODTNVRAM::start, "x86Device").
+     */
+    options = IORegistryEntry::fromPath("/options", gIODTPlane);
+    if (options) {
+        nvram = EFINVRAM::create(options, provider);
+        options->release();
+    }
+    if (!super::configure(provider)) {
+        OSSafeReleaseNULL(nvram);
         return false;
+    }
+    if (nvram) {
+        /* Publishes the IONVRAM resource IOKitInitializeTime waits for, and
+         * the platform UUID, which on x86 may come from a variable. */
+        registerNVRAMController(NULL);
+        nvram->release();
+    }
+    else {
+        IOLog("ACPIPlatform: no NVRAM; the kernel will wait for one and go on without\n");
+    }
 
     for (uint32_t i = 0; i < _acpi.ncpus; i++)
         publishCPUNub(&_acpi.cpus[i], i == 0);
