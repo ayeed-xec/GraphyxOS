@@ -10132,3 +10132,47 @@ Next: KVC collection overrides, operators and mutable proxies.
 *Alternatives considered.* Keeping KVC in a new `Tests/host/foundation_kvc` directory:
 refused by the file-creation guard, so the cases went into the existing F2 suite, which
 already tests the F2 classes in one process.
+
+### ADR-720 — Foundation: key-value coding collection operators and collection valueForKey: overrides follow macOS's measured operator table, decimal arithmetic and result kinds
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/src/NSKeyValueCoding.m` gains collection categories on `NSArray`,
+  `NSSet`, `NSOrderedSet` (`valueForKey:`, `valueForKeyPath:`) and `NSDictionary`
+  (`valueForKeyPath:`): a key or path starting with `@` goes to the operator evaluator,
+  anything else maps `valueForKey:` over the members as CoreFoundation's methods do (arrays
+  and ordered sets keep `NSNull` for nil member values, sets leave those members out).
+  `@count` answers the collection's count with any trailing path ignored; another operator
+  without a following key path calls `valueForUndefinedKey:` with the operator's name on the
+  receiver; a known operator the receiver's class does not implement raises
+  `NSInvalidArgumentException` with "[<Class address> valueForKeyPath:]: this class does not
+  implement the <name> operation." `@sum`, `@avg`, `@min` and `@max` work on arrays, sets and
+  ordered sets; `@unionOfObjects`, `@unionOfArrays` and `@unionOfSets` on arrays only;
+  `@distinctUnionOfObjects`, `@distinctUnionOfArrays` and `@distinctUnionOfSets` on arrays
+  and sets, not ordered sets; a dictionary implements `@count` only. Sums and averages use
+  `NSDecimal` arithmetic (`NSDecimalAdd`, `NSDecimalDivide` with `NSRoundPlain`) over
+  `[value decimalValue]`, skip nil values, divide the average by the receiver's full count,
+  answer zero for an empty `@sum` and nil for an empty `@avg`, `@min` or `@max`, and let a
+  NaN operand propagate (macOS's `-decimalNumberByAdding:` would raise). `@min`/`@max` keep
+  the first of equal values, compare strings with `compare:`, and ask other values for their
+  `objCType` before comparing (so an `NSNull` or a string next to a number raises the
+  receiver's unrecognised selector, as measured). Distinct unions accumulate in an
+  `NSMutableSet` and answer `[set allObjects]` for an array receiver or the mutable set for a
+  set receiver; the plain unions answer the `NSMutableArray` they accumulated into.
+- The operator string constants (`NSAverageKeyValueOperator` and the rest) hold the measured
+  values without the `@` prefix (`avg`, `count`, ...), not the documented `@avg` form.
+- `Frameworks/Foundation/include/Foundation/NSDecimalNumber.h` and
+  `Frameworks/Foundation/src/NSDecimalNumber.m`: `NSString (NSDecimalNumberExtensions)`
+  `-decimalValue` (the operator sums send it to string values) using the existing decimal
+  text parser.
+- Test: `Tests/host/foundation_signature/checks.m` runs the probe's `operators` and
+  `containers` sections as well (1055 cases, 0 failed on macOS 26.3 arm64). `run.sh`
+  normalises Apple's private `__NSSingleObjectSetI` name to `__NSSetI` so both outputs are
+  compared by behaviour.
+
+*Consequences.* The host suite now covers 1055 cases. Not verified: the GRAPHYX build,
+  x86_64, the `NSDecimalNumber`/`NSString decimalValue` paths in our own decimal library
+  (the host build links Apple's), and the CoreFoundation comparisons (the host build links
+  Apple's collections; the categories replace their methods in both binaries). Next: the
+  collection-get and mutable proxy classes (`NSKeyValueArray`, `NSKeyValueSet`,
+  `NSKeyValueOrderedSet`, `mutableArrayValueForKey:` and the rest).

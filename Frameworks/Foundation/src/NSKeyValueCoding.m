@@ -4,6 +4,7 @@
 #include "FoundationPrivate.h"
 
 #include <Foundation/NSArray.h>
+#include <Foundation/NSDecimalNumber.h>
 #include <Foundation/NSDictionary.h>
 #include <Foundation/NSException.h>
 #include <Foundation/NSInvocation.h>
@@ -13,6 +14,8 @@
 #include <Foundation/NSNumber.h>
 #endif
 #include <Foundation/NSNull.h>
+#include <Foundation/NSOrderedSet.h>
+#include <Foundation/NSSet.h>
 #include <Foundation/NSString.h>
 #include <Foundation/NSValue.h>
 #include <objc/message.h>
@@ -29,17 +32,17 @@ NSExceptionName const NSUndefinedKeyException = @"NSUnknownKeyException";
 NSString *const NSTargetObjectUserInfoKey = @"NSTargetObjectUserInfoKey";
 NSString *const NSUnknownUserInfoKey = @"NSUnknownUserInfoKey";
 
-NSString *const NSAverageKeyValueOperator = @"@avg";
-NSString *const NSCountKeyValueOperator = @"@count";
-NSString *const NSDistinctUnionOfArraysKeyValueOperator = @"@distinctUnionOfArrays";
-NSString *const NSDistinctUnionOfObjectsKeyValueOperator = @"@distinctUnionOfObjects";
-NSString *const NSDistinctUnionOfSetsKeyValueOperator = @"@distinctUnionOfSets";
-NSString *const NSMaximumKeyValueOperator = @"@max";
-NSString *const NSMinimumKeyValueOperator = @"@min";
-NSString *const NSSumKeyValueOperator = @"@sum";
-NSString *const NSUnionOfArraysKeyValueOperator = @"@unionOfArrays";
-NSString *const NSUnionOfObjectsKeyValueOperator = @"@unionOfObjects";
-NSString *const NSUnionOfSetsKeyValueOperator = @"@unionOfSets";
+NSString *const NSAverageKeyValueOperator = @"avg";
+NSString *const NSCountKeyValueOperator = @"count";
+NSString *const NSDistinctUnionOfArraysKeyValueOperator = @"distinctUnionOfArrays";
+NSString *const NSDistinctUnionOfObjectsKeyValueOperator = @"distinctUnionOfObjects";
+NSString *const NSDistinctUnionOfSetsKeyValueOperator = @"distinctUnionOfSets";
+NSString *const NSMaximumKeyValueOperator = @"max";
+NSString *const NSMinimumKeyValueOperator = @"min";
+NSString *const NSSumKeyValueOperator = @"sum";
+NSString *const NSUnionOfArraysKeyValueOperator = @"unionOfArrays";
+NSString *const NSUnionOfObjectsKeyValueOperator = @"unionOfObjects";
+NSString *const NSUnionOfSetsKeyValueOperator = @"unionOfSets";
 
 #pragma mark Accessor and variable lookup
 
@@ -611,6 +614,274 @@ static BOOL kv_validate(id object, id *ioValue, NSString *key, NSError **outErro
         object, sel, ioValue, outError);
 }
 
+#pragma mark Collection operators
+
+/* The collection operators of valueForKeyPath:, as macOS 26.3 evaluates them (probe
+   foundation/kvc, sections operator-* and container cases):
+
+   valueForKey: and valueForKeyPath: on an array, set or ordered set whose key starts with '@'
+   name an operator up to the first '.' and the key path applied to each member after it.
+   @count answers the receiver's count whatever follows it; any other operator without a
+   following key path is an ordinary lookup of the operator's name, which fails with the
+   undefined-key exception for that name. A dictionary answers @count with its count and
+   raises the invalid-argument exception for any other operator that has a following key path.
+   @sum, @avg, @min and @max work on arrays, sets and ordered sets; @unionOfObjects,
+   @unionOfArrays and @unionOfSets on arrays only; @distinctUnionOfObjects,
+   @distinctUnionOfArrays and @distinctUnionOfSets on arrays and sets, not ordered sets. An
+   operator the receiver's class does not implement raises NSInvalidArgumentException with
+   "[<Class address> valueForKeyPath:]: this class does not implement the <name> operation."
+
+   @sum and @avg are NSDecimalNumber arithmetic over [value decimalValue] of each member's
+   key-path value; nil values are skipped, @avg divides by the receiver's full count, an
+   empty @sum is zero and an empty @avg, @min or @max is nil. @min and @max keep the first
+   of equal values; strings compare with compare: and any other value is asked for its
+   objCType first (so an NSNull or a string next to a number raises its unrecognised
+   selector, as macOS does) and compared with compare:. Unions gather each member's value;
+   the distinct ones accumulate in an NSMutableSet and answer [[set allObjects] for an array
+   receiver or the mutable set itself for a set receiver; the plain ones answer the
+   NSMutableArray they accumulated into. @unionOfArrays adds members' values with
+   -addObjectsFromArray:, @unionOfSets the same into its array, and @distinctUnionOfSets
+   merges them with -unionSet:, so a member of the wrong kind raises that method's
+   NSInvalidArgumentException. */
+
+enum {
+    KVOpCount,
+    KVOpSum,
+    KVOpAvg,
+    KVOpMin,
+    KVOpMax,
+    KVOpUnionOfObjects,
+    KVOpDistinctUnionOfObjects,
+    KVOpUnionOfArrays,
+    KVOpDistinctUnionOfArrays,
+    KVOpUnionOfSets,
+    KVOpDistinctUnionOfSets,
+    KVOpUnknown,
+};
+
+static const struct {
+    const char *name;
+    int op;
+    BOOL arrays;
+    BOOL sets;
+    BOOL orderedSets;
+} kv_operators[] = {
+    {"count", KVOpCount, YES, YES, YES},
+    {"sum", KVOpSum, YES, YES, YES},
+    {"avg", KVOpAvg, YES, YES, YES},
+    {"min", KVOpMin, YES, YES, YES},
+    {"max", KVOpMax, YES, YES, YES},
+    {"unionOfObjects", KVOpUnionOfObjects, YES, NO, NO},
+    {"distinctUnionOfObjects", KVOpDistinctUnionOfObjects, YES, YES, NO},
+    {"unionOfArrays", KVOpUnionOfArrays, YES, NO, NO},
+    {"distinctUnionOfArrays", KVOpDistinctUnionOfArrays, YES, YES, NO},
+    {"unionOfSets", KVOpUnionOfSets, YES, NO, NO},
+    {"distinctUnionOfSets", KVOpDistinctUnionOfSets, YES, YES, NO},
+};
+
+/* NSDecimal is returned by value; the protocol makes the compiler use the right return
+   convention for it on every architecture. */
+@protocol KVDecimalValue
+- (NSDecimal)decimalValue;
+@end
+
+static NSDecimal kv_decimal_of(id value)
+{
+    return [(id<KVDecimalValue>)value decimalValue];
+}
+
+/* Sums are NSDecimal arithmetic rather than -decimalNumberByAdding: because macOS's sums
+   propagate a NaN operand to a NaN result instead of raising NSDecimalNumberOverflowException. */
+static NSDecimal kv_decimal_sum(id collection, NSString *rest)
+{
+    NSDecimal total = [[NSDecimalNumber zero] decimalValue];
+
+    for (id member in collection) {
+        NSDecimal piece;
+
+        id value = [member valueForKeyPath:rest];
+
+        if (value == nil)
+            continue;
+        piece = kv_decimal_of(value);
+        NSDecimalAdd(&total, &total, &piece, NSRoundPlain);
+    }
+    return total;
+}
+
+static id kv_distinct_result(id collection, NSMutableSet *values)
+{
+    return [collection isKindOfClass:[NSArray class]] ? [values allObjects] : values;
+}
+
+static id kv_evaluate_operator(id collection, int op, NSString *rest)
+{
+    switch (op) {
+    case KVOpCount:
+        return [NSNumber numberWithUnsignedInteger:[collection count]];
+    case KVOpSum:
+        return [NSDecimalNumber decimalNumberWithDecimal:kv_decimal_sum(collection, rest)];
+    case KVOpAvg: {
+        NSUInteger count = [collection count];
+        NSDecimal total, divisor, quotient;
+
+        if (count == 0)
+            return nil;
+        total = kv_decimal_sum(collection, rest);
+        divisor = kv_decimal_of([NSNumber numberWithUnsignedInteger:count]);
+        NSDecimalDivide(&quotient, &total, &divisor, NSRoundPlain);
+        return [NSDecimalNumber decimalNumberWithDecimal:quotient];
+    }
+    case KVOpMin:
+    case KVOpMax: {
+        id best = nil;
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+            NSComparisonResult order;
+
+            if (value == nil)
+                continue;
+            if (best == nil) {
+                best = value;
+                continue;
+            }
+            if ([best isKindOfClass:[NSString class]] && [value isKindOfClass:[NSString class]]) {
+                order = [(NSString *)best compare:value];
+            }
+            else {
+                /* macOS asks the candidate for its objCType first, so a value that is not a
+                   number raises its unrecognised selector here. */
+                (void)((const char *(*)(id, SEL))objc_msgSend)(value, @selector(objCType));
+                order = [(NSNumber *)best compare:value];
+            }
+            if ((op == KVOpMin && order == NSOrderedDescending) ||
+                (op == KVOpMax && order == NSOrderedAscending))
+                best = value;
+        }
+        return best;
+    }
+    case KVOpUnionOfObjects: {
+        NSMutableArray *values = [NSMutableArray array];
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+
+            if (value != nil)
+                [values addObject:value];
+        }
+        return values;
+    }
+    case KVOpDistinctUnionOfObjects: {
+        NSMutableSet *values = [NSMutableSet set];
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+
+            if (value != nil)
+                [values addObject:value];
+        }
+        return kv_distinct_result(collection, values);
+    }
+    case KVOpUnionOfArrays:
+    case KVOpUnionOfSets: {
+        NSMutableArray *values = [NSMutableArray array];
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+
+            if (value != nil)
+                [values addObjectsFromArray:value];
+        }
+        return values;
+    }
+    case KVOpDistinctUnionOfArrays: {
+        NSMutableSet *values = [NSMutableSet set];
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+
+            if (value != nil)
+                [values addObjectsFromArray:value];
+        }
+        return kv_distinct_result(collection, values);
+    }
+    case KVOpDistinctUnionOfSets: {
+        NSMutableSet *values = [NSMutableSet set];
+
+        for (id member in collection) {
+            id value = [member valueForKeyPath:rest];
+
+            if (value != nil)
+                [values unionSet:value];
+        }
+        return kv_distinct_result(collection, values);
+    }
+    default:
+        return nil;
+    }
+}
+
+/* Called for a key or key path that starts with '@' on a collection. */
+static id kv_collection_value_for_key_path(id collection, NSString *keyPath)
+{
+    NSUInteger length = [keyPath length];
+    NSUInteger dot = length;
+    NSString *name, *rest;
+
+    for (NSUInteger i = 1; i < length; i++) {
+        if ([keyPath characterAtIndex:i] == '.') {
+            dot = i;
+            break;
+        }
+    }
+    name = dot < length ? [keyPath substringWithRange:NSMakeRange(1, dot - 1)]
+                        : [keyPath substringFromIndex:1];
+    if ([name isEqualToString:@"count"])
+        return [NSNumber numberWithUnsignedInteger:[collection count]];
+    if (dot == length)
+        return [collection valueForUndefinedKey:name];
+    rest = [keyPath substringFromIndex:dot + 1];
+
+    const char *bytes = [name UTF8String];
+    BOOL isArray = [collection isKindOfClass:[NSArray class]];
+    BOOL isSet = [collection isKindOfClass:[NSSet class]];
+    BOOL isOrderedSet = [collection isKindOfClass:[NSOrderedSet class]];
+    BOOL supported = NO;
+    int op = KVOpUnknown;
+
+    if (bytes != NULL) {
+        for (size_t i = 0; i < sizeof kv_operators / sizeof kv_operators[0]; i++) {
+            if (strcmp(bytes, kv_operators[i].name) != 0)
+                continue;
+            op = kv_operators[i].op;
+            supported = (isArray && kv_operators[i].arrays) || (isSet && kv_operators[i].sets) ||
+                        (isOrderedSet && kv_operators[i].orderedSets);
+            break;
+        }
+    }
+    if (!supported)
+        _NSRaise(NSInvalidArgumentException,
+                 @"[<%s %p> valueForKeyPath:]: this class does not implement the %@ operation.",
+                 object_getClassName(collection), (void *)collection, name);
+    return kv_evaluate_operator(collection, op, rest);
+}
+
+/* The body of -valueForKeyPath: for objects that are not collections. */
+static id kv_object_value_for_key_path(id object, NSString *keyPath)
+{
+    if (keyPath == nil)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s valueForKey:]: attempt to retrieve a value for a nil key",
+                 object_getClassName(object));
+    NSArray *keys = kv_split_path(keyPath);
+    NSUInteger count = [keys count];
+
+    for (NSUInteger i = 0; i < count; i++)
+        object = [object valueForKey:[keys objectAtIndex:i]];
+    return object;
+}
+
 #pragma mark Undefined keys
 
 /* Both undefined-key methods raise the same exception, whose userInfo names the receiver and the
@@ -701,17 +972,7 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 
 - (id)valueForKeyPath:(NSString *)keyPath
 {
-    if (keyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s valueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    NSArray *keys = kv_split_path(keyPath);
-    NSUInteger count = [keys count];
-    id object = self;
-
-    for (NSUInteger i = 0; i < count; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return object;
+    return kv_object_value_for_key_path(self, keyPath);
 }
 
 - (void)setValue:(id)value forKeyPath:(NSString *)keyPath
@@ -761,13 +1022,16 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
         id value = [self valueForKey:key];
         [values setObject:value == nil ? [NSNull null] : value forKey:key];
     }
-    return values;
+    return [[values copy] autorelease];
 }
 
 - (void)setValuesForKeysWithDictionary:(NSDictionary *)keyedValues
 {
-    for (NSString *key in keyedValues)
-        [self setValue:[keyedValues objectForKey:key] forKey:key];
+    for (NSString *key in keyedValues) {
+        id value = [keyedValues objectForKey:key];
+
+        [self setValue:value == [NSNull null] ? nil : value forKey:key];
+    }
 }
 
 - (BOOL)validateValue:(id *)ioValue forKey:(NSString *)inKey error:(NSError **)outError
@@ -788,6 +1052,105 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
     for (NSUInteger i = 0; i + 1 < count; i++)
         object = [object valueForKey:[keys objectAtIndex:i]];
     return [object validateValue:ioValue forKey:[keys lastObject] error:outError];
+}
+
+@end
+
+#pragma mark Collections
+
+/* The collection classes' side of key-value coding: an '@' key or key path is an operator,
+   anything else maps valueForKey: over the members (CoreFoundation's own methods do the
+   same for plain keys; these categories replace them so the operator keys reach the code
+   above). Arrays and ordered sets keep NSNull for members whose value is nil; sets leave
+   those members out. */
+
+@implementation NSArray (NSKeyValueCodingCollections)
+
+- (id)valueForKey:(NSString *)key
+{
+    NSMutableArray *values;
+
+    if (key != nil && [key hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, key);
+    values = [NSMutableArray arrayWithCapacity:[self count]];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+
+        [values addObject:value == nil ? [NSNull null] : value];
+    }
+    return [[values copy] autorelease];
+}
+
+- (id)valueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath != nil && [keyPath hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, keyPath);
+    return kv_object_value_for_key_path(self, keyPath);
+}
+
+@end
+
+@implementation NSSet (NSKeyValueCodingCollections)
+
+- (id)valueForKey:(NSString *)key
+{
+    NSMutableSet *values;
+
+    if (key != nil && [key hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, key);
+    values = [NSMutableSet set];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+
+        if (value != nil)
+            [values addObject:value];
+    }
+    return [[values copy] autorelease];
+}
+
+- (id)valueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath != nil && [keyPath hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, keyPath);
+    return kv_object_value_for_key_path(self, keyPath);
+}
+
+@end
+
+@implementation NSOrderedSet (NSKeyValueCodingCollections)
+
+- (id)valueForKey:(NSString *)key
+{
+    NSMutableOrderedSet *values;
+
+    if (key != nil && [key hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, key);
+    values = [[[NSMutableOrderedSet alloc] init] autorelease];
+    for (id object in self) {
+        id value = [object valueForKey:key];
+
+        if (value != nil)
+            [values addObject:value];
+    }
+    return [NSOrderedSet orderedSetWithOrderedSet:values];
+}
+
+- (id)valueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath != nil && [keyPath hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, keyPath);
+    return kv_object_value_for_key_path(self, keyPath);
+}
+
+@end
+
+@implementation NSDictionary (NSKeyValueCodingCollections)
+
+- (id)valueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath != nil && [keyPath hasPrefix:@"@"])
+        return kv_collection_value_for_key_path(self, keyPath);
+    return kv_object_value_for_key_path(self, keyPath);
 }
 
 @end

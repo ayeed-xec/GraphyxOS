@@ -2563,6 +2563,8 @@ static void kvc_probe(void)
     probe_types();
     probe_keys();
     probe_paths();
+    probe_operators();
+    probe_containers();
 }
 
 static void inv_probe(void)

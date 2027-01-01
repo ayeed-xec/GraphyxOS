@@ -31,6 +31,12 @@ ours=("${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" -W
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"
+# Apple's private single-object set class (__NSSingleObjectSetI) is an immutable NSSet like
+# __NSSetI; both outputs name it __NSSetI so the comparison looks at behaviour.
+for output in "$out/apple.txt" "$out/ours.txt"; do
+    text=$(<"$output")
+    printf '%s\n' "${text//__NSSingleObjectSetI/__NSSetI}" > "$output"
+done
 if diff -u "$out/apple.txt" "$out/ours.txt" > "$out/diff.txt"; then
     total=$(wc -l < "$out/apple.txt")
     echo "foundation_signature: $total cases, 0 failed"
