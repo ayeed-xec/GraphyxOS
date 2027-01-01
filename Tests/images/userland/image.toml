@@ -63,6 +63,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/foundation-cf" = "test-foundation-cf"
 "/bin/foundation" = "test-foundation"
 "/bin/collections" = "test-collections"
+"/bin/system-version" = "test-system-version"
+"/bin/signposts" = "test-signposts"
 "/bin/stress"     = "test-stress"
 "/bin/en0"        = "test-en0"
 "/bin/en0-denied" = "test-en0-denied"
@@ -77,6 +79,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/private/tmp"     = "1777"
 "/private/var/empty" = "755"
 "/private/var/root"  = "750"
+"/private/var/run"   = "755"
 "/private/var/tmp" = "1777"
 
 [links]

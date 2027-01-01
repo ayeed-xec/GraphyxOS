@@ -140,7 +140,11 @@ for arch in "$@"; do
 		'^collections: [0-9]+ checks, 0 failed$' \
 		'^collections, freed memory overwritten: [0-9]+ checks, 0 failed$' \
 		'^init: collections exited with 0$' \
-		'^init: 0 of 24 programs failed$' \
+		'^system-version: 5 checks, 0 failed$' \
+		'^init: system-version exited with 0$' \
+		'^signposts: 12 checks, 0 failed$' \
+		'^init: signposts exited with 0$' \
+		'^init: 0 of 26 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

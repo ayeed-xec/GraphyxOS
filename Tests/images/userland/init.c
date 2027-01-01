@@ -2,9 +2,9 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * /sbin/launchd of the test root. It gives the console to the programs of /bin, starts each with
- * fork and exec, and tells how it ended. The root is read-only, so the shell and what follows it
- * get a tmpfs at /tmp.
+ * /sbin/launchd of the test root. It tells the kernel the system version, gives the console to the
+ * programs of /bin, starts each with fork and exec, and tells how it ended. The root is read-only,
+ * so the shell and what follows it get a tmpfs at /tmp, and the log socket one at /var/run.
  */
 
 #include <errno.h>
@@ -16,10 +16,13 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",    "hello-cli",     "memory",     "vectors",      "threads",        "queues",
-    "images",   "processes",     "tmpfs",      "sh",           "shell-edit",     "job-control",
-    "sh-suite", "locale",        "commands",   "commoncrypto", "corefoundation", "objc",
-    "bridge",   "foundation-cf", "foundation", "en0",          "en0-denied",     "collections",
+    "hello",          "hello-cli", "memory",     "vectors",
+    "threads",        "queues",    "images",     "processes",
+    "tmpfs",          "sh",        "shell-edit", "job-control",
+    "sh-suite",       "locale",    "commands",   "commoncrypto",
+    "corefoundation", "objc",      "bridge",     "foundation-cf",
+    "foundation",     "en0",       "en0-denied", "collections",
+    "system-version", "signposts",
 };
 
 /* The word "stress" in the boot-args asks for that program instead of the others
@@ -81,6 +84,8 @@ static int run(const char *path, const char *name, char *const argv[])
 int main(void)
 {
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
+    static char *const run_arguments[] = {"mount_tmpfs", "/private/var/run", NULL};
+    static char version[] = "26.5";
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
     static char *const stress_arguments[] = {"stress", NULL};
@@ -91,10 +96,18 @@ int main(void)
         return 43;
     setvbuf(stdout, NULL, _IOLBF, 0);
     printf("init: begin, process %d\n", getpid());
-    if (stress)
+    if (stress) {
         failed += run("/bin/stress", "stress", stress_arguments);
-    else
+    }
+    else {
+        /* The system's launchd will do this from SystemVersion.plist. */
+        if (sysctlbyname("kern.osproductversion", NULL, NULL, version, sizeof(version)) != 0) {
+            printf("init: kern.osproductversion: %s\n", strerror(errno));
+            failed++;
+        }
         failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
+        failed += run("/sbin/mount_tmpfs", "mount_tmpfs", run_arguments);
+    }
     for (size_t i = 0; !stress && i < count; i++) {
         char path[64];
         char *const arguments[] = {path, "one", "two", NULL};

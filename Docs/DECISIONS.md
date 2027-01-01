@@ -8878,9 +8878,11 @@ measured: the probe reads the name of each link, not that flag.
   shows, the filter is added to `os_log` itself so both follow it. `libsystem_trace` keeps no
   log, so the test listens on the socket it writes to, emits a signpost and reads it there,
   and does the same with `OS_LOG_DISABLED`, which must be silent.
-- The arguments of `_os_signpost_emit_with_name_impl` need a published open-source caller. If
-  there is none, the runtime's tracing is switched off by upstream's own build option and
-  the reason is written here.
+- The arguments of `_os_signpost_emit_with_name_impl` come from two published open-source
+  callers, the Dart VM and Ghostty, which agree (`Docs/spec/os-signpost.md`, P2 and P3).
+- `os_system_version_get_current_version` is in `libsystem_darwin` for now. Programs link
+  `libSystem.B.dylib`, which exports the names of every member, so another member can take it
+  without a change for them. Probe R441 asks where macOS has it.
 
 *Alternatives considered.* Switching tracing off from the start: macOS's library has it, and
 programs use the same functions.

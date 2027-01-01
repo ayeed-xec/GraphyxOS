@@ -1077,3 +1077,12 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R441 libsystem/signposts: who owns the signpost and system-version functions, and what they return
+- Needed by: S16 Swift, step 1 (`Docs/spec/Swift.md`; ADR-557).
+- Spec: `Docs/spec/os-signpost.md`, `Docs/spec/libsystem_darwin.md`
+- Probe: `Tests/probes/libsystem/signposts`
+- Asks: `owner` (the library of each of the five functions), `version` (the result and numbers of
+  `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
+  the identifier functions give for a created, the default and a disabled log).
+- State: open
