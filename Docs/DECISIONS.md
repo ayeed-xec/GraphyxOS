@@ -10502,8 +10502,8 @@ the work on it until the coordinating session answers.
 *Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
 misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
 
-*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
-sense is asked and not decided; until then neither is taken.
+*Open.* Whether a typeface's advance widths are numbers in this sense is the owner's decision and
+is not made; until then they are not taken. Key layouts come from Unicode CLDR (ADR-996).
 
 ### ADR-993 — One seam between AppKit and the window server
 
@@ -10545,12 +10545,12 @@ and then keep for old programs only.
 
 **Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
 core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
-from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
-Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
-ASCII's control codes).
+from a layout table. The tables are generated when AppKit is built from Unicode CLDR's keyboard
+data for macOS, a release pinned in `VENDORS` under the Unicode licence. No layout is taken from a
+probe of Apple's; a probe may only compare ours with the Mac's and count the keys that differ.
 
-*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
-text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+*Open.* A layout that CLDR lacks waits. Dead keys are in CLDR's data and are used from the text
+input phase. The file format of Apple's layouts is documented in public headers; whether ours
 uses it is decided when `UCKeyTranslate` is first needed by a program.
 
 ### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core

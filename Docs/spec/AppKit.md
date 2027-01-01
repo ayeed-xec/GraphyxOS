@@ -94,10 +94,15 @@ Rules that hold for every part:
 - The loop sits on `CFRunLoop`, which exists. `NSRunLoop` is Foundation's step 2 and is used
   where the public API names it (`nextEventMatchingMask:untilDate:inMode:dequeue:`); until
   then AppKit's own code uses `CFRunLoop` directly, as the modes are the same strings.
-- The connection's receive port is a run-loop source. When the port has a message, the source
-  hands it to SkyLight's client, which sorts it; AppKit then drains the client's notices into
-  its event queue. See "Needs from others" for the one function this needs from the
-  transport.
+- The connection's receive port is a version 1 run-loop source (`CFRunLoopSourceContext1`,
+  used directly, not through `CFMachPort`): `getPort` gives `ws_port_client_port`, and
+  `perform` gives the received message to `ws_port_client_take` and returns no reply. AppKit
+  then drains the client's notices into its event queue. `take` consumes the message's
+  rights and the buffer stays the run loop's. When `take` has no room, AppKit drains the
+  notices and calls `ws_port_client_turn` until it says false.
+- A run-loop timer stands at `ws_port_client_wake_time`, is set again after every `take` and
+  `turn`, and calls `turn`: it is what connects a program again after the server died.
+- Source and timer are in the common modes and in the event tracking and modal panel modes.
 - **The event queue** is AppKit's, in the program: events from the server, events the program
   posts (`postEvent:atStart:`), and AppKit's own (application-defined, periodic). Matching by
   mask, peek without dequeue, and `discardEventsMatchingMask:beforeEvent:` work on it.
@@ -451,10 +456,11 @@ runtime's phase asks (`Docs/SWIFTUI-FEASIBILITY.md`).
 
 | From | What | For | State |
 |---|---|---|---|
-| window server | SkyLight built for `x86_64-graphyx` and `arm64-graphyx` as a framework with the client half and the client transport exported | A1 | SkyLight builds for `host` only, without the transport |
-| window server | a way to give the transport a message that a run loop already received (one function beside `ws_port_client_turn`, which receives by itself), or a wake-up source that does not take the message | A1 | not there; `CFRunLoop`'s port sources dequeue before they call |
-| window server | key input in a boot test: a key kind on the test's control port, or the HID path (WS-23) | A1's boot test | pointer input only |
-| window server | `Services/WindowServer` and its launchd job (WS-24); until then A1's test image starts the server itself, as `test-windowserver` does | A1 onwards | not written |
+| window server | `SkyLight.framework` for both targets at `/System/Library/PrivateFrameworks/SkyLight.framework` (version A): the client half, the shared parts and the transport's client, message and memory parts, exporting `ws_client_*`, `ws_port_client_*` and the needed `ws_port_memory_*`; headers as `SkyLight-headers`. The `ws_` names are the private interface between our own frameworks. The client transport already runs on both targets, linked statically into test programs | A1 | agreed; one pull request of the window server session after its PR 70 and PR 71 |
+| window server | `bool ws_port_client_take(struct ws_port_client *, mach_msg_header_t *)`: takes a message that the run loop received | A1 | agreed; same pull request |
+| window server | key input in a boot test: CONTROL_KEY on the test's control port (key code, down, modifiers, repeat), for a server that the test image starts. The real path (WS-23, HID events into the service) is later and A1 does not wait for it | A1's boot test | agreed; same pull request |
+| window server | `Services/WindowServer` and its launchd job. The service admits only root and the owner of `/dev/console` (ADR-661), so a test image that uses it as an ordinary user gives that user `/dev/console` first, as `Tests/images/windowserver-service/main.c` does | A1 onwards | PR 70 |
+| window server | window pictures: `ws_port_memory_create` for A1; IOSurface through `ws_port_memory_create_with_right` | A1, A3 | there; PR 71 |
 | window server | space reserved by the bar and the Dock; activation policy; program list; secure input; a top level for login | S1, S2, S3 | open in WINDOWSERVER.md |
 | Foundation | `NSNotificationCenter` (PR 61) | A1 | in review |
 | Foundation | steps 1 and 2 (KVO; run loop, timers, threads) | A3 | not started |
@@ -490,12 +496,13 @@ tables, the constraint solver) before their phases open.
 
 ## Open points
 
-1. **Legal, asked of the coordinating session: key layout tables.** The characters that a
-   key code gives with Shift follow a public standard (ANSI INCITS 154, ISO/IEC 9995). The
-   characters of the Option layers are Apple's choices. Whether a probe may print that table
-   (through the public `UCKeyTranslate`) and ours may equal it is not decided. Until it is,
-   the first layout has the unmodified, Shift, Caps Lock and Control layers only.
-2. **Legal, asked: system font metrics.** The rule above takes line metrics and advance
+1. **Key layout tables: answered.** No layout is taken from a probe of Apple's. The source is
+   Unicode CLDR's keyboard data, which describes the macOS layouts under the Unicode licence:
+   the release is pinned in `VENDORS` and our tables are generated from it when AppKit is
+   built. A probe may only compare (equal or not, and how many keys differ). A layout that
+   CLDR lacks waits. CLDR `release-43` has the US layout, `keyboards/osx/en-t-k0-osx.xml`;
+   the others are not checked yet.
+2. **Legal, asked of the owner: system font metrics.** The rule above takes line metrics and advance
    widths of the system font as numbers so that text takes the same room. Whether advance
    widths of a whole typeface may be equalled, or only ascent, descent, leading and the sizes
    chosen for each control, is not decided. Until it is, only the second set is used.
