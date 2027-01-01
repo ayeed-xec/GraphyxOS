@@ -10543,3 +10543,28 @@ and sets `kslide`. Slide 0 needs policy bit 3. Ranges and steps are recorded whe
 `/chosen/boot-manifest-hash` (SHA-384 of the manifest, the property xnu's
 `IOGetBootManifestHash` reads) and a node `/chosen/boot-policy` with `epoch`, `policy`, `key-id`,
 `build-id`, `developer`, `test-keys` and `secure-boot`.
+
+### ADR-819 — Typed allocation without Apple's type builtins: say only what is known
+
+**Proposed (2027-01-01).** Checked on x86_64 on 2027-01-01: `Kernel/make.sh x86_64`
+compiles 1065 units with 0 failed, and that kernel starts under QEMU, sets up its zones
+and runs until IOKit finds no platform driver, which is where a kernel without kexts
+stops. Not verified: arm64, and a boot with the kexts and a user process (the CI boot
+job).
+
+*What was wrong.* `kalloc-type-host-clang` gave `__builtin_xnu_type_summary` the value 0. In
+`kalloc.h` a summary is a set of granule kinds, and an empty set passes the test for "data only",
+so every `kalloc_type` allocation came from the data heap and no typed zone existed. The patch's
+comment said the opposite. Two more patches (`kalloc-type-empty-budget`,
+`kalloc-type-empty-iterators`) kept the kernel from stopping over the empty zone lists.
+
+*Decision.* The fallback reports data for a scalar that is not a pointer
+(`__builtin_classify_type`), and pointer and data for every other type. A type whose layout the
+compiler cannot describe is then never data-only and never a pointer array; it gets a typed zone
+chosen by its signature, which stays the type's spelling. `OSData`'s compile-time check that a
+copied value is data-only stands only where the summary is exact; what `OSData` allocates does
+not change. The two guard patches are deleted, as their `fate:` lines say.
+
+*Cost.* Structures made only of data now live in typed zones and not in the data heap. That is
+the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
+the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.

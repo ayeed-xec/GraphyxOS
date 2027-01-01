@@ -24,8 +24,6 @@ ptrauth-qualifier-without-options
 x86-cpu-vendor
 mockfs-in-filesys-base
 x86-bare-kernel-kalloc-type
-kalloc-type-empty-budget
-kalloc-type-empty-iterators
 kext-vtable-exports
 kext-version-five-digit-major
 kec-project-prefix

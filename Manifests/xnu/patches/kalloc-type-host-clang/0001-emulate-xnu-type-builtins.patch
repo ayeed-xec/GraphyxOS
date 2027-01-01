@@ -3,34 +3,58 @@
 # why: kalloc.h:862,1660 and IOLib.h:100 are built on Apple clang's
 #      __builtin_xnu_type_summary, __builtin_xnu_types_compatible and
 #      __builtin_xnu_type_signature, which inspect a type's layout while it
-#      compiles. No other clang has them and a preprocessor cannot see layout,
-#      so every TU that includes kern/kalloc.h (which is what IOLib.h includes
-#      at :62) fails to compile with host clang. The fallbacks below keep the
-#      API usable and state exactly what is known without that inspection: no
-#      granule summary, the type's own spelling as its signature, and
-#      compatibility that a compiler which cannot see the layout cannot
-#      refute.
+#      compiles. No other clang has them, so every TU that includes
+#      kern/kalloc.h fails to compile with the stage-1 clang. The fallbacks
+#      say what a compiler without that inspection knows and nothing more: a
+#      scalar that is not a pointer is data; any other type (pointer, array,
+#      struct, union, class) may hold pointers and data, so it is never taken
+#      for data-only or for a pointer array and is allocated from a typed
+#      zone. A summary of 0, as this patch had before, reads as "only
+#      padding", which kalloc takes for data-only: every typed allocation
+#      then came from the data heap (ADR-819). OSData::validateValueType
+#      asserts that a copied value type is data-only; that cannot be shown
+#      for a struct here, so the assertion stands only where the summary is
+#      exact. OSData allocates such values exactly as before.
 # fate: delete when the xnu pin moves to a tree that has a supported path for
-#       compilers without the builtins, or when the build vendors Apple clang.
+#       compilers without the builtins, or when the stage-1 clang has them.
 --- a/osfmk/kern/kalloc.h
 +++ b/osfmk/kern/kalloc.h
-@@ -70,1 +70,19 @@
+@@ -70,1 +70,32 @@
  #endif /* XNU_KERNEL_PRIVATE */
 +
 +/*
 + * GRAPHYX: kalloc_type's signatures come from Apple clang's
 + * __builtin_xnu_type_* family, which inspects a type's layout while it
-+ * compiles. No other clang has them, and a preprocessor cannot see layout,
-+ * so these fallbacks keep the API compiling and say plainly what is known:
-+ *   - summary 0: no granules known, so no allocation claims to be
-+ *     data-only or pointer-only;
++ * compiles. A compiler without them knows this much, and the fallbacks
++ * claim no more:
++ *   - summary: an integer, character, enumeration, boolean or floating
++ *     type is data (KT_GRANULE_DATA); every other type may hold pointers
++ *     and data (KT_GRANULE_POINTER and KT_GRANULE_DATA), so it is neither
++ *     data-only nor a pointer array and gets a typed zone;
 + *   - signature is the type's own spelling, so two different types never
-+ *     share a zone;
++ *     share a signature;
 + *   - compatibility holds, because a compiler that cannot see the layout
 + *     cannot refute it.
++ * The classes are those of __builtin_classify_type: 1 to 4 are integer,
++ * char, enumeral and boolean, 8 is real.
 + */
-+#if !__has_builtin(__builtin_xnu_type_summary)
-+#define __builtin_xnu_type_summary(type) 0
++#if __has_builtin(__builtin_xnu_type_summary)
++#define KALLOC_TYPE_SUMMARY_IS_EXACT 1
++#else
++#define KALLOC_TYPE_SUMMARY_IS_EXACT 0
++#define __kalloc_type_class(type) \
++	__builtin_classify_type(*(__typeof__(type) *)(unsigned long)0)
++#define __builtin_xnu_type_summary(type)                                  \
++	(((__kalloc_type_class(type) >= 1 && __kalloc_type_class(type) <= 4) || \
++	__kalloc_type_class(type) == 8) ?                                   \
++	(1u << 2 /* KT_GRANULE_DATA */) :                                   \
++	((1u << 1 /* KT_GRANULE_POINTER */) | (1u << 2 /* KT_GRANULE_DATA */)))
 +#define __builtin_xnu_types_compatible(a, b) 1
 +#define __builtin_xnu_type_signature(type) #type
 +#endif
+--- a/libkern/libkern/c++/OSData.h
++++ b/libkern/libkern/c++/OSData.h
+@@ -970,1 +970,2 @@
+-		static_assert(KALLOC_TYPE_IS_DATA_ONLY(T) || (acquisition == kValueNoCopy),
++		static_assert(KALLOC_TYPE_IS_DATA_ONLY(T) || !KALLOC_TYPE_SUMMARY_IS_EXACT ||
++		    (acquisition == kValueNoCopy),
