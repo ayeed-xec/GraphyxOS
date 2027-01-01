@@ -29,6 +29,7 @@
 #include <sys/mman.h>
 #include <sys/ptrace.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "cs.h"
@@ -274,6 +275,79 @@ static int attach(const char *pid)
     return ALLOWED;
 }
 
+/* Reads where nothing is mapped: an exception, and the signal after it. */
+static int fault(void)
+{
+    volatile char *nothing = NULL;
+
+    (void)*nothing;
+    return BROKEN;
+}
+
+/*
+ * Sets an exception port on itself and starts `program` below it, which
+ * inherits the port and faults: allowed when the message arrives here,
+ * refused when the program dies of its signal instead.
+ */
+static int catch_fault(const char *program)
+{
+    struct {
+        mach_msg_header_t header;
+        char rest[1024];
+    } message;
+    mach_port_t port = MACH_PORT_NULL;
+    kern_return_t kr;
+    int answer = BROKEN;
+    pid_t child;
+
+    kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+    if (kr == KERN_SUCCESS) {
+        kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+    }
+    if (kr == KERN_SUCCESS) {
+        kr = task_set_exception_ports(
+            mach_task_self(), EXC_MASK_BAD_ACCESS, port,
+            (exception_behavior_t)(EXCEPTION_IDENTITY_PROTECTED | MACH_EXCEPTION_CODES),
+            THREAD_STATE_NONE);
+    }
+    if (kr != KERN_SUCCESS) {
+        printf("helper: cannot set an exception port: %#x\n", kr);
+        return BROKEN;
+    }
+    child = fork();
+    if (child == 0) {
+        execl(program, program, "fault", (char *)NULL);
+        _exit(BROKEN);
+    }
+    if (child < 0) {
+        return BROKEN;
+    }
+    for (int tries = 0; tries < 600 && answer == BROKEN; tries++) {
+        int status = 0;
+
+        kr = mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), port,
+                      100, MACH_PORT_NULL);
+        if (kr == MACH_MSG_SUCCESS) {
+            answer = ALLOWED;
+        }
+        else if (kr != MACH_RCV_TIMED_OUT) {
+            printf("helper: receive: %#x\n", kr);
+            break;
+        }
+        else if (waitpid(child, &status, WNOHANG) == child) {
+            if (WIFSIGNALED(status)) {
+                return REFUSED;
+            }
+            printf("helper: %s fault ended with status %#x\n", program, status);
+            return BROKEN;
+        }
+    }
+    /* It waits in the kernel for an answer that does not come. */
+    (void)kill(child, SIGKILL);
+    (void)waitpid(child, NULL, 0);
+    return answer;
+}
+
 /* Waits to be looked at: tells the parent it runs and sleeps until ended. */
 static int idle(void)
 {
@@ -324,6 +398,10 @@ int main(int argc, char **argv)
         return task_port(first);
     if (strcmp(what, "attach") == 0)
         return attach(first);
+    if (strcmp(what, "fault") == 0)
+        return fault();
+    if (strcmp(what, "catch") == 0)
+        return catch_fault(first);
     if (strcmp(what, "idle") == 0)
         return idle();
     printf("helper: unknown request '%s'\n", what);

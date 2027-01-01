@@ -965,6 +965,37 @@ static void test_library_policy(void)
           "library: each refusal has its message");
 }
 
+/* Docs/design/CODESIGN-ENFORCEMENT.md section 6: exception messages. */
+static void test_exception_policy(void)
+{
+    static const uint8_t one[EXCEPTION_PARTY_CDHASH_BYTES] = {1, 2, 3, 4, 5, 6, 7, 0xff};
+    static const uint8_t other[EXCEPTION_PARTY_CDHASH_BYTES] = {1, 2, 3, 4, 5, 6, 8, 0xff};
+    const uint64_t plain = signature_policy_exception_party(one, false, false);
+    const uint64_t else_plain = signature_policy_exception_party(other, false, false);
+    const uint64_t debuggable = signature_policy_exception_party(other, true, false);
+    const uint64_t debugger = signature_policy_exception_party(other, false, true);
+    const uint64_t kernel = signature_policy_exception_party(NULL, false, true);
+
+    check((plain & EXCEPTION_PARTY_FACTS) == 0 && plain != 0 && plain != else_plain,
+          "exception: a party is its program, and the facts have bits of their own");
+    check((debuggable & EXCEPTION_PARTY_FACTS) == EXCEPTION_PARTY_DEBUGGABLE &&
+              (debugger & EXCEPTION_PARTY_FACTS) == EXCEPTION_PARTY_DEBUGGER,
+          "exception: each fact is its bit");
+    check(signature_policy_exception(plain, plain), "exception: a program hears its own");
+    check(!signature_policy_exception(plain, else_plain),
+          "exception: one program does not hear another");
+    check(!signature_policy_exception(else_plain, plain), "exception: nor the other way");
+    check(signature_policy_exception(debuggable, plain),
+          "exception: a program that may be debugged is heard by any");
+    check(!signature_policy_exception(plain, debuggable),
+          "exception: which gives it nothing over others");
+    check(signature_policy_exception(plain, debugger), "exception: a debugger hears any program");
+    check(signature_policy_exception(plain, kernel), "exception: the kernel's ports hear any");
+    check(!signature_policy_exception(plain, 0) && !signature_policy_exception(0, plain) &&
+              !signature_policy_exception(0, 0),
+          "exception: nothing known, nothing sent");
+}
+
 static uint64_t dyld_flags(uint32_t cs_flags, int valid, int setugid, int platform, int allow,
                            uint64_t input)
 {
@@ -1059,6 +1090,7 @@ int main(void)
     test_flag_values();
     test_signature_policy();
     test_library_policy();
+    test_exception_policy();
     test_dyld_policy();
     printf("image4: %d passed, %d failed\n", checks - failures, failures);
     return failures == 0 ? 0 : 1;

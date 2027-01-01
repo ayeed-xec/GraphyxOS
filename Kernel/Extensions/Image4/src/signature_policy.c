@@ -91,3 +91,32 @@ const char *signature_policy_library_message(library_answer_t answer)
         return "library load disallowed by system policy: not a platform binary";
     }
 }
+
+uint64_t signature_policy_exception_party(const uint8_t *cdhash, bool debuggable, bool debugger)
+{
+    uint64_t party = 0;
+
+    if (cdhash != NULL) {
+        for (int i = 0; i < EXCEPTION_PARTY_CDHASH_BYTES; i++) {
+            party = (party << 8) | cdhash[i];
+        }
+        party &= ~(uint64_t)EXCEPTION_PARTY_FACTS;
+    }
+    if (debuggable) {
+        party |= EXCEPTION_PARTY_DEBUGGABLE;
+    }
+    if (debugger) {
+        party |= EXCEPTION_PARTY_DEBUGGER;
+    }
+    return party;
+}
+
+bool signature_policy_exception(uint64_t thrower, uint64_t receiver)
+{
+    const uint64_t program = ~(uint64_t)EXCEPTION_PARTY_FACTS;
+
+    if ((thrower & EXCEPTION_PARTY_DEBUGGABLE) != 0 || (receiver & EXCEPTION_PARTY_DEBUGGER) != 0) {
+        return true;
+    }
+    return (thrower & program) != 0 && (thrower & program) == (receiver & program);
+}

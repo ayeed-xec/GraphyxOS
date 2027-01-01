@@ -11,6 +11,7 @@
 #define SIGNATURE_POLICY_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -74,6 +75,26 @@ library_answer_t signature_policy_library(uint32_t process_flags, bool process_p
                                           bool has_signature, signature_trust_t trust);
 
 const char *signature_policy_library_message(library_answer_t answer);
+
+/*
+ * What the policy keeps of a process for its exception messages (ADR-799):
+ * the program it runs, as the first bytes of its cdhash, and the two facts
+ * below. One word, so that a label holds it without memory of its own; 0 is
+ * a process about which nothing is known.
+ */
+#define EXCEPTION_PARTY_DEBUGGABLE 0x1u /* it may be debugged (CS_GET_TASK_ALLOW) */
+#define EXCEPTION_PARTY_DEBUGGER 0x2u   /* it may debug any process */
+#define EXCEPTION_PARTY_FACTS 0x3u
+#define EXCEPTION_PARTY_CDHASH_BYTES 8
+
+uint64_t signature_policy_exception_party(const uint8_t *cdhash, bool debuggable, bool debugger);
+
+/*
+ * Whether the exception messages of one process go to the port another set:
+ * when both run the same program, when the first may be debugged, or when
+ * the second may debug any process.
+ */
+bool signature_policy_exception(uint64_t thrower, uint64_t receiver);
 
 #ifdef __cplusplus
 }

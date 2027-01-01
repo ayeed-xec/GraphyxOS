@@ -10591,3 +10591,20 @@ cdhash.
 
 *Alternatives considered.* Always writing the larger code directory: every cdhash in every trust
 cache would change for no gain.
+
+### ADR-799 — Exception messages follow the debugging rule
+
+**Accepted.** The policy labels every exception port with the process that set it: the first
+bytes of its cdhash, whether it may be debugged and whether it is a debugger (ADR-795). xnu asks
+the policy before it sends the exception message of a process to such a port
+(`mpo_exc_action_check_exception_send`); it is sent when both run the same program, when the
+process it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger. The label is one
+word in the policy's label slot and needs no memory of its own.
+
+*Consequences.* A crash handler a program sets for itself and for the copies of itself it starts
+works as before. A program that starts another hears of its end by its signal, as a shell does;
+a crash reporter for every program is a platform program signed as a debugger.
+
+*Alternatives considered.* Resetting the ports at exec (`mpo_proc_check_inherit_ipc_ports`): it
+does not cover the ports that `posix_spawn` sets on the child. The process
+identifier instead of the cdhash: a program would stop hearing the children it forks.

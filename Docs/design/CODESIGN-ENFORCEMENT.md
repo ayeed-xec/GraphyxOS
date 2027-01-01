@@ -5,7 +5,7 @@
 
 What the code signing policy of GRAPHYX decides, where it decides it, and why. The policy is
 `Kernel/Extensions/Image4` (a MAC policy and the AMFI interface of xnu), its user half is
-`Libraries/libamfi`, and the signer is `forge codesign`. Decisions: ADR-790 to ADR-798.
+`Libraries/libamfi`, and the signer is `forge codesign`. Decisions: ADR-790 to ADR-799.
 
 Sources: xnu's public source (`bsd/kern/kern_cs.c`, `ubc_subr.c`, `mach_loader.c`, `kern_exec.c`,
 `kern_descrip.c`, `kern_mman.c`, `kern_proc.c`, `mach_process.c`, `kern_core.c`,
@@ -121,7 +121,7 @@ and whether the program is part of the system. The decision is one pure function
 A failing call gives no flags. dyld removes `DYLD_*` from the environment of a process without
 `PATH_VARS`, `PRINT_VARS` and `CUSTOM_SHARED_CACHE`, so its children do not see them.
 
-## 6. Debugging and inspection (ADR-795)
+## 6. Debugging and inspection (ADR-795, ADR-799)
 
 - `mpo_proc_check_debug`, `mpo_proc_check_get_task_with_flavor` (control and read flavors),
   `mpo_proc_check_expose_task_with_flavor`, `mpo_proc_check_task_id_token_get_task`,
@@ -135,6 +135,14 @@ A failing call gives no flags. dyld removes `DYLD_*` from the environment of a p
   with `CS_GET_TASK_ALLOW`.
 - `mpo_proc_check_set_cs_info`: operations that only restrict are allowed; none clears a flag
   this policy sets.
+- Exception messages (`mpo_exc_action_*`): xnu keeps a label with every exception port of a task,
+  a thread or the host, filled from the process that set it, and asks before it sends the message
+  of a process there. A message carries the thread's state and, by its behaviour, the task; a port
+  a process set on itself stays with what it execs, and `posix_spawn` sets one on the child. The
+  label is one word: the first bytes of the setter's cdhash, whether it may be debugged and
+  whether it is a debugger. A message is sent when both processes run the same program, when the
+  one it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger as above; otherwise
+  xnu goes on to the next port and in the end to the signal.
 
 ## 7. Files that change, slices, trust caches (ADR-796, ADR-797)
 
@@ -175,7 +183,8 @@ Host: `Tests/host/image4` (the dyld policy function, one case per flag; the sign
 decision tables), `Tests/host/libamfi`, `Tests/host/tcsign`, `Tests/forge/codesign`. Guest:
 `Tests/images/codesign` and `Tests/boot/smoke-codesign.sh`, on x86_64 and arm64 with 1 and 4
 processors: one program under several signatures, copies of it with changed pages, libraries of
-each kind loaded through dyld and by hand, and the debugging calls between them.
+each kind loaded through dyld and by hand, the debugging calls between them, and exception ports
+that one sets and another inherits.
 
 Programs that need more than their signature gives say so in it. The launchd tests that count
 launchd's ports and memory carry `task_for_pid-allow`; the Objective-C suite, which starts its

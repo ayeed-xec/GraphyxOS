@@ -463,6 +463,67 @@ static int check_set_cs_info(kauth_cred_t cred, struct proc *target, unsigned in
  * __mac_syscall("Image4", DYLD_POLICY_CALL, &call): what dyld may do in the
  * calling process (libamfi, amfi_check_dyld_policy_self).
  */
+/*
+ * Exception messages (ADR-799). xnu keeps a label with every exception port
+ * a task, thread or host has, filled from the process that set it, and asks
+ * before it sends the message of a process there (osfmk/kern/exception.c,
+ * security/mac_mach.c). An exception message carries the thread's state and,
+ * by its behaviour, the task itself, and the ports a process set on itself
+ * stay with what it execs: so they follow the rule of check_control, with
+ * the process that set the port as the caller.
+ */
+static int label_slot;
+
+static uint64_t exception_party(struct proc *p)
+{
+    bool debugger;
+
+    if (p == NULL) {
+        return 0;
+    }
+    if (p == kernproc) {
+        return signature_policy_exception_party(NULL, false, true);
+    }
+    debugger = csproc_get_platform_binary(p) &&
+               (image4_entitlement_boolean(p, ENTITLEMENT_DEBUGGER) == KERN_SUCCESS ||
+                image4_entitlement_boolean(p, ENTITLEMENT_TASK_FOR_PID) == KERN_SUCCESS);
+    return signature_policy_exception_party(cs_get_cdhash(p),
+                                            (process_flags(p) & CS_GET_TASK_ALLOW) != 0, debugger);
+}
+
+static int exception_label_init(struct label *label)
+{
+    mac_label_set(label, label_slot, 0);
+    return 0;
+}
+
+static void exception_label_populate(struct label *label, struct proc *p)
+{
+    mac_label_set(label, label_slot, (intptr_t)exception_party(p));
+}
+
+/* Under the locks of the task or thread: it only copies the word. */
+static int exception_label_update(struct exception_action *action, struct label *label,
+                                  struct label *newlabel)
+{
+    (void)action;
+    mac_label_set(label, label_slot, mac_label_get(newlabel, label_slot));
+    return 0;
+}
+
+static int check_exception_send(struct label *crashlabel, struct exception_action *action,
+                                struct label *exclabel)
+{
+    (void)action;
+    if (crashlabel == NULL || exclabel == NULL) {
+        return EPERM;
+    }
+    return signature_policy_exception((uint64_t)mac_label_get(crashlabel, label_slot),
+                                      (uint64_t)mac_label_get(exclabel, label_slot))
+               ? 0
+               : EPERM;
+}
+
 static int policy_syscall(struct proc *p, int call, user_addr_t arg)
 {
     struct dyld_policy_call request;
@@ -490,6 +551,10 @@ static int policy_syscall(struct proc *p, int call, user_addr_t arg)
 
 static const struct mac_policy_ops policy_ops = {
     .mpo_cred_check_label_update_execve = wants_exec_check,
+    .mpo_exc_action_check_exception_send = check_exception_send,
+    .mpo_exc_action_label_init = exception_label_init,
+    .mpo_exc_action_label_populate = exception_label_populate,
+    .mpo_exc_action_label_update = exception_label_update,
     .mpo_cred_label_update_execve = check_exec,
     .mpo_file_check_library_validation = check_library_validation,
     .mpo_file_check_mmap = check_mmap,
@@ -515,7 +580,7 @@ static struct mac_policy_conf policy_conf = {
     .mpc_ops = &policy_ops,
     /* Registered before mac_policy_initmach, and never unloaded. */
     .mpc_loadtime_flags = 0,
-    .mpc_field_off = NULL,
+    .mpc_field_off = &label_slot,
     .mpc_runtime_flags = 0,
 };
 

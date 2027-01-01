@@ -490,6 +490,22 @@ static void debugging(void)
 }
 
 /*
+ * An exception port a program set on itself stays with what it starts; the
+ * messages of another program reach it only where it could debug that one.
+ */
+static void exceptions(void)
+{
+    CHECK(run(PLAIN, "catch", PLAIN, "") == CS_ALLOWED);
+    CHECK(run(PLAIN, "catch", ENTITLED, "") == CS_REFUSED);
+    CHECK(run(PLAIN, "catch", PLATFORM, "") == CS_REFUSED);
+    CHECK(run(PLATFORM, "catch", ENTITLED, "") == CS_REFUSED);
+    CHECK(run(ENTITLED, "catch", PLAIN, "") == CS_REFUSED);
+    CHECK(run(PLAIN, "catch", DEBUGGABLE, "") == CS_ALLOWED);
+    CHECK(run(DEBUGGER, "catch", ENTITLED, "") == CS_ALLOWED);
+    CHECK(run(DEBUGGER, "catch", PLATFORM, "") == CS_ALLOWED);
+}
+
+/*
  * What an exec costs, and what reading the 32 pages of the table adds to it:
  * two lines for whoever compares builds, and no check.
  */
@@ -533,6 +549,7 @@ int main(void)
     libraries();
     validity();
     debugging();
+    exceptions();
     measure();
     (void)finish("codesign");
     printf("codesign: done\n");

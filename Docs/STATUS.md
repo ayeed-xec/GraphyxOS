@@ -1304,7 +1304,7 @@ Image4 accepts besides the production key; `forge codesign` hashes 4 KiB pages f
 x86_64 and prints the cdhash (`--cdhash`); the loader publishes the cache on x86_64 and
 Image4's MAC policy (`mpo_vnode_check_signature`) makes a cdhash in a static cache a
 platform binary; its exec check (`mpo_cred_label_update_execve`) refuses an executable
-that is unsigned or whose cdhash is in no trust cache. ADR-790 to ADR-798
+that is unsigned or whose cdhash is in no trust cache. ADR-790 to ADR-799
 (`Docs/design/CODESIGN-ENFORCEMENT.md`): every accepted signature runs with
 `CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD`, so xnu checks each page at its fault; a trust
 cache entry says whether its code is part of the system; the policy validates libraries
