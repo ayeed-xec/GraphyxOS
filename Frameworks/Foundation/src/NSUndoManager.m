@@ -751,11 +751,21 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
     [self undoNestedGroup];
 }
 
+/* The array an undo takes its group from: the members of the innermost open group, or the
+   closed groups. Read again after every notification, because an observer may have sent
+   removeAllActions, which replaces the arrays. */
+- (NSMutableArray *)_undoItems
+{
+    _NSUndoManagerEntry *const container = [_undo.open lastObject];
+
+    return container != nil ? container->_items : _undo.groups;
+}
+
 - (void)undoNestedGroup
 {
     _NSUndoManagerEntry *const container = [_undo.open lastObject];
-    NSMutableArray *items = container != nil ? container->_items : _undo.groups;
-    _NSUndoManagerEntry *last = [items lastObject];
+    _NSUndoManagerEntry *last = [[self _undoItems] lastObject];
+    NSMutableArray *items;
 
     /* Measured: inside an open group the newest member has to be a closed group. Open: an open
        group with no member at all, and a call from an action (undo-probes.md,
@@ -763,15 +773,16 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
     if (_undo.performing != nil ||
         (container != nil && (last == nil || last->_kind != ENTRY_GROUP)))
         RaiseState(self, "undoNestedGroup", "call endUndoGrouping before calling this method\n");
-    [self _postCheckpoint];
-    if ([items lastObject] == nil)
-        return;
-    /* An action may drop the last reference to the manager. */
+    /* An observer or an action may drop the last reference to the manager. */
     [[self retain] autorelease];
+    [self _postCheckpoint];
+    if ([[self _undoItems] lastObject] == nil)
+        return;
     /* Measured: isUndoing is YES from WillUndo to DidUndo, and stays YES when an action
        raises. */
     _undoing = YES;
     [self _post:NSUndoManagerWillUndoChangeNotification];
+    items = [self _undoItems];
     last = [items lastObject];
     if (last == nil || last->_kind != ENTRY_GROUP) {
         _undoing = NO;

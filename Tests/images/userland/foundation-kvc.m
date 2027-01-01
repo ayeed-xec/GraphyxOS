@@ -3039,6 +3039,120 @@ static void measured_containers(void)
     CHECK([[[NSSet setWithObject:oneNumber] valueForKey:@"@count"] intValue] == 1);
 }
 
+/* A key whose class is the program's own, and which uses key-value coding while it is
+   compared: the table's lock must not be held then. */
+@interface KeyedOwnString : NSString {
+  @public
+    NSString *_text;
+    int _compared;
+}
+@end
+
+@implementation KeyedOwnString
+- (NSUInteger)length
+{
+    return [_text length];
+}
+- (unichar)characterAtIndex:(NSUInteger)index
+{
+    return [_text characterAtIndex:index];
+}
+- (NSUInteger)hash
+{
+    return [_text hash];
+}
+- (BOOL)isEqualToString:(NSString *)other
+{
+    _compared++;
+    /* A key that no class had before, so that the table is written to from inside. */
+    (void)[[NSDictionary dictionary]
+        valueForKey:[NSString stringWithFormat:@"inside%d", _compared]];
+    return [_text isEqualToString:other];
+}
+- (BOOL)isEqual:(id)other
+{
+    return [other isKindOfClass:[NSString class]] && [self isEqualToString:other];
+}
+- (id)copyWithZone:(NSZone *)zone
+{
+    return [self retain];
+}
+- (void)dealloc
+{
+    [_text release];
+    [super dealloc];
+}
+@end
+
+static void own_string_keys(void)
+{
+    KeyedHolder *const holder = [[[KeyedHolder alloc] init] autorelease];
+
+    for (int round = 0; round < 3; round++) {
+        KeyedOwnString *const key = [[[KeyedOwnString alloc] init] autorelease];
+
+        /* The same characters in another object each round, and new characters in the last:
+           found in the table, and put into it. */
+        key->_text = [[NSString alloc]
+            initWithFormat:@"%@", round < 2 ? @"ownStringKey" : @"ownStringKeyTwo"];
+        CHECK(raises_named(NSUndefinedKeyException, ^{
+          (void)[holder valueForKey:key];
+        }));
+    }
+}
+
+/* A class is disposed of and another is made, which the allocator may put at the same address
+   with its variable at another offset. Nothing kept for the first may be used for the second. */
+static id disposed_getter(id self, SEL _cmd)
+{
+    return @"first";
+}
+
+static void disposed_classes(void)
+{
+    uintptr_t first_address = 0;
+    int reused = 0;
+
+    for (int round = 0; round < 64; round++) {
+        Class const made = objc_allocateClassPair([NSObject class], "KeyedDisposable", 0);
+        id object;
+        BOOL const with_method = round % 2 == 0;
+
+        CHECK(made != Nil);
+        if (made == Nil)
+            return;
+        if (with_method)
+            class_addMethod(made, sel_registerName("thing"), (IMP)disposed_getter, "@@:");
+        else {
+            /* Padding of a size that changes, so that the variable's offset does. */
+            class_addIvar(made, "padding", 8 * (size_t)(1 + round % 5), 3, "[8c]");
+            class_addIvar(made, "thing", sizeof(id), 3, "@");
+        }
+        objc_registerClassPair(made);
+        if (round == 0)
+            first_address = (uintptr_t)made;
+        else
+            reused += (uintptr_t)made == first_address;
+        object = [[made alloc] init];
+        if (with_method)
+            CHECK([[object valueForKey:@"thing"] isEqual:@"first"]);
+        else {
+            Ivar const variable = class_getInstanceVariable(made, "thing");
+            NSString *const value = [NSString stringWithFormat:@"round %d", round];
+
+            [object setValue:value forKey:@"thing"];
+            CHECK(object_getIvar(object, variable) == value);
+            CHECK([object valueForKey:@"thing"] == value);
+            [object setValue:nil forKey:@"thing"];
+            CHECK(object_getIvar(object, variable) == nil);
+        }
+        [object release];
+        objc_disposeClassPair(made);
+    }
+    /* Not a check: how often the case that matters came up in this run. */
+    printf("foundation-kvc: a disposed class's address was used again %d times\n", reused);
+}
+
 struct tally kvc_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -3068,6 +3182,8 @@ struct tally kvc_checks(void)
     measured_values();
     measured_operators();
     measured_containers();
+    own_string_keys();
+    disposed_classes();
     [pool drain];
     return (struct tally){checks, failures};
 }

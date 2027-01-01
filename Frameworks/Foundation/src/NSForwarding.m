@@ -160,7 +160,7 @@ void *NSFoundationForward(void *registers, void *stack, unsigned long stret)
     invocation = _NSInvocationCreateForwarded(signature, registers, stack);
     [receiver forwardInvocation:invocation];
     _NSInvocationReturnForwarded(invocation, registers,
-                                 (unsigned char *)registers + rules->register_bytes);
+                                 (unsigned char *)registers + rules->handler_result);
     return NULL;
 }
 

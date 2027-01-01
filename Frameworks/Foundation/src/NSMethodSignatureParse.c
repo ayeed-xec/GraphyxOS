@@ -600,6 +600,8 @@ static bool parse_struct(struct sig_parser *ps, struct sig_type *out, const char
         out->align = align;
         out->kind = SIG_STRUCT;
         out->incomplete = true;
+        for (const char *c = name_start; c < ps->p - 1 && !out->has_float; c++)
+            out->has_float = *c == 'f' || *c == 'd' || *c == 'D';
         return true;
     }
     ps->p++;
@@ -865,7 +867,11 @@ static bool parse_top_type(struct sig_parser *ps, struct sig_type *out, bool is_
 static bool size_is_known(const struct sig_type *type)
 {
     if (type->code == '{') {
-        if (type->has_bitfield || (type->incomplete && type->size == 0))
+        /* A struct written without its name has the size of what follows the brace, and its
+           members are not kept. macOS calls through one of integers (measured with `{ii}`), and
+           integers are how it is passed here. With a floating member the registers depend on
+           which letters are members, which no line settles (request R249): not called. */
+        if (type->has_bitfield || (type->incomplete && (type->size == 0 || type->has_float)))
             return false;
         for (size_t i = 0; i < type->nfields; i++) {
             if (!size_is_known(type->fields[i]))

@@ -145,6 +145,20 @@ static bool read_value(struct reader *reader, struct frame_value *value)
         return true;
     }
     value->aggregate = *reader->text == '{';
+    if (*reader->text == 'J') {
+        /* _Complex long double: two long doubles that are not an aggregate. */
+        reader->text++;
+        for (unsigned i = 0; i < 2; i++) {
+            value->scalars[i].offset = (unsigned short)(16 * i);
+            value->scalars[i].size = reader->x86_64 ? 16 : 8;
+            value->scalars[i].kind =
+                (unsigned char)(reader->x86_64 ? FRAME_SCALAR_X87 : FRAME_SCALAR_FLOAT);
+        }
+        value->count = 2;
+        value->size = reader->x86_64 ? 32 : 16;
+        value->alignment = reader->x86_64 ? 16 : 8;
+        return true;
+    }
     read_type(reader, value, 0, &size, &alignment);
     value->size = size;
     value->alignment = alignment;
@@ -236,6 +250,11 @@ static const struct expectation expectations[] = {
     {X86, "v pp ddddddd {dd} d d", "N0 G0 G8 V64 V80 V96 V112 V128 V144 V160 S192 V176 S208 216"},
     /* long double: on the stack at 16 bytes, and back in st0. */
     {X86, "D pp q D q D", "N0 G0 G8 G16 S192 G24 S208 224"},
+    /* A complex long double comes back in st0 and st1; a struct of two long doubles is more
+       than two eightbytes, so it is in memory, and a struct of one is the long double. */
+    {X86, "J pp", "N0 G0 G8 192"},
+    {X86, "{DD} pp", "N*0 G8 G16 192"},
+    {X86, "{D} pp", "N0 G0 G8 192"},
     {X86, "t pp t t", "G0 G0 G8 G16 G32 192"},
     {X86, "v", "N0 192"},
 };
@@ -557,6 +576,25 @@ static void send_pair(void (*handler)(void))
     memcpy(answered, &r, sizeof(r));
 }
 
+static long f_mixed(long a, struct pair_dq b, long c, long d)
+{
+    SEE(a);
+    SEE(b);
+    SEE(c);
+    SEE(d);
+    ANSWER(long);
+}
+
+struct long_doubles2 {
+    long double a, b;
+};
+
+static struct long_doubles2 f_long_doubles(long a)
+{
+    SEE(a);
+    ANSWER(struct long_doubles2);
+}
+
 static void send_memory(void (*handler)(void))
 {
     struct three const r = ((struct three(*)(long, struct three, long, struct doubles2))handler)(
@@ -613,6 +651,19 @@ static void send_complex(void (*handler)(void))
     memcpy(answered, &r, sizeof(r));
 }
 
+static void send_mixed(void (*handler)(void))
+{
+    long const r = ((long (*)(long, struct pair_dq, long, long))handler)(
+        ARGUMENT(long, 0), ARGUMENT(struct pair_dq, 1), ARGUMENT(long, 2), ARGUMENT(long, 3));
+    memcpy(answered, &r, sizeof(r));
+}
+
+static void send_long_doubles(void (*handler)(void))
+{
+    struct long_doubles2 const r = ((struct long_doubles2(*)(long))handler)(ARGUMENT(long, 0));
+    memcpy(answered, &r, sizeof(r));
+}
+
 struct call {
     const char *name;
     const char *types;
@@ -638,7 +689,9 @@ static const struct call calls[] = {
     CALL(long_double, "D q D q D"),
     CALL(wide, "t t t"),
     CALL(small, "{sc} {sc} {if}"),
-    CALL(complex, "{DD} d"),
+    CALL(complex, "J d"),
+    CALL(mixed, "q q {dq} q q"),
+    CALL(long_doubles, "{DD} q"),
 };
 
 /* Reads or writes a value of a frame by its place. */
@@ -656,13 +709,10 @@ static void frame_copy(unsigned char *frame, unsigned char *stack, const struct 
             memcpy(data, at, value->size);
         return;
     }
-    for (unsigned i = 0; i < place->piece_count; i++) {
-        const struct frame_piece *const piece = &place->pieces[i];
-        if (write)
-            memcpy(frame + piece->offset, data + piece->value_offset, piece->size);
-        else
-            memcpy(data + piece->value_offset, frame + piece->offset, piece->size);
-    }
+    if (write)
+        frame_write_pieces(frame, place, data);
+    else
+        frame_read_pieces(frame, place, data);
 }
 
 static unsigned vectors_in_use(const struct layout *layout)
@@ -681,7 +731,7 @@ void *NSFoundationForward(void *frame_bytes, void *stack_bytes, unsigned long st
     unsigned char *const frame = frame_bytes;
     const struct layout *const layout = current;
     const struct frame_rules *const rules = layout->rules;
-    unsigned char *const result = frame + rules->register_bytes;
+    unsigned char *const result = frame + rules->handler_result;
     unsigned char answer[64];
 
     forward_stret = stret;
@@ -702,10 +752,7 @@ void *NSFoundationForward(void *frame_bytes, void *stack_bytes, unsigned long st
         memcpy(result, &address, sizeof(address));
         return NULL;
     }
-    for (unsigned i = 0; i < layout->result_place.piece_count; i++) {
-        const struct frame_piece *const piece = &layout->result_place.pieces[i];
-        memcpy(result + piece->offset, answer + piece->value_offset, piece->size);
-    }
+    frame_write_pieces(result, &layout->result_place, answer);
     frame[56] = layout->result_place.x87;
     return NULL;
 }
@@ -754,7 +801,9 @@ static void check_calls(void)
         memset(frame, 0, sizeof(frame));
         memset(registers, 0xee, sizeof(registers));
         memset(memory, 0, sizeof(memory));
-        for (unsigned i = 0; i < layout.count; i++)
+        /* Last argument first, as -setArgument:atIndex: may be sent in any order: writing one
+           must leave the registers of the others alone. */
+        for (unsigned i = layout.count; i-- > 0;)
             frame_copy(frame, frame + rules->stack_base, rules, &layout.places[i],
                        &layout.arguments[i], sent + offsets[i], true);
         if (layout.result_place.indirect) {
@@ -776,10 +825,7 @@ static void check_calls(void)
             memcpy(found, memory, layout.result.size);
         }
         else {
-            for (unsigned i = 0; i < layout.result_place.piece_count; i++) {
-                const struct frame_piece *const piece = &layout.result_place.pieces[i];
-                memcpy(found + piece->value_offset, registers + piece->offset, piece->size);
-            }
+            frame_read_pieces(registers, &layout.result_place, found);
         }
         check(layout.result.size == 0 || same(found, expected, &layout.result), call->name,
               "invoke: the result is not what the function gave");
@@ -806,9 +852,49 @@ static void check_calls(void)
 #define NATIVE_CALLS 0
 #endif
 
+/* Sizes that a type string can name and no stack holds: the count of stack bytes must not wrap,
+   and the state says that no frame may be made. */
+static void check_long_stacks(void)
+{
+    static const struct frame_rules *const both[] = {ARM, X86};
+    static const size_t sizes[] = {(size_t)1 << 62, SIZE_MAX - 7, SIZE_MAX, FRAME_MOST_STACK + 1};
+
+    for (size_t r = 0; r < 2; r++) {
+        for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+            struct frame_state state;
+            struct frame_value value, none;
+            struct frame_place place;
+
+            memset(&none, 0, sizeof(none));
+            memset(&value, 0, sizeof(value));
+            /* A floating scalar, which arm64 puts on the stack by value once the vector
+               registers are taken; x86_64 puts anything of this size there. */
+            value.size = sizes[s];
+            value.alignment = 8;
+            value.count = 1;
+            value.scalars[0].size = 8;
+            value.scalars[0].kind = FRAME_SCALAR_FLOAT;
+            both[r]->begin(&state, &none, &place);
+            state.vector = 8;
+            for (unsigned i = 0; i < 6; i++)
+                both[r]->argument(&state, &value, &place);
+            /* arm64 passes the address of a copy, so nothing of this size is on its stack. */
+            if (both[r] == X86)
+                check(state.too_long, "long stack", "the state does not say that it is too long");
+            else
+                check(place.indirect && !state.too_long, "long stack",
+                      "arm64 did not pass the address of a copy");
+            check(state.stack <= FRAME_MOST_STACK, "long stack", "the count of bytes wrapped");
+            check(frame_length(both[r], &state) <= both[r]->stack_base + FRAME_MOST_STACK,
+                  "long stack", "the frame's length wrapped");
+        }
+    }
+}
+
 int main(void)
 {
     check_places();
+    check_long_stacks();
 #if NATIVE_CALLS
     check_calls();
 #else

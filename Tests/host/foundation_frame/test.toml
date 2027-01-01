@@ -8,4 +8,4 @@ name    = "foundation_frame"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 120
-expect  = "foundation_frame: 22 layouts, 0 failed"
+expect  = "foundation_frame: 25 layouts, 0 failed"

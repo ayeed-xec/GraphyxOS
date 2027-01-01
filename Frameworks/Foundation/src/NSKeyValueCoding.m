@@ -55,7 +55,8 @@ NSString *const NSUnionOfSetsKeyValueOperator = @"unionOfSets";
    so all the replaced ones together are smaller than the one in use). A reader in a replaced
    table can miss an entry made after it; it then comes to the writer's path, which looks again
    under the lock. No lock on the reading side also means that the key's own -hash and
-   -isEqualToString:, which a program can override, never run with a lock held.
+   -isEqualToString:, which a program can override, never run with a lock held: the writer
+   compares a copy of the characters in a string of Foundation's own.
 
    Open (entry "cache-invalidation" of the probe requests): nothing tells this table that a
    class got a method later, by class_addMethod, a category in a bundle or an exchange of
@@ -108,13 +109,68 @@ static void kv_table_put(struct kv_table *table, struct kv_key *entry)
     atomic_store_explicit(&table->slots[i], entry, memory_order_release);
 }
 
+/* Attached to a class that has entries. The runtime releases what is attached to a class when
+   the class is disposed of (objc_disposeClassPair), which is the one time a class pointer can
+   come to name another class: the entries go then, so none of them is found for a new class at
+   the same address. */
+__attribute__((visibility("hidden")))
+@interface _NSKeyValueClassWatch : NSObject {
+  @public
+    Class _watched;
+}
+@end
+
+@implementation _NSKeyValueClassWatch
+- (void)dealloc
+{
+    kv_forget_class(_watched);
+    [super dealloc];
+}
+@end
+
+static char kv_watch_key;
+
+static void kv_watch_class(Class cls)
+{
+    _NSKeyValueClassWatch *watch;
+
+    if (objc_getAssociatedObject((id)cls, &kv_watch_key) != nil)
+        return;
+    watch = [[_NSKeyValueClassWatch alloc] init];
+    watch->_watched = cls;
+    /* Two threads may both come here: the watch that is replaced forgets the entries made so
+       far, and they are found again by the search. */
+    objc_setAssociatedObject((id)cls, &kv_watch_key, watch, OBJC_ASSOCIATION_RETAIN);
+    [watch release];
+}
+
+/* The characters of `key` in a string of Foundation's own. What is compared under the lock is
+   this and the keys of the entries, so no method that a program wrote for its own string class
+   runs there. */
+static NSString *kv_key_copy(NSString *key)
+{
+    NSUInteger const length = [key length];
+    unichar stack[64];
+    unichar *const characters = length <= 64 ? stack : malloc(length * sizeof(unichar));
+    NSString *copy;
+
+    if (characters == NULL)
+        _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
+    [key getCharacters:characters range:NSMakeRange(0, length)];
+    copy = [[NSString alloc] initWithCharacters:characters length:length];
+    if (characters != stack)
+        free(characters);
+    return copy;
+}
+
 static struct kv_key *kv_key_intern(Class cls, NSString *key, NSUInteger hash)
 {
-    NSString *copy = [key copy];
+    NSString *copy = kv_key_copy(key);
     struct kv_key *entry;
+    bool made = false;
 
     os_unfair_lock_lock(&kv_table_lock);
-    entry = kv_key_find(cls, key, hash);
+    entry = kv_key_find(cls, copy, hash);
     if (entry == NULL) {
         struct kv_table *table = atomic_load_explicit(&kv_table_now, memory_order_relaxed);
 
@@ -148,12 +204,15 @@ static struct kv_key *kv_key_intern(Class cls, NSString *key, NSUInteger hash)
             copy = nil;
             kv_table_put(table, entry);
             kv_table_count++;
+            made = true;
         }
     }
     os_unfair_lock_unlock(&kv_table_lock);
     [copy release];
     if (entry == NULL)
         _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
+    if (made)
+        kv_watch_class(cls);
     return entry;
 }
 

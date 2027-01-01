@@ -74,6 +74,8 @@ struct frame_piece {
     unsigned short offset;
     unsigned char value_offset;
     unsigned char size;
+    /* The piece is in a vector register, which is 16 bytes of the block. */
+    bool vector;
 };
 
 struct frame_place {
@@ -92,16 +94,25 @@ struct frame_place {
     struct frame_piece pieces[FRAME_MOST_PIECES];
 };
 
+/* The most bytes of arguments on the stack that a frame is made for. */
+#define FRAME_MOST_STACK ((size_t)1 << 24)
+
 struct frame_state {
     unsigned general;
     unsigned vector;
     size_t stack;
+    /* The arguments on the stack are more than FRAME_MOST_STACK: `stack` stays below it, and
+       no frame may be made. */
+    bool too_long;
 };
 
 struct frame_rules {
     /* The bytes of the registers in a frame, and where the stack arguments begin. */
     size_t register_bytes;
     size_t stack_base;
+    /* Where, from the registers it saved, the forwarding handler keeps the result block that
+       it loads the result registers from when NSFoundationForward returns NULL. */
+    size_t handler_result;
     /* Where the address of a result in memory goes. */
     size_t result_address;
     /* Where the count of vector registers in use goes, or SIZE_MAX if no function reads one. */
@@ -122,6 +133,13 @@ const struct frame_rules *frame_rules_native(void);
 /* The length of a frame whose arguments are placed. The trampoline copies the stack in words of
    16 bytes, so the memory of a frame is this rounded up to 16. */
 size_t frame_length(const struct frame_rules *rules, const struct frame_state *state);
+
+/* Copies a value to its pieces in `block`, which is a frame or a result block, or back. A piece
+   in a vector register is written with the rest of that register cleared; a piece in a general
+   register touches its own bytes only. */
+void frame_write_pieces(unsigned char *block, const struct frame_place *place, const void *source);
+void frame_read_pieces(const unsigned char *block, const struct frame_place *place,
+                       void *destination);
 
 /* A value that is not an aggregate. */
 void frame_value_scalar(struct frame_value *value, size_t size, size_t alignment,

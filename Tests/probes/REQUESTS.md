@@ -1187,3 +1187,18 @@ windows they open themselves, take no picture and ask for no permission.
 - State: open. The code does what the comment at each of these words in `NSKeyValueCoding.m`
   and `NSKeyValueProxy.m` says (a key found once keeps what was found, a larger value raises
   and stores nothing, a mutable proxy keeps its object alive) until then.
+
+### R249 foundation/invocation-odd: a structure where the receiver is, a struct without a name and with floats, a disposed class
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-odd`
+- Asks: `word-slots` (for type strings whose argument 0 or 1 is a structure or a double: what
+  `target`, `selector`, `setTarget:`, `setSelector:` and `invoke` do, step by step, and
+  whether memory beside the variable is written); `nameless-float` (`{dd}` and `{if}` written
+  without a name: the signature's description and the values the method receives);
+  `class-disposed` (key-value coding for a class made again at the address of a disposed
+  one). Every case runs in a child process: `Tests/probes/run.sh foundation/invocation-odd`.
+- State: open. Until then `target`, `selector` and their setters raise
+  NSInvalidArgumentException when the slot is not one pointer in a general register, a struct
+  without a name is called only when no floating type is among its characters, and the
+  entries key-value coding keeps for a class go when the class is disposed of.

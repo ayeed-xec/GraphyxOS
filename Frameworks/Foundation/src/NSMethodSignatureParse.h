@@ -50,6 +50,8 @@ struct sig_type {
     const char *mods;
     size_t nmods;
     bool incomplete;
+    /* An incomplete struct: one of f, d or D is among the characters after its brace. */
+    bool has_float;
     bool is_block;
     bool overflow;
     bool has_bitfield;

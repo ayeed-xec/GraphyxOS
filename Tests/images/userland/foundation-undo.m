@@ -1079,6 +1079,50 @@ static void inside(void)
     CHECK(is(taken(), "target=1 " UNDOING));
 }
 
+/* An observer empties the manager while an undo is about to take its group: the arrays that
+   held the group are gone, and the undo must find that out. What macOS then posts is not
+   measured (request R247); here the undo ends with nothing performed. */
+static void emptied_by_observer(void)
+{
+    static NSNotificationName const when[2] = {@"NSUndoManagerCheckpointNotification",
+                                               @"NSUndoManagerWillUndoChangeNotification"};
+
+    for (int nested = 0; nested < 2; nested++) {
+        for (int at = 0; at < 2; at++) {
+            id token;
+
+            setup(NO);
+            for (int i = 0; i < 40; i++)
+                say_group(@"kept");
+            if (nested) {
+                [manager beginUndoGrouping];
+                say_group(@"inner");
+            }
+            token =
+                [[NSNotificationCenter defaultCenter] addObserverForName:when[at]
+                                                                  object:manager
+                                                                   queue:nil
+                                                              usingBlock:^(NSNotification *note) {
+                                                                [manager removeAllActions];
+                                                              }];
+            if (nested)
+                [manager undoNestedGroup];
+            else
+                [manager undo];
+            [[NSNotificationCenter defaultCenter] removeObserver:token];
+            CHECK([manager canUndo] == NO);
+            CHECK([manager canRedo] == NO);
+            CHECK([manager isUndoing] == NO);
+            CHECK([manager groupingLevel] == 0);
+            CHECK(is(taken(), "none"));
+            /* The manager works on. */
+            say_group(@"after");
+            [manager undo];
+            CHECK(is(taken(), "after"));
+        }
+    }
+}
+
 static void retaining(void)
 {
     NSAutoreleasePool *pool;
@@ -1466,6 +1510,7 @@ struct tally undo_checks(void)
     discardable();
     notifications();
     inside();
+    emptied_by_observer();
     retaining();
     invocations();
     by_event();

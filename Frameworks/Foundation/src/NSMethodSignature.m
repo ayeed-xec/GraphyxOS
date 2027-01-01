@@ -358,6 +358,9 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     }
     data->vectors = state.vector;
     data->frame = data->count == 0 ? 0 : frame_length(rules, &state);
+    /* More on the stack than a frame is made for: the sizes print, and nothing is called. */
+    if (state.too_long)
+        data->callable = false;
 
     NSMethodSignature *const signature = [[NSMethodSignature alloc] _initWithData:data];
     if (signature == nil) {

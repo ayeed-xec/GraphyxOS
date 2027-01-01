@@ -43,6 +43,7 @@ struct small {
 
 @protocol Sums
 - (long)sumOf:(long)a and:(long)b;
+- (long)weigh:(struct mixed)value plus:(long)extra times:(long)factor;
 @end
 
 @interface Receiver : NSObject <Sums> {
@@ -52,6 +53,12 @@ struct small {
 @end
 
 @implementation Receiver
+
+- (long)weigh:(struct mixed)value plus:(long)extra times:(long)factor
+{
+    calls++;
+    return ((long)value.real + value.whole + extra) * factor;
+}
 
 - (long)sumOf:(long)a and:(long)b
 {
@@ -593,6 +600,64 @@ static void invoke_rules(Receiver *receiver)
         int const before = receiver->calls;
         [invocation invoke];
         CHECK(receiver->calls == before + 1);
+    }
+
+    /* Arguments set last first: a structure with a double and an integer takes a vector and a
+       general register, and writing it leaves the registers of the arguments after it alone. */
+    invocation = invocation_for(receiver, @selector(weigh:plus:times:));
+    {
+        struct mixed value = {4.0, 5};
+        long extra = 6, factor = 7, result = 0;
+
+        [invocation setArgument:&factor atIndex:4];
+        [invocation setArgument:&extra atIndex:3];
+        [invocation setArgument:&value atIndex:2];
+        [invocation invoke];
+        [invocation getReturnValue:&result];
+        CHECK(result == (4 + 5 + 6) * 7);
+        extra = 0;
+        factor = 0;
+        [invocation getArgument:&extra atIndex:3];
+        [invocation getArgument:&factor atIndex:4];
+        CHECK(extra == 6 && factor == 7);
+    }
+
+    /* A type string may put a structure where the receiver or the selector is. Nothing is
+       then read or written as a pointer. What macOS answers is request R249. */
+    {
+        NSInvocation *const odd = [NSInvocation
+            invocationWithMethodSignature:[NSMethodSignature signatureWithObjCTypes:"v{S=qqqq}"]];
+        NSInvocation *const odder = [NSInvocation
+            invocationWithMethodSignature:[NSMethodSignature signatureWithObjCTypes:"v@{S=qqqq}"]];
+        long guard[6] = {1, 2, 3, 4, 5, 6};
+
+        CHECK(block_raises(
+            ^{
+              (void)[odd target];
+            },
+            NSInvalidArgumentException));
+        CHECK(block_raises(
+            ^{
+              [odd setTarget:receiver];
+            },
+            NSInvalidArgumentException));
+        CHECK(block_raises(
+            ^{
+              [odd invoke];
+            },
+            NSInvalidArgumentException));
+        CHECK(block_raises(
+            ^{
+              (void)[odder selector];
+            },
+            NSInvalidArgumentException));
+        CHECK(block_raises(
+            ^{
+              [odder setSelector:@selector(nothing)];
+            },
+            NSInvalidArgumentException));
+        CHECK([odder target] == nil);
+        CHECK(guard[0] == 1 && guard[5] == 6);
     }
 }
 

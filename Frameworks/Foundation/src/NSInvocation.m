@@ -109,31 +109,6 @@ static bool widened(const struct ns_sig_arg *info, const void *source, uint64_t 
     }
 }
 
-/* Copies a value to or from its pieces in `block`, the frame or the result registers. A piece in
-   a vector register is written with the rest of the register cleared. */
-static void write_pieces(unsigned char *block, const struct frame_place *place, const void *source)
-{
-    for (unsigned i = 0; i < place->piece_count; i++) {
-        const struct frame_piece *const piece = &place->pieces[i];
-
-        if (place->slot == FRAME_SLOT_VECTOR && piece->size < 16 && (piece->offset & 15) == 0)
-            memset(block + piece->offset, 0, 16);
-        memcpy(block + piece->offset, (const unsigned char *)source + piece->value_offset,
-               piece->size);
-    }
-}
-
-static void read_pieces(const unsigned char *block, const struct frame_place *place,
-                        void *destination)
-{
-    for (unsigned i = 0; i < place->piece_count; i++) {
-        const struct frame_piece *const piece = &place->pieces[i];
-
-        memcpy((unsigned char *)destination + piece->value_offset, block + piece->offset,
-               piece->size);
-    }
-}
-
 @interface NSInvocation () {
   @package
     NSMethodSignature *_signature;
@@ -258,7 +233,7 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     else if (info->place.slot == FRAME_SLOT_STACK)
         memcpy(destination, _frame + info->place.offset, info->size);
     else
-        read_pieces(_frame, &info->place, destination);
+        frame_read_pieces(_frame, &info->place, destination);
 }
 
 - (void)_writeArgument:(const struct ns_sig_arg *)info from:(const void *)source
@@ -275,7 +250,7 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     else if (info->place.slot == FRAME_SLOT_STACK)
         memcpy(_frame + info->place.offset, source, info->size);
     else
-        write_pieces(_frame, &info->place, source);
+        frame_write_pieces(_frame, &info->place, source);
 }
 
 - (void)_readResult:(const struct ns_sig_arg *)info into:(void *)destination
@@ -283,7 +258,7 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     if (info->place.indirect)
         memcpy(destination, _resultMemory, info->size);
     else
-        read_pieces(_result, &info->place, destination);
+        frame_read_pieces(_result, &info->place, destination);
 }
 
 - (void)_writeResult:(const struct ns_sig_arg *)info from:(const void *)source
@@ -295,7 +270,7 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     else if (widened(info, source, &word))
         memcpy(_result, &word, sizeof(word));
     else
-        write_pieces(_result, &info->place, source);
+        frame_write_pieces(_result, &info->place, source);
 }
 
 /* Takes a reference of its own to what the result (-1) or an argument names, lets go of the
@@ -359,19 +334,38 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
         [self _ownResult];
 }
 
+/* Argument 0 or 1 when it is what a receiver or a selector is to the calling standard: one
+   word in a general register. A signature made from a type string can put a structure there;
+   what macOS does with it is not measured (request R249), so it is refused here and nothing is
+   copied through a pointer-sized variable. */
+- (const struct ns_sig_arg *)_wordAtIndex:(unsigned long)idx method:(const char *)method
+{
+    const struct ns_sig_arg *const info = _NSMethodSignatureArgumentInfo(_signature, idx);
+
+    if (info->size != sizeof(void *) || info->place.indirect ||
+        info->place.slot != FRAME_SLOT_GENERAL)
+        _NSRaise(NSInvalidArgumentException,
+                 @"-[NSInvocation %s]: argument %lu of the method signature has the type '%s', "
+                 @"which is not a pointer",
+                 method, idx, [_signature getArgumentTypeAtIndex:idx]);
+    return info;
+}
+
 - (id)target
 {
     id target = nil;
 
     if (_count > 0)
-        [self _readArgument:_NSMethodSignatureArgumentInfo(_signature, 0) into:&target];
+        [self _readArgument:[self _wordAtIndex:0 method:"target"] into:&target];
     return target;
 }
 
 - (void)setTarget:(id)target
 {
-    if (_count > 0)
+    if (_count > 0) {
+        [self _wordAtIndex:0 method:"setTarget:"];
         [self setArgument:&target atIndex:0];
+    }
 }
 
 - (SEL)selector
@@ -379,12 +373,14 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
     SEL selector = NULL;
 
     if (_count > 1)
-        [self _readArgument:_NSMethodSignatureArgumentInfo(_signature, 1) into:&selector];
+        [self _readArgument:[self _wordAtIndex:1 method:"selector"] into:&selector];
     return selector;
 }
 
 - (void)setSelector:(SEL)selector
 {
+    if (_count > 1)
+        [self _wordAtIndex:1 method:"setSelector:"];
     [self setArgument:&selector atIndex:1];
 }
 

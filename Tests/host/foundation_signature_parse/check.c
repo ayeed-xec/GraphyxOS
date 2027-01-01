@@ -296,6 +296,26 @@ static void check_deep(void)
         (free)(whole);
     }
     (free)(types);
+
+    /* A struct without its name has the size of what follows the brace. One of integers is
+       called, as measured; one with a floating member is not: which letters are members is
+       not known, and the registers depend on it. */
+    parsed = sig_parse("v@:{dd}", &error);
+    check(parsed != NULL && parsed->count == 3 && parsed->args[2].size == 16 && !parsed->callable,
+          "v@:{dd}", "a struct without a name is callable");
+    sig_parsed_free(parsed);
+    parsed = sig_parse("v@:{if}", &error);
+    check(parsed != NULL && parsed->args[2].size == 8 && !parsed->callable, "v@:{if}",
+          "a struct without a name and with a float is callable");
+    sig_parsed_free(parsed);
+    parsed = sig_parse("v@:{qi}", &error);
+    check(parsed != NULL && parsed->args[2].size == 16 && parsed->callable, "v@:{qi}",
+          "a struct of integers without a name is not callable");
+    sig_parsed_free(parsed);
+    parsed = sig_parse("{dd}@:", &error);
+    check(parsed != NULL && parsed->ret.size == 16 && !parsed->callable,
+          "{dd}@:", "a result struct without a name is callable");
+    sig_parsed_free(parsed);
     check_status("100000 unions behind a pointer", repeated("v@:^", "(", 100000, ""),
                  SIG_SIZE_MALFORMED);
     check_status("100000 block brackets", repeated("v@:@?", "<", 100000, ""), SIG_SIZE_MALFORMED);

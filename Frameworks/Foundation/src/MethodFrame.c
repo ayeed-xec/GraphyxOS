@@ -19,10 +19,12 @@ static void clear_place(struct frame_place *place)
     place->slot = FRAME_SLOT_NONE;
 }
 
-static void add_piece(struct frame_place *place, size_t offset, size_t value_offset, size_t size)
+static void add_piece(struct frame_place *place, size_t offset, size_t value_offset, size_t size,
+                      bool vector)
 {
     struct frame_piece *const piece = &place->pieces[place->piece_count++];
 
+    piece->vector = vector;
     piece->offset = (unsigned short)offset;
     piece->value_offset = (unsigned char)value_offset;
     piece->size = (unsigned char)size;
@@ -39,6 +41,43 @@ void frame_value_scalar(struct frame_value *value, size_t size, size_t alignment
         value->scalars[0].size = (unsigned char)size;
         value->scalars[0].kind = (unsigned char)kind;
     }
+}
+
+void frame_write_pieces(unsigned char *block, const struct frame_place *place, const void *source)
+{
+    for (unsigned i = 0; i < place->piece_count; i++) {
+        const struct frame_piece *const piece = &place->pieces[i];
+
+        if (piece->vector && piece->size < 16)
+            memset(block + piece->offset, 0, 16);
+        memcpy(block + piece->offset, (const unsigned char *)source + piece->value_offset,
+               piece->size);
+    }
+}
+
+void frame_read_pieces(const unsigned char *block, const struct frame_place *place,
+                       void *destination)
+{
+    for (unsigned i = 0; i < place->piece_count; i++) {
+        const struct frame_piece *const piece = &place->pieces[i];
+
+        memcpy((unsigned char *)destination + piece->value_offset, block + piece->offset,
+               piece->size);
+    }
+}
+
+/* Takes `size` bytes of the stack at `alignment` and gives where they begin. Past
+   FRAME_MOST_STACK nothing is taken, so no sum of sizes that a type string names can wrap. */
+static size_t take_stack(struct frame_state *state, size_t size, size_t alignment)
+{
+    size_t const at = align_up(state->stack, alignment);
+
+    if (size > FRAME_MOST_STACK || at > FRAME_MOST_STACK - size) {
+        state->too_long = true;
+        return 0;
+    }
+    state->stack = at + size;
+    return at;
 }
 
 size_t frame_length(const struct frame_rules *rules, const struct frame_state *state)
@@ -82,11 +121,11 @@ static unsigned arm64_float_members(const struct frame_value *value)
 static void arm64_on_stack(struct frame_state *state, size_t size, size_t alignment,
                            struct frame_place *place)
 {
-    state->stack = align_up(state->stack, alignment > 16 ? 16 : alignment);
+    size_t const at = take_stack(state, size, alignment > 16 ? 16 : alignment);
+
     place->slot = FRAME_SLOT_STACK;
-    place->offset = (long)(ARM64_STACK_BASE + state->stack);
+    place->offset = (long)(ARM64_STACK_BASE + at);
     place->size = (long)size;
-    state->stack += size;
 }
 
 static void arm64_argument(struct frame_state *state, const struct frame_value *value,
@@ -112,7 +151,7 @@ static void arm64_argument(struct frame_state *state, const struct frame_value *
             place->adjust = value->aggregate ? 0 : (long)value->size - 16;
             for (unsigned i = 0; i < members; i++)
                 add_piece(place, ARM64_VECTOR_BASE + 16 * (state->vector + i),
-                          value->scalars[i].offset, value->scalars[i].size);
+                          value->scalars[i].offset, value->scalars[i].size, true);
             state->vector += members;
         }
         else {
@@ -122,8 +161,9 @@ static void arm64_argument(struct frame_state *state, const struct frame_value *
         }
         return;
     }
-    if (value->aggregate && value->size > 16) {
-        /* The caller makes a copy and passes its address. */
+    if (value->size > 16) {
+        /* The caller makes a copy and passes its address. No scalar is this large, so this is
+           an aggregate whatever the value says, and no size it names reaches the stack. */
         place->indirect = true;
         place->size = 8;
         if (state->general < ARM64_GENERAL) {
@@ -132,10 +172,8 @@ static void arm64_argument(struct frame_state *state, const struct frame_value *
             state->general++;
         }
         else {
-            state->stack = align_up(state->stack, 8);
             place->slot = FRAME_SLOT_STACK;
-            place->offset = (long)(ARM64_STACK_BASE + state->stack);
-            state->stack += 8;
+            place->offset = (long)(ARM64_STACK_BASE + take_stack(state, 8, 8));
         }
         return;
     }
@@ -151,7 +189,7 @@ static void arm64_argument(struct frame_state *state, const struct frame_value *
             place->offset = 8 * (long)first;
             place->size = 8 * (long)registers;
             place->adjust = (long)value->size - place->size;
-            add_piece(place, 8 * first, 0, value->size);
+            add_piece(place, 8 * first, 0, value->size, false);
             state->general = first + registers;
         }
         else {
@@ -190,10 +228,10 @@ static void arm64_begin(struct frame_state *state, const struct frame_value *res
         place->adjust = result->aggregate ? 0 : (long)result->size - 16;
         for (unsigned i = 0; i < members; i++)
             add_piece(place, ARM64_RESULT_VECTOR_BASE + 16 * i, result->scalars[i].offset,
-                      result->scalars[i].size);
+                      result->scalars[i].size, true);
         return;
     }
-    if (result->aggregate && result->size > 16) {
+    if (result->size > 16) {
         /* Written where x8 says; no argument register is taken. */
         place->indirect = true;
         return;
@@ -206,12 +244,13 @@ static void arm64_begin(struct frame_state *state, const struct frame_value *res
         place->size = result->size > 8 ? 16 : 8;
         place->adjust = (long)result->size - place->size;
     }
-    add_piece(place, 0, 0, result->size);
+    add_piece(place, 0, 0, result->size, false);
 }
 
 const struct frame_rules frame_rules_arm64 = {
     .register_bytes = 208,
     .stack_base = ARM64_STACK_BASE,
+    .handler_result = 224,
     .result_address = ARM64_RESULT_ADDRESS,
     .vector_count = SIZE_MAX,
     .begin = arm64_begin,
@@ -254,8 +293,10 @@ static void x86_64_classify(const struct frame_value *value, enum x86_64_class c
         return;
     if (value->count >= 1 && value->scalars[0].kind == FRAME_SCALAR_X87) {
         /* long double, and _Complex long double as a result; as arguments both are in
-           memory. An aggregate of exactly these is classed as they are. */
-        bool all = value->count <= 2 && value->size == (size_t)value->count * 16;
+           memory. A struct of one long double is classed as the long double; a struct of two
+           is more than two eightbytes without being a vector, so it is in memory. */
+        bool all =
+            value->count <= (value->aggregate ? 1 : 2) && value->size == (size_t)value->count * 16;
         for (unsigned i = 0; all && i < value->count; i++)
             all = value->scalars[i].kind == FRAME_SCALAR_X87;
         classes[0] = all ? X86_64_X87 : X86_64_MEMORY;
@@ -293,12 +334,13 @@ static void x86_64_classify(const struct frame_value *value, enum x86_64_class c
 static void x86_64_on_stack(struct frame_state *state, size_t size, size_t alignment,
                             struct frame_place *place)
 {
-    state->stack = align_up(state->stack, alignment > 8 ? 16 : 8);
+    size_t const words = size > FRAME_MOST_STACK ? size : align_up(size, 8);
+    size_t const at = take_stack(state, words, alignment > 8 ? 16 : 8);
+
     place->slot = FRAME_SLOT_STACK;
-    place->offset = (long)(X86_64_STACK_BASE + state->stack);
-    place->size = (long)align_up(size, 8);
+    place->offset = (long)(X86_64_STACK_BASE + at);
+    place->size = (long)words;
     place->adjust = (long)size - place->size;
-    state->stack += align_up(size, 8);
 }
 
 static void x86_64_argument(struct frame_state *state, const struct frame_value *value,
@@ -334,7 +376,7 @@ static void x86_64_argument(struct frame_state *state, const struct frame_value 
             place->offset = (long)offset;
         }
         place->size += classes[part] == X86_64_INTEGER ? 8 : 16;
-        add_piece(place, offset, 8 * part, size);
+        add_piece(place, offset, 8 * part, size, classes[part] == X86_64_SSE);
     }
     place->adjust = (long)value->size - place->size;
 }
@@ -361,7 +403,7 @@ static void x86_64_begin(struct frame_state *state, const struct frame_value *re
         place->size = (long)result->size;
         place->x87 = result->count == 2 ? 3 : 1;
         for (unsigned i = 0; i < result->count; i++)
-            add_piece(place, X86_64_RESULT_X87_BASE + 16 * i, 16 * i, 16);
+            add_piece(place, X86_64_RESULT_X87_BASE + 16 * i, 16 * i, 16, false);
         return;
     }
     for (unsigned part = 0; part < 2 && classes[part] != X86_64_NONE; part++) {
@@ -377,7 +419,7 @@ static void x86_64_begin(struct frame_state *state, const struct frame_value *re
             place->offset = classes[0] == X86_64_INTEGER ? 0 : X86_64_VECTOR_BASE;
         }
         place->size += classes[part] == X86_64_INTEGER ? 8 : 16;
-        add_piece(place, offset, 8 * part, size);
+        add_piece(place, offset, 8 * part, size, classes[part] == X86_64_SSE);
     }
     place->adjust = (long)result->size - place->size;
 }
@@ -385,6 +427,7 @@ static void x86_64_begin(struct frame_state *state, const struct frame_value *re
 const struct frame_rules frame_rules_x86_64 = {
     .register_bytes = 192,
     .stack_base = X86_64_STACK_BASE,
+    .handler_result = 192,
     .result_address = 0,
     .vector_count = X86_64_VECTOR_COUNT,
     .begin = x86_64_begin,
