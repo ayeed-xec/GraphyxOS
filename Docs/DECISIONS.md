@@ -8192,7 +8192,8 @@ not say.
 
 ### ADR-691 — Security's legacy types come from CDSA, not from the NSS header
 
-**Proposed.** Built with this change; the owner has not decided yet.
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
 
 *Context.* `SecCertificate.h` and `SecPolicy.h` name CSSM types. Four of them were defined through
 `SecAsn1Types.h`, a header from NSS that is not in the tree (ADR-17).
@@ -8204,7 +8205,8 @@ a pointer, an algorithm with its parameters, a key with its algorithm. No NSS he
 
 ### ADR-692 — Security has the C implementation on macOS too
 
-**Proposed.** Built with this change; the owner has not decided yet.
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
 
 *Context.* The published project has two bodies: C files for iOS and the daemons, and the C++ of the old keychain
 for the macOS framework, which stands on CDSA and securityd. ADR-525 already chose the modern keys.
@@ -8220,7 +8222,8 @@ out of it, and is absent until then. `Manifests/Security/missing.txt` lists ever
 
 ### ADR-693 — The setters of a policy check everything before they change anything
 
-**Proposed.** Built with this change; the owner has not decided yet.
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
 
 *Context.* In the published source a pin that cannot be read was left out, so a list of only such pins pinned
 nothing. A client policy turned into a server one kept the rules of a client.
@@ -8230,11 +8233,13 @@ the policy again. An unreadable pin stays as a pin that no key matches, and `Sec
 it. `SecPolicySetOptionsValue`, which can take the check of dates away, is absent.
 
 *Consequences.* We refuse more than macOS. Of the policies, the six of the spec can be made; every other
-identifier gives NULL.
+identifier gives NULL. [Security.md](spec/Security.md#what-s2-refuses-and-macos-accepts) lists each case with
+its reason. No program of the census calls one of these setters.
 
 ### ADR-694 — The headers of Security declare only what is built
 
-**Proposed.** Built with this change; the owner has not decided yet.
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
 
 *Context.* ADR-520 says that a function that is not built is absent from the headers as well.
 
@@ -8247,7 +8252,8 @@ there.
 
 ### ADR-695 — libDER hands over the public key info without its tag
 
-**Proposed.** Built with this change; the owner has not decided yet.
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
 
 *Context.* The libDER of 2018 (ADR-521) fills `subjectPubKey` with the tag and the length of the sequence. The
 Security release we build reads it without them. The first run of the framework showed it: no certificate could
@@ -8259,6 +8265,22 @@ that `SecCertificate.c` reads were compared with the calls and agree.
 *Consequences.* `check.c` of libDER had the old form written down as right and is corrected. A difference of this
 kind shows only when both parts run together, so the test program in the userland image compares each answer
 with the line recorded on macOS.
+
+### ADR-696 — The faults that fuzzing finds in the certificate code are corrected
+
+**Accepted** as the execution of ADR-520 to ADR-527.
+
+*Context.* `Tests/host/Security` builds the framework's sources on a Linux host and gives changed certificates
+to every function that reads one. It found four faults in the published code. A caller that does not ask for
+the unused bits made `DERParseBitString` write to address 0, which a certificate with a component attribute
+reaches. A marker extension that does not decode was compared with what an earlier call had left on the stack,
+and could pass for the marker. A text in a marker that is not UTF-8 ended the program. Damaged names and
+repeated extensions lost memory.
+
+*Decision.* Each is corrected by a patch (libDER 0007, Security 0012 and 0013), not copied. The suite runs with
+ASan and UBSan and again with MSan: only MSan sees a value that was never set.
+
+*Consequences.* A damaged certificate that ends a program on macOS gives an answer here.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 

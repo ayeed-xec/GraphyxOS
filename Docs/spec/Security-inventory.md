@@ -166,8 +166,15 @@ A setter that would have no effect at all is absent. One that works for some val
 | `SecPolicySetProperties` 661 | Applies the good properties and returns `errSecParam` for a bad one; stores an EAP name given as a string. Changing an SSL client policy into a server one replaces the key usages only, so the server's rules for key size, hashes, dates and CT stay missing | Checks everything first and changes nothing on an error; a string becomes an array; a change between client and server builds the options again |
 | `SecPolicySetSSLHostname` 1814 | Returns true for a value that is no string | False for anything but a non-empty string, and nothing changes |
 | `SecPolicySetATSPinning` 1842 | Returns true whatever the dictionary holds, if the policy has a host name | False if a pin that applies to the host is malformed, and nothing changes |
-| `SecPolicySetSHA256Pins` 1692 | Returns nothing and stores any array | Has no way to report an error: a bad value is kept, so that trustd refuses the request. It is never dropped |
+| `SecPolicySetSHA256Pins` 1692 | Returns nothing and stores any array; NULL takes the pins away | As published. It has no way to report an error: a bad value is kept, so that trustd refuses the request. It is never dropped |
+| `SecPolicySetName` 593 | Stores the name of the policy | As published. The name is shown and sent, and no check reads it |
 | `SecPolicySetOptionsValue` 650 | Stores anything; removes the check of dates on request | Absent |
+
+| Function (`SecCertificate.c`) | Ours |
+|---|---|
+| `SecCertificateSetKeychainItem` | As published: keeps an object beside the certificate, which `SecCertificateCopyKeychainItem` gives back. Nothing else reads it |
+
+These are all functions that change an object in the fifteen files S2 builds.
 
 ## Compiled-in certificates, keys and hashes
 
@@ -188,6 +195,20 @@ trustd and every library linked into them**.
 | Test private key and certificate | S `so_01_serverencryption.c` 20, 34 | the test itself | file not built |
 | Hashes of seven roots limited by date, and one for tests | T `SecPolicyServer.c` about 3470 to 3503 | `SecPVCCheckIssuerDateConstraints` | **kept**: can only refuse |
 | Issuer and nine serial numbers of false certificates | T `SecPolicyServer.c` 1000 to 1026 | `SecPolicyCheckBlackListedLeaf` | **kept**: can only refuse |
+
+**S2, every file it builds.** The fifteen files of `Manifests/Security/manifest.toml`, after the patches, were
+searched for tables of seven or more numbers, for long hexadecimal and base64 strings and for PEM text:
+
+| Found | What it is |
+|---|---|
+| `SecCertificate.c`, `isAppleExtensionOID`: five tables of 8 bytes | the start of Apple's object identifiers for extensions |
+| `SecCertificate.c`, `cccArc`, `rcsArc`, `mdlPolicy`, `qiPolicy`, `qiRSID` | object identifiers |
+| `SecCertificate.c`, `mdays` | days before each month |
+| `SecBase64.c` | the base64 alphabet |
+| the other twelve files | nothing |
+
+No certificate, key or hash is left. The built framework holds no bytes that begin an X.509 certificate;
+`Tests/images/userland/security.c` looks for them at every boot. libDER has object identifiers only.
 
 The users of the six roots, all of which lose them:
 
