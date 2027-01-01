@@ -1111,3 +1111,17 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
   far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
 - State: open
+
+### R282 system/version: what macOS says its version is
+- Needed by: ADR-841. `SystemVersionCompat.plist` is not in our images, because public sources
+  disagree on its version (`10.16` in Apple's `compat(5)`, `16.0` in reports from the macOS 26
+  beta), and `iOSSupportVersion` is not in `SystemVersion.plist`, because no source here has it.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/system/version`
+- Asks: `file` (the keys of `SystemVersion.plist` and `SystemVersionCompat.plist`); `sysctl`
+  (`kern.osproductversion`, `kern.osproductversioncompat`, `kern.osversion`,
+  `kern.osreleasetype`, `kern.iossupportversion`, `kern.osrelease`); `compat-file` and
+  `compat-sysctl` (the same, as a program sees them that has `SYSTEM_VERSION_COMPAT=1`).
+- Run: `Tests/probes/run.sh system/version`. Most wanted on macOS 26.5. It only reads; Apple's
+  copyright line and the build's identifier are reported as present and not copied.
+- State: open
