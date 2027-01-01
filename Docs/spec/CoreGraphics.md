@@ -47,7 +47,7 @@ Apple source that is not published under an open licence, or from the old deskto
 | I3 | `Docs/spec/census/firefox-seed.md`: what Firefox calls |
 | M1 | `Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`: what the libraries on a Mac with macOS 26.5 say of themselves |
 | M2 | `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`: the probes R300 to R312 and R318 (`Tests/probes/REQUESTS.md`) on a Mac15,6 (Apple M3 Pro) with macOS 26.3 (25D125), built with the SDK 26.5 (25F70). Cited with probe and check. Its x86_64 lines ran under Rosetta on the same Mac |
-| O- | open: R309, `coregraphics/clip`, which has no lines yet |
+| O- | open: R309, `coregraphics/clip`, and R313, `coregraphics/hairline`, which have no lines yet |
 
 ## What Apple ships
 
@@ -490,8 +490,8 @@ matched by geometry: the cuts that macOS makes in them are not all known.
     - `CGContextClearRect` with a rectangle off the pixel sides multiplies an edge pixel by 1 -
       coverage (`clear`).
 
-    Of the 86 cases of `fill` that print bytes, 78 are the same in ours, and 8 differ by one step
-    in some pixels.
+    What differs in ours is steps of 1 of 255 in 62 bytes; the host suite `coregraphics_measured`
+    lists every line.
 63. `CGContextClearRect` sets the pixels to transparent black whatever the clip colour and
     blend mode are, inside the clip. (D1)
 
@@ -524,10 +524,17 @@ matched by geometry: the cuts that macOS makes in them are not all known.
     - Filling the path of `CGContextReplacePathWithStrokedPath` paints what the stroke would, in
       every case asked but a diagonal of width 0.5 (`replace`).
 
-    **Open:** strokes up to 1 pixel wide are painted another way than by filling their outline. A
-    diagonal of width 0.5 differs in 47 pixels by up to 25 (`replace`), and without anti-aliasing
-    a line of width 1 on a pixel side paints one row, not two (`line`). The rule is being worked
-    out.
+    **Strokes at most 1 pixel wide** are painted another way than by filling their outline: caps
+    and joins have no effect (`coregraphics/gstate:save`, `line-cap-by-stroke-sum`), and a width of
+    0 paints nothing (`line`). The rule that we use (`src/raster/thin.h`) paints each line as a
+    parallelogram 1 pixel wide, cut along the axis that it runs less along, and adds up the lines of
+    a subpath to at most 255. Without anti-aliasing a line paints one pixel for each column, or
+    row if it is steeper (`line`). At a width of 1 it gives every measured line but for steps of 1 in
+    sloped ones, and but for a circle, where up to 39 of 255 differ where its lines turn from flat
+    to steep (`curve`). Narrower strokes are the same pixels times the width; on a slope only one
+    line shows that, `diagonal-w0.5` of `replace`, where 47 pixels differ from the filled outline
+    by up to 25 on macOS and 44 by up to 24 in ours. Pending-probe `coregraphics/hairline` (R313):
+    slopes below a width of 1, widths just above 1, and corners.
 
     Ours also differs from macOS where a curve has a cusp or a loop (`curve`): the rule by which
     macOS cuts such curves is not known.
@@ -700,7 +707,8 @@ What is marked pending-probe above, or open, and what it waits for:
 
 1. `coregraphics/clip` (claim 68): a run of the corrected probe. It decides whether our clip rule
    (ADR-896) is macOS's.
-2. Strokes up to 1 pixel wide (claim 65): the lines are there, the rule is not.
+2. `coregraphics/hairline` (claim 65): strokes narrower than 1 pixel on a slope, their corners, and
+   where macOS cuts curves with a cusp or a loop.
 3. Conversions to and from CMYK (claim 44): the probe ended with a signal. They belong to phase 6.
 4. The filter that enlarges images (claim 75) and images on a provider that only reads at a
    position (claim 77): a changed probe, before phase 5.

@@ -214,6 +214,13 @@ A rectangle along the axes that is alone in its shape does not go through edges,
 rule on macOS: its sides go to the nearest 1/256 pixel and the byte is the area in 255ths,
 rounded down.
 
+### Thin strokes
+
+A stroke at most one pixel wide, which most lines of an interface are, goes another way
+(`src/raster/thin.c`): each line is a parallelogram one pixel wide, evaluated a column or a row at
+a time, without the stroker. That is macOS's own rule as far as it is measured (claim 65 of the
+spec).
+
 ### Clip
 
 A clip is a box and, when it is more than a box on pixel edges, a list of rows, each a list
@@ -335,11 +342,15 @@ STATUS.md with the machine they were measured on.
 - **Engine suites** (`Tests/host/coregraphics_path`, `_raster`, `_blend`, `_color`): expected values from the documentation's rules and from the standards
   (a transfer function's value from S3's formula, a blend from S1's), never from the code
   under test.
+- **Against macOS** (`Tests/host/coregraphics_measured`): the Mac probes built with our sources,
+  and every line compared with what the Mac printed, byte for byte. `differences.txt` names each
+  line that differs, with its bound and the reason; a difference that grows, and one that is gone,
+  fail the suite.
 - **Reference comparison.** `Tests/host/coregraphics_raster` holds a second rasteriser that
   is slow and obviously right: for each pixel it clips the polygon to the pixel's square and
   takes the area, in doubles, and for overlapping edges it counts winding on a 64 by 64 grid.
   Random paths, rectangles at every 1/256 position, circles and stars must agree with it to
-  the last bit where the method is exact and within 1/255 elsewhere. The blend suite does the
+  the last bit where that reference is exact and within 1/255 elsewhere. The blend suite does the
   same against the formulas in doubles.
 - **Headers** (`Tests/host/coregraphics_headers`): each header alone and all together as C, C++ and
   Objective-C, layouts, and the declared names against the list of exports.

@@ -11029,6 +11029,11 @@ it or records it as a path. The sides of a curve are cubics, as in macOS's own s
 curve, and with summed coverage (ADR-894) each overlap shows as a darker pixel. One outline
 overlaps itself only on the inner side of sharp corners.
 
+*Strokes at most one pixel wide* do not take this way: macOS paints each line by itself
+(`coregraphics/stroke:line`), and so does `src/raster/thin.c`. It is also three times as fast for
+the lines that most interfaces consist of. The rule is measured at a width of 1; below it, on a
+slope, one line supports it, and `coregraphics/hairline` (R313) asks for more.
+
 ### ADR-898 — Colour is converted by our own engine, from published numbers
 
 **Accepted (2027-01-01).** `src/color` converts between colour spaces through CIE XYZ at D50 as
