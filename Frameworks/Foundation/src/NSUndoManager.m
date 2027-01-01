@@ -39,6 +39,7 @@ NSString *const NSUndoManagerGroupIsDiscardableKey = @"NSUndoManagerGroupIsDisca
 enum { ENTRY_GROUP, ENTRY_SELECTOR, ENTRY_INVOCATION, ENTRY_HANDLER };
 
 /* One member of a stack: a group, or an action of one of the three kinds. */
+__attribute__((visibility("hidden")))
 @interface _NSUndoManagerEntry : NSObject {
   @public
     unsigned char _kind;
