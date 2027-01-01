@@ -3,10 +3,13 @@
 
 # Spec: Security.framework
 
-**Status: design, nothing built.** `Manifests/Security/manifest.toml` says `incomplete` with
-`sources = []`. This page says what macOS does, what the published source needs, and in which order
-it can be built. The decisions are ADR-520 to ADR-527, and ADR-640 to ADR-648 for the cryptography. On
-2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522; the others are proposed.
+**Status: S1 is built, S2 in part.** The framework has certificates, six policies, random bytes and the error
+call ([exports](../../Manifests/Security/exports.txt), [missing](../../Manifests/Security/missing.txt)). S2
+still lacks the error and certificate texts, `SecCertificateCopyValues`, its inventory and its fuzzing. This
+page says what macOS does, what the published source needs, and in which order it can be built. The
+decisions are ADR-520 to ADR-527, ADR-690 to ADR-695, and ADR-640 to ADR-648 for the cryptography. On
+2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522, and on 2027-01-01 the rest of ADR-520 to
+ADR-527.
 
 Certificate parsing and trust come first. The keychain comes later and gets its own design.
 
