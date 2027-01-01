@@ -730,8 +730,12 @@ fn compile_edges(
 /// relative to `build/<target>/`. Each output lies under `<name>/gen/`. A file
 /// an argument names as `$tree/<path>` is an input of the step, so an edit to
 /// it runs the step again; so is everything below a directory named that way
-/// (`tree_inputs`). `-I$tree/<dir>` is a search path, not such an argument: it
-/// may name a tree of thousands of files of which the step reads a few.
+/// (`tree_inputs`). The same holds for a directory of the component's own
+/// sources, named in `inputs` or as `$src/<path>`: without the listing a file
+/// added below it changed no date the step looked at, and a reused build
+/// directory kept the old set. `-I$tree/<dir>` is a search path, not such an
+/// argument: it may name a tree of thousands of files of which the step reads
+/// a few.
 fn generate_edges(
     root: &Path,
     m: &Manifest,
@@ -768,6 +772,30 @@ fn generate_edges(
         let own = g.tool == "forge";
         let mut implicit: Vec<String> = Vec::new();
         let mut reads_dir = false;
+        // The directory itself is named already where it is an input.
+        let own_dirs = g
+            .inputs
+            .iter()
+            .filter(|i| !i.starts_with("gen:"))
+            .map(|i| (i.as_str(), true))
+            .chain(
+                g.argv
+                    .iter()
+                    .filter_map(|w| w.strip_prefix("$src/"))
+                    .map(|path| (path, false)),
+            );
+        for (path, named) in own_dirs {
+            let path = path.trim_end_matches('/');
+            if !root.join(src_dir).join(path).is_dir() {
+                continue;
+            }
+            reads_dir = true;
+            for input in tree_inputs(&root.join(src_dir), path)? {
+                if !(named && input == path) {
+                    implicit.push(esc(&format!("{src}/{input}"))?);
+                }
+            }
+        }
         for word in &g.argv {
             if let Some(path) = word.strip_prefix("$tree/") {
                 let path = path.trim_end_matches('/');
@@ -2296,8 +2324,11 @@ mod tests {
         fs::remove_dir_all(&tree).ok();
         for line in [
             "rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n",
-            "build hdrs/gen/sys/g.h: generate ../../Libraries/hdrs/make.sh\n  \
-             argv = sh ../../Libraries/hdrs/make.sh ../../Libraries/hdrs/bsd hdrs/gen/sys/g.h\n",
+            "build hdrs/gen/sys/g.h: generate ../../Libraries/hdrs/make.sh | \
+             ../../Libraries/hdrs/bsd ../../Libraries/hdrs/bsd/sys \
+             ../../Libraries/hdrs/bsd/sys/a.h\n  \
+             argv = sh ../../Libraries/hdrs/make.sh ../../Libraries/hdrs/bsd hdrs/gen/sys/g.h\n  \
+             restat = 1\n",
             "build hdrs/unifdef/usr/include/sys/a.h: unifdef ../../Libraries/hdrs/bsd/sys/a.h\n  \
              flags = -UKERNEL -DA=1\n\
              build sysroot/hdrs/usr/include/sys/a.h: stage hdrs/unifdef/usr/include/sys/a.h\n",
@@ -2431,6 +2462,36 @@ mod tests {
              ../../Tests/plists/sub/empty $forge\n  \
              argv = $forge stage ../../Tests/plists hdrs/gen/plists\n  restat = 1\n",
             "build hdrs/gen/d.h: generate \n  argv = mig -I../../Tests/plists hdrs/gen/d.h\n",
+        ] {
+            assert!(ninja.contains(line), "missing {line:?} in {ninja}");
+        }
+    }
+
+    /// A directory of the component's own sources, named as an input or as
+    /// `$src/<dir>`, is an input with everything below it as well: a file added
+    /// two levels down changes no date the step would otherwise look at.
+    #[test]
+    fn a_source_directory_is_an_input_with_everything_below_it() {
+        let (tree, manifests) = install_fixture(
+            "gensrcdir",
+            "* - usr/include/b.h include/b.h\n",
+            "[[generate]]\noutputs = [\"staged\"]\ninputs = [\"bsd\"]\ntool = \"forge\"\n\
+             argv = [\"stage\", \"$in\", \"$out\"]\n\
+             [[generate]]\noutputs = [\"e.h\"]\n\
+             argv = [\"sh\", \"$src/include\", \"-I$src/bsd\", \"$out\"]\n",
+        );
+        let ninja = emit_fixture(&tree, &manifests, "x86_64-graphyx");
+        fs::remove_dir_all(&tree).ok();
+        let ninja = ninja.unwrap().text;
+        for line in [
+            "build hdrs/gen/staged: generate ../../Libraries/hdrs/bsd | \
+             ../../Libraries/hdrs/bsd/sys ../../Libraries/hdrs/bsd/sys/a.h $forge\n  \
+             argv = $forge stage ../../Libraries/hdrs/bsd hdrs/gen/staged\n  restat = 1\n",
+            "build hdrs/gen/e.h: generate  | ../../Libraries/hdrs/include \
+             ../../Libraries/hdrs/include/b.h ../../Libraries/hdrs/include/os \
+             ../../Libraries/hdrs/include/os/c.h\n  \
+             argv = sh ../../Libraries/hdrs/include -I../../Libraries/hdrs/bsd hdrs/gen/e.h\n  \
+             restat = 1\n",
         ] {
             assert!(ninja.contains(line), "missing {line:?} in {ninja}");
         }
