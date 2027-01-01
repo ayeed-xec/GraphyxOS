@@ -10454,3 +10454,61 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-860 — tmpfs: the limit of a volume is a limit of kernel memory
+
+**Accepted (2027-01-01).** The byte limit of a tmpfs volume (`-s`, by default half of the memory of
+the machine) bounds what the volume takes from the kernel: the pages of its files, what keeps track
+of them, and the kernel's own address space. ADR-200 charged a page when it was first written; this
+decision says what else is charged, where the contents are, and when the charge is taken.
+
+- *Where the contents are.* A page that leaves the page cache goes to the chunk of its file, 64
+  pages with one object of the VM system for their contents. The object is anonymous, pageable
+  memory in no address space, made as `shm_open` makes its memory in `bsd/kern/posix_shm.c`
+  (`mach_make_memory_entry_64` without a map). The kernel maps the part that it copies, for as long
+  as the copy takes, so a volume holds no part of the kernel's map whatever its size and however
+  its files are laid out. A part is at most the pages of one chunk.
+- *What a chunk costs.* A chunk is charged `TMPFS_CHUNK_COST`, 1024 bytes, on top of its pages: the
+  chunk, and the object, port and pager that the VM system keeps for it. A file of pages far apart
+  pays for each chunk it starts, and a file in one piece pays a quarter of a page for every 64.
+- *Memory goes when the charge goes.* An object gives its memory back only as a whole. When a file
+  gives up some of the stored pages of a chunk, the pages that stay move to a new object and the
+  old one is freed. If the kernel has no memory for that, the pages that went stay charged as
+  *spent* until the object can go, so the volume is never charged less than it holds.
+- *A range is charged as a whole.* `write(2)`, `F_PREALLOCATE` with `F_ALLOCATEALL` and the
+  resource fork count what a range still needs, take it from the volume in one step, and change
+  nothing when it does not fit. A call that fails with ENOSPC leaves the file, its holes and the
+  free space as they were.
+- *The page cache has no page that is not charged.* `write(2)` charges before it copies. The pager
+  charges a page of a hole before it gives it out, for any mapping, and a full volume refuses the
+  page: the program gets SIGBUS, as on a full disk with no block left. xnu does not tell a file
+  system when a page that was read is first written, so the time to charge is when the page
+  arrives. Pageout stores a page that is charged, and asks the volume like any writer for one that
+  is not; it never passes the limit.
+- *A hole is punched in the store and then in the cache, twice.* After the first step the pager
+  sees a hole, and the second drops what the cache had. Until then the cache could still store
+  pages of before: the third step takes that back, and the fourth drops the pages whose charge
+  went with it.
+
+The write and read paths through the page cache do not touch the store, and are as before; a write
+takes its charge with one atomic step for the range where it took one for each page.
+`Tests/host/tmpfs_core` holds the store to this against a model, with a host that runs out of
+memory at each step: the charge equals what the chunks hold, no object has memory that is not
+charged, and nothing is mapped between two calls. `Tests/images/userland/tmpfs.c` checks on both
+architectures that a file of a thousand pages far apart, all out of the cache, leaves the kernel's
+map as it was, and that a hole larger than the volume cannot be filled through mappings.
+
+*Alternatives.* Charging 64 pages for a chunk with one page would make the old layout honest and
+sparse files 64 times as expensive. One large object for the volume, with a table of free runs,
+needs fewer objects, but a part of an object can only be released by advice that the VM system may
+decline for a page it is busy with, so the charge could not follow the memory. One object for each
+file cannot grow, and the compressor's table for it is sized for the whole file. A page of a hole
+could be lent without a charge to a file that no mapping may write to, and taken back when such a
+mapping is made: reading a hole would then never fail, but `VNOP_MMAP` runs with the address space
+of the caller locked and cannot wait for pages, and xnu does not pass its error on either. Linux
+charges at page-in as well.
+
+*Open.* A write that fails part way for another reason than space (EFAULT) keeps the charge of the
+pages it had set aside below the end of the file; they read as zeros and are data for `SEEK_DATA`.
+A page that is wired stays in the cache when a hole is punched over it. It is charged again if it
+is ever stored, and pageout fails for it while the volume is full.
