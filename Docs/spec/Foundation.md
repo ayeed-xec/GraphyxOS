@@ -729,6 +729,9 @@ QuartzCore and Swift need first.
 4. URLs, files and bundles (F4): `NSURL`, `NSURLComponents`, `NSURLQueryItem`, `NSFileManager`,
    `NSFileHandle`, `NSDirectoryEnumerator`, `NSBundle`, `NSPropertyListSerialization`,
    `NSJSONSerialization`, the streams, and the file methods of the collections.
+   Then, before step 5, `NSAttributedString` and `NSMutableAttributedString` (F3) without the
+   formatters: string drawing in AppKit and CoreText's bridge to `CFAttributedString` wait for
+   them.
 5. Operations and the other collections (F6): `NSOperation` and its queue, `NSHashTable`,
    `NSMapTable`, `NSPointerArray`, `NSPointerFunctions`, `NSCache`, `NSProgress`, `NSPipe`,
    `NSTask`.
@@ -736,7 +739,7 @@ QuartzCore and Swift need first.
 7. `NSUserDefaults` (F8), and Foundation's side of CFNetwork: the plain link to it and the
    re-export of its names one by one, so that a program built with `-framework Foundation`
    binds `NSURLSession` (ADR-530).
-8. Text and formatting (F3): `NSAttributedString`, `NSRegularExpression`, the formatters,
+8. Text and formatting (F3): `NSRegularExpression`, the formatters,
    measurements and units, `NSSortDescriptor`, text checking, linguistic tagging, morphology.
 9. Predicates and expressions (F7), and the predicate methods of the collections.
 10. XML, metadata and file coordination (F4, F8).
