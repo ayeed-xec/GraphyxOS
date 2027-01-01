@@ -297,6 +297,25 @@ As in ADR-214: every count and size is held to the block or the tree that it is 
 recursion follows the disk; the depth of a tree is at most 16. The names of a directory that share
 a hash are at most what fits in the tree, and are searched in it, not collected.
 
+The work of an open is held to the container as well: a walk reads no more nodes than its tree
+counts, the objects of a checkpoint are no more than its data area, and the node limits of the free
+queues are at least what the size of the container gives. A name from the disk has no `/` and no
+NUL, and the parent of a directory is another directory.
+
+### Looked at, and left as it is
+
+- **An inode whose attributes do not parse cannot be removed.** Only damage makes one; putting it
+  right is the work of `fsck_apfs`.
+- **The old form of `readdir` cuts a name at 255 bytes.** Its record has no room for more, and only
+  the call from before 64-bit inode numbers uses it.
+- **An error after a change has begun stops the container** (ADR-217). It says so once in the log
+  and every change gives `EROFS` from then on. The mount is not marked read-only under files that
+  are open for writing.
+- **Blocks that a transaction frees may be given back when it ends.** The next transaction is the
+  first that can use them, and the checkpoint that is then on the disk no longer refers to them.
+- **Two things stay refused** until something measures them (probes.md, section P): an LZFSE block
+  with the header `bvx1`, and a name with more than 32 combining marks in a row.
+
 ## 12. The tools
 
 `newfs_apfs` and `fsck_apfs` are in `Commands/apfs_cmds`, with their back end for devices and image
