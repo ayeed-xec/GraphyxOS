@@ -58,7 +58,7 @@
      USBLog(5, "%s[%p]::GetStringDescriptor Got string descriptor %d, length %d, got %d", getName(), this,
 --- /dev/null
 +++ b/IOUSBFamily/Headers/USBDescriptorCheck.h
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,68 @@
 +/* SPDX-License-Identifier: BSD-2-Clause */
 +/* Copyright (c) 2026 The GRAPHYX Authors */
 +
@@ -77,6 +77,8 @@
 +		case 4:		return 9;	/* interface */
 +		case 5:		return 7;	/* endpoint */
 +		case 11:	return 8;	/* interface association */
++		case 0x21:	return 6;	/* HID, up to the count of what it owns */
++		case 0x24:	return 3;	/* of a class; of a UAS pipe, up to what it is used for */
 +		case 48:	return 6;	/* companion of a SuperSpeed endpoint */
 +		default:	return 2;
 +	}

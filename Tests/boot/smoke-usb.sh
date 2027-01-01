@@ -3,8 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # A keyboard and a mouse on a USB controller (ADR-634). This script types on them,
-# moves the mouse and pulls the plug of the keyboard while it types; a program in the
-# system says what it read, and every key has to be there in order
+# moves the mouse and pulls the plug of the keyboard while it types, in a port of the
+# controller and in one of a hub by turns; a program in the system says what it read, and every key has to be there in order
 # (Tests/images/input/usb.c).
 #
 #   smoke-usb.sh [x86_64|arm64]...      (both without an argument)
@@ -53,7 +53,7 @@ move() {
 
 # The other end of the cable: what the program says on the console decides what comes next.
 drive() {
-	local line sent=0
+	local line port sent=0
 	while IFS= read -r line; do
 		line=${line//$'\r'/}
 		case $line in
@@ -76,7 +76,9 @@ drive() {
 			echo '{"execute":"device_del","arguments":{"id":"keyboard"}}' >&"$QMP"
 			;;
 		'usb: put back plug '*)
-			echo '{"execute":"device_add","arguments":{"driver":"usb-kbd","bus":"usb.0","id":"keyboard"}}' >&"$QMP"
+			port=1
+			((${line##* } % 2 == 1)) || port=3.2
+			echo "{\"execute\":\"device_add\",\"arguments\":{\"driver\":\"usb-kbd\",\"bus\":\"usb.0\",\"port\":\"$port\",\"id\":\"keyboard\"}}" >&"$QMP"
 			;;
 		'usb: plugged in '*) keys 0 ;;
 		'usb: done') return ;;
@@ -112,7 +114,7 @@ boot() {
 	exec {QMP}<>"$BUILD/qmp-$arch.in"
 	cat "$BUILD/qmp-$arch.out" >"$BUILD/qmp-$arch.log" &
 	reader=$!
-	QEMU_ARGS="-device qemu-xhci,id=usb -device usb-kbd,bus=usb.0,id=keyboard -device usb-mouse,bus=usb.0,id=mouse -chardev pipe,id=qmp,path=$BUILD/qmp-$arch -mon chardev=qmp,mode=control" \
+	QEMU_ARGS="-device qemu-xhci,id=usb -device usb-kbd,bus=usb.0,port=1,id=keyboard -device usb-mouse,bus=usb.0,port=2,id=mouse -device usb-hub,bus=usb.0,port=3 -chardev pipe,id=qmp,path=$BUILD/qmp-$arch -mon chardev=qmp,mode=control" \
 		bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
 		--ramdisk "$from/input.img" \

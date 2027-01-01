@@ -57,6 +57,17 @@ static void configurations(void)
     CHECK(with(2, 27, all).length == 27);
     CHECK(with(2, 0, all).length == 0);
     CHECK(with(2, 8, all).length == 0);
+    /* Every type with each length it may claim: what the family reads of it is there. */
+    for (unsigned int type = 0; type < 256; type++) {
+        for (uint8_t length = 2; length < 10; length++) {
+            uint8_t bytes[9 + 9] = {9, 2, 0, 0, 1, 1, 0, 0xa0, 50};
+
+            bytes[2] = (uint8_t)(9 + length);
+            bytes[9] = length;
+            bytes[10] = (uint8_t)type;
+            (void)walk_configuration(bytes, 9u + length);
+        }
+    }
     /* Zeros after the last one. */
     CHECK(with(2, 50, all + 16).length == all);
     /* Not a configuration, or one that is too short. */

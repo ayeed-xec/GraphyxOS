@@ -9,7 +9,14 @@
 
 #include "USBDescriptorCheck.h"
 
-enum { kInterface = 4, kEndpoint = 5, kAssociation = 11, kHID = 0x21, kCompanion = 48 };
+enum {
+    kInterface = 4,
+    kEndpoint = 5,
+    kAssociation = 11,
+    kHID = 0x21,
+    kOfClass = 0x24,
+    kCompanion = 48
+};
 
 /* The bytes are read through this, for the sanitizer and so that no read is left out. */
 static volatile uint8_t last;
@@ -72,7 +79,11 @@ struct found walk_configuration(const uint8_t *bytes, size_t size)
         case kCompanion:
             read_all(here, 6);
             break;
+        case kOfClass:
+            read_all(here, 3); /* IOUSBInterface::GetEndpointPropertiesV3: the use of a UAS pipe */
+            break;
         case kHID:
+            read_all(here, 6); /* IOUSBHIDDriver::newCountryCodeNumber */
             /* IOUSBHIDDriver::GetHIDDescriptor */
             for (unsigned int i = 0; i < USBHIDDescriptorsOwned(here); i++, found.owned++)
                 read_all(here + 6 + 3 * (size_t)i, 3);

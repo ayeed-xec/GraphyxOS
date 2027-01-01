@@ -9975,9 +9975,9 @@ classes have the names but the family's own methods.
 **Accepted (2027-01-01).** The driver for the controller is ours, from the public xHCI
 specification (revision 1.2) and nothing else (ADR-630). Its hardware half is one C file,
 `Kernel/Extensions/AppleUSBXHCI/src/xhci.c`, that includes no kernel header. It reaches the
-machine through eight calls that its owner gives it (`struct xhci_host`): read and write a
-register, wait, take and give back a page of memory with its bus address, take and give back
-plain memory, and the two answers, "a transfer is done" and "a port changed". In the kernel the
+machine through nine calls that its owner gives it (`struct xhci_host`): read and write a
+register, wait, let the controller reach memory or not, take and give back a page of memory with
+its bus address, take and give back plain memory, and the two answers, "a transfer is done" and "a port changed". In the kernel the
 owner is a subclass of `IOUSBControllerV3`; on the host it is the test. So the same code that
 runs in the kernel runs under the sanitizers against a controller that lies, before it first
 sees a machine (`Tests/host/xhci`).
@@ -10008,8 +10008,21 @@ seconds; then it asks the controller to abort the command, and a controller that
 answer that either is stopped and called failed. Every call after that fails, every transfer
 that waited ends as lost, and the owner is told once.
 
-*A device that is pulled.* Closing an endpoint stops it, moves what waited to "aborted" and gives
-the ring back only after the controller has answered the stop, or has failed. A call from
+*Memory goes back when nobody writes there any more.* A transfer ends as "aborted", and a ring or
+a context is given back, only after the controller has confirmed that it stopped. Without that
+answer the controller has failed: it is halted, or reset when it does not halt, its way to memory
+is switched off at the bus, and only then do the transfers end, as lost.
+
+*Order of reading.* The cycle bit of an event is read first and the rest of it after a barrier. A
+processor may read ahead, and would otherwise find a new bit beside old words. The model of the
+host suite shows memory in just that order.
+
+*An endpoint that is being stopped or reset* still takes transfers; they begin afterwards. So
+does endpoint 0 after a stall, which is over with the next request. Other endpoints refuse until
+they are cleared. Clearing makes both sides count packets from the start, which takes the
+endpoint out and puts it back when it was not halted; an abort leaves the count alone.
+
+*A device that is pulled.* A call from
 inside one of the two answers may start transfers; it may not close the endpoint or the slot it
 is being told about, and is refused if it tries.
 
@@ -10024,7 +10037,7 @@ no other kind, and to open an isochronous endpoint is an error and not a guess.
 address and undefined-behaviour sanitizers, for rings of one and of three segments. Its
 controller answers out of order, twice, with addresses outside the ring, with lengths that are
 too long, not at all, and with 1,024 port changes at once; every allocation fails in turn.
-Twenty-one changed copies of the core, each with one of these rules taken out, all fail the
+Forty-two changed copies of the code, each with one of these rules taken out, all fail the
 suite.
 
 *Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
@@ -10109,11 +10122,18 @@ decides nothing that they can decide.
 - *An answer never comes from inside the question.* A request that ends, for whatever reason, is
   put on a list, and its completion is called later from the work loop. Drivers ask for the
   next transfer inside a completion, and some hold a lock while they ask.
-- *Both root hubs are made up* from the ports of each protocol, as the family wants them.
+- *Who aborts may forget.* A call that ends transfers returns after they were answered, also when
+  another thread is at it: the answer may go to a place on the caller's stack. Only a call from
+  inside an answer cannot wait for that, and what it ended is answered next.
+- *Both root hubs are made up* from the ports of each protocol, as the family wants them. They keep
+  their ports when the controller is gone, to report every device as unplugged.
 
 *What stays out, and says so with `kIOReturnUnsupported`:* isochronous transfers (sound, video),
 streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
-memory.
+memory, and an endpoint that has 32 transfers waiting answers the next with "no resources".
+
+*Who may open a device.* Any program, as on macOS: the family asks for no right, and a driver that
+holds an interface keeps others from it.
 
 *Apple's code needed more patches* (0005 to 0013). Three functions are declared and were not
 published; each is written from what its callers and its neighbours do. Root hubs did not say of
@@ -10133,14 +10153,14 @@ reason of ADR-624.
 *Proof.* `Tests/boot/smoke-usb.sh` types on a USB keyboard of QEMU and moves its mouse. A program
 reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
 to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is pulled
-while it types, and put back, 40 times. After the first ten, no zone of the kernel may grow with
+while it types, and put back, 40 times, in a port of the controller and in one of a hub by turns. After the first ten, no zone of the kernel may grow with
 the plugs; the same is asked of opening and closing the events of a device that stays. One zone is
 left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for a mapping while its
 reserve is exactly full, with any program that maps a page a second time.
 
 *Time.* From the interrupt of the controller, which gives an event its time, to the program, half
-of 20,000 events took at most 0.9 ms on arm64 and 0.7 ms on x86_64, and 99 of 100 at most 1.6 ms
-and 1.3 ms. That is QEMU without hardware help on a shared server with four processors: it says that
+of 20,000 events took 0.9 ms on arm64 and 0.8 ms on x86_64, and 99 of 100 at most 1.6 ms and
+1.8 ms. That is QEMU without hardware help on a shared server with four processors: it says that
 nothing waits, not how fast a Mac would be.
 
 *Alternatives considered.* A family of our own with the newer class names of macOS

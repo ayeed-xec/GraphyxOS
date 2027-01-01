@@ -153,6 +153,8 @@ enum {
     XHCI_CC_STALL = 6,
     XHCI_CC_RESOURCE = 7,
     XHCI_CC_BANDWIDTH = 8,
+    XHCI_CC_SLOT_NOT_ENABLED = 11,
+    XHCI_CC_ENDPOINT_NOT_ENABLED = 12,
     XHCI_CC_SHORT_PACKET = 13,
     XHCI_CC_CONTEXT_STATE = 19,
     XHCI_CC_EVENT_RING_FULL = 21,
@@ -193,6 +195,11 @@ struct xhci_host {
      * its gate here and the interrupt calls xhci_poll meanwhile.
      */
     void (*wait_ms)(void *context, uint32_t ms);
+    /*
+     * Lets the controller read and write memory, or not. Once this returned for
+     * `false`, nothing the controller does may reach memory any more.
+     */
+    void (*reach_memory)(void *context, bool on);
     /* A page of zeroes the controller can reach at `*bus`, or NULL. */
     void *(*page_alloc)(void *context, uint64_t *bus);
     void (*page_free)(void *context, void *page, uint64_t bus);
@@ -220,6 +227,7 @@ struct xhci_segment {
 struct xhci_td {
     void *cookie;
     uint64_t serial;   /* what its event data block carries */
+    uint32_t number;   /* the how manieth of its ring */
     uint32_t first;    /* position of its first block */
     uint32_t blocks;   /* how many, links between them not counted */
     uint32_t length;   /* bytes of data asked for */
@@ -237,7 +245,8 @@ struct xhci_ring {
     struct xhci_segment segment[XHCI_MAX_SEGMENTS];
     uint32_t segments;
     uint32_t enqueue;
-    uint32_t used; /* blocks of transfers under way */
+    uint32_t used;  /* blocks of transfers under way */
+    uint32_t taken; /* transfers there ever were */
     uint8_t cycle;
     struct xhci_td td[XHCI_MAX_TDS];
     uint32_t td_head;
@@ -248,13 +257,23 @@ enum xhci_endpoint_state {
     XHCI_ENDPOINT_NONE,
     XHCI_ENDPOINT_RUNNING,
     XHCI_ENDPOINT_HALTED,   /* after a stall, a babble or an error */
-    XHCI_ENDPOINT_STOPPING, /* xhci_endpoint_abort is at work */
+    XHCI_ENDPOINT_STOPPING, /* a call below is at work; new transfers begin after it */
+    XHCI_ENDPOINT_CLOSING,  /* it goes, and takes no transfer */
+};
+
+/* What an endpoint context is made from. */
+struct xhci_endpoint_info {
+    uint8_t type;     /* XHCI_EP_... */
+    uint8_t interval; /* the context's exponent: 125 us * 2^interval */
+    uint8_t max_burst;
+    uint16_t max_packet;
 };
 
 struct xhci_endpoint {
     struct xhci_ring ring;
     enum xhci_endpoint_state state;
     uint32_t max_packet;
+    struct xhci_endpoint_info info;
 };
 
 struct xhci_slot {
@@ -313,14 +332,6 @@ struct xhci_controller {
     uint64_t strays; /* events that fitted nothing and were left alone */
     struct xhci_protocol protocol[8];
     uint32_t protocols;
-};
-
-/* What an endpoint context is made from. */
-struct xhci_endpoint_info {
-    uint8_t type;     /* XHCI_EP_... */
-    uint8_t interval; /* the context's exponent: 125 us * 2^interval */
-    uint8_t max_burst;
-    uint16_t max_packet;
 };
 
 /* Where a device hangs, for its slot context. */
@@ -389,8 +400,16 @@ int xhci_slot_set_hub(struct xhci_controller *c, uint32_t slot, uint8_t ports, u
 int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
                        const struct xhci_endpoint_info *info);
 int xhci_endpoint_close(struct xhci_controller *c, uint32_t slot, uint32_t index);
-/* Ends every transfer of the endpoint as XHCI_ABORTED and leaves it running. */
+/*
+ * Ends every transfer the endpoint had when this was called as XHCI_ABORTED and leaves
+ * it running. When the controller does not confirm that it let go of them, it has
+ * failed (xhci_failed), and they end with xhci_stop.
+ */
 int xhci_endpoint_abort(struct xhci_controller *c, uint32_t slot, uint32_t index);
+/* The same, for after the device was told ClearFeature(ENDPOINT_HALT): packets count from DATA0. */
+int xhci_endpoint_clear(struct xhci_controller *c, uint32_t slot, uint32_t index);
+/* True after a stall or an error, until the endpoint is reset or cleared. */
+bool xhci_endpoint_halted(struct xhci_controller *c, uint32_t slot, uint32_t index);
 /*
  * Ends the oldest transfer of the endpoint as XHCI_ABORTED, when it is the one with
  * that cookie; the ones behind it go on.
@@ -402,8 +421,10 @@ int xhci_endpoint_reset(struct xhci_controller *c, uint32_t slot, uint32_t index
 int xhci_slot_disable(struct xhci_controller *c, uint32_t slot);
 
 /*
- * Transfers. True when the transfer is under way: transfer_done is called for
- * it exactly once, later. False when it is not, and then never.
+ * Transfers. True when the transfer is taken: transfer_done is called for it exactly
+ * once, later. False when it is not, and then never. While a call above has the
+ * endpoint stopped a transfer is taken and begins afterwards; so does a control request
+ * on an endpoint 0 that is halted.
  */
 bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[8],
                   const struct xhci_range *data, uint32_t count, bool in, void *cookie);

@@ -169,6 +169,13 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
         bool data;
         bool split; /* a high speed hub speaks to the device for us */
     };
+    /* A request that is being answered, and by whom; on that thread's stack. */
+    struct Answer {
+        Answer *next;
+        thread_t thread;
+        uint32_t slot;
+        uint32_t index;
+    };
     struct List {
         Request *first;
         Request *last;
@@ -206,6 +213,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     Request *_free;
     List _active;
     List _ended;
+    Answer *_answering;
     Control _control;
     IOReturn _endedAs;     /* what a transfer that we end is told */
     uint16_t _vanished[2]; /* ports whose devices went with a controller that failed */
@@ -217,6 +225,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     static uint32_t readRegister(void *context, uint32_t offset);
     static void writeRegister(void *context, uint32_t offset, uint32_t value);
     static void waitMilliseconds(void *context, uint32_t ms);
+    static void reachMemory(void *context, bool on);
     static void *allocatePage(void *context, uint64_t *bus);
     static void freePage(void *context, void *page, uint64_t bus);
     static void *allocate(void *context, size_t size);
@@ -226,11 +235,14 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
 
     void enter(void);
     void leave(void);
+    struct xhci_host host(void);
     bool bringUp(void);
     void takeDown(void);
     void recover(void);
     bool findInterrupt(int *source);
     IOReturn finalizeGated(void);
+    IOReturn resetGated(void);
+    IOReturn restartGated(void);
     void releaseAll(void);
     void interruptOccurred(IOInterruptEventSource *source, int count);
     void answersWaiting(IOInterruptEventSource *source, int count);
@@ -244,7 +256,10 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     void startControl(void);
     void begin(Request *request);
     void deliver(void);
+    void settle(uint32_t slot, uint32_t index);
+    void leaveSettled(uint32_t slot, uint32_t index);
     void answer(Request *request);
+    void complete(Request *request);
     IOReturn beginDeviceGated(UInt32 *speed, UInt32 *packet, UInt32 *hub, UInt32 *port);
     IOReturn openEndpoint(uint32_t address, uint32_t endpoint, uint32_t direction, bool interrupt,
                           uint32_t packet, uint32_t interval, uint32_t burst);

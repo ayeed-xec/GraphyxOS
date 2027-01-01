@@ -40,6 +40,10 @@ struct xhci_device {
 
 struct xhci_devices {
     struct xhci_controller *controller;
+    /* The controller's port behind each port of a root hub: USB 2 and USB 3. The hubs
+       keep their ports when the controller is gone, to say that the devices are too. */
+    uint8_t root[2][XHCI_ROOT_HUB_PORTS];
+    uint32_t roots[2];
     struct xhci_device device[XHCI_ADDRESSES]; /* [0] is the one without an address yet */
 };
 

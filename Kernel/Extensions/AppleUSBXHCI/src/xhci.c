@@ -6,9 +6,14 @@
 #define MAX_TD_BLOCKS 64u
 #define COMMAND_MS 5000u
 #define EVENTS_PER_POLL (4u * XHCI_SEGMENT_TRBS)
+#define EVENTS_PER_NEWS (XHCI_SEGMENT_TRBS / 4u)
 /* A page of blocks is plenty for an endpoint; the host suite also runs rings of several. */
 #ifndef XHCI_ENDPOINT_SEGMENTS
 #define XHCI_ENDPOINT_SEGMENTS 1u
+#endif
+
+#ifdef XHCI_OBSERVED
+void XHCI_OBSERVED(void);
 #endif
 
 static uint32_t rd(struct xhci_controller *c, uint32_t offset)
@@ -40,7 +45,9 @@ static void publish(void)
 /* What was read before this was read before anything that comes after it. */
 static void observe(void)
 {
-#if defined(__aarch64__)
+#if defined(XHCI_OBSERVED)
+    XHCI_OBSERVED(); /* the host suite shows memory late, as a CPU may */
+#elif defined(__aarch64__)
     __asm__ volatile("dmb oshld" ::: "memory");
 #else
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -162,6 +169,7 @@ static struct xhci_td *ring_put(struct xhci_ring *r, const struct xhci_trb *bloc
         return NULL;
     }
     struct xhci_td *td = &r->td[(r->td_head + r->td_count) % XHCI_MAX_TDS];
+    td->number = ++r->taken;
     td->first = r->enqueue;
     td->blocks = count;
     td->cycle = r->cycle;
@@ -364,6 +372,11 @@ static void transfer_event(struct xhci_controller *c, const struct xhci_trb *eve
     }
 }
 
+static uint64_t event_place(const struct xhci_controller *c)
+{
+    return c->events_bus + (uint64_t)c->event_dequeue * sizeof(struct xhci_trb);
+}
+
 void xhci_poll(struct xhci_controller *c)
 {
     if (!c->running || c->failed) {
@@ -388,14 +401,16 @@ void xhci_poll(struct xhci_controller *c)
      * are new. A controller that never stops writing is left after a while.
      */
     uint32_t handled = 0;
+    observe();
     for (; handled < EVENTS_PER_POLL && !c->failed; handled++) {
-        observe();
         volatile struct xhci_trb *at = (volatile struct xhci_trb *)&c->events[c->event_dequeue];
         struct xhci_trb event;
         event.control = at->control;
         if ((event.control & XHCI_TRB_CYCLE) != c->event_cycle) {
             break;
         }
+        /* The cycle bit says that the rest is there, and the data too: read it after the bit. */
+        observe();
         event.parameter_lo = at->parameter_lo;
         event.parameter_hi = at->parameter_hi;
         event.status = at->status;
@@ -426,11 +441,13 @@ void xhci_poll(struct xhci_controller *c)
         if (!c->running) {
             return; /* a callback stopped the controller */
         }
+        if (handled % EVENTS_PER_NEWS == EVENTS_PER_NEWS - 1) {
+            /* The controller may write these places again; it is not to find the ring full. */
+            wr64(c, c->runtime + XHCI_ERDP, event_place(c));
+        }
     }
     if (handled != 0 || pending) {
-        wr64(c, c->runtime + XHCI_ERDP,
-             (c->events_bus + (uint64_t)c->event_dequeue * sizeof(struct xhci_trb)) |
-                 XHCI_ERDP_BUSY);
+        wr64(c, c->runtime + XHCI_ERDP, event_place(c) | XHCI_ERDP_BUSY);
     }
 }
 
@@ -452,6 +469,11 @@ static int command(struct xhci_controller *c, uint32_t lo, uint32_t hi, uint32_t
     for (uint32_t waited = 0;; waited++) {
         xhci_poll(c);
         if (c->command_done) {
+            /* After an abort the ring stands still first; a doorbell before that is lost. */
+            if (aborting && !settle(c, c->op + XHCI_CRCR, XHCI_CRCR_RUNNING, 0, COMMAND_MS)) {
+                c->failed = true;
+                return -1;
+            }
             if (slot != NULL) {
                 *slot = c->command_slot;
             }
@@ -467,7 +489,9 @@ static int command(struct xhci_controller *c, uint32_t lo, uint32_t hi, uint32_t
             }
             aborting = true;
             waited = COMMAND_MS - 1000;
-            wr64(c, c->op + XHCI_CRCR, XHCI_CRCR_ABORT);
+            /* This half alone: the other one is an address, and is taken as such once the ring
+               stands still. */
+            wr(c, c->op + XHCI_CRCR, XHCI_CRCR_ABORT);
         }
         c->host.wait_ms(c->host.context, 1);
     }
@@ -482,24 +506,55 @@ static bool idle(const struct xhci_controller *c)
     return c->running && !c->failed && c->command.td_count == 0;
 }
 
-/* Ends the `count` oldest transfers of a ring. */
-static void drop(struct xhci_controller *c, struct xhci_ring *r, uint32_t count,
+/* Ends the transfers of a ring up to the one with that number. */
+static void drop(struct xhci_controller *c, struct xhci_ring *r, uint32_t last,
                  enum xhci_result result)
 {
-    while (count-- != 0 && r->td_count != 0) {
+    while (r->td_count != 0 && (int32_t)(last - ring_head(r)->number) >= 0) {
         finish(c, r, result, 0);
     }
 }
 
-/* Tells the controller where the endpoint's ring goes on: its oldest transfer, or the end. */
+/* Where the controller goes on with a ring: its oldest transfer, or the end. */
+static uint64_t resume_at(struct xhci_ring *r)
+{
+    struct xhci_td *td = ring_head(r);
+    return ring_bus(r, td != NULL ? td->first : r->enqueue) | (td != NULL ? td->cycle : r->cycle);
+}
+
 static int set_dequeue(struct xhci_controller *c, uint32_t slot, uint32_t index,
                        struct xhci_endpoint *e)
 {
-    struct xhci_td *td = ring_head(&e->ring);
-    uint64_t bus = ring_bus(&e->ring, td != NULL ? td->first : e->ring.enqueue);
-    uint32_t cycle = td != NULL ? td->cycle : e->ring.cycle;
-    return command(c, (uint32_t)bus | cycle, (uint32_t)(bus >> 32),
+    uint64_t place = resume_at(&e->ring);
+    return command(c, (uint32_t)place, (uint32_t)(place >> 32),
                    XHCI_TRB_TYPE(XHCI_TRB_SET_DEQUEUE) | index << 16 | slot << 24, NULL);
+}
+
+/*
+ * True when the answer to a command that stops an endpoint means that the controller
+ * uses no memory for it any more: it stopped, or was not running, or is not there.
+ * Any other answer, or none, leaves that open. Nothing may be given back then before
+ * the controller itself is stopped, which is what `failed` asks for.
+ */
+static bool at_rest(struct xhci_controller *c, int code)
+{
+    if (code == XHCI_CC_SUCCESS || code == XHCI_CC_CONTEXT_STATE ||
+        code == XHCI_CC_SLOT_NOT_ENABLED || code == XHCI_CC_ENDPOINT_NOT_ENABLED) {
+        return true;
+    }
+    c->failed = true;
+    return false;
+}
+
+static int stop_endpoint(struct xhci_controller *c, uint32_t slot, uint32_t index)
+{
+    return command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_STOP_ENDPOINT) | index << 16 | slot << 24, NULL);
+}
+
+static int reset_endpoint(struct xhci_controller *c, uint32_t slot, uint32_t index)
+{
+    return command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_RESET_ENDPOINT) | index << 16 | slot << 24,
+                   NULL);
 }
 
 static struct xhci_endpoint *endpoint_make(struct xhci_controller *c)
@@ -527,19 +582,20 @@ static void endpoint_context(struct xhci_controller *c, struct xhci_slot *s, uin
 {
     struct xhci_endpoint *e = s->endpoint[index];
     uint32_t *words = context(c, s->input_context, index + 1);
-    uint64_t bus = ring_bus(&e->ring, e->ring.enqueue);
+    uint64_t place = resume_at(&e->ring);
     context_clear(c, s->input_context, index + 1);
     words[0] = (uint32_t)info->interval << 16;
     words[1] = 3u << 1 | (uint32_t)info->type << 3 | (uint32_t)info->max_burst << 8 |
                (uint32_t)info->max_packet << 16;
-    words[2] = (uint32_t)bus | e->ring.cycle;
-    words[3] = (uint32_t)(bus >> 32);
+    words[2] = (uint32_t)place;
+    words[3] = (uint32_t)(place >> 32);
     /* Average block length, and for an interrupt endpoint what one interval carries. */
     words[4] = info->type == XHCI_EP_CONTROL ? 8u : info->max_packet;
     if (info->type == XHCI_EP_INTERRUPT_IN || info->type == XHCI_EP_INTERRUPT_OUT) {
         words[4] |= (uint32_t)info->max_packet * (info->max_burst + 1u) << 16;
     }
     e->max_packet = info->max_packet;
+    e->info = *info;
 }
 
 /* The input control context and the slot context, for a command that changes endpoints. */
@@ -561,6 +617,17 @@ static void input_control(struct xhci_controller *c, struct xhci_slot *s, uint32
     words[0] = (s->context[0] & 0x07ffffffu) | entries << 27;
     words[1] = s->context[1];
     words[2] = s->context[2];
+}
+
+static int configure(struct xhci_controller *c, struct xhci_slot *s, uint32_t slot)
+{
+    publish();
+    int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
+                       XHCI_TRB_TYPE(XHCI_TRB_CONFIGURE_ENDPOINT) | slot << 24, NULL);
+    if (code == XHCI_CC_COMMAND_ABORTED) {
+        c->failed = true; /* which endpoints there are now nobody knows */
+    }
+    return code;
 }
 
 int xhci_slot_enable(struct xhci_controller *c, uint32_t *slot)
@@ -613,8 +680,8 @@ int xhci_slot_address(struct xhci_controller *c, uint32_t slot, const struct xhc
     int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
                        XHCI_TRB_TYPE(XHCI_TRB_ADDRESS_DEVICE) | slot << 24, NULL);
     if (code != XHCI_CC_SUCCESS) {
-        endpoint_free(c, s->endpoint[1]);
-        s->endpoint[1] = NULL;
+        /* The controller may know the ring: it goes with the slot, which is of no use now. */
+        s->endpoint[1]->state = XHCI_ENDPOINT_CLOSING;
     }
     return code;
 }
@@ -653,9 +720,7 @@ int xhci_slot_set_hub(struct xhci_controller *c, uint32_t slot, uint8_t ports, u
     s->context[1] = (before[1] & 0x00ffffffu) | (uint32_t)ports << 24;
     s->context[2] = (before[2] & ~(3u << 16)) | (uint32_t)(think_time & 3u) << 16;
     input_control(c, s, 0, 1);
-    publish();
-    int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
-                       XHCI_TRB_TYPE(XHCI_TRB_CONFIGURE_ENDPOINT) | slot << 24, NULL);
+    int code = configure(c, s, slot);
     if (code != XHCI_CC_SUCCESS && slot_of(c, slot) == s) {
         s->context[0] = before[0];
         s->context[1] = before[1];
@@ -681,60 +746,107 @@ int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
     }
     input_control(c, s, 0, 1u | 1u << index);
     endpoint_context(c, s, index, info);
-    publish();
-    int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
-                       XHCI_TRB_TYPE(XHCI_TRB_CONFIGURE_ENDPOINT) | slot << 24, NULL);
-    if (code != XHCI_CC_SUCCESS) {
+    int code = configure(c, s, slot);
+    if (c->failed) {
+        s->endpoint[index]->state = XHCI_ENDPOINT_CLOSING; /* it goes with the controller */
+    }
+    else if (code != XHCI_CC_SUCCESS) {
         endpoint_free(c, s->endpoint[index]);
         s->endpoint[index] = NULL;
     }
     return code;
 }
 
-int xhci_endpoint_abort(struct xhci_controller *c, uint32_t slot, uint32_t index)
+/* What a call that stopped an endpoint leaves behind; transfers that came meanwhile begin. */
+static int go_on(struct xhci_controller *c, uint32_t slot, uint32_t index, struct xhci_endpoint *e,
+                 int code)
 {
-    struct xhci_endpoint *e = endpoint_of(c, slot, index);
-    if (e == NULL || e->state == XHCI_ENDPOINT_STOPPING || !idle(c)) {
-        return -1;
+    if (code != XHCI_CC_SUCCESS) {
+        e->state = XHCI_ENDPOINT_HALTED;
+        return code;
     }
-    /* While it is STOPPING nothing else takes the endpoint or its slot away. */
-    uint32_t target = index << 16 | slot << 24;
-    bool halted = e->state == XHCI_ENDPOINT_HALTED;
-    e->state = XHCI_ENDPOINT_STOPPING;
-    command(c, 0, 0,
-            XHCI_TRB_TYPE(halted ? XHCI_TRB_RESET_ENDPOINT : XHCI_TRB_STOP_ENDPOINT) | target,
-            NULL);
-    drop(c, &e->ring, e->ring.td_count, XHCI_ABORTED);
-    int code = set_dequeue(c, slot, index, e);
-    e->state = code == XHCI_CC_SUCCESS ? XHCI_ENDPOINT_RUNNING : XHCI_ENDPOINT_HALTED;
-    if (code == XHCI_CC_SUCCESS && e->ring.td_count != 0) {
+    e->state = XHCI_ENDPOINT_RUNNING;
+    if (e->ring.td_count != 0) {
         doorbell(c, slot, index);
     }
     return code;
 }
 
+/* Ends what the endpoint has. `anew`: and both sides count its packets from the start. */
+static int end_transfers(struct xhci_controller *c, uint32_t slot, uint32_t index, bool anew)
+{
+    struct xhci_endpoint *e = endpoint_of(c, slot, index);
+    if (e == NULL || e->state == XHCI_ENDPOINT_STOPPING || e->state == XHCI_ENDPOINT_CLOSING ||
+        !idle(c)) {
+        return -1;
+    }
+    /* While it is STOPPING nothing else takes the endpoint or its slot away. */
+    const uint32_t last = e->ring.taken;
+    bool halted = e->state == XHCI_ENDPOINT_HALTED;
+    e->state = XHCI_ENDPOINT_STOPPING;
+    int code = halted ? reset_endpoint(c, slot, index) : stop_endpoint(c, slot, index);
+    bool counts_anew = halted && code == XHCI_CC_SUCCESS;
+    if (code == XHCI_CC_CONTEXT_STATE) {
+        /* It is not as we thought: a stall came first, or what halted it did not stop it. */
+        code = halted ? stop_endpoint(c, slot, index) : reset_endpoint(c, slot, index);
+        counts_anew = !halted && code == XHCI_CC_SUCCESS;
+    }
+    if (!at_rest(c, code)) {
+        return -1;
+    }
+    e->state = XHCI_ENDPOINT_STOPPING; /* an event may have said HALTED */
+    drop(c, &e->ring, last, XHCI_ABORTED);
+    if (anew && !counts_anew && index != 1) {
+        /* Only an endpoint that is taken out and put back begins at DATA0 (4.6.6). */
+        struct xhci_slot *s = &c->slots[slot];
+        const struct xhci_endpoint_info info = e->info;
+        input_control(c, s, 1u << index, 1u | 1u << index);
+        endpoint_context(c, s, index, &info);
+        code = configure(c, s, slot);
+    }
+    else {
+        code = set_dequeue(c, slot, index, e);
+    }
+    code = go_on(c, slot, index, e, code);
+    if (code != XHCI_CC_SUCCESS && !c->failed) {
+        drop(c, &e->ring, e->ring.taken, XHCI_FAILED); /* they came meanwhile, for nothing */
+    }
+    return code;
+}
+
+int xhci_endpoint_abort(struct xhci_controller *c, uint32_t slot, uint32_t index)
+{
+    return end_transfers(c, slot, index, false);
+}
+
+int xhci_endpoint_clear(struct xhci_controller *c, uint32_t slot, uint32_t index)
+{
+    return end_transfers(c, slot, index, true);
+}
+
 int xhci_endpoint_expire(struct xhci_controller *c, uint32_t slot, uint32_t index, void *cookie)
 {
     struct xhci_endpoint *e = endpoint_of(c, slot, index);
-    if (e == NULL || e->state != XHCI_ENDPOINT_RUNNING || !idle(c) || e->ring.td_count == 0 ||
-        ring_head(&e->ring)->cookie != cookie) {
+    if (e == NULL || (e->state != XHCI_ENDPOINT_RUNNING && e->state != XHCI_ENDPOINT_HALTED) ||
+        !idle(c) || e->ring.td_count == 0 || ring_head(&e->ring)->cookie != cookie) {
         return -1;
     }
+    const uint32_t last = ring_head(&e->ring)->number;
+    if (e->state == XHCI_ENDPOINT_HALTED) {
+        /* The controller does nothing here, and goes on behind it after a reset. */
+        drop(c, &e->ring, last, XHCI_ABORTED);
+        return index == 1 ? xhci_endpoint_reset(c, slot, index) : XHCI_CC_SUCCESS;
+    }
     e->state = XHCI_ENDPOINT_STOPPING;
-    int code =
-        command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_STOP_ENDPOINT) | index << 16 | slot << 24, NULL);
-    /* It may have ended by itself meanwhile. Then the next one goes on where it was stopped. */
-    struct xhci_td *td = ring_head(&e->ring);
-    if (td != NULL && td->cookie == cookie) {
-        drop(c, &e->ring, 1, XHCI_ABORTED);
-        code = set_dequeue(c, slot, index, e);
+    int code = stop_endpoint(c, slot, index);
+    if (!at_rest(c, code)) {
+        return -1;
     }
-    bool running = code == XHCI_CC_SUCCESS && e->state == XHCI_ENDPOINT_STOPPING;
-    e->state = running ? XHCI_ENDPOINT_RUNNING : XHCI_ENDPOINT_HALTED;
-    if (running && e->ring.td_count != 0) {
-        doorbell(c, slot, index);
+    if (e->state == XHCI_ENDPOINT_HALTED) {
+        return XHCI_CC_SUCCESS; /* it ended by itself, with a stall */
     }
-    return code;
+    drop(c, &e->ring, last, XHCI_ABORTED);
+    return go_on(c, slot, index, e, set_dequeue(c, slot, index, e));
 }
 
 int xhci_endpoint_reset(struct xhci_controller *c, uint32_t slot, uint32_t index)
@@ -744,34 +856,47 @@ int xhci_endpoint_reset(struct xhci_controller *c, uint32_t slot, uint32_t index
         return -1;
     }
     e->state = XHCI_ENDPOINT_STOPPING;
-    command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_RESET_ENDPOINT) | index << 16 | slot << 24, NULL);
-    int code = set_dequeue(c, slot, index, e);
-    e->state = code == XHCI_CC_SUCCESS ? XHCI_ENDPOINT_RUNNING : XHCI_ENDPOINT_HALTED;
-    if (code == XHCI_CC_SUCCESS && e->ring.td_count != 0) {
-        doorbell(c, slot, index);
+    int code = reset_endpoint(c, slot, index);
+    if (code == XHCI_CC_CONTEXT_STATE) {
+        code = stop_endpoint(c, slot, index); /* what halted it did not stop it */
     }
-    return code;
+    if (!at_rest(c, code)) {
+        return -1;
+    }
+    e->state = XHCI_ENDPOINT_STOPPING;
+    return go_on(c, slot, index, e, set_dequeue(c, slot, index, e));
+}
+
+bool xhci_endpoint_halted(struct xhci_controller *c, uint32_t slot, uint32_t index)
+{
+    struct xhci_endpoint *e = endpoint_of(c, slot, index);
+    return e != NULL && e->state == XHCI_ENDPOINT_HALTED;
 }
 
 int xhci_endpoint_close(struct xhci_controller *c, uint32_t slot, uint32_t index)
 {
     struct xhci_slot *s = slot_of(c, slot);
     if (s == NULL || index < 2 || index >= XHCI_ENDPOINTS || s->endpoint[index] == NULL ||
-        s->endpoint[index]->state == XHCI_ENDPOINT_STOPPING || !idle(c)) {
+        s->endpoint[index]->state == XHCI_ENDPOINT_STOPPING ||
+        s->endpoint[index]->state == XHCI_ENDPOINT_CLOSING || !idle(c)) {
         return -1;
     }
     struct xhci_endpoint *e = s->endpoint[index];
-    if (e->ring.td_count != 0 || e->state != XHCI_ENDPOINT_RUNNING) {
-        xhci_endpoint_abort(c, slot, index);
+    /* From here the endpoint takes no transfer. */
+    const bool halted = e->state == XHCI_ENDPOINT_HALTED;
+    e->state = XHCI_ENDPOINT_CLOSING;
+    if (!halted && !at_rest(c, stop_endpoint(c, slot, index))) {
+        return -1;
     }
-    /* From here the endpoint takes no transfer, so nothing is owed for it afterwards. */
-    e->state = XHCI_ENDPOINT_STOPPING;
+    e->state = XHCI_ENDPOINT_CLOSING;
     input_control(c, s, 1u << index, 1u);
-    publish();
-    int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
-                       XHCI_TRB_TYPE(XHCI_TRB_CONFIGURE_ENDPOINT) | slot << 24, NULL);
+    int code = configure(c, s, slot);
+    if (code != XHCI_CC_SUCCESS) {
+        c->failed = true; /* it may still read the ring */
+        return -1;
+    }
     s->endpoint[index] = NULL;
-    drop(c, &e->ring, e->ring.td_count, XHCI_ABORTED);
+    drop(c, &e->ring, e->ring.taken, XHCI_ABORTED);
     endpoint_free(c, e);
     return code;
 }
@@ -786,7 +911,7 @@ static void slot_release(struct xhci_controller *c, uint32_t slot, enum xhci_res
         struct xhci_endpoint *e = s->endpoint[index];
         if (e != NULL) {
             s->endpoint[index] = NULL;
-            drop(c, &e->ring, e->ring.td_count, result);
+            drop(c, &e->ring, e->ring.taken, result);
             endpoint_free(c, e);
         }
     }
@@ -814,10 +939,14 @@ int xhci_slot_disable(struct xhci_controller *c, uint32_t slot)
     s->closing = true;
     for (uint32_t index = 1; index < XHCI_ENDPOINTS; index++) {
         if (s->endpoint[index] != NULL) {
-            s->endpoint[index]->state = XHCI_ENDPOINT_STOPPING;
+            s->endpoint[index]->state = XHCI_ENDPOINT_CLOSING;
         }
     }
     int code = command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_DISABLE_SLOT) | slot << 24, NULL);
+    if (code != XHCI_CC_SUCCESS && code != XHCI_CC_SLOT_NOT_ENABLED) {
+        c->failed = true; /* the device may go on writing */
+        return -1;
+    }
     slot_release(c, slot, XHCI_ABORTED);
     return code;
 }
@@ -836,7 +965,9 @@ static bool submit(struct xhci_controller *c, uint32_t slot, uint32_t index,
     td->length = length;
     td->control = control;
     td->serial = serial;
-    doorbell(c, slot, index);
+    if (e->state == XHCI_ENDPOINT_RUNNING) {
+        doorbell(c, slot, index);
+    }
     return true;
 }
 
@@ -892,7 +1023,9 @@ bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[
 {
     struct xhci_endpoint *e = endpoint_of(c, slot, 1);
     uint32_t length = total_of(data, count);
-    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING ||
+    /* After a stall of endpoint 0 the next request needs no help of the device (USB 2 8.5.3.4),
+       so it waits in the ring for xhci_endpoint_reset. */
+    if (c->failed || !c->running || e == NULL || e->state == XHCI_ENDPOINT_CLOSING ||
         length != ((uint32_t)setup[6] | (uint32_t)setup[7] << 8)) {
         return false;
     }
@@ -932,7 +1065,8 @@ bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
 {
     struct xhci_endpoint *e = index >= 2 ? endpoint_of(c, slot, index) : NULL;
     uint32_t total = total_of(ranges, count);
-    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING ||
+    if (c->failed || !c->running || e == NULL ||
+        (e->state != XHCI_ENDPOINT_RUNNING && e->state != XHCI_ENDPOINT_STOPPING) ||
         total > XHCI_MAX_TRANSFER) {
         return false;
     }
@@ -1009,7 +1143,7 @@ bool xhci_init(struct xhci_controller *c, const struct xhci_host *host, uint32_t
     c->extended = (capabilities >> 16) * 4;
     /* Every register block lies inside what is mapped. */
     uint64_t size = mmio_size;
-    if (c->op < 0x20 || c->max_slots == 0 || c->max_ports == 0 ||
+    if (c->op < 0x20 || (c->op & 3u) != 0 || c->max_slots == 0 || c->max_ports == 0 ||
         (uint64_t)c->op + XHCI_PORTSC(c->max_ports) + 0x10 > size ||
         (uint64_t)c->runtime + 0x40 > size || c->runtime < 0x20 || c->doorbell < 0x20 ||
         (uint64_t)c->doorbell + 4 * ((uint64_t)c->max_slots + 1) > size ||
@@ -1050,6 +1184,10 @@ bool xhci_start(struct xhci_controller *c)
         wr(c, legacy, rd(c, legacy) | 1u << 24);
         settle(c, legacy, 1u << 16, 0, 1000);
     }
+    /* Before it is ready no register of this block may be written (5.4.2). */
+    if (!settle(c, c->op + XHCI_USBSTS, XHCI_STS_CNR, 0, 1000)) {
+        goto fail;
+    }
     wr(c, c->op + XHCI_USBCMD, rd(c, c->op + XHCI_USBCMD) & ~XHCI_CMD_RUN);
     if (!settle(c, c->op + XHCI_USBSTS, XHCI_STS_HALTED, XHCI_STS_HALTED, 100)) {
         goto fail;
@@ -1059,6 +1197,8 @@ bool xhci_start(struct xhci_controller *c)
         !settle(c, c->op + XHCI_USBSTS, XHCI_STS_CNR, 0, 1000)) {
         goto fail;
     }
+    /* It has forgotten every address it was given before. */
+    c->host.reach_memory(c->host.context, true);
 
     c->slots = c->host.alloc(c->host.context, ((size_t)c->max_slots + 1) * sizeof(*c->slots));
     c->dcbaa = page(c, &c->dcbaa_bus);
@@ -1113,9 +1253,17 @@ fail:
 void xhci_stop(struct xhci_controller *c)
 {
     c->running = false;
-    if (c->op != 0 && rd(c, c->op + XHCI_USBSTS) != UINT32_MAX) {
+    /* One that is gone reads as all ones, and one that is not ready has nothing of ours. */
+    if (c->op != 0 && (rd(c, c->op + XHCI_USBSTS) & XHCI_STS_CNR) == 0) {
         wr(c, c->op + XHCI_USBCMD, 0);
-        settle(c, c->op + XHCI_USBSTS, XHCI_STS_HALTED, XHCI_STS_HALTED, 100);
+        if (!settle(c, c->op + XHCI_USBSTS, XHCI_STS_HALTED, XHCI_STS_HALTED, 100)) {
+            wr(c, c->op + XHCI_USBCMD, XHCI_CMD_RESET);
+            settle(c, c->op + XHCI_USBCMD, XHCI_CMD_RESET, 0, 1000);
+        }
+    }
+    /* Whatever it said: from here it writes nowhere, so the memory can be given back. */
+    if (c->op != 0) {
+        c->host.reach_memory(c->host.context, false);
     }
     if (c->slots != NULL) {
         for (uint32_t slot = 1; slot <= c->max_slots; slot++) {

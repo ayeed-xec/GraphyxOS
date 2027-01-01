@@ -21,7 +21,7 @@ for compiler in clang gcc-14; do
 		(
 			"$compiler" -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion \
 				"-fsanitize=address,undefined" -fno-sanitize-recover=all \
-				-DXHCI_ENDPOINT_SEGMENTS="${segments}u" -I"$src" \
+				-DXHCI_ENDPOINT_SEGMENTS="${segments}u" -DXHCI_OBSERVED=model_observed -I"$src" \
 				-o "$dir/check-$compiler-$segments" "$root/Tests/host/xhci/check.c" "$src/xhci.c" "$src/devices.c" "$src/roothub.c"
 			"$dir/check-$compiler-$segments" >"$dir/out-$compiler-$segments.txt"
 		) &

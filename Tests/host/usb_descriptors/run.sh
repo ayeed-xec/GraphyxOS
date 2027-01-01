@@ -13,7 +13,12 @@ mkdir -p "$base"
 out="$(mktemp -d "$base/usb_descriptors.XXXXXX")"
 
 clang -O2 -std=gnu11 -Wall -Wextra -Werror -o "$out/patchseries" "$root/Manifests/mig/patchseries.c"
-cp -R "$root/Kernel/Extensions/IOUSBFamily" "$out/src"
+# The parts we build, by name: Apple's driver of this controller in there is not touched (ADR-630).
+mkdir "$out/src"
+for part in IOUSBFamily AppleUSBHub IOUSBCompositeDriver IOUSBHIDDriver AppleUSBMergeNub \
+    IOUSBUserClient; do
+    cp -R "$root/Kernel/Extensions/IOUSBFamily/$part" "$out/src/$part"
+done
 patches="$root/Manifests/IOUSBFamily/patches"
 while read -r entry; do
     case $entry in

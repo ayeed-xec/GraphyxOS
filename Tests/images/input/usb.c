@@ -191,8 +191,9 @@ static void compare(const char *what, uint32_t rounds)
            kernel is exactly full it takes a new one from this zone for the next all the same. */
         if (strcmp(zone_names[i].mzn_name, "pv_list") == 0)
             continue;
-        /* A zone goes up and down by a few for other reasons. */
-        if (after[i] > used_before[i] + rounds / 2) {
+        /* A zone goes up and down by a few for other reasons. Every second plug is in a hub, so
+           what is lost there alone is half as many. */
+        if (after[i] > used_before[i] + rounds / 4) {
             printf("usb: %s: zone %.80s: %llu in use, %llu more\n", what, zone_names[i].mzn_name,
                    (unsigned long long)after[i], (unsigned long long)(after[i] - used_before[i]));
             leaks++;
@@ -246,6 +247,8 @@ static void pull_plugs(struct device *keyboard, uint32_t plugs)
     }
     if (plugs > kWarm)
         compare("plugged in", plugs - kWarm);
+    else if (plugs > 0)
+        printf("usb: with %u plugs the memory was not counted\n", plugs);
 }
 
 void usb(uint32_t events, uint32_t plugs)

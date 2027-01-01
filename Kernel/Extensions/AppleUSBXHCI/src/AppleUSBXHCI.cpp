@@ -69,6 +69,16 @@ void AppleUSBXHCI::waitMilliseconds(void *context, uint32_t ms)
     me->_commandGate->commandSleep(&me->_xhci, deadline, THREAD_UNINT);
 }
 
+void AppleUSBXHCI::reachMemory(void *context, bool on)
+{
+    AppleUSBXHCI *me = (AppleUSBXHCI *)context;
+
+    me->_device->setBusLeadEnable(on);
+    /* The answer to a read comes after the writes the controller had sent before it (PCI Express
+       2.4.1). */
+    (void)me->_device->configRead16(kIOPCIConfigCommand);
+}
+
 void *AppleUSBXHCI::allocatePage(void *context, uint64_t *bus)
 {
     AppleUSBXHCI *me = (AppleUSBXHCI *)context;
@@ -207,15 +217,33 @@ bool AppleUSBXHCI::findInterrupt(int *source)
     return false;
 }
 
+struct xhci_host AppleUSBXHCI::host(void)
+{
+    struct xhci_host host;
+
+    host.context = this;
+    host.read32 = readRegister;
+    host.write32 = writeRegister;
+    host.wait_ms = waitMilliseconds;
+    host.reach_memory = reachMemory;
+    host.page_alloc = allocatePage;
+    host.page_free = freePage;
+    host.alloc = allocate;
+    host.free = release;
+    host.transfer_done = transferDone;
+    host.port_changed = portChanged;
+    return host;
+}
+
 /* Who owns the gate and `_entered` starts the controller with empty tables. */
 bool AppleUSBXHCI::bringUp(void)
 {
-    const struct xhci_host host = {this,         readRegister, writeRegister, waitMilliseconds,
-                                   allocatePage, freePage,     allocate,      release,
-                                   transferDone, portChanged};
+    const struct xhci_host calls = host();
 
-    _ready = xhci_init(&_xhci, &host, (uint32_t)_map->getLength());
-    xhci_devices_init(&_devices, &_xhci);
+    _ready = xhci_init(&_xhci, &calls, (uint32_t)_map->getLength());
+    /* A controller that is gone has no ports to say so with: the hubs keep those they had. */
+    if (_ready)
+        xhci_devices_init(&_devices, &_xhci);
     if (_ready && !xhci_start(&_xhci)) {
         xhci_stop(&_xhci);
         _ready = false;
@@ -236,9 +264,7 @@ void AppleUSBXHCI::takeDown(void)
 
 IOReturn AppleUSBXHCI::UIMInitialize(IOService *)
 {
-    const struct xhci_host host = {this,         readRegister, writeRegister, waitMilliseconds,
-                                   allocatePage, freePage,     allocate,      release,
-                                   transferDone, portChanged};
+    const struct xhci_host calls = host();
     int source;
 
     _device->setMemoryEnable(true);
@@ -248,7 +274,7 @@ IOReturn AppleUSBXHCI::UIMInitialize(IOService *)
         return kIOReturnNoResources;
     }
     _registers = (volatile uint8_t *)_map->getVirtualAddress();
-    if (!xhci_init(&_xhci, &host, (uint32_t)_map->getLength())) {
+    if (!xhci_init(&_xhci, &calls, (uint32_t)_map->getLength())) {
         IOLog("AppleUSBXHCI: this controller is not supported\n");
         releaseAll();
         return kIOReturnUnsupported;
@@ -282,8 +308,7 @@ IOReturn AppleUSBXHCI::finalizeGated(void)
     if (_interrupt)
         _interrupt->disable();
     takeDown();
-    leave();
-    deliver();
+    leaveSettled(0, 0);
     return kIOReturnSuccess;
 }
 
@@ -291,8 +316,6 @@ IOReturn AppleUSBXHCI::UIMFinalize(void)
 {
     _commandGate->runAction(
         OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::finalizeGated));
-    /* A device that still runs must not write to memory that is given back. */
-    _device->setBusLeadEnable(false);
     releaseAll();
     return kIOReturnSuccess;
 }
@@ -322,18 +345,30 @@ void AppleUSBXHCI::free(void)
     super::free();
 }
 
+/* The family calls these two also from outside of the gate. */
 IOReturn AppleUSBXHCI::ResetControllerState(void)
+{
+    return _commandGate->runAction(
+        OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::resetGated));
+}
+
+IOReturn AppleUSBXHCI::resetGated(void)
 {
     enter();
     takeDown();
-    leave();
+    leaveSettled(0, 0);
     return kIOReturnSuccess;
 }
 
 IOReturn AppleUSBXHCI::RestartControllerFromReset(void)
 {
+    return _commandGate->runAction(
+        OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::restartGated));
+}
+
+IOReturn AppleUSBXHCI::restartGated(void)
+{
     enter();
-    EnableBusMastering(true);
     bool up = bringUp();
     leave();
     if (!up)
@@ -438,23 +473,30 @@ void AppleUSBXHCI::UIMCheckForTimeouts(void)
     if (xhci_failed(&_xhci))
         recover();
     enter();
-    for (bool again = true; again && _ready;) {
-        uint64_t now = milliseconds();
+    while (_ready && !xhci_failed(&_xhci)) {
+        const uint64_t now = milliseconds();
+        Request *late = NULL;
 
-        again = false;
-        for (Request *request = _active.first; request; request = request->next) {
+        for (Request *request = _active.first; request && !late; request = request->next) {
             bool first = true;
             for (Request *before = _active.first; before != request; before = before->next)
                 first = first && (before->slot != request->slot || before->index != request->index);
-            if (!first || request->limit == 0 || now - request->started < request->limit)
-                continue;
-            _endedAs = kIOUSBTransactionTimeout;
-            again = xhci_endpoint_expire(&_xhci, request->slot, request->index, request) ==
-                    XHCI_CC_SUCCESS;
-            break; /* the list may be another one now */
+            if (first && request->limit != 0 && now - request->started >= request->limit)
+                late = request;
+        }
+        if (!late)
+            break;
+        _endedAs = kIOUSBTransactionTimeout;
+        (void)xhci_endpoint_expire(&_xhci, late->slot, late->index, late);
+        /* One that is there still, whatever the reason, is not to keep the others waiting. */
+        for (Request *request = _active.first; request; request = request->next) {
+            if (request == late)
+                request->started = now;
         }
     }
     leave();
+    if (_ready && xhci_failed(&_xhci))
+        recover();
     deliver();
 }
 
@@ -669,8 +711,7 @@ IOReturn AppleUSBXHCI::UIMAbortEndpoint(short address, short endpoint, short dir
         _endedAs = kIOReturnAborted;
         (void)xhci_endpoint_abort(&_xhci, slot, index);
     }
-    leave();
-    deliver();
+    leaveSettled(slot, index);
     return kIOReturnSuccess; /* nothing of it is under way, whatever was there */
 }
 
@@ -691,8 +732,7 @@ IOReturn AppleUSBXHCI::UIMDeleteEndpoint(short address, short endpoint, short di
         if (index != 0)
             (void)xhci_endpoint_close(&_xhci, slot, index);
     }
-    leave();
-    deliver();
+    leaveSettled(0, 0);
     return kIOReturnSuccess;
 }
 
@@ -704,18 +744,18 @@ IOReturn AppleUSBXHCI::UIMClearEndpointStall(short address, short endpoint, shor
         return kIOReturnSuccess;
     enter();
     uint32_t slot = xhci_devices_slot(&_devices, device);
+    uint32_t index = kControlIndex;
     if (slot != 0 && endpoint == 0) {
         /* The family calls this for each stage of a request that failed: the first call does it. */
         (void)xhci_endpoint_reset(&_xhci, slot, kControlIndex);
     }
     else if (slot != 0) {
-        uint32_t index = xhci_endpoint_index((uint32_t)endpoint, direction == kUSBIn);
+        index = xhci_endpoint_index((uint32_t)endpoint, direction == kUSBIn);
         _endedAs = kIOUSBTransactionReturned;
         if (index != 0)
-            (void)xhci_endpoint_abort(&_xhci, slot, index);
+            (void)xhci_endpoint_clear(&_xhci, slot, index);
     }
-    leave();
-    deliver();
+    leaveSettled(slot, index);
     return slot != 0 ? kIOReturnSuccess : kIOReturnNoDevice;
 }
 
@@ -832,7 +872,8 @@ IOReturn AppleUSBXHCI::start(IOUSBCommand *command)
         take(&_active, request);
         request->next = _free;
         _free = request;
-        return kIOUSBPipeStalled; /* it is halted, or has all it can hold */
+        /* Or it has all it can hold, or is being closed. */
+        return xhci_endpoint_halted(&_xhci, slot, index) ? kIOUSBPipeStalled : kIOReturnNoResources;
     }
     return kIOReturnSuccess;
 }
@@ -958,7 +999,62 @@ void AppleUSBXHCI::deliver(void)
     _delivering = false;
 }
 
+/*
+ * For who ended transfers and will take their memory away on return: answers the ones of
+ * an endpoint that ended, or all of them for slot 0, and waits for those that another
+ * thread is answering just now. A call from inside an answer cannot wait for that: what
+ * it ended is answered after it.
+ */
+void AppleUSBXHCI::settle(uint32_t slot, uint32_t index)
+{
+    for (Answer *at = _answering; at; at = at->next) {
+        if (at->thread == current_thread())
+            return;
+    }
+    for (;;) {
+        Answer *other = _answering;
+        Request *request = _ended.first;
+
+        while (other && slot != 0 && (other->slot != slot || other->index != index))
+            other = other->next;
+        if (other) {
+            _commandGate->commandSleep(&_answering, THREAD_UNINT);
+            continue;
+        }
+        while (request && slot != 0 && (request->slot != slot || request->index != index))
+            request = request->next;
+        if (!request)
+            return;
+        take(&_ended, request);
+        answer(request);
+    }
+}
+
+/* The end of a call that ended transfers. A controller that did not let go of them is stopped. */
+void AppleUSBXHCI::leaveSettled(uint32_t slot, uint32_t index)
+{
+    leave();
+    if (_ready && xhci_failed(&_xhci))
+        recover();
+    settle(slot, index);
+}
+
 void AppleUSBXHCI::answer(Request *request)
+{
+    Answer mine = {_answering, current_thread(), request->slot, request->index};
+
+    _answering = &mine;
+    complete(request);
+    for (Answer **at = &_answering; *at; at = &(*at)->next) {
+        if (*at == &mine) {
+            *at = mine.next;
+            break;
+        }
+    }
+    _commandGate->commandWakeup(&_answering);
+}
+
+void AppleUSBXHCI::complete(Request *request)
 {
     const Request ended = *request;
     const IOUSBCompletion completion = ended.command->GetUSLCompletion();

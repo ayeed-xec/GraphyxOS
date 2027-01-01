@@ -15,13 +15,15 @@
      {
  		USBLog(1,"-%s[%p]::ClearTT high speed device, returning", getName(), this);
  		USBTrace( kUSBTController, kTPControllerClearTT, (uintptr_t)this, 0, 0, 1 );
-@@ -749,7 +750,8 @@
+@@ -749,8 +750,9 @@
      USBLog(5,"%s[%p]::DOHSHubMaintenance, command: %d, flags: %d", me->getName(), me, (uint32_t)command, (uint32_t)flags);
  	
      multi = ((flags & kUSBHSHubFlagsMultiTTMask) != 0);
 -    me->_v2ExpansionData->_multiTT[highSpeedHub] = multi;
+-    USBLog(3,"%s[%p]::DOHSHubMaintenance hub at %d is multiTT:%d", me->getName(), me, highSpeedHub, (uint32_t)me->_v2ExpansionData->_multiTT[highSpeedHub]);
 +    if (highSpeedHub < sizeof(me->_v2ExpansionData->_multiTT))
 +		me->_v2ExpansionData->_multiTT[highSpeedHub] = multi;
-     USBLog(3,"%s[%p]::DOHSHubMaintenance hub at %d is multiTT:%d", me->getName(), me, highSpeedHub, (uint32_t)me->_v2ExpansionData->_multiTT[highSpeedHub]);
++    USBLog(3,"%s[%p]::DOHSHubMaintenance hub at %d is multiTT:%d", me->getName(), me, highSpeedHub, (uint32_t)multi);
  	
      return me->UIMHubMaintenance(highSpeedHub, 0, command, flags);
+ }

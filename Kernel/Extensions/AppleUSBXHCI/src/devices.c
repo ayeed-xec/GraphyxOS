@@ -6,6 +6,14 @@
 void xhci_devices_init(struct xhci_devices *d, struct xhci_controller *c)
 {
     d->controller = c;
+    d->roots[0] = d->roots[1] = 0;
+    for (uint32_t port = 1; port <= c->max_ports; port++) {
+        uint32_t major = xhci_port_protocol(c, port);
+        uint32_t hub = major == 3;
+        if ((major == 2 || major == 3) && d->roots[hub] < XHCI_ROOT_HUB_PORTS) {
+            d->root[hub][d->roots[hub]++] = (uint8_t)port;
+        }
+    }
     xhci_devices_forget(d);
 }
 
@@ -23,28 +31,16 @@ uint32_t xhci_devices_slot(const struct xhci_devices *d, uint32_t address)
 
 /* Root hubs. */
 
-/* Port `port` of a root hub, or with `port` 0 how many it has. */
-static uint32_t root_ports(const struct xhci_devices *d, uint32_t hub, uint32_t port)
-{
-    const struct xhci_controller *c = d->controller;
-    uint32_t major = hub == XHCI_ROOT_HUB_SUPER ? 3 : hub == XHCI_ROOT_HUB_HIGH ? 2 : 0;
-    uint32_t count = 0;
-    for (uint32_t i = 1; major != 0 && i <= c->max_ports && count < XHCI_ROOT_HUB_PORTS; i++) {
-        if (xhci_port_protocol(c, i) == major && ++count == port) {
-            return i;
-        }
-    }
-    return port == 0 ? count : 0;
-}
-
 uint32_t xhci_devices_root_ports(const struct xhci_devices *d, uint32_t hub)
 {
-    return root_ports(d, hub, 0);
+    return hub == XHCI_ROOT_HUB_HIGH ? d->roots[0] : hub == XHCI_ROOT_HUB_SUPER ? d->roots[1] : 0;
 }
 
 uint32_t xhci_devices_root_port(const struct xhci_devices *d, uint32_t hub, uint32_t port)
 {
-    return port != 0 ? root_ports(d, hub, port) : 0;
+    return port != 0 && port <= xhci_devices_root_ports(d, hub)
+               ? d->root[hub == XHCI_ROOT_HUB_SUPER][port - 1]
+               : 0;
 }
 
 /* Devices. */
