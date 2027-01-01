@@ -167,6 +167,10 @@ Rules:
   `maxmem=`; the list is one table shared by the loader and `mkmanifest`, which
   refuses to sign a line the loader would refuse). Load options and `\boot.cfg` are
   ignored, and the loader says that it ignored them.
+- Operator text (bit 1) is taken from the load options only when every unit is
+  printable ASCII up to a NUL and the size is even; a leading image name, as the UEFI
+  shell passes it, is dropped. Anything else is not a command line and is ignored with
+  a message. A line that does not fit is refused, never cut (BOOT-4).
 - The loader no longer has a built-in command line. Today's
   `bootline w1-harness debug=0x14e` goes; the harness puts its line in the manifest.
 - `authenticated-root=0` and `debug=` on the command line stop deciding anything in
@@ -209,10 +213,17 @@ The loader accepts a manifest when
 The static trust cache is in the manifest by digest, so an old cache can only come
 with its old manifest, and the epoch refuses that. This needs no change to the cache.
 
-For caches the kernel loads later, the loader publishes the epoch in the device tree
-(section 8). The request to the code signing work (`wp/codesign-enforcement`, which
-owns `Kernel/Extensions/Image4`): a TCHE version 2 with a signed 64-bit epoch in the
-reserved header bytes, refused by Image4 when it is below `/chosen/boot-policy/epoch`.
+The epoch has one source: a file in the tree with one number, read by the loader's
+build (the floor), by `mkmanifest`, by the trust cache signer and by the Image4 build.
+
+For every cache, static or loaded later, the contract with the code signing work
+(`wp/codesign-enforcement`, which owns `Kernel/Extensions/Image4`) is:
+
+- TCHE version 2 carries the epoch as a signed 64-bit little-endian number at offset
+  44, in bytes that version 1 keeps zero. Version 1 means epoch 0.
+- Image4 refuses a cache whose epoch is below the larger of its own compiled-in epoch
+  and `/chosen/boot-policy/epoch` (section 8), for key 1 and key 2 alike.
+- A cache signed once by a production key is then valid only until the epoch rises.
 
 ## 7. Cryptography in the loader
 
@@ -325,5 +336,27 @@ Boot time is measured at stage 2 (cost of verifying) and stage 5 (cost of rebasi
 | BOOT-2 | section 10 |
 | BOOT-3 | section 5: no built-in line, debug only by policy |
 | CRYP-2 | section 6 |
-| BOOT-4, 5, 8, 9, 10 | text requested from the coordinating session; not yet mapped |
+| BOOT-4 | section 5, operator text |
+| BOOT-5 | section 14, stage 2 |
+| BOOT-8 | section 14, stage 6 |
+| BOOT-9 | section 14, stage 2 |
+| BOOT-10 | section 14, stage 5 |
 | PATCH-1 | ADR-819, separate from the chain |
+
+## 14. Loader and tool corrections that travel with the stages
+
+These are not part of the chain, but the stages touch the same code.
+
+- **Runtime window and a large RAM disk (BOOT-5), stage 2.** One helper answers "which
+  physical page does xnu's early static map show for this address", and both places
+  that need it use it. The runtime window moves before the RAM disk in the arena, and
+  a RAM disk the hand-off cannot describe is refused before `ExitBootServices`, with
+  the size in the message.
+- **The seed after the hand-off (BOOT-9), stage 2.** Once the device tree is built,
+  the loader clears its own copies of the random seed, and later of the slide.
+- **Collection tool bounds (BOOT-10), stage 5.** `Tools/kernelcache` refuses a member
+  segment whose memory size exceeds its file size by more than a stated bound, and
+  names the segment.
+- **riscv64 image (BOOT-8), stage 6.** The build fails when a riscv64 loader object
+  needs an absolute relocation, as it already does for x86_64, and `elf2pe` sets the
+  NX-compatible flag for every architecture. Nothing else is done for riscv64.
