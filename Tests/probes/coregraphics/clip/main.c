@@ -396,6 +396,7 @@ static const char *const empty_names[] = {"clip-no-path",
 
 static void empty_case(void)
 {
+    const CGRect unused = {{0, 0}, {0, 0}};
     char text[256];
     struct cg_canvas c = canvas(4, 4);
 
@@ -413,7 +414,8 @@ static void empty_case(void)
         CGContextClipToRect(c.context, CGRectMake(1, 1, 0, 0));
         break;
     case 4:
-        CGContextClipToRects(c.context, NULL, 0);
+        /* The header asks for an array, so one of which no rectangle is used. */
+        CGContextClipToRects(c.context, &unused, 0);
         break;
     case 5:
         CGContextMoveToPoint(c.context, 1, 1);
