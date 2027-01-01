@@ -37,6 +37,7 @@ use std::process::exit;
 #[derive(Clone, Copy, PartialEq)]
 enum Cmd {
     Build,
+    Flags,
     Bootstrap,
     Graph,
     Shell,
@@ -54,6 +55,8 @@ enum Cmd {
 /// One text for `forge help` and a usage error, so the two cannot drift.
 const USAGE: &str = "usage: forge [--root <tree>] <command>
 usage: forge build [-t <target>] [--ninja-only] [<component>|<layer>|sdk...]
+usage: forge flags [-t <target>] <component>...
+usage: forge flags --codegen <word>...
 usage: forge bootstrap [--verify] [--refetch] [-j <jobs>] [buildtools|llvm...]
 usage: forge graph [--reverse] [--forbid] [<component>...]
 usage: forge shell [-t <target>] [--print] [<component>]
@@ -329,6 +332,16 @@ fn main() {
         return;
     }
 
+    // The code-generation words of a command line somebody else wrote
+    // (ADR-762): the same filter `forge flags` puts forge's own through.
+    if cmd_arg == "flags" && args.first().is_some_and(|a| a == "--codegen") {
+        println!(
+            "{}",
+            flags::codegen(args[1..].iter().map(String::as_str)).join(" ")
+        );
+        return;
+    }
+
     if cmd_arg == "vendors" {
         match args.first().map(String::as_str) {
             None | Some("check") => report(vendors::check(&tree)),
@@ -360,6 +373,20 @@ fn main() {
                 }
             }
             Cmd::Build
+        }
+        "flags" => {
+            let mut rest = args.iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "-t" => target = rest.next().cloned().unwrap_or_else(|| usage()),
+                    other if other.starts_with('-') => usage(),
+                    other => names.push(other.to_string()),
+                }
+            }
+            if names.is_empty() {
+                usage();
+            }
+            Cmd::Flags
         }
         "graph" => {
             for arg in &args {
@@ -518,6 +545,7 @@ fn run(
     license::check(tree, &manifests)?;
     match cmd {
         Cmd::Build => build(tree, &manifests, &deps, target, names, flags),
+        Cmd::Flags => print_flags(tree, &manifests, target, names),
         Cmd::Bootstrap => bootstrap::run(tree, args),
         Cmd::Graph => {
             let all: Vec<String> = manifests.keys().cloned().collect();
@@ -804,6 +832,96 @@ fn build(
     }
     run_ninja(&build_dir)?;
     check_links(manifests, table, &build_dir, &emitted.links)
+}
+
+/// `forge flags`: the code-generation flags of each named component's C-family
+/// compiles for `target` (ADR-762), taken from the same edges `forge build`
+/// writes. One line for the flags most of its files have, with `*` for the
+/// file, then one for each file that differs:
+///
+///     <component> <target> <file> <flag>...
+fn print_flags(
+    tree: &std::path::Path,
+    manifests: &BTreeMap<String, manifest::Manifest>,
+    target: &str,
+    names: &[String],
+) -> Result<(), String> {
+    let Some(table) = flags::target(target) else {
+        return Err(format!(
+            "error: E-SCHEMA: unknown target '{target}' (S01 target table)"
+        ));
+    };
+    let tree = &std::fs::canonicalize(tree)
+        .map_err(|e| format!("error: E-ROOT: {}: {e}", tree.display()))?;
+    let build_dir = build_root(tree).join(target);
+    ninja::set_build_dir(&build_dir, tree);
+    for name in names {
+        let Some(m) = manifests.get(name) else {
+            return Err(format!("error: E-SCHEMA: no component named '{name}'"));
+        };
+        if !m.supports(target) {
+            return Err(format!("error: E-SCHEMA: {name} is not built for {target}"));
+        }
+        // A vendored tree with patches is compiled from its patched copy,
+        // which may hold files the pinned tree lacks.
+        let mut source_dirs = BTreeMap::new();
+        if let Some(dir) = patched_source(tree, &build_dir, m)? {
+            source_dirs.insert(name.clone(), dir);
+        }
+        let compiles = ninja::compiles(tree, manifests, name, table, &source_dirs)?;
+        for line in flag_lines(table, name, &compiles) {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// The lines `forge flags` prints for one component.
+fn flag_lines(table: &flags::Target, name: &str, compiles: &[ninja::Compile]) -> Vec<String> {
+    let base = table.compile_flags(flags::SYSROOT);
+    // (what the line calls the file, its code-generation flags)
+    let mut files: Vec<(String, String)> = Vec::new();
+    for c in compiles
+        .iter()
+        .filter(|c| c.component == name && matches!(c.rule, "cc" | "cxx" | "objc" | "objcxx"))
+    {
+        let words = base
+            .split(' ')
+            .chain([c.optimize])
+            .chain(c.cflags.iter().map(String::as_str))
+            .filter(|w| !w.is_empty());
+        // A variant compiles a source a second time; the object tells them apart.
+        let file = match c.object.split_once("/variants/") {
+            Some((_, rest)) if !c.source.is_empty() => {
+                format!(
+                    "{}@{}",
+                    c.source,
+                    rest.split('/').next().unwrap_or_default()
+                )
+            }
+            _ if c.source.is_empty() => c.object.clone(),
+            _ => c.source.clone(),
+        };
+        files.push((file, flags::codegen(words).join(" ")));
+    }
+    let mut count: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, f) in &files {
+        *count.entry(f).or_default() += 1;
+    }
+    // The first of the most frequent, so the choice does not hang on a map's order.
+    let most = count.values().copied().max().unwrap_or(0);
+    let Some(common) = files
+        .iter()
+        .map(|(_, f)| f.as_str())
+        .find(|f| count[f] == most)
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![format!("{name} {} * {common}", table.name)];
+    for (file, f) in files.iter().filter(|(_, f)| f != common) {
+        lines.push(format!("{name} {} {file} {f}", table.name));
+    }
+    lines
 }
 
 /// The first selected component whose link needs Apple ld64 while no `ld64`
@@ -1547,6 +1665,49 @@ fn audit_size(tree: &std::path::Path, target: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `forge flags`: the flags most files have under `*`, then the files that
+    /// differ; only how the code is compiled, and only C-family compiles.
+    #[test]
+    fn flag_lines_give_the_common_flags_and_the_files_that_differ() {
+        let compile =
+            |source: &str, object: &str, rule, optimize, cflags: &[&str]| ninja::Compile {
+                component: String::from("libx"),
+                rule,
+                source: source.to_string(),
+                object: object.to_string(),
+                optimize,
+                cflags: cflags.iter().map(|w| w.to_string()).collect(),
+            };
+        let kernel = ["-DKERNEL", "-mno-red-zone", "-Iinclude"];
+        let mut compiles = vec![
+            compile("a.c", "libx/a.c.o", "cc", "-O2", &kernel),
+            compile("b.c", "libx/b.c.o", "cc", "-O2", &kernel),
+            compile("hot.c", "libx/hot.c.o", "cc", "-O3", &kernel),
+            compile(
+                "a.c",
+                "libx/variants/v1/a.c.o",
+                "cc",
+                "-O2",
+                &["-mno-red-zone", "-g"],
+            ),
+            compile("entry.s", "libx/entry.s.o", "ascpp", "-O2", &["-DASM"]),
+        ];
+        compiles.push(ninja::Compile {
+            component: String::from("other"),
+            ..compile("z.c", "other/z.c.o", "cc", "-Os", &[])
+        });
+        let table = flags::target("x86_64-graphyx").unwrap();
+        assert_eq!(
+            flag_lines(table, "libx", &compiles),
+            [
+                "libx x86_64-graphyx * -ffreestanding -fno-builtin -fblocks -O2 -mno-red-zone",
+                "libx x86_64-graphyx hot.c -ffreestanding -fno-builtin -fblocks -O3 -mno-red-zone",
+                "libx x86_64-graphyx a.c@v1 -ffreestanding -fno-builtin -fblocks -O2 -mno-red-zone -g",
+            ]
+        );
+        assert!(flag_lines(table, "absent", &compiles).is_empty());
+    }
 
     fn tree(specs: &[(&str, &str, &[&str])]) -> BTreeMap<String, manifest::Manifest> {
         let mut manifests = BTreeMap::new();

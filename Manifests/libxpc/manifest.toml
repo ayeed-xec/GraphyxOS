@@ -49,13 +49,13 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
 ]
 

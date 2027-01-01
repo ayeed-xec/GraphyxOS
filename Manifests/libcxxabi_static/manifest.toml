@@ -58,13 +58,13 @@ argv = ["stage", "$tree/Libraries/libcxx/src/include/refstring.h", "$out"]
 # that member out of the archive.
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions",
+    "-std=c++23", "-fno-exceptions",
     "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions",
+    "-std=c++23", "-fno-exceptions",
     "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
 ]
 
