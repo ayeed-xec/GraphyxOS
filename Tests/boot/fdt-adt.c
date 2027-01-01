@@ -573,6 +573,27 @@ int main(int argc, char **argv)
     check(fdt_open(&bad, dtb, 39) != 0, "a truncated header is refused");
     check(fdt_open(&bad, dtb, (uint64_t)size / 2) != 0 || size / 2 >= (long)fdt.size,
           "a blob shorter than its totalsize is refused");
+    {
+        // A structure block that ends right behind a property's token, at
+        // the very end of the blob: nothing of the property may be read.
+        static const uint32_t words[14] = {
+            0xd00dfeed, 56, 44, 40, 40, 17, 16, 0, 4, 12, // header
+            0x78000000,                                   // strings: "x"
+            1,          0,  3,                            // BEGIN_NODE "", PROP
+        };
+        uint8_t *tiny = malloc(56);
+        uint32_t length = 7;
+        for (int i = 0; i < 14; i++) {
+            tiny[4 * i] = (uint8_t)(words[i] >> 24);
+            tiny[4 * i + 1] = (uint8_t)(words[i] >> 16);
+            tiny[4 * i + 2] = (uint8_t)(words[i] >> 8);
+            tiny[4 * i + 3] = (uint8_t)words[i];
+        }
+        check(fdt_open(&bad, tiny, 56) == 0 && fdt_prop(&bad, 0, "x", &length) == NULL &&
+                  length == 7,
+              "a property cut off behind its token is not read");
+        free(tiny);
+    }
     uint8_t *copy = malloc((size_t)size);
     memcpy(copy, dtb, (size_t)size);
     copy[0] ^= 0xff;
