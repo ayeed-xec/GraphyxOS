@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the user client of a hub includes the header of the EHCI driver and uses nothing of it. That
+#      driver is not built (ADR-630).
+--- a/AppleUSBHub/Classes/AppleUSBHSHubUserClient.cpp
++++ b/AppleUSBHub/Classes/AppleUSBHSHubUserClient.cpp
+@@ -27,6 +27,5 @@
+ 
+ 
+ #include "AppleUSBHSHubUserClient.h"
+-#include "AppleUSBEHCI.h"
+ #include "USBTracepoints.h"
+ 

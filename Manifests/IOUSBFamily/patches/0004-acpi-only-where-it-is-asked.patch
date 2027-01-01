@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the header of a controller includes that of the ACPI family for one pointer, and so does a port of
+#      a hub, which uses nothing of it. Every driver above would need it, and the PCI family turns its
+#      own use of ACPI on when it finds that header. The class is named here and included in the one
+#      file that asks the firmware.
+--- a/AppleUSBHub/Headers/AppleUSBHubPort.h
++++ b/AppleUSBHub/Headers/AppleUSBHubPort.h
+@@ -24,7 +24,6 @@
+ #ifndef _IOKIT_APPLEUSBHUBPORT_H
+ #define _IOKIT_APPLEUSBHUBPORT_H
+ 
+-#include <IOKit/acpi/IOACPIPlatformDevice.h>
+ 
+ #include <IOKit/IOLib.h>
+ #include <IOKit/IOService.h>
+--- a/IOUSBFamily/Headers/IOUSBController.h
++++ b/IOUSBFamily/Headers/IOUSBController.h
+@@ -46,7 +46,7 @@
+ #include <IOKit/usb/IOUSBCommand.h>
+ #include <IOKit/usb/IOUSBWorkLoop.h>
+ 
+-#include <IOKit/acpi/IOACPIPlatformDevice.h>
++class IOACPIPlatformDevice;
+ 
+ 
+ //================================================================================================

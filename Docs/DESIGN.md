@@ -125,7 +125,8 @@ graphyx/
 │       ├── IOHIDFamily/          Apple's, APSL, pinned; keyboard and mouse (ADR-622);
 │       │                         IOHIDFamily-support, two header names it uses, ours
 │       ├── IOHIDEventHeaders/    four headers of an older release of it
-│       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
+│       ├── IOUSBFamily/          Apple's, APSL, pinned; the family and its drivers (ADR-630);
+│       │                         IOUSBFamily-headers, for programs
 │       ├── IOACPIFamily/         Apple's, APSL, pinned: two headers the USB family includes (ADR-632)
 │       ├── AppleUSBXHCI/         xHCI USB controllers, ours, from the specification (ADR-631)
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers

@@ -10036,6 +10036,29 @@ another system's driver: the ones with a licence we could take are written again
 kernel's bus layer, and the rules above (what is trusted, what an event may cause) are the part
 that matters and would have had to be checked line by line anyway.
 
+### ADR-632 — USB: what Apple's family needs to build here
+
+**Accepted (2027-01-01).** The six kexts of ADR-630 build for x86_64 and arm64 in
+`Kernel/families.sh` from the pinned tree, with four patches. None changes what the code does:
+`NULL` where a number belongs, a negative `case` of an unsigned number, an unused header of the
+EHCI driver, and the next point.
+
+*ACPI.* The family asks the firmware which ports are inside the machine, through the class
+`IOACPIPlatformDevice`. Apple publishes that class in IOACPIFamily-8 (APSL 1.1, accepted by
+ADR-22). Two of its headers are pinned in `Kernel/Extensions/IOACPIFamily` and nothing of it is
+built. The code finds the object by its name in the registry; on our machines there is none, so
+each of these questions gets the answer "not known" and a port counts as one on the outside. The
+code stays as it is and works on the day a driver publishes such objects.
+
+The two headers are seen by the USB family only. IOPCIFamily turns on its own use of ACPI, which
+needs more than the headers, as soon as it can include them. So the public header of a
+controller names the class and does not include it (patch 0004), and a controller driver needs
+no ACPI header either.
+
+*Rejected:* a header of our own with the same class name (it would have to guess the layout of
+Apple's class); to take the questions out by patch (150 lines of patch for code that already
+copes with having no answer).
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.

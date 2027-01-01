@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOUSBFamily tree takes, applied in order (ADR-632).
+
+0001-null-is-not-a-number.patch
+0002-a-count-goes-down-by-an-unsigned-one.patch
+0003-hub-client-without-the-ehci-driver.patch
+0004-acpi-only-where-it-is-asked.patch
