@@ -10459,3 +10459,29 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-1090 — What a program built elsewhere needs is read from the program
+
+**Accepted.** Until now every program that ran here was built here, so what the system
+owed a program was what our own headers and link steps said. A program built by Apple's
+toolchain says it itself, in its load commands: the install name and versions of every
+library, each symbol and the library it binds to, the fixup format, the build version,
+the signature and the entitlements. `forge census` reads that from a thin or universal
+Mach-O file (x86_64, arm64, arm64e) and compares it with a built root: is a file there
+under that exact install name, and does its export trie, through re-exports as dyld
+follows them, hold the symbol. It prints a table per image and the missing libraries and
+symbols of the whole set, ranked by how many images need them. Libraries a package
+brings along are found through `@rpath`, `@loader_path` and `--map`, and examined too.
+
+The reader runs nothing and maps nothing. Every offset is checked, and a file that is cut
+or lies about its size is refused with the reason. A system call is reported only when
+the code loads a constant right before the trap instruction; any other trap is counted
+and not named. Without a built root the manifests answer for install names and versions,
+and symbols are then marked as not checked, never as present.
+
+The subjects are open-source programs fetched by digest and never committed. Apple's own
+binaries are not read with this tool.
+
+*Alternatives considered.* `llvm-objdump` and `llvm-nm` print the same facts in several
+formats that a script would have to join, and cannot follow a re-export into another
+file. Reading Apple's `.tbd` files would bring SDK files into the tree.

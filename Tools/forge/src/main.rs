@@ -3,6 +3,8 @@
 mod audit;
 mod availability;
 mod bootstrap;
+mod census;
+mod census_read;
 mod codesign;
 mod ctype;
 mod entitlements;
@@ -66,6 +68,7 @@ usage: forge image [-t <target>] [--add <directory>] <name>
 usage: forge vendors check | import <name> --tag <tag>
 usage: forge audit [license|size] [-t <target>]
 usage: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] <mach-o>...
+usage: forge census [--sysroot <dir>] [--map <prefix>=<dir>]... [--imports all|missing] [--json] <mach-o>...
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
@@ -326,6 +329,13 @@ fn main() {
     // release table (Tools/forge/src/availability.rs).
     if cmd_arg == "availability" {
         report(availability::run(&args));
+        return;
+    }
+
+    // What Mach-O programs built elsewhere need, against what this tree
+    // provides (Tools/forge/src/census.rs, ADR-1090).
+    if cmd_arg == "census" {
+        report(census::run(&tree, &args));
         return;
     }
 

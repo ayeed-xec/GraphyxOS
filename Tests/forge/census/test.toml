@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# ADR-1090: forge census reads what a Mach-O program needs (libraries, bound
+# symbols, fixup format, signature, traps) and compares it with a built root.
+name   = "census"
+kind   = "script"
+run    = "bash run.sh"
+# The count is run.sh's number of cases: update it with every case run.sh
+# adds or removes.
+expect = "census: 107 passed, 0 failed"
