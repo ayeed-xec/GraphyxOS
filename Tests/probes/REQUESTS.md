@@ -1112,6 +1112,47 @@ windows they open themselves, take no picture and ask for no permission.
   associated data after the text).
 - State: open
 
+### R263 security/local-code: the flags and the memory of a program only its author signed
+- Needed by: ADR-800 (the kinds of code, point 1).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (`Tests/probes/run.sh security/local-code`, as an
+  ordinary user; no password, no setting changed). The Mac is Apple silicon, so the x86_64
+  lines come from Rosetta and are marked so where they are used.
+- Asks, for a copy as the linker wrote it (`linker`), one signed ad hoc (`adhoc`), one signed ad
+  hoc with the runtime flag (`runtime`) and one with its signature removed (`unsigned`):
+  `flags` (`csops` with `CS_OPS_STATUS`), `mmap-rwx`, `mmap-jit`, `mprotect-x`, `write-text`
+  (its own code made writable, written, made executable, run: the last line says how far it
+  came), and for each `.end` how the copy ended. On arm64 the unsigned copy is started once.
+- Leaves: nothing in its work directory. A copy that macOS ends may leave a crash report in
+  `~/Library/Logs/DiagnosticReports`; there are few such copies.
+- State: open
+
+### R264 security/local-code: entitlement keys of a program signed ad hoc
+- Needed by: ADR-800 (points 3, 6 and 7).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines that start with `key-`.
+- Asks, for a copy signed ad hoc with one key each (`com.apple.security.cs.allow-jit`,
+  `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
+  `com.apple.security.app-sandbox`, `com.apple.private.security.no-sandbox`, the made-up
+  `com.apple.private.graphyx-probe`, `task_for_pid-allow`, `org.graphyx.probe.key`): `.codesign`
+  (whether codesign(1) signed it), `.flags`, `.entitlements` (the length of what `csops` with
+  `CS_OPS_ENTITLEMENTS_BLOB` hands out and whether the key is in it), `.end` (started or not,
+  status, signal); and `key-jit.runtime.mmap-jit` (MAP_JIT under the runtime flag with the key).
+- State: open
+
+### R265 security/local-code: libraries, a set-user-ID copy and scripts
+- Needed by: ADR-800 (points 2, 4 and 5).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines `*.dlopen-*`, `*.dyld-insert`, `setuid.*` and `script.*`. It
+  compiles a one-line library with the Mac's clang.
+- Asks: `dlopen-adhoc` and `dlopen-unsigned` from the `adhoc` and the `runtime` copy (opened or
+  not, the flags after, how the copy ended); `dyld-insert` (whether `DYLD_INSERT_LIBRARIES`
+  brought the library in); `setuid.dyld-insert` (a copy with mode 4755 owned by the user who
+  runs the probe: `issetugid`, the user IDs, the variable; it gains no rights and is removed
+  as soon as it has answered, also after a signal); `script.adhoc-interpreter` and
+  `script.interpreter-without-x`.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
