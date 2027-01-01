@@ -1493,6 +1493,8 @@ coretext/manager coretext/speed`.
   sizes in two weights, and Latin, Greek, Cyrillic and signs at nine weights and four sizes. It asks
   CTFont for advances only; it opens no font file and reads no table.
 - Run: `Tests/probes/run.sh coretext/widths`. It is not one of the ten above.
+- State: open
+
 The next requests are for the names and versions that software looks up (ADR-840).
 
 ### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for
@@ -1525,6 +1527,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   `loaded=no` when macOS has no such library).
 - Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
   far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
+- State: open
 
 ### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
 - Needed by: tmpfs, ADR-860.
@@ -1549,6 +1552,7 @@ The next requests are for the names and versions that software looks up (ADR-840
 
   In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
   what it found, and asks nothing.
+- State: open
 
 ### R27 syscall/files: a name that is there, in a spelling that is too long for a new one
 - Needed by: APFS (`Docs/design/apfs/probes.md`, section P).
@@ -1556,6 +1560,7 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/syscall/files`, on APFS.
 - Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
   `long-apart-unlink`.
+- State: open
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.
