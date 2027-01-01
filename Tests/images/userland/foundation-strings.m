@@ -141,10 +141,12 @@ static const struct text {
     const char *utf8;
     CFStringRef constant;
 } texts[] = {
+/* clang-format off */
 #define TEXT(string)                                                                               \
     {                                                                                              \
         u##string, string, CFSTR(string)                                                           \
     }
+    /* clang-format on */
     TEXT(""),
     TEXT("a"),
     TEXT("b"),

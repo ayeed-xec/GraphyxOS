@@ -33,10 +33,12 @@ int timingsafe_bcmp(const void *b1, const void *b2, size_t n)
     return cc_cmp_safe(n, b1, b2);
 }
 
+/* clang-format off */
 #define PROGRAM(program)                                                                           \
     {                                                                                              \
         .name = #program, .entry = program                                                         \
     }
+/* clang-format on */
 
 static struct one_test_s programs[] = {
     PROGRAM(CommonCryptoSymECB),       PROGRAM(CommonCryptoSymCBC),

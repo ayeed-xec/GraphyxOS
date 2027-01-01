@@ -47,6 +47,7 @@ const struct ccec_rfc6637_curve ccec_rfc6637_dh_curve_p521 = {521,
                                                               {5, 0x2b, 0x81, 0x04, 0x00, 0x23}};
 
 /* RFC 4880 section 9.4 and 9.2: SHA-256 is 8, SHA-512 10; AES-128 7, AES-256 9. */
+/* clang-format off */
 #define KDF_SHA256_AES128                                                                          \
     {                                                                                              \
         ccsha256_di, 8, 7, 16                                                                      \
@@ -55,6 +56,7 @@ const struct ccec_rfc6637_curve ccec_rfc6637_dh_curve_p521 = {521,
     {                                                                                              \
         ccsha512_di, 10, 9, 32                                                                     \
     }
+/* clang-format on */
 const struct ccec_rfc6637_wrap ccec_rfc6637_wrap_sha256_kek_aes128 = {KDF_SHA256_AES128};
 const struct ccec_rfc6637_wrap ccec_rfc6637_wrap_sha512_kek_aes256 = {KDF_SHA512_AES256};
 const struct ccec_rfc6637_unwrap ccec_rfc6637_unwrap_sha256_kek_aes128 = {KDF_SHA256_AES128};

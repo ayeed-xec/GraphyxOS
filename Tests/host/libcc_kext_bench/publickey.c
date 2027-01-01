@@ -338,10 +338,12 @@ EC_OPERATIONS(p256)
 EC_OPERATIONS(p384)
 EC_OPERATIONS(p521)
 
+/* clang-format off */
 #define ROW(_name_, _f_)                                                                           \
     {                                                                                              \
         _name_, _f_, BENCH_REF(ref_##_f_), 0                                                       \
     }
+/* clang-format on */
 #define RSA_ROWS(_name_, _key_)                                                                    \
     ROW(_name_ " sign", _key_##_rsa_sign), ROW(_name_ " verify", _key_##_rsa_verify)
 #define EC_ROWS(_name_, _key_)                                                                     \
