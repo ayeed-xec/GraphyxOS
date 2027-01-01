@@ -418,7 +418,7 @@ pub fn make(
     }
     let mut added = 0;
     if let Some(from) = add {
-        added = add_tree(from, from, &root, &mut hashes)?;
+        added = add_tree(from, from, &root, &mut user_hashes)?;
     }
     let list = out.join("cdhashes");
     std::fs::write(&list, hashes).map_err(|e| format!("error: write {}: {e}", list.display()))?;
@@ -472,7 +472,9 @@ fn copy_data(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Copies what is below `dir`, a part of `top`, to the same place below `root`:
 /// files that something other than forge built, such as a test suite with a build
-/// of its own. A Mach-O file is signed and listed in `hashes` like the others.
+/// of its own. A Mach-O file is signed and listed in `hashes`, which the caller
+/// keeps for code that is trusted without being part of the system (ADR-790):
+/// such a suite starts its programs as a developer does, dyld variables included.
 /// Returns how many there were. Nothing that is there already is written over.
 fn add_tree(top: &Path, dir: &Path, root: &Path, hashes: &mut String) -> Result<usize, String> {
     let mut count = 0;
