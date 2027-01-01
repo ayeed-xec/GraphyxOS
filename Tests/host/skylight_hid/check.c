@@ -936,6 +936,8 @@ static void test_mouse_of_two(void)
     CHECK(m.buttons == 0);
 }
 
+int events_check(unsigned long *all); // events.c
+
 int main(void)
 {
     test_key_codes();
@@ -953,6 +955,7 @@ int main(void)
     test_mouse_display_changes();
     test_keys_of_two();
     test_mouse_of_two();
+    failed += (unsigned long)events_check(&checks);
 
     printf("skylight_hid: %lu checks, %lu failed\n", checks, failed);
     return failed == 0 ? 0 : 1;

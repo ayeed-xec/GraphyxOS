@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Host suite for ws_hid.c: boot keyboard and boot mouse reports, repeat timing,
-# with address and undefined sanitizers, clang and gcc-14 -Werror, and the
-# report fuzzer.
+# Host suite for ws_hid.c, which is boot keyboard and boot mouse reports and
+# repeat timing, and for ws_hid_events.c, which is the kernel's event queue and
+# its events: with address and undefined sanitizers, clang and gcc-14 -Werror,
+# and the report fuzzer.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 inc=(-I "$root/PrivateFrameworks/SkyLight/src/server" -I "$here")
 src="$root/PrivateFrameworks/SkyLight/src/server/ws_hid.c"
+events="$root/PrivateFrameworks/SkyLight/src/server/ws_hid_events.c"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 
@@ -30,9 +32,9 @@ fi
 if ! command -v gcc-14 >/dev/null 2>&1; then
     echo "skylight_hid: PARTIAL SKIP gcc-14: not installed"
 fi
-clang "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check" "$here/check.c" "$src" -lm
+clang "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check" "$here/check.c" "$here/events.c" "$src" "$events" -lm
 "$out/check"
 if command -v gcc-14 >/dev/null 2>&1; then
-    gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check-gcc" "$here/check.c" "$src" -lm
+    gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check-gcc" "$here/check.c" "$here/events.c" "$src" "$events" -lm
     "$out/check-gcc"
 fi
