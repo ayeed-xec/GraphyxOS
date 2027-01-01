@@ -203,20 +203,30 @@ static int same_but_d(EVP_PKEY *key, ccrsa_full_ctx_t fk, ccrsa_full_ctx_t other
 
 /* ---- the same key on both sides ----------------------------------------- */
 
-/* Changes the last byte of an odd number, which stays odd. 256 is 1 modulo 3. */
-static void make_multiple_of_3(size_t size, uint8_t *bytes)
+/*
+ * The next odd multiple of 3 above an odd number, with e still invertible modulo
+ * that number less 1: a factor of e there is what ccrsa_make_priv() refuses, and
+ * the exponent of 256 bits is a multiple of 19.
+ */
+static void make_multiple_of_3(size_t size, uint8_t *bytes, size_t ne, const uint8_t *e)
 {
-    unsigned sum = 0;
+    BIGNUM *number = BN_bin2bn(bytes, (int)size, NULL);
+    BIGNUM *exponent = BN_bin2bn(e, (int)ne, NULL);
+    BIGNUM *less = BN_new();
+    BIGNUM *common = BN_new();
+    BN_CTX *ctx = BN_CTX_new();
 
-    for (size_t i = 0; i < size; i++) {
-        sum += bytes[i];
-    }
-    while (sum % 3 != 0) {
-        const uint8_t last = bytes[size - 1];
-
-        bytes[size - 1] = (uint8_t)(last + 2);
-        sum = sum - last + bytes[size - 1];
-    }
+    MUST(number != NULL && exponent != NULL && less != NULL && common != NULL && ctx != NULL);
+    do {
+        MUST(BN_add_word(number, 2) == 1 && BN_sub(less, number, BN_value_one()) == 1 &&
+             BN_gcd(common, exponent, less, ctx) == 1);
+    } while (BN_mod_word(number, 3) != 0 || !BN_is_one(common));
+    MUST(BN_bn2binpad(number, bytes, (int)size) == (int)size);
+    BN_clear_free(number);
+    BN_free(exponent);
+    BN_clear_free(less);
+    BN_clear_free(common);
+    BN_CTX_free(ctx);
 }
 
 static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
@@ -264,7 +274,7 @@ static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
     CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) != 0);
     p[np - 1] ^= 1;
     /* An odd p that is no prime is taken, and the key fails when it is used. */
-    make_multiple_of_3(np, p);
+    make_multiple_of_3(np, p, ne, e);
     ccrsa_ctx_n(other) = ccn_nof_size(nm);
     CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) == 0);
     ccn_seti(ccrsa_ctx_n(other), three, 3);
