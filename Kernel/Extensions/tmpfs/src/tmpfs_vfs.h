@@ -6,9 +6,14 @@
  *
  * The page cache holds the contents of a file while it is in use, and it is the only copy of a
  * page that was written there. When the system wants the page back, or the vnode, the contents go
- * to the node's store: pageable memory of the kernel, which the system compresses or swaps like
- * that of any program. So there is no device under the volume, and no copy of a page that is not
- * needed twice.
+ * to the node's store: pageable memory in no address space, which the system compresses or swaps
+ * like that of any program. So there is no device under the volume, and no copy of a page that is
+ * not needed twice.
+ *
+ * The limit of a volume is a limit of what it takes from the kernel (ADR-860). A page of a file is
+ * charged before the page cache has it: by write(2) before it copies, and by the pager before it
+ * gives out a page of a hole, which a mapping may write to without anybody asking again. The
+ * pager stores no page that is not charged.
  *
  * Locks, outermost first:
  *   volume.rename_lock   the shape of the tree: a rename between two directories

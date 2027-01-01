@@ -9,8 +9,11 @@
 #include <sys/systm.h>
 
 #include <IOKit/IOLib.h>
+#include <ipc/ipc_port.h>
 #include <kern/zalloc.h>
 #include <mach/mach_vm.h>
+#include <mach/memory_object_types.h>
+#include <mach/vm_map.h>
 #include <vm/vm_kern.h>
 
 #include "tmpfs_vfs.h"
@@ -60,16 +63,40 @@ void tmpfs_host_data_free(void *data, size_t size)
     IOFreeData(data, size);
 }
 
-void *tmpfs_host_pageable_new(size_t size)
+/*
+ * The contents of a chunk are in an object of the VM system that no address space holds, as the
+ * memory of shm_open(2) is. The system compresses or swaps its pages like those of any program,
+ * and the kernel's own address space has a part of it only while that part is copied.
+ */
+void *tmpfs_host_backing_new(size_t size)
 {
-    vm_offset_t address = 0;
+    memory_object_size_t got = size;
+    ipc_port_t entry = IPC_PORT_NULL;
 
-    if (kmem_alloc_pageable(kernel_map, &address, size) != KERN_SUCCESS)
+    if (mach_make_memory_entry_64(VM_MAP_NULL, &got, 0, MAP_MEM_NAMED_CREATE | VM_PROT_DEFAULT,
+                                  &entry, IPC_PORT_NULL) != KERN_SUCCESS)
+        return NULL;
+    return entry;
+}
+
+void tmpfs_host_backing_free(void *backing)
+{
+    ipc_port_release_send((ipc_port_t)backing);
+}
+
+void *tmpfs_host_backing_map(void *backing, size_t offset, size_t length)
+{
+    mach_vm_offset_t address = 0;
+
+    if (mach_vm_map(kernel_map, &address, length, 0,
+                    VM_FLAGS_ANYWHERE | VM_MAKE_TAG(VM_KERN_MEMORY_FILE), (ipc_port_t)backing,
+                    offset, FALSE, VM_PROT_DEFAULT, VM_PROT_DEFAULT,
+                    VM_INHERIT_NONE) != KERN_SUCCESS)
         return NULL;
     return (void *)address;
 }
 
-void tmpfs_host_pageable_free(void *memory, size_t size)
+void tmpfs_host_backing_unmap(void *address, size_t length)
 {
-    kmem_free(kernel_map, (vm_offset_t)memory, size);
+    (void)mach_vm_deallocate(kernel_map, (mach_vm_offset_t)address, length);
 }

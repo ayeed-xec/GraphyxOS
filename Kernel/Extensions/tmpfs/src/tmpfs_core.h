@@ -50,17 +50,29 @@ void tmpfs_space_give_node(struct tmpfs_space *space);
 /* ---- Contents ---- */
 
 #define TMPFS_CHUNK_PAGES 64u
+/*
+ * What a chunk takes besides its pages: the chunk, and the object of the system that holds the
+ * pages. The volume is charged this much for every chunk, so that a file of many chunks with a
+ * page each does not take more of the kernel than its volume may.
+ */
+#define TMPFS_CHUNK_COST 1024u
 
 /*
  * A run of 64 pages of a file. A reserved page is charged to the volume; a stored page has its
- * contents in memory. A page that is reserved and not stored is still in the page cache alone.
+ * contents in the backing. A page that is reserved and not stored is still in the page cache
+ * alone. A spent page is one the file gave up while the backing could not let go of its memory: it
+ * stays charged until the backing does.
+ *
+ * A chunk has a reserved page for as long as it is in the tree, and a backing exactly while it has
+ * a stored page.
  */
 struct tmpfs_chunk {
     RB_ENTRY(tmpfs_chunk) link;
     uint64_t index;
     uint64_t reserved;
     uint64_t stored;
-    uint8_t *memory; /* pageable, and NULL until a page is stored */
+    uint64_t spent;
+    void *backing; /* of the host */
 };
 
 RB_HEAD(tmpfs_chunks, tmpfs_chunk);
@@ -73,22 +85,27 @@ struct tmpfs_store {
 
 void tmpfs_store_init(struct tmpfs_store *store, struct tmpfs_space *space);
 /*
- * Charges the pages of a range, and says how much of the range, from its start, is charged now.
- * That is less than was asked for when the volume is full.
+ * Charges the pages of a range that are not charged yet: all of them, or none when the volume has
+ * no room for all.
  */
-uint64_t tmpfs_store_reserve(struct tmpfs_store *store, uint64_t offset, uint64_t length);
+bool tmpfs_store_reserve(struct tmpfs_store *store, uint64_t offset, uint64_t length);
+/* The same for as much of the range, from its start, as the volume has room for. */
+uint64_t tmpfs_store_reserve_some(struct tmpfs_store *store, uint64_t offset, uint64_t length);
 /* The end of the last page that is charged. */
 uint64_t tmpfs_store_end(struct tmpfs_store *store);
 /* Whether a page of the range is stored; if none is, the range reads as zeros. */
 bool tmpfs_store_holds(struct tmpfs_store *store, uint64_t offset, uint64_t length);
-/* Holes, and pages that were never stored, read as zeros. */
-void tmpfs_store_read(struct tmpfs_store *store, uint64_t offset, void *into, size_t length);
+/* Holes, and pages that were never stored, read as zeros. ENOMEM is its only error. */
+int tmpfs_store_read(struct tmpfs_store *store, uint64_t offset, void *into, size_t length);
 /*
- * Stores a range. The page cache hands over what a caller has already written, so this charges the
- * pages even past the limit: the alternative is to lose them. ENOMEM is its only error.
+ * Stores a range. A page that is not reserved is charged like any other, and ENOSPC is the answer
+ * when the volume is full: nothing gets past the limit. ENOMEM when the host has no memory. What
+ * lies before the page that failed is stored.
  */
 int tmpfs_store_write(struct tmpfs_store *store, uint64_t offset, const void *from, size_t length);
-/* Gives up what is past the size, and zeros the rest of its last page. */
+/* Zeros what is stored of a range that lies in one page. ENOMEM is its only error. */
+int tmpfs_store_zero(struct tmpfs_store *store, uint64_t offset, uint64_t length);
+/* Gives up the pages that lie whole past the size. */
 void tmpfs_store_truncate(struct tmpfs_store *store, uint64_t size);
 /* Gives up the pages that lie whole in the range. */
 void tmpfs_store_punch(struct tmpfs_store *store, uint64_t offset, uint64_t length);
@@ -160,8 +177,17 @@ struct tmpfs_entry *tmpfs_host_entry_new(void); /* zeroed */
 void tmpfs_host_entry_free(struct tmpfs_entry *entry);
 void *tmpfs_host_data_new(size_t size); /* zeroed, and without pointers in it */
 void tmpfs_host_data_free(void *data, size_t size);
-/* Memory the system may compress. Zeroed, and it takes none until it is touched. */
-void *tmpfs_host_pageable_new(size_t size);
-void tmpfs_host_pageable_free(void *memory, size_t size);
+/*
+ * Memory the system may compress, of the size of a chunk. It is in no address space, and takes
+ * nothing until it is written. All of it goes when it is freed, and nothing of it goes before.
+ */
+void *tmpfs_host_backing_new(size_t size);
+void tmpfs_host_backing_free(void *backing);
+/*
+ * A part of it, of whole pages, where it can be read and written, for as long as that takes. NULL
+ * when there is no room for it.
+ */
+void *tmpfs_host_backing_map(void *backing, size_t offset, size_t length);
+void tmpfs_host_backing_unmap(void *address, size_t length);
 
 #endif
