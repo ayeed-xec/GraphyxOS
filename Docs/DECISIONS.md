@@ -10889,6 +10889,121 @@ that would claim Apple made our code, which is false and is what the third row f
 interface is the practice of Wine, ReactOS and Darling, and the rule keeps every statement
 of origin true. A legal check is advised before GRAPHYX is distributed commercially.
 
+### ADR-810 — The loader proves what it loads, and has no other way to load
+
+**Proposed (2027-01-01).** Design: `Docs/design/BOOT-TRUST.md`.
+
+The loader starts a kernel only after a signed manifest has named the kernel collection, the
+static trust cache, the RAM disk and the command line, and each was compared with it. There is no
+unverified path, for test kernels either: every image `Boot/image.sh` makes carries a manifest.
+The loader itself is proved by UEFI Secure Boot when the firmware has it on, and reports whether
+it is. *Alternative considered:* a switch that turns verification off for development. A switch
+is one more thing to get wrong in a release; a per-build key (ADR-812) gives development the same
+freedom with the check still running.
+
+### ADR-811 — The boot manifest: fixed layout, SHA-384, Ed25519, verified before it is parsed
+
+**Proposed (2027-01-01).**
+
+`\system\boot.manifest` is at most 4096 bytes, little-endian, with fixed offsets: magic, version,
+size, key id, architecture, epoch, policy, build id, up to three objects (tag, size, SHA-384) and
+the command line, then an Ed25519 signature over all bytes before it. Objects have fixed file
+names; the manifest holds no path. The loader compares four fields with constants before the
+signature check and reads the rest after it. *Alternatives considered:* DER as in Image4 (a
+parser in front of the signature check); a separate hashed `boot.cfg` (one more file, and a gap
+between check and use); SHA-256 (SHA-384 shares its code with the SHA-512 inside Ed25519).
+
+### ADR-812 — Boot keys: production and per-build, apart from the trust cache keys
+
+**Proposed (2027-01-01).**
+
+Key id 1 is production, key id 2 is made by the build and its private half is never written. A
+loader accepts only the keys it was built with. Boot keys sign manifests only; the trust cache
+keeps its own keys (one key, one purpose, NIST SP 800-57). No production key exists: all keys in
+the tree's tests and in CI are test keys, and the loader reports `test-keys`.
+
+### ADR-813 — Policy comes from the manifest, not from the command line
+
+**Proposed (2027-01-01).**
+
+A 64-bit policy word in the manifest decides debugger access, operator arguments, a fixed kernel
+address, an unsealed root and the integrity (CSR) mask. The loader derives `/chosen/asmb`,
+`debug-enabled` and the x86_64 `boot_args` fields from it. Without the developer bit the kernel
+gets only the signed line, each word of which must be in an allow list, and `\boot.cfg` and the
+load options are ignored. The loader has no built-in command line. This replaces the reading of
+`authenticated-root=0` and `debug=` in `Boot/loader/main.c`.
+
+### ADR-814 — Developer mode is a signed state that shows itself
+
+**Proposed (2027-01-01).**
+
+Developer mode is policy bit 0 in a manifest signed by a per-build key. A manifest signed by the
+production key with any policy bit is refused. The mode is shown on serial, on the screen and in
+`/chosen/boot-policy/developer`. CI images are developer images.
+
+### ADR-815 — The epoch: a floor in the loader and a variable the running system cannot reach
+
+**Proposed (2027-01-01).**
+
+A manifest carries a 64-bit epoch. The loader accepts it when it is not below the loader's own
+floor and not below the value in a non-volatile UEFI variable with boot-services access only, and
+a chain signed by the production key raises the variable before `ExitBootServices`; a per-build
+chain never writes it. Under the production key a store that fails refuses the boot. The static
+trust cache is bound to the manifest by digest and so shares the epoch; for caches loaded later
+the loader publishes the epoch in the device tree, and Image4 is asked to compare (TCHE
+version 2). *Alternative considered:* raising the variable only after the system reports a good
+boot; that needs a writer at run time, which is what the variable's attributes rule out.
+
+### ADR-816 — The loader's cryptography is libcc_kext's
+
+**Proposed (2027-01-01).**
+
+The loader compiles the Ed25519, SHA-2 and CPU probe units of `Kernel/libcc_kext` freestanding
+and links verification only. The loader may use vector registers (UEFI allows it), so the
+accelerated SHA-512 paths are on there, unlike in the kernel (ADR-680). No second copy of either
+algorithm is added.
+
+### ADR-817 — KASLR: the collection carries chained fixups
+
+**Proposed (2027-01-01).** Amends ADR-85.
+
+`Tools/kernelcache` writes `LC_DYLD_CHAINED_FIXUPS`. On arm64 the loader picks the slide and xnu
+rebases itself; on x86_64 the loader also moves the physical placement, rebases the kernel proper
+and sets `kslide`. Slide 0 needs policy bit 3. Ranges and steps are recorded when the stage lands.
+
+### ADR-818 — What the loader tells the kernel about the chain
+
+**Proposed (2027-01-01).**
+
+`/chosen/boot-manifest-hash` (SHA-384 of the manifest, the property xnu's
+`IOGetBootManifestHash` reads) and a node `/chosen/boot-policy` with `epoch`, `policy`, `key-id`,
+`build-id`, `developer`, `test-keys` and `secure-boot`.
+
+### ADR-819 — Typed allocation without Apple's type builtins: say only what is known
+
+**Proposed (2027-01-01).** Checked on x86_64 on 2027-01-01: `Kernel/make.sh x86_64`
+compiles 1065 units with 0 failed, and that kernel starts under QEMU, sets up its zones
+and runs until IOKit finds no platform driver, which is where a kernel without kexts
+stops. `Kernel/make.sh arm64` compiles 1080 units with 0 failed. Not verified: an arm64
+boot, and a boot with the kexts and a user process on either architecture.
+
+*What was wrong.* `kalloc-type-host-clang` gave `__builtin_xnu_type_summary` the value 0. In
+`kalloc.h` a summary is a set of granule kinds, and an empty set passes the test for "data only",
+so every `kalloc_type` allocation came from the data heap and no typed zone existed. The patch's
+comment said the opposite. Two more patches (`kalloc-type-empty-budget`,
+`kalloc-type-empty-iterators`) kept the kernel from stopping over the empty zone lists.
+
+*Decision.* The fallback reports data for a scalar that is not a pointer
+(`__builtin_classify_type`), and pointer and data for every other type. A type whose layout the
+compiler cannot describe is then never data-only and never a pointer array; it gets a typed zone
+chosen by its signature, which stays the type's spelling. `OSData`'s compile-time check that a
+copied value is data-only stands only where the summary is exact; what `OSData` allocates does
+not change. The two guard patches are deleted, as their `fate:` lines say.
+
+*Cost.* Structures made only of data now live in typed zones and not in the data heap. That is
+the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
+the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.
+
 ### ADR-870 — CI tests a commit once
 
 **Accepted.** A commit is tested by the run of its push. The workflows keep both triggers, `push`
