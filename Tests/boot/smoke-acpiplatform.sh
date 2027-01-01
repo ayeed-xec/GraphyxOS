@@ -47,7 +47,7 @@ bash "$BOOT/run-xnu.sh" \
 
 LOG=$OUT/serial.log
 for want in 'LOADER kc hdr=' \
-	'Darwin Kernel Version 12377\.121\.6' \
+	'Darwin Kernel Version 25\.5\.0: .*; GRAPHYX:xnu-12377\.121\.6~1/RELEASE_X86_64' \
 	'ACPIPlatform: RSDP 0x[0-9a-f]+ rev 2, MADT cpus=[1-9]' \
 	'ACPIPlatform: 1 processors'; do
 	grep -aqE "$want" "$LOG" || {

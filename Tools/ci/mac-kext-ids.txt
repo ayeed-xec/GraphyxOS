@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The bundle identifiers of our own kexts (ADR-840). Tools/ci/check-kext-ids.sh
+# holds every Kernel/Extensions/<name>/Info.plist that we wrote to this list.
+#
+# One kext per line, fields separated by tabs: directory, identifier, whose, why.
+#   apple  the kext stands in for a kext of macOS, whose identifier other
+#          software looks up, so it has that identifier; its Info.plist says in
+#          CFBundleGetInfoString that GRAPHYX made it. "why" is the public source
+#          of the identifier.
+#   ours   macOS has no such kext, so the identifier is ours.
+#   open   not decided: "why" names what is waited for. The identifier stays
+#          ours until then.
+ACPIPlatform	org.graphyx.driver.ACPIPlatform	open	R280 kernel/kexts: Apple's identifier only if 26.x has a counterpart that others name and ours fills its role
+ECAMHostBridge	org.graphyx.driver.ECAMHostBridge	ours	the PCI host bridge of the arm64 virtual board
+GOPFramebuffer	org.graphyx.driver.GOPFramebuffer	ours	the framebuffer that the firmware's GOP leaves
+IO82574L	org.graphyx.driver.IO82574L	open	R280 kernel/kexts: Apple's identifier only if 26.x has a counterpart that others name and ours fills its role
+IONVMeFamily	com.apple.iokit.IONVMeFamily	apple	Tests/probes/results/20261231T105334Z-Mac15,6-25D125-disk.txt (found ... bundle=)
+Image4	org.graphyx.kec.Image4	open	R280 kernel/kexts: how macOS loads AppleImage4 before the trust caches; the kext also has AMFI's interface and may be split (code signing work)
+Pthread	com.apple.kec.pthread	apple	Libraries/libpthread/xcodescripts/kext.xcconfig (MODULE_NAME)
+VirtBoardPlatform	org.graphyx.driver.VirtBoardPlatform	ours	the platform expert of the arm64 virtual board
+VirtIOGPU	org.graphyx.driver.VirtIOGPU	ours	the virtio display of a virtual machine
+apfs	com.apple.filesystems.apfs	apple	published kextstat listings of macOS; not yet in a results file: R280 kernel/kexts confirms it
+tmpfs	org.graphyx.driver.tmpfs	open	R280 kernel/kexts: the identifier of macOS's tmpfs kext

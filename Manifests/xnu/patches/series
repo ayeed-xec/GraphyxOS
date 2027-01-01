@@ -27,7 +27,6 @@ x86-bare-kernel-kalloc-type
 kalloc-type-empty-budget
 kalloc-type-empty-iterators
 kext-vtable-exports
-kext-version-five-digit-major
 kec-project-prefix
 mockfs-memdev-base-64
 mockfs-memdev-4k-pages

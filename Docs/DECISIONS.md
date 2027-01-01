@@ -2859,6 +2859,11 @@ and the `Tests/host/apfs_core` suite), which the gates already accept.
 
 **Accepted (2026-12-21, by the owner in the session that wrote it).**
 
+**Superseded in part by ADR-840:** the last alternative below, which calls an identifier
+under `com.apple.kec.` impersonation of Apple's namespace, no longer holds. An identifier
+that other software looks up is Apple's; what says who made the kext is ours. The rest of
+this entry stands.
+
 - **Context.** `trust_cache_runtime_init()` (`Kernel/xnu/osfmk/kern/startup.c:867`)
   panics unless `img4if` and the AMFI trust-cache interface are registered first:
   `Kernel/xnu/bsd/kern/kern_trustcache.c:583-591` checks `img4if != NULL`,
@@ -10770,6 +10775,119 @@ and the property `IONVRAMVolatile` on `/options`. Nothing set there outlasts a r
 *Rejected.* Publishing `IONVRAM` with no object behind it (a name without a driver); leaving the
 30 s and the unguarded object; a file or disk store written by the kernel (needs a device and a
 format of its own, later work).
+
+### ADR-840 — A name that software looks up is macOS's; what says who made it is ours
+
+**Accepted (2027-01-01, by the owner).** Supersedes the "impersonates Apple's namespace"
+alternative of ADR-127 and the `org.graphyx` rule for kexts in `Docs/CONTRIBUTING.md`.
+
+*Context.* GRAPHYX is to run software built for macOS 26.5 unchanged, as ReactOS does for
+Windows and Wine for its programs. Such software finds the system by names and numbers: a
+kext names the kexts it links against, a program reads `uname -r`, a framework compares the
+version of a library it loaded. Where ours differed (`org.graphyx.kec.Pthread`, Darwin
+`12377.121.6`, libc++ `1.0.0`, SDK platform `graphyx`), that software would take
+another path or refuse to run, and xnu needed two patches only to accept our own spelling.
+
+*Decision.* For everything that stands in for a counterpart of macOS:
+
+| Kind | Whose | Examples |
+|---|---|---|
+| Looked up by other software | Apple's, exactly | bundle identifiers of kexts that others link against or match, service names, paths, framework names, the versions of dynamic libraries, the Darwin version, the SDK's platform name |
+| Says who made it | Ours | `CFBundleGetInfoString` ("GRAPHYX implementation of ..."), copyright "The GRAPHYX Authors", vendor fields, the builder in the kernel's version string |
+| Identity and branding | Never Apple's | signing identities, team identifiers, logos, Apple's copyright on our code, the product names macOS and Mac as our name |
+
+A driver that macOS has no counterpart of keeps an identifier of ours (`VirtIOGPU`,
+`ECAMHostBridge`, `VirtBoardPlatform`, `GOPFramebuffer`). The target names
+`x86_64-graphyx` and `arm64-graphyx` stay (ADR-03, ADR-45): the vendor field of a triple
+says who made the toolchain and changes no byte.
+
+A value comes from Apple's open-source releases, other public sources, or a measurement on
+a Mac (`Tests/probes/results`). A value nobody measured is not guessed: it keeps ours, is
+listed as open, and a probe asks for it.
+
+*What this changes now.*
+
+- Kexts: `Pthread` is `com.apple.kec.pthread` (the name in Apple's libpthread,
+  `xcodescripts/kext.xcconfig`), `apfs` is `com.apple.filesystems.apfs`, `IONVMeFamily` is
+  `com.apple.iokit.IONVMeFamily` (seen in the 26.3 results). Each says in
+  `CFBundleGetInfoString` that GRAPHYX made or built it. `Tools/ci/mac-kext-ids.txt` lists
+  every kext we wrote as `apple`, `ours` or `open`, and `Tools/ci/check-kext-ids.sh`
+  holds the tree to it.
+- Still open, waiting for probe R280 (`Tests/probes/kernel/kexts`): `Image4`, `tmpfs`,
+  `ACPIPlatform`, `IO82574L`, and Apple's version numbers of all of them. `ACPIPlatform`
+  and `IO82574L` take Apple's identifier only if the probe shows a counterpart in macOS 26
+  that other software would name and ours fills the same role; otherwise they stay ours.
+  `Image4` is the hard one. xnu loads early only identifiers that begin with `com.apple.kec.`
+  (`libsa/bootstrap.cpp:605-651`), Apple's Image4 is `com.apple.security.AppleImage4`, and
+  our kext also has the interface of a second kext of macOS (AMFI). The patch
+  `kec-project-prefix` stays until R280 shows how macOS gets AppleImage4 loaded before
+  the trust caches; then `Image4` takes Apple's identifier and the patch goes. Decided
+  with the code signing work: that work splits the kext into AppleMobileFileIntegrity
+  (`com.apple.driver.AppleMobileFileIntegrity`, MAC policy name `AMFI`) and AppleImage4
+  (`com.apple.security.AppleImage4`, the format only). The split closes this item; until
+  then the identifier of `Image4` and the patch stay as they are.
+- Darwin version: the kernel is built as Darwin `25.5.0`, so `uname -r` and
+  `kern.osrelease` say what macOS 26.5 says. Measured: 26.3 is `25.3.0` and 26.6.2 is
+  `25.6.0`; `25.5.0` for 26.5 is inferred from these and is to be measured on a Mac
+  with 26.5. The version
+  string reads `Darwin Kernel Version 25.5.0: <date>; GRAPHYX:xnu-12377.121.6~1/<config>`:
+  the version of Apple's source is in the build root, where a Mac has it, and the builder
+  in front of it is GRAPHYX where a Mac says `root`. The kernel's `com.apple.kpi.*` sets
+  carry `25.5.0`, which xnu's own parser accepts, so the patch
+  `kext-version-five-digit-major` is deleted and `Tools/kernelcache` refuses a five-digit
+  major again, as the kernel does. `Tests/images/userland/kernel-version.c` checks
+  `uname` and the sysctls on both architectures.
+- Dynamic libraries: libc++'s current version is `2000.67.0`, as the load commands of
+  programs on 26.3 have it. The host suite `manifest_versions` (Foundation work) compares
+  every manifest with the results; probe R281 (`Tests/probes/libsystem/dylib-ids`) asks
+  for the libraries no result has yet. The Macs of the project run 26.3 and 26.6.2, not
+  26.5, and 26.6.2 differs (CoreFoundation `5026.6.7`, libc++ `2100.43.0`), so these are
+  to be measured again on 26.5.
+- Telling the systems apart: the version string (`kern.version`, `uname -v`) has
+  `; GRAPHYX:` where macOS has `; root:`. That is the documented way; there is no extra
+  sysctl, which would have needed one more patch to xnu.
+- SDK: `SDKSettings.json` says `PlatformName` `macosx` and `CanonicalName` `macosx26.5`
+  (ADR-02); `DisplayName` stays `GRAPHYX 26.5`.
+- `NOTICE` at the root says that GRAPHYX is not affiliated with or endorsed by Apple, that
+  Apple's names are used only to state compatibility, and where each licence is.
+
+*Kept as ours, after an audit of the strings with our name.* Each of these says who made
+a thing, and nothing of macOS looks it up:
+
+- the device-tree names `graphyx,vm`, `graphyx,virtboard` and `graphyx,virtboard-io`
+  (`Boot/loader`, `VirtBoardPlatform`): they name our own virtual boards, and the first
+  part of such a name says who defined the board. Apple's model names are the identity of
+  Apple's hardware, which the third row forbids us to take;
+- the trust cache format `TCHE` and its file `\system\trustcache.img`: our own format,
+  which a Mac does not have;
+- `firmware-vendor` `GRAPHYX` in the loader's device tree;
+- `apfs.kext (GRAPHYX)` and `newfs_apfs (GRAPHYX)`, which APFS records as who changed and
+  who formatted a volume, and the default volume name `GRAPHYX` of `Boot/mkapfs`. No
+  result in the tree shows the name macOS's `newfs_apfs` gives by default;
+- the name of the MAC policy in `Image4Policy.c`;
+- the domain-separation strings of `Kernel/libcc_kext` (random generators, `ckg`,
+  `sigma`): changing one changes every output derived with it;
+- the test service names `org.graphyx.*` under `Tests/images/launchd`.
+
+*Open.*
+
+- The SDK is written to `build/sdk/graphyx-26.5.sdk`. A tool that gets no target and no
+  usable `SDKSettings.json` derives the platform from the directory name, and for that
+  tool only `MacOSX26.5.sdk` reads as macOS; clang and forge read the settings file, and
+  every build here passes the target. Renaming it would break the scripts and documents
+  that name the path, and a `MacOSX*.sdk` directory reads as Apple's SDK to a person.
+  Not renamed until a tool that needs the name is found.
+- To measure on a Mac with macOS 26.5: `uname -r`, and the versions of CoreFoundation,
+  Foundation and libc++.
+
+*Alternatives.* Keeping `org.graphyx.*` and teaching each consumer both names: every
+kext, tool and program of others would need a change we cannot make, and the kernel kept
+two patches for it. Taking Apple's names everywhere, also where nothing looks them up:
+that would claim Apple made our code, which is false and is what the third row forbids.
+
+*Legal.* Nobody who wrote this is a lawyer. Using a name so that software can find an
+interface is the practice of Wine, ReactOS and Darling, and the rule keeps every statement
+of origin true. A legal check is advised before GRAPHYX is distributed commercially.
 
 ### ADR-870 — CI tests a commit once
 

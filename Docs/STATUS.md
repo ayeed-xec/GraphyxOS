@@ -1275,6 +1275,13 @@ arm64 real-kernel collection (plan step 11 MILESTONE 2) is not done.
   which made `OSUnserialize.y` reentrant against its own `yylex()` and gave both
   parsers the same `yyparse`; it is gone. The `IOPCIFamily` pciutils patches
   and `iig_shims.h` named in older text are no longer in the tree.
+- Names and versions that software looks up are macOS's (ADR-840): `Pthread`, `apfs` and
+  `IONVMeFamily` have Apple's bundle identifiers, the kernel is Darwin `25.5.0`, libc++
+  has the Mac's version number, and the SDK names the `macosx` platform. The xnu
+  patch `kext-version-five-digit-major` is gone. Open, waiting for probes R280 and R281:
+  the identifiers of `Image4` (and with it the patch `kec-project-prefix`), `tmpfs`,
+  `ACPIPlatform` and `IO82574L` (`Tools/ci/mac-kext-ids.txt`), Apple's kext version numbers,
+  and the versions of the libraries no Mac has shown yet.
 - GAP-52 Closed in the tree: the kexts that used `org.graphyx.*` bundle IDs where the
   macOS family's bundle ID is required for matching were removed with WP0.0. The rule
   stays for re-imports and rewrites: a kext uses its macOS family's bundle ID.

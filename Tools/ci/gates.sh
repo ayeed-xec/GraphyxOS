@@ -148,6 +148,7 @@ Tools/ci/check-host-tools.sh
 Tools/ci/check-spdx.sh
 Tools/ci/check-format.sh
 Tools/ci/check-layout.sh
+Tools/ci/check-kext-ids.sh
 Tools/ci/check-crate-licenses.sh
 Tools/ci/check-vendored-licenses.sh
 Tools/ci/check-licence-notices.sh
@@ -742,7 +743,7 @@ while read -r arch floor; do
 ^filetype MH_MAGIC_64[[:space:]]+ARM64[[:space:]]+ALL[[:space:]]+0x00[[:space:]]+EXECUTE([[:space:]]|$)
 ^segment __TEXT 0xfffffe0007004000$
 ^undefined 0$
-^version Darwin Kernel Version 12377\.121\.6$
+^version Darwin Kernel Version 25\.5\.0$
 FACTS
         unstripped=""
         while read -r key value; do
@@ -862,7 +863,7 @@ FACTS
 ^segment __HIB 0xffffff8000100000$
 ^segment __TEXT 0xffffff8000200000$
 ^undefined 0$
-^version Darwin Kernel Version 12377\.121\.6$
+^version Darwin Kernel Version 25\.5\.0$
 FACTS
         unstripped=""
         while read -r key value; do

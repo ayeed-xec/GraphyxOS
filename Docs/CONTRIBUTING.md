@@ -25,8 +25,9 @@ project at risk.
 
 Identifiers describe what a thing is and carry no project prefix: `Image4`, not
 `GraphyxImage4`. Names that macOS defines are used exactly as macOS defines them.
-Reverse-DNS identifiers use `org.graphyx`; `com.apple` is only for interfaces that
-software looks up under that name.
+Reverse-DNS identifiers use `org.graphyx`. A name or version that other software looks
+up has the value macOS has (`com.apple....` for a kext that stands in for one of macOS);
+what says who made a thing says GRAPHYX (ADR-840, `Tools/ci/check-kext-ids.sh`).
 
 ## Making a change
 
