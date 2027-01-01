@@ -1421,5 +1421,47 @@ provided; on a checker `isKindOfClass:` and `isMemberOfClass:` abort by signal o
 with the protocol's refusal text. When `forwardingTargetForSelector:` returns another
 object, the forward handler now places that object in the receiver register, so the
 trampoline calls the method on the target, not on the original receiver.
-Open in F2: key-value coding, key-value observing with shared observers, `NSUndoManager`.
+`NSObject` key-value coding is in `Frameworks/Foundation/src/NSKeyValueCoding.m` with the
+declarations in `include/Foundation/NSKeyValueCoding.h` (included from `Foundation.h`),
+compared against Apple in `Tests/host/foundation_signature` (902 cases in all; the 315
+NSObject cases of probe `foundation/kvc` now run against our category loaded on top of
+Apple's Foundation in the same process, 0 failed on macOS 26.3 arm64). Measured and matched
+(R66): a getter is the first zero-argument instance method found as `get<Key>`, `key`,
+`is<Key>`, `_get<Key>` or `_key` (capitalising the key's first letter where shown) whose
+return type KVC can box; a void getter is invoked and answers nil; a getter taking arguments
+or returning an unsupported type is ignored. A setter is the first three-argument method
+named `set<Key>:`, `_set<Key>:` or `setIs<Key>:`, its return type is ignored. Without an
+accessor, the direct instance variables `_key`, `_is<Key>`, `key` and `is<Key>` are searched
+in that order, only when `+accessInstanceVariablesDirectly` is YES, and an ivar of an
+unsupported type is skipped. Boxing follows the measured table: `c` → `numberWithChar:`,
+`C` and `s` → `numberWithShort:`, `S` and `i` → `numberWithInt:`, `I`, `l` and `q` →
+`numberWithLongLong:`, `L` and `Q` → `numberWithUnsignedLongLong:`, `f` → `numberWithFloat:`,
+`d` → `numberWithDouble:`, `B` → `numberWithBool:`, `@`/`#` pass through, `{` → `NSValue`
+whose `objCType` is the canonical struct type with field names removed
+(`{CGPoint="x"d"y"d}` → `{CGPoint=dd}`). `D`, `(`, `^`, `*` and `:` are unsupported and
+both the accessor and ivar searches skip them, ending in the undefined-key methods.
+Unboxing a set value sends the kind's conversion selector (`charValue`, `intValue`,
+`longLongValue`, `unsignedLongLongValue`, `floatValue`, `doubleValue`, `boolValue`) to the
+object, so a wrong object raises `NSInvalidArgumentException` from the unrecognised selector,
+and a struct is copied with `getValue:`; nil for a non-object raises `setValue:nil` via
+`setNilValueForKey:`, whose default raises `NSInvalidArgumentException` with
+`[<Class address> setNilValueForKey]: could not set nil as the value for the key <key>.`,
+while nil for an object or Class store nil. `valueForUndefinedKey:` and
+`setValue:forUndefinedKey:` raise `NSUnknownKeyException` (the `NSUndefinedKeyException`
+constant) with the measured reason and a userInfo holding the receiver under
+`NSTargetObjectUserInfoKey` and the key under `NSUnknownUserInfoKey`; a nil key raises
+`NSInvalidArgumentException` naming the method. Key paths split on `.` (the empty path is the
+single key `""`, `.` is two empty keys), reading navigates with `valueForKey:` at every
+component and stops at a nil intermediate value, writing uses `valueForKey:` for every
+component but the last and `setValue:forKey:` on the last, and a nil path raises naming the
+path method. `valueForKey:` finds `self` and `class` as ordinary methods, so `self` answers
+the receiver. `dictionaryWithValuesForKeys:` stores `NSNull` for nil values;
+`setValuesForKeysWithDictionary:` sets each key. `validateValue:forKey:error:` calls
+`validate<Key>:error:` when the receiver has it (four arguments) and answers YES when it
+does not; `validateValue:forKeyPath:error:` navigates the path as a write does. `NSNull`
+answers every key with itself. Differences from macOS 26.3 (deliberate): the mutable
+collection accessors, collection operators and the mutable proxies are the next batch;
+`NSOrderedSet` uses the same KVC categories as the others.
+Open in F2: key-value coding collections and operators, key-value observing with shared
+observers, `NSUndoManager`.
 

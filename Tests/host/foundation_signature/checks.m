@@ -2549,6 +2549,22 @@ static void inv_proxy(void)
     inv_proxy_checker();
 }
 
+/* Key-value coding of NSObject: probe foundation/kvc's NSObject cases (accessor and instance
+   variable lookup, types, undefined keys, key paths, validation), run against Apple's Foundation
+   and against NSKeyValueCoding.m's category loaded on top of it in the same process. */
+#define main probe_original_main
+#include "../../probes/foundation/kvc/main.m"
+#undef main
+
+static void kvc_probe(void)
+{
+    events = [NSMutableArray array];
+    probe_orders();
+    probe_types();
+    probe_keys();
+    probe_paths();
+}
+
 static void inv_probe(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -2917,6 +2933,7 @@ int main(void)
 #endif
     @autoreleasepool {
         inv_probe();
+        kvc_probe();
     }
     return 0;
 }

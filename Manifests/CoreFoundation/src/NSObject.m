@@ -1030,6 +1030,14 @@ CF_NSCF_LIFECYCLE(CFBooleanGetTypeID())
     return _kCFRuntimeIDCFNull;
 }
 
+/* Key-value coding treats NSNull as standing for a property that holds nil: it answers every
+   key with itself rather than raising for keys it does not have. */
+- (id)valueForKey:(NSString *)key
+{
+    (void)key;
+    return self;
+}
+
 - (NSString *)description
 {
     return (NSString *)CFSTR("<null>");

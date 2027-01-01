@@ -24,9 +24,10 @@ ours=("${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" -W
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSProxy.m" -o "$out/proxy.o"
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSProtocolChecker.m" -o "$out/checker.o"
 "$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/NSInvocationTrampoline.c" -o "$out/trampoline.o"
+"$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSKeyValueCoding.m" -o "$out/kvc.o"
 "$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" \
     "$out/signature.o" "$out/invocation.o" "$out/forwarding.o" "$out/proxy.o" "$out/checker.o" \
-    "$out/trampoline.o" -o "$out/ours"
+    "$out/trampoline.o" "$out/kvc.o" -o "$out/ours"
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"

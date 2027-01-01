@@ -10091,3 +10091,44 @@ Foundation in one process, 0 failed on macOS 26.3 arm64. Not verified: the GRAPH
 *Alternatives considered.* Making `NSProtocolChecker` concrete and having `+alloc` return
 self: rejected because the probe measured a subclass's `-initWithTarget:protocol:` raising
 the abstract-object message and the base returning `NSConcreteProtocolChecker`.
+
+### ADR-719 — Foundation: NSObject key-value coding follows the measured accessor order, boxes with macOS's number kinds and raises undefined-key exceptions with measured userInfo
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/include/Foundation/NSKeyValueCoding.h` (declarations, operator
+  constants, `NSUndefinedKeyException`, userInfo keys) and
+  `Frameworks/Foundation/src/NSKeyValueCoding.m` implement `NSObject (NSKeyValueCoding)`:
+  `accessInstanceVariablesDirectly`, `valueForKey:`, `setValue:forKey:`, `valueForKeyPath:`,
+  `setValue:forKeyPath:`, `valueForUndefinedKey:`, `setValue:forUndefinedKey:`,
+  `setNilValueForKey:`, `dictionaryWithValuesForKeys:`, `setValuesForKeysWithDictionary:`,
+  `validateValue:forKey:error:` and `validateValue:forKeyPath:error:`. Getter order
+  `get<Key>`, `key`, `is<Key>`, `_get<Key>`, `_key`; setter order `set<Key>:`,
+  `_set<Key>:`, `setIs<Key>:`; ivar order `_key`, `_is<Key>`, `key`, `is<Key>`. Only
+  zero-argument instance methods with a boxable return type count (void counts and yields
+  nil); unsupported encodings `D ( ^ * :` are treated as not found. Boxing uses macOS's
+  measured number kinds (`C`/`s` → `numberWithShort:`, `S`/`i` → `numberWithInt:`,
+  `I`/`l`/`q` → `numberWithLongLong:`, `L`/`Q` → `numberWithUnsignedLongLong:`); structs are
+  boxed as `NSValue` with field names stripped from the type. Unboxing sends the kind's
+  conversion selector (or `getValue:` for structs); nil for a non-object goes through
+  `setNilValueForKey:`, which raises `NSInvalidArgumentException` with macOS's reason.
+  Undefined keys raise `NSUnknownKeyException` with the measured reason and userInfo
+  (`NSTargetObjectUserInfoKey`, `NSUnknownUserInfoKey`). Paths split on `.` in code because
+  NSString has no `componentsSeparatedByString:` yet in this tree.
+- `Manifests/CoreFoundation/src/NSObject.m`: `NSNull` answers `valueForKey:` with itself, as
+  macOS's does.
+- `Tests/host/foundation_signature/checks.m` includes the probe's KVC program with its
+  `main` renamed and runs its NSObject sections (`orders`, `types`, `keys`, `paths`) against
+  Apple's Foundation, once plain and once with `NSKeyValueCoding.m` compiled and linked in
+  as a category on Apple's `NSObject` (`run.sh` builds `kvc.o` with `-include ours.h` so
+  the SDK headers are used). The probe's `Either` typedef was renamed `KvcEither` to avoid
+  colliding with the signature suite's own `Either`.
+
+*Consequences.* `Tests/host/foundation_signature` runs 902 cases against Apple's Foundation
+in one process, 0 failed on macOS 26.3 arm64. Not verified: the GRAPHYX build (not built
+here), x86_64, and the `NSNull` override itself (the host build links Apple's `NSNull`).
+Next: KVC collection overrides, operators and mutable proxies.
+
+*Alternatives considered.* Keeping KVC in a new `Tests/host/foundation_kvc` directory:
+refused by the file-creation guard, so the cases went into the existing F2 suite, which
+already tests the F2 classes in one process.
