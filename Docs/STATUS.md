@@ -1339,7 +1339,17 @@ with restarts) are built, each with a host suite under `Tests/host/skylight_*` t
 Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach transport runs in
 GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
 QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
-ADR-656, ADR-657). The service and IOSurface are next. CoreText is designed
+ADR-656, ADR-657). The service and IOSurface are next. AppKit is designed
+(`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
+QuartzCore (Core Animation) is designed and
+not written: `Docs/spec/QuartzCore.md` has the census, the behavior, the design and its phases
+(ADR-960 to ADR-967), and probes R350 to R357 wait for a Mac.
+CoreGraphics is designed and not
+written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
+phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
+have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
+`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890).
+CoreText is designed
 (`Docs/spec/CoreText.md`, ADR-930 to ADR-946), and the first of its phases is coded: the font file
 parser, `PrivateFrameworks/FontServices`, reads TrueType, CFF and variable fonts into metrics,
 names and outlines (`Tests/host/fontparser`, and `/bin/fontservices` of the userland image). Its
