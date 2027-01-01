@@ -14,6 +14,27 @@
 #define NSProxy OurNSProxy
 #define NSProtocolChecker OurNSProtocolChecker
 #define NSConcreteProtocolChecker OurNSConcreteProtocolChecker
+#define NSKeyValueArray OurNSKeyValueArray
+#define NSKeyValueSet OurNSKeyValueSet
+#define NSKeyValueOrderedSet OurNSKeyValueOrderedSet
+#define NSKeyValueMutableArray OurNSKeyValueMutableArray
+#define NSKeyValueFastMutableArray OurNSKeyValueFastMutableArray
+#define NSKeyValueFastMutableArray1 OurNSKeyValueFastMutableArray1
+#define NSKeyValueFastMutableArray2 OurNSKeyValueFastMutableArray2
+#define NSKeyValueSlowMutableArray OurNSKeyValueSlowMutableArray
+#define NSKeyValueIvarMutableArray OurNSKeyValueIvarMutableArray
+#define NSKeyValueMutableSet OurNSKeyValueMutableSet
+#define NSKeyValueFastMutableSet OurNSKeyValueFastMutableSet
+#define NSKeyValueFastMutableSet1 OurNSKeyValueFastMutableSet1
+#define NSKeyValueFastMutableSet2 OurNSKeyValueFastMutableSet2
+#define NSKeyValueSlowMutableSet OurNSKeyValueSlowMutableSet
+#define NSKeyValueIvarMutableSet OurNSKeyValueIvarMutableSet
+#define NSKeyValueMutableOrderedSet OurNSKeyValueMutableOrderedSet
+#define NSKeyValueFastMutableOrderedSet OurNSKeyValueFastMutableOrderedSet
+#define NSKeyValueFastMutableOrderedSet1 OurNSKeyValueFastMutableOrderedSet1
+#define NSKeyValueFastMutableOrderedSet2 OurNSKeyValueFastMutableOrderedSet2
+#define NSKeyValueSlowMutableOrderedSet OurNSKeyValueSlowMutableOrderedSet
+#define NSKeyValueIvarMutableOrderedSet OurNSKeyValueIvarMutableOrderedSet
 #define FOUNDATION_PRIVATE_H 1
 /* clang-format off */
 #import "../../../Frameworks/Foundation/include/Foundation/NSMethodSignature.h"

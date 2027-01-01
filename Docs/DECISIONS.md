@@ -10176,3 +10176,42 @@ already tests the F2 classes in one process.
   Apple's collections; the categories replace their methods in both binaries). Next: the
   collection-get and mutable proxy classes (`NSKeyValueArray`, `NSKeyValueSet`,
   `NSKeyValueOrderedSet`, `mutableArrayValueForKey:` and the rest).
+
+### ADR-721 — Foundation: key-value coding collection-get and mutable proxies mirror macOS's class selection, call order and fallbacks
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/src/NSKeyValueProxy.m` (new; private header `NSKeyValueProxy.h`)
+  holds the collection-get proxies `NSKeyValueArray`, `NSKeyValueSet` and
+  `NSKeyValueOrderedSet`, and the mutable proxies `NSKeyValueMutableArray`,
+  `NSKeyValueMutableSet` and `NSKeyValueMutableOrderedSet` with their
+  Fast1/Fast2/Slow/Ivar implementations, plus the selection functions
+  `kv_collection_get_proxy`, `kv_mutable_array_proxy`, `kv_mutable_set_proxy` and
+  `kv_mutable_ordered_set_proxy`. Proxies are cached per receiver in an associated
+  `NSMutableDictionary`.
+- `Frameworks/Foundation/src/NSKeyValueCoding.m` and
+  `include/Foundation/NSKeyValueCoding.h`: `valueForKey:` falls back to
+  `kv_collection_get_proxy` after the getter lookup and before the ivar lookup; `NSObject`
+  gains `mutableArrayValueForKey:`, `mutableSetValueForKey:`,
+  `mutableOrderedSetValueForKey:` and the `...ForKeyPath:` forms; `kv_c_name` and the
+  other lookup helpers are exported to the proxy file.
+- Selector names follow macOS's measured conventions: `insert<Key>:atIndexes:`,
+  `remove<Key>AtIndexes:` and `replace<Key>AtIndexes:with<Key>:` (no colon between the key
+  and `AtIndexes:`), while sets use `add<Key>:`, `remove<Key>:`, `intersect<Key>:` and
+  `set<Key>:`. Ivar proxies are chosen only when the receiver has no getter or setter for
+  the key and answers YES to `accessInstanceVariablesDirectly`. Slow proxies write through
+  `setValue:forKey:`; their `setSet:` and `removeAllObjects` read the current value only
+  when the getter exists, then write (measured: a receiver with neither accessor raises
+  `setValue:forUndefinedKey` without a read).
+- Test: `Tests/host/foundation_signature/checks.m` runs the probe's `collection-get`,
+  `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set`
+  sections against our proxy classes compiled under `OurNSKeyValue…` names in the same
+  process as Apple's Foundation (1106 cases, 0 failed on macOS 26.3 arm64); `run.sh`
+  renames the classes back in the output. The probe's class-list section is not run (the
+  private classes carry their own initialisers and helpers, and the KVO Notifying proxies
+  do not exist yet). `run.sh` normalises the output with bash built-ins because `sed` is
+  restricted in build scripts.
+
+*Consequences.* The host suite now covers 1106 cases. Not verified: the GRAPHYX build,
+  x86_64, and the KVO Notifying proxies. Next in F2: key-value observing with shared
+  observers, then `NSUndoManager`, then F3 and F4.

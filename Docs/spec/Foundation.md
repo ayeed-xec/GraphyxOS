@@ -1459,9 +1459,51 @@ the receiver. `dictionaryWithValuesForKeys:` stores `NSNull` for nil values;
 `setValuesForKeysWithDictionary:` sets each key. `validateValue:forKey:error:` calls
 `validate<Key>:error:` when the receiver has it (four arguments) and answers YES when it
 does not; `validateValue:forKeyPath:error:` navigates the path as a write does. `NSNull`
-answers every key with itself. Differences from macOS 26.3 (deliberate): the mutable
-collection accessors, collection operators and the mutable proxies are the next batch;
-`NSOrderedSet` uses the same KVC categories as the others.
-Open in F2: key-value coding collections and operators, key-value observing with shared
-observers, `NSUndoManager`.
+answers every key with itself.
+Collection-get and mutable proxies live in `Frameworks/Foundation/src/NSKeyValueProxy.m`
+(private header `NSKeyValueProxy.h`); the host suite's `collection-get`, `array-proxy`,
+`set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set` sections run against
+them (1106 cases in all, 0 failed). `valueForKey:` returns a cached proxy after the getter
+search and before the ivar search: with `countOf<Key>` and `objectIn<Key>AtIndex:` or
+`<key>AtIndexes:` it answers an `NSKeyValueArray` (or an `NSKeyValueOrderedSet` when
+`indexIn<Key>OfObject:` is also present), with `countOf<Key>`, `enumeratorOf<Key>` and
+`memberOf<Key>:` an `NSKeyValueSet`; otherwise it falls through to the getter and ivar
+lookup (`countOf<Key>` alone, or only with `enumeratorOf<Key>`, then raises
+`valueForUndefinedKey:`; when both array and set reading accessors exist the array proxy
+wins; a normal getter `<key>` or `_<key>` wins over any proxy).
+`mutableArrayValueForKey:`, `mutableSetValueForKey:` and
+`mutableOrderedSetValueForKey:` (nil key raises `NSInvalidArgumentException` naming the
+method; the `...ForKeyPath:` forms navigate with `valueForKey:` and ask the last object)
+answer a cached mutable proxy on the receiver. A fast proxy needs both the insert and the
+remove accessor: `insertObject:in<Key>AtIndex:` or `insert<Key>:atIndexes:`, and
+`removeObjectFrom<Key>AtIndex:` or `remove<Key>AtIndexes:`; the array and ordered-set
+proxies choose Fast1 when the reading accessors are also present (`countOf<Key>` and
+`objectIn<Key>AtIndex:` or `<key>AtIndexes:`, plus `indexIn<Key>OfObject:` for ordered
+sets) and Fast2 otherwise. Set proxies fast-path `add<Key>Object:` or `add<Key>:` with
+`remove<Key>Object:` or `remove<Key>:`; without them they read
+`[container valueForKey:key]`, copy it, mutate the copy and write it back with
+`setValue:forKey:` (Slow). Without fast accessors, an instance variable found by the
+KVC ivar search (only when the receiver has neither a getter nor a setter for the key and
+answers YES to `accessInstanceVariablesDirectly`) is read and written directly (Ivar);
+otherwise the Slow proxy is used. Measured call orders matched on macOS 26.3 arm64:
+Fast1 reads with `countOf<Key>` and `objectIn<Key>AtIndex:` (or `<key>AtIndexes:` / range),
+Fast2 reads with `valueForKey:`; a mutation sends the one-by-one selector when the receiver
+has it and otherwise the bulk selector with a one-element index set; `addObjectsFromArray:`
+and `insertObjects:atIndexes:` validate object count against index count
+(`NSInvalidArgumentException`) and index bounds (`NSRangeException`); `removeObject:`
+walks from the last index down and removes every equal object; `replaceObjectAtIndex:`
+prefers `replaceObjectIn<Key>AtIndex:withObject:`, then a bulk replace
+`replace<Key>AtIndexes:with<Key>:`, and otherwise removes and inserts; `setArray:` empties
+by `removeAllObjects` and then adds. A Slow proxy reads `valueForKey:` on every access,
+raising `NSInternalInconsistencyException` ("value for key ... is nil") when that answers
+nil; its `setSet:` and `removeAllObjects` read the value only when the getter exists and
+then write through `setValue:forKey:`, so a receiver with neither accessor raises
+`setValue:forUndefinedKey` (measured). An Ivar proxy writes a nil mutable ivar as a new
+empty mutable collection and leaves an existing ivar object in place, so mutating an
+immutable value stored there raises the value's unrecognised selector.
+Differences from macOS 26.3 (deliberate): the Notifying proxies that key-value observing
+installs are not implemented yet; the private proxy classes carry their own initialisers
+and helpers and their method lists are not compared; `NSOrderedSet` uses the same KVC
+categories as the others.
+Open in F2: key-value observing with shared observers, `NSUndoManager`.
 

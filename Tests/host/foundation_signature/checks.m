@@ -2565,6 +2565,8 @@ static void kvc_probe(void)
     probe_paths();
     probe_operators();
     probe_containers();
+    probe_collections();
+    probe_mutable_proxies();
 }
 
 static void inv_probe(void)

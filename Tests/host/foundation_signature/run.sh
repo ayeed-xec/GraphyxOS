@@ -25,17 +25,22 @@ ours=("${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" -W
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSProtocolChecker.m" -o "$out/checker.o"
 "$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/NSInvocationTrampoline.c" -o "$out/trampoline.o"
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSKeyValueCoding.m" -o "$out/kvc.o"
+"$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSKeyValueProxy.m" -o "$out/kvcproxy.o"
 "$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" \
     "$out/signature.o" "$out/invocation.o" "$out/forwarding.o" "$out/proxy.o" "$out/checker.o" \
-    "$out/trampoline.o" "$out/kvc.o" -o "$out/ours"
+    "$out/trampoline.o" "$out/kvc.o" "$out/kvcproxy.o" -o "$out/ours"
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"
 # Apple's private single-object set class (__NSSingleObjectSetI) is an immutable NSSet like
 # __NSSetI; both outputs name it __NSSetI so the comparison looks at behaviour.
 for output in "$out/apple.txt" "$out/ours.txt"; do
-    text=$(<"$output")
-    printf '%s\n' "${text//__NSSingleObjectSetI/__NSSetI}" > "$output"
+    normalized=
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=${line//OurNSKeyValue/NSKeyValue}
+        normalized+="${line//__NSSingleObjectSetI/__NSSetI}"$'\n'
+    done < "$output"
+    printf '%s' "$normalized" > "$output"
 done
 if diff -u "$out/apple.txt" "$out/ours.txt" > "$out/diff.txt"; then
     total=$(wc -l < "$out/apple.txt")

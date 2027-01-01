@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+#include "NSKeyValueProxy.h"
 
 #include <Foundation/NSArray.h>
 #include <Foundation/NSDecimalNumber.h>
@@ -105,7 +106,7 @@ static KVKind kv_kind(const char *type)
 }
 
 /* Builds the C name prefix + (capitalized?) key + suffix, or NULL for an empty name. */
-static char *kv_c_name(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
+char *kv_c_name(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
 {
     size_t plen = strlen(prefix);
     size_t klen = strlen(key);
@@ -124,7 +125,7 @@ static char *kv_c_name(const char *prefix, const char *key, BOOL capitalize, con
     return name;
 }
 
-static SEL kv_c_selector(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
+SEL kv_c_selector(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
 {
     char *name = kv_c_name(prefix, key, capitalize, suffix);
     if (name == NULL)
@@ -136,7 +137,7 @@ static SEL kv_c_selector(const char *prefix, const char *key, BOOL capitalize, c
 
 /* The first candidate that is an instance method of the receiver's class taking no arguments
    beyond self and _cmd and returning a type key-value coding can box. */
-static Method kv_getter_method(id object, const char *key, SEL *outSelector)
+Method kv_getter_method(id object, const char *key, SEL *outSelector)
 {
     static const struct {
         const char *prefix;
@@ -165,7 +166,7 @@ static Method kv_getter_method(id object, const char *key, SEL *outSelector)
     return NULL;
 }
 
-static Method kv_setter_method(id object, const char *key, SEL *outSelector)
+Method kv_setter_method(id object, const char *key, SEL *outSelector)
 {
     static const struct {
         const char *prefix;
@@ -195,7 +196,7 @@ static Method kv_setter_method(id object, const char *key, SEL *outSelector)
     return NULL;
 }
 
-static Ivar kv_instance_variable(id object, const char *key)
+Ivar kv_instance_variable(id object, const char *key)
 {
     Class cls = object_getClass(object);
 
@@ -922,6 +923,9 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
         Method method = kv_getter_method(self, keyBytes, &sel);
         if (method != NULL)
             return kv_get_via_method(self, sel, method);
+        id collection = kv_collection_get_proxy(self, key);
+        if (collection != nil)
+            return collection;
         if ([[self class] accessInstanceVariablesDirectly]) {
             Ivar ivar = kv_instance_variable(self, keyBytes);
             if (ivar != NULL)
@@ -1052,6 +1056,78 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
     for (NSUInteger i = 0; i + 1 < count; i++)
         object = [object valueForKey:[keys objectAtIndex:i]];
     return [object validateValue:ioValue forKey:[keys lastObject] error:outError];
+}
+
+- (NSMutableArray *)mutableArrayValueForKey:(NSString *)key
+{
+    if (key == nil)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s mutableArrayValueForKey:]: attempt to retrieve a value for a nil key",
+                 object_getClassName(self));
+    return kv_mutable_array_proxy(self, key);
+}
+
+- (NSMutableSet *)mutableSetValueForKey:(NSString *)key
+{
+    if (key == nil)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s mutableSetValueForKey:]: attempt to retrieve a value for a nil key",
+                 object_getClassName(self));
+    return kv_mutable_set_proxy(self, key);
+}
+
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key
+{
+    if (key == nil)
+        _NSRaise(
+            NSInvalidArgumentException,
+            @"*** -[%s mutableOrderedSetValueForKey:]: attempt to retrieve a value for a nil key",
+            object_getClassName(self));
+    return kv_mutable_ordered_set_proxy(self, key);
+}
+
+- (NSMutableArray *)mutableArrayValueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath == nil)
+        _NSRaise(
+            NSInvalidArgumentException,
+            @"*** -[%s mutableArrayValueForKeyPath:]: attempt to retrieve a value for a nil key",
+            object_getClassName(self));
+    NSArray *keys = kv_split_path(keyPath);
+    id object = self;
+
+    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
+        object = [object valueForKey:[keys objectAtIndex:i]];
+    return [object mutableArrayValueForKey:[keys lastObject]];
+}
+
+- (NSMutableSet *)mutableSetValueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath == nil)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s mutableSetValueForKeyPath:]: attempt to retrieve a value for a nil key",
+                 object_getClassName(self));
+    NSArray *keys = kv_split_path(keyPath);
+    id object = self;
+
+    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
+        object = [object valueForKey:[keys objectAtIndex:i]];
+    return [object mutableSetValueForKey:[keys lastObject]];
+}
+
+- (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)keyPath
+{
+    if (keyPath == nil)
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s mutableOrderedSetValueForKeyPath:]: attempt to retrieve a value for a "
+                 @"nil key",
+                 object_getClassName(self));
+    NSArray *keys = kv_split_path(keyPath);
+    id object = self;
+
+    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
+        object = [object valueForKey:[keys objectAtIndex:i]];
+    return [object mutableOrderedSetValueForKey:[keys lastObject]];
 }
 
 @end
