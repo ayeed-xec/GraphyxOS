@@ -21,6 +21,7 @@
 #include "tsc.h"
 #include "util.h"
 #include "video.h"
+#include <corecrypto/cc.h>
 
 struct efi_boot_services *gBS;
 struct efi_system_table *gST;
@@ -736,8 +737,12 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     int debug_enabled = (manifest.policy & POLICY_KERNEL_DEBUG) != 0;
     int unsealed_root = (manifest.policy & POLICY_UNSEALED_ROOT) != 0;
     int have_mask = (manifest.policy & POLICY_INTEGRITY_MASK) != 0;
-    if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
-                        debug_enabled, unsealed_root, have_mask, manifest.policy >> 32) != 0)
+    int result = adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
+                                 debug_enabled, unsealed_root, have_mask, manifest.policy >> 32);
+    // The tree holds the seed now; the working copies are cleared.
+    cc_clear(sizeof(seed), seed);
+    cc_clear(sizeof(platform.fdt_seed), platform.fdt_seed);
+    if (result != 0)
         return -1;
     tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
     const uint64_t kernel_page = 0x4000;
@@ -1800,6 +1805,13 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("device-tree-build", EFI_BAD_BUFFER_SIZE);
         halt_forever();
     }
+    // The kernel's copy of the random seed is in the tree just written. The
+    // loader's own copies are of no further use and are cleared (BOOT-TRUST.md
+    // section 14).
+    cc_clear(sizeof(dt_storage), dt_storage);
+#if defined(__x86_64__)
+    cc_clear(sizeof(fw.seed), fw.seed);
+#endif
 
     uint64_t bootargs = plan.arena.boot_args;
     serial_puts("LOADER ebs-ok entry=");
