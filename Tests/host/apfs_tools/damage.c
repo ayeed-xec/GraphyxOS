@@ -596,7 +596,8 @@ int main(int argc, char **argv)
     host.alloc = host_alloc;
     host.free = host_free;
     need(apfs_nx_open(&host, &nx) == APFS_ERR_OK, "no container");
-    need(apfs_omap_open(&host, BLOCK, nx.omap_oid, &map) == APFS_ERR_OK, "no object map");
+    need(apfs_omap_open(&host, BLOCK, nx.block_count, nx.omap_oid, &map) == APFS_ERR_OK,
+         "no object map");
     need(apfs_omap_lookup(&map, nx.fs_oid[0], nx.xid, &val) == APFS_ERR_OK, "no volume");
     volume_block = val.ov_paddr;
     need(apfs_volume_open(&host, &nx, nx.fs_oid[0], &volume) == APFS_ERR_OK, "no volume");

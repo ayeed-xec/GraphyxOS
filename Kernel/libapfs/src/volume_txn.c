@@ -615,8 +615,9 @@ int apfs_volume_attach(struct apfs_container *c, uint64_t fs_oid, struct apfs_vo
     if (!can_write(e->sb) || vol->omap.snap_count != 0)
         rc = APFS_ERR_UNSUPPORTED;
     if (rc == APFS_ERR_OK)
-        rc = apfs_btree_open(host, bs, apfs_le64(e->sb + V(apfs_extentref_tree_oid)),
-                             APFS_TYPE_BLOCKREFTREE, &e->extents);
+        rc = apfs_btree_open(host, bs, vol->block_count,
+                             apfs_le64(e->sb + V(apfs_extentref_tree_oid)), APFS_TYPE_BLOCKREFTREE,
+                             &e->extents);
     e->extents.max_xid = vol->xid;
     if (rc == APFS_ERR_OK)
         rc = apfs_volume_survey(vol, &survey);

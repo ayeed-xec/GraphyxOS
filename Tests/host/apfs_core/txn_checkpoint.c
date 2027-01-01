@@ -404,7 +404,7 @@ static int raw_decode_state(const uint8_t *img, uint64_t image_blocks, const uin
         bhost.read_blocks = raw_mem_read;
         bhost.alloc = mem_alloc;
         bhost.free = mem_free;
-        rc = apfs_btree_open_at(&bhost, 4096, POOL_QUEUE_OID, pqe->paddr,
+        rc = apfs_btree_open_at(&bhost, 4096, UINT64_MAX, POOL_QUEUE_OID, pqe->paddr,
                                 APFS_TYPE_SPACEMAN_FREE_QUEUE, &tree);
         if (rc != APFS_ERR_OK)
             goto out;

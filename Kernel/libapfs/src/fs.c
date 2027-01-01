@@ -110,7 +110,7 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     if (nx->block_size < 4096 || nx->block_size > 65536 || nx->block_count == 0 || fs_oid == 0 ||
         nx->xid == 0 || nx->omap_oid == 0 || nx->omap_oid >= nx->block_count)
         return APFS_ERR_INVAL;
-    err = apfs_omap_open(host, nx->block_size, nx->omap_oid, &comap);
+    err = apfs_omap_open(host, nx->block_size, nx->block_count, nx->omap_oid, &comap);
     if (err != APFS_ERR_OK)
         return err;
     /* After a fallback, blocks of this checkpoint can hold valid objects of a later one. */
@@ -192,7 +192,7 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
         return APFS_ERR_CORRUPT;
     if ((tree_type & APFS_OBJ_TYPE_MASK) != APFS_TYPE_BTREE || (tree_type & APFS_OBJ_NOHEADER))
         return APFS_ERR_UNSUPPORTED;
-    err = apfs_omap_open(host, nx->block_size, omap_oid, &vol->omap);
+    err = apfs_omap_open(host, nx->block_size, nx->block_count, omap_oid, &vol->omap);
     if (err != APFS_ERR_OK)
         return err;
     if (vol->omap.xid > nx->xid)
@@ -217,10 +217,11 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
         return APFS_ERR_UNSUPPORTED;
     }
     if ((tree_type & APFS_OBJ_STORAGETYPE_MASK) == APFS_OBJ_VIRTUAL)
-        err = apfs_btree_open_at(host, nx->block_size, root_tree_oid, root_paddr, APFS_TYPE_FSTREE,
-                                 &vol->tree);
+        err = apfs_btree_open_at(host, nx->block_size, nx->block_count, root_tree_oid, root_paddr,
+                                 APFS_TYPE_FSTREE, &vol->tree);
     else
-        err = apfs_btree_open(host, nx->block_size, root_tree_oid, APFS_TYPE_FSTREE, &vol->tree);
+        err = apfs_btree_open(host, nx->block_size, nx->block_count, root_tree_oid,
+                              APFS_TYPE_FSTREE, &vol->tree);
     if (err != APFS_ERR_OK)
         return err;
     if (vol->tree.fixed)

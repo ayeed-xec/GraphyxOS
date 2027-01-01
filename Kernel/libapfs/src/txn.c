@@ -367,7 +367,8 @@ static int load_queue(struct apfs_writer *w, int pool)
         return APFS_ERR_OK;
     if (e == NULL || !is_queue_node(e, APFS_TYPE_BTREE) || e->size != w->bs)
         return APFS_ERR_CORRUPT;
-    rc = apfs_btree_open_at(w->host, w->bs, oid, e->paddr, APFS_TYPE_SPACEMAN_FREE_QUEUE, &tree);
+    rc = apfs_btree_open_at(w->host, w->bs, w->nx.block_count, oid, e->paddr,
+                            APFS_TYPE_SPACEMAN_FREE_QUEUE, &tree);
     if (rc != APFS_ERR_OK)
         return rc;
     if (!tree.fixed || tree.key_size != 16 || tree.val_size != 8)
@@ -468,7 +469,7 @@ static int writer_load(struct apfs_writer *w, uint64_t before)
     if (rc == APFS_ERR_OK)
         rc = apfs_spaceman_load_done(w->sm);
     if (rc == APFS_ERR_OK)
-        rc = apfs_omap_open(w->host, w->bs, w->nx.omap_oid, &w->omap);
+        rc = apfs_omap_open(w->host, w->bs, w->nx.block_count, w->nx.omap_oid, &w->omap);
     if (rc == APFS_ERR_OK && w->omap.xid > w->nx.xid)
         rc = APFS_ERR_CORRUPT;
     w->omap.tree.max_xid = w->nx.xid;

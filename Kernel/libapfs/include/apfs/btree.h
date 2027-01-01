@@ -32,7 +32,7 @@ struct apfs_btree {
     int damaged;      /* an update failed halfway: only the open transaction's end helps */
     struct apfs_btree_cache *cache;
     uint64_t key_count;
-    uint64_t node_count;
+    uint64_t node_count; /* what the tree says, and at most the blocks of its container */
     uint32_t longest_key;
     uint32_t longest_val;
 };
@@ -81,10 +81,15 @@ typedef int (*apfs_btree_cmp)(const uint8_t *entry_key, uint32_t entry_len, cons
                               uint32_t target_len);
 typedef int (*apfs_btree_walk_cb)(const struct apfs_btree_entry *e, void *arg);
 
-int apfs_btree_open(struct apfs_host *host, uint32_t block_size, uint64_t root_oid,
+/*
+ * `blocks` is how many blocks the container has. A tree cannot have more nodes than that, and one
+ * that says so is refused: a walk visits as many nodes as the tree says it has, and no more.
+ */
+int apfs_btree_open(struct apfs_host *host, uint32_t block_size, uint64_t blocks, uint64_t root_oid,
                     uint32_t subtype, struct apfs_btree *tree);
-int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t root_oid,
-                       uint64_t root_paddr, uint32_t subtype, struct apfs_btree *tree);
+int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t blocks,
+                       uint64_t root_oid, uint64_t root_paddr, uint32_t subtype,
+                       struct apfs_btree *tree);
 /* Creates an empty tree (one root node, no records) in the transaction's
  * store. storage is APFS_OBJ_PHYSICAL, APFS_OBJ_VIRTUAL or APFS_OBJ_EPHEMERAL;
  * a physical tree takes its object id from the allocated block, the other two
