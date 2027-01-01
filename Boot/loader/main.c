@@ -1290,18 +1290,20 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
     // of their new addresses. Put the post-SVAM tables at the physical pages
     // those addresses name so that read finds them.
     uint64_t window_bytes = (uint64_t)window.pages * EFI_PAGE_SIZE;
-    uint64_t est_pa = (uint32_t)system_table;
+    uint64_t est_pa = 0;
     uint64_t est_size = sizeof(*gST);
-    if (est_pa < window.phys || est_pa + est_size > window.phys + window_bytes) {
+    if (static_map_physical(system_table, est_size, &est_pa) != 0 || est_pa < window.phys ||
+        est_pa + est_size > window.phys + window_bytes) {
         boot_fail("runtime-table-window", EFI_BAD_BUFFER_SIZE);
         return -1;
     }
     copy_bytes(staged_address(plan, est_pa), gST, est_size);
     uint64_t cfg = (uint64_t)(uintptr_t)gST->configuration_table;
     if (cfg >= KERNEL_BASE_X86_64) {
-        uint64_t cfg_pa = cfg & (0x40000000ull - 1);
+        uint64_t cfg_pa = 0;
         uint64_t cfg_size = cfg_count * sizeof(struct efi_configuration_table);
-        if (cfg_pa < window.phys || cfg_pa + cfg_size > window.phys + window_bytes) {
+        if (static_map_physical(cfg, cfg_size, &cfg_pa) != 0 || cfg_pa < window.phys ||
+            cfg_pa + cfg_size > window.phys + window_bytes) {
             boot_fail("runtime-cfg-window", EFI_BAD_BUFFER_SIZE);
             return -1;
         }
@@ -1665,9 +1667,29 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     if (arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
                              trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
         gBS->free_pool(snap.buf);
+        // boot_args describes memory in 32-bit fields: files this large have
+        // no hand-off, and the boot stops here, with boot services still up.
+        serial_field("LOADER ERR arena image-end=", plan.image_end);
+        serial_field(" ramdisk-size=", ramdisk_size);
+        serial_field(" trust-cache-size=", trust_cache_size);
+        serial_puts("\n");
         boot_fail("arena", EFI_BAD_BUFFER_SIZE);
         return EFI_LOAD_ERROR;
     }
+#if defined(__x86_64__)
+    // xnu reads the firmware's tables in the window through its early map
+    // (placement.h), so a window outside that map is refused now and not
+    // found out after ExitBootServices.
+    uint64_t window_pa = 0;
+    if (xnu_entry && static_map_physical(KERNEL_BASE_X86_64 + plan.arena.runtime,
+                                         runtime_pages * EFI_PAGE_SIZE, &window_pa) != 0) {
+        gBS->free_pool(snap.buf);
+        serial_field("LOADER ERR runtime-window outside the early map start=", plan.arena.runtime);
+        serial_field(" pages=", runtime_pages);
+        serial_puts("\n");
+        return EFI_LOAD_ERROR;
+    }
+#endif
 #if defined(__aarch64__)
     // arm_vm_physmap_init (arm_vm_init.c, ARM_LARGE_MEMORY) maps the physical
     // aperture in two runs, each moved up to agree with its physical address

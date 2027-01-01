@@ -149,19 +149,27 @@ static void test_arena(void)
     check("arena: layout",
           ok && a.base == 0x212000 && a.boot_args == 0x212000 && a.device_tree == 0x213000 &&
               a.device_tree_pages == 1 && a.memory_map == 0x214000 && a.memory_map_pages == 2 &&
-              a.ramdisk == 0x216000 && a.ramdisk_pages == 0 && a.trust_cache == 0x216000 &&
-              a.trust_cache_pages == 0 && a.runtime == 0x216000 && a.runtime_pages == 0x785 &&
+              a.runtime == 0x216000 && a.runtime_pages == 0x785 && a.ramdisk == 0x99b000 &&
+              a.ramdisk_pages == 0 && a.trust_cache == 0x99b000 && a.trust_cache_pages == 0 &&
               a.end == 0x99b000 && a.content_pages == 4);
     ok = arena_layout(0x212000, 0x1001, 0x1000, 0x2345, 0, 0, &a) == 0;
     check("arena: sized from content, no window",
           ok && a.base == 0x212000 && a.device_tree_pages == 2 && a.memory_map == 0x215000 &&
-              a.memory_map_pages == 1 && a.ramdisk == 0x216000 && a.ramdisk_pages == 3 &&
-              a.runtime == a.end && a.end == 0x219000 && a.content_pages == 7);
+              a.memory_map_pages == 1 && a.runtime == 0x216000 && a.ramdisk == 0x216000 &&
+              a.ramdisk_pages == 3 && a.end == 0x219000 && a.content_pages == 7);
     ok = arena_layout(0x212000, 0x1000, 0x1000, 0x1108, 0xc8, 0x10, &a) == 0;
-    check("arena: the trust cache follows the RAM disk, before the window",
-          ok && a.ramdisk == 0x215000 && a.ramdisk_pages == 2 && a.trust_cache == 0x217000 &&
-              a.trust_cache_pages == 1 && a.runtime == 0x218000 && a.end == 0x228000 &&
+    check("arena: the window, then the RAM disk, then the trust cache",
+          ok && a.runtime == 0x215000 && a.ramdisk == 0x225000 && a.ramdisk_pages == 2 &&
+              a.trust_cache == 0x227000 && a.trust_cache_pages == 1 && a.end == 0x228000 &&
               a.content_pages == 6);
+    // BOOT-TRUST.md section 14: the window's place does not depend on the
+    // size of the RAM disk.
+    struct boot_arena big;
+    ok = arena_layout(0x212000, 0x1000, 0x1000, 0x1108, 0xc8, 0x10, &a) == 0 &&
+         arena_layout(0x212000, 0x1000, 0x1000, 0x60000000, 0xc8, 0x10, &big) == 0;
+    check("arena: a large RAM disk leaves the window where it was",
+          ok && big.runtime == a.runtime && big.runtime_pages == a.runtime_pages &&
+              big.ramdisk == a.ramdisk && big.end > 0x60000000);
     check("arena: ends exactly at 4 GB",
           arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 0, 1, &a) == 0 &&
               a.end == 0x100000000ull);
@@ -177,8 +185,8 @@ static void test_arena(void)
               arena_layout(UINT64_MAX, 0x1000, 0x1000, 0, 0, 0, &a) != 0);
     ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0, 0, &a) == 0;
     check("arena: ramdisk in whole 16 KiB pages",
-          ok && a.memory_map == 0x214000 && a.memory_map_pages == 2 && a.ramdisk == 0x218000 &&
-              a.ramdisk_pages == 8 && a.runtime == 0x220000 && a.end == 0x220000 &&
+          ok && a.memory_map == 0x214000 && a.memory_map_pages == 2 && a.runtime == 0x216000 &&
+              a.ramdisk == 0x218000 && a.ramdisk_pages == 8 && a.end == 0x220000 &&
               a.content_pages == 14);
     ok = arena_layout_aligned(0x212000, 0x1001, 0x1000, 0x2345, 0x1000, 0, 0, &a) == 0;
     check("arena: 4 KiB alignment is the plain layout",
@@ -190,8 +198,30 @@ static void test_arena(void)
     ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0xc8, 0, &a) == 0;
     check("arena: the trust cache follows a 16 KiB-page RAM disk",
           ok && a.ramdisk == 0x218000 && a.ramdisk_pages == 8 && a.trust_cache == 0x220000 &&
-              a.trust_cache_pages == 1 && a.runtime == 0x221000 && a.end == 0x221000 &&
+              a.trust_cache_pages == 1 && a.runtime == 0x216000 && a.end == 0x221000 &&
               a.content_pages == 15);
+}
+
+static void test_static_map(void)
+{
+    const uint64_t base = STATIC_MAP_BASE;
+    uint64_t pa = 1;
+    check("static map: an address is its offset from the base",
+          static_map_physical(base + 0x219000, 0x1000, &pa) == 0 && pa == 0x219000);
+    check("static map: the first byte", static_map_physical(base, 1, &pa) == 0 && pa == 0);
+    check("static map: a range may end at the limit",
+          static_map_physical(base + STATIC_MAP_BYTES - 0x1000, 0x1000, &pa) == 0 &&
+              pa == STATIC_MAP_BYTES - 0x1000);
+    pa = 7;
+    check("static map: a range past the limit is outside",
+          static_map_physical(base + STATIC_MAP_BYTES - 0x1000, 0x1001, &pa) != 0 && pa == 7);
+    check("static map: 1 GiB is outside", static_map_physical(base + 0x40000000, 1, &pa) != 0);
+    check("static map: an address below the base is outside",
+          static_map_physical(0x219000, 0x1000, &pa) != 0 &&
+              static_map_physical(base - 1, 1, &pa) != 0);
+    check("static map: a size that wraps is outside",
+          static_map_physical(base + 0x1000, UINT64_MAX, &pa) != 0 &&
+              static_map_physical(UINT64_MAX, 2, &pa) != 0);
 }
 
 // SetVirtualAddressMap as a firmware sees it: the arguments, in the order the
@@ -596,6 +626,7 @@ int main(void)
     test_placement();
     test_memory_window();
     test_arena();
+    test_static_map();
     test_runtime();
     test_tsc();
     test_rng();
