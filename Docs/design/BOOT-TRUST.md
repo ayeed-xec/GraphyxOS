@@ -309,6 +309,31 @@ slide is possible. The design:
    boot, as today for the seed.
 5. Slide 0 is chosen only with policy bit 3.
 
+What xnu's source fixes for the x86_64 form (read for stage 5):
+
+- The kernel proper is rebased by the loader, from the kernel's own local relocation
+  records (`LC_DYSYMTAB`, `nlocrel`; 66118 of them in today's kernel). xnu says so
+  where it rebases the rest (`i386_slide_and_rebase_image`: the booter has already
+  rebased the kernel) and later hides those records (`i386_vm_init.c`).
+- xnu finds the slide itself: the address of its own header minus the first
+  segment's `vmaddr`. It then walks the collection's chains and adds the slide to
+  the addresses in every member's load commands.
+- A chained pointer holds an offset of 30 bits from a base, and the base of the
+  boot collection is its lowest top-level segment plus the slide
+  (`PE_set_kc_header`, `pexpert/gen/kcformat.c`). Our collection header lies above
+  the kernel (ADR-86) and today lists only its own four segments, so the tool adds
+  the kernel's lowest segment, `__HIB`, to the collection's top-level segments:
+  the base is then the start of the kernel and every address in the collection is
+  an offset above it.
+- `DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`: the next pointer is up to 4095 bytes on, in
+  steps of one byte; one chain start for each 4 KiB page, relative to the collection
+  header. A page with more than one start is not implemented in xnu
+  (`osfmk/mach/dyld_kernel_fixups.h`), and the tool never writes one.
+
+So on x86_64 the tool writes chains for the kexts' pointers only and keeps the
+kernel's relocation records; on arm64, where xnu rebases itself, it writes chains for
+every pointer.
+
 The ranges and steps are taken from xnu's early mapping code in the stage and recorded
 in its ADR. Tests: the kernel reports a non-zero slide, two boots differ, and a
 developer manifest with bit 3 gives slide 0.
