@@ -288,7 +288,12 @@ static void modelRun(unsigned long long seed, long rounds, unsigned modulus)
             CHECK(got == expected);
         }
         else if (action < 90) {
-            checkPost(&table, (int)pick(NameCount), (int)pick(ObjectCount + 1) - 1);
+            /* In two statements: the order of two calls among the arguments of one call is
+               the compiler's choice, and the run has to be the same with every compiler. */
+            int const name = (int)pick(NameCount);
+            int const object = (int)pick(ObjectCount + 1) - 1;
+
+            checkPost(&table, name, object);
         }
         else if (action < 95 && modelCount > 0) {
             int const index = (int)pick((unsigned)modelCount);

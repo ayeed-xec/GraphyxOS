@@ -8,4 +8,4 @@ name    = "foundation_notification_table"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 600
-expect  = "foundation_notification_table: 1453200 checks, 0 failed"
+expect  = "foundation_notification_table: 1452946 checks, 0 failed"
