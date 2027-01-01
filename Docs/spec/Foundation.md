@@ -1522,5 +1522,27 @@ Differences from macOS 26.3 (deliberate): the Notifying proxies that key-value o
 installs are not implemented yet; the private proxy classes carry their own initialisers
 and helpers and their method lists are not compared; `NSOrderedSet` uses the same KVC
 categories as the others.
-Open in F2: key-value observing with shared observers, `NSUndoManager`.
+`NSUndoManager` is in `Frameworks/Foundation/src/NSUndoManager.m`. Each of its two stacks is
+a tree of groups; registering, opening and closing a group are constant time and
+`removeAllActionsWithTarget:` is linear in both stacks. The group of a run loop pass is closed
+by a run loop observer before the timers, in the order `NSUndoCloseGroupingRunLoopOrdering`
+(macOS uses an ordered perform of `NSRunLoop`, which F6 brings). Targets are not retained,
+`prepareWithInvocationTarget:` gives an `NSUndoManagerProxy` that records one message, and
+the notifications, their order, the exceptions and their texts are the lines of R67. What no
+line settles is request R247. Checked by `Tests/images/userland/foundation-undo.m` in the
+booted system and, on a Mac, beside Apple's class by `Tests/host/foundation_undo`.
+
+After the review of January 2027 (ADR-722, ADR-723): the notification center is a hash table
+by name and object in plain C (`NotificationTable.c`, host suite
+`foundation_notification_table`), so a post costs in proportion to the observers that match
+and no lock is held while an observer runs; key-value coding finds the accessor or variable
+of a key once for a class and keeps it in a table that is read without a lock, calls scalar
+accessors through typed function pointers, and reads and writes object variables by their
+ownership (strong, weak, unretained); a mutable proxy retains its container and not the
+other way. `addObserverForName:object:queue:usingBlock:` with a queue raises until
+`NSOperationQueue` exists (F6). Open questions are requests R243 to R248. Every F2 class has
+a part in the `foundation` image program (`Tests/images/userland/foundation-*.m`), and
+`Tests/host/foundation_headers` compiles each public header alone.
+
+Open in F2: key-value observing with shared observers and notifying proxies.
 

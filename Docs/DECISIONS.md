@@ -10246,3 +10246,26 @@ already tests the F2 classes in one process.
 *Consequences.* The x86_64 offsets of `debugDescription` are this project's own until a Mac
   is asked (R240). Not verified in this record: a booted GRAPHYX on either processor;
   `Tests/images/userland/foundation-invocation.m` is the check.
+
+### ADR-723 — Foundation: the runtime services after their review: tables in plain C, measured lines first
+
+**Accepted (January 2027).** Amends ADR-710 to ADR-721.
+
+- Where a class needs a table on a hot path, the table is plain C beside the class and has a
+  host suite under the sanitizers that runs on any machine: `NotificationTable.c` for the
+  center, `NSMethodSignatureParse.c` for type strings, `NSCollectionDifferenceCore.c` for
+  differences, `MethodFrame.c` for calls. The Objective-C part is then thin, and is checked
+  in the booted system by the `foundation` image program.
+- A line measured on macOS outranks the documentation, and the documentation outranks a
+  guess. A behaviour that neither settles is implemented as documented, marked in the code,
+  and asked of a Mac (R240 to R248). Two earlier choices were reversed by measured lines:
+  the mutable apply of a difference checks nothing first, and a block observer's token is
+  removed whole by any `removeObserver:name:object:` that names it.
+- `NSPurgeableData` uses the purgeable memory the kernel has, instead of freeing at once.
+- No lock of Foundation is held while code of the program runs: observers, blocks, `-hash`,
+  `-isEqual:` and `-dealloc` of its objects are called after the lock is dropped.
+- `NSUndoManager` is added (tree of groups, run loop observer for the group of a pass).
+- The link stub and the export list name the public classes and constants of F1d and F2.
+
+*Consequences.* Not verified in this record: a booted GRAPHYX on either processor, and the
+  comparison suites that need a Mac. Both targets build and link with the pinned compiler.
