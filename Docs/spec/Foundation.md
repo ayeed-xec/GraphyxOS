@@ -733,8 +733,9 @@ QuartzCore and Swift need first.
    `NSMapTable`, `NSPointerArray`, `NSPointerFunctions`, `NSCache`, `NSProgress`, `NSPipe`,
    `NSTask`.
 6. Archiving (F5), with `initWithCoder:` and `encodeWithCoder:` on every class so far.
-7. `NSUserDefaults` (F8) and the value classes of URL loading (F9): requests, responses,
-   cookies, credentials, protection spaces, cached responses.
+7. `NSUserDefaults` (F8), and Foundation's side of CFNetwork: the plain link to it and the
+   re-export of its names one by one, so that a program built with `-framework Foundation`
+   binds `NSURLSession` (ADR-530).
 8. Text and formatting (F3): `NSAttributedString`, `NSRegularExpression`, the formatters,
    measurements and units, `NSSortDescriptor`, text checking, linguistic tagging, morphology.
 9. Predicates and expressions (F7), and the predicate methods of the collections.
@@ -742,8 +743,14 @@ QuartzCore and Swift need first.
 11. Ports between processes and XPC (F6 rest, F8): message and socket ports, name servers,
     distributed lock and notifications, the XPC classes, user activity, item providers,
     extensions, background activity, the ubiquitous store, user notifications.
-12. URL loading (F9), on CFNetwork.
+12. `NSURLHandle` (F9), the one class of that phase that is Foundation's.
 13. Scripting and distributed objects (F7 rest).
+
+The networking classes are not in this order: the class table gives CFNetwork as the library
+of every F9 class but `NSURLHandle` (requests, responses, cookies, credentials, caches,
+sessions, connections, `NSHost`, `NSNetService`), and they are built in `Frameworks/CFNetwork`
+(ADR-313, ADR-530). Foundation gives that work `NSURL` and the streams (step 4) and
+`NSOperationQueue` (step 5).
 
 ## Test plan
 
