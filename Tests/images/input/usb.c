@@ -169,20 +169,61 @@ static uint32_t zones(uint64_t *used, mach_zone_name_t *names)
     return info_count;
 }
 
-/* The plug of the keyboard is pulled while it types, and put back. What grows with every plug is
-   something that is never given back. */
+/* What grew with each of `times` rounds since `before`: something that is never given back. */
+static uint64_t used_before[kZones];
+static mach_zone_name_t zone_names[kZones];
+static uint32_t known;
+
+static void remember(void)
+{
+    known = zones(used_before, zone_names);
+}
+
+static void compare(const char *what, uint32_t rounds)
+{
+    static uint64_t after[kZones];
+    uint32_t leaks = 0;
+
+    known = zones(after, zone_names) == known ? known : 0;
+    CHECK(known != 0);
+    for (uint32_t i = 0; i < known; i++) {
+        /* The pmap of x86_64 keeps entries that it had for a mapping, and when its reserve for the
+           kernel is exactly full it takes a new one from this zone for the next all the same. */
+        if (strcmp(zone_names[i].mzn_name, "pv_list") == 0)
+            continue;
+        /* A zone goes up and down by a few for other reasons. */
+        if (after[i] > used_before[i] + rounds / 2) {
+            printf("usb: %s: zone %.80s: %llu in use, %llu more\n", what, zone_names[i].mzn_name,
+                   (unsigned long long)after[i], (unsigned long long)(after[i] - used_before[i]));
+            leaks++;
+        }
+    }
+    CHECK(leaks == 0);
+}
+
+/* The events of a device that stays, opened and closed. */
+static void open_again(uint32_t use, uint32_t rounds)
+{
+    struct device device;
+
+    for (uint32_t i = 0; i < kWarm + rounds && failures == 0; i++) {
+        if (i == kWarm)
+            remember();
+        if (open_use(&device, use))
+            close_use(&device);
+    }
+    compare("opened", rounds);
+}
+
+/* The plug of the keyboard is pulled while it types, and put back. */
 static void pull_plugs(struct device *keyboard, uint32_t plugs)
 {
-    static uint64_t before[kZones], after[kZones];
-    static mach_zone_name_t names[kZones];
-    uint32_t known = 0, leaks = 0;
-
     for (uint32_t i = 0; i < plugs && failures == 0; i++) {
         uint8_t event[512];
         int tries = 1000;
 
         if (i == kWarm)
-            known = zones(before, names);
+            remember();
         say("pull plug", i);
         for (;;) {
             mach_port_t left;
@@ -203,18 +244,8 @@ static void pull_plugs(struct device *keyboard, uint32_t plugs)
         for (uint32_t key = 0; key < kAcknowledged; key++)
             CHECK(read_key(keyboard, key));
     }
-    if (known == 0)
-        return;
-    known = zones(after, names) == known ? known : 0;
-    CHECK(known != 0);
-    for (uint32_t i = 0; i < known; i++) {
-        if (after[i] >= before[i] + (plugs - kWarm)) {
-            printf("usb: zone %.80s: %llu in use, %llu more\n", names[i].mzn_name,
-                   (unsigned long long)after[i], (unsigned long long)(after[i] - before[i]));
-            leaks++;
-        }
-    }
-    CHECK(leaks == 0);
+    if (plugs > kWarm)
+        compare("plugged in", plugs - kWarm);
 }
 
 void usb(uint32_t events, uint32_t plugs)
@@ -224,6 +255,8 @@ void usb(uint32_t events, uint32_t plugs)
     if (open_use(&keyboard, kKeyboardUse) && open_use(&mouse, kMouseUse)) {
         listen(&keyboard, &mouse, events);
         how_long();
+        if (failures == 0)
+            open_again(kMouseUse, 30);
         if (failures == 0)
             pull_plugs(&keyboard, plugs);
     }

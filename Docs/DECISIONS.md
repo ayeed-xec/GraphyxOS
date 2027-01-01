@@ -10115,7 +10115,7 @@ decides nothing that they can decide.
 streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
 memory.
 
-*Apple's code needed more patches* (0005 to 0012). Three functions are declared and were not
+*Apple's code needed more patches* (0005 to 0013). Three functions are declared and were not
 published; each is written from what its callers and its neighbours do. Root hubs did not say of
 which controller they are, and the registry showed kernel addresses. The family put a
 controller that cannot suspend into low power all the same, under hubs that were starting, and
@@ -10134,7 +10134,14 @@ reason of ADR-624.
 reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
 to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is pulled
 while it types, and put back, 40 times. After the first ten, no zone of the kernel may grow with
-the plugs.
+the plugs; the same is asked of opening and closing the events of a device that stays. One zone is
+left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for a mapping while its
+reserve is exactly full, with any program that maps a page a second time.
+
+*Time.* From the interrupt of the controller, which gives an event its time, to the program, half
+of 20,000 events took at most 0.9 ms on arm64 and 0.7 ms on x86_64, and 99 of 100 at most 1.6 ms
+and 1.3 ms. That is QEMU without hardware help on a shared server with four processors: it says that
+nothing waits, not how fast a Mac would be.
 
 *Alternatives considered.* A family of our own with the newer class names of macOS
 (`IOUSBHostFamily`): nothing of it is published but headers, and the HID drivers stand on the

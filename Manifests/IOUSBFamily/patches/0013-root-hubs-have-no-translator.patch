@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the root hubs of an XHCI controller have the addresses 128 and 129, and the table of the hubs that
+#      translate for slower devices ends at 127. A slower device in a port of the controller itself has no
+#      translator to clear, and a root hub is not entered in the table.
+--- a/IOUSBFamily/Classes/IOUSBControllerV2.cpp
++++ b/IOUSBFamily/Classes/IOUSBControllerV2.cpp
+@@ -247,7 +247,8 @@
+ 	USBTrace_Start( kUSBTController, kTPControllerClearTT, (uintptr_t)this, fnAddress, endpt, IN );
+ 	
+     hubAddress = _highSpeedHub[fnAddress];	// Address of its controlling hub.
+-    if (hubAddress == 0)	// Its not a high speed device, it doesn't need a clearTT
++    // nor does one in a port of the controller itself
++    if (hubAddress == 0 || hubAddress >= sizeof(_v2ExpansionData->_multiTT))	// Its not a high speed device, it doesn't need a clearTT
+     {
+ 		USBLog(1,"-%s[%p]::ClearTT high speed device, returning", getName(), this);
+ 		USBTrace( kUSBTController, kTPControllerClearTT, (uintptr_t)this, 0, 0, 1 );
+@@ -749,7 +750,8 @@
+     USBLog(5,"%s[%p]::DOHSHubMaintenance, command: %d, flags: %d", me->getName(), me, (uint32_t)command, (uint32_t)flags);
+ 	
+     multi = ((flags & kUSBHSHubFlagsMultiTTMask) != 0);
+-    me->_v2ExpansionData->_multiTT[highSpeedHub] = multi;
++    if (highSpeedHub < sizeof(me->_v2ExpansionData->_multiTT))
++		me->_v2ExpansionData->_multiTT[highSpeedHub] = multi;
+     USBLog(3,"%s[%p]::DOHSHubMaintenance hub at %d is multiTT:%d", me->getName(), me, highSpeedHub, (uint32_t)me->_v2ExpansionData->_multiTT[highSpeedHub]);
+ 	
+     return me->UIMHubMaintenance(highSpeedHub, 0, command, flags);

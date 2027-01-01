@@ -15,3 +15,4 @@
 0010-a-controller-that-cannot-suspend-stays-on.patch
 0011-the-size-of-a-string-is-a-number.patch
 0012-descriptors-are-looked-at-where-they-come-in.patch
+0013-root-hubs-have-no-translator.patch
