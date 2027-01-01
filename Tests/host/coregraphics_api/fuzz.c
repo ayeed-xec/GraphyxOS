@@ -43,6 +43,25 @@ static CGRect next_rect(struct input *in)
     return CGRectMake(x, y, width, height);
 }
 
+static void count_element(void *info, const CGPathElement *element)
+{
+    (void)element;
+    ++*(size_t *)info;
+}
+
+static size_t current_elements(CGContextRef context)
+{
+    CGPathRef path = CGContextCopyPath(context);
+    size_t count = 0;
+
+    CGPathApply(path, &count, count_element);
+    CGPathRelease(path);
+    return count;
+}
+
+// The longest path, in elements, that an outline is made of.
+enum { MAX_OUTLINED = 1000 };
+
 enum { WIDTH = 40, HEIGHT = 30, ROW = WIDTH * 4 + 8, GUARD = 64 };
 
 int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size);
@@ -54,7 +73,6 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGMutablePathRef path = CGPathCreateMutable();
     CGContextRef c;
-    int outlines = 0;
 
     memset(memory, 0xA5, sizeof(memory));
     c = CGBitmapContextCreate(memory + GUARD, WIDTH, HEIGHT, 8, ROW, space,
@@ -160,11 +178,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
             CGContextSetShouldAntialias(c, next_byte(&in) & 1);
             break;
         case 27:
-            // Every outline of an outline has several times the points, as the caller asked for:
+            // An outline of an outline has several times the elements, as the caller asked for:
             // twenty in a row need more memory than there is, without anything being wrong. So do
             // the million dashes of a very long line, once they are kept and not only drawn;
             // Tests/host/coregraphics_path has a fuzzer for dashes.
-            if (outlines++ < 2) {
+            if (current_elements(c) <= MAX_OUTLINED) {
                 CGContextSetLineDash(c, 0, NULL, 0);
                 CGContextReplacePathWithStrokedPath(c);
             }

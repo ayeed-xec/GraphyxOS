@@ -50,6 +50,7 @@ struct context_ops {
     void (*paint_box)(CGContextRef context, struct box box, const struct paint *paint, bool clear);
     void (*clear_raster)(CGContextRef context);
     void (*destroy)(CGContextRef context);
+    CFStringRef (*describe)(CGContextRef context);
 };
 
 struct CGContext {
@@ -57,7 +58,8 @@ struct CGContext {
     const struct context_ops *ops;
     void *kind; // what the kind needs
     struct state *state, *free_states;
-    struct path path; // the current path, in device space (claim 59)
+    struct path path;    // the current path, in device space (claim 59)
+    bool has_empty_path; // there is a path although it has no elements
     struct raster *raster;
     struct pixel_box bounds; // the whole context
     bool allows_antialiasing;

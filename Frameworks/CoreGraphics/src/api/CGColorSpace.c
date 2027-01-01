@@ -6,7 +6,6 @@
 
 #include "objects.h"
 
-// The strings are ours: pending-probe coregraphics/color:space.
 const CFStringRef kCGColorSpaceSRGB = CFSTR("kCGColorSpaceSRGB");
 const CFStringRef kCGColorSpaceLinearSRGB = CFSTR("kCGColorSpaceLinearSRGB");
 const CFStringRef kCGColorSpaceExtendedSRGB = CFSTR("kCGColorSpaceExtendedSRGB");
@@ -65,16 +64,35 @@ static CFHashCode space_hash(CFTypeRef cf)
     return ((const struct CGColorSpace *)cf)->which;
 }
 
+// A device space has no constant, but it answers with a name.
+static CFStringRef space_name(const struct CGColorSpace *space)
+{
+    switch (space->which) {
+    case COLOR_DEVICE_RGB:
+        return CFSTR("kCGColorSpaceDeviceRGB");
+    case COLOR_DEVICE_GRAY:
+        return CFSTR("kCGColorSpaceDeviceGray");
+    case COLOR_DEVICE_CMYK:
+        return CFSTR("kCGColorSpaceDeviceCMYK");
+    default:
+        return *forms[space->which].name;
+    }
+}
+
+// The form is measured for sRGB (coregraphics/types:description). macOS ends it with the title of
+// the space's profile; the other spaces give their name there.
 static CFStringRef space_describe(CFTypeRef cf)
 {
-    static const char *const models[] = {
-        [COLOR_GRAY] = "gray", [COLOR_RGB] = "RGB", [COLOR_CMYK] = "CMYK"};
     const struct CGColorSpace *space = cf;
+    CFStringRef title = space->which == COLOR_SRGB ? CFSTR("sRGB IEC61966-2.1") : space_name(space);
 
-    if (space->name == NULL)
-        return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGColorSpace %p> (device %s)"), cf,
-                                        models[space->space->model]);
-    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGColorSpace %p> (%@)"), cf, space->name);
+    if (space->space->device)
+        return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGColorSpace %p> (%@)"), cf, title);
+    return CFStringCreateWithFormat(
+        NULL, NULL, CFSTR("<CGColorSpace %p> (kCGColorSpaceICCBased; %s; %@)"), cf,
+        space->space->model == COLOR_GRAY ? "kCGColorSpaceModelMonochrome"
+                                          : "kCGColorSpaceModelRGB",
+        title);
 }
 
 static const CFRuntimeClass space_class = {
@@ -125,7 +143,6 @@ CGColorSpaceRef color_space_shared(enum color_name which)
         return NULL;
     space->which = which;
     space->space = color_named(which);
-    space->name = forms[which].name != NULL ? *forms[which].name : NULL;
     if (atomic_compare_exchange_strong_explicit(&shared[which], &other, space, memory_order_acq_rel,
                                                 memory_order_acquire))
         return space;
@@ -165,12 +182,12 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name)
 
 CFStringRef CGColorSpaceGetName(CGColorSpaceRef space)
 {
-    return space != NULL ? space->name : NULL;
+    return space != NULL ? space_name(space) : NULL;
 }
 
 CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space)
 {
-    return space != NULL && space->name != NULL ? CFRetain(space->name) : NULL;
+    return space != NULL ? CFRetain(space_name(space)) : NULL;
 }
 
 CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef space)
@@ -200,8 +217,8 @@ CGColorSpaceRef CGColorSpaceGetBaseColorSpace(CGColorSpaceRef space)
     return NULL;
 }
 
-// Ours for the extended forms of sRGB, which hold every colour of P3: pending-probe
-// coregraphics/color:space.
+// The extended forms of sRGB, which hold every colour of P3, are wide as well
+// (coregraphics/color:space-flags).
 bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space)
 {
     if (space == NULL)

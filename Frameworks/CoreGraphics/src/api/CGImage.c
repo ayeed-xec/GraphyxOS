@@ -38,14 +38,64 @@ static void image_finalize(CFTypeRef cf)
     CGImageRelease(image->mask);
 }
 
+struct format_names format_names_of(CGBitmapInfo info)
+{
+    static const char *const alphas[] = {
+        "kCGImageAlphaNone",
+        "kCGImageAlphaPremultipliedLast",
+        "kCGImageAlphaPremultipliedFirst",
+        "kCGImageAlphaLast",
+        "kCGImageAlphaFirst",
+        "kCGImageAlphaNoneSkipLast",
+        "kCGImageAlphaNoneSkipFirst",
+        "kCGImageAlphaOnly",
+    };
+    static const char *const orders[] = {
+        "kCGImageByteOrderDefault", "kCGImageByteOrder16Little", "kCGImageByteOrder32Little",
+        "kCGImageByteOrder16Big",   "kCGImageByteOrder32Big",
+    };
+    static const char *const packings[] = {
+        "kCGImagePixelFormatPacked",    "kCGImagePixelFormatRGB555",   "kCGImagePixelFormatRGB565",
+        "kCGImagePixelFormatRGB101010", "kCGImagePixelFormatRGBCIF10",
+    };
+    size_t alpha = info & kCGBitmapAlphaInfoMask;
+    size_t order = (info & kCGBitmapByteOrderMask) >> 12;
+    size_t packing = (info & (CGBitmapInfo)kCGImagePixelFormatMask) >> 16;
+
+    return (struct format_names){
+        alpha < sizeof(alphas) / sizeof(alphas[0]) ? alphas[alpha] : "unknown",
+        order < sizeof(orders) / sizeof(orders[0]) ? orders[order] : "unknown",
+        packing < sizeof(packings) / sizeof(packings[0]) ? packings[packing] : "unknown",
+    };
+}
+
+static const char *yes_or_no(bool answer)
+{
+    return answer ? "Yes" : "No";
+}
+
+// Word for word as measured (coregraphics/types:description), spaces at the ends of lines too.
 static CFStringRef image_describe(CFTypeRef cf)
 {
     const struct CGImage *image = cf;
+    struct format_names names = format_names_of(image->bitmap_info);
+    CFStringRef space = image->space != NULL ? CFCopyDescription(image->space) : NULL;
+    CFStringRef text = CFStringCreateWithFormat(
+        NULL, NULL,
+        CFSTR("<CGImage %p> (DP)\n\t<%@>\n\t\theadroom = 1.000000  \n"
+              "\t\twidth = %lu, height = %lu, bpc = %lu, bpp = %lu, row bytes = %lu, \n"
+              "\t\t%s | %s  | %s \n"
+              "\t\tis mask? %s, has masking color? %s, has soft mask? %s, has matte? No, "
+              "should interpolate? %s"),
+        cf, space != NULL ? space : CFSTR("(null)"), (unsigned long)image->width,
+        (unsigned long)image->height, (unsigned long)image->bits_per_component,
+        (unsigned long)image->bits_per_pixel, (unsigned long)image->bytes_per_row, names.alpha,
+        names.order, names.packing, yes_or_no(image->is_mask), yes_or_no(image->has_masking_colors),
+        yes_or_no(image->mask != NULL), yes_or_no(image->should_interpolate));
 
-    return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGImage %p> (%s%lu x %lu, %lu bits)"), cf,
-                                    image->is_mask ? "mask, " : "", (unsigned long)image->width,
-                                    (unsigned long)image->height,
-                                    (unsigned long)image->bits_per_pixel);
+    if (space != NULL)
+        CFRelease(space);
+    return text;
 }
 
 static const CFRuntimeClass image_class = {
@@ -83,41 +133,75 @@ void CGImageRelease(CGImageRef image)
 
 // ---- making ----
 
-// The bits that the components and alpha of one pixel need. 0 when there is no such format.
-static size_t bits_needed(size_t components, size_t bits_per_component, CGBitmapInfo info)
+// The unit that a byte order is about, in bits. 0 for the default order.
+static size_t order_unit(CGBitmapInfo order)
+{
+    if (order == kCGBitmapByteOrder16Little || order == kCGBitmapByteOrder16Big)
+        return 16;
+    return order == kCGBitmapByteOrderDefault ? 0 : 32;
+}
+
+// Which formats there are is measured (coregraphics/image:create). A pixel has exactly the bits of
+// its components and alpha; the exceptions are the formats that pack several in a unit.
+static bool format_exists(size_t components, size_t bits_per_component, size_t bits_per_pixel,
+                          CGBitmapInfo info)
 {
     CGImageAlphaInfo alpha = (CGImageAlphaInfo)(info & kCGBitmapAlphaInfoMask);
+    CGBitmapInfo order = info & kCGBitmapByteOrderMask;
+    CGBitmapInfo packing = info & (CGBitmapInfo)kCGImagePixelFormatMask;
+    bool is_float = (info & kCGBitmapFloatComponents) != 0;
+    size_t unit = order_unit(order);
 
+    if (alpha > kCGImageAlphaNoneSkipFirst || order > kCGBitmapByteOrder32Big)
+        return false;
     switch (bits_per_component) {
+    case 5:
+        return components == 3 && bits_per_pixel == 16 && !is_float && unit != 32 &&
+               alpha == (packing == (CGBitmapInfo)kCGImagePixelFormatRGB565
+                             ? kCGImageAlphaNone
+                             : kCGImageAlphaNoneSkipFirst);
+    case 10: // only one of these is measured; the others are ours
+        return components == 3 && bits_per_pixel == 32 && !is_float && unit != 16;
     case 1:
     case 2:
     case 4:
-    case 5:
+        if (is_float || unit != 0)
+            return false;
+        break;
     case 8:
-    case 10:
+        if (is_float || (unit != 0 && unit != bits_per_pixel))
+            return false;
+        break;
     case 16:
     case 32:
+        if (unit != 0 && unit != bits_per_component)
+            return false;
         break;
     default:
-        return 0;
+        return false;
     }
-    if ((info & kCGBitmapFloatComponents) != 0 && bits_per_component < 16)
-        return 0;
-    switch (alpha) {
-    case kCGImageAlphaNone:
-        return components * bits_per_component;
-    case kCGImageAlphaPremultipliedLast:
-    case kCGImageAlphaPremultipliedFirst:
-    case kCGImageAlphaLast:
-    case kCGImageAlphaFirst:
-        return (components + 1) * bits_per_component;
-    case kCGImageAlphaNoneSkipLast:
-    case kCGImageAlphaNoneSkipFirst:
-        return components * bits_per_component + 1; // some bits to skip
-    case kCGImageAlphaOnly:
-        return bits_per_component;
-    }
-    return 0;
+    return bits_per_pixel == (components + (alpha != kCGImageAlphaNone)) * bits_per_component;
+}
+
+// What the info of a format says that the caller left out.
+static CGBitmapInfo complete_info(size_t bits_per_component, CGBitmapInfo info)
+{
+    if (bits_per_component == 5 &&
+        (info & (CGBitmapInfo)kCGImagePixelFormatMask) == kCGImagePixelFormatPacked)
+        info |= (CGBitmapInfo)kCGImagePixelFormatRGB555;
+    if ((info & kCGBitmapFloatComponents) != 0 &&
+        (info & kCGBitmapByteOrderMask) == kCGBitmapByteOrderDefault)
+        info |= bits_per_component == 16 ? kCGBitmapByteOrder16Big : kCGBitmapByteOrder32Big;
+    return info;
+}
+
+// Whether the provider has the bytes of every pixel, or does not say how many it has.
+static bool provider_suffices(CGDataProviderRef provider, size_t height, size_t bytes_per_row,
+                              size_t last_row)
+{
+    size_t size;
+
+    return !provider_size_known(provider, &size) || size >= (height - 1) * bytes_per_row + last_row;
 }
 
 static bool is_finite_list(const CGFloat *values, size_t count)
@@ -128,19 +212,23 @@ static bool is_finite_list(const CGFloat *values, size_t count)
     return true;
 }
 
-// `space` is NULL for a mask, which has one component.
-static CGImageRef image_create(size_t width, size_t height, size_t bits_per_component,
-                               size_t bits_per_pixel, size_t bytes_per_row, CGColorSpaceRef space,
-                               CGBitmapInfo info, CGDataProviderRef provider, const CGFloat *decode,
-                               bool should_interpolate, CGColorRenderingIntent intent)
+CGImageRef image_create(size_t width, size_t height, size_t bits_per_component,
+                        size_t bits_per_pixel, size_t bytes_per_row, CGColorSpaceRef space,
+                        CGBitmapInfo info, CGDataProviderRef provider, const CGFloat *decode,
+                        bool should_interpolate, CGColorRenderingIntent intent)
 {
     size_t components = space != NULL ? CGColorSpaceGetNumberOfComponents(space) : 1;
-    size_t needed = bits_needed(components, bits_per_component, info);
+    bool is_alpha_only = info == (CGBitmapInfo)kCGImageAlphaOnly;
+    size_t last_row;
     CGImageRef image;
 
     if (width == 0 || height == 0 || width > IMAGE_MAX_SIZE || height > IMAGE_MAX_SIZE ||
-        provider == NULL || needed == 0 || bits_per_pixel < needed || bits_per_pixel > 256 ||
-        bytes_per_row < (width * bits_per_pixel + 7) / 8 || bytes_per_row > SIZE_MAX / height) {
+        provider == NULL || bits_per_pixel > 256 ||
+        !format_exists(components, bits_per_component, bits_per_pixel,
+                       is_alpha_only ? (CGBitmapInfo)kCGImageAlphaNone : info) ||
+        bytes_per_row < (last_row = (width * bits_per_pixel + 7) / 8) ||
+        bytes_per_row > SIZE_MAX / height ||
+        !provider_suffices(provider, height, bytes_per_row, last_row)) {
         REPORT_MISUSE("the sizes do not describe an image");
         return NULL;
     }
@@ -156,7 +244,7 @@ static CGImageRef image_create(size_t width, size_t height, size_t bits_per_comp
     image->bytes_per_row = bytes_per_row;
     image->is_mask = space == NULL;
     image->should_interpolate = should_interpolate;
-    image->bitmap_info = info;
+    image->bitmap_info = complete_info(bits_per_component, info);
     image->intent = intent;
     image->space = CGColorSpaceRetain(space);
     image->provider = CGDataProviderRetain(provider);
@@ -174,6 +262,10 @@ CGImageRef CGImageCreate(size_t width, size_t height, size_t bitsPerComponent, s
 {
     if (space == NULL) {
         REPORT_MISUSE("the color space is NULL");
+        return NULL;
+    }
+    if ((bitmapInfo & kCGBitmapAlphaInfoMask) == (CGBitmapInfo)kCGImageAlphaOnly) {
+        REPORT_MISUSE("an image with a color space has colors");
         return NULL;
     }
     return image_create(width, height, bitsPerComponent, bitsPerPixel, bytesPerRow, space,
@@ -206,10 +298,10 @@ static CGImageRef image_duplicate(CGImageRef image)
     return copy;
 }
 
-// An image cannot change, so a copy is the image itself.
+// Another object, not equal to the image, with the same provider.
 CGImageRef CGImageCreateCopy(CGImageRef image)
 {
-    return CGImageRetain(image);
+    return image != NULL ? image_duplicate(image) : NULL;
 }
 
 CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef image, CGColorSpaceRef space)
@@ -219,6 +311,8 @@ CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef image, CGColorSpaceRef spa
     if (image == NULL || space == NULL || image->is_mask ||
         CGColorSpaceGetNumberOfComponents(space) != image->component_count)
         return NULL;
+    if (space == image->space)
+        return CGImageRetain(image);
     copy = image_duplicate(image);
     if (copy != NULL) {
         CGColorSpaceRelease(copy->space);
@@ -337,10 +431,13 @@ CGImageRef CGImageCreateWithMask(CGImageRef image, CGImageRef mask)
 // `components` has the least and the greatest value of each component that is not painted.
 CGImageRef CGImageCreateWithMaskingColors(CGImageRef image, const CGFloat *components)
 {
+    CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
     CGImageRef masked;
 
     if (image == NULL || components == NULL || image->is_mask || image->mask != NULL ||
-        image->has_masking_colors || CGImageGetAlphaInfo(image) != kCGImageAlphaNone ||
+        image->has_masking_colors ||
+        (alpha != kCGImageAlphaNone && alpha != kCGImageAlphaNoneSkipLast &&
+         alpha != kCGImageAlphaNoneSkipFirst) ||
         !is_finite_list(components, 2 * image->component_count))
         return NULL;
     masked = image_duplicate(image);
@@ -423,13 +520,10 @@ CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef image)
     return (CGImageByteOrderInfo)(CGImageGetBitmapInfo(image) & kCGBitmapByteOrderMask);
 }
 
-// What the other fields of the bitmap info leave; its own mask is not documented.
 CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef image)
 {
     return (CGImagePixelFormatInfo)(CGImageGetBitmapInfo(image) &
-                                    ~(CGBitmapInfo)(kCGBitmapAlphaInfoMask |
-                                                    kCGBitmapFloatInfoMask |
-                                                    kCGBitmapByteOrderMask));
+                                    (CGBitmapInfo)kCGImagePixelFormatMask);
 }
 
 // The type of the file an image came from; images from memory have none.

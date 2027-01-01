@@ -199,6 +199,14 @@ VALUE(kCGImageByteOrder16Little, 0x1000);
 VALUE(kCGImageByteOrder32Little, 0x2000);
 VALUE(kCGImageByteOrder16Big, 0x3000);
 VALUE(kCGImageByteOrder32Big, 0x4000);
+VALUE(kCGImageByteOrder16Host, 0x1000);
+VALUE(kCGImageByteOrder32Host, 0x2000);
+VALUE(kCGImagePixelFormatMask, 0xF0000);
+VALUE(kCGImagePixelFormatPacked, 0);
+VALUE(kCGImagePixelFormatRGB555, 0x10000);
+VALUE(kCGImagePixelFormatRGB565, 0x20000);
+VALUE(kCGImagePixelFormatRGB101010, 0x30000);
+VALUE(kCGImagePixelFormatRGBCIF10, 0x40000);
 
 VALUE(kCGBitmapAlphaInfoMask, 0x1F);
 VALUE(kCGBitmapFloatInfoMask, 0xF00);

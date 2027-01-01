@@ -136,7 +136,7 @@ CG_EXTERN void CGContextAddArc(CGContextRef _Nullable c, CGFloat x, CGFloat y, C
                                CGFloat startAngle, CGFloat endAngle, int clockwise);
 CG_EXTERN void CGContextAddArcToPoint(CGContextRef _Nullable c, CGFloat x1, CGFloat y1, CGFloat x2,
                                       CGFloat y2, CGFloat radius);
-CG_EXTERN void CGContextAddPath(CGContextRef _Nullable c, CGPathRef path);
+CG_EXTERN void CGContextAddPath(CGContextRef _Nullable c, CGPathRef _Nullable path);
 /* The outline of what stroking would paint. */
 CG_EXTERN void CGContextReplacePathWithStrokedPath(CGContextRef _Nullable c);
 CG_EXTERN bool CGContextIsPathEmpty(CGContextRef _Nullable c);
@@ -169,9 +169,9 @@ CG_EXTERN void CGContextStrokeLineSegments(CGContextRef _Nullable c,
 CG_EXTERN void CGContextClip(CGContextRef _Nullable c);
 CG_EXTERN void CGContextEOClip(CGContextRef _Nullable c);
 CG_EXTERN void CGContextClipToRect(CGContextRef _Nullable c, CGRect rect);
-CG_EXTERN void CGContextClipToRects(CGContextRef _Nullable c, const CGRect *_Nullable rects,
-                                    size_t count);
-CG_EXTERN void CGContextClipToMask(CGContextRef _Nullable c, CGRect rect, CGImageRef mask);
+CG_EXTERN void CGContextClipToRects(CGContextRef _Nullable c, const CGRect *rects, size_t count);
+CG_EXTERN void CGContextClipToMask(CGContextRef _Nullable c, CGRect rect,
+                                   CGImageRef _Nullable mask);
 CG_EXTERN void CGContextResetClip(CGContextRef _Nullable c);
 CG_EXTERN CGRect CGContextGetClipBoundingBox(CGContextRef _Nullable c);
 

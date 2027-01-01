@@ -3,9 +3,9 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The public functions of CoreGraphics on the host, with the stand-in for the Core Foundation
-# runtime (Tests/host/corefoundation): the program of the boot image, and check.c, under the
-# address and undefined-behaviour sanitizers; check.c again under the thread sanitizer; then the
-# fuzzer. clang only: gcc has no constant CFStrings. The engine's own suites use both.
+# runtime (Tests/host/corefoundation): the program of the boot image, check.c, and measured.c, under
+# the address and undefined-behaviour sanitizers; measured.c again with the affine functions as on
+# arm64; check.c again under the thread sanitizer; then the fuzzer. clang only: gcc has no constant CFStrings. The engine's own suites use both.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -48,10 +48,25 @@ library thread -fsanitize=thread
 clang "${warn[@]}" "${memory[@]}" "$root/Tests/images/userland/coregraphics.c" "$out"/memory/*.o \
     -lm -lpthread -o "$out/program"
 clang "${warn[@]}" "${memory[@]}" "$here/check.c" "$out"/memory/*.o -lm -lpthread -o "$out/check"
+clang "${warn[@]}" "${memory[@]}" "$here/measured.c" "$out"/memory/*.o -lm -lpthread \
+    -o "$out/measured"
+# The same objects but one.
+fused=()
+for object in "$out"/memory/*.o; do
+    case "$object" in
+    */api-CGAffineTransform.o) ;;
+    *) fused+=("$object") ;;
+    esac
+done
+clang "${warn[@]}" "${memory[@]}" -DAFFINE_FUSED "$here/measured.c" \
+    "$framework/src/api/CGAffineTransform.c" "${fused[@]}" -lm -lpthread -o "$out/measured-fused"
 clang "${warn[@]}" -fsanitize=thread "$here/check.c" "$out"/thread/*.o -lm -lpthread \
     -o "$out/check-thread"
 
 "$out/program"
+"$out/measured" "$out"
+echo "$name: with the affine functions of arm64"
+"$out/measured-fused" "$out"
 echo "$name: under the thread sanitizer"
 "$out/check-thread"
 

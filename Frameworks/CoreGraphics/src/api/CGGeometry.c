@@ -12,20 +12,26 @@
 const CGPoint CGPointZero = {0, 0};
 const CGSize CGSizeZero = {0, 0};
 const CGRect CGRectZero = {{0, 0}, {0, 0}};
-// The documentation gives their meaning and not their fields: pending-probe
-// coregraphics/types:constant.
+// The documentation gives their meaning and not their fields; the fields are measured
+// (coregraphics/types:constant).
 const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
 const CGRect CGRectInfinite = {{-DBL_MAX / 2, -DBL_MAX / 2}, {DBL_MAX, DBL_MAX}};
+
+// -0 is turned around as well.
+static bool is_negative(CGFloat size)
+{
+    return signbit(size) && !isnan(size);
+}
 
 CGRect CGRectStandardize(CGRect rect)
 {
     if (CGRectIsNull(rect))
         return CGRectNull;
-    if (rect.size.width < 0) {
+    if (is_negative(rect.size.width)) {
         rect.origin.x += rect.size.width;
         rect.size.width = -rect.size.width;
     }
-    if (rect.size.height < 0) {
+    if (is_negative(rect.size.height)) {
         rect.origin.y += rect.size.height;
         rect.size.height = -rect.size.height;
     }
@@ -110,11 +116,13 @@ bool CGRectIsInfinite(CGRect rect)
            CGSizeEqualToSize(rect.size, CGRectInfinite.size);
 }
 
+// A null rectangle comes back from these three with the fields it had.
+
 CGRect CGRectInset(CGRect rect, CGFloat dx, CGFloat dy)
 {
-    rect = CGRectStandardize(rect);
     if (CGRectIsNull(rect))
         return rect;
+    rect = CGRectStandardize(rect);
     rect.origin.x += dx;
     rect.origin.y += dy;
     rect.size.width -= 2 * dx;
@@ -124,9 +132,9 @@ CGRect CGRectInset(CGRect rect, CGFloat dx, CGFloat dy)
 
 CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy)
 {
-    rect = CGRectStandardize(rect);
     if (CGRectIsNull(rect))
         return rect;
+    rect = CGRectStandardize(rect);
     rect.origin.x += dx;
     rect.origin.y += dy;
     return rect;
@@ -136,25 +144,26 @@ CGRect CGRectIntegral(CGRect rect)
 {
     CGFloat x, y;
 
-    rect = CGRectStandardize(rect);
     if (CGRectIsNull(rect) || CGRectIsInfinite(rect))
         return rect;
+    rect = CGRectStandardize(rect);
     x = floor(rect.origin.x);
     y = floor(rect.origin.y);
     return CGRectMake(x, y, ceil(rect.origin.x + rect.size.width) - x,
                       ceil(rect.origin.y + rect.size.height) - y);
 }
 
+// With a null rectangle the other one comes back with the fields it had.
 CGRect CGRectUnion(CGRect r1, CGRect r2)
 {
     CGFloat x, y;
 
-    r1 = CGRectStandardize(r1);
-    r2 = CGRectStandardize(r2);
     if (CGRectIsNull(r1))
         return r2;
     if (CGRectIsNull(r2))
         return r1;
+    r1 = CGRectStandardize(r1);
+    r2 = CGRectStandardize(r2);
     if (CGRectIsInfinite(r1) || CGRectIsInfinite(r2))
         return CGRectInfinite;
     x = fmin(r1.origin.x, r2.origin.x);
@@ -163,30 +172,44 @@ CGRect CGRectUnion(CGRect r1, CGRect r2)
                       fmax(CGRectGetMaxY(r1), CGRectGetMaxY(r2)) - y);
 }
 
-// Rectangles that only touch share no point of their regions (claim 21), so they do not
-// intersect. Ours: pending-probe coregraphics/geometry:rect-intersects.
+// Rectangles that only touch have an intersection without width or height; it is not null.
 CGRect CGRectIntersection(CGRect r1, CGRect r2)
 {
     CGFloat x0, y0, x1, y1;
 
-    r1 = CGRectStandardize(r1);
-    r2 = CGRectStandardize(r2);
     if (CGRectIsNull(r1) || CGRectIsNull(r2))
         return CGRectNull;
-    if (CGRectIsInfinite(r1))
-        return r2;
-    if (CGRectIsInfinite(r2))
-        return r1;
+    r1 = CGRectStandardize(r1);
+    r2 = CGRectStandardize(r2);
     x0 = fmax(r1.origin.x, r2.origin.x);
     y0 = fmax(r1.origin.y, r2.origin.y);
     x1 = fmin(CGRectGetMaxX(r1), CGRectGetMaxX(r2));
     y1 = fmin(CGRectGetMaxY(r1), CGRectGetMaxY(r2));
-    return x0 < x1 && y0 < y1 ? CGRectMake(x0, y0, x1 - x0, y1 - y0) : CGRectNull;
+    return x0 <= x1 && y0 <= y1 ? CGRectMake(x0, y0, x1 - x0, y1 - y0) : CGRectNull;
 }
 
+// Whether `second` begins where `first` ends or after it. A range without length is a point: it
+// lies in a range that begins with it.
+static bool is_after(CGFloat first, CGFloat first_end, CGFloat second)
+{
+    return second >= first_end && second > first;
+}
+
+// Not the same question as a null intersection: here rectangles that only touch do not meet.
 bool CGRectIntersectsRect(CGRect rect1, CGRect rect2)
 {
-    return !CGRectIsNull(CGRectIntersection(rect1, rect2));
+    CGFloat x1, y1, x2, y2;
+
+    if (CGRectIsNull(rect1) || CGRectIsNull(rect2))
+        return false;
+    rect1 = CGRectStandardize(rect1);
+    rect2 = CGRectStandardize(rect2);
+    x1 = rect1.origin.x;
+    y1 = rect1.origin.y;
+    x2 = rect2.origin.x;
+    y2 = rect2.origin.y;
+    return !is_after(x1, CGRectGetMaxX(rect1), x2) && !is_after(x2, CGRectGetMaxX(rect2), x1) &&
+           !is_after(y1, CGRectGetMaxY(rect1), y2) && !is_after(y2, CGRectGetMaxY(rect2), y1);
 }
 
 bool CGRectContainsPoint(CGRect rect, CGPoint point)
@@ -200,7 +223,7 @@ bool CGRectContainsPoint(CGRect rect, CGPoint point)
 // union's width is rounded.
 bool CGRectContainsRect(CGRect rect1, CGRect rect2)
 {
-    if (CGRectIsNull(rect2) || CGRectIsInfinite(rect1))
+    if (CGRectIsNull(rect2))
         return true;
     return !CGRectIsNull(rect1) && CGRectGetMinX(rect2) >= CGRectGetMinX(rect1) &&
            CGRectGetMinY(rect2) >= CGRectGetMinY(rect1) &&
@@ -219,7 +242,8 @@ void CGRectDivide(CGRect rect, CGRect *slice, CGRect *remainder, CGFloat amount,
     cut = rest = rect;
     if (!CGRectIsNull(rect)) {
         size = across ? rect.size.width : rect.size.height;
-        amount = fmax(0, fmin(amount, size));
+        // An amount that is not a number stays one.
+        amount = amount < 0 ? 0 : amount > size ? size : amount;
         if (across) {
             cut.size.width = amount;
             rest.size.width = size - amount;
@@ -266,25 +290,28 @@ static CFDictionaryRef dictionary_of(const CFStringRef *names, const CGFloat *va
     return dictionary;
 }
 
-// False, and `values` untouched, unless each name has a number.
-static bool dictionary_read(CFDictionaryRef dictionary, const CFStringRef *names, CGFloat *values,
-                            CFIndex count)
+// Each number is stored as soon as it is read, so that those before a missing name are there when
+// this is false. A value that is not a number ends a program on macOS; here it is false, and
+// nothing is stored.
+static bool dictionary_read(CFDictionaryRef dictionary, const CFStringRef *names,
+                            CGFloat *const *values, CFIndex count)
 {
-    CGFloat read[4];
+    CFTypeRef numbers[4];
 
     if (dictionary == NULL || CFGetTypeID(dictionary) != CFDictionaryGetTypeID())
         return false;
     for (CFIndex i = 0; i < count; i++) {
-        CFTypeRef number = CFDictionaryGetValue(dictionary, names[i]);
-
-        if (number == NULL || CFGetTypeID(number) != CFNumberGetTypeID())
+        numbers[i] = CFDictionaryGetValue(dictionary, names[i]);
+        if (numbers[i] != NULL && CFGetTypeID(numbers[i]) != CFNumberGetTypeID())
+            return false;
+    }
+    for (CFIndex i = 0; i < count; i++) {
+        if (numbers[i] == NULL)
             return false;
         // The result of GetValue says whether the conversion was exact; a wide integer that was
         // rounded is still the nearest CGFloat.
-        CFNumberGetValue(number, kCFNumberCGFloatType, &read[i]);
+        CFNumberGetValue(numbers[i], kCFNumberCGFloatType, values[i]);
     }
-    for (CFIndex i = 0; i < count; i++)
-        values[i] = read[i];
     return true;
 }
 
@@ -315,32 +342,26 @@ CFDictionaryRef CGRectCreateDictionaryRepresentation(CGRect rect)
 bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGPoint *point)
 {
     const CFStringRef names[] = {CFSTR("X"), CFSTR("Y")};
-    CGFloat values[2];
 
-    if (point == NULL || !dictionary_read(dict, names, values, 2))
-        return false;
-    *point = CGPointMake(values[0], values[1]);
-    return true;
+    return point != NULL &&
+           dictionary_read(dict, names, (CGFloat *const[]){&point->x, &point->y}, 2);
 }
 
 bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGSize *size)
 {
     const CFStringRef names[] = {CFSTR("Width"), CFSTR("Height")};
-    CGFloat values[2];
 
-    if (size == NULL || !dictionary_read(dict, names, values, 2))
-        return false;
-    *size = CGSizeMake(values[0], values[1]);
-    return true;
+    return size != NULL &&
+           dictionary_read(dict, names, (CGFloat *const[]){&size->width, &size->height}, 2);
 }
 
 bool CGRectMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGRect *rect)
 {
     const CFStringRef names[] = {CFSTR("X"), CFSTR("Y"), CFSTR("Width"), CFSTR("Height")};
-    CGFloat values[4];
 
-    if (rect == NULL || !dictionary_read(dict, names, values, 4))
-        return false;
-    *rect = CGRectMake(values[0], values[1], values[2], values[3]);
-    return true;
+    return rect != NULL &&
+           dictionary_read(dict, names,
+                           (CGFloat *const[]){&rect->origin.x, &rect->origin.y, &rect->size.width,
+                                              &rect->size.height},
+                           4);
 }

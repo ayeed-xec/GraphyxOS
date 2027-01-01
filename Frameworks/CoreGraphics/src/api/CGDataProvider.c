@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // Sources of bytes: memory, a CFData, a file, a part of another provider, or the caller's
-// functions.
+// functions. When those functions are called, and with what, is measured (coregraphics/data).
 
 #include <errno.h>
 #include <fcntl.h>
@@ -163,30 +163,29 @@ CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, siz
     return provider;
 }
 
-// The copy of a CFData that cannot change is that CFData itself; one that can is copied here, so
-// that the provider's bytes stay what they are.
+// The CFData is kept and not copied. When it can change, its bytes are those of the moment they are
+// asked for, and never more of them than there are now.
 CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef data)
 {
     CGDataProviderRef provider;
-    CFDataRef copy;
 
-    if (data == NULL || (copy = CFDataCreateCopy(NULL, data)) == NULL)
+    if (data == NULL)
         return NULL;
-    provider = provider_create(PROVIDER_DATA, NULL, (size_t)CFDataGetLength(copy));
+    provider = provider_create(PROVIDER_DATA, (void *)data, (size_t)CFDataGetLength(data));
     if (provider != NULL)
-        provider->data = copy;
-    else
-        CFRelease(copy);
+        provider->data = CFRetain(data);
     return provider;
 }
 
-// The file must be there to be read; its bytes are read when they are wanted.
+// The file must be there to be read, and not be empty; its bytes are read when they are wanted.
 CGDataProviderRef CGDataProviderCreateWithFilename(const char *filename)
 {
     CGDataProviderRef provider;
+    struct stat info;
     char *path;
 
-    if (filename == NULL || access(filename, R_OK) != 0 || (path = strdup(filename)) == NULL)
+    if (filename == NULL || access(filename, R_OK) != 0 || stat(filename, &info) != 0 ||
+        !S_ISREG(info.st_mode) || info.st_size <= 0 || (path = strdup(filename)) == NULL)
         return NULL;
     provider = provider_create(PROVIDER_FILE, NULL, 0);
     if (provider != NULL)
@@ -216,9 +215,20 @@ CGDataProviderRef provider_create_part(CGDataProviderRef parent, size_t offset, 
     return provider;
 }
 
+// What was given belongs to the caller only where the caller also gave the functions that use it,
+// or a CFData. The others answer with an address that means nothing outside this file.
 void *CGDataProviderGetInfo(CGDataProviderRef provider)
 {
-    return provider != NULL ? provider->info : NULL;
+    if (provider == NULL)
+        return NULL;
+    switch (provider->kind) {
+    case PROVIDER_SEQUENTIAL:
+    case PROVIDER_DIRECT:
+    case PROVIDER_DATA:
+        return provider->info;
+    default:
+        return &provider->kind;
+    }
 }
 
 // ---- reading ----
@@ -260,23 +270,37 @@ static CFDataRef file_read(const char *path)
     return data;
 }
 
-// From the start, until the caller's function has no more.
+// From the start, until the caller's function has no more, and back to the start. Each call asks
+// for what is left of a block.
 static CFDataRef sequential_read(CGDataProviderRef provider)
 {
+    enum { BLOCK = 65536 };
+    const CGDataProviderSequentialCallbacks *from = &provider->sequential;
     CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
-    uint8_t buffer[16384];
+    uint8_t *block = malloc(BLOCK);
+    size_t used = 0, got;
 
-    if (data == NULL)
+    if (data == NULL || block == NULL) {
+        if (data != NULL)
+            CFRelease(data);
+        free(block);
         return NULL;
-    if (provider->sequential.rewind != NULL)
-        provider->sequential.rewind(provider->info);
-    for (;;) {
-        size_t got = provider->sequential.getBytes(provider->info, buffer, sizeof(buffer));
-
-        if (got == 0 || got > sizeof(buffer))
-            return data;
-        CFDataAppendBytes(data, buffer, (CFIndex)got);
     }
+    if (from->rewind != NULL)
+        from->rewind(provider->info);
+    while ((got = from->getBytes(provider->info, block + used, BLOCK - used)) != 0 &&
+           got <= BLOCK - used) {
+        used += got;
+        if (used == BLOCK) {
+            CFDataAppendBytes(data, block, BLOCK);
+            used = 0;
+        }
+    }
+    CFDataAppendBytes(data, block, (CFIndex)used);
+    free(block);
+    if (from->rewind != NULL)
+        from->rewind(provider->info);
+    return data;
 }
 
 static CFDataRef direct_read(CGDataProviderRef provider)
@@ -305,6 +329,14 @@ static CFDataRef direct_read(CGDataProviderRef provider)
     return data;
 }
 
+bool provider_size_known(CGDataProviderRef provider, size_t *size)
+{
+    if (provider->kind == PROVIDER_FILE || provider->kind == PROVIDER_SEQUENTIAL)
+        return false;
+    *size = provider->size;
+    return true;
+}
+
 bool provider_bytes_get(CGDataProviderRef provider, struct provider_bytes *bytes)
 {
     *bytes = (struct provider_bytes){0};
@@ -317,7 +349,9 @@ bool provider_bytes_get(CGDataProviderRef provider, struct provider_bytes *bytes
         return true;
     case PROVIDER_DATA:
         bytes->bytes = CFDataGetBytePtr(provider->data);
-        bytes->size = provider->size;
+        bytes->size = (size_t)CFDataGetLength(provider->data);
+        if (bytes->size > provider->size)
+            bytes->size = provider->size;
         return true;
     case PROVIDER_PART:
         if (!provider_bytes_get(provider->part.parent, bytes))
@@ -369,18 +403,78 @@ void provider_bytes_release(CGDataProviderRef provider, struct provider_bytes *b
     *bytes = (struct provider_bytes){0};
 }
 
+// ---- lending ----
+
+static const void *lender_retain(const void *info)
+{
+    return CGDataProviderRetain((CGDataProviderRef)info);
+}
+
+static void lender_release(const void *info)
+{
+    CGDataProviderRelease((CGDataProviderRef)info);
+}
+
+static void lent_return(void *bytes, void *info)
+{
+    CGDataProviderRef provider = info;
+
+    if (provider->kind == PROVIDER_DIRECT && provider->direct.releaseBytePointer != NULL)
+        provider->direct.releaseBytePointer(provider->info, bytes);
+}
+
+// A CFData with the provider's own bytes. It keeps the provider, and gives a pointer that was
+// lent back when it is released itself. NULL without memory; the pointer then is still lent.
+static CFDataRef provider_lend(CGDataProviderRef provider, const void *bytes, size_t size)
+{
+    CFAllocatorContext context = {
+        .info = provider,
+        .retain = lender_retain,
+        .release = lender_release,
+        .deallocate = lent_return,
+    };
+    CFAllocatorRef lender = CFAllocatorCreate(NULL, &context);
+    CFDataRef data;
+
+    if (lender == NULL)
+        return NULL;
+    data = CFDataCreateWithBytesNoCopy(NULL, bytes, (CFIndex)size, lender);
+    CFRelease(lender);
+    return data;
+}
+
+// The bytes of a CFData that can change are copied: its buffer may move, and what was returned here
+// would then point to memory that is gone. A copy of one that cannot change is that one itself.
+static CFDataRef data_copy(CGDataProviderRef provider, size_t size)
+{
+    CFDataRef copy = CFDataCreateCopy(NULL, provider->data), part;
+
+    if (copy != provider->data && (copy == NULL || (size_t)CFDataGetLength(copy) == size))
+        return copy;
+    if (copy == provider->data && size > 0)
+        part = provider_lend(provider, CFDataGetBytePtr(copy), size);
+    else
+        part = CFDataCreate(NULL, CFDataGetBytePtr(copy), (CFIndex)size);
+    CFRelease(copy);
+    return part;
+}
+
 CFDataRef CGDataProviderCopyData(CGDataProviderRef provider)
 {
     struct provider_bytes bytes;
     CFDataRef data;
 
-    if (provider != NULL && provider->kind == PROVIDER_DATA)
-        return CFRetain(provider->data);
     if (!provider_bytes_get(provider, &bytes))
         return NULL;
     if (bytes.copy != NULL && bytes.bytes == CFDataGetBytePtr(bytes.copy) &&
         bytes.size == (size_t)CFDataGetLength(bytes.copy))
         return bytes.copy;
+    if (provider->kind == PROVIDER_DATA)
+        return data_copy(provider, bytes.size);
+    if (bytes.size > 0 &&
+        (provider->kind == PROVIDER_MEMORY || provider->kind == PROVIDER_DIRECT) &&
+        (data = provider_lend(provider, bytes.bytes, bytes.size)) != NULL)
+        return data;
     data = CFDataCreate(NULL, bytes.bytes, (CFIndex)bytes.size);
     provider_bytes_release(provider, &bytes);
     return data;

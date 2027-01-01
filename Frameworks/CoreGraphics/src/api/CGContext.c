@@ -46,9 +46,17 @@ static void context_finalize(CFTypeRef cf)
         context->ops->destroy(context);
 }
 
+static CFStringRef context_describe(CFTypeRef cf)
+{
+    CGContextRef context = (CGContextRef)cf;
+
+    return context->ops->describe(context);
+}
+
 static const CFRuntimeClass context_class = {
     .className = "CGContext",
     .finalize = context_finalize,
+    .copyDebugDesc = context_describe,
 };
 
 static CFTypeID context_type;
@@ -193,13 +201,13 @@ static void ctm_prepend(CGContextRef c, struct affine m)
 void CGContextScaleCTM(CGContextRef c, CGFloat sx, CGFloat sy)
 {
     if (HAS_CONTEXT(c))
-        ctm_prepend(c, (struct affine){sx, 0, 0, sy, 0, 0});
+        c->state->ctm = affine_scale(c->state->ctm, sx, sy);
 }
 
 void CGContextTranslateCTM(CGContextRef c, CGFloat tx, CGFloat ty)
 {
     if (HAS_CONTEXT(c))
-        ctm_prepend(c, (struct affine){1, 0, 0, 1, tx, ty});
+        c->state->ctm = affine_translate(c->state->ctm, tx, ty);
 }
 
 void CGContextRotateCTM(CGContextRef c, CGFloat angle)
@@ -219,44 +227,68 @@ CGAffineTransform CGContextGetCTM(CGContextRef c)
     return HAS_CONTEXT(c) ? transform_from(c->state->ctm) : CGAffineTransformIdentity;
 }
 
-CGAffineTransform CGContextGetUserSpaceToDeviceSpaceTransform(CGContextRef c)
+// The device space that callers see has its first row at the top, so y runs down. The engine's
+// own device space (struct state) has y up.
+static CGAffineTransform flip(CGContextRef c)
 {
-    return CGContextGetCTM(c);
+    return (CGAffineTransform){1, 0, 0, -1, 0, c->bounds.y1};
 }
 
-static CGAffineTransform device_to_user(CGContextRef c)
+CGAffineTransform CGContextGetUserSpaceToDeviceSpaceTransform(CGContextRef c)
 {
-    return CGAffineTransformInvert(CGContextGetCTM(c));
+    struct affine rows;
+
+    if (!HAS_CONTEXT(c))
+        return CGAffineTransformIdentity;
+    rows = affine_from(flip(c));
+    return transform_from(affine_concat(&c->state->ctm, &rows));
+}
+
+// False when there is none. Points and rectangles then stay as they are; a size goes through the
+// matrix itself, which is what CGAffineTransformInvert gives.
+static bool device_to_user(CGContextRef c, CGAffineTransform *inverse)
+{
+    CGAffineTransform t = CGContextGetUserSpaceToDeviceSpaceTransform(c);
+
+    *inverse = CGAffineTransformInvert(t);
+    return t.a * t.d - t.b * t.c != 0;
 }
 
 CGPoint CGContextConvertPointToDeviceSpace(CGContextRef c, CGPoint point)
 {
-    return CGPointApplyAffineTransform(point, CGContextGetCTM(c));
+    return CGPointApplyAffineTransform(point, CGContextGetUserSpaceToDeviceSpaceTransform(c));
 }
 
 CGPoint CGContextConvertPointToUserSpace(CGContextRef c, CGPoint point)
 {
-    return CGPointApplyAffineTransform(point, device_to_user(c));
+    CGAffineTransform inverse;
+
+    return device_to_user(c, &inverse) ? CGPointApplyAffineTransform(point, inverse) : point;
 }
 
 CGSize CGContextConvertSizeToDeviceSpace(CGContextRef c, CGSize size)
 {
-    return CGSizeApplyAffineTransform(size, CGContextGetCTM(c));
+    return CGSizeApplyAffineTransform(size, CGContextGetUserSpaceToDeviceSpaceTransform(c));
 }
 
 CGSize CGContextConvertSizeToUserSpace(CGContextRef c, CGSize size)
 {
-    return CGSizeApplyAffineTransform(size, device_to_user(c));
+    CGAffineTransform inverse;
+
+    (void)device_to_user(c, &inverse);
+    return CGSizeApplyAffineTransform(size, inverse);
 }
 
 CGRect CGContextConvertRectToDeviceSpace(CGContextRef c, CGRect rect)
 {
-    return CGRectApplyAffineTransform(rect, CGContextGetCTM(c));
+    return CGRectApplyAffineTransform(rect, CGContextGetUserSpaceToDeviceSpaceTransform(c));
 }
 
 CGRect CGContextConvertRectToUserSpace(CGContextRef c, CGRect rect)
 {
-    return CGRectApplyAffineTransform(rect, device_to_user(c));
+    CGAffineTransform inverse;
+
+    return device_to_user(c, &inverse) ? CGRectApplyAffineTransform(rect, inverse) : rect;
 }
 
 // ---- parameters ----
@@ -313,7 +345,7 @@ void CGContextSetFlatness(CGContextRef c, CGFloat flatness)
         c->state->flatness = flatness;
 }
 
-// Limited to 0 to 1. Ours: pending-probe coregraphics/gstate:alpha.
+// Limited to 0 to 1, as measured (coregraphics/gstate:alpha).
 void CGContextSetAlpha(CGContextRef c, CGFloat alpha)
 {
     if (HAS_CONTEXT(c))
@@ -452,10 +484,16 @@ void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat red, CGFloat green, CGFl
 
 // ---- the current path ----
 
+static void current_path_reset(CGContextRef c)
+{
+    path_reset(&c->path);
+    c->has_empty_path = false;
+}
+
 void CGContextBeginPath(CGContextRef c)
 {
     if (HAS_CONTEXT(c))
-        path_reset(&c->path);
+        current_path_reset(c);
 }
 
 void CGContextMoveToPoint(CGContextRef c, CGFloat x, CGFloat y)
@@ -540,12 +578,17 @@ void CGContextAddArc(CGContextRef c, CGFloat x, CGFloat y, CGFloat radius, CGFlo
 }
 
 // The current point, which is kept in device space, goes to user space for the tangent points, so
-// the arc is made there. Nothing can be made when the matrix has no inverse.
+// the arc is made there. Nothing can be made when the matrix has no inverse. Without a current
+// point the context has a path afterwards, one without elements (coregraphics/gstate:no-point).
 void CGContextAddArcToPoint(CGContextRef c, CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2,
                             CGFloat radius)
 {
-    if (HAS_CONTEXT(c) && has_point(c))
+    if (!HAS_CONTEXT(c))
+        return;
+    if (has_point(c))
         (void)path_arc_to(&c->path, &c->state->ctm, x1, y1, x2, y2, radius);
+    else
+        c->has_empty_path = true;
 }
 
 void CGContextAddPath(CGContextRef c, CGPathRef path)
@@ -563,7 +606,8 @@ CGPoint CGContextGetPathCurrentPoint(CGContextRef c)
 {
     if (!HAS_CONTEXT(c) || !c->path.has_current)
         return CGPointZero;
-    return CGContextConvertPointToUserSpace(c, CGPointMake(c->path.current.x, c->path.current.y));
+    return CGPointApplyAffineTransform(CGPointMake(c->path.current.x, c->path.current.y),
+                                       CGAffineTransformInvert(CGContextGetCTM(c)));
 }
 
 // The current path in user space. False without memory, or when the matrix has no inverse.
@@ -578,34 +622,36 @@ static bool path_in_user_space(CGContextRef c, struct path *path)
     return false;
 }
 
+// The box is made in device space and then converted, so that it is larger than the path's own box
+// in user space when the matrix turns.
 CGRect CGContextGetPathBoundingBox(CGContextRef c)
 {
-    CGRect rect = CGRectNull;
-    struct path path;
+    struct affine inverse;
     struct box box;
 
-    if (!HAS_CONTEXT(c) || !path_in_user_space(c, &path))
+    if (!HAS_CONTEXT(c) || !affine_invert(c->state->ctm, &inverse) ||
+        !path_control_box(&c->path, &box))
         return CGRectNull;
-    if (path_control_box(&path, &box))
-        rect = rect_from(box);
-    path_destroy(&path);
-    return rect;
+    return CGRectApplyAffineTransform(rect_from(box), transform_from(inverse));
 }
 
 CGPathRef CGContextCopyPath(CGContextRef c)
 {
     struct path path;
 
-    if (!HAS_CONTEXT(c) || c->path.element_count == 0 || !path_in_user_space(c, &path))
+    if (!HAS_CONTEXT(c) || (c->path.element_count == 0 && !c->has_empty_path) ||
+        !path_in_user_space(c, &path))
         return NULL;
     return path_object_create(&path, false);
 }
 
 // ---- painting ----
 
+// A flatness only makes curves coarser: 0.01 draws as the default does, and 1 does not
+// (coregraphics/fill:circle).
 static double tolerance(const struct state *state)
 {
-    return state->flatness > 0 ? fmin(state->flatness, DRAW_TOLERANCE) : DRAW_TOLERANCE;
+    return fmax(state->flatness, DRAW_TOLERANCE);
 }
 
 // From device space to rows, which count from the top.
@@ -679,7 +725,7 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode)
         paint_fill(c, &c->path, NULL, FILL_EVEN_ODD);
     if (mode == kCGPathStroke || mode == kCGPathFillStroke || mode == kCGPathEOFillStroke)
         paint_stroke(c, c->state->line_width);
-    path_reset(&c->path);
+    current_path_reset(c);
 }
 
 void CGContextFillPath(CGContextRef c)
@@ -726,8 +772,7 @@ bool CGContextPathContainsPoint(CGContextRef c, CGPoint point, CGPathDrawingMode
 
     if (!HAS_CONTEXT(c))
         return false;
-    point = CGContextConvertPointToDeviceSpace(c, point);
-    device = (struct point){point.x, point.y};
+    device = affine_apply(&c->state->ctm, (struct point){point.x, point.y});
     winding = path_winding(&c->path, NULL, device);
     if (mode == kCGPathFill || mode == kCGPathFillStroke)
         inside = winding != 0;
@@ -751,20 +796,33 @@ static bool rect_to_box(CGContextRef c, CGRect rect, struct box *box)
 {
     const struct affine *m = &c->state->ctm;
     struct affine rows;
-    struct point a, b;
+    double x0 = rect.origin.x, x1 = x0 + rect.size.width;
+    double y0 = rect.origin.y, y1 = y0 + rect.size.height;
 
     if (CGRectIsInfinite(rect)) {
         *box = (struct box){c->bounds.x0, c->bounds.y0, c->bounds.x1, c->bounds.y1};
         return true;
     }
-    if (!(m->b == 0 && m->c == 0) && !(m->a == 0 && m->d == 0))
-        return false;
     rows = to_rows(c);
     rows = affine_concat(m, &rows);
-    a = affine_apply(&rows, (struct point){rect.origin.x, rect.origin.y});
-    b = affine_apply(
-        &rows, (struct point){rect.origin.x + rect.size.width, rect.origin.y + rect.size.height});
-    *box = (struct box){fmin(a.x, b.x), fmin(a.y, b.y), fmax(a.x, b.x), fmax(a.y, b.y)};
+    // Without the products with 0, which are not numbers when a side is infinite.
+    if (m->b == 0 && m->c == 0) {
+        x0 = rows.a * x0 + rows.tx;
+        x1 = rows.a * x1 + rows.tx;
+        y0 = rows.d * y0 + rows.ty;
+        y1 = rows.d * y1 + rows.ty;
+    }
+    else if (m->a == 0 && m->d == 0) {
+        double left = rows.c * y0 + rows.tx, right = rows.c * y1 + rows.tx;
+
+        y0 = rows.b * x0 + rows.ty;
+        y1 = rows.b * x1 + rows.ty;
+        x0 = left;
+        x1 = right;
+    }
+    else
+        return false;
+    *box = (struct box){fmin(x0, x1), fmin(y0, y1), fmax(x0, x1), fmax(y0, y1)};
     return true;
 }
 
@@ -776,7 +834,7 @@ void CGContextFillRects(CGContextRef c, const CGRect *rects, size_t count)
 
     if (!HAS_CONTEXT(c))
         return;
-    path_reset(&c->path);
+    current_path_reset(c);
     if (rects == NULL || count == 0)
         return;
     if (count == 1 && !CGRectIsNull(rects[0]) && rect_to_box(c, rects[0], &box)) {
@@ -784,17 +842,17 @@ void CGContextFillRects(CGContextRef c, const CGRect *rects, size_t count)
         return;
     }
     // One shape: where two of the rectangles overlap the colour is painted once. Ours:
-    // pending-probe coregraphics/fill:rects.
+    // no probe fills such rectangles in one call.
     for (size_t i = 0; i < count; i++) {
         if (CGRectIsInfinite(rects[i])) {
-            path_reset(&c->path);
+            current_path_reset(c);
             CGContextFillRects(c, &rects[i], 1);
             return;
         }
         add_rect(&c->path, &c->state->ctm, rects[i]);
     }
     paint_fill(c, &c->path, NULL, FILL_WINDING);
-    path_reset(&c->path);
+    current_path_reset(c);
 }
 
 void CGContextFillRect(CGContextRef c, CGRect rect)
@@ -806,10 +864,10 @@ void CGContextStrokeRectWithWidth(CGContextRef c, CGRect rect, CGFloat width)
 {
     if (!HAS_CONTEXT(c))
         return;
-    path_reset(&c->path);
+    current_path_reset(c);
     add_rect(&c->path, &c->state->ctm, rect);
     paint_stroke(c, width);
-    path_reset(&c->path);
+    current_path_reset(c);
 }
 
 void CGContextStrokeRect(CGContextRef c, CGRect rect)
@@ -819,13 +877,16 @@ void CGContextStrokeRect(CGContextRef c, CGRect rect)
 }
 
 // Not painting: the colour, the alpha and the blend mode have no part in it, the clip has (claim
-// 63).
+// 63). It clears the current path as the others do (coregraphics/gstate:path).
 void CGContextClearRect(CGContextRef c, CGRect rect)
 {
     struct path path;
     struct box box;
 
-    if (!HAS_CONTEXT(c) || CGRectIsNull(rect))
+    if (!HAS_CONTEXT(c))
+        return;
+    current_path_reset(c);
+    if (CGRectIsNull(rect))
         return;
     if (rect_to_box(c, rect, &box)) {
         c->ops->paint_box(c, box, NULL, true);
@@ -879,12 +940,16 @@ static void clip_set(CGContextRef c, struct clip *clip)
     c->state->clip = clip;
 }
 
+// Without a path the clip stays as it is (coregraphics/gstate:fill-empty).
 static void clip_to_path(CGContextRef c, enum fill_rule rule)
 {
-    bool has_shape = raster_fill(c, &c->path, NULL);
+    bool has_shape;
 
+    if (c->path.element_count == 0)
+        return;
+    has_shape = raster_fill(c, &c->path, NULL);
     clip_set(c, has_shape ? clip_intersect_raster(c->state->clip, c->raster, rule) : NULL);
-    path_reset(&c->path);
+    current_path_reset(c);
 }
 
 void CGContextClip(CGContextRef c)
@@ -907,7 +972,7 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
 
     if (!HAS_CONTEXT(c))
         return;
-    path_reset(&c->path);
+    current_path_reset(c);
     if (rects == NULL)
         count = 0;
     if (count > sizeof(few) / sizeof(few[0]))
@@ -934,7 +999,7 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
         }
         if (!everything)
             clip_to_path(c, FILL_WINDING);
-        path_reset(&c->path);
+        current_path_reset(c);
     }
     if (boxes != few)
         free(boxes);
@@ -961,7 +1026,7 @@ CGRect CGContextGetClipBoundingBox(CGContextRef c)
     if (pixel_box_is_empty(box))
         return CGRectNull;
     return CGContextConvertRectToUserSpace(
-        c, CGRectMake(box.x0, c->bounds.y1 - box.y1, box.x1 - box.x0, box.y1 - box.y0));
+        c, CGRectMake(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0));
 }
 
 // ---- the rest ----

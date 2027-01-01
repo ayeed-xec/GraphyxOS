@@ -63,18 +63,32 @@ struct CGColorSpace {
     CFRuntimeBase base;
     enum color_name which;
     const struct color_space *space;
-    CFStringRef name; // a constant, NULL for a device space
 };
 
 struct CGColor {
     CFRuntimeBase base;
     CGColorSpaceRef space;
-    size_t count;         // with alpha, which is the last one
-    CGFloat components[]; // as they were given
+    size_t count; // with alpha, which is the last one
+    CGFloat components[];
 };
 
 // The one object of a space, not retained. NULL without memory.
 CGColorSpaceRef color_space_shared(enum color_name which);
+
+// ---- pixels ----
+
+// A pixel format in the words of a description: "<alpha> | <byte order> | <packing>".
+struct format_names {
+    const char *alpha, *order, *packing;
+};
+struct format_names format_names_of(CGBitmapInfo info);
+
+// CGImageCreate, which also makes what that refuses: a mask, without `space`, and an image of alpha
+// alone.
+CGImageRef image_create(size_t width, size_t height, size_t bits_per_component,
+                        size_t bits_per_pixel, size_t bytes_per_row, CGColorSpaceRef space,
+                        CGBitmapInfo info, CGDataProviderRef provider, const CGFloat *decode,
+                        bool should_interpolate, CGColorRenderingIntent intent);
 
 // ---- paths ----
 
@@ -87,9 +101,9 @@ struct CGPath {
     CGRect box;
 };
 
-// How far the lines that are drawn may be from a curve, in pixels: an edge pixel's coverage is then
-// wrong by at most 6 of 255. Ours: pending-probe coregraphics/fill:circle.
-#define DRAW_TOLERANCE 0.025
+// What path_flatten gets when a curve is drawn, in pixels. Every measured circle fits 0.0625 to
+// 0.0675 (coregraphics/fill:circle).
+#define DRAW_TOLERANCE 0.0625
 
 // The engine's names for a cap and a join; what is none of them counts as the default.
 static inline enum stroke_cap stroke_cap_from(CGLineCap cap)
@@ -119,6 +133,9 @@ struct provider_bytes {
     CFDataRef copy;       // the copy, or NULL
     const void *borrowed; // what the provider lent, or NULL
 };
+
+// True when the provider says how many bytes it has without being read.
+bool provider_size_known(CGDataProviderRef provider, size_t *size);
 
 bool provider_bytes_get(CGDataProviderRef provider, struct provider_bytes *bytes);
 void provider_bytes_release(CGDataProviderRef provider, struct provider_bytes *bytes);

@@ -7,11 +7,6 @@
 
 #include "objects.h"
 
-// How far the lines of a dashed or stroked copy may be from the true curve, in the units of the
-// new path. Ours: pending-probe coregraphics/path:stroke. Finer than for drawing, because a
-// program may enlarge what it gets.
-static const double copy_tolerance = 0.01;
-
 static void path_object_finalize(CFTypeRef cf)
 {
     path_destroy(&((struct CGPath *)cf)->path);
@@ -124,15 +119,15 @@ CGMutablePathRef CGPathCreateMutable(void)
     return path_object_create(&path, true);
 }
 
-// An immutable path is its own copy. Ours: pending-probe coregraphics/path:copy.
+// A new object also for an immutable path (coregraphics/path:copy, case copy-of-immutable).
 CGPathRef CGPathCreateCopy(CGPathRef path)
 {
-    return path != NULL && !path->mutable ? CGPathRetain(path) : create_copy(path, NULL, false);
+    return create_copy(path, NULL, false);
 }
 
 CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path, const CGAffineTransform *transform)
 {
-    return transform == NULL ? CGPathCreateCopy(path) : create_copy(path, transform, false);
+    return create_copy(path, transform, false);
 }
 
 CGMutablePathRef CGPathCreateMutableCopy(CGPathRef path)
@@ -185,17 +180,16 @@ CGPathRef CGPathCreateCopyByDashingPath(CGPathRef path, const CGAffineTransform 
 {
     struct affine m;
     struct path dashed;
-    struct path_sink sink;
 
     if (path == NULL)
         return NULL;
     path_init(&dashed);
-    sink = path_sink_to(&dashed);
-    if (!path_dash(&path->path, lengths, lengths != NULL ? count : 0, phase,
-                   affine_optional(transform, &m), copy_tolerance, &sink)) {
+    if (!path_dash(&dashed, &path->path, lengths, lengths != NULL ? count : 0, phase,
+                   affine_optional(transform, &m))) {
         path_destroy(&dashed);
         return NULL;
     }
+    dashed.derived = true;
     return path_object_create(&dashed, false);
 }
 
@@ -215,10 +209,11 @@ CGPathRef CGPathCreateCopyByStrokingPath(CGPathRef path, const CGAffineTransform
         return NULL;
     path_init(&outline);
     sink = path_sink_to(&outline);
-    if (!path_stroke(&path->path, &style, affine_optional(transform, &m), copy_tolerance, &sink)) {
+    if (!path_stroke(&path->path, &style, affine_optional(transform, &m), 0, &sink)) {
         path_destroy(&outline);
         return NULL;
     }
+    outline.derived = true;
     return path_object_create(&outline, false);
 }
 
@@ -231,13 +226,11 @@ CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThresho
         return NULL;
     path_init(&flat);
     sink = path_sink_to(&flat);
-    sink.cubic = NULL; // so that it gets lines
-    if (!(flatteningThreshold > 0))
-        flatteningThreshold = copy_tolerance;
-    if (!path_flatten(&path->path, NULL, flatteningThreshold, &sink)) {
+    if (!path_flatten_evenly(&path->path, flatteningThreshold, &sink)) {
         path_destroy(&flat);
         return NULL;
     }
+    flat.derived = path->path.derived;
     return path_object_create(&flat, false);
 }
 
@@ -295,13 +288,12 @@ void CGPathCloseSubpath(CGMutablePathRef path)
         (void)path_close(&path->path);
 }
 
-// A null rectangle has no region and adds nothing.
+// A null rectangle is added like any other: its corners are infinite (coregraphics/path:build).
 void CGPathAddRect(CGMutablePathRef path, const CGAffineTransform *m_, CGRect rect)
 {
-    if (!CGRectIsNull(rect))
-        BUILD(path, m_,
-              path_rect(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width,
-                        rect.size.height));
+    BUILD(
+        path, m_,
+        path_rect(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height));
 }
 
 void CGPathAddRects(CGMutablePathRef path, const CGAffineTransform *m, const CGRect *rects,
@@ -323,19 +315,17 @@ void CGPathAddLines(CGMutablePathRef path, const CGAffineTransform *m, const CGP
 
 void CGPathAddEllipseInRect(CGMutablePathRef path, const CGAffineTransform *m_, CGRect rect)
 {
-    if (!CGRectIsNull(rect))
-        BUILD(path, m_,
-              path_ellipse(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width,
-                           rect.size.height));
+    BUILD(path, m_,
+          path_ellipse(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width,
+                       rect.size.height));
 }
 
 void CGPathAddRoundedRect(CGMutablePathRef path, const CGAffineTransform *transform, CGRect rect,
                           CGFloat cornerWidth, CGFloat cornerHeight)
 {
-    if (!CGRectIsNull(rect))
-        BUILD(path, transform,
-              path_round_rect(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width,
-                              rect.size.height, cornerWidth, cornerHeight));
+    BUILD(path, transform,
+          path_round_rect(&path->path, m, rect.origin.x, rect.origin.y, rect.size.width,
+                          rect.size.height, cornerWidth, cornerHeight));
 }
 
 void CGPathAddRelativeArc(CGMutablePathRef path, const CGAffineTransform *matrix, CGFloat x,
@@ -364,9 +354,17 @@ void CGPathAddPath(CGMutablePathRef path1, const CGAffineTransform *m_, CGPathRe
 
 // ---- asking ----
 
+// The rectangle of a path that was added as one. Its size does not follow from its corners when
+// these are not finite.
+static CGRect added_rect(const struct path *path)
+{
+    return CGRectMake(path->rect_origin.x, path->rect_origin.y, path->rect_size.x,
+                      path->rect_size.y);
+}
+
 bool CGPathIsEmpty(CGPathRef path)
 {
-    return path == NULL || path->path.element_count == 0;
+    return path == NULL || (path->path.element_count == 0 && !path->path.derived);
 }
 
 bool CGPathIsRect(CGPathRef path, CGRect *rect)
@@ -376,7 +374,7 @@ bool CGPathIsRect(CGPathRef path, CGRect *rect)
     if (path == NULL || !path_is_rect(&path->path, &box))
         return false;
     if (rect != NULL)
-        *rect = rect_from(box);
+        *rect = path->path.is_rect ? added_rect(&path->path) : rect_from(box);
     return true;
 }
 
@@ -387,11 +385,20 @@ CGPoint CGPathGetCurrentPoint(CGPathRef path)
     return CGPointMake(path->path.current.x, path->path.current.y);
 }
 
+// Two sides at the same infinite place are no distance apart.
+static CGRect rect_of_box(struct box box)
+{
+    return CGRectMake(box.x0, box.y0, box.x1 == box.x0 ? 0 : box.x1 - box.x0,
+                      box.y1 == box.y0 ? 0 : box.y1 - box.y0);
+}
+
 CGRect CGPathGetBoundingBox(CGPathRef path)
 {
     struct box box;
 
-    return path != NULL && path_control_box(&path->path, &box) ? rect_from(box) : CGRectNull;
+    if (path != NULL && path->path.is_rect)
+        return added_rect(&path->path);
+    return path != NULL && path_control_box(&path->path, &box) ? rect_of_box(box) : CGRectNull;
 }
 
 CGRect CGPathGetPathBoundingBox(CGPathRef path)
@@ -403,9 +410,11 @@ CGRect CGPathGetPathBoundingBox(CGPathRef path)
 
     if (path == NULL)
         return CGRectNull;
+    if (path->path.is_rect)
+        return added_rect(&path->path);
     if (!path->mutable && atomic_load_explicit(&object->box_state, memory_order_acquire) == 2)
         return path->box;
-    rect = path_tight_box(&path->path, &box) ? rect_from(box) : CGRectNull;
+    rect = path_tight_box(&path->path, &box) ? rect_of_box(box) : CGRectNull;
     if (!path->mutable &&
         atomic_compare_exchange_strong_explicit(&object->box_state, &unknown, 1,
                                                 memory_order_relaxed, memory_order_relaxed)) {

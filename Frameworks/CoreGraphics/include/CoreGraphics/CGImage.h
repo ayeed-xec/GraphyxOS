@@ -37,14 +37,30 @@ typedef CF_ENUM(uint32_t, CGImageByteOrderInfo) {
     kCGImageByteOrder32Little = 2 << 12,
     kCGImageByteOrder16Big = 3 << 12,
     kCGImageByteOrder32Big = 4 << 12,
+/* The order of the machine. */
+#if defined(__BIG_ENDIAN__) && __BIG_ENDIAN__
+    kCGImageByteOrder16Host = kCGImageByteOrder16Big,
+    kCGImageByteOrder32Host = kCGImageByteOrder32Big,
+#else
+    kCGImageByteOrder16Host = kCGImageByteOrder16Little,
+    kCGImageByteOrder32Host = kCGImageByteOrder32Little,
+#endif
     kCGImageByteOrderMask = 0x7000,
 };
 
-/* How components that are not whole bytes are packed. The values are not documented and wait for
- * coregraphics/types:enum. */
-typedef uint32_t CGImagePixelFormatInfo;
+/* How the components of a pixel are packed: each in its own bytes, or several in a unit of 16 or 32
+ * bits. */
+typedef CF_ENUM(uint32_t, CGImagePixelFormatInfo) {
+    kCGImagePixelFormatPacked = 0 << 16,
+    kCGImagePixelFormatRGB555 = 1 << 16,
+    kCGImagePixelFormatRGB565 = 2 << 16,
+    kCGImagePixelFormatRGB101010 = 3 << 16,
+    kCGImagePixelFormatRGBCIF10 = 4 << 16,
+    kCGImagePixelFormatMask = 0xF0000,
+};
 
-/* One CGImageAlphaInfo and one byte order, and whether components are floating point. */
+/* One CGImageAlphaInfo, one byte order and one pixel format, and whether components are floating
+ * point. */
 typedef CF_OPTIONS(uint32_t, CGBitmapInfo) {
     kCGBitmapAlphaInfoMask = 0x1F,
     kCGBitmapFloatInfoMask = 0xF00,
@@ -57,14 +73,8 @@ typedef CF_OPTIONS(uint32_t, CGBitmapInfo) {
     kCGBitmapByteOrder32Big = kCGImageByteOrder32Big,
 };
 
-/* The order of the machine. */
-#if defined(__BIG_ENDIAN__) && __BIG_ENDIAN__
-static const CGBitmapInfo kCGBitmapByteOrder16Host = kCGBitmapByteOrder16Big;
-static const CGBitmapInfo kCGBitmapByteOrder32Host = kCGBitmapByteOrder32Big;
-#else
-static const CGBitmapInfo kCGBitmapByteOrder16Host = kCGBitmapByteOrder16Little;
-static const CGBitmapInfo kCGBitmapByteOrder32Host = kCGBitmapByteOrder32Little;
-#endif
+static const CGBitmapInfo kCGBitmapByteOrder16Host = (CGBitmapInfo)kCGImageByteOrder16Host;
+static const CGBitmapInfo kCGBitmapByteOrder32Host = (CGBitmapInfo)kCGImageByteOrder32Host;
 
 CG_EXTERN CFTypeID CGImageGetTypeID(void);
 CG_EXTERN CGImageRef _Nullable CGImageRetain(CGImageRef _Nullable image);
@@ -74,7 +84,7 @@ CG_EXTERN void CGImageRelease(CGImageRef _Nullable image);
 CG_EXTERN CGImageRef _Nullable CGImageCreate(size_t width, size_t height, size_t bitsPerComponent,
                                              size_t bitsPerPixel, size_t bytesPerRow,
                                              CGColorSpaceRef space, CGBitmapInfo bitmapInfo,
-                                             CGDataProviderRef provider,
+                                             CGDataProviderRef _Nullable provider,
                                              const CGFloat *_Nullable decode,
                                              bool shouldInterpolate, CGColorRenderingIntent intent);
 CG_EXTERN CGImageRef _Nullable CGImageCreateWithContentHeadroom(
@@ -108,7 +118,7 @@ CG_EXTERN CGImageRef _Nullable CGImageCreateWithMaskingColors(CGImageRef _Nullab
                                                               const CGFloat *_Nullable components);
 /* The same bytes read in another space, not converted. */
 CG_EXTERN CGImageRef _Nullable CGImageCreateCopyWithColorSpace(CGImageRef _Nullable image,
-                                                               CGColorSpaceRef space);
+                                                               CGColorSpaceRef _Nullable space);
 
 CG_EXTERN bool CGImageIsMask(CGImageRef _Nullable image);
 CG_EXTERN size_t CGImageGetWidth(CGImageRef _Nullable image);

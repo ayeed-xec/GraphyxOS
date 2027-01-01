@@ -3,12 +3,12 @@
 
 // Colours: a colour space and its components, never changed after they are made.
 
+#include <float.h>
 #include <math.h>
 #include <string.h>
 
 #include "objects.h"
 
-// The strings are ours: pending-probe coregraphics/color:constant.
 const CFStringRef kCGColorWhite = CFSTR("kCGColorWhite");
 const CFStringRef kCGColorBlack = CFSTR("kCGColorBlack");
 const CFStringRef kCGColorClear = CFSTR("kCGColorClear");
@@ -47,7 +47,8 @@ static CFStringRef color_describe(CFTypeRef cf)
     CFStringRef space = CFCopyDescription(color->space);
 
     if (text != NULL && space != NULL) {
-        CFStringAppendFormat(text, NULL, CFSTR("<CGColor %p> [%@] ("), cf, space);
+        CFStringAppendFormat(text, NULL, CFSTR("<CGColor %p> [%@] headroom = 1.000000 ("), cf,
+                             space);
         for (size_t i = 0; i < color->count; i++)
             CFStringAppendFormat(text, NULL, CFSTR(" %g"), color->components[i]);
         CFStringAppend(text, CFSTR(" )"));
@@ -92,13 +93,11 @@ void CGColorRelease(CGColorRef color)
         CFRelease(color);
 }
 
-CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components)
+static CGColorRef color_create(CGColorSpaceRef space, const CGFloat *components)
 {
     size_t count = CGColorSpaceGetNumberOfComponents(space) + 1;
     CGColorRef color;
 
-    if (space == NULL || components == NULL)
-        return NULL;
     color = object_create(CGColorGetTypeID(), sizeof(*color) + count * sizeof(CGFloat));
     if (color == NULL)
         return NULL;
@@ -106,6 +105,27 @@ CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components)
     color->count = count;
     memcpy(color->components, components, count * sizeof(CGFloat));
     return color;
+}
+
+// What is not a number stays as it is.
+static CGFloat limit_to_one(CGFloat value)
+{
+    return value < 0 ? 0 : value > 1 ? 1 : value;
+}
+
+// Components are limited to 0 to 1 unless the space is extended; the alpha always is.
+CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components)
+{
+    CGFloat limited[COLOR_MAX_COMPONENTS + 1];
+    size_t alpha = CGColorSpaceGetNumberOfComponents(space);
+
+    if (space == NULL || components == NULL)
+        return NULL;
+    memcpy(limited, components, (alpha + 1) * sizeof(CGFloat));
+    for (size_t i = 0; i <= alpha; i++)
+        if (i == alpha || !CGColorSpaceUsesExtendedRange(space))
+            limited[i] = limit_to_one(limited[i]);
+    return color_create(space, limited);
 }
 
 CGColorRef CGColorCreateGenericGrayGamma2_2(CGFloat gray, CGFloat alpha)
@@ -153,24 +173,29 @@ CGColorRef CGColorCreateCopy(CGColorRef color)
     return CGColorRetain(color);
 }
 
+// Here the alpha is not limited.
 CGColorRef CGColorCreateCopyWithAlpha(CGColorRef color, CGFloat alpha)
 {
     CGFloat components[COLOR_MAX_COMPONENTS + 1];
 
     if (color == NULL)
         return NULL;
+    if (alpha == CGColorGetAlpha(color))
+        return CGColorRetain(color);
     memcpy(components, color->components, color->count * sizeof(CGFloat));
     components[color->count - 1] = alpha;
-    return CGColorCreate(color->space, components);
+    return color_create(color->space, components);
 }
 
 // Without profiles that have a table for each rendering intent, all intents are one conversion
-// (S2).
+// (S2). A converted component has the precision of a float, as on macOS; one that means the same in
+// both spaces is copied.
 CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef space,
                                                    CGColorRenderingIntent intent, CGColorRef color,
                                                    CFDictionaryRef options)
 {
     CGFloat components[COLOR_MAX_COMPONENTS + 1];
+    size_t count = CGColorSpaceGetNumberOfComponents(space);
 
     (void)intent;
     (void)options;
@@ -179,7 +204,10 @@ CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef space,
     if (space == color->space)
         return CGColorRetain(color);
     color_convert(color->space->space, color->components, space->space, components);
-    components[CGColorSpaceGetNumberOfComponents(space)] = CGColorGetAlpha(color);
+    if (!color_space_numbers_same(color->space->space, space->space))
+        for (size_t i = 0; i < count; i++)
+            components[i] = (float)fmax(-FLT_MAX, fmin(components[i], FLT_MAX));
+    components[count] = CGColorGetAlpha(color);
     return CGColorCreate(space, components);
 }
 

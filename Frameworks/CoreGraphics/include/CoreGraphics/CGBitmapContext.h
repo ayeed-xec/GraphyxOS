@@ -21,10 +21,10 @@ CG_EXTERN CGContextRef _Nullable CGBitmapContextCreate(void *_Nullable data, siz
                                                        size_t height, size_t bitsPerComponent,
                                                        size_t bytesPerRow,
                                                        CGColorSpaceRef _Nullable space,
-                                                       CGBitmapInfo bitmapInfo);
+                                                       uint32_t bitmapInfo);
 CG_EXTERN CGContextRef _Nullable CGBitmapContextCreateWithData(
     void *_Nullable data, size_t width, size_t height, size_t bitsPerComponent, size_t bytesPerRow,
-    CGColorSpaceRef _Nullable space, CGBitmapInfo bitmapInfo,
+    CGColorSpaceRef _Nullable space, uint32_t bitmapInfo,
     CGBitmapContextReleaseDataCallback _Nullable releaseCallback, void *_Nullable releaseInfo);
 
 /* NULL or 0 from a context that is not a bitmap. */

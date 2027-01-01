@@ -59,7 +59,7 @@ CG_EXTERN CGDataProviderRef _Nullable CGDataProviderCreateDirect(
 /* `data` stays the caller's until `releaseData` is called. */
 CG_EXTERN CGDataProviderRef _Nullable CGDataProviderCreateWithData(
     void *_Nullable info, const void *data, size_t size,
-    CGDataProviderReleaseDataCallback releaseData);
+    CGDataProviderReleaseDataCallback _Nullable releaseData);
 CG_EXTERN CGDataProviderRef _Nullable CGDataProviderCreateWithCFData(CFDataRef data);
 CG_EXTERN CGDataProviderRef _Nullable CGDataProviderCreateWithURL(CFURLRef url);
 CG_EXTERN CGDataProviderRef _Nullable CGDataProviderCreateWithFilename(const char *filename);

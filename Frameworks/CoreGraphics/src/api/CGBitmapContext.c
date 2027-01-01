@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // Contexts that draw into memory. Claims 50 to 54 of Docs/spec/CoreGraphics.md. Phase 1 has the
-// formats of 8 bits a component: grey, alpha alone, and RGB with every place of the alpha and
-// every byte order.
+// formats of 8 bits a component: grey, grey and alpha, alpha alone, and RGB with every place of
+// the alpha and every byte order. Which ones there are is measured (coregraphics/bitmap:format).
 
 #include <stdlib.h>
 #include <string.h>
@@ -63,14 +63,12 @@ static struct pixels *pixels_create(uint8_t *bytes, size_t size)
 
 static void bitmap_destroy(struct bitmap *bitmap)
 {
-    void *given;
-
     if (bitmap == NULL)
         return;
-    given = bitmap->pixels != NULL && !bitmap->pixels->owned ? bitmap->pixels->bytes : NULL;
-    pixels_release(bitmap->pixels);
+    // The callback gets the address of the pixels also when they were allocated here.
     if (bitmap->release != NULL)
-        bitmap->release(bitmap->release_info, given);
+        bitmap->release(bitmap->release_info, bitmap->pixels->bytes);
+    pixels_release(bitmap->pixels);
     CGColorSpaceRelease(bitmap->space);
     free(bitmap->scratch);
     free(bitmap);
@@ -187,11 +185,34 @@ static void bitmap_context_destroy(CGContextRef context)
     bitmap_destroy(context->kind);
 }
 
+// Word for word as measured (coregraphics/types:description), spaces at the ends of lines too.
+static CFStringRef bitmap_describe(CGContextRef context)
+{
+    const struct bitmap *bitmap = context->kind;
+    struct format_names names = format_names_of(bitmap->info);
+    CFStringRef space = bitmap->space != NULL ? CFCopyDescription(bitmap->space) : NULL;
+    CFStringRef text = CFStringCreateWithFormat(
+        NULL, NULL,
+        CFSTR("<CGContext %p> (kCGContextTypeBitmap)\n\t<%@>\n"
+              "\t\tEDR target headroom = 1.000000\n"
+              "\t\twidth = %lu, height = %lu, bpc = 8, bpp = %lu, row bytes = %lu, \n"
+              "\t\t%s | %s | %s (default) "),
+        (const void *)context, space != NULL ? space : CFSTR("(null)"),
+        (unsigned long)bitmap->surface.width, (unsigned long)bitmap->surface.height,
+        (unsigned long)bitmap->bits_per_pixel, (unsigned long)bitmap->surface.row, names.alpha,
+        names.order, names.packing);
+
+    if (space != NULL)
+        CFRelease(space);
+    return text;
+}
+
 static const struct context_ops bitmap_ops = {
     .paint_raster = bitmap_paint_raster,
     .paint_box = bitmap_paint_box,
     .clear_raster = bitmap_clear_raster,
     .destroy = bitmap_context_destroy,
+    .describe = bitmap_describe,
 };
 
 struct bitmap *context_bitmap(CGContextRef context)
@@ -201,44 +222,43 @@ struct bitmap *context_bitmap(CGContextRef context)
 
 // ---- making ----
 
-// How the pixels of a format lie in memory. False when it is not one of phase 1.
+// How the pixels of a format lie in memory. False when it is not one of phase 1. What a format
+// says about the byte of the alpha, whether it is used or skipped, changes nothing in drawing.
 static bool surface_format(size_t bits_per_component, CGColorSpaceRef space, CGBitmapInfo info,
                            struct surface *surface, size_t *bits_per_pixel)
 {
     CGImageAlphaInfo alpha = (CGImageAlphaInfo)(info & kCGBitmapAlphaInfoMask);
+    bool alpha_last = alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaNoneSkipLast;
+    bool alpha_first =
+        alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst;
     CGBitmapInfo order = info & kCGBitmapByteOrderMask;
     CGBitmapInfo known = kCGBitmapAlphaInfoMask | kCGBitmapByteOrderMask;
-    bool alpha_first;
 
     if (bits_per_component != 8 || (info & ~known) != 0)
         return false;
     *bits_per_pixel = 8;
     if (alpha == kCGImageAlphaOnly) {
         surface->format = PIXEL_ALPHA8;
-        return order == kCGBitmapByteOrderDefault;
+        return order == kCGBitmapByteOrderDefault &&
+               (space == NULL || CGColorSpaceGetModel(space) == kCGColorSpaceModelMonochrome);
     }
+    // 8 bits have no room for values outside 0 to 1.
+    if (CGColorSpaceUsesExtendedRange(space))
+        return false;
     switch (CGColorSpaceGetModel(space)) {
     case kCGColorSpaceModelMonochrome:
-        surface->format = PIXEL_GRAY8;
-        return alpha == kCGImageAlphaNone && order == kCGBitmapByteOrderDefault;
+        surface->format = alpha_last ? PIXEL_GRAYA8 : PIXEL_GRAY8;
+        surface->position[3] = 1;
+        *bits_per_pixel = alpha_last ? 16 : 8;
+        return (alpha == kCGImageAlphaNone || alpha_last) && order == kCGBitmapByteOrderDefault;
     case kCGColorSpaceModelRGB:
         break;
     default:
         return false;
     }
-    switch (alpha) {
-    case kCGImageAlphaPremultipliedFirst:
-    case kCGImageAlphaPremultipliedLast:
-        surface->format = PIXEL_RGBA8;
-        break;
-    case kCGImageAlphaNoneSkipFirst:
-    case kCGImageAlphaNoneSkipLast:
-        surface->format = PIXEL_RGBX8;
-        break;
-    default:
+    if (!alpha_first && !alpha_last)
         return false;
-    }
-    alpha_first = alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaNoneSkipFirst;
+    surface->format = PIXEL_RGBA8;
     for (uint8_t channel = 0; channel < 4; channel++) // R, G, B, alpha
         surface->position[channel] = alpha_first ? (channel + 1) % 4 : channel;
     if (order == kCGBitmapByteOrder32Little) {
@@ -252,13 +272,13 @@ static bool surface_format(size_t bits_per_component, CGColorSpaceRef space, CGB
     return true;
 }
 
-// Rows that we allocate begin 64 bytes apart or a multiple of it, the size of a cache line. Ours:
-// pending-probe coregraphics/bitmap:row.
-enum { ROW_ALIGNMENT = 64 };
+// Rows that we allocate begin 32 bytes apart or a multiple of it, as measured
+// (coregraphics/bitmap:row).
+enum { ROW_ALIGNMENT = 32 };
 
 CGContextRef CGBitmapContextCreateWithData(void *data, size_t width, size_t height,
                                            size_t bitsPerComponent, size_t bytesPerRow,
-                                           CGColorSpaceRef space, CGBitmapInfo bitmapInfo,
+                                           CGColorSpaceRef space, uint32_t bitmapInfo,
                                            CGBitmapContextReleaseDataCallback releaseCallback,
                                            void *releaseInfo)
 {
@@ -277,8 +297,9 @@ CGContextRef CGBitmapContextCreateWithData(void *data, size_t width, size_t heig
     least = width * (bits_per_pixel / 8);
     if (data == NULL && bytesPerRow == 0)
         bytesPerRow = (least + ROW_ALIGNMENT - 1) / ROW_ALIGNMENT * ROW_ALIGNMENT;
-    if (bytesPerRow < least || bytesPerRow > PTRDIFF_MAX / height) {
-        REPORT_MISUSE("the rows are too short or too long");
+    if (bytesPerRow < least || bytesPerRow % (bits_per_pixel / 8) != 0 ||
+        bytesPerRow > PTRDIFF_MAX / height) {
+        REPORT_MISUSE("the rows are too short or too long, or end inside a pixel");
         return NULL;
     }
     bitmap = calloc(1, sizeof(*bitmap));
@@ -309,8 +330,7 @@ CGContextRef CGBitmapContextCreateWithData(void *data, size_t width, size_t heig
 }
 
 CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size_t bitsPerComponent,
-                                   size_t bytesPerRow, CGColorSpaceRef space,
-                                   CGBitmapInfo bitmapInfo)
+                                   size_t bytesPerRow, CGColorSpaceRef space, uint32_t bitmapInfo)
 {
     return CGBitmapContextCreateWithData(data, width, height, bitsPerComponent, bytesPerRow, space,
                                          bitmapInfo, NULL, NULL);
@@ -418,12 +438,11 @@ CGImageRef CGBitmapContextCreateImage(CGContextRef context)
         pixels_release(pixels);
         return NULL;
     }
-    // Alpha alone has no colour, and an image needs a space: grey. Ours: pending-probe
-    // coregraphics/bitmap:image.
+    // Alpha alone has no colour, and an image needs a space: grey, which is ours.
     space = bitmap->space != NULL ? bitmap->space : color_space_shared(COLOR_DEVICE_GRAY);
-    image = CGImageCreate((size_t)bitmap->surface.width, (size_t)bitmap->surface.height, 8,
-                          bitmap->bits_per_pixel, bitmap->surface.row, space, bitmap->info,
-                          provider, NULL, true, kCGRenderingIntentDefault);
+    image = image_create((size_t)bitmap->surface.width, (size_t)bitmap->surface.height, 8,
+                         bitmap->bits_per_pixel, bitmap->surface.row, space, bitmap->info, provider,
+                         NULL, true, kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
     return image;
 }

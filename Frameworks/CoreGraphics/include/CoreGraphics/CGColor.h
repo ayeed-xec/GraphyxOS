@@ -21,7 +21,8 @@ CG_EXTERN CGColorRef _Nullable CGColorRetain(CGColorRef _Nullable color);
 CG_EXTERN void CGColorRelease(CGColorRef _Nullable color);
 
 /* `components` ends with the alpha. */
-CG_EXTERN CGColorRef _Nullable CGColorCreate(CGColorSpaceRef space, const CGFloat *components);
+CG_EXTERN CGColorRef _Nullable CGColorCreate(CGColorSpaceRef _Nullable space,
+                                             const CGFloat *components);
 CG_EXTERN CGColorRef _Nullable CGColorCreateWithPattern(CGColorSpaceRef space, CGPatternRef pattern,
                                                         const CGFloat *components);
 
@@ -52,7 +53,7 @@ CG_EXTERN CGColorRef _Nullable CGColorCreateCopy(CGColorRef _Nullable color);
 CG_EXTERN CGColorRef _Nullable CGColorCreateCopyWithAlpha(CGColorRef _Nullable color,
                                                           CGFloat alpha);
 CG_EXTERN CGColorRef _Nullable CGColorCreateCopyByMatchingToColorSpace(
-    CGColorSpaceRef space, CGColorRenderingIntent intent, CGColorRef _Nullable color,
+    CGColorSpaceRef _Nullable space, CGColorRenderingIntent intent, CGColorRef _Nullable color,
     CFDictionaryRef _Nullable options) API_AVAILABLE(macos(10.11));
 
 CG_EXTERN bool CGColorEqualToColor(CGColorRef _Nullable color1, CGColorRef _Nullable color2);

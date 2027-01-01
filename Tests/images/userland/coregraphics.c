@@ -7,7 +7,7 @@
  * too, under sanitizers and with a stand-in for CoreFoundation; here it runs with the real one.
  *
  * The expected values follow from the documentation ("claim n" is of Docs/spec/CoreGraphics.md)
- * or from the rules that Docs/design/COREGRAPHICS.md marks as ours.
+ * or from what Tests/probes/coregraphics measured on macOS 26.3.
  */
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -88,8 +88,9 @@ static void geometry(void)
     CHECK(!CGRectMakeWithDictionaryRepresentation(no_dictionary, &read));
     CFRelease(dictionary);
     dictionary = CGPointCreateDictionaryRepresentation(CGPointMake(7, 8));
+    /* X and Y are stored before Width turns out to be missing. */
     CHECK(!CGRectMakeWithDictionaryRepresentation(dictionary, &read) &&
-          rect_is(read, 1.5, -2, 3, 4.25));
+          rect_is(read, 7, 8, 3, 4.25));
     CHECK(CGPointMakeWithDictionaryRepresentation(dictionary, &read.origin) && read.origin.x == 7 &&
           read.origin.y == 8);
     CFRelease(dictionary);
@@ -170,11 +171,11 @@ static void colors(void)
     CHECK(CGColorEqualToColor(red, same) && CFHash(red) == CFHash(same));
     CHECK(!CGColorEqualToColor(red, other) && CGColorGetAlpha(other) == 1);
     CHECK(!CGColorEqualToColor(red, NULL) && CGColorEqualToColor(NULL, NULL));
-    /* IEC 61966-2-1: 0.5 encoded is 0.21404114 linear. */
+    /* IEC 61966-2-1: 0.5 encoded is 0.21404114 linear; the result has single precision. */
     half = CGColorCreateSRGB(0.5, 0, 1, 0.25);
     converted =
         CGColorCreateCopyByMatchingToColorSpace(linear, kCGRenderingIntentDefault, half, NULL);
-    CHECK(fabs(CGColorGetComponents(converted)[0] - 0.21404114048) < 1e-9 &&
+    CHECK(fabs(CGColorGetComponents(converted)[0] - 0.21404114048) < 1e-8 &&
           near(CGColorGetComponents(converted)[1], 0) &&
           near(CGColorGetComponents(converted)[2], 1) && CGColorGetAlpha(converted) == 0.25);
     /* 47 */
@@ -420,16 +421,16 @@ static void contexts(void)
     CGContextSetRGBFillColor(context, 1, 0.2, 0, 1);
     CGContextFillRect(context, CGRectMake(0, 3, 1, 1));
     CHECK(memory[0] == 0xFFFF3300 && memory[1] == 0 && memory[8] == 0);
-    /* Half a pixel in each direction covers a quarter, 64 of 255. */
+    /* Half a pixel in each direction covers a quarter, 63.75 of 255, which is cut off. */
     CGContextSetRGBFillColor(context, 0, 0, 0, 1);
     CGContextFillRect(context, CGRectMake(2.5, 1.5, 1, 1));
-    CHECK(pixel(context, 2, 1) == 0x40000000 && pixel(context, 3, 2) == 0x40000000 &&
+    CHECK(pixel(context, 2, 1) == 0x3F000000 && pixel(context, 3, 2) == 0x3F000000 &&
           pixel(context, 4, 1) == 0);
-    /* Without anti-aliasing a pixel is painted or not. */
+    /* Without anti-aliasing every pixel that the shape touches is painted. */
     CGContextSetShouldAntialias(context, false);
     CGContextFillRect(context, CGRectMake(5.25, 0.25, 1, 1));
-    CHECK(pixel(context, 5, 0) == 0xFF000000 && pixel(context, 6, 0) == 0 &&
-          pixel(context, 5, 1) == 0);
+    CHECK(pixel(context, 5, 0) == 0xFF000000 && pixel(context, 6, 1) == 0xFF000000 &&
+          pixel(context, 4, 0) == 0 && pixel(context, 7, 0) == 0 && pixel(context, 5, 2) == 0);
     /* 63 */
     CGContextClearRect(context, CGRectInfinite);
     CHECK(memory[0] == 0 && pixel(context, 5, 0) == 0);
@@ -480,14 +481,14 @@ static void states(void)
     CGContextRef c = create_window(NULL, 20, 20);
     CGPathRef path;
 
-    /* 28 and 55 */
+    /* 28 and 55: device space counts from the top of the 20 rows. */
     CGContextTranslateCTM(c, 2, 3);
     CGContextSaveGState(c);
     CGContextScaleCTM(c, 2, 2);
     CGContextSetRGBFillColor(c, 1, 0, 0, 1);
     CHECK(CGPointEqualToPoint(CGContextConvertPointToDeviceSpace(c, CGPointMake(1, 1)),
-                              CGPointMake(4, 5)) &&
-          CGPointEqualToPoint(CGContextConvertPointToUserSpace(c, CGPointMake(4, 5)),
+                              CGPointMake(4, 15)) &&
+          CGPointEqualToPoint(CGContextConvertPointToUserSpace(c, CGPointMake(4, 15)),
                               CGPointMake(1, 1)));
     CGContextFillRect(c, CGRectMake(0, 0, 1, 1));
     CGContextRestoreGState(c);
