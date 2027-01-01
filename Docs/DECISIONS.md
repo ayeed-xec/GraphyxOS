@@ -10483,6 +10483,21 @@ message for each message. A thread that receives: every call of the client half 
 events would reach the main thread through one more queue. Dropping what there is no room for: a key's
 release would be lost.
 
+### ADR-663 — Window server: several keyboards act as one, and so do several mice
+
+**Accepted.** Each device has the keys and buttons that it holds, and a count says for each key how many
+devices hold it. A press makes a KEY_DOWN when it is the first, and a release a KEY_UP when it is the
+last. So the shift of one keyboard holds for the letters of another, a device that is pulled lets go
+only of what it alone held, and a program never sees two presses of one key without a release between
+them. Caps lock is one state for all. All mice move one pointer, and parts of a point are kept.
+
+*Assumes.* That macOS does so is not known. Its kernel merges nothing (IOHIDFamily's published source
+passes each device's events on), and what its window server makes of them is in no public source. A probe
+with two keyboards that hold the same letter would tell.
+
+*Alternatives.* One state for each device that programs see: an event has no place for the device, so
+the releases could not be told apart.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one

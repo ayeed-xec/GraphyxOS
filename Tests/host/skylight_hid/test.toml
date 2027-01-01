@@ -3,4 +3,4 @@
 name = "skylight_hid"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_hid: 487 checks, 0 failed"
+expect = "skylight_hid: 585 checks, 0 failed"

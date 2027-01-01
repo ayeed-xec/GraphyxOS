@@ -183,6 +183,7 @@ window's square bounds.
 events wait in that client's queue until it takes them.
 
 - Input is delivered when it comes, not at the refresh (claim 42), with the device's time.
+- Several keyboards act as one, and so do several mice (ADR-663).
 - The first press captures the pointer for its window until all buttons are up. That window
   comes from the hit test, not from hover, so a hung client whose ENTERED could not be queued
   is still activated and gets the press, its drag and its release.
