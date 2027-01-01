@@ -692,6 +692,12 @@ FACTS
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"; do
+            # A bundle of personalities alone has no code to check (ADR-624). The
+            # collection tool refuses one that has code after all.
+            if [ ! -e "$kext/Contents/MacOS" ] &&
+                ! grep -q CFBundleExecutable "$kext/Contents/Info.plist"; then
+                continue
+            fi
             Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
                 "$kext/Contents/MacOS/$(basename "$kext" .kext)"
         done
