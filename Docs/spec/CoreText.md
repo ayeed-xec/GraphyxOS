@@ -35,8 +35,15 @@ both are plain CF objects, `__NSCFType`, as are all others but two:
 `NSCTRubyAnnotation` (measured, `coretext/library:class`). What they are once
 AppKit is loaded is not measured. `NSFont` and the other text classes are in
 `UIFoundation`'s image on macOS 26.3 (measured by the AppKit work), so that
-framework needs the answer, and agrees with this one on which side registers
-the bridge.
+framework needs the answer (`appkit/fontbridge`, R376, has not run).
+
+Agreed with the AppKit work on 2027-01-01: CoreText owns the CF types, creates
+every object, registers no Objective-C class and works without `UIFoundation`.
+`UIFoundation` registers its classes for the two type IDs when it loads, keeps
+no font data or widths of its own, and a cast in either direction is the same
+pointer. Open until R376 answers: if `NSFont` objects turn out to be of a class
+that CoreText did not create, CoreText sends such an object a short, fixed list
+of messages, declared here and implemented there, as ADR-311 does.
 
 A program that uses CoreText has these font libraries loaded (measured,
 `coretext/library:image`): `FontServices.framework` and, in its directory,
