@@ -94,10 +94,11 @@ enum ws_status ws_client_receive(struct ws_client *client, const void *bytes, si
 // CREATE_WINDOW has the new window as its value. The REPLY of a list is given only when all of
 // its entries have come; they are notices with the request's serial, so a list is whole or
 // failed. `window` is for QUERY_WINDOW; for LIST_WINDOWS it is 0 or 1, the `all` of the wire.
-// WS_ERR_OFFLINE unless READY. Any other type is WS_ERR_INVALID. WS_ERR_LIMIT with
-// WS_CLIENT_REQUESTS_MAX whose answers were not taken, and, as for all that is sent at once, with
-// too many messages that the server has not answered. A caller that waits must take notices all the
-// while: with WS_CLIENT_EVENTS_MAX events unread nothing behind them is received, its answer too.
+// WS_ERR_OFFLINE unless READY, and when the sending finds the server dead. Any other type is
+// WS_ERR_INVALID. WS_ERR_LIMIT with WS_CLIENT_REQUESTS_MAX whose answers were not taken, and, as
+// for all that is sent at once, with too many messages that the server has not answered. A caller
+// that waits must take notices all the while: with WS_CLIENT_EVENTS_MAX events unread nothing
+// behind them is received, its answer too.
 #define WS_CLIENT_REQUESTS_MAX 512u
 enum ws_status ws_client_request(struct ws_client *client, uint16_t type, ws_window_id window,
                                  uint32_t *serial); // CREATE_WINDOW, QUERY_WINDOW, LIST_*

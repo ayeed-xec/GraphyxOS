@@ -8,7 +8,7 @@
 
 #include <time.h>
 
-#include "programs.h"
+#include "wires.h"
 
 #define ROUNDS 201
 
@@ -162,7 +162,7 @@ static void bench_changes(void)
 
     // A program with 500 windows dies.
     double start = now_ms();
-    peer_disconnect(P[0].peer);
+    peer_disconnect(program_peer(&P[0]));
     M.now = ws_server_wake_time(M.server);
     CHECK(ws_server_compose(M.server, M.now) == WS_OK);
     times[0] = now_ms() - start;

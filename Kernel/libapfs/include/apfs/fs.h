@@ -75,6 +75,9 @@ struct apfs_drec {
     uint64_t next; /* in a directory being read, the position after the entry */
 };
 
+/* in internal_flags */
+#define APFS_INODE_HAS_FINDER_INFO 0x100u
+
 struct apfs_file_info {
     uint64_t size;
     uint64_t allocated;

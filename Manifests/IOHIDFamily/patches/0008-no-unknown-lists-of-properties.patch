@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: which properties go from a service to its device, and which ones the clients
+#      of a device get a message about, is in two lists that no release
+#      publishes. A guessed list would let a client set a property of the device
+#      that Apple does not let it set, so nothing is passed on.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1373,12 +1373,8 @@
+ //---------------------------------------------------------------------------
+ // Handle properties.
+ 
+-static const char *msgProps[] = {kIOHIDDeviceMessagePropertyUpdateKeys};
+-
+ bool IOHIDDevice::setProperty( const OSSymbol * key, OSObject * object)
+ {
+-    bool ret;
+-
+     if (key->isEqualTo(kIOHIDDeviceForceInterfaceRematchKey)) {
+         if (OSDynamicCast(OSBoolean, object) == kOSBooleanTrue) {
+             messageClients(kIOHIDMessageInterfaceRematch);
+@@ -1386,18 +1382,7 @@
+         return true;
+     }
+ 
+-    // Update the property table before notifying clients of property changes.
+-    ret = super::setProperty(key, object);
+-    __Require(ret, exit);
+-
+-    for (const char *prop : msgProps) {
+-        if (key->isEqualTo(prop)) {
+-            messageClients(kIOMessageServicePropertyChange, (void *)key);
+-        }
+-    }
+-
+-exit:
+-    return ret;
++    return super::setProperty(key, object);
+ }
+ 
+ //---------------------------------------------------------------------------
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -549,8 +549,6 @@
+ }
+ 
+ 
+-static const char * propagateProps[] = {kIOHIDPropagatePropertyKeys};
+-
+ //====================================================================================================
+ // IOHIDEventService::setSystemProperties
+ //====================================================================================================
+@@ -606,17 +604,6 @@
+         _debugMask = number->unsigned32BitValue();
+     }
+ 
+-    if (_provider && !isInactive()) {
+-        for (const char * prop : propagateProps) {
+-            const OSSymbol *sym = OSSymbol::withCString(prop);
+-            OSObject *val = properties->getObject(sym);
+-            if (val) {
+-                _provider->setProperty(prop, val);
+-            }
+-            OSSafeReleaseNULL(sym);
+-        }
+-    }
+-    
+     return kIOReturnSuccess;
+ }
+ 
+--- a/IOHIDFamily/IOHIDInterface.cpp
++++ b/IOHIDFamily/IOHIDInterface.cpp
+@@ -369,21 +369,8 @@
+     super::close(client, options);
+ }
+ 
+-static const char * propagateProps[] = {kIOHIDPropagatePropertyKeys};
+-
+ bool IOHIDInterface::setProperty( const OSSymbol * key, OSObject * object)
+ {
+-    __Require(_owner, exit);
+-
+-    for (const char * prop : propagateProps) {
+-        const OSSymbol *sym = OSSymbol::withCString(prop);
+-        if (key->isEqualTo(sym)) {
+-            _owner->setProperty(key, object);
+-        }
+-        OSSafeReleaseNULL(sym);
+-    }
+-
+-exit:
+     return super::setProperty(key, object);
+ }
+ 

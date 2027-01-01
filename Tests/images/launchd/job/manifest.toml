@@ -27,6 +27,12 @@ outputs = ["plists"]
 tool    = "forge"
 argv    = ["stage", "$tree/Tests/images/launchd/plists", "$out"]
 
+# The agents of the users.
+[[generate]]
+outputs = ["agents"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/launchd/agents", "$out"]
+
 # The user and group database and stdin file of the L1 test image.
 [[generate]]
 outputs = ["etc"]

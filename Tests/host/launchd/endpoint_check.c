@@ -439,13 +439,8 @@ static void test_register_and_parent(void)
     memset(&req, 0, sizeof(req));
     req.routine = ENDPOINT_ROUTINE_PARENT;
     req.pid = 40;
-    CHECK_INT(endpoint_request(e.d, &req, &rep), 0);
-    CHECK_INT(rep.kind, ENDPOINT_REPLY_SYSTEM);
-    req.pid = 0;
-    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NO_CHILDREN);
-    req.pid = 40;
-    req.kernel = true;
-    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NO_CHILDREN);
+    /* Nobody says which domain that is. */
+    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NOT_PRIVILEGED);
     env_free(&e);
 }
 
@@ -953,10 +948,140 @@ static int test_bundle(void *ctx, const struct endpoint_request *req, uint64_t *
     return *scope != 0 ? 0 : BOOTSTRAP_NOT_PRIVILEGED;
 }
 
+/* user/501 has scope 80 and gui/501, below it, 81. */
+static bootstrap_port_t domain_ports[2];
+
+static size_t test_domains_of(void *ctx, const struct endpoint_request *req,
+                              uint64_t scopes[ENDPOINT_DOMAINS_MAX])
+{
+    size_t n = 0;
+
+    (void)ctx;
+    if (req->domain == 0 || (req->euid != 0 && req->euid != 501)) {
+        return 0;
+    }
+    if (req->domain == 81) {
+        scopes[n++] = 81;
+    }
+    scopes[n++] = 80;
+    return n;
+}
+
+static int test_parent_port(void *ctx, const struct endpoint_request *req, bootstrap_port_t *port)
+{
+    (void)ctx;
+    *port = domain_ports[0];
+    return req->domain == 81 ? 0 : BOOTSTRAP_UNKNOWN_SERVICE;
+}
+
+static int test_session_port(void *ctx, const struct endpoint_request *req, bootstrap_port_t *port)
+{
+    (void)ctx;
+    (void)req;
+    *port = domain_ports[1];
+    return 0;
+}
+
+/* Which domain answers a look-up that comes on a domain's port. */
+static void test_domain_look_up(void)
+{
+    static const struct endpoint_clients clients = {
+        NULL, test_scope_of, test_bundle, test_domains_of, test_parent_port, test_session_port,
+    };
+    static const struct {
+        uint64_t domain;
+        uid_t euid;
+        pid_t pid;
+        uint64_t flags;
+        const char *name;
+        uint64_t scope;
+        bool found;
+    } cases[] = {
+        {81, 501, 5, 0, "all", 81, true},
+        {80, 501, 5, 0, "all", 80, true},
+        {0, 501, 5, 0, "all", 0, true},
+        {81, 501, 5, 0, "user", 80, true},
+        {80, 501, 5, 0, "gui", 0, false},
+        {81, 501, 5, 0, "sys", 0, true},
+        /* The private name of a process comes before all of them. */
+        {81, 501, 1000, 0, "all", 77, true},
+        /* Another user's process, with a right it should not have, is in the system. */
+        {81, 502, 5, 0, "all", 0, true},
+        {81, 502, 5, 0, "gui", 0, false},
+        {81, 0, 5, 0, "all", 81, true},
+        /* No domain stands in for a system name. */
+        {81, 501, 5, BOOTSTRAP_PRIVILEGED_SERVER, "all", 0, true},
+        {81, 501, 5, BOOTSTRAP_PRIVILEGED_SERVER, "gui", 0, false},
+        {81, 501, 5, BOOTSTRAP_PER_PID_SERVICE, "all", 0, false},
+    };
+    struct env e;
+    struct endpoint_reply rep;
+    struct endpoint_request req;
+
+    env_init(&e);
+    endpoint_set_clients(e.d, &clients);
+    endpoint_add_service(e.d, 1, "s", true, "all", false, false);
+    endpoint_add_service(e.d, 1, "s", true, "sys", false, false);
+    endpoint_add_owner(e.d, 2, "u", 80);
+    endpoint_add_service(e.d, 2, "u", false, "all", false, false);
+    endpoint_add_service(e.d, 2, "u", false, "user", false, false);
+    endpoint_add_owner(e.d, 3, "g", 81);
+    endpoint_add_service(e.d, 3, "g", false, "all", false, false);
+    endpoint_add_service(e.d, 3, "g", false, "gui", false, false);
+    endpoint_add_owner(e.d, 4, "p", 77);
+    endpoint_add_service(e.d, 4, "p", false, "all", false, false);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        struct endpoint *want =
+            cases[i].found ? endpoint_find_in(e.d, cases[i].scope, cases[i].name) : NULL;
+        uint32_t held = want != NULL ? fake_port_ext_sends(&e.f, want->port) : 0;
+
+        memset(&req, 0, sizeof(req));
+        req.routine = ENDPOINT_ROUTINE_LOOK_UP;
+        req.pid = cases[i].pid;
+        req.euid = cases[i].euid;
+        req.domain = cases[i].domain;
+        req.flags = cases[i].flags;
+        req.name = cases[i].name;
+        CHECK_INT(endpoint_request(e.d, &req, &rep), want != NULL ? 0 : BOOTSTRAP_UNKNOWN_SERVICE);
+        if (want != NULL) {
+            CHECK_INT(fake_port_ext_sends(&e.f, want->port), held + 1);
+            fake_release_send(&e.f, rep.port);
+        }
+    }
+
+    /* The ports of domains: for root, and from the kernel's word on who asks. */
+    CHECK_INT(e.f.p.domain_port_create(&e.f, "user", 80, &domain_ports[0]), 0);
+    CHECK_INT(e.f.p.domain_port_create(&e.f, "background", 82, &domain_ports[1]), 0);
+    for (int session = 0; session < 2; session++) {
+        memset(&req, 0, sizeof(req));
+        req.routine = session ? ENDPOINT_ROUTINE_SWITCH_SESSION : ENDPOINT_ROUTINE_PARENT;
+        req.pid = 5;
+        req.domain = 81;
+        CHECK_INT(endpoint_request(e.d, &req, &rep), 0);
+        CHECK_INT(rep.kind, ENDPOINT_REPLY_SEND);
+        CHECK_INT(fake_port_ext_sends(&e.f, domain_ports[session]), 1);
+        fake_release_send(&e.f, rep.port);
+        req.euid = 501;
+        CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NOT_PRIVILEGED);
+        req.euid = 0;
+        req.kernel = true;
+        CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_NOT_PRIVILEGED);
+    }
+    memset(&req, 0, sizeof(req));
+    req.routine = ENDPOINT_ROUTINE_PARENT;
+    CHECK_INT(endpoint_request(e.d, &req, &rep), BOOTSTRAP_UNKNOWN_SERVICE);
+    e.f.p.bootstrap_port_release(&e.f, domain_ports[0]);
+    e.f.p.bootstrap_port_release(&e.f, domain_ports[1]);
+    env_free(&e);
+}
+
 /* Who sees which of a system name, a private name and a name that is both. */
 static void test_private_look_up(void)
 {
-    static const struct endpoint_clients clients = {NULL, test_scope_of, test_bundle};
+    static const struct endpoint_clients clients = {
+        .scope_of = test_scope_of,
+        .look_up_bundle = test_bundle,
+    };
     struct env e;
     struct endpoint_reply rep;
     struct endpoint_request req;
@@ -1075,4 +1200,5 @@ void run_endpoint_tests(void)
     test_cost_does_not_grow();
     test_scopes();
     test_private_look_up();
+    test_domain_look_up();
 }

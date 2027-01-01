@@ -131,15 +131,3 @@ void map_free(struct map *map, const struct alloc *mem)
     }
     memset(map, 0, sizeof(*map));
 }
-
-/* FNV-1a; the seed separates equal names of different scopes. */
-uint64_t map_hash_string(uint64_t seed, const char *string)
-{
-    uint64_t h = 14695981039346656037ull ^ mix(seed);
-
-    for (const unsigned char *c = (const unsigned char *)string; *c != '\0'; c++) {
-        h ^= (uint64_t)*c;
-        h *= 1099511628211ull;
-    }
-    return h;
-}

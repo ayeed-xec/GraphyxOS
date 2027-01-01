@@ -10,6 +10,7 @@
 
 #include "process.h"
 
+#include "manage.h"
 #include "platform.h"
 #include "usage.h"
 
@@ -197,16 +198,17 @@ static bool within_limits(struct runtime *rt, struct domain *domain, struct usag
 
         if (!pd->limit_logged) {
             pd->limit_logged = true;
-            log_message(&rt->log, LOG_ERROR, "pid %d: has %u XPC services; no more for it",
-                        (int)req->pid, CLIENT_SERVICES_MAX);
+            log_message_for(&rt->log, uid, LOG_ERROR, "pid %d: has %u XPC services; no more for it",
+                            (int)req->pid, CLIENT_SERVICES_MAX);
         }
         return false;
     }
-    if (usage != NULL && usage->services >= user_max) {
+    if (usage != NULL && usage->private_services >= user_max) {
         if (!usage->services_logged) {
             usage->services_logged = true;
-            log_message(&rt->log, LOG_ERROR, "user %u: has %u XPC services; no more for now",
-                        (unsigned)uid, user_max);
+            log_message_for(&rt->log, uid, LOG_ERROR,
+                            "user %u: has %u XPC services; no more for now", (unsigned)uid,
+                            user_max);
         }
         return false;
     }
@@ -223,7 +225,7 @@ static void describe_client(struct client *client, const struct endpoint_request
     client->gid = req->token[TOKEN_EGID];
 }
 
-/* Takes over the path. */
+/* The path is the definition's from now on. */
 static void init_service(struct private_service *ps, const char *name, char *path)
 {
     struct definition def;
@@ -251,9 +253,9 @@ static int create_service(struct runtime *rt, struct domain *domain,
     const struct platform *p = rt->platform;
     const struct alloc *mem = &rt->mem;
     struct usage *usage = usage_find(rt, req->token[TOKEN_EUID]);
-    struct usage *new_usage = NULL;
     struct private_domain *new_domain = NULL;
     struct private_service *ps;
+    const char *why = NULL;
     char *path;
     uint64_t id;
     int result = BOOTSTRAP_NO_MEMORY;
@@ -264,18 +266,19 @@ static int create_service(struct runtime *rt, struct domain *domain,
     }
     ps = alloc_zeroed(mem, sizeof(*ps));
     path = copy_string(mem, req->path);
-    if (usage == NULL) {
-        usage = new_usage = alloc_zeroed(mem, sizeof(*new_usage));
-    }
     if (domain == NULL) {
         new_domain = alloc_zeroed(mem, sizeof(*new_domain));
         domain = new_domain != NULL ? &new_domain->domain : NULL;
     }
-    if (ps == NULL || path == NULL || usage == NULL || domain == NULL) {
+    if (ps == NULL || path == NULL || domain == NULL) {
         goto fail;
     }
 
     describe_client(&ps->client, req);
+    init_service(ps, req->name, path);
+    if (usage_add(rt, &ps->service, ps->client.uid, &why) != 0) {
+        goto fail;
+    }
     error = p->client_watch(p->ctx, &ps->client);
     if (error != 0) {
         if (error == ESRCH && new_domain == NULL) {
@@ -291,6 +294,7 @@ static int create_service(struct runtime *rt, struct domain *domain,
         domain->owner.pid = req->pid;
         domain->scope = rt->next_scope + 1;
         domain->client = ps->client;
+        domain->client_scope = manage_domain_of_request(rt, req)->scope;
     }
     id = rt->next_service_id + 1;
     result = endpoint_add_owner(rt->endpoints, id, req->name, domain->scope);
@@ -310,8 +314,6 @@ static int create_service(struct runtime *rt, struct domain *domain,
         rt->next_scope = domain->scope;
         map_insert(&rt->clients, mem, &domain->by_client, (uint64_t)req->pid);
     }
-    init_service(ps, req->name, path);
-    usage_add(rt, usage, &ps->service, ps->client.uid);
     domain_add(domain, mem, &ps->service);
     ps->service.id = rt->next_service_id = id;
     map_insert(&rt->services_by_id, mem, &ps->service.by_id, id);
@@ -319,8 +321,10 @@ static int create_service(struct runtime *rt, struct domain *domain,
     return 0;
 
 fail:
+    if (ps != NULL) {
+        usage_remove(rt, &ps->service);
+    }
     mem->free(mem->ctx, new_domain);
-    mem->free(mem->ctx, new_usage);
     mem->free(mem->ctx, path);
     mem->free(mem->ctx, ps);
     return result;
@@ -355,11 +359,16 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
 
 void process_attach(struct runtime *rt)
 {
-    const struct endpoint_clients clients = {rt, scope_of, look_up_bundle};
+    struct endpoint_clients clients = {
+        .ctx = rt,
+    };
 
+    manage_set_callbacks(&clients);
     if (rt->platform->client_watch != NULL) {
-        endpoint_set_clients(rt->endpoints, &clients);
+        clients.scope_of = scope_of;
+        clients.look_up_bundle = look_up_bundle;
     }
+    endpoint_set_clients(rt->endpoints, &clients);
 }
 
 bool process_client_ends(struct runtime *rt, uint64_t now_ms)
@@ -400,9 +409,13 @@ void process_close_all(struct runtime *rt, uint64_t now_ms)
     }
 }
 
-void process_spawn_request(const struct service *svc, struct spawn_request *req)
+void process_spawn_request(struct runtime *rt, const struct service *svc, struct spawn_request *req)
 {
     const struct client *client = &private_of(svc)->client;
+    const struct domain *outer = manage_parent(rt, svc->domain);
+
+    /* It sees the names that its client sees. */
+    req->bootstrap_port = outer->ended ? 0 : outer->port;
 
     req->bundle_path = svc->def.bundle_path;
     req->service_name = svc->def.label;

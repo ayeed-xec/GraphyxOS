@@ -78,9 +78,12 @@ only when its section 6 checks pass in CI.
 - [x] P3 `newfs_apfs`, `fsck_apfs -n` with Apple's options, output and exit codes, and
   lost-checkpoint reporting. `Tests/host/apfs_tools` compares both with Apple's on macOS CI; the
   differences are in probes Q.3.
-- [ ] P4 Read-write mount: files, directories, links, xattrs, sparse files, sync calls,
+- [x] P4 Read-write mount: files, directories, links, xattrs, sparse files, sync calls,
   unmount and remount. The mount reads every node of the file-system tree first, as macOS does
   (probes D.2, ADR-215).
+  - [x] P4a The volume operations in libapfs (ADR-220), with `Tests/host/apfs_files`.
+  - [x] P4b The kext (ADR-223), with `Tests/boot/smoke-apfs-write.sh` on both architectures: a
+    restart, a power cut, and Apple's tools on what the kernel wrote.
 - [ ] P5 Clones and `copyfile`.
 - [ ] P6 Snapshots (compatibility marked "Not verified" until macOS accepts ours).
 - [ ] P7 Compression read for 3, 4, 7, 8 and LZFSE, write for 7 and 8.

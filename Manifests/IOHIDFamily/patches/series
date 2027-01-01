@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOHIDFamily tree takes, applied in order (ADR-622).
+
+0001-usages-of-apples-own-pages.patch
+0002-fast-path-user-client-is-not-published.patch
+0003-usages-no-release-publishes.patch
+0004-kernel-has-no-math-header.patch
+0005-descriptor-parser-stays-in-its-memory.patch
+0006-parsed-descriptor-is-freed-on-failure.patch
+0007-names-the-release-does-not-define.patch
+0008-no-unknown-lists-of-properties.patch
+0009-an-event-without-a-size-is-refused.patch
+0010-no-libraries-that-are-not-there.patch
+0011-a-report-is-as-long-as-a-transfer.patch
+0012-the-number-of-elements-has-an-end.patch
+0013-no-listening-or-posting-without-consent.patch
+0014-an-event-keeps-fixed-point.patch
+0015-a-division-has-a-divisor.patch
+0016-a-long-array-takes-one-pass.patch
+0017-only-the-event-server-acts-by-property.patch
+0018-the-values-of-a-device-have-a-limit.patch
+0019-an-element-is-linked-or-refused.patch
+0020-a-scaled-value-has-no-overflow.patch
+0021-a-key-is-one-bit.patch
+0022-a-device-is-opened-once-it-has-started.patch
+0023-usage-pairs-in-one-pass.patch
+0024-a-failed-call-leaves-nothing.patch
+0025-a-waiting-report-keeps-its-queue.patch
+0026-a-transaction-is-read-in-its-bounds.patch
+0027-the-event-driver-and-odd-descriptors.patch
+0028-what-outlives-a-device.patch
+0029-a-queue-keeps-its-name.patch

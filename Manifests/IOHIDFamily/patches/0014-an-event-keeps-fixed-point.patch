@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the release turns a position into a floating point number before it stores it, for
+#      a header that Apple did not publish. The published one keeps 16.16 fixed point,
+#      as macOS shows it (R130), so every movement came out 65536 times too small.
+--- a/IOHIDFamily/IOHIDEvent.cpp
++++ b/IOHIDFamily/IOHIDEvent.cpp
+@@ -385,9 +385,9 @@
+ 
+     IOHIDTranslationEventData * event = (IOHIDTranslationEventData *)me->_data;
+ 
+-    event->position.x = CAST_FIXED_TO_DOUBLE(x);
+-    event->position.y = CAST_FIXED_TO_DOUBLE(y);
+-    event->position.z = CAST_FIXED_TO_DOUBLE(z);
++    event->position.x = x;
++    event->position.y = y;
++    event->position.z = z;
+     
+     return me;
+ }
+@@ -732,9 +732,9 @@
+     data = (IOHIDPointerEventData *)event->_data;
+     __Require(data, exit);
+     
+-    data->position.x = CAST_FIXED_TO_DOUBLE(x);
+-    data->position.y = CAST_FIXED_TO_DOUBLE(y);
+-    data->position.z = CAST_FIXED_TO_DOUBLE(z);
++    data->position.x = x;
++    data->position.y = y;
++    data->position.z = z;
+     data->button.mask = buttonState;
+     
+     
+@@ -791,9 +791,9 @@
+     data = (IOHIDPointerEventData *)event->_data;
+     __Require(data, exit);
+ 
+-    data->position.x = CAST_FIXED_TO_DOUBLE(x);
+-    data->position.y = CAST_FIXED_TO_DOUBLE(y);
+-    data->position.z = CAST_FIXED_TO_DOUBLE(z);
++    data->position.x = x;
++    data->position.y = y;
++    data->position.z = z;
+     data->button.mask = buttonState;
+     
+     
+@@ -933,28 +933,28 @@
+     event->transducerIndex  = transducerID; // Multitouch uses this as a path ID
+     event->transducerType   = type;
+     event->buttonMask       = buttonState;
+-    event->position.x       = CAST_FIXED_TO_DOUBLE(x);
+-    event->position.y       = CAST_FIXED_TO_DOUBLE(y);
+-    event->position.z       = CAST_FIXED_TO_DOUBLE(z);
+-    event->pressure         = CAST_FIXED_TO_DOUBLE(tipPressure);
+-    event->auxPressure      = CAST_FIXED_TO_DOUBLE(auxPressure);
+-    event->angle.twist      = CAST_FIXED_TO_DOUBLE(twist);
++    event->position.x       = x;
++    event->position.y       = y;
++    event->position.z       = z;
++    event->pressure         = tipPressure;
++    event->auxPressure      = auxPressure;
++    event->angle.twist      = twist;
+ 
+     // Let's assume no tip pressure means finger
+     switch ( event->transducerType ) {
+         case kIOHIDDigitizerTransducerTypeFinger:
+             event->identity = 2;        // Multitouch interprets this as 'finger', hard code to 2 or index finger
+             event->orientationType = kIOHIDDigitizerOrientationTypeQuality;
+-            event->orientation.quality.majorRadius = CAST_FIXED_TO_DOUBLE(5<<16);
+-            event->orientation.quality.minorRadius = CAST_FIXED_TO_DOUBLE(5<<16);
+-            event->orientation.polar.majorRadius = CAST_FIXED_TO_DOUBLE(5<<16);
+-            event->orientation.polar.minorRadius = CAST_FIXED_TO_DOUBLE(5<<16);
++            event->orientation.quality.majorRadius = 5<<16;
++            event->orientation.quality.minorRadius = 5<<16;
++            event->orientation.polar.majorRadius = 5<<16;
++            event->orientation.polar.minorRadius = 5<<16;
+             break;
+         default:
+-            event->orientation.quality.majorRadius = CAST_FIXED_TO_DOUBLE(3<<16);
+-            event->orientation.quality.minorRadius = CAST_FIXED_TO_DOUBLE(3<<16);
+-            event->orientation.polar.majorRadius = CAST_FIXED_TO_DOUBLE(3<<16);
+-            event->orientation.polar.minorRadius = CAST_FIXED_TO_DOUBLE(3<<16);
++            event->orientation.quality.majorRadius = 3<<16;
++            event->orientation.quality.minorRadius = 3<<16;
++            event->orientation.polar.majorRadius = 3<<16;
++            event->orientation.polar.minorRadius = 3<<16;
+             break;
+     }
+ 
+@@ -991,8 +991,8 @@
+ 
+     event->orientationType = kIOHIDDigitizerOrientationTypeTilt;
+     
+-    event->orientation.tilt.x = CAST_FIXED_TO_DOUBLE(xTilt);
+-    event->orientation.tilt.y = CAST_FIXED_TO_DOUBLE(xTilt);
++    event->orientation.tilt.x = xTilt;
++    event->orientation.tilt.y = xTilt;
+ 
+ exit:
+     return me;
+@@ -1028,8 +1028,8 @@
+ 
+     event->orientationType = kIOHIDDigitizerOrientationTypePolar;
+ 
+-    event->orientation.polar.altitude   = CAST_FIXED_TO_DOUBLE(altitude);
+-    event->orientation.polar.azimuth    = CAST_FIXED_TO_DOUBLE(azimuth);
++    event->orientation.polar.altitude   = altitude;
++    event->orientation.polar.azimuth    = azimuth;
+ 
+ exit:
+     return me;
+@@ -1063,8 +1063,8 @@
+  
+     event = (IOHIDDigitizerEventData *)me->_data;
+  
+-    event->orientation.polar.quality = CAST_FIXED_TO_DOUBLE(quality);
+-    event->orientation.polar.density = CAST_FIXED_TO_DOUBLE(density);
++    event->orientation.polar.quality = quality;
++    event->orientation.polar.density = density;
+     
+ exit:
+     return me;
+@@ -1100,8 +1100,8 @@
+ 
+     event = (IOHIDDigitizerEventData *)me->_data;
+     
+-    event->orientation.polar.majorRadius = CAST_FIXED_TO_DOUBLE(majorRadius);
+-    event->orientation.polar.minorRadius = CAST_FIXED_TO_DOUBLE(minorRadius);
++    event->orientation.polar.majorRadius = majorRadius;
++    event->orientation.polar.minorRadius = minorRadius;
+ 
+ exit:
+     return me;
+@@ -1141,11 +1141,11 @@
+ 
+     event->orientationType = kIOHIDDigitizerOrientationTypeQuality;
+     
+-    event->orientation.quality.quality          = CAST_FIXED_TO_DOUBLE(quality);
+-    event->orientation.quality.density          = CAST_FIXED_TO_DOUBLE(density);
+-    event->orientation.quality.irregularity     = CAST_FIXED_TO_DOUBLE(irregularity);
+-    event->orientation.quality.majorRadius      = CAST_FIXED_TO_DOUBLE(majorRadius);
+-    event->orientation.quality.minorRadius      = CAST_FIXED_TO_DOUBLE(minorRadius);
++    event->orientation.quality.quality          = quality;
++    event->orientation.quality.density          = density;
++    event->orientation.quality.irregularity     = irregularity;
++    event->orientation.quality.majorRadius      = majorRadius;
++    event->orientation.quality.minorRadius      = minorRadius;
+ 
+ exit:
+     return me;

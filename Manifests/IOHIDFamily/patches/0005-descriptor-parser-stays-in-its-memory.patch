@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a collection or an item without a usage looks at the entry its first usage
+#      would have, which can lie behind the table; one zero entry more is allocated.
+#      A long item shifted its data by more than an integer has. Collections nest
+#      at most 32 deep, because the elements are walked with one call for each
+#      level (ADR-623). The tables with 64 bit members come first in the block, or
+#      an odd number of others misaligns them. Tests/host/iohid_descriptor covers
+#      all four.
+--- a/IOHIDSystem/IOHIDDescriptorParser/HIDCountDescriptorItems.c
++++ b/IOHIDSystem/IOHIDDescriptorParser/HIDCountDescriptorItems.c
+@@ -89,6 +89,10 @@
+ */
+ OSStatus HIDCountDescriptorItems(HIDReportDescriptor *ptDescriptor, HIDPreparsedDataPtr ptPreparsedData)
+ {
++/*
++ *	The elements are walked with one call for each level, on a kernel stack
++*/
++	enum { kMaxCollectionNesting = 32 };
+ 	OSStatus iStatus;
+ 	IOByteCount iSpaceRequired;
+ 	HIDItem *ptItem;
+@@ -137,6 +141,8 @@
+ 					case kHIDTagCollection:
+ 						collectionCount++;
+ 						collectionNesting++;
++						if (collectionNesting > kMaxCollectionNesting)
++							return kHIDInvalidPreparsedDataErr;
+ 						if (collectionNesting > iMaxCollectionNesting)
+ 							iMaxCollectionNesting = collectionNesting;
+ 						break;
+@@ -210,6 +216,11 @@
+  *	Summarize the Indices and Ranges
+ */
+ 	iUsages += (iUsageRanges/2);
++/*
++ *	A collection or an item without a usage looks at the entry its first usage
++ *	  would have, which for the last one is behind the table: keep one that is zero
++*/
++	iUsages++;
+ 	iStrings += (iStringRanges/2);
+ 	iDesigs += (iDesigRanges/2);
+ /*
+@@ -253,14 +264,17 @@
+ 	ptPreparsedData->rawMemPtr = pMem;
+ 	ptPreparsedData->numBytesAllocated = iSpaceRequired;
+ /*
+- *	Allocate space to the various structures
++ *	Allocate space to the various structures, those with 64 bit members first
+ */
+-	ptPreparsedData->collections = (HIDCollection *) pMem;
+-	ptPreparsedData->collectionCount = 0;
+-	pMem += (sizeof(HIDCollection) * collectionCount);
+ 	ptPreparsedData->reportItems = (HIDReportItem *) pMem;
+ 	ptPreparsedData->reportItemCount = 0;
+ 	pMem += (sizeof(HIDReportItem) * reportItemCount);
++	ptDescriptor->globalsStack = (HIDGlobalItems *) pMem;
++	ptDescriptor->globalsNesting = 0;
++	pMem += (sizeof(HIDGlobalItems) * iMaxGlobalsNesting);
++	ptPreparsedData->collections = (HIDCollection *) pMem;
++	ptPreparsedData->collectionCount = 0;
++	pMem += (sizeof(HIDCollection) * collectionCount);
+ 	ptPreparsedData->reports = (HIDReportSizes *) pMem;
+ 	ptPreparsedData->reportCount = 0;
+ 	pMem += (sizeof(HIDReportSizes) * reportCount);
+@@ -275,9 +289,6 @@
+ 	pMem += (sizeof(HIDDesignatorItem) * iDesigs);
+ 	ptDescriptor->collectionStack = (SInt32 *) pMem;
+ 	ptDescriptor->collectionNesting = 0;
+-	pMem += (sizeof(SInt32) * iMaxCollectionNesting);
+-	ptDescriptor->globalsStack = (HIDGlobalItems *) pMem;
+-	ptDescriptor->globalsNesting = 0;
+ 	if (iStatus == kHIDEndOfDescriptorErr)
+ 		return kHIDSuccess;
+ 	return iStatus;
+--- a/IOHIDSystem/IOHIDDescriptorParser/HIDNextItem.c
++++ b/IOHIDSystem/IOHIDDescriptorParser/HIDNextItem.c
+@@ -168,7 +168,8 @@
+ 	for (i = 0; i < iSize; i++)
+ 	{
+ 		iByte = psD[(*piX)++];
+-		ptItem->unsignedValue |= (iByte << (i * 8));
++		if (i < (int)sizeof(UInt32))
++			ptItem->unsignedValue |= ((UInt32)iByte << (i * 8));
+ 	}
+ /*
+  *	Keep one value unsigned
+@@ -181,7 +182,7 @@
+ 	{
+ 		while (i < (int)sizeof(int))
+         {
+-            ptItem->signedValue |= (0xFF << ((i++) * 8));
++            ptItem->signedValue |= (SInt32)(0xFFu << ((i++) * 8));
+         }
+ 	}
+ 	return kHIDSuccess;
