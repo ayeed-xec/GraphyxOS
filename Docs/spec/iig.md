@@ -43,7 +43,8 @@ declaration answers. It is the contract between the tool (ADR-61), the vendored
    `NATIVE`, `LOCAL`, `LOCALONLY`, `REMOTE`, `LOCALHOST`, `INVOKEREPLY`, `REPLY`,
    `PORTMAKESEND`, `PORTCOPYSEND`, `TARGET`, `TYPE(C::M)`, `EXTENDS(C)`, `QUEUENAME(x)`
    and `NAME(x)` (O). They arrive in the AST as `annotate(...)` attributes, which is why
-   the generator reads the AST rather than the tokens (ADR-61).
+   the generator reads the AST rather than the tokens (ADR-61). A `TYPE` that names no
+   message, in its own class or in an included one, is an error.
 7. A `/*! @iig implementation ... @iig end */` block is copied verbatim into the
    `.iig.cpp`, after the header include, in file order (U).
 8. `#define NAME value` in the input is carried to the header unchanged (O).
@@ -58,7 +59,7 @@ name and `M` the method name.
 | `C_Methods` | macro, the public method declarations (`virtual M(args)`, `static M(args)`) | `OSMetaClass.h:1835`, pasted into the class body of every class in the set: the kernel's own code calls these names internally (`IOUserServer.cpp:343 UpdateReport`, `:181 Start`) and a kext overrides them |
 | `C_KernelMethods` | macro, `_Impl`/`_Invoke`/`Dispatch` declarations | `OSMetaClass.h:1836` |
 | `C_M_Args` | macro, the parameter list with names | `IOUserServer.cpp:263` via `DEFN`, `OSObject.iig:310`; not emitted for a `LOCALONLY` method |
-| `C::M_Impl` | member function, under the parameters the kernel .cpp spells out | `IOUserServer.cpp:242` (`SetName_Impl(const char *)`), `:272`, `IOExtensiblePaniclog.cpp:149`; a `LOCALONLY` method is declared under its own name and implemented by the kernel (`IOUserServer.cpp:2422`, `:2074`) |
+| `C::M_Impl` | member function, under the parameters the kernel .cpp spells out | `IOUserServer.cpp:242` (`SetName_Impl(const char *)`), `:272`, `IOExtensiblePaniclog.cpp:149`; a `LOCALONLY` method is declared under its own name and implemented by the kernel (`IOUserServer.cpp:2422`, `:2074`); one of a class that a kext declares itself (a framework other than DriverKit) is not declared in the kernel |
 | `C::M` | member function, forwards to `M_Impl` | the public name a kernel .cpp calls; kernel-to-dext marshalling is a later stage |
 | `C::M_Invoke` | member function, unmarshals and calls `M_Impl` | the `Dispatch` this tool emits; not emitted for a `LOCALONLY` method |
 | `C_M_ID` | `inline constexpr uint64_t` | `IOUserServer.cpp:3159` (dispatch by `msgid`); not emitted for a `LOCALONLY` method, which has no message |
@@ -70,6 +71,7 @@ name and `M` the method name.
 | `C::ivars` | `C_IVars *` member | `IOUserServer.cpp:1271`, `:1300` |
 | `OSClassDescription_C` | table, `!KERNEL` only | `IORPC.h:237-268` |
 | `OSAction` subclass per `TYPE(C::M)` | class | `IOUserServer.cpp:1271` (`getSuperClass() == OSTypeID(OSAction)`) |
+| `C::CreateActionM` | member function | OSAction.h: an action whose message is the one `TYPE(C::M)` names and whose target is this method (`IOUserServer.cpp:3185`); xnu's `KERNEL` methods, and every `TYPE` method of a family's class |
 | `OSDefineMetaClassAndStructors(C, Base)` | metaclass definition | `IOUserServer.cpp:1271` (`OSTypeID(OSAction)`) |
 
 ## Message IDs

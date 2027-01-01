@@ -245,7 +245,7 @@ static void test_look_up_and_start(void)
     CHECK(!w.f.last_init_groups && w.f.last_groups_set && w.f.last_new_session);
     CHECK_INT(w.f.last_ngroups, 3);
     CHECK(w.f.last_groups[0] == 20 && w.f.last_groups[1] == 80 && w.f.last_groups[2] == 12);
-    CHECK_INT(strcmp(w.f.last_env[w.f.last_envc - 1], "XPC_SERVICE_NAME=com.a.one"), 0);
+    CHECK_INT(strcmp(w.f.last_env[0], "XPC_SERVICE_NAME=com.a.one"), 0);
     CHECK_INT(w.f.last_envc, 2);
 
     CHECK_INT(check_in(bob.pid, "com.a.one"), BOOTSTRAP_UNKNOWN_SERVICE);
@@ -495,10 +495,12 @@ static void test_refusal(void)
 
     /* A shortage is no answer: the message still waits, and the start is tried again. */
     for (size_t i = 0; i < sizeof(shortages) / sizeof(shortages[0]); i++) {
+        uint64_t starts;
+
         snprintf(name, sizeof(name), "com.short.%zu", i);
         (void)start_service(alice, name);
-        w.f.spawn_calls = 0;
-        for (int n = 0; n < 200; n++) {
+        starts = service_of(alice.pid, name)->starts;
+        for (int n = 0; n < 250; n++) {
             if (fake_child_of(&w.f, fake_last_child(&w.f)) != NULL) {
                 fake_fail_child(&w.f, fake_last_child(&w.f),
                                 shortages[i] == EPIPE ? "request" : "bundle", shortages[i]);
@@ -507,7 +509,8 @@ static void test_refusal(void)
             w.f.now_ms += 100;
         }
         CHECK(!service_of(alice.pid, name)->refused);
-        CHECK(w.f.spawn_calls >= 5 && w.f.spawn_calls <= 10);
+        /* A whole interval lies between two, though a burst of starts is allowed. */
+        CHECK_INT(service_of(alice.pid, name)->starts - starts, 2);
         CHECK_INT(ask_bundle(alice, name), 0);
     }
 

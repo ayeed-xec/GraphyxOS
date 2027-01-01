@@ -27,6 +27,10 @@
 #                            (Tests/images/launchd/client/client.c); they start
 #                            once mach-bad has measured launchd
 #   org.graphyx.bundle.twin  xpc_main in an ordinary job, started by a message
+#   org.graphyx.control      launchctl(1) as root and as an ordinary user, the agents
+#                            of a user's domain, and hostile control clients
+#                            (Tests/images/launchd/control/control.c); xpc-many
+#                            starts it with launchctl kickstart
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -357,6 +361,7 @@ boot() {
 		'^xpc-exec: exec: a new domain with service [0-9]+, and [0-9]+ ended$'
 	expect_in_order "$log" \
 		'^xpc-hand: XPC_SERVICE_NAME of a job is its label$' \
+		'^xpc-hand: a forked child has its own name for the bootstrap port$' \
 		'^xpc-hand: xpc_main without a name: aborted after \[.+\]$' \
 		'^xpc-hand: xpc_main with the name of others: aborted after \[.+\]$'
 
@@ -369,6 +374,28 @@ boot() {
 	expect_at_least "$log" \
 		'^\[N\] launchd: org\.graphyx\.bundle\.echo: exited on signal 15$' 200
 	echo "smoke-launchd: $arch: $(grep -aE '^xpc-many: times: ' "$log")"
+
+	# launchctl, the domains of a user, and clients that mean harm.
+	expect_in_order "$log" \
+		"^xpc-many: launchd's ports and memory are back\$" \
+		'^control: an agent runs as its user, in its own domain$' \
+		"^control: kickstart -k replaced [0-9]+ by [0-9]+, with the domain's variable\$" \
+		'^control: a setting is on the disk, and one that cannot be is said to be lost$' \
+		"^control: the variables of a user's job reach no program of root\$" \
+		'^control: an agent gets no more processes than a user may have$' \
+		'^control: a set-up that is killed is a failure$' \
+		'^control: every command answers$' \
+		'^control: an ordinary user changes its own domains and no others$' \
+		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
+		'^control: launchd sends nothing to a port that came as a send right$' \
+		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \
+		'^control: a right that cannot be sent on is refused$' \
+		'^control: times: launchctl print system [0-9]+ us$' \
+		'^control: a domain ends with its agents$' \
+		'^job: stopper calling reboot\(RB_HALT\)$'
+	expect_absent "$log" '^control: .*FAIL'
+	echo "smoke-launchd: $arch: $(grep -aE '^control: launchd after ' "$log")"
+	echo "smoke-launchd: $arch: $(grep -aE '^control: times: ' "$log")"
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to

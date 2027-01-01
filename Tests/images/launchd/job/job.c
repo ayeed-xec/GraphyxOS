@@ -207,7 +207,7 @@ static void run_stopper(void)
     static const char *const wait_for[] = {
         "keys",       "reader",       "abandon-true",  "crash-3",    "fail-3",
         "mach-start", "mach-lookups", "mach-echo-2",   "mach-queue", "mach-wrong",
-        "mach-bad",   "mach-die-2",   "mach-register", "xpc-many",
+        "mach-bad",   "mach-die-2",   "mach-register", "xpc-many",   "control",
     };
     int tries, i;
     int missing = 1;

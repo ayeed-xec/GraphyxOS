@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.graphyx.agent.loud</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/launchd-control</string>
+		<string>report</string>
+		<string>loud</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>DYLD_PRINT_TO_FILE</key>
+		<string>/private/var/db/loud/log</string>
+	</dict>
+</dict>
+</plist>

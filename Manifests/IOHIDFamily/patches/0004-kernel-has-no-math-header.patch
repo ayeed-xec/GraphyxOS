@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the kernel's headers have no math.h, and NAN is all that is used of it.
+--- a/IOHIDFamily/IOHIDEvent.cpp
++++ b/IOHIDFamily/IOHIDEvent.cpp
+@@ -33,7 +33,6 @@
+ #include "IOHIDEventData.h"
+ #include "IOHIDUsageTables.h"
+ #include "IOHIDPrivateKeys.h"
+-#include <math.h>
+ #include <os/overflow.h>
+ 
+ #include "ev_keymap.h"
+--- a/IOHIDFamily/IOHIDEventData.h
++++ b/IOHIDFamily/IOHIDEventData.h
+@@ -173,7 +173,7 @@
+ #define CAST_INTEGER_TO_FIXED(value)        (((IOFixed)(value) != kIOFixedNaN) ? ((value) * 65536) : (kIOFixedNaN))
+ #define CAST_FIXED_TO_INTEGER(value)        (((value) != kIOFixedNaN) ? (value / 65536) : kIOFixedNaN)
+ #define CAST_DOUBLE_TO_INTEGER(value)       (value)
+-#define CAST_FIXED_TO_DOUBLE(value)         (((value) != kIOFixedNaN) ? ((value) / 65536.0) : (NAN))
++#define CAST_FIXED_TO_DOUBLE(value)         (((value) != kIOFixedNaN) ? ((value) / 65536.0) : (__builtin_nanf("")))
+ #define CAST_DOUBLE_TO_FIXED(value)         ((value != value) ? kIOFixedNaN : (IOFixed)((value) * 65536.0))
+ #define CAST_INTEGER_TO_DOUBLE(value)       ((double)(value))
+ #define CAST_SHORTINTEGER_TO_FIXED(value)   ((value) * 65536)
+--- a/IOHIDFamily/IOHIDEventDriver.cpp
++++ b/IOHIDFamily/IOHIDEventDriver.cpp
+@@ -40,7 +40,6 @@
+ #include "IOHIDFamilyPrivate.h"
+ #include "IOHIDEventData.h"
+ #include <IOKit/IOKitKeysPrivate.h>
+-#include <math.h>
+ 
+ enum {
+     kIOHIDEventDriverDebugSkipGCAuth    = 0x00000001

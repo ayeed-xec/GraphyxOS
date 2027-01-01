@@ -83,7 +83,10 @@ for library in "${libraries[@]+"${libraries[@]}"}"; do
     [ -d "$library" ] || { echo "error: source directory $library is missing" >&2; exit 1; }
     sources+=("$library"/*.c)
 done
-sources+=("${extra[@]+"${extra[@]}"}")
+for source in "${extra[@]+"${extra[@]}"}"; do
+    [ -f "$source" ] || { echo "error: --source $source is missing" >&2; exit 1; }
+    sources+=("$source")
+done
 # A vendored folder may hold a file that another one includes, not a unit.
 for exclude in "${excludes[@]+"${excludes[@]}"}"; do
     [ -f "$src/$exclude" ] || { echo "error: --exclude $exclude is not in $src" >&2; exit 1; }

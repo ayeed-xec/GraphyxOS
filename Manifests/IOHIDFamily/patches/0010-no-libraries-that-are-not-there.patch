@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the two bundles are not published. xnu has the reporter classes itself, and
+#      nothing outside iOS calls CoreAnalytics. A library that is not there would
+#      keep the family from loading.
+--- a/IOHIDFamily/Info-IOHIDFamily.plist
++++ b/IOHIDFamily/Info-IOHIDFamily.plist
+@@ -204,8 +204,6 @@
+ 	<string>1.0.0b1</string>
+ 	<key>OSBundleLibraries</key>
+ 	<dict>
+-		<key>com.apple.iokit.IOReportFamily</key>
+-		<string>1.0</string>
+ 		<key>com.apple.kpi.bsd</key>
+ 		<string>11.0</string>
+ 		<key>com.apple.kpi.dsep</key>
+@@ -220,8 +218,6 @@
+ 		<string>22.0</string>
+ 		<key>com.apple.kpi.unsupported</key>
+ 		<string>11.0</string>
+-		<key>com.apple.iokit.CoreAnalyticsFamily</key>
+-		<string>1.0</string>
+ 	</dict>
+ 	<key>OSBundleRequired</key>
+ 	<string>Root</string>

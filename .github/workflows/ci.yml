@@ -251,7 +251,10 @@ jobs:
             APFS_IMAGES=build/apfs-images Tests/boot/smoke-apfs-write.sh
             Tests/boot/smoke-network.sh
             Tests/boot/smoke-display.sh
-            for smoke in apfs disk network display launchd; do
+            Tests/boot/smoke-windowserver.sh
+            Tests/boot/smoke-windowserver-display.sh
+            Tests/boot/smoke-input.sh
+            for smoke in apfs disk network display input launchd windowserver windowserver-display; do
               BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
             done
             Tests/boot/smoke-userland.sh

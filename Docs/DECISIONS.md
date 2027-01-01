@@ -4016,6 +4016,11 @@ and swap keys in a RELEASE kernel) went on with keys of zeros.
   seeded it. The instance `ccrng_seed()` seeds remains for code outside the kernel.
   The registration patch (ADR-75) draws once through `cc_rand_generate()` and panics
   if that gives nothing. The PRNG masks interrupts while it holds a spinning lock.
+  Until 2027-01-01 it did not do so on arm64: the assembler takes `;` for a comment
+  there, and the instruction after it was missing. A thread that lost the processor with
+  the lock stopped the boot when a more urgent one wanted it. `libcc-kext-vectors` now
+  looks for the instruction in the built archive. Nobody waits for a single generator:
+  its holder keeps interrupts on.
 - **Alternatives rejected.** Calling `ccrng_seed()` once at boot: a second generator that
   needs its own lock and is never fed again. Refreshing the entropy pool on each ccrng
   draw: that takes a mutex, and a caller may hold a spinlock. Calling
@@ -9129,6 +9134,10 @@ the display of the machines that run us now.
 
 - `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
   sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- The driver gives the console its first screen as: pause, release, the new screen, acquire.
+  xnu's console makes the buffers it scrolls with only when it acquires a screen, and counts
+  "no video" as one it has. With pause and go on alone, a full screen did not scroll, and each
+  line took the place of the last.
 - **Panic.** Before, a panic under a window server left the last picture on the screen and no
   text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
   take the screen without the buffers for scrolling back. Each driver registers an
@@ -9605,6 +9614,317 @@ Secure Compression among the algorithms that are not published, but its files ar
 `OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
 not compile by themselves.
 
+### ADR-622 — Input: Apple's IOHIDFamily without its confidential files
+
+**Accepted.** The keyboard and mouse stand on Apple's IOHIDFamily and IOHIDSystem, not on a
+family of our own.
+
+*Files without a notice.* 198 of the project's 388 source files carry the APSL 2.0 notice,
+many of the main ones among them, and there is no licence file at the root. APSL 2.0,
+section 1.7, speaks of works "expressly identified by Apple as such in the header file(s) of
+such work", and Apple publishes the project in its open source collection. The owner decided
+to use the files without a notice as well. That is a decision and not a certainty: such a
+file is probably covered, and nothing in it says so. Each one gets a reviewed line in
+`Tools/ci/licence-notices.txt` that points here.
+
+*Files that stay out.* A file that calls itself confidential, proprietary or an unpublished
+work is neither taken nor copied from. In the kernel part these are all of `IOFastPath`,
+`IOHIDComplexEventDriver` and `IOHIDAsyncReportTestDriver`, whose text forbids reproduction
+without Apple's written permission. `IOLLEvent.h` has such words of NeXT below an APSL notice
+of Apple, which covers it. A file of another owner is judged by its own licence.
+
+*Release.* `IOHIDFamily-2238.120.5`, the tag that Apple's list for macOS 26.5
+(`distribution-macOS`, tag `macos-265`) names. `IOKitUser` and the other I/O Kit families of
+that list have their versions from there too.
+
+*Measured* with a trial build against our Kernel.framework, for x86_64 and arm64, with small
+stand-ins for the headers that are missing. The numbers are the same on both.
+
+- With a notice: 88 source files of 48,857 lines and 77 headers of 18,247 lines in the folders
+  `IOHIDFamily` and `IOHIDSystem`. With the three source files below, 87 of 91 compile. The stand-ins say nothing about
+  behaviour, and nothing was linked or run.
+- Two of the other four, `IOHIDEvent.cpp` and `IOHIDEventDriver.cpp`, wait for the event
+  headers below. `IOHIDEventSystem.cpp` uses members that this release's classes do not
+  have, and `IOBSDConsole.cpp` does not fit this release's kernel headers.
+- Without a notice and needed: `IOHIDElementContainer`, `IOHIDDeviceElementContainer` (the
+  elements of a device and its reports), `IOHIDDebug.h`, `IOHIDWorkLoop` and
+  `IOHIDPointingEventDevice.h`: eight files, 1,259 lines. They compile unchanged.
+- `IOHIDEventService.cpp` names `IOHIDEventServiceFastPathUserClient` in one place. Its
+  header is not in the release. The user client is left out by a patch.
+
+*Event headers.* `IOHIDEventTypes.h`, `IOHIDEventFieldDefs.h`, `IOHIDEventStructDefs.h` and
+`IOHIDEventMacroDefs.h` are not in this release. The last one that has them is
+`IOHIDFamily-1915.140.3`, where all four carry the notice. They are older than the code: it
+uses a heart rate event, a roll angle of the digitizer, a usage of the collection event and
+more buttons of the game controller that they do not have. Programs read these structures, so
+a layout is not guessed: it is a probe request before it is written.
+
+*Names without a published value.* About twenty property keys and many usages of Apple's own
+pages are used and not defined in this release. A search of the headers of all 116 published
+releases found every usage that a keyboard needs in `AppleHIDUsageTables.h` of
+IOHIDFamily-1035.70.7, which has the notice; a patch adds them. The event layouts and the
+property keys are probe requests R130 and R131 (`Docs/spec/iohid.md`). What is left are the
+usages of sensors, headphones and watches; no probe shows them, and what reads them is left
+out by a patch and gets no guessed value.
+
+*What the probes gave.* macOS 26.3 shows the size of every event and the place of every field.
+A patch to the event headers follows it, and `Tests/host/iohid_events` compares all of them.
+Six keys are in the registry and four in the personalities. The others nobody could see: a
+patch gives them words of ours and says so, because the code needs the behavior and not the
+word. Two lists of properties, which decide what a client can set on a device, are not known
+either; there nothing is passed on, because a wrong guess would give a client more than Apple
+does. With this all 90 source files compile, and `Kernel/families.sh` links them into one
+`IOHIDFamily.kext` for both architectures, as macOS has it: IOHIDSystem is in the same bundle.
+The headers of IOGraphics are Apple's (ADR-610). Two names are ours, in `IOHIDFamily-support`:
+`IOReporter.h` leads to the classes xnu has, and `IOUSBHostFamily.h` holds one vendor number.
+
+*Fixed point.* This release stores positions, pressures and angles as floating point numbers.
+Up to IOHIDFamily-2115 only the code for one headset did, and the header that goes with it now
+is not published. The one we have keeps 16.16 fixed point, and so does an event that macOS 26.3
+writes out (R130). Patch 0014 stores the value as it is. Without it a movement by 5 arrived as
+5/65536; the boot test found that. Whether macOS has fixed point in the queue of the kernel too
+is not shown.
+
+*An event from outside.* `IOHIDEvent::withBytes` took a type without a layout at any size, so
+the header of the event could be larger than the memory asked for. It refuses such a type now.
+A program with the entitlement for events can pass one, with `kIOHIDEventServiceUserClientCopyEvent`.
+`smoke-input.sh` does: an event cut at every length, and with every type and odd sizes. The
+kernel survives them and still answers a good one. Without the patch the kernel writes past an
+allocation, which need not show, so this does not prove the patch.
+
+*What it asks of others.*
+
+- IOReportFamily: `IOKit/IOReporter.h`, for a counter in `IOHIDDevice` and the cursor's
+  latency histograms in `IOHIDSystem`. xnu has the classes and exports them to kexts.
+- CoreAnalyticsFamily: one message, in code that is compiled for iOS only. Nothing is needed.
+- IOGraphics: the types of a point and a rectangle, and `IOGraphicsDevice` with four
+  functions (`showCursor`, `hideCursor`, `moveCursor`, `getBoundingRect`). The display side
+  is a work package of its own.
+- `iig`: done. The `LOCALONLY` methods of a class that a kext declares are not declared in
+  the kernel, where a call then fitted two functions; a `TYPE` method of such a class gets
+  its `CreateAction`; and the action has the message id that `TYPE` names. It had the
+  method's own, also in `IOUserClient::CreateActionKernelCompletion`, and xnu refuses a
+  completion with another id than the action's. With it all three HIDDriverKit classes and
+  88 of the 90 source files compile.
+
+*Alternative considered.* Files with a notice only, and our own for the eight. That was the
+first decision; it left no doubt about the licence and cost 1,300 lines that would have had
+to behave like Apple's.
+
+### ADR-623 — Input: a report descriptor is hostile input
+
+**Accepted.** A device describes its reports in up to 65,535 bytes of its own choice, and the
+kernel parses them before anybody has agreed to the device. We keep Apple's parser
+(`IOHIDSystem/IOHIDDescriptorParser`), because programs see its results in the elements, and
+change what a descriptor can do to the kernel by patch:
+
+- It reads and writes only its own memory. A collection or an item without a usage reads the
+  usage zero where nothing follows it, and as before the next usage in the table where one does.
+- Collections nest at most 32 deep. The elements are walked with one call for each level, and a
+  kernel stack is 16 KB. The boot keyboard has one level and the boot mouse two.
+- A descriptor that fails after it was parsed leaves nothing allocated.
+
+- A report is at most 65,535 bytes and its number long, as a transfer is (patch 0011). The
+  sizes are added up without an overflow.
+- A device has at most 69,632 elements: one item can name all 65,536 usages of a page, and the
+  rest is for everything else (patch 0012). The values of all of them have 8 MB. One field of
+  8 KB with a usage range made 65,536 values of 8 KB, 550 MB from 34 bytes, and the last of
+  them was read outside the report (patch 0018).
+- The resolution of a pointer is computed with 64 bits and never divided by zero. A physical
+  range of 2^28 with the exponent 7 is zero in 32 bits, and on x86_64 the division stopped the
+  kernel (patch 0015).
+- The selectors of an array are compared in one pass. Each was compared with every other, up to
+  65,536 of them for one report, with the input lock held. One report of 16,000 selectors took
+  10.5 s in QEMU and takes 8 ms now (patch 0016).
+- Without memory for one of its links a device is refused. It was made without the link, and
+  then a report could go round in the elements for ever (patch 0019).
+- A scaled value is computed without an overflow, and the data of a key are as long as a key and
+  not as its array (patches 0020 and 0021).
+- The pairs of usages of a device are found in one pass, by the device and by the driver of its
+  events (patch 0023). Each collection was compared with all before it: a device with 10,880
+  collections took 103 s to make in QEMU. With the device's half alone its driver still kept a
+  processor busy for 14 s; with both, device and driver are there after 1.6 s.
+- A game pad without a button that the driver knows has an empty list and not none. 34 bytes
+  stopped the kernel (patch 0027).
+
+`Tests/host/iohid_descriptor` runs the patched parser on the host with the address and
+undefined behaviour sanitizers: the boot keyboard and mouse, one descriptor for each defect,
+every length and every value of every byte of them, a failing allocation, and a fuzzer.
+`Tests/host/iohid_elements` does the same with the C++ that makes the elements and reads and
+writes reports, on a small stand-in for the kernel's containers; every allocation fails in turn,
+and its fuzzer gives a descriptor and then reports.
+
+`smoke-input.sh` gives the running kernel a descriptor with every usage of a page, which works,
+one with twice as many and one with large values, which are refused, the range above, long
+arrays, the empty game pad and 10,880 collections.
+
+*Open.* The event driver, which makes events of the elements, runs only in the boot test.
+
+*Alternative considered.* A parser of our own. It would have to give the same elements for
+every odd descriptor that is sold, and only Apple's parser says what those are.
+
+### ADR-624 — Input: the way of a key, and who starts its driver
+
+**Accepted.** A key goes from the device to the window server through Apple's classes, all in
+`IOHIDFamily.kext`:
+
+1. A transport makes an `IOHIDDevice` with the report descriptor. For USB that is a work
+   package of its own. `IOHIDResource` makes one for a program that may (ADR-625), and the
+   boot test uses it.
+2. `IOHIDDevice` parses the descriptor (ADR-623) and publishes an `IOHIDInterface`.
+3. `IOHIDEventDriver`, an `IOHIDEventService`, matches the interface by usage and turns each
+   report into events.
+4. A client of `IOHIDEventServiceUserClient` maps a queue and reads the events in the layout of
+   `Docs/spec/iohid.md`. Here that is the window server.
+
+Programs reach these classes by five ways. The calls of the first, second and last are in
+`Frameworks/IOKitUser`, Apple's source for them:
+
+| Programming interface | What it opens |
+|---|---|
+| `IOHIDManager`, `IOHIDDevice` | matches `IOHIDDevice` (`IOHIDManager.c`), then loads the plug-in that the `IOCFPlugInTypes` of the device name (`IOHIDDevice.c`); the plug-in opens `IOHIDLibUserClient` |
+| `IOHIDUserDevice` | `IOHIDResource`, type 0 (`IOHIDUserDevice.c`) |
+| the event server | `IOHIDEventServiceUserClient` of each service, and `IOHIDEventSystemUserClient` for events that are posted and not typed |
+| `IOHIDEventSystemClient` | nothing in the kernel: it asks the event server |
+| `NXOpenEventStatus`, `IOHIDPostEvent`, `IOHIDSetParameter` | `IOHIDSystem`, type 1, `IOHIDParamUserClient` (`IOEventStatusAPI.c`, `IOHIDLib.c`) |
+
+Apple's files for the two in the middle, `IOHIDEventSystem*`, are in the release and empty. The
+kernel's side of them is published, the two user clients and their entitlements; that the window
+server is the event server and answers the clients is our design and not shown by a source.
+
+An event that the event server posts comes out of the queue of
+`IOHIDEventSystemUserClient` as an `NXEvent` inside of a vendor event, with the number of the
+process that posted it. The ring in the older shared memory (`EvGlobals`) gets no events in
+this release.
+
+`IOHIDSystem` is beside this way. It holds the parameters (ADR-626), the state of the lock
+keys, the pointer's place and the shared memory of the older programming interface.
+
+*Which driver.* On macOS 26.3 the event service of keyboards and mice is
+`AppleUserHIDEventService`, the kernel's side of `AppleUserHIDEventDriver`, a program outside of
+the kernel (S5 of the spec). Apple does not publish that program. The release has the kernel's own
+driver with two lists of devices for it, `Info-IOHIDEventDriver.plist` and
+`Info-IOHIDEventDriverSafeBoot.plist`. We use both lists as they are. Each is a bundle
+without code. `Tools/kernelcache` takes such a bundle: it becomes an entry of the collection
+with personalities and no executable, which is what xnu expects
+(`OSKext::initWithPrelinkedInfoDict`). Its libraries are checked like those of any other.
+
+*When it starts.* The personalities for keyboards and mice say `IOMatchDefer`. The kernel then
+waits until every personality has arrived, so that a better driver can win, and learns that
+from `kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the
+request `loadfilesetkc` with an empty list, since all our personalities are in the boot
+collection, and ends. The kernel takes it only from root with the entitlement
+`com.apple.private.security.kext-collection-management`. A second request does no harm.
+Without this program there is no keyboard; launchd has to start it early.
+
+*Open.* Only the image of the input test starts `kernelmanagerd` and signs it with its
+entitlement. A system image needs a job for launchd and the entitlement from the signing
+authority (ADR-381). Later requests of the kernel, for an extension that is not in the boot
+collection, have nobody who answers.
+
+*Alternatives considered.* To delete `IOMatchDefer` from Apple's lists: a driver outside of the
+kernel could then never win, and every other deferred driver would still wait. To send the
+request from launchd: launchd would hold an entitlement over kernel extensions.
+
+### ADR-625 — Input: who may listen, and who may act for the user
+
+**Accepted.** What opens which door, in the kernel:
+
+| Door | Who |
+|---|---|
+| events of a service, `IOHIDEventServiceUserClient` | `com.apple.hid.system.user-access-service` |
+| the kernel's own events, `IOHIDEventSystemUserClient` | the same |
+| events and the pointer as the server, `IOHIDUserClient` | `com.apple.hid.system.server-access` |
+| a virtual device, `IOHIDResource` | `com.apple.hid.manager.user-access-device`; or `com.apple.developer.hid.virtual.device` |
+| reports of a device, `IOHIDLibUserClient` | root; `com.apple.hid.manager.user-access-privileged` or `-keyboard`; the user at the console, but not for a keyboard, a keypad, a mouse, a touch pad or any device with a key of a keyboard |
+| hold up the reports of a device until they are read, an option of `IOHIDLibUserClient` | root and the two entitlements of the row above |
+| move the pointer, set a lock key, add or change a screen that holds the pointer, `IOHIDParamUserClient` | root |
+| the modifiers that are held, and the answer whether a device is allowed, as a property of `IOHIDSystem` | root; the entitlements of the first and third row |
+| any property of an event service or of an older device, at its registry entry | the same |
+| settings, as a property of `IOHIDSystem`: key repeat, acceleration, a key for another one | every program, as in Apple's code |
+| post an event, `IOHIDParamUserClient` | root, and only while root is logged in at the console: in practice nobody. The event server posts through its own connection |
+
+The entitlements are Apple's and in Apple's code. The rows about devices, posting, the
+pointer and the first two about properties are narrower than that code, by patches 0013,
+0017, 0022 and 0025. In macOS a program of the user may listen to a keyboard or post an event only after
+the user agreed. Apple's family marks such devices with `RequiresTCCAuthorization`, all but
+a keypad of its own, and leaves the question to others. We have no part that asks. Without
+the patch every program of the user at the console could read each key, passwords too. So
+the answer is no until there is one that can ask; it then replaces these checks. Root may
+still listen, as in Apple's code.
+
+A client that was refused gets nothing another way: reports and element values need an open
+client, and a queue made before stays disabled. A device that is still starting is in the
+registry before it knows that it is a keyboard; nobody opens it until it has said once who may
+listen (patch 0022).
+
+### ADR-626 — Input: repeat, modifiers and acceleration are data
+
+**Accepted.** The kernel does not repeat keys and does not accelerate the pointer for a client
+of the event queue. The code of this release that did it for older clients is switched off with
+the words "Window Server is doing the work for this" (`IOHIDSystem::start`). The kernel hands
+out:
+
+- a key as it is, usage page, usage, down or up. A modifier is a key like any other.
+- a movement as the device reports it, in 16.16 fixed point.
+- the settings, as properties: `HIDInitialKeyRepeat` and `HIDKeyRepeat` in nanoseconds,
+  `HIDPointerAcceleration`, `HIDScrollAcceleration` and the rest in the `HIDParameters` of
+  `IOHIDSystem`, and the curves in `HIDAccelCurves` of each service.
+
+The window server applies them. A new curve or a new repeat rate is then a change of data and
+needs no new kernel.
+
+*The border to graphics.* `IOHIDSystem` calls four functions of `IOGraphicsDevice`: `showCursor`,
+`hideCursor`, `moveCursor` and `getBoundingRect`. ADR-611 has the other side. Without a display
+there is no such device, and events flow all the same.
+
+### ADR-627 — Input: a program that uses a device is hostile too
+
+**Accepted.** Any program of the user at the console may open a device that is not a keyboard,
+and one with an entitlement may make a device. Neither may stop the kernel, keep its memory or
+hold up the devices of others. A review of the clients of `IOHIDDevice` found where Apple's
+code allowed it, and these patches close it:
+
+- 0024: a call that fails gives back all that it took. A read of values that failed kept its
+  buffer and the client, whose stop then waited for ever.
+- 0025: a report that waits for space in a queue holds that queue. The queue could be freed
+  below it.
+- 0026: a transaction is read only as far as its buffer goes.
+- 0027: a driver that starts sends the state of the lamps once for each report. It sent a
+  report for each lamp, 64 for 64.
+- 0028: what waits for a device ends with the device, and an asynchronous request has its own
+  copy of its arguments.
+- 0029: a queue keeps its name until it is disposed of, and a client has at most 256 queues.
+
+`Tests/images/input/clients.c` does it to the running kernel: 10,880 collections, 64 lamps,
+calls that fail and must leave no client, and a listener that asks for every report and then
+leaves its queue or is suspended. Without the patches the checks fail and the kernel stops
+answering at the listener. The queue that leaves during a report is in
+`Tests/host/iohid_elements` too.
+
+*Not shown by a test:* patch 0022, that nobody opens a device while it starts, because the
+moment is too short to meet from a program; 0026, 0028 and 0029.
+
+*Open*, found by the same review and not changed:
+
+- The virtual device of a connection is handed out without a lock or a reference
+  (`IOHIDResourceDeviceUserClient::getService`), so its end can come in between.
+- A pending request of a device is found by its address, which a later one can have again.
+- The buffer of a long report stays mapped into the program that made the device when that never
+  answers, until it closes, and it sees the rest of the pages around the buffer.
+- A report of a digitizer is handled in a time that is quadratic in its fingers. A descriptor
+  can name some thousands. The time was not measured.
+- When a key was pressed, not which one, can be read by any program: in `DebugState` of the
+  services and in the head and tail of the queues.
+- Each asynchronous call keeps one send right.
+- A program that may make devices can change what a device says it is after it was made.
+- The ways for a driver outside of the kernel (`AppleUserHIDDevice`, `IOHIDInterface`): a header
+  that only an assertion guards, a mapping that is not given back, and stops that can wait for
+  ever. We ship no such driver.
+
+The parameter calls of `IOHIDSystem` and the report handlers of the event driver were not part of
+that review and have no fuzzer.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.
@@ -9857,3 +10177,286 @@ area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes 
 is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
 measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
 the above, and is speed too.
+
+### ADR-650 — Window server transport: one Mach message for each message, one port each way
+
+**Accepted.** The transport of [WINDOWSERVER-TRANSPORT.md](design/WINDOWSERVER-TRANSPORT.md) (WS-20).
+
+Options for the bytes. (a) libxpc. Rejected: it copies every message into a dictionary and back, its
+queues decide when a message is read, so the server could not take one of each client in turn, and
+its send has no FULL. (b) MIG. Rejected: `ws_wire.h` is a format already, with its own checks and
+fuzzers; MIG would be a second one around it. (c) A ring in shared memory for each direction, with a
+message only to wake. Rejected for now: the server would have to copy each COMMIT out before it reads
+it, a ring has to be guarded against a peer that writes while we read, and it saves about one
+system call on messages that come 60 times a second. (d) One stream of bytes cut into Mach messages.
+Rejected: a second framing to get wrong, for messages that all fit into one. (e) One Mach message for
+one protocol message, inline. Chosen: the kernel keeps them whole, private, in order and counted.
+
+Options for the ports. (a) As XPC does it: the client makes both and sends the receive right of one.
+It saves one message a connection. Rejected: the server would receive on a port whose queue, requests
+and flags somebody else has set, and would send to a port of which nobody proved that the client
+receives on it. (b) The server makes both and sends the receive right to M. Rejected: a new M at each
+restart, which the program would have to put into its event loop. (c) Each side makes the port it
+receives on. Chosen. The server sends to M nothing but the ACCEPT until a message on C shows the
+CONNECT's audit token.
+
+A connection ends by NO_SENDERS on either side and by nothing else, so there is one path for a
+death, a close and a refusal, and it is behind all messages.
+
+*Riskiest assumption first.* That NO_SENDERS comes behind every message sent before. A message in a
+queue is not a sender, but the notification is itself a message to the same port and is made after
+them. The boot test proves it.
+
+### ADR-651 — Window server transport: a port from a client is asked for its type before it is used
+
+**Accepted.** The kernel ends a task that says it sends to a message queue and sends to a kernel
+object (`MACH64_SEND_MQ_CALL`, `ipc_validate_kmsg_dest_from_user`, a fatal
+`kGUARD_EXC_INVALID_OPTIONS`). `mach_msg` says so where libdispatch hands on activities, as on macOS.
+Ours does not yet, so `mach_msg` turns the check off (`MACH64_SEND_ANY`), and the server would instead
+call a kernel object that a client chose. Neither may happen. A client that puts its own task port in
+the CONNECT would so kill the window server with one message, and again after every restart. A timer's
+port is such a case too for a process with enhanced security, also by a send-once right.
+
+Options. (a) `MACH64_SEND_ANY`, which turns the check off. Rejected: it exists on macOS alone, and a
+server that calls kernel objects for its clients is the confusion the check is there for. (b) A
+send-once right to answer to, as MIG servers do. Rejected: it can name a timer as well, and its type
+cannot be asked for. (c) Ask with `mach_port_kobject`, once, when the right comes. Chosen: the type
+of a port never changes. Only `IPC_OTYPE_UNKNOWN`, which is a message queue, is taken.
+
+A right to a port that the server receives on, and one that it holds already, are refused as well:
+with the first it would talk to itself, and two connections with one right would share one
+SEND_POSSIBLE request, of which the kernel keeps only the last.
+
+### ADR-652 — Window server: a program is a pid with its version, and a user has a limit
+
+**Accepted.** Ends the "not yet" of ADR-403, ADR-590 and ADR-591.
+
+- `ws_server_connect` takes `struct ws_program_id`: pid, pid version, user, all from the audit token.
+  A program is the pair of the first two. The version changes with every `fork` and `exec`, so that a
+  pid used again finds neither the count nor the windows of the one before. ADR-590 says that `exec`
+  ends a program's windows; now its tickets end with it.
+- The pid version is in what `seal` gets, for the token and for the ticket. Tickets from before are
+  worth nothing, which only matters to a server that is replaced while programs run.
+- Programs still see only the pid, as macOS tells it.
+- One user has at most 3072 of the 4096 connections, so the processes of the user at the screen
+  cannot keep out those of the system.
+
+*Alternative considered.* The whole audit token as the name. It holds the user and the session,
+which a process can change while it lives.
+
+*Not limited.* The window numbers of an epoch for one user: 16 processes can still use up 2^24. A
+limit would keep an honest user out until the next epoch; ending the server when numbers run low
+costs nobody a window (WS-24).
+
+### ADR-653 — Window server: the right beside ADD_SURFACE is opaque, and the server asks what it is
+
+**Accepted.** Decided now so that IOSurface (WS-21) changes neither the bytes nor `ws_client.h`.
+
+Options. (a) A field in ADD_SURFACE that names the kind of memory. Rejected: a second source for
+what the kernel knows better, and a new version of the wire for every kind. (b) IOSurface first,
+and no surfaces until then. Rejected: the server would be untested for months. (c) One send right,
+and the kernel's type for it chooses the function that maps it. Chosen: a memory entry
+today, IOSurface's port next.
+
+- The server maps reading only. The client's entry allows only reading, so a fault in the server
+  cannot change a program's pixels either.
+- An entry of more than one object is refused before it is mapped: its maker would choose how long the
+  server takes for it.
+- Memory of a file and purgeable memory are refused: both can make a read in the server fail after
+  the checks. Copying the pixels instead would be safe with any memory and cost a display's worth of
+  copying a frame.
+- The bytes mapped for one program are counted in whole pages over all its connections. The limit is
+  half of the machine's memory. It is there because memory that the server maps stays when the program
+  lets it go, and is then on nobody's account.
+
+### ADR-654 — Window server: the kernel takes clients in turn, and what must not wait has its own set
+
+**Accepted.** `ws_server.h` asks for one message of each client in turn, and for input and due frames
+between any two.
+
+Options. (a) A list of clients and a receive on each. Rejected: a system call for each client with
+nothing to say. (b) A dispatch source for each. Rejected: queues of its own, and memory taken where
+it cannot fail well. (c) `kqueue`. Rejected: it says which port has something, and then a second call
+takes it. (d) One port set, from which the kernel takes the ports in turn. Chosen: it is what
+`waitq_set_first_prepost` does, and one call waits for everything.
+
+Input, a display's completions and the timer are in a second set as well, which is emptied
+between two messages without waiting. Input is in a third, for `during_frame`. Notifications of a connection come to
+its own port, so they need no table and die with it.
+
+The time to compose comes from an `mk_timer`. The timeout of a receive counts milliseconds and may
+be put off by the kernel; a frame has 16.
+
+### ADR-655 — Window server transport: tested against a model of the kernel, then on the kernel
+
+**Accepted.** What can go wrong here is a right too few or too many, in a path that only runs when
+something fails. On a real kernel such a path cannot be asked for.
+
+Options. (a) Only boot tests. Rejected: no failure at every call, no sanitizers, minutes for a run.
+(b) A thin layer of our own over the Mach calls, with a second one for tests. Rejected: the layer
+itself is not tested, and it is one more thing to read. (c) The code calls Mach directly, and a host
+test compiles it against a small model of the calls it uses. Chosen, as `libxpc_behaviour` does it.
+The model is one of its own: it needs queue limits, SEND_POSSIBLE, types of ports, memory entries and
+failures at every call, and has no threads, so that every run is the same.
+
+*Riskiest assumption first.* That the model does what the kernel does. So the same script runs in a
+booted GRAPHYX, and that image also checks each thing the design takes from reading the kernel.
+
+### ADR-656 — Window server: the buffers of a display are a state machine without calls
+
+`ws_swap` says which buffer of a display is drawn in, sent and seen, and has no call and no clock.
+A buffer goes free, drawn, ready, sent, seen, and is free again when another one is seen.
+
+- **Frames are sent in the order they were drawn, and none is left out.** The device is told what
+  changed in a buffer since that buffer was last sent, so a frame that is skipped would leave a
+  hole in it. With three buffers there is never more than one that waits while another is seen and
+  one is on its way.
+- **A frame is sent as soon as it is drawn**, not at its refresh: a device that waits for its own
+  refresh needs it before that, and one that does not shows it a few ms earlier. The server is
+  told of it at the refresh it was named after.
+- **A frame that failed is sent again at the next refresh.** After three in a row the buffers are
+  made anew.
+- **One buffer** means a picture in memory: the frame is drawn there and only what changed is
+  copied to the screen. Nobody sees a half-drawn window, and the screen's memory, which is slow to
+  read, is never read.
+
+*Alternative considered.* The newest frame replaces one that waits: less delay when the device is
+slow, but the rectangles of both must then be joined for every buffer. A device that is slower than
+its refresh makes the server wait for a free buffer instead, which is the same rate.
+
+### ADR-657 — Window server: displays that come, change and go
+
+`ws_port_device` makes the calls, and `ws_port_displays` decides. The devices of a test are played,
+so every order of events runs on a host.
+
+- **Nothing changes within a frame.** What a message says is written down, and done after the turn.
+  So every frame that was begun is ended, once, in the buffers it was begun in.
+- **An answer names its frame.** One for a buffer of the mode before is dropped.
+- **Until the server has taken a new set of displays it gets no buffers**, so it never draws a
+  picture of one size into a buffer of another.
+- **A display that is plugged in or out** goes the family's published way: its message, then
+  `kIOFBProcessConnectChangeAttribute`, the mode its driver calls the default,
+  `kIOFBEndConnectChangeAttribute`. A display that is not there is not looked for again and again:
+  its message comes. What failed for want of memory is tried again after a second.
+- **A framebuffer that cannot be opened is kept, and tried again** after 10 ms, 20 ms and so on up to
+  a second. The kernel tells the parent of a killed server of its death before it has ended its
+  connections to the driver, so the next server can find the framebuffer in use; and IOKit gives a
+  service to who watches for it once only. The same holds when memory is short, and for the
+  connection that swaps buffers: only a driver that says that it has none is copied to. The server
+  does not wait for any of it, so another display is there at once.
+- **More displays than there is room for** wait on IOKit's list, and get the place of one that goes.
+- **A display that sleeps** gets no frames, but the server goes on as if it did, so that no program
+  stands still or runs into the limit of its commits. After waking everything is drawn again.
+- **The mode that is on is set once after opening** a driver without buffers to swap. Apple's family
+  has no memory of the screen to give before somebody sets a mode. It keeps the picture.
+- **A mapping belongs to its connection.** The kernel takes the memory away from the address when the
+  connection ends, whatever is there by then. So a buffer goes back with
+  `io_connect_unmap_memory_from_task`, before its mode does, and never with `mach_vm_deallocate`.
+  When the driver let go of it first, the connection is closed, and opened again for the next one.
+- **Setting a mode again can keep the buffers.** The driver says which one is on the screen
+  (`IOFBSwapInfo.onScreen`), and that one is not drawn in.
+- **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
+  points of more than one pixel come with the display functions of WS-25.
+- **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
+
+### ADR-410 — A process is in the domain whose bootstrap port it holds
+
+**Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
+of their domain and their children inherit it, which is what a bootstrap port is for in Mach. The
+port chooses the names a process sees; what it may do comes from the audit token alone. A request
+on the port of another user's domain is handled as one to `system`.
+
+*Alternatives.* Finding the domain by the uid would put a daemon that runs as a user into that
+user's session, and could not tell `user` from `gui`. Following parent pids fails when the parent
+has ended.
+
+### ADR-411 — launchd gets property lists as bytes, never as paths
+
+**Accepted.** `launchctl` reads the file and sends what is in it. Process 1 waits for no disk and
+follows no link that a user made, as in ADR-258. Checks of owner and mode are made by `launchctl`,
+which acts for root when a root user runs it.
+
+### ADR-412 — Control requests are XPC pipe messages to the bootstrap port
+
+**Accepted.** The protocol is ours, has a version, and uses the wire format that libxpc has. It
+needs no Mach service, so launchd serves no name and the code holds none, and it works before any
+job runs. A send-once reply right means no connection to keep and no client that launchd waits for.
+
+*Alternatives.* An XPC connection keeps state for each client and needs its inbox read. More MIG
+routines would need one for each command and a new version of all for each new key.
+
+### ADR-413 — Rights in the control protocol are one table, and the default is no
+
+**Accepted.** One function takes the operation, the target and the caller's effective uid, and is
+called before anything else is looked at. A test names every cell.
+
+### ADR-414 — A program writes the enabled and disabled state for launchd
+
+**Accepted.** `fsync` can take seconds and a broken disk for ever. `launchd_state` does it, and the
+answer to the command waits for its result, so `launchctl` can say whether the setting will last.
+
+*Alternatives.* A thread in launchd breaks the rule of one loop without locks. Writing without
+`fsync` loses the setting in a power cut after the command reported success.
+
+### ADR-415 — `launchctl limit` never changes launchd's own limits
+
+**Accepted.** The numbers are kept for the jobs that start later, and `xpcproxy` applies them. A low
+limit of open files or processes on launchd itself would stop process 1 from starting anything,
+and nothing could raise a hard limit again but root's rights in that same process.
+
+### ADR-416 — A user's job takes on its account before any path is opened
+
+**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
+limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
+the files, the directory and the program that the property list names. The kernel then checks every
+path for the user. Opening first would let a user read or create files as root through a link. Soft
+limits set by root would let a user have as many processes as root.
+
+### ADR-417 — One user can take only a part of launchd
+
+**Accepted.** The definitions, Mach names, processes and unfinished set-ups of one uid are counted over
+all its domains and limited (Docs/spec/launchd.md, "What one user can take"). launchd starts processes as
+root, so the kernel's own limits do not stop a user from filling the process table, launchd's
+descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
+refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
+refused, as waiting would not help it.
+
+### ADR-418 — launchd answers only to a send-once right, and says that it does not know the port
+
+**Accepted.** A request whose reply right is a plain send right is destroyed unanswered, before anything
+in it is read. A send-once right comes from whoever receives at the port, and every client of the
+bootstrap protocol and of the control protocol sends one. A send right may name any port at all.
+
+The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks between that flag and
+`MACH64_SEND_MQ_CALL` by whether libdispatch carries activity data in messages, and the second one is a
+promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
+breaks the promise, and process 1 must not end.
+
+*Assumes.* Two things, both of this kernel. xnu honours `MACH64_SEND_ANY` only when it is built for
+macOS (`XNU_TARGET_OS_OSX`): built for another target it takes the flag away and every answer of
+launchd would break the rule it was meant to keep. The kernels here are built for macOS, and each
+boot test that gets an answer from launchd shows it, `Tests/boot/smoke-launchd.sh` first. And no
+client can make a send-once right to an object of the kernel: that takes the receive right, which
+stays in the kernel. A timer's port is the client's own, but this kernel ends a sender that names
+one, or a semaphore, as the port for the answer, inside `mach_msg`: the request never arrives. The
+control test of `Tests/boot/smoke-launchd.sh` holds both to it. So the send-once right of a request
+that does arrive names a message queue.
+
+*Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
+kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.
+
+*Open.* macOS carries that activity data. Before libdispatch here does, every other server that
+answers with `mach_msg` to a port that a client named needs the same rule, or a client can end it:
+libxpc's replies, the MIG servers of libdispatch and `mach_msg_server`, and with them notifyd,
+syslogd, configd, kextd and the window server.
+
+### ADR-419 — launchd keeps no right that it may not send on
+
+**Accepted.** `register` is the only request with a right that launchd keeps and hands out later. The
+send rights of a connection, notification or reply port may not be sent on, and xnu ends who tries.
+launchd asks the kernel first: `task_set_special_port` refuses such a right with `KERN_INVALID_RIGHT`
+before it looks which port is meant, so the call names a port that does not exist and changes nothing.
+Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
+
+*Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
+itself first: that attempt is what ends launchd.

@@ -17,10 +17,21 @@
 #include <stdint.h>
 
 #define JOBWIRE_FD 3
+/* Also what xnu takes for the arguments and variables of a program (NCARGS). */
 #define JOBWIRE_MAX_BYTES (1024u * 1024u)
+/*
+ * How a request is divided, so that a job that was loaded can start whatever variables its
+ * domain has or gets: those, launchd's own with all that goes around the strings, and the
+ * definition, which gets the rest. launchd refuses more when it takes the job or the variable.
+ */
+#define JOBWIRE_VARIABLES_BYTES (256u * 1024u)
+#define JOBWIRE_FRAME_BYTES (64u * 1024u)
+#define JOBWIRE_DEFINITION_BYTES (JOBWIRE_MAX_BYTES - JOBWIRE_VARIABLES_BYTES - JOBWIRE_FRAME_BYTES)
+/* For each string beside its text: a tag and a length here, a NUL and a pointer in xnu. */
+#define JOBWIRE_STRING_BYTES 16u
 #define JOBWIRE_MAX_STRING 65536u
 #define JOBWIRE_MAX_ARGS 256u
-#define JOBWIRE_MAX_ENV 512u
+#define JOBWIRE_MAX_ENV 1024u /* a domain's variables, the job's and launchd's */
 #define JOBWIRE_MAX_GROUPS 16u
 #define JOBWIRE_FAIL_PREFIX "JOBFAIL "
 
@@ -50,6 +61,7 @@ struct jobwire_limit {
     int64_t soft;
     bool have_hard;
     int64_t hard;
+    bool hard_lowers; /* only with have_hard: never above the hard limit the job starts with */
 };
 
 struct jobwire_spec {
@@ -68,6 +80,12 @@ struct jobwire_spec {
     const char *user_name;
     /* The exact supplementary groups; with groups_set, init_groups is not used. */
     bool groups_set;
+    /*
+     * A job of a user's domain, whose property list the user wrote: only uid is
+     * given, and xpcproxy takes on that account before it touches anything else
+     * that the request names.
+     */
+    bool for_user;
     const uint32_t *groups;
     size_t ngroups;
     /*
