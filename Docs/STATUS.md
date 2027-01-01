@@ -1339,7 +1339,12 @@ with restarts) are built, each with a host suite under `Tests/host/skylight_*` t
 Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach transport runs in
 GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
 QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
-ADR-656, ADR-657). The service and IOSurface are next. The old-tree seeds
+ADR-656, ADR-657). The service and IOSurface are next. CoreText is designed and not coded
+(`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
+the font registry and the fonts we ship are set out there with their phases; its ten Mac probes
+(`Tests/probes/coretext`, R330 to R339) have not run, so every claim about macOS in that spec is
+still `pending-probe`. What `Frameworks/CoreText` builds today is a 5x7 bitmap face, which phase 1b
+removes. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
