@@ -133,10 +133,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "the parts of this script and the boot groups are all run by CI (ADR-871)"
 Tools/ci/check-ci-parts.sh
@@ -190,6 +190,9 @@ Tests/boot/cmdline.sh
 step "boot loader: only a well-formed ACPI MCFG names the PCI window"
 Tests/boot/acpi-mcfg.sh
 Tests/boot/pci-host.sh
+
+step "boot loader: the arm64 board's NVRAM store is chosen as the kernel chooses it"
+Tests/boot/nvram-store.sh
 
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
@@ -605,12 +608,13 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
-# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
+# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655), one that types
+# (Tests/boot/smoke-input.sh, ADR-624) and one that stores variables
+# (Tests/boot/smoke-nvram.sh, ADR-770). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver input; do
+    for name in display windowserver input nvram; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

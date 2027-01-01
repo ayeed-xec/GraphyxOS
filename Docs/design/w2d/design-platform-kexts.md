@@ -45,6 +45,7 @@ design supplies them as two kexts of ours, BSD-2-Clause, subclassing the open xn
   it goes through the interrupt controller's `sendIPI`.
 - **NVRAM** is not on the T0 path. On x86_64 that costs one bounded 30 s wait in
   `IOKitInitializeTime`; the EFI-variable NVRAM driver is the first step after T0.
+  Done since: `Docs/design/platform-nvram.md` (ADR-770 to ADR-773); the wait is gone.
 
 Each step has one serial milestone, from "no `Unable to find driver for this platform`"
 to "`Still waiting for root device`" (or `BSD root: md0` when the ramdisk lane is done).

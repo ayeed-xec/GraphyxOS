@@ -31,6 +31,9 @@ KERNEL=""
 RAMDISK=""
 DISKS=()
 NIC=0
+RESTARTS=0
+MAY_RESTART=0
+VARS=""
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -46,7 +49,6 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
-RESTARTS=0
 AAVMF_DIR=${AAVMF_DIR:-/usr/share/AAVMF}
 
 usage() {
@@ -54,6 +56,7 @@ usage() {
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
+	echo "                  [--vars FILE] [--may-restart]" >&2
 	echo "                  [--until TEXT [--restarts N]] [--aavmf-dir DIR]" >&2
 	exit 2
 }
@@ -66,6 +69,8 @@ while [[ $# -gt 0 ]]; do
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
 	--nic) NIC=1; shift; continue ;;
+	--may-restart) MAY_RESTART=1; shift; continue ;;
+	--vars) VARS="$2" ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -200,8 +205,16 @@ bash "$ROOT/image.sh" \
 LOG="$OUT/serial.log"
 # Firmware copies in the run's own new directory, padded to the pflash size.
 cp "$AAVMF_CODE" "$OUT/AAVMF_CODE.fd"
-cp "$AAVMF_VARS" "$OUT/AAVMF_VARS.fd"
-truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
+truncate -s 64M "$OUT/AAVMF_CODE.fd"
+# The variable store: the run's own new copy, or the one --vars names, which
+# is made from the firmware's when it is not there yet and kept as it is
+# when it is. Behind the firmware's variables the same flash holds the
+# kernel's (Docs/design/platform-nvram.md).
+[[ -n "$VARS" ]] || VARS=$OUT/AAVMF_VARS.fd
+if [[ ! -f "$VARS" ]]; then
+	cp "$AAVMF_VARS" "$VARS"
+	truncate -s 64M "$VARS"
+fi
 : >"$LOG"
 echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu-arm64.sh: serial log $LOG"
@@ -210,9 +223,10 @@ echo "run-xnu-arm64.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
-# Without --restarts a machine that restarts stands still, so that a loop is not missed.
+# Without --restarts or --may-restart a machine that restarts stands still, so that a loop
+# is not missed.
 reboot_opt=(-no-reboot)
-[[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
+[[ "$RESTARTS" -eq 0 && "$MAY_RESTART" -eq 0 ]] || reboot_opt=()
 
 # A QEMU that is run from the tree it was built in looks for its ROMs (the
 # efi-virtio.rom of a virtio-net device, for one) where it would be installed, and
@@ -234,7 +248,7 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
-	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
+	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
 	-device virtio-blk-device,drive=hd0 \
 	-device virtio-rng-device \

@@ -17,6 +17,7 @@
 #include "ACPICPU.h"
 #include "ACPICPUInterruptController.h"
 #include "ACPIPlatformExpert.h"
+#include "EFINVRAM.h"
 #include "x86_io.h"
 
 #define super IODTPlatformExpert
@@ -35,6 +36,10 @@ IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score)
     return result;
 }
 
+/* The mappings acpi_parse asked for, held until it has returned: it keeps no
+ * pointer into a table. Only start() uses it, before anything else runs. */
+static OSArray *gTableMaps;
+
 int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *out)
 {
     const uint64_t page_size = 4096;
@@ -51,11 +56,14 @@ int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *o
     map_len = (offset + len + page_size - 1) & ~(page_size - 1);
     desc = IOMemoryDescriptor::withAddressRange(page, map_len, kIODirectionIn | kIOMemoryMapperNone,
                                                 NULL);
-    if (!desc)
+    if (!desc || !gTableMaps)
         return -1;
     map = desc->map();
+    desc->release();
     if (!map)
         return -1;
+    gTableMaps->setObject(map);
+    map->release();
     out->base = (const uint8_t *)map->getVirtualAddress() + offset;
     out->phys = phys;
     out->len = len;
@@ -121,7 +129,9 @@ bool ACPIPlatformExpert::start(IOService *provider)
         return false;
     }
     _bootAPICID = bspAPICID();
+    gTableMaps = OSArray::withCapacity(8);
     err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, _bootAPICID, &_acpi);
+    OSSafeReleaseNULL(gTableMaps);
     if (err != ACPI_OK) {
         /* xnu counts one processor for such a table too (ADR-364). */
         IOLog("ACPIPlatform: ACPI tables unreadable (%d); using the boot processor only\n", err);
@@ -287,6 +297,9 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
+    IORegistryEntry *options;
+    EFINVRAM *nvram = NULL;
+
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
 
@@ -297,8 +310,31 @@ bool ACPIPlatformExpert::configure(IOService *provider)
         else
             IOLog("ACPIPlatform: no message interrupts\n");
     }
-    if (!super::configure(provider))
+    /*
+     * NVRAM on this platform is the firmware's variable store, or memory when
+     * the firmware's services are not the kernel's to call. The object for
+     * /options has to be there before IODTPlatformExpert looks for one: it
+     * uses what it finds and only otherwise makes xnu's own, which on x86
+     * stands aside and stores nothing (IODTNVRAM::start, "x86Device").
+     */
+    options = IORegistryEntry::fromPath("/options", gIODTPlane);
+    if (options) {
+        nvram = EFINVRAM::create(options, provider);
+        options->release();
+    }
+    if (!super::configure(provider)) {
+        OSSafeReleaseNULL(nvram);
         return false;
+    }
+    if (nvram) {
+        /* Publishes the IONVRAM resource IOKitInitializeTime waits for, and
+         * the platform UUID, which on x86 may come from a variable. */
+        registerNVRAMController(NULL);
+        nvram->release();
+    }
+    else {
+        IOLog("ACPIPlatform: no NVRAM; the kernel will wait for one and go on without\n");
+    }
 
     for (uint32_t i = 0; i < _acpi.ncpus; i++)
         publishCPUNub(&_acpi.cpus[i], i == 0);

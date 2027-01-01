@@ -10592,6 +10592,158 @@ start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
 **Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
 uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.
 
+### ADR-770 — x86_64 NVRAM is the firmware's variable store, through an `IODTNVRAM` subclass
+
+**Accepted (2027-01-01).** Follows ADR-P6. Design: `Docs/design/platform-nvram.md`.
+
+*Context.* Measured on `main`: the first program of an x86_64 boot starts 31.8 s after the kernel,
+because `IOKitInitializeTime` waits 30 s for the resource `IONVRAM`, which nothing published. No
+variable outlasted a boot. xnu's `IODTNVRAM` steps aside when a subclass does not call its `init`
+("to allow AppleEFIRuntime to proceed and take over operation"), and exports only what a subclass
+needs.
+
+*Decision.* `EFINVRAM` in `ACPIPlatform.kext` is that subclass. A plain name is a variable of
+Apple's NVRAM GUID in the firmware's store, `GUID:name` any other; they are read and written with
+the UEFI runtime services `GetVariable`, `SetVariable` and `GetNextVariableName`, one call at a
+time. The plain names are read once at start; a write goes to the firmware first. The platform
+expert creates it before `IODTPlatformExpert::configure` and then calls
+`registerNVRAMController`, which publishes `IONVRAM`. xnu is not patched.
+
+*Consequences.* The first program starts 1.8 s after the kernel. `nvram`-style reads and writes
+work and outlast a restart and power off. The firmware frees replaced values only when it starts,
+so many large rewrites in one boot can end in "no space" until the restart. The system partition,
+entitlements beyond the administrator privilege and a platform UUID for every machine are not part
+of this.
+
+*Alternatives considered.* A format handler for EFI variables inside xnu: several hundred patched
+lines in a class xnu keeps private. The arm64 way on x86: `IONVRAMController` is not built there,
+and the firmware owns the whole flash. A driver that only publishes the name: it ends the wait and
+stores nothing; refused.
+
+### ADR-771 — arm64 NVRAM is a V3 store in the board's NOR flash, as on Apple silicon
+
+**Accepted (2027-01-01).**
+
+*Context.* arm64 xnu has no EFI runtime and refuses new executable kernel mappings after lockdown,
+so the firmware's variable services cannot be called. Its own path is the one of Apple silicon: the
+boot loader passes the store in `/chosen`, `IODTNVRAM` with `IONVRAMV3Handler` holds the variables,
+and an `IONVRAMController` writes them to NOR flash. On `main` the loader passed a blank image and
+there was no controller: a sync failed with "No _nvramController".
+
+*Decision.* The store is the last two erase blocks (256 KiB each) of the board's second flash unit,
+one V3 bank per block, with `nvram-raw` set. The firmware keeps its own variables in the first
+blocks of that unit and never writes the last two; the kernel never calls the firmware.
+`NORNVRAMController` in `VirtBoardPlatform.kext` drives the flash (CFI, Intel command set) and
+registers with `registerService()`. The `/arm-io` window starts at the flash unit.
+
+*Consequences.* Variables outlast a restart and power off, and a power cut leaves one whole bank.
+UEFI's own variables (`Boot####`) are not `nvram` variables, as on a Mac with Apple silicon. A
+board without this flash starts without a store and says so.
+
+*Alternatives considered.* EFI runtime services in arm64 xnu: a large patch against the kernel's
+design. A file or partition on the boot disk: a store of our own invention that needs a disk driver
+first.
+
+### ADR-772 — The loader chooses the NVRAM bank as the kernel does, and only reads the flash
+
+**Accepted (2027-01-01).**
+
+*Decision.* The arm64 loader picks the bank with the V3 signature and the highest generation, the
+later one on a tie, exactly as `findCurrentBank` does, and passes that whole bank. With no such
+bank it passes a fresh empty store, which the kernel writes to flash when the controller registers.
+A bank whose header sizes do not hold is passed with the sizes mended, so its variables are kept.
+Flash that is not the expected kind is refused and the machine starts without a store.
+
+*Alternatives considered.* Throwing a bank with bad sizes away: every boot would lose the
+variables until something rewrote the header. Writing a fresh store from the loader: a second
+writer to the flash, with its own flash code in the loader.
+
+### ADR-773 — Code that reads firmware or device data is plain C with a hostile host suite
+
+**Accepted (2027-01-01).**
+
+*Decision.* The handling of EFI variable names, sizes and lists (`efi_variables.c`), of the flash's
+query table and status (`cfi_flash.c`) and of the store image in the loader (`nvram.c`) is C with
+no kernel headers, reached through function pointers. Each has a host suite under ASan and UBSan
+that plays a lying firmware, a failing flash and a hostile image. The C++ drivers hold no parsing.
+
+
+### ADR-774 — The NVRAM controller programs a bank's first word last and clears it first
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's V3 handler writes a new bank as one write from offset 0. In that order a power
+cut leaves a sound header with the higher generation over variables that are only half there.
+
+*Decision.* `NORNVRAMController` programs everything behind the first word of a bank first and
+the first word, the store's signature, last. Before a bank is erased its first word is programmed
+to zero. A bank is a store only with its signature, so at every instant one bank holds a whole
+store. The order is plain C (`nvram_flash.c`) and the host suite cuts the power after every step.
+
+*Rejected.* Patching xnu's handler to write the header last: the fix belongs to the device, which
+is ours, and leaves xnu as published.
+
+### ADR-775 — The loader splits the firmware's runtime code regions by the memory attributes table
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu maps `EfiRuntimeServicesCode` regions read-and-execute. edk2 firmware reports its
+runtime images, data sections included, as one code region (measured: 0x100 pages, of which 0x11
+are code; Docs/design/platform-nvram.md 5.1).
+
+*Decision.* Before the hand-off the x86_64 loader rewrites each runtime code descriptor by the
+firmware's `EFI_MEMORY_ATTRIBUTES_TABLE`: pages the table holds read-only and executable stay
+code, all other pages become runtime data. Without a table that covers every page of every code
+region, the loader withholds the runtime services from the kernel and says so on the console; the
+machine then starts without NVRAM.
+
+*Rejected.* Mapping runtime code writable in xnu (a patch, and pages both written and executed);
+treating every code region as data (the firmware could not run); going on without a table and
+hoping the calls used do not write.
+
+### ADR-776 — `EFINVRAM` applies xnu's NVRAM access rules from a mirrored table, tested against xnu
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's rules for who may read, write, delete and reset which variable are static in
+`IONVRAM.cpp`. A platform whose store is the firmware's replaces `IODTNVRAM` and cannot call them.
+
+*Decision.* `nvram_rules.c` holds the same tables and the same decision in plain C.
+`Tests/host/nvram-rules` parses xnu's tables out of its source at every run and fails on any
+difference. `ResetNVRam` and `ObliterateNVRam` clear Apple's GUID only. One rule is added:
+`csr-active-config`, `csr-data` and `boot-args` are changed by the kernel or where
+`csr_check(CSR_ALLOW_UNRESTRICTED_NVRAM)` allows.
+
+*Rejected.* An xnu patch that exports the rules: it would have to be carried over every xnu
+update, and the drift test gives the same assurance without touching the vendored tree.
+
+### ADR-777 — A program's NVRAM write on x86_64 leaves a reserve for the kernel
+
+**Accepted (2027-01-01).**
+
+*Decision.* A write that does not come from the kernel is refused with "no space" when it would
+leave less than min(16 KiB, store/8) free by `QueryVariableInfo`. Deletes are never refused.
+Firmware that cannot answer the query holds nothing back.
+
+*Why 16 KiB.* Eight of the kernel's largest single writes known today (sleep image keys, about
+1.9 KiB each) on a 256 KiB store, at a cost of 6 % of it.
+
+### ADR-778 — Without the firmware's runtime services, x86_64 NVRAM is a declared memory-only store
+
+**Accepted (2027-01-01), decided by the user.**
+
+*Context.* When the loader withholds the runtime services (ADR-775, or `efi-runtime=0`), the first
+version left the machine without an NVRAM object of ours: the kernel waited 30 s for `IONVRAM`
+and xnu's own object held `/options` without the guard of ADR-776.
+
+*Decision.* `EFINVRAM` then runs over a store in memory that answers the firmware's four variable
+calls. The rules are unchanged, `IONVRAM` is published, and the store says what it is: a log line
+and the property `IONVRAMVolatile` on `/options`. Nothing set there outlasts a restart.
+
+*Rejected.* Publishing `IONVRAM` with no object behind it (a name without a driver); leaving the
+30 s and the unguarded object; a file or disk store written by the kernel (needs a device and a
+format of its own, later work).
+
 ### ADR-870 — CI tests a commit once
 
 **Accepted.** A commit is tested by the run of its push. The workflows keep both triggers, `push`
