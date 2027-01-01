@@ -8,4 +8,4 @@
 name = "libcc_kext_gcm"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_gcm: 71 passed, 0 failed"
+expect = "libcc_kext_gcm: 92 passed, 0 failed"
