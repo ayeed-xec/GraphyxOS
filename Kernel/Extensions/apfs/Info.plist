@@ -5,11 +5,15 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>org.graphyx.driver.apfs</string>
+	<string>com.apple.filesystems.apfs</string>
 	<key>CFBundleName</key>
 	<string>apfs</string>
 	<key>CFBundleExecutable</key>
 	<string>apfs</string>
+	<key>CFBundleGetInfoString</key>
+	<string>GRAPHYX implementation of the APFS file system (apfs.kext); not made by Apple</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 The GRAPHYX Authors</string>
 	<key>CFBundlePackageType</key>
 	<string>KEXT</string>
 	<key>CFBundleVersion</key>
@@ -42,7 +46,7 @@
 		<key>APFSFileSystem</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
-			<string>org.graphyx.driver.apfs</string>
+			<string>com.apple.filesystems.apfs</string>
 			<key>IOClass</key>
 			<string>APFSFileSystem</string>
 			<key>IOMatchCategory</key>
