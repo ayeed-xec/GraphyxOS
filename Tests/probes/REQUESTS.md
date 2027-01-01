@@ -1318,6 +1318,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/speed`
 - Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
   an idle machine on mains power; the times differ from run to run.
+- State: open
+
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
 Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline
