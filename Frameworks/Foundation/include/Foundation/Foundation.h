@@ -35,6 +35,7 @@
 #include <Foundation/NSSet.h>
 #include <Foundation/NSString.h>
 #include <Foundation/NSUUID.h>
+#include <Foundation/NSUndoManager.h>
 #include <Foundation/NSValue.h>
 
 #endif
