@@ -43,7 +43,12 @@
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
 #                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
 #                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
-#                   [--disk IMAGE]...
+#                   [--disk IMAGE]... [--vars FILE] [--restarts]
+#
+# --vars FILE is the firmware's variable store, used where it is: made from
+# the firmware's own when there is none yet and otherwise kept, so that a
+# later run finds what an earlier one stored. --restarts lets the machine
+# restart itself and go on; without it a restart ends the run.
 #
 # Everything is written into NEWDIR, which must not exist: the boot image,
 # the firmware's variable store and serial.log. Without --loader the loader
@@ -63,6 +68,8 @@ KERNEL=""
 RAMDISK=""
 DISKS=()
 NIC=0
+RESTARTS=0
+VARS=""
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -79,6 +86,7 @@ usage() {
 	echo "                  [--loader BOOTX64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
+	echo "                  [--vars FILE] [--restarts]" >&2
 	echo "                  [--until TEXT] [--ovmf-dir DIR]" >&2
 	exit 2
 }
@@ -91,6 +99,8 @@ while [[ $# -gt 0 ]]; do
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
 	--nic) NIC=1; shift; continue ;;
+	--restarts) RESTARTS=1; shift; continue ;;
+	--vars) VARS="$2" ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -206,7 +216,14 @@ bash "$ROOT/image.sh" \
 	--output "$OUT/esp.img" >/dev/null
 
 LOG="$OUT/serial.log"
-cp "$OVMF_VARS" "$OUT/OVMF_VARS.fd"
+# The variable store: the run's own new copy, or the one --vars names, which
+# is made from the firmware's when it is not there yet and kept as it is
+# when it is.
+[[ -n "$VARS" ]] || VARS=$OUT/OVMF_VARS.fd
+[[ -f "$VARS" ]] || cp "$OVMF_VARS" "$VARS"
+# A guest that restarts ends QEMU, unless the run is about restarting.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
 : >"$LOG"
 echo "run-xnu.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu.sh: serial log $LOG"
@@ -227,10 +244,10 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-vga none \
 	-serial "file:$LOG" \
 	-monitor none \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
-	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
+	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "format=raw,file=$OUT/esp.img,if=ide" \
 	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" \

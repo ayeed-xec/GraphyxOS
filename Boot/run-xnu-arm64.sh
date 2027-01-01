@@ -31,6 +31,8 @@ KERNEL=""
 RAMDISK=""
 DISKS=()
 NIC=0
+RESTARTS=0
+VARS=""
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -53,6 +55,7 @@ usage() {
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
+	echo "                  [--vars FILE] [--restarts]" >&2
 	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
 	exit 2
 }
@@ -65,6 +68,8 @@ while [[ $# -gt 0 ]]; do
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
 	--nic) NIC=1; shift; continue ;;
+	--restarts) RESTARTS=1; shift; continue ;;
+	--vars) VARS="$2" ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -198,8 +203,19 @@ bash "$ROOT/image.sh" \
 LOG="$OUT/serial.log"
 # Firmware copies in the run's own new directory, padded to the pflash size.
 cp "$AAVMF_CODE" "$OUT/AAVMF_CODE.fd"
-cp "$AAVMF_VARS" "$OUT/AAVMF_VARS.fd"
-truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
+truncate -s 64M "$OUT/AAVMF_CODE.fd"
+# The variable store: the run's own new copy, or the one --vars names, which
+# is made from the firmware's when it is not there yet and kept as it is
+# when it is. Behind the firmware's variables the same flash holds the
+# kernel's (Docs/design/platform-nvram.md).
+[[ -n "$VARS" ]] || VARS=$OUT/AAVMF_VARS.fd
+if [[ ! -f "$VARS" ]]; then
+	cp "$AAVMF_VARS" "$VARS"
+	truncate -s 64M "$VARS"
+fi
+# A guest that restarts ends QEMU, unless the run is about restarting.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
 : >"$LOG"
 echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu-arm64.sh: serial log $LOG"
@@ -217,10 +233,10 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-display none \
 	-serial "file:$LOG" \
 	-monitor none \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
-	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
+	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
 	-device virtio-blk-device,drive=hd0 \
 	-device virtio-rng-device \
