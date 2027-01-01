@@ -261,6 +261,16 @@ static int name_check(const char *name, size_t len)
                                                                                    : APFS_ERR_OK;
 }
 
+/*
+ * The size of a compressed file is in the header that this attribute is, and the flag of the inode
+ * says that it is there. So it stays as it is while the flag is set: without it, or with one that
+ * says nothing, nobody could look at the file, open it or remove it.
+ */
+static int compressed(const struct inode *n)
+{
+    return (apfs_le32(n->val + I(bsd_flags)) & UF_COMPRESSED) != 0;
+}
+
 int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name, size_t name_len,
                          const void *value, size_t len, uint32_t flags, uint64_t time)
 {
@@ -297,6 +307,8 @@ int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name
     k = &e->key[1];
     rc = apfs_inode_load(e, ino, n);
     if (rc == APFS_ERR_OK && fork && apfs_inode_kind(n) != KIND_FILE)
+        rc = APFS_ERR_PERM;
+    if (rc == APFS_ERR_OK && compression && compressed(n))
         rc = APFS_ERR_PERM;
     if (rc == APFS_ERR_OK)
         rc = apfs_edit_tidy(e);
@@ -438,6 +450,8 @@ int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *n
     n = &e->inode[1];
     k = &e->key[1];
     rc = apfs_inode_load(e, ino, n);
+    if (rc == APFS_ERR_OK && compressed(n) && is_named(name, name_len, COMPRESSION_NAME))
+        rc = APFS_ERR_PERM;
     if (rc == APFS_ERR_OK)
         rc = apfs_edit_tidy(e);
     if (rc == APFS_ERR_OK)
@@ -501,7 +515,9 @@ int apfs_compression_header(struct apfs_edit *e, uint64_t ino, uint64_t *size)
 
     if (rc != APFS_ERR_OK)
         return rc;
-    if (got != sizeof(header) || apfs_le32(header) != COMPRESSION_MAGIC)
+    /* A size that no file can have says nothing, like a header that is none. */
+    if (got != sizeof(header) || apfs_le32(header) != COMPRESSION_MAGIC ||
+        apfs_le64(header + 8) > (uint64_t)INT64_MAX)
         return APFS_ERR_NOTFOUND;
     *size = apfs_le64(header + 8);
     return APFS_ERR_OK;

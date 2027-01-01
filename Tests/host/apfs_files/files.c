@@ -722,6 +722,9 @@ static void test_faults(const char *path, long rounds)
 /* ---- compressed files ---- */
 
 #define COMPRESSED 0x20u
+#define DECMPFS "com.apple.decmpfs"
+/* The header of a compressed file: "fpmc", the kind of compression, and a size above any file's. */
+static const uint8_t no_size[16] = {'f', 'p', 'm', 'c', 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x80};
 
 struct compressed {
     uint64_t file[256];
@@ -806,6 +809,12 @@ static void test_expand(const char *path)
         REPEAT(&w, rc, apfs_volume_setattr(&w.vol, c.file[i], &change));
         CHECK(rc == APFS_ERR_OK && apfs_volume_stat(&w.vol, c.file[i], &info) == APFS_ERR_OK &&
               info.size == size && info.bsd_flags == COMPRESSED);
+        /* What says how large the file is stays while the flag is there. */
+        CHECK(apfs_volume_removexattr(&w.vol, c.file[i], DECMPFS, strlen(DECMPFS), ++w.time) ==
+              APFS_ERR_PERM);
+        CHECK(apfs_volume_setxattr(&w.vol, c.file[i], DECMPFS, strlen(DECMPFS), no_size,
+                                   sizeof(no_size), 0, ++w.time) == APFS_ERR_PERM);
+        CHECK(apfs_volume_stat(&w.vol, c.file[i], &info) == APFS_ERR_OK && info.size == size);
         if (rnd(2) == 0)
             CHECK(commit(&w) == APFS_ERR_OK);
         do
@@ -821,6 +830,24 @@ static void test_expand(const char *path)
         free(was);
         free(now);
         CHECK(commit(&w) == APFS_ERR_OK);
+    }
+    if (c.n != 0 && failures == 0) {
+        /* A header with a size that no file has does not make a file compressed: it would be one
+         * that nobody can look at, open or remove. */
+        struct apfs_file_change change = {.set = APFS_SET_FLAGS, .bsd_flags = COMPRESSED};
+
+        REPEAT(&w, rc, apfs_volume_truncate(&w.vol, c.file[0], 0, ++w.time));
+        CHECK(rc == APFS_ERR_OK);
+        REPEAT(&w, rc,
+               apfs_volume_setxattr(&w.vol, c.file[0], DECMPFS, strlen(DECMPFS), no_size,
+                                    sizeof(no_size), 0, ++w.time));
+        CHECK(rc == APFS_ERR_OK);
+        REPEAT(&w, rc, apfs_volume_setattr(&w.vol, c.file[0], &change));
+        CHECK(rc == APFS_ERR_OK && apfs_volume_stat(&w.vol, c.file[0], &info) == APFS_ERR_OK &&
+              info.size == 0 && info.bsd_flags == 0);
+        REPEAT(&w, rc,
+               apfs_volume_removexattr(&w.vol, c.file[0], DECMPFS, strlen(DECMPFS), ++w.time));
+        CHECK(rc == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
     }
     CHECK(work_recover(&w) == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
     CHECK(work_close(&w) == APFS_ERR_OK);
