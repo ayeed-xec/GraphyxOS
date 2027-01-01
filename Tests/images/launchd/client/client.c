@@ -13,13 +13,15 @@
  *   twin               a private name that is also a name of the system
  *   exec               a client that replaces itself; goes on as exec-after
  *   hand               xpc_main in a program that is no service
- *   many               200 clients, launchd's ports and memory, times
+ *   many               200 clients, launchd's ports and memory, times; then it starts
+ *                      the control job, which measures launchd too
  *   once               one of these: prints its service's pid and the time
  * All wait until mach-bad has measured launchd, which they would disturb. A check
  * that fails says so, ends the job and lets the stopper end the test.
  */
 
 #include "../shared/guest.h"
+#include "../shared/test.h"
 
 #include <bootstrap_priv.h>
 #include <errno.h>
@@ -27,8 +29,6 @@
 #include <mach/notify.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
-#include <spawn.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,8 +46,6 @@
 #define TWIN "org.graphyx.bundle.twin"
 #define SYSTEM_NAME "com.graphyx.mach.echo"
 
-/* No check needs this long; it only turns a hang into a line of the log. */
-#define WAIT_SECONDS 300
 #define TOKEN_ASID 6
 
 #define CLIENTS 200
@@ -63,65 +61,6 @@
 #define LOOK_UP_BUNDLE 407
 
 extern char **environ;
-
-static const char *tag = "xpc";
-
-static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
-static void check(bool ok, const char *format, ...) __attribute__((format(printf, 2, 3)));
-
-/* One write for a line, so that lines of two jobs do not mix. */
-static void print_line(const char *format, va_list arguments, const char *end)
-{
-    char line[1024];
-
-    vsnprintf(line, sizeof(line), format, arguments);
-    printf("%s: %s%s\n", tag, line, end);
-    fflush(stdout);
-}
-
-static void say(const char *format, ...)
-{
-    va_list arguments;
-
-    va_start(arguments, format);
-    print_line(format, arguments, "");
-    va_end(arguments);
-}
-
-static void check(bool ok, const char *format, ...)
-{
-    va_list arguments;
-
-    if (ok) {
-        return;
-    }
-    va_start(arguments, format);
-    print_line(format, arguments, "; FAIL");
-    va_end(arguments);
-    mark_done("xpc-failed");
-    _exit(1);
-}
-
-static void wait_marker(const char *marker)
-{
-    int tries;
-
-    for (tries = 0; tries < WAIT_SECONDS * 10; tries++) {
-        if (marker_exists(marker)) {
-            return;
-        }
-        usleep(100000);
-    }
-    check(false, "waited too long for %s", marker);
-}
-
-static uint64_t now_us(void)
-{
-    struct timespec now;
-
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000000 + (uint64_t)now.tv_nsec / 1000;
-}
 
 /* ---- the ends of processes that are not our children ---- */
 
@@ -826,50 +765,6 @@ static void run_exec_after(pid_t before)
 
 /* ---- hand ---- */
 
-/* Runs a program with its output in a pipe, and reads that to the end. */
-static pid_t spawn_piped(const char *path, char *const *arguments, char *const *environment,
-                         int *from)
-{
-    posix_spawn_file_actions_t actions;
-    int pipes[2];
-    pid_t pid = 0;
-    int error;
-
-    check(pipe(pipes) == 0, "pipe: %d", errno);
-    check(posix_spawn_file_actions_init(&actions) == 0, "no memory for a spawn");
-    posix_spawn_file_actions_adddup2(&actions, pipes[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, pipes[1], STDERR_FILENO);
-    posix_spawn_file_actions_addclose(&actions, pipes[0]);
-    posix_spawn_file_actions_addclose(&actions, pipes[1]);
-    error = posix_spawn(&pid, path, &actions, NULL, arguments, environment);
-    check(error == 0, "cannot run %s: %d", path, error);
-    posix_spawn_file_actions_destroy(&actions);
-    close(pipes[1]);
-    *from = pipes[0];
-    return pid;
-}
-
-static int read_and_reap(pid_t pid, int from, char *text, size_t size)
-{
-    size_t used = 0;
-    ssize_t n;
-    int status = 0;
-
-    while (used < size - 1 && (n = read(from, text + used, size - 1 - used)) != 0) {
-        if (n < 0) {
-            check(errno == EINTR, "read: %d", errno);
-            continue;
-        }
-        used += (size_t)n;
-    }
-    text[used] = '\0';
-    close(from);
-    while (waitpid(pid, &status, 0) < 0) {
-        check(errno == EINTR, "waitpid: %d", errno);
-    }
-    return status;
-}
-
 static void run_by_hand(char *const *environment, const char *what)
 {
     char *arguments[] = {"launchd-service", NULL};
@@ -886,6 +781,35 @@ static void run_by_hand(char *const *environment, const char *what)
     say("%s: aborted after [%s]", what, text);
 }
 
+/*
+ * A child of fork has its own names for ports. Exit status: 0 when bootstrap_port is its name
+ * for the bootstrap port and launchd answers there.
+ */
+static void run_forked(void)
+{
+    mach_port_t own = MACH_PORT_NULL;
+    mach_port_t port = MACH_PORT_NULL;
+    int status = 0;
+    pid_t pid = fork();
+
+    check(pid >= 0, "fork: %d", errno);
+    if (pid == 0) {
+        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &own) != KERN_SUCCESS) {
+            _exit(10);
+        }
+        if (own != bootstrap_port) {
+            _exit(11);
+        }
+        _exit(bootstrap_look_up(bootstrap_port, "org.graphyx.nobody.has.this", &port) ==
+                      BOOTSTRAP_UNKNOWN_SERVICE
+                  ? 0
+                  : 12);
+    }
+    check(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "the bootstrap port of a forked child: %#x", (unsigned)status);
+    say("a forked child has its own name for the bootstrap port");
+}
+
 static void run_hand(void)
 {
     char *none[] = {"PATH=/usr/bin:/bin", NULL};
@@ -895,6 +819,7 @@ static void run_hand(void)
     check(name != NULL && strcmp(name, "org.graphyx.xpc-hand") == 0,
           "XPC_SERVICE_NAME of a job is %s", name != NULL ? name : "(unset)");
     say("XPC_SERVICE_NAME of a job is its label");
+    run_forked();
     run_by_hand(none, "xpc_main without a name");
     run_by_hand(borrowed, "xpc_main with the name of others");
 }
@@ -1039,6 +964,17 @@ static void run_many(void)
     measure();
 }
 
+static void start_control(void)
+{
+    char *arguments[] = {"launchctl", "kickstart", "system/org.graphyx.control", NULL};
+    char text[1024];
+    int from = -1;
+    int status = read_and_reap(spawn_piped("/bin/launchctl", arguments, environ, &from), from, text,
+                               sizeof(text));
+
+    check(status == 0, "launchctl kickstart: status %#x [%s]", (unsigned)status, text);
+}
+
 int main(int argc, char **argv)
 {
     const char *mode = argc > 1 ? argv[1] : "";
@@ -1056,7 +992,7 @@ int main(int argc, char **argv)
     else {
         snprintf(name, sizeof(name), "xpc-%s", mode);
     }
-    tag = name;
+    test_name = name;
 
     if (strcmp(mode, "once") == 0) {
         run_once();
@@ -1093,5 +1029,8 @@ int main(int argc, char **argv)
         check(false, "unknown mode %s", mode);
     }
     mark_done(name);
+    if (strcmp(mode, "many") == 0) {
+        start_control();
+    }
     return 0;
 }

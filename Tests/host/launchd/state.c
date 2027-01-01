@@ -6,6 +6,7 @@
 #include "launchd.h"
 #include "platform.h"
 
+#include <errno.h>
 #include <string.h>
 
 static void base_def(struct definition *def)
@@ -85,7 +86,7 @@ static const enum state expected[EV_COUNT][8] = {
             STATE_WAITING,
             STATE_RUNNING,
             STATE_EXITING,
-            STATE_THROTTLED,
+            STATE_WAITING,
             STATE_DISABLED,
             STATE_REMOVED,
         },
@@ -257,11 +258,11 @@ static const enum state expected[EV_COUNT][8] = {
     [EV_SHUTDOWN] =
         {
             STATE_LOADED,
-            STATE_WAITING,
-            STATE_SPAWNING,
-            STATE_RUNNING,
+            STATE_LOADED,
+            STATE_LOADED,
             STATE_EXITING,
-            STATE_THROTTLED,
+            STATE_EXITING,
+            STATE_LOADED,
             STATE_DISABLED,
             STATE_REMOVED,
         },
@@ -409,21 +410,22 @@ static void test_lifecycle(void)
     CHECK((actions & ACT_SPAWN) != 0);
     CHECK(svc.state == STATE_WAITING);
 
-    /* KEEPALIVE true skips the rest of a throttle. */
+    /* A KeepAlive condition that becomes true does not shorten a throttle. */
     setup_state(&svc, &def, STATE_THROTTLED, 100000);
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = 100000;
     arg.retry = true;
     actions = service_event(&svc, EV_KEEPALIVE, &arg, &log);
-    CHECK((actions & ACT_SPAWN) != 0);
-    CHECK(svc.state == STATE_WAITING);
+    CHECK((actions & ACT_SPAWN) == 0);
+    CHECK(svc.state == STATE_THROTTLED);
+    CHECK_INT(service_next_deadline(&svc), 105000);
 
     /* Spawn fail: retried when wanted, otherwise back to loaded. */
     base_def(&def);
     setup_state(&svc, &def, STATE_WAITING, 1000);
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = 1000;
-    arg.error = 12;
+    arg.error = 2;
     actions = service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
     CHECK(actions == ACT_CANCEL_TIMERS);
     CHECK(svc.state == STATE_LOADED);
@@ -690,6 +692,22 @@ static void test_demand_rules(void)
     CHECK_INT(service_event(&svc, EV_MESSAGE, &arg, &log), ACT_NONE);
     CHECK(svc.state == STATE_LOADED);
 
+    /* A message that comes while the job is throttled still waits after a stop. */
+    base_def(&def);
+    setup_state(&svc, &def, STATE_THROTTLED, 1000);
+    svc.pending_start = false;
+    CHECK_INT(service_event(&svc, EV_MESSAGE, &arg, &log), ACT_NONE);
+    (void)service_event(&svc, EV_STOP, &arg, &log);
+    CHECK(svc.state == STATE_THROTTLED);
+    CHECK((service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log) & ACT_SPAWN) != 0);
+    /* A timer that was due is over with the stop. */
+    base_def(&def);
+    setup_state(&svc, &def, STATE_THROTTLED, 1000);
+    svc.pending_start = false;
+    CHECK_INT(service_event(&svc, EV_TIMER, &arg, &log), ACT_NONE);
+    (void)service_event(&svc, EV_STOP, &arg, &log);
+    CHECK(svc.state == STATE_LOADED);
+
     /* A message for a disabled job starts it once it is enabled. */
     base_def(&def);
     setup_state(&svc, &def, STATE_DISABLED, 1000);
@@ -772,6 +790,103 @@ static void test_start_burst(void)
     fake_platform_free(&f);
 }
 
+/*
+ * After a failed start the next one that nobody asked for by hand waits a second at
+ * least, whatever made it, however the start failed and whatever ThrottleInterval says.
+ */
+static void test_failure_pause(void)
+{
+    static const enum event events[] = {EV_MESSAGE, EV_SOCKET, EV_PATH, EV_TIMER, EV_KEEPALIVE};
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct service svc;
+    struct event_arg arg;
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    for (size_t i = 0; i < sizeof(events) / sizeof(events[0]); i++) {
+        for (int async = 0; async < 2; async++) {
+            unsigned spawns = 0;
+
+            base_def(&def);
+            def.throttle_ms = 0;
+            setup_state(&svc, &def, STATE_LOADED, 0);
+            memset(&arg, 0, sizeof(arg));
+            arg.now_ms = 5000;
+            arg.pid = 500;
+            arg.error = 2;
+            for (int turn = 0; turn < 100; turn++) {
+                arg.retry = events[i] == EV_KEEPALIVE;
+                if ((service_event(&svc, events[i], &arg, &log) & ACT_SPAWN) == 0) {
+                    continue;
+                }
+                spawns++;
+                arg.retry = false;
+                if (async != 0) {
+                    arg.spawn_step = "exec";
+                    (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
+                }
+                (void)service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
+            }
+            CHECK_INT(spawns, 1);
+            CHECK(svc.state == STATE_THROTTLED);
+            CHECK_INT(svc.throttle_deadline_ms, 6000);
+            arg.now_ms = 6000;
+            CHECK((service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log) & ACT_SPAWN) != 0);
+        }
+    }
+    /* By hand it starts at once. */
+    base_def(&def);
+    setup_state(&svc, &def, STATE_LOADED, 0);
+    (void)service_event(&svc, EV_START, &arg, &log);
+    (void)service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
+    CHECK(svc.state == STATE_LOADED);
+    CHECK((service_event(&svc, EV_START, &arg, &log) & ACT_SPAWN) != 0);
+    fake_platform_free(&f);
+}
+
+/* A start that launchd owes is not lost to a shortage; one by hand was answered. */
+static void test_shortage(void)
+{
+    static const enum start_reason reasons[] = {REASON_LOAD, REASON_EVENT, REASON_REQUEST};
+    static const int errors[] = {ENOMEM, EAGAIN, ENOENT};
+    struct fake_platform f;
+    struct log log;
+    struct definition def;
+    struct service svc;
+    struct event_arg arg;
+
+    fake_platform_init(&f);
+    log_init(&log, &f.p);
+    for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
+        for (size_t e = 0; e < sizeof(errors) / sizeof(errors[0]); e++) {
+            for (int async = 0; async < 2; async++) {
+                bool again = reasons[i] != REASON_REQUEST && errors[e] != ENOENT;
+
+                base_def(&def);
+                setup_state(&svc, &def, STATE_LOADED, 0);
+                memset(&arg, 0, sizeof(arg));
+                arg.now_ms = 1000;
+                arg.pid = 500;
+                arg.reason = reasons[i];
+                CHECK((service_event(&svc, EV_START, &arg, &log) & ACT_SPAWN) != 0);
+                if (async != 0) {
+                    (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
+                }
+                arg.error = errors[e];
+                (void)service_event(&svc, EV_SPAWN_FAIL, &arg, &log);
+                CHECK(svc.state == (again ? STATE_THROTTLED : STATE_LOADED));
+                arg.now_ms = 11000;
+                CHECK((service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log) & ACT_SPAWN) ==
+                      (again ? ACT_SPAWN : 0));
+                CHECK(!again || svc.because == reasons[i]);
+            }
+        }
+    }
+    fake_platform_free(&f);
+}
+
 /* A setup failure ends an XPC service for good; no other job. */
 static void test_refused(void)
 {
@@ -810,8 +925,142 @@ static void test_refused(void)
     fake_platform_free(&f);
 }
 
+struct bench {
+    struct fake_platform f;
+    struct log log;
+    struct service svc;
+};
+
+static uint32_t tell(struct bench *b, enum event event, uint64_t now_ms)
+{
+    struct event_arg arg;
+
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = now_ms;
+    arg.pid = 300;
+    return service_event(&b->svc, event, &arg, &b->log);
+}
+
+/* A job that was started at 0 and runs. */
+static void running_job(struct bench *b, bool keep_alive, bool once)
+{
+    struct definition def;
+
+    base_def(&def);
+    def.keep_alive = keep_alive;
+    def.launch_only_once = once;
+    service_init(&b->svc, &def);
+    (void)tell(b, EV_START, 0);
+    (void)tell(b, EV_SPAWN_OK, 0);
+    CHECK(b->svc.state == STATE_RUNNING);
+}
+
+/* What launchctl's stop, kickstart, enable and disable ask of the table. */
+static void test_requests(void)
+{
+    static struct bench b;
+
+    fake_platform_init(&b.f);
+    log_init(&b.log, &b.f.p);
+
+    /* kickstart -k: the start waits for the old process, but not for the throttle. */
+    running_job(&b, false, false);
+    CHECK((tell(&b, EV_STOP, 1000) & ACT_SIGTERM) != 0);
+    CHECK(tell(&b, EV_START, 1000) == ACT_NONE);
+    CHECK((tell(&b, EV_EXIT, 1500) & ACT_SPAWN) != 0);
+    CHECK(b.svc.state == STATE_WAITING);
+    (void)tell(&b, EV_SPAWN_OK, 1500);
+    CHECK((tell(&b, EV_EXIT, 1600) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_LOADED);
+
+    /* The same when the setup of the old process fails meanwhile. */
+    running_job(&b, false, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_START, 1000);
+    CHECK((tell(&b, EV_SPAWN_FAIL, 1500) & ACT_SPAWN) != 0);
+
+    /* The later of stop and start counts, and a disabled job does not start. */
+    running_job(&b, false, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_START, 1000);
+    (void)tell(&b, EV_STOP, 1100);
+    CHECK((tell(&b, EV_EXIT, 1500) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_LOADED);
+    running_job(&b, false, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_START, 1000);
+    (void)tell(&b, EV_JOB_DISABLE, 1100);
+    CHECK((tell(&b, EV_EXIT, 1500) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_DISABLED);
+
+    /* A message that comes while the job ends starts it again under the throttle. */
+    running_job(&b, false, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_MESSAGE, 1100);
+    CHECK((tell(&b, EV_EXIT, 1500) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_THROTTLED);
+    CHECK_INT(service_next_deadline(&b.svc), 10000);
+
+    /* stop does not end KeepAlive: the job comes back, under the throttle. */
+    running_job(&b, true, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_EXIT, 1500);
+    CHECK(b.svc.state == STATE_THROTTLED);
+    CHECK_INT(service_next_deadline(&b.svc), 10000);
+    (void)tell(&b, EV_STOP, 2000);
+    CHECK(b.svc.state == STATE_THROTTLED);
+    CHECK((tell(&b, EV_THROTTLE_EXPIRED, 10000) & ACT_SPAWN) != 0);
+
+    /* A start by hand does not wait for the throttle. */
+    running_job(&b, true, false);
+    (void)tell(&b, EV_EXIT, 1500);
+    CHECK(b.svc.state == STATE_THROTTLED);
+    CHECK((tell(&b, EV_START, 1600) & ACT_SPAWN) != 0);
+
+    /* Nothing comes back in a shutdown, whatever it asks for. */
+    running_job(&b, true, false);
+    CHECK((tell(&b, EV_SHUTDOWN, 1000) & ACT_SIGTERM) != 0);
+    (void)tell(&b, EV_MESSAGE, 1100);
+    (void)tell(&b, EV_START, 1100);
+    CHECK((tell(&b, EV_EXIT, 20000) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_LOADED);
+    CHECK((tell(&b, EV_START, 30000) & ACT_SPAWN) == 0);
+    CHECK((tell(&b, EV_MESSAGE, 30000) & ACT_SPAWN) == 0);
+    CHECK(b.svc.state == STATE_LOADED);
+
+    /* LaunchOnlyOnce holds for a job that was stopped too. */
+    running_job(&b, false, true);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_START, 1000);
+    CHECK((tell(&b, EV_EXIT, 1500) & ACT_SPAWN) == 0);
+    CHECK((tell(&b, EV_START, 50000) & ACT_SPAWN) == 0);
+
+    /* enable takes back a disable of a job that still runs, or still ends. */
+    running_job(&b, true, false);
+    (void)tell(&b, EV_JOB_DISABLE, 1000);
+    CHECK(b.svc.state == STATE_RUNNING);
+    (void)tell(&b, EV_JOB_ENABLE, 1100);
+    (void)tell(&b, EV_EXIT, 20000);
+    CHECK(b.svc.state == STATE_WAITING);
+    running_job(&b, true, false);
+    (void)tell(&b, EV_STOP, 1000);
+    (void)tell(&b, EV_JOB_DISABLE, 1000);
+    (void)tell(&b, EV_JOB_ENABLE, 1100);
+    (void)tell(&b, EV_EXIT, 20000);
+    CHECK(b.svc.state == STATE_WAITING);
+
+    /* KeepAlive starts a job that is enabled, as it does one that is loaded. */
+    running_job(&b, true, false);
+    (void)tell(&b, EV_JOB_DISABLE, 1000);
+    (void)tell(&b, EV_EXIT, 20000);
+    CHECK(b.svc.state == STATE_DISABLED);
+    CHECK((tell(&b, EV_JOB_ENABLE, 30000) & ACT_SPAWN) != 0);
+    fake_platform_free(&b.f);
+}
+
 void run_state_tests(void)
 {
+    test_requests();
     test_matrix();
     test_lifecycle();
     test_stop_exit_remove();
@@ -819,4 +1068,6 @@ void run_state_tests(void)
     test_demand_rules();
     test_start_burst();
     test_refused();
+    test_failure_pause();
+    test_shortage();
 }

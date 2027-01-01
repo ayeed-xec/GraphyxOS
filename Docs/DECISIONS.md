@@ -4016,6 +4016,11 @@ and swap keys in a RELEASE kernel) went on with keys of zeros.
   seeded it. The instance `ccrng_seed()` seeds remains for code outside the kernel.
   The registration patch (ADR-75) draws once through `cc_rand_generate()` and panics
   if that gives nothing. The PRNG masks interrupts while it holds a spinning lock.
+  Until 2027-01-01 it did not do so on arm64: the assembler takes `;` for a comment
+  there, and the instruction after it was missing. A thread that lost the processor with
+  the lock stopped the boot when a more urgent one wanted it. `libcc-kext-vectors` now
+  looks for the instruction in the built archive. Nobody waits for a single generator:
+  its holder keeps interrupts on.
 - **Alternatives rejected.** Calling `ccrng_seed()` once at boot: a second generator that
   needs its own lock and is never fed again. Refreshing the entropy pool on each ccrng
   draw: that takes a mutex, and a caller may hold a spinlock. Calling
@@ -5342,6 +5347,42 @@ them.
 - `Tests/host/apfs_crash/inspect.c` shares no code with the checker or the library, and judges both.
 - We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
   its own tools: an image must not claim to come from Apple's.
+
+### ADR-223 — APFS is mounted for writing
+
+**Accepted (2026-12-30).** `apfs.kext` changes a volume through the volume operations of libapfs
+(ADR-220) and keeps contents in the unified buffer cache. The locks and their order are in
+`Docs/design/apfs/read-write.md`, section 4.
+
+- The pager takes no lock of a file. Whatever changes a file's size or makes a hole leaves
+  a state after each step that a page-out may meet.
+- What waits in memory is bounded in time: 5 seconds for changes, 30 for pages of a mapping.
+- An operation on names takes one lock for the container. macOS works on several directories at once;
+  ours gives that up for an order of locks that can be checked by reading, and a commit is the
+  only long holder.
+- Before it goes on from a root on a disk, xnu on arm64 asks the file system whether it can vouch
+  for it. We have no seals yet (P10), so `apfs.kext` answers with the boot policy,
+  `CSR_ALLOW_UNAUTHENTICATED_ROOT`, as `csrutil authenticated-root disable` sets it on a Mac. The
+  loader hands that over in `/chosen/asmb` as `lp-sip1`: 0, unless the boot arguments have
+  `authenticated-root=0`.
+- The time of the last read moves when it is older than that of the last write, as Apple's reference
+  says and macOS does (probes Q.5), and at every read with `strictatime`.
+- A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).
+- A full node gives its last record to its right neighbour, and to a new node only when that is
+  full too (probes E.1). A new node each time left folders with one record in most leaves. Without a
+  neighbour below the same parent it is divided in the middle, except at the end of the tree.
+- A block that is promised to a file is promised together with what the trees can need for it. When
+  that is refused, what waits is written first and it is tried again: `write` says `ENOSPC`, no later
+  step (`read-write.md`, section 6).
+
+*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine four times with one disk: the third
+time after a power cut, the fourth with a disk that fails every flush. Apple's tools judge the
+volumes on macOS CI. `Tests/host/apfs_ranges` tests the ranges.
+
+*Alternatives considered.* A lock for each directory: renames need an order between any two
+directories and a check for loops across them, and all of them meet again in the one open
+transaction. Metadata in the buffer cache of the kernel (`buf_t`): its writes cannot be held back
+until the barrier in an order of our own, and libapfs would no longer run whole on the host.
 
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
@@ -9092,6 +9133,10 @@ the display of the machines that run us now.
 
 - `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
   sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- The driver gives the console its first screen as: pause, release, the new screen, acquire.
+  xnu's console makes the buffers it scrolls with only when it acquires a screen, and counts
+  "no video" as one it has. With pause and go on alone, a full screen did not scroll, and each
+  line took the place of the last.
 - **Panic.** Before, a panic under a window server left the last picture on the screen and no
   text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
   take the screen without the buffers for scrolling back. Each driver registers an
@@ -10131,3 +10176,286 @@ area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes 
 is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
 measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
 the above, and is speed too.
+
+### ADR-650 — Window server transport: one Mach message for each message, one port each way
+
+**Accepted.** The transport of [WINDOWSERVER-TRANSPORT.md](design/WINDOWSERVER-TRANSPORT.md) (WS-20).
+
+Options for the bytes. (a) libxpc. Rejected: it copies every message into a dictionary and back, its
+queues decide when a message is read, so the server could not take one of each client in turn, and
+its send has no FULL. (b) MIG. Rejected: `ws_wire.h` is a format already, with its own checks and
+fuzzers; MIG would be a second one around it. (c) A ring in shared memory for each direction, with a
+message only to wake. Rejected for now: the server would have to copy each COMMIT out before it reads
+it, a ring has to be guarded against a peer that writes while we read, and it saves about one
+system call on messages that come 60 times a second. (d) One stream of bytes cut into Mach messages.
+Rejected: a second framing to get wrong, for messages that all fit into one. (e) One Mach message for
+one protocol message, inline. Chosen: the kernel keeps them whole, private, in order and counted.
+
+Options for the ports. (a) As XPC does it: the client makes both and sends the receive right of one.
+It saves one message a connection. Rejected: the server would receive on a port whose queue, requests
+and flags somebody else has set, and would send to a port of which nobody proved that the client
+receives on it. (b) The server makes both and sends the receive right to M. Rejected: a new M at each
+restart, which the program would have to put into its event loop. (c) Each side makes the port it
+receives on. Chosen. The server sends to M nothing but the ACCEPT until a message on C shows the
+CONNECT's audit token.
+
+A connection ends by NO_SENDERS on either side and by nothing else, so there is one path for a
+death, a close and a refusal, and it is behind all messages.
+
+*Riskiest assumption first.* That NO_SENDERS comes behind every message sent before. A message in a
+queue is not a sender, but the notification is itself a message to the same port and is made after
+them. The boot test proves it.
+
+### ADR-651 — Window server transport: a port from a client is asked for its type before it is used
+
+**Accepted.** The kernel ends a task that says it sends to a message queue and sends to a kernel
+object (`MACH64_SEND_MQ_CALL`, `ipc_validate_kmsg_dest_from_user`, a fatal
+`kGUARD_EXC_INVALID_OPTIONS`). `mach_msg` says so where libdispatch hands on activities, as on macOS.
+Ours does not yet, so `mach_msg` turns the check off (`MACH64_SEND_ANY`), and the server would instead
+call a kernel object that a client chose. Neither may happen. A client that puts its own task port in
+the CONNECT would so kill the window server with one message, and again after every restart. A timer's
+port is such a case too for a process with enhanced security, also by a send-once right.
+
+Options. (a) `MACH64_SEND_ANY`, which turns the check off. Rejected: it exists on macOS alone, and a
+server that calls kernel objects for its clients is the confusion the check is there for. (b) A
+send-once right to answer to, as MIG servers do. Rejected: it can name a timer as well, and its type
+cannot be asked for. (c) Ask with `mach_port_kobject`, once, when the right comes. Chosen: the type
+of a port never changes. Only `IPC_OTYPE_UNKNOWN`, which is a message queue, is taken.
+
+A right to a port that the server receives on, and one that it holds already, are refused as well:
+with the first it would talk to itself, and two connections with one right would share one
+SEND_POSSIBLE request, of which the kernel keeps only the last.
+
+### ADR-652 — Window server: a program is a pid with its version, and a user has a limit
+
+**Accepted.** Ends the "not yet" of ADR-403, ADR-590 and ADR-591.
+
+- `ws_server_connect` takes `struct ws_program_id`: pid, pid version, user, all from the audit token.
+  A program is the pair of the first two. The version changes with every `fork` and `exec`, so that a
+  pid used again finds neither the count nor the windows of the one before. ADR-590 says that `exec`
+  ends a program's windows; now its tickets end with it.
+- The pid version is in what `seal` gets, for the token and for the ticket. Tickets from before are
+  worth nothing, which only matters to a server that is replaced while programs run.
+- Programs still see only the pid, as macOS tells it.
+- One user has at most 3072 of the 4096 connections, so the processes of the user at the screen
+  cannot keep out those of the system.
+
+*Alternative considered.* The whole audit token as the name. It holds the user and the session,
+which a process can change while it lives.
+
+*Not limited.* The window numbers of an epoch for one user: 16 processes can still use up 2^24. A
+limit would keep an honest user out until the next epoch; ending the server when numbers run low
+costs nobody a window (WS-24).
+
+### ADR-653 — Window server: the right beside ADD_SURFACE is opaque, and the server asks what it is
+
+**Accepted.** Decided now so that IOSurface (WS-21) changes neither the bytes nor `ws_client.h`.
+
+Options. (a) A field in ADD_SURFACE that names the kind of memory. Rejected: a second source for
+what the kernel knows better, and a new version of the wire for every kind. (b) IOSurface first,
+and no surfaces until then. Rejected: the server would be untested for months. (c) One send right,
+and the kernel's type for it chooses the function that maps it. Chosen: a memory entry
+today, IOSurface's port next.
+
+- The server maps reading only. The client's entry allows only reading, so a fault in the server
+  cannot change a program's pixels either.
+- An entry of more than one object is refused before it is mapped: its maker would choose how long the
+  server takes for it.
+- Memory of a file and purgeable memory are refused: both can make a read in the server fail after
+  the checks. Copying the pixels instead would be safe with any memory and cost a display's worth of
+  copying a frame.
+- The bytes mapped for one program are counted in whole pages over all its connections. The limit is
+  half of the machine's memory. It is there because memory that the server maps stays when the program
+  lets it go, and is then on nobody's account.
+
+### ADR-654 — Window server: the kernel takes clients in turn, and what must not wait has its own set
+
+**Accepted.** `ws_server.h` asks for one message of each client in turn, and for input and due frames
+between any two.
+
+Options. (a) A list of clients and a receive on each. Rejected: a system call for each client with
+nothing to say. (b) A dispatch source for each. Rejected: queues of its own, and memory taken where
+it cannot fail well. (c) `kqueue`. Rejected: it says which port has something, and then a second call
+takes it. (d) One port set, from which the kernel takes the ports in turn. Chosen: it is what
+`waitq_set_first_prepost` does, and one call waits for everything.
+
+Input, a display's completions and the timer are in a second set as well, which is emptied
+between two messages without waiting. Input is in a third, for `during_frame`. Notifications of a connection come to
+its own port, so they need no table and die with it.
+
+The time to compose comes from an `mk_timer`. The timeout of a receive counts milliseconds and may
+be put off by the kernel; a frame has 16.
+
+### ADR-655 — Window server transport: tested against a model of the kernel, then on the kernel
+
+**Accepted.** What can go wrong here is a right too few or too many, in a path that only runs when
+something fails. On a real kernel such a path cannot be asked for.
+
+Options. (a) Only boot tests. Rejected: no failure at every call, no sanitizers, minutes for a run.
+(b) A thin layer of our own over the Mach calls, with a second one for tests. Rejected: the layer
+itself is not tested, and it is one more thing to read. (c) The code calls Mach directly, and a host
+test compiles it against a small model of the calls it uses. Chosen, as `libxpc_behaviour` does it.
+The model is one of its own: it needs queue limits, SEND_POSSIBLE, types of ports, memory entries and
+failures at every call, and has no threads, so that every run is the same.
+
+*Riskiest assumption first.* That the model does what the kernel does. So the same script runs in a
+booted GRAPHYX, and that image also checks each thing the design takes from reading the kernel.
+
+### ADR-656 — Window server: the buffers of a display are a state machine without calls
+
+`ws_swap` says which buffer of a display is drawn in, sent and seen, and has no call and no clock.
+A buffer goes free, drawn, ready, sent, seen, and is free again when another one is seen.
+
+- **Frames are sent in the order they were drawn, and none is left out.** The device is told what
+  changed in a buffer since that buffer was last sent, so a frame that is skipped would leave a
+  hole in it. With three buffers there is never more than one that waits while another is seen and
+  one is on its way.
+- **A frame is sent as soon as it is drawn**, not at its refresh: a device that waits for its own
+  refresh needs it before that, and one that does not shows it a few ms earlier. The server is
+  told of it at the refresh it was named after.
+- **A frame that failed is sent again at the next refresh.** After three in a row the buffers are
+  made anew.
+- **One buffer** means a picture in memory: the frame is drawn there and only what changed is
+  copied to the screen. Nobody sees a half-drawn window, and the screen's memory, which is slow to
+  read, is never read.
+
+*Alternative considered.* The newest frame replaces one that waits: less delay when the device is
+slow, but the rectangles of both must then be joined for every buffer. A device that is slower than
+its refresh makes the server wait for a free buffer instead, which is the same rate.
+
+### ADR-657 — Window server: displays that come, change and go
+
+`ws_port_device` makes the calls, and `ws_port_displays` decides. The devices of a test are played,
+so every order of events runs on a host.
+
+- **Nothing changes within a frame.** What a message says is written down, and done after the turn.
+  So every frame that was begun is ended, once, in the buffers it was begun in.
+- **An answer names its frame.** One for a buffer of the mode before is dropped.
+- **Until the server has taken a new set of displays it gets no buffers**, so it never draws a
+  picture of one size into a buffer of another.
+- **A display that is plugged in or out** goes the family's published way: its message, then
+  `kIOFBProcessConnectChangeAttribute`, the mode its driver calls the default,
+  `kIOFBEndConnectChangeAttribute`. A display that is not there is not looked for again and again:
+  its message comes. What failed for want of memory is tried again after a second.
+- **A framebuffer that cannot be opened is kept, and tried again** after 10 ms, 20 ms and so on up to
+  a second. The kernel tells the parent of a killed server of its death before it has ended its
+  connections to the driver, so the next server can find the framebuffer in use; and IOKit gives a
+  service to who watches for it once only. The same holds when memory is short, and for the
+  connection that swaps buffers: only a driver that says that it has none is copied to. The server
+  does not wait for any of it, so another display is there at once.
+- **More displays than there is room for** wait on IOKit's list, and get the place of one that goes.
+- **A display that sleeps** gets no frames, but the server goes on as if it did, so that no program
+  stands still or runs into the limit of its commits. After waking everything is drawn again.
+- **The mode that is on is set once after opening** a driver without buffers to swap. Apple's family
+  has no memory of the screen to give before somebody sets a mode. It keeps the picture.
+- **A mapping belongs to its connection.** The kernel takes the memory away from the address when the
+  connection ends, whatever is there by then. So a buffer goes back with
+  `io_connect_unmap_memory_from_task`, before its mode does, and never with `mach_vm_deallocate`.
+  When the driver let go of it first, the connection is closed, and opened again for the next one.
+- **Setting a mode again can keep the buffers.** The driver says which one is on the screen
+  (`IOFBSwapInfo.onScreen`), and that one is not drawn in.
+- **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
+  points of more than one pixel come with the display functions of WS-25.
+- **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
+
+### ADR-410 — A process is in the domain whose bootstrap port it holds
+
+**Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
+of their domain and their children inherit it, which is what a bootstrap port is for in Mach. The
+port chooses the names a process sees; what it may do comes from the audit token alone. A request
+on the port of another user's domain is handled as one to `system`.
+
+*Alternatives.* Finding the domain by the uid would put a daemon that runs as a user into that
+user's session, and could not tell `user` from `gui`. Following parent pids fails when the parent
+has ended.
+
+### ADR-411 — launchd gets property lists as bytes, never as paths
+
+**Accepted.** `launchctl` reads the file and sends what is in it. Process 1 waits for no disk and
+follows no link that a user made, as in ADR-258. Checks of owner and mode are made by `launchctl`,
+which acts for root when a root user runs it.
+
+### ADR-412 — Control requests are XPC pipe messages to the bootstrap port
+
+**Accepted.** The protocol is ours, has a version, and uses the wire format that libxpc has. It
+needs no Mach service, so launchd serves no name and the code holds none, and it works before any
+job runs. A send-once reply right means no connection to keep and no client that launchd waits for.
+
+*Alternatives.* An XPC connection keeps state for each client and needs its inbox read. More MIG
+routines would need one for each command and a new version of all for each new key.
+
+### ADR-413 — Rights in the control protocol are one table, and the default is no
+
+**Accepted.** One function takes the operation, the target and the caller's effective uid, and is
+called before anything else is looked at. A test names every cell.
+
+### ADR-414 — A program writes the enabled and disabled state for launchd
+
+**Accepted.** `fsync` can take seconds and a broken disk for ever. `launchd_state` does it, and the
+answer to the command waits for its result, so `launchctl` can say whether the setting will last.
+
+*Alternatives.* A thread in launchd breaks the rule of one loop without locks. Writing without
+`fsync` loses the setting in a power cut after the command reported success.
+
+### ADR-415 — `launchctl limit` never changes launchd's own limits
+
+**Accepted.** The numbers are kept for the jobs that start later, and `xpcproxy` applies them. A low
+limit of open files or processes on launchd itself would stop process 1 from starting anything,
+and nothing could raise a hard limit again but root's rights in that same process.
+
+### ADR-416 — A user's job takes on its account before any path is opened
+
+**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
+limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
+the files, the directory and the program that the property list names. The kernel then checks every
+path for the user. Opening first would let a user read or create files as root through a link. Soft
+limits set by root would let a user have as many processes as root.
+
+### ADR-417 — One user can take only a part of launchd
+
+**Accepted.** The definitions, Mach names, processes and unfinished set-ups of one uid are counted over
+all its domains and limited (Docs/spec/launchd.md, "What one user can take"). launchd starts processes as
+root, so the kernel's own limits do not stop a user from filling the process table, launchd's
+descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
+refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
+refused, as waiting would not help it.
+
+### ADR-418 — launchd answers only to a send-once right, and says that it does not know the port
+
+**Accepted.** A request whose reply right is a plain send right is destroyed unanswered, before anything
+in it is read. A send-once right comes from whoever receives at the port, and every client of the
+bootstrap protocol and of the control protocol sends one. A send right may name any port at all.
+
+The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks between that flag and
+`MACH64_SEND_MQ_CALL` by whether libdispatch carries activity data in messages, and the second one is a
+promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
+breaks the promise, and process 1 must not end.
+
+*Assumes.* Two things, both of this kernel. xnu honours `MACH64_SEND_ANY` only when it is built for
+macOS (`XNU_TARGET_OS_OSX`): built for another target it takes the flag away and every answer of
+launchd would break the rule it was meant to keep. The kernels here are built for macOS, and each
+boot test that gets an answer from launchd shows it, `Tests/boot/smoke-launchd.sh` first. And no
+client can make a send-once right to an object of the kernel: that takes the receive right, which
+stays in the kernel. A timer's port is the client's own, but this kernel ends a sender that names
+one, or a semaphore, as the port for the answer, inside `mach_msg`: the request never arrives. The
+control test of `Tests/boot/smoke-launchd.sh` holds both to it. So the send-once right of a request
+that does arrive names a message queue.
+
+*Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
+kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.
+
+*Open.* macOS carries that activity data. Before libdispatch here does, every other server that
+answers with `mach_msg` to a port that a client named needs the same rule, or a client can end it:
+libxpc's replies, the MIG servers of libdispatch and `mach_msg_server`, and with them notifyd,
+syslogd, configd, kextd and the window server.
+
+### ADR-419 — launchd keeps no right that it may not send on
+
+**Accepted.** `register` is the only request with a right that launchd keeps and hands out later. The
+send rights of a connection, notification or reply port may not be sent on, and xnu ends who tries.
+launchd asks the kernel first: `task_set_special_port` refuses such a right with `KERN_INVALID_RIGHT`
+before it looks which port is meant, so the call names a port that does not exist and changes nothing.
+Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
+
+*Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
+itself first: that attempt is what ends launchd.

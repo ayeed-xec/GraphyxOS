@@ -21,7 +21,7 @@ static bool define_text(struct fake_platform *f, struct log *log, const char *te
         *error = EINVAL;
         return false;
     }
-    r = definition_from_plist(&f->p, log, plist, def);
+    r = definition_from_plist(&f->p, log, DOMAIN_SYSTEM, plist, def);
     plist_free(&mem, plist);
     *error = r;
     return r == 0;
@@ -266,7 +266,7 @@ static void test_ignored_keys(void)
                     "<key>WorkingDirectory</key><string>relative/dir</string>\n"
                     "<key>StandardOutPath</key><integer>42</integer>\n"
                     "<key>RunAtLoad</key><string>yes</string>\n"
-                    "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n"
+                    "<key>KeepAlive</key><dict><key>Crashed</key><false/></dict>\n"
                     "<key>MachServices</key><dict><key>com.example.svc</key><true/></dict>\n"
                     "<key>WatchPaths</key><array><string>/tmp</string></array>\n"
                     "<key>SoftResourceLimits</key><dict><key>UnknownLimit</key><integer>1</integer>"
@@ -299,7 +299,7 @@ static void test_ignored_keys(void)
         definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "EnvironmentVariables: entry ignored") >= 2);
-    CHECK(fake_log_count_with(&f, "KeepAlive: dictionary conditions are phase 4") == 1);
+    CHECK(fake_log_count_with(&f, "KeepAlive Crashed: phase 4") == 1);
     CHECK(fake_log_count_with(&f, "MachServices: phase 2 key") == 0);
     CHECK(fake_log_count_with(&f, "WatchPaths: phase 4 key") == 1);
     CHECK(fake_log_count_with(&f, "MysteryKey: unknown key") == 1);
@@ -398,7 +398,7 @@ static void test_definition_oom(void)
         f.fail_at = fail;
         f.alloc_calls = 0;
         f.failed_allocs = 0;
-        error = definition_from_plist(&f.p, &log, plist, &def);
+        error = definition_from_plist(&f.p, &log, DOMAIN_SYSTEM, plist, &def);
         if (error == 0) {
             definition_free(&mem, &def);
         }

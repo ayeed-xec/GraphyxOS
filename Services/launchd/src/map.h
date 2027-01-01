@@ -45,6 +45,4 @@ struct map_node *map_any(const struct map *map);
 /* Frees the bucket array and leaves an empty map; nodes belong to the caller. */
 void map_free(struct map *map, const struct alloc *mem);
 
-uint64_t map_hash_string(uint64_t seed, const char *string);
-
 #endif

@@ -248,10 +248,13 @@ jobs:
             Tests/boot/smoke-acpiplatform.sh
             Tests/boot/smoke-apfs.sh
             Tests/boot/smoke-disk.sh
+            APFS_IMAGES=build/apfs-images Tests/boot/smoke-apfs-write.sh
             Tests/boot/smoke-network.sh
             Tests/boot/smoke-display.sh
+            Tests/boot/smoke-windowserver.sh
+            Tests/boot/smoke-windowserver-display.sh
             Tests/boot/smoke-input.sh
-            for smoke in apfs disk network display input launchd; do
+            for smoke in apfs disk network display input launchd windowserver windowserver-display; do
               BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
             done
             Tests/boot/smoke-userland.sh
@@ -263,3 +266,30 @@ jobs:
             Tests/boot/smoke-xnu-arm64.sh
             Tests/boot/smoke-riscv64.sh
           '
+
+      - name: Keep the volumes the kernel wrote for macOS to judge
+        uses: actions/upload-artifact@v4
+        with:
+          name: apfs-images
+          path: build/apfs-images/
+          retention-days: 7
+          if-no-files-found: error
+
+  # Apple's fsck_apfs and mount on what our kernel wrote to APFS (ADR-223).
+  apfs-macos:
+    name: macOS reads what the kernel wrote
+    needs: [boot]
+    if: ${{ !cancelled() && needs.boot.result == 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || '' }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: apfs-images
+          path: build/apfs-images
+
+      - run: bash Tests/boot/apfswrite/macos.sh build/apfs-images build/apfs-macos
