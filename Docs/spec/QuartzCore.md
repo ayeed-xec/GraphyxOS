@@ -568,6 +568,21 @@ Phase 1 needs nothing of Foundation that is not in `main`: no key-value observin
 value for each thread come from pthread; completion timers and archiving come with the
 phases that follow Foundation's.
 
+### What phase 1 leaves out
+
+The classes compile for both targets and have **not run** anywhere yet: this needs a Mac or a
+booted GRAPHYX. The C core under them is what the host suites prove. In phase 1:
+
+- `CGColor` and `CGPath` are kept and given back. Their numbers are not read before CoreGraphics
+  has them, so an animation of a color or along a path times and ends, and shows no steps.
+- An animation of a key that is no property of `CALayer` is kept and timed; its values do not
+  reach `presentationLayer`.
+- `display` calls the delegate's `displayLayer:` and makes no bitmap for `drawInContext:`.
+- Key paths through other objects (`sublayers.name`) need Foundation's key-value coding.
+- Missing: archiving, the functions with `CGAffineTransform`, `cornerCurveExpansionFactor`,
+  scrolling, and the Info.plist keys of claim 20. Commits go nowhere before phase 2.
+- The values of the string constants and the library's versions are not measured (R350).
+
 ## Tests
 
 | What | Suite | Expected values from |

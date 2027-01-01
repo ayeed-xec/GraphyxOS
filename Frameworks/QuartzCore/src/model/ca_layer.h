@@ -141,6 +141,7 @@ bool ca_layer_is_inside(const struct ca_layer *layer, const struct ca_layer *anc
 // The sublayers, back to front: by zPosition, equal ones as they are in the array. False without
 // memory. `out` has room for child_count.
 bool ca_layer_order(const struct ca_layer *layer, struct ca_layer **out);
+bool ca_layer_sort(const struct ca_host *host, struct ca_layer **list, size_t count);
 
 struct ca_rect ca_layer_frame(const struct ca_layer *layer);
 // Sets position and the size of the bounds so that ca_layer_frame gives the rectangle, which it can

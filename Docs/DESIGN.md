@@ -198,8 +198,8 @@ graphyx/
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers and
-│                                 IOKitUser-headers stage their framework headers)
+│                                 (CoreFoundation-headers, Foundation-headers, IOKitUser-headers
+│                                 and QuartzCore-headers stage their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes

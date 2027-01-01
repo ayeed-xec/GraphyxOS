@@ -432,15 +432,19 @@ void ca_layer_destroy(struct ca_layer *layer)
 
 bool ca_layer_order(const struct ca_layer *layer, struct ca_layer **out)
 {
-    size_t n = layer->child_count;
+    if (layer->child_count > 0)
+        memcpy(out, layer->children, layer->child_count * sizeof(*out));
+    return ca_layer_sort(layer->host, out, layer->child_count);
+}
+
+bool ca_layer_sort(const struct ca_host *host, struct ca_layer **out, size_t n)
+{
     bool sorted = true;
-    for (size_t i = 0; i < n; i++) {
-        out[i] = layer->children[i];
-        sorted = sorted && (i == 0 || out[i - 1]->z <= out[i]->z);
-    }
+    for (size_t i = 1; i < n; i++)
+        sorted = sorted && out[i - 1]->z <= out[i]->z;
     if (sorted)
         return true;
-    struct ca_layer **other = resize(layer->host, NULL, 0, n * sizeof(*other));
+    struct ca_layer **other = resize(host, NULL, 0, n * sizeof(*other));
     if (other == NULL)
         return false;
     // Merging keeps equal ones in their order.
@@ -463,7 +467,7 @@ bool ca_layer_order(const struct ca_layer *layer, struct ca_layer **out)
     }
     if (from != out)
         memcpy(out, from, n * sizeof(*out));
-    resize(layer->host, other, n * sizeof(*other), 0);
+    resize(host, other, n * sizeof(*other), 0);
     return true;
 }
 

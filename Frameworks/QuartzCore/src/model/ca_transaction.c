@@ -76,7 +76,11 @@ static enum ca_status push(struct ca_thread *thread)
 
 static struct ca_completion *pop(struct ca_thread *thread)
 {
-    return thread->stack[--thread->depth].completion;
+    struct ca_transaction *t = &thread->stack[--thread->depth];
+    struct ca_completion *group = t->completion;
+    if (t->values != NULL)
+        thread->host->release(thread->host->context, t->values);
+    return group;
 }
 
 static uint32_t explicit_depth(const struct ca_thread *thread)
@@ -372,6 +376,26 @@ const void *ca_completion_block(const struct ca_thread *thread)
     const struct ca_completion *group =
         thread->depth > 0 ? thread->stack[thread->depth - 1].completion : NULL;
     return group != NULL ? group->block : NULL;
+}
+
+enum ca_status ca_set_values(struct ca_thread *thread, const void *object)
+{
+    const struct ca_host *host = thread->host;
+    struct ca_transaction *t = current(thread);
+    if (t == NULL)
+        return CA_NO_MEMORY;
+    const void *old = t->values;
+    if (object != NULL)
+        host->retain(host->context, object);
+    t->values = object;
+    if (old != NULL)
+        host->release(host->context, old);
+    return CA_OK;
+}
+
+const void *ca_values(const struct ca_thread *thread, uint32_t level)
+{
+    return level < thread->depth ? thread->stack[thread->depth - 1 - level].values : NULL;
 }
 
 // Changes.

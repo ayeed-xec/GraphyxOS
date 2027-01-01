@@ -561,7 +561,13 @@ static void transactions(void)
     ca_set_disabled(&main_thread, true);
     ca_set_curve(&main_thread, &CA_CURVE_EASE_IN);
     CHECK(ca_disabled(&main_thread) && ca_curve_set(&main_thread, &curve));
+    struct object *keys = make('v');
+    CHECK(ca_set_values(&main_thread, keys) == CA_OK);
+    CHECK(ca_values(&main_thread, 0) == keys && ca_values(&main_thread, 1) == NULL);
+    CHECK(ca_set_values(&main_thread, keys) == CA_OK && keys->count == 2);
+    let_go(keys);
     ca_commit(&main_thread, 0);
+    CHECK(ca_values(&main_thread, 0) == NULL && ca_values(&main_thread, 9) == NULL);
     CHECK(!ca_disabled(&main_thread) && !ca_curve_set(&main_thread, &curve));
     ca_commit(&main_thread, 0);
     CHECK(noted(""));

@@ -16,6 +16,7 @@ struct ca_transaction {
     double duration;
     struct ca_curve curve;
     struct ca_completion *completion;
+    const void *values; // the host's object for keys of the program's own, kept
 };
 
 // One for each thread that changes layers. Zero it and set the host.
@@ -54,6 +55,9 @@ double ca_duration(const struct ca_thread *thread); // 0.25 unless set
 bool ca_disabled(const struct ca_thread *thread);
 bool ca_curve_set(const struct ca_thread *thread, struct ca_curve *curve);
 const void *ca_completion_block(const struct ca_thread *thread);
+enum ca_status ca_set_values(struct ca_thread *thread, const void *object);
+// Of the innermost transaction at level 0, then of those around it; NULL for one without.
+const void *ca_values(const struct ca_thread *thread, uint32_t level);
 
 // Room to record one more layer: ask before a change, so that what was changed can be recorded.
 enum ca_status ca_reserve(struct ca_thread *thread);

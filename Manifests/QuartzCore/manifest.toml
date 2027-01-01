@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# QuartzCore.framework, Core Animation: a C core in Frameworks/QuartzCore/src/model and the
+# Objective-C classes over it in src/objc. Public headers are in
+# Frameworks/QuartzCore/include/QuartzCore, staged by the QuartzCore-headers component. What is not
+# marked in a public header is hidden. Design: Docs/spec/QuartzCore.md, ADR-960.
+name    = "QuartzCore"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Frameworks/QuartzCore"
+sources               = ["src/**.m", "src/**.c"]
+include_dirs          = ["include", "src"]
+current_version       = "1.11.0"
+compatibility_version = "1.2.0"
+install_name          = "/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore"
+stub                  = "QuartzCore.tbd"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fvisibility=hidden", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-Wno-deprecated-declarations",
+    "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
+    "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",
+]
+ldflags = []
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fvisibility=hidden", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-Wno-deprecated-declarations",
+    "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
+    "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",
+]
+ldflags = []
+
+[deps]
+upward = []
+internal = [
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "Foundation",
+    "Foundation-headers",
+    "QuartzCore-headers",
+    "objc4",
+    "objc4-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]
