@@ -1,22 +1,53 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# CoreGraphics.framework: Quartz 2D (Docs/design/COREGRAPHICS.md). src/api holds the objects and
+# the exported functions; everything else under src is a plain C engine that the host suites
+# (Tests/host/coregraphics_*) build too. The headers are staged by CoreGraphics-headers.
 name    = "CoreGraphics"
 layer   = "frameworks"
 license = "BSD-2-Clause"
-state   = "incomplete"
-kind    = "dylib"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Frameworks/CoreGraphics"
+sources               = ["src/**.c"]
+include_dirs          = ["include", "src"]
+# What macOS 26.5's library states (Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt).
+current_version       = "1965.6.3"
+compatibility_version = "64.0.0"
+install_name          = "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
+stub                  = "CoreGraphics.tbd"
+private_headers       = true
 
-source_root = "Frameworks/CoreGraphics"
-sources = ["src/**.c", "include/**.h"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-deps.internal = ["libSystem"]
+# The same drawing gives the same bytes on both (ADR-899), so products and sums are not fused.
+[flags.x86_64-graphyx]
+cflags = ["-O2", "-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
+ldflags = []
 
-# The Darwin rows land with W2: forge only admits <stddef.h>, <stdbool.h> and the rest
-# of the C headers for a Darwin target once the sysroot ships them, and that is
-# the Libsystem header set (S02). Until then this builds for the host.
-targets = ["host"]
+[flags.arm64-graphyx]
+cflags = ["-O2", "-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
+ldflags = []
 
-[exports]
-headers = ["include/**.h"]
-libs    = ["CoreGraphics.dylib"]
+[deps]
+internal = [
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "CoreGraphics-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreGraphics's blending of spans: the rounded product, colours into bytes,
+# every format, mode and channel order against the formulas with exact rounding,
+# every input of the one-byte formats, and the SIMD loops against the scalar
+# form at all lengths and alignments with guard bytes.
+name = "coregraphics_blend"
+kind = "script"
+run = "bash run.sh"
+expect = "coregraphics_blend: 379 checks, 0 failed"

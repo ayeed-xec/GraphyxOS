@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The speed of CoreGraphics on fixed scenes.
+name = "coregraphics_bench"
+kind = "script"
+run = "bash run.sh"
+expect = "coregraphics_bench: 22 scenes, 0 drew nothing"

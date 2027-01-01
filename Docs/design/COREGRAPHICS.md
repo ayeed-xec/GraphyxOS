@@ -5,7 +5,7 @@
 
 How GRAPHYX builds `CoreGraphics.framework` (S22 to S25, GAP-28). What macOS does is in
 [the spec](../spec/CoreGraphics.md), cited here as "claim n"; the decisions are ADR-890 to
-ADR-905. This is phase 0: no code exists yet. A rule marked **ours** is one that the
+ADR-906. Phase 1 is built. A rule marked **ours** is one that the
 documentation leaves open and no probe has measured; it is what the code does until a
 results file says otherwise.
 
@@ -13,7 +13,9 @@ results file says otherwise.
 
 | Part | State |
 |---|---|
-| `Frameworks/CoreGraphics` | four files of the C prototype of the UI runtime (DESIGN.md 2). They are not CoreGraphics's interface: `CGAffineTransformIdentity` is a function there and `CGImageCreate` takes two numbers. PR 1 moves them to `Docs/design/archive/c-prototype/` beside the rest of that prototype (ADR-890) |
+| `Frameworks/CoreGraphics` | phase 1: the public headers of phases 1 to 9, the engine and `api/`. The four files of the C prototype that were here are in `Docs/design/archive/c-prototype/` (ADR-890) |
+| `CoreGraphics/private/CGRasterPrivate.h` | the rasteriser for QuartzCore (ADR-906) |
+| `Tests/host/corefoundation` | the stand-in for the Core Foundation runtime, for the host tests of every framework (ADR-893) |
 | `CoreFoundation/CFCGTypes.h` | `CGFloat`, `CGPoint`, `CGSize`, `CGRect` (ADR-328) |
 | SkyLight | the window server and its client half, in memory formats of 32 bits a pixel, `0xAARRGGBB` in a little-endian word, premultiplied (`ws_composite.h`) |
 | Probes | `Tests/probes/coregraphics`, R300 to R312 and R318, not yet run |
@@ -110,11 +112,11 @@ beside macOS's own CoreGraphics (ADR-893).
 `api/` makes the engine's structs into Core Foundation objects and is the only place that
 knows `CFRuntimeClass`, `CFData`, `CFString`, `CFURL` and the collections. It is built for the
 two GRAPHYX targets by forge. For the host, a small stand-in for the Core Foundation runtime
-(`Tests/host/coregraphics_api/cf`: retain counts, type registration, `CFData`, constant
-strings) lets the whole public interface of phases 1 to 5 run under sanitizers too. The
-stand-in is test equipment, never shipped, and a function that needs more of Core Foundation
-than it has (dictionaries, URLs) is tested on GRAPHYX instead. CoreText, QuartzCore and AppKit
-have the same need; the coordinating session decides whether one stand-in serves all.
+(`Tests/host/corefoundation`: retain counts, type registration, strings, data, numbers, arrays,
+dictionaries, URLs, on the tree's own Core Foundation headers) lets the whole public interface
+of phases 1 to 5 run under sanitizers too. It is test equipment, never shipped. It is stricter
+than the real runtime: a wrong release, type or index ends the test. Each of its source files
+begins with what differs. CoreText, QuartzCore and AppKit use the same one.
 
 ## Objects
 
@@ -157,14 +159,15 @@ them at most once, with an atomic flag.
 - **Flattening** turns a curve into `n` lines, `n` from the bound on the second difference of
   the control points (Wang's formula), evaluated at equal parameter steps. No recursion, no
   allocation: lines go straight to whoever asked (the rasteriser, the stroker, a new path).
-  The tolerance for drawing is 0.1 device pixel, and at most the state's flatness (**ours**,
-  `fill:circle`).
+  The tolerance for drawing is 0.025 device pixel, and at most the state's flatness (**ours**,
+  `fill:circle`): coverage is then wrong by at most 6 of 255. At 0.1, the first choice, a circle
+  25 pixels in radius lost more than 3 pixels of its area.
 - **Tight box** from the roots of each curve's derivative. **Hit test** by the winding number
   of a ray to the right, curves solved exactly, a point on an edge by the probe's rule
   (`path:contains`; until then as claim 21: minimum edges inside, **ours**).
 - **Stroker.** Works in user space on flattened input, with the tolerance divided by the
-  matrix's largest scale and by the line width's effect, so that the outline is within 0.1
-  device pixel. For each subpath it walks the left side forwards and the right side
+  matrix's largest scale and by the line width's effect, so that the outline is within the
+  same tolerance. For each subpath it walks the left side forwards and the right side
   backwards and emits one closed outline (two for a closed subpath), with joins and caps as
   lines and arcs. An inner join passes through the corner point, so the outline's winding is
   right everywhere. The outline goes to a sink: the rasteriser fills it with the winding rule,
@@ -210,7 +213,7 @@ sample points instead; that path is specified then and not built on a guess.
 
 Without anti-aliasing a pixel is painted when its centre is inside, found from the edge
 crossings of the row through the centres; a centre exactly on an edge is inside when the
-interior is to its right or above (**ours**, `fill:aliased`).
+interior is to its right or below it on the screen (**ours**, `fill:aliased`).
 
 Rectangles that stay rectangles under the matrix do not go through edges: the four coverages
 of the sides are computed directly, by the same arithmetic, and a suite proves the two ways
@@ -330,8 +333,7 @@ STATUS.md with the machine they were measured on.
 
 ## Tests
 
-- **Engine suites** (`Tests/host/coregraphics_geometry`, `_path`, `_raster`, `_blend`,
-  `_color`, `_image`): expected values from the documentation's rules and from the standards
+- **Engine suites** (`Tests/host/coregraphics_path`, `_raster`, `_blend`, `_color`): expected values from the documentation's rules and from the standards
   (a transfer function's value from S3's formula, a blend from S1's), never from the code
   under test.
 - **Reference comparison.** `Tests/host/coregraphics_raster` holds a second rasteriser that
@@ -340,12 +342,14 @@ STATUS.md with the machine they were measured on.
   Random paths, rectangles at every 1/256 position, circles and stars must agree with it to
   the last bit where the method is exact and within 1/255 elsewhere. The blend suite does the
   same against the formulas in doubles.
-- **API suite** (`Tests/host/coregraphics_api`): the public functions against the claims of
-  the spec, one check for each claim, on the host with the stand-in.
+- **Headers** (`Tests/host/coregraphics_headers`): each header alone and all together as C, C++ and
+  Objective-C, layouts, and the declared names against the list of exports.
+- **API suite** (`Tests/host/coregraphics_api`): the program of the boot image against the claims
+  of the spec, wrong calls, threads and a fuzzer, on the host with the stand-in.
 - **Fuzzers** in the suites of every module that reads bytes or takes geometry from outside:
   path building from random calls, the rasteriser with random and extreme coordinates, ICC,
-  and in their phases fonts, PDF and the image files. Each has a seed corpus under
-  `Tests/fixtures/coregraphics`.
+  and in their phases fonts, PDF and the image files. Those that read a file format
+  get a seed corpus under `Tests/fixtures/coregraphics` with their phase.
 - **The built framework** (`Tests/userland/CoreGraphics`): install name, versions, links,
   that every import is satisfied, and that the exports are exactly the list of
   `Docs/spec/CoreGraphics-exports.md` for the phase.

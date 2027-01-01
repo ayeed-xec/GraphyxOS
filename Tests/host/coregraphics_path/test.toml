@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreGraphics's path module: builders by hand, flattening against dense samples, winding and
+# strokes against slow references, dashes by hand, failed allocation and a fuzzer.
+name = "coregraphics_path"
+kind = "script"
+run = "bash run.sh"
+expect = "coregraphics_path: 1959 checks, 0 failed"

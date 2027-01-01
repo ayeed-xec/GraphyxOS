@@ -40,7 +40,7 @@ cc=${CC:-clang}
 cflags=(-std=c11 -O1 -g -Wall -Wextra -Werror)
 includes=(-I"$root/Manifests/libSystem/include"
 	-I"$root/Manifests/CoreFoundation/include"
-	-I"$root/Frameworks/CoreGraphics/include"
+	-I"$root/Docs/design/archive/c-prototype/CoreGraphics-include"
 	-I"$root/Frameworks/CoreText/include"
 	-isystem "$("$cc" -print-resource-dir)/include")
 sysinc=("${includes[@]}" -nostdinc)

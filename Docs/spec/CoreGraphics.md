@@ -9,7 +9,7 @@ that programs link as
 public names, binary interface, object behavior and drawing results.
 
 This document says what macOS does and where each statement comes from. How GRAPHYX builds
-it is in [../design/COREGRAPHICS.md](../design/COREGRAPHICS.md); why, in ADR-890 to ADR-905.
+it is in [../design/COREGRAPHICS.md](../design/COREGRAPHICS.md); why, in ADR-890 to ADR-906.
 The names are listed in [CoreGraphics-exports.md](CoreGraphics-exports.md).
 
 Phase 0 is this text, the design, the ADRs and the probes. It adds no framework code. No
@@ -45,12 +45,13 @@ Apple source that is not published under an open licence, or from the old deskto
 | I1 | `Docs/spec/census/com-apple-iwork-keynote-demand.md`: the 343 names Keynote 14.4 imports from CoreGraphics (the file lists the first 200) |
 | I2 | `Docs/spec/census/com-google-geminimacos-demand.md`: the 322 names the Gemini app imports, 38 of them Swift |
 | I3 | `Docs/spec/census/firefox-seed.md`: what Firefox calls |
+| M1 | `Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`: what the libraries on a Mac with macOS 26.5 say of themselves |
 | O- | none yet: R300 to R312 and R318 are open (`Tests/probes/REQUESTS.md`) |
 
 ## What Apple ships
 
-1. The library's install name is the path above and its framework version is `A`. (D1; the
-   versions in `LC_ID_DYLIB` are pending-probe `coregraphics/library:library`)
+1. The library's install name is the path above and its framework version is `A`. (D1) Its
+   current version is 1965.6.3 and its compatibility version 64.0.0. (M1)
 2. CoreGraphics holds two things under one name. The first is Quartz 2D: geometry, colour,
    paths, images, contexts, PDF and fonts. The second is "Quartz Display Services" and "Quartz
    Event Services": displays, windows and events, which talk to the window server. (D1)
@@ -58,8 +59,10 @@ Apple source that is not published under an open licence, or from the old deskto
    `coregraphics/library:owner`. Our window server's client half is SkyLight (ADR-400), so the
    question decides only whether those names are functions of CoreGraphics that call SkyLight
    or names that CoreGraphics passes on.
-4. What CoreGraphics links and re-exports is pending-probe `coregraphics/library:link` and
-   `dependency`.
+4. CoreGraphics re-exports no library. It links 25: SkyLight upward, and among the others
+   CoreFoundation, Foundation, libobjc, libSystem, Accelerate, IOSurface, CFNetwork, Security,
+   CoreServices, libicucore, libxml2, libz, libc++, `FontServices.framework/libFontParser.dylib`
+   and Swift's libraries. (M1)
 5. `CGImageSource` and `CGImageDestination` are ImageIO's, a framework of its own (D5).
    CoreGraphics itself has only `CGImageCreateWithPNGDataProvider` and
    `CGImageCreateWithJPEGDataProvider` for files (D1). Which library decodes for them is
@@ -100,6 +103,13 @@ declarations; a function is exported only from the phase that implements it (ADR
 | `CGWindow.h`, `CGWindowLevel.h`, `CGSession.h` | windows, levels, the session | 11 |
 | `CGEvent.h`, `CGEventSource.h`, `CGEventTypes.h`, `CGRemoteOperation.h` | events | 11 |
 | `CoreGraphics.h` | includes the others | 1 |
+
+The numbers of enumerators are pending-probe `coregraphics/types:enum`. Apple's current pages name
+them and mostly do not print their values; those in our headers follow the older public reference as
+remembered, and none is settled before that probe has run. It asks for all but two,
+`kCGEncodingFontSpecific` and `kCGEncodingMacRoman`. Enumerators whose value was not even
+remembered are left out of the headers, and so are the layouts of `CGContentToneMappingInfo` and
+`CGBitmapParameters`.
 
 The header set of the 26.5 SDK is pending-probe `coregraphics/library:header`; a header found
 there and missing here is added to this table before it is written.

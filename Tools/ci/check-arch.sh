@@ -185,7 +185,7 @@ resource_include() {
 
 seam=(-I"$root/Manifests/libSystem/include"
     -I"$root/Manifests/CoreFoundation/include"
-    -I"$root/Frameworks/CoreGraphics/include"
+    -I"$root/Docs/design/archive/c-prototype/CoreGraphics-include"
     -I"$root/Frameworks/CoreText/include")
 # -fno-stack-protector: the stack protector is a build option (forge turns it on
 # for a shipped image), not something a source asks for, and the host's clang

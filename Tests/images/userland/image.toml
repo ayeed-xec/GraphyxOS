@@ -58,6 +58,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/commands"   = "test-commands"
 "/bin/commoncrypto" = "test-commoncrypto"
 "/bin/corefoundation" = "test-corefoundation"
+"/bin/coregraphics" = "test-coregraphics"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
 "/bin/foundation-cf" = "test-foundation-cf"
@@ -89,6 +90,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics" = "Versions/Current/CoreGraphics"
+"/System/Library/Frameworks/CoreGraphics.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
 

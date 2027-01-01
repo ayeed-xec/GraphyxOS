@@ -10920,13 +10920,22 @@ beside Quartz 2D. Here Quartz 2D is CoreGraphics proper and needs CoreFoundation
 only. The window functions are a thin part of CoreGraphics (`src/window`) that calls SkyLight's
 client half; SkyLight never calls CoreGraphics. Image files are ImageIO's (ADR-904).
 
-*Why.* The window server must not load a rasteriser, a PDF reader and a font parser in order to
-move a window, and a program that only draws into memory must not need a window server. One
+*Why.* The window server must not load a PDF reader, a font parser and colour conversion in order
+to move a window, and a program that only draws into memory must not need a window server. One
 direction of linking keeps both true.
 
 *Open.* `coregraphics/library:owner` and `link` (R300) say which library holds the window
 functions on macOS and how the two link. If CoreGraphics passes SkyLight's functions on, so do we,
 under the same names.
+
+*Amended (2027-01-01).* The reason named the rasteriser too. QuartzCore's render core will draw
+shapes inside WindowServer, so the rasteriser is a static library that the server links without
+the framework (ADR-906). The rest stands.
+
+*Measured since.* On macOS 26.5 CoreGraphics links SkyLight upward, with compatibility version
+64.0.0, and passes no library on
+(`Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`). The direction is the one chosen
+here. Which of the two holds the code of the window functions is still open.
 
 ### ADR-892 — Apple's names outside, plain names inside, Core Foundation objects
 
@@ -10945,8 +10954,9 @@ every program.
 **Accepted (2027-01-01).** Everything under `Frameworks/CoreGraphics/src` except `api/` and
 `window/` is C11 with `<math.h>` and no other header, as SkyLight's logic is (ADR-400). It is
 built, run under sanitizers, fuzzed and benchmarked on any host. `api/` alone uses CoreFoundation.
-A stand-in for the Core Foundation runtime, kept with the tests, lets the public interface run on
-the host as well; what it cannot run is tested on GRAPHYX.
+A stand-in for the Core Foundation runtime lets the public interface run on the host as well; what
+it cannot run is tested on GRAPHYX. It is one for all frameworks, in `Tests/host/corefoundation`,
+uses the tree's own Core Foundation headers, and has a suite of its own.
 
 *Alternatives.* (a) Building the adopted CoreFoundation for the Linux host: it needs ICU,
 libdispatch and a blocks runtime there, and a second build of it to keep alive. Right if several
@@ -11095,8 +11105,7 @@ own lets CoreText use it without CoreGraphics's objects.
 
 ### ADR-904 — ImageIO is a framework of its own, built with CoreGraphics's work
 
-**Proposed (2027-01-01); accepted when the coordinating session confirms who builds it.**
-`Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
+**Accepted (2027-01-01).** `Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
 phase 6 of the CoreGraphics work. CoreGraphics's `CGImageCreateWithPNGDataProvider` and
 `CGImageCreateWithJPEGDataProvider` reach it by an upward link (as ADR-327). Whether a codec is
 written here or adopted under a permissive licence is decided, with a VENDORS entry, in that
@@ -11108,6 +11117,44 @@ phase.
 kind that records drawing calls with their state, and can be replayed into any other context.
 QuartzCore uses it to keep a layer's contents without pixels. The interface is a private header
 of CoreGraphics, agreed before phase 9.
+
+### ADR-906 — QuartzCore draws shapes with CoreGraphics's rasteriser, through a private header
+
+**Accepted (2027-01-01).** `CoreGraphics/private/CGRasterPrivate.h` gives four functions: make and
+destroy a rasteriser, and fill or stroke a `CGPath` with it. The caller gets the coverage of each
+row as spans and colours them itself. The functions are exported and listed in
+`Docs/spec/CoreGraphics-exports.md`; the header is installed in `PrivateHeaders`.
+
+Underneath is the engine, which takes plain path elements and six numbers and knows no
+CoreFoundation. `CoreGraphics-raster` builds it as a static library (`src/path`, `src/raster`) for
+WindowServer.
+
+- A shape is reported whole or not at all: memory that is missing and more than 2^24 lines are
+  errors that come before the first span.
+- A caller that must not wait for a long shape asks for a few rows at a time through the clip box.
+  The parts are exactly the whole. The path is flattened again for each. Measured over 1024 rows
+  (Xeon at 2.30 GHz, clang -O2), whole and in parts of 64 rows: a circle of radius 400 0.06 and
+  0.09 ms, 10000 lines 1.6 and 2.9 ms, 1000 curves 2.0 and 8.2 ms. Parts of 16 rows cost up to 14
+  times the whole. That is too much for the server; see "Later" below.
+- The factors of a pixel are taken in one order, each product rounded: the paint's alpha is in its
+  colour; a pixel takes coverage times clip; a layer's opacity is a last factor of its own.
+
+*Why.* A shape layer must have the same edges as the same path in a bitmap context, and one
+rasteriser is proved, fuzzed and made fast once. Spans, and not a mask, because most of a shape is
+solid and QuartzCore can then fill rows without reading coverage.
+
+*Alternatives.* (a) Drawing into an alpha-only bitmap context: public functions only, but a mask of
+the whole box for each shape. (b) A second copy of the engine in QuartzCore: two that can differ.
+
+*Later.* Before WindowServer draws shapes itself (QuartzCore's phase 6), the engine gets a second
+way in: flatten once into an object that the caller owns and may keep while path and matrix stay
+the same, then sweep any range of rows, in any order, with exactly the spans of the whole. The
+caller gives a limit on lines for each call; over it nothing is drawn. Flattening is bounded work,
+by that limit or by stopping and going on.
+
+*Limit.* These names are ours. No program from macOS looks them up, and they may change with both
+users in one commit.
+
 ### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
 
 **Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.

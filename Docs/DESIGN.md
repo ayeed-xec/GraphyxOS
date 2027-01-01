@@ -197,8 +197,10 @@ graphyx/
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers and
-│                                 IOKitUser-headers stage their framework headers)
+│                                 (CoreFoundation-headers, CoreGraphics-headers,
+│                                 Foundation-headers and IOKitUser-headers stage
+│                                 their framework headers; CoreGraphics-raster is
+│                                 CoreGraphics's rasteriser as a static library)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes

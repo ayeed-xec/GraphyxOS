@@ -1344,11 +1344,15 @@ ADR-656, ADR-657). The service and IOSurface are next. AppKit is designed
 QuartzCore (Core Animation) is designed and
 not written: `Docs/spec/QuartzCore.md` has the census, the behavior, the design and its phases
 (ADR-960 to ADR-967), and probes R350 to R357 wait for a Mac.
-CoreGraphics is designed and not
-written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
-phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
-have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
-`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890).
+CoreGraphics has phase 1 of 12 (`Docs/spec/CoreGraphics.md`, `Docs/design/COREGRAPHICS.md`, ADR-890
+to ADR-906): the public headers of phases 1 to 9, geometry, colours, paths, data providers, images
+in memory, bitmap contexts with fills, strokes, clips and the state stack, 276 exported names of
+807. Host suites: `Tests/host/coregraphics_*`, with a stand-in for the Core Foundation runtime
+(`Tests/host/corefoundation`). First speeds (`Tests/host/coregraphics_bench`, 1024 by 1024 BGRA,
+Xeon at 2.30 GHz, a shared virtual machine): an opaque full rectangle 0.14 ms, a half transparent
+one 0.18 ms, 2000 circles of radius 4 in 3.5 ms, 2000 lines of width 1 in 7.3 ms. No macOS number
+is there to compare with: its probes (R300 to R312, R318) have not run on a Mac, and every rule the
+design marks as ours waits for them.
 CoreText is designed and not coded
 (`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
 the font registry and the fonts we ship are set out there with their phases; its ten Mac probes

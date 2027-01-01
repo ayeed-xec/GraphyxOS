@@ -13,7 +13,7 @@ Where the list comes from: Apple's public documentation of Core Graphics (D1 of
 declares, and the differences from the SDK's stub; its result replaces this list, and a name
 found there and missing here is a gap to close, not a name to drop.
 
-803 names: 274 in phase 1, 22 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 76 in
+803 names of macOS: 272 in phase 1, 22 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 78 in
 phase 6, 55 in phase 7, 145 in phase 8, 9 in phase 10 and 196 in phase 11. Functions that
 the headers define inline (`CGPointMake`, `CGSizeMake`, `CGVectorMake`, `CGRectMake`) are not
 exports and are not listed.
@@ -110,8 +110,7 @@ Data: `kCGColorSpaceGenericGray`, `kCGColorSpaceGenericRGB`, `kCGColorSpaceGener
 ### `CGColor.h` — phase 1
 
 Functions: `CGColorGetTypeID` (GK), `CGColorRetain` (K), `CGColorRelease` (GK), `CGColorCreate`
-(GK), `CGColorCreateGenericGray` (GK), `CGColorCreateGenericRGB` (GK),
-`CGColorCreateGenericGrayGamma2_2`, `CGColorCreateSRGB` (G), `CGColorGetConstantColor` (K),
+(GK), `CGColorCreateGenericGrayGamma2_2`, `CGColorCreateSRGB` (G), `CGColorGetConstantColor` (K),
 `CGColorCreateCopy` (K), `CGColorCreateCopyWithAlpha` (GK),
 `CGColorCreateCopyByMatchingToColorSpace` (K), `CGColorEqualToColor` (GK),
 `CGColorGetNumberOfComponents` (GK), `CGColorGetComponents` (GK), `CGColorGetAlpha` (GK),
@@ -127,8 +126,11 @@ Functions: `CGColorCreateWithPattern` (K), `CGColorGetPattern` (K).
 
 ### `CGColor.h` — phase 6
 
-Functions: `CGColorCreateGenericCMYK`, `CGColorCreateWithContentHeadroom`,
-`CGColorGetContentHeadroom`.
+Functions: `CGColorCreateGenericCMYK`, `CGColorCreateGenericGray` (GK), `CGColorCreateGenericRGB`
+(GK), `CGColorCreateWithContentHeadroom`, `CGColorGetContentHeadroom`.
+
+The three `Generic` functions make colours in the generic colour spaces, which are defined by
+profiles and come with the other spaces of phase 6.
 
 
 ### `CGColorConversionInfo.h` — phase 6
@@ -251,6 +253,12 @@ Functions: `CGContextGetTypeID`, `CGContextRetain` (K), `CGContextRelease` (GK),
 `CGContextConvertSizeToUserSpace` (K), `CGContextConvertRectToDeviceSpace` (K),
 `CGContextConvertRectToUserSpace` (K), `CGContextFlush` (K), `CGContextSynchronize`.
 
+
+### `CGRasterPrivate.h` — phase 1
+
+Ours, for QuartzCore (ADR-906); macOS does not have them. 4 names.
+
+`CGRasterCreate`, `CGRasterDestroy`, `CGRasterFillPath`, `CGRasterStrokePath`
 
 ### `CGContext.h` — phase 2
 

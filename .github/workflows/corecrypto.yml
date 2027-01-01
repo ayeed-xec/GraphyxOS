@@ -72,6 +72,13 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -124,6 +131,13 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
@@ -183,8 +197,9 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            # The window server's suites build with gcc-14 beside clang by
-            # themselves, in the clang jobs. The kernel is built with clang alone.
+            # The suites of the window server and of CoreGraphics build with gcc-14
+            # beside clang by themselves, in the clang jobs. The kernel is built
+            # with clang alone.
             skip: >-
               libcc_kext_kernel_vectors
               skylight_client skylight_composite skylight_displays skylight_hid
@@ -192,6 +207,9 @@ jobs:
               skylight_pacer skylight_region skylight_router skylight_scene
               skylight_server skylight_shadow skylight_swap skylight_transport
               skylight_wire
+              corefoundation_standin coregraphics_api coregraphics_bench
+              coregraphics_blend coregraphics_color coregraphics_headers
+              coregraphics_path coregraphics_raster
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang
