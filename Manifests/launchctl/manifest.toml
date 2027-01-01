@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /bin/launchctl: the client of launchd (Docs/spec/launchd.md, "Domains and
+# launchctl"). It is ours, from the public manual page. No set-user-ID bit and no
+# entitlement: launchd decides by who runs it.
+name    = "launchctl"
+layer   = "commands"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "executable"
+source_root = "Commands/launchctl"
+sources = [
+    "src/commands.c",
+    "src/errors.c",
+    "src/files.c",
+    "src/load.c",
+    "src/main.c",
+    "src/output.c",
+    "src/parse.c",
+    "src/print.c",
+    "src/request.c",
+    "src/transport.c",
+    "src/value.c",
+    "src/xpc_values.c",
+]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# launchd and launchctl read and write targets with the same code. forge compiles
+# target.c because a step makes it.
+[[generate]]
+outputs = ["target.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/launchd/src/target.c", "$out"]
+
+[[generate]]
+outputs = ["target.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/launchd/src/target.h", "$out"]
+
+[[generate]]
+outputs = ["control_wire.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/launchd/src/control_wire.h", "$out"]
+
+[[generate]]
+outputs = ["alloc.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/launchd/src/alloc.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fblocks"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fblocks"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libxpc-headers",
+    "libxpc",
+    "libSystem",
+]

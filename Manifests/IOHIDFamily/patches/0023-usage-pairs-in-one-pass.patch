@@ -1,0 +1,162 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: every collection was compared with all pairs found before it, by the device and again by the
+#      driver of its events. A descriptor of 64 KB kept a processor busy for more than ten seconds.
+#      A table of the pairs seen makes it one pass in both.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1641,10 +1641,14 @@
+     IOHIDElementPrivate *   element     = NULL;
+     OSArray *               functions   = NULL;
+     OSDictionary *          pair        = NULL;
++    IOHIDUsagePairSet       seen;
+ 
+     if ( !elements || elements->getCount() <= start )
+         return NULL;
+ 
++    if ( !seen.init(elements->getCount()) )
++        return NULL;
++
+     functions = OSArray::withCapacity(2);
+     if ( !functions )
+         return NULL;
+@@ -1657,23 +1661,11 @@
+             ((element->getCollectionType() == kIOHIDElementCollectionTypeApplication) ||
+              (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)))
+         {
+-            pair = CreateDeviceUsagePairFromElement(element);
+-
+-            UInt32     pairCount = functions->getCount();
+-            bool     found = false;
+-            for(unsigned j=0; j<pairCount; j++)
+-            {
+-                OSDictionary *tempPair = (OSDictionary *)functions->getObject(j);
+-                found = tempPair->isEqualTo(pair);
+-                if (found)
+-                    break;
++            if (!seen.add(element->getUsagePage(), element->getUsage())) {
++                continue;
+             }
+-
+-            if (!found)
+-            {
+-                functions->setObject(functions->getCount(), pair);
+-            }
+-
++            pair = CreateDeviceUsagePairFromElement(element);
++            functions->setObject(functions->getCount(), pair);
+             pair->release();
+         }
+     }
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -649,6 +649,8 @@
+     bool                doNotDisturbSupported = false;
+     IOHIDElement *      keyboardLayoutElement = nullptr;
+     IOHIDReportType     reportType;
++    IOHIDUsagePairSet   seen;
++    bool                canList             = false;
+     
+     switch ( bootProtocol )
+     {
+@@ -663,6 +665,7 @@
+     if ( elementArray )
+     {
+         count = elementArray->getCount();
++        canList = seen.init(count);
+ 
+         for ( index = 0; index < count; index++ )
+         {
+@@ -790,9 +793,10 @@
+             }
+ 
+             // Cache device functions
+-            if ((element->getType() == kIOHIDElementTypeCollection) &&
++            if (canList && (element->getType() == kIOHIDElementTypeCollection) &&
+                 ((element->getCollectionType() == kIOHIDElementCollectionTypeApplication) ||
+-                (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)))
++                (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)) &&
++                seen.add(usagePage, usage))
+             {
+                 OSNumber * usagePageRef, * usageRef;
+                 OSDictionary * pairRef;
+@@ -806,20 +810,7 @@
+                 pairRef->setObject(kIOHIDDeviceUsageKey, usageRef);
+                 pairRef->setObject(kIOHIDDeviceUsagePageKey, usagePageRef);
+ 
+-                UInt32 	pairCount = functions->getCount();
+-                bool 	found = false;
+-                for(unsigned i=0; i<pairCount; i++)
+-                {
+-                    OSDictionary *tempPair = (OSDictionary *)functions->getObject(i);
+-
+-                    if ( false != (found = tempPair->isEqualTo(pairRef)) )
+-                        break;
+-                }
+-
+-                if (!found)
+-                {
+-                    functions->setObject(functions->getCount(), pairRef);
+-                }
++                functions->setObject(functions->getCount(), pairRef);
+ 
+                 pairRef->release();
+                 usageRef->release();
+--- a/IOHIDFamily/IOHIDFamilyPrivate.h
++++ b/IOHIDFamily/IOHIDFamilyPrivate.h
+@@ -30,6 +30,55 @@
+ 
+ #include <pexpert/pexpert.h>
+ 
++#ifdef KERNEL
++// The pairs of usage page and usage that a loop has seen. Open addressing, at most half full.
++class IOHIDUsagePairSet
++{
++    struct Slot {
++        uint32_t page;
++        uint32_t usage;
++        bool     used;
++    };
++    Slot *   _slots = NULL;
++    uint32_t _count = 16;
++
++public:
++    ~IOHIDUsagePairSet()
++    {
++        IOSafeDeleteNULL(_slots, Slot, _count);
++    }
++
++    // Room for this many pairs.
++    bool init(uint32_t pairs)
++    {
++        while (_count / 2 < pairs) {
++            if (_count > UINT32_MAX / 2) {
++                return false;
++            }
++            _count *= 2;
++        }
++        _slots = IONewZero(Slot, _count);
++        return _slots != NULL;
++    }
++
++    // Whether the pair is new.
++    bool add(uint32_t page, uint32_t usage)
++    {
++        uint64_t key  = ((uint64_t)page << 32 | usage) * 0x9e3779b97f4a7c15ULL;
++        uint32_t slot = (uint32_t)(key >> 32) & (_count - 1);
++
++        while (_slots[slot].used) {
++            if (_slots[slot].page == page && _slots[slot].usage == usage) {
++                return false;
++            }
++            slot = (slot + 1) & (_count - 1);
++        }
++        _slots[slot] = { page, usage, true };
++        return true;
++    }
++};
++#endif
++
+ __BEGIN_DECLS
+ 
+ #ifdef KERNEL

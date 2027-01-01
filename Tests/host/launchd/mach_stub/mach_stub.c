@@ -36,7 +36,7 @@ NDR_record_t NDR_record = {0};
 
 #define MK_MAX_PORTS 128
 #define MK_MAX_ENTRIES 1024
-#define MK_MAX_MSG_BYTES (512u * 1024u)
+#define MK_MAX_MSG_BYTES (4096u * 1024u)
 #define MK_MAX_DESCRIPTORS 16u
 #define MK_QLIMIT 5 /* MACH_PORT_QLIMIT_DEFAULT */
 
@@ -53,6 +53,7 @@ struct mk_port {
     int used;
     int id;
     int is_client;
+    enum mk_kind kind;
     int receive; /* a receive right exists */
     int dead;
     int pd_armed;
@@ -90,6 +91,9 @@ static int service_seq;
 static uid_t client_euid = 501;
 static pid_t client_pid = 4242;
 static int failing_watches;
+static int guards;
+static int kernel_calls;
+static bool allowed_any; /* for the send under way */
 
 static struct mk_entry *tab_name(struct mk_entry *tab, uint32_t name);
 static struct mk_entry *tab_port(struct mk_entry *tab, int port);
@@ -232,10 +236,15 @@ static void msg_destroy_rights(struct mk_msg *m)
             if (d->type == MACH_MSG_PORT_DESCRIPTOR) {
                 destroy_right(lents, d->name, d->disposition);
             }
+            else if (d->type == MACH_MSG_OOL_DESCRIPTOR) {
+                free(((mach_msg_ool_descriptor_t *)(void *)d)->address);
+            }
         }
     }
     destroy_right(lents, head->msgh_remote_port, MACH_MSGH_BITS_REMOTE(head->msgh_bits));
 }
+
+static int ool_leaks;
 
 static void enqueue(int port, unsigned char *bytes, size_t size, int kernel, uid_t euid, pid_t pid)
 {
@@ -792,10 +801,16 @@ kern_return_t mach_port_get_attributes(mach_port_t task, mach_port_name_t name, 
 
 kern_return_t task_set_special_port(mach_port_t task, int which, mach_port_name_t port)
 {
+    const struct mk_entry *e = tab_name(lents, port);
+
     (void)task;
-    (void)which;
-    (void)port;
-    return KERN_SUCCESS;
+    if (port != MACH_PORT_NULL && e == NULL) {
+        return MACH_SEND_INVALID_RIGHT;
+    }
+    if (e != NULL && !ports[e->port].dead && ports[e->port].kind == MK_IMMOVABLE) {
+        return KERN_INVALID_RIGHT;
+    }
+    return which == TASK_BOOTSTRAP_PORT ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
 }
 
 kern_return_t task_get_special_port(mach_port_t task, int which, mach_port_t *port)
@@ -864,13 +879,21 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         }
         descs = (mach_msg_port_descriptor_t *)(void *)(body + 1);
         for (int i = 0; i < n; i++) {
-            struct mk_entry *de = tab_name(lents, descs[i].name);
+            struct mk_entry *de;
 
+            if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR) {
+                continue;
+            }
+            de = tab_name(lents, descs[i].name);
             if (de == NULL) {
                 return MACH_SEND_INVALID_DEST;
             }
             if (ports[de->port].dead) {
                 return MACH_SEND_INVALID_DEST;
+            }
+            if (ports[de->port].kind == MK_IMMOVABLE) {
+                guards++;
+                return MACH_SEND_INVALID_RIGHT;
             }
             switch (descs[i].disposition) {
             case MACH_MSG_TYPE_MOVE_SEND:
@@ -937,9 +960,35 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         }
     }
     for (int i = 0; i < n; i++) {
-        struct mk_entry *de = tab_name(lents, descs[i].name);
-        int port = de->port;
-        struct mk_entry *ce = tab_get(cents, &next_cname, port, 0);
+        struct mk_entry *de;
+        struct mk_entry *ce;
+
+        if (descs[i].type == MACH_MSG_OOL_DESCRIPTOR) {
+            /* The receiver has a copy of its own, and frees it. */
+            mach_msg_ool_descriptor_t *ool = (mach_msg_ool_descriptor_t *)(void *)&descs[i];
+            void *copy = malloc(ool->size);
+            size_t page = (size_t)getpagesize();
+            size_t rest = (page - ool->size % page) % page;
+
+            /* The real one gets the whole pages, so nothing else may be in them. */
+            if ((uintptr_t)ool->address % page != 0) {
+                ool_leaks++;
+            }
+            else {
+                for (size_t at = 0; at < rest; at++) {
+                    ool_leaks += ((const unsigned char *)ool->address)[ool->size + at] != 0;
+                }
+            }
+
+            if (copy == NULL) {
+                abort();
+            }
+            memcpy(copy, ool->address, ool->size);
+            ool->address = copy;
+            continue;
+        }
+        de = tab_name(lents, descs[i].name);
+        ce = tab_get(cents, &next_cname, de->port, 0);
 
         switch (descs[i].disposition) {
         case MACH_MSG_TYPE_MOVE_SEND:
@@ -973,6 +1022,40 @@ static mach_msg_return_t launchd_send(mach_msg_header_t *msg, mach_msg_size_t si
         prune(lents, de);
     }
     return MACH_MSG_SUCCESS;
+}
+
+mach_msg_return_t mach_msg2(void *data, mach_msg_option64_t option, mach_msg_header_t header,
+                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
+                            mach_port_t receive_name, uint64_t timeout, uint32_t priority)
+{
+    mach_msg_header_t *msg = data;
+    const mach_msg_option64_t any = option & MACH64_SEND_ANY;
+    struct mk_entry *e;
+
+    (void)header;
+    (void)priority;
+    if ((option & MACH64_SEND_MSG) != 0 && any == 0) {
+        /* ipc_validate_kmsg_dest_from_user, for a sender that is a platform program */
+        e = tab_name(lents, msg->msgh_remote_port);
+        if (e != NULL &&
+            (ports[e->port].kind == MK_KERNEL_OBJECT || ports[e->port].kind == MK_TIMER)) {
+            guards++;
+            return MACH_SEND_INVALID_OPTIONS;
+        }
+    }
+    allowed_any = any != 0;
+    return mach_msg(msg, (mach_msg_option_t)(option & 0xffffffffu), send_size, receive_limit,
+                    receive_name, (mach_msg_timeout_t)timeout, MACH_PORT_NULL);
+}
+
+int mk_guards(void)
+{
+    return guards;
+}
+
+int mk_kernel_calls(void)
+{
+    return kernel_calls;
 }
 
 mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
@@ -1056,6 +1139,13 @@ mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
         if (ports[dest_port].dead) {
             return MACH_SEND_INVALID_DEST;
         }
+        if (ports[dest_port].kind != MK_QUEUE && !allowed_any) {
+            guards++; /* the flag that libsyscall takes with a whole libdispatch */
+            return MACH_SEND_INVALID_OPTIONS;
+        }
+        if (ports[dest_port].kind == MK_KERNEL_OBJECT) {
+            kernel_calls++;
+        }
         mr = launchd_send(msg, send_size);
         if (mr != MACH_MSG_SUCCESS) {
             return mr;
@@ -1120,6 +1210,9 @@ void mk_reset(void)
     next_port_id = 1;
     service_seq = 0;
     failing_watches = 0;
+    guards = 0;
+    kernel_calls = 0;
+    allowed_any = false;
     client_euid = 501;
     client_pid = 4242;
 }
@@ -1134,6 +1227,11 @@ static int tab_rights(struct mk_entry *tab)
         }
     }
     return n;
+}
+
+int mk_ool_leaks(void)
+{
+    return ool_leaks;
 }
 
 int mk_launchd_right_count(void)
@@ -1205,6 +1303,11 @@ mach_port_name_t mk_client_send_right_for_launchd_name(mach_port_name_t launchd_
 
 mach_port_name_t mk_client_reply_port(void)
 {
+    return mk_client_port(MK_QUEUE);
+}
+
+mach_port_name_t mk_client_port(enum mk_kind kind)
+{
     int idx = -1;
     struct mk_entry *ce;
 
@@ -1221,6 +1324,7 @@ mach_port_name_t mk_client_reply_port(void)
     ports[idx].used = 1;
     ports[idx].id = next_port_id++;
     ports[idx].is_client = 1;
+    ports[idx].kind = kind;
     ports[idx].receive = 1;
     ports[idx].pd_notify = -1;
     ports[idx].dn_notify = -1;
@@ -1404,7 +1508,8 @@ mach_msg_return_t mk_client_send(mach_port_name_t dest_client_send,
             return MACH_SEND_INVALID_REPLY;
         }
         de = tab_get(lents, &next_lname, re->port, 0);
-        if (MACH_MSGH_BITS_LOCAL(src->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND) {
+        if (MACH_MSGH_BITS_LOCAL(src->msgh_bits) == MACH_MSG_TYPE_MAKE_SEND ||
+            MACH_MSGH_BITS_LOCAL(src->msgh_bits) == MACH_MSG_TYPE_COPY_SEND) {
             de->send++;
             reply_disp = MACH_MSG_TYPE_MOVE_SEND;
         }

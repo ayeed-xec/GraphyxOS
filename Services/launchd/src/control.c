@@ -1,0 +1,1138 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The control requests (control.h). Every request goes the same way: the bytes
+ * are checked, then version, op and target are read, then access_check says yes
+ * or no, and only then is anything looked up. Who asks comes from the audit
+ * token, never from the message.
+ *
+ * A reply right is used in two places only: respond(), when the handler has
+ * returned, and waiting_done(), when a record took the right along. Answers of a
+ * few fields, which includes every error, are made in a buffer on the stack: a
+ * change that was made is never reported as failed for want of memory, and a
+ * client hears ENOMEM instead of nothing.
+ */
+
+#include "control.h"
+
+#include "access.h"
+#include "control_wire.h"
+#include "endpoint.h"
+#include "manage.h"
+#include "platform.h"
+
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CONTROL_VERSION 1u
+#define WAITING_MAX 256u
+#define WAITING_USER_MAX 16u
+/* Users together leave some, so that root can always end what they do. */
+#define WAITING_ROOT 32u
+#define OP_NAME_MAX 32
+#define SIGNAL_MAX 31
+/* What a list leaves for the fields after it, "truncated" among them. */
+#define REPLY_ROOM 4096u
+/* A handler's result: a waiter has the reply right now. */
+#define ANSWERED_LATER (-1)
+
+struct control {
+    struct runtime *rt;
+    struct waiting *waiting;
+    size_t nwaiting;
+};
+
+/*
+ * A request whose answer waits for a service or for the disk. It names neither
+ * service nor domain: whoever calls done says all that the answer needs. After
+ * control_destroy it has no control and no reply right, and lives on until then,
+ * because manage.c and overrides.c still have it in their lists.
+ */
+struct waiting {
+    struct waiting *next;
+    struct waiting **link;
+    struct control *control;
+    struct alloc mem;
+    control_reply_t reply;
+    uint64_t message_id;
+    uid_t uid;
+    enum operation op;
+    union {
+        struct service_waiter service;
+        struct override_waiter override;
+    } on;
+};
+
+/* Memory for a writer whose answer is known to be small. */
+struct small {
+    unsigned char bytes[1024];
+};
+
+enum target_rule {
+    TARGET_NONE,    /* about launchd itself: "system" or nothing */
+    TARGET_DOMAIN,  /* a domain, named */
+    TARGET_SERVICE, /* a service, named */
+    TARGET_ANY,     /* either, named */
+    TARGET_SHORT,   /* a domain, or nothing for that of the port */
+    TARGET_LABEL,   /* as TARGET_SHORT, and "label" */
+    TARGET_LIST,    /* as TARGET_SHORT, and "label" if there is one */
+};
+
+struct request {
+    struct control *control;
+    struct runtime *rt;
+    const struct control_request *in;
+    struct control_view view;
+    enum operation op;
+    struct target target;
+    enum access access;
+    const char *reason; /* of an error; NULL when there is no more to say */
+    struct control_writer out;
+};
+
+struct operation_entry {
+    const char *name;
+    enum operation op;
+    enum target_rule rule;
+    bool large; /* the answer has no small bound, so it needs memory */
+    int (*run)(struct request *r);
+};
+
+/* ---- answers ---- */
+
+static void *small_alloc(void *ctx, size_t size)
+{
+    struct small *small = ctx;
+
+    return size <= sizeof(small->bytes) ? small->bytes : NULL;
+}
+
+/* The writer has one block, so to move it is to leave it where it is. */
+static void *small_realloc(void *ctx, void *bytes, size_t size)
+{
+    (void)bytes;
+    return small_alloc(ctx, size);
+}
+
+static void small_free(void *ctx, void *bytes)
+{
+    (void)ctx;
+    (void)bytes;
+}
+
+static struct alloc small_memory(struct small *small)
+{
+    struct alloc mem = {small, small_alloc, small_realloc, small_free};
+
+    return mem;
+}
+
+static void begin(struct control_writer *w, const struct alloc *mem, int error)
+{
+    control_writer_init(w, mem);
+    control_put_uint64(w, "version", CONTROL_VERSION);
+    control_put_int64(w, "error", error);
+}
+
+/* Finishes the writer and sends what it has. An error is returned, and nothing sent. */
+static int send(const struct platform *platform, control_reply_t reply, uint64_t message_id,
+                struct control_writer *w)
+{
+    struct alloc mem = w->mem;
+    unsigned char *bytes;
+    size_t length;
+    int error = control_writer_finish(w, message_id, &bytes, &length);
+
+    if (error != 0) {
+        return error;
+    }
+    platform->control_reply(platform->ctx, reply, bytes, length);
+    mem.free(mem.ctx, bytes);
+    return 0;
+}
+
+static void send_error(const struct platform *platform, control_reply_t reply, uint64_t message_id,
+                       int error, const char *reason)
+{
+    struct small small;
+    struct alloc mem = small_memory(&small);
+    struct control_writer w;
+    char text[256];
+
+    begin(&w, &mem, error);
+    if (reason != NULL) {
+        (void)snprintf(text, sizeof(text), "%s", reason);
+        control_put_string(&w, "reason", text);
+    }
+    if (send(platform, reply, message_id, &w) != 0) {
+        platform->control_reply(platform->ctx, reply, NULL, 0);
+    }
+}
+
+static int fail(struct request *r, int error, const char *reason)
+{
+    r->reason = reason;
+    return error;
+}
+
+static int no_service(struct request *r)
+{
+    return manage_find_domain(r->rt, &r->target) == NULL
+               ? fail(r, MANAGE_NO_DOMAIN, "no such domain")
+               : fail(r, MANAGE_NO_SERVICE, "no such service in the domain");
+}
+
+static struct domain *find_domain(struct request *r)
+{
+    struct domain *domain = manage_find_domain(r->rt, &r->target);
+
+    if (domain == NULL) {
+        r->reason = "no such domain";
+    }
+    return domain;
+}
+
+/* ---- answers that wait ---- */
+
+static struct waiting *waiting_begin(struct request *r, int *error)
+{
+    struct control *control = r->control;
+    struct waiting *w;
+    unsigned same = 0;
+
+    /* The list is never longer than WAITING_MAX. */
+    for (w = control->waiting; w != NULL; w = w->next) {
+        same += w->uid == r->in->euid;
+    }
+    if (control->nwaiting >= WAITING_MAX ||
+        (r->in->euid != 0 &&
+         (same >= WAITING_USER_MAX || control->nwaiting >= WAITING_MAX - WAITING_ROOT))) {
+        *error = fail(r, EAGAIN, "too many requests wait for an answer");
+        return NULL;
+    }
+    w = r->rt->mem.alloc(r->rt->mem.ctx, sizeof(*w));
+    if (w == NULL) {
+        *error = ENOMEM;
+        return NULL;
+    }
+    memset(w, 0, sizeof(*w));
+    w->control = control;
+    w->mem = r->rt->mem;
+    w->reply = r->in->reply;
+    w->message_id = r->view.message_id;
+    w->uid = r->in->euid;
+    w->op = r->op;
+    w->next = control->waiting;
+    w->link = &control->waiting;
+    if (w->next != NULL) {
+        w->next->link = &w->next;
+    }
+    control->waiting = w;
+    control->nwaiting++;
+    return w;
+}
+
+static void waiting_unlink(struct waiting *w)
+{
+    *w->link = w->next;
+    if (w->next != NULL) {
+        w->next->link = w->link;
+    }
+    w->control->nwaiting--;
+    w->control = NULL;
+}
+
+/* The work has begun, and the record may be gone already; or it has not. */
+static int waiting_begun(struct waiting *w, int error)
+{
+    if (error == 0) {
+        return ANSWERED_LATER;
+    }
+    waiting_unlink(w);
+    w->mem.free(w->mem.ctx, w);
+    return error;
+}
+
+static void waiting_done(struct waiting *w, int error, pid_t pid)
+{
+    if (w->control != NULL) {
+        const struct platform *platform = w->control->rt->platform;
+        bool saves = w->op == OP_ENABLE || w->op == OP_DISABLE;
+        struct small small;
+        struct alloc mem = small_memory(&small);
+        struct control_writer out;
+        char text[64];
+
+        waiting_unlink(w);
+        /* The setting holds until the next restart even if it is not on the disk. */
+        begin(&out, &mem, saves ? 0 : error);
+        if (saves) {
+            control_put_bool(&out, "saved", error == 0);
+            if (error != 0) {
+                (void)snprintf(text, sizeof(text), "the setting was not written: error %d", error);
+                control_put_string(&out, "reason", text);
+            }
+        }
+        else if (error == EINPROGRESS) {
+            control_put_string(&out, "reason", "not finished yet");
+        }
+        if (w->op == OP_KICKSTART && pid > 0) {
+            control_put_int64(&out, "pid", pid);
+        }
+        if (send(platform, w->reply, w->message_id, &out) != 0) {
+            platform->control_reply(platform->ctx, w->reply, NULL, 0);
+        }
+    }
+    w->mem.free(w->mem.ctx, w);
+}
+
+static void service_done(struct service_waiter *waiter, int error, pid_t pid)
+{
+    struct waiting *w = (void *)((char *)waiter - offsetof(struct waiting, on.service));
+
+    waiting_done(w, error, pid);
+}
+
+static void override_done(struct override_waiter *waiter, int error)
+{
+    struct waiting *w = (void *)((char *)waiter - offsetof(struct waiting, on.override));
+
+    waiting_done(w, error, 0);
+}
+
+/* ---- what is described ---- */
+
+/*
+ * After an entry of a list: whether it stays and the next one may come. One that
+ * does not fit is taken back whole.
+ */
+static bool entry_fits(struct control_writer *w, struct control_mark mark, bool *truncated)
+{
+    if (w->error == E2BIG || (w->error == 0 && w->length > CONTROL_REPLY_MAX - REPLY_ROOM)) {
+        control_rewind(w, mark);
+        *truncated = true;
+        return false;
+    }
+    return w->error == 0;
+}
+
+static void put_strings(struct control_writer *w, const char *key, char *const *strings,
+                        size_t count, bool *truncated)
+{
+    control_open_array(w, key);
+    for (size_t i = 0; i < count; i++) {
+        struct control_mark mark = control_mark(w);
+
+        control_put_string(w, NULL, strings[i]);
+        if (!entry_fits(w, mark, truncated)) {
+            break;
+        }
+    }
+    control_close(w);
+}
+
+static void put_last_exit(struct control_writer *w, const struct service *service)
+{
+    if (service->last_exit_ms != 0) {
+        control_put_int64(w, "last_exit_status", service->last_status);
+        control_put_int64(w, "last_exit_signal", service->last_signal);
+    }
+}
+
+/* What the service has names for, those that it registered itself among them. */
+static bool put_endpoints(struct control_writer *w, struct runtime *rt,
+                          const struct service *service, bool with_label, bool *truncated)
+{
+    const struct endpoint *endpoint = endpoint_first_of(rt->endpoints, service->id);
+
+    for (; endpoint != NULL; endpoint = endpoint->owner_next) {
+        struct control_mark mark = control_mark(w);
+
+        control_open_dictionary(w, NULL);
+        control_put_string(w, "name", endpoint->name);
+        control_put_bool(w, "active", endpoint->state == ENDPOINT_MOVED);
+        if (with_label) {
+            control_put_string(w, "label", service->def.label);
+        }
+        control_close(w);
+        if (!entry_fits(w, mark, truncated)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void put_target(struct control_writer *w, const char *key, const struct domain *domain)
+{
+    struct target target;
+    char text[TARGET_MAX];
+
+    memset(&target, 0, sizeof(target));
+    manage_target_of(domain, &target);
+    (void)target_format(&target, text);
+    control_put_string(w, key, text);
+}
+
+static void describe_service(struct request *r, const struct service *service)
+{
+    const struct definition *def = &service->def;
+    struct control_writer *w = &r->out;
+    bool truncated = false;
+
+    control_open_dictionary(w, "service");
+    control_put_string(w, "label", def->label);
+    put_target(w, "domain", service->domain);
+    control_put_string(w, "state", state_name(service->state));
+    if (def->program != NULL) {
+        control_put_string(w, "program", def->program);
+    }
+    if (service->pid > 0) {
+        control_put_int64(w, "pid", service->pid);
+    }
+    control_put_uint64(w, "runs", service->runs);
+    control_put_uint64(w, "crashes", service->crashes);
+    put_last_exit(w, service);
+    control_put_string(w, "because", manage_because(service));
+    control_put_uint64(w, "throttle_ms", def->throttle_ms);
+    control_put_uint64(w, "exit_timeout_ms", def->exit_timeout_ms);
+    control_put_bool(w, "disabled", service_disabled(service));
+    control_open_array(w, "endpoints");
+    (void)put_endpoints(w, r->rt, service, false, &truncated);
+    control_close(w);
+    if (r->access == ACCESS_FULL) {
+        put_strings(w, "arguments", def->argv, def->nargv, &truncated);
+        put_strings(w, "environment", def->envp, def->nenvp, &truncated);
+    }
+    control_close(w);
+    if (truncated) {
+        control_put_bool(w, "truncated", true);
+    }
+}
+
+static void put_services(struct control_writer *w, const struct domain *domain, bool *truncated)
+{
+    control_open_array(w, "services");
+    for (const struct service *s = domain->services; s != NULL; s = s->next) {
+        struct control_mark mark = control_mark(w);
+
+        control_open_dictionary(w, NULL);
+        control_put_string(w, "label", s->def.label);
+        if (s->pid > 0) {
+            control_put_int64(w, "pid", s->pid);
+        }
+        put_last_exit(w, s);
+        control_close(w);
+        if (!entry_fits(w, mark, truncated)) {
+            break;
+        }
+    }
+    control_close(w);
+}
+
+static void describe_domain(struct request *r, struct domain *domain)
+{
+    const struct domain *parent = manage_parent(r->rt, domain);
+    const struct environment *env = manage_environment(domain);
+    struct control_writer *w = &r->out;
+    bool truncated = false;
+
+    control_open_dictionary(w, "domain");
+    put_target(w, "target", domain);
+    control_put_string(w, "type", session_type_name(session_type_of(domain->kind)));
+    if (parent != NULL) {
+        put_target(w, "parent", parent);
+    }
+    /* First, because it has a bound of its own and the services may take the rest. */
+    if (r->access == ACCESS_FULL && env != NULL) {
+        put_strings(w, "environment", env->entries, env->count, &truncated);
+    }
+    put_services(w, domain, &truncated);
+    control_open_array(w, "endpoints");
+    for (const struct service *s = domain->services; s != NULL; s = s->next) {
+        if (!put_endpoints(w, r->rt, s, true, &truncated)) {
+            break;
+        }
+    }
+    control_close(w);
+    control_close(w);
+    if (truncated) {
+        control_put_bool(w, "truncated", true);
+    }
+}
+
+/* ---- one function for each op ---- */
+
+/* bootstrap and submit of a service. */
+static int load_service(struct request *r, bool with_disabled)
+{
+    const unsigned char *plist;
+    size_t length;
+    const char *why = NULL;
+    struct service *service = NULL;
+    struct domain *domain;
+    bool force = false;
+    int error = control_get_data(&r->view, "plist", &plist, &length);
+
+    if (error != 0) {
+        return fail(r, EINVAL, "\"plist\" has to be data");
+    }
+    if (control_get_bool(&r->view, "force", &force) == EINVAL) {
+        return fail(r, EINVAL, "\"force\" has to be a bool");
+    }
+    domain = find_domain(r);
+    if (domain == NULL) {
+        return MANAGE_NO_DOMAIN;
+    }
+    error = manage_load(r->rt, domain, plist, length, force, &service, &why);
+    if (error != 0) {
+        return fail(r, error, why);
+    }
+    if (service != NULL) {
+        control_put_string(&r->out, "label", service->def.label);
+        if (with_disabled) {
+            control_put_bool(&r->out, "disabled", service_disabled(service));
+        }
+    }
+    return 0;
+}
+
+static bool has_plist(const struct control_view *view)
+{
+    const unsigned char *bytes;
+    size_t length;
+
+    return control_get_data(view, "plist", &bytes, &length) != ENOENT;
+}
+
+/* A new domain is there when the saved state of its user has been read. */
+static int run_bootstrap(struct request *r)
+{
+    struct waiting *w;
+    int error;
+
+    if (has_plist(&r->view)) {
+        return load_service(r, true);
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        return error;
+    }
+    w->on.service.condition = SERVICE_RUNS;
+    w->on.service.done = service_done;
+    return waiting_begun(w, manage_create_domain(r->rt, &r->target, &w->on.service));
+}
+
+static int run_submit(struct request *r)
+{
+    return load_service(r, false);
+}
+
+/* bootout of a service, and remove. */
+static int run_remove(struct request *r)
+{
+    struct service *service = manage_find_service(r->rt, &r->target);
+    struct waiting *w;
+    int error;
+
+    if (service == NULL) {
+        return no_service(r);
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        return error;
+    }
+    w->on.service.condition = SERVICE_GONE;
+    w->on.service.done = service_done;
+    return waiting_begun(w, manage_remove(r->rt, service, &w->on.service));
+}
+
+static int run_bootout(struct request *r)
+{
+    struct domain *domain;
+    struct waiting *w;
+    int error;
+
+    if (r->target.label[0] != '\0') {
+        return run_remove(r);
+    }
+    if (r->target.kind == DOMAIN_SYSTEM) {
+        return fail(r, ENOTSUP, "the system domain ends with the system");
+    }
+    domain = find_domain(r);
+    if (domain == NULL) {
+        return MANAGE_NO_DOMAIN;
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        return error;
+    }
+    w->on.service.condition = SERVICE_GONE;
+    w->on.service.done = service_done;
+    return waiting_begun(w, manage_end_domain(r->rt, domain, &w->on.service));
+}
+
+/* enable and disable. The label need not be loaded. */
+static int run_enable(struct request *r)
+{
+    struct domain *domain = find_domain(r);
+    struct waiting *w;
+    int error;
+
+    if (domain == NULL) {
+        return MANAGE_NO_DOMAIN;
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        return error;
+    }
+    w->on.override.done = override_done;
+    return waiting_begun(
+        w, manage_set_enabled(r->rt, domain, r->target.label, r->op == OP_ENABLE, &w->on.override));
+}
+
+static int run_kickstart(struct request *r)
+{
+    struct service *service;
+    struct waiting *w;
+    bool kill = false;
+    int error = control_get_bool(&r->view, "kill", &kill);
+
+    if (error != 0 && error != ENOENT) {
+        return fail(r, EINVAL, "\"kill\" has to be a bool");
+    }
+    service = manage_find_service(r->rt, &r->target);
+    if (service == NULL) {
+        return no_service(r);
+    }
+    w = waiting_begin(r, &error);
+    if (w == NULL) {
+        return error;
+    }
+    w->on.service.condition = SERVICE_RUNS;
+    w->on.service.done = service_done;
+    return waiting_begun(w, manage_start(r->rt, service, kill, &w->on.service));
+}
+
+static int run_kill(struct request *r)
+{
+    struct service *service;
+    int64_t signal;
+
+    if (control_get_int64(&r->view, "signal", &signal) != 0) {
+        return fail(r, EINVAL, "\"signal\" has to be an int64");
+    }
+    if (signal < 1 || signal > SIGNAL_MAX) {
+        return fail(r, EINVAL, "no such signal");
+    }
+    service = manage_find_service(r->rt, &r->target);
+    return service != NULL ? manage_signal(r->rt, service, (int)signal) : no_service(r);
+}
+
+static int run_start(struct request *r)
+{
+    struct service *service = manage_find_service(r->rt, &r->target);
+
+    return service != NULL ? manage_start(r->rt, service, false, NULL) : no_service(r);
+}
+
+static int run_stop(struct request *r)
+{
+    struct service *service = manage_find_service(r->rt, &r->target);
+
+    return service != NULL ? manage_stop(r->rt, service) : no_service(r);
+}
+
+/* print, and list with a label. */
+static int run_print(struct request *r)
+{
+    if (r->target.label[0] != '\0') {
+        const struct service *service = manage_find_service(r->rt, &r->target);
+
+        if (service == NULL) {
+            return no_service(r);
+        }
+        describe_service(r, service);
+    }
+    else {
+        struct domain *domain = find_domain(r);
+
+        if (domain == NULL) {
+            return MANAGE_NO_DOMAIN;
+        }
+        describe_domain(r, domain);
+    }
+    return 0;
+}
+
+static int run_list(struct request *r)
+{
+    const struct domain *domain;
+    bool truncated = false;
+
+    if (r->target.label[0] != '\0') {
+        return run_print(r);
+    }
+    domain = find_domain(r);
+    if (domain == NULL) {
+        return MANAGE_NO_DOMAIN;
+    }
+    put_services(&r->out, domain, &truncated);
+    if (truncated) {
+        control_put_bool(&r->out, "truncated", true);
+    }
+    return 0;
+}
+
+struct override_list {
+    struct control_writer *w;
+    bool truncated;
+};
+
+static bool put_override(void *ctx, const char *label, bool enabled)
+{
+    struct override_list *list = ctx;
+    struct control_mark mark = control_mark(list->w);
+
+    control_put_bool(list->w, label, !enabled);
+    return entry_fits(list->w, mark, &list->truncated);
+}
+
+static int run_print_disabled(struct request *r)
+{
+    struct override_list list = {.w = &r->out};
+    const struct domain *domain = find_domain(r);
+    const struct overrides *set;
+    const char *problem;
+    int error = 0;
+
+    if (domain == NULL) {
+        return MANAGE_NO_DOMAIN;
+    }
+    set = manage_overrides(r->rt, domain);
+    control_open_dictionary(&r->out, "services");
+    if (set != NULL) {
+        overrides_each(set, put_override, &list);
+    }
+    control_close(&r->out);
+    if (list.truncated) {
+        control_put_bool(&r->out, "truncated", true);
+    }
+    problem = set != NULL ? overrides_problem(set, &error) : NULL;
+    if (problem != NULL) {
+        control_put_string(&r->out, "problem", problem);
+        if (error != 0) {
+            control_put_int64(&r->out, "problem_error", error);
+        }
+    }
+    return 0;
+}
+
+static int run_blame(struct request *r)
+{
+    const struct service *service = manage_find_service(r->rt, &r->target);
+
+    if (service == NULL) {
+        return no_service(r);
+    }
+    control_put_string(&r->out, "because", manage_because(service));
+    return 0;
+}
+
+/* setenv, getenv and unsetenv. */
+static int run_environment(struct request *r)
+{
+    const struct alloc *mem = &r->rt->mem;
+    size_t size = r->in->length; /* holds both strings: they lie in it side by side */
+    struct domain *domain;
+    struct environment *env;
+    char *name;
+    int error = ENOMEM;
+
+    name = mem->alloc(mem->ctx, size);
+    if (name == NULL) {
+        return ENOMEM;
+    }
+    if (control_get_string(&r->view, "name", name, size) != 0) {
+        mem->free(mem->ctx, name);
+        return fail(r, EINVAL, "\"name\" has to be a string");
+    }
+    domain = find_domain(r);
+    env = domain != NULL ? manage_environment(domain) : NULL;
+    if (domain == NULL) {
+        error = MANAGE_NO_DOMAIN;
+    }
+    else if (env == NULL) {
+        error = ENOTSUP;
+    }
+    else if (r->op == OP_SETENV) {
+        size_t used = strlen(name) + 1;
+        char *value = name + used;
+
+        error = control_get_string(&r->view, "value", value, size - used) == 0
+                    ? environment_set(env, mem, name, value)
+                    : fail(r, EINVAL, "\"value\" has to be a string");
+        if (error == E2BIG) {
+            r->reason = "a job of the domain could not start with it";
+        }
+    }
+    else if (r->op == OP_UNSETENV) {
+        error = environment_unset(env, mem, name);
+        if (error == ENOENT) {
+            r->reason = "the domain has no such variable";
+        }
+    }
+    else {
+        const char *value = environment_get(env, name);
+
+        error = value != NULL ? 0 : fail(r, ENOENT, "the domain has no such variable");
+        if (value != NULL) {
+            control_put_string(&r->out, "value", value);
+        }
+    }
+    mem->free(mem->ctx, name);
+    return error;
+}
+
+/* The words of launchctl(1), in its order. */
+static const struct {
+    const char *name;
+    enum rlimit_key key;
+} limit_names[] = {
+    {"cpu", LIMIT_CPU},         {"filesize", LIMIT_FSIZE}, {"data", LIMIT_DATA},
+    {"stack", LIMIT_STACK},     {"core", LIMIT_CORE},      {"rss", LIMIT_RSS},
+    {"memlock", LIMIT_MEMLOCK}, {"maxproc", LIMIT_NPROC},  {"maxfiles", LIMIT_NOFILE},
+};
+
+#define LIMIT_NAMES (sizeof(limit_names) / sizeof(limit_names[0]))
+
+/* On the wire the largest number is "unlimited"; in struct limit that is below 0. */
+static int get_limit(const struct control_view *view, const char *key, bool *have, int64_t *value)
+{
+    uint64_t number;
+    int error = control_get_uint64(view, key, &number);
+
+    if (error == ENOENT) {
+        return 0;
+    }
+    if (error != 0 || (number > INT64_MAX && number != UINT64_MAX)) {
+        return EINVAL;
+    }
+    *have = true;
+    *value = number == UINT64_MAX ? -1 : (int64_t)number;
+    return 0;
+}
+
+static void put_limit(struct control_writer *w, const char *key, bool have, int64_t value)
+{
+    if (have) {
+        control_put_uint64(w, key, value < 0 ? UINT64_MAX : (uint64_t)value);
+    }
+}
+
+static int run_limit(struct request *r)
+{
+    char name[16];
+    size_t first = 0;
+    size_t end = LIMIT_NAMES;
+    struct limit limit = {0};
+    struct limit now = {0};
+    int error = control_get_string(&r->view, "name", name, sizeof(name));
+
+    if (error == EINVAL) {
+        return fail(r, EINVAL, "\"name\" has to be a string");
+    }
+    if (error != ENOENT) {
+        while (error == 0 && first < end && strcmp(limit_names[first].name, name) != 0) {
+            first++;
+        }
+        if (error != 0 || first == end) {
+            return fail(r, EINVAL, "no such limit");
+        }
+        end = first + 1;
+    }
+    if (r->op == OP_LIMIT_SET) {
+        if (error == ENOENT) {
+            return fail(r, EINVAL, "no limit is named");
+        }
+        if (get_limit(&r->view, "soft", &limit.have_soft, &limit.soft) != 0 ||
+            get_limit(&r->view, "hard", &limit.have_hard, &limit.hard) != 0) {
+            return fail(r, EINVAL, "\"soft\" and \"hard\" have to be uint64");
+        }
+        /* The one that is not given stays. */
+        error = manage_limit_get(r->rt, limit_names[first].key, &now);
+        if (error != 0) {
+            return error;
+        }
+        if (!limit.have_soft) {
+            limit.soft = now.soft;
+        }
+        if (!limit.have_hard) {
+            limit.hard = now.hard;
+        }
+        limit.have_soft = true;
+        limit.have_hard = true;
+        error = manage_limit_set(r->rt, limit_names[first].key, &limit);
+        return error != EINVAL ? error : fail(r, error, "the soft limit is above the hard one");
+    }
+    control_open_array(&r->out, "limits");
+    for (; first < end; first++) {
+        memset(&limit, 0, sizeof(limit));
+        error = manage_limit_get(r->rt, limit_names[first].key, &limit);
+        if (error != 0) {
+            return error;
+        }
+        control_open_dictionary(&r->out, NULL);
+        control_put_string(&r->out, "name", limit_names[first].name);
+        put_limit(&r->out, "soft", limit.have_soft, limit.soft);
+        put_limit(&r->out, "hard", limit.have_hard, limit.hard);
+        control_close(&r->out);
+    }
+    control_close(&r->out);
+    return 0;
+}
+
+static int run_reboot(struct request *r)
+{
+    char mode[OP_NAME_MAX];
+
+    if (control_get_string(&r->view, "mode", mode, sizeof(mode)) == EINVAL) {
+        return fail(r, EINVAL, "\"mode\" has to be a string");
+    }
+    return fail(r, ENOTSUP, "not supported yet");
+}
+
+/* ---- the way of every request ---- */
+
+static const struct operation_entry operations[] = {
+    {"bootstrap", OP_BOOTSTRAP, TARGET_DOMAIN, false, run_bootstrap},
+    {"bootout", OP_BOOTOUT, TARGET_ANY, false, run_bootout},
+    {"enable", OP_ENABLE, TARGET_SERVICE, false, run_enable},
+    {"disable", OP_DISABLE, TARGET_SERVICE, false, run_enable},
+    {"kickstart", OP_KICKSTART, TARGET_SERVICE, false, run_kickstart},
+    {"kill", OP_KILL, TARGET_SERVICE, false, run_kill},
+    {"print", OP_PRINT, TARGET_ANY, true, run_print},
+    {"print-disabled", OP_PRINT_DISABLED, TARGET_DOMAIN, true, run_print_disabled},
+    {"blame", OP_BLAME, TARGET_SERVICE, true, run_blame},
+    {"list", OP_LIST, TARGET_LIST, true, run_list},
+    {"setenv", OP_SETENV, TARGET_SHORT, false, run_environment},
+    {"getenv", OP_GETENV, TARGET_SHORT, true, run_environment},
+    {"unsetenv", OP_UNSETENV, TARGET_SHORT, false, run_environment},
+    {"limit", OP_LIMIT_GET, TARGET_NONE, false, run_limit},
+    {"submit", OP_SUBMIT, TARGET_SHORT, false, run_submit},
+    {"remove", OP_REMOVE, TARGET_LABEL, false, run_remove},
+    {"start", OP_START, TARGET_LABEL, false, run_start},
+    {"stop", OP_STOP, TARGET_LABEL, false, run_stop},
+    {"reboot", OP_REBOOT, TARGET_NONE, false, run_reboot},
+};
+
+static const struct operation_entry *operation_named(const char *name)
+{
+    for (size_t i = 0; i < sizeof(operations) / sizeof(operations[0]); i++) {
+        if (strcmp(operations[i].name, name) == 0) {
+            return &operations[i];
+        }
+    }
+    return NULL;
+}
+
+/*
+ * What a request without a target means: the domain of the port it came on. The
+ * port of another user's domain counts as the system's, so that a right that went
+ * astray shows nothing (ADR-410).
+ */
+static int short_target(struct request *r)
+{
+    const struct domain *domain = manage_domain_of_scope(r->rt, r->in->scope);
+
+    memset(&r->target, 0, sizeof(r->target));
+    if (domain == NULL) {
+        return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
+    }
+    /* Whose it is comes first: only its user hears that a domain has ended. */
+    manage_target_of(domain, &r->target);
+    r->target.label[0] = '\0';
+    if ((r->target.kind == DOMAIN_USER || r->target.kind == DOMAIN_GUI) && r->in->euid != 0 &&
+        r->in->euid != r->target.uid) {
+        memset(&r->target, 0, sizeof(r->target));
+        r->target.kind = DOMAIN_SYSTEM;
+        return 0;
+    }
+    if (domain->ended) {
+        return fail(r, MANAGE_NO_DOMAIN, "the caller's domain has ended");
+    }
+    return 0;
+}
+
+static int read_target(struct request *r, enum target_rule rule)
+{
+    char text[TARGET_MAX];
+    int error = control_get_string(&r->view, "target", text, sizeof(text));
+
+    if (error == ENOENT) {
+        if (rule == TARGET_NONE) {
+            r->target.kind = DOMAIN_SYSTEM;
+            return 0;
+        }
+        /* "launchctl load" does not name the domain that the service goes into. */
+        if ((rule == TARGET_DOMAIN && !(r->op == OP_BOOTSTRAP && has_plist(&r->view))) ||
+            rule == TARGET_SERVICE || rule == TARGET_ANY) {
+            return fail(r, EINVAL, "there is no \"target\"");
+        }
+        error = short_target(r);
+    }
+    else if (error != 0) {
+        return fail(r, EINVAL, "\"target\" is no target");
+    }
+    else {
+        error = target_parse(text, &r->target);
+        if (error != 0) {
+            return fail(r, error, "\"target\" is no target");
+        }
+        if (rule == TARGET_SERVICE && r->target.label[0] == '\0') {
+            return fail(r, EINVAL, "the target names no service");
+        }
+        if (rule != TARGET_SERVICE && rule != TARGET_ANY && r->target.label[0] != '\0') {
+            return fail(r, EINVAL, "the target has to be a domain");
+        }
+        if (rule == TARGET_NONE && r->target.kind != DOMAIN_SYSTEM) {
+            return fail(r, EINVAL, "the target has to be the system");
+        }
+    }
+    if (error != 0 || (rule != TARGET_LABEL && rule != TARGET_LIST)) {
+        return error;
+    }
+    error = control_get_string(&r->view, "label", r->target.label, sizeof(r->target.label));
+    if (error == ENOENT && rule == TARGET_LIST) {
+        return 0;
+    }
+    if (error != 0 || !target_label_valid(r->target.label)) {
+        return fail(r, EINVAL, "\"label\" is no label");
+    }
+    return 0;
+}
+
+/* Version, op, target and rights. Nothing is looked up but the domain of the port. */
+static int admit(struct request *r, const struct operation_entry **entry)
+{
+    char name[OP_NAME_MAX];
+    enum subject subject;
+    uint64_t version;
+    uint64_t number;
+    int error;
+
+    if (control_get_uint64(&r->view, "version", &version) != 0) {
+        return fail(r, EINVAL, "\"version\" has to be a uint64");
+    }
+    if (version != CONTROL_VERSION) {
+        return EPROTONOSUPPORT;
+    }
+    error = control_get_string(&r->view, "op", name, sizeof(name));
+    if (error == ENOENT || error == EINVAL) {
+        return fail(r, EINVAL, "\"op\" has to be a string");
+    }
+    *entry = error == 0 ? operation_named(name) : NULL;
+    if (*entry == NULL) {
+        return fail(r, ENOTSUP, "no such operation");
+    }
+    r->op = (*entry)->op;
+    if (r->op == OP_LIMIT_GET && (control_get_uint64(&r->view, "soft", &number) != ENOENT ||
+                                  control_get_uint64(&r->view, "hard", &number) != ENOENT)) {
+        r->op = OP_LIMIT_SET;
+    }
+    error = read_target(r, (*entry)->rule);
+    if (error != 0) {
+        return error;
+    }
+    subject = r->op == OP_SUBMIT || r->target.label[0] != '\0' ||
+                      (r->op == OP_BOOTSTRAP && has_plist(&r->view))
+                  ? SUBJECT_SERVICE
+                  : SUBJECT_DOMAIN;
+    return access_check(r->op, subject, &r->target, r->in->euid, &r->access);
+}
+
+static void respond(struct request *r, int error)
+{
+    const struct platform *platform = r->rt->platform;
+
+    if (error == 0) {
+        error = send(platform, r->in->reply, r->view.message_id, &r->out);
+        if (error == 0) {
+            return;
+        }
+        r->reason = NULL;
+    }
+    else {
+        control_writer_dispose(&r->out);
+    }
+    send_error(platform, r->in->reply, r->view.message_id, error, r->reason);
+}
+
+void control_handle(struct control *control, const struct control_request *request)
+{
+    const struct platform *platform = control->rt->platform;
+    const struct operation_entry *entry = NULL;
+    struct request r;
+    struct small small;
+    struct alloc mem;
+    uid_t before;
+    int error;
+
+    memset(&r, 0, sizeof(r));
+    r.control = control;
+    r.rt = control->rt;
+    r.in = request;
+    r.access = ACCESS_REDUCED;
+    error = control_view_init(&r.view, request->bytes, request->length);
+    if (error != 0 && r.view.body == NULL) {
+        /* Nobody who speaks this protocol sent it. */
+        platform->control_reply(platform->ctx, request->reply, NULL, 0);
+        return;
+    }
+    if (error == 0) {
+        error = admit(&r, &entry);
+    }
+    if (error != 0) {
+        send_error(platform, request->reply, r.view.message_id, error, r.reason);
+        return;
+    }
+    mem = entry->large ? r.rt->mem : small_memory(&small);
+    begin(&r.out, &mem, 0);
+    before = log_about(&r.rt->log, request->euid);
+    error = entry->run(&r);
+    (void)log_about(&r.rt->log, before);
+    if (error == ANSWERED_LATER) {
+        control_writer_dispose(&r.out);
+        return;
+    }
+    respond(&r, error);
+}
+
+struct control *control_create(struct runtime *rt)
+{
+    struct control *control = rt->mem.alloc(rt->mem.ctx, sizeof(*control));
+
+    if (control != NULL) {
+        memset(control, 0, sizeof(*control));
+        control->rt = rt;
+    }
+    return control;
+}
+
+void control_destroy(struct control *control)
+{
+    const struct platform *platform;
+
+    if (control == NULL) {
+        return;
+    }
+    platform = control->rt->platform;
+    while (control->waiting != NULL) {
+        struct waiting *w = control->waiting;
+
+        waiting_unlink(w);
+        platform->control_reply(platform->ctx, w->reply, NULL, 0);
+    }
+    control->rt->mem.free(control->rt->mem.ctx, control);
+}

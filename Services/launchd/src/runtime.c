@@ -8,10 +8,13 @@
  * nothing else. There are no locks and no blocking wait calls on the loop.
  */
 
+#include "control.h"
 #include "endpoint.h"
 #include "launchd.h"
+#include "manage.h"
 #include "platform.h"
 #include "process.h"
+#include "store.h"
 #include "usage.h"
 
 #include <errno.h>
@@ -75,7 +78,7 @@ static void wake_user(struct runtime *rt, struct usage *usage)
     struct service *next = usage->waiting.first;
 
     /* One at a time, so that they keep their order. */
-    if (next != NULL && usage->next == NULL && usage_may_start(usage)) {
+    if (next != NULL && usage->next == NULL && usage_may_start(rt, usage)) {
         next->user_deferred = false;
         set_queue(next, start_queue_of(rt, next));
         usage->next = next;
@@ -117,10 +120,13 @@ static void sync_service(struct runtime *rt, struct service *svc)
 
 static void free_service(struct runtime *rt, struct service *svc)
 {
+    struct domain *domain = svc->domain;
+    struct usage *usage = svc->usage;
+
+    manage_service_gone(rt, svc);
     timer_disarm(&rt->timers, &svc->timer);
     set_queue(svc, NULL);
-    if (svc->usage != NULL) {
-        struct usage *usage = svc->usage;
+    if (usage != NULL) {
         bool last = usage->services == 1;
 
         usage_remove(rt, svc);
@@ -141,7 +147,10 @@ static void free_service(struct runtime *rt, struct service *svc)
         process_remove_service(rt, svc);
     }
     else {
-        domain_remove(svc->domain, &rt->mem, svc);
+        domain_remove(domain, &rt->mem, svc);
+        if (domain->ended && domain->count == 0) {
+            manage_domain_empty(rt, domain);
+        }
     }
 }
 
@@ -167,9 +176,11 @@ static void signal_job(struct runtime *rt, struct service *svc, int sig)
 static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
                               const struct event_arg *arg);
 
+/* A name that a privileged look-up may find: no user's job has one. */
 static bool service_privileged(const struct service *svc)
 {
-    return !svc->def.user_set || svc->def.uid == 0;
+    return svc->domain->kind != DOMAIN_USER && svc->domain->kind != DOMAIN_GUI &&
+           (!svc->def.user_set || svc->def.uid == 0);
 }
 
 /* Its program runs: xpcproxy did all that the job asks for. */
@@ -177,6 +188,7 @@ static void note_set_up(struct runtime *rt, struct service *svc)
 {
     svc->set_up = true;
     sync_service(rt, svc);
+    manage_service_changed(rt, svc, EV_SPAWN_OK, 0, svc->pid, svc->starts);
 }
 
 static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
@@ -188,20 +200,21 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
 
     memset(&a, 0, sizeof(a));
     a.now_ms = now_ms;
-    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_turn(svc)) {
+    if (svc->usage != NULL && svc->state == STATE_WAITING && !usage_turn(rt, svc)) {
         svc->spawn_deferred = true;
         svc->user_deferred = true;
         return;
     }
-    error = spawn_request_build(rt->platform, &svc->def, &req);
+    error = spawn_request_build(rt->platform, svc, &req);
     if (error != 0) {
         a.error = error;
         (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
     }
     if (process_owns(svc)) {
-        process_spawn_request(svc, &req);
+        process_spawn_request(rt, svc, &req);
     }
+    manage_job_limits(rt, req.limits, req.for_user);
     error = rt->platform->spawn_job(rt->platform->ctx, &req, &pid);
     spawn_request_free(&rt->mem, &req);
     if (error == 0 && pid <= 0) {
@@ -209,6 +222,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
     if ((error == EMFILE || error == ENFILE || error == EAGAIN) && svc->state == STATE_WAITING) {
         svc->spawn_deferred = true;
+        svc->user_deferred = false;
         return;
     }
     if (error != 0) {
@@ -240,9 +254,11 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     }
 }
 
-static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
-                              const struct event_arg *arg)
+static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event event,
+                            const struct event_arg *arg)
 {
+    pid_t pid = svc->pid;
+    uint64_t starts = svc->starts;
     uint32_t actions = service_event(svc, event, arg, &rt->log);
 
     if ((actions & ACT_KILL_GROUP) != 0) {
@@ -269,6 +285,17 @@ static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum even
         endpoint_remove_owner(rt->endpoints, svc->id);
     }
     sync_service(rt, svc);
+    manage_service_changed(rt, svc, event, arg->error, pid, starts);
+    return actions;
+}
+
+static uint32_t runtime_apply(struct runtime *rt, struct service *svc, enum event event,
+                              const struct event_arg *arg)
+{
+    uid_t before = log_about(&rt->log, usage_owner(svc));
+    uint32_t actions = apply_event(rt, svc, event, arg);
+
+    (void)log_about(&rt->log, before);
     return actions;
 }
 
@@ -284,6 +311,14 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
             return;
         }
         timer_disarm(&rt->timers, t);
+        if (t->event == TIMER_WAITER) {
+            manage_waiter_timeout(rt, t);
+            continue;
+        }
+        if (t->event == TIMER_STORE) {
+            store_timeout(rt);
+            continue;
+        }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         (void)runtime_apply(rt, MAP_ENTRY(t, struct service, timer), (enum event)t->event, &a);
@@ -329,8 +364,9 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
             if (rt->platform->spawn_failure(rt->platform->ctx, pid, &failure) > 0) {
                 svc = find_pid(rt, pid);
                 if (svc == NULL) {
-                    log_message(&rt->log, LOG_NOTE, "setup failed for pid %d (no job) at %s: %d",
-                                (int)pid, failure.step, failure.error);
+                    log_message_for(&rt->log, LOG_NOBODY, LOG_NOTE,
+                                    "setup failed for pid %d (no job) at %s: %d", (int)pid,
+                                    failure.step, failure.error);
                     continue;
                 }
                 a.error = failure.error;
@@ -342,7 +378,7 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         }
         svc = find_pid(rt, pid);
         if (svc == NULL) {
-            log_message(&rt->log, LOG_NOTE, "reaped pid %d (no job)", (int)pid);
+            log_message_for(&rt->log, LOG_NOBODY, LOG_NOTE, "reaped pid %d (no job)", (int)pid);
             continue;
         }
         if (WIFEXITED(status)) {
@@ -355,24 +391,35 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
     }
 }
 
-static void stop_all(struct runtime *rt, uint64_t now_ms)
+static void stop_domain(struct runtime *rt, struct domain *domain, uint64_t now_ms)
 {
-    struct service *s = rt->system.services;
+    struct service *s = domain->services;
 
-    process_close_all(rt, now_ms);
     while (s != NULL) {
         struct service *next = s->next;
+        struct event_arg a;
 
-        if (s->state == STATE_RUNNING || s->state == STATE_WAITING || s->state == STATE_SPAWNING ||
-            s->state == STATE_THROTTLED) {
-            struct event_arg a;
-
-            memset(&a, 0, sizeof(a));
-            a.now_ms = now_ms;
-            (void)runtime_apply(rt, s, EV_STOP, &a);
-        }
+        memset(&a, 0, sizeof(a));
+        a.now_ms = now_ms;
+        (void)runtime_apply(rt, s, EV_SHUTDOWN, &a);
         s = next;
     }
+}
+
+static void stop_all(struct runtime *rt, uint64_t now_ms)
+{
+    process_close_all(rt, now_ms);
+    for (size_t i = 0; i < process_map_buckets(&rt->domains_by_scope); i++) {
+        struct map_node *node = process_map_bucket(&rt->domains_by_scope, i);
+
+        while (node != NULL) {
+            struct domain *domain = MAP_ENTRY(node, struct domain, by_scope);
+
+            node = node->next;
+            stop_domain(rt, domain, now_ms);
+        }
+    }
+    stop_domain(rt, &rt->system, now_ms);
 }
 
 static void handle_signals(struct runtime *rt, uint64_t now_ms)
@@ -404,11 +451,16 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
     }
 }
 
-/* Whether a job of any domain has a process, or waits for one. */
+/* Whether a job of any domain has a process or waits for one, or a file is written. */
 static bool any_active(const struct runtime *rt)
 {
     return rt->services_by_pid.count != 0 || rt->deferred.first != NULL ||
-           rt->deferred_users.first != NULL;
+           rt->deferred_users.first != NULL || store_busy(rt);
+}
+
+static void control_request(void *handler, const struct control_request *request)
+{
+    control_handle(handler, request);
 }
 
 int runtime_init(struct runtime *rt, const struct platform *platform, const char *const *load_paths,
@@ -437,30 +489,37 @@ int runtime_init(struct runtime *rt, const struct platform *platform, const char
         }
     }
     rt->endpoints = endpoint_domain_create(platform);
-    if (rt->endpoints == NULL) {
+    if (rt->endpoints == NULL || store_init(rt) != 0) {
         return ENOMEM;
     }
     if (platform->bootstrap_attach != NULL) {
         platform->bootstrap_attach(platform->ctx, rt->endpoints);
     }
     process_attach(rt);
+    rt->control = control_create(rt);
+    if (rt->control == NULL) {
+        return ENOMEM;
+    }
+    if (platform->control_attach != NULL) {
+        platform->control_attach(platform->ctx, control_request, rt->control);
+    }
     {
-        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true,
-                                     "com.apple.xpc.launchd.domain.system", false, false);
+        int r = endpoint_add_service(rt->endpoints, 0, "launchd", true, SYSTEM_DOMAIN_NAME, false,
+                                     false);
 
         if (r != 0) {
             int error = r == BOOTSTRAP_NO_MEMORY ? ENOMEM : r;
 
             log_message(&rt->log, LOG_ERROR,
-                        "cannot create bootstrap port com.apple.xpc.launchd.domain.system: %d",
-                        error);
+                        "cannot create bootstrap port " SYSTEM_DOMAIN_NAME ": %d", error);
             return error;
         }
     }
     return 0;
 }
 
-static void free_private_services(struct runtime *rt)
+/* All but the system's, which its domain frees. */
+static void free_user_services(struct runtime *rt)
 {
     for (size_t i = 0; i < process_map_buckets(&rt->services_by_id); i++) {
         struct map_node *node = process_map_bucket(&rt->services_by_id, i);
@@ -469,7 +528,8 @@ static void free_private_services(struct runtime *rt)
             struct service *svc = MAP_ENTRY(node, struct service, by_id);
 
             node = node->next;
-            if (process_owns(svc)) {
+            manage_cancel_waiters(rt, svc);
+            if (svc->domain != &rt->system) {
                 free_service(rt, svc);
             }
         }
@@ -478,7 +538,15 @@ static void free_private_services(struct runtime *rt)
 
 void runtime_free(struct runtime *rt)
 {
-    free_private_services(rt);
+    /* First: a client hears of launchd's end, not of each thing that ends with it. */
+    if (rt->platform->control_attach != NULL) {
+        rt->platform->control_attach(rt->platform->ctx, NULL, NULL);
+    }
+    control_destroy(rt->control);
+    rt->control = NULL;
+    free_user_services(rt);
+    manage_free(rt);
+    store_free(rt);
     map_free(&rt->clients, &rt->mem);
     map_free(&rt->usages, &rt->mem);
     domain_free(&rt->mem, &rt->system);
@@ -494,36 +562,55 @@ void runtime_free(struct runtime *rt)
     rt->endpoints = NULL;
 }
 
-static void load_endpoints(struct runtime *rt)
+int runtime_register(struct runtime *rt, struct service *svc)
 {
-    struct service *s;
+    const struct definition *def = &svc->def;
+    bool privileged = service_privileged(svc);
+    int error = 0;
+    int r = 0;
 
-    for (s = rt->system.services; s != NULL; s = s->next) {
-        const struct definition *def = &s->def;
-        bool privileged = service_privileged(s);
-
-        if (s->id != 0) {
-            continue;
+    svc->id = ++rt->next_service_id;
+    map_insert(&rt->services_by_id, &rt->mem, &svc->by_id, svc->id);
+    if (svc->domain->scope != 0) {
+        /* Without it the names would be the system's. */
+        r = endpoint_add_owner(rt->endpoints, svc->id, def->label, svc->domain->scope);
+        if (r != 0) {
+            log_message(&rt->log, LOG_ERROR, "%s: cannot register its names (%d)", def->label, r);
+            return ENOMEM;
         }
-        s->id = ++rt->next_service_id;
-        map_insert(&rt->services_by_id, &rt->mem, &s->by_id, s->id);
-        for (size_t k = 0; k < def->nmach_services; k++) {
-            const struct mach_service_def *ms = &def->mach_services[k];
-            int r = endpoint_add_service(rt->endpoints, s->id, def->label, privileged, ms->name,
-                                         ms->hide_until_check_in, ms->reset_at_close);
+    }
+    for (size_t k = 0; k < def->nmach_services; k++) {
+        const struct mach_service_def *ms = &def->mach_services[k];
 
-            if (r == BOOTSTRAP_SERVICE_ACTIVE) {
-                struct endpoint *existing = endpoint_find(rt->endpoints, ms->name);
+        r = endpoint_add_service(rt->endpoints, svc->id, def->label, privileged, ms->name,
+                                 ms->hide_until_check_in, ms->reset_at_close);
+        if (r == BOOTSTRAP_SERVICE_ACTIVE) {
+            struct endpoint *existing =
+                endpoint_find_in(rt->endpoints, svc->domain->scope, ms->name);
 
-                log_message(&rt->log, LOG_ERROR, "%s: service %s already registered by %s",
-                            def->label, ms->name,
-                            existing != NULL ? existing->owner->label : "another job");
-            }
-            else if (r != 0) {
-                log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
-                            def->label, ms->name, r);
+            log_message(&rt->log, LOG_ERROR, "%s: service %s already registered by %s", def->label,
+                        ms->name, existing != NULL ? existing->owner->label : "another job");
+        }
+        else if (r != 0) {
+            log_message(&rt->log, LOG_ERROR, "%s: MachServices %s: cannot register (%d)",
+                        def->label, ms->name, r);
+            if (r == BOOTSTRAP_NO_MEMORY) {
+                error = ENOMEM;
             }
         }
+    }
+    return error;
+}
+
+void runtime_start_loaded(struct runtime *rt, struct service *svc)
+{
+    if (svc->state == STATE_LOADED && (svc->def.run_at_load || svc->def.keep_alive) &&
+        svc->runs == 0 && !svc->spent) {
+        struct event_arg a;
+
+        memset(&a, 0, sizeof(a));
+        a.reason = svc->def.run_at_load ? REASON_LOAD : REASON_KEEP_ALIVE;
+        (void)runtime_event(rt, svc, EV_START, &a);
     }
 }
 
@@ -531,27 +618,22 @@ int runtime_load(struct runtime *rt)
 {
     size_t i;
     int total = 0;
-    uint64_t now_ms = rt->platform->clock_monotonic_ms(rt->platform->ctx);
 
+    if (!rt->store.system->loaded) {
+        store_load_system(rt);
+    }
     for (i = 0; i < rt->nload_paths; i++) {
         total += domain_load_dir(rt->platform, &rt->log, &rt->system, rt->load_paths[i]);
     }
-    load_endpoints(rt);
-    {
-        struct service *s = rt->system.services;
-
-        while (s != NULL) {
-            struct service *next = s->next;
-
-            if (s->state == STATE_LOADED && s->def.run_at_load && s->runs == 0 && !s->spent) {
-                struct event_arg a;
-
-                memset(&a, 0, sizeof(a));
-                a.now_ms = now_ms;
-                (void)runtime_apply(rt, s, EV_START, &a);
-            }
-            s = next;
+    /* All names are there before the first job runs. */
+    for (struct service *s = rt->system.services; s != NULL; s = s->next) {
+        if (s->id == 0) {
+            manage_apply_override(rt, s);
+            (void)runtime_register(rt, s);
         }
+    }
+    for (struct service *s = rt->system.services; s != NULL; s = s->next) {
+        runtime_start_loaded(rt, s);
     }
     return total;
 }
@@ -577,10 +659,7 @@ uint32_t runtime_event(struct runtime *rt, struct service *svc, enum event event
  * process that is no child of launchd, which wakes nothing here. */
 #define DEFERRED_RETRY_MS 1000
 
-/*
- * In the order they were deferred, those of root before those of users, until the system
- * refuses one again.
- */
+/* In the order they were deferred, until the system refuses one again. */
 static void retry_deferred(struct runtime *rt, uint64_t now_ms)
 {
     struct service *svc;
@@ -676,6 +755,7 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
     more = process_bootstrap_events(rt, now_ms);
+    store_turn(rt);
 
     deadline = rt->timers.first != NULL ? rt->timers.first->deadline_ms : 0;
     if (rt->shutting_down && !any_active(rt)) {

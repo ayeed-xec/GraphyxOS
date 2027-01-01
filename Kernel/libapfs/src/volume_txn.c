@@ -22,6 +22,12 @@
 #define HOLD_MOST (2u * DIRTY_MOST)
 #define STEP_LEAST 8u
 #define STEP_MOST 256u
+/* What a promised block can add to the trees at most: it is an extent of its own behind a new hole,
+   and the first one of its file, whose inode and stream record grow with it. */
+#define PROMISE_PLACES 3u /* leaves of the file-system tree */
+#define PROMISE_BYTES 192u
+#define EXTENT_BYTES 40u /* in the extent-reference tree */
+#define NODE_BYTES 40u   /* in the object map, for a new node */
 #define MODIFIED_ENTRY (APFS_MODIFIED_NAMELEN + 16u)
 #define MODIFIED_ENTRIES 8u
 
@@ -37,6 +43,7 @@ struct apfs_container {
     uint64_t run_limit; /* freed runs of one transaction */
     uint64_t reserved;
     int starved; /* a commit has to come even when nothing changed: it lets freed blocks go */
+    int tails;   /* see apfs_open_options */
     int error;
     char name[APFS_MODIFIED_NAMELEN];
 };
@@ -70,6 +77,7 @@ int apfs_container_open(struct apfs_host *device, const struct apfs_open_options
         return APFS_ERR_NOMEM;
     apfs_zero(c, sizeof(*c));
     c->device = device;
+    c->tails = o->clears_tails;
     for (i = 0; i + 1u < sizeof(c->name) && o->name[i] != '\0'; i++)
         c->name[i] = o->name[i];
     apfs_zero(&nx, sizeof(nx));
@@ -107,6 +115,13 @@ const struct apfs_nx *apfs_container_nx(const struct apfs_container *c)
 
 int apfs_container_error(const struct apfs_container *c)
 {
+    return c->error;
+}
+
+int apfs_container_barrier(struct apfs_container *c)
+{
+    if (c->error == APFS_ERR_OK && c->device->barrier(c->device->dev) != 0)
+        c->error = APFS_ERR_IO;
     return c->error;
 }
 
@@ -262,17 +277,57 @@ static uint64_t others_reserve(const struct apfs_edit *e)
     return total - used - own;
 }
 
+static uint64_t least(uint64_t a, uint64_t b)
+{
+    return a < b ? a : b;
+}
+
+/* The nodes that a tree can grow by. A full node makes another when it gets a record, and that one
+   takes what comes next: a third needs half a node of records (wr_finish_node). The nodes above
+   the leaves hold more than sixteen each. */
+static uint64_t growth(const struct apfs_edit *e, const struct apfs_btree *tree, uint64_t places,
+                       uint64_t bytes)
+{
+    const uint64_t leaves =
+        least(places, tree->node_count) + bytes / (e->vol->block_size / 2u - 128u) + 1u;
+
+    return leaves + leaves / 16u + tree->root_level + 1u;
+}
+
+/* The same for all trees of a volume, once so many promised blocks are the files'. */
+static uint64_t promise_nodes(const struct apfs_edit *e, uint64_t blocks)
+{
+    uint64_t nodes;
+
+    if (blocks == 0)
+        return 0;
+    nodes = growth(e, &e->vol->tree, PROMISE_PLACES * blocks, PROMISE_BYTES * blocks);
+    return nodes + growth(e, &e->vol->omap.tree, nodes, NODE_BYTES * nodes) +
+           growth(e, &e->extents, blocks, EXTENT_BYTES * blocks);
+}
+
+/* All that is promised in the container, and what the trees need for it. */
+static uint64_t promised(const struct apfs_container *c)
+{
+    const struct apfs_edit *e;
+    uint64_t blocks = c->reserved;
+
+    for (e = c->volumes; e != NULL; e = e->next)
+        blocks += promise_nodes(e, e->reserved);
+    return blocks;
+}
+
 /* Whether the volume may take so many blocks more. */
 static int within_quota(const struct apfs_edit *e, uint64_t blocks)
 {
     const struct apfs_volume_info *i = &e->vol->info;
-    uint64_t nodes = tree_nodes(e);
+    uint64_t used = tree_nodes(e);
 
     if (i->quota_count == 0)
         return 1;
-    nodes = nodes > e->tree_nodes ? nodes - e->tree_nodes : 0;
-    return i->alloc_count + nodes + e->reserved <= i->quota_count &&
-           blocks <= i->quota_count - (i->alloc_count + nodes + e->reserved);
+    used = used > e->tree_nodes ? used - e->tree_nodes : 0;
+    used += i->alloc_count + e->reserved + promise_nodes(e, e->reserved);
+    return used <= i->quota_count && blocks <= i->quota_count - used;
 }
 
 static uint32_t height(const struct apfs_edit *e)
@@ -300,7 +355,8 @@ int apfs_edit_begin(struct apfs_edit *e, const struct need *n)
 
     if (e->next_id >= APFS_JKEY_ID_MASK - IDS_LEFT)
         return APFS_ERR_OVERFLOW;
-    if (n->kind != NEED_REMOVE && !within_quota(e, n->blocks - n->reserved + nodes))
+    /* What was promised was looked at then, together with all other promises. */
+    if (n->kind != NEED_REMOVE && n->reserved == 0 && !within_quota(e, n->blocks + nodes))
         return APFS_ERR_NOSPACE;
     if (apfs_container_changed(c) &&
         (dirty_blocks(c) + nodes > 2ull * c->dirty_limit + nodes_for(e, &(struct need){0}) ||
@@ -313,7 +369,7 @@ int apfs_edit_begin(struct apfs_edit *e, const struct need *n)
     }
     want = nodes + n->blocks;
     if (n->kind != NEED_REMOVE)
-        want += c->reserved - n->reserved + others_reserve(e);
+        want += others_reserve(e) + (n->reserved == 0 ? promised(c) : 0);
     want += n->kind == NEED_CONTENTS && n->reserved == 0 ? c->hold
             : n->kind == NEED_CREATE                     ? c->hold / 2u
                                                          : 0;
@@ -411,9 +467,18 @@ int apfs_volume_reserve(struct apfs_volume *vol, uint64_t blocks)
         return rc;
     if (blocks > s.free)
         return APFS_ERR_NOSPACE;
+    /* The space that programs are told of is without what the trees may need. */
     e->reserved += blocks;
     e->c->reserved += blocks;
-    return APFS_ERR_OK;
+    if (promised(e->c) - e->c->reserved <= s.free - blocks)
+        return APFS_ERR_OK;
+    apfs_volume_unreserve(vol, blocks);
+    return APFS_ERR_NOSPACE;
+}
+
+int apfs_container_promises(const struct apfs_container *c)
+{
+    return c->reserved != 0;
 }
 
 void apfs_volume_unreserve(struct apfs_volume *vol, uint64_t blocks)
@@ -530,6 +595,7 @@ int apfs_volume_attach(struct apfs_container *c, uint64_t fs_oid, struct apfs_vo
     apfs_zero(e, sizeof(*e));
     apfs_zero(vol, sizeof(*vol));
     e->c = c;
+    e->tails = c->tails;
     e->vol = vol;
     e->sb = c->device->alloc(bs);
     e->val = c->device->alloc(bs);

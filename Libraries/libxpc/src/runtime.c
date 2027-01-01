@@ -54,6 +54,13 @@ void xpc_atfork_parent(void) {}
  */
 void xpc_atfork_child(void)
 {
+    mach_port_t port = MACH_PORT_NULL;
+
+    /* The name of the parent for the bootstrap port is none of the child's. */
+    bootstrap_port = MACH_PORT_NULL;
+    if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &port) == KERN_SUCCESS) {
+        bootstrap_port = port;
+    }
     fork_generation++;
     xpc_bundles_fork_child();
 }

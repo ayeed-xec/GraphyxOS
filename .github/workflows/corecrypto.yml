@@ -59,8 +59,13 @@ on:
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
       - "Services/launchd/**"
+      - "Commands/launchctl/**"
+      - "Tests/host/launchctl/**"
       - "Tests/host/launchd/**"
       - "Tests/host/launchd_bundle/**"
+      - "Tests/host/launchd_control/**"
+      - "Tests/host/launchd_rules/**"
+      - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
@@ -108,8 +113,13 @@ on:
       - "Tests/host/libxpc_behaviour/**"
       - "Tests/host/libxpc_plist/**"
       - "Services/launchd/**"
+      - "Commands/launchctl/**"
+      - "Tests/host/launchctl/**"
       - "Tests/host/launchd/**"
       - "Tests/host/launchd_bundle/**"
+      - "Tests/host/launchd_control/**"
+      - "Tests/host/launchd_rules/**"
+      - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
@@ -156,9 +166,11 @@ jobs:
             # themselves, in the clang jobs. The kernel is built with clang alone.
             skip: >-
               libcc_kext_kernel_vectors
-              skylight_client skylight_composite skylight_hid skylight_joined
+              skylight_client skylight_composite skylight_displays skylight_hid
+              skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene
-              skylight_server skylight_shadow skylight_wire
+              skylight_server skylight_shadow skylight_swap skylight_transport
+              skylight_wire
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang

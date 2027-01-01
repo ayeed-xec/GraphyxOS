@@ -327,13 +327,17 @@ PE_Video VirtIOGPUFramebuffer::consoleVideo() const
 }
 
 /* The kernel's text goes to our memory from here on; the family does the same
- * again with its own mapping once somebody opens the display (ADR-615). */
+ * again with its own mapping once somebody opens the display (ADR-615). The console
+ * makes its buffers, without which it does not scroll, when it acquires a screen, and
+ * it acquires none while it has one, even if that one is only "no video". */
 void VirtIOGPUFramebuffer::giveConsole()
 {
     PE_Video video = consoleVideo();
 
     getPlatform()->setConsoleInfo(NULL, kPEDisableScreen);
+    getPlatform()->setConsoleInfo(NULL, kPEReleaseScreen);
     getPlatform()->setConsoleInfo(&video, kPEEnableScreen);
+    getPlatform()->setConsoleInfo(NULL, kPEAcquireScreen);
 }
 
 /* The kernel keeps the address it draws at, and cannot be told that there is none:

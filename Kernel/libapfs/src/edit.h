@@ -27,7 +27,6 @@
 #define INODE_DIR_STATS 0x2u
 #define INODE_SECURITY 0x40u
 #define INODE_TRUNCATING 0x80u
-#define INODE_FINDER_INFO 0x100u
 #define INODE_SPARSE 0x200u
 #define INODE_FORK 0x4000u
 #define INODE_NO_FORK 0x8000u
@@ -35,6 +34,7 @@
 #define INODE_PREALLOCATED 0x8000000u /* probes K.4 */
 
 #define UF_COMPRESSED 0x20u
+#define UF_HIDDEN 0x8000u
 
 /* extended fields: their types, and the flags that macOS gives them */
 #define FIELD_SIBLING 1u
@@ -107,6 +107,7 @@ struct apfs_edit {
     uint64_t time;    /* of the last change */
     int changed;      /* since the last commit */
     int touched;      /* since the volume was attached */
+    int tails;        /* the caller clears what the last block of a file has behind the end */
     /* Room for an operation: one runs at a time, and the kernel's stack is small. */
     struct entry entry[3];
     struct inode inode[5];
@@ -255,6 +256,9 @@ int apfs_inode_weigh(struct apfs_edit *e, const struct inode *n, uint32_t most, 
 /* Gives the attributes that make a file a compressed one to another inode. */
 int apfs_compression_move(struct apfs_edit *e, struct inode *from, uint64_t to);
 int apfs_compression_header(struct apfs_edit *e, uint64_t ino, uint64_t *size);
+/* The Finder information of a file that loses UF_HIDDEN does not say so any more either. Uses
+ * key[1]; changes one record. */
+int apfs_finder_info_show(struct apfs_edit *e, const struct inode *n);
 /* An attribute that is a record of its own, not a stream. */
 int apfs_xattr_add(struct apfs_edit *e, uint64_t ino, const char *name, uint32_t flags,
                    const void *value, size_t len);
