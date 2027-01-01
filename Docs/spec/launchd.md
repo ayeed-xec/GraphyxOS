@@ -202,19 +202,26 @@ side, when kqueue reports `EVFILT_WRITE`, so a slow xpcproxy never blocks
 process 1.
 
 xpcproxy applies steps in this order, each failure reported at that step:
-request read/decode, RootDirectory (`chroot` then `chdir("/")`),
-WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
-each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
-root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
-with `O_CREAT|O_APPEND`, mode 0644, every open with `O_NOCTTY` so a session
-leader job cannot take the console as its controlling terminal; each source
-is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
-0/1/2 replaces a different descriptor and clears close-on-exec), groups
-(`setgid`, then
+request read/decode, RootDirectory (`chroot` then `chdir("/")`), limits
+(HardResourceLimits first, then SoftResourceLimits, each via
+`getrlimit`/`setrlimit`), Nice, Umask, groups (`setgid`, then
 `initgroups` for a named user, else the job's own group and no other; an empty list
-would make xnu set the effective gid to 0), user (`setuid`), exec
+would make xnu set the effective gid to 0), user (`setuid`, and a check that there is
+no way back), WorkingDirectory, standard streams (stdin, stdout and stderr each use
+their plist path or `/dev/null`, paths with `O_CREAT|O_APPEND`, mode 0644 under the
+job's Umask, every open with `O_NOCTTY` so a session leader job cannot take the
+console as its controlling terminal, and with `O_NONBLOCK`, which is cleared again, so
+a pipe with nobody at its other end fails the step and does not hold the proxy; each
+source is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
+0/1/2 replaces a different descriptor and clears close-on-exec), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
-system's domain needs root first and drops it last. A job of a user's domain takes on its
+system's domain does first what needs root, which is the root directory, the limits
+and the priority, and is its user before its directory is entered and before a stream
+is opened (ADR-416): the kernel checks those paths for the job's user, as it checks
+every path the job opens itself. So a job with `UserName` cannot have its output in a
+directory that only root may write; the file, or its directory, has to be the user's.
+Whether macOS follows a link at such a path for the user is R105; until that is
+answered a link is followed with the user's rights. A job of a user's domain takes on its
 account right after the hard limits, before any path is opened (ADR-416): groups, the login name
 of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
 may have. The job's own code never runs as root. User

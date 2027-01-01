@@ -9866,13 +9866,21 @@ answer to the command waits for its result, so `launchctl` can say whether the s
 limit of open files or processes on launchd itself would stop process 1 from starting anything,
 and nothing could raise a hard limit again but root's rights in that same process.
 
-### ADR-416 — A user's job takes on its account before any path is opened
+### ADR-416 — A job takes on its account before any path is opened
 
 **Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
 limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
 the files, the directory and the program that the property list names. The kernel then checks every
 path for the user. Opening first would let a user read or create files as root through a link. Soft
 limits set by root would let a user have as many processes as root.
+
+A job of the system with `UserName` or `GroupName` follows the same rule for its own paths. The proxy
+does what needs root (`RootDirectory`, the limits, `Nice`), sets `Umask`, becomes the job's group and
+user and checks that no way back is left, and only then enters `WorkingDirectory` and opens
+`StandardInPath`, `StandardOutPath` and `StandardErrorPath`. The order is the one of a program that
+gives up its rights before it touches a name that another account may have made. No step stays root
+to reach a directory of root for the job: what macOS does there is asked in R105, and nothing is
+built on a guess. The streams are opened without waiting, so a pipe cannot hold the proxy.
 
 ### ADR-417 — One user can take only a part of launchd
 

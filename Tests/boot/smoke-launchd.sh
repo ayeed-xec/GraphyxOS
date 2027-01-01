@@ -21,6 +21,7 @@
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
+#   org.graphyx.loglink      output behind a link into a directory of root: failed at stdout
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
 #   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
 #   org.graphyx.xpc-*        clients of the XPC services in BundleClient.app
@@ -233,6 +234,9 @@ boot() {
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+	# A job with a user is that user before its output is opened: a name in /private/tmp
+	# for a file in a directory of root gets it nothing.
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.loglink: setup failed at stdout: 13$'
 
 	# Orphans: killed with the process group, or left alone.
 	expect_in_order "$log" \
