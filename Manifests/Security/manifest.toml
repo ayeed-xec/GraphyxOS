@@ -1,9 +1,76 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# Security.framework, phase S2 of Docs/spec/Security.md: certificates and policies as
+# objects. No function here gives a verdict on trust.
 name    = "Security"
 layer   = "frameworks"
 license = "APSL-2.0"
 state   = "incomplete"
 kind    = "framework"
-sources = []
+framework_version = "A"
+source_root = "Frameworks/Security"
+
+sources = [
+    "OSX/sec/Security/SecCertificate.c",
+]
+
+include_dirs = [
+    "header_symlinks", "header_symlinks/iOS", "header_symlinks/macOS", "OSX", "OSX/sec", "OSX/sec/Security",
+    "OSX/utilities", "OSX/libsecurity_keychain/libDER", ".",
+]
+private_headers = true
+
+current_version       = "61901.120.67"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/Security.framework/Versions/A/Security"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# Headers that the sources name as <Security/...> and <security_utilities/...>, and that
+# Apple's build copies there from other folders of the project.
+[[generate]]
+outputs = ["Security/SecAppleCorporateAnchors.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/trust/headers/SecAppleCorporateAnchors.h", "$out"]
+
+[[generate]]
+outputs = ["security_utilities/simulatecrash_assert.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/OSX/utilities/simulatecrash_assert.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fblocks", "-std=gnu11", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fblocks", "-std=gnu11", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+
+[deps]
+internal = [
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "libDER-headers",
+    "libDER",
+    "libcommonCrypto-headers",
+    "libcommonCrypto",
+    "libcorecrypto",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem-headers",
+    "libplatform-headers",
+    "libsystem_trace-headers",
+    "libsyscall-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+    "libxpc-headers",
+    "objc4-headers",
+    "libSystem",
+    "objc4",
+]
