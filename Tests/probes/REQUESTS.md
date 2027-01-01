@@ -1137,3 +1137,19 @@ windows they open themselves, take no picture and ask for no permission.
   program and no path. It may run for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
 - State: open
+
+### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/render`
+- Asks: for aqua, dark aqua and their high-contrast forms, and for 21 controls and states (push
+  button plain, highlighted, disabled, default and with an accent bezel; other button styles;
+  checkbox, radio, text field, pop-up, segmented, slider, switch, progress bar, stepper, box):
+  `drawn` (the drawing path used, the scale, the share of pixels that are not transparent),
+  `hash` (SHA-256 of the pixels), `edge` (the drawn box against the frame), `corner` (the radius
+  fitted to the top left corner, with its error), `colour` (sRGB at seven fixed places);
+  `accent` (the accent colour and two controls in a process started with each accent number in
+  its own argument domain). The control is drawn into a bitmap in memory, with empty titles, in
+  a window that is never ordered in: no picture, no pixel and no file leaves the process, no
+  screen is captured and no setting is changed.
+- State: open
