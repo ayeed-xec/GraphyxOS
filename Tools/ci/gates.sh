@@ -119,6 +119,8 @@ bash Tests/gates/bench-floor-test.sh
 
 step "check-bti: a global arm64 function without a landing pad must fail"
 bash Tests/gates/check-bti-test.sh
+step "kext-binary: a kext whose code cannot be found must fail"
+bash Tests/gates/kext-binary-test.sh
 
 
 step "boot loader: malformed ELF is refused"
@@ -692,14 +694,11 @@ FACTS
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"; do
-            # A bundle of personalities alone has no code to check (ADR-624). The
-            # collection tool refuses one that has code after all.
-            if [ ! -e "$kext/Contents/MacOS" ] &&
-                ! grep -q CFBundleExecutable "$kext/Contents/Info.plist"; then
-                continue
-            fi
-            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
-                "$kext/Contents/MacOS/$(basename "$kext" .kext)"
+            # A bundle of personalities alone has no code to check (ADR-624);
+            # any other bundle without its executable stops the run here.
+            binary=$(Tools/ci/kext-binary.sh "$kext")
+            [ -n "$binary" ] || continue
+            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt "$binary"
         done
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
