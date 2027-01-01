@@ -1153,3 +1153,15 @@ windows they open themselves, take no picture and ask for no permission.
   a window that is never ordered in: no picture, no pixel and no file leaves the process, no
   screen is captured and no setting is changed.
 - State: open
+
+### R376 appkit/fontbridge: the class of a CTFont before and after AppKit is loaded, and of NSFont's objects
+- Needed by: S25 AppKit phase A2 and CoreText (`Docs/spec/AppKit.md`, "Drawing"; ADR-1005; the
+  bridge between `NSFont` and `CTFont`).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/appkit/fontbridge`
+- Asks: `image` (whether AppKit, UIFoundation and CoreText are loaded, before and after the probe
+  loads AppKit), `type-id`, `class` (the class chain with images, the type ID, and whether it is
+  an `NSFont` or `NSFontDescriptor`, of a `CTFont`, a `CTFontDescriptor` and a UI font made
+  before the load, of the same objects after it, of ones made after it, and of `NSFont`'s own
+  system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`.
+- State: open

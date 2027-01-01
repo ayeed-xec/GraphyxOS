@@ -350,7 +350,7 @@ typesetting core (ADR-997):
   (Foundation's step 6), make the connections, and send `awakeFromNib`.
 - Each archived class needs `initWithCoder:` with the keys Interface Builder writes. Those
   keys are learned by a probe that compiles xib files of ours with the Mac's own tool and
-  prints the archive's keys and classes (R376, not written yet). Nothing is read out of
+  prints the archive's keys and classes (a probe request not written yet). Nothing is read out of
   Apple's binaries. Current tools also write a second, compact container; its layout is
   learned the same way, from files made from our own input, and documented in this spec
   before a reader is written. Not measured yet.
@@ -616,7 +616,8 @@ tables, the constraint solver) before their phases open.
 5. Menus: who owns the bar, item metrics, tracking event order (R374, not written).
 6. Modal sessions, sheets and tracking loops: event and notification order (R375, not
    written).
-7. Nib archive keys and the compact container (R376, not written).
+7. Nib archive keys and the compact container (no probe written).
+11. The class of a `CTFont` once UIFoundation is loaded, and of `NSFont`'s objects (R376).
 8. A census of the AppKit classes that real programs import, by name (R377):
    the files in `Docs/spec/census` have only counts for AppKit.
 9. Key release after an application switch, secure input, the pointer's pictures: open in
