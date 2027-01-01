@@ -250,6 +250,30 @@ int main(int argc, char **argv)
       [m endUndoGrouping];
       e(st());
     });
+    /* Nothing asks the manager in between, so every Checkpoint is one of an open or a close. */
+    run("by-event-unasked", YES, ^{
+      watch();
+      say(@"a");
+      e(@"|");
+      [m beginUndoGrouping];
+      e(@"|");
+      [m endUndoGrouping];
+      e(@"|");
+      pass(NSDefaultRunLoopMode);
+      e(@"|");
+    });
+    run("canRedo-by-event", YES, ^{
+      watch();
+      (void)[m canRedo];
+      e(@"|");
+      say(@"a");
+      e(@"|");
+      (void)[m canRedo];
+      e(@"|");
+      pass(NSDefaultRunLoopMode);
+      e(@"|");
+      (void)[m canRedo];
+    });
     run("begin-by-event", YES, ^{
       say(@"a");
       watch();

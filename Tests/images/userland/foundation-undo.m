@@ -1307,10 +1307,8 @@ static void by_event(void)
     say(@"b");
     pass(kCFRunLoopDefaultMode);
     note_state();
-    /* The Checkpoint in front of each state is the one that canRedo posts when note_state asks
-       (measured: canRedo posts a Checkpoint); the watchers are on. */
-    CHECK(is(taken(), "DidOpen:1 Checkpoint:1 Checkpoint:1 " OPEN
-                      " Checkpoint:1 WillClose:1 DidClose:0 Checkpoint:0 Checkpoint:0 " ONE));
+    CHECK(is(taken(), "DidOpen:1 Checkpoint:1 " OPEN " Checkpoint:1 WillClose:1 DidClose:0 "
+                      "Checkpoint:0 " ONE));
     [manager undo];
     CHECK(strncmp(taken(), "Checkpoint:0 Checkpoint:0 WillUndo:0u Checkpoint:0u b a ", 56) == 0);
 
@@ -1324,11 +1322,10 @@ static void by_event(void)
     pass(kCFRunLoopDefaultMode);
     note_state();
     CHECK(is(taken(),
-             "DidOpen:1 Checkpoint:1 DidOpen:2 Checkpoint:2 Checkpoint:2 "
+             "DidOpen:1 Checkpoint:1 DidOpen:2 Checkpoint:2 "
              "{level=2 undo=1/0 redo=0/0 undoing=0 redoing=0 enabled=1} Checkpoint:2 WillClose:2 "
-             "DidClose:1 Checkpoint:1 Checkpoint:1 "
-             "{level=1 undo=1/1 redo=0/0 undoing=0 redoing=0 enabled=1} "
-             "Checkpoint:1 WillClose:1 DidClose:0 Checkpoint:0 Checkpoint:0 " ONE));
+             "DidClose:1 Checkpoint:1 {level=1 undo=1/1 redo=0/0 undoing=0 redoing=0 enabled=1} "
+             "Checkpoint:1 WillClose:1 DidClose:0 Checkpoint:0 " ONE));
 
     /* undo closes the group of the pass itself, and the pass then closes nothing. */
     setup(YES);

@@ -1533,6 +1533,15 @@ Differences from macOS 26.3 (deliberate): the Notifying proxies that key-value o
 installs are not implemented yet; the private proxy classes carry their own initialisers
 and helpers and their method lists are not compared; `NSOrderedSet` uses the same KVC
 categories as the others.
+Checkpoints when the run loop groups: the two measured lines with the watchers on
+(`event/register-opens-group`, `event/explicit-group-inside`) ask the state after each step,
+and the state asks `canRedo`, which posts a Checkpoint (measured, `notification/queries`). So
+in those lines the Checkpoint in front of each state is read as the one of `canRedo`: the
+group of the pass posts DidOpen alone, a begin posts Checkpoint then DidOpen, a close posts
+Checkpoint, WillClose, DidClose and nothing after. Not measured apart: the same lines also fit
+a `canRedo` that is silent with `groupsByEvent` and opens and closes that post one more
+Checkpoint; R247 asks (`by-event-unasked`, `canRedo-by-event`).
+
 `NSUndoManager` is in `Frameworks/Foundation/src/NSUndoManager.m`. Each of its two stacks is
 a tree of groups; registering, opening and closing a group are constant time and
 `removeAllActionsWithTarget:` is linear in both stacks. The group of a run loop pass is closed

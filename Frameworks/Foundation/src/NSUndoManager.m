@@ -389,8 +389,9 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
     [_undo.open addObject:group];
     [group release];
     [self _scheduleEventClose];
+    /* Measured (event/register-opens-group, where the state asked next is the Checkpoint of
+       canRedo): DidOpen alone. */
     [self _post:NSUndoManagerDidOpenUndoGroupNotification];
-    [self _postCheckpoint];
 }
 
 - (BOOL)groupsByEvent
@@ -492,14 +493,15 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
     BOOL const quiet = _undoing || _redoing;
     _NSUndoManagerEntry *group;
 
-    /* Measured without groupsByEvent: Checkpoint, then DidOpen. Measured with it, from level 0:
-       DidOpen and Checkpoint for the group of the pass, then DidOpen and Checkpoint for this
-       one. Open: whether a begin inside an already open group of the pass posts the first
-       Checkpoint (undo-probes.md, "begin-by-event"); it does here, as without groupsByEvent. */
+    /* Measured: Checkpoint, then DidOpen; with groupsByEvent from level 0 the DidOpen of the
+       group of the pass comes first (event/explicit-group-inside: DidOpen:1 Checkpoint:1
+       DidOpen:2, and the Checkpoint:2 after it is the one of canRedo, which that case asks).
+       The other reading of those lines, that canRedo posts nothing with groupsByEvent and
+       each open and close posts a Checkpoint after itself, is asked in R247
+       (by-event-unasked, canRedo-by-event). */
     if ([self _opensEventGroup])
         [self _openEventGroup];
-    else
-        [self _postCheckpoint];
+    [self _postCheckpoint];
     group = CreateGroup();
     [[self _target]->open addObject:group];
     [group release];
@@ -508,8 +510,6 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
        "begin-while-undoing"). */
     if (!quiet)
         [self _post:NSUndoManagerDidOpenUndoGroupNotification];
-    if (_byEvent)
-        [self _postCheckpoint];
 }
 
 - (void)endUndoGrouping
@@ -543,9 +543,6 @@ __attribute__((noreturn)) static void RaiseState(NSUndoManager *manager, const c
                         userInfo:info];
     }
     [group release];
-    /* Measured: with groupsByEvent a Checkpoint follows each close. */
-    if (_byEvent)
-        [self _postCheckpoint];
 }
 
 #pragma mark Registration

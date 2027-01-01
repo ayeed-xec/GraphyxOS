@@ -1226,7 +1226,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/foundation/undo-open`
 - Asks: `count`; `attributes-nested` and `attributes-closed-below-open` (name, user info and
   discardability with nested open groups); `remove-nested`; `description`; `modes-changed`;
-  `redo-cleared`; `begin-by-event`, `begin-while-undoing` and `undo-redo-by-event` (the
+  `redo-cleared`; `by-event-unasked` and `canRedo-by-event` (which call posts each
+  Checkpoint when the run loop groups); `begin-by-event`, `begin-while-undoing` and `undo-redo-by-event` (the
   notifications posted); `attributes-by-event`; `nil-target-undone`;
   `undo-in-undo-by-event`; `nested-empty-open` and `undoNestedGroup-in-undo`;
   `clear-in-undo`; `redo-in-redo`; `switched-on-late` and `switched-off-late`;
