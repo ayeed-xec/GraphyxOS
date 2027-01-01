@@ -8,6 +8,8 @@
 	<string>English</string>
 	<key>CFBundleExecutable</key>
 	<string>IOSurface</string>
+	<key>CFBundleGetInfoString</key>
+	<string>GRAPHYX implementation of IOSurface (IOSurface.kext); not made by Apple</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.apple.iokit.IOSurface</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -38,6 +40,8 @@
 			<string>IOSurfaceClient</string>
 		</dict>
 	</dict>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 The GRAPHYX Authors</string>
 	<key>OSBundleLibraries</key>
 	<dict>
 		<key>com.apple.kpi.iokit</key>
