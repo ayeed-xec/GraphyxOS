@@ -400,19 +400,25 @@ sign_disk() {
     disk_cdhash=$("$FORGE" codesign --cdhash "$tc_run/disk")
 }
 build_disk() {
+    local name
     build_families
     family_kext ECAMHostBridge
     family_kext IONVMeFamily
     family_kext IO82574L
     family_kext GOPFramebuffer
     family_kext VirtIOGPU
+    family_kext AppleUSBXHCI
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
         "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
         "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
-        "$families/IOHIDEventDriverSafeBoot.kext")
+        "$families/IOHIDEventDriverSafeBoot.kext" "$boot_out/AppleUSBXHCI.kext")
+    for name in IOUSBFamily AppleUSBHub IOUSBCompositeDriver IOUSBHIDDriver \
+        IOUSBHIDDriverSafeBoot AppleUSBMergeNub IOUSBUserClient; do
+        disk_kexts+=("$families/$name.kext")
+    done
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -501,7 +507,7 @@ build_userland() {
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
-# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
+# (Tests/boot/smoke-input.sh, ADR-624, and smoke-usb.sh, ADR-634). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()

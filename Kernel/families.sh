@@ -12,7 +12,8 @@
 #   IOGraphicsFamily.kext  IOHIDFamily.kext  IOHIDEventDriver.kext
 #   IOHIDEventDriverSafeBoot.kext
 #   IOUSBFamily.kext  AppleUSBHub.kext  IOUSBCompositeDriver.kext
-#   IOUSBHIDDriver.kext  AppleUSBMergeNub.kext  IOUSBUserClient.kext
+#   IOUSBHIDDriver.kext  IOUSBHIDDriverSafeBoot.kext  AppleUSBMergeNub.kext
+#   IOUSBUserClient.kext
 #   include/          IOKit/pci, IOKit/storage, IOKit/network, IOKit/graphics,
 #                     IOKit/i2c, IOKit/usb and what iig writes of the DriverKit classes; a
 #                     driver passes it as --include-first
@@ -236,3 +237,11 @@ for name in IOUSBFamily "${usb_drivers[@]}"; do
         --include-first "$acpi" \
         --plist "$out/src/$name.plist" --out "$out/$name.kext"
 done
+
+# The list of IOUSBHIDDriver has boot keyboards alone. This bundle without code has the mice
+# and every other HID interface.
+mkdir -p "$out/IOUSBHIDDriverSafeBoot.kext/Contents"
+clang -E -P -undef -traditional-cpp -x c -imacros "$usb/IOUSBFamilyInfoPlist.pch" \
+    "$usb/IOUSBHIDDriver/IOUSBHIDDriverSafeBoot.plist" \
+    -o "$out/IOUSBHIDDriverSafeBoot.kext/Contents/Info.plist"
+echo "kext: $out/IOUSBHIDDriverSafeBoot.kext"

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+name = "usb_descriptors"
+kind = "script"
+run = "bash run.sh"
+expect = "usb_descriptors: all checks passed"

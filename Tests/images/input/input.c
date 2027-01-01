@@ -16,6 +16,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -32,7 +33,7 @@
 
 /* IOHIDResourceUserClient.h, IOHIDEventServiceUserClient.h, IOHIDShared.h,
    IOHIDLibUserClient.h, IOHIDUserClient.cpp */
-enum { kOpenEvents = 0, kCloseEvents = 1, kCopyEvent = 2 };
+enum { kCopyEvent = 2 };
 enum { kServerConnect = 0, kParamConnect = 1, kEventSystemConnect = 3 };
 enum { kCreateShmem = 0, kSetEventsEnable = 1, kShmemVersion = 4 };
 enum { kPostEvent = 3, kSetMouseLocation = 4, kGetState = 5, kSetState = 6 };
@@ -68,11 +69,6 @@ static const uint8_t vendor_descriptor[] = {
     0x00, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,
 };
 
-/* What stands at which byte of an event in the queue (Docs/spec/iohid.md, S5). */
-enum { kPrefix = 28, kEventType = kPrefix + 4 };
-enum { kKeyboardPage = 44, kKeyboardUsage = 46, kKeyboardDown = 48 };
-enum { kPointerX = 44, kPointerY = 48, kPointerButtons = 56 };
-enum { kTypeVendor = 1, kTypeKeyboard = 3, kTypeScroll = 6, kTypePointer = 17 };
 /* An older event (NXEvent, IOLLEvent.h) travels inside of a vendor event. */
 enum { kVendorPage = 44, kVendorUsage = 46, kVendorData = 56, kUsageOldEvent = 0x17 };
 enum { kOldType = kVendorData, kOldProcess = kVendorData + 36, kOldKey = kVendorData + 48 };
@@ -126,7 +122,7 @@ kern_return_t open_connection(mach_port_t service, uint32_t type, mach_port_t *c
 }
 
 /* The service that `matching` describes; it may come later. */
-static mach_port_t find(const char *matching, int tries)
+mach_port_t find(const char *matching, int tries)
 {
     kern_return_t result = KERN_FAILURE;
     mach_port_t service = MACH_PORT_NULL;
@@ -213,14 +209,15 @@ static int open_events(struct device *device, uint32_t product)
     return failures == 0;
 }
 
-/* The next event, copied to `event`; 0 when none comes for ten seconds. */
-uint32_t next(struct device *device, uint8_t *event, uint32_t room)
+/* The next event, copied to `event`; 0 when none comes for so many milliseconds. */
+uint32_t next(struct device *device, uint8_t *event, uint32_t room, uint32_t wait)
 {
     IODataQueueMemory *queue = device->queue;
     struct {
         mach_msg_header_t header;
         uint8_t rest[64];
     } message;
+    kern_return_t kr;
 
     for (;;) {
         uint32_t head = __atomic_load_n(&queue->head, __ATOMIC_RELAXED);
@@ -234,9 +231,13 @@ uint32_t next(struct device *device, uint8_t *event, uint32_t room)
             __atomic_thread_fence(__ATOMIC_SEQ_CST);
             if (__atomic_load_n(&queue->tail, __ATOMIC_ACQUIRE) != head)
                 continue;
-            if (mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
-                         device->port, 10000, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+            kr = mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
+                          device->port, wait, MACH_PORT_NULL);
+            if (kr != MACH_MSG_SUCCESS) {
+                if (kr != MACH_RCV_TIMED_OUT)
+                    printf("input: no message: %#x\n", kr);
                 return 0;
+            }
             continue;
         }
         entry = (IODataQueueEntry *)(void *)((uint8_t *)queue->queue + head);
@@ -273,7 +274,7 @@ static void type_keys(struct device *keyboard)
                 wrong++;
         }
         while (got < sent && wrong == 0) {
-            const uint32_t size = next(keyboard, event, sizeof(event));
+            const uint32_t size = next(keyboard, event, sizeof(event), 10000);
 
             if (size < kKeyboardDown + 4 || u32(event, kEventType) != kTypeKeyboard ||
                 u16(event, kKeyboardPage) != 7 || u16(event, kKeyboardUsage) != 4 + got / 2 % 26 ||
@@ -299,7 +300,7 @@ static void expect_keys(struct device *keyboard, const uint8_t *usages, uint32_t
     uint32_t seen = 0;
 
     for (uint32_t i = 0; i < count; i++) {
-        const uint32_t size = next(keyboard, event, sizeof(event));
+        const uint32_t size = next(keyboard, event, sizeof(event), 10000);
         uint32_t key = 0;
 
         CHECK(size >= kKeyboardDown + 4 && u32(event, kEventType) == kTypeKeyboard &&
@@ -342,7 +343,7 @@ static void move_mouse(struct device *mouse)
         uint32_t size;
 
         CHECK(report(mouse, (const uint8_t *)moves[i], 4) == KERN_SUCCESS);
-        size = next(mouse, event, sizeof(event));
+        size = next(mouse, event, sizeof(event), 10000);
         CHECK(size >= kPointerButtons + 4 && u32(event, kEventType) == kTypePointer);
         if (failures)
             return;
@@ -357,7 +358,7 @@ static void move_mouse(struct device *mouse)
         const uint8_t turn[4] = {0, 0, 0, (uint8_t)turns[i]};
 
         CHECK(report(mouse, turn, sizeof(turn)) == KERN_SUCCESS);
-        CHECK(next(mouse, event, sizeof(event)) >= kPointerY + 4);
+        CHECK(next(mouse, event, sizeof(event), 10000) >= kPointerY + 4);
         printf("input: event %u, turned by %.3f, %.3f\n", u32(event, kEventType),
                (int32_t)u32(event, kPointerX) / 65536.0, (int32_t)u32(event, kPointerY) / 65536.0);
         CHECK(u32(event, kEventType) == kTypeScroll && u32(event, kPointerX) == 0 &&
@@ -445,7 +446,7 @@ static void post_keys(mach_port_t system, mach_port_t poster)
         CHECK(call(poster, kPostEvent, 0, 0, post, sizeof(post)) == KERN_SUCCESS);
         /* Others post here as well, for example the state of the lock keys. */
         do {
-            size = next(&server, event, sizeof(event));
+            size = next(&server, event, sizeof(event), 10000);
         } while (size >= kOldKey + 2 && u32(event, kOldProcess) != (uint32_t)getpid());
         CHECK(size >= kOldKey + 2 && u32(event, kEventType) == kTypeVendor &&
               u16(event, kVendorPage) == 0xff00 && u16(event, kVendorUsage) == kUsageOldEvent);
@@ -737,6 +738,28 @@ static int open_console(void)
     return console >= 0 && dup2(console, 0) == 0 && dup2(console, 1) == 1 && dup2(console, 2) == 2;
 }
 
+/* "usb=<events>,<plugs>" in the boot-args asks for the devices of a USB controller. */
+static int asked_for_usb(void)
+{
+    char args[1024] = "";
+    size_t size = sizeof(args);
+    unsigned events, plugs;
+    const char *word;
+
+    if (sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0 ||
+        (word = strstr(args, "usb=")) == NULL || sscanf(word, "usb=%u,%u", &events, &plugs) != 2)
+        return 0;
+    CHECK(run("/usr/libexec/kernelmanagerd", 0) == 0);
+    usb(events, plugs);
+    return 1;
+}
+
+static void stay(void)
+{
+    for (;;)
+        pause();
+}
+
 int main(int argc, char **argv)
 {
     struct device keyboard = {0}, mouse = {0}, keypad = {0}, vendor = {0}, remote = {0};
@@ -748,6 +771,8 @@ int main(int argc, char **argv)
         return getuid() == 0 ? denied() : console_user();
     if (!open_console())
         return 1;
+    if (asked_for_usb())
+        stay();
     resource = find_class("IOHIDResource");
     CHECK(resource != MACH_PORT_NULL);
     system = find_class("IOHIDSystem");
@@ -787,6 +812,5 @@ int main(int argc, char **argv)
     (void)finish("input");
     printf("input: done\n");
     fflush(stdout);
-    for (;;)
-        pause();
+    stay();
 }

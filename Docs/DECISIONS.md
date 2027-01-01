@@ -10098,6 +10098,48 @@ addresses in its own order, and the controller gives out the slots. To keep the 
 device over its reset: the family closes and opens them itself when the driver asks it to
 (`UIMDeviceToBeReset`), and then there is one way to open an endpoint and not two.
 
+### ADR-634 — USB: the controller as Apple's family sees it, and keys from a real keyboard
+
+**Accepted (2027-01-01).** `AppleUSBXHCI` is an `IOUSBControllerV3`, the class that the published
+family expects of a controller. It joins the core (ADR-631) and the table (ADR-633) to IOKit and
+decides nothing that they can decide.
+
+- *One at a time.* Everything runs on the family's work loop. A call that waits for the
+  controller gives the gate back while it waits, so the other calls that wait take turns.
+- *An answer never comes from inside the question.* A request that ends, for whatever reason, is
+  put on a list, and its completion is called later from the work loop. Drivers ask for the
+  next transfer inside a completion, and some hold a lock while they ask.
+- *Both root hubs are made up* from the ports of each protocol, as the family wants them.
+
+*What stays out, and says so with `kIOReturnUnsupported`:* isochronous transfers (sound, video),
+streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
+memory.
+
+*Apple's code needed more patches* (0005 to 0012). Three functions are declared and were not
+published; each is written from what its callers and its neighbours do. Root hubs did not say of
+which controller they are, and the registry showed kernel addresses. The family put a
+controller that cannot suspend into low power all the same, under hubs that were starting, and
+then no device was ever seen: now such a controller stays on. The HID driver gave `strlcpy` the
+address of `strlen` where a size belongs; the kernel stops at that.
+
+*What a device says of itself* is checked once, where it comes in (patch 0012,
+`USBDescriptorCheck.h`): the family goes through descriptors in many places and trusts the lengths
+in them. `Tests/host/usb_descriptors` walks them as the family does, with a fuzzer.
+
+*Which HID devices get a driver.* `IOUSBHIDDriver` names boot keyboards only. Apple's second list,
+`IOUSBHIDDriverSafeBoot`, a bundle without code, has the mice and all others. We ship both, for the
+reason of ADR-624.
+
+*Proof.* `Tests/boot/smoke-usb.sh` types on a USB keyboard of QEMU and moves its mouse. A program
+reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
+to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is pulled
+while it types, and put back, 40 times. After the first ten, no zone of the kernel may grow with
+the plugs.
+
+*Alternatives considered.* A family of our own with the newer class names of macOS
+(`IOUSBHostFamily`): nothing of it is published but headers, and the HID drivers stand on the
+older one. Those names come as a layer above this one when a program asks for them.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.
