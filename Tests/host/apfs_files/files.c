@@ -776,6 +776,50 @@ static int xattr_there(struct workload *w, uint64_t ino, const char *name)
            APFS_ERR_OK;
 }
 
+/*
+ * A resource fork with a hole is not one that Apple's tools or ours make. Writing to it is refused
+ * before anything has changed, so the volume goes on as it was.
+ */
+static void fork_with_a_hole(struct disk *d, uint64_t ino)
+{
+    struct workload w = {.disk = d, .device = host_on(d), .cache = 200};
+    uint8_t value[24];
+    uint64_t block;
+    uint64_t at;
+    unsigned holes = 0;
+    int rc;
+
+    for (block = 0; block < d->blocks; block++) {
+        const uint8_t *contents = d->image + block * 4096u;
+
+        if (memcmp(contents, no_size, 5) != 0 || memcmp(contents + 5, no_size, 5) != 0)
+            continue;
+        apfs_put_le64(value, 4096);
+        apfs_put_le64(value + 8, block);
+        apfs_put_le64(value + 16, 0);
+        for (at = 0; at + sizeof(value) <= d->blocks * 4096u; at++) {
+            uint8_t *node = d->image + at / 4096u * 4096u;
+
+            if (memcmp(d->image + at, value, sizeof(value)) != 0 ||
+                apfs_obj_verify(node, 4096) != APFS_ERR_OK)
+                continue;
+            apfs_put_le64(d->image + at + 8, 0);
+            memset(node, 0, 8);
+            apfs_put_le64(node, apfs_fletcher64(node, 4096));
+            holes++;
+        }
+    }
+    CHECK(holes != 0);
+    w.time = 1800000000000000000u;
+    CHECK(work_open(&w) == APFS_ERR_OK);
+    if (w.c == NULL)
+        return;
+    CHECK(apfs_volume_write_fork(&w.vol, ino, 0, no_size, 5, ++w.time) == APFS_ERR_UNSUPPORTED);
+    REPEAT(&w, rc, apfs_volume_setxattr(&w.vol, ino, "after", 5, no_size, 5, 0, ++w.time));
+    CHECK(rc == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
+    CHECK(work_close(&w) == APFS_ERR_OK);
+}
+
 static void test_expand(const char *path)
 {
     struct disk d = disk_load(path);
@@ -858,6 +902,8 @@ static void test_expand(const char *path)
     }
     CHECK(work_recover(&w) == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
     CHECK(work_close(&w) == APFS_ERR_OK);
+    if (c.n != 0 && failures == 0)
+        fork_with_a_hole(&d, c.file[0]);
     printf("files expand: %u files, %llu bytes: %ld checks passed, %d failed\n", i,
            (unsigned long long)bytes, checks - failures, failures);
     disk_free(&d);

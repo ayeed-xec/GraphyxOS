@@ -382,6 +382,7 @@ int apfs_volume_write_fork(struct apfs_volume *vol, uint64_t ino, uint64_t offse
     struct inode *n;
     struct key *k;
     uint64_t blocks;
+    uint64_t at;
     int rc = apfs_edit_of(vol, &e);
 
     if (rc != APFS_ERR_OK)
@@ -404,6 +405,16 @@ int apfs_volume_write_fork(struct apfs_volume *vol, uint64_t ino, uint64_t offse
     /* A fork has no holes, and what would fill one is not the work of one change. */
     if (rc == APFS_ERR_OK && offset > (a.exists ? a.s.size : 0))
         rc = APFS_ERR_RANGE;
+    /* The blocks that the part is written over are looked at before anything changes: a fork
+       with a hole is one that nothing here has made, and is left as it is (ADR-217). */
+    for (at = offset; rc == APFS_ERR_OK && a.exists && at < a.s.allocated && at - offset < len;) {
+        struct apfs_extent x;
+
+        rc = apfs_stream_extent(e, &a.s, at, &x);
+        if (rc == APFS_ERR_OK && x.paddr == 0)
+            rc = APFS_ERR_UNSUPPORTED;
+        at = x.offset + x.length;
+    }
     if (rc != APFS_ERR_OK)
         return rc;
     blocks = blocks_of(e, len == 0 ? 0 : offset + len);
