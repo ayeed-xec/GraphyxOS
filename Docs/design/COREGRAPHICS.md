@@ -201,9 +201,9 @@ inside under the fill rule, in 256ths, rounded down, and 255 for a full pixel.
    at a time. Every other cell is resolved from the edges inside it alone: where they cross, and
    which part is inside. Both ways give the same bytes where both apply; the suite draws shapes
    twice to prove it.
-4. **Limits.** A cell with more than 128 edges, or 1024 pairs of them at the same height, is
-   sampled at 16 by 64 points. That too depends on nothing outside the cell but the winding
-   number at its side, so a drawing in parts gives the bytes of a drawing in one.
+4. **Limits.** A cell with more than 32 edges, and every conflict in a row that more than 2048
+   edges of the shape pass, is sampled at 16 by 32 points. Edges right of the clip are counted
+   for their rows, so that too depends on the shape and the row alone, and never on the clip.
 5. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
    skipped; touched cells become a mask span with a byte a pixel. The compositor gets
    `(y, x, length, coverage or mask)`.

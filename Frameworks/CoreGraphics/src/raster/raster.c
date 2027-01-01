@@ -57,15 +57,15 @@ enum {
     // touches a mask becomes part of the mask, which costs less than one more call.
     SOLID_MIN = 16,
 
-    // What may be spent on a cell to find the area inside: edges in it, pairs of them that lie at
-    // the same heights, and heights at which something changes. A cell with more is sampled at
-    // STRIPS heights and SAMPLES places at each.
-    CELL_EDGES = 128,
-    CELL_PAIRS = 1024,
-    CELL_HEIGHTS = 3 * CELL_EDGES + 2 + CELL_PAIRS,
+    // What may be spent on a cell to find the area inside. A cell that more edges pass, and every
+    // cell of a row that more edges of the shape pass, is sampled at STRIPS heights and SAMPLES
+    // places at each. The edges right of the clip count too: what is done must not depend on it.
+    CELL_EDGES = 32,
+    ROW_EDGES = 2048,
+    CELL_HEIGHTS = 3 * CELL_EDGES + 2 + CELL_EDGES * (CELL_EDGES - 1) / 2,
     FEW_EDGES = 8, // that are looked at without going down the heights
     STRIPS = 16,
-    SAMPLE_BITS = 6,
+    SAMPLE_BITS = 5,
     SAMPLES = 1 << SAMPLE_BITS,
 };
 
@@ -80,6 +80,21 @@ struct edge {
     int64_t x0 : 38, x_chain : 26;
     int64_t x1 : 38, y_chain : 26;
     int64_t y0, height;
+};
+
+// The rows that an edge right of the clip passes. Only their number in each row counts.
+struct beside {
+    int32_t first, last;
+};
+
+// Gives the edges of a subpath the numbers of their chains, as the path runs, also past edges that
+// are not kept: which edges share a chain does not depend on the clip.
+struct chainer {
+    size_t numbered; // edges before this one have their numbers
+    uint32_t x_chain, y_chain;
+    int32_t way_x, way_y;     // in which they run: 1, -1, or 0 for either
+    int32_t last_dx, last_dy; // of the line before
+    bool new_x, new_y;        // the next edge begins one
 };
 
 // What the edges kept so far span, on the subpixel grid, x inside the clip.
@@ -143,6 +158,8 @@ struct raster {
 
     struct edge *edges;
     size_t edge_count, edge_capacity;
+    struct beside *beside;
+    size_t beside_count, beside_capacity;
     struct extent extent;
 
     // The subpath being received and what to go back to when it turns out not to be finite.
@@ -150,9 +167,10 @@ struct raster {
     struct point start, current;
     int64_t current_x, current_y; // on the grid, when current_near
     bool current_near;
-    size_t subpath_edges;
+    size_t subpath_edges, subpath_beside;
     struct extent subpath_extent;
     struct turns turns;
+    struct chainer chainer;
     uint32_t chains;         // how many have a number
     struct point corners[5]; // the first ends of its lines that have a length
     size_t corner_count;     // of all of them
@@ -167,8 +185,10 @@ struct raster {
     size_t order_capacity, active_capacity;
     size_t *row_first;
     size_t row_capacity;
-    uint32_t *ends;
-    size_t ends_capacity;
+    uint32_t *crowds; // the number of edges of the whole shape in each row
+    size_t crowd_capacity;
+    int32_t *changes; // of that number, row by row
+    size_t change_capacity;
     uint32_t *sums; // the cells of a shape that is one convex loop
     size_t sum_capacity;
     struct cell *cells;
@@ -228,7 +248,9 @@ void raster_destroy(struct raster *raster)
     free(raster->order);
     free(raster->active);
     free(raster->row_first);
-    free(raster->ends);
+    free(raster->beside);
+    free(raster->crowds);
+    free(raster->changes);
     free(raster->sums);
     free(raster->cells);
     free(raster->touched);
@@ -278,6 +300,19 @@ static bool grow_edges(struct raster *r)
     return true;
 }
 
+static bool grow_beside(struct raster *r)
+{
+    const size_t grown = r->beside_capacity == 0 ? 64 : r->beside_capacity * 2;
+    if (grown > RASTER_MAX_EDGES)
+        return false;
+    struct beside *beside = realloc(r->beside, grown * sizeof(struct beside));
+    if (beside == NULL)
+        return false;
+    r->beside = beside;
+    r->beside_capacity = grown;
+    return true;
+}
+
 // ---- from doubles to the grid ----
 
 // The nearest grid line, the larger one in a tie. |v| <= LIMIT.
@@ -294,22 +329,88 @@ static bool is_near(struct point p)
     return fabs(p.x) <= LIMIT && fabs(p.y) <= LIMIT;
 }
 
+static int32_t sign_of(int64_t v)
+{
+    return (v > 0) - (v < 0);
+}
+
+// Takes note of the next line. A chain ends where the path turns to the other way, and where a line
+// turns straight back, also one that is level (or upright), so that no chain lies over itself.
+static inline void chain_line(struct chainer *c, int32_t dx, int32_t dy)
+{
+    if (dx * c->way_x < 0 || (dx == 0 && c->last_dx == 0 && dy * c->last_dy < 0)) {
+        c->new_x = true;
+        c->way_x = 0;
+    }
+    if (dy * c->way_y < 0 || (dy == 0 && c->last_dy == 0 && dx * c->last_dx < 0)) {
+        c->new_y = true;
+        c->way_y = 0;
+    }
+    c->way_x = dx != 0 ? dx : c->way_x;
+    c->way_y = dy != 0 ? dy : c->way_y;
+    c->last_dx = dx;
+    c->last_dy = dy;
+}
+
+// Numbers the edges that have none yet.
+static void chain_edges(struct raster *r)
+{
+    struct chainer c = r->chainer;
+    for (; c.numbered < r->edge_count; c.numbered++) {
+        struct edge *e = &r->edges[c.numbered];
+        const int32_t right = (e->x1 > e->x0) - (e->x1 < e->x0), dy = sign_of(e->height);
+        chain_line(&c, dy < 0 ? -right : right, dy);
+        if (c.new_x)
+            c.x_chain = ++r->chains;
+        if (c.new_y)
+            c.y_chain = ++r->chains;
+        c.new_x = c.new_y = false;
+        e->x_chain = (int32_t)c.x_chain;
+        e->y_chain = (int32_t)c.y_chain;
+    }
+    r->chainer = c;
+}
+
+// Begins new chains, where the path begins or what it does is not followed.
+static void chain_break(struct raster *r)
+{
+    chain_edges(r);
+    r->chainer = (struct chainer){.numbered = r->edge_count, .new_x = true, .new_y = true};
+}
+
+// An edge that is not kept.
+static bool pass_edge(struct raster *r, int32_t dx, int32_t dy)
+{
+    if (dx != 0 || dy != 0) {
+        chain_edges(r);
+        chain_line(&r->chainer, dx, dy);
+    }
+    return true;
+}
+
 // Keeps a line on the grid when it can change a pixel of the clip. One that is left of the clip
 // stays where it is: what is done about edges that cross must not depend on the clip.
 static bool add_edge(struct raster *r, int64_t x0, int64_t y0, int64_t x1, int64_t y1)
 {
+    const int32_t dx = sign_of(x1 - x0), dy = sign_of(y1 - y0);
     if (y0 == y1 && ((y0 & (ONE - 1)) == 0 || x0 == x1))
-        return true;
+        return pass_edge(r, dx, dy);
     const int64_t top = min64(y0, y1), bottom = max64(y0, y1);
     if (bottom <= (int64_t)r->clip.y0 * ONE || top >= (int64_t)r->clip.y1 * ONE)
-        return true;
+        return pass_edge(r, dx, dy);
 
     const int64_t left = (int64_t)r->clip.x0 * ONE, right = (int64_t)r->clip.x1 * ONE;
     const int64_t low = min64(x0, x1), high = max64(x0, x1);
     if (low >= right) {
         // Nothing to its right is visible, but what lies to its left may be inside the shape.
         r->extent.x1 = right;
-        return true;
+        if (r->beside_count == r->beside_capacity && !grow_beside(r)) {
+            r->failed = true;
+            return false;
+        }
+        r->beside[r->beside_count++] =
+            (struct beside){(int32_t)(top >> BITS), (int32_t)(max64(bottom - 1, top) >> BITS)};
+        return pass_edge(r, dx, dy);
     }
     if (r->edge_count == r->edge_capacity && !grow_edges(r)) {
         r->failed = true;
@@ -435,6 +536,15 @@ static bool add_far_line(struct raster *r, struct point a, struct point b)
     return true;
 }
 
+// The line to or from a far point has parts that are seen nowhere.
+static bool add_whole_line(struct raster *r, struct point a, struct point b)
+{
+    chain_break(r);
+    const bool added = add_far_line(r, a, b);
+    chain_break(r);
+    return added;
+}
+
 // ---- what a subpath looks like ----
 
 // Curves that were transformed turn back by a few last digits where they are nearly straight.
@@ -511,6 +621,8 @@ static void begin_subpath(struct raster *r, struct point p)
         r->current_y = to_grid(p.y);
     }
     r->subpath_edges = r->edge_count;
+    r->subpath_beside = r->beside_count;
+    chain_break(r);
     r->subpath_extent = r->extent;
     r->turns = (struct turns){.failed = !(fabs(p.x) <= TURNS_MAX && fabs(p.y) <= TURNS_MAX)};
     r->corner_count = 0;
@@ -524,6 +636,8 @@ static bool line_to(struct raster *r, struct point p)
     if (!isfinite(p.x) || !isfinite(p.y)) {
         r->finite = false;
         r->edge_count = r->subpath_edges;
+        r->beside_count = r->subpath_beside;
+        r->chainer.numbered = r->edge_count;
         r->extent = r->subpath_extent;
         return true;
     }
@@ -540,58 +654,18 @@ static bool line_to(struct raster *r, struct point p)
             added = add_edge(r, r->current_x, r->current_y, x, y);
         }
         else {
-            added = add_far_line(r, r->current, p);
+            added = add_whole_line(r, r->current, p);
         }
         r->current_x = x;
         r->current_y = y;
     }
     else {
         r->turns.failed = true;
-        added = add_far_line(r, r->current, p);
+        added = add_whole_line(r, r->current, p);
     }
     r->current = p;
     r->current_near = near;
     return added;
-}
-
-static int32_t sign_of(int64_t v)
-{
-    return (v > 0) - (v < 0);
-}
-
-// Gives the edges of the subpath the numbers of their chains. A chain ends where the path turns to
-// the other way, where an edge was left out, and where a line turns straight back, also one that is
-// level (or upright), so that no chain lies over itself.
-static void number_chains(struct raster *r)
-{
-    uint32_t x_chain = 0, y_chain = 0;
-    int32_t way_x = 0, way_y = 0;     // in which they run: 1, -1, or 0 for either
-    int32_t last_dx = 0, last_dy = 0; // of the edge before
-    int64_t end_x = INT64_MIN, end_y = INT64_MIN;
-    for (size_t i = r->subpath_edges; i < r->edge_count; i++) {
-        struct edge *e = &r->edges[i];
-        const bool up = e->height < 0;
-        const int64_t x0 = up ? e->x1 : e->x0, x1 = up ? e->x0 : e->x1;
-        const int64_t y0 = up ? e->y0 - e->height : e->y0, y1 = y0 + e->height;
-        const int32_t dx = sign_of(x1 - x0), dy = sign_of(e->height);
-        const bool apart = x0 != end_x || y0 != end_y;
-        if (apart || dx * way_x < 0 || (dx == 0 && last_dx == 0 && dy * last_dy < 0)) {
-            x_chain = ++r->chains;
-            way_x = 0;
-        }
-        if (apart || dy * way_y < 0 || (dy == 0 && last_dy == 0 && dx * last_dx < 0)) {
-            y_chain = ++r->chains;
-            way_y = 0;
-        }
-        e->x_chain = (int32_t)x_chain;
-        e->y_chain = (int32_t)y_chain;
-        way_x = dx != 0 ? dx : way_x;
-        way_y = dy != 0 ? dy : way_y;
-        last_dx = dx;
-        last_dy = dy;
-        end_x = x1;
-        end_y = y1;
-    }
 }
 
 static bool end_subpath(struct raster *r)
@@ -608,9 +682,10 @@ static bool end_subpath(struct raster *r)
             r->chains++;
             for (size_t i = r->subpath_edges; i < r->edge_count; i++)
                 r->edges[i].x_chain = r->edges[i].y_chain = (int32_t)r->chains;
+            r->chainer.numbered = r->edge_count;
         }
         else {
-            number_chains(r);
+            chain_edges(r);
         }
         r->subpaths++;
         r->convex = r->subpaths == 1 && convex;
@@ -669,7 +744,8 @@ bool raster_begin(struct raster *raster, struct pixel_box clip, bool antialias)
     raster->clip = clip;
     raster->antialias = antialias;
     raster->failed = false;
-    raster->edge_count = 0;
+    raster->edge_count = raster->beside_count = 0;
+    raster->chainer.numbered = 0;
     raster->extent = (struct extent){INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
     raster->open = false;
     raster->finite = false;
@@ -1179,12 +1255,12 @@ static int by_height(const void *a, const void *b)
     return (u > v) - (u < v);
 }
 
-// Puts the heights of all ends and crossings in order, each once. False when that is more than a
-// cell may cost. The chords are in the order of their tops.
-static bool find_heights(struct local_cell *k, struct local *const *order)
+// Puts the heights of all ends and crossings in order, each once. The chords are in the order of
+// their tops.
+static void find_heights(struct local_cell *k, struct local *const *order)
 {
     int32_t *h = k->heights;
-    size_t count = 0, pairs = 0;
+    size_t count = 0;
     h[count++] = 0;
     h[count++] = ONE;
     for (size_t i = 0; i < k->change_count; i++)
@@ -1194,8 +1270,6 @@ static bool find_heights(struct local_cell *k, struct local *const *order)
         h[count++] = p->top;
         h[count++] = p->bottom;
         for (size_t n = i + 1; n < k->count && order[n]->top < p->bottom; n++) {
-            if (++pairs > CELL_PAIRS)
-                return false;
             const int32_t y = crossing_of(k, p, order[n]);
             if (y >= 0)
                 h[count++] = y;
@@ -1218,7 +1292,6 @@ static bool find_heights(struct local_cell *k, struct local *const *order)
         if (h[i] != h[kept - 1])
             h[kept++] = h[i];
     k->height_count = kept;
-    return true;
 }
 
 // x at height y from the cell's left side, to the nearest grid line.
@@ -1463,8 +1536,7 @@ static bool resolve_cell(const struct raster *r, const struct row *row, const st
                 order[at] = order[at - 1];
             order[at] = &k.locals[i];
         }
-        if (!find_heights(&k, order))
-            return false;
+        find_heights(&k, order);
         area = inside_area(&k, order, winding, r->antialias, rule);
     }
     *byte = (uint8_t)min64(r->antialias ? area >> BYTE_SHIFT : area, 255);
@@ -1505,12 +1577,14 @@ static void sample_cells(struct raster *r, const struct row *row, size_t count,
     for (size_t n = 0; n < count; n++) {
         const struct chord *c = &r->pieces[n].chord;
         const int32_t sign = r->pieces[n].sign;
-        for (int32_t strip = (c->ya + apart / 2 - 1) / apart; strip < STRIPS; strip++) {
-            const int32_t y = strip * apart + apart / 2;
-            int64_t rest;
-            if (y >= c->yb)
-                break;
-            const int64_t x = c->xa + floor_div((c->xb - c->xa) * (y - c->ya), height_of(c), &rest);
+        const int32_t first = (c->ya + apart / 2 - 1) / apart,
+                      end = (c->yb + apart / 2 - 1) / apart;
+        if (first >= end || min64(c->xa, c->xb) >= ((int64_t)row->x0 + high + 1) * ONE)
+            continue;
+        const double slope = (double)(c->xb - c->xa) / height_of(c);
+        for (int32_t strip = first; strip < end; strip++) {
+            const double right = slope * (strip * apart + apart / 2 - c->ya);
+            const int64_t x = c->xa + (int64_t)right - (right < 0);
             const int64_t column = (x >> BITS) - row->x0;
             if (column > high)
                 continue;
@@ -1519,7 +1593,7 @@ static void sample_cells(struct raster *r, const struct row *row, size_t count,
                 // The first point that is not left of it, or none.
                 const int32_t point = ((int32_t)(x & (ONE - 1)) + step / 2 - 1) / step;
                 if (point < SAMPLES)
-                    samples[(i * STRIPS + (size_t)strip) * SAMPLES + (size_t)point] += sign;
+                    samples[(i * SAMPLES + (size_t)point) * STRIPS + (size_t)strip] += sign;
                 i++;
             }
             before[i * STRIPS + (size_t)strip] += sign;
@@ -1528,13 +1602,21 @@ static void sample_cells(struct raster *r, const struct row *row, size_t count,
     int32_t left[STRIPS] = {0};
     for (size_t i = 0; i < many; i++) {
         uint32_t found = 0;
-        for (size_t strip = 0; strip < STRIPS; strip++) {
-            left[strip] += before[i * STRIPS + strip];
-            int32_t here = left[strip];
-            for (size_t k = 0; k < SAMPLES; k++) {
-                here += samples[(i * STRIPS + strip) * SAMPLES + k];
-                found += (uint32_t)is_inside(here, rule);
-            }
+        int32_t here[STRIPS];
+        for (size_t strip = 0; strip < STRIPS; strip++)
+            here[strip] = left[strip] += before[i * STRIPS + strip];
+        for (size_t k = 0; k < SAMPLES; k++) {
+            const int32_t *change = samples + (i * SAMPLES + k) * STRIPS;
+            if (rule == FILL_EVEN_ODD)
+                for (size_t strip = 0; strip < STRIPS; strip++) {
+                    here[strip] += change[strip];
+                    found += (uint32_t)here[strip] & 1;
+                }
+            else
+                for (size_t strip = 0; strip < STRIPS; strip++) {
+                    here[strip] += change[strip];
+                    found += here[strip] != 0;
+                }
         }
         const uint32_t size = found * 256 / (STRIPS * SAMPLES);
         r->mask[columns[i]] =
@@ -1546,7 +1628,7 @@ static void sample_cells(struct raster *r, const struct row *row, size_t count,
 // so that the time does not grow with edges times columns.
 static bool reserve_cells(struct raster *r, size_t stride, size_t most)
 {
-    const size_t together = 256 + most / 8, sampled = 16 + most / 64;
+    const size_t together = 256 + most / 8, sampled = 256 + most / 64;
     return RESERVE(r->cells, r->cell_capacity, stride) &&
            RESERVE(r->walks, r->walk_capacity, most) &&
            RESERVE(r->pieces, r->piece_capacity, most) &&
@@ -1561,11 +1643,13 @@ static bool reserve_cells(struct raster *r, size_t stride, size_t most)
 // Puts the bytes of the row's conflicts into the mask. `count` is the number of its pieces. The
 // cells are zero, and lend their x_chain to the number of their conflict.
 static void resolve_row(struct raster *r, const struct row *row, size_t count, size_t conflicts,
-                        enum fill_rule rule)
+                        bool crowded, enum fill_rule rule)
 {
     const size_t together = r->list_capacity / CELL_EDGES;
     size_t sampled = 0;
-    for (size_t start = 0; start < conflicts; start += together) {
+    for (size_t i = 0; crowded && i < conflicts; i++)
+        r->sampled[sampled++] = r->conflicts[i].column;
+    for (size_t start = 0; !crowded && start < conflicts; start += together) {
         struct conflict *some = r->conflicts + start;
         const size_t many = conflicts - start < together ? conflicts - start : together;
         const int32_t low = some[0].column, high = some[many - 1].column;
@@ -1950,19 +2034,21 @@ static void send_row(struct joiner *j, const struct row *row, size_t words)
 static size_t sort_edges(struct raster *r, int32_t top, size_t rows)
 {
     size_t *first = r->row_first;
-    uint32_t *ends = r->ends; // edges whose last row it is
+    uint32_t *crowds = r->crowds; // at first, edges whose last row it is
     memset(first, 0, (rows + 1) * sizeof *first);
-    memset(ends, 0, rows * sizeof *ends);
+    memset(crowds, 0, rows * sizeof *crowds);
     for (size_t i = 0; i < r->edge_count; i++) {
         const int64_t last = ((edge_bottom(&r->edges[i]) - 1) >> BITS) - top;
         first[(size_t)max64((r->edges[i].y0 >> BITS) - top, 0) + 1]++;
-        ends[(size_t)min64(last, (int64_t)rows - 1)]++;
+        crowds[(size_t)min64(last, (int64_t)rows - 1)]++;
     }
     size_t here = 0, most = 0;
     for (size_t i = 0; i < rows; i++) {
         here += first[i + 1];
         most = here > most ? here : most;
-        here -= ends[i];
+        const uint32_t ends = crowds[i];
+        crowds[i] = (uint32_t)here;
+        here -= ends;
         first[i + 1] += first[i];
     }
     for (size_t i = 0; i < r->edge_count; i++)
@@ -1971,6 +2057,25 @@ static size_t sort_edges(struct raster *r, int32_t top, size_t rows)
     memmove(first + 1, first, rows * sizeof *first);
     first[0] = 0;
     return most;
+}
+
+// Adds the edges right of the clip to the numbers for the rows.
+static void count_beside(struct raster *r, int32_t top, size_t rows)
+{
+    memset(r->changes, 0, (rows + 1) * sizeof *r->changes);
+    for (size_t i = 0; i < r->beside_count; i++) {
+        const int64_t from = max64((int64_t)r->beside[i].first - top, 0);
+        const int64_t to = min64((int64_t)r->beside[i].last - top + 1, (int64_t)rows);
+        if (from < to) {
+            r->changes[from]++;
+            r->changes[to]--;
+        }
+    }
+    int32_t here = 0;
+    for (size_t i = 0; i < rows; i++) {
+        here += r->changes[i];
+        r->crowds[i] += (uint32_t)here;
+    }
 }
 
 // One convex loop: every edge is added as it is, a band at a time.
@@ -2028,7 +2133,7 @@ static void sweep_cells(struct raster *r, const struct row *row, size_t words, s
         }
         const size_t conflicts = add_up_row(r, row, words, rule);
         if (conflicts > 0)
-            resolve_row(r, row, count, conflicts, rule);
+            resolve_row(r, row, count, conflicts, r->crowds[i] > ROW_EDGES, rule);
         count = kept;
         joiner->y = y;
         send_row(joiner, row, words);
@@ -2061,14 +2166,20 @@ bool raster_sweep(struct raster *raster, enum fill_rule rule, span_function func
     // An edge on the right side of the last column adds to the next two cells.
     const size_t words = (width + 2 + 64 * GROUP - 1) / (64 * GROUP);
     const size_t stride = (width + 2 + GROUP - 1) / GROUP * GROUP;
+    // Without so many edges no row is crowded.
+    const bool beside =
+        !plain && r->beside_count > 0 && r->edge_count + r->beside_count > ROW_EDGES;
     const size_t band_rows = rows < RASTER_BAND_ROWS ? rows : RASTER_BAND_ROWS;
     if (!RESERVE(r->order, r->order_capacity, r->edge_count) ||
         !RESERVE(r->row_first, r->row_capacity, rows + 1) ||
-        !RESERVE(r->ends, r->ends_capacity, rows) ||
+        !RESERVE(r->crowds, r->crowd_capacity, rows) ||
+        (beside && !RESERVE(r->changes, r->change_capacity, rows + 1)) ||
         !RESERVE(r->touched, r->touched_capacity, words * (plain ? band_rows : 1)) ||
         !RESERVE(r->mask, r->mask_capacity, stride))
         return false;
     const size_t most = sort_edges(r, box.y0, rows);
+    if (beside)
+        count_beside(r, box.y0, rows);
     if (plain ? !RESERVE(r->active, r->active_capacity, r->edge_count) ||
                     !RESERVE(r->sums, r->sum_capacity, stride * band_rows)
               : !reserve_cells(r, stride, most))

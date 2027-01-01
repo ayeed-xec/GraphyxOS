@@ -10987,8 +10987,13 @@ give. Floating-point accumulation was rejected: the sum along a row drifts, and 
 machines unless every compiler option is held.
 
 *Cost.* Strokes and stars, which overlap themselves, take two to four times what the sum alone
-takes. A pixel has a limit of 128 edges and 1024 pairs, beyond which it is sampled; the limit is for
-each pixel, so that no clip changes a byte.
+takes. A pixel has a limit of 32 edges, and a row
+one of 2048 edges of the shape, beyond which pixels where edges of different chains meet are sampled
+at 16 by 32 points. Edges right of the clip count for the row, so the clip still changes no byte. The
+limits keep a drawing that an application makes by accident cheap: 10,000 lines through 1000 rows take
+0.95 s, where they took 9.1 s without the row limit and 0.13 s with the old, wrong overlaps. In the
+scenes of the benchmark they change 352 pixels of the dashed curves, by at most 4 of 255, and nothing
+else.
 
 *Known differences.* Single steps of 255 in a few pixels of the probes; the host suite
 `coregraphics_measured` lists every one.

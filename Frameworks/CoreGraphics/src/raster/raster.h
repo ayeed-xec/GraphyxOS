@@ -20,7 +20,7 @@ enum {
     RASTER_BAND_ROWS = 16,
     RASTER_MAX_SIZE = 1 << 20, // the largest |coordinate| of a clip box
     // Lines of one shape that are kept: those that touch the clip box's rows and are not to the
-    // right of it. 512 MB.
+    // right of it. 512 MB. Of those to the right only the rows are kept, 128 MB for as many.
     RASTER_MAX_EDGES = 1 << 24,
 };
 
@@ -29,10 +29,10 @@ enum {
 // axes that is alone in its shape has its sides on a grid of 1/256 and 255ths of the area instead.
 // Without anti-aliasing a pixel is full when any of its area is inside.
 //
-// What is spent on one pixel has a limit. A pixel that more than 128 edges pass, or more than 1024
-// pairs of edges that lie at the same heights, is looked at in 16 by 64 places instead, so its
-// coverage is an estimate. Whether that is so, and the estimate, depend on the shape and the pixel
-// alone: a pixel has the same coverage under every clip box that holds it.
+// What is spent on a pixel has a limit. A pixel that more than 32 edges pass, and every pixel in a
+// row that more than 2048 edges of the shape pass, is looked at in 16 by 32 places when edges of
+// different parts of the path meet in it, so its coverage is an estimate. Edges beside the clip box
+// count as well: a pixel has the same coverage under every clip box that holds it.
 enum fill_rule { FILL_WINDING, FILL_EVEN_ODD };
 
 // Pixels x .. x + length - 1 of row y. `mask` is NULL for one coverage for all of them, which

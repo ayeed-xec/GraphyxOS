@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 // The allocator counts, and can fail from a chosen call on.
 static unsigned long alloc_calls;
@@ -167,7 +168,7 @@ static unsigned long resolved_shapes;
 // edge tells of.
 static void sweep_resolved(const struct canvas *c, struct pixel_box box, enum fill_rule rule)
 {
-    enum { MOST = 40 };
+    enum { MOST = CELL_EDGES };
     static struct canvas resolved;
     struct edge kept[MOST];
     if (raster->edge_count > MOST || raster->edge_count == 0 || raster->is_rect)
@@ -1336,6 +1337,85 @@ static void test_hostile_clips(void)
     }
 }
 
+// Many edges in the rows, as many in each cell as there are to have all cells of a row sampled.
+// Some clips leave most of the edges beside them, and a path that goes out of the clip and comes
+// back must have the same chains as the whole.
+static void test_crowded_rows(void)
+{
+    static const struct pixel_box box = {0, 0, 90, 12};
+    static struct canvas all, part;
+    static struct point p[2400];
+    rng_state = 16;
+    for (int round = 0; round < 6; round++) {
+        // Just below and just above the limit, and far above it in some rows only.
+        const int count = round < 2 ? ROW_EDGES - 1 + 2 * round : 2400;
+        for (int i = 0; i < count; i++) {
+            const double y = i % 2 == 0 ? -1 : round < 4 ? 13 : between(1, 12);
+            p[i] = (struct point){anywhere(-3, 93), y};
+        }
+        REQUIRE(raster_begin(raster, box, true));
+        send(p, count);
+        const enum fill_rule rule = (enum fill_rule)(round & 1);
+        sweep(&all, box, rule);
+        int wrong = 0;
+        for (int i = 0; i < 16; i++) {
+            struct pixel_box clip = {between(0, 80), between(0, 9), 0, 0};
+            clip.x1 = between(clip.x0 + 1, i % 2 == 0 ? clip.x0 + 2 : 90);
+            clip.y1 = between(clip.y0 + 1, 12);
+            draw(&part, clip, true, rule, p, count);
+            for (int32_t y = clip.y0; y < clip.y1; y++)
+                for (int32_t x = clip.x0; x < clip.x1; x++)
+                    wrong += pixel(&all, x, y) != pixel(&part, x, y);
+        }
+        CHECK(wrong == 0);
+    }
+}
+
+static void no_spans(void *context, const struct span *span)
+{
+    (void)context;
+    (void)span;
+}
+
+static double sweep_seconds(void)
+{
+    double best = 0;
+    for (int i = 0; i < 3; i++) {
+        const clock_t start = clock();
+        REQUIRE(raster_sweep(raster, FILL_EVEN_ODD, no_spans, NULL));
+        const double seconds = (double)(clock() - start) / CLOCKS_PER_SEC;
+        best = i == 0 || seconds < best ? seconds : best;
+    }
+    return best;
+}
+
+// Shapes that have edges of several chains in nearly every pixel. The same edges as one chain are
+// only added up, in the same run, and that is what the time is measured by. It is 1.5 to 5 times
+// as long with the limits for a cell and a row, and 14 to 50 times without either of them.
+static void test_hostile_time(void)
+{
+    enum { LINES = 10000, LEVEL = 100, MOST = 12 };
+    for (int which = 0; which < 2; which++) {
+        const struct pixel_box box = {0, 0, which == 0 ? 1000 : 50000, which == 0 ? 30 : 1};
+        rng_state = 17;
+        REQUIRE(raster_begin(raster, box, true));
+        for (int i = 0; i < (which == 0 ? LINES : LEVEL); i++) {
+            const struct point p =
+                which == 0 ? (struct point){anywhere(0, 1000), i % 2 == 0 ? -500 : 500}
+                           : (struct point){i % 2 == 0 ? 0 : 50000, anywhere(0.01, 0.99)};
+            REQUIRE(i == 0 ? sink.move(sink.context, p) : sink.line(sink.context, p));
+        }
+        const double hostile = sweep_seconds();
+        for (size_t i = 0; i < raster->edge_count; i++)
+            raster->edges[i].x_chain = raster->edges[i].y_chain = 1;
+        const double plain = sweep_seconds();
+        CHECK(hostile < MOST * plain);
+        if (getenv("RASTER_TIMES") != NULL)
+            printf("hostile shape %d: %.1f ms, added up only %.1f ms\n", which, hostile * 1e3,
+                   plain * 1e3);
+    }
+}
+
 // ---- the two forms of the running sum ----
 
 static void test_kernel(void)
@@ -1911,6 +1991,8 @@ int main(void)
     test_many();
     CHECK(resolved_shapes > 5000);
     test_hostile_clips();
+    test_crowded_rows();
+    test_hostile_time();
     test_kernel();
     test_memory();
     test_clip();
