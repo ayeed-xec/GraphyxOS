@@ -3,9 +3,10 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Hold each libcc_kext primitive to a stored floor for its speed relative to
-# OpenSSL. Tools/ci/bench-compare.sh only looks at the parent commit, so a
-# primitive can lose 4% a commit for ever and never trip it; this gate compares
-# the same ratio with a number kept in the tree.
+# OpenSSL. Tools/ci/bench-compare.sh only looks at the last accepted commit
+# (Tools/ci/bench-baseline.sh), so a primitive can lose 4% a commit for ever
+# and never trip it; this gate compares the same ratio with a number kept in
+# the tree.
 #
 # FLOORS is text, one row a line: architecture, floor, then the bench row's
 # name to the end of the line; blank lines and lines starting with # are
