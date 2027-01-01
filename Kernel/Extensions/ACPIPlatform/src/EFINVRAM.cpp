@@ -15,6 +15,10 @@
 #include <libkern/c++/OSString.h>
 #include <libkern/c++/OSSymbol.h>
 
+#include <pexpert/pexpert.h>
+#include <sys/csr.h>
+
+#include "../include/nvram_rules.h"
 #include "EFINVRAM.h"
 
 extern "C" {
@@ -28,8 +32,10 @@ extern task_t kernel_task;
 #define KEY_SYNC_NOW "IONVRAM-SYNCNOW-PROPERTY"
 #define KEY_FORCE_SYNC_NOW "IONVRAM-FORCESYNCNOW-PROPERTY"
 
-/* Variables only the kernel reads and writes start with this. */
-#define KERNEL_ONLY_PREFIX "krn."
+/* Setting one of these clears variables instead of making one (IONVRAM.cpp,
+ * handleSpecialVariables). */
+#define NAME_RESET "ResetNVRam"
+#define NAME_OBLITERATE "ObliterateNVRam"
 /* The kernel's command line holds this many bytes (BOOT_LINE_LENGTH). */
 #define BOOT_ARGS_MAX 1024u
 
@@ -60,28 +66,57 @@ static IOReturn statusToIOReturn(uint64_t status)
     }
 }
 
-static bool startsWith(const char *text, const char *prefix)
+static int holdsEntitlement(void *context, const char *entitlement)
 {
-    while (*prefix != 0) {
-        if (*text++ != *prefix++)
-            return false;
-    }
-    return true;
+    (void)context;
+    return IOCurrentTaskHasEntitlement(entitlement);
 }
 
-bool EFINVRAM::mayRead(const char *name)
+/* What the rules ask about the task this call is made for. */
+static struct nvram_caller currentCaller(void)
 {
-    return !startsWith(name, KERNEL_ONLY_PREFIX) || current_task() == kernel_task;
+    struct nvram_caller caller;
+    uint32_t restore = 0;
+
+    bzero(&caller, sizeof(caller));
+    caller.kernel = current_task() == kernel_task;
+    caller.administrator = IOUserClient::clientHasPrivilege(
+                               current_task(), kIOClientPrivilegeAdministrator) == kIOReturnSuccess;
+    caller.internal = csr_check(CSR_ALLOW_APPLE_INTERNAL) == 0;
+    caller.restore = PE_parse_boot_argn("-restore", &restore, sizeof(restore));
+    caller.unrestricted = csr_check(CSR_ALLOW_UNRESTRICTED_NVRAM) == 0;
+    caller.entitled = holdsEntitlement;
+    return caller;
 }
 
-bool EFINVRAM::mayWrite(const char *name)
+/* A key as the firmware knows the variable, and as the rules do. */
+struct Target {
+    struct efi_guid guid;
+    const char *name;
+    enum nvram_space space;
+    bool apple; /* held in _variables */
+};
+
+static bool resolve(const char *key, struct Target *target)
 {
-    if (current_task() == kernel_task)
-        return true;
-    if (startsWith(name, KERNEL_ONLY_PREFIX))
+    if (efi_nvram_key(key, &target->guid, &target->name) < 0)
         return false;
-    return IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) ==
-           kIOReturnSuccess;
+    if (efi_guid_equal(&target->guid, &efi_guid_apple_nvram)) {
+        target->space = NVRAM_COMMON;
+    }
+    else if (efi_guid_equal(&target->guid, &efi_guid_apple_system)) {
+        /* No partition for system variables: they are Apple's common ones. */
+        target->space = NVRAM_SYSTEM;
+        target->guid = efi_guid_apple_nvram;
+    }
+    else if (efi_guid_equal(&target->guid, &efi_guid_apple_wifi)) {
+        target->space = NVRAM_WIFI;
+    }
+    else {
+        target->space = NVRAM_FOREIGN;
+    }
+    target->apple = target->space == NVRAM_COMMON || target->space == NVRAM_SYSTEM;
+    return true;
 }
 
 /* Keys the I/O Kit looks up on every service. None of them is a variable, and
@@ -141,10 +176,9 @@ bool EFINVRAM::start(IOService *provider)
         return false;
     _lock = IOLockAlloc();
     _variables = OSDictionary::withCapacity(32);
-    _others = OSDictionary::withCapacity(4);
     _data = (uint8_t *)IOMallocData(EFI_VAR_DATA_MAX + 1);
-    _names = (uint16_t *)IOMallocData(3 * EFI_VAR_NAME_UNITS * sizeof(uint16_t));
-    if (!_lock || !_variables || !_others || !_data || !_names) {
+    _names = (uint16_t *)IOMallocData(EFI_VAR_NAME_UNITS * sizeof(uint16_t));
+    if (!_lock || !_variables || !_data || !_names) {
         IOLog("EFINVRAM: no memory\n");
         return false;
     }
@@ -159,9 +193,8 @@ void EFINVRAM::free(void)
     if (_data)
         IOFreeData(_data, EFI_VAR_DATA_MAX + 1);
     if (_names)
-        IOFreeData(_names, 3 * EFI_VAR_NAME_UNITS * sizeof(uint16_t));
+        IOFreeData(_names, EFI_VAR_NAME_UNITS * sizeof(uint16_t));
     OSSafeReleaseNULL(_variables);
-    OSSafeReleaseNULL(_others);
     if (_lock) {
         IOLockFree(_lock);
         _lock = NULL;
@@ -294,89 +327,150 @@ int EFINVRAM::loadOne(void *context, const uint16_t *name, const struct efi_guid
  * with the lock held. */
 bool EFINVRAM::load(void)
 {
-    uint32_t count = 0;
+    const vm_size_t size = 2 * EFI_VAR_WALK_UNITS * sizeof(uint16_t);
+    uint16_t *work = (uint16_t *)IOMallocData(size);
+    uint32_t count = 0, skipped = 0;
     uint64_t status;
 
+    if (!work)
+        return false;
     _variables->flushCollection();
-    _others->flushCollection();
-    status = efi_variables_walk(&_firmware, _names, loadOne, this, &count);
+    status =
+        efi_variables_walk(&_firmware, work, EFI_VAR_WALK_UNITS, loadOne, this, &count, &skipped);
+    IOFreeData(work, size);
     if (status != EFI_VAR_SUCCESS) {
         /* What was read before the fault is kept; writes still reach the firmware. */
         IOLog("EFINVRAM: the firmware's variable list ended with 0x%llx after %u names\n", status,
               count);
     }
+    if (skipped != 0)
+        IOLog("EFINVRAM: %u names are too long to show\n", skipped);
     return true;
 }
 
 OSObject *EFINVRAM::copyVariable(const char *key) const
 {
-    struct efi_guid guid;
-    const char *name = NULL;
+    const struct nvram_caller caller = currentCaller();
+    struct Target target;
     OSObject *value = NULL;
-    uint16_t *units = _names + 2 * EFI_VAR_NAME_UNITS;
+    uint16_t *units = _names;
     uint64_t size = 0;
 
-    if (!_lock || efi_nvram_key(key, &guid, &name) < 0 || !mayRead(name))
+    if (!_lock || !resolve(key, &target) ||
+        !nvram_permitted(NVRAM_READ, target.space, target.name, &caller))
         return NULL;
     IOLockLock(_lock);
-    if (efi_guid_equal(&guid, &efi_guid_apple_nvram)) {
-        value = _variables->getObject(name);
+    if (target.apple) {
+        value = _variables->getObject(target.name);
         if (value)
             value->retain();
     }
-    else if (efi_name_from_utf8(name, units, EFI_VAR_NAME_UNITS) > 0 &&
-             efi_variable_read(&_firmware, units, &guid, _data, EFI_VAR_DATA_MAX, &size, NULL) ==
-                 EFI_VAR_SUCCESS) {
-        value = valueFromBytes(name, _data, (size_t)size);
-        /* getProperty hands out a pointer without a reference; this one keeps it alive. */
-        if (value)
-            _others->setObject(key, value);
+    else if (efi_name_from_utf8(target.name, units, EFI_VAR_NAME_UNITS) > 0 &&
+             efi_variable_read(&_firmware, units, &target.guid, _data, EFI_VAR_DATA_MAX, &size,
+                               NULL) == EFI_VAR_SUCCESS) {
+        value = valueFromBytes(target.name, _data, (size_t)size);
     }
     IOLockUnlock(_lock);
     return value;
 }
 
+/*
+ * Delete every variable of Apple's GUID the caller may clear this way. The
+ * firmware's own variables and other vendors' are not NVRAM's to clear.
+ */
+IOReturn EFINVRAM::flush(int operation)
+{
+    const struct nvram_caller caller = currentCaller();
+    OSDictionary *copy;
+    OSCollectionIterator *keys;
+    const OSSymbol *key;
+    uint16_t *units = _names;
+    IOReturn result = kIOReturnSuccess;
+    unsigned cleared = 0, kept = 0;
+
+    IOLockLock(_lock);
+    copy = OSDictionary::withDictionary(_variables);
+    keys = copy ? OSCollectionIterator::withCollection(copy) : NULL;
+    if (!keys)
+        result = kIOReturnNoMemory;
+    while (keys && (key = OSDynamicCast(OSSymbol, keys->getNextObject()))) {
+        const char *name = key->getCStringNoCopy();
+        uint64_t status;
+
+        if (!nvram_permitted((enum nvram_operation)operation, NVRAM_COMMON, name, &caller) ||
+            efi_name_from_utf8(name, units, EFI_VAR_NAME_UNITS) < 0) {
+            kept++;
+            continue;
+        }
+        status = efi_variable_write(&_firmware, units, &efi_guid_apple_nvram, NULL, 0);
+        if (status == EFI_VAR_SUCCESS || status == EFI_VAR_NOT_FOUND) {
+            _variables->removeObject(key);
+            cleared++;
+        }
+        else {
+            result = statusToIOReturn(status);
+            kept++;
+        }
+    }
+    IOLockUnlock(_lock);
+    OSSafeReleaseNULL(keys);
+    OSSafeReleaseNULL(copy);
+    IOLog("EFINVRAM: %u variables cleared, %u kept\n", cleared, kept);
+    return result;
+}
+
 IOReturn EFINVRAM::writeVariable(const char *key, OSObject *value)
 {
-    struct efi_guid guid;
-    const char *name = NULL;
-    uint16_t *units = _names + 2 * EFI_VAR_NAME_UNITS;
+    const struct nvram_caller caller = currentCaller();
+    struct Target target;
+    uint16_t *units = _names;
     IOReturn result = kIOReturnBadArgument;
     OSData *bytes;
+    int count;
 
     if (!_lock)
         return kIOReturnNotReady;
-    if (efi_nvram_key(key, &guid, &name) < 0)
+    if (!resolve(key, &target))
         return kIOReturnBadArgument;
-    if (!mayWrite(name))
+    if (!nvram_permitted(NVRAM_WRITE, target.space, target.name, &caller))
         return kIOReturnNotPrivileged;
-    bytes = bytesFromValue(name, value, &result);
+    bytes = bytesFromValue(target.name, value, &result);
     if (!bytes)
         return result;
+    if (strcmp(target.name, NAME_RESET) == 0 || strcmp(target.name, NAME_OBLITERATE) == 0) {
+        bytes->release();
+        /* A reset clears both of xnu's GUIDs, which are one here; an
+         * obliterate the one it was asked for, and only Apple's is a store
+         * of its own on this machine. */
+        if (strcmp(target.name, NAME_RESET) == 0)
+            return flush(NVRAM_RESET);
+        return target.space == NVRAM_COMMON ? flush(NVRAM_OBLITERATE) : kIOReturnSuccess;
+    }
     if (bytes->getLength() == 0) {
         /* An empty value removes the variable, as on a Mac. */
         bytes->release();
         return deleteVariable(key);
     }
     IOLockLock(_lock);
-    if (efi_name_from_utf8(name, units, EFI_VAR_NAME_UNITS) < 0) {
+    count = efi_name_from_utf8(target.name, units, EFI_VAR_NAME_UNITS);
+    if (count < 0) {
         result = kIOReturnBadArgument;
     }
+    else if (!caller.kernel &&
+             efi_variable_room(&_firmware, (size_t)count, bytes->getLength()) != EFI_VAR_SUCCESS) {
+        /* The rest of the store is the kernel's (efi_variables.h). */
+        result = kIOReturnNoSpace;
+    }
     else {
-        result = statusToIOReturn(efi_variable_write(&_firmware, units, &guid,
+        result = statusToIOReturn(efi_variable_write(&_firmware, units, &target.guid,
                                                      bytes->getBytesNoCopy(), bytes->getLength()));
-        if (result == kIOReturnSuccess) {
-            if (efi_guid_equal(&guid, &efi_guid_apple_nvram)) {
-                OSObject *typed = valueFromBytes(name, (const uint8_t *)bytes->getBytesNoCopy(),
-                                                 bytes->getLength());
+        if (result == kIOReturnSuccess && target.apple) {
+            OSObject *typed = valueFromBytes(target.name, (const uint8_t *)bytes->getBytesNoCopy(),
+                                             bytes->getLength());
 
-                if (typed) {
-                    _variables->setObject(name, typed);
-                    typed->release();
-                }
-            }
-            else {
-                _others->removeObject(key);
+            if (typed) {
+                _variables->setObject(target.name, typed);
+                typed->release();
             }
         }
     }
@@ -387,29 +481,25 @@ IOReturn EFINVRAM::writeVariable(const char *key, OSObject *value)
 
 IOReturn EFINVRAM::deleteVariable(const char *key)
 {
-    struct efi_guid guid;
-    const char *name = NULL;
-    uint16_t *units = _names + 2 * EFI_VAR_NAME_UNITS;
+    const struct nvram_caller caller = currentCaller();
+    struct Target target;
+    uint16_t *units = _names;
     IOReturn result;
 
     if (!_lock)
         return kIOReturnNotReady;
-    if (efi_nvram_key(key, &guid, &name) < 0)
+    if (!resolve(key, &target))
         return kIOReturnBadArgument;
-    if (!mayWrite(name))
+    if (!nvram_permitted(NVRAM_DELETE, target.space, target.name, &caller))
         return kIOReturnNotPrivileged;
     IOLockLock(_lock);
-    if (efi_name_from_utf8(name, units, EFI_VAR_NAME_UNITS) < 0) {
+    if (efi_name_from_utf8(target.name, units, EFI_VAR_NAME_UNITS) < 0) {
         result = kIOReturnBadArgument;
     }
     else {
-        result = statusToIOReturn(efi_variable_write(&_firmware, units, &guid, NULL, 0));
-        if (result == kIOReturnSuccess) {
-            if (efi_guid_equal(&guid, &efi_guid_apple_nvram))
-                _variables->removeObject(name);
-            else
-                _others->removeObject(key);
-        }
+        result = statusToIOReturn(efi_variable_write(&_firmware, units, &target.guid, NULL, 0));
+        if (result == kIOReturnSuccess && target.apple)
+            _variables->removeObject(target.name);
     }
     IOLockUnlock(_lock);
     return result;
@@ -459,6 +549,7 @@ void EFINVRAM::reload(void)
 
 OSPtr<OSDictionary> EFINVRAM::dictionaryWithProperties(void) const
 {
+    const struct nvram_caller caller = currentCaller();
     OSDictionary *copy;
     OSCollectionIterator *keys;
     const OSSymbol *key;
@@ -471,7 +562,7 @@ OSPtr<OSDictionary> EFINVRAM::dictionaryWithProperties(void) const
     keys = copy ? OSCollectionIterator::withCollection(_variables) : NULL;
     if (keys) {
         while ((key = OSDynamicCast(OSSymbol, keys->getNextObject()))) {
-            if (!mayRead(key->getCStringNoCopy()))
+            if (!nvram_permitted(NVRAM_READ, NVRAM_COMMON, key->getCStringNoCopy(), &caller))
                 copy->removeObject(key);
         }
         keys->release();
@@ -521,20 +612,20 @@ OSPtr<OSObject> EFINVRAM::copyProperty(const char *aKey) const
     return value;
 }
 
+/* A pointer without a reference: only for what _variables keeps (EFINVRAM.h). */
 OSObject *EFINVRAM::getProperty(const OSSymbol *aKey) const
 {
-    OSObject *value = copyProperty(aKey);
-
-    /* One of the two dictionaries still holds it. */
-    if (value)
-        value->release();
-    return value;
+    return getProperty(aKey->getCStringNoCopy());
 }
 
 OSObject *EFINVRAM::getProperty(const char *aKey) const
 {
-    OSObject *value = copyProperty(aKey);
+    struct Target target;
+    OSObject *value;
 
+    if (!resolve(aKey, &target) || !target.apple)
+        return NULL;
+    value = copyProperty(aKey);
     if (value)
         value->release();
     return value;

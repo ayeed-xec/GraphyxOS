@@ -53,6 +53,9 @@ extern "C" {
 #define EFI_VAR_NAME_UTF8 (3u * (EFI_VAR_NAME_UNITS - 1u) + 1u)
 /* The largest value read or written. */
 #define EFI_VAR_DATA_MAX 65536u
+/* The longest name a walk can step over, in units with the terminator: more
+ * than the largest variable of edk2 firmware (33 KiB, name and value). */
+#define EFI_VAR_WALK_UNITS 32768u
 /* A walk over the names gives up after this many. */
 #define EFI_VAR_WALK_MAX 4096u
 
@@ -63,8 +66,21 @@ struct efi_guid {
 
 /* Apple's NVRAM variables: 7C436110-AB2A-4BBB-A880-FE41995C9F82. */
 extern const struct efi_guid efi_guid_apple_nvram;
+/* The GUID xnu gives its system variables, and the one of the wireless
+ * network's. A machine without a partition for system variables keeps the
+ * first under efi_guid_apple_nvram. */
+extern const struct efi_guid efi_guid_apple_system;
+extern const struct efi_guid efi_guid_apple_wifi;
 
-/* The three services. size counts bytes, as in the specification. */
+/* A program's write leaves this much of the firmware's store free for the
+ * kernel's own: the smaller of EFI_VAR_RESERVE_MAX and an eighth of the store. */
+#define EFI_VAR_RESERVE_MAX 16384u
+/* What a variable takes in the store beside its name and value: the record
+ * header of edk2's authenticated store (60 bytes), rounded up. */
+#define EFI_VAR_RECORD_OVERHEAD 64u
+
+/* The services. size counts bytes, as in the specification. query is NULL
+ * when the firmware's table has no QueryVariableInfo (before UEFI 2.0). */
 struct efi_variable_services {
     void *context;
     uint64_t (*get)(void *context, const uint16_t *name, const struct efi_guid *guid,
@@ -72,6 +88,8 @@ struct efi_variable_services {
     uint64_t (*next)(void *context, uint64_t *name_size, uint16_t *name, struct efi_guid *guid);
     uint64_t (*set)(void *context, const uint16_t *name, const struct efi_guid *guid,
                     uint32_t attributes, uint64_t size, const void *data);
+    uint64_t (*query)(void *context, uint32_t attributes, uint64_t *store, uint64_t *remaining,
+                      uint64_t *largest);
 };
 
 /*
@@ -80,8 +98,11 @@ struct efi_variable_services {
  * 64-bit entry for each service. Returns 0, or -1 when the signature is not
  * the table's, its header says it ends before SetVariable, or an entry is
  * null. The caller has the first 96 bytes of the table mapped.
+ * *query is QueryVariableInfo's, or 0 when the table ends before it or holds
+ * none.
  */
-int efi_runtime_variable_entries(const void *table, uint64_t *get, uint64_t *next, uint64_t *set);
+int efi_runtime_variable_entries(const void *table, uint64_t *get, uint64_t *next, uint64_t *set,
+                                 uint64_t *query);
 
 /* "7C436110-AB2A-4BBB-A880-FE41995C9F82", either case, exactly 36 characters.
  * Returns 0, or -1 when text is not a GUID. */
@@ -129,20 +150,38 @@ uint64_t efi_variable_read(const struct efi_variable_services *fw, const uint16_
 uint64_t efi_variable_write(const struct efi_variable_services *fw, const uint16_t *name,
                             const struct efi_guid *guid, const void *data, uint64_t size);
 
+/*
+ * Whether the store has room for a program's variable of size bytes under a
+ * name of name_units units: EFI_VAR_SUCCESS, or EFI_VAR_OUT_OF_RESOURCES when
+ * the write would leave less than the reserve. The kernel's own writes are
+ * not asked about: the reserve is what is kept for them (a sleep image's
+ * keys, a panic's record), so that no program can use the store up and leave
+ * the kernel without. A firmware that cannot say how full it is holds nothing
+ * back; its own refusal is then the only limit.
+ */
+uint64_t efi_variable_room(const struct efi_variable_services *fw, size_t name_units,
+                           uint64_t size);
+/* The reserve of a store of that many bytes. */
+uint64_t efi_variable_reserve(uint64_t store);
+
 /* Called for each variable of a walk; a return other than 0 ends the walk. */
 typedef int (*efi_variable_visit)(void *context, const uint16_t *name, const struct efi_guid *guid);
 
 /*
- * Walk every variable name. work is a buffer of EFI_VAR_NAME_UNITS units the
- * walk keeps the current name in. Returns EFI_VAR_SUCCESS at the end of the
- * list or when visit stopped the walk, with the number visited in *count.
- * A name with no terminator or no characters, or one that repeats the one
- * before it, ends the walk with EFI_VAR_DEVICE_ERROR, and so does a list
- * longer than EFI_VAR_WALK_MAX. Any other status is the firmware's: for a
- * name longer than the buffer that is EFI_VAR_BUFFER_TOO_SMALL.
+ * Walk every variable name. work is a buffer of 2 * units units, units at
+ * least EFI_VAR_NAME_UNITS, the walk keeps the current name and the one
+ * before it in. Returns EFI_VAR_SUCCESS at the end of the list or when visit
+ * stopped the walk, with the number visited in *count. A name of
+ * EFI_VAR_NAME_UNITS units or more is not visited and counted in *skipped;
+ * the walk goes on behind it. A name with no terminator or no characters, or
+ * one that repeats the one before it, ends the walk with
+ * EFI_VAR_DEVICE_ERROR, and so does a list longer than EFI_VAR_WALK_MAX. Any
+ * other status is the firmware's: for a name longer than units that is
+ * EFI_VAR_BUFFER_TOO_SMALL, and the names behind it are not reached.
  */
-uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *work,
-                            efi_variable_visit visit, void *context, uint32_t *count);
+uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *work, size_t units,
+                            efi_variable_visit visit, void *context, uint32_t *count,
+                            uint32_t *skipped);
 
 /* How a variable's bytes are shown to a client. */
 enum efi_nvram_type {

@@ -8,6 +8,18 @@ const struct efi_guid efi_guid_apple_nvram = {
      0x82},
 };
 
+/* 40A0DDD2-77F8-4392-B4A3-1E7304206516 */
+const struct efi_guid efi_guid_apple_system = {
+    {0xD2, 0xDD, 0xA0, 0x40, 0xF8, 0x77, 0x92, 0x43, 0xB4, 0xA3, 0x1E, 0x73, 0x04, 0x20, 0x65,
+     0x16},
+};
+
+/* 36C28AB5-6566-4C50-9EBD-CBB920F83843 */
+const struct efi_guid efi_guid_apple_wifi = {
+    {0xB5, 0x8A, 0xC2, 0x36, 0x66, 0x65, 0x50, 0x4C, 0x9E, 0xBD, 0xCB, 0xB9, 0x20, 0xF8, 0x38,
+     0x43},
+};
+
 /* Where each byte of an EFI_GUID stands in its text: the first three fields
  * are stored little-endian and written big-endian. */
 static const uint8_t guid_text_order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
@@ -21,13 +33,15 @@ static uint64_t read_le(const uint8_t *p, unsigned bytes)
     return value;
 }
 
-int efi_runtime_variable_entries(const void *table, uint64_t *get, uint64_t *next, uint64_t *set)
+int efi_runtime_variable_entries(const void *table, uint64_t *get, uint64_t *next, uint64_t *set,
+                                 uint64_t *query)
 {
     const uint8_t *p = (const uint8_t *)table;
+    const uint64_t size = read_le(p + 12, 4);
     uint64_t entries[3];
 
     /* "RUNTSERV", and a header that reaches past the SetVariable entry. */
-    if (read_le(p, 8) != 0x56524553544e5552ull || read_le(p + 12, 4) < 96)
+    if (read_le(p, 8) != 0x56524553544e5552ull || size < 96)
         return -1;
     for (unsigned i = 0; i < 3; i++) {
         entries[i] = read_le(p + 72 + 8 * i, 8);
@@ -37,6 +51,8 @@ int efi_runtime_variable_entries(const void *table, uint64_t *get, uint64_t *nex
     *get = entries[0];
     *next = entries[1];
     *set = entries[2];
+    /* The last entry of the table since UEFI 2.0, at 128. */
+    *query = size >= 136 ? read_le(p + 128, 8) : 0;
     return 0;
 }
 
@@ -283,20 +299,24 @@ static size_t terminated_units(const uint16_t *name, size_t units)
     return n;
 }
 
-uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *work,
-                            efi_variable_visit visit, void *context, uint32_t *count)
+uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *work, size_t units,
+                            efi_variable_visit visit, void *context, uint32_t *count,
+                            uint32_t *skipped)
 {
     uint16_t *const current = work;
-    uint16_t *const before = work + EFI_VAR_NAME_UNITS;
+    uint16_t *const before = work + units;
     struct efi_guid guid = {{0}};
     struct efi_guid guid_before = {{0}};
     size_t length_before = 0;
-    uint32_t visited = 0;
+    uint32_t visited = 0, steps = 0;
 
     *count = 0;
+    *skipped = 0;
+    if (units < EFI_VAR_NAME_UNITS)
+        return EFI_VAR_INVALID_PARAMETER;
     current[0] = 0;
     for (;;) {
-        uint64_t size = EFI_VAR_NAME_UNITS * sizeof(uint16_t);
+        uint64_t size = (uint64_t)units * sizeof(uint16_t);
         uint64_t status = fw->next(fw->context, &size, current, &guid);
         size_t length;
 
@@ -306,13 +326,13 @@ uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *wo
             *count = visited;
             return status;
         }
-        length = terminated_units(current, EFI_VAR_NAME_UNITS);
+        length = terminated_units(current, units);
         /* No end inside the buffer, or an empty name, which is how a walk starts. */
-        if (length == EFI_VAR_NAME_UNITS || length == 0 || visited == EFI_VAR_WALK_MAX) {
+        if (length == units || length == 0 || steps == EFI_VAR_WALK_MAX) {
             *count = visited;
             return EFI_VAR_DEVICE_ERROR;
         }
-        if (visited != 0 && length == length_before && efi_guid_equal(&guid, &guid_before)) {
+        if (steps != 0 && length == length_before && efi_guid_equal(&guid, &guid_before)) {
             size_t i = 0;
 
             while (i < length && current[i] == before[i])
@@ -322,9 +342,16 @@ uint64_t efi_variables_walk(const struct efi_variable_services *fw, uint16_t *wo
                 return EFI_VAR_DEVICE_ERROR;
             }
         }
-        visited++;
-        if (visit(context, current, &guid) != 0)
-            break;
+        steps++;
+        /* A name too long for a client is stepped over: the walk needs it
+         * only to ask for the one behind it. */
+        if (length >= EFI_VAR_NAME_UNITS)
+            (*skipped)++;
+        else {
+            visited++;
+            if (visit(context, current, &guid) != 0)
+                break;
+        }
         for (size_t i = 0; i <= length; i++)
             before[i] = current[i];
         length_before = length;
@@ -488,4 +515,26 @@ int efi_nvram_number_parse(const uint8_t *data, size_t length, uint32_t *value)
     }
     *value = negative ? (uint32_t)(0u - (uint32_t)total) : (uint32_t)total;
     return 0;
+}
+
+uint64_t efi_variable_reserve(uint64_t store)
+{
+    return store / 8 < EFI_VAR_RESERVE_MAX ? store / 8 : EFI_VAR_RESERVE_MAX;
+}
+
+uint64_t efi_variable_room(const struct efi_variable_services *fw, size_t name_units, uint64_t size)
+{
+    uint64_t store = 0, remaining = 0, largest = 0;
+    uint64_t need;
+
+    /* A delete takes nothing. */
+    if (size == 0)
+        return EFI_VAR_SUCCESS;
+    if (fw->query == NULL || fw->query(fw->context, EFI_VAR_NVRAM_ATTRIBUTES, &store, &remaining,
+                                       &largest) != EFI_VAR_SUCCESS)
+        return EFI_VAR_SUCCESS;
+    if (size > EFI_VAR_DATA_MAX || name_units > EFI_VAR_WALK_UNITS)
+        return EFI_VAR_OUT_OF_RESOURCES;
+    need = size + 2 * (uint64_t)name_units + EFI_VAR_RECORD_OVERHEAD + efi_variable_reserve(store);
+    return remaining >= need ? EFI_VAR_SUCCESS : EFI_VAR_OUT_OF_RESOURCES;
 }

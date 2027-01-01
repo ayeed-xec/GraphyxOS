@@ -32,7 +32,7 @@ struct variable {
     uint16_t name[600];
     struct efi_guid guid;
     uint32_t attributes;
-    uint8_t data[256];
+    uint8_t data[3072];
     uint64_t size;
     int used;
 };
@@ -56,7 +56,15 @@ struct firmware {
     unsigned set_calls;
     uint32_t last_set_attributes;
     uint64_t last_set_size;
+    /* A store that is only written on, as edk2's is until the machine
+     * restarts: capacity 0 is a store without an end. */
+    uint64_t capacity;
+    uint64_t used;
+    uint64_t query_status;
+    uint64_t query_remaining; /* what it claims, when not 0 */
 };
+
+#define RECORD 60u
 
 static size_t units_of(const uint16_t *name)
 {
@@ -178,6 +186,12 @@ static uint64_t fw_set(void *context, const uint16_t *name, const struct efi_gui
         return EFI_VAR_INVALID_PARAMETER;
     if (size > sizeof(v->data))
         return EFI_VAR_OUT_OF_RESOURCES;
+    if (fw->capacity != 0) {
+        uint64_t record = RECORD + (units_of(name) + 1) * 2 + size;
+        if (fw->capacity - fw->used < record)
+            return EFI_VAR_OUT_OF_RESOURCES;
+        fw->used += record;
+    }
     if (!v) {
         for (int i = 0; i < 8 && !v; i++)
             if (!fw->vars[i].used)
@@ -192,6 +206,21 @@ static uint64_t fw_set(void *context, const uint16_t *name, const struct efi_gui
     }
     memcpy(v->data, data, size);
     v->size = size;
+    return EFI_VAR_SUCCESS;
+}
+
+static uint64_t fw_query(void *context, uint32_t attributes, uint64_t *store, uint64_t *remaining,
+                         uint64_t *largest)
+{
+    struct firmware *fw = context;
+
+    if (fw->query_status != EFI_VAR_SUCCESS)
+        return fw->query_status;
+    if (attributes != EFI_VAR_NVRAM_ATTRIBUTES)
+        return EFI_VAR_INVALID_PARAMETER;
+    *store = fw->capacity;
+    *remaining = fw->query_remaining ? fw->query_remaining : fw->capacity - fw->used;
+    *largest = 0x8400;
     return EFI_VAR_SUCCESS;
 }
 
@@ -218,7 +247,7 @@ static void add(struct firmware *fw, int slot, const char *name, const struct ef
 
 static struct efi_variable_services services(struct firmware *fw)
 {
-    struct efi_variable_services s = {fw, fw_get, fw_next, fw_set};
+    struct efi_variable_services s = {fw, fw_get, fw_next, fw_set, NULL};
     return s;
 }
 
@@ -241,31 +270,35 @@ static void tables(void)
 {
     /* UEFI 2.10, 4.5: EFI_RUNTIME_SERVICES for revision 2.10 is 136 bytes. */
     uint8_t table[136];
-    uint64_t get = 0, next = 0, set = 0;
+    uint64_t get = 0, next = 0, set = 0, query = 7;
 
     memset(table, 0, sizeof(table));
     memcpy(table, "RUNTSERV", 8);
     table[12] = 136;
     for (int i = 0; i < 14; i++)
         wr64(table + 24 + 8 * i, 0xffffff8000100000ull + (uint64_t)i * 0x100);
-    check(efi_runtime_variable_entries(table, &get, &next, &set) == 0 &&
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == 0 &&
               get == 0xffffff8000100600ull && next == 0xffffff8000100700ull &&
               set == 0xffffff8000100800ull,
           "table: GetVariable, GetNextVariableName and SetVariable are entries 6, 7 and 8");
+    check(query == 0xffffff8000100d00ull, "table: QueryVariableInfo is entry 13");
+    table[12] = 135;
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == 0 && query == 0,
+          "table: a header that ends inside QueryVariableInfo has none");
     table[12] = 96;
-    check(efi_runtime_variable_entries(table, &get, &next, &set) == 0,
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == 0,
           "table: a header that ends right after SetVariable");
     table[12] = 95;
-    check(efi_runtime_variable_entries(table, &get, &next, &set) == -1,
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == -1,
           "table: a header that ends inside SetVariable");
     table[12] = 136;
     table[0] = 'B';
-    check(efi_runtime_variable_entries(table, &get, &next, &set) == -1,
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == -1,
           "table: the boot services signature");
     table[0] = 'R';
     wr64(table + 80, 0);
     get = 1;
-    check(efi_runtime_variable_entries(table, &get, &next, &set) == -1 && get == 1,
+    check(efi_runtime_variable_entries(table, &get, &next, &set, &query) == -1 && get == 1,
           "table: a null entry, and nothing written");
 }
 
@@ -470,7 +503,7 @@ static void writes(void)
                   EFI_VAR_INVALID_PARAMETER &&
               fw->set_calls == 0,
           "write: a value above the limit");
-    check(efi_variable_write(&s, name, &efi_guid_apple_nvram, large, 300) ==
+    check(efi_variable_write(&s, name, &efi_guid_apple_nvram, large, 4000) ==
               EFI_VAR_OUT_OF_RESOURCES,
           "write: the firmware's refusal is passed on");
     free(fw);
@@ -496,17 +529,96 @@ static int visit(void *context, const uint16_t *name, const struct efi_guid *gui
     return s->stop_after != 0 && s->count == s->stop_after;
 }
 
+/* A program's write as EFINVRAM does it: asked for room first. */
+static uint64_t program_write(const struct efi_variable_services *fw, const uint16_t *name,
+                              const void *data, uint64_t size)
+{
+    uint64_t status = efi_variable_room(fw, units_of(name) + 1, size);
+
+    if (status != EFI_VAR_SUCCESS)
+        return status;
+    return efi_variable_write(fw, name, &efi_guid_apple_nvram, data, size);
+}
+
+static void reserve(void)
+{
+    static struct firmware fw;
+    static uint8_t bytes[3000];
+    struct efi_variable_services services = {&fw, fw_get, fw_next, fw_set, fw_query};
+    uint16_t program[16], kernel[16];
+    uint64_t status = EFI_VAR_SUCCESS;
+    int writes = 0, kernel_writes = 0;
+
+    check(efi_variable_reserve(0x40000) == 16384 && efi_variable_reserve(0x10000) == 0x2000 &&
+              efi_variable_reserve(0) == 0 && efi_variable_reserve(~0ull) == 16384,
+          "reserve: 16 KiB, or an eighth of a small store");
+
+    memset(&fw, 0, sizeof(fw));
+    memset(bytes, 0x5a, sizeof(bytes));
+    fw.capacity = 0x40000;
+    ascii_name(program, "program");
+    ascii_name(kernel, "kernel");
+    while (writes < 1000 &&
+           (status = program_write(&services, program, bytes, 3000)) == EFI_VAR_SUCCESS)
+        writes++;
+    check(status == EFI_VAR_OUT_OF_RESOURCES && writes > 70 && writes < 1000,
+          "reserve: a program fills the store until it is refused");
+    check(fw.capacity - fw.used >= 16384 && fw.capacity - fw.used < 16384 + 3000 + 100,
+          "reserve: and is refused with the reserve left, not before");
+    check(program_write(&services, program, bytes, 1) == EFI_VAR_SUCCESS ||
+              fw.capacity - fw.used < 16384 + 1 + 16 + EFI_VAR_RECORD_OVERHEAD,
+          "reserve: a small write that still leaves the reserve is taken");
+    fw.set_calls = 0;
+    check(program_write(&services, program, bytes, 3000) == EFI_VAR_OUT_OF_RESOURCES &&
+              fw.set_calls == 0,
+          "reserve: a refused write does not reach the firmware");
+    /* The kernel's: the hibernation keys go in pieces of about 1.9 KiB. */
+    while (kernel_writes < 100 && efi_variable_write(&services, kernel, &efi_guid_apple_nvram,
+                                                     bytes, 1900) == EFI_VAR_SUCCESS)
+        kernel_writes++;
+    check(kernel_writes >= 8, "reserve: the kernel still writes eight pieces of 1.9 KiB");
+    check(program_write(&services, program, NULL, 0) == EFI_VAR_SUCCESS &&
+              find(&fw, program, &efi_guid_apple_nvram) == NULL,
+          "reserve: a program deletes its variable from a full store");
+
+    memset(&fw, 0, sizeof(fw));
+    fw.capacity = 0x40000;
+    fw.used = 0x40000 - 100;
+    services.query = NULL;
+    check(efi_variable_room(&services, 8, 3000) == EFI_VAR_SUCCESS &&
+              program_write(&services, program, bytes, 3000) == EFI_VAR_OUT_OF_RESOURCES,
+          "reserve: firmware without QueryVariableInfo refuses for itself");
+    services.query = fw_query;
+    fw.query_status = EFI_VAR_UNSUPPORTED;
+    check(efi_variable_room(&services, 8, 3000) == EFI_VAR_SUCCESS,
+          "reserve: firmware that cannot say holds nothing back");
+    fw.query_status = EFI_VAR_SUCCESS;
+    fw.query_remaining = ~0ull;
+    check(efi_variable_room(&services, 8, 3000) == EFI_VAR_SUCCESS &&
+              program_write(&services, program, bytes, 3000) == EFI_VAR_OUT_OF_RESOURCES,
+          "reserve: firmware that claims endless room still refuses for itself");
+    check(efi_variable_room(&services, 8, ~0ull) == EFI_VAR_OUT_OF_RESOURCES &&
+              efi_variable_room(&services, ~(size_t)0, 1) == EFI_VAR_OUT_OF_RESOURCES,
+          "reserve: sizes that would wrap are refused");
+    fw.query_remaining = 0;
+    fw.used = fw.capacity;
+    check(efi_variable_room(&services, 8, 1) == EFI_VAR_OUT_OF_RESOURCES, "reserve: a full store");
+}
+
 static void walks(void)
 {
     struct firmware *fw = calloc(1, sizeof(*fw));
     struct efi_variable_services s = services(fw);
-    static uint16_t work[2 * EFI_VAR_NAME_UNITS];
+    enum { WALK_UNITS = 300 };
+    static uint16_t work[2 * WALK_UNITS];
+    uint32_t skipped = 0;
     struct seen seen;
     uint32_t count = 99;
 
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_SUCCESS && count == 0 &&
-              seen.count == 0,
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 0 && seen.count == 0,
           "walk: an empty store");
 
     add(fw, 0, "boot-args", &efi_guid_apple_nvram, 7, "-v");
@@ -515,8 +627,9 @@ static void walks(void)
     add(fw, 3, "BootOrder", &efi_guid_apple_nvram, 7, "34");
     add(fw, 5, "prev-lang:kbd", &efi_guid_apple_nvram, 7, "en:0");
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_SUCCESS && count == 4 &&
-              seen.count == 4 && strcmp(seen.names[0], "boot-args") == 0 &&
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 4 && seen.count == 4 && strcmp(seen.names[0], "boot-args") == 0 &&
               strcmp(seen.names[1], "BootOrder") == 0 &&
               efi_guid_equal(&seen.guids[1], &global_guid) &&
               strcmp(seen.names[2], "BootOrder") == 0 &&
@@ -526,7 +639,9 @@ static void walks(void)
 
     memset(&seen, 0, sizeof(seen));
     seen.stop_after = 2;
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_SUCCESS && count == 2,
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 2,
           "walk: the visitor can stop it");
 
     /* A name of EFI_VAR_NAME_UNITS - 1 characters is the longest taken. */
@@ -536,39 +651,67 @@ static void walks(void)
     fw->vars[6].guid = global_guid;
     fw->vars[6].used = 1;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_SUCCESS && count == 5,
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 5,
           "walk: a name that exactly fills the buffer");
+    /* A longer one is stepped over, and the variable behind it is still found. */
     fw->vars[6].name[EFI_VAR_NAME_UNITS - 1] = 'L';
     fw->vars[6].name[EFI_VAR_NAME_UNITS] = 0;
+    fw->vars[7].name[0] = 'z';
+    fw->vars[7].name[1] = 0;
+    fw->vars[7].guid = global_guid;
+    fw->vars[7].used = 1;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_BUFFER_TOO_SMALL &&
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 5 && skipped == 1 && strcmp(seen.names[4], "z") == 0,
+          "walk: a name too long to show is stepped over, the next one is read");
+    /* One that does not fit the walk's own buffer ends it. */
+    for (unsigned i = 0; i < WALK_UNITS; i++)
+        fw->vars[6].name[i] = 'L';
+    fw->vars[6].name[WALK_UNITS] = 0;
+    memset(&seen, 0, sizeof(seen));
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_BUFFER_TOO_SMALL &&
               count == 4,
-          "walk: a longer name ends the walk and keeps what came before");
+          "walk: a name longer than the walk's buffer ends it and keeps what came before");
+    check(efi_variables_walk(&s, work, EFI_VAR_NAME_UNITS - 1, visit, &seen, &count, &skipped) ==
+              EFI_VAR_INVALID_PARAMETER,
+          "walk: a buffer too small for a name a client can use is refused");
+    fw->vars[7].used = 0;
     fw->vars[6].used = 0;
 
     fw->lie = NEXT_NO_TERMINATOR;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_DEVICE_ERROR &&
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_DEVICE_ERROR &&
               count == 0 && seen.count == 0,
           "walk: a name without an end is not visited");
     fw->lie = NEXT_EMPTY_NAME;
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_DEVICE_ERROR && count == 0,
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_DEVICE_ERROR &&
+              count == 0,
           "walk: an empty name");
     fw->lie = NEXT_REPEATS;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_DEVICE_ERROR &&
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_DEVICE_ERROR &&
               count == 1 && seen.count == 1,
           "walk: the same variable twice ends the walk");
     fw->lie = NEXT_ENDLESS;
     fw->next_calls = 0;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_DEVICE_ERROR &&
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_DEVICE_ERROR &&
               count == EFI_VAR_WALK_MAX && fw->next_calls == EFI_VAR_WALK_MAX + 1,
           "walk: a list without an end stops at the limit");
     fw->lie = NEXT_DEVICE_ERROR;
     fw->next_calls = 0;
     memset(&seen, 0, sizeof(seen));
-    check(efi_variables_walk(&s, work, visit, &seen, &count) == EFI_VAR_DEVICE_ERROR && count == 2,
+    check(efi_variables_walk(&s, work, WALK_UNITS, visit, &seen, &count, &skipped) ==
+                  EFI_VAR_DEVICE_ERROR &&
+              count == 2,
           "walk: the firmware's error ends the walk");
     free(fw);
 }
@@ -640,6 +783,7 @@ int main(void)
     names();
     reads();
     writes();
+    reserve();
     walks();
     values();
     printf("efi-variables: %d passed, %d failed\n", checks - failures, failures);

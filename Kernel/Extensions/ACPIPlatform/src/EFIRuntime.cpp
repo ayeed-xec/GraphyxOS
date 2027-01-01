@@ -34,6 +34,7 @@ extern void *gPEEFIRuntimeServices;
 static uint64_t gGetVariable;
 static uint64_t gGetNextVariableName;
 static uint64_t gSetVariable;
+static uint64_t gQueryVariableInfo;
 
 static uint64_t call(uint64_t entry, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4,
                      uint64_t a5)
@@ -74,12 +75,20 @@ static uint64_t setVariable(void *context, const uint16_t *name, const struct ef
                 size, (uint64_t)(uintptr_t)data);
 }
 
+static uint64_t queryVariableInfo(void *context, uint32_t attributes, uint64_t *store,
+                                  uint64_t *remaining, uint64_t *largest)
+{
+    (void)context;
+    return call(gQueryVariableInfo, attributes, (uint64_t)(uintptr_t)store,
+                (uint64_t)(uintptr_t)remaining, (uint64_t)(uintptr_t)largest, 0);
+}
+
 bool EFIRuntimeVariableServices(struct efi_variable_services *services)
 {
     if (!gPEEFIRuntimeServices)
         return false;
     if (efi_runtime_variable_entries(gPEEFIRuntimeServices, &gGetVariable, &gGetNextVariableName,
-                                     &gSetVariable) != 0) {
+                                     &gSetVariable, &gQueryVariableInfo) != 0) {
         IOLog("EFINVRAM: the runtime services table does not read\n");
         return false;
     }
@@ -87,5 +96,6 @@ bool EFIRuntimeVariableServices(struct efi_variable_services *services)
     services->get = getVariable;
     services->next = getNextVariableName;
     services->set = setVariable;
+    services->query = gQueryVariableInfo != 0 ? queryVariableInfo : NULL;
     return true;
 }

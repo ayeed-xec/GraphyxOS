@@ -28,16 +28,23 @@
  * The variables of Apple's GUID, which a client sees under their plain names,
  * are read once at start into _variables; a write goes to the firmware first
  * and into the dictionary when the firmware took it. "GUID:name" reaches any
- * other variable, through the firmware each time.
+ * other variable, through the firmware each time and with nothing kept: such
+ * a value is the caller's own object, so copyProperty answers for it and
+ * getProperty, which hands out a pointer without a reference, answers only
+ * for what _variables holds (valid until that variable is next written, as
+ * with any registry entry's property).
+ *
+ * Who may do what is xnu's own rule set, in ../include/nvram_rules.h. xnu's
+ * GUID for system variables names the same variables here, as it does on
+ * every machine without a partition for them.
  */
 class EFINVRAM : public IODTNVRAM {
     OSDeclareDefaultStructors(EFINVRAM);
 
-    IOLock *_lock;            /* the firmware, the scratch buffers and both dictionaries */
+    IOLock *_lock;            /* the firmware, the scratch buffers and the dictionary */
     OSDictionary *_variables; /* plain name -> typed value, Apple's GUID */
-    OSDictionary *_others;    /* "GUID:name" -> the value last read, kept for getProperty */
     uint8_t *_data;           /* EFI_VAR_DATA_MAX + 1 bytes */
-    uint16_t *_names;         /* 3 * EFI_VAR_NAME_UNITS units: a walk's two, and one name */
+    uint16_t *_names;         /* EFI_VAR_NAME_UNITS units: one name, under the lock */
     struct efi_variable_services _firmware;
 
     static int loadOne(void *context, const uint16_t *name, const struct efi_guid *guid);
@@ -48,8 +55,7 @@ class EFINVRAM : public IODTNVRAM {
     IOReturn writeVariable(const char *key, OSObject *value);
     IOReturn deleteVariable(const char *key);
     IOReturn setOne(const OSSymbol *key, OSObject *value);
-    static bool mayWrite(const char *name);
-    static bool mayRead(const char *name);
+    IOReturn flush(int operation);
     static bool hidden(const OSSymbol *key);
 
   public:
