@@ -8280,7 +8280,8 @@ repeated extensions lost memory.
 *Decision.* Each is corrected by a patch (libDER 0007, Security 0012 and 0013), not copied. The suite runs with
 ASan and UBSan and again with MSan: only MSan sees a value that was never set.
 
-*Consequences.* A damaged certificate that ends a program on macOS gives an answer here.
+*Consequences.* A damaged certificate that ends a program built from the published source gives an answer here. No
+such certificate was tried on macOS.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 

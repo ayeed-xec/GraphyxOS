@@ -174,6 +174,9 @@ A setter that would have no effect at all is absent. One that works for some val
 |---|---|
 | `SecCertificateSetKeychainItem` | As published: keeps an object beside the certificate, which `SecCertificateCopyKeychainItem` gives back. Nothing else reads it |
 
+`SecPolicySetOptionsValue_internal` (`SecPolicy.c`) stores any option. It is internal: not exported, and its
+callers in the same file check first.
+
 These are all functions that change an object in the fifteen files S2 builds.
 
 ## Compiled-in certificates, keys and hashes
@@ -207,7 +210,12 @@ searched for tables of seven or more numbers, for long hexadecimal and base64 st
 | `SecBase64.c` | the base64 alphabet |
 | the other twelve files | nothing |
 
-No certificate, key or hash is left. The built framework holds no bytes that begin an X.509 certificate;
+No certificate, key or hash is left. A second person checked this and the setters on 2027-01-01 at `e4087c50`:
+applied the patches, followed every include of the fifteen files to 86 files in all, searched those for the
+same tables, strings and PEM words, and listed every function that is not static and has a setting word in
+its name. The 71 headers hold nothing of the kind.
+
+The built framework holds no bytes that begin an X.509 certificate;
 `Tests/images/userland/security.c` looks for them at every boot. libDER has object identifiers only.
 
 The users of the six roots, all of which lose them:

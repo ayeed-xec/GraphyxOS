@@ -5,7 +5,7 @@
 
 **Status: S1 and S2 are built.** The framework has certificates and their values, six policies, random bytes
 and the error texts ([exports](../../Manifests/Security/exports.txt),
-[missing](../../Manifests/Security/missing.txt)). Before S2 is merged, a second person checks its inventory and
+[missing](../../Manifests/Security/missing.txt)). A second person checked the S2 inventory. Before S2 is merged,
 the fuzzing reaches 24 hours. This page says what macOS does, what the published source needs, and in which order it can be built. The
 decisions are ADR-520 to ADR-527, ADR-690 to ADR-696, and ADR-640 to ADR-648 for the cryptography. On
 2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522, and on 2027-01-01 the rest of ADR-520 to
