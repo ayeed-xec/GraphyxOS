@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the copy was given the address of the function strlen as the size of the buffer, where the variable
+#      strLen was meant. The kernel checks sizes now and stops at it, for every device with a name.
+--- a/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
++++ b/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
+@@ -2394,7 +2394,7 @@
+         return kIOReturnMessageTooLarge;
+     }
+ 
+-    strlcpy((char *)vOutBuf, strBuf, (size_t)strlen);
++    strlcpy((char *)vOutBuf, strBuf, outSize);
+     *vOutSize = strLen;
+     return kIOReturnSuccess;
+ }

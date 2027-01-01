@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the controller takes back its own request for power as soon as it is made, for its root hubs to ask
+#      from then on. They are made inside its first change of power, and the power manager drops what a
+#      child asks before that change has ended, so the controller went to low power under a hub that was
+#      switching on. The read of the hub waited for the controller, the controller for the end of the
+#      change of the hub, and no port was ever looked at. Low power is a suspended controller.
+--- a/IOUSBFamily/Classes/IOUSBControllerV3.cpp
++++ b/IOUSBFamily/Classes/IOUSBControllerV3.cpp
+@@ -545,7 +545,8 @@
+ 		
+ 		changePowerStateToPriv(kUSBPowerStateOn);				// go to ON first
+ 		EnsureUsability();										// tell the root hub to start notcing things and to control the state
+-		changePowerStateToPriv(kUSBPowerStateLowPower);			// back off and let the root hub be in charge
++		if (_controllerCanSleep)
++			changePowerStateToPriv(kUSBPowerStateLowPower);			// back off and let the root hub be in charge
+ 	}
+ 	else if (_needToAckPowerDown)
+ 	{
+@@ -867,8 +868,10 @@
+ 	registerPowerDriver(this, _myPowerStates, _numPowerStates);
+ 	
+ 	// now that we know the child will be in charge, lower the other two inputs
++	// a controller that cannot be suspended has no such state to go to
+ 	changePowerStateTo(kUSBPowerStateLowPower);
+-	changePowerStateToPriv(kUSBPowerStateLowPower);
++	if (_controllerCanSleep)
++		changePowerStateToPriv(kUSBPowerStateLowPower);
+ 	
+ 	return kIOReturnSuccess;
+ }

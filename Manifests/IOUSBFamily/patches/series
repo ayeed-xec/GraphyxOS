@@ -12,3 +12,5 @@
 0007-root-hub-answers-keep-to-the-length.patch
 0008-link-the-private-kernel-interface.patch
 0009-three-functions-that-were-not-published.patch
+0010-a-controller-that-cannot-suspend-stays-on.patch
+0011-the-size-of-a-string-is-a-number.patch
