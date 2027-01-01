@@ -1077,3 +1077,47 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
+- Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/classes`
+- Asks: `image` (the path AppKit's classes are loaded from, with its version letter), `owner`
+  (the image of 31 classes that AppKit's headers declare and another library may define),
+  `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
+  superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
+  process that uses AppKit). Names from the runtime's public functions only.
+- State: open
+
+### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/metrics`
+- Asks: for each control size, `control` (intrinsic and fitting size, alignment rectangle
+  insets, baselines of 11 button styles, checkbox, radio, label, text, secure, search and combo
+  fields, date picker, colour well, level indicator, stepper, switch, sliders, pop-up and
+  pull-down buttons, a segmented control, progress indicators), `fit`, `cell` (drawing, title
+  and image rectangles), `font` (point size and line metrics of the fonts the system chooses;
+  no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
+- State: open
+
+### R372 appkit/colors: the system colours as numbers, for each appearance
+- Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/colors`
+- Asks: `setting` (which accent is chosen on the Mac that ran it), `system` (sRGB components of
+  57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
+  high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
+  pressed, disabled and rollover forms).
+- State: open
+
+### R373 appkit/frames: window frames, title bar buttons, levels and screens
+- Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/frames`
+- Asks: `frame` (what eight style masks add on each side of the content, and the least width
+  for a title), `window` (frame, layout rectangle, content view, least sizes, shadow, whether it
+  can be key or main, level), `button` (the standard buttons' rectangles in the window),
+  `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
+  safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
+- State: open
