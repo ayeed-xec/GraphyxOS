@@ -53,7 +53,16 @@ static size_t bits_of_size(size_t bytes)
     return ccec_keysize_is_supported(bits) ? bits : 0;
 }
 
-ccec_const_cp_t ccec_curve_for_length_lookup(size_t nbits, ...)
+/*
+ * The start of a function with "..." stores the vector registers on x86_64, also with
+ * -mno-implicit-float, and the kernel may call this one with the vector unit off. No
+ * argument of it is in one of them.
+ */
+#if defined(__x86_64__)
+__attribute__((target("general-regs-only")))
+#endif
+ccec_const_cp_t
+ccec_curve_for_length_lookup(size_t nbits, ...)
 {
     ccec_const_cp_t cp;
     __builtin_va_list curves;

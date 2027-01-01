@@ -1225,7 +1225,9 @@ void kmain(struct xnu_boot_args *ba)
         kernel_panic("bootargs-topofkerneldata-bad", ba);
     if (ba->deviceTreeP == 0 || ba->deviceTreeLength == 0)
         kernel_panic("bootargs-dt-missing", ba);
-    if (ba->memSizeActual > ba->memSize)
+    // memSize is the window xnu may use, which ends below a framebuffer in RAM;
+    // memSizeActual is all the memory there is (arm_vm_init.c), so never less.
+    if (ba->memSizeActual < ba->memSize)
         kernel_panic("bootargs-memsizeactual-bad", ba);
     if (ba->bootFlags != 0)
         kernel_panic("bootargs-bootflags-set", ba);
