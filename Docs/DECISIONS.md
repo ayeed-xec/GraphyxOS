@@ -10590,3 +10590,19 @@ Firmware that cannot answer the query holds nothing back.
 
 *Why 16 KiB.* Eight of the kernel's largest single writes known today (sleep image keys, about
 1.9 KiB each) on a 256 KiB store, at a cost of 6 % of it.
+
+### ADR-778 — Without the firmware's runtime services, x86_64 NVRAM is a declared memory-only store
+
+**Accepted (2027-01-01), decided by the user.**
+
+*Context.* When the loader withholds the runtime services (ADR-775, or `efi-runtime=0`), the first
+version left the machine without an NVRAM object of ours: the kernel waited 30 s for `IONVRAM`
+and xnu's own object held `/options` without the guard of ADR-776.
+
+*Decision.* `EFINVRAM` then runs over a store in memory that answers the firmware's four variable
+calls. The rules are unchanged, `IONVRAM` is published, and the store says what it is: a log line
+and the property `IONVRAMVolatile` on `/options`. Nothing set there outlasts a restart.
+
+*Rejected.* Publishing `IONVRAM` with no object behind it (a name without a driver); leaving the
+30 s and the unguarded object; a file or disk store written by the kernel (needs a device and a
+format of its own, later work).

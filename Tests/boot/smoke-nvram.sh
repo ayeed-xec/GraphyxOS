@@ -75,7 +75,7 @@ boot() {
 		--vars "$BUILD/$arch-vars.fd" \
 		--out "$out" \
 		--timeout "$timeout" \
-		--boot-args "$args nvram=$plan clock=$seconds" \
+		--boot-args "$args${BOOT_EXTRA:+ $BOOT_EXTRA} nvram=$plan clock=$seconds" \
 		"${machine[@]}" \
 		"$@" \
 		--until 'nvram: done' || fail "$arch, $name: the program did not finish"
@@ -138,5 +138,22 @@ for arch in "$@"; do
 		'^nvram: a start after the machine was off$' \
 		'^nvram: [0-9]+ checks, 0 failed$' \
 		'^nvram: done$'
+	# x86_64 without the firmware's services (the loader withholds them when
+	# asked, or when the firmware does not describe its runtime pages): NVRAM
+	# is there without a wait, says it keeps nothing, and keeps nothing.
+	if [[ "$arch" == x86_64 ]]; then
+		BOOT_EXTRA=efi-runtime=0 boot "$arch" volatile volatile 2030-01-02T03:04:05
+		expect "$arch" volatile \
+			'^LOADER runtime services withheld: efi-runtime=0$' \
+			'EFINVRAM: .*kept in memory and lost at the next restart' \
+			"^nvram: a start without the firmware's services\$" \
+			'^nvram: [0-9]+ checks, 0 failed$' \
+			'^nvram: done$'
+		BOOT_EXTRA=efi-runtime=0 boot "$arch" after volatile-after 2030-01-02T03:04:05
+		expect "$arch" after \
+			"^nvram: the start after one without the firmware's services\$" \
+			'^nvram: [0-9]+ checks, 0 failed$' \
+			'^nvram: done$'
+	fi
 done
 echo "smoke-nvram: variables and the clock outlast a restart ($*)"

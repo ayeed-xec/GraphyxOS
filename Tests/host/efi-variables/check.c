@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "efi_memory_store.h"
 #include "efi_variables.h"
 
 static int checks;
@@ -605,6 +606,159 @@ static void reserve(void)
     check(efi_variable_room(&services, 8, 1) == EFI_VAR_OUT_OF_RESOURCES, "reserve: a full store");
 }
 
+struct noted {
+    unsigned count;
+    char names[8][16];
+};
+
+static int note_name(void *context, const uint16_t *name, const struct efi_guid *guid)
+{
+    struct noted *seen = context;
+
+    (void)guid;
+    if (seen->count < 8) {
+        size_t i = 0;
+        for (; i < 15 && name[i] != 0; i++)
+            seen->names[seen->count][i] = (char)name[i];
+        seen->names[seen->count][i] = 0;
+    }
+    seen->count++;
+    return 0;
+}
+
+/* The store EFINVRAM uses when the firmware's services are withheld. */
+static void memory_store(void)
+{
+    static uint8_t room[4096], value[EFI_VAR_DATA_MAX + 1], got[4096];
+    static uint16_t work[2 * EFI_VAR_WALK_UNITS];
+    struct efi_memory_store store;
+    struct efi_variable_services s;
+    struct efi_guid other = efi_guid_apple_nvram;
+    uint16_t a[16], b[16], c[16], longest[EFI_VAR_NAME_UNITS + 1];
+    uint64_t size, total = 0, remaining = 0, largest = 0;
+    uint32_t attributes = 0, count = 0, skipped = 0;
+    struct noted seen;
+
+    other.bytes[0] ^= 0xff;
+    ascii_name(a, "alpha");
+    ascii_name(b, "beta");
+    ascii_name(c, "gamma");
+    for (size_t i = 0; i < sizeof(value); i++)
+        value[i] = (uint8_t)(i * 7 + 1);
+    efi_memory_store_init(&store, room, sizeof(room));
+    efi_memory_store_services(&store, &s);
+
+    memset(&seen, 0, sizeof(seen));
+    check(efi_variables_walk(&s, work, EFI_VAR_WALK_UNITS, note_name, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 0,
+          "memory: a new store is empty");
+    size = sizeof(got);
+    check(efi_variable_read(&s, a, &efi_guid_apple_nvram, got, sizeof(got), &size, NULL) ==
+              EFI_VAR_NOT_FOUND,
+          "memory: nothing to read");
+    check(efi_variable_write(&s, a, &efi_guid_apple_nvram, NULL, 0) == EFI_VAR_NOT_FOUND,
+          "memory: nothing to delete");
+
+    check(efi_variable_write(&s, a, &efi_guid_apple_nvram, value, 100) == EFI_VAR_SUCCESS &&
+              efi_variable_write(&s, b, &efi_guid_apple_nvram, value + 1, 200) == EFI_VAR_SUCCESS &&
+              efi_variable_write(&s, a, &other, value + 2, 50) == EFI_VAR_SUCCESS &&
+              efi_variable_write(&s, c, &efi_guid_apple_nvram, value + 3, 1) == EFI_VAR_SUCCESS,
+          "memory: four variables are taken");
+    size = 0;
+    check(efi_variable_read(&s, b, &efi_guid_apple_nvram, got, sizeof(got), &size, &attributes) ==
+                  EFI_VAR_SUCCESS &&
+              size == 200 && memcmp(got, value + 1, 200) == 0 &&
+              attributes == EFI_VAR_NVRAM_ATTRIBUTES,
+          "memory: a value reads back with its attributes");
+    size = 0;
+    check(efi_variable_read(&s, a, &other, got, sizeof(got), &size, NULL) == EFI_VAR_SUCCESS &&
+              size == 50 && memcmp(got, value + 2, 50) == 0,
+          "memory: one name under two GUIDs is two variables");
+    size = 10;
+    check(s.get(s.context, b, &efi_guid_apple_nvram, NULL, &size, got) ==
+                  EFI_VAR_BUFFER_TOO_SMALL &&
+              size == 200,
+          "memory: a buffer too small is told the size");
+    memset(&seen, 0, sizeof(seen));
+    check(efi_variables_walk(&s, work, EFI_VAR_WALK_UNITS, note_name, &seen, &count, &skipped) ==
+                  EFI_VAR_SUCCESS &&
+              count == 4 && strcmp(seen.names[0], "alpha") == 0 &&
+              strcmp(seen.names[1], "beta") == 0 && strcmp(seen.names[2], "alpha") == 0 &&
+              strcmp(seen.names[3], "gamma") == 0,
+          "memory: the walk gives each variable once");
+
+    /* Replaced and deleted: the others stay whole. */
+    check(efi_variable_write(&s, a, &efi_guid_apple_nvram, value + 9, 300) == EFI_VAR_SUCCESS &&
+              efi_variable_write(&s, b, &efi_guid_apple_nvram, NULL, 0) == EFI_VAR_SUCCESS,
+          "memory: a value grows in place of the old, another is deleted");
+    size = 0;
+    check(efi_variable_read(&s, a, &efi_guid_apple_nvram, got, sizeof(got), &size, NULL) ==
+                  EFI_VAR_SUCCESS &&
+              size == 300 && memcmp(got, value + 9, 300) == 0 &&
+              efi_variable_read(&s, b, &efi_guid_apple_nvram, got, sizeof(got), &size, NULL) ==
+                  EFI_VAR_NOT_FOUND &&
+              efi_variable_read(&s, c, &efi_guid_apple_nvram, got, sizeof(got), &size, NULL) ==
+                  EFI_VAR_SUCCESS &&
+              size == 1 && got[0] == value[3] &&
+              efi_variable_read(&s, a, &other, got, sizeof(got), &size, NULL) == EFI_VAR_SUCCESS &&
+              size == 50 && memcmp(got, value + 2, 50) == 0,
+          "memory: and every other variable is as it was");
+    check(s.set(s.context, a, &efi_guid_apple_nvram, EFI_VAR_NON_VOLATILE, 4, value) ==
+              EFI_VAR_INVALID_PARAMETER,
+          "memory: other attributes for a variable that exists are refused");
+    check(s.query(s.context, EFI_VAR_NVRAM_ATTRIBUTES, &total, &remaining, &largest) ==
+                  EFI_VAR_SUCCESS &&
+              total == sizeof(room) && remaining == sizeof(room) - store.used &&
+              largest < remaining,
+          "memory: the store says how full it is");
+
+    /* Full: refused, and nothing is lost. */
+    check(efi_variable_write(&s, b, &efi_guid_apple_nvram, value, 4000) ==
+                  EFI_VAR_OUT_OF_RESOURCES &&
+              efi_variable_write(&s, a, &efi_guid_apple_nvram, value, 4000) ==
+                  EFI_VAR_OUT_OF_RESOURCES,
+          "memory: a value the store has no room for is refused");
+    size = 0;
+    check(efi_variable_read(&s, a, &efi_guid_apple_nvram, got, sizeof(got), &size, NULL) ==
+                  EFI_VAR_SUCCESS &&
+              size == 300 && memcmp(got, value + 9, 300) == 0,
+          "memory: and the value it would have replaced is still there");
+    check(s.set(s.context, b, &efi_guid_apple_nvram, EFI_VAR_NVRAM_ATTRIBUTES,
+                (uint64_t)EFI_VAR_DATA_MAX + 1, value) == EFI_VAR_OUT_OF_RESOURCES &&
+              s.set(s.context, b, &efi_guid_apple_nvram, EFI_VAR_NVRAM_ATTRIBUTES, ~0ull, value) ==
+                  EFI_VAR_OUT_OF_RESOURCES,
+          "memory: sizes past any store are refused");
+    size = efi_variable_room(&s, 6, 2000);
+    check(size == EFI_VAR_SUCCESS && efi_variable_room(&s, 6, 3400) == EFI_VAR_OUT_OF_RESOURCES,
+          "memory: a program's write leaves the reserve here too");
+
+    /* What no caller should pass. */
+    for (size_t i = 0; i < EFI_VAR_NAME_UNITS; i++)
+        longest[i] = 'n';
+    longest[EFI_VAR_NAME_UNITS] = 0;
+    a[0] = 0;
+    size = sizeof(got);
+    check(s.set(s.context, longest, &other, EFI_VAR_NVRAM_ATTRIBUTES, 1, value) ==
+                  EFI_VAR_INVALID_PARAMETER &&
+              s.set(s.context, a, &other, EFI_VAR_NVRAM_ATTRIBUTES, 1, value) ==
+                  EFI_VAR_INVALID_PARAMETER &&
+              s.set(s.context, NULL, &other, EFI_VAR_NVRAM_ATTRIBUTES, 1, value) ==
+                  EFI_VAR_INVALID_PARAMETER &&
+              s.set(s.context, c, &other, EFI_VAR_NVRAM_ATTRIBUTES, 1, NULL) ==
+                  EFI_VAR_INVALID_PARAMETER &&
+              s.get(s.context, longest, &other, NULL, &size, got) == EFI_VAR_INVALID_PARAMETER,
+          "memory: a name without an end, an empty one and null pointers are refused");
+    ascii_name(a, "nobody");
+    size = sizeof(a);
+    check(s.next(s.context, &size, a, &other) == EFI_VAR_INVALID_PARAMETER,
+          "memory: a walk from a name that is not there is refused");
+    a[0] = 0;
+    size = 4;
+    check(s.next(s.context, &size, a, &other) == EFI_VAR_BUFFER_TOO_SMALL && size == 12,
+          "memory: a walk buffer too small is told the size");
+}
+
 static void walks(void)
 {
     struct firmware *fw = calloc(1, sizeof(*fw));
@@ -784,6 +938,7 @@ int main(void)
     reads();
     writes();
     reserve();
+    memory_store();
     walks();
     values();
     printf("efi-variables: %d passed, %d failed\n", checks - failures, failures);

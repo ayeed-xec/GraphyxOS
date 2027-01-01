@@ -129,7 +129,7 @@ bool EFINVRAM::hidden(const OSSymbol *key)
            key->isEqualTo(kIOBSDNamesKey) || key->isEqualTo(kIOBSDMajorKey) ||
            key->isEqualTo(kIOBSDMinorKey) || key->isEqualTo(kIOBSDUnitKey) ||
            key->isEqualTo(kIOUserServicePropertiesKey) || key->isEqualTo(kIOMatchCategoryKey) ||
-           key->isEqualTo(kIOBusyInterest);
+           key->isEqualTo(kIOBusyInterest) || key->isEqualTo(kVolatileKey);
 }
 
 EFINVRAM *EFINVRAM::create(IORegistryEntry *options, IOService *provider)
@@ -137,12 +137,8 @@ EFINVRAM *EFINVRAM::create(IORegistryEntry *options, IOService *provider)
     struct efi_variable_services firmware;
     EFINVRAM *nvram;
 
-    /* Asked before the node is taken: without the services the kernel's own
-     * object stays in charge of it. */
-    if (!EFIRuntimeVariableServices(&firmware)) {
-        IOLog("EFINVRAM: the firmware gave the kernel no runtime services\n");
-        return NULL;
-    }
+    const bool fromFirmware = EFIRuntimeVariableServices(&firmware);
+
     nvram = new EFINVRAM;
     if (!nvram)
         return NULL;
@@ -150,7 +146,23 @@ EFINVRAM *EFINVRAM::create(IORegistryEntry *options, IOService *provider)
         nvram->release();
         return NULL;
     }
-    nvram->_firmware = firmware;
+    if (fromFirmware) {
+        nvram->_firmware = firmware;
+    }
+    else {
+        /* The loader withholds the services when the firmware does not say
+         * which of its runtime pages are written (Boot/loader/runtime.h). */
+        nvram->_memoryBytes = (uint8_t *)IOMallocData(EFI_MEMORY_STORE_SIZE);
+        if (!nvram->_memoryBytes) {
+            nvram->release();
+            return NULL;
+        }
+        efi_memory_store_init(&nvram->_memory, nvram->_memoryBytes, EFI_MEMORY_STORE_SIZE);
+        efi_memory_store_services(&nvram->_memory, &nvram->_firmware);
+        nvram->_volatile = true;
+        IOLog("EFINVRAM: the firmware gave the kernel no runtime services: NVRAM variables are "
+              "kept in memory and lost at the next restart\n");
+    }
     if (!nvram->attach(provider)) {
         nvram->release();
         return NULL;
@@ -194,6 +206,8 @@ void EFINVRAM::free(void)
         IOFreeData(_data, EFI_VAR_DATA_MAX + 1);
     if (_names)
         IOFreeData(_names, EFI_VAR_NAME_UNITS * sizeof(uint16_t));
+    if (_memoryBytes)
+        IOFreeData(_memoryBytes, EFI_MEMORY_STORE_SIZE);
     OSSafeReleaseNULL(_variables);
     if (_lock) {
         IOLockFree(_lock);
@@ -595,6 +609,10 @@ bool EFINVRAM::serializeProperties(OSSerialize *s) const
 
 OSPtr<OSObject> EFINVRAM::copyProperty(const OSSymbol *aKey) const
 {
+    if (aKey->isEqualTo(kVolatileKey) && _volatile) {
+        kOSBooleanTrue->retain();
+        return kOSBooleanTrue;
+    }
     if (hidden(aKey))
         return NULL;
     return copyVariable(aKey->getCStringNoCopy());

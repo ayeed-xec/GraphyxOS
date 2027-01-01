@@ -18,5 +18,6 @@ clang -std=c11 -Wall -Wextra -Werror -Wshadow -Wconversion \
 	-I"$platform/include" \
 	-o "$dir/check" \
 	"$platform/src/efi_variables.c" \
+	"$platform/src/efi_memory_store.c" \
 	"$root/Tests/host/efi-variables/check.c"
 "$dir/check"

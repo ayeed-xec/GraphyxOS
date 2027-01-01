@@ -178,6 +178,24 @@ static const char default_command_line[] = "bootline w1-harness debug=0x14e";
 // the built-in one (S04). W1 closed here: the line is the operator's, not a
 // constant.
 static char command_line[COMMAND_LINE_LENGTH];
+
+#if defined(__x86_64__) || defined(__aarch64__)
+// 1 when the boot arguments hold a word that starts with `word`.
+static int boot_args_have(const char *word)
+{
+    uint64_t n = string_length(word);
+    for (uint64_t i = 0; command_line[i] != 0; i++) {
+        if (i != 0 && command_line[i - 1] != ' ')
+            continue;
+        uint64_t k = 0;
+        while (k < n && command_line[i + k] == word[k])
+            k++;
+        if (k == n)
+            return 1;
+    }
+    return 0;
+}
+#endif
 static char config_text[4096];
 static uint32_t config_len;
 
@@ -519,21 +537,6 @@ static const void *firmware_dtb(void)
             same &= tables[i].guid[b] == dtb_guid[b];
         if (same)
             return tables[i].table;
-    }
-    return 0;
-}
-
-static int boot_args_have(const char *word)
-{
-    uint64_t n = string_length(word);
-    for (uint64_t i = 0; command_line[i] != 0; i++) {
-        if (i != 0 && command_line[i - 1] != ' ')
-            continue;
-        uint64_t k = 0;
-        while (k < n && command_line[i + k] == word[k])
-            k++;
-        if (k == n)
-            return 1;
     }
     return 0;
 }
@@ -1098,8 +1101,18 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
         serial_field(" attr=", entry->attribute);
         serial_puts("\n");
     }
-    enum runtime_split_result split = runtime_split(map, attributes, &code_pages, &data_pages);
-    if (split == RUNTIME_SPLIT_OK) {
+    // efi-runtime=0 in the boot arguments: the firmware is not to be called
+    // once the kernel runs, whatever it says of its pages.
+    const int refused = boot_args_have("efi-runtime=0");
+    enum runtime_split_result split = RUNTIME_SPLIT_NO_TABLE;
+    if (!refused)
+        split = runtime_split(map, attributes, &code_pages, &data_pages);
+    if (refused) {
+        serial_puts("LOADER runtime services withheld: efi-runtime=0\n");
+        runtime_withhold(gST);
+        runtime_table = 0;
+    }
+    else if (split == RUNTIME_SPLIT_OK) {
         serial_puts("LOADER rt-split entries=");
         serial_hex16(attributes->number_of_entries);
         serial_field(" code-pages=", code_pages);

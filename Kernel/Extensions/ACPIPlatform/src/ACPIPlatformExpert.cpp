@@ -311,7 +311,8 @@ bool ACPIPlatformExpert::configure(IOService *provider)
             IOLog("ACPIPlatform: no message interrupts\n");
     }
     /*
-     * NVRAM on this platform is the firmware's variable store. The object for
+     * NVRAM on this platform is the firmware's variable store, or memory when
+     * the firmware's services are not the kernel's to call. The object for
      * /options has to be there before IODTPlatformExpert looks for one: it
      * uses what it finds and only otherwise makes xnu's own, which on x86
      * stands aside and stores nothing (IODTNVRAM::start, "x86Device").

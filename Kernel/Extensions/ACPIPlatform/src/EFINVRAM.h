@@ -8,6 +8,7 @@
 #include <IOKit/IONVRAM.h>
 #include <libkern/c++/OSSharedPtr.h>
 
+#include "../include/efi_memory_store.h"
 #include "../include/efi_variables.h"
 
 /*
@@ -38,6 +39,9 @@
  * GUID for system variables names the same variables here, as it does on
  * every machine without a partition for them.
  */
+/* Read from /options: true when what is set is not kept over a restart. */
+#define kVolatileKey "IONVRAMVolatile"
+
 class EFINVRAM : public IODTNVRAM {
     OSDeclareDefaultStructors(EFINVRAM);
 
@@ -46,6 +50,11 @@ class EFINVRAM : public IODTNVRAM {
     uint8_t *_data;           /* EFI_VAR_DATA_MAX + 1 bytes */
     uint16_t *_names;         /* EFI_VAR_NAME_UNITS units: one name, under the lock */
     struct efi_variable_services _firmware;
+    /* Without the firmware's services: the store _firmware then reaches, and
+     * its memory. Nothing in it outlasts a restart. */
+    struct efi_memory_store _memory;
+    uint8_t *_memoryBytes;
+    bool _volatile;
 
     static int loadOne(void *context, const uint16_t *name, const struct efi_guid *guid);
     bool load(void);
@@ -60,8 +69,9 @@ class EFINVRAM : public IODTNVRAM {
 
   public:
     /* The NVRAM object for the /options node of the device tree, started and
-     * registered with the platform; NULL when the firmware gave the kernel no
-     * runtime services. */
+     * registered with the platform. When the kernel was given no runtime
+     * services the object keeps its variables in memory, says so in the log
+     * and answers true for the property kVolatileKey. */
     static EFINVRAM *create(IORegistryEntry *options, IOService *provider);
 
     virtual bool init(IORegistryEntry *old, const IORegistryPlane *plane) override;

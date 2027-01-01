@@ -429,6 +429,36 @@ static void full_store(void)
 }
 #endif
 
+#define VOLATILE "IONVRAMVolatile"
+
+/*
+ * A machine whose firmware is not called once the kernel runs (efi-runtime=0,
+ * or firmware that does not describe its runtime pages): NVRAM is there at
+ * once, says that it keeps nothing, and the rules hold as ever.
+ */
+static void volatile_start(void)
+{
+    printf("nvram: a start without the firmware's services\n");
+    CHECK(is(VOLATILE, "Yes", sizeof("Yes")));
+    CHECK(set(VOLATILE, "<false/>") != KERN_SUCCESS);
+    CHECK(absent(DATA) && absent(NEVER_DELETED) && absent("oem-banner"));
+    access_rules();
+    setters();
+    CHECK(set_data(DATA, data_value, sizeof(data_value)) == KERN_SUCCESS);
+    CHECK(set_string("oem-banner", "not kept") == KERN_SUCCESS);
+    CHECK(is(DATA, data_value, sizeof(data_value)));
+    CHECK(is("oem-banner", "not kept", sizeof("not kept")));
+    CHECK(set_string(SYNC_KEY, DATA) == KERN_SUCCESS);
+}
+
+/* The next start of that machine: nothing of it is left. */
+static void volatile_after(void)
+{
+    printf("nvram: the start after one without the firmware's services\n");
+    CHECK(is(VOLATILE, "Yes", sizeof("Yes")));
+    CHECK(absent(DATA) && absent(NEVER_DELETED) && absent("oem-banner") && absent(STAGE));
+}
+
 static void sync_variables(void)
 {
     CHECK(set_string(SYNC_KEY, STAGE) == KERN_SUCCESS);
@@ -445,6 +475,8 @@ static void first_start(long clock)
     CHECK(clock > 0 && seconds >= clock && seconds <= clock + CLOCK_SLACK);
 
     CHECK(absent(DATA) && absent(LARGE) && absent(GONE) && absent(OTHER));
+    /* This machine's store is one that keeps what it is given. */
+    CHECK(absent(VOLATILE));
     access_rules();
     setters();
     CHECK(set_data(DATA, data_value, sizeof(data_value)) == KERN_SUCCESS);
@@ -571,7 +603,11 @@ int main(void)
         resources();
         if (get(STAGE, &stage, 1) != 1)
             stage = 0;
-        if (strncmp(plan, "store", 5) == 0 && stage == 0)
+        if (strncmp(plan, "volatile-after", 14) == 0)
+            volatile_after();
+        else if (strncmp(plan, "volatile", 8) == 0)
+            volatile_start();
+        else if (strncmp(plan, "store", 5) == 0 && stage == 0)
             first_start(clock ? atol(clock + strlen("clock=")) : 0);
         else if (strncmp(plan, "store", 5) == 0 && stage == '1')
             second_start();

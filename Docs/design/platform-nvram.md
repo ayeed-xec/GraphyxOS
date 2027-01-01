@@ -5,7 +5,7 @@
 
 Design date 2027-01-01. Branch `wp/platform-nvram` from `main` at `282262e1`. xnu is
 `Kernel/xnu` (xnu-12377.121.6). It follows `Docs/design/w2d/design-platform-kexts.md`,
-which left NVRAM out of the first boot on purpose (its 6.6 and ADR-P6). ADR-770 to ADR-777
+which left NVRAM out of the first boot on purpose (its 6.6 and ADR-P6). ADR-770 to ADR-778
 in `Docs/DECISIONS.md` record the decisions.
 
 ## 1. What is wrong, as measured
@@ -194,13 +194,24 @@ region is not in it, the loader cannot know what is safe. It then says so on the
 console (`LOADER WARN runtime services withheld ...`) and hands the kernel a system
 table without runtime services. There is no xnu patch.
 
-Measured with a loader made to withhold them on the CI firmware: the machine starts and
-does not panic, `EFINVRAM` logs "the firmware gave the kernel no runtime services", and
-xnu's own `IODTNVRAM` keeps `/options`. That costs what the first version removed: the
-`IONVRAM` resource is never published, so the kernel sits out its 30 s wait (first
-program 31.8 s after the kernel), and variables set are held in memory only and are gone
-at the next start. That is the price of firmware that does not describe its runtime
-pages; the console line names the cause. Not done: a store for such machines.
+Such a machine still has an NVRAM object, and no wait (ADR-778, decided by the user).
+`EFINVRAM` then runs over a store in memory (`efi_memory_store.c`, plain C, the same
+four calls the firmware would answer, so all the code above it is the same): programs
+read and set variables, the rules of 5.2 hold including the guard on `boot-args` and
+the csr variables, and `IONVRAM` is published. It does not pretend to be more. The log
+says "NVRAM variables are kept in memory and lost at the next restart", and `/options`
+answers true for the property `IONVRAMVolatile`, which a store that keeps its values
+does not have.
+
+`efi-runtime=0` in the boot arguments asks the loader for the same thing on any
+firmware: the firmware is not called once the kernel runs. The boot test uses it.
+
+Measured on the CI firmware with `efi-runtime=0`: before this store the first program
+started 31.8 s after the kernel (the `IONVRAM` wait, sat out) and xnu's own object held
+`/options` with no guard on `boot-args`; with it, 2.6 s, 57 checks of the rules pass,
+and the next start finds none of the variables.
+
+Not done: a store that lasts for such firmware. It would need a device of its own.
 
 ### 5.2 Who may do what
 
@@ -340,8 +351,8 @@ but the machine clock fails.
 
 - `Tests/host/efi-variables`: the C part of `EFINVRAM` against a firmware that lies
   (names without an end, a name that repeats for ever, names too long, sizes that change
-  between two calls, sizes near 2^64), and the reserve against a store that fills up.
-  116 checks.
+  between two calls, sizes near 2^64), the reserve against a store that fills up, and
+  the memory store. 135 checks.
 - `Tests/host/nvram-rules`: the access rules against xnu's tables read from its source,
   and the decision for each kind of caller. 86 checks.
 - `Tests/host/cfi-flash`: the flash code against a flash model that can fail every
@@ -363,8 +374,10 @@ but the machine clock fails.
   refuses; `settimeofday`, restart. Start 2: everything kept, the clock went on, the
   large variable rewritten many times, changes. Start 3, after power off: the final
   state. The script also fails on a first program later than 25 s after the kernel and
-  on any log line about waiting. `BOOT_CPUS` sets the number of processors; CI runs
-  x86_64 with two.
+  on any log line about waiting. On x86_64 two more starts follow with
+  `efi-runtime=0`: NVRAM without the firmware (no wait, the rules, the volatile
+  property), and a start after it that must find nothing kept. `BOOT_CPUS` sets the
+  number of processors; CI runs x86_64 with two.
 - `Boot/run-xnu.sh` and `Boot/run-xnu-arm64.sh` gained `--vars FILE` (the machine's
   variable flash, kept between runs) and `--restarts` (let the machine restart).
 

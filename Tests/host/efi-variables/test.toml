@@ -5,4 +5,4 @@
 name = "efi-variables"
 kind = "script"
 run = "bash run.sh"
-expect = "efi-variables: 116 passed, 0 failed"
+expect = "efi-variables: 135 passed, 0 failed"
