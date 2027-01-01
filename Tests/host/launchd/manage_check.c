@@ -814,8 +814,9 @@ static void test_start_fails(void)
     svc = load(&rt.system, LABEL("p") "<key>LaunchOnlyOnce</key><true/>"
                                       "<key>RunAtLoad</key><true/>");
     turn();
-    CHECK_INT(manage_start(&rt, svc, true, ask(&a)), EALREADY);
-    CHECK_INT(a.calls, 0);
+    /* Its own waiter: were the start taken, a waiter asked with twice would never end. */
+    CHECK_INT(manage_start(&rt, svc, true, ask(&second)), EALREADY);
+    CHECK_INT(second.calls, 0);
     CHECK_INT(svc->state, STATE_RUNNING);
     CHECK(!fake_child_of(&f, svc->pid)->terminated);
     CHECK_INT(manage_start(&rt, svc, false, ask(&a)), 0);
