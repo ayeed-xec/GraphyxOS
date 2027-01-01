@@ -11,6 +11,7 @@
 #include "device.h"
 #include "ids.h"
 #include "routes.h"
+#include "wire.h"
 
 #include <errno.h>
 #include <stdlib.h>
@@ -473,6 +474,198 @@ static void measure_routes(void)
     CHECK_INT(alive, 0);
 }
 
+/* ---- messages ---- */
+
+static size_t make_request(unsigned char *to, const char *paths, size_t bytes, uint32_t count_)
+{
+    const struct wire_request head = {.version = WIRE_VERSION,
+                                      .since = UINT64_MAX,
+                                      .latency = 1000,
+                                      .path_count = count_,
+                                      .path_bytes = (uint32_t)bytes};
+
+    memcpy(to, &head, sizeof(head));
+    memcpy(to + sizeof(head), paths, bytes);
+    return sizeof(head) + bytes;
+}
+
+static bool reads(const char *paths, size_t bytes, uint32_t count_)
+{
+    static unsigned char message[WIRE_REQUEST_MAX + 64];
+    struct wire_request head;
+    const char *first;
+
+    return wire_read_request(message, make_request(message, paths, bytes, count_), &head, &first);
+}
+
+static void test_requests(void)
+{
+    static const char two[] = "/a\0/b/c";
+    static char many[WIRE_REQUEST_MAX];
+    unsigned char message[64];
+    struct wire_request head;
+    const char *first;
+    const size_t length = make_request(message, two, sizeof(two), 2);
+
+    CHECK(wire_read_request(message, length, &head, &first));
+    CHECK_INT(head.since, -1);
+    CHECK_INT(head.path_count, 2);
+    CHECK(strcmp(first, "/a") == 0 && strcmp(first + 3, "/b/c") == 0);
+    for (size_t cut = 0; cut < length; cut++) {
+        CHECK(!wire_read_request(message, cut, &head, &first));
+    }
+    CHECK(!wire_read_request(message, length + 1, &head, &first));
+    message[0] ^= 2;
+    CHECK(!wire_read_request(message, length, &head, &first));
+
+    CHECK(!reads(two, sizeof(two), 1));
+    CHECK(!reads(two, sizeof(two), 3));
+    CHECK(!reads(two, sizeof(two), 0));
+    CHECK(!reads(two, sizeof(two), UINT32_MAX));
+    CHECK(!reads("a", 2, 1));
+    CHECK(!reads("", 1, 1));
+    CHECK(!reads("/a", 2, 1)); /* no 0 */
+    for (size_t i = 0; i < sizeof(many); i++) {
+        many[i] = i % 2 == 0 ? '/' : 0;
+    }
+    CHECK(reads(many, 2 * WIRE_PATHS_MAX, WIRE_PATHS_MAX));
+    CHECK(!reads(many, 2 * (WIRE_PATHS_MAX + 1), WIRE_PATHS_MAX + 1));
+    memset(many, 'x', 1100);
+    many[0] = '/';
+    many[1023] = 0;
+    CHECK(reads(many, 1024, 1));
+    many[1023] = 'x';
+    many[1024] = 0;
+    CHECK(!reads(many, 1025, 1));
+}
+
+static _Alignas(8) unsigned char batch_bytes[WIRE_BATCH_MAX];
+
+static void test_batches(void)
+{
+    struct batch batch = {.bytes = batch_bytes};
+    struct batch_reader reader;
+    struct wire_batch head;
+    struct wire_event event;
+    const char *path;
+    char name[64];
+    uint64_t id = 100;
+    int wrong = 0;
+
+    memset(batch_bytes, 0xee, sizeof(batch_bytes));
+    batch_begin(&batch);
+    batch_finish(&batch, 1);
+    CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
+    CHECK(!batch_next(&reader, &event, &path));
+
+    /* Names of each length, so that each padding is there. */
+    for (int n = 1; n <= 40; n++) {
+        memset(name, 'n', sizeof(name));
+        name[0] = '/';
+        name[n] = 0;
+        batch_add(&batch, &(struct wire_event){.id = id++, .ino = 7, .flags = 0x100}, name,
+                  (size_t)n);
+    }
+    batch_finish(&batch, 9);
+    CHECK_INT(batch.used % 8, 0);
+    CHECK(memchr(batch_bytes + sizeof(head), 0xee, batch.used - sizeof(head)) == NULL);
+    CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
+    CHECK_INT(head.count, 40);
+    CHECK_INT(head.sequence, 9);
+    for (int n = 1; n <= 40; n++) {
+        wrong += !batch_next(&reader, &event, &path) || event.id != (uint64_t)(99 + n) ||
+                 event.flags != 0x100 || event.ino != 7 || strlen(path) != (size_t)n;
+    }
+    CHECK_INT(wrong, 0);
+    CHECK(!batch_next(&reader, &event, &path));
+    for (size_t cut = 0; cut < batch.used; cut++) {
+        wrong += batch_open(&reader, batch_bytes, cut, &head);
+    }
+    CHECK_INT(wrong, 0);
+
+    /* A client that does not answer: the batch stays as it is in size, and says that it lost. */
+    while (!batch.lost) {
+        batch_add(&batch, &(struct wire_event){.id = id++}, "/a/file", 7);
+        CHECK(batch.used <= WIRE_BATCH_MAX);
+    }
+    CHECK_INT(batch.count, 0);
+    batch_add(&batch, &(struct wire_event){.id = id}, "/b", 2);
+    CHECK_INT(batch.count, 0);
+    CHECK_INT(batch.last_id, id);
+    batch_begin(&batch);
+    batch_add(&batch, &(struct wire_event){.id = id + 1}, "/b", 2);
+    CHECK_INT(batch.count, 1);
+    CHECK(!batch.lost);
+}
+
+static void fuzz_messages(unsigned ms)
+{
+    const double until = now_ms() + ms;
+    struct batch batch = {.bytes = batch_bytes};
+    unsigned long runs = 0, good = 0, wrong = 0;
+
+    while (now_ms() < until) {
+        for (int i = 0; i < 1000; i++, runs++) {
+            static const char paths[] = "/a\0/b/c\0/";
+            static unsigned char message[512];
+            const bool request = random_below(2) == 0;
+            size_t length;
+            unsigned char *copy;
+
+            if (request) {
+                length = make_request(message, paths, sizeof(paths), 3);
+            }
+            else {
+                batch_begin(&batch);
+                batch_add(&batch, &(struct wire_event){.id = 1}, "/a", 2);
+                batch_add(&batch, &(struct wire_event){.id = 2}, "/b/cdefgh", 9);
+                batch_finish(&batch, 3);
+                length = batch.used;
+                memcpy(message, batch_bytes, length);
+            }
+            for (uint32_t n = random_below(3); n > 0; n--) {
+                message[random_below((uint32_t)length)] = (unsigned char)random_below(256);
+            }
+            length = random_below(4) == 0 ? random_below((uint32_t)length) : length;
+            copy = malloc(length + 1);
+            memcpy(copy + 1, message, length);
+            if (request) {
+                struct wire_request head;
+                const char *path;
+
+                if (wire_read_request(copy + 1, length, &head, &path)) {
+                    good++;
+                    for (uint32_t n = 0; n < head.path_count; n++) {
+                        wrong += path[0] != '/';
+                        path += strlen(path) + 1;
+                    }
+                    wrong += path != (char *)copy + 1 + length;
+                }
+            }
+            else {
+                struct batch_reader reader;
+                struct wire_batch head;
+                struct wire_event event;
+                const char *path;
+
+                if (batch_open(&reader, copy + 1, length, &head)) {
+                    uint32_t events = 0;
+
+                    good++;
+                    for (; batch_next(&reader, &event, &path); events++) {
+                        wrong += path[0] != '/' || strlen(path) + 1 != event.path_bytes;
+                    }
+                    wrong += events != head.count;
+                }
+            }
+            free(copy);
+        }
+    }
+    CHECK_INT(wrong, 0);
+    CHECK(good > 0 && good < runs);
+    printf("fseventsd: fuzzer: %lu messages, %lu accepted\n", runs, good);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) {
@@ -486,7 +679,10 @@ int main(int argc, char **argv)
     test_routes();
     model_routes();
     measure_routes();
+    test_requests();
+    test_batches();
     fuzz_records((unsigned)strtoul(argv[1], NULL, 10));
+    fuzz_messages((unsigned)strtoul(argv[1], NULL, 10));
     printf("fseventsd: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

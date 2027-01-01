@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The parts of fseventsd that need no kernel: the kernel's records with a fuzzer, the
-# numbers of events, and the table of watched paths. Built with AddressSanitizer and
-# UndefinedBehaviorSanitizer, and optimised without them. FUZZ_SECONDS (3) and FUZZ_SEED
-# (1) set the fuzzer.
+# The parts of fseventsd that need no kernel: the kernel's records and the messages of
+# clients, each with a fuzzer, the numbers of events, and the table of watched paths.
+# Built with AddressSanitizer and UndefinedBehaviorSanitizer, and optimised without
+# them. FUZZ_SECONDS (3) and FUZZ_SEED (1) set the fuzzers.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -19,7 +19,7 @@ launchd="$root/Services/launchd/src"
 flags=(-std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wshadow -I"$src" -I"$launchd")
 sanitizers=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined
 	-fno-omit-frame-pointer)
-files=("$src/device.c" "$src/ids.c" "$src/routes.c" "$launchd/map.c" "$launchd/hash.c"
+files=("$src/device.c" "$src/ids.c" "$src/routes.c" "$src/wire.c" "$launchd/map.c" "$launchd/hash.c"
 	"$here/main.c")
 
 "$cc" "${flags[@]}" "${sanitizers[@]}" -o "$dir/check-asan" "${files[@]}"
