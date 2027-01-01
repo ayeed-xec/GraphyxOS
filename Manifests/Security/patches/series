@@ -12,3 +12,6 @@
 0008-random-bytes-and-error-texts.patch
 0009-errors-without-the-icloud-keychain.patch
 0010-headers-declare-what-is-built.patch
+0011-certificate-values-without-the-older-keychain.patch
+0012-memory-a-certificate-lost.patch
+0013-marker-that-does-not-decode.patch

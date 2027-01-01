@@ -6,6 +6,7 @@
 # later phases.
 * - System/Library/Frameworks/Security.framework/Headers/SecBase.h header_symlinks/Security/SecBase.h
 * - System/Library/Frameworks/Security.framework/Headers/SecCertificate.h header_symlinks/Security/SecCertificate.h
+* - System/Library/Frameworks/Security.framework/Headers/SecCertificateOIDs.h header_symlinks/macOS/Security/SecCertificateOIDs.h
 * - System/Library/Frameworks/Security.framework/Headers/SecPolicy.h header_symlinks/Security/SecPolicy.h
 * - System/Library/Frameworks/Security.framework/Headers/SecRandom.h header_symlinks/Security/SecRandom.h
 * - System/Library/Frameworks/Security.framework/Headers/cssmconfig.h header_symlinks/macOS/Security/cssmconfig.h

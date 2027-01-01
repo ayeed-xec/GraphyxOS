@@ -12,6 +12,7 @@ framework_version = "A"
 source_root = "Frameworks/Security"
 
 sources = [
+    "OSX/libsecurity_keychain/lib/CertificateValues.cpp",
     "OSX/sec/Security/SecBase.c",
     "OSX/sec/Security/SecBase64.c",
     "OSX/sec/Security/SecCertificate.c",
@@ -53,11 +54,58 @@ outputs = ["security_utilities/simulatecrash_assert.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Frameworks/Security/OSX/utilities/simulatecrash_assert.h", "$out"]
 
+# The framework's bundle: an image takes gen/Resources for Versions/A/Resources. The texts of
+# the errors come from the comments of the headers, as in Apple's build (generateErrStrings.sh).
+[[generate]]
+outputs = ["Resources/Info.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Security/Info.plist", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/Certificate.strings"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/resources/en.lproj/Certificate.strings", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/OID.strings"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/resources/en.lproj/OID.strings", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/SecErrorMessages.strings"]
+tool    = "forge"
+argv    = [
+    "error-strings", "user", "$out",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/Authorization.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/AuthSession.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_ssl/lib/SecureTransport.h",
+    "$tree/Frameworks/Security/base/SecBase.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_cssm/lib/cssmerr.h",
+    "$tree/Frameworks/Security/cssm/cssmapple.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_codesigning/lib/CSCommon.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_keychain/lib/MacOSErrorStrings.h",
+]
+
+[[generate]]
+outputs = ["Resources/SecDebugErrorMessages.strings"]
+tool    = "forge"
+argv    = [
+    "error-strings", "debug", "$out",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/Authorization.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/AuthSession.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_ssl/lib/SecureTransport.h",
+    "$tree/Frameworks/Security/base/SecBase.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_cssm/lib/cssmerr.h",
+    "$tree/Frameworks/Security/cssm/cssmapple.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_codesigning/lib/CSCommon.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_keychain/lib/MacOSErrorStrings.h",
+]
+
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks", "-std=gnu11", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+cflags = ["-Os", "-fblocks", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks", "-std=gnu11", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+cflags = ["-Os", "-fblocks", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
 
 [deps]
 internal = [
@@ -85,6 +133,8 @@ internal = [
     "xnu-headers",
     "libxpc-headers",
     "objc4-headers",
+    "libcxx-headers",
+    "libcxx",
     "libSystem",
     "objc4",
 ]

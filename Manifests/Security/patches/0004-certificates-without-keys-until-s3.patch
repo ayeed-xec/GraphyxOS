@@ -4,7 +4,7 @@
 # Until phase S3 there is no SecKey. The functions that make a key from a
 # certificate or verify with one are absent, and with them what stands on them:
 # the checks of a signature and of self-signing, the key's algorithm and size, the
-# property lists that show the key, and the signature algorithm as a SecKeyAlgorithm.
+# property list that shows the key's size, and the signature algorithm as a SecKeyAlgorithm.
 --- a/OSX/sec/Security/SecCertificate.c
 +++ b/OSX/sec/Security/SecCertificate.c
 @@ -2726,56 +2726,6 @@
@@ -64,89 +64,10 @@
  static void appendSignatureProperty(CFMutableArrayRef parent, CFStringRef label,
                                      SecCertificateRef certificate, bool localized) {
      CFAllocatorRef allocator = CFGetAllocator(parent);
-@@ -4453,197 +4403,6 @@
- 	return summary;
+@@ -4532,118 +4482,6 @@
+     return properties;
  }
  
--CFArrayRef SecCertificateCopyLegacyProperties(SecCertificateRef certificate) {
--    /*
--       This function replicates the content returned by SecCertificateCopyProperties
--       prior to 10.12.4, providing stable return values for SecCertificateCopyValues.
--       Unlike SecCertificateCopyProperties, it does not cache the result and
--       assumes the caller will do so.
--    */
--    CFAllocatorRef allocator = CFGetAllocator(certificate);
--    CFMutableArrayRef properties = CFArrayCreateMutable(allocator,
--        0, &kCFTypeArrayCallBacks);
--
--    /* Subject Name */
--    CFArrayRef subject_plist = createPropertiesForX501NameContent(allocator,
--        &certificate->_subject, false);
--    appendProperty(properties, kSecPropertyTypeSection, CFSTR("Subject Name"),
--        NULL, subject_plist, false);
--    CFRelease(subject_plist);
--
--    /* Issuer Name */
--    CFArrayRef issuer_plist = createPropertiesForX501NameContent(allocator,
--        &certificate->_issuer, false);
--    appendProperty(properties, kSecPropertyTypeSection, CFSTR("Issuer Name"),
--        NULL, issuer_plist, false);
--    CFRelease(issuer_plist);
--
--    /* Version */
--    CFStringRef versionString = CFStringCreateWithFormat(allocator,
--        NULL, CFSTR("%d"), certificate->_version + 1);
--    appendProperty(properties, kSecPropertyTypeString, CFSTR("Version"),
--        NULL, versionString, false);
--    CFRelease(versionString);
--
--    /* Serial Number */
--    if (certificate->_serialNum.length) {
--        appendIntegerProperty(properties, CFSTR("Serial Number"),
--            &certificate->_serialNum, false);
--    }
--
--    /* Signature Algorithm */
--    appendAlgorithmProperty(properties, CFSTR("Signature Algorithm"),
--        &certificate->_tbsSigAlg, false);
--
--    /* Validity dates */
--    appendDateProperty(properties, CFSTR("Not Valid Before"), certificate->_notBefore, false);
--    appendDateProperty(properties, CFSTR("Not Valid After"), certificate->_notAfter, false);
--
--    if (certificate->_subjectUniqueID.length) {
--        appendDataProperty(properties, CFSTR("Subject Unique ID"),
--            NULL, &certificate->_subjectUniqueID, false);
--    }
--    if (certificate->_issuerUniqueID.length) {
--        appendDataProperty(properties, CFSTR("Issuer Unique ID"),
--            NULL, &certificate->_issuerUniqueID, false);
--    }
--
--    /* Public Key Algorithm */
--    appendAlgorithmProperty(properties, CFSTR("Public Key Algorithm"),
--        &certificate->_algId, false);
--
--    /* Public Key Data */
--    appendDataProperty(properties, CFSTR("Public Key Data"),
--        NULL, &certificate->_pubKeyDER, false);
--
--    /* Signature */
--    appendDataProperty(properties, CFSTR("Signature"),
--        NULL, &certificate->_signature, false);
--
--    /* Extensions */
--    CFIndex ix;
--    for (ix = 0; ix < certificate->_extensionCount; ++ix) {
--        appendExtension(properties, &certificate->_extensions[ix], false);
--    }
--
--    /* Fingerprints */
--    appendFingerprintsProperty(properties, CFSTR("Fingerprints"), certificate, false);
--
--    return properties;
--}
--
 -static CFArrayRef CopyProperties(SecCertificateRef certificate, Boolean localized) {
 -    CFAllocatorRef allocator = CFGetAllocator(certificate);
 -    CFMutableArrayRef properties = CFArrayCreateMutable(allocator, 0,
@@ -262,7 +183,7 @@
  /* Unified serial number API */
  CFDataRef SecCertificateCopySerialNumberData(
  	SecCertificateRef certificate,
-@@ -4695,33 +4454,6 @@
+@@ -4695,33 +4533,6 @@
      return certificate->_normalizedSubject;
  }
  
@@ -296,7 +217,7 @@
  const DERItem * SecCertificateGetSubjectAltName(SecCertificateRef certificate) {
      if (!certificate->_subjectAltName) {
          return NULL;
-@@ -5711,132 +5443,9 @@
+@@ -5711,132 +5522,9 @@
  	return &certificate->_pubKeyDER;
  }
  
@@ -429,7 +350,7 @@
  bool SecCertificateIsWeakHash(SecCertificateRef certificate) {
      if (!certificate) { return true; }
      SecSignatureHashAlgorithm certAlg = 0;
-@@ -5851,36 +5460,6 @@
+@@ -5851,36 +5539,6 @@
      return false;
  }
  
@@ -466,7 +387,7 @@
  CFDataRef SecCertificateGetSHA1Digest(SecCertificateRef certificate) {
      if (!certificate || !certificate->_der.data || certificate->_der.length > LONG_MAX) {
          return NULL;
-@@ -6179,69 +5758,6 @@
+@@ -6179,69 +5837,6 @@
  }
  #endif
  
@@ -536,7 +457,7 @@
  SecKeyUsage SecCertificateGetKeyUsage(SecCertificateRef certificate) {
      if (!certificate) {
          return kSecKeyUsageUnspecified;
-@@ -7181,58 +6697,3 @@
+@@ -7181,58 +6776,3 @@
      CFReleaseSafe(normalizedSubjectHash);
      return anchorLookupKey;
  }

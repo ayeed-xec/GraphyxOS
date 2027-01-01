@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Memory that reading a certificate lost, found by Tests/host/Security/fuzz.sh: the
+# summary of a name that ends damaged; what an extension held when the same extension
+# comes again; and a dictionary that nothing filled.
+--- a/OSX/sec/Security/SecCertificate.c
++++ b/OSX/sec/Security/SecCertificate.c
+@@ -881,6 +881,7 @@
+     certificate->_certificatePolicies.present = true;
+     certificate->_certificatePolicies.critical = extn->critical;
+     certificate->_certificatePolicies.numPolicies = policy_count;
++    free(certificate->_certificatePolicies.policies); /* of the same extension before */
+     certificate->_certificatePolicies.policies = policies;
+ 	return true;
+ badDER:
+@@ -936,6 +937,7 @@
+     certificate->_policyMappings.present = true;
+     certificate->_policyMappings.critical = extn->critical;
+     certificate->_policyMappings.numMappings = mapping_count;
++    free(certificate->_policyMappings.mappings); /* of the same extension before */
+     certificate->_policyMappings.mappings = mappings;
+ 	return true;
+ badDER:
+@@ -1321,11 +1323,12 @@
+     }
+     __Require_Quiet(drtn == DR_EndOfSequence, badDER);
+ 
++    CFReleaseNull(certificate->_qcStatements); /* of the same extension before */
+     certificate->_qcStatements = statements;
+     return true;
+ badDER:
+     CFReleaseNull(statements);
+-    certificate->_qcStatements = NULL;
++    CFReleaseNull(certificate->_qcStatements);
+     secwarning("Invalid QCStatements Extension");
+     return false;
+ }
+@@ -3938,10 +3941,7 @@
+ 
+ static void appendQCStatements(CFMutableArrayRef properties,
+                                const DERItem *extnValue, bool localized) {
+-    CFMutableDictionaryRef statements = CFDictionaryCreateMutable(NULL, 0,
+-                                                                  &kCFTypeDictionaryKeyCallBacks,
+-                                                                  &kCFTypeDictionaryValueCallBacks);
+-    __Require_Quiet(extnValue != NULL && statements != NULL, badDER);
++    __Require_Quiet(extnValue != NULL, badDER);
+ 
+     DERTag tag;
+     DERSequence qcSeq;
+@@ -4251,6 +4251,8 @@
+     struct Summary summary = {};
+ 	OSStatus status = parseX501NameContent(&certificate->_subject, &summary, obtainSummaryFromX501Name, true);
+     if (status != errSecSuccess) {
++        CFReleaseNull(summary.summary);
++        CFReleaseNull(summary.description);
+         return NULL;
+     }
+     /* If we found a description and a common name we change the summary to
+@@ -4290,6 +4292,8 @@
+     struct Summary summary = {};
+ 	OSStatus status = parseX501NameContent(&certificate->_issuer, &summary, obtainSummaryFromX501Name, true);
+     if (status != errSecSuccess) {
++        CFReleaseNull(summary.summary);
++        CFReleaseNull(summary.description);
+         return NULL;
+     }
+     /* If we found a description and a common name we change the summary to
