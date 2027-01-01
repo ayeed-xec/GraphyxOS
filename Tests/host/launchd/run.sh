@@ -20,7 +20,7 @@ mkdir -p "$dir"
 cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
-core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
+core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/console.c" "$src/service.c" "$src/domain.c"
 	"$src/runtime.c" "$src/process.c" "$src/usage.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c"
 	"$src/target.c" "$src/access.c" "$src/environment.c" "$src/overrides.c" "$src/manage.c"
 	"$src/store.c" "$src/control.c" "$src/control_wire.c" "$src/demand.c" "$src/calendar.c"
@@ -29,7 +29,7 @@ core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$sr
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"
-	"$here/hash_check.c" "$here/log_check.c"
+	"$here/hash_check.c" "$here/log_check.c" "$here/console_check.c"
 	"$here/process_check.c" "$here/manage_check.c" "$here/model_check.c"
 	"$here/whole_check.c" "$here/activity_check.c" "$here/../launchd_control/message.c")
 
@@ -70,7 +70,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
 "$dir/mach-opt" >/dev/null
 
 # The set-up of a job, src/posix.c, against the model of kqueues in setup_check.c.
-setup=("$src/posix.c" "$src/map.c" "$src/jobwire.c" "$src/state_file.c"
+setup=("$src/posix.c" "$src/console.c" "$src/map.c" "$src/jobwire.c" "$src/state_file.c"
 	"$here/posix_stub/unused.c" "$here/setup_check.c")
 "$cc" -std=gnu11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

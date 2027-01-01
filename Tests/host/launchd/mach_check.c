@@ -1139,6 +1139,133 @@ static void test_dead_name_reference_is_released(void)
 
 /* A failed check-in reply must not mark the live child dead, which
  * would cause an extra START. */
+/* A port dies and its job goes before launchd has read what the kernel said: nothing is kept. */
+static void test_dead_port_of_a_job_that_went(void)
+{
+    mach_port_name_t reply;
+    mach_port_name_t owned;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    for (int i = 0; i < 100; i++) {
+        owned = mk_client_reply_port();
+        reply = mk_client_reply_port();
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        check_int(endpoint_add_child(dom, 8, 201, true), 0, "add child");
+        send_register(reply, "gone.a", owned, 0, 201);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
+        mk_client_destroy_receive(owned);
+        endpoint_drop_child(dom, 201);
+        endpoint_remove_owner(dom, 8);
+        drain_events();
+        mk_client_destroy_receive(reply);
+        check_true(endpoint_find(dom, "gone.a") == NULL, "the name of a job that went");
+    }
+    check_int(mk_launchd_right_count(), base_rights, "no right of a dead port is kept");
+    stop_launchd();
+}
+
+/* One port under two names: when it dies, both names go. The kernel keeps one request a name. */
+static void test_dead_port_with_two_names(void)
+{
+    mach_port_name_t reply;
+    mach_port_name_t owned;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    struct endpoint *first;
+    struct endpoint *second;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    owned = mk_client_reply_port();
+    reply = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    send_register(reply, "two.a", owned, 0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the first name");
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    send_register(reply, "two.b", owned, 0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the second name");
+    first = endpoint_find(dom, "two.a");
+    second = endpoint_find(dom, "two.b");
+    check_true(first != NULL && second != NULL, "both names");
+    if (first != NULL && second != NULL) {
+        bootstrap_port_t notify[2] = {first->notify_port, second->notify_port};
+
+        mk_client_destroy_receive(owned);
+        wake(notify[0]);
+        wake(notify[1]);
+        drain_events();
+    }
+    check_true(endpoint_find(dom, "two.a") == NULL, "the first name of a dead port goes");
+    check_true(endpoint_find(dom, "two.b") == NULL, "the second name of a dead port goes");
+    check_int(mk_launchd_right_count(), base_rights, "no right of the dead port is kept");
+    stop_launchd();
+}
+
+/*
+ * One port under the names of two jobs, and the job whose name the kernel's request was
+ * made for last goes first: the other name still goes when the port dies. Then the same
+ * with a port that dies before the first job has gone.
+ */
+static void test_dead_port_after_a_name_went(void)
+{
+    for (int late = 0; late < 2; late++) {
+        mach_port_name_t reply;
+        mach_port_name_t owned;
+        unsigned char rbuf[512];
+        size_t rsize = 0;
+        struct endpoint *first;
+
+        start_launchd();
+        check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+        check_int(endpoint_add_child(dom, 8, 201, true), 0, "add child");
+        base_rights = mk_launchd_right_count();
+        owned = mk_client_reply_port();
+        reply = mk_client_reply_port();
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        send_register(reply, "two.a", owned, 0, 200);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        send_register(reply, "two.b", owned, 0, 201);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the second name");
+        first = endpoint_find(dom, "two.a");
+        check_true(first != NULL && endpoint_find(dom, "two.b") != NULL, "both names");
+        if (first != NULL) {
+            bootstrap_port_t notify = first->notify_port;
+
+            if (late != 0) {
+                mk_client_destroy_receive(owned); /* said to the second name's port */
+            }
+            endpoint_drop_child(dom, 201);
+            endpoint_remove_owner(dom, 8);
+            drain_events();
+            check_true(endpoint_find(dom, "two.b") == NULL, "the name of a job that went");
+            check_true(late != 0 || endpoint_find(dom, "two.a") != NULL, "the other one stays");
+            if (late == 0) {
+                mk_client_destroy_receive(owned);
+            }
+            wake(notify);
+            drain_events();
+        }
+        check_true(endpoint_find(dom, "two.a") == NULL, "the name that was left goes too");
+        check_int(mk_launchd_right_count(), base_rights, "no right of the dead port is kept");
+        stop_launchd();
+    }
+}
+
 static void test_failed_check_in_reply_keeps_child_alive(void)
 {
     mach_port_name_t reply;
@@ -1606,6 +1733,9 @@ int main(void)
     test_oversized_flood_is_rate_limited();
     test_stranger_check_in_after_move();
     test_dead_name_reference_is_released();
+    test_dead_port_of_a_job_that_went();
+    test_dead_port_with_two_names();
+    test_dead_port_after_a_name_went();
     test_failed_check_in_reply_keeps_child_alive();
     test_clock_changes();
     test_descriptor_ports();

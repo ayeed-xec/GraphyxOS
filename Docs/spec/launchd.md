@@ -134,6 +134,7 @@ Files in `Services/launchd/src`, one job each:
 | `control.c` | the control interface behind `launchctl` (L3) |
 | `shutdown.c` | ordered shutdown and restart (L5) |
 | `log.c` | rate-limited logging to the console, no secrets, no env dump |
+| `console.c` | the lines kept while the console takes no more; process 1 never waits for it |
 
 Platform interface (`platform.h`, implemented in `posix.c` and `mach.c` and
 faked in `Tests/host/launchd`):
@@ -268,9 +269,20 @@ and switches to it once it opens. A job that opens `/dev/console` without
 writes then fail; launchd reopens `/dev/console` onto fds 1 and 2 and retries
 the line.
 
+Process 1 never waits for the console. Descriptors 1 and 2 are for the jobs that inherit
+them, and a write there waits, as a job expects. What launchd itself says goes through a
+second open file of the console with `O_NONBLOCK` (the flag belongs to the open file, so the
+jobs' descriptors do not have it). A line goes out at once when the console has room. When
+it has none, the line is kept whole in a store of 64 KiB (`console.c`), and launchd asks
+kqueue (`EVFILT_WRITE`) to say when there is room again; if kqueue refuses that, it looks in
+every turn of the loop, at the latest after 50 ms. Lines leave in the order in which they
+came. When the store is full as well, the line is lost and counted, and the count is said
+as soon as there is room for it: `[E] launchd: console: <n> lines lost`. The same store
+holds the lines while there is no console at all.
+
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LOG_LINE_MAX` bytes. A write to the console can block, so the lines of one second are limited. The
+`LOG_LINE_MAX` bytes. A console takes only so much in a second, so the lines of one second are limited. The
 system has 100 of each level, which nobody can take from it. What a user's job or request is
 about counts for that user, who has 5 lines and shares 60 more with all other users; from the eighth
 user in one second on they count as one. The number that was lost is said with the first line after
@@ -444,6 +456,12 @@ inserted).
   `MachServices` is `SERVICE_ACTIVE`.
   A right that may not be sent on (of a connection, notification or reply
   port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
+  One port may be registered under several names, by one job or by several. launchd then has
+  one Mach name for it, and the kernel keeps one dead-name request for a name. So launchd
+  finds the registrations by that Mach name: when the port dies, every one of its names goes,
+  and when the registration goes that the kernel's request was made for, the request is made
+  again for one that is left. What the kernel has said to a notify port is read before that
+  port is given up, so no reference to a dead name stays in launchd.
 - A request with a reply right that is no send-once right is destroyed
   unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
