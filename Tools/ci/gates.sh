@@ -851,6 +851,9 @@ step "iig: the headers it writes are the checked-in ones, byte for byte"
 bash Tools/iig/build.sh --out build/host/bin/iig >/dev/null
 FORGE="$FORGE" bash Tests/iig/golden.sh
 
+step "iig: it refuses what it cannot generate from, with a reason and no output"
+FORGE="$FORGE" BUILD_DIR="$PWD/build/host/iig-refused" bash Tests/iig/refused.sh
+
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.
 "$FORGE" graph libhello | grep -x 'libhello (foundation) -> libSystem' >/dev/null
