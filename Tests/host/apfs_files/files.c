@@ -24,6 +24,8 @@
 #include "workload.h"
 
 #include <apfs/apfs.h>
+#include <apfs/format.h>
+#include <apfs/txn.h>
 
 #include <time.h>
 
@@ -959,8 +961,20 @@ static void test_speed(const char *path, long n)
 /* ---- promises of blocks ---- */
 
 #define PIECES 512u /* of a file with holes: one block each, and a hole before each */
+#define VOLUMES 10u
+#define SHARED 16384u /* blocks that they have together */
+
+/* A volume of the container, and the file that it is filling. */
+struct side {
+    struct apfs_volume *vol;
+    uint64_t ino;
+    uint32_t in_file;
+    long files;
+    int full;
+};
 
 struct piece {
+    struct side *side;
     uint64_t ino;
     uint64_t offset;
 };
@@ -987,11 +1001,11 @@ static long keep_promises(struct workload *w, struct piece *p, long n, enum orde
         const struct piece *at = &p[order == BACKWARDS ? n - 1 - i : i];
 
         REPEAT(w, rc,
-               apfs_volume_allocate(&w->vol, at->ino, at->offset, BLOCK, at->offset + BLOCK, 1, &x,
-                                    &fresh));
+               apfs_volume_allocate(at->side->vol, at->ino, at->offset, BLOCK, at->offset + BLOCK,
+                                    1, &x, &fresh));
         CHECK(rc == APFS_ERR_OK || rc == APFS_ERR_NOSPACE);
         if (rc != APFS_ERR_OK) {
-            apfs_volume_unreserve(&w->vol, 1);
+            apfs_volume_unreserve(at->side->vol, 1);
             refused++;
         }
     }
@@ -999,76 +1013,177 @@ static long keep_promises(struct workload *w, struct piece *p, long n, enum orde
 }
 
 /*
- * Files of so many pieces, until not one more block is promised. The promises are kept when there
- * are `most` of them, or when no more are given, and then it goes on. Each has to be kept, and
- * all that was made can be deleted on the full volume, which then takes as much again.
+ * Files of so many pieces in each of the volumes, in turn, until not one more block is promised to
+ * any. The promises are kept when there are `most` of them, or when no more are given, and then it
+ * goes on. Each has to be kept, and all that was made can be deleted on the full container, which
+ * then takes as much again. They have `blocks` to share.
+ *
+ * So many empty files are there before, and get a size when all promises are given. That is no
+ * promise of blocks, but it makes their inodes larger: it may be refused, and may not take what
+ * was promised.
  */
-static void fill_by_promises(struct workload *w, uint32_t pieces, long most, enum order order)
+static void fill_by_promises(struct workload *w, struct side *sides, uint32_t volumes,
+                             uint64_t blocks, uint32_t pieces, long most, enum order order,
+                             long empty)
 {
     const struct apfs_new_file file = {.mode = 0100644, .time = 1};
-    const uint64_t blocks = w->vol.info.quota_count != 0 ? w->vol.info.quota_count
-                                                         : apfs_container_nx(w->c)->block_count;
+    uint64_t *grows = calloc((size_t)empty + 1u, sizeof(*grows));
+    long grown = 0;
     struct piece *p = calloc((size_t)blocks, sizeof(*p));
     struct apfs_space space;
     char name[32];
-    uint64_t ino = 0;
     uint64_t left;
     long outstanding = 0;
-    long files = 0;
     long kept = 0;
     long refused = 0;
-    uint32_t in_file = pieces;
+    uint32_t turn = 0;
+    uint32_t full = 0;
+    uint32_t v;
     long i;
-    int full = 0;
+    int done = 0;
     int rc = APFS_ERR_OK;
 
-    if (p == NULL)
+    if (p == NULL || grows == NULL)
         exit(2);
-    while (!full) {
-        rc = APFS_ERR_OK;
-        if (in_file == pieces) {
-            const int len = snprintf(name, sizeof(name), "p%ld", files);
+    for (i = 0; i < empty; i++, go_on(w)) {
+        const int len = snprintf(name, sizeof(name), "g%ld", i);
 
-            REPEAT(w, rc, apfs_volume_make(&w->vol, 2, name, (size_t)len, &file, &ino));
+        REPEAT(w, rc, apfs_volume_make(sides[0].vol, 2, name, (size_t)len, &file, &grows[i]));
+        CHECK(rc == APFS_ERR_OK);
+    }
+    for (v = 0; v < volumes; v++) {
+        sides[v].files = 0;
+        sides[v].in_file = pieces;
+        sides[v].full = 0;
+    }
+    while (!done) {
+        struct side *side = &sides[turn++ % volumes];
+
+        if (full < volumes && side->full)
+            continue;
+        rc = full < volumes ? APFS_ERR_OK : APFS_ERR_NOSPACE;
+        if (rc == APFS_ERR_OK && side->in_file == pieces) {
+            const int len = snprintf(name, sizeof(name), "p%ld", side->files);
+
+            REPEAT(w, rc, apfs_volume_make(side->vol, 2, name, (size_t)len, &file, &side->ino));
             if (rc == APFS_ERR_OK) {
-                files++;
-                in_file = 0;
+                side->files++;
+                side->in_file = 0;
             }
         }
         if (rc == APFS_ERR_OK)
-            rc = apfs_volume_reserve(&w->vol, 1);
+            rc = apfs_volume_reserve(side->vol, 1);
         if (rc == APFS_ERR_OK) {
-            p[outstanding++] = (struct piece){ino, (2u * in_file++ + 1u) * (uint64_t)BLOCK};
+            p[outstanding++] =
+                (struct piece){side, side->ino, (2u * side->in_file++ + 1u) * (uint64_t)BLOCK};
             if (outstanding < most)
                 continue;
         }
         CHECK(rc == APFS_ERR_OK || rc == APFS_ERR_NOSPACE);
-        full = outstanding == 0;
+        if (rc != APFS_ERR_OK && full < volumes) {
+            side->full = 1;
+            if (++full < volumes)
+                continue;
+        }
+        done = outstanding == 0;
+        for (i = 0; rc != APFS_ERR_OK && i < empty && grows[i] != 0; i++, go_on(w)) {
+            REPEAT(w, rc, apfs_volume_truncate(sides[0].vol, grows[i], 3u * BLOCK, 2));
+            CHECK(rc == APFS_ERR_OK || rc == APFS_ERR_NOSPACE);
+            grown += rc == APFS_ERR_OK;
+            grows[i] = 0;
+            rc = APFS_ERR_NOSPACE;
+        }
         refused += keep_promises(w, p, outstanding, order);
         kept += outstanding;
         outstanding = 0;
         CHECK(refused == 0);
         if (refused != 0)
             break;
+        for (v = 0, full = 0; v < volumes; v++)
+            sides[v].full = 0;
     }
-    CHECK(commit(w) == APFS_ERR_OK && apfs_volume_space(&w->vol, &space) == APFS_ERR_OK);
-    CHECK(space.used <= blocks);
-    printf("files promises: %u to a file, %ld at once, order %d: %ld kept, %ld not, "
-           "%llu blocks free then, %llu for the trees\n",
-           pieces, most, (int)order, kept, refused, (unsigned long long)space.free,
-           (unsigned long long)(space.used - (uint64_t)kept));
-    for (i = 0; i < files; i++, go_on(w)) {
-        const int len = snprintf(name, sizeof(name), "p%ld", i);
+    CHECK(commit(w) == APFS_ERR_OK && apfs_volume_space(sides[0].vol, &space) == APFS_ERR_OK);
+    printf("files promises: %u volumes, %u to a file, %ld at once, order %d: %ld kept, %ld not, "
+           "%llu blocks free then, %ld of %ld empty files grew\n",
+           volumes, pieces, most, (int)order, kept, refused, (unsigned long long)space.free, grown,
+           empty);
+    for (i = 0; i < empty; i++, go_on(w)) {
+        const int len = snprintf(name, sizeof(name), "g%ld", i);
 
-        REPEAT(w, rc, apfs_volume_unlink(&w->vol, 2, name, (size_t)len, 0, 3, &left));
+        REPEAT(w, rc, apfs_volume_unlink(sides[0].vol, 2, name, (size_t)len, 0, 3, &left));
         if (rc == APFS_ERR_OK && left != 0)
-            REPEAT(w, rc, apfs_volume_reap(&w->vol, left));
+            REPEAT(w, rc, apfs_volume_reap(sides[0].vol, left));
         CHECK(rc == APFS_ERR_OK);
+    }
+    for (v = 0; v < volumes; v++) {
+        for (i = 0; i < sides[v].files; i++, go_on(w)) {
+            const int len = snprintf(name, sizeof(name), "p%ld", i);
+
+            REPEAT(w, rc, apfs_volume_unlink(sides[v].vol, 2, name, (size_t)len, 0, 3, &left));
+            if (rc == APFS_ERR_OK && left != 0)
+                REPEAT(w, rc, apfs_volume_reap(sides[v].vol, left));
+            CHECK(rc == APFS_ERR_OK);
+        }
     }
     CHECK(commit(w) == APFS_ERR_OK);
     judge(w);
-    CHECK((uint64_t)kept > blocks / 4u * 3u);
+    CHECK((uint64_t)kept > (blocks - (uint64_t)empty / 8u) / 4u * 3u && (uint64_t)kept <= blocks);
+    free(grows);
     free(p);
+}
+
+/*
+ * A container that may hold so many volumes has 512 MiB for each (probes B.7). It is made here, in
+ * memory that nothing touches but what is written, and all but `room` blocks of it go to one file
+ * of the first volume.
+ */
+static struct disk many_volumes(uint32_t volumes, uint64_t room)
+{
+    const struct apfs_container_options made = {
+        .block_size = BLOCK, .blocks = volumes * (512ull << 20) / BLOCK, .uuid = {0x4d}};
+    const struct apfs_new_file file = {.mode = 0100644, .time = 1};
+    struct disk d = {.blocks = made.blocks, .image = calloc((size_t)made.blocks, BLOCK)};
+    struct workload w = {.disk = &d, .device = host_on(&d), .cache = 8192};
+    struct apfs_writer *writer = NULL;
+    struct apfs_txn *t = NULL;
+    struct apfs_space space;
+    uint64_t ino;
+    uint32_t index;
+    uint32_t i;
+    int rc;
+
+    if (d.image == NULL)
+        exit(2);
+    rc = apfs_container_create(&w.device, &made, &writer);
+    /* A transaction takes one. */
+    for (i = 0; rc == APFS_ERR_OK && i < volumes; i++) {
+        char name[16];
+        struct apfs_volume_options options = {
+            .name = name, .formatted_by = "files", .mode = 0755, .time = 1};
+
+        snprintf(name, sizeof(name), "side %u", i);
+        memset(options.uuid, (int)(i + 1u), sizeof(options.uuid));
+        rc = apfs_txn_begin(writer, &t);
+        if (rc == APFS_ERR_OK)
+            rc = apfs_volume_create(t, &options, &index);
+        if (rc == APFS_ERR_OK)
+            rc = apfs_txn_commit(t);
+    }
+    if (rc == APFS_ERR_OK)
+        rc = apfs_writer_write_block0(writer);
+    CHECK(rc == APFS_ERR_OK);
+    if (writer != NULL)
+        apfs_writer_close(writer);
+    CHECK(work_open(&w) == APFS_ERR_OK);
+    if (w.c == NULL)
+        exit(2);
+    CHECK(apfs_volume_space(&w.vol, &space) == APFS_ERR_OK && space.free > room);
+    REPEAT(&w, rc, apfs_volume_make(&w.vol, 2, "ballast", 7, &file, &ino));
+    CHECK(rc == APFS_ERR_OK);
+    REPEAT(&w, rc, apfs_volume_preallocate(&w.vol, ino, (space.free - room) * BLOCK, 1));
+    CHECK(rc == APFS_ERR_OK);
+    CHECK(work_close(&w) == APFS_ERR_OK);
+    return d;
 }
 
 static void test_promises(const char *path)
@@ -1084,6 +1199,8 @@ static void test_promises(const char *path)
     };
     struct disk d = disk_load(path);
     struct workload w = {.disk = &d, .device = host_on(&d), .cache = 8192};
+    struct apfs_volume others[VOLUMES];
+    struct side sides[VOLUMES] = {{.vol = &w.vol}};
     uint32_t i;
 
     g_inspector = inspector_new(d.blocks);
@@ -1091,12 +1208,36 @@ static void test_promises(const char *path)
     if (w.c == NULL)
         return;
     for (i = 0; i < sizeof(rounds) / sizeof(rounds[0]); i++)
-        fill_by_promises(&w, rounds[i].pieces, rounds[i].most, rounds[i].order);
+        fill_by_promises(&w, sides, 1, d.blocks, rounds[i].pieces, rounds[i].most, rounds[i].order,
+                         0);
     /* A quota is a full volume too. */
     w.vol.info.quota_count = d.blocks / 2u;
-    fill_by_promises(&w, 1, 1000000, FORWARDS);
-    fill_by_promises(&w, PIECES, 1000000, ANYHOW);
+    fill_by_promises(&w, sides, 1, d.blocks / 2u, 1, 1000000, FORWARDS, 0);
+    fill_by_promises(&w, sides, 1, d.blocks / 2u, PIECES, 1000000, ANYHOW, 0);
     w.vol.info.quota_count = 0;
+    fill_by_promises(&w, sides, 1, d.blocks, PIECES, 1000000, ANYHOW, 40000);
+    fill_by_promises(&w, sides, 1, d.blocks, 1, 1000000, FORWARDS, 40000);
+    CHECK(work_close(&w) == APFS_ERR_OK);
+    inspector_free(g_inspector);
+    disk_free(&d);
+
+    /* What one volume is promised, the trees of all the others must not take. */
+    d = many_volumes(VOLUMES, SHARED);
+    w = (struct workload){.disk = &d, .device = host_on(&d), .cache = 8192};
+    g_inspector = inspector_new(d.blocks);
+    CHECK(work_open(&w) == APFS_ERR_OK);
+    if (w.c == NULL)
+        return;
+    for (i = 1; i < VOLUMES; i++) {
+        CHECK(apfs_volume_attach(w.c, apfs_container_nx(w.c)->fs_oid[i], &others[i]) ==
+              APFS_ERR_OK);
+        sides[i].vol = &others[i];
+    }
+    for (i = 0; i < sizeof(rounds) / sizeof(rounds[0]); i++)
+        fill_by_promises(&w, sides, VOLUMES, SHARED, rounds[i].pieces, rounds[i].most,
+                         rounds[i].order, 0);
+    for (i = 1; i < VOLUMES; i++)
+        CHECK(apfs_volume_detach(&others[i], ++w.time) == APFS_ERR_OK);
     CHECK(work_close(&w) == APFS_ERR_OK);
     inspector_free(g_inspector);
     printf("files promises: %ld checks passed, %d failed\n", checks - failures, failures);
