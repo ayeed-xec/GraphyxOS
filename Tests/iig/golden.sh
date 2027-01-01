@@ -4,7 +4,7 @@
 #
 # WP1.9: the generated output is checked in and byte-compared, so a change to
 # Tools/iig that alters a header is a visible diff rather than a silent one.
-# Every one of the 20 inputs is generated twice, into separate directories, and
+# Every one of the inputs is generated twice, into separate directories, and
 # the two runs must agree with each other and with Tests/iig/golden/.
 #
 #   Tests/iig/golden.sh            compare
@@ -70,6 +70,18 @@ generate() {  # $1 = output root
 	       --header "$out/family/TestFamilyDevice.h" \
 	       --impl "$out/family/TestFamilyDevice.iig.cpp" \
 	       --framework-name TestDriverKit -- "${flags[@]}"
+	# Two classes of Apple's families. Their LOCALONLY methods are the driver's
+	# half (PCIDriverKit/IOPCIDevice.cpp defines them with DriverKit's types), so
+	# the kernel class gets neither a declaration nor a body for them.
+	mkdir -p "$out/PCIDriverKit" "$out/BlockStorageDeviceDriverKit"
+	"$iig" --def "$tree/Kernel/Extensions/IOPCIFamily/PCIDriverKit/IOPCIDevice.iig" \
+	       --header "$out/PCIDriverKit/IOPCIDevice.h" \
+	       --impl "$out/PCIDriverKit/IOPCIDevice.iig.cpp" \
+	       --framework-name PCIDriverKit -- "${flags[@]}"
+	"$iig" --def "$tree/Kernel/Extensions/IOStorageFamily/BlockStorageDeviceDriverKit/IOUserBlockStorageDevice.iig" \
+	       --header "$out/BlockStorageDeviceDriverKit/IOUserBlockStorageDevice.h" \
+	       --impl "$out/BlockStorageDeviceDriverKit/IOUserBlockStorageDevice.iig.cpp" \
+	       --framework-name BlockStorageDeviceDriverKit -- "${flags[@]}"
 }
 
 generate "$scratch/one"
@@ -112,6 +124,27 @@ if ! diff -r "$scratch/one" "$scratch/two" >/dev/null; then
 	diff -r "$scratch/one" "$scratch/two" | head -20 >&2
 	exit 1
 fi
+
+# A LOCALONLY method of a family's class is not the kernel's: no declaration
+# in the class, no body. One of xnu's own classes still has both.
+for name in 'IOPCIDevice::MemoryRead32' 'IOPCIDevice::Open' 'IOUserBlockStorageDevice::DoAsyncUnmapPriv'; do
+	if grep -rqF "$name(" "$scratch/one/PCIDriverKit" "$scratch/one/BlockStorageDeviceDriverKit"; then
+		echo "golden.sh: the kernel got a body for $name" >&2
+		exit 1
+	fi
+done
+# The driver's class in the same header declares them; the kernel's methods
+# are the lines of a macro, which end in a backslash.
+for decl in 'virtual void MemoryRead32\(' 'virtual kern_return_t DoAsyncUnmapPriv\('; do
+	if grep -rqE "$decl.*\\\\\$" "$scratch/one/PCIDriverKit" "$scratch/one/BlockStorageDeviceDriverKit"; then
+		echo "golden.sh: the kernel class declares $decl" >&2
+		exit 1
+	fi
+	if ! grep -rqE "$decl" "$scratch/one/PCIDriverKit" "$scratch/one/BlockStorageDeviceDriverKit"; then
+		echo "golden.sh: the driver's class lost $decl" >&2
+		exit 1
+	fi
+done
 
 count=$(find "$scratch/one" -name '*.h' -o -name '*.iig.cpp' | wc -l | tr -d ' ')
 
