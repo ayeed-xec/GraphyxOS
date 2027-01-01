@@ -258,7 +258,7 @@ static void test_short_tag(void)
     size_t key_len = unhex(tc3_key, key);
     size_t iv_len = unhex(tc3_iv, iv);
     size_t pt_len = unhex(tc3_pt, pt);
-    int refused = 1, silent = 1, stream_refused = 1, accepted = 1;
+    int refused = 1, silent = 1, stream_refused = 1, accepted = 1, handed = 1;
 
     expect_true("short tag: encrypt", ccgcm_one_shot(enc, key_len, key, iv_len, iv, 0, NULL, pt_len,
                                                      pt, ct, CCGCM_TAG_SIZE, want_tag) == 0);
@@ -282,6 +282,15 @@ static void test_short_tag(void)
                 silent &= plain[i] == 0x5a;
             }
             stream_refused &= stream == CCERR_PARAMETER;
+            handed &= memcmp(got_tag, want_tag, tag_len) == 0;
+            /* A wrong tag of that length gets the same answer, and the right tag. */
+            memset(got_tag, 0xee, sizeof(got_tag));
+            stream = ccgcm_init(dec, ctx, key_len, key);
+            stream |= ccgcm_set_iv(dec, ctx, iv_len, iv);
+            stream |= ccgcm_update(dec, ctx, pt_len, ct, pt);
+            stream_refused &= stream == 0;
+            stream_refused &= ccgcm_finalize(dec, ctx, tag_len, got_tag) == CCERR_PARAMETER;
+            handed &= memcmp(got_tag, want_tag, tag_len) == 0;
         }
         else {
             accepted &= one_shot == 0 && stream == 0;
@@ -290,6 +299,7 @@ static void test_short_tag(void)
     expect_true("short tag: one call refuses a tag under 64 bits", refused);
     expect_true("short tag: and writes no plaintext", silent);
     expect_true("short tag: the stream refuses a tag under 64 bits", stream_refused);
+    expect_true("short tag: and still hands over the computed tag", handed);
     expect_true("short tag: 64 bits and more are compared", accepted);
 }
 
@@ -804,8 +814,8 @@ int main(void)
     test_long_message();
     test_reset_without_key();
     test_text_limit();
-    if (passed + failed != 92) {
-        fprintf(stderr, "  expected 92 checks, ran %d\n", passed + failed);
+    if (passed + failed != 93) {
+        fprintf(stderr, "  expected 93 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);
