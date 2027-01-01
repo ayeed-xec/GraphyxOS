@@ -221,6 +221,11 @@ echo "run-xnu-arm64.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
+# QEMU's monitor reads from a pipe this script holds, so that a machine that
+# runs into the time limit can be asked where its processors are before it is
+# ended ($OUT/monitor.log).
+mkfifo "$OUT/monitor.in"
+started=$SECONDS
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
 	-accel "$accel" \
@@ -229,7 +234,7 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-m "$MEM" \
 	-display none \
 	-serial "file:$LOG" \
-	-monitor none \
+	-monitor stdio \
 	-no-reboot \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
@@ -240,8 +245,9 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	"${dtb_opt[@]}" \
 	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" \
-	"${nic_opt[@]}" &
+	"${nic_opt[@]}" <"$OUT/monitor.in" >"$OUT/monitor.log" &
 QEMU=$!
+exec 9>"$OUT/monitor.in"
 
 # The text is there, and its line has come to its end: the kernel writes a line in pieces, and
 # whoever reads the log wants all of it.
@@ -252,6 +258,7 @@ seen() {
 }
 
 found=0
+asked=0
 if [[ -n "$UNTIL" ]]; then
 	# Stop the machine as soon as the text is on the serial port; the
 	# timeout above still ends a machine that never prints it.
@@ -260,6 +267,11 @@ if [[ -n "$UNTIL" ]]; then
 			found=1
 			kill "$QEMU" 2>/dev/null || true
 			break
+		fi
+		# Five seconds before the limit: every processor's registers.
+		if [[ $asked == 0 && $((SECONDS - started)) -ge $((TIMEOUT - 5)) ]]; then
+			asked=1
+			printf 'stop\ninfo status\ninfo registers -a\ncont\n' >&9 || true
 		fi
 		# A refusal the loader explains is final: there is nothing to wait for.
 		if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
@@ -295,6 +307,10 @@ if [[ -n "$UNTIL" ]]; then
 	fi
 	echo "run-xnu-arm64.sh: '$UNTIL' not reached within $TIMEOUT s; last lines of $LOG:" >&2
 	tail -n 40 "$LOG" >&2
+	if [[ $asked == 1 ]]; then
+		echo "run-xnu-arm64.sh: the processors at the time limit ($OUT/monitor.log):" >&2
+		tr -d '\r' <"$OUT/monitor.log" | tail -n 200 >&2
+	fi
 	exit 1
 fi
 echo "run-xnu-arm64.sh: machine ran for its $TIMEOUT s (qemu status $STATUS)"
