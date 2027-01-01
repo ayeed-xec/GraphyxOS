@@ -21,54 +21,49 @@ static inline struct point point_map(const struct affine *m, struct point p)
     return m ? affine_apply(m, p) : p;
 }
 
-// A quadratic (degree 2) or cubic (degree 3) Bezier curve.
+// The box that grows to what it is given first.
+static const struct box box_nothing = {INFINITY, INFINITY, -INFINITY, -INFINITY};
+
+// A coordinate that is not a number changes nothing: every comparison with it is false.
+static inline void box_include(struct box *box, struct point p)
+{
+    box->x0 = p.x < box->x0 ? p.x : box->x0;
+    box->y0 = p.y < box->y0 ? p.y : box->y0;
+    box->x1 = p.x > box->x1 ? p.x : box->x1;
+    box->y1 = p.y > box->y1 ? p.y : box->y1;
+}
+
+static inline bool same_point(struct point a, struct point b)
+{
+    return a.x == b.x && a.y == b.y;
+}
+
+// A line (degree 1), or a quadratic (2) or cubic (3) Bezier curve.
 struct curve {
     int degree;
     struct point p[4];
 };
 
-// A curve cut into `count` lines at equal steps of its parameter.
-struct curve_steps {
-    struct curve curve;
-    struct point a, b, c; // p[0] + t (c + t (b + t a))
-    int count;
-    bool huge; // the coefficients may overflow
-};
+// The two parts of a curve, before and after `t`.
+void curve_split(const struct curve *curve, double t, struct curve *first, struct curve *second);
+// The same curve as a cubic. A cubic is returned as it is.
+struct curve curve_as_cubic(const struct curve *curve);
 
-void curve_steps_init(struct curve_steps *steps, const struct curve *curve, double tolerance);
-// The end of line `i`, 1 to count. The last one is the curve's end exactly.
-struct point curve_steps_point(const struct curve_steps *steps, int i);
-// The curve at any parameter between 0 and 1.
-struct point curve_steps_at(const struct curve_steps *steps, double t);
+// Sends a curve to `line` as path_flatten cuts it, without its start.
+bool curve_lines(const struct curve *curve, double tolerance,
+                 bool (*line)(void *context, struct point p), void *context);
 
 // ---- walking along a path ----
 
-// One straight piece of a flattened path.
-struct path_step {
-    struct point from, to;
-    struct point direction; // of unit length
-    double length;
-    // The step starts a new element. `in` and `out` are the tangents before and after that
-    // point; they differ from the steps' own directions beside a curve.
-    bool corner;
-    struct point in, out;
-    const struct curve_steps *curve; // NULL for a line
-    double t0, t1;                   // the curve's parameter at `from` and `to`
-    bool tight;                      // the curve may be tighter here than half the stroke's width
-};
-
-// The direction of the curve itself, of unit length, at a fraction of the step: a dash is cut
-// square to the curve and not to the step.
-struct point path_step_tangent(const struct path_step *step, double f);
-
-// Receives a path as steps. A function returns false to stop.
-struct path_tracer {
+// Receives each subpath, or each dash of it, as lines and curves that have a length. A function
+// returns false to stop.
+struct path_pen {
     void *context;
-    bool (*begin)(void *context, struct point p, struct point tangent, bool closed);
-    bool (*step)(void *context, const struct path_step *step);
-    // A closed piece has returned to its start.
-    bool (*end)(void *context, struct point tangent, bool closed);
-    // A subpath that has no length.
+    bool (*begin)(void *context, bool closed);
+    // Each piece begins where the last one ended, but for differences that are rounding.
+    bool (*piece)(void *context, const struct curve *piece);
+    bool (*end)(void *context); // a closed subpath is back at its start
+    // A subpath that has an element after its move, or a close, but no length.
     bool (*dot)(void *context, struct point p);
 };
 
@@ -81,20 +76,23 @@ struct dash_pattern {
     bool first_is_dash; // and not a gap
 };
 
-// False when the pattern counts as none.
-bool dash_pattern_init(struct dash_pattern *pattern, const double *dash, size_t count,
-                       double phase);
+enum dash_kind {
+    DASH_SOLID,   // the pattern counts as none
+    DASH_NOTHING, // it has no length, so that nothing is left of a path
+    DASH_PATTERN,
+};
 
-// Walks along each subpath, or along its dashes when `pattern` is not NULL. `half` is half the
-// width of a stroke, or 0: steps far below it are joined to the next, and a
-// curve is cut finer where the stroke is wider than the curve is round. A subpath with a point
-// that is not finite, or beyond PATH_TRACE_LIMIT, is left out: squares of its coordinates could
-// overflow.
+enum dash_kind dash_pattern_init(struct dash_pattern *pattern, const double *dash, size_t count,
+                                 double phase);
+
+// Walks along each subpath, or along its dashes when `pattern` is not NULL. A subpath with a
+// point that is not finite, or beyond PATH_TRACE_LIMIT, is left out: squares of its coordinates
+// could overflow.
 #define PATH_TRACE_LIMIT 1e100
-bool path_trace(const struct path *path, const struct dash_pattern *pattern, double tolerance,
-                double half, const struct path_tracer *tracer);
+bool path_trace(const struct path *path, const struct dash_pattern *pattern,
+                const struct path_pen *pen);
 
-// The largest factor by which `m` stretches a length. 1 for NULL.
-double affine_largest_scale(const struct affine *m);
+// The unit vector from `a` to `b`. False when there is none.
+bool unit_between(struct point a, struct point b, struct point *u);
 
 #endif

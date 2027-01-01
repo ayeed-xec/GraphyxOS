@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Host test for the path module: builders against values worked out by hand, flattening against
-// dense samples, winding and strokes against slow references written here from their
-// definitions, dashes by hand, and failed allocations.
+// Host test for the path module: builders, dashes and outlines against what macOS gave and values
+// worked out by hand, flattening against dense samples, winding and strokes against slow
+// references written here from their definitions, and failed allocations.
 
 #include <float.h>
 #include <limits.h>
@@ -16,6 +16,10 @@
 
 #define PI 3.14159265358979323846
 #define COUNT(a) (sizeof(a) / sizeof *(a))
+
+// The control distance of a quarter circle of radius 1: 4/3 (sqrt(2) - 1) to ten digits, as
+// macOS has it (coregraphics/path:build, ellipse).
+#define KAPPA 0.5522847498
 
 // ---- allocation: the module is compiled with realloc and free renamed to these ----
 
@@ -89,7 +93,12 @@ static struct point random_grid(uint32_t count, double divisor)
 
 static bool near(double a, double b, double by)
 {
-    return fabs(a - b) <= by;
+    return a == b || fabs(a - b) <= by;
+}
+
+static bool box_is(struct box b, double x0, double y0, double x1, double y1, double by)
+{
+    return near(b.x0, x0, by) && near(b.y0, y0, by) && near(b.x1, x1, by) && near(b.y1, y1, by);
 }
 
 static double distance(struct point a, struct point b)
@@ -156,13 +165,14 @@ static void test_elements(void)
     CHECK(path_close(&p)); // a second close adds nothing
     CHECK_PATH(&p, "MLQCZ", 0, 12, 23, 14, 23, 1, 2, 3, 4, 10, 20, 12, 20, 10, 23);
 
-    // After a close: a move to the closed subpath's start first.
+    // After a close the line goes on from the closed subpath's start, without a move.
     CHECK(path_line(&p, NULL, 7, 8));
-    CHECK_PATH(&p, "MLQCZML", 0, 12, 23, 14, 23, 1, 2, 3, 4, 10, 20, 12, 20, 10, 23, 12, 23, 7, 8);
-    CHECK(path_close(&p));
+    CHECK_PATH(&p, "MLQCZL", 0, 12, 23, 14, 23, 1, 2, 3, 4, 10, 20, 12, 20, 10, 23, 7, 8);
+    CHECK(path_close(&p) && p.current.x == 12 && p.current.y == 23);
+    // A move replaces a move.
     CHECK(path_move(&p, NULL, 5, 5));
     CHECK(path_move(&p, NULL, 6, 6));
-    CHECK(p.element_count == 10 && p.start.x == 6);
+    CHECK(p.element_count == 8 && p.point_count == 9 && p.start.x == 6 && p.current.y == 6);
 
     path_reset(&p);
     CHECK(p.element_count == 0 && !p.has_current && p.element_capacity > 0);
@@ -184,8 +194,7 @@ static void test_shapes(void)
     CHECK(path_rect(&p, &turn, 1, 2, 10, 20));
     CHECK_PATH(&p, "MLLLZ", 0, -2, 1, -2, 11, -22, 11, -22, 1);
 
-    // The control distance of a quarter circle is 4/3 (sqrt(2) - 1) of the radius.
-    const double k = 4.0 / 3.0 * (sqrt(2) - 1);
+    const double k = KAPPA;
     path_reset(&p);
     CHECK(path_ellipse(&p, NULL, 10, 20, 8, 4)); // centre 14, 22
     const double a = 4 * k, b = 2 * k;
@@ -201,14 +210,15 @@ static void test_shapes(void)
     path_reset(&p);
     CHECK(path_round_rect(&p, NULL, 0, 0, 20, 10, 3, 2));
     const double x = 3 * (1 - k), y = 2 * (1 - k);
-    CHECK_PATH(&p, "MLCLCLCLCZ", 1e-14, 3, 0, 17, 0,  //
-               20 - x, 0, 20, y, 20, 2, 20, 8,        //
+    CHECK_PATH(&p, "MLCLCLCLCZ", 1e-14, 20, 5, 20, 8, //
                20, 10 - y, 20 - x, 10, 17, 10, 3, 10, //
                x, 10, 0, 10 - y, 0, 8, 0, 2,          //
-               0, y, x, 0, 3, 0);
+               0, y, x, 0, 3, 0, 17, 0,               //
+               20 - x, 0, 20, y, 20, 2);
     path_reset(&p);
     CHECK(path_round_rect(&p, NULL, 0, 0, 20, 10, 99, 99)); // limited to 10 and 5
-    CHECK(p.points[0].x == 10 && p.points[1].x == 10 && p.points[4].y == 5 && p.points[5].y == 5);
+    CHECK(near(p.points[4].x, 10, 1e-14) && near(p.points[4].y, 10, 1e-14));
+    CHECK(near(p.points[8].x, 0, 1e-14) && near(p.points[8].y, 5, 1e-14));
     path_reset(&p);
     CHECK(path_round_rect(&p, NULL, 0, 0, 20, 10, 0, 5));
     CHECK_PATH(&p, "MLLLZ", 0, 0, 0, 20, 0, 20, 10, 0, 10);
@@ -217,7 +227,7 @@ static void test_shapes(void)
 
 static void test_arcs(void)
 {
-    const double k = 4.0 / 3.0 * (sqrt(2) - 1);
+    const double k = KAPPA;
     struct path p;
     path_init(&p);
 
@@ -240,18 +250,23 @@ static void test_arcs(void)
     CHECK(path_arc(&p, &m, 0, 0, 1, 0, PI / 2, false));
     CHECK_PATH(&p, "MLC", 1e-14, 5, 5, 1, 0, 1, -k, k, -1, 0, -1);
 
-    // A full turn and more: one turn that ends where it starts.
-    static const double ends[3] = {2 * PI, 5 * PI, 1e300};
-    for (size_t i = 0; i < COUNT(ends); i++) {
+    // A full turn ends where it starts but for rounding, and longer sweeps are kept.
+    static const double turns[3] = {2 * PI, 5 * PI, 2048 * PI};
+    for (size_t i = 0; i < COUNT(turns); i++) {
         path_reset(&p);
-        CHECK(path_arc(&p, NULL, 0, 0, 3, 0, ends[i], false));
-        CHECK(p.element_count == 5 && p.points[12].x == 3 && p.points[12].y == 0);
-        CHECK(p.points[3].x == 0 && p.points[3].y == 3 && p.points[6].x == -3);
+        CHECK(path_arc(&p, NULL, 0, 0, 3, 0, turns[i], false));
+        CHECK(p.element_count == 1 + (size_t)lrint(turns[i] / (PI / 2)));
+        CHECK(near(p.current.x, i == 1 ? -3 : 3, 1e-9) && near(p.current.y, 0, 1e-9));
+        CHECK(near(p.points[3].x, 0, 1e-15) && p.points[3].y == 3 && p.points[6].x == -3);
     }
+    // Beyond 1024 turns: what the whole turns leave, and one turn. macOS does not come back.
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 3, 0, 1e300, false));
+    CHECK(p.element_count >= 5 && p.element_count <= 9);
     // The end is taken modulo a turn in the arc's direction.
     path_reset(&p);
     CHECK(path_arc(&p, NULL, 0, 0, 1, PI / 2, 0, false)); // three quarters
-    CHECK(p.element_count == 4 && p.points[9].x == 1 && p.points[9].y == 0);
+    CHECK(p.element_count == 4 && p.points[9].x == 1 && near(p.points[9].y, 0, 1e-15));
     path_reset(&p);
     CHECK(path_arc(&p, NULL, 0, 0, 1, 1, 1, false));
     CHECK(p.element_count == 1);
@@ -267,7 +282,7 @@ static void test_arcs(void)
     CHECK_PATH(&p, "MCC", 1e-15, 0, 1, k, 1, 1, k, 1, 0, 1, -q, s + q * s, -s + q * s, s, -s);
     path_reset(&p);
     CHECK(path_relative_arc(&p, NULL, 0, 0, 1, 0, -7));
-    CHECK(p.element_count == 5 && p.points[3].y == -1 && p.points[12].x == 1);
+    CHECK(p.element_count == 6 && p.points[3].y == -1 && near(p.points[12].x, 1, 1e-15));
 
     // Arcs of every size stay on the circle: a quarter's cubic is 2.73e-4 of the radius off.
     bool on_circle = true, ends_right = true, count_right = true;
@@ -298,7 +313,7 @@ static void test_arcs(void)
 
 static void test_arc_to(void)
 {
-    const double k = 4.0 / 3.0 * (sqrt(2) - 1);
+    const double k = KAPPA;
     struct path p;
     path_init(&p);
     CHECK(path_move(&p, NULL, 0, 0));
@@ -322,9 +337,8 @@ static void test_arc_to(void)
     CHECK(near(p.current.x, 1 + 2 * (10 - t / 2), 1e-13));
     CHECK(near(p.current.y, 1 + 2 * t * sqrt(3) / 2, 1e-13));
 
-    // No such arc: a line to the corner.
-    static const double plain[6][5] = {{0, 0, 5, 5, 1},  {5, 0, 5, 0, 1}, {5, 0, 9, 0, 1},
-                                       {5, 0, -3, 0, 1}, {5, 0, 5, 5, 0}, {5, 0, 5, 5, NAN}};
+    // No such arc, as the lines are one: a line to the corner (arc, to-point-collinear).
+    static const double plain[2][5] = {{5, 0, 9, 0, 1}, {5, 0, -3, 0, 1}};
     for (size_t i = 0; i < COUNT(plain); i++) {
         const double *v = plain[i];
         path_reset(&p);
@@ -332,6 +346,10 @@ static void test_arc_to(void)
         CHECK(path_arc_to(&p, NULL, v[0], v[1], v[2], v[3], v[4]));
         CHECK_PATH(&p, "ML", 0, 0, 0, v[0], v[1]);
     }
+    // Without a radius the arc is there and goes nowhere (to-point-radius-0).
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 0, 0) && path_arc_to(&p, NULL, 5, 0, 5, 5, 0));
+    CHECK_PATH(&p, "MLC", 0, 0, 0, 5, 0, 5, 0, 5, 0, 5, 0);
     struct affine flat = {1, 1, 1, 1, 0, 0};
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0));
@@ -357,8 +375,7 @@ static void test_copy_append_equal(void)
     CHECK(path_copy(&b, &a, NULL) && path_equal(&a, &b));
     CHECK(path_append(&b, &m, &a));
     CHECK(path_line(&b, NULL, 0, 0)); // goes on from the appended path's start
-    CHECK_PATH(&b, "MLLLZMLLLZML", 0, 0, 0, 1, 0, 1, 2, 0, 2, 10, 20, 11, 20, 11, 22, 10, 22, 10,
-               20, 0, 0);
+    CHECK_PATH(&b, "MLLLZMLLLZL", 0, 0, 0, 1, 0, 1, 2, 0, 2, 10, 20, 11, 20, 11, 22, 10, 22, 0, 0);
     // To itself, both ways.
     CHECK(path_append(&a, &m, &a));
     CHECK_PATH(&a, "MLLLZMLLLZ", 0, 0, 0, 1, 0, 1, 2, 0, 2, 10, 20, 11, 20, 11, 22, 10, 22);
@@ -371,29 +388,35 @@ static void test_copy_append_equal(void)
     CHECK(!path_equal(&a, &b));
     path_reset(&a);
     path_reset(&b);
-    CHECK(path_move(&a, NULL, NAN, INFINITY) && path_move(&b, NULL, NAN, INFINITY));
+    CHECK(path_rect(&a, NULL, NAN, 0, 1, INFINITY) && path_rect(&b, NULL, NAN, 0, 1, INFINITY));
     CHECK(path_equal(&a, &b));
-    CHECK(path_close(&a));
+    CHECK(path_line(&a, NULL, 1, 1));
     CHECK(!path_equal(&a, &b));
     path_destroy(&a);
     path_destroy(&b);
 }
 
+// coregraphics/path:nan, and the limits of what is stored.
 static void test_not_finite(void)
 {
     struct path p;
-    path_init(&p);
-    CHECK(path_move(&p, NULL, NAN, 1));
-    CHECK(path_line(&p, NULL, INFINITY, 2));
-    CHECK(p.point_count == 2 && isnan(p.points[0].x) && isinf(p.points[1].x));
     struct box box;
-    CHECK(!path_control_box(&p, &box) && !path_tight_box(&p, &box));
+    path_init(&p);
+    CHECK(path_move(&p, NULL, NAN, 1) && path_move(&p, NULL, INFINITY, 1));
+    CHECK(p.element_count == 0 && !p.has_current && !path_control_box(&p, &box));
+    CHECK(path_move(&p, NULL, 1, 2));
+    CHECK(path_line(&p, NULL, NAN, 2) && path_line(&p, NULL, 3, INFINITY));
+    CHECK(path_quad(&p, NULL, 1, 1, NAN, 2) && path_cubic(&p, NULL, 1, 1, 2, 2, 3, NAN));
+    CHECK(p.element_count == 1 && p.current.x == 1);
     CHECK(path_line(&p, NULL, 3, 4));
-    CHECK(path_control_box(&p, &box) && box.x0 == 3 && box.y1 == 4);
+    // A matrix counts: 1e200 * 1e200 is not finite.
+    struct affine far = {1e200, 0, 0, 1e200, 0, 0};
+    CHECK(path_line(&p, &far, 1e200, 0) && p.element_count == 2);
+    CHECK(path_control_box(&p, &box) && box_is(box, 1, 2, 3, 4, 0));
     CHECK(path_winding(&p, NULL, (struct point){2, 2}) == 0);
     path_reset(&p);
-    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, NAN, false));
-    CHECK(path_arc(&p, NULL, 0, 0, 1, INFINITY, 0, true));
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, NAN, false) && p.element_count == 1);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, INFINITY, 0, true) && p.element_count == 1);
     CHECK(path_arc(&p, NULL, 0, 0, 1, -DBL_MAX, DBL_MAX, false));
     CHECK(path_relative_arc(&p, NULL, 0, 0, NAN, NAN, NAN));
     CHECK(path_rect(&p, NULL, NAN, 0, INFINITY, -INFINITY));
@@ -414,11 +437,6 @@ static struct point bezier(const struct point *p, int degree, double t)
     return (struct point){
         r * r * r * p[0].x + 3 * r * r * t * p[1].x + 3 * r * t * t * p[2].x + t * t * t * p[3].x,
         r * r * r * p[0].y + 3 * r * r * t * p[1].y + 3 * r * t * t * p[2].y + t * t * t * p[3].y};
-}
-
-static bool box_is(struct box b, double x0, double y0, double x1, double y1, double by)
-{
-    return near(b.x0, x0, by) && near(b.y0, y0, by) && near(b.x1, x1, by) && near(b.y1, y1, by);
 }
 
 static void test_boxes(void)
@@ -503,8 +521,8 @@ static void test_is_rect(void)
     CHECK(path_is_rect(&p, &box) && box_is(box, 1, 2, 4, 6, 0) && path_is_rect(&p, NULL));
     CHECK(path_move(&p, NULL, 0, 0) && !path_is_rect(&p, &box));
     path_reset(&p);
-    add_polygon(&p, square, 5, false);
-    CHECK(path_is_rect(&p, &box) && path_close(&p) && path_is_rect(&p, &box));
+    add_polygon(&p, square, 5, false); // only closed ones count
+    CHECK(!path_is_rect(&p, &box) && path_close(&p) && path_is_rect(&p, &box));
     path_reset(&p);
     add_polygon(&p, square, 4, false);
     CHECK(!path_is_rect(&p, &box));
@@ -523,7 +541,19 @@ static void test_is_rect(void)
     path_reset(&p);
     CHECK(path_ellipse(&p, NULL, 0, 0, 1, 1) && !path_is_rect(&p, &box));
     path_reset(&p);
-    CHECK(path_rect(&p, NULL, 0, 0, INFINITY, 1) && !path_is_rect(&p, &box));
+    // One that was added as a rectangle stays one, whatever its points are; one drawn with lines
+    // needs an area (coregraphics/path:build, rect-zero; stroke, line-width-0).
+    CHECK(path_rect(&p, NULL, 1, 2, 0, 0) && path_is_rect(&p, &box) && box_is(box, 1, 2, 1, 2, 0));
+    path_reset(&p);
+    CHECK(path_rect(&p, NULL, INFINITY, INFINITY, 0, 0) && path_is_rect(&p, &box));
+    static const double level[8] = {0, 0, 10, 0, 10, 0, 0, 0};
+    path_reset(&p);
+    add_polygon(&p, level, 4, true);
+    CHECK(!path_is_rect(&p, &box));
+    // Not after a move, though that leaves no element (is-rect, move-rect).
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 9, 9) && path_rect(&p, NULL, 1, 2, 3, 4) && p.element_count == 5);
+    CHECK(!path_is_rect(&p, &box));
     path_destroy(&p);
 }
 
@@ -629,56 +659,114 @@ static double edge_distance(const struct lines *l, struct point q)
 
 // ---- flattening ----
 
+// The parameter of the line's end `q` when the curve was halved as far as needed from `t`, or 2.
+static double halved_to(const struct point *c, int degree, double t, struct point q, double by)
+{
+    for (double step = 1; step >= 1.0 / 1024; step /= 2) {
+        if (t + step <= 1 && fmod(t, step) == 0 && distance(bezier(c, degree, t + step), q) <= by)
+            return t + step;
+    }
+    return 2;
+}
+
 static void test_flatten(void)
 {
     struct path p;
     struct lines l = {0};
     path_init(&p);
 
-    // Wang's bound by hand: a quadratic's second difference (0, -8), so n = sqrt(8 / 4 / 0.1)
-    // = 4.47, rounded up. y(t) = 8 t (1 - t).
+    // By hand: as a cubic, both second differences of this quadratic are (0, -8/3). A half of it
+    // has a quarter of that, so 0.1 is reached after three halvings, and after four when the
+    // matrix multiplies by 3. y(t) = 8 t (1 - t).
     CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 1, 4, 2, 0) && path_close(&p));
     struct path_sink sink = lines_sink(&l);
     CHECK(path_flatten(&p, NULL, 0.1, &sink));
-    CHECK(l.count == 6 && l.closes == 1 && l.starts[0] && !l.starts[5]);
-    CHECK(near(l.p[1].x, 0.4, 1e-15) && near(l.p[1].y, 8 * 0.16, 1e-15));
-    CHECK(l.p[5].x == 2 && l.p[5].y == 0);
-    // After a matrix that doubles, n = sqrt(4 / 0.1) = 6.3.
-    struct affine twice = {2, 0, 0, 2, 1, 0};
+    CHECK(l.count == 9 && l.closes == 1 && l.starts[0] && !l.starts[8]);
+    CHECK(near(l.p[1].x, 0.25, 1e-15) && near(l.p[1].y, 7.0 / 8, 1e-15));
+    CHECK(l.p[8].x == 2 && l.p[8].y == 0);
+    struct affine thrice = {3, 0, 0, 3, 1, 0};
     sink = lines_sink(&l);
-    CHECK(path_flatten(&p, &twice, 0.1, &sink) && l.count == 8 && l.p[7].x == 5);
+    CHECK(path_flatten(&p, &thrice, 0.1, &sink) && l.count == 17 && l.p[16].x == 7);
+
+    // For drawing macOS makes 8 lines of a circle of radius 0.5: coregraphics/fill:circle gives
+    // the area of a regular octagon.
+    path_reset(&p);
+    CHECK(path_ellipse(&p, NULL, 0, 0, 1, 1));
+    sink = lines_sink(&l);
+    CHECK(path_flatten(&p, NULL, 0.0625, &sink) && l.count == 9);
+
+    // coregraphics/path:flatten, quad-closed/10, quarter-circle/10 and cubic/1.
+    struct path flat;
+    path_init(&flat);
+    sink = path_sink_to(&flat);
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 50, 100, 100, 0) && path_close(&p));
+    CHECK(path_flatten_evenly(&p, 10, &sink));
+    CHECK_PATH(&flat, "MLLLLZ", 1e-13, 0, 0, 25, 37.5, 50, 50, 75, 37.5, 100, 0);
+    path_reset(&p);
+    path_reset(&flat);
+    CHECK(path_arc(&p, NULL, 0, 0, 100, 0, PI / 2, false) && path_flatten_evenly(&p, 10, &sink));
+    CHECK_PATH(&flat, "MLL", 1e-13, 100, 0, 70.710678117499995, 70.710678117499995, 0, 100);
+    static const double steps[3] = {1, -1, NAN};
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 0, 0) && path_cubic(&p, NULL, 0, 100, 100, 100, 100, 0));
+    for (size_t i = 0; i < COUNT(steps); i++) {
+        path_reset(&flat);
+        CHECK(path_flatten_evenly(&p, steps[i], &sink));
+        CHECK(flat.element_count == (i < 2 ? 17 : 2));
+        CHECK(i == 2 || (flat.points[14].x == 95.703125 && flat.points[14].y == 32.8125));
+    }
+    path_destroy(&flat);
 
     // Limits: no tolerance, a straight curve, points that are not finite, huge points.
-    static const double none[3] = {0, -1, NAN};
+    static const double none[2] = {0, -1};
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 1, 4, 2, 0));
     for (size_t i = 0; i < COUNT(none); i++) {
         sink = lines_sink(&l);
         CHECK(path_flatten(&p, NULL, none[i], &sink) && l.count == 1 + PATH_MAX_SEGMENTS);
     }
+    sink = lines_sink(&l);
+    CHECK(path_flatten_evenly(&p, 0, &sink) && l.count == 1 + PATH_MAX_SEGMENTS);
+    sink = lines_sink(&l);
+    CHECK(path_flatten(&p, NULL, NAN, &sink) && l.count == 2);
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_cubic(&p, NULL, 1, 1, 2, 2, 3, 3));
     CHECK(path_cubic(&p, NULL, NAN, 1, 2, 2, 3, 3) && path_quad(&p, NULL, INFINITY, 1, 7, 7));
-    sink = lines_sink(&l);
-    CHECK(path_flatten(&p, NULL, 0.1, &sink) && l.count == 4 && l.p[3].x == 7);
+    for (int evenly = 0; evenly < 2; evenly++) {
+        sink = lines_sink(&l);
+        CHECK(evenly ? path_flatten_evenly(&p, 0.1, &sink) : path_flatten(&p, NULL, 0.1, &sink));
+        CHECK(l.count == 4 && l.p[3].x == 7);
+    }
     path_reset(&p);
     CHECK(path_move(&p, NULL, DBL_MAX, -DBL_MAX));
     CHECK(path_cubic(&p, NULL, -DBL_MAX, DBL_MAX, DBL_MAX, DBL_MAX, -DBL_MAX, -DBL_MAX));
-    sink = lines_sink(&l);
-    CHECK(path_flatten(&p, NULL, 0.1, &sink) && l.finite && l.count == 1 + PATH_MAX_SEGMENTS);
+    for (int evenly = 0; evenly < 2; evenly++) {
+        sink = lines_sink(&l);
+        CHECK(evenly ? path_flatten_evenly(&p, 0.1, &sink) : path_flatten(&p, NULL, 0.1, &sink));
+        CHECK(l.finite && l.count == 1 + PATH_MAX_SEGMENTS);
+        // The middle is at y = DBL_MAX / 2.
+        CHECK(near(l.p[512].y / DBL_MAX, 0.5, 1e-9));
+    }
 
     // The sink stops the sender.
     for (size_t stop = 1; stop < 4; stop++) {
         l.stop_after = stop;
         sink = lines_sink(&l);
         CHECK(!path_flatten(&p, NULL, 0.1, &sink) && l.calls == stop);
+        sink = lines_sink(&l);
+        CHECK(!path_flatten_evenly(&p, 0.1, &sink) && l.calls == stop);
     }
     l.stop_after = 0;
 
-    // Random curves: every dense sample is within the tolerance of the line for its parameter,
-    // and each line ends on the curve.
-    bool within = true, on_curve = true, exact = true;
-    for (int i = 0; i < 3000; i++) {
+    // Random curves: every dense sample is near the line for its parameter, and each line ends on
+    // the curve. By Wang's bound the distance is at most 3/4 of the longer second difference of
+    // the part, which is at most sqrt(2) of its largest coordinate.
+    bool within = true, on_curve = true, exact = true, least = true;
+    for (int i = 0; i < 6000; i++) {
         struct point c[4];
         int degree = 2 + i % 2;
+        bool evenly = i % 4 > 1;
         double size = i % 3 == 0 ? 5 : i % 3 == 1 ? 200 : 5000;
         double tolerance = i % 5 == 0 ? 0.01 : 0.1;
         for (int j = 0; j < 4; j++)
@@ -689,29 +777,50 @@ static void test_flatten(void)
                                         : path_cubic(&p, NULL, c[1].x, c[1].y, c[2].x, c[2].y,
                                                      c[3].x, c[3].y));
         sink = lines_sink(&l);
-        within = within && path_flatten(&p, NULL, tolerance, &sink);
+        within = within && (evenly ? path_flatten_evenly(&p, tolerance, &sink)
+                                   : path_flatten(&p, NULL, tolerance, &sink));
         size_t n = l.count - 1;
+        double most = evenly ? tolerance : 0.75 * sqrt(2) * tolerance, t = 0;
         exact = exact && l.p[n].x == c[degree].x && l.p[n].y == c[degree].y;
-        for (size_t j = 0; j < n; j++) {
-            struct point q = bezier(c, degree, (double)j / (double)n);
-            on_curve = on_curve && distance(q, l.p[j]) <= 1e-11 * size;
-            for (int k = 1; k < 8; k++) {
-                q = bezier(c, degree, ((double)j + k / 8.0) / (double)n);
-                within = within && segment_distance(q, l.p[j], l.p[j + 1]) <= tolerance;
-            }
+        if (evenly) {
+            // The least power of two that Wang's bound allows, degree (degree - 1) / 8 of the
+            // longest second difference over n^2.
+            double far = 0;
+            for (int j = 0; j + 2 <= degree; j++)
+                far = fmax(far, hypot(c[j].x - 2 * c[j + 1].x + c[j + 2].x,
+                                      c[j].y - 2 * c[j + 1].y + c[j + 2].y));
+            far *= degree * (degree - 1) / 8.0;
+            double lines = (double)n;
+            least = least && (n & (n - 1)) == 0;
+            // A quadratic is measured as a cubic, which comes to the same.
+            least = least && (n == 1 || far * 4 / (lines * lines) > tolerance) &&
+                    (n == PATH_MAX_SEGMENTS || far / (lines * lines) <= tolerance * (1 + 1e-9));
         }
+        for (size_t j = 0; j < n && on_curve; j++) {
+            double to = evenly ? (double)(j + 1) / (double)n
+                               : halved_to(c, degree, t, l.p[j + 1], 1e-11 * size);
+            on_curve = to <= 1 && distance(bezier(c, degree, to), l.p[j + 1]) <= 1e-9 * size;
+            for (int k = 1; k < 8; k++) {
+                struct point q = bezier(c, degree, t + k / 8.0 * (to - t));
+                within = within && (n == PATH_MAX_SEGMENTS ||
+                                    segment_distance(q, l.p[j], l.p[j + 1]) <= most);
+            }
+            t = to;
+        }
+        on_curve = on_curve && t == 1;
     }
     CHECK(within);
     CHECK(on_curve);
     CHECK(exact);
+    CHECK(least);
 
-    // Into a path, which is then equal to one built from the same lines.
+    // Into a path, which then has the same elements. That it is a rectangle is not passed on.
     path_reset(&p);
     CHECK(path_rect(&p, NULL, 0, 0, 5, 5));
     struct path copy;
     path_init(&copy);
     sink = path_sink_to(&copy);
-    CHECK(path_flatten(&p, NULL, 0.1, &sink) && path_equal(&p, &copy));
+    CHECK(path_flatten(&p, NULL, 0.1, &sink) && path_is(&copy, "MLLLZ", &p.points[0].x, 0));
     CHECK(
         sink.cubic(sink.context, (struct point){1, 2}, (struct point){3, 4}, (struct point){5, 6}));
     path_destroy(&copy);
@@ -733,61 +842,64 @@ static void test_winding_edges(void)
     path_init(&p);
     CHECK(winding_at(&p, 0, 0) == 0);
 
-    // A rectangle has its minimum edges and corner, and not its maximum ones.
+    // Every point of an edge is inside for both rules, hence 1 whatever the direction
+    // (coregraphics/path:contains, square and square-clockwise).
     for (int way = 1; way >= -1; way -= 2) {
         struct affine flip = {way, 0, 0, 1, way > 0 ? 0 : 10, 0};
         path_reset(&p);
         CHECK(path_rect(&p, &flip, 0, 0, 10, 10));
         CHECK(winding_at(&p, 5, 5) == way);
-        CHECK(winding_at(&p, 0, 5) == way && winding_at(&p, 5, 0) == way);
-        CHECK(winding_at(&p, 10, 5) == 0 && winding_at(&p, 5, 10) == 0);
-        CHECK(winding_at(&p, 0, 0) == way && winding_at(&p, 10, 0) == 0);
-        CHECK(winding_at(&p, 0, 10) == 0 && winding_at(&p, 10, 10) == 0);
-        CHECK(winding_at(&p, -1, 0) == 0 && winding_at(&p, -1, 10) == 0);
+        for (int x = -1; x <= 11; x++) {
+            for (int y = -1; y <= 11; y++) {
+                bool out = x < 0 || x > 10 || y < 0 || y > 10;
+                bool edge = !out && (x == 0 || x == 10 || y == 0 || y == 10);
+                CHECK(winding_at(&p, x, y) == (out ? 0 : edge ? 1 : way));
+            }
+        }
     }
     CHECK(path_rect(&p, NULL, 2, 2, 4, 4)); // against the first one, which runs clockwise
-    CHECK(winding_at(&p, 3, 3) == 0 && winding_at(&p, 2, 2) == 0 && winding_at(&p, 6, 6) == -1);
+    CHECK(winding_at(&p, 3, 3) == 0 && winding_at(&p, 2, 2) == 1 && winding_at(&p, 6, 6) == 1);
+    CHECK(winding_at(&p, 7, 7) == -1);
     struct affine half = {0.5, 0, 0, 0.5, 0, 0};
     CHECK(path_winding(&p, &half, (struct point){14, 14}) == -1);
 
-    // Sloped edges belong to the side of larger x. The ray passes through two vertices.
+    // Sloped edges too (contains, diamond). The ray passes through two vertices.
     path_reset(&p);
     add_polygon(&p, diamond, 4, false);
     CHECK(winding_at(&p, 5, 5) == 1 && winding_at(&p, -1, 5) == 0 && winding_at(&p, 11, 5) == 0);
-    CHECK(winding_at(&p, 2, 3) == 1 && winding_at(&p, 2, 7) == 1);
-    CHECK(winding_at(&p, 8, 3) == 0 && winding_at(&p, 8, 7) == 0);
-    CHECK(winding_at(&p, 0, 5) == 1 && winding_at(&p, 10, 5) == 0 && winding_at(&p, 5, 10) == 0);
-    CHECK(winding_at(&p, 1, 0) == 0 && winding_at(&p, 1, 10) == 0);
+    for (int i = 0; i <= 5; i++) {
+        CHECK(winding_at(&p, 5 - i, i) == 1 && winding_at(&p, 5 + i, i) == 1);
+        CHECK(winding_at(&p, 5 - i, 10 - i) == 1 && winding_at(&p, 5 + i, 10 - i) == 1);
+        CHECK(winding_at(&p, 4.9 - i, i) == 0 && winding_at(&p, 5.1 + i, i) == 0);
+    }
 
     // An ellipse runs vertically at two of its joints and horizontally at the others.
     path_reset(&p);
     CHECK(path_ellipse(&p, NULL, 0, 0, 10, 10));
     CHECK(winding_at(&p, 0, 5) == 1 && winding_at(&p, 5, 0) == 1);
-    CHECK(winding_at(&p, 10, 5) == 0 && winding_at(&p, 5, 10) == 0);
+    CHECK(winding_at(&p, 10, 5) == 1 && winding_at(&p, 5, 10) == 1);
     CHECK(winding_at(&p, 4.9, 0) == 0 && winding_at(&p, 5, 5) == 1);
 
     // The same inside a curve, at the middle of its parameter.
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 2) && path_quad(&p, NULL, 2, -2, 4, 2));
     CHECK(winding_at(&p, 2, 0) == 1 && winding_at(&p, 1.9, 0) == 0 && winding_at(&p, 2.1, 0) == 0);
-    CHECK(winding_at(&p, 2, 2) == 0 && winding_at(&p, 2, 1.9) == 1);
+    CHECK(winding_at(&p, 2, 2) == 1 && winding_at(&p, 2, 1.9) == 1 && winding_at(&p, 2, 2.1) == 0);
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 2, 4, 4, 0));
-    CHECK(winding_at(&p, 2, 2) == 0 && winding_at(&p, 2, 0) == -1);
+    CHECK(winding_at(&p, 2, 2) == 1 && winding_at(&p, 2, 0) == 1 && winding_at(&p, 2, 1) == -1);
     // x = 4t, y = 8t(1-t): (1, 1.5) on the left flank, (3, 1.5) on the right one.
-    CHECK(winding_at(&p, 1, 1.5) == -1 && winding_at(&p, 3, 1.5) == 0);
+    CHECK(winding_at(&p, 1, 1.5) == 1 && winding_at(&p, 3, 1.5) == 1);
+    CHECK(winding_at(&p, 0.99, 1.5) == 0 && winding_at(&p, 3.01, 1.5) == 0);
     path_reset(&p);
     CHECK(path_move(&p, NULL, 2, 0) && path_quad(&p, NULL, -2, 2, 2, 4));
-    CHECK(winding_at(&p, 0, 2) == -1 && winding_at(&p, 2, 2) == 0);
-    path_reset(&p);
-    CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 4, 2, 0, 4));
-    CHECK(winding_at(&p, 2, 2) == 0 && winding_at(&p, 0, 2) == 1);
+    CHECK(winding_at(&p, 0, 2) == 1 && winding_at(&p, 2, 2) == 1 && winding_at(&p, 1, 2) == -1);
     // x = 6t and y = 72 t r^2 - 48 t^2 r + 8 t^3, with r = 1 - t, go up, down and up again; the
     // ray at y = 4 meets the curve three times, once in the middle, where y falls.
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_cubic(&p, NULL, 2, 24, 4, -16, 6, 8));
     CHECK(path_line(&p, NULL, 6, -20) && path_line(&p, NULL, 0, -20));
-    CHECK(winding_at(&p, 3, 4) == 0); // larger x is above the falling curve, outside
+    CHECK(winding_at(&p, 3, 4) == 1);
     CHECK(winding_at(&p, 3, 3.9) == -1 && winding_at(&p, 3, 4.1) == 0);
 
     // Far out and very small.
@@ -798,73 +910,9 @@ static void test_winding_edges(void)
     CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 2e-310, 2e-310));
     CHECK(path_line(&p, NULL, 0, 2e-310));
     CHECK(winding_at(&p, 0.5e-310, 1e-310) == 1 && winding_at(&p, 1.5e-310, 1e-310) == 0);
+    CHECK(winding_at(&p, 1e-310, 1e-310) == 1);
     CHECK(winding_at(&p, NAN, 0) == 0);
     path_destroy(&p);
-}
-
-// Shapes that share all their edges cover a region once: every point, on edges and vertices
-// too, belongs to exactly one of them.
-static void test_winding_partition(void)
-{
-    bool once = true, curved = true;
-    struct path whole, part;
-    path_init(&whole);
-    path_init(&part);
-    CHECK(path_rect(&whole, NULL, 0, 0, 16, 16));
-    static const double corners[10] = {0, 0, 16, 0, 16, 16, 0, 16, 0, 0};
-    for (int i = 0; i < 300; i++) {
-        double x = next_u32() % 15 + 1, y = next_u32() % 15 + 1;
-        for (int q = 0; q <= 18 * 18; q++) {
-            struct point at = {q % 19 - 1, q / 19 - 1};
-            int sum = 0;
-            for (int t = 0; t < 4; t++) {
-                path_reset(&part);
-                once = once && path_move(&part, NULL, x, y) &&
-                       path_line(&part, NULL, corners[2 * t], corners[2 * t + 1]) &&
-                       path_line(&part, NULL, corners[2 * t + 2], corners[2 * t + 3]);
-                sum += path_winding(&part, NULL, at);
-            }
-            once = once && sum == path_winding(&whole, NULL, at);
-        }
-    }
-    CHECK(once);
-    // Cut in two by a curve from one side to the other. At eighths of the parameter its points
-    // are exact doubles and lie on both parts' edge.
-    for (int i = 0; i < 4000; i++) {
-        struct point c[4];
-        int degree = 2 + i % 2;
-        for (int j = 0; j < 4; j++)
-            c[j] = random_grid(16, 1);
-        c[0].y = 0;
-        c[degree].y = 16;
-        bool built = true;
-        struct path other;
-        path_init(&other);
-        path_reset(&part);
-        built = built && path_move(&part, NULL, 0, 0) && path_line(&part, NULL, c[0].x, 0);
-        built =
-            built && path_move(&other, NULL, 16, 16) && path_line(&other, NULL, c[degree].x, 16);
-        if (degree == 2) {
-            built = built && path_quad(&part, NULL, c[1].x, c[1].y, c[2].x, c[2].y);
-            built = built && path_quad(&other, NULL, c[1].x, c[1].y, c[0].x, c[0].y);
-        }
-        else {
-            built =
-                built && path_cubic(&part, NULL, c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y);
-            built =
-                built && path_cubic(&other, NULL, c[2].x, c[2].y, c[1].x, c[1].y, c[0].x, c[0].y);
-        }
-        built = built && path_line(&part, NULL, 0, 16) && path_line(&other, NULL, 16, 0);
-        for (int j = 0; j < 40; j++) {
-            struct point at = j < 9 ? bezier(c, degree, j / 8.0) : random_grid(65, 4);
-            int sum = path_winding(&part, NULL, at) + path_winding(&other, NULL, at);
-            curved = curved && built && sum == path_winding(&whole, NULL, at);
-        }
-        path_destroy(&other);
-    }
-    CHECK(curved);
-    path_destroy(&whole);
-    path_destroy(&part);
 }
 
 // Adds a random subpath of lines and curves.
@@ -916,6 +964,90 @@ static void sample(const struct path *path, int steps, struct lines *l)
     }
 }
 
+// Shapes that share all their edges cover a region once: a point that is on none of the edges
+// belongs to exactly one of them, and one on an edge to all that have it.
+static void test_winding_partition(void)
+{
+    bool once = true, curved = true;
+    struct path whole, part;
+    path_init(&whole);
+    path_init(&part);
+    CHECK(path_rect(&whole, NULL, 0, 0, 16, 16));
+    static const double corners[10] = {0, 0, 16, 0, 16, 16, 0, 16, 0, 0};
+    for (int i = 0; i < 300; i++) {
+        double x = next_u32() % 15 + 1, y = next_u32() % 15 + 1;
+        for (int q = 0; q <= 18 * 18; q++) {
+            struct point at = {q % 19 - 1, q / 19 - 1};
+            int sum = 0;
+            bool inside = path_winding(&whole, NULL, at) == 1;
+            for (int t = 0; t < 4; t++) {
+                const double *a = &corners[2 * t], *b = a + 2;
+                path_reset(&part);
+                once = once && path_move(&part, NULL, x, y) && path_line(&part, NULL, a[0], a[1]) &&
+                       path_line(&part, NULL, b[0], b[1]);
+                // In whole numbers: on or to the left of all three sides.
+                bool in = (a[0] - x) * (at.y - y) >= (a[1] - y) * (at.x - x) &&
+                          (b[0] - a[0]) * (at.y - a[1]) >= (b[1] - a[1]) * (at.x - a[0]) &&
+                          (x - b[0]) * (at.y - b[1]) >= (y - b[1]) * (at.x - b[0]);
+                int winding = path_winding(&part, NULL, at);
+                once = once && winding == in;
+                sum += winding;
+            }
+            once = once && (sum > 0) == inside;
+        }
+    }
+    CHECK(once);
+    // Cut in two by a curve from one side to the other. At eighths of the parameter its points
+    // are exact doubles and lie on both parts' edge.
+    struct lines l = {0};
+    for (int i = 0; i < 4000; i++) {
+        struct point c[4];
+        int degree = 2 + i % 2;
+        for (int j = 0; j < 4; j++)
+            c[j] = random_grid(16, 1);
+        c[0].y = 0;
+        c[degree].y = 16;
+        bool built = true;
+        struct path other;
+        path_init(&other);
+        path_reset(&part);
+        built = built && path_move(&part, NULL, 0, 0) && path_line(&part, NULL, c[0].x, 0);
+        built =
+            built && path_move(&other, NULL, 16, 16) && path_line(&other, NULL, c[degree].x, 16);
+        if (degree == 2) {
+            built = built && path_quad(&part, NULL, c[1].x, c[1].y, c[2].x, c[2].y);
+            built = built && path_quad(&other, NULL, c[1].x, c[1].y, c[0].x, c[0].y);
+        }
+        else {
+            built =
+                built && path_cubic(&part, NULL, c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y);
+            built =
+                built && path_cubic(&other, NULL, c[2].x, c[2].y, c[1].x, c[1].y, c[0].x, c[0].y);
+        }
+        built = built && path_line(&part, NULL, 0, 16) && path_line(&other, NULL, 16, 0);
+        lines_sink(&l);
+        sample(&part, 200, &l);
+        for (int j = 0; j < 40; j++) {
+            struct point at = j < 9 ? bezier(c, degree, j / 8.0) : random_grid(65, 4);
+            int a = path_winding(&part, NULL, at), b = path_winding(&other, NULL, at);
+            bool both = a == 1 && b == 1;
+            // The samples' lines are within 0.75 * 64 / 200^2 of the curve.
+            curved = curved && built;
+            if (j < 9)
+                curved = curved && both;
+            else if (at.x <= 0 || at.y <= 0 || at.x >= 16 || at.y >= 16)
+                curved = curved && (a == 1 || b == 1) == (path_winding(&whole, NULL, at) == 1);
+            else
+                curved = curved && (a + b == 1 || (both && edge_distance(&l, at) < 0.0013));
+        }
+        path_destroy(&other);
+    }
+    CHECK(curved);
+    lines_free(&l);
+    path_destroy(&whole);
+    path_destroy(&part);
+}
+
 static void test_winding_random(void)
 {
     struct path p;
@@ -959,66 +1091,39 @@ static bool stroke_to(struct path *out, const struct path *p, const struct strok
     return path_stroke(p, style, NULL, 0.1, &sink);
 }
 
+// What coregraphics/path:stroke does not have; that is in test_measured_strokes.
 static void test_stroke_by_hand(void)
 {
-    static const double corner[6] = {0, 0, 10, 0, 10, 10};
     static const double square[8] = {0, 0, 10, 0, 10, 10, 0, 10};
-    const double k = 4.0 / 3.0 * (sqrt(2) - 1);
     struct path p, out;
+    struct box box;
     path_init(&p);
     path_init(&out);
 
-    add_polygon(&p, corner, 2, false);
-    struct stroke_style style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLZ", 0, 0, 1, 10, 1, 10, -1, 0, -1);
-    style.cap = STROKE_CAP_SQUARE;
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLLZ", 0, 0, 1, 10, 1, 11, 1, 11, -1, 10, -1, 0, -1, -1, -1, -1, 1);
-    style.cap = STROKE_CAP_ROUND;
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLCCLCCZ", 1e-14, 0, 1, 10, 1,                //
-               10 + k, 1, 11, k, 11, 0, 11, -k, 10 + k, -1, 10, -1, //
-               0, -1, -k, -1, -1, -k, -1, 0, -1, k, -k, 1, 0, 1);
-
-    // A corner: the inner side goes through the corner point.
-    path_reset(&p);
-    add_polygon(&p, corner, 3, false);
-    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLLZ", 0, 0, 1, 10, 1, 10, 0, 9, 0, 9, 10, 11, 10, 11, -1, 0, -1);
-    style.join = STROKE_JOIN_BEVEL;
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLLLZ", 0, 0, 1, 10, 1, 10, 0, 9, 0, 9, 10, 11, 10, 11, 0, 10, -1, 0,
-               -1);
-    style.join = STROKE_JOIN_ROUND;
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLCLZ", 1e-14, 0, 1, 10, 1, 10, 0, 9, 0, 9, 10, 11, 10, 11, 0, 11, -k,
-               10 + k, -1, 10, -1, 0, -1);
-
-    // Closed: an outline for each side, with a join at the start.
-    path_reset(&p);
-    add_polygon(&p, square, 4, true);
-    style.join = STROKE_JOIN_MITER;
-    CHECK(stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLLLLLLZMLLLZ", 0,                                                  //
-               10, 1, 10, 0, 9, 0, 9, 10, 10, 10, 10, 9, 0, 9, 0, 10, 1, 10, 1, 0, 0, 0, 0, 1, //
-               -1, -1, -1, 11, 11, 11, 11, -1);
     // Only back at the start and not closed: two caps and no join there.
-    CHECK(path_move(&p, NULL, 0, 0));
-    path_reset(&p);
+    struct stroke_style style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
     add_polygon(&p, square, 4, false);
     CHECK(path_line(&p, NULL, 0, 0) && stroke_to(&out, &p, &style));
-    struct box box;
     CHECK(path_control_box(&out, &box) && box_is(box, -1, -1, 11, 11, 0));
     CHECK(path_winding(&out, NULL, (struct point){-0.5, -0.5}) == 0);
 
-    // Coincident points are skipped: the same outline.
+    // Coincident points are skipped: the outline of a plain corner (stroke, angle-miter).
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 0, 0) && path_line(&p, NULL, 10, 0));
     CHECK(path_cubic(&p, NULL, 10, 0, 10, 0, 10, 0) && path_line(&p, NULL, 10, 1e-13));
     CHECK(path_line(&p, NULL, 10, 10) && stroke_to(&out, &p, &style));
-    CHECK_PATH(&out, "MLLLLLLLZ", 1e-12, 0, 1, 10, 1, 10, 0, 9, 0, 9, 10, 11, 10, 11, -1, 0, -1);
+    CHECK_PATH(&out, "MLLLLLLLLLZ", 1e-12, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 11, -1, 10, -1,
+               0, -1, 0, 1);
+
+    // A second line shorter than half the width: the inner side goes through the corner, so that
+    // all of the first line's end stays inside.
+    static const double hook[6] = {0, 0, 10, 0, 10, 0.5};
+    path_reset(&p);
+    add_polygon(&p, hook, 3, false);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 10, 0, 9, 0, 9, 0.5, 11, 0.5, 11, 0, 11,
+               -1, 10, -1, 0, -1, 0, 1);
+    CHECK(path_winding(&out, NULL, (struct point){9.2, 0.7}) != 0);
 
     // Back along the same line: the mitre would be endless, so a bevel, here the straight end.
     static const double back[6] = {0, 0, 10, 0, 5, 0};
@@ -1030,6 +1135,12 @@ static void test_stroke_by_hand(void)
     style.join = STROKE_JOIN_ROUND;
     CHECK(stroke_to(&out, &p, &style));
     CHECK(path_tight_box(&out, &box) && box_is(box, 0, -1, 11, 1, 1e-15));
+
+    // A quarter circle: its sides are quarter circles too, and the handles are in proportion.
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 10, 0, PI / 2, false) && stroke_to(&out, &p, &style));
+    const double a = 9 * KAPPA, b = 11 * KAPPA;
+    CHECK_PATH(&out, "MCLCLZ", 1e-8, 9, 0, 9, a, a, 9, 0, 9, 0, 11, b, 11, 11, b, 11, 0, 9, 0);
     path_destroy(&p);
     path_destroy(&out);
 }
@@ -1069,7 +1180,6 @@ static void test_stroke_degenerate(void)
     struct path p, out;
     path_init(&p);
     path_init(&out);
-    const double k = 4.0 / 3.0 * (sqrt(2) - 1);
     struct stroke_style style = style_of(2, STROKE_CAP_ROUND, STROKE_JOIN_MITER);
     CHECK(path_move(&p, NULL, 5, 5) && stroke_to(&out, &p, &style) && out.element_count == 0);
     for (int i = 0; i < 3; i++) {
@@ -1079,23 +1189,38 @@ static void test_stroke_degenerate(void)
                      : (i == 1 || path_cubic(&p, NULL, 5, 5, 5, 5, 5, 5)) && path_close(&p));
         style.cap = STROKE_CAP_ROUND;
         CHECK(stroke_to(&out, &p, &style));
-        CHECK_PATH(&out, "MCCCCZ", 1e-14, 5, 6, 5 + k, 6, 6, 5 + k, 6, 5, 6, 5 - k, 5 + k, 4, 5, 4,
-                   5 - k, 4, 4, 5 - k, 4, 5, 4, 5 + k, 5 - k, 6, 5, 6);
-        style.cap = STROKE_CAP_SQUARE;
-        CHECK(stroke_to(&out, &p, &style));
         struct box box;
-        CHECK(path_control_box(&out, &box) && box_is(box, 4, 4, 6, 6, 0));
-        CHECK(path_winding(&out, NULL, (struct point){4.1, 5.9}) == -1);
+        CHECK(out.element_count == 6 && path_tight_box(&out, &box) &&
+              box_is(box, 4, 4, 6, 6, 3e-4));
+        style.cap = STROKE_CAP_SQUARE; // a square on its corner: coregraphics/path:stroke
+        CHECK(stroke_to(&out, &p, &style));
+        CHECK(path_control_box(&out, &box));
+        CHECK(box_is(box, 5 - sqrt(2), 5 - sqrt(2), 5 + sqrt(2), 5 + sqrt(2), 1e-14));
+        CHECK(path_winding(&out, NULL, (struct point){5, 6.3}) == -1);
+        CHECK(path_winding(&out, NULL, (struct point){4.1, 5.9}) == 0);
         style.cap = STROKE_CAP_BUTT;
         CHECK(stroke_to(&out, &p, &style) && out.element_count == 0);
     }
-    static const double widths[5] = {0, -1, NAN, INFINITY, -INFINITY};
+    // No width: an outline without an area. A negative one counts as positive, one that is not
+    // finite gives points that are not (line-width-0, -negative and -nan).
+    struct path same;
+    path_init(&same);
     path_reset(&p);
     CHECK(path_rect(&p, NULL, 0, 0, 5, 5));
+    style = style_of(0, STROKE_CAP_ROUND, STROKE_JOIN_ROUND);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK(path_winding(&out, NULL, (struct point){2, 2}) == 0 &&
+          path_winding(&out, NULL, (struct point){-1e-9, 2}) == 0);
+    style.width = -2;
+    CHECK(stroke_to(&out, &p, &style));
+    style.width = 2;
+    CHECK(stroke_to(&same, &p, &style) && path_equal(&out, &same) && out.element_count > 10);
+    static const double widths[3] = {NAN, INFINITY, -INFINITY};
     for (size_t i = 0; i < COUNT(widths); i++) {
-        style = style_of(widths[i], STROKE_CAP_ROUND, STROKE_JOIN_ROUND);
-        CHECK(stroke_to(&out, &p, &style) && out.element_count == 0);
+        style.width = widths[i];
+        CHECK(stroke_to(&out, &p, &style) && !isfinite(out.points[0].x + out.points[0].y));
     }
+    path_destroy(&same);
 
     // A matrix that flattens the plane to a line or a point, an uneven one, and no tolerance.
     static const struct affine flat[4] = {
@@ -1109,7 +1234,7 @@ static void test_stroke_degenerate(void)
         CHECK(l.finite && l.closes == 3);
     }
     // Points beyond use, among others: only their subpath is left out.
-    CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, NAN, 5) && path_line(&p, NULL, 1, 1));
+    CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 1e101, 5) && path_line(&p, NULL, 1, 1));
     CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 1e300, 5));
     struct path_sink sink = lines_sink(&l);
     CHECK(path_stroke(&p, &style, NULL, 0.1, &sink) && l.finite && l.closes == 3);
@@ -1345,7 +1470,17 @@ static void test_stroke_against_definition(void)
 
         // The reference's own steps cut off up to 60 * 0.02^2 / 8 = 0.003, stretched by 2.3, or
         // 0.03 where the curve is straight enough to have only 100 steps.
-        double band = tolerance + 0.03;
+        // Lines are 1.07 times the tolerance off at most, and a curve's side may be 1/16 of half
+        // the width too near or too far; the matrix stretches that by up to 2.3.
+        bool lines_only = true;
+        for (size_t j = 0; j < p.element_count; j++)
+            lines_only = lines_only && p.elements[j] != PATH_QUAD && p.elements[j] != PATH_CUBIC;
+        double stretch = i % 3 ? 1 : 2.3;
+        double band = 1.07 * tolerance + 0.03 + (lines_only ? 0 : stretch * width / 32);
+        // A round join is one cubic whatever its turn (stroke, reversal-round); over a half turn
+        // that is 1.9 % of the radius too far out.
+        if (style.join == STROKE_JOIN_ROUND)
+            band += stretch * width / 2 * 0.019;
         for (int j = 0; j < 120; j++) {
             struct point u = random_point(-50 - style.width, 50 + style.width);
             if (j % 2) {
@@ -1370,6 +1505,12 @@ static void test_stroke_against_definition(void)
                 if (reference_paints(&r, &style, w) != painted)
                     bad = bad_curved = false;
             }
+            // A sliver between two parts that touch, where each may be a little too narrow.
+            struct stroke_style narrow = style;
+            narrow.width -= 2 * band * 2.3 / fabs(det);
+            if (painted && (bad || bad_curved) &&
+                (narrow.width <= 0 || !reference_paints(&r, &narrow, u)))
+                bad = bad_curved = false;
             if (bad || bad_curved)
                 fprintf(stderr, "path %d point %g,%g: painted %d winding %d\n", i, q.x, q.y,
                         painted, winding);
@@ -1446,8 +1587,7 @@ static bool dash_to(struct path *out, const struct path *p, const double *dash, 
                     double phase)
 {
     path_reset(out);
-    struct path_sink sink = path_sink_to(out);
-    return path_dash(p, dash, count, phase, NULL, 0.1, &sink);
+    return path_dash(out, p, dash, count, phase, NULL);
 }
 
 #define DASH(...) (const double[]){__VA_ARGS__}, COUNT(((const double[]){__VA_ARGS__}))
@@ -1462,6 +1602,8 @@ static void test_dash(void)
     add_polygon(&p, line, 2, false);
     CHECK(dash_to(&out, &p, DASH(3, 2), 0));
     CHECK_PATH(&out, "MLML", 1e-14, 0, 0, 3, 0, 5, 0, 8, 0); // none of no length at 10
+    CHECK(dash_to(&out, &p, DASH(-3, -2), 0));               // the sign does not count
+    CHECK_PATH(&out, "MLML", 1e-14, 0, 0, 3, 0, 5, 0, 8, 0);
     CHECK(dash_to(&out, &p, DASH(3, 2), 1));
     CHECK_PATH(&out, "MLMLML", 1e-14, 0, 0, 2, 0, 4, 0, 7, 0, 9, 0, 10, 0);
     CHECK(dash_to(&out, &p, DASH(3, 2), 501));
@@ -1474,12 +1616,13 @@ static void test_dash(void)
     CHECK_PATH(&out, "ML", 1e-14, 3, 0, 7, 0);
     CHECK(dash_to(&out, &p, DASH(1, 2, 3), 0)); // 1 on, 2 off, 3 on, 1 off, 2 on, 3 off
     CHECK_PATH(&out, "MLMLML", 1e-14, 0, 0, 1, 0, 3, 0, 6, 0, 7, 0, 9, 0);
-    CHECK(dash_to(&out, &p, DASH(0, 5), 0)); // points, the last one at the end
-    CHECK_PATH(&out, "MLMLML", 1e-14, 0, 0, 0, 0, 5, 0, 5, 0, 10, 0, 10, 0);
+    // A dash of 0 is 2^-16 long and does not move the others; none starts at the end.
+    const double dot = 1.0 / 65536;
+    CHECK(dash_to(&out, &p, DASH(0, 5), 0));
+    CHECK_PATH(&out, "MLML", 1e-14, 0, 0, dot, 0, 5, 0, 5 + dot, 0);
     struct affine m = {0, 2, -2, 0, 1, 1};
     path_reset(&out);
-    struct path_sink sink = path_sink_to(&out);
-    CHECK(path_dash(&p, DASH(3, 2), 0, &m, 0.1, &sink)); // lengths before the matrix
+    CHECK(path_dash(&out, &p, DASH(3, 2), 0, &m)); // lengths before the matrix
     CHECK_PATH(&out, "MLML", 1e-14, 1, 1, 1, 7, 1, 11, 1, 17);
 
     // Round a corner; then each subpath starts the pattern anew.
@@ -1488,26 +1631,24 @@ static void test_dash(void)
     CHECK_PATH(&out, "MLMLLMLML", 1e-14, 0, 0, 4, 0, 8, 0, 10, 0, 10, 2, 10, 6, 10, 10, 0, 50, 4,
                50);
 
-    // A closed subpath: a dash over the start is one piece.
+    // A closed subpath: a dash ends at the start, and another begins there.
     path_reset(&p);
     add_polygon(&p, square, 4, true);
     CHECK(dash_to(&out, &p, DASH(15, 5), 0));
-    CHECK_PATH(&out, "MLLMLL", 1e-14, 10, 10, 0, 10, 0, 5, 0, 0, 10, 0, 10, 5);
+    CHECK_PATH(&out, "MLLMLL", 1e-14, 0, 0, 10, 0, 10, 5, 10, 10, 0, 10, 0, 5);
     CHECK(dash_to(&out, &p, DASH(15, 5), 5));
-    CHECK_PATH(&out, "MLLMLL", 1e-14, 10, 5, 10, 10, 0, 10, 0, 5, 0, 0, 10, 0);
+    CHECK_PATH(&out, "MLMLLML", 1e-14, 0, 0, 10, 0, 10, 5, 10, 10, 0, 10, 0, 5, 0, 0);
     struct stroke_style style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
-    style.dash = (const double[]){15, 5};
+    style.dash = (const double[]){35, 5};
     style.dash_count = 2;
-    style.dash_phase = 5;
-    CHECK(stroke_to(&out, &p, &style));
-    // 15 to 30, then 35 to 50 with its join at the start
-    CHECK_PATH(&out, "MLLLLLLLZMLLLLLLLZ", 1e-14,                      //
-               9, 5, 9, 10, 10, 10, 10, 9, 0, 9, 0, 11, 11, 11, 11, 5, //
-               1, 5, 1, 0, 0, 0, 0, 1, 10, 1, 10, -1, -1, -1, -1, 5);
-    // Longer than the subpath, or just as long: closed, with a join everywhere.
+    CHECK(stroke_to(&out, &p, &style)); // 0 to 35, with two caps and no join at the start
+    CHECK(path_winding(&out, NULL, (struct point){-0.5, 4}) == 0);
+    CHECK(path_winding(&out, NULL, (struct point){-0.5, 9}) != 0);
+    CHECK(path_winding(&out, NULL, (struct point){10.5, 10.5}) != 0);
+    // Longer than the subpath, or just as long: one open piece.
     CHECK(dash_to(&out, &p, DASH(100, 5), 0));
-    CHECK_PATH(&out, "MLLLLZ", 0, 0, 0, 10, 0, 10, 10, 0, 10, 0, 0);
-    CHECK(dash_to(&out, &p, DASH(40, 5), 0) && out.element_count == 6);
+    CHECK_PATH(&out, "MLLLL", 0, 0, 0, 10, 0, 10, 10, 0, 10, 0, 0);
+    CHECK(dash_to(&out, &p, DASH(40, 5), 0) && out.element_count == 5);
     CHECK(dash_to(&out, &p, DASH(0, 5), 0) && out.element_count == 16); // 8 points, none twice
     CHECK(dash_to(&out, &p, DASH(0, 5), 2.5) && out.element_count == 16);
     CHECK(dash_to(&out, &p, DASH(5, 100), 102)); // 3 to 8
@@ -1521,62 +1662,68 @@ static void test_dash(void)
     style.dash_count = 2;
     style.dash_phase = 1; // at 24 and 49
     CHECK(stroke_to(&out, &p, &style));
-    // Centres (14.4, 19.2) and (29.4, 39.2); corners at +-(0.6, 0.8) +-(-0.8, 0.6).
-    CHECK_PATH(&out, "MLLLLLZMLLLLLZ", 1e-14,                                      //
-               13.6, 19.8, 14.2, 20.6, 15.8, 19.4, 15.2, 18.6, 14.6, 17.8, 13, 19, //
-               28.6, 39.8, 29.2, 40.6, 30.8, 39.4, 30.2, 38.6, 29.6, 37.8, 28, 39);
+    // Centres (14.4, 19.2) and (29.4, 39.2), and the caps 1 along (0.6, 0.8) and across. The
+    // dashes are 2^-16 long.
+    CHECK_PATH(&out, "MLLLLLLLLZMLLLLLLLLZ", 2e-5,                                     //
+               13.6, 19.8, 13.6, 19.8, 14.2, 20.6, 15.8, 19.4, 15.2, 18.6, 15.2, 18.6, //
+               14.6, 17.8, 13, 19, 13.6, 19.8,                                         //
+               28.6, 39.8, 28.6, 39.8, 29.2, 40.6, 30.8, 39.4, 30.2, 38.6, 30.2, 38.6, //
+               29.6, 37.8, 28, 39, 28.6, 39.8);
 
-    // Patterns that count as none send the path as path_flatten does.
+    // Patterns that count as none: the path as it is, curves too. Lengths of 0 leave nothing.
     path_reset(&p);
-    add_polygon(&p, square, 4, true);
-    static const double bad[5][2] = {{0, 0}, {-1, 2}, {NAN, 1}, {INFINITY, 1}, {DBL_MAX, DBL_MAX}};
+    CHECK(path_ellipse(&p, NULL, 0, 0, 5, 5));
+    static const double bad[3][2] = {{NAN, 1}, {INFINITY, 1}, {DBL_MAX, DBL_MAX}};
     for (size_t i = 0; i < COUNT(bad); i++)
         CHECK(dash_to(&out, &p, bad[i], 2, 0) && path_equal(&p, &out));
     CHECK(dash_to(&out, &p, NULL, 2, 0) && path_equal(&p, &out));
     CHECK(dash_to(&out, &p, bad[0], 0, 0) && path_equal(&p, &out));
-    CHECK(dash_to(&out, &p, DASH(5, 5), NAN)); // as phase 0
-    CHECK_PATH(&out, "MLMLMLML", 1e-14, 10, 0, 10, 5, 10, 10, 5, 10, 0, 10, 0, 5, 0, 0, 5, 0);
+    CHECK(dash_to(&out, &p, DASH(5, 5), NAN) && path_equal(&p, &out));
+    CHECK(dash_to(&out, &p, DASH(0, 0), 0) && out.element_count == 0);
     path_destroy(&p);
     path_destroy(&out);
 }
 
 static void test_dash_curves(void)
 {
-    // A circle of radius 100 under {10, 10}: dashes at 20 i to 20 i + 10 along it. The cubics'
-    // own error makes their length differ from the circle's by less than 2e-4 of it.
-    struct path p;
+    // A circle of radius 100 under {10, 10}: dashes at 20 i to 20 i + 10 along it. A curve is
+    // measured with lines at most 0.5 from it, here 8 for a quarter. Their turn of a = pi / 16
+    // makes them a^2 / 24 = 0.0016 shorter than the arc, so that the dashes drift by up to 1.01.
+    struct path p, out;
     struct lines l = {0};
     path_init(&p);
+    path_init(&out);
     CHECK(path_ellipse(&p, NULL, -100, -100, 200, 200));
-    struct path_sink sink = lines_sink(&l);
-    CHECK(path_dash(&p, DASH(10, 10), 0, NULL, 0.1, &sink));
-    bool placed = true;
-    size_t dashes = 0;
-    for (size_t i = 0; i < l.count; i++) {
-        bool last = i + 1 == l.count || l.starts[i + 1];
-        if (l.starts[i] || last) {
-            // The dash at 620 goes on over the start, as one piece with the first.
-            double along = dashes == 30 && last ? 10 : 20 * (double)dashes + (last ? 30 : 20);
+    CHECK(dash_to(&out, &p, DASH(10, 10), 0));
+    bool placed = true, curves = true;
+    size_t dashes = 0, at = 0;
+    for (size_t i = 0; i < out.element_count; i++) {
+        bool last = i + 1 == out.element_count || out.elements[i + 1] == PATH_MOVE;
+        at += path_element_points[out.elements[i]];
+        curves = curves && (out.elements[i] == PATH_MOVE || out.elements[i] == PATH_CUBIC);
+        if (out.elements[i] == PATH_MOVE || last) {
+            double along = fmin(20 * (double)dashes + (last ? 10 : 0), 200 * PI);
             struct point want = {100 * cos(along / 100), 100 * sin(along / 100)};
-            placed = placed && distance(want, l.p[i]) < 0.15;
+            placed = placed && distance(want, out.points[at - 1]) < 1.1;
         }
         dashes += last;
     }
+    CHECK(curves);
     CHECK(placed);
-    CHECK(dashes == 31);
+    CHECK(dashes == 32); // the last one, from 620, ends at the start
 
     // Stroked 20 wide, the ends of the dashes are square to the circle.
     struct stroke_style style = style_of(20, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
     style.dash = (const double[]){10, 10};
     style.dash_count = 2;
-    sink = lines_sink(&l);
+    struct path_sink sink = lines_sink(&l);
     CHECK(path_stroke(&p, &style, NULL, 0.1, &sink));
     bool painted = true;
     for (int i = 0; i < 20000; i++) {
         double a = random_in(0.01, 6.1), r = random_in(85, 115);
         double along = fmod(a * 100, 20);
         double edge = fmin(fmin(along, fabs(along - 10)), 20 - along) * r / 100;
-        if (edge < 0.2 || fabs(fabs(r - 100) - 10) < 0.13)
+        if (edge < 1.1 || fabs(fabs(r - 100) - 10) < 0.13)
             continue;
         bool want = along < 10 && fabs(r - 100) < 10;
         struct point q = {r * cos(a), r * sin(a)};
@@ -1587,11 +1734,11 @@ static void test_dash_curves(void)
     // A million dashes, then the rest in one piece.
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 3000000, 0));
-    sink = lines_sink(&l);
-    CHECK(path_dash(&p, DASH(1, 1), 0, NULL, 0.1, &sink));
-    CHECK(l.count == 2 * 1000001);
-    CHECK(near(l.p[l.count - 2].x, 2000000, 1e-3) && l.p[l.count - 1].x == 3000000);
+    CHECK(dash_to(&out, &p, DASH(1, 1), 0));
+    CHECK(out.point_count == 2 * 1000001);
+    CHECK(near(out.points[2000000].x, 2000000, 1e-3) && out.points[2000001].x == 3000000);
     path_destroy(&p);
+    path_destroy(&out);
     lines_free(&l);
 }
 
@@ -1633,6 +1780,351 @@ static void test_dashed_stroke(void)
     path_destroy(&dashes);
     path_destroy(&direct);
     path_destroy(&twice);
+}
+
+// ---- measured ----
+// The outcomes of Tests/probes/coregraphics/path on macOS 26.3 (arm64), by check and case. Sines
+// and cosines of two libraries may differ in the last digit, hence 1e-14.
+
+#define MOVE(x, y) path_move(&p, NULL, x, y)
+#define LINE(x, y) path_line(&p, NULL, x, y)
+
+static void test_measured_builders(void)
+{
+    struct path p;
+    path_init(&p);
+    // build:move-move-line
+    path_reset(&p);
+    CHECK(MOVE(1, 2) && MOVE(3, 4) && LINE(5, 6));
+    CHECK_PATH(&p, "ML", 1e-14, 3, 4, 5, 6);
+    // build:close-line
+    path_reset(&p);
+    CHECK(MOVE(1, 2) && LINE(10, 2) && LINE(10, 10) && path_close(&p) && LINE(20, 20));
+    CHECK_PATH(&p, "MLLZL", 1e-14, 1, 2, 10, 2, 10, 10, 20, 20);
+    // build:rect
+    path_reset(&p);
+    CHECK(path_rect(&p, NULL, 10, 20, 30, 40));
+    CHECK_PATH(&p, "MLLLZ", 1e-14, 10, 20, 40, 20, 40, 60, 10, 60);
+    // build:rect-null
+    path_reset(&p);
+    CHECK(path_rect(&p, NULL, INFINITY, INFINITY, 0, 0));
+    CHECK_PATH(&p, "MLLLZ", 1e-14, INFINITY, INFINITY, INFINITY, INFINITY, INFINITY, INFINITY,
+               INFINITY, INFINITY);
+    // build:ellipse
+    path_reset(&p);
+    CHECK(path_ellipse(&p, NULL, 0, 0, 20, 10));
+    CHECK_PATH(&p, "MCCCCZ", 1e-14, 20, 5, 20, 7.7614237490000004, 15.522847498000001, 10, 10, 10,
+               4.477152502, 10, 0, 7.7614237490000004, 0, 5, 0, 2.238576251, 4.477152502, 0, 10, 0,
+               15.522847498000001, 0, 20, 2.238576251, 20, 5);
+    // build:rounded-small
+    path_reset(&p);
+    CHECK(path_round_rect(&p, NULL, 0, 0, 20, 10, 2, 1));
+    CHECK_PATH(&p, "MLCLCLCLCZ", 1e-14, 20, 5, 20, 9, 20, 9.5522847498000001, 19.1045694996, 10, 18,
+               10, 2, 10.000000000000002, 0.89543050040000005, 10.000000000000002,
+               6.7635375106046678e-17, 9.5522847498000019, 0, 9.0000000000000018,
+               8.8817841970012523e-16, 0.99999999999999989, 1.0234491699122186e-15,
+               0.44771525019999991, 0.89543050040000138, -6.7635375106046678e-17,
+               2.0000000000000013, 0, 18, 0, 19.1045694996, 3.3817687553023339e-17, 20,
+               0.44771525020000003, 20, 1);
+    // build:rounded-half-width
+    path_reset(&p);
+    CHECK(path_round_rect(&p, NULL, 0, 0, 20, 10, 10, 2));
+    CHECK_PATH(&p, "MLCLCLCLCZ", 1e-14, 20, 5, 20, 8, 20, 9.1045694996000002, 15.522847498000001,
+               10, 10, 10, 10, 10, 4.477152502, 10, 3.3817687553023338e-16, 9.1045694996000002, 0,
+               8, 2.2204460492503131e-15, 1.9999999999999998, 2.8967998003107797e-15,
+               0.89543050039999983, 4.4771525020000045, -1.3527075021209336e-16, 10.000000000000004,
+               0, 9.9999999999999982, 0, 15.522847497999999, 6.7635375106046678e-17,
+               19.999999999999996, 0.89543050040000005, 19.999999999999996, 2);
+    // arc:one-radian
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, 1, false));
+    CHECK_PATH(&p, "MC", 1e-14, 1, 0, 1, 0.34045589496138168, 0.8267860630849474,
+               0.65752187971386078, 0.54030230586813977, 0.8414709848078965);
+    // arc:three-quarters
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, 3 * PI / 2, false));
+    CHECK_PATH(&p, "MCCC", 1e-14, 1, 0, 1, 0.55228474979999997, 0.55228474979999997, 1, 0, 1,
+               -0.55228474979999997, 1, -1, 0.55228474979999997, -1, 0, -1, -0.55228474979999997,
+               -0.55228474979999997, -1, 0, -1);
+    // arc:quarter-clockwise
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, PI / 2, true));
+    CHECK_PATH(&p, "MCCC", 1e-14, 1, -2.4492935982947064e-16, 0.99999999999999989,
+               -0.5522847498000002, 0.55228474979999975, -1.0000000000000002,
+               -2.4492935982947064e-16, -1, -0.5522847498000002, -0.99999999999999989,
+               -1.0000000000000002, -0.55228474979999975, -1, 2.4492935982947064e-16,
+               -0.99999999999999989, 0.5522847498000002, -0.55228474979999975, 1.0000000000000002,
+               2.4492935982947064e-16, 1);
+    // arc:over-full
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, 2 * PI + 1, false));
+    CHECK_PATH(&p, "MCCCCC", 1e-14, 1, 0, 1, 0.55228474979999997, 0.55228474979999997, 1, 0, 1,
+               -0.55228474979999997, 1, -1, 0.55228474979999997, -1, 0, -1, -0.55228474979999997,
+               -0.55228474979999997, -1, 0, -1, 0.55228474979999997, -1, 1, -0.55228474979999997, 1,
+               0, 1, 0.34045589496138168, 0.8267860630849474, 0.65752187971386067,
+               0.54030230586813988, 0.84147098480789639);
+    // arc:two-turns-clockwise
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, 4 * PI, true));
+    CHECK_PATH(&p, "M", 1e-14, 1, -4.8985871965894128e-16);
+    // arc:start-pi/4-half
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, PI / 4, 5 * PI / 4, false));
+    CHECK_PATH(&p, "MCC", 1e-14, 0.70710678118654757, 0.70710678118654746, 0.31658248945705186,
+               1.0976310729160432, -0.3165824894570517, 1.0976310729160432, -0.70710678118654746,
+               0.70710678118654757, -1.0976310729160432, 0.31658248945705186, -1.0976310729160432,
+               -0.3165824894570517, -0.70710678118654757, -0.70710678118654746);
+    // arc:relative-3pi
+    path_reset(&p);
+    CHECK(path_relative_arc(&p, NULL, 0, 0, 1, 0, 3 * PI));
+    CHECK_PATH(&p, "MCCCCCC", 1e-14, 1, 0, 1, 0.55228474979999997, 0.55228474979999997, 1, 0, 1,
+               -0.55228474979999997, 1, -1, 0.55228474979999997, -1, 0, -1, -0.55228474979999997,
+               -0.55228474979999997, -1, 0, -1, 0.55228474979999997, -1, 1, -0.55228474979999997, 1,
+               0, 1, 0.55228474979999997, 0.55228474979999997, 1, 0, 1, -0.55228474979999997, 1, -1,
+               0.55228474979999997, -1, 0);
+    // arc:nan-end
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, NAN, false));
+    CHECK_PATH(&p, "M", 1e-14, 1, 0);
+    // arc:inf-end
+    path_reset(&p);
+    CHECK(path_arc(&p, NULL, 0, 0, 1, 0, INFINITY, false));
+    CHECK_PATH(&p, "", 1e-14, 0);
+    // arc:to-point-right-angle
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_arc_to(&p, NULL, 10, 0, 10, 10, 1));
+    CHECK_PATH(&p, "MLC", 1e-14, 0, 0, 9, 0, 9.5522847498000001, 3.3817687553023339e-17, 10,
+               0.44771525020000003, 10, 1);
+    // arc:to-point-acute
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_arc_to(&p, NULL, 10, 0, 0, 5, 1));
+    CHECK_PATH(&p, "MLCC", 1e-14, 0, 0, 5.7639320225002111, 0, 6.3162167723002112,
+               3.3817687553023339e-17, 6.7639320225002111, 0.44771525020000003, 6.7639320225002111,
+               1, 6.7639320225002111, 1.378772058453883, 6.5499296462723322, 1.7250351768638346,
+               6.2111456180001694, 1.8944271909999157);
+    // arc:to-point-radius-too-large
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_arc_to(&p, NULL, 10, 0, 10, 10, 100));
+    CHECK_PATH(&p, "MLC", 1e-14, 0, 0, -90.000000000000028, 0, -34.771525020000034,
+               3.3817687553023341e-15, 9.9999999999999751, 44.771525020000006, 9.9999999999999716,
+               100);
+    // arc:to-point-collinear-back
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_arc_to(&p, NULL, 10, 0, 5, 0, 1));
+    CHECK_PATH(&p, "ML", 1e-14, 0, 0, 10, 0);
+    path_destroy(&p);
+}
+
+static void test_measured_dashes(void)
+{
+    struct path p, out;
+    path_init(&p);
+    path_init(&out);
+    // dash:line-2-1-phase-0
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0));
+    CHECK(dash_to(&out, &p, DASH(2, 1), 0));
+    CHECK_PATH(&out, "MLMLMLML", 1e-14, 0, 0, 2, 0, 3, 0, 5, 0, 6, 0, 8, 0, 9, 0, 10, 0);
+    // dash:line-2-1-phase-100
+    CHECK(dash_to(&out, &p, DASH(2, 1), 100));
+    CHECK_PATH(&out, "MLMLMLML", 1e-14, 0, 0, 1, 0, 2, 0, 4, 0, 5, 0, 7, 0, 8, 0, 10, 0);
+    // dash:line-2-1-phase--2.5
+    CHECK(dash_to(&out, &p, DASH(2, 1), -2.5));
+    CHECK_PATH(&out, "MLMLMLML", 1e-14, 0, 0, 1.5, 0, 2.5, 0, 4.5, 0, 5.5, 0, 7.5, 0, 8.5, 0, 10,
+               0);
+    // dash:line-3
+    CHECK(dash_to(&out, &p, DASH(3), 0));
+    CHECK_PATH(&out, "MLML", 1e-14, 0, 0, 3, 0, 6, 0, 9, 0);
+    // dash:line-2-1-3
+    CHECK(dash_to(&out, &p, DASH(2, 1, 3), 0));
+    CHECK_PATH(&out, "MLMLML", 1e-14, 0, 0, 2, 0, 3, 0, 6, 0, 8, 0, 9, 0);
+    // dash:line-0-1
+    CHECK(dash_to(&out, &p, DASH(0, 1), 0));
+    CHECK_PATH(&out, "MLMLMLMLMLMLMLMLMLML", 1e-14, 0, 0, 1.52587890625e-05, 0, 1, 0,
+               1.0000152587890625, 0, 2, 0, 2.0000152587890625, 0, 3, 0, 3.0000152587890625, 0, 4,
+               0, 4.0000152587890625, 0, 5, 0, 5.0000152587890625, 0, 6, 0, 6.0000152587890625, 0,
+               7, 0, 7.0000152587890625, 0, 8, 0, 8.0000152587890625, 0, 9, 0, 9.0000152587890625,
+               0);
+    // dash:line-1-0
+    CHECK(dash_to(&out, &p, DASH(1, 0), 0));
+    CHECK_PATH(&out, "MLMLMLMLMLMLMLMLMLML", 1e-14, 0, 0, 1, 0, 1, 0, 2, 0, 2, 0, 3, 0, 3, 0, 4, 0,
+               4, 0, 5, 0, 5, 0, 6, 0, 6, 0, 7, 0, 7, 0, 8, 0, 8, 0, 9, 0, 9, 0, 10, 0);
+    // dash:line-0-0
+    CHECK(dash_to(&out, &p, DASH(0, 0), 0));
+    CHECK_PATH(&out, "", 1e-14, 0);
+    // dash:line-negative-length
+    CHECK(dash_to(&out, &p, DASH(-1, 2), 0));
+    CHECK_PATH(&out, "MLMLMLML", 1e-14, 0, 0, 1, 0, 3, 0, 4, 0, 6, 0, 7, 0, 9, 0, 10, 0);
+    // dash:line-nan-length
+    CHECK(dash_to(&out, &p, DASH(NAN, 2), 0));
+    CHECK_PATH(&out, "ML", 1e-14, 0, 0, 10, 0);
+    // dash:line-nan-phase
+    CHECK(dash_to(&out, &p, DASH(2, 1), NAN));
+    CHECK_PATH(&out, "ML", 1e-14, 0, 0, 10, 0);
+    // dash:square-7-5
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(10, 10) && LINE(0, 10) && path_close(&p));
+    CHECK(dash_to(&out, &p, DASH(7, 5), 0));
+    CHECK_PATH(&out, "MLMLMLLML", 1e-14, 0, 0, 7, 0, 10, 2, 10, 9, 6, 10, 0, 10, 0, 9, 0, 4, 0, 0);
+    // dash:open-angle-7-5
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(10, 10));
+    CHECK(dash_to(&out, &p, DASH(7, 5), 0));
+    CHECK_PATH(&out, "MLML", 1e-14, 0, 0, 7, 0, 10, 2, 10, 9);
+    // dash:line-close-4-3
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && path_close(&p));
+    CHECK(dash_to(&out, &p, DASH(4, 3), 0));
+    CHECK_PATH(&out, "MLMLLML", 1e-14, 0, 0, 4, 0, 7, 0, 10, 0, 9, 0, 6, 0, 2, 0);
+    // dash:two-lines-4-3
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && MOVE(0, 5) && LINE(10, 5));
+    CHECK(dash_to(&out, &p, DASH(4, 3), 0));
+    CHECK_PATH(&out, "MLMLMLML", 1e-14, 0, 0, 4, 0, 7, 0, 10, 0, 0, 5, 4, 5, 7, 5, 10, 5);
+    // dash:quad-4-2
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_quad(&p, NULL, 5, 10, 10, 0));
+    CHECK(dash_to(&out, &p, DASH(4, 2), 0));
+    CHECK_PATH(&out, "MQMQMQ", 1e-14, 0, 0, 1.074371337890625, 2.14874267578125, 2.14874267578125,
+               3.3740663342177868, 3.68682861328125, 4.655116181820631, 5.5310923187062144,
+               5.6238499128318153, 7.3753560241311789, 3.8715367517247437, 8.67584228515625,
+               2.2976366989314556, 9.3271922646090388, 1.3399327801681693, 9.9785422440618277,
+               0.04282342481836432);
+    path_destroy(&p);
+    path_destroy(&out);
+}
+
+static void test_measured_strokes(void)
+{
+    struct stroke_style style;
+    struct path p, out;
+    path_init(&p);
+    path_init(&out);
+    // stroke:line-round
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0));
+    style = style_of(2, STROKE_CAP_ROUND, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLCCLCCZ", 1e-14, 0, 1, 10, 1, 10.552284749830793, 1, 11, 0.55228474983079345,
+               11, 0, 11, -0.55228474983079345, 10.552284749830793, -1, 10, -1, 0, -1,
+               -0.55228474983079345, -1, -1, -0.55228474983079345, -1, 0, -1, 0.55228474983079345,
+               -0.55228474983079345, 1, 0, 1);
+    // stroke:line-square
+    style = style_of(2, STROKE_CAP_SQUARE, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 11, 1, 11, -1, 10, -1, 0, -1, -1, -1, -1, 1,
+               0, 1);
+    // stroke:angle-miter
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(10, 10));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 11, -1, 10, -1,
+               0, -1, 0, 1);
+    // stroke:angle-round
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_ROUND);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLCLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 11,
+               -0.55228474983079323, 10.552284749830793, -1, 10, -1, 0, -1, 0, 1);
+    // stroke:angle-miter-limit-1.4142
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    style.miter_limit = 1.4142;
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 10, -1, 0, -1, 0,
+               1);
+    // stroke:angle-miter-limit-1.4143
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    style.miter_limit = 1.4143;
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 11, -1, 10, -1,
+               0, -1, 0, 1);
+    // stroke:angle-miter-limit-0
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    style.miter_limit = 0;
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 11, 10, 11, 0, 10, -1, 0, -1, 0,
+               1);
+    // stroke:right-turn-miter
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(10, -10));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 11, 1, 11, 0, 11, -10, 9, -10, 9, 0, 10, -1,
+               0, -1, 0, 1);
+    // stroke:reversal-miter
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(0, 0));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 10, -1, 0, -1, 0, 1, 10, 1, 10, -1, 0, -1, 0,
+               1);
+    // stroke:reversal-round
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_ROUND);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLCLLZ", 1e-14, 0, 1, 10, 1, 10, -1, 0, -1, 0, 1, 10, 1,
+               11.333333333333334, 1, 11.333333333333334, -1, 10, -1, 0, -1, 0, 1);
+    // stroke:straight-through-miter
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(5, 0) && LINE(10, 0));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLZ", 1e-14, 0, 1, 5, 1, 10, 1, 10, -1, 5, -1, 0, -1, 0, 1);
+    // stroke:square-miter
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0) && LINE(10, 10) && LINE(0, 10) && path_close(&p));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZMLLLLLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 10, 9, 0, 9, 1,
+               10, 1, 0, 0, 1, 0, -1, -1, -1, -1, 0, -1, 10, -1, 11, 0, 11, 10, 11, 11, 11, 11, 10,
+               11, 0, 11, -1, 10, -1, 0, -1);
+    // stroke:square-bevel
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_BEVEL);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLLLLLZMLLLLLLLLZ", 1e-14, 0, 1, 10, 1, 9, 0, 9, 10, 10, 9, 0, 9, 1, 10, 1,
+               0, 0, 1, 0, -1, -1, 0, -1, 10, 0, 11, 10, 11, 11, 10, 11, 0, 10, -1, 0, -1);
+    // stroke:point-close-round
+    path_reset(&p);
+    CHECK(MOVE(5, 5) && path_close(&p));
+    style = style_of(2, STROKE_CAP_ROUND, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MCCCCZ", 1e-14, 4.2928932188134521, 5.7071067811865479, 4.6834175105647224,
+               6.0976310729378183, 5.3165824894352776, 6.0976310729378183, 5.7071067811865479,
+               5.7071067811865479, 6.0976310729378183, 5.3165824894352776, 6.0976310729378183,
+               4.6834175105647224, 5.7071067811865479, 4.2928932188134521, 5.3165824894352776,
+               3.9023689270621822, 4.6834175105647224, 3.9023689270621822, 4.2928932188134521,
+               4.2928932188134521, 3.9023689270621822, 4.6834175105647224, 3.9023689270621822,
+               5.3165824894352776, 4.2928932188134521, 5.7071067811865479);
+    // stroke:point-close-square
+    style = style_of(2, STROKE_CAP_SQUARE, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLZ", 1e-14, 3.5857864376269046, 5, 5, 6.4142135623730958,
+               6.4142135623730958, 5, 5, 3.5857864376269046);
+    // stroke:point-close-butt
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "", 1e-14, 0);
+    // stroke:line-width-0-round
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && LINE(10, 0));
+    style = style_of(0, STROKE_CAP_ROUND, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLZ", 1e-14, 0, 0, 10, 0, 10, 0, 0, 0, 0, 0);
+    // stroke:line-width-negative
+    style = style_of(-2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MLLLLZ", 1e-14, 0, 1, 10, 1, 10, -1, 0, -1, 0, 1);
+    // stroke:quad-butt
+    path_reset(&p);
+    CHECK(MOVE(0, 0) && path_quad(&p, NULL, 5, 10, 10, 0));
+    style = style_of(2, STROKE_CAP_BUTT, STROKE_JOIN_MITER);
+    CHECK(stroke_to(&out, &p, &style));
+    CHECK_PATH(&out, "MCLCLZ", 1e-14, -0.89442719099991597, 0.44721359549995798, 2.8074304120001115,
+               7.8509288015000136, 7.1925695879998894, 7.8509288015000136, 10.894427190999917,
+               0.44721359549995798, 9.1055728090000834, -0.44721359549995798, 6.1407637453334445,
+               5.4824045318333194, 3.8592362546665546, 5.4824045318333194, 0.89442719099991597,
+               -0.44721359549995798, -0.89442719099991597, 0.44721359549995798);
+    path_destroy(&p);
+    path_destroy(&out);
 }
 
 // ---- failed allocation ----
@@ -1742,12 +2234,20 @@ static void test_failed_allocation(void)
                 live_blocks == blocks;
     }
     CHECK(stops);
-    // Flattening and dashing allocate nothing.
+    // Flattening allocates nothing, and dashing without memory leaves nothing behind.
     allocations_left = 0;
     l.stop_after = 0;
     sink = lines_sink(&l);
-    CHECK(path_flatten(&p, NULL, 0.1, &sink) && path_dash(&p, DASH(1, 1), 0, NULL, 0.1, &sink));
-    allocations_left = -1;
+    CHECK(path_flatten(&p, NULL, 0.1, &sink));
+    for (long allowed = 0; allowed < 6; allowed++) {
+        struct path dashes;
+        path_init(&dashes);
+        allocations_left = allowed;
+        CHECK(!path_dash(&dashes, &p, DASH(1, 1), 0, NULL));
+        allocations_left = -1;
+        path_destroy(&dashes);
+        CHECK(live_blocks == blocks);
+    }
     lines_free(&l);
     path_destroy(&p);
     path_destroy(&to);
@@ -1776,6 +2276,9 @@ int main(void)
     test_dash();
     test_dash_curves();
     test_dashed_stroke();
+    test_measured_builders();
+    test_measured_dashes();
+    test_measured_strokes();
     test_failed_allocation();
     CHECK(live_blocks == 0);
     printf("coregraphics_path: %lu checks, 0 failed\n", checks);

@@ -1,26 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// The stroker (ADR-897). It walks along the path, sends the left side of the stroke as it goes
-// and keeps the right side, which it sends backwards at the end.
+// The stroker. It walks along the path, sends the left side of the stroke as it goes and keeps the
+// right side, which it sends backwards at the end. The order of the points is that of
+// coregraphics/path:stroke and of CGContextReplacePathWithStrokedPath in
+// coregraphics/stroke:replace.
 //
-// The outline is the sum of a quadrilateral for each step, across its whole width, and a wedge
-// on the outer side of each turn. All of them run the same way round, so their windings never
-// cancel: the winding is not 0 wherever one of them lies, however tight the curve is.
+// A side of a curve is one cubic (coregraphics/path:stroke, quad-butt): its ends are moved out by
+// half the width, and its handles are made longer or shorter by what an arc of that radius over
+// the curve's whole turn would need. For a symmetric curve its middle is then exactly half the
+// width away. Where the cubic is too far off, the curve is halved first.
 //
-// At the inner side of a turn the quadrilaterals overlap. At a corner of the path the outline
-// passes through the corner point between them. Within a curve it takes the point where the two
-// inner sides meet, when both steps are long enough to have it: then nothing overlaps, and a
-// rasteriser that adds areas gives the curve's inner edge its true coverage.
-//
-// Where a curve is tighter than half the width, the inner side runs backwards and the normals
-// at a step's ends cross each other. Steps there take the curve's own normals for their ends
-// (put_tight): far beyond the crossing, a step's own normals would be off by a good part of
-// the turn times the width.
+// Joins and the places between a curve's parts treat both sides alike: a line, or the join, leads
+// from the end of one piece's side to the start of the next one's, never through the corner point.
 
 #include "path_internal.h"
 
-#include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -38,24 +33,21 @@ struct stroker {
     const struct affine *m;
     const struct path_sink *sink;
     double half;
-    double tolerance; // in the path's space
-    double slight;    // a turn is slight from this value of 1 + its cosine
+    double tolerance; // of lines, after the matrix
+    double most_off;  // how far a side may be from half the width
     enum stroke_cap cap;
     enum stroke_join join;
     double miter_limit;
 
-    bool moved;             // the contour has its first point
-    struct point last_left; // as sent
-    struct side_point *right;
-    size_t right_count, right_capacity;
-
-    struct point start, start_tangent;
     bool closed;
     bool stepped;
-    struct point first_direction, last_direction;
-    double first_length, last_length;
-    struct point at;
+    struct point start, at;
+    struct point first, last;         // directions, of unit length, at the start and at `at`
+    double first_length, last_length; // of the pieces there, 0 for a curve
+    struct point sent;                // the last point of the left side, as it was sent
 
+    struct side_point *right;
+    size_t right_count, right_capacity;
     struct side_point own[FIRST_CAPACITY]; // `right`, until it is too small
 };
 
@@ -74,36 +66,46 @@ static struct point offset(struct point p, double distance, struct point u)
     return (struct point){p.x + distance * u.x, p.y + distance * u.y};
 }
 
-static bool same_point(struct point a, struct point b)
+static double dot(struct point a, struct point b)
 {
-    return a.x == b.x && a.y == b.y;
+    return a.x * b.x + a.y * b.y;
+}
+
+static double cross(struct point a, struct point b)
+{
+    return a.x * b.y - a.y * b.x;
+}
+
+// 4/3 tan(angle / 4), the control distance of a cubic for an arc of radius 1, from the cosine and
+// sine of the angle. It is exact for a half turn.
+static double arc_control(double c, double s)
+{
+    double half_cos = sqrt(fmax(1 + c, 0) / 2);
+    double half_sin = c >= 0 ? s / (2 * half_cos) : copysign(sqrt((1 - c) / 2), s);
+    return 4.0 / 3.0 * (half_sin / (1 + half_cos));
 }
 
 // ---- output ----
 
-static bool send_point(struct stroker *s, struct point p)
+static bool send_move(struct stroker *s, struct point p)
 {
-    if (!s->moved) {
-        s->moved = true;
-        s->last_left = p;
-        return s->sink->move(s->sink->context, p);
-    }
-    if (same_point(p, s->last_left))
-        return true;
-    s->last_left = p;
+    s->sent = p;
+    return s->sink->move(s->sink->context, p);
+}
+
+static bool send_line(struct stroker *s, struct point p)
+{
+    s->sent = p;
     return s->sink->line(s->sink->context, p);
 }
 
 static bool send_cubic(struct stroker *s, struct point c1, struct point c2, struct point p)
 {
-    s->last_left = p;
-    return s->sink->cubic(s->sink->context, c1, c2, p);
-}
-
-static bool send_close(struct stroker *s)
-{
-    s->moved = false;
-    return s->sink->close(s->sink->context);
+    struct curve curve = {3, {s->sent, c1, c2, p}};
+    s->sent = p;
+    if (s->sink->cubic)
+        return s->sink->cubic(s->sink->context, c1, c2, p);
+    return curve_lines(&curve, s->tolerance, s->sink->line, s->sink->context);
 }
 
 static bool keep_point(struct stroker *s, struct point p, bool control)
@@ -125,14 +127,10 @@ static bool keep_point(struct stroker *s, struct point p, bool control)
     return true;
 }
 
-static bool put_point(struct stroker *s, int side, struct point p)
+static bool put_line(struct stroker *s, int side, struct point p)
 {
     p = point_map(s->m, p);
-    if (side == LEFT)
-        return send_point(s, p);
-    if (s->right_count > 0 && same_point(s->right[s->right_count - 1].p, p))
-        return true;
-    return keep_point(s, p, false);
+    return side == LEFT ? send_line(s, p) : keep_point(s, p, false);
 }
 
 static bool put_cubic(struct stroker *s, int side, struct point c1, struct point c2, struct point p)
@@ -145,14 +143,13 @@ static bool put_cubic(struct stroker *s, int side, struct point c1, struct point
     return keep_point(s, c1, true) && keep_point(s, c2, true) && keep_point(s, p, false);
 }
 
-// Sends the right side from its end to its start.
-static bool send_right(struct stroker *s)
+// Sends the right side from its end to its start. Its first point is sent as a move, or as a line
+// unless the outline is `there` already.
+static bool send_right(struct stroker *s, bool move, bool there)
 {
-    size_t i = s->right_count;
-    if (i == 0)
-        return true;
     const struct side_point *q = s->right;
-    if (!send_point(s, q[--i].p))
+    size_t i = s->right_count - 1;
+    if (!there && !(move ? send_move(s, q[i].p) : send_line(s, q[i].p)))
         return false;
     while (i > 0) {
         if (q[i - 1].control) {
@@ -160,387 +157,352 @@ static bool send_right(struct stroker *s)
                 return false;
             i -= 3;
         }
-        else if (!send_point(s, q[--i].p))
+        else if (!send_line(s, q[--i].p))
             return false;
     }
     s->right_count = 0;
     return true;
 }
 
-// ---- arcs ----
-
-// The arc about `centre` from the direction `u`, where the side's last point is, to `v`: at
-// most half a turn, counterclockwise when `way` is 1. It is halved until each part is within
-// the tolerance, with square roots only, so that every machine gives the same points.
-static bool put_arc(struct stroker *s, int side, struct point centre, struct point u,
-                    struct point v, double way)
+static bool send_close(struct stroker *s)
 {
-    double c = u.x * v.x + u.y * v.y;
-    double sine = fmax((u.x * v.y - u.y * v.x) * way, 0);
-    int parts = 1;
-    double half_c, half_s;
-    for (;;) {
-        // The root of the sum that does not cancel; the other follows from the sine.
-        if (c > 0) {
-            half_c = sqrt((1 + c) / 2);
-            half_s = sine / (2 * half_c);
-        }
-        else {
-            half_s = sqrt((1 - c) / 2);
-            half_c = sine / (2 * half_s);
-        }
-        bool enough;
-        if (s->sink->cubic) {
-            // A cubic for a quarter turn is 2.73e-4 of the radius off at most, and the error
-            // falls with the sixth power of the angle; (1 - c)^3 falls no faster.
-            double e = 1 - c;
-            enough = c > -1e-12 && 2.8e-4 * s->half * e * e * e <= s->tolerance;
-        }
-        else
-            enough = s->half * (1 - half_c) <= s->tolerance;
-        // The smallest part is half a turn / PATH_MAX_SEGMENTS.
-        if (enough || (c > 0 && 1 - c < 4.8e-6))
-            break;
-        c = half_c;
-        sine = half_s;
-        parts *= 2;
-    }
-    double k = 4.0 / 3.0 * (half_s / (1 + half_c)) * way;
-    struct point w = u;
-    for (int i = 1; i <= parts; i++) {
-        struct point next = {w.x * c - w.y * sine * way, w.y * c + w.x * sine * way};
-        if (i == parts)
-            next = v;
-        struct point p = offset(centre, s->half, next);
-        if (s->sink->cubic) {
-            struct point c1 = {w.x - k * w.y, w.y + k * w.x};
-            struct point c2 = {next.x + k * next.y, next.y - k * next.x};
-            if (!put_cubic(s, side, offset(centre, s->half, c1), offset(centre, s->half, c2), p))
-                return false;
-        }
-        else if (!put_point(s, side, p))
-            return false;
-        w = next;
-    }
-    return true;
+    return s->sink->close(s->sink->context);
 }
 
-// ---- turns ----
+// ---- joins ----
 
-struct turn {
-    double c, s;  // cosine and sine from the first direction to the second
-    int outer;    // the side away from which the path turns
-    bool slight;  // a mitre and an arc differ by less than the tolerance
-    double inner; // how far before and after the point the inner sides meet
-};
-
-static struct turn turn_between(const struct stroker *s, struct point d1, struct point d2)
+// One side at a corner: from square to the direction `d1` to square to `d2`.
+static bool put_join_side(struct stroker *s, int side, struct point p, struct point d1,
+                          struct point d2, double shorter)
 {
-    struct turn t;
-    t.c = d1.x * d2.x + d1.y * d2.y;
-    t.s = d1.x * d2.y - d1.y * d2.x;
-    t.outer = t.s > 0 ? RIGHT : LEFT;
-    t.slight = t.c > 0 && 1 + t.c >= s->slight;
-    t.inner = t.c > 0 ? s->half * fabs(t.s) / (1 + t.c) : INFINITY;
-    return t;
-}
-
-// The corner where the sides of two steps, moved out by half the width, meet.
-static struct point miter_point(const struct stroker *s, struct point p, struct point n1,
-                                struct point n2, double c)
-{
-    struct point sum = {(n1.x + n2.x) / (1 + c), (n1.y + n2.y) / (1 + c)};
-    return offset(p, s->half, sum);
-}
-
-// Both sides at the point `p`, where the direction changes from `d1` to `d2`. The steps before
-// and after it have the given lengths. `corner`: a corner of the path, else a place in a curve.
-static bool put_turn(struct stroker *s, struct point p, struct point d1, struct point d2,
-                     double length1, double length2, bool corner)
-{
-    struct turn t = turn_between(s, d1, d2);
+    double c = dot(d1, d2), turn = cross(d1, d2);
     struct point n1 = left_of(d1), n2 = left_of(d2);
-    bool fits = t.inner <= length1 / 2 && t.inner <= length2 / 2;
-    if (!corner && t.slight && fits && length1 > 0) {
-        // Nearly every turn of a curve: one point on each side, opposite each other.
-        struct point q = miter_point(s, p, n1, n2, t.c);
-        return put_point(s, LEFT, q) &&
-               put_point(s, RIGHT, (struct point){2 * p.x - q.x, 2 * p.y - q.y});
-    }
-    if (t.outer == RIGHT) {
-        n1 = negative(n1);
-        n2 = negative(n2);
-    }
-    bool sharp = corner && !t.slight;
-    enum stroke_join join = sharp ? s->join : STROKE_JOIN_ROUND;
-
-    // The ratio of mitre length to width is 1 / cos(half the turn) (S1 8.4.3.5). Rounding must
-    // not turn a mitre at the limit into a bevel.
+    struct point to = offset(p, side * s->half, n2);
+    // On a line that goes straight back the outer side is the right one.
+    bool outer = side == (turn < 0 ? LEFT : RIGHT);
     double limit = s->miter_limit;
-    bool miter = t.slight;
-    if (join == STROKE_JOIN_MITER && limit >= 1 && t.c > -1)
-        miter = limit * limit * (1 + t.c) >= 2 * (1 - 1e-12);
-    if (miter) {
-        struct point q = miter_point(s, p, n1, n2, t.c);
+    if (outer && s->join == STROKE_JOIN_ROUND) {
+        double k = s->half * arc_control(c, fabs(turn));
+        struct point from = offset(p, side * s->half, n1);
+        return put_cubic(s, side, offset(from, k, d1), offset(to, -k, d2), to);
+    }
+    // The ratio of mitre length to width is 1 / sin(half the angle between the lines), which is
+    // 1 / cos(half the turn). Rounding must not turn a mitre at the limit into a bevel.
+    if (outer && s->join == STROKE_JOIN_MITER && limit > 0 && c > -1 &&
+        limit * limit * (1 + c) >= 2 * (1 - 1e-12)) {
+        struct point tip =
+            offset(p, side * s->half / (1 + c), (struct point){n1.x + n2.x, n1.y + n2.y});
         // Far out, the division by a turn of nearly a half must not overflow.
-        if (!point_is_finite(q))
-            miter = false;
-        // A step of no length, or a tight one, has not led this side to the turn.
-        else if ((length1 == 0 && !put_point(s, t.outer, offset(p, s->half, n1))) ||
-                 !put_point(s, t.outer, q) ||
-                 (length2 == 0 && !put_point(s, t.outer, offset(p, s->half, n2))))
+        if (point_is_finite(tip) && !put_line(s, side, tip))
             return false;
     }
-    if (!miter) {
-        if (!put_point(s, t.outer, offset(p, s->half, n1)))
-            return false;
-        bool sent = join == STROKE_JOIN_ROUND
-                        ? put_arc(s, t.outer, p, n1, n2, t.outer == LEFT ? -1 : 1)
-                        : put_point(s, t.outer, offset(p, s->half, n2));
-        if (!sent)
-            return false;
-    }
-
-    if (!sharp && fits)
-        return put_point(s, -t.outer, miter_point(s, p, negative(n1), negative(n2), t.c));
-    return put_point(s, -t.outer, offset(p, -s->half, n1)) && put_point(s, -t.outer, p) &&
-           put_point(s, -t.outer, offset(p, -s->half, n2));
-}
-
-// One side where the direction changes from `d1` to `d2` within a curve: it goes from square to
-// the one to square to the other.
-static bool put_outer_bend(struct stroker *s, int outer, struct point p, struct point d1,
-                           struct point d2)
-{
-    struct turn t = turn_between(s, d1, d2);
-    struct point n1 = left_of(d1), n2 = left_of(d2);
-    if (outer == RIGHT) {
-        n1 = negative(n1);
-        n2 = negative(n2);
-    }
-    if (!put_point(s, outer, offset(p, s->half, n1)))
+    // The inner sides of two pieces cross, and what lies beyond does not show. Where a piece ends
+    // before that, only the way through the corner keeps the whole stroke inside
+    // (coregraphics/stroke:dash, closed-square-5-3-phase0-w3-miter).
+    if (!outer && s->half * fabs(turn) > shorter * (1 + c) && !put_line(s, side, p))
         return false;
-    if (t.slight)
-        return put_point(s, outer, miter_point(s, p, n1, n2, t.c)) &&
-               put_point(s, outer, offset(p, s->half, n2));
-    return put_arc(s, outer, p, n1, n2, t.s < 0 ? -1 : 1);
+    return put_line(s, side, to);
 }
 
-// Both sides where a curve's tangent `tangent` meets its first or last step, which has the
-// direction `step`. The stroke is cut square to the tangent, not to the step.
-static bool put_bend(struct stroker *s, struct point p, struct point tangent, struct point step,
-                     double length, bool at_start)
+// `shorter` is the length of the shorter piece.
+static bool put_join(struct stroker *s, struct point p, struct point d1, struct point d2,
+                     double shorter)
 {
-    if (same_point(tangent, step))
-        return put_point(s, LEFT, offset(p, s->half, left_of(tangent))) &&
-               put_point(s, RIGHT, offset(p, -s->half, left_of(tangent)));
-    struct point d1 = at_start ? tangent : step, d2 = at_start ? step : tangent;
-    struct turn t = turn_between(s, d1, d2);
-    if (!(t.c > 0) || s->half * fabs(t.s) > length / 2)
-        return put_turn(s, p, d1, d2, 0, 0, false);
-    // The inner side ends where the cut does, and keeps its full distance from the step: the cut
-    // alone is nearer to it by the cosine of the turn.
-    struct point cut = offset(p, s->half * -t.outer, left_of(tangent));
-    struct point full = offset(cut, s->half * (1 - t.c) * -t.outer, left_of(step));
-    return put_outer_bend(s, t.outer, p, d1, d2) && put_point(s, -t.outer, at_start ? cut : full) &&
-           put_point(s, -t.outer, at_start ? full : cut);
+    // Straight on, both pieces' sides meet in one point.
+    if (dot(d1, d2) > 0 && fabs(cross(d1, d2)) < 1e-12)
+        return true;
+    return put_join_side(s, LEFT, p, d1, d2, shorter) &&
+           put_join_side(s, RIGHT, p, d1, d2, shorter);
 }
 
-// Both sides at a place where the path has no corner. A step of length 0 is a tight one, which
-// has the curve's own direction there; the other is cut along that.
-static bool put_joint(struct stroker *s, struct point p, struct point d1, struct point d2,
-                      double length1, double length2)
-{
-    if (length1 > 0 && length2 == 0)
-        return put_bend(s, p, d2, d1, length1, false);
-    if (length1 == 0 && length2 > 0)
-        return put_bend(s, p, d1, d2, length2, true);
-    return put_turn(s, p, d1, d2, length1, length2, false);
-}
+// ---- curves ----
 
-// Both sides at the start of an element: the step before it and its tangent, and the same after.
-static bool put_corner(struct stroker *s, struct point p, struct point d1, double length1,
-                       struct point in, struct point out, struct point d2, double length2)
+// The unit tangent at an end of a cubic: towards the first control point that is not, but for
+// rounding, the end itself. `toward` is 1 at the start and -1 at the end.
+static bool end_tangent(const struct curve *curve, int toward, struct point *tangent)
 {
-    // No corner when even a side cut short by it stays within the tolerance.
-    double c = in.x * out.x + in.y * out.y;
-    if (c > 0 && s->half * (1 - c) <= s->tolerance)
-        return put_joint(s, p, d1, d2, length1, length2);
-    if (!same_point(d1, in)) {
-        if (!put_bend(s, p, in, d1, length1, false))
-            return false;
-        length1 = 0;
+    const struct point *end = toward > 0 ? &curve->p[0] : &curve->p[curve->degree];
+    double longest = 0, squares[3];
+    for (int i = 0; i < curve->degree; i++) {
+        const struct point *q = end + toward * (i + 1);
+        struct point d = {q->x - end->x, q->y - end->y};
+        squares[i] = dot(d, d);
+        longest = squares[i] > longest ? squares[i] : longest;
     }
-    bool bend = !same_point(d2, out);
-    if (!put_turn(s, p, in, out, length1, bend ? 0 : length2, true))
-        return false;
-    return !bend || put_bend(s, p, out, d2, length2, true);
+    for (int i = 0; i < curve->degree; i++) {
+        const struct point *q = end + toward * (i + 1);
+        if (squares[i] <= 1e-18 * longest && longest > 0)
+            continue;
+        if (toward > 0 ? unit_between(*end, *q, tangent) : unit_between(*q, *end, tangent))
+            return true;
+    }
+    return false;
 }
 
-// A step of a tight curve, cut along the curve's normals.
-struct tight_step {
-    struct point start, end; // the curve's directions at the step's ends
-    int inner;               // the side to which it turns
-    bool crossed;            // the normals cross before they reach the stroke's inner side
-    struct point crossing;
+// A cubic's side: the distance is positive on the left.
+static struct curve side_of(const struct curve *c, struct point d0, struct point d1,
+                            double distance)
+{
+    double k = distance * arc_control(dot(d0, d1), cross(d0, d1));
+    struct point a = offset(c->p[0], distance, left_of(d0));
+    struct point b = offset(c->p[3], distance, left_of(d1));
+    struct point h0 = {c->p[1].x - c->p[0].x, c->p[1].y - c->p[0].y};
+    struct point h1 = {c->p[2].x - c->p[3].x, c->p[2].y - c->p[3].y};
+    struct point c0 = offset((struct point){a.x + h0.x, a.y + h0.y}, -k, d0);
+    struct point c1 = offset((struct point){b.x + h1.x, b.y + h1.y}, k, d1);
+    return (struct curve){3, {a, c0, c1, b}};
+}
+
+// What is asked of a curve at one of the places where its sides are checked. Nothing is divided:
+// this is done nine times for every part of a curve. Coordinates are within PATH_TRACE_LIMIT, so
+// that the cube of the speed is finite.
+struct place {
+    struct point p, left; // on the curve; to its left, as long as `speed`
+    double speed;         // the length of the first derivative
+    double turn;          // the cross product of the first two derivatives
 };
 
-static bool find_tight(const struct stroker *s, const struct path_step *step,
-                       struct tight_step *found)
+// The places are at the eighths of the parameter, both ends with them.
+enum { PLACES = 9 };
+
+static void look_at(const struct curve *c, struct place at[PLACES])
 {
-    if (!step->tight)
-        return false;
-    struct point d0 = path_step_tangent(step, 0), d1 = path_step_tangent(step, 1);
-    struct point d = step->direction;
-    double c0 = d0.x * d.x + d0.y * d.y, c1 = d1.x * d.x + d1.y * d.y;
-    if (!(c0 > 0 && c1 > 0))
-        return false; // a cusp; the turns at its ends are round
-    double sine = d0.x * d1.y - d0.y * d1.x;
-    // Along the normals, from the step to the crossing.
-    double far0 = step->length * c1 / fabs(sine), far1 = step->length * c0 / fabs(sine);
-    found->start = d0;
-    found->end = d1;
-    found->inner = sine > 0 ? LEFT : RIGHT;
-    found->crossed = far0 < s->half && far1 < s->half;
-    if (found->crossed)
-        found->crossing = offset(step->from, found->inner * far0, left_of(d0));
+    const struct point *p = c->p;
+    struct point a = {p[1].x - p[0].x, p[1].y - p[0].y};
+    struct point b = {p[2].x - p[1].x, p[2].y - p[1].y};
+    struct point e = {p[3].x - p[2].x, p[3].y - p[2].y};
+    for (int i = 0; i < PLACES; i++) {
+        double t = i / 8.0, r = 1 - t;
+        double w0 = r * r, w1 = 2 * r * t, w2 = t * t;
+        struct point d1 = {3 * (w0 * a.x + w1 * b.x + w2 * e.x),
+                           3 * (w0 * a.y + w1 * b.y + w2 * e.y)};
+        struct point d2 = {6 * (r * (b.x - a.x) + t * (e.x - b.x)),
+                           6 * (r * (b.y - a.y) + t * (e.y - b.y))};
+        at[i].speed = sqrt(dot(d1, d1));
+        at[i].left = left_of(d1);
+        at[i].turn = cross(d1, d2);
+        at[i].p = (struct point){
+            p[0].x + t * (3 * w0 * a.x + 3 * r * t * (a.x + b.x) + w2 * (a.x + b.x + e.x)),
+            p[0].y + t * (3 * w0 * a.y + 3 * r * t * (a.y + b.y) + w2 * (a.y + b.y + e.y))};
+    }
+}
+
+// Whether a side is as far from its curve as it should be, seen square to the curve.
+static bool side_fits(const struct stroker *s, const struct place at[PLACES],
+                      const struct curve *side, double distance)
+{
+    const struct point *p = side->p;
+    for (int i = 1; i < PLACES - 1; i++) {
+        double t = i / 8.0, r = 1 - t;
+        double w0 = r * r * r, w1 = 3 * r * r * t, w2 = 3 * r * t * t, w3 = t * t * t;
+        struct point q = {w0 * p[0].x + w1 * p[1].x + w2 * p[2].x + w3 * p[3].x - at[i].p.x,
+                          w0 * p[0].y + w1 * p[1].y + w2 * p[2].y + w3 * p[3].y - at[i].p.y};
+        if (fabs(dot(q, at[i].left) - distance * at[i].speed) > s->most_off * at[i].speed)
+            return false;
+    }
     return true;
 }
 
-// Beside a crossed step the stroke is two triangles that meet at the crossing. The inner side
-// goes round the far one on its own, or its winding would be the other way and cancel what lies
-// beneath it.
-static bool put_tight(struct stroker *s, const struct path_step *step, const struct tight_step *t)
+// The sum of the turns of the control polygon: no part of the curve turns further.
+static double polygon_turn(const struct curve *c)
 {
-    int inner = t->inner;
-    struct point i0 = offset(step->from, inner * s->half, left_of(t->start));
-    struct point i1 = offset(step->to, inner * s->half, left_of(t->end));
-    if (!put_outer_bend(s, -inner, step->from, t->start, step->direction) ||
-        !put_outer_bend(s, -inner, step->to, step->direction, t->end))
+    struct point d[3];
+    int count = 0;
+    double sum = 0;
+    for (int i = 0; i < 3; i++)
+        count += unit_between(c->p[i], c->p[i + 1], &d[count]);
+    for (int i = 1; i < count; i++)
+        sum += fabs(atan2(cross(d[i - 1], d[i]), dot(d[i - 1], d[i])));
+    return sum;
+}
+
+// Whether the curve bends around a centre nearer than half the width. There its inner side runs
+// backwards, and would cut a hole into the stroke.
+static bool is_tight(const struct place at[PLACES], double half)
+{
+    for (int i = 0; i < PLACES; i++) {
+        // The curvature is the cross product over the cube of the speed.
+        if (half * fabs(at[i].turn) > at[i].speed * at[i].speed * at[i].speed)
+            return true;
+    }
+    return false;
+}
+
+enum { MAX_DEPTH = 10 };
+
+// Halving stops at a turn this small, which also ends it where an offset is many times the
+// curve's own size.
+#define SLIGHT_TURN 0.01
+
+// A tight part is halved to this turn: half the width times half of it is how far the stroke may
+// then be wrong.
+#define TIGHT_TURN 0.0625
+
+// The sides of a short part that bends tightly: the inner one leads from the curve around a
+// rectangle on the part's chord and back, so that it runs forwards all along.
+static bool put_tight(struct stroker *s, const struct curve *c, struct point d0, struct point d1)
+{
+    int inner = cross(d0, d1) > 0 ? LEFT : RIGHT;
+    struct curve side = side_of(c, d0, d1, -inner * s->half);
+    struct point p = c->p[0], q = c->p[3], chord;
+    if (!put_cubic(s, -inner, side.p[1], side.p[2], side.p[3]))
         return false;
-    if (!t->crossed)
-        return put_point(s, inner, i0) && put_point(s, inner, i1);
-    return put_point(s, inner, t->crossing) && put_point(s, inner, i1) && put_point(s, inner, i0) &&
-           put_point(s, inner, t->crossing);
+    if (unit_between(p, q, &chord)) {
+        struct point n = left_of(chord);
+        if (!put_line(s, inner, p) || !put_line(s, inner, offset(p, inner * s->half, n)) ||
+            !put_line(s, inner, offset(q, inner * s->half, n)))
+            return false;
+    }
+    return put_line(s, inner, q) && put_line(s, inner, offset(q, inner * s->half, left_of(d1)));
+}
+
+// Both sides of a curve that starts where the last piece ended, whose direction may be another.
+static bool put_curve(struct stroker *s, const struct curve *c, int depth)
+{
+    struct point d0, d1;
+    if (!end_tangent(c, 1, &d0) || !end_tangent(c, -1, &d1))
+        return true;
+    double turn = polygon_turn(c);
+    struct place at[PLACES];
+    look_at(c, at);
+    bool tight = is_tight(at, s->half);
+    struct curve left = side_of(c, d0, d1, s->half);
+    struct curve right = side_of(c, d0, d1, -s->half);
+    // A turn of 3/4 of a half was seen in one cubic; near a half its handles have no end.
+    bool fits = turn < SLIGHT_TURN || !isfinite(s->half) || (tight && turn < TIGHT_TURN) ||
+                (!tight && turn < 2.6 && side_fits(s, at, &left, s->half) &&
+                 side_fits(s, at, &right, -s->half));
+    if (!fits && depth < MAX_DEPTH) {
+        struct curve first, second;
+        curve_split(c, 0.5, &first, &second);
+        return put_curve(s, &first, depth + 1) && put_curve(s, &second, depth + 1);
+    }
+    // At a cusp the sides change places, as with a bevel join whatever the join is
+    // (coregraphics/stroke:curve, cubic-cusp-w3).
+    if (dot(s->last, d0) < 0.999) {
+        enum stroke_join join = s->join;
+        s->join = STROKE_JOIN_BEVEL;
+        bool joined = put_join(s, c->p[0], s->last, d0, 0);
+        s->join = join;
+        if (!joined)
+            return false;
+    }
+    s->last = d1;
+    if (tight)
+        return put_tight(s, c, d0, d1);
+    return put_cubic(s, LEFT, left.p[1], left.p[2], left.p[3]) &&
+           put_cubic(s, RIGHT, right.p[1], right.p[2], right.p[3]);
 }
 
 // ---- caps ----
 
-// From one side to the other at an end of the path, outwards along `d`. The last point sent is
-// on the left of `d`.
+// What lies between the two sides at an end of the path, outwards along `d`. A round cap ends on
+// the other side; after the other caps a line leads to it.
 static bool send_cap(struct stroker *s, struct point p, struct point d)
 {
     struct point n = left_of(d);
+    double h = s->half, k = h * arc_control(0, 1);
+    struct point a = offset(p, h, n), b = offset(p, -h, n), tip = offset(p, h, d);
     if (s->cap == STROKE_CAP_ROUND)
-        return put_arc(s, LEFT, p, n, negative(n), -1);
-    if (s->cap == STROKE_CAP_SQUARE) {
-        struct point far = offset(p, s->half, d);
-        return put_point(s, LEFT, offset(far, s->half, n)) &&
-               put_point(s, LEFT, offset(far, -s->half, n));
-    }
+        return put_cubic(s, LEFT, offset(a, k, d), offset(tip, k, n), tip) &&
+               put_cubic(s, LEFT, offset(tip, -k, n), offset(b, k, d), b);
+    if (s->cap == STROKE_CAP_SQUARE)
+        return put_line(s, LEFT, offset(a, h, d)) && put_line(s, LEFT, offset(b, h, d));
     return true;
-}
-
-static bool send_dot(struct stroker *s, struct point p, struct point d)
-{
-    if (s->cap == STROKE_CAP_BUTT)
-        return true;
-    struct point n = left_of(d);
-    return put_point(s, LEFT, offset(p, s->half, n)) && send_cap(s, p, d) &&
-           put_point(s, LEFT, offset(p, -s->half, n)) && send_cap(s, p, negative(d)) &&
-           send_close(s);
 }
 
 // ---- the walk ----
 
-static bool stroke_begin(void *context, struct point p, struct point tangent, bool closed)
+static bool stroke_begin(void *context, bool closed)
 {
     struct stroker *s = context;
-    s->start = s->at = p;
-    s->start_tangent = tangent;
     s->closed = closed;
     s->stepped = false;
-    s->moved = false;
     s->right_count = 0;
     return true;
 }
 
-static bool stroke_step(void *context, const struct path_step *step)
+static bool stroke_piece(void *context, const struct curve *piece)
 {
     struct stroker *s = context;
-    struct tight_step turned = {.inner = LEFT};
-    bool tight = find_tight(s, step, &turned);
-    struct point direction = tight ? turned.start : step->direction;
-    // No part of such a step is free for the turns at its ends.
-    double length = tight ? 0 : step->length;
-    bool sent = true;
+    struct curve cubic = curve_as_cubic(piece);
+    const struct curve *c = piece->degree == 1 ? piece : &cubic;
+    struct point from = c->p[0], to = c->p[c->degree], d;
+    double length = piece->degree == 1 ? hypot(to.x - from.x, to.y - from.y) : 0;
+    if (!end_tangent(c, 1, &d))
+        return true;
     if (!s->stepped) {
         s->stepped = true;
-        s->first_direction = direction;
+        s->start = from;
+        s->first = d;
         s->first_length = length;
-        // The start of a closed subpath is a corner like the others; it comes last.
-        if (!s->closed)
-            sent = put_bend(s, step->from, s->start_tangent, direction, length, true);
+        if (!send_move(s, point_map(s->m, offset(from, s->half, left_of(d)))) ||
+            !put_line(s, RIGHT, offset(from, -s->half, left_of(d))))
+            return false;
     }
-    else if (step->corner)
-        sent = put_corner(s, step->from, s->last_direction, s->last_length, step->in, step->out,
-                          direction, length);
-    else
-        sent = put_joint(s, step->from, s->last_direction, direction, s->last_length, length);
-    s->last_direction = tight ? turned.end : direction;
+    else if (!put_join(s, from, s->last, d, fmin(s->last_length, length)))
+        return false;
+    s->at = to;
+    s->last = d;
     s->last_length = length;
-    s->at = step->to;
-    return sent && (!tight || put_tight(s, step, &turned));
-}
-
-static bool stroke_end(void *context, struct point tangent, bool closed)
-{
-    struct stroker *s = context;
-    if (!s->stepped)
-        return send_dot(s, s->start, tangent);
-    if (closed)
-        return put_corner(s, s->start, s->last_direction, s->last_length, tangent, s->start_tangent,
-                          s->first_direction, s->first_length) &&
-               send_close(s) && send_right(s) && send_close(s);
-    return put_bend(s, s->at, tangent, s->last_direction, s->last_length, false) &&
-           send_cap(s, s->at, tangent) && send_right(s) &&
-           send_cap(s, s->start, negative(s->start_tangent)) && send_close(s);
+    if (piece->degree == 1)
+        return put_line(s, LEFT, offset(to, s->half, left_of(d))) &&
+               put_line(s, RIGHT, offset(to, -s->half, left_of(d)));
+    return put_curve(s, c, 0);
 }
 
 static bool stroke_dot(void *context, struct point p)
 {
     struct stroker *s = context;
-    s->moved = false;
-    return send_dot(s, p, (struct point){1, 0});
+    struct point d = {sqrt(0.5), sqrt(0.5)}, n = left_of(d), back = negative(d);
+    struct point a = offset(p, s->half, n), b = offset(p, -s->half, n);
+    if (s->cap == STROKE_CAP_ROUND)
+        return send_move(s, point_map(s->m, a)) && send_cap(s, p, d) && send_cap(s, p, back) &&
+               send_close(s);
+    if (s->cap == STROKE_CAP_SQUARE)
+        return send_move(s, point_map(s->m, offset(a, -s->half, d))) && send_cap(s, p, d) &&
+               put_line(s, LEFT, offset(b, -s->half, d)) && send_close(s);
+    return true;
+}
+
+static bool stroke_end(void *context)
+{
+    struct stroker *s = context;
+    if (!s->stepped)
+        return true;
+    if (s->closed)
+        return put_join(s, s->start, s->last, s->first, fmin(s->last_length, s->first_length)) &&
+               send_close(s) && send_right(s, true, false) && send_close(s);
+    bool round = s->cap == STROKE_CAP_ROUND;
+    return send_cap(s, s->at, s->last) && send_right(s, false, round) &&
+           send_cap(s, s->start, negative(s->first)) &&
+           (round || put_line(s, LEFT, offset(s->start, s->half, left_of(s->first)))) &&
+           send_close(s);
 }
 
 bool path_stroke(const struct path *path, const struct stroke_style *style, const struct affine *m,
                  double tolerance, const struct path_sink *sink)
 {
-    double scale = affine_largest_scale(m);
-    if (!(style->width > 0) || !isfinite(style->width) || !isfinite(scale))
-        return true;
     struct stroker s;
     s.m = m;
     s.sink = sink;
-    s.half = fmin(style->width / 2, PATH_TRACE_LIMIT);
-    // A path that `m` maps to a point needs no precision at all, and 0 / 0 is not a number.
-    s.tolerance = tolerance > 0 ? tolerance / fmax(scale, DBL_MIN) : 0;
-    // From half * (1 / cos(turn / 2) - 1) <= tolerance, the height of a mitre above its arc.
-    double k = s.half / (s.half + s.tolerance);
-    s.slight = 2 * k * k;
-    s.cap = style->cap;
+    s.half = fabs(style->width) / 2;
+    s.tolerance = tolerance;
+    s.most_off = s.half / 16;
+    // A pen without a width has no caps of its own (coregraphics/path:stroke, line-width-0-round).
+    s.cap = s.half == 0 ? STROKE_CAP_BUTT : style->cap;
     s.join = style->join;
     s.miter_limit = style->miter_limit;
-    s.moved = false;
     s.right = s.own;
     s.right_count = 0;
     s.right_capacity = FIRST_CAPACITY;
 
     struct dash_pattern pattern;
-    bool dashed = dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase);
-    struct path_tracer tracer = {&s, stroke_begin, stroke_step, stroke_end, stroke_dot};
-    bool sent = path_trace(path, dashed ? &pattern : NULL, s.tolerance, s.half, &tracer);
+    enum dash_kind kind =
+        dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase);
+    struct path_pen pen = {&s, stroke_begin, stroke_piece, stroke_end, stroke_dot};
+    bool sent =
+        kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
     if (s.right != s.own)
         free(s.right);
     return sent;

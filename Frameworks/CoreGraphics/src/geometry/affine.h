@@ -51,6 +51,21 @@ static inline struct affine affine_concat(const struct affine *first, const stru
     return r;
 }
 
+// affine_concat with a scale and with a translation as `first`, without the products that are 0
+// but for their sign.
+static inline struct affine affine_scale(struct affine m, double sx, double sy)
+{
+    struct affine r = {m.a * sx, m.b * sx, m.c * sy, m.d * sy, m.tx, m.ty};
+    return r;
+}
+
+static inline struct affine affine_translate(struct affine m, double tx, double ty)
+{
+    m.tx = m.tx + m.a * tx + m.c * ty;
+    m.ty = m.ty + m.b * tx + m.d * ty;
+    return m;
+}
+
 static inline bool pixel_box_is_empty(struct pixel_box b)
 {
     return b.x0 >= b.x1 || b.y0 >= b.y1;

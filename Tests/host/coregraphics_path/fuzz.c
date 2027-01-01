@@ -58,7 +58,7 @@ static double next_double(struct input *in)
 struct counter {
     long calls, lines, most;
     bool finite;
-    bool open; // a contour has been moved to and not closed
+    bool open; // there was a move; a line may also follow a close
 };
 
 static bool count(struct counter *c, struct point p)
@@ -102,8 +102,12 @@ static struct path_sink sink_of(struct counter *c, long most, bool cubics)
     return (struct path_sink){c, count_move, count_line, cubics ? count_cubic : NULL, count_close};
 }
 
+// The path holds a rounded rectangle, whose box is that of the rectangle and not of its points.
+static bool rounded;
+
 static void build(struct path *p, struct input *in)
 {
+    rounded = false;
     for (int calls = 0; calls < 24 && in->size > 0; calls++) {
         unsigned op = next(in);
         struct affine m = affine_identity;
@@ -141,6 +145,7 @@ static void build(struct path *p, struct input *in)
             added = path_ellipse(p, map, v[0], v[1], v[2], v[3]);
             break;
         case 8:
+            rounded = true;
             added = path_round_rect(p, map, v[0], v[1], v[2], v[3], v[4], v[5]);
             break;
         case 9:
@@ -174,8 +179,8 @@ static void read(const struct path *p, struct input *in)
         REQUIRE(p->elements[i] <= PATH_CLOSE);
         points += path_element_points[p->elements[i]];
         curves += p->elements[i] == PATH_QUAD || p->elements[i] == PATH_CUBIC;
-        if (i > 0 && p->elements[i - 1] == PATH_CLOSE)
-            REQUIRE(p->elements[i] == PATH_MOVE);
+        if (i > 0 && p->elements[i - 1] == PATH_MOVE)
+            REQUIRE(p->elements[i] != PATH_MOVE);
     }
     REQUIRE(points == p->point_count);
     for (size_t i = 0; i < points; i++)
@@ -194,7 +199,22 @@ static void read(const struct path *p, struct input *in)
         REQUIRE(all.x1 >= tight.x1 && all.y1 >= tight.y1);
     }
     if (path_is_rect(p, &rect))
-        REQUIRE(rect.x0 <= rect.x1 && rect.y0 <= rect.y1);
+        REQUIRE(!(rect.x0 > rect.x1) && !(rect.y0 > rect.y1));
+    // The box that is kept up to date is the box of the points; a move at the end has no part in
+    // it until the next element comes.
+    struct box seen = {INFINITY, INFINITY, -INFINITY, -INFINITY};
+    size_t last = points;
+    if (p->element_count > 0 && p->elements[p->element_count - 1] == PATH_MOVE)
+        last--;
+    for (size_t i = 0; i < last; i++) {
+        struct point q = p->points[i];
+        seen.x0 = q.x < seen.x0 ? q.x : seen.x0;
+        seen.y0 = q.y < seen.y0 ? q.y : seen.y0;
+        seen.x1 = q.x > seen.x1 ? q.x : seen.x1;
+        seen.y1 = q.y > seen.y1 ? q.y : seen.y1;
+    }
+    REQUIRE(rounded || (seen.x0 == p->box.x0 && seen.y0 == p->box.y0));
+    REQUIRE(rounded || (seen.x1 == p->box.x1 && seen.y1 == p->box.y1));
 
     struct point at = {next_double(in), next_double(in)};
     int winding = path_winding(p, NULL, at);
@@ -210,6 +230,10 @@ static void read(const struct path *p, struct input *in)
     struct counter c;
     struct path_sink sink = sink_of(&c, 1L << 40, false);
     REQUIRE(path_flatten(p, NULL, tolerance, &sink));
+    REQUIRE((size_t)c.lines <= curves * PATH_MAX_SEGMENTS + p->element_count);
+    REQUIRE(!finite || c.finite);
+    sink = sink_of(&c, 1L << 40, false);
+    REQUIRE(path_flatten_evenly(p, tolerance, &sink));
     REQUIRE((size_t)c.lines <= curves * PATH_MAX_SEGMENTS + p->element_count);
     REQUIRE(!finite || c.finite);
     sink = sink_of(&c, 20000, false);
@@ -230,10 +254,16 @@ static void read(const struct path *p, struct input *in)
     bool sent = path_stroke(p, &style, map, tolerance, &sink);
     REQUIRE(sent == (c.calls < c.most));
     // Without a matrix nothing but the width can take the outline far from the path.
-    REQUIRE(map || style.width > 1e100 || c.finite);
-    sink = sink_of(&c, 1 + 80 * (long)next(in), false);
-    sent = path_dash(p, dash, count, style.dash_phase, map, tolerance, &sink);
-    REQUIRE(sent == (c.calls < c.most));
+    REQUIRE(map || !(fabs(style.width) <= 1e100) || c.finite);
+    // A pattern for the path's size: the dashes stay few enough for a fuzzer.
+    double size = any ? (all.x1 - all.x0) + (all.y1 - all.y0) : 0;
+    for (size_t i = 0; i < count; i++)
+        dash[i] = fabs(dash[i]) < size / 100 ? size / 100 + fabs(dash[i]) : dash[i];
+    struct path dashes;
+    path_init(&dashes);
+    if (isfinite(size))
+        REQUIRE(path_dash(&dashes, p, dash, count, style.dash_phase, map));
+    path_destroy(&dashes);
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);

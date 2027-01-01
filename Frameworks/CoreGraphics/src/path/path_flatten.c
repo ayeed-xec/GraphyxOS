@@ -1,96 +1,57 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Curves as lines. The number of lines comes from Wang's bound: a curve of degree d, cut at n
-// equal steps of its parameter, is nowhere further from its lines than
-// d (d - 1) / 8 * M / n^2, where M is the longest second difference of its control points.
-// (G. Wang, "The subdivision method for finding the intersection between two Bezier curves or
-// surfaces", 1984.)
+// Curves as lines, in the two ways that macOS has: for drawing each curve is halved where it bends
+// (coregraphics/fill:circle, coregraphics/stroke:curve), and a flattened copy of a path has equal
+// steps of the parameter (coregraphics/path:flatten).
+//
+// Both use the second differences of a cubic's control points, p0 - 2 p1 + p2 and p1 - 2 p2 + p3.
+// Cut at n equal steps, the curve is nowhere further from its lines than 3/4 of the longer one
+// over n^2. (G. Wang, "The subdivision method for finding the intersection between two Bezier
+// curves or surfaces", 1984.)
 
 #include "path_internal.h"
 
 #include <float.h>
 
-// Beyond this the coefficients of a cubic, up to 8 times its points, could overflow.
+// Beyond this the differences of a cubic, up to 24 times its points, could overflow.
 #define HUGE_COORDINATE 1e300
 
-static double second_difference(struct point a, struct point b, struct point c, double scale)
+// Halvings of one curve: PATH_MAX_SEGMENTS lines.
+enum { MAX_DEPTH = 10 };
+
+static double mix(double a, double b, double t)
 {
-    double x = a.x * scale - 2 * (b.x * scale) + c.x * scale;
-    double y = a.y * scale - 2 * (b.y * scale) + c.y * scale;
-    return x * x + y * y;
+    return a * (1 - t) + b * t;
 }
 
-static int line_count(double squared, double factor, double tolerance)
+void curve_split(const struct curve *curve, double t, struct curve *first, struct curve *second)
 {
-    if (squared == 0)
-        return 1;
-    double lines = sqrt(factor * sqrt(squared) / tolerance);
-    // Also where the tolerance is 0 or not a number, and where the squares overflowed.
-    if (!(lines < PATH_MAX_SEGMENTS) || !(tolerance > 0))
-        return PATH_MAX_SEGMENTS;
-    return lines <= 1 ? 1 : (int)ceil(lines);
+    int degree = curve->degree;
+    struct point q[4] = {curve->p[0], curve->p[1], curve->p[2], curve->p[3]};
+    first->degree = second->degree = degree;
+    first->p[0] = q[0];
+    second->p[degree] = q[degree];
+    for (int n = degree; n > 0; n--) {
+        for (int i = 0; i < n; i++)
+            q[i] = (struct point){mix(q[i].x, q[i + 1].x, t), mix(q[i].y, q[i + 1].y, t)};
+        first->p[degree - n + 1] = q[0];
+        second->p[n - 1] = q[n - 1];
+    }
 }
 
-void curve_steps_init(struct curve_steps *steps, const struct curve *curve, double tolerance)
+static struct point third_to(struct point end, struct point control)
+{
+    return (struct point){end.x + 2.0 / 3.0 * (control.x - end.x),
+                          end.y + 2.0 / 3.0 * (control.y - end.y)};
+}
+
+struct curve curve_as_cubic(const struct curve *curve)
 {
     const struct point *p = curve->p;
-    steps->curve = *curve;
-    steps->huge = false;
-    for (int i = 0; i <= curve->degree; i++) {
-        if (fabs(p[i].x) > HUGE_COORDINATE || fabs(p[i].y) > HUGE_COORDINATE)
-            steps->huge = true;
-    }
-    // Made smaller, huge points cannot give inf - inf; their squares may be infinite.
-    double scale = steps->huge ? 0x1p-10 : 1;
-    double squared = second_difference(p[0], p[1], p[2], scale);
-    if (curve->degree == 2) {
-        steps->count = line_count(squared, 0.25, tolerance);
-        steps->a = (struct point){0, 0};
-        steps->b = (struct point){p[0].x - 2 * p[1].x + p[2].x, p[0].y - 2 * p[1].y + p[2].y};
-        steps->c = (struct point){2 * (p[1].x - p[0].x), 2 * (p[1].y - p[0].y)};
-        return;
-    }
-    double other = second_difference(p[1], p[2], p[3], scale);
-    steps->count = line_count(squared > other ? squared : other, 0.75, tolerance);
-    steps->a = (struct point){p[3].x - p[0].x + 3 * (p[1].x - p[2].x),
-                              p[3].y - p[0].y + 3 * (p[1].y - p[2].y)};
-    steps->b =
-        (struct point){3 * (p[0].x - 2 * p[1].x + p[2].x), 3 * (p[0].y - 2 * p[1].y + p[2].y)};
-    steps->c = (struct point){3 * (p[1].x - p[0].x), 3 * (p[1].y - p[0].y)};
-}
-
-static double clamp_finite(double v)
-{
-    return v > DBL_MAX ? DBL_MAX : v < -DBL_MAX ? -DBL_MAX : v;
-}
-
-// By repeated interpolation, which cannot leave the control points' range by more than rounding.
-static struct point point_of_huge(const struct curve *curve, double t)
-{
-    struct point q[4];
-    for (int i = 0; i <= curve->degree; i++)
-        q[i] = curve->p[i];
-    for (int n = curve->degree; n > 0; n--) {
-        for (int i = 0; i < n; i++) {
-            q[i].x = clamp_finite((1 - t) * q[i].x + t * q[i + 1].x);
-            q[i].y = clamp_finite((1 - t) * q[i].y + t * q[i + 1].y);
-        }
-    }
-    return q[0];
-}
-
-struct point curve_steps_at(const struct curve_steps *s, double t)
-{
-    if (s->huge)
-        return point_of_huge(&s->curve, t);
-    return (struct point){s->curve.p[0].x + t * (s->c.x + t * (s->b.x + t * s->a.x)),
-                          s->curve.p[0].y + t * (s->c.y + t * (s->b.y + t * s->a.y))};
-}
-
-struct point curve_steps_point(const struct curve_steps *s, int i)
-{
-    return i < s->count ? curve_steps_at(s, (double)i / s->count) : s->curve.p[s->curve.degree];
+    if (curve->degree == 3)
+        return *curve;
+    return (struct curve){3, {p[0], third_to(p[0], p[1]), third_to(p[2], p[1]), p[2]}};
 }
 
 static bool curve_is_finite(const struct curve *curve)
@@ -102,21 +63,151 @@ static bool curve_is_finite(const struct curve *curve)
     return true;
 }
 
-static bool send_curve(const struct curve *curve, double tolerance, const struct path_sink *sink)
+static struct point second_difference(struct point a, struct point b, struct point c)
 {
-    if (!curve_is_finite(curve))
-        return sink->line(sink->context, curve->p[curve->degree]);
-    struct curve_steps steps;
-    curve_steps_init(&steps, curve, tolerance);
-    for (int i = 1; i <= steps.count; i++) {
-        if (!sink->line(sink->context, curve_steps_point(&steps, i)))
-            return false;
-    }
-    return true;
+    // Infinite where it overflows, and never NaN: only the middle term can be infinite.
+    return (struct point){a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y};
 }
 
-bool path_flatten(const struct path *path, const struct affine *m, double tolerance,
-                  const struct path_sink *sink)
+// ---- for drawing ----
+
+// A part of a cubic that waits to be sent.
+struct part {
+    struct point p[4];
+    int depth;
+};
+
+static inline bool is_flat(const struct point p[4], double tolerance)
+{
+    struct point a = second_difference(p[0], p[1], p[2]);
+    struct point b = second_difference(p[1], p[2], p[3]);
+    return !(fabs(a.x) > tolerance || fabs(a.y) > tolerance || fabs(b.x) > tolerance ||
+             fabs(b.y) > tolerance);
+}
+
+static inline struct point middle(struct point a, struct point b)
+{
+    return (struct point){a.x / 2 + b.x / 2, a.y / 2 + b.y / 2};
+}
+
+static bool send_halves(const struct curve *cubic, double tolerance,
+                        bool (*line)(void *context, struct point p), void *context)
+{
+    // The second halves still to be sent, the next one last.
+    struct part waiting[MAX_DEPTH + 1];
+    int count = 0;
+    struct point p0 = cubic->p[0], p1 = cubic->p[1], p2 = cubic->p[2], p3 = cubic->p[3];
+    int depth = 0;
+    for (;;) {
+        while (depth < MAX_DEPTH && !is_flat((const struct point[4]){p0, p1, p2, p3}, tolerance)) {
+            struct point a = middle(p0, p1), b = middle(p1, p2), c = middle(p2, p3);
+            struct point ab = middle(a, b), bc = middle(b, c), m = middle(ab, bc);
+            waiting[count++] = (struct part){{m, bc, c, p3}, ++depth};
+            p1 = a;
+            p2 = ab;
+            p3 = m;
+        }
+        if (!line(context, p3))
+            return false;
+        if (count == 0)
+            return true;
+        const struct part *next = &waiting[--count];
+        p0 = next->p[0];
+        p1 = next->p[1];
+        p2 = next->p[2];
+        p3 = next->p[3];
+        depth = next->depth;
+    }
+}
+
+bool curve_lines(const struct curve *curve, double tolerance,
+                 bool (*line)(void *context, struct point p), void *context)
+{
+    if (!curve_is_finite(curve))
+        return line(context, curve->p[curve->degree]);
+    struct curve cubic = curve_as_cubic(curve);
+    return send_halves(&cubic, tolerance, line, context);
+}
+
+// ---- for a copy ----
+
+// 2^k lines, each at most `threshold` from the curve, and at most PATH_MAX_SEGMENTS.
+static int even_count(const struct curve *curve, double threshold)
+{
+    struct curve cubic = curve_as_cubic(curve);
+    struct point a = second_difference(cubic.p[0], cubic.p[1], cubic.p[2]);
+    struct point b = second_difference(cubic.p[1], cubic.p[2], cubic.p[3]);
+    double far = 0.75 * fmax(hypot(a.x, a.y), hypot(b.x, b.y));
+    int count = 1;
+    threshold = fabs(threshold);
+    while (count < PATH_MAX_SEGMENTS && far > threshold) {
+        count *= 2;
+        far /= 4;
+    }
+    return count;
+}
+
+static double clamp_finite(double v)
+{
+    return v > DBL_MAX ? DBL_MAX : v < -DBL_MAX ? -DBL_MAX : v;
+}
+
+// One coordinate of a cubic and its differences from step to step.
+struct stepper {
+    double at, d1, d2, d3;
+};
+
+// The differences of one step over the whole curve, which are then halved. This order gives the
+// last digits that macOS has.
+static struct stepper stepper_init(double p0, double p1, double p2, double p3, int count)
+{
+    double a = (p3 - p0) + 3 * (p1 - p2), b = 3 * (p0 - 2 * p1 + p2), c = 3 * (p1 - p0);
+    struct stepper s = {p0, a + b + c, 6 * a + 2 * b, 6 * a};
+    for (; count > 1; count /= 2) {
+        s.d3 /= 8;
+        s.d2 = s.d2 / 4 - s.d3;
+        s.d1 = (s.d1 - s.d2) / 2;
+    }
+    return s;
+}
+
+static double stepper_next(struct stepper *s)
+{
+    s->at += s->d1;
+    s->d1 += s->d2;
+    s->d2 += s->d3;
+    return s->at;
+}
+
+static bool send_evenly(const struct curve *curve, double threshold, const struct path_sink *sink)
+{
+    struct point end = curve->p[curve->degree];
+    if (!curve_is_finite(curve))
+        return sink->line(sink->context, end);
+    struct curve c = curve_as_cubic(curve);
+    int count = even_count(curve, threshold);
+    double size = 1;
+    for (int i = 0; i < 4; i++) {
+        if (fabs(c.p[i].x) > HUGE_COORDINATE || fabs(c.p[i].y) > HUGE_COORDINATE)
+            size = 0x1p-10;
+    }
+    for (int i = 0; i < 4; i++)
+        c.p[i] = (struct point){c.p[i].x * size, c.p[i].y * size};
+    struct stepper x = stepper_init(c.p[0].x, c.p[1].x, c.p[2].x, c.p[3].x, count);
+    struct stepper y = stepper_init(c.p[0].y, c.p[1].y, c.p[2].y, c.p[3].y, count);
+    for (int i = 1; i < count; i++) {
+        struct point p = {stepper_next(&x), stepper_next(&y)};
+        p = (struct point){clamp_finite(p.x / size), clamp_finite(p.y / size)};
+        if (!sink->line(sink->context, p))
+            return false;
+    }
+    return sink->line(sink->context, end);
+}
+
+// ---- a path as lines ----
+
+static bool send_path(const struct path *path, const struct affine *m, double tolerance,
+                      bool evenly, const struct path_sink *sink)
 {
     const struct point *p = path->points;
     struct point start = {0, 0}, current = {0, 0};
@@ -138,7 +229,8 @@ bool path_flatten(const struct path *path, const struct affine *m, double tolera
         case PATH_QUAD:
         case PATH_CUBIC:
             curve.degree = points;
-            more = send_curve(&curve, tolerance, sink);
+            more = evenly ? send_evenly(&curve, tolerance, sink)
+                          : curve_lines(&curve, tolerance, sink->line, sink->context);
             break;
         case PATH_CLOSE:
             more = sink->close(sink->context);
@@ -149,4 +241,15 @@ bool path_flatten(const struct path *path, const struct affine *m, double tolera
         current = element == PATH_CLOSE ? start : curve.p[points];
     }
     return true;
+}
+
+bool path_flatten(const struct path *path, const struct affine *m, double tolerance,
+                  const struct path_sink *sink)
+{
+    return send_path(path, m, tolerance, false, sink);
+}
+
+bool path_flatten_evenly(const struct path *path, double threshold, const struct path_sink *sink)
+{
+    return send_path(path, NULL, threshold, true, sink);
 }
