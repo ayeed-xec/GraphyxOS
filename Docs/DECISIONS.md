@@ -10459,3 +10459,101 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-960 — QuartzCore: Objective-C classes over a C core, in one framework
+
+**Accepted.** `Frameworks/QuartzCore` builds `QuartzCore.framework`. The classes programs name
+(`CALayer`, `CAAnimation`, `CATransaction` and the rest of `Docs/spec/QuartzCore.md`, "Census") are
+Objective-C and thin. Values, timing, interpolation, the layer model, the commit format, the render
+tree and the drawing are C11 with no system header, no clock and no global state, as ADR-400 did for
+the window server. One table of properties (`properties.def`) makes the accessors, key-value coding,
+the encoder, the decoder and the render node.
+
+*Why.* The numbers that must match a Mac (a curve at a time, a matrix, a pixel) can then be tested
+with exact values on any host, where there is no objc4, and fuzzed. The render half can run in
+another process, which has no use for the program's objects.
+
+*Alternatives.* C++ for the core: the tree has no C++ of ours, every
+host suite and gate is built for C, and nothing here needs what C++ adds. All in Objective-C: nothing
+could be tested before the runtime runs, and the render server would carry a second object model.
+
+### ADR-961 — QuartzCore: a commit is bytes for a render server, drawn in the program at first
+
+**Accepted.** macOS sends layers to a render server in the window server's process
+(`Docs/spec/windowserver.md`, claim 4). GRAPHYX does that. A commit is a message of our own fixed
+layout (ADR-07), decoded as untrusted bytes, applied whole or not at all; pictures go as IOSurface
+ports, never in the message. Until the window server can host it (phase 6 of the spec), the same
+render core runs in the program as a local context and draws into the window's surface.
+
+*Why a server.* Animations go on while a program is busy or stopped. The server draws layers
+straight into the display's buffer, so a window costs no copy of its own each frame. Layers of one
+process can be shown in another's window, which Chromium needs. A program cannot make the server
+draw more than its share, because the server sees the tree and not a finished picture.
+
+*Why in the program first.* It needs no change to the window server's protocol, which another work
+package owns and is still building, and drawing a tree in the program is needed for good for
+`renderInContext:` and `CARenderer`. The bytes are the same in both, so phase 6 moves the decoder
+and does not rewrite it.
+
+*Trade-off.* Until phase 6 a stopped program's animations stop with it. That differs from a Mac and
+the spec says so.
+
+### ADR-962 — QuartzCore: the software backend is the reference, behind a list of draw commands
+
+**Accepted.** The render side turns a tree into a flat list of commands (fill, image, rounded
+rectangle, border, gradient, path coverage, shadow, group). A backend only executes the list. The
+first backend is in software, because QEMU gives no GPU today, and stays as the reference: a GPU
+backend must give the same picture within a tolerance that its ADR states. Pixels and blending are
+those of `ws_composite.h`, to the bit.
+
+*Alternatives.* A renderer that walks the tree and draws as it goes: every later backend would
+repeat the walk, the culling and the animation, and they would drift apart.
+
+### ADR-963 — QuartzCore: the render side animates from time; the program stamps the begin
+
+**Accepted.** An animation crosses in the commit as data. Each frame's values are computed on the
+render side from the frame's time by the same C functions that give the program its
+`presentationLayer`. An animation whose begin time is 0 gets the time of its commit from the
+program. So both sides agree without messages, and the program times `animationDidStop:` and
+completion blocks with its own clock.
+
+*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
+the frame's, the render side will report the begin once and this ADR is replaced.
+
+### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
+
+**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
+Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
+place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
+`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+
+*Why.* The standards are public and describe the same mathematics. A probe result then changes a
+value and its test, not a design.
+
+### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+
+**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
+CoreGraphics' headers are being written by another work package. Until its first pull request is
+in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
+documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
+header is then removed in the same change.
+
+### ADR-966 — QuartzCore: which layer classes, and when
+
+**Accepted.** In the order of the spec's phases: `CALayer` first; then shape, gradient, text,
+scroll, transform, replicator and tiled layers; then remote layers with the render server; then
+emitter and Metal layers. `CAOpenGLLayer` exists as a class and draws nothing: Apple has deprecated
+OpenGL and GRAPHYX plans none. `CAMetalLayer` exists and gives no drawable until there is Metal.
+Core Image filters are kept as values and not drawn.
+
+*Why.* The order follows what AppKit, the Dock and the menu bar need first, and what each class
+needs from others (CoreText, the render server, a GPU).
+
+### ADR-967 — QuartzCore: frames are drawn only when something changes, for the next refresh
+
+**Accepted.** A context draws when its tree changed or an animation runs, for the time of the next
+refresh, and hands the frame over before the window server's pacer composes. `CADisplayLink` is a
+state machine in C without a clock, fed with the window server's PRESENTED times. The goals for each
+step at 60 and 120 Hz are in the spec's "Performance"; CI holds counts of work, and times are
+printed by benchmarks beside the goals.
