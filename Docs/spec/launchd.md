@@ -9,10 +9,9 @@ namespace, and it starts, watches, stops and reaps every service.
 
 ## Status and sources
 
-- Sources of behaviour: Apple's published `launchd` source, tag
-  `launchd-842.92.1` (Apache-2.0, reference only, no code copied), its manual
-  pages `launchd(8)`, `launchd.plist(5)`, `launchctl(1)`, the public XPC and
-  `launch(3)`/`vproc(3)` documentation, and observed behaviour on a Mac.
+- Sources of behaviour: the manual pages `launchd(8)`, `launchd.plist(5)` and
+  `launchctl(1)`, the public XPC and `launch(3)`/`vproc(3)` documentation, and
+  observed behaviour on a Mac.
 - Anything about macOS runtime behaviour that the published sources and manual
   pages do not answer is `pending-probe` and names a check of
   `Tests/probes/launchd-probe.sh` (results come back from the user's Mac; see
@@ -1347,8 +1346,8 @@ core clock, never by wall-clock sleeps, so tests can advance a fake clock.
 
 ## Property list keys
 
-Every `launchd.plist(5)` key (from the manual page of launchd-842.92.1 plus
-macOS 26 additions in public documentation) is listed. "L1" means implemented
+Every `launchd.plist(5)` key (from the manual page plus macOS 26 additions in
+public documentation) is listed. "L1" means implemented
 in phase L1 with its tests; a later phase names when it ships; "no" states why
 not.
 
@@ -1487,7 +1486,8 @@ each allocation.
 
 ## Deliberate differences from macOS
 
-- The implementation is ours (ADR-250), not Apple's launchd-842.
+- The implementation is ours (ADR-250); Apple's old launchd source, launchd-842, is
+  not used and not read.
 - Private Apple subsystems (systemstats, sandbox, quarantine, responsibility,
   launch events, inetd compatibility, Bonjour sockets) are not present; keys
   for them are listed above with their reason.
