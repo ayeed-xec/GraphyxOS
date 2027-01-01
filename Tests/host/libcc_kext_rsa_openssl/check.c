@@ -17,6 +17,8 @@
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
 
+#include "keys.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -204,7 +206,7 @@ static int same_but_d(EVP_PKEY *key, ccrsa_full_ctx_t fk, ccrsa_full_ctx_t other
 static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
 {
     uint8_t *der = NULL;
-    uint8_t mine[4096];
+    uint8_t mine[8192];
     uint8_t m[MAX], e[MAX], d[MAX], p[MAX], q[MAX];
     uint8_t out[4][MAX];
     size_t len[4] = {MAX, MAX, MAX, MAX};
@@ -339,7 +341,7 @@ static void check_swapped_file(EVP_PKEY *key)
     BN_CTX *ctx = BN_CTX_new();
     RSA *rsa = RSA_new();
     uint8_t *der = NULL;
-    uint8_t mine[4096];
+    uint8_t mine[8192];
     uint8_t *want = NULL;
     int size;
     int normal = i2d_PrivateKey(key, &want);
@@ -564,7 +566,7 @@ static int refused(int status, size_t len, size_t room, const uint8_t *out)
             return 0;
         }
     }
-    return status == CCERR_INTEGRITY && len == room;
+    return status == CCERR_RSA_PADDING && len == room;
 }
 
 static void check_pkcs1_encryption(EVP_PKEY *key, ccrsa_full_ctx_t fk)
@@ -808,10 +810,47 @@ static void from_openssl(size_t bits, unsigned long exponent)
     BN_free(e);
 }
 
+/* A key of keys.h, from its primes on both sides. */
+static void from_primes(size_t i)
+{
+    BIGNUM *p = BN_bin2bn(long_keys[i].p, (int)long_keys[i].p_len, NULL);
+    BIGNUM *q = BN_bin2bn(long_keys[i].q, (int)long_keys[i].q_len, NULL);
+    BIGNUM *n = BN_new(), *e = BN_new(), *d = BN_new(), *lcm = BN_new(), *g = BN_new();
+    BIGNUM *dp = BN_new(), *dq = BN_new(), *qinv = BN_new();
+    BN_CTX *ctx = BN_CTX_new();
+    RSA *rsa = RSA_new();
+    EVP_PKEY *key = EVP_PKEY_new();
+    uint8_t *der = NULL;
+    int size;
+    ccrsa_full_ctx_t fk;
+
+    now_bits = long_keys[i].bits;
+    MUST(BN_set_word(e, long_keys[i].e) && BN_mul(n, p, q, ctx) &&
+         BN_num_bits(n) == (int)now_bits && BN_sub_word(p, 1) && BN_sub_word(q, 1) &&
+         BN_gcd(g, p, q, ctx) && BN_mul(lcm, p, q, ctx) && BN_div(lcm, NULL, lcm, g, ctx) &&
+         BN_mod_inverse(d, e, lcm, ctx) && BN_mod(dp, d, p, ctx) && BN_mod(dq, d, q, ctx) &&
+         BN_add_word(p, 1) && BN_add_word(q, 1) && BN_mod_inverse(qinv, q, p, ctx));
+    MUST(RSA_set0_key(rsa, n, e, d) && RSA_set0_factors(rsa, p, q) &&
+         RSA_set0_crt_params(rsa, dp, dq, qinv) && EVP_PKEY_assign_RSA(key, rsa));
+    size = i2d_PrivateKey(key, &der);
+    MUST(size > 0);
+    fk = import_full((size_t)size, der);
+    CHECK(fk != NULL);
+    if (fk != NULL) {
+        check_key(key, fk);
+        free(fk);
+    }
+    OPENSSL_free(der);
+    EVP_PKEY_free(key);
+    BN_free(lcm);
+    BN_free(g);
+    BN_CTX_free(ctx);
+}
+
 static void from_library(size_t bits, size_t e_len, const uint8_t *e, int all)
 {
     ccrsa_full_ctx_t fk = new_full((bits + 7) / 8);
-    uint8_t der[4096];
+    uint8_t der[8192];
     const uint8_t *in = der;
     size_t size;
     EVP_PKEY *key;
@@ -820,7 +859,7 @@ static void from_library(size_t bits, size_t e_len, const uint8_t *e, int all)
     now_bits = bits;
     CHECK(ccrsa_generate_fips186_key(bits, fk, e_len, e, rng, rng) == 0);
     CHECK(ccrsa_pubkeylength(ccrsa_ctx_public(fk)) == bits);
-    CHECK(cczp_bitlen(ccrsa_ctx_private_zp(fk)) == bits / 2 &&
+    CHECK(cczp_bitlen(ccrsa_ctx_private_zp(fk)) == bits - bits / 2 &&
           cczp_bitlen(ccrsa_ctx_private_zq(fk)) == bits / 2);
     size = ccrsa_export_priv_size(fk);
     MUST(size <= sizeof(der) && ccrsa_export_priv(fk, size, der) == 0);
@@ -846,9 +885,8 @@ static void check_generator_refusals(void)
     ccrsa_full_ctx_t fk = new_full(MAX);
 
     now_bits = 0;
-    CHECK(ccrsa_generate_fips186_key(1022, fk, 3, f4, rng, rng) != 0);
-    CHECK(ccrsa_generate_fips186_key(1025, fk, 3, f4, rng, rng) != 0);
-    CHECK(ccrsa_generate_fips186_key(4098, fk, 3, f4, rng, rng) != 0);
+    CHECK(ccrsa_generate_fips186_key(511, fk, 3, f4, rng, rng) != 0);
+    CHECK(ccrsa_generate_fips186_key(CCRSA_MAX_MODULUS_BITS + 1, fk, 3, f4, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 3, even, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 2, small, rng, rng) != 0);
     CHECK(ccrsa_generate_fips186_key(1024, fk, 33, wide, rng, rng) != 0);
@@ -881,8 +919,9 @@ int main(int argc, char **argv)
         const uint8_t *e;
         int all;
     } ours[] = {
-        {4096, 3, f4, 0}, {3072, 3, f4, 0},    {2048, 3, f4, 1},
-        {1026, 3, f4, 1}, {1090, 32, wide, 1}, {1024, 3, f4, 1},
+        {4096, 3, f4, 0},    {3072, 3, f4, 0}, {2048, 3, f4, 1},   {1026, 3, f4, 1},
+        {1090, 32, wide, 1}, {1024, 3, f4, 1}, {2047, 3, f4, 1},   {1025, 3, f4, 1},
+        {513, 3, f4, 1},     {512, 3, f4, 1},  {577, 32, wide, 1},
     };
     const int part = argc > 2 ? atoi(argv[1]) : 0;
     const int parts = argc > 2 ? atoi(argv[2]) : 1;
@@ -908,6 +947,11 @@ int main(int argc, char **argv)
     for (size_t j = 0; j < sizeof(ours) / sizeof(ours[0]); j++) {
         if (job++ % parts == part) {
             from_library(ours[j].bits, ours[j].e_len, ours[j].e, ours[j].all);
+        }
+    }
+    for (size_t j = 0; j < sizeof(long_keys) / sizeof(long_keys[0]); j++) {
+        if (job++ % parts == part) {
+            from_primes(j);
         }
     }
     if (job++ % parts == part) {

@@ -546,7 +546,13 @@ static int unpack(struct apfs_node *node, uint64_t offset, uint8_t *into, size_t
     return apfs_errno(error);
 }
 
-/* Brings pages of a compressed file into the cache. Those that are there stay as they are. */
+/* What the kernel put into pages through a mapping of its own is not a change of the file. */
+#define UNPACKED (UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_WRITTEN_BY_KERNEL | UPL_COMMIT_FREE_ON_EMPTY)
+
+/*
+ * Brings pages of a compressed file into the cache. Those that are there stay as they are, but are
+ * committed with the others: on arm64 a page counts as modified once it is mapped for writing.
+ */
 static int unpack_pages(vnode_t vp, off_t offset, int length)
 {
     struct apfs_node *node = apfs_node_of(vp);
@@ -577,31 +583,19 @@ static int unpack_pages(vnode_t vp, off_t offset, int length)
             break;
     }
     ubc_upl_unmap(upl);
-    if (error != 0) {
-        /* The pages that were valid keep their contents; the others are given up. */
-        for (int at = 0; at < length; at += PAGE_SIZE) {
-            const int valid = upl_valid_page(pages, at / PAGE_SIZE);
-
-            ubc_upl_abort_range(upl, (upl_offset_t)at, PAGE_SIZE,
-                                UPL_ABORT_FREE_ON_EMPTY | (valid ? 0 : UPL_ABORT_ERROR));
-        }
-        return error;
+    if (error == 0) {
+        ubc_upl_commit_range(upl, 0, (upl_size_t)length, UNPACKED | UPL_COMMIT_SPECULATE);
+        return 0;
     }
-    for (int from = 0, to; from < length; from = to) {
-        const int valid = upl_valid_page(pages, from / PAGE_SIZE);
-
-        for (to = from + PAGE_SIZE; to < length; to += PAGE_SIZE) {
-            if (upl_valid_page(pages, to / PAGE_SIZE) != valid)
-                break;
-        }
-        if (valid)
-            ubc_upl_abort_range(upl, (upl_offset_t)from, (upl_size_t)(to - from),
-                                UPL_ABORT_FREE_ON_EMPTY);
+    /* The pages that were valid keep their contents; the others are given up. */
+    for (int at = 0; at < length; at += PAGE_SIZE) {
+        if (upl_valid_page(pages, at / PAGE_SIZE))
+            ubc_upl_commit_range(upl, (upl_offset_t)at, PAGE_SIZE, UNPACKED);
         else
-            ubc_upl_commit_range(upl, (upl_offset_t)from, (upl_size_t)(to - from),
-                                 UPL_COMMIT_FREE_ON_EMPTY | UPL_COMMIT_SPECULATE);
+            ubc_upl_abort_range(upl, (upl_offset_t)at, PAGE_SIZE,
+                                UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
     }
-    return 0;
+    return error;
 }
 
 static int read_compressed(vnode_t vp, uio_t uio)
@@ -676,8 +670,7 @@ static int apfs_vnop_pagein(struct vnop_pagein_args *ap)
                                 (upl_size_t)(ap->a_size - length),
                                 UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
         if (error == 0)
-            ubc_upl_commit_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length,
-                                 UPL_COMMIT_CLEAR_DIRTY | UPL_COMMIT_FREE_ON_EMPTY);
+            ubc_upl_commit_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length, UNPACKED);
         else
             ubc_upl_abort_range(ap->a_pl, ap->a_pl_offset, (upl_size_t)length,
                                 UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
@@ -861,7 +854,11 @@ int (**apfs_fifoop_p)(void *);
 
 #define OP(name, function) &vnop_##name##_desc, (vnop_t)(void *)(function)
 
-/* What is not here is refused; a read-only mount turns the writers away before that. */
+/*
+ * What is not here is refused; a read-only mount turns the writers away before that. A page-out has
+ * to be here all the same: xnu asks for one when a page only looks modified, as on arm64 after
+ * a read around it from a ramdisk, and whoever refuses has to give the pages back.
+ */
 static const struct vnodeopv_entry_desc vnodeop_entries[] = {
     {&vnop_default_desc, (vnop_t)(void *)vn_default_error},
     {OP(lookup, apfs_vnop_lookup)},
@@ -881,6 +878,7 @@ static const struct vnodeopv_entry_desc vnodeop_entries[] = {
     {OP(strategy, apfs_vnop_strategy)},
     {OP(pathconf, apfs_vnop_pathconf)},
     {OP(pagein, apfs_vnop_pagein)},
+    {OP(pageout, err_pageout)},
     {OP(blktooff, apfs_vnop_blktooff)},
     {OP(offtoblk, apfs_vnop_offtoblk)},
     {OP(blockmap, apfs_vnop_blockmap)},
@@ -905,6 +903,7 @@ static const struct vnodeopv_entry_desc specop_entries[] = {
     {OP(inactive, apfs_vnop_nothing)},
     {OP(reclaim, apfs_vnop_reclaim)},
     {OP(strategy, spec_strategy)},
+    {OP(pageout, err_pageout)},
     {OP(pathconf, spec_pathconf)},
     {OP(blktooff, apfs_vnop_blktooff)},
     {OP(offtoblk, apfs_vnop_offtoblk)},
@@ -928,6 +927,7 @@ static const struct vnodeopv_entry_desc fifoop_entries[] = {
     {OP(fsync, apfs_vnop_nothing)},
     {OP(inactive, apfs_vnop_nothing)},
     {OP(reclaim, apfs_vnop_reclaim)},
+    {OP(pageout, err_pageout)},
     {OP(pathconf, fifo_pathconf)},
     {OP(blktooff, apfs_vnop_blktooff)},
     {OP(offtoblk, apfs_vnop_offtoblk)},

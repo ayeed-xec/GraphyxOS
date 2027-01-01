@@ -8,7 +8,8 @@
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
 #      and version 150.0.0 (current and compatibility);
-#   2. loads exactly libicucore, libobjc and libSystem.B, whose members come with it;
+#   2. links libicucore and libSystem.B, re-exports libobjc and links Foundation upward,
+#      and nothing else;
 #   3. links completely: a staged sysroot dylib exports every undefined symbol;
 #   4. exports exactly the symbols in Docs/spec/CoreFoundation-exports.md;
 #   5. exports a core set of the public API;
@@ -57,18 +58,31 @@ identity() {
         grep -q 'compatibility version 150.0.0' <<<"$dylib_id"
 }
 
+# loads <dylib>: what it links and how, as dyld_info reports on macOS (ADR-327) for the
+# libraries that GRAPHYX has.
 loads() {
-    local headers load count
+    local headers links want word value kind=""
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
-    count=$(grep -c 'cmd LC_LOAD_DYLIB' <<<"$headers" || true)
-    if [ "$count" -ne 3 ]; then
-        echo "LC_LOAD_DYLIB count: $count"
-        return 1
-    fi
-    load=$(grep -A3 'cmd LC_LOAD_DYLIB' <<<"$headers") || return 1
-    grep -q 'name /usr/lib/libicucore.A.dylib ' <<<"$load" &&
-        grep -q 'name /usr/lib/libobjc.A.dylib ' <<<"$load" &&
-        grep -q 'name /usr/lib/libSystem.B.dylib ' <<<"$load"
+    links=$(
+        while read -r word value _; do
+            case $word in
+            cmd) kind=$value ;;
+            name)
+                case $kind in
+                LC_LOAD_*DYLIB | LC_REEXPORT_DYLIB | LC_LAZY_LOAD_DYLIB) echo "$kind $value" ;;
+                esac
+                ;;
+            esac
+        done <<<"$headers" | LC_ALL=C sort
+    )
+    want=$(cat <<'EOF'
+LC_LOAD_DYLIB /usr/lib/libSystem.B.dylib
+LC_LOAD_DYLIB /usr/lib/libicucore.A.dylib
+LC_LOAD_UPWARD_DYLIB /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+LC_REEXPORT_DYLIB /usr/lib/libobjc.A.dylib
+EOF
+    )
+    diff <(printf '%s\n' "$want") <(printf '%s\n' "$links")
 }
 
 links_completely() {
@@ -224,7 +238,7 @@ for arch in x86_64 arm64; do
     fi
     dylib=$out/$arch-graphyx/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
     check "$arch: identity" identity "$dylib"
-    check "$arch: loads only libicucore, libobjc and libSystem.B" loads "$dylib"
+    check "$arch: loads what it should, and how" loads "$dylib"
     check "$arch: links completely" links_completely "$dylib" "$out/$arch-graphyx"
     check "$arch: exports match Docs/spec/CoreFoundation-exports.md" export_list "$arch" "$dylib"
     check "$arch: core exports" core_exports "$dylib"

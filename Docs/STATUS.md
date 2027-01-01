@@ -449,6 +449,10 @@ What exists, and whether it is a real implementation:
   past it yet. `Boot/run-xnu.sh`
   defaults to Skylake-Client for that reason;
   `--cpu Penryn` boots stock `tsc_init` with a time base at the wrong rate.
+- **BUG-36** Closed (ADR-680): the XOR of CTR mode and that of GCM in `Kernel/libcc_kext` used SSE2
+  in the kernel without saving it, so on x86_64 a program's ymm0 and ymm1 had other values after a
+  `sendto` through IPsec with AES-GCM. `Tests/images/userland/vectors.c` fails on the kernel before
+  the change; `Tests/boot/smoke-userland.sh` runs it on both architectures.
 
 ## Gaps by subsystem
 

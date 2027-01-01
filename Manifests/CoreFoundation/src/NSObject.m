@@ -165,11 +165,10 @@ __attribute__((noreturn)) static void unrecognized(id self, SEL selector)
 @end
 
 /*
- * Bridged classes take Foundation's public class as superclass at startup (ADR-314):
- * __NSCFString becomes an NSString and __NSCFNumber an NSNumber when Foundation is
- * linked. They are compiled with NSObject (libobjc) as superclass so they exist and
- * work in a CoreFoundation-only process, where Foundation's classes are absent; each
- * implements its own reference counting, equality, hashing and description.
+ * The superclasses of the string and number classes are Foundation's, which CoreFoundation links
+ * upward (ADR-327). Foundation's initializers run after CoreFoundation's, and an object can be made
+ * and used before them, so nothing that these classes inherit may need one. Each class has its own
+ * reference counting, equality, hash and description.
  */
 #define CF_NSCF_LIFECYCLE(classTypeID)                                                             \
     -(id)retain                                                                                    \
@@ -265,7 +264,8 @@ static void checkRange(id self, SEL selector, NSRange range, NSUInteger length)
 }
 
 __attribute__((visibility("hidden")))
-@interface __NSCFString : NSObject
+/* An NSMutableString object is one of these too (measured). */
+@interface __NSCFString : NSMutableString
 @end
 
 @implementation __NSCFString
@@ -409,7 +409,7 @@ CF_NSCF_LIFECYCLE(CFStringGetTypeID())
 }
 @end
 
-@interface NSTaggedPointerString : NSObject
+@interface NSTaggedPointerString : NSString
 @end
 
 @implementation NSTaggedPointerString
@@ -845,7 +845,7 @@ static Boolean equalNumbers(CFTypeRef number, CFTypeRef other)
 }
 
 __attribute__((visibility("hidden")))
-@interface __NSCFNumber : NSObject
+@interface __NSCFNumber : NSNumber
 @end
 
 /*
@@ -1081,39 +1081,11 @@ void _CFAutoreleasePoolPop(uintptr_t pool)
 CF_PRIVATE void __CFInitializeBlocks(void);
 CF_PRIVATE void __CFInitializeExceptions(void);
 
-static void _CFAttachFoundationSuperclass(const char *className, Class superclass)
-{
-    Class const cls = objc_lookUpClass(className);
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if (cls != Nil)
-        class_setSuperclass(cls, superclass);
-#pragma clang diagnostic pop
-}
-
 /* CFCollections.m: what a `for (object in collection)` does when the collection changed. */
 CF_PRIVATE __attribute__((noreturn)) void __CFRaiseMutated(id collection);
 
 CF_PRIVATE void __CFInitializeObjC(void)
 {
-    Class const stringClass = objc_lookUpClass("NSString");
-    Class const mutableStringClass = objc_lookUpClass("NSMutableString");
-    Class const numberClass = objc_lookUpClass("NSNumber");
-    Class const errorClass = objc_lookUpClass("NSError");
-    /* On macOS an NSMutableString object is an __NSCFString (probe result
-       `cluster kind=nsmutablestring class=__NSCFString`), and the mutable methods
-       (appendString:, setString:) live on NSMutableString and call the
-       replaceCharactersInRange:withString: that __NSCFString implements. */
-    Class const cfStringSuperclass = mutableStringClass != Nil ? mutableStringClass : stringClass;
-    if (cfStringSuperclass != Nil)
-        _CFAttachFoundationSuperclass("__NSCFString", cfStringSuperclass);
-    if (stringClass != Nil)
-        _CFAttachFoundationSuperclass("NSTaggedPointerString", stringClass);
-    if (numberClass != Nil)
-        _CFAttachFoundationSuperclass("__NSCFNumber", numberClass);
-    if (errorClass != Nil)
-        _CFAttachFoundationSuperclass("__NSCFError", errorClass);
-
     uintptr_t const base = (uintptr_t)[__NSCFType class];
 
     for (CFTypeID type = 1; type < __CFRuntimeClassTableSize; type++)
