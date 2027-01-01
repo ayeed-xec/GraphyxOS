@@ -204,7 +204,62 @@ static int check_superblock(const struct apfs_writer *w)
     return APFS_ERR_OK;
 }
 
-static int read_map_entry(struct apfs_writer *w, const uint8_t *p)
+/* Sorts object ids. */
+static void sift(uint64_t *id, uint32_t at, uint32_t n)
+{
+    for (;;) {
+        uint32_t most = at;
+        const uint32_t left = 2u * at + 1u;
+        uint64_t t;
+
+        if (left < n && id[left] > id[most])
+            most = left;
+        if (left + 1u < n && id[left + 1u] > id[most])
+            most = left + 1u;
+        if (most == at)
+            return;
+        t = id[at];
+        id[at] = id[most];
+        id[most] = t;
+        at = most;
+    }
+}
+
+/* No object is in the map twice. The list keeps its order; a copy of the ids is sorted, so that
+ * a long map costs its length and not the square of it. */
+static int distinct(const struct apfs_writer *w)
+{
+    const uint32_t n = w->objs.n;
+    uint64_t *id;
+    uint32_t i;
+    int rc = APFS_ERR_OK;
+
+    if (n < 2)
+        return APFS_ERR_OK;
+    id = w->host->alloc((size_t)n * sizeof(*id));
+    if (id == NULL)
+        return APFS_ERR_NOMEM;
+    for (i = 0; i < n; i++)
+        id[i] = w->objs.e[i].oid;
+    for (i = n / 2u; i-- > 0;)
+        sift(id, i, n);
+    for (i = n; i-- > 1;) {
+        const uint64_t t = id[0];
+
+        id[0] = id[i];
+        id[i] = t;
+        sift(id, 0, i);
+    }
+    for (i = 1; i < n && rc == APFS_ERR_OK; i++) {
+        if (id[i] == id[i - 1u])
+            rc = APFS_ERR_CORRUPT;
+    }
+    w->host->free(id, (size_t)n * sizeof(*id));
+    return rc;
+}
+
+/* `blocks` counts what the objects take: together they are in the data area, and no more. */
+static int read_map_entry(struct apfs_writer *w, const uint8_t *p, uint32_t *blocks)
 {
     const struct apfs_nx *nx = &w->nx;
     struct cp_entry e;
@@ -218,10 +273,11 @@ static int read_map_entry(struct apfs_writer *w, const uint8_t *p)
     if ((e.type & APFS_OBJ_STORAGETYPE_MASK) != APFS_OBJ_EPHEMERAL)
         return APFS_ERR_UNSUPPORTED;
     if (e.size == 0 || e.size % w->bs != 0 || e.size > MAX_OBJECT_BYTES || e.oid == 0 ||
-        cp_find(&w->objs, e.oid) != NULL || e.paddr < nx->xp_data_base ||
-        e.paddr - nx->xp_data_base >= nx->xp_data_blocks ||
-        e.size / w->bs > nx->xp_data_blocks - (e.paddr - nx->xp_data_base))
+        e.paddr < nx->xp_data_base || e.paddr - nx->xp_data_base >= nx->xp_data_blocks ||
+        e.size / w->bs > nx->xp_data_blocks - (e.paddr - nx->xp_data_base) ||
+        e.size / w->bs > nx->xp_data_blocks - *blocks)
         return APFS_ERR_CORRUPT;
+    *blocks += e.size / w->bs;
     return cp_push(w->host, &w->objs, &e);
 }
 
@@ -230,6 +286,7 @@ static int read_map(struct apfs_writer *w)
     const struct apfs_nx *nx = &w->nx;
     const uint32_t most = (w->bs - (uint32_t)MAP_ENTRIES) / (uint32_t)MAP_ENTRY_SIZE;
     uint8_t *buf = w->host->alloc(w->bs);
+    uint32_t blocks = 0;
     uint32_t k;
     uint32_t j;
     int rc = APFS_ERR_OK;
@@ -255,10 +312,10 @@ static int read_map(struct apfs_writer *w)
             break;
         }
         for (j = 0; j < count && rc == APFS_ERR_OK; j++)
-            rc = read_map_entry(w, buf + MAP_ENTRIES + (size_t)j * MAP_ENTRY_SIZE);
+            rc = read_map_entry(w, buf + MAP_ENTRIES + (size_t)j * MAP_ENTRY_SIZE, &blocks);
     }
     w->host->free(buf, w->bs);
-    return rc;
+    return rc == APFS_ERR_OK ? distinct(w) : rc;
 }
 
 /* The data ring blocks that the next checkpoint may use: from nx_xp_data_next up to the first
