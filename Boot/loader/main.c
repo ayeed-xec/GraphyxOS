@@ -559,13 +559,15 @@ static int tree_nvram_flash(struct device_tree *dt, int chosen, const struct arm
         for (uint32_t i = 0; i < NVRAM_STORE_HEADER; i++)
             headers[bank][i] = banks[(uint64_t)bank * NVRAM_BANK_SIZE + i];
     nvram_choose(headers, &store);
-    nvram_image(&store, banks + (uint64_t)store.current_bank * NVRAM_BANK_SIZE, image);
+    const uint32_t end =
+        nvram_image(&store, banks + (uint64_t)store.current_bank * NVRAM_BANK_SIZE, image);
     serial_field("LOADER nvram banks=", p->nvram);
-    serial_puts(store.fresh ? " store=fresh\n" : " store=bank");
-    if (!store.fresh) {
+    serial_puts(store.fresh ? " store=fresh" : " store=bank");
+    if (!store.fresh)
         serial_hex16(store.current_bank);
-        serial_puts("\n");
-    }
+    if (end != NVRAM_BANK_SIZE)
+        serial_field(" cut=", end);
+    serial_puts("\n");
     return adt_nvram(dt, chosen, store.current_bank, image);
 }
 
@@ -1073,10 +1075,44 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
         serial_puts("\n");
         return -1;
     }
+    // Read before the firmware moves its pointers; the table itself stays
+    // where it is.
+    const struct efi_memory_attributes_table *attributes = runtime_attributes(
+        (const struct efi_configuration_table *)(uintptr_t)cfg_physical, (efi_uintn)cfg_count);
     efi_status status = apply_virtual_address_map(rt, map);
     if (status != EFI_SUCCESS) {
         boot_fail("set-virtual-address-map", status);
         return -1;
+    }
+    // The kernel maps runtime code so that it cannot be written: give it the
+    // firmware's code and data apart, or no runtime services (runtime.h).
+    uint64_t code_pages = 0, data_pages = 0;
+    // What the firmware says of its runtime pages, for the log: the split
+    // below goes by it.
+    const struct efi_memory_descriptor *entry;
+    for (uint32_t i = 0; i < 64 && (entry = runtime_attributes_entry(attributes, i)) != 0; i++) {
+        serial_puts("LOADER mat type=");
+        serial_hex16(entry->type);
+        serial_field(" start=", entry->physical_start);
+        serial_field(" pages=", entry->number_of_pages);
+        serial_field(" attr=", entry->attribute);
+        serial_puts("\n");
+    }
+    enum runtime_split_result split = runtime_split(map, attributes, &code_pages, &data_pages);
+    if (split == RUNTIME_SPLIT_OK) {
+        serial_puts("LOADER rt-split entries=");
+        serial_hex16(attributes->number_of_entries);
+        serial_field(" code-pages=", code_pages);
+        serial_field(" data-pages=", data_pages);
+        serial_puts("\n");
+    }
+    else {
+        serial_puts("LOADER WARN runtime services withheld: the firmware does not say which "
+                    "pages of its runtime code are written, reason=");
+        serial_hex16((uint32_t)split);
+        serial_puts("\n");
+        runtime_withhold(gST);
+        runtime_table = 0;
     }
     // R1 (Docs/design/w2d/design-platform-kexts.md 9): XNU counts the MADT
     // processors before efi_init maps the runtime regions, reading the system
