@@ -7,3 +7,8 @@
 0002-a-count-goes-down-by-an-unsigned-one.patch
 0003-hub-client-without-the-ehci-driver.patch
 0004-acpi-only-where-it-is-asked.patch
+0005-root-hub-descriptors-say-which-hub.patch
+0006-the-registry-names-no-address.patch
+0007-root-hub-answers-keep-to-the-length.patch
+0008-link-the-private-kernel-interface.patch
+0009-three-functions-that-were-not-published.patch

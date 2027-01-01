@@ -1676,6 +1676,14 @@ static void test_root_hubs(void)
     CHECK(xhci_hub_port_status(false, XHCI_PORT_CHANGES) == 0x1b0000);
     CHECK(xhci_hub_port_status(true, XHCI_PORT_CHANGES) == 0xb90000);
     CHECK(xhci_hub_port_status(false, 0) == 0 && xhci_hub_port_status(true, 0) == 0);
+    /* A change is shown or it is unseen, never both and never neither. */
+    for (uint32_t bit = 17; bit <= 23; bit++) {
+        for (uint32_t super = 0; super < 2; super++) {
+            bool unseen = xhci_hub_port_unseen(super, 1u << bit) == 1u << bit;
+            CHECK((xhci_hub_port_status(super, 1u << bit) == 0) == unseen);
+        }
+    }
+    CHECK(xhci_hub_port_unseen(false, ~XHCI_PORT_CHANGES) == 0);
     /* Every change that is shown can be given back, and nothing but changes ever is. */
     uint32_t all = 0;
     for (uint32_t feature = 0; feature < 64; feature++) {

@@ -22,6 +22,8 @@ uint32_t xhci_hub_capabilities(uint8_t out[XHCI_HUB_DESCRIPTOR_BYTES]);
 
 /* wPortStatus, and above it wPortChange, from the port's register. */
 uint32_t xhci_hub_port_status(bool super, uint32_t portsc);
+/* The change bits of the register that xhci_hub_port_status has no place for. */
+uint32_t xhci_hub_port_unseen(bool super, uint32_t portsc);
 /* The change bits of the register that a CLEAR_FEATURE of `feature` gives back, or 0. */
 uint32_t xhci_hub_port_change(uint32_t feature);
 

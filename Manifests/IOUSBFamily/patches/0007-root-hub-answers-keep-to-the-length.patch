@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a root hub answers a request in the memory of who asks, with as many bytes as the answer has. A
+#      device on the bus stops at the length that was asked for, and so does this one now.
+--- a/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
++++ b/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
+@@ -248,7 +248,21 @@
+ 	
+ 	if (!me)
+ 		return kIOReturnNotResponding;
+-	return me->DeviceRequestWorker((IOUSBDevRequest*)arg0, (uintptr_t)arg1, (uintptr_t)arg2, (IOUSBCompletion*)arg3);
++	IOUSBDevRequest *request = (IOUSBDevRequest*)arg0;
++	UInt8 answer[64];			// every answer of a fixed size fits; the others look at the length themselves
++	void *data = request ? request->pData : NULL;
++	UInt16 length = request ? request->wLength : 0;
++	if (data == NULL || length >= sizeof(answer) || ((request->bmRequestType >> kUSBRqDirnShift) & kUSBRqDirnMask) != kUSBIn)
++		return me->DeviceRequestWorker(request, (uintptr_t)arg1, (uintptr_t)arg2, (IOUSBCompletion*)arg3);
++	bzero(answer, sizeof(answer));
++	request->pData = answer;
++	IOReturn err = me->DeviceRequestWorker(request, (uintptr_t)arg1, (uintptr_t)arg2, (IOUSBCompletion*)arg3);
++	request->pData = data;
++	if (request->wLenDone > length)
++		request->wLenDone = length;
++	if (err == kIOReturnSuccess)
++		bcopy(answer, data, request->wLenDone);
++	return err;
+ }
+ 
+ 

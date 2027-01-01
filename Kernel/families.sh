@@ -227,7 +227,8 @@ done
 # The USB family and the drivers above it. Their property lists take the versions from the
 # file that Xcode would include first.
 for name in IOUSBFamily "${usb_drivers[@]}"; do
-    clang -E -P -undef -traditional-cpp -x c -include "$usb/IOUSBFamilyInfoPlist.pch" \
+    clang -E -P -undef -traditional-cpp -x c -imacros "$usb/IOUSBFamilyInfoPlist.pch" \
+        -DIOUSBLIB_PATH=IOUSBFamily.kext/Contents/PlugIns/IOUSBLib.bundle \
         "$usb/$name/$name.plist" -o "$out/src/$name.plist"
     FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$usb/$name/Classes" \
         --include-first "$usb/$name/Headers" --include-first "$usb/IOUSBFamily/Headers" \

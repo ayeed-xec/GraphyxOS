@@ -136,6 +136,13 @@ uint32_t xhci_hub_port_status(bool super, uint32_t portsc)
     return status | change << 16;
 }
 
+uint32_t xhci_hub_port_unseen(bool super, uint32_t portsc)
+{
+    return portsc & (XHCI_PORT_LINK_CHANGE |
+                     (super ? XHCI_PORT_ENABLE_CHANGE
+                            : XHCI_PORT_WARM_RESET_CHANGE | XHCI_PORT_CONFIG_CHANGE));
+}
+
 uint32_t xhci_hub_port_change(uint32_t feature)
 {
     switch (feature) {
