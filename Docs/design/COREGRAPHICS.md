@@ -223,10 +223,10 @@ rounded down.
 
 A stroke at most one pixel wide, which most lines of an interface are, goes another way
 (`src/raster/thin.c`): each line is a parallelogram one pixel wide, evaluated a column or a row at
-a time, without the stroker. Sixteen pieces are computed together in loops that the compiler
-vectorises, and each line is cut once for a band of 64 rows, whose buffer has a margin that takes
-what a line writes beyond it, so no pixel is tested. That is macOS's own rule as far as it is measured (claim 65 of the
-spec).
+a time, without the stroker. That is macOS's own rule as far as it is measured (claim 65 of the
+spec). Sixteen pieces are computed together in loops that the compiler vectorises. Each line is cut
+once for a band of 64 rows, whose buffer has a margin that takes what a line writes beyond it, so
+no single pixel needs a bounds test.
 
 ### Clip
 
