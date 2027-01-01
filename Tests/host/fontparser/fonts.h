@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define TESTFONT_BYTES_ONLY 1
 #include "testfont.h"
 
 struct buffer {

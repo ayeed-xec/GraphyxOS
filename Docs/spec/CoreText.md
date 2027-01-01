@@ -33,8 +33,10 @@ in as `CFAttributedString`; drawing goes out through a `CGContext`.
 both are plain CF objects, `__NSCFType`, as are all others but two:
 `CTFontCollection` is an `NSCTFontCollection` and `CTRubyAnnotation` an
 `NSCTRubyAnnotation` (measured, `coretext/library:class`). What they are once
-AppKit is loaded is not measured; AppKit's design needs that answer before
-`NSFont` is written.
+AppKit is loaded is not measured. `NSFont` and the other text classes are in
+`UIFoundation`'s image on macOS 26.3 (measured by the AppKit work), so that
+framework needs the answer, and agrees with this one on which side registers
+the bridge.
 
 A program that uses CoreText has these font libraries loaded (measured,
 `coretext/library:image`): `FontServices.framework` and, in its directory,
@@ -97,7 +99,7 @@ coordinating session.
 | CoreText | Glyph lookup policy, shaping, bidi, breaking, layout, every `CT...` object, descriptors and matching, the font registry, the cascade, shaping and layout caches, colour glyph composition, the fonts we ship and the name map |
 | CoreFoundation | `CFAttributedString`, `CFString`, `CFCharacterSet`, run loop and notification centres |
 | libicucore | Unicode properties, bidi (`ubidi`), break iterators (`ubrk`), script codes (`uscript`), locale matching |
-| AppKit | `NSFont`, `NSFontDescriptor`, `NSAttributedString` drawing, `NSLayoutManager`, TextKit |
+| UIFoundation (the AppKit work) | `NSFont`, `NSFontDescriptor`, `NSParagraphStyle`, `NSAttributedString` drawing, `NSLayoutManager`, TextKit |
 
 Rules of the boundary:
 

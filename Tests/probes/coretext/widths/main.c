@@ -16,6 +16,11 @@
 
 #include "../../probe.h"
 
+// run.sh links no framework for a main.c probe, so the object file names what it needs.
+__asm__(".linker_option \"-framework\", \"CoreText\"");
+__asm__(".linker_option \"-framework\", \"CoreGraphics\"");
+__asm__(".linker_option \"-framework\", \"CoreFoundation\"");
+
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 struct range {

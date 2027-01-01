@@ -10514,7 +10514,7 @@ with a font that shows the need.
 
 ### ADR-933 — Shaping is HarfBuzz, vendored, behind our own interface
 
-**Proposed (2027-01-01).**
+**Accepted (2027-01-01)** by the user.
 
 *Context.* Shaping needs an engine for `GSUB` and `GPOS`, rules for each complex script, and an AAT
 engine for `morx` and `kerx`. The choice is to write them or to take HarfBuzz.
@@ -10578,7 +10578,7 @@ for the same strings, so breaks agree between `CFString` and CoreText.
 
 ### ADR-936 — The fonts we ship are openly licensed; only the system font takes its widths from a Mac
 
-**Proposed (2027-01-01); the widths rule accepted** by the user the same day. Applies ADR-16.
+**Accepted (2027-01-01)** by the user, the widths rule too. Applies ADR-16.
 
 *Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
 VENDORS entry and its licence file, unmodified but for the system font (ADR-946). Candidates: Inter for the system font, Liberation
@@ -10601,7 +10601,7 @@ that case. `Docs/spec/CoreText.md` says so in plain words.
 
 ### ADR-937 — A font reached by an Apple name answers to that name
 
-**Proposed (2027-01-01).**
+**Accepted (2027-01-01)** by the user.
 
 *Decision.* A property list maps the PostScript, family and display names that programs ask for to
 faces of ours. A font found through it reports the asked name from the name calls and descriptor
