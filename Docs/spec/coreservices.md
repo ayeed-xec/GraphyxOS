@@ -142,7 +142,7 @@ a boot). Facts that shape the design:
 | 4096 events are held at most (`DEFAULT_MAX_KFS_EVENTS`); then all readers are told that events were dropped | the reader thread does nothing but read |
 | A reader without the entitlement `com.apple.private.vfs.fsevents-watcher` loses its whole queue when it is 3/4 full, and gets no events of some directories | `fseventsd` is signed with it |
 | Events are made in the VFS layer, for every file system | APFS and tmpfs need nothing for them |
-| For a file with several names the kernel asks the file system for the other names (`APFSIOC_NEXT_LINK`) | our APFS does not answer it, so an event names one link only. Gap, to be closed in APFS |
+| For a file with several names the kernel asks the file system for the other names (`APFSIOC_NEXT_LINK`) | known gap of C1: our APFS does not answer it, so an event names only one of the names, see [Open points](#open-points) |
 
 **fseventsd** is a launchd service of the system domain, started on demand by its Mach service. Three
 parts, each with a fixed amount of memory:
@@ -431,4 +431,7 @@ All three were accepted on 2027-01-01.
   user's Trash, the second needs another program to answer.
 - The two additions to launchd for the end of an application.
 - All measured values are from 26.3; R480 is to run on the Mac as it is then, and says which version it was.
-- Hard links on APFS (`APFSIOC_NEXT_LINK`): on the list of the APFS work.
+- Hard links on APFS (`APFSIOC_NEXT_LINK`), a known gap of C1. An event for a file with several names gives one of
+  them, and every name has the same link id, the inode's. A program that watches the folder of another name is
+  not told. The call needs an id for each link; which ids macOS gives, and in what order, probe R28
+  (`syscall/links`) asks. The APFS work builds it from the answer.
