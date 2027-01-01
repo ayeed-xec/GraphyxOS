@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The lines in which our CoreGraphics is not as macOS 26.3: <probe> <check> <lines> <kind>
+# <pattern>, as compare.c explains. An entry without a comment of its own has the one above it.
+
+# ---- geometry ----
+
+# Strings in the place of numbers end a program on the Mac; ours returns false. Claim 25.
+geometry dictionary 8 other case=*-strings*
+# The sign of a zero, on the Mac's x86_64 only: its arm64 lines have ours.
+geometry rect-get 1 digits:0 case=neg-zero *
+geometry rect-integral 1 digits:0 case=neg-zero *
+geometry rect-standardize 1 digits:0 case=neg-zero *
+# Last digits. Both come from sines and cosines of the C library.
+geometry transform-decompose 7 digits:1e-14 *
+geometry transform-make 2 digits:1e-15 *1e20*
+
+# ---- color ----
+
+# Spaces of phase 6.
+color color 5 later case=generic-*
+color space-made 24 later *
+color space 24 later *
+color space-flags 24 later *
+# ICC data, phase 6.
+color space-icc 36 later *
+color match 26 later *-ITUR_*
+color match 13 later *-ROMMRGB-*
+color match 13 later *-AdobeRGB1998-*
+color match 14 later *-DeviceCMYK-*
+color match 18 later *DeviceCMYK-*
+color match 14 later *-GenericCMYK-*
+color match 13 later case=GenericRGB-*
+color match 13 later *-GenericXYZ-*
+color match 13 later *-GenericLab-*
+# macOS converts in single precision and ours in double, from the published numbers.
+color match 146 digits:1e-6 *
+color ramp 108 digits:1e-6 *
+
+# ---- bitmap ----
+
+# 16-bit and float contexts, and 16 bits a pixel: phase 5.
+bitmap format 84 later *
+bitmap format-count 8 later *
+bitmap pixel-formats 14 later *
+bitmap row 172 later *
+bitmap row-given 4 later case=rgba16-*
+# The text matrix, phase 7.
+bitmap defaults 1 later case=text-matrix *
+# A side of 2^30: ours ends at 2^20, which the rasteriser reaches. Claim 53.
+bitmap size 2 other case=w1-h2to30 *
+
+# ---- blend ----
+
+# One step under Rosetta; the arm64 lines are ours. Claim 71.
+blend copy-clear 8 bytes:1 case=normal-*
+# The Mac's conversion from grey to Display P3 rounds red down here.
+blend space 1 bytes:1 case=display-p3-8-white50-over-black *
+blend space 10 later case=*-float-*
+# Float and 16-bit contexts, phase 5.
+blend deep 149 later *
+# The other 26 blend modes, phase 4.
+blend mode 799 later *
+blend mode-gray 46 later *
+
+# ---- data ----
+
+# Ours copies a mutable CFData when the provider is made. Claim 77.
+data cfdata 1 other case=mutable-earlier-copy-after-byte-change *
+# PDF contexts, phase 8.
+data consumer 6 later case=pdf*
+# Drawing an image, phase 5.
+data direct 55 later case=*-image *
+data sequential 5 later case=image *
+data with-data 2 later case=image *
+
+# ---- image ----
+
+# Drawing an image, phase 5.
+image alpha 24 later *
+image colorspace 10 later *
+image copy 2 later *
+image crop 16 later *
+image decode 5 later *
+image draw-exact 22 later *
+image edge 10 later *
+image mask 9 later *
+image rotate 20 later *
+image scale-down 37 later *
+image subpixel 35 later *
+image tiled 24 later *
+
+# ---- fill ----
+
+# One step in 62 bytes: the exact place where macOS cuts curves and rounds sloped edges is not
+# known. ADR-894.
+fill circle 4 bytes:1 *
+fill diagonal 4 bytes:1 case=fractional-*
+fill rule 25 bytes:1 case=star-*
+fill ctm 1 bytes:1 case=unit-rect-centre-6,6-rotate-pi/4 *
+fill aliased 3 bytes:1 case=circle-r3.5-allows-true-should-true *
+
+# ---- stroke ----
+
+# One step, as in fills.
+stroke cap 4 bytes:1 case=diagonal-6,6-to-16,14-w4-*
+stroke closed 1 bytes:1 case=triangle-w3-bevel *
+stroke curve 6 bytes:1 case=quad-w3-*
+stroke dash 4 bytes:1 case=*-phase0-round *
+stroke degenerate 1 bytes:1 case=12x12-zero-line-inside-w3-miter *
+stroke join 32 bytes:1 case=polyline-w4-*
+stroke line 14 bytes:1 case=diagonal-2,2-to-20,14-w*
+stroke replace 1 bytes:1 case=crossing-w6-round-*
+stroke scale 3 bytes:1 case=circle-r3-w2-scale-3,1 *
+stroke segments 14 bytes:1 *
+# The same in sums of about 150 pixels.
+stroke join 15 digits:2e-4 case=*-deg* pixels=*
+# Two bytes inside a corner.
+stroke closed 1 bytes:5 case=triangle-w3-round *
+# Where macOS cuts a curve to stroke it is not known; a loop and a cusp show it. R313 asks.
+stroke curve 42 bytes:4 case=cubic-loop-w3-*
+stroke curve 39 bytes:17 case=cubic-cusp-w3-*
+# A circle of width 1: 38 bytes, the largest where the lines turn from flat to steep. R313 asks.
+stroke curve 14 bytes:39 case=stroke-ellipse-r8-centre-12,12-w1 *
+# Slopes below a width of 1: 44 pixels and 24 where the Mac has 47 and 25. R313 asks.
+stroke replace 1 other case=diagonal-w0.5 *
+# Dashes and gaps of 1/1000 pixel: solid on the Mac, half covered here, which is their area.
+stroke dash 1 other case=1e-3-1e-3 *
+
+# ---- gstate ----
+
+gstate ctm 3 digits:1e-14 *
+gstate path 4 digits:1e-14 case=add-arc-4,4-r2-0-to-pi/2-clockwise-1 *
+# One step in the pixels of the default polyline, and the sums of such strokes.
+gstate colors 3 bytes:1 case=default-stroke-polyline-*
+gstate colors 3 digits:4e-4 case=default-miter-*
+gstate save 1 digits:1e-3 case=line-dash-by-stroke-sum *
+gstate save 3 digits:5e-4 case=line-*-by-stroke-sum *
+gstate save 1 digits:5e-4 case=miter-limit-by-stroke-sum *
+gstate save 1 digits:6e-3 case=stroke-colour-by-stroke-sum *
+# The circle of width 1 above.
+gstate save 1 digits:0.06 case=flatness-by-circle-stroke-sum *
+# CMYK and the generic spaces, phase 6.
+gstate colors 6 later *
+# Clip masks, phase 5; shadows, phase 4; the text matrix and position, phase 7.
+gstate path 6 later case=after-clip-to-mask *
+gstate save 1 later case=shadow-*
+gstate save 3 later case=text-*
+
+# ---- path ----
+
+# Last digits.
+path build 4 digits:1e-14 case=*rounded-half *
+path arc 8 digits:1e-14 case=[!n]*
+path current 1 digits:1e-14 *
+path dash 3 digits:1e-14 case=* i=* type=*
+path dash 1 digits:1e-14 case=quad-4-2 count=*
+path stroke 9 digits:1e-14 *
+# The box of an arc whose radius is not a number: NaN on the Mac, none here.
+path arc 1 other case=nan-radius *
+# The last dash of a curve ends up to 0.19 from the Mac's.
+path dash 1 other case=cubic-1-1 count=*
+# A threshold of 0 gives 2^17 lines on the Mac and at most 1024 here. Claim 41.
+path flatten 19 other case=*/0 *
+# Last digits again.
+path flatten 9 digits:1e-13 *
