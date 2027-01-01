@@ -901,7 +901,8 @@ static void speed(void)
     const size_t size = 32u << 20;
     char *memory = malloc(size);
     char *other = malloc(size);
-    double copied[TIMES], wrote[TIMES], read_[TIMES], stored[TIMES], back[TIMES];
+    double copied[TIMES], wrote[TIMES], read_[TIMES], stored[TIMES], back[TIMES], removed[TIMES];
+    struct statfs before, after;
     double t[4];
     char name[32];
     char *map;
@@ -943,6 +944,7 @@ static void speed(void)
     printf("tmpfs: a file made and removed in %.1f us, one of the root opened in %.1f us\n",
            (t[1] - t[0]) * 1e6 / 2000, (t[2] - t[1]) * 1e6 / 2000);
     /* Through a map, then out of the page cache and back into it. */
+    CHECK(statfs(".", &before) == 0);
     for (int i = 0; i < TIMES; i++) {
         fd = open("speed", O_CREAT | O_RDWR, 0644);
         CHECK(ftruncate(fd, (off_t)size) == 0);
@@ -960,11 +962,22 @@ static void speed(void)
         wrote[i] = t[1] - t[0];
         stored[i] = t[2] - t[1];
         CHECK(memcmp(memory, other, size) == 0);
+        /* Out of the page cache again, so that the store has all of it when it goes. */
+        CHECK(msync(map, size, MS_SYNC | MS_INVALIDATE) == 0);
+        t[0] = now();
         CHECK(munmap(map, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
+        for (int ms = 0; ms < 10000; ms++) {
+            if (statfs(".", &after) != 0 || after.f_bfree == before.f_bfree)
+                break;
+            usleep(100);
+        }
+        removed[i] = now() - t[0];
+        CHECK(after.f_bfree == before.f_bfree);
     }
     report("tmpfs: 32 MiB through a map: write", wrote, ",");
     report(" to the store", stored, ",");
-    report(" back", back, "\n");
+    report(" back", back, ",");
+    report(" removed from the store", removed, "\n");
     free(memory);
     free(other);
 }
