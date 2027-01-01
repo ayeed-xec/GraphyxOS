@@ -919,7 +919,7 @@ test_expect_probe() {
 	local d="$WORK/probe" check="$ROOT/Boot/expect-probe.sh"
 	mkdir -p "$d"
 	probe_log_good() {
-		printf 'TESTKERNEL boot\r\nTESTKERNEL cmdline\r\nTESTKERNEL dt-ok nodes=0x00000005 props=0x0000000e\r\n'
+		printf 'TESTKERNEL boot\r\nTESTKERNEL cmdline\r\nTESTKERNEL dt-ok nodes=0x00000006 props=0x00000017\r\n'
 		printf 'TESTKERNEL handoff-ok\r\nPANIC BEGIN magic=0x504e4943 rev=1\r\n'
 		printf 'PSTR probe-reached\r\nFRAME 0x200344\r\nPANIC END\r\n'
 	}

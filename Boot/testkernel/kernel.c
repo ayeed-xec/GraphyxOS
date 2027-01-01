@@ -1024,6 +1024,36 @@ static void dt_check(struct xnu_boot_args *ba)
     const uint8_t *args = chosen != 0 ? dt_prop(chosen, "boot-args", &len) : 0;
     if (args == 0 || !strings_equal((const char *)args, ba->CommandLine))
         kernel_panic("dt-chosen-boot-args-bad", ba);
+    // What the loader says about the chain it proved (BOOT-TRUST.md section
+    // 8): names and sizes are checked here, and the values are printed for the
+    // boot tests to compare with the manifest they signed.
+    const uint8_t *hash = dt_prop(chosen, "boot-manifest-hash", &len);
+    if (hash == 0 || len != 48)
+        kernel_panic("dt-boot-manifest-hash-bad", ba);
+    const uint8_t *trust = dt_child(chosen, "boot-policy");
+    if (trust == 0)
+        kernel_panic("dt-boot-policy-missing", ba);
+    static const struct {
+        char name[12]; // in place: this kernel may hold no absolute address
+        uint32_t length;
+    } trust_fields[] = {{"epoch", 8},     {"policy", 8},    {"key-id", 4},     {"build-id", 16},
+                        {"developer", 4}, {"test-keys", 4}, {"secure-boot", 4}};
+    serial_puts("DTREE boot-policy");
+    for (uint32_t i = 0; i < sizeof(trust_fields) / sizeof(trust_fields[0]); i++) {
+        const uint8_t *value = dt_prop(trust, trust_fields[i].name, &len);
+        if (value == 0 || len != trust_fields[i].length)
+            kernel_panic("dt-boot-policy-field-bad", ba);
+        if (len == 16)
+            continue;
+        uint64_t number = 0;
+        for (uint32_t b = 0; b < len; b++)
+            number |= (uint64_t)value[b] << (8 * b);
+        serial_puts(" ");
+        serial_puts(trust_fields[i].name);
+        serial_puts("=");
+        serial_hex64(number);
+    }
+    serial_puts("\n");
 #if defined(__x86_64__)
     if (dt_child(tree, "cpus") != 0)
         kernel_panic("dt-cpus-unexpected", ba);

@@ -3,4 +3,4 @@
 name = "boot_manifest"
 kind = "script"
 run = "bash run.sh"
-expect = "boot_manifest: 3656 checks, 0 failed"
+expect = "boot_manifest: 3679 checks, 0 failed"

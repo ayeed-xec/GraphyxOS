@@ -6,9 +6,11 @@
 #include "cpu-arm64.h"
 #endif
 #include "boot_args.h"
+#include "boot_epoch.h"
 #include "cmdline.h"
 #include "dtree.h"
 #include "efi.h"
+#include "epoch.h"
 #include "kernelimg.h"
 #include "keys.h"
 #include "manifest.h"
@@ -346,6 +348,85 @@ static efi_status load_manifest(struct efi_simple_file_system_protocol *sfs)
     return EFI_SUCCESS;
 }
 
+// The stored epoch (BOOT-TRUST.md section 6): a firmware variable under the
+// loader's own vendor GUID (0100fc27-693e-4d12-ba37-b1056d938422), non-volatile and
+// reachable from boot services only, so nothing that runs after
+// ExitBootServices can read or lower it.
+#define EFI_VARIABLE_NON_VOLATILE 0x1u
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS 0x2u
+#define EPOCH_ATTRIBUTES (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS)
+static const uint8_t epoch_guid[16] = {0x27, 0xfc, 0x00, 0x01, 0x3e, 0x69, 0x12, 0x4d,
+                                       0xba, 0x37, 0xb1, 0x05, 0x6d, 0x93, 0x84, 0x22};
+static const efi_char16 epoch_name[] = {'B', 'o', 'o', 't', 'E', 'p', 'o', 'c', 'h', 0};
+static int epoch_to_store;
+
+static efi_status check_epoch(void)
+{
+    uint8_t bytes[sizeof(uint64_t) + 1];
+    efi_uintn size = sizeof(bytes);
+    uint32_t attributes = 0;
+    uint64_t stored = 0;
+    enum epoch_store state = EPOCH_STORE_UNREADABLE;
+    efi_status status =
+        gST->runtime_services->get_variable(epoch_name, epoch_guid, &attributes, &size, bytes);
+    if (status == EFI_NOT_FOUND) {
+        state = EPOCH_STORE_ABSENT;
+    }
+    else if (status == EFI_SUCCESS && size == sizeof(uint64_t) && attributes == EPOCH_ATTRIBUTES) {
+        // A variable of another size or with other access is not ours.
+        for (uint32_t i = 0; i < sizeof(uint64_t); i++)
+            stored |= (uint64_t)bytes[i] << (8 * i);
+        state = EPOCH_STORE_VALUE;
+    }
+    uint64_t floor = 0;
+    enum epoch_verdict verdict =
+        epoch_decide(manifest.key_id, manifest.epoch, BOOT_EPOCH, state, stored, &floor);
+    serial_puts("LOADER trust epoch store=");
+    serial_puts(state == EPOCH_STORE_VALUE    ? "value"
+                : state == EPOCH_STORE_ABSENT ? "absent"
+                                              : "unreadable");
+    if (verdict != EPOCH_NO_STORE)
+        serial_field(" floor=", floor);
+    serial_puts("\n");
+    if (verdict == EPOCH_NO_STORE)
+        return trust_refuse(TRUST_EPOCH, TRUST_STORE);
+    if (verdict == EPOCH_OLD)
+        return trust_refuse(TRUST_EPOCH, TRUST_OLD);
+    epoch_to_store = verdict == EPOCH_ACCEPT_AND_STORE;
+    return EFI_SUCCESS;
+}
+
+// Called once every file is proved, before ExitBootServices: the machine
+// remembers the epoch of a production chain before that chain runs.
+static efi_status store_epoch(void)
+{
+    if (!epoch_to_store)
+        return EFI_SUCCESS;
+    uint8_t bytes[sizeof(uint64_t)];
+    for (uint32_t i = 0; i < sizeof(bytes); i++)
+        bytes[i] = (uint8_t)(manifest.epoch >> (8 * i));
+    if (gST->runtime_services->set_variable(epoch_name, epoch_guid, EPOCH_ATTRIBUTES, sizeof(bytes),
+                                            bytes) != EFI_SUCCESS)
+        return trust_refuse(TRUST_EPOCH, TRUST_STORE);
+    serial_field("LOADER trust epoch stored=", manifest.epoch);
+    serial_puts("\n");
+    return EFI_SUCCESS;
+}
+
+// 1 when the firmware says it verified this loader (UEFI 2.10 section 3.3,
+// the SecureBoot global variable).
+static uint32_t firmware_secure_boot(void)
+{
+    static const uint8_t global_guid[16] = {0x61, 0xdf, 0xe4, 0x8b, 0xca, 0x93, 0xd2, 0x11,
+                                            0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c};
+    static const efi_char16 name[] = {'S', 'e', 'c', 'u', 'r', 'e', 'B', 'o', 'o', 't', 0};
+    uint8_t value = 0;
+    efi_uintn size = sizeof(value);
+    if (gST->runtime_services->get_variable(name, global_guid, 0, &size, &value) != EFI_SUCCESS)
+        return 0;
+    return size == 1 && value == 1;
+}
+
 // Opens the one file of an object the manifest names and compares its size
 // with the signed one before a byte of it is read.
 static efi_status open_object(struct efi_simple_file_system_protocol *sfs,
@@ -611,6 +692,27 @@ static void nvram_blank(void)
     nvram_bank[17] = (uint8_t)(adler >> 8);
     nvram_bank[18] = (uint8_t)(adler >> 16);
     nvram_bank[19] = (uint8_t)(adler >> 24);
+}
+
+// What the kernel is told about the chain that started it (BOOT-TRUST.md
+// section 8). xnu reads boot-manifest-hash (IOGetBootManifestHash); the
+// boot-policy node is ours, and says plainly when the chain is a developer's
+// or rests on test keys.
+static int tree_trust(struct boot_tree *tree)
+{
+    struct device_tree *dt = &tree->dt;
+    int node = dt_node(dt, tree->chosen, "boot-policy");
+    if (dt_prop(dt, tree->chosen, "boot-manifest-hash", manifest.hash, sizeof(manifest.hash)) !=
+            0 ||
+        dt_u64(dt, node, "epoch", manifest.epoch) != 0 ||
+        dt_u64(dt, node, "policy", manifest.policy) != 0 ||
+        dt_u32(dt, node, "key-id", manifest.key_id) != 0 ||
+        dt_prop(dt, node, "build-id", manifest.build_id, sizeof(manifest.build_id)) != 0 ||
+        dt_u32(dt, node, "developer", (manifest.policy & POLICY_DEVELOPER) != 0) != 0 ||
+        dt_u32(dt, node, "test-keys", (uint32_t)boot_key_is_test(manifest.key_id)) != 0 ||
+        dt_u32(dt, node, "secure-boot", firmware_secure_boot()) != 0)
+        return -1;
+    return 0;
 }
 
 static int tree_begin(struct boot_tree *tree)
@@ -1345,6 +1447,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     efi_status trust = load_manifest(sfs);
     if (trust != EFI_SUCCESS)
         return trust;
+    trust = check_epoch();
+    if (trust != EFI_SUCCESS)
+        return trust;
     if (set_command_line(sfs, loaded) != 0)
         return trust_refuse(TRUST_COMMAND_LINE, TRUST_NOT_ALLOWED);
 
@@ -1470,7 +1575,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     static struct boot_tree tree;
     static struct video_mode video;
     tree.video = video_find(gBS, &video) ? &video : 0;
-    int tree_ok = tree_begin(&tree) == 0;
+    int tree_ok = tree_begin(&tree) == 0 && tree_trust(&tree) == 0;
 #if defined(__x86_64__)
     int xnu_entry = plan.image.kind == KERNEL_MACHO;
     cpu_report();
@@ -1660,6 +1765,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         if (have_trust_cache)
             place_trust_cache((void *)(uintptr_t)plan.arena.trust_cache, trust_cache_size);
     }
+
+    trust = store_epoch();
+    if (trust != EFI_SUCCESS)
+        return trust;
 
     struct xnu_boot_args *ba = staged_address(&plan, plan.arena.boot_args);
     boot_args_begin(&plan, tree.video, ba);

@@ -18,7 +18,7 @@ while IFS= read -r line; do units+=("$line"); done < <(find "$library/src/digest
 . "$root/Tests/host/libcc_kext_units.sh"
 while IFS= read -r line; do units+=("$line"); done < <(cc_accel_units "$library")
 
-clang -std=gnu11 -O2 -Wall -Wextra -Werror -I "$root/Boot/loader" -I "$library/include" \
+clang -std=gnu11 -O2 -Wall -Wextra -Werror -I "$root/Boot/loader" -I "$root/Boot/include" -I "$library/include" \
 	-o "$out/mkmanifest" "$here/mkmanifest.c" "$root/Boot/loader/manifest.c" \
 	"$root/Boot/loader/policy.c" "${units[@]}"
 echo "$out/mkmanifest"

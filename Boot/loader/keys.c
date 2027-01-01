@@ -30,3 +30,13 @@ const struct manifest_key boot_keys[BOOT_KEY_SLOTS] = {
     {2, 0},
 #endif
 };
+
+int boot_key_is_test(uint32_t key_id)
+{
+#if defined(BOOT_PRODUCTION_KEY_IS_REAL)
+    return key_id != 1;
+#else
+    (void)key_id;
+    return 1;
+#endif
+}

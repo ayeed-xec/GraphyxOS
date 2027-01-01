@@ -34,7 +34,7 @@ done
 
 echo "boot_manifest: building with clang -Werror, ASan+UBSan"
 clang "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check" \
-	"$here/check.c" "$loader/manifest.c" "$loader/policy.c" "${objects[@]}"
+	"$here/check.c" "$loader/manifest.c" "$loader/policy.c" "$loader/epoch.c" "${objects[@]}"
 
 echo "boot_manifest: building and running the fuzzer"
 if clang "${warn[@]}" "${inc[@]}" -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \

@@ -33,8 +33,11 @@ fi
 # of this build's images, with a key drawn for this build alone. Its seed stays
 # in this run's directory; the loaders below are built with its public half.
 BUILD_DIR="$BUILD" "$ROOT/mkmanifest/build.sh" >/dev/null
-"$BUILD/mkmanifest" keygen --seed "$BUILD/boot-key.seed" --public "$BUILD/boot-key.pub" \
-	--header "$BUILD/boot_build_key.h"
+# A build directory that is used again keeps the key it has.
+if [[ ! -f "$BUILD/boot-key.seed" ]]; then
+	"$BUILD/mkmanifest" keygen --seed "$BUILD/boot-key.seed" --public "$BUILD/boot-key.pub" \
+		--header "$BUILD/boot_build_key.h"
+fi
 
 # The loader's Ed25519 and SHA-2 are Kernel/libcc_kext's units, compiled here
 # from where they are (ADR-816), freestanding: no kernel and no C library.
@@ -46,6 +49,17 @@ CC_UNITS=(ecc/ed25519 ecc/ed25519_field digest/sha2 digest/ccdigest digest/sha2_
 CC_CFLAGS=(-ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check -O2
 	-mno-implicit-float -DCCGLUE_FREESTANDING=1 -I"$CC_LIBRARY/include")
 TRUST_CFLAGS=(-DBOOT_HAVE_BUILD_KEY=1 -I"$BUILD" -I"$CC_LIBRARY/include")
+# No production key exists. A test of the production rules asks for a test key
+# in that slot with BOOT_TEST_PRODUCTION_KEY=1; the loader reports it as a test
+# key (/chosen/boot-policy test-keys), and its seed stays in this directory.
+if [[ "${BOOT_TEST_PRODUCTION_KEY:-0}" == 1 ]]; then
+	if [[ ! -f "$BUILD/boot-test-production.seed" ]]; then
+		"$BUILD/mkmanifest" keygen --seed "$BUILD/boot-test-production.seed" \
+			--public "$BUILD/boot-test-production.pub" \
+			--header "$BUILD/boot_production_key.h" --name BOOT_PRODUCTION_PUBLIC_KEY
+	fi
+	TRUST_CFLAGS+=(-DBOOT_HAVE_PRODUCTION_KEY=1)
+fi
 
 UEFI_TARGET=x86_64-pc-windows-gnu
 UEFI_CFLAGS=(
@@ -67,7 +81,7 @@ UEFI_CFLAGS=(
 )
 
 for src in main elf macho memmap util dtree acpi pci cmdline video placement runtime rng tsc \
-	manifest policy keys; do
+	manifest policy keys epoch; do
 	clang "${UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/loader-$src.obj"
 done
 for unit in "${CC_UNITS[@]}"; do
@@ -309,7 +323,7 @@ A64_UEFI_CFLAGS=(
 )
 
 for src in main elf macho memmap util-arm64 dtree acpi pci cmdline video placement fdt adt-arm64 cpu-arm64 rng \
-	manifest policy keys; do
+	manifest policy keys epoch; do
 	clang "${A64_UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/a64-loader-$src.o"
 done
 for unit in "${CC_UNITS[@]}" arch/arm64/sha256_ce arch/arm64/sha512_ce; do
@@ -382,7 +396,7 @@ R64_UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf memmap util-riscv64 dtree acpi cmdline video placement manifest policy keys; do
+for src in main elf memmap util-riscv64 dtree acpi cmdline video placement manifest policy keys epoch; do
 	clang "${R64_UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/r64-loader-$src.o"
 done
 for unit in "${CC_UNITS[@]}"; do

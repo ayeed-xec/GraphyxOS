@@ -20,6 +20,7 @@
 //
 // No key is built in. Key id 1 is the production key's place; no production
 // key exists, and a manifest signed here with key id 1 is a test manifest.
+#include "boot_epoch.h"
 #include "manifest.h"
 #include "policy.h"
 
@@ -159,7 +160,7 @@ static int sign(int argc, char **argv)
 {
     const char *paths[MANIFEST_OBJECTS] = {0, 0, 0};
     const char *seed_path = 0, *out_path = 0, *line = "", *arch = 0, *build_id = 0;
-    uint64_t key_id = POLICY_KEY_BUILD, epoch = 0, policy = 0;
+    uint64_t key_id = POLICY_KEY_BUILD, epoch = BOOT_EPOCH, policy = 0;
     for (int i = 2; i < argc; i++) {
         if (strcmp(argv[i], "--kernel") == 0)
             paths[MANIFEST_KERNEL] = value(argc, argv, &i);

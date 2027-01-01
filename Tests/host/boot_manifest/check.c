@@ -6,6 +6,7 @@
 // Docs/design/BOOT-TRUST.md, and signed with the first test key of RFC 8032
 // section 7.1; the digest vector is FIPS 180-4's "abc". Nothing here comes
 // from Boot/mkmanifest: run.sh checks that tool against this verifier.
+#include "epoch.h"
 #include "manifest.h"
 #include "policy.h"
 
@@ -342,6 +343,50 @@ static void test_policy(void)
     check(v.reason == TRUST_OK, "manifest: production key, strict", (unsigned long)v.reason);
 }
 
+static void epoch_case(uint32_t key, uint64_t epoch, uint64_t loader_floor, enum epoch_store state,
+                       uint64_t stored, enum epoch_verdict want, uint64_t want_floor,
+                       const char *what)
+{
+    uint64_t floor = 0xdeadbeefull;
+    enum epoch_verdict got = epoch_decide(key, epoch, loader_floor, state, stored, &floor);
+    check(got == want && (want == EPOCH_NO_STORE || floor == want_floor), what, 0);
+}
+
+static void test_epoch(void)
+{
+    const enum epoch_store none = EPOCH_STORE_ABSENT;
+    const enum epoch_store value = EPOCH_STORE_VALUE;
+    const enum epoch_store broken = EPOCH_STORE_UNREADABLE;
+
+    epoch_case(1, 0, 0, none, 0, EPOCH_ACCEPT_AND_STORE, 0, "production, first boot stores");
+    epoch_case(1, 5, 0, none, 99, EPOCH_ACCEPT_AND_STORE, 0, "an absent store has no value");
+    epoch_case(1, 5, 5, value, 5, EPOCH_ACCEPT, 5, "production, equal epoch stores nothing");
+    epoch_case(1, 6, 5, value, 5, EPOCH_ACCEPT_AND_STORE, 5, "production, a higher epoch stores");
+    epoch_case(1, 6, 2, value, 9, EPOCH_OLD, 9, "production, below the stored epoch");
+    epoch_case(1, 6, 9, value, 2, EPOCH_OLD, 9, "production, below the loader's floor");
+    epoch_case(1, 8, 9, none, 0, EPOCH_OLD, 9, "production, reset store, below the floor");
+    epoch_case(1, 9, 0, broken, 0, EPOCH_NO_STORE, 0, "production, store cannot be read");
+    epoch_case(1, UINT64_MAX, 0, broken, 0, EPOCH_NO_STORE, 0,
+               "production, no epoch stands in for the store");
+    epoch_case(1, 9, 9, (enum epoch_store)7, 0, EPOCH_NO_STORE, 0,
+               "an unknown state is unreadable");
+    epoch_case(2, 0, 0, none, 0, EPOCH_ACCEPT, 0, "build key, first boot stores nothing");
+    epoch_case(2, 9, 0, value, 5, EPOCH_ACCEPT, 5, "build key, a higher epoch stores nothing");
+    epoch_case(2, UINT64_MAX, 0, value, 5, EPOCH_ACCEPT, 5, "build key never raises the store");
+    epoch_case(2, 4, 0, value, 5, EPOCH_OLD, 5, "build key, below the stored epoch");
+    epoch_case(2, 4, 5, none, 0, EPOCH_OLD, 5, "build key, below the loader's floor");
+    epoch_case(2, 4, 4, broken, 77, EPOCH_ACCEPT, 4, "build key, unreadable store is left out");
+    epoch_case(2, 3, 4, broken, 0, EPOCH_OLD, 4, "build key, unreadable store, floor holds");
+    epoch_case(1, UINT64_MAX, UINT64_MAX, value, UINT64_MAX, EPOCH_ACCEPT, UINT64_MAX,
+               "the largest epoch is an epoch");
+    for (uint32_t key = 0; key < 6; key++) {
+        if (key == 1)
+            continue;
+        uint64_t floor = 0;
+        check(epoch_decide(key, 100, 0, value, 1, &floor) == EPOCH_ACCEPT, "only key 1 stores", 0);
+    }
+}
+
 static void test_objects(void)
 {
     uint8_t buf[MANIFEST_MAX_BYTES];
@@ -446,6 +491,7 @@ int main(int argc, char **argv)
     test_good();
     test_refusals();
     test_policy();
+    test_epoch();
     test_objects();
     printf("boot_manifest: %lu checks, %lu failed\n", checks, failures);
     return failures != 0;
