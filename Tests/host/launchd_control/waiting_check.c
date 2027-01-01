@@ -1,0 +1,210 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * Answers that wait. The fake frees the service or ends the domain in the call that
+ * takes the waiter, so a record that kept a pointer to either is caught.
+ */
+
+#include "control_check.h"
+#include "samples.h"
+
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define ID 77u
+
+static struct world w;
+static struct message m;
+
+static control_reply_t ask(uid_t euid, const char *op, const char *target)
+{
+    message_begin(&m, ID);
+    message_add(&m, "version", "u", (uint64_t)1, "op", "s", op, "target", "s", target, NULL);
+    if (strcmp(op, "remove") == 0) {
+        message_add(&m, "label", "s", "a", NULL);
+    }
+    return world_send(&w, m.bytes, m.length, euid, 0);
+}
+
+static void check_last(int line, const char *want)
+{
+    char *text = w.bytes != NULL ? reply_text(w.bytes, w.length, ID) : NULL;
+
+    checks++;
+    if (text == NULL || strcmp(text, want) != 0) {
+        failures++;
+        printf("%s:%d: failed: got %s\n    want %s\n", __FILE__, line,
+               text != NULL ? text : "nothing", want);
+    }
+    free(text);
+}
+
+static const struct {
+    const char *op;
+    const char *target;
+    const char *done; /* the reply to success, with pid 88 */
+    bool saves;
+} cases[] = {
+    {"bootstrap", "user/700", "{version:1u error:0}", false},
+    {"bootout", "system/a", "{version:1u error:0}", false},
+    {"bootout", "gui/501", "{version:1u error:0}", false},
+    {"remove", "system", "{version:1u error:0}", false},
+    {"kickstart", "system/a", "{version:1u error:0 pid:88}", false},
+    {"enable", "system/a", "{version:1u error:0 saved:true}", true},
+    {"disable", "system/a", "{version:1u error:0 saved:true}", true},
+};
+
+#define CASES (sizeof(cases) / sizeof(cases[0]))
+
+static void test_answers(void)
+{
+    for (size_t n = 0; n < CASES * 4; n++) {
+        bool later = (n & 1) != 0;
+        bool fails = (n & 2) != 0;
+        control_reply_t right;
+        char late[128];
+
+        sample_world(&w);
+        w.when = later ? WAIT_LATER : WAIT_NOW;
+        w.wait_error = fails ? EINPROGRESS : 0;
+        w.wait_pid = fails ? 0 : 88;
+        right = ask(0, cases[n / 4].op, cases[n / 4].target);
+        CHECK_INT(w.changes, 1);
+        CHECK_INT(w.answered[right], !later);
+        if (later) {
+            /* Other requests go on meanwhile. */
+            CHECK(w.answered[ask(0, "print", "user/502")]);
+            world_answer(&w, w.wait_error, w.wait_pid);
+        }
+        CHECK_INT(w.answered[right], 1);
+        if (!fails) {
+            check_last(__LINE__, cases[n / 4].done);
+        }
+        else {
+            (void)snprintf(late, sizeof(late),
+                           cases[n / 4].saves ? "{version:1u error:0 saved:false "
+                                                "reason:\"the setting was not written: error %d\"}"
+                                              : "{version:1u error:%d reason:\"not finished yet\"}",
+                           EINPROGRESS);
+            check_last(__LINE__, late);
+        }
+        world_end(&w);
+    }
+}
+
+/* control_destroy drops the replies; the records go when their waiters are called. */
+static void test_destroy(void)
+{
+    static const char *const asked[][2] = {{"kickstart", "system/b"},   {"enable", "system/q"},
+                                           {"bootout", "system/a"},     {"disable", "gui/501/q"},
+                                           {"kickstart", "user/501/u"}, {"bootout", "gui/501"},
+                                           {"bootstrap", "gui/700"}};
+    const size_t count = sizeof(asked) / sizeof(asked[0]);
+
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    for (size_t i = 0; i < count; i++) {
+        (void)ask(0, asked[i][0], asked[i][1]);
+    }
+    CHECK_INT(w.nanswered, 0);
+    CHECK_INT(w.nservices + w.noverrides, count);
+    control_destroy(w.control);
+    w.control = NULL;
+    CHECK_INT(w.nanswered, count);
+    CHECK_INT(w.ndropped, count);
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.nanswered, count);
+    world_end(&w);
+}
+
+static void check_again(int line, uid_t euid, const char *op, const char *target)
+{
+    unsigned changes = w.changes;
+
+    (void)ask(euid, op, target);
+    CHECK_INT(w.changes, changes);
+    check_last(line, "{version:1u error:11 reason:\"too many requests wait for an answer\"}");
+}
+
+static void test_limits(void)
+{
+    static const char *const targets[] = {"user/501/u", "gui/501/g"};
+
+    CHECK_INT(EAGAIN, 11); /* for check_again */
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    for (int round = 0; round < 3; round++) {
+        struct service_waiter *one;
+        size_t waits = 0;
+
+        /* 16 for a user, whatever the domain and the kind. */
+        for (int i = 0; i < 16; i++) {
+            (void)ask(501, i % 3 == 0 ? "enable" : "kickstart", targets[i % 2]);
+            CHECK_INT(w.nservices + w.noverrides, ++waits);
+        }
+        check_again(__LINE__, 501, "kickstart", "user/501/u");
+        check_again(__LINE__, 501, "disable", "gui/501/g");
+        check_again(__LINE__, 501, "bootout", "gui/501");
+        /* What needs no waiter goes on, and so do others. */
+        CHECK(w.answered[ask(501, "print", "user/501")]);
+        (void)ask(502, "kickstart", "user/502/o");
+        CHECK_INT(w.nservices + w.noverrides, ++waits);
+        /* Root has no limit but the common one. */
+        while (waits < 256) {
+            (void)ask(0, "kickstart", "system/b");
+            CHECK_INT(w.nservices + w.noverrides, ++waits);
+        }
+        check_again(__LINE__, 0, "kickstart", "system/b");
+        check_again(__LINE__, 0, "bootstrap", "user/700");
+        check_again(__LINE__, 502, "kickstart", "user/502/o");
+        /* One answer makes room for one. */
+        one = w.services[--w.nservices];
+        one->done(one, 0, 1);
+        (void)ask(0, "kickstart", "system/b");
+        CHECK_INT(w.nservices + w.noverrides, 256);
+        check_again(__LINE__, 0, "kickstart", "system/b");
+        world_answer(&w, 0, 1);
+        /* A request that is refused gives its place back. */
+        w.error = EBUSY;
+        for (int i = 0; i < 300; i++) {
+            (void)ask(501, i % 2 == 0 ? "enable" : "kickstart", "user/501/u");
+        }
+        w.error = 0;
+    }
+    CHECK_INT(w.nanswered, w.next_right - 1);
+    world_end(&w);
+}
+
+/* All users together leave places with which root can end what they do. */
+static void test_places_of_root(void)
+{
+    char domain[32];
+
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    for (unsigned i = 0; i < 224; i++) {
+        snprintf(domain, sizeof(domain), "user/%u", 600 + i / 16);
+        (void)ask(600 + i / 16, "bootstrap", domain);
+        CHECK_INT(w.nservices, i + 1);
+    }
+    check_again(__LINE__, 700, "bootstrap", "user/700");
+    for (unsigned i = 0; i < 32; i++) {
+        (void)ask(0, "kickstart", "system/b");
+        CHECK_INT(w.nservices, 225 + i);
+    }
+    check_again(__LINE__, 0, "kickstart", "system/b");
+    world_answer(&w, 0, 1);
+    world_end(&w);
+}
+
+void run_waiting_tests(void)
+{
+    message_init(&m);
+    test_answers();
+    test_destroy();
+    test_limits();
+    test_places_of_root();
+    message_free(&m);
+}

@@ -3,4 +3,4 @@
 name = "skylight_server"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_server: 1285365 checks, 0 failed"
+expect = "skylight_server: 1285464 checks, 0 failed"

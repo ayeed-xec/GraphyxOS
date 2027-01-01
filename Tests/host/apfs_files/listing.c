@@ -52,21 +52,6 @@ static void path_of(const struct model *m, int at, char *path, size_t cap)
     snprintf(path, cap, "%s", rest);
 }
 
-/* macOS shows a file as hidden too when its Finder information says that it is invisible, without
- * a flag in the inode (probes H.4). */
-static uint32_t shown_flags(const struct model_node *n)
-{
-    uint32_t k;
-
-    for (k = 0; k < MODEL_ATTRIBUTES; k++) {
-        if (strcmp(model_attribute_names[k], "com.apple.FinderInfo") == 0 &&
-            n->attribute[k].exists && n->attribute[k].len == 32 &&
-            (n->attribute[k].value[8] & 0x40) != 0)
-            return n->flags | 0x8000u;
-    }
-    return n->flags;
-}
-
 int listing_write(const struct model *m, const char *to)
 {
     FILE *f = fopen(to, "wx");
@@ -88,7 +73,7 @@ int listing_write(const struct model *m, const char *to)
         path_of(m, i, path, sizeof(path));
         data = n->kind == 10 ? (const uint8_t *)n->target : n->data;
         fprintf(f, "%o %u %llu %x %llu %llu %llu %llx", n->mode, n->links,
-                (unsigned long long)n->ino, shown_flags(n), (unsigned long long)n->size,
+                (unsigned long long)n->ino, n->flags, (unsigned long long)n->size,
                 (unsigned long long)n->mod_time, (unsigned long long)n->create_time,
                 (unsigned long long)sum(START, data, (size_t)n->size));
         for (k = 0; k < MODEL_ATTRIBUTES; k++) {

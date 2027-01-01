@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: its sources call themselves confidential and are not in our tree (ADR-622).
+#      A program that asks for it gets the answer for a type nobody knows.
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -59,7 +59,6 @@
+ #include <stdatomic.h>
+ 
+ #include "IOHIDEventServiceUserClient.h"
+-#include "IOHIDEventServiceFastPathUserClient.h"
+ 
+ extern "C" int  kern_stack_snapshot_with_reason(char *reason);
+ extern "C" kern_return_t sysdiagnose_notify_user(uint32_t keycode);
+@@ -2426,10 +2425,6 @@
+         
+         client = OSTypeAlloc(IOHIDEventServiceUserClient);
+     
+-    } else if (type == kIOHIDEventServiceFastPathUserClientType) {
+-    
+-        client = OSTypeAlloc(IOHIDEventServiceFastPathUserClient);
+-    
+     } else {
+     
+         return super::newUserClient(owningTask, securityID, type, properties, handler);
+--- a/IOHIDFamily/IOHIDEventService.h
++++ b/IOHIDFamily/IOHIDEventService.h
+@@ -120,7 +120,6 @@
+     friend class IOHIDConsumer;
+     friend class AppleEmbeddedKeyboard;
+     friend class IOHIDEventServiceUserClient;
+-    friend class IOHIDEventServiceFastPathUserClient;
+ 
+ private:
+     IOHIDKeyboard *         _keyboardNub;

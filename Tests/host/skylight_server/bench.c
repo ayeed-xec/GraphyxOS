@@ -475,8 +475,11 @@ int main(void)
     ws_client_id id;
     struct ws_message query = request(WS_MSG_QUERY_WINDOW);
     query.u.window.window = window;
-    for (uint32_t i = 0; i < 4000; i++)
-        CHECK(ws_server_connect(M.server, 1000 + i, &id) == WS_OK);
+    for (uint32_t i = 0; i < 4000; i++) {
+        struct ws_program_id program = process(1000 + i);
+        program.user = i % 2; // one alone may not have so many
+        CHECK(ws_server_connect(M.server, program, &id) == WS_OK);
+    }
     begin();
     for (int i = 0; i < 1000; i++)
         CHECK(ask(peers[0], query).u.info.client == peers[2]->id);

@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the reports that wait to be handled had a source of events that nobody removed, so it stayed
+#      with a pointer to a device that was gone. A request read its arguments after it could have
+#      timed out. A virtual device used its program's task without holding it.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -110,6 +110,8 @@
+ 
+     virtual bool init(IOHIDDevice *owner);
+ 
++    virtual void free(void) APPLE_KEXT_OVERRIDE;
++
+     virtual bool checkForWork(void) APPLE_KEXT_OVERRIDE;
+ 
+     virtual IOReturn postReport(AbsoluteTime         timeStamp,
+@@ -147,7 +149,27 @@
+ {
+     queue_init( &fQueueHead );
+     fQueueLock = IOLockAlloc();
+-    return IOEventSource::init(owner_I/*, action*/);
++    return fQueueLock && IOEventSource::init(owner_I/*, action*/);
++}
++
++//---------------------------------------------------------------------------
++// The device has removed the source from its work loop: no report is on its way.
++void IOHIDAsyncReportQueue::free()
++{
++    while (fQueueLock && !queue_empty(&fQueueHead)) {
++        AsyncReportEntry *entry = NULL;
++        queue_remove_first(&fQueueHead, entry, AsyncReportEntry *, chain);
++        if (entry->completion.action) {
++            (entry->completion.action)(entry->completion.target, entry->completion.parameter, kIOReturnAborted, 0);
++        }
++        IOFreeData(entry->reportData, entry->reportLength);
++        IOFreeType(entry, AsyncReportEntry);
++    }
++    if (fQueueLock) {
++        IOLockFree(fQueueLock);
++        fQueueLock = NULL;
++    }
++    IOEventSource::free();
+ }
+ 
+ //---------------------------------------------------------------------------
+@@ -801,6 +823,16 @@
+             _asyncTimer->cancelTimeout();
+             _workLoop->removeEventSource(_asyncTimer);
+         }
++        IOHIDAsyncReportQueue * reports = NULL;
++        WORKLOOP_LOCK;
++        reports = _asyncReportQueue;
++        _asyncReportQueue = NULL;
++        _readyForInputReports = false;
++        WORKLOOP_UNLOCK;
++        if (reports) {
++            _workLoop->removeEventSource(reports);
++            reports->release();
++        }
+     }
+ 
+     _readyForInputReports = false;
+@@ -2186,8 +2218,11 @@
+                 report->retain();
+                 report->prepare();
+             }
++            bool            input      = call->input;
++            IOHIDReportType reportType = call->reportType;
++            IOOptionBits    options    = call->options;
+             WORKLOOP_UNLOCK;
+-            ret =  call->input ? getReport(report, call->reportType, call->options) : setReport(report, call->reportType, call->options);
++            ret = input ? getReport(report, reportType, options) : setReport(report, reportType, options);
+ #if DEVELOPMENT || KASAN
+             // To support testing for 154632669, inject a sleep after completing an asynchronous report
+             if (getProperty("test-hook-154632669") == kOSBooleanTrue) {
+@@ -2493,7 +2528,7 @@
+     
+     WORKLOOP_LOCK;
+ 
+-    if (!_asyncReportQueue) {
++    if (!_asyncReportQueue && _readyForInputReports) {
+         _asyncReportQueue = IOHIDAsyncReportQueue::withOwner(this);
+ 
+         if (_asyncReportQueue) {
+@@ -2651,6 +2686,7 @@
+     __Require_Action_Quiet(!isInactive(), exit, {
+         ret = kIOReturnOffline;
+         if (context) {
++            OSSafeReleaseNULL(context->cookies);
+             IOFreeType(context, AsyncCommitContext);
+         }
+         WORKLOOP_UNLOCK;
+--- a/IOHIDFamily/IOHIDResourceUserClient.cpp
++++ b/IOHIDFamily/IOHIDResourceUserClient.cpp
+@@ -151,6 +151,7 @@
+     _pending            = OSSet::withCapacity(4);
+     _maxClientTimeoutUS = kIOHIDDeviceDefaultAsyncRequestTimeout * 1000;
+     _owningTask = owningTask;
++    task_reference(_owningTask);
+     _overSizedReports = OSArray::withCapacity(2);
+ 
+ exit:
+@@ -241,6 +242,9 @@
+ {
+     if ( _properties )
+         _properties->release();
++
++    if ( _owningTask )
++        task_deallocate(_owningTask);
+     
+     if ( _commandGate ) {
+         _commandGate->release();
+@@ -666,7 +670,7 @@
+ //----------------------------------------------------------------------------------------------------
+ IOReturn IOHIDResourceDeviceUserClient::getReportGated(ReportGatedArguments * arguments)
+ {
+-    IOHIDResourceDataQueueHeader    header;
++    IOHIDResourceDataQueueHeader    header = {};
+     __ReportResult                  result;
+     IOReturn                        ret = kIOReturnSuccess;
+     OSValueObject<__ReportResult> * retData = NULL;
+@@ -770,7 +774,7 @@
+ //----------------------------------------------------------------------------------------------------
+ IOReturn IOHIDResourceDeviceUserClient::setReportGated(ReportGatedArguments * arguments)
+ {
+-    IOHIDResourceDataQueueHeader    header;
++    IOHIDResourceDataQueueHeader    header = {};
+     __ReportResult                  result;
+     IOReturn                        ret = kIOReturnSuccess;
+     OSValueObject<__ReportResult> * retData = NULL;

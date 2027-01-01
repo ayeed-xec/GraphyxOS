@@ -22,7 +22,7 @@ warnings=(-std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wshadow)
 sanitizers=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined
 	-fno-omit-frame-pointer)
 includes=(-I"$src" -I"$here/include")
-files=("$src/bundle.c" "$src/plist.c" "$src/jobwire.c" "$here/main.c" "$here/bundle_check.c"
+files=("$src/bundle.c" "$src/plist.c" "$src/hash.c" "$src/jobwire.c" "$here/main.c" "$here/bundle_check.c"
 	"$here/proxy_check.c")
 
 "$cc" "${warnings[@]}" -O2 -o "$dir/service" "$here/service.c"

@@ -1,0 +1,69 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the release uses these names and has no definition of them. Six are what
+#      macOS shows in the registry (probe R131), four are in the personalities of
+#      the release. The others could not be seen: they are ours, and no program
+#      made for macOS can count on them.
+--- a/IOHIDFamily/IOHIDPrivateKeys.h
++++ b/IOHIDFamily/IOHIDPrivateKeys.h
+@@ -214,6 +214,60 @@
+     kIOHIDHomeButtonTypeNone        = 2
+ } IOHIDHomeButtonType;
+ 
++/*
++ * Names the release uses and does not define.
++ */
++
++/* As macOS shows them in the registry. */
++#define kIOHIDExtendedDataKey                   "ExtendedData"
++#define kIOHIDRequiresTCCAuthorizationKey       "RequiresTCCAuthorization"
++#define kIOHIDRegisterServiceKey                "RegisterService"
++#define kIOHIDDevicePrivilegedKey               "Privileged"
++#define kIOHIDDeviceTypeHintKey                 "DeviceTypeHint"
++#define kIOHIDDKStartKey                        "HIDDKStart"
++
++/* As the personalities of the release match them. */
++#define kIOHIDProtectedAccessKey                "ProtectedAccess"
++#define kIOHIDSupportsIOFastPathKey             "SupportsIOFastPath"
++#define kIOHIDSupportsInputTopology             "SupportsHIDInputTopology"
++#define kIOHIDSpatialBluetoothAccessoryKey      "IsSpatialBluetoothHID"
++
++/* IOHIDEventServiceKeys_Private.h has this one under another name. */
++#define kIOHIDPrimaryVendorUsagesKey            kPrimaryVendorUsages
++
++/* Nobody has seen these: the words are ours. */
++#define kIOHIDTimeSyncEnabledKey                "TimeSyncEnabled"
++#define kIOHIDDeviceGameControllerSupportKey    "GameControllerSupport"
++#define kIOHIDDeviceForceInterfaceRematchKey    "ForceInterfaceRematch"
++#define kIOHIDUserDeviceSuspendKey              "UserDeviceSuspend"
++#define kIOHIDMultipleInterfaceEnabledKey       "MultipleInterfaceEnabled"
++#define kIOHIDRMDeviceStateKey                  "HIDRMDeviceState"
++#define kIOHIDDeviceTypeHeadsetKey              "Headset"
++#define kIOHIDDigitizerCollectionDispatchKey    "DigitizerCollectionDispatch"
++#define kIOHIDEventDriverBlessedUsagePairsKey   "BlessedUsagePairs"
++#define kIOHIDEventDriverBlessedUsagePageKey    "UsagePage"
++#define kIOHIDEventDriverBlessedUsageKey        "Usage"
++
++/* The numbers are ours, inside kIOHIDOptionsTypeMaskPrivate. */
++enum {
++    kIOHIDOptionsPrivateTypeNoDroppedReports  = 0x010000,
++    kIOHIDOptionsPrivateTypeIgnoreTaskSuspend = 0x020000,
++};
++
++/* The number is ours: a bit that IOHIDEventTypes.h calls not currently used. */
++#define kIOHIDEventOptionSynthetic              kIOHIDEventOptionReserved15
++
++/* The words for these states are in the code; the numbers do not leave it. */
++typedef enum {
++    kHIDRMDeviceStateUnknown,
++    kHIDRMDeviceStateAllowed,
++    kHIDRMDeviceStateDenied,
++    kHIDRMDeviceStateApproving,
++} HIDRMDeviceState;
++
++/* The page in the upper 32 bits and the usage in the lower, as the callers say. */
++#define IOHIDUsagePairCreate(usagePage, usage)  (((uint64_t)(usagePage) << 32) | (uint32_t)(usage))
++
+ 
+ __END_DECLS
+ 

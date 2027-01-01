@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ops.h"
 #include "testing.h"
 #include "ws_server.h"
 #include "ws_shadow.h"
@@ -141,7 +142,10 @@ enum ws_status machine_displays_try(const struct ws_display *displays, size_t co
 void seal_bytes(void *context, const uint8_t *bytes, size_t length,
                 uint8_t out[WS_WIRE_TOKEN_SIZE]);
 
-struct peer *peer_connect(uint32_t pid);       // connected only
+// The process of a pid as most tests have it: its version goes with it, and all have one user.
+struct ws_program_id process(uint32_t pid);
+struct peer *peer_connect(uint32_t pid); // connected only
+struct peer *peer_connect_as(struct ws_program_id program);
 struct peer *peer_ready(uint32_t pid);         // and greeted
 void peer_reads(struct peer *peer, long room); // it has room for so many messages now
 void peer_disconnect(struct peer *peer);
@@ -159,13 +163,6 @@ struct ws_message request(uint16_t type);
 ws_window_id window_new(struct peer *peer, uint8_t ticket[WS_WIRE_TOKEN_SIZE]);
 struct ws_message commit(struct peer *peer, const struct ws_op *ops, size_t count);
 enum ws_status commit_ok(struct peer *peer, const struct ws_op *ops, size_t count);
-struct ws_op op_bounds(ws_window_id window, int32_t x, int32_t y, int32_t width, int32_t height);
-struct ws_op op_order(ws_window_id window, uint32_t place, ws_window_id relative);
-struct ws_op op_level(ws_window_id window, int32_t level);
-struct ws_op op_alpha(ws_window_id window, float alpha);
-struct ws_op op_flags(ws_window_id window, uint32_t flags);
-struct ws_op op_surface(ws_window_id window, uint32_t surface, uint32_t width, uint32_t height);
-struct ws_op op_destroy(ws_window_id window);
 
 enum ws_status surface_new(struct peer *peer, uint32_t surface, uint32_t width, uint32_t height,
                            uint32_t row_bytes);
