@@ -23,7 +23,7 @@ C1 to C10.
 | D2 | Apple's public documentation, Core Services: File Manager, Text Encoding Conversion Manager, Unicode Utilities, Launch Services, Uniform Type Identifiers, Apple Events |
 | C1 | `Docs/spec/census`: Keynote, Gemini, and the Firefox seed |
 | C2 | the census of Homebrew programs (ADR-1090, branch `wp/real-binaries`): arm64 for macOS 26, x86_64 for macOS 14 |
-| P | probes R480 to R485 below; written but for R484, **not run yet** |
+| P | probes R480 to R485 below; written, **not run yet** |
 
 A statement marked `pending-probe` is not known. Nothing may be built on a guess of it: the phase that
 needs it waits, or takes the behaviour named here as ours.
@@ -229,7 +229,7 @@ path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsyn
   command-line program and in early boot.
 - **Where the table comes from:** Apple's public list of system-declared types (D2), completed by asking a Mac with
   the public calls `UTTypeCopyDeclaration` and `UTTypeCopyPreferredTagWithClass`. No file of Apple is
-  read or copied. This needs the owner's word, see [Decisions](#decisions-for-the-owner).
+  read or copied. The owner agreed, see [Decisions](#decisions-of-the-owner).
 - Types that applications declare come from the registry below. A system type cannot be replaced by an
   application.
 - `UTType…` in LaunchServices and the class `UTType` in `UniformTypeIdentifiers.framework` are both
@@ -363,7 +363,7 @@ C3, C4 and C5 do not depend on C1.
 
 ## Probes
 
-Six probes, run together with one command. R484 waits for the owner's answer about the types. They
+Six probes, run together with one command. They
 use public calls and the images' load commands and export lists. They write only in the run's own
 folder, need no password, print no user name and no list of installed applications, and change no
 setting.
@@ -407,22 +407,23 @@ kernel was the one CI built from main at `5cdb5846`, with the test key of its tr
 - `select` and `kevent` wake the reader, so a dispatch source can wait for it.
 - A queue of 64 places and 200 new files without a read: the program with the entitlement kept the
   first 63, the other only the last 4. Both are told `FSE_EVENTS_DROPPED` *before* the events that
-  were kept, even when the lost ones are later. So `fseventsd` cannot know from its place what is
-  missing. Both got new events again after reading.
+  were kept, even when the lost ones are later. So the event says nothing about where the
+  loss is, and `fseventsd` has to tell every stream to scan. Both got new events again after reading.
 - Only the program with the entitlement got the file in `.Spotlight-V100`. A ninth watcher gets `ENOSPC`;
   `open` as user 501 gets `EPERM`.
 
-Not tried: tmpfs, `clonefile` (our APFS answers `ENOTSUP`), exchange, unmounting, arm64 with more
-processors, and how many events a second it delivers.
+Not tried yet, and due with C1: tmpfs, and arm64 with 4 processors. Not tried: `clonefile` (our APFS answers `ENOTSUP`), exchange, unmounting, and how many events a second it delivers.
 
-## Decisions for the owner
+## Decisions of the owner
 
-1. **Types table.** May we ask a Mac, by public calls, for the names and tags of the system's types, and keep the
-   answers in the repository? Recommended: yes. Without it, types outside Apple's documentation are missing.
-2. **Mac disks.** We leave `.fseventsd` of a disk from a Mac alone. A program on the Mac then does not learn
-   from the Mac's history what was changed here. Recommended: accept, as with any other system that writes to the disk.
-3. **Apple events without consent.** Until there is a consent service, one program cannot control another.
-   Recommended: refuse, as above.
+All three were accepted on 2027-01-01.
+
+1. **Types table.** We ask a Mac, by public calls, for the names and details of the system's types, and keep the
+   answers in the public repository. No file of Apple is copied.
+2. **Mac disks.** We never touch `.fseventsd` of a disk from a Mac. The cost: a program on the Mac, such as a
+   backup tool, may miss what was changed here.
+3. **Apple events without consent.** Until there is a consent prompt, one program cannot control another.
+   Only open application, open file, open link and quit pass.
 
 ## Open points
 

@@ -10569,7 +10569,7 @@ find its ROMs (`efi-virtio.rom`) otherwise.
 
 ### ADR-1110 — CoreServices is an umbrella without code over one library for each part
 
-**Proposed.** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.
+**Accepted (2027-01-01).** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.
 
 *Context.* On macOS 26.3 the umbrella has 12 links, 11 of them re-exports. Programs bind the umbrella's
 name, and dyld finds the symbol in a part.
@@ -10586,7 +10586,7 @@ not find it. Empty parts or functions that return success: programs would go on 
 
 ### ADR-1111 — One daemon reads the kernel's file events, and a slow client costs only itself
 
-**Proposed.**
+**Accepted (2027-01-01).**
 
 *Context.* xnu lets only root open `/dev/fsevents`, has 8 readers at most, and holds 4096 events.
 
@@ -10599,13 +10599,14 @@ request for the past is answered with "scan". History is ours, outside `.fsevent
 
 *Alternatives.* kqueue in the library: one descriptor for each file, and no events below a directory. libxpc
 connections: batches need an answer before the next one and fixed limits for each user, which the
-service has to count itself. Apple's `.fseventsd` format: not published.
+service has to count itself. Apple's `.fseventsd` format: not published. The owner agreed that the log on
+a disk from a Mac is never touched, at the cost that backup tools there may miss our changes.
 
 *Riskiest assumption first.* That our kernel delivers events and accepts the daemon's entitlement.
 
 ### ADR-1112 — An FSRef is a file system id and a file id
 
-**Proposed.** `fsgetpath(2)` turns it into a path, so it follows a renamed file. Only the File Manager calls
+**Accepted (2027-01-01).** `fsgetpath(2)` turns it into a path, so it follows a renamed file. Only the File Manager calls
 that measured programs bind are built. The Text Encoding Converter uses ICU's converters.
 
 *Alternatives.* A path inside the `FSRef`: does not fit into 80 bytes and breaks on a rename. A table in the
@@ -10613,8 +10614,9 @@ process: an `FSRef` is copied as bytes, and nobody would know when to free an en
 
 ### ADR-1113 — System types are a table in the library
 
-**Proposed**; the source of the table needs the owner's word. Types of the system are constant data, from
-Apple's public documentation and the answers of public calls on a Mac. Types of applications come from
+**Accepted (2027-01-01).** Types of the system are constant data, from Apple's
+public documentation and from the names and details a Mac gives through public calls. The owner agreed to keep
+those answers in the public repository; no file of Apple is copied. Types of applications come from
 the registry and cannot replace a system type. The C functions and the class `UTType` read one source.
 
 *Alternatives.* All types in the registry: a command-line program would need a service to learn that JPEG is
@@ -10622,7 +10624,7 @@ an image.
 
 ### ADR-1114 — The application registry is a file that one process writes and clients copy
 
-**Proposed**; AppKit and launchd agree with the boundaries. `lsd`, one for each user, builds the file from the
+**Accepted (2027-01-01)**; AppKit and launchd agree with the boundaries. `lsd`, one for each user, builds the file from the
 bundles and renames it into place; a client reads it once into its own memory. It is a cache. The user's
 choices are in a property list beside it. A newly seen application never takes over an existing default by
 itself. Applications are started by launchd as submitted jobs of `gui/<uid>`, one label for each instance.
@@ -10637,21 +10639,21 @@ from the caller: the application would be a child of whoever opened it and would
 
 ### ADR-1115 — Apple events: data first, then four events, then the census
 
-**Proposed.** `AEDesc` and its coercions need no other process and come first. Then open application, open
+**Accepted (2027-01-01).** `AEDesc` and its coercions need no other process and come first. Then open application, open
 documents, open URL and quit, sent by `lsd`. Until a consent service exists, other events between
-programs fail with `errAEEventNotPermitted`.
+programs fail with `errAEEventNotPermitted`. This limit is the owner's word.
 
 *Alternatives.* Delivering all events without asking: one program could control every other one.
 
 ### ADR-1116 — Parsers of CoreServices are plain C with limits and a fuzz target
 
-**Proposed.** Messages, the registry file, `uchr` tables, flattened descriptors and property lists of bundles
+**Accepted (2027-01-01).** Messages, the registry file, `uchr` tables, flattened descriptors and property lists of bundles
 are untrusted. Each parser is a file without CoreFoundation that also runs on Linux under ASan, UBSan and
 a fuzzer. Limits are checked before memory is taken. A service identifies a client by its audit token
 and never waits for it.
 
 ### ADR-1117 — Parts that others build enter the umbrella when they exist
 
-**Proposed.** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
+**Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
 has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
 window server says which application is in front; LaunchServices says which are running.

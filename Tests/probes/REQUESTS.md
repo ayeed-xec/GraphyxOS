@@ -1114,6 +1114,15 @@ windows they open themselves, take no picture and ask for no permission.
   `sniff-rank`; `key` (a keyboard table built by the probe: modifiers, dead keys, sequences).
 - State: open
 
+### R484 coreservices/types: the types macOS declares, and which type a tag gives
+- Needed by: CoreServices C5 (ADR-1113).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/types`
+- Asks: `type`, `conforms`, `tag`, `preferred-tag` for each type that a bundle under `/System/` declares;
+  `for-tag`, `all-for-tag`; `dynamic` (names for tags that no type has); `compare`, `ostype-string`, `time`.
+  A type that another application declares is never named.
+- State: open
+
 ### R485 coreservices/launch: answers of the Launch Services queries, and Apple event data
 - Needed by: CoreServices C6, C8 and C9 (ADR-1114, ADR-1115).
 - Spec: `Docs/spec/coreservices.md`
