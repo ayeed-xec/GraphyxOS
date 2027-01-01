@@ -11,8 +11,7 @@
 
 #include <stdarg.h>
 
-#include "exercise.h"
-#include "fonts.h"
+#include "everywhere.h"
 #include "limits.h"
 
 static unsigned long checks;
@@ -935,17 +934,6 @@ static void check_limits(void)
 
 /* ---- Damage ---- */
 
-static uint64_t exercise_copy(const struct buffer *file, size_t size)
-{
-    void *const exact = malloc(size != 0 ? size : 1);
-    if (exact == NULL)
-        abort();
-    memcpy(exact, file->at, size);
-    const uint64_t hash = exercise(exact, size, 2, 6);
-    free(exact);
-    return hash;
-}
-
 static void check_damage(void)
 {
     static const char *const needed[] = {"head", "hhea", "maxp", "cmap", "hmtx"};
@@ -979,20 +967,13 @@ static void check_damage(void)
     }
 }
 
-/* Every number of every sample, bit for bit. The value is the same on every architecture
-   and compiler; it changes only when a sample or an answer does. */
 static void check_same_everywhere(void)
 {
-    uint64_t all = 0;
+    const uint64_t all = samples_answer();
 
-    for (int which = 0; which < SAMPLES; which++) {
-        struct buffer file = sample(which);
-        all = all * 31 + exercise_copy(&file, file.size);
-        free(file.at);
-    }
-    if (all != 0xA3755342DE64DACDU)
+    if (all != SAMPLES_ANSWER)
         fprintf(stderr, "the samples give 0x%016llX\n", (unsigned long long)all);
-    CHECK(all == 0xA3755342DE64DACDU);
+    CHECK(all == SAMPLES_ANSWER);
 }
 
 int main(void)
