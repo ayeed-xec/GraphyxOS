@@ -122,6 +122,8 @@ bash Tests/gates/bench-baseline-test.sh
 
 step "check-bti: a global arm64 function without a landing pad must fail"
 bash Tests/gates/check-bti-test.sh
+step "kext-binary: a kext whose code cannot be found must fail"
+bash Tests/gates/kext-binary-test.sh
 
 
 step "boot loader: malformed ELF is refused"
@@ -405,7 +407,9 @@ build_disk() {
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
-        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext")
+        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
+        "$families/IOHIDEventDriverSafeBoot.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -492,12 +496,13 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
-# The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616) and one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655).
+# The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
+# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
+# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver; do
+    for name in display windowserver input; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
@@ -699,8 +704,11 @@ FACTS
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"; do
-            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
-                "$kext/Contents/MacOS/$(basename "$kext" .kext)"
+            # A bundle of personalities alone has no code to check (ADR-624);
+            # any other bundle without its executable stops the run here.
+            binary=$(Tools/ci/kext-binary.sh "$kext")
+            [ -n "$binary" ] || continue
+            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt "$binary"
         done
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {

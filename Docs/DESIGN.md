@@ -122,6 +122,9 @@ graphyx/
 │       │                         IOGraphicsFamily-support, what it lacks, ours
 │       ├── GOPFramebuffer/       the framebuffer the firmware left, ours (ADR-613)
 │       ├── VirtIOGPU/            virtio-gpu, modes and swaps, ours (ADR-614)
+│       ├── IOHIDFamily/          Apple's, APSL, pinned; keyboard and mouse (ADR-622);
+│       │                         IOHIDFamily-support, two header names it uses, ours
+│       ├── IOHIDEventHeaders/    four headers of an older release of it
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
@@ -198,7 +201,8 @@ graphyx/
 │                                 IOKitUser-headers stage their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
-│   └── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
+│   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
+│   └── kernelmanagerd/           ours: tells the kernel that every driver personality is there
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/

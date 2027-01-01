@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an item of one large field that names all usages of a page made 65536 values of that size:
+#      34 bytes took 550 MB or more of the kernel's memory. The place of the last field was then
+#      past 2^32, came back to 0 in the check, and a report was read outside its buffer.
+--- a/IOHIDFamily/IOHIDElementContainer.cpp
++++ b/IOHIDFamily/IOHIDElementContainer.cpp
+@@ -42,6 +42,9 @@
+ // One item can name all 65536 usages of a page; the rest is for everything else.
+ #define kMaxElements (65536 + 4096)
+ 
++// The values of all elements. 65536 elements of 32 bits need 2 MB.
++#define kMaxElementValuesSize (8 * 1024 * 1024)
++
+ static void printDescriptor(void *descriptor,
+                             IOByteCount length)
+ {
+@@ -602,7 +605,8 @@
+         for (UInt32 type = 0; type < kIOHIDReportTypeCount; type++) {
+             element = GetHeadElement(slot, type);
+             while (element) {
+-                UInt32 remaining = (UInt32)ULONG_MAX - capacity;
++                // Each usage of a range has a value as large as the field of the item.
++                UInt32 remaining = kMaxElementValuesSize - capacity;
+                 
+                 __Require(element->getElementValueSize() <= remaining, exit);
+                 
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -1136,6 +1136,8 @@
+     }
+     
+     do {
++        UInt32 endBit = 0;
++
+         // Ignore report that does not match our report ID.
+         if ( _reportID != reportID )
+             break;
+@@ -1144,7 +1146,8 @@
+             if (_reportStartBit >= reportBits) {
+                 break;
+             }
+-        } else if ((_reportStartBit + (_reportBits * _reportCount)) > reportBits) {
++        } else if (os_mul_and_add_overflow(_reportBits, _reportCount, _reportStartBit, &endBit) ||
++                   endBit > reportBits) {
+             break;
+         }
+       

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOHIDFamily.git
+* Tag: IOHIDFamily-1915.140.3
+* Commit: e31e90a24c27ad6cbe981650d12a1a4124065b03
+* Upstream URL: https://github.com/apple-oss-distributions/IOHIDFamily
+* Files vendored: IOHIDEventTypes.h, IOHIDEventFieldDefs.h, IOHIDEventStructDefs.h and
+  IOHIDEventMacroDefs.h of the folder IOHIDFamily, into Kernel/Extensions/IOHIDEventHeaders.
+  The release that IOHIDFamily is pinned to does not have them, and this is the last one that
+  has (ADR-622)
+* License: APSL-2.0 (each of the four has the notice)
+* Local patches: Manifests/IOHIDEventHeaders/patches (quilt-style, applied to a build copy
+  only)
+* Built from it: IOHIDFamily.kext (Kernel/families.sh)

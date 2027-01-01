@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the name of a queue that was gone was given to a new one by a call that moves the names of all
+#      queues after it. A client has at most 256 queues, since each can hold 128 KB. A queue leaves
+#      the elements also when the client is on its way out. A report ID above 255 did not match the
+#      list of reports that a program may not send, though the device got its low byte.
+--- a/IOHIDFamily/IOHIDLibUserClient.cpp
++++ b/IOHIDFamily/IOHIDLibUserClient.cpp
+@@ -1434,6 +1434,8 @@
+     *outQueue = (uint64_t)createTokenForQueue(eventQueue);
+     eventQueue->release();
+     
++    __Require_Action(*outQueue, exit, ret = kIOReturnNoResources);
++
+     ret = kIOReturnSuccess;
+     
+ exit:
+@@ -1459,7 +1461,7 @@
+     }
+     
+     // remove this queue from all elements that use it
+-    if (fNub && !isInactive())
++    if (fNub)
+         ret = fNub->stopEventDelivery (queue);
+ 
+     // remove the queue from the map
+@@ -2025,7 +2027,7 @@
+                 if ((num = OSDynamicCast(OSNumber, objItr))) {
+                     excludedReportID   = (num->unsigned64BitValue() >> 16) & 0xff;
+                     excludedReportType = (num->unsigned64BitValue() >> 24) & 0xff;
+-                    __Require_Action(excludedReportID != reportID || excludedReportType != (reportType + 1), exit, ret = kIOReturnNotPrivileged; HIDLibUserClientLogError("%02x/%02x blocked due to lack of privileges", reportID, reportType));
++                    __Require_Action(excludedReportID != (reportID & 0xff) || excludedReportType != (reportType + 1), exit, ret = kIOReturnNotPrivileged; HIDLibUserClientLogError("%02x/%02x blocked due to lack of privileges", reportID, reportType));
+                 }
+             }
+             // Check if the list changed during iteration
+@@ -2133,7 +2135,7 @@
+ // particular queues. vtn3
+ // rdar://5957582 start
+ 
+-enum { kIOHIDLibUserClientQueueTokenOffset = 200 };
++enum { kIOHIDLibUserClientQueueTokenOffset = 200, kIOHIDLibUserClientMaxQueues = 256 };
+ 
+ 
+ u_int IOHIDLibUserClient::createTokenForQueue(IOHIDEventQueue *queue)
+@@ -2144,9 +2146,13 @@
+     while (OSDynamicCast(IOHIDEventQueue, fQueueMap->getObject(index)))
+         index++;
+     
+-    if (index < (UINT_MAX - kIOHIDLibUserClientQueueTokenOffset)) {
++    if (index < kIOHIDLibUserClientMaxQueues) {
+         IOLockLock(_queueLock);
+-    	fQueueMap->setObject(index, queue);
++        if (index < fQueueMap->getCount()) {
++            fQueueMap->replaceObject(index, queue);
++        } else {
++            fQueueMap->setObject(queue);
++        }
+         IOLockUnlock(_queueLock);
+     	result = index + kIOHIDLibUserClientQueueTokenOffset;
+     }

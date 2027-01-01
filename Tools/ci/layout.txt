@@ -57,6 +57,9 @@ comp  Kernel/Extensions/Pthread
 comp  Kernel/Extensions/VirtBoardPlatform
 comp  Kernel/Extensions/ECAMHostBridge
 comp  Kernel/Extensions/IONVMeFamily
+comp  Kernel/Extensions/IOHIDFamily
+comp  Kernel/Extensions/IOHIDFamily-support
+comp  Kernel/Extensions/IOHIDEventHeaders
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IONetworkingFamily
@@ -182,6 +185,7 @@ dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
 dir   Services
 comp  Services/configd
+comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify
 comp  Services/mDNSResponder

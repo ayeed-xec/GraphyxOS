@@ -1,0 +1,106 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a device is in the registry before its descriptor is read, and the key that says that only a
+#      trusted program may listen was set at the end. A program that opened a keyboard in between
+#      got its keys. Now the device says once, when it has started, who may listen, and nobody
+#      opens it before. A device with keys under another usage, such as a consumer control, is
+#      guarded like a keyboard.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -417,6 +417,7 @@
+     IOReturn                ret;
+     bool                    result                  = false;
+     OSNumber *              value                   = NULL;
++    bool                    privileged              = false;
+ #if TARGET_OS_IOS && !TARGET_OS_VISION
+ #ifdef InductiveAllowList
+     OSString *              transport               = NULL;
+@@ -528,7 +529,11 @@
+         conformsTo(kHIDPage_GenericDesktop, kHIDUsage_GD_Mouse) ||
+         conformsTo(kHIDPage_Digitizer, kHIDUsage_Dig_TouchPad)) {
+         setProperty(kIOHIDRequiresTCCAuthorizationKey, kOSBooleanTrue);
++        privileged = true;
+     }
++    // The key is not set for a keypad, and PINs are typed there.
++    privileged = privileged || hasKeys() || conformsTo(kHIDPage_GenericDesktop, kHIDUsage_GD_Keypad);
++    __atomic_store_n(&_reserved->listeners, privileged ? kListenersPrivileged : kListenersConsoleUser, __ATOMIC_RELEASE);
+ 
+     matching = registryEntryIDMatching(getRegistryEntryID());
+     _deviceNotify = addMatchingNotification(gIOFirstMatchNotification,
+@@ -561,6 +566,23 @@
+     return result;
+ }
+ 
++uint32_t IOHIDDevice::listeners() const
++{
++    return __atomic_load_n(&_reserved->listeners, __ATOMIC_ACQUIRE);
++}
++
++bool IOHIDDevice::hasKeys() const
++{
++    for (unsigned int i = 0; i < _elementArray->getCount(); i++) {
++        IOHIDElementPrivate * element = (IOHIDElementPrivate *)_elementArray->getObject(i);
++
++        if (element->getUsagePage() == kHIDPage_KeyboardOrKeypad && element->getType() != kIOHIDElementTypeCollection) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ OSArray * IOHIDDevice::mapElementsToInterfaces(IOHIDElementContainer * container)
+ {
+     assert(container);
+--- a/IOHIDFamily/IOHIDDevice.h
++++ b/IOHIDFamily/IOHIDDevice.h
+@@ -126,11 +126,17 @@
+         OSSet                       * reporterList;
+         bool                          terminateDeferred;
+         IOOptionBits                  terminateOptions;
++        uint32_t                      listeners;
+     };
+     /*! @var reserved
+         Reserved for future use.  (Internal use only)  */
+     ExpansionData * _reserved;
+     
++    // Who may open the device to listen to it. There is no answer before it has started.
++    enum { kListenersUnknown, kListenersConsoleUser, kListenersPrivileged };
++    uint32_t listeners() const;
++    bool hasKeys() const;
++
+     void setupResolution();
+ 
+     // HID report descriptor parsing support.
+--- a/IOHIDFamily/IOHIDLibUserClient.cpp
++++ b/IOHIDFamily/IOHIDLibUserClient.cpp
+@@ -705,6 +705,7 @@
+     HIDLibUserClientLogInfo("open");
+ 
+     __Require_Action_Quiet(fNub, exit, ret = kIOReturnOffline);
++    __Require_Action(fNub->listeners() != IOHIDDevice::kListenersUnknown, exit, ret = kIOReturnNotReady);
+ 
+     if (!_privilegedClient) {
+         HIDLibUserClientLogInfo("open client not privileged");
+@@ -713,10 +714,9 @@
+         __Require_Action(!fNubIsKeyboard || ((options & kIOHIDOptionsTypeSeizeDevice) == 0), exit, ret = kIOReturnNotPrivileged);
+         __Require_noErr((ret = clientHasPrivilege(fClient, kIOClientPrivilegeLocalUser)), exit);
+         
+-        // Nobody here can ask the user whether this program may listen, so it may not. The
+-        // key is not set for a keypad, and PINs are typed there.
++        // Nobody here can ask the user whether this program may listen, so it may not.
+         __Require_Action(fNub->getProperty(kIOHIDRequiresTCCAuthorizationKey) != kOSBooleanTrue &&
+-                         !fNub->conformsTo(kHIDPage_GenericDesktop, kHIDUsage_GD_Keypad), exit, ret = kIOReturnNotPermitted);
++                         fNub->listeners() == IOHIDDevice::kListenersConsoleUser, exit, ret = kIOReturnNotPermitted);
+     }
+ 
+     if (!fNub->open(this, options)) {
+@@ -1169,6 +1169,9 @@
+ 
+ OSArray * IOHIDLibUserClient::getElementsForType(uint32_t elementType)
+ {
++    if (fNub->listeners() == IOHIDDevice::kListenersUnknown) {
++        return NULL;
++    }
+     if ( elementType == kHIDElementType ) {
+         return fNub->_reserved->hierarchElements;
+     }

@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an element of an array is made a button of one bit, but its data stayed as long as the
+#      whole array, so whoever asked for them read past the value.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -644,6 +644,7 @@
+         child->_arrayReportHandler = arrayReportHandler;
+         child->_reportBits 	   = 1;
+         child->_reportCount        = 1;
++        child->_currentReportSizeBits = 1;
+         child->_logicalMin         = child->_physicalMin = 0;
+         child->_logicalMax         = child->_physicalMax = 1;
+ 
