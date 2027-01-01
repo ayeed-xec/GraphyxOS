@@ -168,7 +168,8 @@ int apfs_volume_setattr(struct apfs_volume *vol, uint64_t ino,
 #define APFS_XATTR_BYTES_MAX (128u << 20)
 int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name, size_t name_len,
                          const void *value, size_t len, uint32_t flags, uint64_t time);
-/* Writes a part of the resource fork, which grows for it. */
+/* Writes a part of the resource fork, which grows for it. The part begins in the fork or at its
+ * end (APFS_ERR_RANGE): whoever wants it further on writes what lies between. */
 int apfs_volume_write_fork(struct apfs_volume *vol, uint64_t ino, uint64_t offset, const void *buf,
                            size_t len, uint64_t time);
 int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *name,

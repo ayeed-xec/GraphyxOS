@@ -657,34 +657,54 @@ static void work_xattr(struct workload *w)
                model_set_attribute(w->m, node, which, g_data, len, flags, w->time));
 }
 
-/* Writes into the resource fork, as through ..namedfork/rsrc. */
-static void work_fork(struct workload *w)
+/* One part of the resource fork, in the fork or at its end. */
+static int fork_part(struct workload *w, struct model_node *n, uint32_t offset, const uint8_t *data,
+                     uint32_t len)
 {
-    const int node = any_node(w->m, 8);
-    struct model_node *n = &w->m->node[node];
     struct model_attribute *a = &n->attribute[5];
     const uint32_t old = a->exists ? a->len : 0;
-    const uint32_t offset = rnd(3) != 0 ? old : rnd(30000);
-    const uint32_t len = rnd(10000) + 1u;
     int rc;
 
-    if (n->kind != 8 || w->aligned || offset + len > DATA_MOST)
-        return;
-    w->time++;
-    fill(len);
-    REPEAT(w, rc, apfs_volume_write_fork(&w->vol, n->ino, offset, g_data, len, w->time));
+    REPEAT(w, rc, apfs_volume_write_fork(&w->vol, n->ino, offset, data, len, w->time));
     if (!agreed(w, "fork", rc, APFS_ERR_OK))
-        return;
+        return 0;
     if (offset + len > old) {
         a->value = realloc(a->value, offset + len + 1u);
         if (a->value == NULL)
             exit(2);
-        memset(a->value + old, 0, offset + len - old);
         a->len = offset + len;
     }
     a->exists = 1;
-    memcpy(a->value + offset, g_data, len);
+    memcpy(a->value + offset, data, len);
     n->change_time = w->time;
+    return 1;
+}
+
+/* Writes into the resource fork, as through ..namedfork/rsrc. A fork has no holes, and the
+ * library takes a part only where the fork is or ends: what lies before a part further on is
+ * written as zeros first, as the file system does it. */
+static void work_fork(struct workload *w)
+{
+    static const uint8_t zeros[BLOCK];
+    const int node = any_node(w->m, 8);
+    struct model_node *n = &w->m->node[node];
+    const uint32_t old = n->attribute[5].exists ? n->attribute[5].len : 0;
+    const uint32_t offset = rnd(3) != 0 ? old : rnd(30000);
+    const uint32_t len = rnd(10000) + 1u;
+    uint32_t at;
+
+    if (n->kind != 8 || w->aligned || offset + len > DATA_MOST)
+        return;
+    w->time++;
+    for (at = old; at < offset;) {
+        const uint32_t part = offset - at < sizeof(zeros) ? offset - at : (uint32_t)sizeof(zeros);
+
+        if (!fork_part(w, n, at, zeros, part))
+            return;
+        at += part;
+    }
+    fill(len);
+    (void)fork_part(w, n, offset, g_data, len);
 }
 
 static void work_reap(struct workload *w)

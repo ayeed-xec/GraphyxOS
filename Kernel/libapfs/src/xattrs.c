@@ -401,6 +401,9 @@ int apfs_volume_write_fork(struct apfs_volume *vol, uint64_t ino, uint64_t offse
         rc = attribute_load(e, k, &a);
     if (rc == APFS_ERR_OK && a.exists && !a.is_stream)
         rc = APFS_ERR_CORRUPT;
+    /* A fork has no holes, and what would fill one is not the work of one change. */
+    if (rc == APFS_ERR_OK && offset > (a.exists ? a.s.size : 0))
+        rc = APFS_ERR_RANGE;
     if (rc != APFS_ERR_OK)
         return rc;
     blocks = blocks_of(e, len == 0 ? 0 : offset + len);

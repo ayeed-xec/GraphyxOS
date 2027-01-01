@@ -894,6 +894,16 @@ static void check_attributes(void)
           trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 1000, 200000, 0),
           1000);
     check("with its contents", (long long)differences(buffer, 22, 200000, 1000), 0);
+    /* A fork has no holes: what lies before a byte far behind its end is zeros. */
+    check("a byte far behind the end of a fork",
+          trap(SYS_setxattr, P(name), P("com.apple.ResourceFork"), P("x"), 1, 3000000, 0), 0);
+    check("makes it that long",
+          trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), 0, 0, 0, 0), 3000001);
+    buffer[0] = buffer[999] = buffer[1000] = 1;
+    check("with zeros before it",
+          trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 1001, 2999000, 0),
+          1001);
+    check("and the byte", buffer[0] == 0 && buffer[999] == 0 && buffer[1000] == 'x', 1);
 
     for (int i = 0; i < 32; i++)
         buffer[i] = i == 8 ? 0x40 : 0;

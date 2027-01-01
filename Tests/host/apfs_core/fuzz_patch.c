@@ -257,6 +257,8 @@ static void change_files(struct apfs_container *c, struct apfs_volume *vol, uint
             break;
         case 14:
             rc = apfs_volume_write_fork(vol, target, at, data, 5000, 10);
+            if (rc == APFS_ERR_RANGE)
+                rc = apfs_volume_write_fork(vol, target, 0, data, 5000, 10);
             break;
         default:
             rc = apfs_volume_expand(vol, target, &state, 11);

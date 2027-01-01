@@ -848,6 +848,13 @@ static void test_expand(const char *path)
         REPEAT(&w, rc,
                apfs_volume_removexattr(&w.vol, c.file[0], DECMPFS, strlen(DECMPFS), ++w.time));
         CHECK(rc == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
+        /* A fork is written where it is or where it ends, and not further on. */
+        CHECK(apfs_volume_write_fork(&w.vol, c.file[0], 1, no_size, 5, ++w.time) == APFS_ERR_RANGE);
+        REPEAT(&w, rc, apfs_volume_write_fork(&w.vol, c.file[0], 0, no_size, 5, ++w.time));
+        CHECK(rc == APFS_ERR_OK);
+        CHECK(apfs_volume_write_fork(&w.vol, c.file[0], 6, no_size, 5, ++w.time) == APFS_ERR_RANGE);
+        REPEAT(&w, rc, apfs_volume_write_fork(&w.vol, c.file[0], 5, no_size, 5, ++w.time));
+        CHECK(rc == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
     }
     CHECK(work_recover(&w) == APFS_ERR_OK && commit(&w) == APFS_ERR_OK);
     CHECK(work_close(&w) == APFS_ERR_OK);
