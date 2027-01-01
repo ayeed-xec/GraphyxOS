@@ -260,7 +260,10 @@ semantics **CLOSED**):
   `vfs_syscalls.c:176`, `kern_descrip.c:2359`.
 - `APFSIOC_NEXT_LINK` `_IOWR('J',10,uint64_t)` — `bsd/vfs/vfs_fsevents.c:1053-1082`;
   iterates sibling hard links; FSes that lack it lose fsevents for siblings
-  (`:1082`), so it is optional.
+  (`:1082`), so it is optional. `apfs.kext` lacks it. The id that comes back goes to
+  `VFS_VGET`, and `build_path` then asks for the name and the parent of *that* link, so the
+  file system also has to remember by which of its names a thread reached a file. Open: which
+  ids macOS gives the links, their order, and what follows the last (R28).
 - `APFSIOC_GET_SYNC_ROOT` `_IOR('J',115,uint64_t)` — `vfs_syscalls.c:12352-12356`.
 - `APFSIOC_IS_GRAFT_SUPPORTED` `_IO('J',133)` — `kern_descrip.c:2363`.
 All other `APFSIOC_*` used by Apple's `diskutil`/`APFS.framework` are not in

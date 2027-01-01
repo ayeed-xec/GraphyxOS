@@ -203,6 +203,10 @@ done <<'SIZES'
 65536 20480
 SIZES
 
+echo "== the hard links of a file"
+clang -std=gnu11 -O1 -o links "$root/Tests/probes/syscall/links/main.c" && mkdir links.dir &&
+	run ./links links.dir
+
 # A container of 64 MiB on a device of 32.
 echo "== a container larger than its device"
 attach long 64
