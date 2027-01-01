@@ -874,6 +874,11 @@ each allocation.
   round trip, truncation and corruption rejection, failure-record parsing,
   pipe I/O and a mutation fuzzer; and the setup-failure transition with step
   and errno.
+- The evidence of the guest tests is the serial log, which the programs share
+  with the kernel. xnu keeps only pieces of at most 80 bytes of a terminal's
+  output whole, so a kernel message can land inside a longer line.
+  `Tests/boot/serial-text.sh` joins such a line again: the two writers end their
+  lines differently, and only a whole, known message of the kernel is moved.
 - Guest tests: `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` on
   x86_64 and arm64 in CI. The daemons check every L1 key: one job reports
   from inside itself its ids, supplementary groups, working directory, umask,
