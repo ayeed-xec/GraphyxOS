@@ -74,7 +74,8 @@ TIMEOUT=120
 UNTIL=""
 # The policy word of the image's boot manifest (Docs/design/BOOT-TRUST.md):
 # developer mode with the kernel debugger, which the default line asks for.
-# A root that is not sealed needs 0x15.
+# A root that is not sealed needs 0x15. A kernel that cannot be moved, such as
+# the loader's test kernel, needs bit 3 as well, a fixed address: 0xd.
 POLICY=0x5
 # --manifest FILE puts a manifest that was signed elsewhere on the image, in
 # place of one made here from --boot-args and --policy: a test signs once and
@@ -268,11 +269,24 @@ if [[ -n "$UNTIL" ]]; then
 			kill "$QEMU" 2>/dev/null || true
 			break
 		fi
+		# A refusal the loader explains is final: there is nothing to wait for.
+		if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
+			kill "$QEMU" 2>/dev/null || true
+			break
+		fi
 		sleep 1
 	done
 fi
 STATUS=0
 wait "$QEMU" || STATUS=$?
+# The loader draws the kernel's address at every boot and refuses a kernel that
+# cannot be moved (Docs/design/BOOT-TRUST.md section 10). xnu's collection can
+# be; the loader's test kernels cannot. Say what to do about it.
+if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
+	echo "run-xnu.sh: the loader refused this kernel: it cannot be moved (no relocation records, or kexts without chained fixups) and the policy does not fix its address." >&2
+	echo "run-xnu.sh: boot it with --policy 0xd: this script's policy 0x5 (developer mode, kernel debugger) plus bit 3, a fixed address. Boot/image.sh signs with 0xf by default, which is the same plus bit 1, the operator's arguments from boot.cfg." >&2
+	exit 1
+fi
 if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
 	found=1
 fi

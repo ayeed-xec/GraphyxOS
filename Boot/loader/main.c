@@ -515,6 +515,12 @@ static efi_status prove_ramdisk(void *data, uint64_t size)
 
 #define PAGE_MASK ((uint64_t)EFI_PAGE_SIZE - 1)
 
+// What the loader says of a kernel that cannot run at a drawn address. The
+// scripts that start a machine look for the first words (Boot/run-xnu.sh).
+#define FIXED_KERNEL_REFUSAL                                                                       \
+    "LOADER ERR slide fixed-kernel: this kernel cannot be moved (no relocation records, or kexts " \
+    "without chained fixups); it starts only with policy bit 3, a fixed address\n"
+
 // Cleared for a kernel that lies at a drawn address unless the policy is a
 // developer's: the lines that would tell the address are then left out.
 static int show_addresses = 1;
@@ -1767,8 +1773,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
             arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
                                  trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
             gBS->free_pool(snap.buf);
-            serial_puts(movable ? "LOADER ERR slide no-place\n"
-                                : "LOADER ERR slide fixed-kernel\n");
+            serial_puts(movable ? "LOADER ERR slide no-place\n" : FIXED_KERNEL_REFUSAL);
             boot_fail("slide", EFI_UNSUPPORTED);
             return EFI_LOAD_ERROR;
         }
@@ -1788,7 +1793,12 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     // checked here.
     if (xnu_entry && plan.arena.end + bootstrap_bytes(&snap) > STATIC_MAP_BYTES) {
         gBS->free_pool(snap.buf);
-        serial_puts("LOADER ERR early-map the kernel and its files end above it\n");
+        // Sizes, not addresses: what is loaded and what xnu can reach.
+        serial_puts("LOADER ERR early-map: the kernel, RAM disk and trust cache end at mib=");
+        serial_hex16((plan.arena.end + bootstrap_bytes(&snap) + 0xfffff) >> 20);
+        serial_puts(", and xnu maps the first mib=");
+        serial_hex16(STATIC_MAP_BYTES >> 20);
+        serial_puts(" before it has its own page tables\n");
         boot_fail("early-map", EFI_BAD_BUFFER_SIZE);
         return EFI_LOAD_ERROR;
     }
@@ -1823,7 +1833,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         if (!drawn) {
             gBS->free_pool(snap.buf);
             serial_puts(plan.image.can_slide ? "LOADER ERR slide no-random-source\n"
-                                             : "LOADER ERR slide fixed-kernel\n");
+                                             : FIXED_KERNEL_REFUSAL);
             boot_fail("slide", EFI_UNSUPPORTED);
             return EFI_LOAD_ERROR;
         }
