@@ -1489,10 +1489,13 @@ fn relocate_kext(
     }
     let kmod_final = kext.old_kmod_va + kext.delta;
     let _ = base;
+    // kmod_info.address is the one address in a kext that is not chained:
+    // xnu adds the slide to it by hand when it reads the kext's entry in the
+    // prelink info (OSKext::initWithPrelinkedInfoDict), so a chained one
+    // would be moved twice.
     put_u64(&mut working, kext.old_kmod_fileoff + 156, kext.new_base);
-    kext.fixup_sites.push(kmod_final + 156);
+    kext.fixup_sites.retain(|site| *site != kmod_final + 156);
     put_u64(&mut working, kext.old_kmod_fileoff + 164, kext.mapped_size);
-    let _ = kmod_final;
     Ok((working, log))
 }
 
@@ -2607,7 +2610,8 @@ mod tests {
         assert_eq!(text.vmaddr, new_base);
 
         let read_at = |va: u64| (va - X86_KERNEL_BASE) as usize;
-        // The file holds the three addresses chained; xnu's walk at slide 0
+        // The file holds the kext's two addresses chained, and kmod_info's
+        // address plain, because xnu moves that one by hand; xnu's walk at slide 0
         // gives the addresses themselves, and changes nothing else.
         let walked = crate::check::resolve_chains(&out.bytes).unwrap();
         let mut differing = Vec::new();
@@ -2618,12 +2622,7 @@ mod tests {
         }
         assert_eq!(
             differing,
-            [
-                read_at(new_base + 0x1000 + 152),
-                read_at(new_base + 0x1000 + 160),
-                read_at(new_base + 0x1100),
-                read_at(new_base + 0x1108)
-            ]
+            [read_at(new_base + 0x1100), read_at(new_base + 0x1108)]
         );
         assert_eq!(top.linkedit_data.len(), 1);
         assert_eq!(top.linkedit_data[0].cmd, LC_DYLD_CHAINED_FIXUPS);
