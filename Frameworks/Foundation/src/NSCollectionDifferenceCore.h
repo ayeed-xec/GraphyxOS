@@ -23,10 +23,24 @@ typedef struct CollectionDifferenceResult {
     unsigned long insertionCount;
 } CollectionDifferenceResult;
 
-typedef bool (*CollectionEqual)(const void *context, const void *left, const void *right);
-/* Returns false from the callback or a non-equal hash for equal objects is a misuse by the caller.
+typedef enum CollectionDifferenceStatus {
+    CollectionDifferenceDone = 0,
+    /* No memory, or more elements than the search can number. */
+    CollectionDifferenceNoMemory,
+    /* The caller set its stop flag, from a callback. */
+    CollectionDifferenceStopped,
+    /* Moves were asked for without a hash. */
+    CollectionDifferenceInvalid,
+} CollectionDifferenceStatus;
+
+/*
+ * The callbacks must not unwind through the search: C frames have no cleanup. A callback that
+ * cannot answer sets the caller's stop flag and returns anything; the search then frees what it
+ * holds and returns CollectionDifferenceStopped.
  */
-typedef unsigned long (*CollectionHash)(const void *object);
+typedef bool (*CollectionEqual)(const void *context, const void *left, const void *right);
+/* Equal objects must have equal hashes; objects with different hashes are taken as different. */
+typedef unsigned long (*CollectionHash)(const void *context, const void *object);
 
 enum {
     CollectionDiffOmitInserted = 1,
@@ -38,12 +52,17 @@ enum {
  * Fills result with the changes that turn other into receiver: removals carry
  * indexes in other and insertions carry indexes in receiver, both ascending by
  * index. associatedIndex is (unsigned long)-1 when a change is not part of a
- * move. object is NULL for an omitted object. Returns false when out of memory.
+ * move. object is NULL for an omitted object.
+ *
+ * With a hash every element is hashed once and equal elements get one number, so the search
+ * compares numbers, and elements with no equal on the other side take no part in it. Without a
+ * hash (hash is NULL) every comparison of the search is a call of equal. stop may be NULL.
+ * On any status but CollectionDifferenceDone the result is empty.
  */
-bool CollectionDifferenceCompute(const void *const *other, unsigned long otherCount,
-                                 const void *const *receiver, unsigned long receiverCount,
-                                 unsigned long options, CollectionEqual equal, const void *context,
-                                 CollectionHash hash, CollectionDifferenceResult *result);
+CollectionDifferenceStatus CollectionDifferenceCompute(
+    const void *const *other, unsigned long otherCount, const void *const *receiver,
+    unsigned long receiverCount, unsigned long options, CollectionEqual equal, CollectionHash hash,
+    const void *context, const bool *stop, CollectionDifferenceResult *result);
 
 /* Frees the arrays of a result that is no longer needed. */
 void CollectionDifferenceFree(CollectionDifferenceResult *result);

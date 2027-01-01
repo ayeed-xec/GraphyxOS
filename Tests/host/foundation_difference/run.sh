@@ -3,8 +3,9 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Two legs. The first runs on any host: the search of NSCollectionDifferenceCore.c, with the
-# trace and in linear space, against what a difference is (core.c), under ASan and UBSan. The
-# second needs a Mac: the same search beside Apple's -differenceFromArray: (main.m).
+# trace and in linear space, against what a difference is (core.c), and on long arrays with
+# its callbacks and its memory counted (large.c), under ASan and UBSan. The second needs a Mac:
+# the same search beside Apple's -differenceFromArray: (main.m).
 # Each run builds in a fresh directory.
 set -euo pipefail
 
@@ -55,6 +56,19 @@ fi
 	echo "foundation_difference: the linear search FAILED"
 	exit 1
 }
+
+# Long arrays, deep searches, callback counts and memory: the core with its allocator calls
+# renamed to the counting ones of large.c.
+"$cc" -std=gnu11 "${flags[@]}" -Dmalloc=counted_malloc -Dcalloc=counted_calloc \
+	-Drealloc=counted_realloc -Dfree=counted_free -c "$src/NSCollectionDifferenceCore.c" \
+	-o "$dir/core-counted.o"
+"$cc" -std=gnu11 "${flags[@]}" "$here/large.c" "$dir/core-counted.o" -o "$dir/large"
+"$dir/large" >"$dir/large.txt" || {
+	cat "$dir/large.txt"
+	echo "foundation_difference: the large cases FAILED"
+	exit 1
+}
+cat "$dir/large.txt"
 
 if [ "$(uname -s)" = Darwin ]; then
 	rounds=${ROUNDS:-1000000}

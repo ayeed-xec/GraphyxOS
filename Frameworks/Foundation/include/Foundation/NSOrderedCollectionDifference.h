@@ -4,6 +4,7 @@
 #ifndef FOUNDATION_NSORDEREDCOLLECTIONDIFFERENCE_H
 #define FOUNDATION_NSORDEREDCOLLECTIONDIFFERENCE_H
 
+#include <Foundation/NSEnumerator.h>
 #include <Foundation/NSObject.h>
 #include <Foundation/NSOrderedCollectionChange.h>
 #include <Foundation/NSRange.h>

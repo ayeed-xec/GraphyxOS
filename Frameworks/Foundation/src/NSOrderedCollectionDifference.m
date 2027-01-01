@@ -3,8 +3,8 @@
 
 /*
  * Ordered collection changes and differences, with the difference methods of arrays and ordered
- * sets (ADR-494, ADR-495). The Myers search is in NSCollectionDifferenceCore.c; the difference
- * turns the other collection into the receiver, like Apple's.
+ * sets. The search is in NSCollectionDifferenceCore.c; the difference turns the other collection
+ * into the receiver, like Apple's.
  */
 
 #include "FoundationPrivate.h"
@@ -55,8 +55,10 @@
                          index:(NSUInteger)index
                associatedIndex:(NSUInteger)associatedIndex
 {
-    if (type != NSCollectionChangeInsert && type != NSCollectionChangeRemove)
+    if (type != NSCollectionChangeInsert && type != NSCollectionChangeRemove) {
+        [self release];
         _NSRaise(NSInvalidArgumentException, @"Invalid type for change");
+    }
     self = [super init];
     if (self != nil) {
         _object = [anObject retain];
@@ -143,25 +145,24 @@ static NSInteger compareChangeIndex(id first, id second, void *context)
     return left < right ? NSOrderedAscending : (left > right ? NSOrderedDescending : NSOrderedSame);
 }
 
+/* A new array, owned by the caller. */
 static NSMutableArray *sortedChanges(NSArray *changes)
 {
     NSUInteger const count = [changes count];
-    NSMutableArray *const result = [[NSMutableArray alloc] initWithCapacity:count];
+    NSMutableArray *result = nil;
     if (count == 0)
-        return result;
+        return [[NSMutableArray alloc] init];
     id *buffer = malloc(count * sizeof(id));
     id *scratch = malloc(count * sizeof(id));
     if (buffer == NULL || scratch == NULL) {
         free(buffer);
         free(scratch);
-        [result release];
         _NSRaise(NSMallocException,
                  @"*** -[NSOrderedCollectionDifference initWithChanges:]: "
                  @"no memory for %lu changes",
                  (unsigned long)count);
     }
-    for (NSUInteger i = 0; i < count; i++)
-        buffer[i] = [changes objectAtIndex:i];
+    [changes getObjects:buffer range:NSMakeRange(0, count)];
     for (NSUInteger width = 1; width < count; width *= 2) {
         for (NSUInteger low = 0; low < count; low += 2 * width) {
             NSUInteger const middle = low + width < count ? low + width : count;
@@ -182,10 +183,13 @@ static NSMutableArray *sortedChanges(NSArray *changes)
         buffer = scratch;
         scratch = swap;
     }
-    for (NSUInteger i = 0; i < count; i++)
-        [result addObject:buffer[i]];
-    free(buffer);
-    free(scratch);
+    @try {
+        result = [[NSMutableArray alloc] initWithObjects:buffer count:count];
+    }
+    @finally {
+        free(buffer);
+        free(scratch);
+    }
     return result;
 }
 
@@ -196,37 +200,39 @@ static NSMutableArray *sortedChanges(NSArray *changes)
     NSUInteger _enumerationCount;
 }
 
-- (void)loadWithChanges:(NSArray *)changes
+/* Fills a new difference. When it raises, the ivars set so far are released by -dealloc. */
+static void loadChanges(NSOrderedCollectionDifference *self, NSArray *changes)
 {
-    NSArray *const sorted = sortedChanges(changes != nil ? changes : [NSArray array]);
-    NSMutableArray *const insertions = [[NSMutableArray alloc] init];
-    NSMutableArray *const removals = [[NSMutableArray alloc] init];
-    for (NSOrderedCollectionChange *change in sorted) {
-        if ([change changeType] == NSCollectionChangeInsert)
-            [insertions addObject:change];
-        else
-            [removals addObject:change];
-    }
-    [sorted release];
-    _insertions = [insertions copy];
-    _removals = [removals copy];
-    [insertions release];
-    [removals release];
-    _enumerationCount = [_insertions count] + [_removals count];
-    if (_enumerationCount > 0) {
-        _enumeration = malloc(_enumerationCount * sizeof(id));
-        if (_enumeration == NULL) {
-            [_insertions release];
-            [_removals release];
-            [self release];
-            _NSRaise(NSMallocException, @"*** -[NSOrderedCollectionDifference init]: no memory");
+    NSArray *const sorted = sortedChanges(changes);
+    NSMutableArray *const insertions = [NSMutableArray array];
+    NSMutableArray *const removals = [NSMutableArray array];
+    @try {
+        for (NSOrderedCollectionChange *change in sorted) {
+            if ([change changeType] == NSCollectionChangeInsert)
+                [insertions addObject:change];
+            else
+                [removals addObject:change];
         }
-        NSUInteger position = 0;
-        for (NSUInteger i = [_removals count]; i > 0; i--)
-            _enumeration[position++] = [_removals objectAtIndex:i - 1];
-        for (NSUInteger i = 0; i < [_insertions count]; i++)
-            _enumeration[position++] = [_insertions objectAtIndex:i];
     }
+    @finally {
+        [sorted release];
+    }
+    self->_insertions = [insertions copy];
+    self->_removals = [removals copy];
+    NSUInteger const insertionCount = [self->_insertions count];
+    NSUInteger const removalCount = [self->_removals count];
+    if (insertionCount + removalCount == 0)
+        return;
+    self->_enumeration = malloc((insertionCount + removalCount) * sizeof(id));
+    if (self->_enumeration == NULL)
+        _NSRaise(NSMallocException, @"*** -[NSOrderedCollectionDifference init]: no memory");
+    /* Removals from the highest index down, then insertions from the lowest up. */
+    NSUInteger position = 0;
+    for (NSUInteger i = removalCount; i > 0; i--)
+        self->_enumeration[position++] = [self->_removals objectAtIndex:i - 1];
+    for (NSUInteger i = 0; i < insertionCount; i++)
+        self->_enumeration[position++] = [self->_insertions objectAtIndex:i];
+    self->_enumerationCount = position;
 }
 
 - (void)dealloc
@@ -235,6 +241,17 @@ static NSMutableArray *sortedChanges(NSArray *changes)
     [_insertions release];
     [_removals release];
     [super dealloc];
+}
+
+/* Open question (f1d-probes.md, "difference init"): what -init gives on macOS. The designated
+   initializer with nothing in it is the empty difference. */
+- (instancetype)init
+{
+    return [self initWithInsertIndexes:[NSIndexSet indexSet]
+                       insertedObjects:nil
+                         removeIndexes:[NSIndexSet indexSet]
+                        removedObjects:nil
+                     additionalChanges:[NSArray array]];
 }
 
 - (instancetype)initWithChanges:(NSArray *)changes
@@ -249,7 +266,7 @@ static NSMutableArray *sortedChanges(NSArray *changes)
 static NSMutableArray *changesForIndexes(NSIndexSet *indexes, NSArray *objects,
                                          NSCollectionChangeType type)
 {
-    NSMutableArray *const changes = [[NSMutableArray alloc] initWithCapacity:[indexes count]];
+    NSMutableArray *const changes = [NSMutableArray arrayWithCapacity:[indexes count]];
     NSUInteger position = 0;
     for (NSUInteger index = [indexes firstIndex]; index != NSNotFound;
          index = [indexes indexGreaterThanIndex:index]) {
@@ -268,25 +285,46 @@ static NSMutableArray *changesForIndexes(NSIndexSet *indexes, NSArray *objects,
                        removedObjects:(NSArray *)removedObjects
                     additionalChanges:(NSArray *)changes
 {
+    NSString *problem = nil;
     if (inserts == nil || removes == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[NSOrderedCollectionDifference initWithInsertIndexes:...]: "
-                 @"index sets cannot be nil");
-    if (insertedObjects != nil && [insertedObjects count] != [inserts count])
-        _NSRaise(NSInvalidArgumentException,
-                 @"Count of inserted objects does not match count of inserted indexes");
-    if (removedObjects != nil && [removedObjects count] != [removes count])
-        _NSRaise(NSInvalidArgumentException,
-                 @"Count of removed objects does not match count of removed indexes");
-    NSMutableArray *const all =
-        changesForIndexes(inserts, insertedObjects, NSCollectionChangeInsert);
-    [all addObjectsFromArray:changesForIndexes(removes, removedObjects, NSCollectionChangeRemove)];
-    if (changes != nil)
-        [all addObjectsFromArray:changes];
+        problem = @"*** -[NSOrderedCollectionDifference initWithInsertIndexes:...]: "
+                  @"index sets cannot be nil";
+    else if (insertedObjects != nil && [insertedObjects count] != [inserts count])
+        problem = @"Count of inserted objects does not match count of inserted indexes";
+    else if (removedObjects != nil && [removedObjects count] != [removes count])
+        problem = @"Count of removed objects does not match count of removed indexes";
+    else {
+        /* Open question (f1d-probes.md, "difference init"): the exception of macOS for an
+           element that is not a change, for two changes of one kind at one index, and for a
+           move without its partner. Only the first is refused here. */
+        for (id change in changes) {
+            if (![change isKindOfClass:[NSOrderedCollectionChange class]]) {
+                problem = @"*** -[NSOrderedCollectionDifference initWithInsertIndexes:...]: "
+                          @"additional changes must be NSOrderedCollectionChange objects";
+                break;
+            }
+        }
+    }
+    if (problem != nil) {
+        [self release];
+        _NSRaise(NSInvalidArgumentException, @"%@", problem);
+    }
     self = [super init];
-    if (self != nil)
-        [self loadWithChanges:all];
-    [all release];
+    if (self == nil)
+        return nil;
+    @try {
+        NSMutableArray *const all =
+            changesForIndexes(inserts, insertedObjects, NSCollectionChangeInsert);
+        [all addObjectsFromArray:changesForIndexes(removes, removedObjects,
+                                                   NSCollectionChangeRemove)];
+        if (changes != nil)
+            [all addObjectsFromArray:changes];
+        loadChanges(self, all);
+    }
+    @catch (id exception) {
+        [self release];
+        @throw;
+    }
     return self;
 }
 
@@ -333,25 +371,24 @@ static NSMutableArray *changesForIndexes(NSIndexSet *indexes, NSArray *objects,
 }
 
 - (NSOrderedCollectionDifference *)differenceByTransformingChangesWithBlock:
-    (NSOrderedCollectionChange<id> *(NS_NOESCAPE ^)(NSOrderedCollectionChange *))block
+    (NSOrderedCollectionChange<id> *_Nonnull(NS_NOESCAPE ^)(
+        NSOrderedCollectionChange<id> *_Nonnull))block
 {
     if (block == nil)
         _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: block cannot be nil",
                  object_getClassName(self), sel_getName(_cmd));
-    NSMutableArray *const transformed = [[NSMutableArray alloc] initWithCapacity:_enumerationCount];
+    /* Autoreleased: the block, or a nil from it, can raise. */
+    NSMutableArray *const transformed = [NSMutableArray arrayWithCapacity:_enumerationCount];
     for (NSOrderedCollectionChange *change in _insertions)
         [transformed addObject:block(change)];
     for (NSOrderedCollectionChange *change in _removals)
         [transformed addObject:block(change)];
-    NSOrderedCollectionDifference *const result =
-        [[[self class] alloc] initWithChanges:transformed];
-    [transformed release];
-    return [result autorelease];
+    return [[[[self class] alloc] initWithChanges:transformed] autorelease];
 }
 
 - (instancetype)inverseDifference
 {
-    NSMutableArray *const changes = [[NSMutableArray alloc] initWithCapacity:_enumerationCount];
+    NSMutableArray *const changes = [NSMutableArray arrayWithCapacity:_enumerationCount];
     for (NSOrderedCollectionChange *change in _insertions)
         [changes addObject:[NSOrderedCollectionChange changeWithObject:[change object]
                                                                   type:NSCollectionChangeRemove
@@ -362,9 +399,7 @@ static NSMutableArray *changesForIndexes(NSIndexSet *indexes, NSArray *objects,
                                                                   type:NSCollectionChangeInsert
                                                                  index:[change index]
                                                        associatedIndex:[change associatedIndex]]];
-    NSOrderedCollectionDifference *const result = [[[self class] alloc] initWithChanges:changes];
-    [changes release];
-    return [result autorelease];
+    return [[[[self class] alloc] initWithChanges:changes] autorelease];
 }
 
 - (BOOL)isEqual:(id)other
@@ -405,59 +440,72 @@ static NSString *countText(NSUInteger count, NSString *noun)
 
 #pragma mark Compute
 
-static bool blockEqual(const void *context, const void *left, const void *right)
+/*
+ * What the callbacks of the search share. An exception of -isEqual:, -hash or the block must
+ * not unwind through the C search, which would lose its memory: it is kept here, the search is
+ * told to stop, and the exception is thrown again when the search has returned.
+ */
+typedef struct {
+    BOOL (^block)(id, id);
+    id exception;
+    bool stop;
+} Comparison;
+
+static bool compareObjects(const void *context, const void *left, const void *right)
 {
-    BOOL (^block)(id, id) = (BOOL(^)(id, id))context;
-    return block((id)left, (id)right) ? true : false;
+    Comparison *const comparison = (Comparison *)context;
+    id const first = (id)left;
+    id const second = (id)right;
+
+    if (comparison->stop)
+        return false;
+    @try {
+        if (comparison->block != nil)
+            return comparison->block(first, second) ? true : false;
+        return first == second || [first isEqual:second];
+    }
+    @catch (id exception) {
+        comparison->exception = [exception retain];
+        comparison->stop = true;
+    }
+    return false;
 }
 
-static bool objectEqual(const void *context, const void *left, const void *right)
+static unsigned long hashObject(const void *context, const void *object)
 {
-    (void)context;
-    id first = (id)left;
-    id second = (id)right;
-    return first == second || (first != nil && [first isEqual:second]) ? true : false;
+    Comparison *const comparison = (Comparison *)context;
+
+    if (comparison->stop)
+        return 0;
+    @try {
+        return (unsigned long)[(id)object hash];
+    }
+    @catch (id exception) {
+        comparison->exception = [exception retain];
+        comparison->stop = true;
+    }
+    return 0;
 }
 
-static unsigned long objectHash(const void *object)
+static void addChanges(NSMutableArray *changes, const CollectionChangeRecord *records,
+                       NSUInteger count, NSCollectionChangeType type)
 {
-    return (unsigned long)[(id)object hash];
-}
-
-/* Copies the element pointers of an array into a malloc'd buffer. */
-static void copyPointers(NSArray *array, id **storage)
-{
-    NSUInteger const count = [array count];
-    *storage = NULL;
-    if (count == 0)
-        return;
-    if (count > SIZE_MAX / sizeof(id))
-        _NSRaise(NSMallocException, @"*** -[%s %s]: array is too large", object_getClassName(array),
-                 "differenceFromArray");
-    id *const buffer = malloc(count * sizeof(id));
-    if (buffer == NULL)
-        _NSRaise(NSMallocException, @"*** -[%s %s]: no memory for %lu objects",
-                 object_getClassName(array), "differenceFromArray", (unsigned long)count);
-    [array getObjects:buffer range:NSMakeRange(0, count)];
-    *storage = buffer;
-}
-
-static NSMutableArray *changesFromRecords(const CollectionChangeRecord *records, NSUInteger count,
-                                          NSCollectionChangeType type)
-{
-    NSMutableArray *const changes = [[NSMutableArray alloc] initWithCapacity:count];
     for (NSUInteger i = 0; i < count; i++) {
-        id const object = (id)records[i].object;
         NSUInteger const associated = records[i].associatedIndex == (unsigned long)-1
                                           ? NSNotFound
                                           : (NSUInteger)records[i].associatedIndex;
-        [changes
-            addObject:[[[NSOrderedCollectionChange alloc] initWithObject:object
-                                                                    type:type
-                                                                   index:records[i].index
-                                                         associatedIndex:associated] autorelease]];
+        NSOrderedCollectionChange *const change =
+            [[NSOrderedCollectionChange alloc] initWithObject:(id)records[i].object
+                                                         type:type
+                                                        index:records[i].index
+                                              associatedIndex:associated];
+        @try {
+            [changes addObject:change];
+        }
+        @finally {
+            [change release];
+        }
     }
-    return changes;
 }
 
 static NSOrderedCollectionDifference *
@@ -469,55 +517,100 @@ differenceOfArrays(NSArray *receiver, NSArray *other,
     if (block != nil && (options & NSOrderedCollectionDifferenceCalculationInferMoves))
         _NSRaise(NSInvalidArgumentException,
                  @"Inferring moves is not supported when using a custom equivalence test");
-    id *otherBuffer = NULL, *receiverBuffer = NULL;
-    copyPointers(other, &otherBuffer);
-    copyPointers(receiver, &receiverBuffer);
-    CollectionDifferenceResult result;
-    bool ok = false;
+    /* A callback can change either array. The copies keep every element alive and the counts
+       as they were for the whole search; for an immutable array a copy is a retain. */
+    NSArray *const from = [other copy];
+    NSArray *const to = [receiver copy];
+    Comparison comparison = {block, nil, false};
+    CollectionDifferenceResult result = {NULL, 0, NULL, 0};
+    CollectionDifferenceStatus status = CollectionDifferenceNoMemory;
+    NSOrderedCollectionDifference *difference = nil;
+    id *buffer = NULL;
     @try {
-        ok = CollectionDifferenceCompute(
-            (const void *const *)otherBuffer, (unsigned long)[other count],
-            (const void *const *)receiverBuffer, (unsigned long)[receiver count],
-            (unsigned long)options, block != nil ? blockEqual : objectEqual, (const void *)block,
-            block != nil ? NULL : objectHash, &result);
+        NSUInteger const fromCount = [from count];
+        NSUInteger const toCount = [to count];
+        NSUInteger const count = fromCount + toCount;
+
+        if (count >= fromCount && count <= SIZE_MAX / sizeof(id))
+            buffer = malloc((count > 0 ? count : 1) * sizeof(id));
+        if (buffer != NULL) {
+            if (fromCount > 0)
+                [from getObjects:buffer range:NSMakeRange(0, fromCount)];
+            if (toCount > 0)
+                [to getObjects:buffer + fromCount range:NSMakeRange(0, toCount)];
+            status = CollectionDifferenceCompute(
+                (const void *const *)buffer, (unsigned long)fromCount,
+                (const void *const *)(buffer + fromCount), (unsigned long)toCount,
+                (unsigned long)options, compareObjects, block != nil ? NULL : hashObject,
+                &comparison, &comparison.stop, &result);
+        }
+        if (status == CollectionDifferenceDone) {
+            /* The records point into the copies, which the changes then retain from. */
+            NSMutableArray *const all =
+                [NSMutableArray arrayWithCapacity:result.insertionCount + result.removalCount];
+            addChanges(all, result.insertions, result.insertionCount, NSCollectionChangeInsert);
+            addChanges(all, result.removals, result.removalCount, NSCollectionChangeRemove);
+            difference = [[NSOrderedCollectionDifference alloc] initWithChanges:all];
+        }
     }
     @finally {
-        free(otherBuffer);
-        free(receiverBuffer);
+        CollectionDifferenceFree(&result);
+        free(buffer);
+        [from release];
+        [to release];
     }
-    if (!ok)
+    if (comparison.exception != nil) {
+        [difference release];
+        @throw [comparison.exception autorelease];
+    }
+    if (status != CollectionDifferenceDone)
         _NSRaise(NSMallocException, @"*** -[%s %s]: no memory for the difference",
                  object_getClassName(receiver), "differenceFromArray");
-    NSMutableArray *const removals =
-        changesFromRecords(result.removals, result.removalCount, NSCollectionChangeRemove);
-    NSMutableArray *const insertions =
-        changesFromRecords(result.insertions, result.insertionCount, NSCollectionChangeInsert);
-    CollectionDifferenceFree(&result);
-    NSMutableArray *const all =
-        [NSMutableArray arrayWithCapacity:[insertions count] + [removals count]];
-    [all addObjectsFromArray:insertions];
-    [all addObjectsFromArray:removals];
-    NSOrderedCollectionDifference *const difference =
-        [[[NSOrderedCollectionDifference alloc] initWithChanges:all] autorelease];
-    [insertions release];
-    [removals release];
-    return difference;
+    return [difference autorelease];
 }
 
-/* Whether a difference can be applied to an array of the given length: every index must be in
-   bounds and every inserted object present. */
-static BOOL canApplyToArray(NSUInteger length, NSOrderedCollectionDifference *difference)
+/* A nil test has no answer for any pair. macOS crashes on it. */
+static void checkEquivalenceTest(id self, SEL selector, id block)
 {
-    NSArray *const removals = [difference removals];
-    NSArray *const insertions = [difference insertions];
+    if (block == nil)
+        _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: equivalence test cannot be nil",
+                 object_getClassName(self), sel_getName(selector));
+}
+
+#pragma mark Apply
+
+/*
+ * Measured (R200 `diff ... direct=`, `apply`, `manual`, `omit-apply`): the changes are applied
+ * one after the other, removals from the highest index down and then insertions from the lowest
+ * up. -arrayByApplyingDifference: gives nil when one of these steps cannot be done: a removal
+ * at or past the end (`empty-to-one`, `numbers`), an insertion past the end (`insert-past-end`)
+ * or without an object (`insert-nil`). The object of a removal is not compared with what is
+ * removed (`remove-wrong-object`). -applyDifference: does the steps with no check before them,
+ * so it raises what the collection raises (`reverse-omit`: "object cannot be nil").
+ * Open question (f1d-probes.md, "apply"): two changes of one kind at one index, and what
+ * -applyDifference: does for an index that is out of range.
+ */
+static BOOL removalsFit(NSArray *removals, NSUInteger length)
+{
     NSUInteger count = length;
-    for (NSUInteger i = 0; i < [removals count]; i++) {
-        if ([[removals objectAtIndex:i] index] >= count)
+
+    for (NSUInteger i = [removals count]; i > 0; i--) {
+        if ([[removals objectAtIndex:i - 1] index] >= count)
             return NO;
         count--;
     }
-    for (NSUInteger i = 0; i < [insertions count]; i++) {
-        NSOrderedCollectionChange *const change = [insertions objectAtIndex:i];
+    return YES;
+}
+
+static BOOL canApplyToArray(NSUInteger length, NSOrderedCollectionDifference *difference)
+{
+    NSArray *const removals = [difference removals];
+    NSUInteger count;
+
+    if (!removalsFit(removals, length))
+        return NO;
+    count = length - [removals count];
+    for (NSOrderedCollectionChange *change in [difference insertions]) {
         if ([change object] == nil || [change index] > count)
             return NO;
         count++;
@@ -535,25 +628,49 @@ static void applyToArray(NSMutableArray *array, NSOrderedCollectionDifference *d
         [array insertObject:[change object] atIndex:[change index]];
 }
 
-static BOOL canApplyToOrderedSet(NSUInteger length, NSOrderedSet *set,
-                                 NSOrderedCollectionDifference *difference)
+/* Whether one of the removals, which are in ascending order, is at this index. */
+static BOOL removesIndex(NSArray *removals, NSUInteger index)
+{
+    NSUInteger low = 0, high = [removals count];
+
+    while (low < high) {
+        NSUInteger const middle = low + (high - low) / 2;
+        NSUInteger const found = [[removals objectAtIndex:middle] index];
+
+        if (found == index)
+            return YES;
+        if (found < index)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return NO;
+}
+
+/* Measured (R200 `set case=apply-invalid`): an insertion of an object that is a member at that
+   moment is skipped. A member is an object of the set that no removal takes out, or one
+   inserted before. */
+static BOOL canApplyToOrderedSet(NSOrderedSet *set, NSOrderedCollectionDifference *difference)
 {
     NSArray *const removals = [difference removals];
-    NSArray *const insertions = [difference insertions];
-    NSUInteger count = length;
-    for (NSUInteger i = 0; i < [removals count]; i++) {
-        if ([[removals objectAtIndex:i] index] >= count)
+    NSMutableSet *const added = [NSMutableSet set];
+    NSUInteger count;
+
+    if (!removalsFit(removals, [set count]))
+        return NO;
+    count = [set count] - [removals count];
+    for (NSOrderedCollectionChange *change in [difference insertions]) {
+        id const object = [change object];
+        NSUInteger at;
+
+        if (object == nil)
             return NO;
-        count--;
-    }
-    for (NSUInteger i = 0; i < [insertions count]; i++) {
-        NSOrderedCollectionChange *const change = [insertions objectAtIndex:i];
-        if ([change object] == nil)
-            return NO;
-        if ([set containsObject:[change object]])
+        at = [set indexOfObject:object];
+        if ((at != NSNotFound && !removesIndex(removals, at)) || [added containsObject:object])
             continue;
         if ([change index] > count)
             return NO;
+        [added addObject:object];
         count++;
     }
     return YES;
@@ -565,7 +682,7 @@ static void applyToOrderedSet(NSMutableOrderedSet *set, NSOrderedCollectionDiffe
     for (NSUInteger i = [removals count]; i > 0; i--)
         [set removeObjectAtIndex:[[removals objectAtIndex:i - 1] index]];
     for (NSOrderedCollectionChange *change in [difference insertions]) {
-        if ([set containsObject:[change object]])
+        if ([change object] != nil && [set containsObject:[change object]])
             continue;
         [set insertObject:[change object] atIndex:[change index]];
     }
@@ -580,6 +697,7 @@ static void applyToOrderedSet(NSMutableOrderedSet *set, NSOrderedCollectionDiffe
              withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
     usingEquivalenceTest:(BOOL(NS_NOESCAPE ^)(id, id))block
 {
+    checkEquivalenceTest(self, _cmd, block);
     return differenceOfArrays(self, other, options, block);
 }
 
@@ -632,6 +750,9 @@ static void applyToOrderedSet(NSMutableOrderedSet *set, NSOrderedCollectionDiffe
                  withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
         usingEquivalenceTest:(BOOL(NS_NOESCAPE ^)(id, id))block
 {
+    checkEquivalenceTest(self, _cmd, block);
+    if (other == nil)
+        _NSRaise(NSInvalidArgumentException, @"Cannot diff nil parameter");
     return differenceOfArrays([self array], [other array], options, block);
 }
 
@@ -639,14 +760,14 @@ static void applyToOrderedSet(NSMutableOrderedSet *set, NSOrderedCollectionDiffe
     differenceFromOrderedSet:(NSOrderedSet *)other
                  withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
 {
+    if (other == nil)
+        _NSRaise(NSInvalidArgumentException, @"Cannot diff nil parameter");
     return differenceOfArrays([self array], [other array], options, nil);
 }
 
 - (NSOrderedCollectionDifference *)differenceFromOrderedSet:(NSOrderedSet *)other
 {
-    return [self differenceFromOrderedSet:other
-                              withOptions:0
-                     usingEquivalenceTest:(BOOL(NS_NOESCAPE ^)(id, id)) nil];
+    return [self differenceFromOrderedSet:other withOptions:0];
 }
 
 - (NSOrderedSet *)orderedSetByApplyingDifference:(NSOrderedCollectionDifference *)difference
@@ -654,7 +775,7 @@ static void applyToOrderedSet(NSMutableOrderedSet *set, NSOrderedCollectionDiffe
     if (difference == nil)
         _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: difference cannot be nil",
                  object_getClassName(self), sel_getName(_cmd));
-    if (!canApplyToOrderedSet([self count], self, difference))
+    if (!canApplyToOrderedSet(self, difference))
         return nil;
     NSMutableOrderedSet *const result = [[NSMutableOrderedSet alloc] initWithOrderedSet:self];
     applyToOrderedSet(result, difference);

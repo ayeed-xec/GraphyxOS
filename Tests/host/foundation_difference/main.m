@@ -29,7 +29,7 @@ static bool equalObjects(const void *context, const void *left, const void *righ
     return a == b || [a isEqual:b] ? true : false;
 }
 
-static unsigned long hashObject(const void *object)
+static unsigned long hashObject(const void *context, const void *object)
 {
     return (unsigned long)[(id)object hash];
 }
@@ -72,15 +72,16 @@ static void check(NSArray *receiver, NSArray *other, unsigned long options)
     for (NSUInteger i = 0; i < m; i++)
         receiverPtr[i] = (const void *)[receiver objectAtIndex:i];
     CollectionDifferenceResult result;
-    bool ok = CollectionDifferenceCompute(otherPtr, n, receiverPtr, m, options, equalObjects, NULL,
-                                          hashObject, &result);
+    /* Without moves every other round asks the equality test alone, as a block does. */
+    CollectionHash const hash =
+        (options & CollectionDiffInferMoves) || rounds % 2 == 0 ? hashObject : NULL;
+    CollectionDifferenceStatus const status = CollectionDifferenceCompute(
+        otherPtr, n, receiverPtr, m, options, equalObjects, hash, NULL, NULL, &result);
     rounds++;
-    if (!ok) {
-        report("out of memory", receiver, other, options);
+    if (status != CollectionDifferenceDone) {
+        report("no result", receiver, other, options);
         return;
     }
-    NSOrderedCollectionDifference *ours = apple;
-    (void)ours;
 #if NO_TRACE
     /* The linear-space search is minimal; a different shortest path is allowed. */
     NSUInteger appleCount = [[apple insertions] count] + [[apple removals] count];
@@ -184,9 +185,10 @@ int main(int argc, char **argv)
     @autoreleasepool {
         NSMutableArray *pool = [NSMutableArray array];
         for (int i = 0; i < 8; i++) {
-            [pool addObject:[NSString stringWithFormat:@"v%d", i]];
-            /* A second equal object, made apart from the first. */
-            [pool addObject:[[[NSString alloc] initWithFormat:@"v%d", i] autorelease]];
+            /* Two equal objects that are not one: a short immutable string is a tagged
+               pointer, and two of those with the same text are the same pointer. */
+            [pool addObject:[NSMutableString stringWithFormat:@"v%d", i]];
+            [pool addObject:[NSMutableString stringWithFormat:@"v%d", i]];
         }
         checkFixed();
         for (unsigned long round = 0; round < randomRounds; round++) {

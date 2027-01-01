@@ -6,7 +6,10 @@
  * over a small alphabet, where equal values are sometimes one object and sometimes two. Each
  * answer is checked against what a difference is, not against another implementation: its
  * order, that it turns `other` into `receiver`, that no shorter one exists (the longest common
- * subsequence, by the quadratic table), and the rule for moves.
+ * subsequence, by the quadratic table), and the rule for moves. While the core searches with its
+ * trace the answer must also be, record for record, the one of the plain greedy search of Myers'
+ * paper (section 3), whichever way the core gets there: with numbers for equal objects, without
+ * the objects that have no equal on the other side, or by asking the equality test alone.
  */
 
 #include <stdbool.h>
@@ -40,10 +43,70 @@ static bool equal(const void *context, const void *left, const void *right)
     return value_of(left) == value_of(right);
 }
 
-static unsigned long hash(const void *object)
+static unsigned long hash(const void *context, const void *object)
 {
-    return value_of(object) * 2654435761UL;
+    (void)context;
+    /* Few hashes for many values, so that classes share one and the test is asked. */
+    return value_of(object) % 5 * 2654435761UL;
 }
+
+#ifndef DIFFERENCE_TRACE_DEPTH
+/*
+ * The greedy search as the paper gives it, with the row of every round kept: the furthest x on
+ * each diagonal after d edits, and the path read back from the last round to the first.
+ */
+static void plain_search(const void *const *a, unsigned long n, const void *const *b,
+                         unsigned long m, unsigned char *removed, unsigned char *inserted)
+{
+    enum { MOST = 2 * LONGEST, WIDTH = 2 * MOST + 3 };
+    static long rows[MOST + 1][WIDTH];
+    static long v[WIDTH];
+    const long most = (long)(n + m), middle = MOST + 1;
+    long found = -1;
+
+    memset(v, 0, sizeof(v));
+    memset(removed, 0, n);
+    memset(inserted, 0, m);
+    for (long d = 0; d <= most && found < 0; d++) {
+        memcpy(rows[d], v, sizeof(v));
+        for (long k = -d; k <= d; k += 2) {
+            long x, y;
+
+            if (k == -d || (k != d && v[middle + k - 1] < v[middle + k + 1]))
+                x = v[middle + k + 1];
+            else
+                x = v[middle + k - 1] + 1;
+            y = x - k;
+            while (x < (long)n && y < (long)m && equal(NULL, a[x], b[y])) {
+                x++;
+                y++;
+            }
+            v[middle + k] = x;
+            if (x >= (long)n && y >= (long)m) {
+                found = d;
+                break;
+            }
+        }
+    }
+    for (long d = found, x = (long)n, y = (long)m; d > 0; d--) {
+        const long *const row = rows[d];
+        const long k = x - y;
+        const long before =
+            k == -d || (k != d && row[middle + k - 1] < row[middle + k + 1]) ? k + 1 : k - 1;
+        const long beforeX = row[middle + before];
+        const long beforeY = beforeX - before;
+
+        while (x > beforeX && y > beforeY) {
+            x--;
+            y--;
+        }
+        if (x == beforeX)
+            inserted[--y] = 1;
+        else
+            removed[--x] = 1;
+    }
+}
+#endif
 
 static unsigned long common_length(const void *const *a, unsigned long n, const void *const *b,
                                    unsigned long m)
@@ -90,10 +153,36 @@ static void check(const void *const *other, unsigned long n, const void *const *
     unsigned long count = n;
     const unsigned long none = ~0UL;
 
-    if (!CollectionDifferenceCompute(other, n, receiver, m, options, equal, NULL, hash, &result)) {
-        failed("out of memory", round);
+    /* Moves need the hash; without them every other round asks the equality test alone. */
+    const CollectionHash use = (options & CollectionDiffInferMoves) || round % 2 == 0 ? hash : NULL;
+
+    if (CollectionDifferenceCompute(other, n, receiver, m, options, equal, use, NULL, NULL,
+                                    &result) != CollectionDifferenceDone) {
+        failed("no result", round);
         return;
     }
+#ifndef DIFFERENCE_TRACE_DEPTH
+    {
+        unsigned char removed[LONGEST + 1], inserted[LONGEST + 1];
+        unsigned long at = 0;
+        bool same = true;
+
+        plain_search(other, n, receiver, m, removed, inserted);
+        for (unsigned long i = 0; i < n; i++) {
+            if (removed[i])
+                same = same && at < result.removalCount && result.removals[at++].index == i;
+        }
+        same = same && at == result.removalCount;
+        at = 0;
+        for (unsigned long i = 0; i < m; i++) {
+            if (inserted[i])
+                same = same && at < result.insertionCount && result.insertions[at++].index == i;
+        }
+        same = same && at == result.insertionCount;
+        if (!same)
+            failed("not the difference of the plain greedy search", round);
+    }
+#endif
     if (result.removalCount + result.insertionCount !=
         n + m - 2 * common_length(other, n, receiver, m))
         failed("not the shortest difference", round);
@@ -185,7 +274,13 @@ done:
 int main(int argc, char **argv)
 {
     const unsigned long rounds = argc > 1 ? strtoul(argv[1], NULL, 10) : 200000;
-    const void *other[LONGEST], *receiver[LONGEST];
+    const void *other[LONGEST] = {NULL}, *receiver[LONGEST] = {NULL};
+    CollectionDifferenceResult unused;
+
+    /* A move is found by the numbers the hash gives: asking for moves without one is refused. */
+    if (CollectionDifferenceCompute(other, 0, receiver, 0, CollectionDiffInferMoves, equal, NULL,
+                                    NULL, NULL, &unused) != CollectionDifferenceInvalid)
+        failed("moves without a hash are not refused", 0);
 
     state = argc > 2 ? strtoull(argv[2], NULL, 10) : 1;
     for (unsigned long round = 0; round < rounds; round++) {
