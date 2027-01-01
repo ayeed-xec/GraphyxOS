@@ -646,7 +646,9 @@ static BOOL enqueueLocked(NSNotificationQueue *queue, QueueSchedule *schedule, i
     NSString *const name = [notification name];
     QueueEntry *doomed = NULL;
 
-    if (name != nil && match.mask != 0)
+    /* Also without a mask: a waiting notification is matched by the mask of a later one and
+       of a dequeue, whatever its own was (measured, R66: queue-coalesce/later-mask-decides). */
+    if (name != nil && (match.mask != 0 || postingStyle != NSPostNow))
         match.name = _NSCreateCFString(name);
     if (postingStyle == NSPostNow) {
         /* Posting now first takes out the waiting matches. */
