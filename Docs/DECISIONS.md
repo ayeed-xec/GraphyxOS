@@ -10352,3 +10352,105 @@ so every order of events runs on a host.
 - **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
   points of more than one pixel come with the display functions of WS-25.
 - **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
+
+### ADR-410 — A process is in the domain whose bootstrap port it holds
+
+**Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
+of their domain and their children inherit it, which is what a bootstrap port is for in Mach. The
+port chooses the names a process sees; what it may do comes from the audit token alone. A request
+on the port of another user's domain is handled as one to `system`.
+
+*Alternatives.* Finding the domain by the uid would put a daemon that runs as a user into that
+user's session, and could not tell `user` from `gui`. Following parent pids fails when the parent
+has ended.
+
+### ADR-411 — launchd gets property lists as bytes, never as paths
+
+**Accepted.** `launchctl` reads the file and sends what is in it. Process 1 waits for no disk and
+follows no link that a user made, as in ADR-258. Checks of owner and mode are made by `launchctl`,
+which acts for root when a root user runs it.
+
+### ADR-412 — Control requests are XPC pipe messages to the bootstrap port
+
+**Accepted.** The protocol is ours, has a version, and uses the wire format that libxpc has. It
+needs no Mach service, so launchd serves no name and the code holds none, and it works before any
+job runs. A send-once reply right means no connection to keep and no client that launchd waits for.
+
+*Alternatives.* An XPC connection keeps state for each client and needs its inbox read. More MIG
+routines would need one for each command and a new version of all for each new key.
+
+### ADR-413 — Rights in the control protocol are one table, and the default is no
+
+**Accepted.** One function takes the operation, the target and the caller's effective uid, and is
+called before anything else is looked at. A test names every cell.
+
+### ADR-414 — A program writes the enabled and disabled state for launchd
+
+**Accepted.** `fsync` can take seconds and a broken disk for ever. `launchd_state` does it, and the
+answer to the command waits for its result, so `launchctl` can say whether the setting will last.
+
+*Alternatives.* A thread in launchd breaks the rule of one loop without locks. Writing without
+`fsync` loses the setting in a power cut after the command reported success.
+
+### ADR-415 — `launchctl limit` never changes launchd's own limits
+
+**Accepted.** The numbers are kept for the jobs that start later, and `xpcproxy` applies them. A low
+limit of open files or processes on launchd itself would stop process 1 from starting anything,
+and nothing could raise a hard limit again but root's rights in that same process.
+
+### ADR-416 — A user's job takes on its account before any path is opened
+
+**Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
+limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
+the files, the directory and the program that the property list names. The kernel then checks every
+path for the user. Opening first would let a user read or create files as root through a link. Soft
+limits set by root would let a user have as many processes as root.
+
+### ADR-417 — One user can take only a part of launchd
+
+**Accepted.** The definitions, Mach names, processes and unfinished set-ups of one uid are counted over
+all its domains and limited (Docs/spec/launchd.md, "What one user can take"). launchd starts processes as
+root, so the kernel's own limits do not stop a user from filling the process table, launchd's
+descriptors or its memory. A job over the limit of processes waits in a queue of its user and is not
+refused, as a log-in can start many agents at once; a definition over the limit of memory or names is
+refused, as waiting would not help it.
+
+### ADR-418 — launchd answers only to a send-once right, and says that it does not know the port
+
+**Accepted.** A request whose reply right is a plain send right is destroyed unanswered, before anything
+in it is read. A send-once right comes from whoever receives at the port, and every client of the
+bootstrap protocol and of the control protocol sends one. A send right may name any port at all.
+
+The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks between that flag and
+`MACH64_SEND_MQ_CALL` by whether libdispatch carries activity data in messages, and the second one is a
+promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
+breaks the promise, and process 1 must not end.
+
+*Assumes.* Two things, both of this kernel. xnu honours `MACH64_SEND_ANY` only when it is built for
+macOS (`XNU_TARGET_OS_OSX`): built for another target it takes the flag away and every answer of
+launchd would break the rule it was meant to keep. The kernels here are built for macOS, and each
+boot test that gets an answer from launchd shows it, `Tests/boot/smoke-launchd.sh` first. And no
+client can make a send-once right to an object of the kernel: that takes the receive right, which
+stays in the kernel. A timer's port is the client's own, but this kernel ends a sender that names
+one, or a semaphore, as the port for the answer, inside `mach_msg`: the request never arrives. The
+control test of `Tests/boot/smoke-launchd.sh` holds both to it. So the send-once right of a request
+that does arrive names a message queue.
+
+*Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
+kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.
+
+*Open.* macOS carries that activity data. Before libdispatch here does, every other server that
+answers with `mach_msg` to a port that a client named needs the same rule, or a client can end it:
+libxpc's replies, the MIG servers of libdispatch and `mach_msg_server`, and with them notifyd,
+syslogd, configd, kextd and the window server.
+
+### ADR-419 — launchd keeps no right that it may not send on
+
+**Accepted.** `register` is the only request with a right that launchd keeps and hands out later. The
+send rights of a connection, notification or reply port may not be sent on, and xnu ends who tries.
+launchd asks the kernel first: `task_set_special_port` refuses such a right with `KERN_INVALID_RIGHT`
+before it looks which port is meant, so the call names a port that does not exist and changes nothing.
+Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
+
+*Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
+itself first: that attempt is what ends launchd.

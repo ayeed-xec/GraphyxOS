@@ -10,6 +10,7 @@
 #define __XPC_PRIVATE_H__
 
 #include <errno.h>
+#include <mach/mach.h>
 #include <xpc/xpc.h>
 
 XPC_BEGIN_DECLS
@@ -24,9 +25,13 @@ typedef xpc_object_t xpc_pipe_t;
 #define XPC_PIPE_PRIVILEGED (1ull << 0)
 #define XPC_PIPE_USE_SYNC_IPC_OVERRIDE (1ull << 1)
 #define XPC_PIPE_PROPAGATE_QOS (1ull << 2)
+/* Ours: requests are always inside the message, however large. Ports in one are EINVAL. */
+#define XPC_PIPE_INSIDE (1ull << 63)
 
 /* NULL when launchd knows no such service. xpc_release() ends the pipe. */
 XPC_EXPORT xpc_pipe_t xpc_pipe_create(const char *name, uint64_t flags);
+/* A pipe to whoever receives on `port`, with a send right of its own; NULL for a dead one. */
+XPC_EXPORT xpc_pipe_t xpc_pipe_create_from_port(mach_port_t port, uint64_t flags);
 /*
  * Sends `message` and waits for the answer, which the caller releases. Returns
  * 0, EPIPE when the service or the pipe is gone, or another errno value.

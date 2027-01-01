@@ -2,6 +2,9 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 #include "internal.h"
+#include "message.h"
+
+#include <unistd.h>
 
 #define XPC_SERIALIZE_MAX_DEPTH 64
 
@@ -192,6 +195,25 @@ static void encode_object(struct xpc_writer *writer, xpc_object_t object, int de
     }
 }
 
+/*
+ * A receiver gets the whole pages that out-of-line data lies in, so nothing else of the
+ * sender may be in them. (MACH_MSG_PHYSICAL_COPY clears the rest too, but waits for room
+ * in a map that all processes share.)
+ */
+static unsigned char *whole_pages(const unsigned char *bytes, size_t length)
+{
+    size_t page = (size_t)getpagesize();
+    size_t size = (length + page - 1) / page * page;
+    void *pages = NULL;
+
+    if (size < length || posix_memalign(&pages, page, size) != 0) {
+        return NULL;
+    }
+    memcpy(pages, bytes, length);
+    memset((unsigned char *)pages + length, 0, size - length);
+    return pages;
+}
+
 bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint16_t flags,
                    struct xpc_serialized *out)
 {
@@ -216,6 +238,14 @@ bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint16_t flags,
     header.message_id = message_id;
     memcpy(writer.data, &header, sizeof(header));
     out->data = writer.data;
+    if (writer.length > XPC_INLINE_MAX || writer.port_count != 0) {
+        out->data = whole_pages(writer.data, writer.length);
+        free(writer.data);
+        if (out->data == NULL) {
+            free(writer.ports);
+            return false;
+        }
+    }
     out->length = writer.length;
     out->ports = writer.ports;
     out->port_count = writer.port_count;

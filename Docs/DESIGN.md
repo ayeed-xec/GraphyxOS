@@ -205,7 +205,7 @@ graphyx/
 │   └── kernelmanagerd/           ours: tells the kernel that every driver personality is there
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
-│       mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/
+│       launchctl/  mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/
 ├── Applications/                 Finder, Dock, Terminal, System Settings equivalents
 ├── Manifests/<component>/        manifest.toml, PROVENANCE, patches/ and any source of
 │                                 ours that belongs to an upstream component

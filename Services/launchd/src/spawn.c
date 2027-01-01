@@ -3,9 +3,9 @@
 
 /*
  * Builds the spawn request for one job from its definition: the inherited
- * environment taken from the platform, with the job's EnvironmentVariables
- * replacing entries of the same name, PATH defaulting to DEFAULT_PATH when
- * neither sets it, and XPC_SERVICE_NAME, which nothing replaces: xpc_main in
+ * environment taken from the platform, the variables of the job's domain over it
+ * and the job's EnvironmentVariables over both, PATH defaulting to DEFAULT_PATH
+ * when nothing sets it, and XPC_SERVICE_NAME, which nothing replaces: xpc_main in
  * the job relies on it.
  */
 
@@ -15,149 +15,92 @@
 #include <errno.h>
 #include <string.h>
 
-#define ENV_MAX (MAX_ENV * 2)
 #define SERVICE_NAME_VARIABLE "XPC_SERVICE_NAME="
 
-static char *env_dup(const struct alloc *mem, const char *s)
+static bool names(const char *entry, const char *variable)
 {
-    size_t len = strlen(s);
-    char *out;
+    size_t n = strlen(variable);
 
-    if (len + 1 > MAX_STRING) {
-        return NULL;
-    }
-    out = mem->alloc(mem->ctx, len + 1);
-    if (out != NULL) {
-        memcpy(out, s, len + 1);
-    }
-    return out;
+    return strncmp(entry, variable, n) == 0 && entry[n] == '=';
 }
 
-static bool overrides(const struct definition *def, const char *entry)
+/* What xpcproxy sets from the account of a user's job, unless the job says it. */
+static bool is_of_account(const char *entry)
 {
-    size_t n = strcspn(entry, "=");
-    size_t i;
-
-    for (i = 0; i < def->nenvp; i++) {
-        if (strncmp(def->envp[i], entry, n) == 0 && def->envp[i][n] == '=') {
-            return true;
-        }
-    }
-    return false;
+    return names(entry, "HOME") || names(entry, "USER") || names(entry, "LOGNAME") ||
+           names(entry, "SHELL");
 }
 
-static bool is_service_name(const char *entry)
+static size_t count_entries(const char *const *entries)
 {
-    return strncmp(entry, SERVICE_NAME_VARIABLE, sizeof(SERVICE_NAME_VARIABLE) - 1) == 0;
-}
+    size_t count = 0;
 
-static bool has_path(char *const *envp, size_t count)
-{
-    size_t i;
-
-    for (i = 0; i < count; i++) {
-        if (strncmp(envp[i], "PATH=", 5) == 0) {
-            return true;
-        }
+    while (entries != NULL && entries[count] != NULL) {
+        count++;
     }
-    return false;
+    return count;
 }
 
 void spawn_request_free(const struct alloc *mem, struct spawn_request *req)
 {
-    size_t i;
-
-    if (req->envp != NULL) {
-        for (i = 0; req->envp[i] != NULL; i++) {
-            mem->free(mem->ctx, req->envp[i]);
-        }
-        mem->free(mem->ctx, req->envp);
-    }
+    mem->free(mem->ctx, req->envp);
     memset(req, 0, sizeof(*req));
 }
 
-int spawn_request_build(const struct platform *platform, const struct definition *def,
-                        struct spawn_request *req)
+static int build_environment(const struct platform *platform, const struct service *service,
+                             bool for_user, char ***envp)
 {
     const struct alloc mem = platform_alloc(platform);
-    const char *const *base = platform->environ != NULL ? platform->environ(platform->ctx) : NULL;
-    size_t nbase = 0, count = 0, i;
-    char **envp;
-    int error = 0;
+    const struct definition *def = &service->def;
+    const struct environment *domain =
+        service->domain != NULL ? &service->domain->environment : NULL;
+    const char *const *inherited =
+        platform->environ != NULL ? platform->environ(platform->ctx) : NULL;
+    size_t ninherited = count_entries(inherited);
+    char name[sizeof(SERVICE_NAME_VARIABLE) + LABEL_MAX] = SERVICE_NAME_VARIABLE;
+    const char **layers;
+    const char **own;
+    size_t n = 0;
+    int error;
 
-    memset(req, 0, sizeof(*req));
-    if (base != NULL) {
-        while (base[nbase] != NULL && nbase < ENV_MAX) {
-            nbase++;
-        }
-    }
-    envp = mem.alloc(mem.ctx, (ENV_MAX + 2) * sizeof(char *));
-    if (envp == NULL) {
+    /* Two lists in one block: base and the job's own, each with one entry more and NULL. */
+    layers = mem.alloc(mem.ctx, (ninherited + 2 + def->nenvp + 2) * sizeof(*layers));
+    if (layers == NULL) {
         return ENOMEM;
     }
-    envp[0] = NULL;
-    req->envp = envp;
-    for (i = 0; i < nbase; i++) {
-        if (overrides(def, base[i]) || is_service_name(base[i])) {
-            continue;
+    for (size_t i = 0; i < ninherited; i++) {
+        if (!for_user || !is_of_account(inherited[i])) {
+            layers[n++] = inherited[i];
         }
-        if (count >= ENV_MAX) {
-            error = E2BIG;
-            goto fail;
-        }
-        envp[count] = env_dup(&mem, base[i]);
-        if (envp[count] == NULL) {
-            error = ENOMEM;
-            goto fail;
-        }
-        count++;
-        envp[count] = NULL;
     }
-    for (i = 0; i < def->nenvp; i++) {
-        if (is_service_name(def->envp[i])) {
-            continue;
-        }
-        if (count >= ENV_MAX) {
-            error = E2BIG;
-            goto fail;
-        }
-        envp[count] = env_dup(&mem, def->envp[i]);
-        if (envp[count] == NULL) {
-            error = ENOMEM;
-            goto fail;
-        }
-        count++;
-        envp[count] = NULL;
+    /* In the base the first entry with a name counts, in the others the last one. */
+    layers[n++] = "PATH=" DEFAULT_PATH;
+    layers[n++] = NULL;
+    own = layers + n;
+    n = 0;
+    for (size_t i = 0; i < def->nenvp; i++) {
+        own[n++] = def->envp[i];
     }
-    if (!has_path(envp, count)) {
-        if (count >= ENV_MAX) {
-            error = E2BIG;
-            goto fail;
-        }
-        envp[count] = env_dup(&mem, "PATH=" DEFAULT_PATH);
-        if (envp[count] == NULL) {
-            error = ENOMEM;
-            goto fail;
-        }
-        count++;
-        envp[count] = NULL;
-    }
-    {
-        char entry[sizeof(SERVICE_NAME_VARIABLE) + LABEL_MAX];
+    strcat(name, def->label);
+    own[n++] = name;
+    own[n] = NULL;
+    error = environment_merge(&mem, layers, &domain, domain != NULL ? 1 : 0, own, envp);
+    mem.free(mem.ctx, layers);
+    return error;
+}
 
-        if (count >= ENV_MAX) {
-            error = E2BIG;
-            goto fail;
-        }
-        memcpy(entry, SERVICE_NAME_VARIABLE, sizeof(SERVICE_NAME_VARIABLE));
-        strcat(entry, def->label);
-        envp[count] = env_dup(&mem, entry);
-        if (envp[count] == NULL) {
-            error = ENOMEM;
-            goto fail;
-        }
-        count++;
-        envp[count] = NULL;
+int spawn_request_build(const struct platform *platform, const struct service *service,
+                        struct spawn_request *req)
+{
+    const struct definition *def = &service->def;
+    const struct domain *domain = service->domain;
+    int error;
+
+    memset(req, 0, sizeof(*req));
+    req->for_user = domain != NULL && (domain->kind == DOMAIN_USER || domain->kind == DOMAIN_GUI);
+    error = build_environment(platform, service, req->for_user, &req->envp);
+    if (error != 0) {
+        return error;
     }
 
     req->new_session = true;
@@ -181,9 +124,10 @@ int spawn_request_build(const struct platform *platform, const struct definition
     req->nice_set = def->nice_set;
     req->nice_value = def->nice_value;
     req->process_type = def->process_type;
+    if (req->for_user) {
+        req->user_set = true;
+        req->uid = domain->owner.uid;
+        req->bootstrap_port = domain->port;
+    }
     return 0;
-
-fail:
-    spawn_request_free(&mem, req);
-    return error;
 }
