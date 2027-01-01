@@ -35,6 +35,8 @@ internal = [
     "CoreFoundation-headers",
     "CoreFoundation",
     "ICU",
+    "libcommonCrypto-headers",
+    "libcommonCrypto",
     "Security-headers",
     "Security",
     "libSystem",

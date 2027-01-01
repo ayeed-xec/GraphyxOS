@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The certificates of Security.framework with their patch series, on our CoreFoundation,
+# libDER and CommonCrypto: a certificate for each extension and form of a name it reads,
+# and changed copies of each, read by every exported function. With ASan, UBSan and
+# LeakSanitizer, and again with MSan.
+name   = "Security"
+kind   = "script"
+run    = "bash run.sh"
+expect = "Security fuzz: 92 seeds, 92000 changed inputs"
