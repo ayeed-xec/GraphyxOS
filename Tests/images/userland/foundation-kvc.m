@@ -98,6 +98,9 @@ static int holders_gone;
   @public
     NSMutableArray *backing;
 }
+/* Here and not in KeyedEverything: the classes made() builds are under this one and get only
+   the accessors named, and those send this. */
+- (void)replaceBacking:(id)value;
 @end
 
 @implementation KeyedHolder
@@ -107,6 +110,16 @@ static int holders_gone;
     self = [super init];
     backing = [[NSMutableArray alloc] initWithObjects:@"a", @"b", @"c", nil];
     return self;
+}
+
+- (void)replaceBacking:(id)value
+{
+    NSMutableArray *const members = [[NSMutableArray alloc] init];
+
+    for (id object in value)
+        [members addObject:object];
+    [backing release];
+    backing = members;
 }
 
 - (void)dealloc
@@ -198,16 +211,6 @@ static int holders_gone;
 {
     note(@"items");
     return [NSOrderedSet orderedSetWithArray:backing];
-}
-
-- (void)replaceBacking:(id)value
-{
-    NSMutableArray *const members = [[NSMutableArray alloc] init];
-
-    for (id object in value)
-        [members addObject:object];
-    [backing release];
-    backing = members;
 }
 
 - (void)setItems:(id)value
