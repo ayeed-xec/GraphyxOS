@@ -1507,4 +1507,28 @@ The next requests are for the names and versions that software looks up (ADR-840
   `loaded=no` when macOS has no such library).
 - Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
   far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
+
+### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
+- Needed by: tmpfs, ADR-860.
+- Spec: `Docs/spec/tmpfs.md`, Behavior 9.
+- Probe: `Tests/probes/vfs/tmpfs-limit`
+- Asks: `volume` (what `statfs` says of a 4 MiB volume), `hole-made` and `hole-made-space` (a hole
+  twice the volume), `hole-read-call`, `hole-read-map` and `hole-read-map-space` (what reading it
+  costs, and whether a read through a mapping is ever refused), `hole-write-map`,
+  `hole-write-map-space` and `hole-write-map-kept` (how a writer through a mapping is told that
+  there is no room, and which pages stay), `full-write`, `full-hole-read-map`,
+  `full-hole-write-map` (the same on a volume that `write(2)` filled), `end-space`.
+- Run: the probe runs as the normal user, and macOS mounts tmpfs for root only, so the volume is
+  made first and removed afterwards:
+
+  ```
+  mnt="$(mktemp -d)"
+  sudo mount_tmpfs -s 4m "$mnt"
+  sudo chmod 1777 "$mnt"
+  Tests/probes/run.sh --workdir "$mnt" vfs/tmpfs-limit
+  sudo umount "$mnt"
+  ```
+
+  In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
+  what it found, and asks nothing.
 - State: open
