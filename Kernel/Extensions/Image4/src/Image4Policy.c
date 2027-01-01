@@ -460,10 +460,6 @@ static int check_set_cs_info(kauth_cred_t cred, struct proc *target, unsigned in
 }
 
 /*
- * __mac_syscall("Image4", DYLD_POLICY_CALL, &call): what dyld may do in the
- * calling process (libamfi, amfi_check_dyld_policy_self).
- */
-/*
  * Exception messages (ADR-799). xnu keeps a label with every exception port
  * a task, thread or host has, filled from the process that set it, and asks
  * before it sends the message of a process there (osfmk/kern/exception.c,
@@ -523,6 +519,10 @@ static int check_exception_send(struct label *crashlabel, struct exception_actio
                : EPERM;
 }
 
+/*
+ * __mac_syscall("Image4", DYLD_POLICY_CALL, &call): what dyld may do in the
+ * calling process (libamfi, amfi_check_dyld_policy_self).
+ */
 static int policy_syscall(struct proc *p, int call, user_addr_t arg)
 {
     struct dyld_policy_call request;

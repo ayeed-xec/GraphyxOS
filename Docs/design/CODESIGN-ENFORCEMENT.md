@@ -49,7 +49,7 @@ accepted; it can never be the signature of a process.
 |---|---|
 | trust cache, platform | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD CS_REQUIRE_LV CS_PLATFORM_BINARY` |
 | trust cache, not platform | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD`, and `CS_REQUIRE_LV` when it has the runtime flag or entitlements and not `com.apple.security.cs.disable-library-validation` |
-| ad hoc, in no trust cache, added for a library | `CS_VALID CS_SIGNED CS_ADHOC`, signer type "untrusted" |
+| ad hoc, in no trust cache, added for a library | `CS_VALID CS_SIGNED CS_ADHOC`; the signer type is left as xnu set it, unknown |
 | anything else | refused |
 
 `CS_GET_TASK_ALLOW` is added when the signature carries `com.apple.security.get-task-allow` and
