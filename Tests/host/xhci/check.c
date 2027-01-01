@@ -121,7 +121,8 @@ static struct model {
     uint32_t portsc[PORTS + 1];
     uint64_t crcr, dcbaap, erstba, erdp, command, events;
     uint32_t command_cycle, event_enqueue, event_cycle, event_size;
-    bool slot[SLOTS + 1];
+    bool slot[SLOTS + 1], addressed[SLOTS + 1];
+    uint32_t context[SLOTS + 1][3]; /* of a slot, as the driver gave it last */
     struct {
         uint32_t state, cycle;
         uint64_t dequeue;
@@ -169,7 +170,11 @@ static struct xhci_trb *take(uint64_t *at, uint32_t *cycle, uint64_t *where)
         if (trb == NULL || (trb->control & 1u) != *cycle) {
             return NULL;
         }
-        if (XHCI_TRB_TYPE_OF(trb->control) != XHCI_TRB_LINK) {
+        if (XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_LINK) {
+            /* It belongs to the descriptor of the block before it, or to none. */
+            CHECK((trb->control & XHCI_TRB_CHAIN) == (trb[-1].control & XHCI_TRB_CHAIN));
+        }
+        else {
             *where = *at;
             *at += sizeof(*trb);
             return trb;
@@ -190,6 +195,15 @@ static void read_endpoint(uint32_t slot, uint32_t index, uint64_t input)
         m.ep[slot][index].dequeue = (uint64_t)words[3] << 32 | (words[2] & ~0xfu);
         m.ep[slot][index].cycle = words[2] & 1u;
         m.ep[slot][index].ready = 0;
+    }
+}
+
+static void read_slot(uint32_t slot, uint64_t input)
+{
+    uint32_t *words = mem(input + m.context_size, 12);
+    CHECK(words != NULL);
+    if (words != NULL) {
+        memcpy(m.context[slot], words, sizeof(m.context[slot]));
     }
 }
 
@@ -226,16 +240,31 @@ static void run_commands(void)
         case XHCI_TRB_DISABLE_SLOT:
             if (known) {
                 m.slot[slot] = false;
+                m.addressed[slot] = false;
+                memset(m.context[slot], 0, sizeof(m.context[slot]));
                 memset(m.ep[slot], 0, sizeof(m.ep[slot]));
             }
             break;
         case XHCI_TRB_ADDRESS_DEVICE:
             if (known) {
+                read_slot(slot, parameter);
+                /* One device at a place (4.6.5). */
+                for (uint32_t i = 1; i <= SLOTS; i++) {
+                    if (i != slot && m.slot[i] && m.addressed[i] &&
+                        ((m.context[i][0] ^ m.context[slot][0]) & 0xfffffu) == 0 &&
+                        ((m.context[i][1] ^ m.context[slot][1]) & 0xff0000u) == 0) {
+                        code = XHCI_CC_TRB;
+                    }
+                }
+                m.addressed[slot] = code == XHCI_CC_SUCCESS;
                 read_endpoint(slot, 1, parameter);
             }
             break;
         case XHCI_TRB_CONFIGURE_ENDPOINT: {
             uint32_t *flags = mem(parameter, 8);
+            if (known && flags != NULL && (flags[1] & 1u)) {
+                read_slot(slot, parameter);
+            }
             for (uint32_t i = 2; known && flags != NULL && i < XHCI_ENDPOINTS; i++) {
                 if (flags[0] & 1u << i) {
                     m.ep[slot][i].state = EP_OFF;
@@ -314,19 +343,31 @@ static void run_endpoint(uint32_t slot, uint32_t index)
             }
             trb = take(&at, &cycle, &where);
             if (trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_DATA) {
-                uint32_t length = trb->status & 0x1ffffu;
-                uint8_t *data = mem((uint64_t)trb->parameter_hi << 32 | trb->parameter_lo, length);
-                CHECK(length == asked && data != NULL);
-                uint32_t gives = length - (m.short_by < length ? m.short_by : length);
-                if (data != NULL && (trb->control & XHCI_TRB_IN)) {
-                    memset(data, 0x5a, gives);
+                bool in = (trb->control & XHCI_TRB_IN) != 0, more = true, over = false;
+                uint32_t gives = asked - (m.short_by < asked ? m.short_by : asked), sum = 0;
+                for (uint32_t i = 0; more && trb != NULL; i++) {
+                    uint32_t length = trb->status & 0x1ffffu;
+                    uint64_t bus = (uint64_t)trb->parameter_hi << 32 | trb->parameter_lo;
+                    uint8_t *data = mem(bus, length);
+                    CHECK(data != NULL && (trb->control & XHCI_TRB_ISP) != 0);
+                    CHECK(i == 0 || XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_NORMAL);
+                    sum += length;
+                    uint32_t moves = over ? 0 : gives < length ? gives : length;
+                    if (data != NULL && in) {
+                        memset(data, 0x5a, moves);
+                    }
+                    gives -= moves;
+                    if (moves != length && !over) {
+                        over = true; /* a short packet: the rest of the stage is left out */
+                        post((uint32_t)where, (uint32_t)(where >> 32),
+                             XHCI_CC_SHORT_PACKET << 24 |
+                                 (m.short_lie ? m.short_lie : length - moves),
+                             XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
+                    }
+                    more = (trb->control & XHCI_TRB_CHAIN) != 0;
+                    trb = take(&at, &cycle, &where);
                 }
-                if (gives != length) {
-                    post((uint32_t)where, (uint32_t)(where >> 32),
-                         XHCI_CC_SHORT_PACKET << 24 | (m.short_lie ? m.short_lie : length - gives),
-                         XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
-                }
-                trb = take(&at, &cycle, &where);
+                CHECK(!more && sum == asked);
             }
             CHECK(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_STATUS);
             post((uint32_t)where, (uint32_t)(where >> 32), XHCI_CC_SUCCESS << 24,
@@ -631,7 +672,7 @@ static bool get(uint32_t slot, uint16_t length, uint32_t id)
 {
     uint8_t setup[8] = {0x80, 6, 0, 1, 0, 0, (uint8_t)length, (uint8_t)(length >> 8)};
     struct xhci_range data = {buffer_bus, length};
-    return xhci_control(&c, slot, setup, length != 0 ? &data : NULL, true, (void *)(uintptr_t)id);
+    return xhci_control(&c, slot, setup, &data, length != 0 ? 1 : 0, true, (void *)(uintptr_t)id);
 }
 
 static bool listen(uint32_t slot, uint32_t id)
@@ -760,15 +801,20 @@ static void test_control(void)
     CHECK(get(slot, 0, 3));
     xhci_poll(&c);
     CHECK(ended[3] == 1 && bytes_of[3] == 0);
-    /* What does not fit is not taken: a length the setup does not name, data over 64 KiB of
-     * addresses. */
+    /* What does not fit is not taken: a length the setup does not name, more pieces than a
+       descriptor has blocks. */
     uint8_t setup[8] = {0x80, 6, 0, 1, 0, 0, 18, 0};
-    struct xhci_range wrong = {buffer_bus, 17}, across = {buffer_bus + 0xfff8, 18};
-    CHECK(!xhci_control(&c, slot, setup, &wrong, true, (void *)4));
-    CHECK(!xhci_control(&c, slot, setup, &across, true, (void *)4));
-    CHECK(!xhci_control(&c, slot + 1, setup, NULL, true, (void *)4));
-    CHECK(!xhci_control(&c, 0, setup, NULL, true, (void *)4));
-    CHECK(!xhci_control(&c, 255, setup, NULL, true, (void *)4));
+    struct xhci_range wrong = {buffer_bus, 17}, many[100];
+    for (uint32_t i = 0; i < 100; i++) {
+        many[i] = (struct xhci_range){buffer_bus + i, 1};
+    }
+    CHECK(!xhci_control(&c, slot, setup, &wrong, 1, true, (void *)4));
+    setup[6] = 100;
+    CHECK(!xhci_control(&c, slot, setup, many, 100, true, (void *)4));
+    setup[6] = 0;
+    CHECK(!xhci_control(&c, slot + 1, setup, NULL, 0, true, (void *)4));
+    CHECK(!xhci_control(&c, 0, setup, NULL, 0, true, (void *)4));
+    CHECK(!xhci_control(&c, 255, setup, NULL, 0, true, (void *)4));
     /* A stall halts the endpoint; what was queued behind it goes on after the reset. */
     m.stall_control = 1;
     CHECK(get(slot, 18, 5) && get(slot, 18, 6));
@@ -910,6 +956,66 @@ static void test_split(void)
     CHECK(xhci_endpoint_open(&c, slot, 4, &bulk) == XHCI_CC_SUCCESS);
     release_page(15);
     release_page(16);
+    down();
+}
+
+/* A data stage in several pieces: what came is counted wherever the device stops. */
+static void test_control_pieces(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    (void)hold_page(15);
+    const uint64_t edge = hold_page(16);
+    CHECK(up() && device(&slot));
+    uint8_t setup[8] = {0x80, 6, 0, 2, 0, 0, 100, 0};
+    /* The second piece crosses 64 KiB of addresses: four blocks. */
+    struct xhci_range pieces[3] = {{buffer_bus, 30}, {edge - 20, 50}, {edge + 200, 20}};
+    for (uint32_t less = 0; less <= 100; less++) {
+        uint32_t id = 39600 + less;
+        m.short_by = less;
+        memset((uint8_t *)buffer, 0, 64);
+        CHECK(xhci_control(&c, slot, setup, pieces, 3, true, (void *)(uintptr_t)id));
+        xhci_poll(&c);
+        CHECK(ended[id] == 1 && result_of[id] == XHCI_DONE && bytes_of[id] == 100 - less);
+        uint32_t here = 100 - less < 30 ? 100 - less : 30;
+        CHECK(here == 0 || ((uint8_t *)buffer)[here - 1] == 0x5a);
+        CHECK(((uint8_t *)buffer)[here] == 0);
+    }
+    m.short_by = 0;
+    CHECK(xhci_control(&c, slot, setup, pieces, 3, false, (void *)(uintptr_t)39710));
+    xhci_poll(&c);
+    CHECK(ended[39710] == 1 && bytes_of[39710] == 100 && c.strays == 0);
+    release_page(15);
+    release_page(16);
+    down();
+}
+
+/* A hub says what it is in its slot, and what it was told before stays. */
+static void test_hub(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    const uint32_t place = m.context[slot][1] & 0x00ffffffu;
+    CHECK((m.context[slot][0] & (XHCI_SLOT_HUB | XHCI_SLOT_MTT)) == 0);
+    CHECK(xhci_slot_set_hub(&c, slot, 4, 2, true) == XHCI_CC_SUCCESS);
+    CHECK((m.context[slot][0] & (XHCI_SLOT_HUB | XHCI_SLOT_MTT)) ==
+          (XHCI_SLOT_HUB | XHCI_SLOT_MTT));
+    CHECK(m.context[slot][1] == (place | 4u << 24) && (m.context[slot][2] >> 16 & 3u) == 2);
+    /* An endpoint that opens later says it again, and its number of contexts. */
+    struct xhci_endpoint_info bulk = {XHCI_EP_BULK_OUT, 0, 0, 512};
+    CHECK(xhci_endpoint_open(&c, slot, 4, &bulk) == XHCI_CC_SUCCESS);
+    CHECK((m.context[slot][0] & XHCI_SLOT_HUB) != 0 && m.context[slot][0] >> 27 == 4);
+    CHECK(xhci_slot_set_hub(&c, slot, 7, 0, false) == XHCI_CC_SUCCESS);
+    CHECK((m.context[slot][0] & XHCI_SLOT_MTT) == 0 && m.context[slot][1] >> 24 == 7);
+    /* What the controller refuses is not said again. */
+    m.command_code = XHCI_CC_TRB;
+    CHECK(xhci_slot_set_hub(&c, slot, 9, 1, true) == XHCI_CC_TRB);
+    m.command_code = 0;
+    CHECK(xhci_endpoint_close(&c, slot, 4) == XHCI_CC_SUCCESS);
+    CHECK((m.context[slot][0] & XHCI_SLOT_MTT) == 0 && m.context[slot][1] >> 24 == 7);
+    CHECK(xhci_slot_set_hub(&c, slot, 0, 0, false) == -1);
+    CHECK(xhci_slot_set_hub(&c, slot + 1, 4, 0, false) == -1);
     down();
 }
 
@@ -1212,6 +1318,8 @@ int main(void)
     test_control();
     test_interrupt();
     test_split();
+    test_control_pieces();
+    test_hub();
     test_endings();
     test_commands();
     test_hostile_events();

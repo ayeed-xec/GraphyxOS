@@ -23,6 +23,7 @@
 #define XHCI_MAX_TDS 32u   /* transfers one endpoint has under way */
 #define XHCI_ENDPOINTS 32u /* device context indices 1..31 */
 #define XHCI_MAX_TRB_BYTES 65536u
+#define XHCI_MAX_TRANSFER 0xffffffu /* what an event can count */
 
 /* Capability registers (5.3). */
 #define XHCI_CAPLENGTH 0x00
@@ -83,6 +84,10 @@
 #define XHCI_IMAN_ENABLE (1u << 1)
 #define XHCI_ERDP_BUSY (1u << 3)
 
+/* The first word of a slot context (6.2.2). */
+#define XHCI_SLOT_MTT (1u << 25)
+#define XHCI_SLOT_HUB (1u << 26)
+
 /* Port speeds of the default protocol speed IDs (7.2.2.1.1). */
 enum { XHCI_SPEED_FULL = 1, XHCI_SPEED_LOW = 2, XHCI_SPEED_HIGH = 3, XHCI_SPEED_SUPER = 4 };
 
@@ -96,11 +101,13 @@ _Static_assert(sizeof(struct xhci_trb) == 16, "a transfer request block");
 
 #define XHCI_TRB_CYCLE (1u << 0)
 #define XHCI_TRB_TOGGLE (1u << 1) /* of a link */
+#define XHCI_TRB_ENT (1u << 1)    /* evaluate the next block with this one */
 #define XHCI_TRB_ISP (1u << 2)
 #define XHCI_TRB_EVENT_DATA (1u << 2) /* of a transfer event */
 #define XHCI_TRB_CHAIN (1u << 4)
 #define XHCI_TRB_IOC (1u << 5)
 #define XHCI_TRB_IDT (1u << 6)
+#define XHCI_TRB_LENGTH 0x1ffffu /* of a status word */
 #define XHCI_TRB_BSR (1u << 9)
 #define XHCI_TRB_DECONFIGURE (1u << 9)
 #define XHCI_TRB_IN (1u << 16)
@@ -367,6 +374,12 @@ int xhci_slot_address(struct xhci_controller *c, uint32_t slot,
                       const struct xhci_device_info *info);
 /* Endpoint 0 of a full speed device may turn out to have another packet size. */
 int xhci_slot_set_max_packet(struct xhci_controller *c, uint32_t slot, uint16_t max_packet);
+/*
+ * Says that the device is a hub with that many ports, before anything behind it gets
+ * a slot. Think time and translators are those of a high speed hub (USB 2 11.23.2.1).
+ */
+int xhci_slot_set_hub(struct xhci_controller *c, uint32_t slot, uint8_t ports, uint8_t think_time,
+                      bool several_translators);
 /* Opens an endpoint: `index` is its device context index, 2 to 31. */
 int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
                        const struct xhci_endpoint_info *info);
@@ -383,7 +396,7 @@ int xhci_slot_disable(struct xhci_controller *c, uint32_t slot);
  * it exactly once, later. False when it is not, and then never.
  */
 bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[8],
-                  const struct xhci_range *data, bool in, void *cookie);
+                  const struct xhci_range *data, uint32_t count, bool in, void *cookie);
 bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
                    const struct xhci_range *ranges, uint32_t count, void *cookie);
 

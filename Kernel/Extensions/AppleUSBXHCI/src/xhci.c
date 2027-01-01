@@ -185,7 +185,9 @@ static struct xhci_td *ring_put(struct xhci_ring *r, const struct xhci_trb *bloc
         if (next % XHCI_SEGMENT_TRBS == LINK) {
             struct xhci_trb *link = ring_trb(r, next);
             uint32_t keep = link->control & (XHCI_TRB_TYPE(0x3f) | XHCI_TRB_TOGGLE);
-            link->control = keep | (i + 1 < count ? XHCI_TRB_CHAIN : 0) | r->cycle;
+            /* A link is chained where the descriptor goes on behind it; the stages of a
+               control transfer are a descriptor each. */
+            link->control = keep | (blocks[i].control & XHCI_TRB_CHAIN) | r->cycle;
             if (keep & XHCI_TRB_TOGGLE) {
                 r->cycle ^= 1;
             }
@@ -335,9 +337,15 @@ static void transfer_event(struct xhci_controller *c, const struct xhci_trb *eve
         return;
     case XHCI_CC_SHORT_PACKET:
         /* Of a data stage: the status stage follows and ends the transfer. */
-        if (!td->control || td->blocks != 3 || block != 1) {
+        if (!td->control || block == 0 || (uint32_t)block + 1 == td->blocks) {
             c->strays++;
             return;
+        }
+        /* The pieces after this one got nothing. */
+        for (uint32_t i = 0, at = td->first; i + 1 < td->blocks; i++, at = ring_next(r, at)) {
+            if (i > (uint32_t)block) {
+                length += ring_trb(r, at)->status & XHCI_TRB_LENGTH;
+            }
         }
         td->short_by = length < td->length ? length : td->length;
         return;
@@ -630,6 +638,30 @@ int xhci_slot_set_max_packet(struct xhci_controller *c, uint32_t slot, uint16_t 
     return code;
 }
 
+int xhci_slot_set_hub(struct xhci_controller *c, uint32_t slot, uint8_t ports, uint8_t think_time,
+                      bool several_translators)
+{
+    struct xhci_slot *s = slot_of(c, slot);
+    if (s == NULL || s->closing || !idle(c) || s->endpoint[1] == NULL || ports == 0) {
+        return -1;
+    }
+    const uint32_t before[3] = {s->context[0], s->context[1], s->context[2]};
+    s->context[0] =
+        (before[0] & ~XHCI_SLOT_MTT) | XHCI_SLOT_HUB | (several_translators ? XHCI_SLOT_MTT : 0);
+    s->context[1] = (before[1] & 0x00ffffffu) | (uint32_t)ports << 24;
+    s->context[2] = (before[2] & ~(3u << 16)) | (uint32_t)(think_time & 3u) << 16;
+    input_control(c, s, 0, 1);
+    publish();
+    int code = command(c, (uint32_t)s->input_bus, (uint32_t)(s->input_bus >> 32),
+                       XHCI_TRB_TYPE(XHCI_TRB_CONFIGURE_ENDPOINT) | slot << 24, NULL);
+    if (code != XHCI_CC_SUCCESS && slot_of(c, slot) == s) {
+        s->context[0] = before[0];
+        s->context[1] = before[1];
+        s->context[2] = before[2];
+    }
+    return code;
+}
+
 int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
                        const struct xhci_endpoint_info *info)
 {
@@ -782,78 +814,32 @@ static bool submit(struct xhci_controller *c, uint32_t slot, uint32_t index,
     return true;
 }
 
-bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[8],
-                  const struct xhci_range *data, bool in, void *cookie)
+/*
+ * Writes the blocks for the data in `ranges`, all but the last one chained. Each
+ * says how many packets come after it. At least one block, of no length when there
+ * is no data. 0 when `room` blocks are too few.
+ */
+static uint32_t data_blocks(const struct xhci_range *ranges, uint32_t count, uint32_t total,
+                            uint32_t max_packet, struct xhci_trb *blocks, uint32_t room)
 {
-    struct xhci_endpoint *e = endpoint_of(c, slot, 1);
-    uint32_t length = data != NULL ? data->length : 0;
-    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING ||
-        length != ((uint32_t)setup[6] | (uint32_t)setup[7] << 8)) {
-        return false;
-    }
-    /* One block holds the data stage, and a block's data stays inside 64 KiB of addresses. */
-    if (length != 0 && (data->bus & (XHCI_MAX_TRB_BYTES - 1)) + length > XHCI_MAX_TRB_BYTES) {
-        return false;
-    }
-    struct xhci_trb blocks[3];
-    uint32_t count = 0;
-    blocks[count++] = (struct xhci_trb){(uint32_t)setup[0] | (uint32_t)setup[1] << 8 |
-                                            (uint32_t)setup[2] << 16 | (uint32_t)setup[3] << 24,
-                                        (uint32_t)setup[4] | (uint32_t)setup[5] << 8 |
-                                            (uint32_t)setup[6] << 16 | (uint32_t)setup[7] << 24,
-                                        8,
-                                        XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT |
-                                            (length == 0 ? 0
-                                             : in        ? 3u << 16
-                                                         : 2u << 16)};
-    if (length != 0) {
-        blocks[count++] =
-            (struct xhci_trb){(uint32_t)data->bus, (uint32_t)(data->bus >> 32), length,
-                              XHCI_TRB_TYPE(XHCI_TRB_DATA) | XHCI_TRB_ISP | (in ? XHCI_TRB_IN : 0)};
-    }
-    /* The status stage goes the other way than the data, and in without data. */
-    blocks[count++] = (struct xhci_trb){0, 0, 0,
-                                        XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC |
-                                            (length != 0 && in ? 0 : XHCI_TRB_IN)};
-    return submit(c, slot, 1, e, blocks, count, length, true, 0, cookie);
-}
-
-bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
-                   const struct xhci_range *ranges, uint32_t count, void *cookie)
-{
-    struct xhci_endpoint *e = index >= 2 ? endpoint_of(c, slot, index) : NULL;
-    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING) {
-        return false;
-    }
-    uint64_t total = 0;
-    for (uint32_t i = 0; i < count; i++) {
-        total += ranges[i].length;
-    }
-    if (total > 0xffffffu) {
-        return false; /* what an event can count */
-    }
-    struct xhci_trb blocks[MAX_TD_BLOCKS];
     uint32_t used = 0;
     uint32_t moved = 0;
-    uint32_t packets = ((uint32_t)total + e->max_packet - 1) / e->max_packet;
+    uint32_t packets = (total + max_packet - 1) / max_packet;
     for (uint32_t i = 0; i < count || used == 0; i++) {
         uint64_t bus = i < count ? ranges[i].bus : 0;
         uint32_t left = i < count ? ranges[i].length : 0;
-        if (left == 0 && count != 0 && !(i + 1 == count && used == 0)) {
+        if (left == 0 && count != 0 && !(i + 1 >= count && used == 0)) {
             continue; /* an empty piece adds nothing, unless nothing is all there is */
         }
         do {
             /* A block's data stays inside 64 KiB of addresses. */
-            uint32_t room = XHCI_MAX_TRB_BYTES - (uint32_t)(bus & (XHCI_MAX_TRB_BYTES - 1));
-            uint32_t piece = left < room ? left : room;
-            if (used + 2 > MAX_TD_BLOCKS) {
-                return false;
+            uint32_t edge = XHCI_MAX_TRB_BYTES - (uint32_t)(bus & (XHCI_MAX_TRB_BYTES - 1));
+            uint32_t piece = left < edge ? left : edge;
+            if (used == room) {
+                return 0;
             }
             moved += piece;
-            uint32_t after = packets - moved / e->max_packet;
-            if (moved == (uint32_t)total) {
-                after = 0;
-            }
+            uint32_t after = moved == total ? 0 : packets - moved / max_packet;
             blocks[used++] = (struct xhci_trb){(uint32_t)bus, (uint32_t)(bus >> 32),
                                                piece | (after > 31 ? 31 : after) << 17,
                                                XHCI_TRB_TYPE(XHCI_TRB_NORMAL) | XHCI_TRB_CHAIN};
@@ -861,12 +847,80 @@ bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
             left -= piece;
         } while (left != 0);
     }
+    blocks[used - 1].control &= ~XHCI_TRB_CHAIN;
+    return used;
+}
+
+/* What the ranges hold together, or more than any transfer may. */
+static uint32_t total_of(const struct xhci_range *ranges, uint32_t count)
+{
+    uint64_t total = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        total += ranges[i].length;
+    }
+    return total > XHCI_MAX_TRANSFER ? UINT32_MAX : (uint32_t)total;
+}
+
+bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[8],
+                  const struct xhci_range *data, uint32_t count, bool in, void *cookie)
+{
+    struct xhci_endpoint *e = endpoint_of(c, slot, 1);
+    uint32_t length = total_of(data, count);
+    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING ||
+        length != ((uint32_t)setup[6] | (uint32_t)setup[7] << 8)) {
+        return false;
+    }
+    struct xhci_trb blocks[MAX_TD_BLOCKS];
+    uint32_t used = 0;
+    blocks[used++] = (struct xhci_trb){(uint32_t)setup[0] | (uint32_t)setup[1] << 8 |
+                                           (uint32_t)setup[2] << 16 | (uint32_t)setup[3] << 24,
+                                       (uint32_t)setup[4] | (uint32_t)setup[5] << 8 |
+                                           (uint32_t)setup[6] << 16 | (uint32_t)setup[7] << 24,
+                                       8,
+                                       XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT |
+                                           (length == 0 ? 0
+                                            : in        ? 3u << 16
+                                                        : 2u << 16)};
+    if (length != 0) {
+        uint32_t pieces =
+            data_blocks(data, count, length, e->max_packet, blocks + used, MAX_TD_BLOCKS - 2);
+        if (pieces == 0) {
+            return false;
+        }
+        /* The first block of the data stage names the stage and its direction. */
+        blocks[used].control = (blocks[used].control & XHCI_TRB_CHAIN) |
+                               XHCI_TRB_TYPE(XHCI_TRB_DATA) | (in ? XHCI_TRB_IN : 0);
+        for (uint32_t i = 0; i < pieces; i++) {
+            blocks[used++].control |= XHCI_TRB_ISP;
+        }
+    }
+    /* The status stage goes the other way than the data, and in without data. */
+    blocks[used++] = (struct xhci_trb){0, 0, 0,
+                                       XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC |
+                                           (length != 0 && in ? 0 : XHCI_TRB_IN)};
+    return submit(c, slot, 1, e, blocks, used, length, true, 0, cookie);
+}
+
+bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
+                   const struct xhci_range *ranges, uint32_t count, void *cookie)
+{
+    struct xhci_endpoint *e = index >= 2 ? endpoint_of(c, slot, index) : NULL;
+    uint32_t total = total_of(ranges, count);
+    if (c->failed || !c->running || e == NULL || e->state != XHCI_ENDPOINT_RUNNING ||
+        total > XHCI_MAX_TRANSFER) {
+        return false;
+    }
+    struct xhci_trb blocks[MAX_TD_BLOCKS];
+    uint32_t used = data_blocks(ranges, count, total, e->max_packet, blocks, MAX_TD_BLOCKS - 1);
+    if (used == 0) {
+        return false;
+    }
     /* The event data block ends the descriptor and says how much moved in all of it. */
     uint64_t serial = ++c->serial;
-    blocks[used - 1].control |= 1u << 1; /* evaluate the next block with this one */
+    blocks[used - 1].control |= XHCI_TRB_CHAIN | XHCI_TRB_ENT;
     blocks[used++] = (struct xhci_trb){(uint32_t)serial, (uint32_t)(serial >> 32), 0,
                                        XHCI_TRB_TYPE(XHCI_TRB_EVENT_DATA_TRB) | XHCI_TRB_IOC};
-    return submit(c, slot, index, e, blocks, used, (uint32_t)total, false, serial, cookie);
+    return submit(c, slot, index, e, blocks, used, total, false, serial, cookie);
 }
 
 /* The controller. */
