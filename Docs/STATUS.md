@@ -1304,9 +1304,15 @@ Image4 accepts besides the production key; `forge codesign` hashes 4 KiB pages f
 x86_64 and prints the cdhash (`--cdhash`); the loader publishes the cache on x86_64 and
 Image4's MAC policy (`mpo_vnode_check_signature`) makes a cdhash in a static cache a
 platform binary; its exec check (`mpo_cred_label_update_execve`) refuses an executable
-that is unsigned or whose cdhash is in no trust cache. Left for later waves: fault-time
-page validation and checks of dylibs and mapped code, AMFI entitlements of userland, IMG4/IM4P parsing, signing userland beyond T0, and
-the production-key signing step (the seed is the owner's and is not in CI).
+that is unsigned or whose cdhash is in no trust cache. ADR-790 to ADR-798
+(`Docs/design/CODESIGN-ENFORCEMENT.md`): every accepted signature runs with
+`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD`, so xnu checks each page at its fault; a trust
+cache entry says whether its code is part of the system; the policy validates libraries
+and mapped code (`mpo_file_check_mmap`, `F_CHECK_LV`), answers entitlements only for a
+valid process, decides what dyld allows (`Libraries/libamfi` asks it) and who may debug
+whom (`Tests/boot/smoke-codesign.sh`). Left for later waves: IMG4/IM4P parsing, trust
+caches loaded after boot, team identifiers and certificate chains, and the
+production-key signing step (the seed is the owner's and is not in CI).
 
 **S13–S18 runtime and services** — GAP-50: `Kernel/IOKitUser/stubs/` held stub
 functions, which the design forbids; `Kernel/IOKitUser/` was removed with WP0.0 and
