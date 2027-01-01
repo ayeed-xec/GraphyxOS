@@ -1339,7 +1339,11 @@ with restarts) are built, each with a host suite under `Tests/host/skylight_*` t
 Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach transport runs in
 GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
 QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
-ADR-656, ADR-657). The service and IOSurface are next. The old-tree seeds
+ADR-656, ADR-657). The service and IOSurface are next. CoreGraphics is designed and not
+written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
+phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
+have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
+`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890). The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
