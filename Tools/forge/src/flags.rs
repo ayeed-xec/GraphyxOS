@@ -151,7 +151,8 @@ pub fn is_optimize_flag(word: &str) -> bool {
 /// The code-generation words of a compile command (ADR-762): all of `words`
 /// except those that say what the code is built for and against, which a
 /// build of the same sources on another system cannot take over. Those are
-/// the target, the sysroot, where headers are found, macros, the language and
+/// the target, the sysroot, where headers are found, macros, the language
+/// (`-std=`, `-x`, and `-fblocks`, which another compiler may not have) and
 /// the warnings. A word this does not know stays, so a new flag shows up as a
 /// difference and not as silence.
 pub fn codegen<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
@@ -181,6 +182,7 @@ pub fn codegen<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
         "-nostdinc++",
         "-w",
         "-pedantic",
+        "-fblocks",
         "-MD",
         "-MMD",
         "-c",
@@ -442,7 +444,6 @@ mod tests {
             [
                 "-ffreestanding",
                 "-fno-builtin",
-                "-fblocks",
                 "-O2",
                 "-mno-red-zone",
                 "-falign-functions=64"

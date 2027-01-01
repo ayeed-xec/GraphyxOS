@@ -1701,9 +1701,9 @@ mod tests {
         assert_eq!(
             flag_lines(table, "libx", &compiles),
             [
-                "libx x86_64-graphyx * -ffreestanding -fno-builtin -fblocks -O2 -mno-red-zone",
-                "libx x86_64-graphyx hot.c -ffreestanding -fno-builtin -fblocks -O3 -mno-red-zone",
-                "libx x86_64-graphyx a.c@v1 -ffreestanding -fno-builtin -fblocks -O2 -mno-red-zone -g",
+                "libx x86_64-graphyx * -ffreestanding -fno-builtin -O2 -mno-red-zone",
+                "libx x86_64-graphyx hot.c -ffreestanding -fno-builtin -O3 -mno-red-zone",
+                "libx x86_64-graphyx a.c@v1 -ffreestanding -fno-builtin -O2 -mno-red-zone -g",
             ]
         );
         assert!(flag_lines(table, "absent", &compiles).is_empty());
