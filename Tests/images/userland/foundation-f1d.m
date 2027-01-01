@@ -132,39 +132,38 @@ static void purgeable(void)
     CHECK([[NSObject new] autorelease] != nil);
 }
 
+/* The layout of a string the compiler writes for -fconstant-string-class=NSConstantString is
+   public (NSString.h), and is the only way an instance of these two classes comes about. */
 static void simple_string(void)
 {
-    Class const simple = (Class)objc_getClass("NSSimpleCString");
-    CHECK(simple != Nil);
-    if (simple == Nil)
-        return;
-    NSString *const viaCharacters =
-        [[(NSString *)[simple alloc] initWithCharacters:(const unichar[]){'a', 'b', 'c'}
-                                                 length:3] autorelease];
-    CHECK([viaCharacters length] == 3);
-    CHECK([viaCharacters characterAtIndex:1] == 'b');
-    CHECK([viaCharacters isEqual:@"abc"]);
-    CHECK([viaCharacters copy] == viaCharacters);
+    static struct {
+        Class isa;
+        char *bytes;
+        int numBytes;
+        int unused;
+    } constant = {Nil, "hello", 5, 0};
+    NSString *const string = (NSString *)(void *)&constant;
+    unichar characters[3] = {0, 0, 0};
 
-    NSString *const viaBytes =
-        [[(NSString *)[simple alloc] initWithBytes:"xyz" length:3
-                                          encoding:NSUTF8StringEncoding] autorelease];
-    CHECK([viaBytes isEqual:@"xyz"]);
-
-    NSString *const viaCString =
-        [[(NSString *)[simple alloc] initWithCString:"hello"
-                                            encoding:NSASCIIStringEncoding] autorelease];
-    CHECK([viaCString isEqual:@"hello"]);
-
-    NSString *const unmappable =
-        [[(NSString *)[simple alloc] initWithBytes:"\xff\xfe"
-                                            length:2
-                                          encoding:NSASCIIStringEncoding] autorelease];
-    CHECK(unmappable == nil);
+    constant.isa = [NSConstantString class];
+    CHECK([NSConstantString superclass] == [NSSimpleCString class]);
+    CHECK([NSSimpleCString superclass] == [NSString class]);
+    CHECK([string length] == 5);
+    CHECK([string characterAtIndex:1] == 'e');
+    [string getCharacters:characters range:NSMakeRange(2, 3)];
+    CHECK(characters[0] == 'l' && characters[1] == 'l' && characters[2] == 'o');
+    CHECK([string isEqual:@"hello"]);
+    CHECK([@"hello" isEqualToString:string]);
+    CHECK([string hash] == [@"hello" hash]);
+    CHECK([string retain] == string);
+    [string release];
+    [string release];
+    CHECK([string length] == 5);
+    CHECK([string copy] == string);
 
     BOOL raised = NO;
     @try {
-        [viaBytes characterAtIndex:3];
+        [string characterAtIndex:5];
     }
     @catch (NSException *exception) {
         raised = [exception.name isEqual:NSRangeException];

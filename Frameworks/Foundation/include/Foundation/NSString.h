@@ -182,6 +182,22 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
                                    range:(NSRange)searchRange;
 @end
 
+/* The string of 8-bit characters that a compiler once made for a literal, and the class it
+   names with -fconstant-string-class=NSConstantString. Nothing in Foundation makes one; the
+   layout is the one a compiler writes. */
+@interface NSSimpleCString : NSString {
+  @package
+    char *bytes;
+    int numBytes;
+#if __LP64__
+    int _unused;
+#endif
+}
+@end
+
+@interface NSConstantString : NSSimpleCString
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif
