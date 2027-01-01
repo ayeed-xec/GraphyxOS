@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a type without a layout has the size 0, and the check against the size that
+#      the sender claims then lets any size through, also one that is smaller
+#      than the header of an event.
+--- a/IOHIDFamily/IOHIDEvent.cpp
++++ b/IOHIDFamily/IOHIDEvent.cpp
+@@ -1739,7 +1739,7 @@
+ 
+         // Back calculate additional capacity needed
+         IOHIDEventGetSize(eventDataType, sz);
+-        if (sz > eventDataSize) {
++        if (sz == 0 || sz > eventDataSize) {
+             break;
+         }
+         

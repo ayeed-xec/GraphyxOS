@@ -139,6 +139,7 @@ static void test_spawn_request(void)
     struct fake_platform f;
     struct log log;
     struct definition def;
+    struct service job;
     struct spawn_request req;
     struct plist *plist;
     struct alloc mem;
@@ -178,13 +179,15 @@ static void test_spawn_request(void)
     CHECK(plist != NULL);
     memset(&def, 0, sizeof(def));
     if (plist != NULL) {
-        CHECK_INT(definition_from_plist(&f.p, &log, plist, &def), 0);
+        CHECK_INT(definition_from_plist(&f.p, &log, DOMAIN_SYSTEM, plist, &def), 0);
     }
     for (i = 0; i < sizeof(base_env) / sizeof(base_env[0]) - 1; i++) {
         f.env_base[i] = base_env[i];
     }
     f.env_base[i] = NULL;
-    CHECK_INT(spawn_request_build(&f.p, &def, &req), 0);
+    memset(&job, 0, sizeof(job));
+    job.def = def;
+    CHECK_INT(spawn_request_build(&f.p, &job, &req), 0);
     CHECK(strcmp(req.program, "/bin/req") == 0);
     CHECK(req.argv[0] != NULL && strcmp(req.argv[0], "/bin/req") == 0);
     CHECK(req.argv[1] != NULL && strcmp(req.argv[1], "one") == 0);
@@ -231,11 +234,12 @@ static void test_spawn_request(void)
         mem.free(mem.ctx, def.envp[i]);
     }
     mem.free(mem.ctx, def.envp);
-    memset(&def.envp, 0, sizeof(def.envp));
+    def.envp = NULL;
     def.nenvp = 0;
+    job.def = def;
     f.env_base[0] = base_nopath[0];
     f.env_base[1] = NULL;
-    CHECK_INT(spawn_request_build(&f.p, &def, &req), 0);
+    CHECK_INT(spawn_request_build(&f.p, &job, &req), 0);
     CHECK(req.envp != NULL);
     {
         bool has_default = false;
@@ -286,12 +290,13 @@ static void test_domain_load(void)
     CHECK(c->next == d);
     CHECK(d->next == NULL);
     CHECK(a->state == STATE_RUNNING);
-    CHECK(b->state == STATE_LOADED);
+    CHECK(b->state == STATE_RUNNING); /* KeepAlive alone starts it too */
     CHECK(c->state == STATE_DISABLED);
     CHECK(d->state == STATE_RUNNING);
-    CHECK_INT(f.spawn_calls, 2);
+    CHECK_INT(f.spawn_calls, 3);
     CHECK_INT(a->pid, 100);
-    CHECK_INT(d->pid, 101);
+    CHECK_INT(b->pid, 101);
+    CHECK_INT(d->pid, 102);
     CHECK_INT(c->runs, 0);
 
     CHECK(fake_log_count_with(&f, "bad.plist: bad plist") == 1);
@@ -303,21 +308,7 @@ static void test_domain_load(void)
     CHECK(fake_log_count_with(&f, "big.plist: file size") == 1);
     CHECK(fake_log_count_with(&f, "notes.txt") == 0);
 
-    /* KeepAlive job starts on its first demand. */
-    {
-        struct event_arg arg;
-
-        memset(&arg, 0, sizeof(arg));
-        arg.now_ms = f.now_ms;
-        arg.retry = true;
-        (void)runtime_event(&rt, b, EV_KEEPALIVE, &arg);
-        CHECK(b->state == STATE_RUNNING);
-        CHECK_INT(f.spawn_calls, 3);
-        CHECK_INT(b->runs, 1);
-        CHECK(strcmp(f.last_program, "/bin/b") == 0);
-    }
-
-    /* Its crash is throttled for 5 s, then restarted by the timer. */
+    /* The crash of b is throttled for 5 s, then restarted by the timer. */
     {
         pid_t bpid = b->pid;
         uint64_t deadline;

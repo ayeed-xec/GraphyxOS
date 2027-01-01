@@ -8,6 +8,7 @@
 #
 #   single  the framebuffer the firmware set up (GOPFramebuffer)
 #   modes   virtio-gpu: other modes, swapped buffers, a client that dies
+#   text    virtio-gpu without a serial console: the kernel's text scrolls
 #   panic   virtio-gpu without a serial console: the panic is on the screen
 #   change  the same while a program changes the mode over and over
 #
@@ -81,7 +82,7 @@ boot() {
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
 	[[ $plan = single ]] || device=virtio-gpu-pci
-	[[ $plan = panic || $plan = change ]] || args="$args serial=3"
+	[[ $plan = text || $plan = panic || $plan = change ]] || args="$args serial=3"
 	from=$(dirname "$collection")
 	for file in "$collection" "$from/display.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
@@ -99,9 +100,12 @@ boot() {
 	runner=$!
 	look=(pictures "$socket" "$out/serial.log" "$BUILD/display-$arch-$plan.ppm" "$timeout")
 	if [[ $plan = panic || $plan = change ]]; then
-		look[0]=text
+		look[0]=panic
 		# The first lines have moved off the screen by the end of the report.
 		look+=("${last[@]}")
+	elif [[ $plan = text ]]; then
+		look[0]=text
+		look+=("display: line 180 of 200" "display: line 200 of 200")
 	fi
 	"$LOOK" "${look[@]}" &
 	looker=$!
@@ -114,7 +118,11 @@ boot() {
 	fi
 	wait "$looker" || status=$?
 	wait "$runner" || true
-	[[ $status = 0 ]] || tail -n 3 "$BUILD/display-$arch-$plan.txt" >&2
+	if [[ $status != 0 ]]; then
+		tail -n 3 "$BUILD/display-$arch-$plan.txt" >&2
+		echo "smoke-display: $arch: $plan: the end of the serial log:" >&2
+		tail -n 120 "$out/serial.log" >&2 || true
+	fi
 	[[ $status = 0 ]] || fail "$arch: $plan: the screen is not what it must be ($out/serial.log)"
 	[[ $plan != modes ]] || pointer "$BUILD/display-$arch-$plan.txt" ||
 		fail "$arch: the pointer is not where the program put it ($BUILD/display-$arch-$plan.txt)"
@@ -122,7 +130,7 @@ boot() {
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64
-read -r -a plans <<<"${DISPLAY_PLANS:-single modes panic change}"
+read -r -a plans <<<"${DISPLAY_PLANS:-single modes text panic change}"
 for arch in "$@"; do
 	for plan in "${plans[@]}"; do
 		boot "$arch" "$plan"

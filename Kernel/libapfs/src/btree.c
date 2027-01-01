@@ -881,6 +881,35 @@ static int wr_split(const struct apfs_btree *tree, uint16_t level, const struct 
     return APFS_ERR_CORRUPT; /* no node on disk held these entries without overlaps */
 }
 
+/*
+ * Divides them in the middle. Records that go into a full node which is the last one below its
+ * parent have no right neighbour to move on to, and the node that the last record went to may be
+ * below the next parent, out of reach: each would leave another node with a single one behind.
+ */
+static int wr_halve(const struct apfs_btree *tree, uint16_t level, const struct wr_ent *e,
+                    uint32_t n, uint32_t at[WR_PARTS], uint32_t *parts)
+{
+    uint32_t all = 0;
+    uint32_t left = 0;
+    uint32_t toc;
+    uint32_t ln = 0;
+    uint32_t i;
+
+    for (i = 0; i < n; i++)
+        all += e[i].klen + e[i].vlen + 8u;
+    while (ln + 1u < n && (left < all / 2u || ln == 0)) {
+        left += e[ln].klen + e[ln].vlen + 8u;
+        ln++;
+    }
+    if (!wr_node_fits(tree, level, 0, e, ln, &toc) ||
+        !wr_node_fits(tree, level, 0, &e[ln], n - ln, &toc))
+        return wr_split(tree, level, e, n, at, parts);
+    at[0] = ln;
+    at[1] = n;
+    *parts = 2;
+    return APFS_ERR_OK;
+}
+
 static void wr_build(const struct apfs_btree *tree, uint8_t *buf, uint16_t level, int is_root,
                      uint64_t oid, uint64_t xid, const struct wr_ent *e, uint32_t n, uint32_t toc,
                      uint64_t key_count, uint64_t node_count, uint32_t lk, uint32_t lv)
@@ -1334,6 +1363,18 @@ static int wr_shift_right(struct wr_state *s, const struct apfs_btree *tree, uin
     return err;
 }
 
+/* Whether a node on the path is the last of its level. */
+static int wr_is_last(const struct wr_state *s, uint32_t idx)
+{
+    uint32_t i;
+
+    for (i = 0; i < idx; i++) {
+        if (s->path[i].pos + 1u < s->path[i].node.n)
+            return 0;
+    }
+    return 1;
+}
+
 /* Builds what became of a changed node below the root and enters it in its parent. */
 static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uint32_t idx)
 {
@@ -1369,7 +1410,9 @@ static int wr_finish_node(struct wr_state *s, const struct apfs_btree *tree, uin
     }
     at[0] = f->node.n;
     if (!wr_node_fits(tree, level, 0, f->node.e, f->node.n, &toc)) {
-        err = wr_split(tree, level, f->node.e, f->node.n, at, &parts);
+        err = p->pos + 1u == p->node.n && !wr_is_last(s, idx)
+                  ? wr_halve(tree, level, f->node.e, f->node.n, at, &parts)
+                  : wr_split(tree, level, f->node.e, f->node.n, at, &parts);
         if (err != APFS_ERR_OK)
             return err;
     }

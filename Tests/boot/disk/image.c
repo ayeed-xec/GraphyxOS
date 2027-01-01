@@ -13,78 +13,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "gpt.h"
 #include "layout.h"
-
-#define ENTRIES 128u
-
-static uint32_t crc32(const uint8_t *p, size_t n)
-{
-    uint32_t crc = ~0u;
-
-    while (n-- > 0) {
-        crc ^= *p++;
-        for (int i = 0; i < 8; i++)
-            crc = crc >> 1 ^ (0xedb88320u & -(crc & 1));
-    }
-    return ~crc;
-}
-
-static void put(uint8_t *p, uint64_t v, int n)
-{
-    for (int i = 0; i < n; i++)
-        p[i] = (uint8_t)(v >> (8 * i));
-}
-
-static void entry(uint8_t *e, uint8_t id, uint64_t start, uint64_t count, const char *name)
-{
-    /* Linux filesystem data, 0FC63DAF-8483-4772-8E79-3D69D8477DE4: a type nothing mounts. */
-    static const uint8_t type[16] = {0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47,
-                                     0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4};
-    memcpy(e, type, 16);
-    memset(e + 16, id, 16);
-    put(e + 32, start, 8);
-    put(e + 40, start + count - 1, 8);
-    for (int i = 0; name[i] != 0; i++)
-        e[56 + 2 * i] = (uint8_t)name[i];
-}
-
-static void header(uint8_t *h, uint64_t mine, uint64_t other, uint64_t entries, uint32_t crc)
-{
-    memcpy(h, "EFI PART", 8);
-    put(h + 8, 0x10000, 4);
-    put(h + 12, 92, 4);
-    put(h + 24, mine, 8);
-    put(h + 32, other, 8);
-    put(h + 40, 34, 8);
-    put(h + 48, DISK_SECTORS - 34, 8);
-    memset(h + 56, 0x47, 16);
-    put(h + 72, entries, 8);
-    put(h + 80, ENTRIES, 4);
-    put(h + 84, 128, 4);
-    put(h + 88, crc, 4);
-    put(h + 16, crc32(h, 92), 4);
-}
 
 static void build(uint8_t *disk)
 {
-    uint8_t *entries = disk + 2 * SECTOR, *mbr = disk + 446;
-    const uint64_t last = DISK_SECTORS - 1;
-    uint32_t crc;
+    /* Linux filesystem data, 0FC63DAF-8483-4772-8E79-3D69D8477DE4: a type nothing mounts. */
+#define NOT_MOUNTED                                                                                \
+    {                                                                                              \
+        0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47, 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d,  \
+            0xe4                                                                                   \
+    }
+    static const struct gpt_partition parts[] = {
+        {NOT_MOUNTED, PART1_START, PART1_SECTORS, "Written"},
+        {NOT_MOUNTED, PART2_START, PART2_SECTORS, "Left alone"},
+    };
 
-    mbr[1] = 0;
-    mbr[2] = 2;
-    mbr[4] = 0xee;
-    mbr[5] = mbr[6] = mbr[7] = 0xff;
-    put(mbr + 8, 1, 4);
-    put(mbr + 12, last, 4);
-    disk[510] = 0x55;
-    disk[511] = 0xaa;
-    entry(entries, 0x11, PART1_START, PART1_SECTORS, "Written");
-    entry(entries + 128, 0x22, PART2_START, PART2_SECTORS, "Left alone");
-    crc = crc32(entries, ENTRIES * 128);
-    memcpy(disk + (last - 32) * SECTOR, entries, ENTRIES * 128);
-    header(disk + SECTOR, 1, last, 2, crc);
-    header(disk + last * SECTOR, last, 1, last - 32, crc);
+    gpt_build(disk, disk + (DISK_SECTORS - GPT_LAST_SECTORS) * SECTOR, DISK_SECTORS, parts, 2);
 }
 
 static int check_area(const char *name, const uint8_t *part, uint64_t at, uint64_t size)

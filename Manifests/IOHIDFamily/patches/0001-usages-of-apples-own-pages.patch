@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the release uses these names, and its AppleHIDUsageTables.h is empty but for
+#      the licence. The values are those of the same file in IOHIDFamily-1035.70.7,
+#      which has the same licence. Only names this release uses are taken.
+--- a/IOHIDFamily/AppleHIDUsageTables.h
++++ b/IOHIDFamily/AppleHIDUsageTables.h
+@@ -20,3 +20,59 @@
+  * 
+  * @APPLE_LICENSE_HEADER_END@
+  */
++
++#ifndef _APPLEHIDUSAGETABLES_H
++#define _APPLEHIDUSAGETABLES_H
++
++/* Usage Pages */
++enum {
++    kHIDPage_AppleVendor           = 0xFF00,
++    kHIDPage_AppleVendorKeyboard   = 0xFF01,
++    kHIDPage_AppleVendorMotion     = 0xFF0C,
++    kHIDPage_AppleVendorBattery    = 0xFF0D,
++    kHIDPage_AppleVendorMultitouch = 0xFF60,
++    kHIDPage_AppleVendorTopCase    = 0x00FF,
++};
++
++/* AppleVendor Page (0xff00) */
++enum {
++    kHIDUsage_AppleVendor_DFR     = 0x0016,
++    kHIDUsage_AppleVendor_NXEvent = 0x0017,
++    kHIDUsage_AppleVendor_Message = 0x0023,
++    kHIDUsage_AppleVendor_Payload = 0x0025,
++    kHIDUsage_AppleVendor_Perf    = 0x0026,
++};
++
++/* AppleVendor Keyboard Page (0xff01) */
++enum {
++    kHIDUsage_AppleVendorKeyboard_Spotlight           = 0x0001,
++    kHIDUsage_AppleVendorKeyboard_Dashboard           = 0x0002,
++    kHIDUsage_AppleVendorKeyboard_Function            = 0x0003,
++    kHIDUsage_AppleVendorKeyboard_Launchpad           = 0x0004,
++    kHIDUsage_AppleVendorKeyboard_Reserved            = 0x000A,
++    kHIDUsage_AppleVendorKeyboard_CapsLockDelayEnable = 0x000B,
++    kHIDUsage_AppleVendorKeyboard_PowerState          = 0x000C,
++    kHIDUsage_AppleVendorKeyboard_Expose_All          = 0x0010,
++    kHIDUsage_AppleVendorKeyboard_Expose_Desktop      = 0x0011,
++    kHIDUsage_AppleVendorKeyboard_Brightness_Up       = 0x0020,
++    kHIDUsage_AppleVendorKeyboard_Brightness_Down     = 0x0021,
++    kHIDUsage_AppleVendorKeyboard_Language            = 0x0030,
++};
++
++/* AppleVendor Multitouch Page (0xff60) */
++enum {
++    kHIDUsage_AppleVendorMultitouch_TouchCancel = 0x0005,
++};
++
++/* AppleVendor Page Top Case (0x00ff) */
++enum {
++    kHIDUsage_AV_TopCase_KeyboardFn         = 0x0003,
++    kHIDUsage_AV_TopCase_BrightnessUp       = 0x0004,
++    kHIDUsage_AV_TopCase_BrightnessDown     = 0x0005,
++    kHIDUsage_AV_TopCase_VideoMirror        = 0x0006,
++    kHIDUsage_AV_TopCase_IlluminationToggle = 0x0007,
++    kHIDUsage_AV_TopCase_IlluminationUp     = 0x0008,
++    kHIDUsage_AV_TopCase_IlluminationDown   = 0x0009,
++};
++
++#endif /* _APPLEHIDUSAGETABLES_H */

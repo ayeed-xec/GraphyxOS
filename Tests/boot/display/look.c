@@ -10,10 +10,12 @@
  *       by byte. Ends well at "display: done" when all were seen and nothing failed.
  *
  *   look text <QMP socket> <serial log> <screenshot> <seconds> <text>...
- *       waits for picture 1 of display.c, and then until the screen has all of the
- *       texts instead, in the kernel's own font.
+ *       waits until the screen has all of the texts, in the kernel's own font.
  *
- * Either way it ends the machine. The screenshot is written again for every look; the last one
+ *   look panic <QMP socket> <serial log> <screenshot> <seconds> <text>...
+ *       waits for picture 1 of display.c first, and then for the texts instead of it.
+ *
+ * In each case it ends the machine. The screenshot is written again for every look; the last one
  * stays.
  */
 
@@ -363,22 +365,58 @@ static char *read_text(const struct screen *screen)
     return text;
 }
 
-static int texts(char **wanted, int count)
+static void print_text(const struct screen *screen, const char *text)
 {
-    struct screen screen = {0};
+    const size_t columns = screen->width / FONT_WIDTH;
+
+    for (size_t at = 0; at < strlen(text); at += columns)
+        fprintf(stderr, "| %.*s\n", (int)columns, text + at);
+}
+
+static bool panicked(void)
+{
+    const char *line;
+
+    while ((line = next_line())) {
+        if (strstr(line, "panic(cpu "))
+            return true;
+    }
+    return false;
+}
+
+static int texts(char **wanted, int count, bool after_picture)
+{
+    struct screen screen = {0}, newer = {0};
     char *text = NULL;
-    bool drawn = false;
+    size_t nearest = SIZE_MAX;
+    bool drawn = !after_picture;
 
+    /* After a panic no program draws any more, and the screen of before says why. */
     for (; seconds() < deadline && !drawn; rest(100)) {
-        if (take(&screen)) {
-            const struct look first = {
-                .picture = 1, .width = screen.width, .height = screen.height};
+        const bool taken = take(&newer);
 
-            drawn = differences(&screen, &first) == 0;
+        if (panicked())
+            break;
+        if (taken) {
+            const struct look first = {.picture = 1, .width = newer.width, .height = newer.height};
+            const size_t wrong = differences(&newer, &first);
+            const struct screen older = screen;
+
+            screen = newer;
+            newer = older;
+            nearest = wrong < nearest ? wrong : nearest;
+            drawn = wrong == 0;
         }
     }
-    if (!drawn)
+    if (!drawn) {
+        /* What is there instead tells a machine that stands still from a wrong picture. */
+        if (screen.rgb) {
+            fprintf(stderr, "look: at best %zu of %u x %u pixels were wrong; the last screen was\n",
+                    nearest, screen.width, screen.height);
+            print_text(&screen, read_text(&screen));
+        }
         fail("no program had its picture on the screen");
+    }
     for (; seconds() < deadline; rest(500)) {
         int found = 0;
 
@@ -397,19 +435,15 @@ static int texts(char **wanted, int count)
         if (!text || !strstr(text, wanted[i]))
             fprintf(stderr, "look: not on the screen: %s\n", wanted[i]);
     }
-    if (text) {
-        const size_t columns = screen.width / FONT_WIDTH;
-
-        for (size_t at = 0; at < strlen(text); at += columns)
-            fprintf(stderr, "| %.*s\n", (int)columns, text + at);
-    }
+    if (text)
+        print_text(&screen, text);
     return 1;
 }
 
 int main(int argc, char **argv)
 {
     if (argc < 6)
-        fail("usage: look pictures|text SOCKET LOG SCREENSHOT SECONDS [TEXT...]");
+        fail("usage: look pictures|text|panic SOCKET LOG SCREENSHOT SECONDS [TEXT...]");
     socket_path = argv[2];
     log_path = argv[3];
     shot_path = argv[4];
@@ -422,6 +456,8 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "pictures") == 0)
         return pictures();
     if (strcmp(argv[1], "text") == 0 && argc > 6)
-        return texts(argv + 6, argc - 6);
-    fail("pictures or text");
+        return texts(argv + 6, argc - 6, false);
+    if (strcmp(argv[1], "panic") == 0 && argc > 6)
+        return texts(argv + 6, argc - 6, true);
+    fail("pictures, text or panic");
 }

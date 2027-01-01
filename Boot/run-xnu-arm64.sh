@@ -13,7 +13,8 @@
 #                    into the Apple device tree (Boot/loader/adt-arm64.c).
 #   -cpu max -accel tcg,thread=multi
 #                    a CPU with the 16K granule, BTI and PAN the board needs,
-#                    and a host thread for each: one for all hides races.
+#                    and a host thread for each: one for all hides races. One
+#                    processor has plain tcg, because -icount refuses threads.
 #
 # QEMU before 8.2.7, and 9.0 before 9.0.3, reads the offset of LDAPUR and STLUR
 # as unsigned: programs run, and compute wrong results. It is refused here.
@@ -203,9 +204,13 @@ truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
 echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu-arm64.sh: serial log $LOG"
 
+# One host thread for each processor. -icount, which counts instructions, refuses to have them.
+accel=tcg
+[[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
+
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
-	-accel tcg,thread=multi \
+	-accel "$accel" \
 	-cpu "$CPU" \
 	-smp "$SMP" \
 	-m "$MEM" \

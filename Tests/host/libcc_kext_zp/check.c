@@ -16,6 +16,7 @@
  * modulus, an even or one modulus) and the shape ccprime_random promises.
  */
 
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccprime.h>
 #include <corecrypto/ccrand.h>
 #include <corecrypto/ccsha.h>
@@ -563,8 +564,8 @@ int main(void)
     check(field_init(NULL, g256->modulus, 32) == -1, "field_init NULL zp");
     check(field_init(&bad, NULL, 32) == -1, "field_init NULL modulus");
     check(field_init(&bad, g256->modulus, 0) == -1, "field_init zero length");
-    check(field_init(&bad, even, 2) == -1, "field_init even modulus");
-    check(field_init(&bad, one, 1) == -1, "field_init modulus one");
+    check(field_init(&bad, even, 2) == CCERR_PARAMETER, "field_init even modulus");
+    check(field_init(&bad, one, 1) == CCERR_PARAMETER, "field_init modulus one");
     check(field_init(&bad, oddlen, sizeof(oddlen)) == -1, "field_init over-long modulus");
 
     check(field_add(NULL, got, p256_one, p256_one) == -1, "field_add NULL zp");

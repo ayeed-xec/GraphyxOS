@@ -50,7 +50,7 @@ namespace, and it starts, watches, stops and reaps every service.
       recorded costs of lookup, check-in and first-message start.
       Still open for L2a: running the new `Tests/probes/launchd-probe.sh`
       part on the Mac.
-- [ ] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
+- [x] L2b XPC services: `xpc_main` for a named service from libxpc, XPC service
       bundles with their own `Info.plist`, a domain for each client process with
       one instance of each of its services, `XPC_SERVICE_NAME` for every job,
       and the boot test of libxpc's `XPC_ERROR_CONNECTION_INTERRUPTED` at a
@@ -166,6 +166,9 @@ and the job request over an inherited descriptor, and xpcproxy applies the
 root-only steps and replaces itself with the job by
 `posix_spawn(POSIX_SPAWN_SETEXEC)`, so the pid does not change.
 
+xpcproxy runs as root, so its own environment is always the same one variable, `PATH`: dyld
+obeys what is there. The job's variables are in the request, and only the job gets them.
+
 Spawn attributes launchd sets on `/usr/libexec/xpcproxy`:
 `POSIX_SPAWN_SETSID` (its own session and process group, id equal to its pid;
 setsid makes it the session and group leader, so `POSIX_SPAWN_SETPGROUP` is
@@ -187,7 +190,7 @@ magic `JOB1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
 zero tag and length. Tags in order: program, one frame per argv (at most 256),
 one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
-per key (key, soft/hard flags, two `i64`), nice, group list (16), and for an XPC
+per key (key, flags for soft, hard and "the hard one only lowers", two `i64`), nice, group list (16), and for an XPC
 service the bundle's path (17), its name (18) and the client's audit token (19), which
 need uid, gid and groups and exclude a program and arguments. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
@@ -210,15 +213,20 @@ is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
 (`setgid`, then
 `initgroups` for a named user, else the job's own group and no other; an empty list
 would make xnu set the effective gid to 0), user (`setuid`), exec
-(`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). Root is
-needed first and dropped last; the job's own code never runs as root. User
+(`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
+system's domain needs root first and drops it last. A job of a user's domain takes on its
+account right after the hard limits, before any path is opened (ADR-416): groups, the login name
+of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
+may have. The job's own code never runs as root. User
 and group names are looked up inside RootDirectory, because xpcproxy reads
 the passwd/group files after `chroot`.
 
 Failure versus the job's own exit: a failed step writes
 `JOBFAIL <step> <errno>[ <reason>]\n` to fd 3 and exits 127 without exec. A successful
-exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes); that is the
-job's own exit, reported by its wait status. Launchd watches each parent end
+exec closes fd 3 (`FD_CLOEXEC`), so launchd reads EOF (0 bytes). But the channel ends in the
+same way when something ends xpcproxy, so a job counts as set up only when the kernel has said
+too that its process runs the program (`EVFILT_PROC` with `NOTE_EXEC`, watched before the request
+is written). From then on an exit is the job's own, reported by its wait status. Launchd watches each parent end
 in kqueue and frees the channel as soon as xpcproxy closes it, so running
 jobs hold no channel (500 running jobs are tested). The channel table starts
 at 64 slots and grows as needed (200 RunAtLoad jobs are tested), and a slot is
@@ -236,8 +244,9 @@ processes of one user at a time, who wait in a queue of that user, and has room 
 holds up is their own. At close and at
 reap launchd reads the channel to EOF: a non-empty record is a setup failure,
 delivered as `spawn_fail(step, errno)` and never as an exit; a record that
-does not parse is failure at step `request` with `EPROTO`; a channel with no
-record returns the normal exit.
+does not parse is failure at step `request` with `EPROTO`; a process that ends with no
+record and without having run the program is a failure at step `request` with `EPIPE`, which
+counts as a shortage and may be tried again; anything else is the normal exit.
 
 Process 1 never exits: a failed platform or runtime initialisation, and the
 end of shutdown, enter a loop that reaps every child with `waitpid` and
@@ -254,9 +263,11 @@ the line.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LOG_LINE_MAX` bytes and rate-limited per level (at most `LOG_BURST`
-lines per second, then `[N] launchd: (log lines suppressed)` at the next
-window). Job lifecycle lines are `<label>: starting`, `<label>: throttled for
+`LOG_LINE_MAX` bytes. A write to the console can block, so the lines of one second are limited. The
+system has 100 of each level, which nobody can take from it. What a user's job or request is
+about counts for that user, who has 5 lines and shares 60 more with all other users; from the eighth
+user in one second on they count as one. The number that was lost is said with the first line after
+that second: `launchd: user 501: 8935 log lines suppressed`, without the user for the system. Job lifecycle lines are `<label>: starting`, `<label>: throttled for
 <n> ms`, `<label>: started pid <pid>`, `<label>: setup failed at <step>:
 <errno>`, `<label>: spawn failed: <errno>`, `<label>: exited with status <n>`,
 `<label>: exited on signal <n>`, `<label>: did not exit on SIGTERM; sending
@@ -424,6 +435,10 @@ inserted).
   it holds a copy of the supplied send right and is removed when the
   registering job exits. `register` of a name that is in any job's
   `MachServices` is `SERVICE_ACTIVE`.
+  A right that may not be sent on (of a connection, notification or reply
+  port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
+- A request with a reply right that is no send-once right is destroyed
+  unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
   nonzero target) never resolves a system name; see "The per-process domain".
 - User/session domains (`user/<uid>`, `gui/<uid>`), per-user
@@ -636,6 +651,304 @@ each statement is ours and `pending-probe`:
 Not asked yet: a bundle that its group can write, unknown values of `RunLoopType` and
 `ServiceType`, services of nested frameworks, the process type of a service.
 
+## Domains and `launchctl` (L3)
+
+This section is the design of L3 (ADR-410 to ADR-417). What the public man pages
+`launchctl(1)` and `launchd.plist(5)` do not settle is marked `pending-probe` below.
+
+### Domains (ADR-410)
+
+| Target | Made by | Parent | Owner | Ended by | Session type |
+| --- | --- | --- | --- | --- | --- |
+| `system` | launchd at its start | none | root | shutdown (L5) | `System` |
+| `user/<uid>` | `bootstrap user/<uid>` by root or that uid; `bootstrap gui/<uid>`; `switch_session` by root | `system` | the uid | `bootout`; refused with `EBUSY` while `gui/<uid>` is there | `Background` |
+| `gui/<uid>` | `bootstrap gui/<uid>` by root | `user/<uid>`, made when it is missing | the uid | `bootout` by root or that uid | `Aqua` |
+| `pid/<pid>` | the first look-up of a bundled XPC service (L2b) | the domain of the client | the client | the client's end | none |
+
+`login/<asid>` and `session/<asid>` are answered with "not supported" until there are
+login sessions (L6). At most 256 user and gui domains exist, 1024 services in each and
+4096 in `system`; a refusal says which limit it was.
+
+A process belongs to the domain whose bootstrap port it holds. launchd has one receive
+right for each of `system`, `user/<uid>` and `gui/<uid>` and gives a send right to it to
+every job of that domain when it starts it; programs that the job runs inherit it. The
+port says which names a process sees and nothing else: rights come from the audit token
+(ADR-254). A request on the port of a `user` or `gui` domain whose effective uid is neither
+root's nor the domain's is treated as if it came on the port of `system`, so a right that
+was sent to a stranger, or kept by a process that changed its user, shows nothing.
+
+Look-up goes to the caller's own domain, then to the domain of the port, then to its
+parents up to `system`. `BOOTSTRAP_PRIVILEGED_SERVER` looks in `system` alone and finds
+only jobs of root there, so no other domain can stand in for a system name.
+`bootstrap_parent` gives the parent's port to root and `BOOTSTRAP_NOT_PRIVILEGED` to
+everybody else. `switch_session` gives root the port of `user/<uid>`, which it makes when
+it is missing; anybody else gets `BOOTSTRAP_NOT_PRIVILEGED`. The uid is the caller's audit
+user, which `login(1)` sets before it gives up root, and without one its real uid.
+
+A label is 1 to 255 printable ASCII characters without `/`. A job with another one is refused
+when it is loaded, because no target could name it.
+
+Jobs of `user/<uid>` and `gui/<uid>` run with that uid, the account's group and its
+groups (ADR-416). `UserName`, `GroupName`, `RootDirectory`, `HardResourceLimits` and a
+`Nice` below 0 are for the system domain: in another they are ignored with a log line. `HOME`,
+`USER`, `LOGNAME` and `SHELL` come from the account unless the domain or the job sets them. A
+uid without an account cannot run a job: its set-up fails at `user`.
+
+An XPC service of `pid/<pid>` gets the bootstrap port of the domain that its client's port
+belonged to.
+
+Ending a domain ends its children first, then its services like `bootout` of each. The
+domain is refused to new requests from the start of its end; its name is free again when
+its last service has been reaped, and until then making it is `EBUSY`. `system` does not end
+(`ENOTSUP`).
+
+### Which jobs a domain takes (ADR-411)
+
+`LimitLoadToSessionType` is a string or an array of strings out of `System`, `Aqua`,
+`Background`, `LoginWindow` and `StandardIO`. A job without it, in a domain other than
+`system`, is for `Aqua`. `system` does not look at the key. A job whose list has not the
+domain's type is not loaded and the caller is told so. An unknown string is logged and
+fits no domain. A key of another type refuses the job: guessing could start it where its
+author did not want it.
+
+launchd opens no file for a request. `launchctl` reads the property list, with the rights
+of who runs it, and sends its bytes; launchd parses them within the limits of `plist.c`.
+Who may bootstrap into a domain may run any program there anyway, so it adds nothing for
+launchd to know the file. The checks of owner and mode that keep a user from handing a job
+to root are `launchctl`'s, as it acts for root.
+
+`bootstrap user/<uid>` or `bootstrap gui/<uid>` without a path makes the domain. Then
+`launchctl` sends what is in `/System/Library/LaunchAgents`, `/Library/LaunchAgents` and
+`Library/LaunchAgents` in the account's home, one job at a time; launchd takes those that fit
+the domain. A home can be on a slow or a broken disk, which then holds up `launchctl` alone.
+
+### The control protocol (ADR-412)
+
+A request is one dictionary in the wire format of `Docs/spec/libxpc.md`, sent to the
+bootstrap port with a send-once reply port, as `xpc_pipe_routine` does. Its message id
+`0x58504331` tells it from the MIG routines. No service name is needed, the port says the
+domain that short targets mean, and the reply never waits for anybody: it goes to a
+send-once right with a time-out of 0, and when it cannot be sent it is dropped.
+
+The payload of a request is always inside the message, whatever its size, and a request that
+is complex is dropped. Memory that came out of line is read through its sender's pager, so a
+file on a slow disk, or one that was cut short, could make launchd wait or fault. The payload
+of a reply is out of line, as libxpc expects, in whole pages with nothing else in them: a receiver
+gets the pages, not only the bytes.
+
+| Limit | Value | Over it |
+| --- | --- | --- |
+| request | 1 MB and 64 KB for the frame, 16 levels, 8192 values | `EMSGSIZE`; a message that is over the whole limit is dropped by the kernel, with its reply right |
+| reply | 1 MB | `truncated` is true and the list ends at a whole entry |
+| requests in one turn of the loop | 16 | the next turn |
+| requests that wait for an event | 256, 16 for one uid but root, and 32 places that only root takes | `EAGAIN` |
+
+Rights and memory in a request that launchd does not expect are destroyed. Every request
+has `version` (uint64, 1), `op` (string) and, but for a few, `target` (string). An unknown
+version is `EPROTONOSUPPORT`, an unknown op `ENOTSUP`, an unknown key is ignored, and a
+known key of a wrong type is `EINVAL`. Every reply has `version`, `error` (int64, 0 for
+success, else a number that `launchctl error` explains) and, when there is more to say,
+`reason` (string).
+
+| `op` | Further keys of the request | Further keys of the reply |
+| --- | --- | --- |
+| `bootstrap` | `plist` (data) for a service, none for a domain; `force` (bool) | `label`, `disabled` (bool) |
+| `bootout` | none | none; answered when the process is gone |
+| `enable`, `disable` | none | `saved` (bool) |
+| `kickstart` | `kill` (bool) | `pid`; answered when the process runs |
+| `kill` | `signal` (int64) | none |
+| `print` | none | `domain` or `service` (below) |
+| `print-disabled` | none | `services` (dictionary of label to bool, true for disabled); `problem` (string) and `problem_error` (int64) when settings of the file do not count |
+| `blame` | none | `because` (string) |
+| `list` | `label` (string, optional) | `services` (array) or `service` |
+| `setenv`, `getenv`, `unsetenv` | `name`, `value` (strings) | `value` |
+| `limit` | `name`, `soft`, `hard` (uint64, optional) | `limits` (array) |
+| `submit` | `plist` (data) | `label` |
+| `remove`, `start`, `stop` | `label` (string) | none |
+| `reboot` | `mode` (string) | none: `ENOTSUP` until L5 |
+
+`bootstrap` with a `plist` needs no `target`: without one the job goes into the domain that a
+short target means. `force` is `launchctl load -F`: the job may start although its property
+list or the saved word disables it, until it is loaded again; the saved word does not change.
+A job whose names find no memory is not loaded.
+
+Numbers that are not in the tables: `EALREADY` for a domain that exists and for the start of a
+`LaunchOnlyOnce` job that has run; `ENOSPC` for too many domains or services; `ESHUTDOWN` while
+launchd shuts down; `ESRCH` for `stop` and `kill` of a job without a process; `ENOENT` for a
+variable that is not set; `ECANCELED` for who waits when somebody else stops or disables the
+job; `EPROTO` for a body that is not what its header says. A header that cannot be read gets no
+answer: its reply right is destroyed.
+
+`print` describes the state in one turn of the loop, so it is one consistent picture. A
+service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
+`last_exit_status`, `last_exit_signal`, `because`, `throttle_ms`, `exit_timeout_ms`,
+`disabled`, `endpoints` and `environment`; a domain `target`, `type`, `parent`, `services`
+(label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
+makes the text.
+
+### Who may do what (ADR-413)
+
+The default is to refuse. "Owner" is a caller whose effective uid is the domain's.
+
+| | root | owner of `user` or `gui` | everybody else |
+| --- | --- | --- | --- |
+| make `user/<uid>` | yes | yes | `EPERM` |
+| make `gui/<uid>` | yes | `EPERM` | `EPERM` |
+| `bootstrap`, `submit` a service, `bootout`, `remove`, `enable`, `disable`, `kickstart`, `kill`, `start`, `stop` | yes | yes | `EPERM` |
+| `setenv`, `unsetenv`, `getenv` | yes | yes | `EPERM` |
+| `print`, `print-disabled`, `blame`, `list` | yes | yes | `system`, without `environment` and `arguments`; another uid's domain: `EPERM` |
+| read `limit` | yes | yes | yes |
+| set `limit`, `reboot` | yes | `EPERM` | `EPERM` |
+| `print` in `pid/<pid>` | yes | `EPERM` | `EPERM` |
+| anything else in `pid/<pid>` | `ENOTSUP` | `EPERM` | `EPERM` |
+
+Rights are checked before anything is looked up, and `EPERM` for a domain of another user
+comes whether it exists or not. So `pid/<pid>` is for root alone: who owns it is known only after
+a look-up. Nothing is protected from root.
+
+### Limits (ADR-415)
+
+`launchctl limit` sets what the jobs that start from now on get when their property list does
+not say a limit: `xpcproxy` applies it. launchd's own limits never change. A soft limit above
+the hard one is `EINVAL`, one number stands for both, and no limit is -1. `limit` without a
+number says what a new job would get.
+
+A property list can give one of the two numbers and `launchctl limit` the other. When the soft one
+is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse the pair.
+
+A user's job with a soft limit of processes never gets more than `kern.maxprocperuid`, wherever the
+number comes from. To give users more, raise that value.
+
+A job of a user's domain has a property list that the user wrote, and `xpcproxy` sets hard limits
+as root. So a hard limit from such a property list only lowers: it is held to what root set with
+`launchctl limit`, and where root set nothing, to the hard limit the job inherits from launchd. The
+job gets no hard limit that a process of that user could not have set for itself. Its soft limit
+comes down with it.
+
+### What one user can take (ADR-417)
+
+A user's jobs use memory, ports, descriptors and processes of launchd, which everybody needs. So
+the jobs of `user/<uid>` and `gui/<uid>` and the XPC services that run for the uid count together:
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| the strings of one definition, in every domain | 704 KB, so that it fits in the request to xpcproxy with all the variables its domain can get (`jobwire.h`) | `ENOSPC` |
+| the text of all definitions and their records | 16 MB | `ENOSPC` |
+| `MachServices` names | 4096 | `ENOSPC` |
+| processes that launchd started | half of `kern.maxprocperuid`, 1024 at most | the job waits until one ends |
+| processes that xpcproxy still sets up | 16 | the job waits until one is done |
+
+The jobs that wait are a queue of the user's own, in their order, and one of them tries again
+whenever a process of that user ends or is set up. The queue for a system without a free process is
+two others, for the system and for users, and the system's goes first, so a user without room
+holds up nobody else. A start that comes from elsewhere, such as
+an expired throttle, goes behind those that wait. A start that fails is not tried again for at least
+a second, whatever `ThrottleInterval` says. xpcproxy has no deadline: a job whose
+`StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
+kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
+these limits.
+
+### Enabled and disabled (ADR-414)
+
+`enable` and `disable` set an override for a label in `system`, `user/<uid>` or
+`gui/<uid>`; the last two share one set for the uid. It wins over the `Disabled` key,
+exists without the service, and lasts. `disable` does not stop a running job.
+
+The file is `/private/var/db/com.apple.xpc.launchd/disabled.plist`, and `disabled.<uid>.plist`
+for a user: a dictionary of label to boolean, mode 0644, owner root. A set has at most 4096
+labels and its file at most 1 MB, which about 3650 labels of the greatest length fill; more is
+`ENOSPC`.
+
+launchd never waits for a disk. It keeps the sets in memory, and `/usr/libexec/launchd_state`,
+a program of its own that launchd starts for each change, writes the file: a new file beside it,
+`fsync`, `rename`, `fsync` of the directory. One runs at a time; changes that come meanwhile go
+into one next write. The answer to `enable` or `disable` comes after the write that has the
+change, with `saved` false and the reason when it failed, for example on a read-only disk, and
+`launchctl` then says that the setting will be lost at the next restart. After a failure the
+next change writes the whole set again.
+
+The program has 20 s. Then it is killed and who waits hears `ETIMEDOUT`. A process that waits
+for a broken disk can outlive that signal and still change its file, so until it is reaped no
+other one starts, and every request that needs the disk fails at once.
+
+`launchd_state read <name>` and `launchd_state write <name> [aside]` take a name without a
+path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
+input is never written. The new file is `<name>.new-<16 hex digits>`.
+
+A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
+user's by `launchd_state` before the domain takes services. One that is damaged, too large, not
+root's or writable by others counts as empty, and launchd starts all the same. The next write keeps it
+as `<name>.damaged`, and moves what is there and cannot be replaced, such as a directory, to
+`<name>.damaged-<16 hex digits>`. When nothing can keep it, the setting is saved all the same: what
+the user asked for counts more than a file that nobody can use. A file with entries of no use, as one
+without a valid label, is kept in the same way, and its other entries count. A second link to the file is
+no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
+the reason as long as settings of the file do not count.
+
+Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
+nothing about the file. It is reported, the domain takes services and none of its labels count,
+but nothing is written over the file: the next `enable` or `disable` reads it first and adds what it
+has, and when that fails too the command says so. `launchd_state` has exit statuses of its own (200 to
+202) for a file that is missing, not to be believed or too large, so that a program that did not start
+or ended for another reason is not mistaken for one of these. While launchd shuts down, `enable` and
+`disable` are `ESHUTDOWN`. Known limit: when the write that
+renames it fails only in its last `fsync` of the directory, the next write renames our own new
+file to the same name, and the damaged one is lost.
+
+### Answers that wait
+
+`bootout` and `remove` answer when the process has been reaped, `kickstart` when the program
+runs or could not be started, `enable` and `disable` when the state is written. Such a request
+is a record on the service it waits for, with the reply right and a deadline: the service's
+`ExitTimeOut` (10 minutes at most) and 5 s, or 30 s. At the deadline the answer is `EINPROGRESS`. When the service
+goes, everything that waits for it is answered. No command says that it did what it did not do.
+
+### `launchctl`
+
+`Commands/launchctl` sends requests and prints. It holds no rights of its own: no set-user-ID
+bit, no entitlement. The commands are those of `launchctl(1)` that the checklist names; every
+other one of the man page ends with "not supported" and status 1, never with silence. Short
+targets of the older commands (`load`, `unload`, `start`, `stop`, `list`, `submit`, `remove`,
+`setenv`, `getenv`, `unsetenv`) mean the caller's domain: `system` for root, else the domain of
+the bootstrap port.
+
+The exit status is 0, launchd's number when it is 1 to 255, else 1; bad usage is 64. A
+property list has to belong to root or to who runs `launchctl`, and neither its group nor
+others may write it. Root does not follow a link in the last component of a path, so that a
+user cannot put another file in its place. `load` and `bootstrap` say when a job is
+disabled, and with a file by name that is status 119. A list that was cut, and a setting that
+was not saved, are said on standard error with status 1.
+
+### Files
+
+| File | Holds |
+| --- | --- |
+| `target.h`, `target.c` | `system/x`, `gui/501/x`: parsing and writing, shared with `launchctl` |
+| `access.h`, `access.c` | the table of rights above, and session types |
+| `environment.h`, `environment.c` | the variables of a domain |
+| `hash.h`, `hash.c` | the hash of names (SipHash-2-4), with a key that is random at each start, as users choose the names |
+| `overrides.h`, `overrides.c` | the sets of enabled and disabled labels and when they are written |
+| `state_file.h`, `state_file.c`, `launchd_state.c` | reading and writing one file safely, and the program that does it |
+| `control_wire.h`, `control_wire.c` | the wire format, bounded and kernel-free |
+| `control.h`, `control.c` | the requests |
+| `manage.h`, `manage.c` | what a request does to domains and services; answers that wait |
+| `usage.h`, `usage.c` | what the services of one user take |
+
+### Pending probes on the Mac (R95 to R99)
+
+| Statement | Request |
+| --- | --- |
+| the numbers and texts of `launchctl error` from 1 to 200 | R95 |
+| exact text and exit status of each command: success, unknown service, unknown domain, no rights, bad usage | R96 |
+| a job without `LimitLoadToSessionType` in `user/<uid>`; what `print` says of a domain's type | R97 |
+| `disable` of a running job, `enable` of an unknown label, format and mode of the state files | R98 |
+| `kickstart` of a disabled, a running and a throttled job; when `bootout` returns | R99 |
+
+A job gets the variables set in its own domain with `setenv`, after launchd's own and before
+its `EnvironmentVariables`. Those of a parent domain are not passed on: `launchctl(1)` says
+that `setenv` is for the caller's context. One variable has at most 65536 bytes with its name, and all
+of a domain 256 KB; more is `E2BIG`.
+
 ## Service state machine
 
 States:
@@ -659,11 +972,11 @@ here so L1 implements the same table and later phases fill only actions.
 | Event | loaded | waiting | spawning | running | exiting | throttled | disabled | removed |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `load` | replace only on unload first; else ignore | ignore | ignore | ignore | ignore | ignore | ignore | ignore |
-| `start` | waiting (arm spawn) | waiting (coalesce) | waiting (set pending) | running (set pending) | exiting (set pending) | throttled (keep pending) | ignore | ignore |
+| `start` | waiting (arm spawn) | waiting (coalesce) | waiting (set pending) | running (set pending) | exiting; starts at once after the exit | waiting: a start by hand skips the throttle | ignore | ignore |
 | `spawn_ok(pid)` | ignore | spawning -> running (record pid, pgid, start time, runs++) | running | ignore | ignore | ignore | ignore | ignore |
 | `spawn_fail(err)` | ignore | throttled if retry else loaded | throttled if retry else loaded | clear pid, undo run count, throttle if retry else loaded (from `exiting`: removed if remove was pending, else throttle/settle) | same as `running` | ignore | ignore | ignore |
 | `exit(status, sig)` | ignore | ignore | ignore | cleanup: kill leftover group unless `AbandonProcessGroup`; then rule below | finalize stop/remove | ignore | ignore | ignore |
-| `stop` | loaded | loaded (cancel pending) | loaded (cancel pending) | exiting (SIGTERM, arm `ExitTimeOut`) | exiting (keep) | loaded (cancel timer) | ignore | ignore |
+| `stop` | loaded | loaded, or waiting when `KeepAlive` or a message wants it | as `waiting` | exiting (SIGTERM, arm `ExitTimeOut`) | exiting; drops a pending start | throttled when still wanted, else loaded | ignore | ignore |
 | `sigterm_timeout` | ignore | ignore | ignore | ignore | exiting (SIGKILL pid and group unless abandoned, once; no deadline after it) | ignore | ignore | ignore |
 | `throttle_expired` | ignore | ignore | ignore | ignore | ignore | waiting if enabled and wanted else loaded | ignore | ignore |
 | `check_in(port)` (L2) | ignore | ignore | ignore | running (hand port, arm idle) | ignore | ignore | ignore | ignore |
@@ -671,11 +984,11 @@ here so L1 implements the same table and later phases fill only actions.
 | `socket` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
 | `timer` (L4) | as `message` | waiting | pending | pending | pending | pending | ignore | ignore |
 | `path` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
-| `keepalive` (L4) | waiting if true else loaded | waiting if true else loaded | ignore | running | ignore | waiting if true (no throttle) else loaded | ignore | ignore |
-| `enable` | loaded | loaded | ignore | ignore | ignore | ignore | waiting if `RunAtLoad` or a demand was remembered (under the throttle), else loaded | ignore |
+| `keepalive` (L4) | as `message` if true else loaded | waiting if true else loaded | ignore | running | ignore | throttled if wanted else loaded | ignore | ignore |
+| `enable` | loaded | waiting | clear flag | clear flag | clear flag | clear flag | waiting if `RunAtLoad`, `KeepAlive` or a remembered demand wants it (under the throttle), else loaded | ignore |
 | `disable` | disabled | disabled (drop pending) | setting flag; state on exit | setting flag; stays running | setting flag; disabled after exit | disabled (cancel timer) | disabled | ignore |
 | `remove` | removed | removed | removed after spawn result (kill if spawned) | exiting (remove flag, SIGTERM) | exiting (remove flag) | removed | removed | ignore |
-| `shutdown` (L5) | loaded | exiting | pending | exiting (SIGTERM) | exiting | loaded | disabled | ignore |
+| `shutdown` | loaded | loaded | loaded | exiting (SIGTERM) | exiting | loaded | disabled | ignore |
 | `unknown` | ignore | ignore | ignore | ignore | ignore | ignore | ignore | ignore |
 
 Rules in the `exit` cell, in order:
@@ -686,8 +999,9 @@ Rules in the `exit` cell, in order:
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
    do not outlive it. `AbandonProcessGroup` skips this.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
-   If because of `stop` or `shutdown` (L5): go to `loaded` (no restart) except
-   `shutdown` which follows the shutdown plan.
+   If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
+   nothing starts the job again, go to `loaded`. Else the next rules hold for a
+   stopped job too, so one with `KeepAlive` comes back (`launchctl(1)`, `stop`).
 4. If `LaunchOnlyOnce` is true and the job has run: go to `loaded` and never
    spawn it again until a full restart of launchd.
 5. If a start is pending, or `KeepAlive` is true (boolean in L1; dictionary in
@@ -724,8 +1038,8 @@ not.
 | `Label` | string | L1 | required, 1 to 255 bytes, unique in a domain |
 | `Program` | string | L1 | executable path; absolute; `ProgramArguments[0]` if absent |
 | `ProgramArguments` | array of strings | L1 | passed as argv; `argv[0]` is `Program` when both are set |
-| `RunAtLoad` | boolean | L1 | start once when loaded |
-| `KeepAlive` | boolean or dict | L1 bool / L4 dict | L1: `true` restarts; L4 dict: `SuccessfulExit`, `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
+| `RunAtLoad` | boolean | L1 | start once when loaded; `KeepAlive` true starts the job too |
+| `KeepAlive` | boolean or dict | L1 bool / L3 `SuccessfulExit` / L4 dict | L1: `true` restarts; L3: `SuccessfulExit` restarts after an exit with status 0 (true) or after any other (false) and implies `RunAtLoad`; L4 dict: `Crashed`, `PathState`, `OtherJobEnabled`, `NetworkState`, `AfterInitialDemand` (OR-ed) |
 | `Disabled` | boolean | L1 | default false; per-domain disabled overrides in L3 |
 | `EnvironmentVariables` | dict of strings | L1 | added to the job environment; `PATH` default is launchd's, pending-probe |
 | `WorkingDirectory` | string | L1 | `chdir` by xpcproxy before limits |
@@ -829,14 +1143,17 @@ Controls:
   reject the one job; no abort, no assert, no exit on bad input.
 - A job never runs with launchd's privileges: launchd spawns only
   `/usr/libexec/xpcproxy` as root with the job's kernel attributes, xpcproxy
-  applies the root-only setup (root dir, working dir, limits, nice, umask,
-  stdio, groups, user) and drops root last immediately before
-  `POSIX_SPAWN_SETEXEC`. The job request is bounded and validated before any
+  applies the root-only setup and drops root before `POSIX_SPAWN_SETEXEC`, for a
+  user's job before any path is opened. Nothing that a user chose is in xpcproxy's
+  environment. The job request is bounded and validated before any
   step, and xpcproxy runs no job code. Environment and argv are bounded.
 - A job's children are killed by process group on exit or stop unless
   `AbandonProcessGroup`; SIGKILL follows `ExitTimeOut`.
 - Logging never prints environment values, passwords or full message bodies;
-  it is rate-limited and goes to the console.
+  it is rate-limited and goes to the console. A control character in a name is
+  written as `?`, so nobody can make a line that looks like launchd's.
+- What one user can take of memory, names, descriptors and processes is limited
+  (ADR-417).
 - The event loop takes no lock and does no blocking call; signals only set a
   flag/wake the loop, so a slow file system or an endless message stream
   cannot stop reaping or timers.
@@ -874,6 +1191,11 @@ each allocation.
   round trip, truncation and corruption rejection, failure-record parsing,
   pipe I/O and a mutation fuzzer; and the setup-failure transition with step
   and errno.
+- The evidence of the guest tests is the serial log, which the programs share
+  with the kernel. xnu keeps only pieces of at most 80 bytes of a terminal's
+  output whole, so a kernel message can land inside a longer line.
+  `Tests/boot/serial-text.sh` joins such a line again: the two writers end their
+  lines differently, and only a whole, known message of the kernel is moved.
 - Guest tests: `Tests/images/launchd` and `Tests/boot/smoke-launchd.sh` on
   x86_64 and arm64 in CI. The daemons check every L1 key: one job reports
   from inside itself its ids, supplementary groups, working directory, umask,

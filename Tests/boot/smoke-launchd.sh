@@ -27,6 +27,10 @@
 #                            (Tests/images/launchd/client/client.c); they start
 #                            once mach-bad has measured launchd
 #   org.graphyx.bundle.twin  xpc_main in an ordinary job, started by a message
+#   org.graphyx.control      launchctl(1) as root and as an ordinary user, the agents
+#                            of a user's domain, and hostile control clients
+#                            (Tests/images/launchd/control/control.c); xpc-many
+#                            starts it with launchctl kickstart
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -48,6 +52,31 @@ fail() {
 	exit 1
 }
 
+# show_log FILE LINE: what the log has after LINE, and its end, for whoever reads
+# the failure: the log itself is gone with the machine that ran the test. The
+# line that dyld causes at each start of a program is left out.
+show_log() {
+	local file=$1 line=$2
+	{
+		echo "smoke-launchd: ---- $file after line $line ----"
+		tail -n "+$((line + 1))" "$file" | grep -avE '^shared_region: ' | head -n 40 || true
+		echo "smoke-launchd: ---- the end of $file ----"
+		grep -avE '^shared_region: ' "$file" | tail -n 40 || true
+		echo "smoke-launchd: ----"
+	} >&2
+}
+
+# show_like FILE REGEX: the lines that hold the longest plain word of the pattern.
+show_like() {
+	local file=$1 text word longest=''
+	text=${2//\\./.}
+	for word in ${text//[^[:alnum:]._-]/ }; do
+		[[ ${#word} -le ${#longest} ]] || longest=$word
+	done
+	echo "smoke-launchd: ---- the lines with '$longest' ----" >&2
+	grep -anF -- "$longest" "$file" | head -n 20 >&2 || true
+}
+
 # expect_in_order FILE REGEX...: each pattern matches a line after the match of
 # the pattern before it.
 expect_in_order() {
@@ -56,6 +85,8 @@ expect_in_order() {
 	for want in "$@"; do
 		line=$(grep -anE -- "$want" "$file" | head -n 1 | cut -d: -f1 || true)
 		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			show_like "$file" "$want"
+			show_log "$file" "$prev"
 			fail "the serial log lacks (or has out of order): $want"
 		fi
 		prev=$line
@@ -68,6 +99,7 @@ expect_absent() {
 	shift
 	for want in "$@"; do
 		if grep -aqE -- "$want" "$file"; then
+			grep -anE -- "$want" "$file" | head -n 20 >&2 || true
 			fail "the serial log has a line that must not appear: $want"
 		fi
 	done
@@ -78,6 +110,7 @@ expect_count() {
 	local file=$1 want=$2 count=$3 have
 	have=$(grep -acE -- "$want" "$file" || true)
 	if [[ "$have" != "$count" ]]; then
+		show_like "$file" "$want"
 		fail "the serial log has $have lines matching ($want), wanted $count"
 	fi
 }
@@ -87,6 +120,7 @@ expect_at_least() {
 	local file=$1 want=$2 count=$3 have
 	have=$(grep -acE -- "$want" "$file" || true)
 	if [[ "$have" -lt "$count" ]]; then
+		show_like "$file" "$want"
 		fail "the serial log has $have lines matching ($want), wanted at least $count"
 	fi
 }
@@ -121,7 +155,7 @@ boot() {
 		--timeout "$timeout" \
 		"${machine[@]}" \
 		--until 'signal 15: stopping jobs'
-	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
+	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
 
 	# Boot, the old init job and the simple argument job. The old init's userland
@@ -327,6 +361,7 @@ boot() {
 		'^xpc-exec: exec: a new domain with service [0-9]+, and [0-9]+ ended$'
 	expect_in_order "$log" \
 		'^xpc-hand: XPC_SERVICE_NAME of a job is its label$' \
+		'^xpc-hand: a forked child has its own name for the bootstrap port$' \
 		'^xpc-hand: xpc_main without a name: aborted after \[.+\]$' \
 		'^xpc-hand: xpc_main with the name of others: aborted after \[.+\]$'
 
@@ -339,6 +374,28 @@ boot() {
 	expect_at_least "$log" \
 		'^\[N\] launchd: org\.graphyx\.bundle\.echo: exited on signal 15$' 200
 	echo "smoke-launchd: $arch: $(grep -aE '^xpc-many: times: ' "$log")"
+
+	# launchctl, the domains of a user, and clients that mean harm.
+	expect_in_order "$log" \
+		"^xpc-many: launchd's ports and memory are back\$" \
+		'^control: an agent runs as its user, in its own domain$' \
+		"^control: kickstart -k replaced [0-9]+ by [0-9]+, with the domain's variable\$" \
+		'^control: a setting is on the disk, and one that cannot be is said to be lost$' \
+		"^control: the variables of a user's job reach no program of root\$" \
+		'^control: an agent gets no more processes than a user may have$' \
+		'^control: a set-up that is killed is a failure$' \
+		'^control: every command answers$' \
+		'^control: an ordinary user changes its own domains and no others$' \
+		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
+		'^control: launchd sends nothing to a port that came as a send right$' \
+		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \
+		'^control: a right that cannot be sent on is refused$' \
+		'^control: times: launchctl print system [0-9]+ us$' \
+		'^control: a domain ends with its agents$' \
+		'^job: stopper calling reboot\(RB_HALT\)$'
+	expect_absent "$log" '^control: .*FAIL'
+	echo "smoke-launchd: $arch: $(grep -aE '^control: launchd after ' "$log")"
+	echo "smoke-launchd: $arch: $(grep -aE '^control: times: ' "$log")"
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to

@@ -423,6 +423,46 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   takes up to ten minutes and removes all it made when it ends. Send `launchd-probe.txt`.
 - State: open.
 
+### R95 to R99 launchd/launchctl: domains, disabled jobs and the words of `launchctl`
+- Needed by: launchd L3 (domains, the control protocol, `Commands/launchctl`).
+- Spec: `Docs/spec/launchd.md`, "Domains and `launchctl` (L3)"; ADR-410 to ADR-416.
+- Probe: `Tests/probes/launchd-probe.sh`, the part "domains and launchctl".
+- Asks:
+  - R95: the text of `launchctl error` for each number from 0 to 200.
+  - R96: usage, text and exit status of each command without arguments, with bad targets,
+    another user's domain, a service that is not there and no rights; `setenv`, `getenv` and
+    `unsetenv` of a variable that is not set; the names (not the values) that `print` shows of a
+    domain, and `print` of a job of ours.
+  - R97: which jobs `gui/<uid>` and `user/<uid>` take, for each `LimitLoadToSessionType`, an
+    empty list, a wrong type and another case; property lists of mode 664 and 666, and a link.
+  - R98: what `disable` does to a job that runs; `bootstrap`, `load` and `load -F` of a disabled
+    job; mode and owner of the files that keep it. macOS keeps the label
+    `org.graphyx.probe.disabled` as enabled afterwards; `launchctl` cannot take that back.
+  - R99: `kickstart` of an idle and a running job, `-k` and the signal it sends, right after a
+    kill; `blame`; when `bootout` returns.
+- Run: with R17 and R26, in one command: `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
+- State: open.
+
+### R100 to R104 launchd/demand: times, paths, sockets and the conditions of `KeepAlive`
+- Needed by: launchd L4 (`StartCalendarInterval`, `StartInterval`, `WatchPaths`,
+  `QueueDirectories`, `Sockets`, `KeepAlive`, `launch_activate_socket`).
+- Spec: `Docs/spec/launchd.md`, "Starting on demand (L4)"; ADR-420 to ADR-427.
+- Probe: `Tests/probes/launchd-probe.sh`, the part "starting on demand".
+- Asks:
+  - R100: whether a calendar time or an interval that comes while the job runs starts it again
+    after its exit.
+  - R101: mode of a UNIX socket without and with `SockPathMode`; a file that is there already;
+    what is left at the paths after the unload.
+  - R102: `launch_activate_socket` for a program outside launchd, a name that is not there, one
+    whose socket failed, twice for one name; the descriptors of `localhost` without `SockFamily`.
+  - R103: how often a job runs for `SuccessfulExit`, `Crashed`, `AfterInitialDemand`, `PathState`
+    and `OtherJobEnabled`, with and without `RunAtLoad`, for exits and for SIGTERM and SIGKILL.
+    The signals of a crash are not tried: each would leave a crash report.
+  - R104: which changes of a watched path start a job; what fills a queue directory.
+- Run: with R17, R26 and R95 to R99, in one command:
+  `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
+- State: open.
+
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
@@ -890,6 +930,19 @@ windows they open themselves, take no picture and ask for no permission.
 - State: observed in `results/20261230T184848Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta only).
 
+### R84 foundation/linked: what a program has that links CoreFoundation alone
+- Needed by: CoreFoundation's upward link to Foundation and the superclasses of its classes.
+- Spec: `Docs/spec/Foundation.md` (superclasses and the CoreFoundation bridge), ADR-327.
+- Probe: `Tests/probes/foundation/linked`
+- Asks: `foundation` (whether Foundation is there, in an initializer and in `main`); `object`
+  (the class and superclasses of a string, a number, a Boolean, an error, a null, an array and a
+  date that CoreFoundation makes); `message` (`hasPrefix:`, and `hasPrefix:` and `hasSuffix:`
+  with an empty string); `link` (each library CoreFoundation links, and how).
+- Run: `Tests/probes/run.sh foundation/linked`. It needs no password.
+- State: the string, the number and the links are observed in
+  `results/20261231-25D125-typed.txt`, macOS 26.3 (25D125), arm64. Open: the rest, the same on
+  26.5, and every x86_64 claim.
+
 ### R90 windowserver/observe: a press held perfectly still for two seconds
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Input"; the design's
   pacer and router budgets assume clicks are not drags that waited).
@@ -955,3 +1008,72 @@ windows they open themselves, take no picture and ask for no permission.
 - State: pending-probe. The design's Security section must say what the server hides
   when a program turns secure input on; nothing in the spec says today what is
   observable.
+
+### R130 iokit/hid-events: which HID events there are and where their fields are
+- Needed by: IOHIDFamily (ADR-622). The release that macOS 26.5 is built from does not have
+  the headers of the events, and the last one that has them is older than the code.
+- Spec: `Docs/spec/iohid.md`
+- Probe: `Tests/probes/iokit/hid-events`
+- Asks: `function` (which of IOKit's functions there are); `event` (the type numbers, their
+  names and the length of the serialized event); `bytes` (a new event); `field` (the bytes
+  that change when one field is set to 1, to all ones and to the real number 1.0).
+- Run: `Tests/probes/run.sh iokit/hid-events`. It creates events in memory and sends none.
+- State: observed in `results/20261231T105334Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`; under Rosetta the lines are the same. Open: the same on 26.5.
+
+### R131 iokit/hid-registry: the classes and property names of input and USB devices
+- Needed by: IOHIDFamily (ADR-622), whose private property keys have no published spelling, and
+  the USB classes (step 3 of the input work), whose names programs see.
+- Spec: `Docs/spec/iohid.md`
+- Probe: `Tests/probes/iokit/hid-registry`
+- Asks: `class` and `found` (the bundle and the superclasses of a class); `access` (what
+  `IOHIDCheckAccess` says of a program that was granted nothing); `match` and `stack` (which
+  classes stand below which); `property` (names and types of the properties).
+- Run: `Tests/probes/run.sh iokit/hid-registry`. Connect a USB keyboard or mouse first if there
+  is one. It opens no device and asks for no permission. It prints no serial number, address,
+  location or product name, and of the drivers of other companies only how many there are.
+- State: observed in `results/20261231T105334Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and the classes and properties of a
+  USB keyboard or mouse, because none was connected.
+
+### R150 security/crypto: what RSA in Security does with digests of another length and with no message
+- Needed by: Security S3 and S7.
+- Spec: `Docs/spec/Security.md`, ADR-644 and ADR-645.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `digest-length` (the padded block inside signatures of digests of five lengths, PKCS #1
+  v1.5 and PSS), `rejection` (whether a PKCS #1 v1.5 ciphertext without a message gives an error
+  or a made-up message, whether twice the same, and which).
+- State: open
+
+### R151 security/crypto: the OpenPGP session keys that `_SecKeyCopyWrapKey` writes
+- Needed by: Security S7.
+- Spec: `Docs/spec/Security.md`, ADR-643.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `pgp-names`, `pgp-wrap` (P-256 and P-521, eleven lengths; the keys are test vectors, so the
+  padding inside can be read afterwards).
+- State: open
+
+### R152 security/crypto: which SEC 1 files make a key
+- Needed by: Security S7.
+- Spec: `Docs/spec/Security.md`, ADR-642.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `sec1-names`, `sec1` (15 files: whole, without the point or the curve, with another point,
+  another version, a long length, a short number and others).
+- State: open
+
+### R153 security/crypto: RSA keys above 4096 bits
+- Needed by: Security S3 and S7.
+- Spec: `Docs/spec/Security.md`, ADR-646 and ADR-648.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `long-key` and `long-sign` (4097 and 8192 bits), `long-random` (five sizes up to 8208; this
+  part may take some minutes).
+- State: open
+
+### R154 security/crypto: what CommonCrypto's old GCM calls answer to a wrong length or order
+- Needed by: CommonCrypto.
+- Spec: `Docs/spec/commoncrypto.md`, ADR-647.
+- Probe: `Tests/probes/security/crypto`
+- Asks: `gcm-final` (`CCCryptorGCMFinal` with seven tag lengths from 0 to 32, both directions: the
+  result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
+  associated data after the text).
+- State: open
