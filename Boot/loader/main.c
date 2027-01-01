@@ -11,6 +11,7 @@
 #include "efi.h"
 #include "kernelimg.h"
 #include "memmap.h"
+#include "nvram.h"
 #include "pci.h"
 #include "placement.h"
 #include "rng.h"
@@ -376,7 +377,7 @@ static void dump_memory_map(const struct firmware_memory_map *map)
  * about to be placed in. The hand-off arena is sized from the finished tree;
  * a tree that outgrows the storage is refused, never truncated.
  */
-#define DT_STORAGE_WORDS 8192u
+#define DT_STORAGE_WORDS (8192u + NVRAM_BANK_SIZE / 8u) // a tree, and the NVRAM image in it
 #define DT_MAX_NODES 96u
 static uint64_t dt_storage[DT_STORAGE_WORDS];
 
@@ -393,14 +394,15 @@ struct boot_tree {
     uint64_t panic_region;          // arm64: where a panic goes, or 0
 };
 
-// A blank CHRP v2 NVRAM bank for /chosen/nvram-proxy-data. IONVRAM's CHRP
+// A blank CHRP v2 NVRAM bank for /chosen/nvram-proxy-data, for a machine
+// whose variable store is not handed over in the tree. IONVRAM's CHRP
 // handler parses the bank header and the common and system partitions from it
 // (IONVRAMCHRPHandler.cpp:415), and without an image it would walk its
 // variable regions from a null base. xnu checks each header's checksum and
 // the adler32 over everything from the generation field to the bank's end.
-#define NVRAM_BANK_SIZE 0x2000u
-#define NVRAM_COMMON_SIZE 0x1000u
-static uint8_t nvram_bank[NVRAM_BANK_SIZE];
+#define CHRP_BANK_SIZE 0x2000u
+#define CHRP_COMMON_SIZE 0x1000u
+static uint8_t chrp_bank[CHRP_BANK_SIZE];
 
 static void nvram_partition(uint8_t *p, uint16_t blocks, const char *name)
 {
@@ -433,21 +435,37 @@ static uint32_t adler32_checksum(const uint8_t *p, uint32_t length)
 
 static void nvram_blank(void)
 {
-    const uint16_t bank_blocks = NVRAM_BANK_SIZE / 16u;
-    const uint16_t common_blocks = (uint16_t)((16u + NVRAM_COMMON_SIZE) / 16u);
+    const uint16_t bank_blocks = CHRP_BANK_SIZE / 16u;
+    const uint16_t common_blocks = (uint16_t)((16u + CHRP_COMMON_SIZE) / 16u);
     const uint16_t system_blocks = (uint16_t)(bank_blocks - 2u - common_blocks);
     uint32_t adler;
 
-    fill_bytes(nvram_bank, 0, sizeof(nvram_bank));
-    nvram_partition(nvram_bank, 2u, "2nvram");
-    nvram_partition(nvram_bank + 0x20, common_blocks, "2common");
-    nvram_partition(nvram_bank + 0x20 + 16u + NVRAM_COMMON_SIZE, system_blocks, "2system");
-    nvram_bank[20] = 1; // generation
-    adler = adler32_checksum(nvram_bank + 20, NVRAM_BANK_SIZE - 20);
-    nvram_bank[16] = (uint8_t)adler;
-    nvram_bank[17] = (uint8_t)(adler >> 8);
-    nvram_bank[18] = (uint8_t)(adler >> 16);
-    nvram_bank[19] = (uint8_t)(adler >> 24);
+    fill_bytes(chrp_bank, 0, sizeof(chrp_bank));
+    nvram_partition(chrp_bank, 2u, "2nvram");
+    nvram_partition(chrp_bank + 0x20, common_blocks, "2common");
+    nvram_partition(chrp_bank + 0x20 + 16u + CHRP_COMMON_SIZE, system_blocks, "2system");
+    chrp_bank[20] = 1; // generation
+    adler = adler32_checksum(chrp_bank + 20, CHRP_BANK_SIZE - 20);
+    chrp_bank[16] = (uint8_t)adler;
+    chrp_bank[17] = (uint8_t)(adler >> 8);
+    chrp_bank[18] = (uint8_t)(adler >> 16);
+    chrp_bank[19] = (uint8_t)(adler >> 24);
+}
+
+// NVRAM geometry and contents for IONVRAM's CHRP handler (IONVRAM.cpp:1304
+// reads these from /chosen). Open Firmware Macs pass them from boot; the
+// blank bank gives the handler an empty variable store. On x86_64 the
+// variables are the firmware's and the kernel reads them there
+// (ACPIPlatform's EFINVRAM), so this store is only what xnu falls back to.
+static int tree_nvram_blank(struct device_tree *dt, int chosen)
+{
+    nvram_blank();
+    if (dt_u32(dt, chosen, "nvram-bank-size", CHRP_BANK_SIZE) != 0 ||
+        dt_u32(dt, chosen, "nvram-bank-count", 1u) != 0 ||
+        dt_u32(dt, chosen, "nvram-current-bank", 0u) != 0 ||
+        dt_prop(dt, chosen, "nvram-proxy-data", chrp_bank, sizeof(chrp_bank)) != 0)
+        return -1;
+    return 0;
 }
 
 static int tree_begin(struct boot_tree *tree)
@@ -478,15 +496,11 @@ static int tree_begin(struct boot_tree *tree)
 #endif
     if (dt_string(&tree->dt, tree->chosen, "boot-args", command_line) != 0)
         return -1;
-    // NVRAM geometry and contents for IONVRAM's CHRP handler (IONVRAM.cpp:1304
-    // reads these from /chosen). Open Firmware Macs pass them from boot; the
-    // blank bank gives the handler an empty variable store.
-    nvram_blank();
-    if (dt_u32(&tree->dt, tree->chosen, "nvram-bank-size", NVRAM_BANK_SIZE) != 0 ||
-        dt_u32(&tree->dt, tree->chosen, "nvram-bank-count", 1u) != 0 ||
-        dt_u32(&tree->dt, tree->chosen, "nvram-current-bank", 0u) != 0 ||
-        dt_prop(&tree->dt, tree->chosen, "nvram-proxy-data", nvram_bank, sizeof(nvram_bank)) != 0)
+#if !defined(__aarch64__)
+    // (arm64 first finds out whether the board has a variable store: tree_arm64.)
+    if (tree_nvram_blank(&tree->dt, tree->chosen) != 0)
         return -1;
+#endif
     return 0;
 }
 
@@ -525,6 +539,37 @@ static int boot_args_have(const char *word)
 }
 
 /*
+ * The board's variable store for /chosen (Docs/design/platform-nvram.md,
+ * section 6): a copy of the current bank of the flash, read while the
+ * firmware still maps it, as iBoot hands over its NVRAM partition. A board
+ * with no such flash gets the blank store, and its variables last one boot.
+ */
+static int tree_nvram_flash(struct device_tree *dt, int chosen, const struct arm64_platform *p)
+{
+    static uint8_t image[NVRAM_BANK_SIZE];
+    uint8_t headers[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER];
+    struct nvram_store store;
+
+    if (p->nvram_size == 0) {
+        serial_puts("LOADER nvram none\n");
+        return tree_nvram_blank(dt, chosen);
+    }
+    const uint8_t *banks = (const uint8_t *)(uintptr_t)p->nvram;
+    for (uint32_t bank = 0; bank < NVRAM_BANK_COUNT; bank++)
+        for (uint32_t i = 0; i < NVRAM_STORE_HEADER; i++)
+            headers[bank][i] = banks[(uint64_t)bank * NVRAM_BANK_SIZE + i];
+    nvram_choose(headers, &store);
+    nvram_image(&store, banks + (uint64_t)store.current_bank * NVRAM_BANK_SIZE, image);
+    serial_field("LOADER nvram banks=", p->nvram);
+    serial_puts(store.fresh ? " store=fresh\n" : " store=bank");
+    if (!store.fresh) {
+        serial_hex16(store.current_bank);
+        serial_puts("\n");
+    }
+    return adt_nvram(dt, chosen, store.current_bank, image);
+}
+
+/*
  * The VIRTBOARD Apple device tree (design-arm64-board.md 4.3) when the firmware
  * publishes QEMU virt's FDT (it does with -machine virt,acpi=off). Without
  * one the tree keeps the minimal shape the arm64 test kernels check.
@@ -537,6 +582,8 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     *virtboard = 0;
     if (blob == 0) {
         serial_puts("LOADER fdt none\n");
+        if (tree_nvram_blank(dt, tree->chosen) != 0)
+            return -1;
         return dt_string(dt, tree->root, "compatible", "graphyx,vm");
     }
     struct fdt fdt;
@@ -589,6 +636,8 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
                         debug_enabled) != 0)
         return -1;
     tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
+    if (tree_nvram_flash(dt, tree->chosen, &platform) != 0)
+        return -1;
     const uint64_t kernel_page = 0x4000;
     // Without this region arm64 xnu has nowhere to write a panic, and its
     // report of one fails in turn, again and again (ADR-615). The kernel looks

@@ -199,6 +199,17 @@ int arm64_platform_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct a
     if (first_intid(fdt, rtc, &out->rtc_intid) != 0)
         return ARM64_FDT_NO_INTERRUPT;
 
+    // The NVRAM banks, when the flash is the one nvram.h describes.
+
+    int nor = fdt_compatible(fdt, -1, "cfi-flash");
+    const uint8_t *width = nor < 0 ? NULL : fdt_prop(fdt, nor, "bank-width", &len);
+    if (width != NULL && len == 4 && fdt_be32(width) == ARM64_FLASH_WIDTH &&
+        fdt_reg(fdt, nor, ARM64_FLASH_UNIT, &out->flash, &out->flash_size) == 0 &&
+        nvram_region(out->flash, out->flash_size, out->ram_base, &out->nvram) == 0)
+        out->nvram_size = (uint64_t)NVRAM_BANK_SIZE * NVRAM_BANK_COUNT;
+    else
+        out->flash = out->flash_size = out->nvram = 0;
+
     int err = cpus_from_fdt(fdt, boot_mpidr, out);
     if (err != ARM64_FDT_OK)
         return err;
@@ -238,6 +249,8 @@ int arm64_platform_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct a
         low = out->rtc;
     if (out->its_size != 0 && out->its < low)
         low = out->its;
+    if (out->flash_size != 0 && out->flash < low)
+        low = out->flash;
     out->soc_base = low & ~(ARM64_SOC_ALIGN - 1);
     if (out->soc_base == 0 || out->ram_base <= out->soc_base)
         return ARM64_FDT_SOC_RANGE;
@@ -413,6 +426,21 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     bad |= phandle(dt, rtc, ADT_PHANDLE_RTC);
     bad |= interrupts(dt, rtc, &p->rtc_intid, 1);
 
+    // /arm-io/nvram: the flash unit NORNVRAMController drives, and the banks
+    // in it, the only part it reads and writes. It needs the unit from its
+    // start, where the flash says what it is.
+    if (p->nvram_size != 0) {
+        int nvram = dt_node(dt, io, "nvram");
+        if (nvram < 0)
+            return -1;
+        bad |= dt_string(dt, nvram, "compatible", "nvram,cfi-flash");
+        bad |= dt_string(dt, nvram, "device_type", "nvram");
+        bad |= reg2(dt, nvram, p->flash - p->soc_base, p->flash_size);
+        bad |= dt_u64(dt, nvram, "nvram-offset", p->nvram - p->flash);
+        bad |= dt_u64(dt, nvram, "nvram-size", p->nvram_size);
+        bad |= dt_u32(dt, nvram, "bank-size", NVRAM_BANK_SIZE);
+    }
+
     // /arm-io/psci: how VirtBoardPlatform starts and stops CPUs.
     int psci = dt_node(dt, io, "psci");
     if (psci < 0)
@@ -446,4 +474,16 @@ int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base
     if (node < 0 || dt_prop(dt, node, "reg", reg, sizeof(reg)) != 0)
         return -1;
     return dt_u32(dt, chosen, "embedded-panic-log-size", ADT_PANIC_LOG_SIZE);
+}
+
+int adt_nvram(struct device_tree *dt, int chosen, uint32_t current_bank, const uint8_t *image)
+{
+    int bad = 0;
+
+    bad |= dt_u32(dt, chosen, "nvram-bank-size", NVRAM_BANK_SIZE);
+    bad |= dt_u32(dt, chosen, "nvram-bank-count", NVRAM_BANK_COUNT);
+    bad |= dt_u32(dt, chosen, "nvram-current-bank", current_bank);
+    bad |= dt_u32(dt, chosen, "nvram-raw", 1);
+    bad |= dt_prop(dt, chosen, "nvram-proxy-data", image, NVRAM_BANK_SIZE);
+    return bad ? -1 : 0;
 }

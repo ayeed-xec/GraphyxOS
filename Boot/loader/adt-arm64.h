@@ -7,6 +7,7 @@
 
 #include "dtree.h"
 #include "fdt.h"
+#include "nvram.h"
 #include "pci.h"
 
 /*
@@ -78,6 +79,8 @@ struct arm64_platform {
     uint64_t its, its_size; // size 0: the GIC translates no message interrupts
     uint64_t uart, uart_size;
     uint64_t rtc, rtc_size;
+    uint64_t flash, flash_size;             // the flash unit with the NVRAM banks; size 0: none
+    uint64_t nvram, nvram_size;             // the banks, at the unit's end
     struct arm64_cpu cpus[ARM64_CPU_NODES]; // in the order of the FDT
     uint32_t cpu_count;                     // of cpus
     uint32_t cpu_nodes;                     // in the FDT, which may be more
@@ -95,6 +98,12 @@ uint32_t arm64_intid(uint32_t type, uint32_t number);
 
 // boot_mpidr is the MPIDR_EL1 of the processor the loader runs on.
 int arm64_platform_from_fdt(const struct fdt *fdt, uint64_t boot_mpidr, struct arm64_platform *out);
+
+// The flash the board's variables are kept in: the second unit of QEMU virt's
+// "cfi-flash" (the first holds the firmware's code), 32 bits wide. The unit
+// and its firmware are not required; without them the board has no NVRAM.
+#define ARM64_FLASH_UNIT 1u
+#define ARM64_FLASH_WIDTH 4u
 
 // The phandles the tree gives the nodes other nodes name.
 #define ADT_PHANDLE_GIC 1u
@@ -122,7 +131,7 @@ struct adt_arm64 {
  * Adds the VIRTBOARD nodes to `dt`, whose root and /chosen exist: the root's
  * identity, /chosen's RAM range, seed and debug flag, /cpus with a cpuN for each
  * processor that has no fault, /arm-io and
- * its gic, uart0, rtc and psci, /defaults and /product. `cntfrq` is
+ * its gic, uart0, rtc, psci and (with NVRAM banks) nvram, /defaults and /product. `cntfrq` is
  * CNTFRQ_EL0. Returns 0, or -1 when the tree storage is full.
  */
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
@@ -135,5 +144,13 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
 // Names the memory arm64 xnu writes a panic to: /pram and
 // /chosen/embedded-panic-log-size. Returns 0, or -1 when the storage is full.
 int adt_panic_region(struct device_tree *dt, int root, int chosen, uint64_t base);
+
+/*
+ * Hands the kernel its variable store: in /chosen the image (NVRAM_BANK_SIZE
+ * bytes), the bank geometry, the bank the image is of, and nvram-raw, which
+ * tells xnu's V3 handler that its driver writes NOR flash (appends, and
+ * clears bits in place). Returns 0, or -1 when the storage is full.
+ */
+int adt_nvram(struct device_tree *dt, int chosen, uint32_t current_bank, const uint8_t *image);
 
 #endif

@@ -212,7 +212,35 @@ static int rtc_without_interrupt_refused(const uint8_t *dtb, long size)
     return got == ARM64_FDT_NO_INTERRUPT;
 }
 
-static uint64_t storage[8192];
+// Whether the platform has no NVRAM, and the /arm-io window it had before there
+// was any, once the 32-bit cell at `at` in the flash node's `name` is `value`.
+static int flash_refused(const uint8_t *dtb, long size, const char *name, uint32_t at,
+                         uint32_t value)
+{
+    uint8_t *copy = malloc((size_t)size);
+    struct fdt fdt;
+    static struct arm64_platform p;
+    int got = -1;
+    uint32_t len = 0;
+
+    memcpy(copy, dtb, (size_t)size);
+    if (fdt_open(&fdt, copy, (uint64_t)size) == 0) {
+        int node = fdt_compatible(&fdt, -1, "cfi-flash");
+        uint8_t *cell = node < 0 ? NULL : (uint8_t *)(uintptr_t)fdt_prop(&fdt, node, name, &len);
+        if (cell != NULL && at + 4 <= len) {
+            cell[at] = (uint8_t)(value >> 24);
+            cell[at + 1] = (uint8_t)(value >> 16);
+            cell[at + 2] = (uint8_t)(value >> 8);
+            cell[at + 3] = (uint8_t)value;
+            got = arm64_platform_from_fdt(&fdt, 0, &p);
+        }
+    }
+    free(copy);
+    return got == ARM64_FDT_OK && p.nvram_size == 0 && p.nvram == 0 && p.flash_size == 0 &&
+           p.soc_base == 0x08000000ull && p.soc_size == 0x38000000ull;
+}
+
+static uint64_t storage[8192 + NVRAM_BANK_SIZE / 8];
 
 // Reads a machine of `count` processors, on the one with affinity `boot`, and
 // checks the /cpus of its Apple tree: QEMU numbers 16 processors in a cluster.
@@ -368,8 +396,21 @@ int main(int argc, char **argv)
     check(p.cpu_count == 1 && p.cpus[0].mpidr == 0 && p.cpus[0].fault == ARM64_CPU_OK,
           "cpu@0 has MPIDR affinity 0");
     check(strcmp(p.psci_method, "hvc") == 0, "PSCI goes through hvc without EL2");
-    check(p.soc_base == 0x08000000ull && p.soc_size == 0x38000000ull,
-          "the /arm-io window is 0x08000000 up to RAM");
+    check(p.flash == 0x04000000ull && p.flash_size == 0x04000000ull && p.nvram == 0x07f80000ull &&
+              p.nvram_size == 0x80000ull,
+          "the NVRAM banks are the last two blocks of the second flash unit");
+    check(p.soc_base == 0x04000000ull && p.soc_size == 0x3c000000ull,
+          "the /arm-io window is from the flash unit up to RAM");
+    check(flash_refused(dtb, size, "bank-width", 0, 2),
+          "a flash that is not 32 bits wide gives no NVRAM, and the window starts at the GIC");
+    check(flash_refused(dtb, size, "reg", 28, 0x03ffff00u),
+          "a flash unit that is not whole blocks gives no NVRAM");
+    check(flash_refused(dtb, size, "reg", 28, 0x00100000u),
+          "a flash unit with no room behind the firmware gives no NVRAM");
+    check(flash_refused(dtb, size, "reg", 20, 0x3e000000u),
+          "a flash unit that reaches into RAM gives no NVRAM");
+    check(flash_refused(dtb, size, "reg", 16, 0xffffffffu),
+          "a flash unit above 4 GiB gives no NVRAM");
 
     struct device_tree dt;
     dt_init(&dt, storage, sizeof(storage), 64);
@@ -380,6 +421,10 @@ int main(int argc, char **argv)
         seed[i] = (uint8_t)i;
     check(adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 1) == 0, "the Apple tree builds");
     check(adt_panic_region(&dt, root, chosen, 0xbc700000ull) == 0, "the panic region fits in");
+    uint8_t *store_image = malloc(NVRAM_BANK_SIZE);
+    for (uint32_t i = 0; i < NVRAM_BANK_SIZE; i++)
+        store_image[i] = (uint8_t)(i * 7u);
+    check(adt_nvram(&dt, chosen, 1, store_image) == 0, "the NVRAM store fits in");
     uint32_t tree_size = dt_size(&dt);
     uint8_t *tree = calloc(1, tree_size);
     check(tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size, "the Apple tree flattens");
@@ -407,6 +452,25 @@ int main(int argc, char **argv)
           "/machine-timeouts has xnu's limits as times, not as ticks of 24 MHz (machine.c)");
 
     n = adt_path(tree, end, "chosen");
+    const uint8_t *proxy = n == NULL ? NULL : adt_prop(n, "nvram-proxy-data", &len);
+    check(proxy != NULL && len == NVRAM_BANK_SIZE && memcmp(proxy, store_image, len) == 0,
+          "/chosen nvram-proxy-data is the whole bank (IODTNVRAM::initImageFormat)");
+    check(n != NULL && prop_is_u32(n, "nvram-bank-size", 0x40000) &&
+              prop_is_u32(n, "nvram-bank-count", 2) && prop_is_u32(n, "nvram-current-bank", 1),
+          "/chosen has the bank geometry and the current bank (IODTNVRAMFormatHandler)");
+    check(n != NULL && prop_is_u32(n, "nvram-raw", 1),
+          "/chosen nvram-raw is 1: the driver writes NOR flash (IONVRAMV3Handler)");
+    free(store_image);
+    n = adt_path(tree, end, "arm-io/nvram");
+    const uint64_t nvram_reg[2] = {0, 0x04000000ull};
+    const uint64_t nvram_offset = 0x03f80000ull, nvram_size = 0x80000ull;
+    check(n != NULL && prop_is_string(n, "compatible", "nvram,cfi-flash") &&
+              prop_is_u64s(n, "reg", nvram_reg, 2) &&
+              prop_is_u64s(n, "nvram-offset", &nvram_offset, 1) &&
+              prop_is_u64s(n, "nvram-size", &nvram_size, 1) && prop_is_u32(n, "bank-size", 0x40000),
+          "/arm-io/nvram is the flash unit and the two banks in it (NORNVRAMController)");
+
+    n = adt_path(tree, end, "chosen");
     check(n != NULL && prop_is_u32(n, "embedded-panic-log-size", 0x80000),
           "/chosen embedded-panic-log-size is 512 KiB");
     n = adt_path(tree, end, "pram");
@@ -428,12 +492,13 @@ int main(int argc, char **argv)
           "/cpus/cpu0 names the GIC as its interrupt parent");
 
     n = adt_path(tree, end, "arm-io");
-    const uint64_t ranges[3] = {0, 0x08000000ull, 0x38000000ull};
+    const uint64_t ranges[3] = {0, 0x04000000ull, 0x3c000000ull};
     check(n != NULL && prop_is_string(n, "device_type", "virtboard-io") &&
               prop_is_u64s(n, "ranges", ranges, 3),
           "/arm-io ranges' second word is the SoC base (pe_identify_machine.c)");
     n = adt_path(tree, end, "arm-io/gic");
-    const uint64_t gic_reg[6] = {0, 0x10000ull, 0xa0000ull, 0xf60000ull, 0x80000ull, 0x20000ull};
+    const uint64_t gic_reg[6] = {0x4000000ull, 0x10000ull,   0x40a0000ull,
+                                 0xf60000ull,  0x4080000ull, 0x20000ull};
     check(
         n != NULL && prop_is_u64s(n, "reg", gic_reg, 6) &&
             prop_is_string(n, "compatible", "arm,gic-v3"),
@@ -444,13 +509,13 @@ int main(int argc, char **argv)
               prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_GIC),
           "/arm-io/gic is an IOKit interrupt controller, not the AIC 'master'");
     n = adt_path(tree, end, "arm-io/uart0");
-    const uint64_t uart_reg[2] = {0x01000000ull, 0x1000ull};
+    const uint64_t uart_reg[2] = {0x05000000ull, 0x1000ull};
     check(n != NULL && prop_is_string(n, "compatible", "arm,pl011") &&
               prop_is_u64s(n, "reg", uart_reg, 2) &&
               prop_is_u32(n, "AAPL,phandle", ADT_PHANDLE_UART) && prop_is_u32(n, "interrupts", 33),
           "/arm-io/uart0 is the PL011 (pe_serial.c)");
     n = adt_path(tree, end, "arm-io/rtc");
-    const uint64_t rtc_reg[2] = {0x01010000ull, 0x1000ull};
+    const uint64_t rtc_reg[2] = {0x05010000ull, 0x1000ull};
     check(n != NULL && prop_is_string(n, "compatible", "arm,pl031") &&
               prop_is_u64s(n, "reg", rtc_reg, 2) && prop_is_u32(n, "interrupts", 34),
           "/arm-io/rtc is the PL031");
