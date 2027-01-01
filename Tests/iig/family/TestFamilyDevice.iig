@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// A class of a kext's own family, whose kernel header declares it. Its getReport
+// takes a kernel completion there and an OSAction here, so the generated macros
+// must leave the LOCALONLY one out.
+
+#if !__IIG
+#if KERNEL
+#include <IOKit/test/TestFamilyDevice.h>
+#endif
+#endif
+
+#include <DriverKit/IOService.iig>
+#include <DriverKit/OSAction.iig>
+
+class KERNEL TestFamilyDevice : public IOService
+{
+public:
+	virtual kern_return_t
+	getReport(uint32_t length, OSAction * action) LOCALONLY;
+
+protected:
+	virtual void
+	CompleteReport(OSAction * action TARGET, IOReturn status) LOCAL = 0;
+
+	virtual void
+	_CompleteReport(OSAction * action, IOReturn status) TYPE(TestFamilyDevice::CompleteReport);
+};

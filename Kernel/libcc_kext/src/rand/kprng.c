@@ -99,7 +99,12 @@ static uint64_t kprng_mask(void)
 {
     uint64_t state;
 
-    __asm__ __volatile__("mrs %0, daif; msr daifset, #3" : "=r"(state) : : "memory");
+    /* Two lines: for Mach-O the arm64 assembler takes ';' for a comment. */
+    __asm__ __volatile__("mrs %0, daif\n"
+                         "msr daifset, #3"
+                         : "=r"(state)
+                         :
+                         : "memory");
     return state;
 }
 
@@ -159,8 +164,8 @@ static struct kprng_gen *kprng_claim(struct cckprng_ctx *ctx, unsigned gen_idx)
     }
 }
 
-/* Releases what kprng_claim() took. Nobody waits for one claimed generator:
- * kprng_claim() moves on to the next, so its holder keeps interrupts on. */
+/* Releases a generator. Nobody waits for one: kprng_claim() moves on to the next
+ * and kprng_initgen() leaves it, so its holder keeps interrupts on. */
 static void kprng_release(uint32_t *lock)
 {
     __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
@@ -298,15 +303,16 @@ static void kprng_init_with_getentropy(struct cckprng_ctx *ctx, unsigned max_nge
 static void kprng_initgen(struct cckprng_ctx *ctx, unsigned gen_idx)
 {
     struct kprng_gen *gen;
-    uint64_t state;
 
     kprng_check(ctx);
     gen = kprng_gen_at(ctx, gen_idx);
-    state = kprng_lock(&gen->lock);
-    if (gen->ready == 0) {
-        kprng_gen_seed(ctx, gen);
+    /* One in use is seeded by kprng_generate() before it gives any output. */
+    if (kprng_trylock(&gen->lock)) {
+        if (gen->ready == 0) {
+            kprng_gen_seed(ctx, gen);
+        }
+        kprng_release(&gen->lock);
     }
-    kprng_unlock(&gen->lock, state);
 }
 
 static void kprng_reseed(struct cckprng_ctx *ctx, size_t entropy_nbytes, const void *entropy)

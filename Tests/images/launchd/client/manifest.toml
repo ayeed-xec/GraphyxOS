@@ -7,7 +7,7 @@ license = "BSD-2-Clause"
 state   = "working"
 kind    = "executable"
 source_root = "Tests/images/launchd"
-sources = ["client/client.c", "shared/guest.c"]
+sources = ["client/client.c", "shared/guest.c", "shared/test.c"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]

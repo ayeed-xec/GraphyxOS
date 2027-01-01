@@ -86,10 +86,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -117,8 +117,13 @@ bash Tests/gates/bench-compare-test.sh
 step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
+step "bench-baseline: a commit that was never judged is not compared with"
+bash Tests/gates/bench-baseline-test.sh
+
 step "check-bti: a global arm64 function without a landing pad must fail"
 bash Tests/gates/check-bti-test.sh
+step "kext-binary: a kext whose code cannot be found must fail"
+bash Tests/gates/kext-binary-test.sh
 
 
 step "boot loader: malformed ELF is refused"
@@ -139,6 +144,9 @@ Tests/boot/video.sh
 
 step "boot tests: a line the kernel cut on the console is read as one line"
 Tests/boot/serial-text-test.sh
+
+step "boot tests: a machine is stopped at the end of a line"
+Tests/boot/until-test.sh
 
 step "boot loader: ExitBootServices retries without boot services"
 Tests/boot/exit-boot.sh
@@ -339,6 +347,9 @@ sign_apfsroot() {
     bash Tests/boot/apfsroot/build.sh program "$arch" "$tc_run/apfsroot"
     "$FORGE" codesign --identifier org.graphyx.apfsroot "$tc_run/apfsroot"
     apfsroot_cdhash=$("$FORGE" codesign --cdhash "$tc_run/apfsroot")
+    bash Tests/boot/apfswrite/build.sh program "$arch" "$tc_run/apfswrite"
+    "$FORGE" codesign --identifier org.graphyx.apfswrite "$tc_run/apfswrite"
+    apfswrite_cdhash=$("$FORGE" codesign --cdhash "$tc_run/apfswrite")
 }
 build_apfs() {
     apfs_out=$boot_out/apfs.kext
@@ -355,6 +366,9 @@ build_apfs() {
         "$boot_out/apfs/plain.img"
     bash Tests/boot/apfsroot/build.sh image "$tc_run/apfsroot" "$tc_run/mkapfs" \
         "$boot_out/apfs/packed.img" -z
+    # The root of Tests/boot/smoke-apfs-write.sh, which goes on a disk (ADR-223).
+    bash Tests/boot/apfswrite/build.sh image "$tc_run/apfswrite" "$tc_run/mkapfs" \
+        "$boot_out/apfs/write.img"
 }
 
 # The disk (ADR-201): Apple's PCI and storage families, and on them our host bridge
@@ -396,7 +410,9 @@ build_disk() {
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
-        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext")
+        "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
+        "$families/IOHIDEventDriverSafeBoot.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -483,30 +499,34 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
-# The root of Tests/boot/smoke-display.sh: a program that draws (ADR-616).
-build_display() {
-    local report root hash _
-    report=$("$FORGE" image -t "$arch-graphyx" display 2>&1) || {
-        printf '%s\n' "$report" >&2
-        exit 1
-    }
-    report=$(tail -n 1 <<<"$report")
-    printf '%s\n' "$report"
-    root=${report##* Mach-O files, }
-    root=${root%/root.img}
-    [ -f "$root/root.img" ] || {
-        echo "error: forge image wrote no display image for $arch" >&2
-        exit 1
-    }
-    display_cdhashes=()
-    while read -r hash _; do
-        display_cdhashes+=("$hash")
-    done <"$root/cdhashes"
-    cp "$root/root.img" "$boot_out/display.img"
+# The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
+# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
+# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
+build_test_roots() {
+    local name report root hash _
+    test_cdhashes=()
+    for name in display windowserver input; do
+        report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
+            printf '%s\n' "$report" >&2
+            exit 1
+        }
+        report=$(tail -n 1 <<<"$report")
+        printf '%s\n' "$report"
+        root=${report##* Mach-O files, }
+        root=${root%/root.img}
+        [ -f "$root/root.img" ] || {
+            echo "error: forge image wrote no $name image for $arch" >&2
+            exit 1
+        }
+        while read -r hash _; do
+            test_cdhashes+=("$hash")
+        done <"$root/cdhashes"
+        cp "$root/root.img" "$boot_out/$name.img"
+    done
 }
 
 # tcsign refuses a list that names one cdhash twice, and the userland, launchd
-# and display images share dyld and the system libraries, so each hash both carry
+# and test images share dyld and the system libraries, so each hash both carry
 # is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
 trustcache_args() {
     local hash
@@ -651,10 +671,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
-        build_display
+        build_test_roots
         build_objc_suite
-        trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+        trustcache_args "$cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -687,8 +707,11 @@ FACTS
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"; do
-            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt \
-                "$kext/Contents/MacOS/$(basename "$kext" .kext)"
+            # A bundle of personalities alone has no code to check (ADR-624);
+            # any other bundle without its executable stops the run here.
+            binary=$(Tools/ci/kext-binary.sh "$kext")
+            [ -n "$binary" ] || continue
+            Tools/ci/check-bti.sh --exempt Tools/ci/bti-exempt.txt "$binary"
         done
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
@@ -774,10 +797,10 @@ FACTS
         sign_apfsroot
         sign_disk
         build_userland
-        build_display
+        build_test_roots
         build_objc_suite
-        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+        trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"

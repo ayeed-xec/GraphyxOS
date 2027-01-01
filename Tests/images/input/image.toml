@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-input.sh. The program is there twice: as
+# process 1 it has the entitlements of a window server, as /bin/denied it has none. So
+# is kernelmanagerd: /bin/unentitled may not check in.
+volume     = "Input"
+compress   = true
+components = ["dyld", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "test-input"
+"/bin/denied"   = "test-input"
+"/usr/libexec/kernelmanagerd" = "kernelmanagerd"
+"/bin/unentitled" = "kernelmanagerd"
+
+[entitlements]
+"/sbin/launchd" = "Tests/images/input/input.plist"
+"/usr/libexec/kernelmanagerd" = "Services/kernelmanagerd/entitlements.plist"
+
+[directories]
+"/dev" = "755"

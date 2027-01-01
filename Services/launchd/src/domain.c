@@ -10,6 +10,9 @@
  */
 
 #include "launchd.h"
+
+#include "environment.h"
+#include "hash.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -35,7 +38,7 @@ void domain_init_system(struct domain *domain)
 
 struct service *domain_find(struct domain *domain, const char *label)
 {
-    struct map_node *node = map_first(&domain->labels, map_hash_string(0, label));
+    struct map_node *node = map_first(&domain->labels, hash_string(0, label));
 
     while (node != NULL) {
         struct service *s = MAP_ENTRY(node, struct service, by_label);
@@ -61,7 +64,7 @@ void domain_add(struct domain *domain, const struct alloc *mem, struct service *
     domain->last = service;
     service->domain = domain;
     domain->count++;
-    map_insert(&domain->labels, mem, &service->by_label, map_hash_string(0, service->def.label));
+    map_insert(&domain->labels, mem, &service->by_label, hash_string(0, service->def.label));
 }
 
 void domain_remove(struct domain *domain, const struct alloc *mem, struct service *service)
@@ -90,6 +93,7 @@ void domain_free(const struct alloc *mem, struct domain *domain)
         domain_remove(domain, mem, domain->services);
     }
     map_free(&domain->labels, mem);
+    environment_free(&domain->environment, mem);
 }
 
 static bool ends_with_plist(const char *name)
@@ -191,8 +195,53 @@ static void listing_free(struct listing *list)
     list->mem->free(list->mem->ctx, list->names);
 }
 
-static struct service *load_one(const struct platform *platform, struct log *log,
-                                struct domain *domain, const char *dir, const char *name)
+static size_t services_max(enum domain_kind kind)
+{
+    return kind == DOMAIN_SYSTEM ? SYSTEM_SERVICES_MAX : DOMAIN_SERVICES_MAX;
+}
+
+int domain_load_plist(const struct platform *platform, struct log *log, struct domain *domain,
+                      const struct plist *plist, struct service **service, const char **why)
+{
+    const struct alloc mem = platform_alloc(platform);
+    struct definition def;
+    struct service *svc;
+    int error;
+
+    if (domain->count >= services_max(domain->kind)) {
+        *why = "the domain has as many services as it can have";
+        return ENOSPC;
+    }
+    error = definition_from_plist(platform, log, domain->kind, plist, &def);
+    if (error != 0) {
+        *why = "the property list describes no job that can run";
+        return error;
+    }
+    if (!environment_leaves_room(&def)) {
+        *why = "the job is too large to start";
+        definition_free(&mem, &def);
+        return ENOSPC;
+    }
+    if (domain_find(domain, def.label) != NULL) {
+        *why = "label already loaded";
+        log_message(log, LOG_NOTE, "%s: label already loaded", def.label);
+        definition_free(&mem, &def);
+        return EALREADY;
+    }
+    svc = mem.alloc(mem.ctx, sizeof(*svc));
+    if (svc == NULL) {
+        *why = "out of memory";
+        definition_free(&mem, &def);
+        return ENOMEM;
+    }
+    service_init(svc, &def);
+    domain_add(domain, &mem, svc);
+    *service = svc;
+    return 0;
+}
+
+static bool load_one(const struct platform *platform, struct log *log, struct domain *domain,
+                     const char *dir, const char *name)
 {
     const struct alloc mem = platform_alloc(platform);
     char path[DOMAIN_PATH_MAX];
@@ -200,7 +249,6 @@ static struct service *load_one(const struct platform *platform, struct log *log
     size_t length = 0;
     const char *why = NULL;
     struct plist *plist;
-    struct definition def;
     struct service *svc;
     size_t dlen = strlen(dir);
     size_t nlen = strlen(name);
@@ -208,7 +256,7 @@ static struct service *load_one(const struct platform *platform, struct log *log
 
     if (dlen + 1 + nlen + 1 > sizeof(path)) {
         log_message(log, LOG_NOTE, "%s: path too long; skipped", name);
-        return NULL;
+        return false;
     }
     memcpy(path, dir, dlen);
     path[dlen] = '/';
@@ -217,35 +265,22 @@ static struct service *load_one(const struct platform *platform, struct log *log
     error = platform->plist_read(platform->ctx, path, MAX_PLIST_BYTES, &bytes, &length);
     if (error != 0) {
         log_message(log, LOG_NOTE, "%s: cannot read (errno %d); skipped", name, error);
-        return NULL;
+        return false;
     }
     plist = plist_parse(&mem, bytes, length, &why);
     mem.free(mem.ctx, bytes);
     if (plist == NULL) {
         log_message(log, LOG_NOTE, "%s: bad plist: %s; skipped", name,
                     why != NULL ? why : "invalid");
-        return NULL;
+        return false;
     }
-    error = definition_from_plist(platform, log, plist, &def);
+    error = domain_load_plist(platform, log, domain, plist, &svc, &why);
     plist_free(&mem, plist);
     if (error != 0) {
-        log_message(log, LOG_NOTE, "%s: definition rejected; skipped", name);
-        return NULL;
+        log_message(log, error == ENOMEM ? LOG_ERROR : LOG_NOTE, "%s: %s; skipped", name, why);
+        return false;
     }
-    if (domain_find(domain, def.label) != NULL) {
-        log_message(log, LOG_NOTE, "%s: label already loaded; skipped", def.label);
-        definition_free(&mem, &def);
-        return NULL;
-    }
-    svc = mem.alloc(mem.ctx, sizeof(*svc));
-    if (svc == NULL) {
-        log_message(log, LOG_ERROR, "%s: out of memory; skipped", def.label);
-        definition_free(&mem, &def);
-        return NULL;
-    }
-    service_init(svc, &def);
-    domain_add(domain, &mem, svc);
-    return svc;
+    return true;
 }
 
 int domain_load_dir(const struct platform *platform, struct log *log, struct domain *domain,
@@ -266,7 +301,7 @@ int domain_load_dir(const struct platform *platform, struct log *log, struct dom
     }
     listing_sort(&list);
     for (i = 0; i < list.count; i++) {
-        if (load_one(platform, log, domain, path, list.names[i]) != NULL) {
+        if (load_one(platform, log, domain, path, list.names[i])) {
             loaded++;
         }
     }

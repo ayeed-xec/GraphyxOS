@@ -72,13 +72,16 @@ static void nap(void)
 }
 
 /* Events a handler has seen, retained, and the task each belongs to. Boxes stay
- * until the case ends, since a last event may still be on its way. */
+ * until the case ends, since a last event may still be on its way. A case that
+ * looks at events makes fewer than a box holds; what does not fit is not kept. */
+#define BOX_EVENTS 1024
+
 struct box {
     struct box *next;
-    int tasks[1024];
+    int tasks[BOX_EVENTS];
     pthread_mutex_t lock;
     pthread_cond_t changed;
-    xpc_object_t events[1024];
+    xpc_object_t events[BOX_EVENTS];
     int count;
 };
 
@@ -101,8 +104,10 @@ static struct box *box_create(void)
 static void box_put(struct box *box, xpc_object_t event)
 {
     pthread_mutex_lock(&box->lock);
-    box->tasks[box->count] = task_current();
-    box->events[box->count++] = xpc_retain(event);
+    if (box->count < BOX_EVENTS) {
+        box->tasks[box->count] = task_current();
+        box->events[box->count++] = xpc_retain(event);
+    }
     pthread_cond_broadcast(&box->changed);
     pthread_mutex_unlock(&box->lock);
 }
@@ -637,6 +642,39 @@ static struct xpc_serialized wire(xpc_object_t message, uint64_t id, uint16_t fl
         abort();
     }
     return serialized;
+}
+
+/* The kernel gives a receiver whole pages, so only the payload may be in them. */
+static void test_payload_pages(void)
+{
+    size_t page = (size_t)getpagesize();
+
+    for (size_t size = 1; size < 200000; size = size * 3 + 1) {
+        xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+        void *bytes = calloc(1, size);
+        struct xpc_serialized out;
+        bool clean = true;
+
+        xpc_dictionary_set_data(message, "d", bytes, size);
+        /* What malloc gives next was not empty. */
+        for (int i = 0; i < 8; i++) {
+            void *dirt = malloc(size * 2);
+
+            memset(dirt, 0xa5, size * 2);
+            free(dirt);
+        }
+        out = wire(message, 0, 0);
+        if (out.length > 4096) {
+            check((uintptr_t)out.data % page == 0, "a large payload begins its page");
+            for (size_t at = out.length; at % page != 0; at++) {
+                clean = clean && out.data[at] == 0;
+            }
+            check(clean, "nothing else is in its last page");
+        }
+        xpc_serialized_dispose(&out);
+        free(bytes);
+        xpc_release(message);
+    }
 }
 
 static void test_hijack(void)
@@ -2230,6 +2268,7 @@ static const struct {
     {"client_dies", test_client_dies},
     {"requests_both_ways", test_requests_both_ways},
     {"forward", test_forward},
+    {"payload_pages", test_payload_pages},
     {"hijack", test_hijack},
     {"exec", test_exec},
     {"malformed", test_malformed},

@@ -21,6 +21,8 @@
 #include "mach.h"
 #include "map.h"
 #include "platform.h"
+#include "state_file.h"
+#include "state_program.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -71,14 +73,16 @@ extern char **environ;
 struct posix_state {
     int kq;
     int client_kq; /* process events of clients; readable in kq while it has one */
+    int exec_kq;   /* the same for jobs that xpcproxy sets up */
     int console_fd;
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
 };
 
-static struct posix_state state = {-1, -1, -1, {0}, 0};
+static struct posix_state state = {-1, -1, -1, -1, {0}, 0};
 
 static void channel_event(const struct kevent *ev);
+static void read_execs(void);
 
 static void *posix_alloc(void *ctx, size_t size)
 {
@@ -267,6 +271,23 @@ static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned ch
     return 0;
 }
 
+static int posix_state_read(void *ctx, const char *name, size_t cap, unsigned char **bytes,
+                            size_t *length)
+{
+    int directory = open(STATE_DIRECTORY_PATH, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int error;
+
+    (void)ctx;
+    *bytes = NULL;
+    *length = 0;
+    if (directory < 0) {
+        return errno;
+    }
+    error = state_file_read(&state_files_system, directory, name, cap, bytes, length);
+    (void)close(directory);
+    return error;
+}
+
 static int posix_jobs_read_dir(void *ctx,
                                int (*callback)(void *cb_ctx, const struct dir_entry *entry),
                                void *cb_ctx, const char *path)
@@ -421,15 +442,19 @@ static void close_kqueues(void)
     if (state.client_kq >= 0) {
         (void)close(state.client_kq);
     }
+    if (state.exec_kq >= 0) {
+        (void)close(state.exec_kq);
+    }
     (void)close(state.kq);
     state.client_kq = -1;
+    state.exec_kq = -1;
     state.kq = -1;
     errno = saved;
 }
 
 static int posix_init(void)
 {
-    struct kevent ev[5];
+    struct kevent ev[6];
     static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
@@ -441,7 +466,8 @@ static int posix_init(void)
         return -1;
     }
     state.client_kq = kqueue();
-    if (state.client_kq < 0) {
+    state.exec_kq = kqueue();
+    if (state.client_kq < 0 || state.exec_kq < 0) {
         close_kqueues();
         return -1;
     }
@@ -449,7 +475,8 @@ static int posix_init(void)
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     EV_SET(&ev[4], (uintptr_t)state.client_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    if (kevent(state.kq, ev, 5, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
+    EV_SET(&ev[5], (uintptr_t)state.exec_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    if (kevent(state.kq, ev, 6, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
         close_kqueues();
         return -1;
     }
@@ -491,8 +518,14 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
         else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.client_kq) {
             *woken |= WAKE_CLIENT;
         }
+        else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.exec_kq) {
+            read_execs();
+            *woken |= WAKE_SOCKET;
+        }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
-            channel_event(&ev[i]);
+            if (!state_program_event(&ev[i])) {
+                channel_event(&ev[i]);
+            }
             *woken |= WAKE_SOCKET;
         }
         else if (ev[i].filter == EVFILT_MACHPORT) {
@@ -542,7 +575,8 @@ struct job_channel {
     int fd;    /* -1 once it is closed */
     bool watching_write;
     bool failed;
-    bool set_up; /* the program runs; in the queue until next_set_up took it */
+    bool executed; /* the kernel said that the process runs the program */
+    bool set_up;   /* the program runs; in the queue until next_set_up took it */
     struct job_channel *set_up_next;
     struct job_channel **set_up_link;
     struct spawn_failure failure;
@@ -614,6 +648,14 @@ static void channel_free(struct job_channel *ch)
         }
     }
     if (ch->pid != 0) {
+        struct kevent ev;
+
+        /*
+         * A watch that is left over would be taken for that of the next process with
+         * this pid. ENOENT when its event was read.
+         */
+        EV_SET(&ev, (uintptr_t)ch->pid, EVFILT_PROC, EV_DELETE, 0, 0, NULL);
+        (void)kevent(state.exec_kq, &ev, 1, NULL, 0, NULL);
         map_remove(&channels_by_pid, &ch->by_pid);
     }
     posix_free(NULL, ch);
@@ -629,7 +671,23 @@ static void channel_fail(struct job_channel *ch, enum jobwire_step step, int err
     channel_close(ch);
 }
 
-/* The other end is closed: the program runs, or the process reported why not. */
+/*
+ * The end of the channel alone says nothing: it closes when the program starts and also when
+ * something ends xpcproxy before that. The two signs come in any order.
+ */
+static void channel_settle(struct job_channel *ch)
+{
+    if (ch->fd >= 0 || ch->failed || ch->set_up || !ch->executed) {
+        return;
+    }
+    ch->set_up = true;
+    ch->set_up_next = NULL;
+    ch->set_up_link = set_up_end;
+    *set_up_end = ch;
+    set_up_end = &ch->set_up_next;
+}
+
+/* The other end is closed. */
 static void channel_finish(struct job_channel *ch)
 {
     if (ch->length > 0) {
@@ -646,11 +704,7 @@ static void channel_finish(struct job_channel *ch)
     }
     else {
         channel_close(ch);
-        ch->set_up = true;
-        ch->set_up_next = NULL;
-        ch->set_up_link = set_up_end;
-        *set_up_end = ch;
-        set_up_end = &ch->set_up_next;
+        channel_settle(ch);
     }
 }
 
@@ -757,6 +811,41 @@ static void channel_event(const struct kevent *ev)
     }
 }
 
+/*
+ * Watches for the program of a process that has not got its request yet, so that its start
+ * cannot be missed. Only the start: an end without one shows when the process is reaped.
+ */
+static void watch_exec(struct job_channel *ch)
+{
+    struct kevent ev;
+
+    EV_SET(&ev, (uintptr_t)ch->pid, EVFILT_PROC, EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXEC, 0,
+           NULL);
+    /* ESRCH: it has ended already, which is found out in the same way. */
+    if (kevent(state.exec_kq, &ev, 1, NULL, 0, NULL) != 0 && errno != ESRCH) {
+        channel_fail(ch, JOBWIRE_STEP_REQUEST, errno, "");
+        (void)kill(ch->pid, SIGKILL);
+    }
+}
+
+static void read_execs(void)
+{
+    static const struct timespec now = {0, 0};
+    struct kevent ev[16];
+    int n;
+
+    while ((n = kevent(state.exec_kq, NULL, 0, ev, 16, &now)) > 0) {
+        for (int i = 0; i < n; i++) {
+            struct job_channel *ch = channel_of((pid_t)ev[i].ident);
+
+            if (ch != NULL && (ev[i].fflags & NOTE_EXEC) != 0) {
+                ch->executed = true;
+                channel_settle(ch);
+            }
+        }
+    }
+}
+
 /* Takes over fd and out when it returns 0. */
 static int channel_open(int fd, unsigned char *out, size_t out_length, struct job_channel **opened)
 {
@@ -812,6 +901,12 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     sigset_t mask;
     short flags = POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT;
     static const char *const proxy_argv[] = {"/usr/libexec/xpcproxy", NULL};
+    /*
+     * It runs as root, so what a user set may not be in it: dyld obeys its environment.
+     * The job's variables are in the request.
+     */
+    static char path[] = "PATH=" DEFAULT_PATH;
+    static char *const proxy_envp[] = {path, NULL};
     struct jobwire_spec spec;
     unsigned char *bytes = NULL;
     size_t length = 0;
@@ -835,6 +930,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     spec.umask_value = req->umask_value;
     spec.user_set = req->user_set;
     spec.uid = (uint32_t)req->uid;
+    spec.for_user = req->for_user;
     spec.group_set = req->group_set;
     spec.gid = (uint32_t)req->gid;
     spec.init_groups = req->init_groups;
@@ -856,6 +952,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         spec.limits[i].soft = req->limits[i].soft;
         spec.limits[i].have_hard = req->limits[i].have_hard;
         spec.limits[i].hard = req->limits[i].hard;
+        spec.limits[i].hard_lowers = req->limits[i].have_hard && req->limits[i].hard_lowers;
     }
     if (descriptors_raised && !req->limits[LIMIT_NOFILE].have_soft) {
         const struct jobwire_limit *hard = &spec.limits[LIMIT_NOFILE];
@@ -963,6 +1060,13 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
                                             COALITION_TASKROLE_NONE);
     }
+    if (r == 0 && req->bootstrap_port != 0) {
+        uint32_t port = mach_domain_port_name(req->bootstrap_port);
+
+        r = port == MACH_PORT_NULL
+                ? ESRCH
+                : posix_spawnattr_setspecialport_np(&attr, port, TASK_BOOTSTRAP_PORT);
+    }
     if (r == 0) {
         r = posix_spawnattr_setflags(&attr, flags);
     }
@@ -971,7 +1075,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     }
     if (r == 0) {
         r = posix_spawn(pid, "/usr/libexec/xpcproxy", &fa, &attr, (char *const *)proxy_argv,
-                        req->envp);
+                        proxy_envp);
     }
     (void)posix_spawnattr_destroy(&attr);
     (void)posix_spawn_file_actions_destroy(&fa);
@@ -989,7 +1093,10 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     }
     channel->pid = *pid;
     map_insert(&channels_by_pid, &channel_mem, &channel->by_pid, (uint64_t)*pid);
-    channel_write(channel);
+    watch_exec(channel);
+    if (!channel->failed) {
+        channel_write(channel);
+    }
     return 0;
 }
 
@@ -1097,12 +1204,17 @@ static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failu
     bool failed;
 
     (void)ctx;
-    if (ch != NULL && ch->fd >= 0) {
-        channel_read(ch);
-        ch = channel_of(pid);
-    }
     if (ch == NULL) {
         return 0;
+    }
+    /* Both signs can still be unread: a short program ends in the same turn. */
+    read_execs();
+    if (ch->fd >= 0) {
+        channel_read(ch);
+    }
+    if (!ch->failed && !ch->executed) {
+        /* EPIPE, as when it ends before it took the request: the start may be tried again. */
+        channel_fail(ch, JOBWIRE_STEP_REQUEST, EPIPE, "xpcproxy ended before it ran the program");
     }
     failed = ch->failed;
     if (failed) {
@@ -1111,6 +1223,49 @@ static int posix_spawn_failure(void *ctx, pid_t pid, struct spawn_failure *failu
     /* The process has ended: nothing more comes. */
     channel_free(ch);
     return failed ? 1 : 0;
+}
+
+static int posix_state_start(void *ctx, const struct state_request *request)
+{
+    (void)ctx;
+    return state_program_start(state.kq, &channel_mem, request);
+}
+
+static int posix_next_state_result(void *ctx, struct state_result *result)
+{
+    (void)ctx;
+    return state_program_result(result);
+}
+
+static void posix_state_cancel(void *ctx)
+{
+    (void)ctx;
+    state_program_cancel();
+}
+
+/* In the order of enum rlimit_key. */
+static const int resources[LIMIT_COUNT] = {
+    [LIMIT_CORE] = RLIMIT_CORE,   [LIMIT_CPU] = RLIMIT_CPU,         [LIMIT_DATA] = RLIMIT_DATA,
+    [LIMIT_FSIZE] = RLIMIT_FSIZE, [LIMIT_MEMLOCK] = RLIMIT_MEMLOCK, [LIMIT_NOFILE] = RLIMIT_NOFILE,
+    [LIMIT_NPROC] = RLIMIT_NPROC, [LIMIT_RSS] = RLIMIT_RSS,         [LIMIT_STACK] = RLIMIT_STACK,
+};
+
+static int posix_limit_get(void *ctx, enum rlimit_key key, struct limit *limit)
+{
+    struct rlimit r;
+
+    (void)ctx;
+    if (getrlimit(resources[key], &r) != 0) {
+        return errno;
+    }
+    limit->have_soft = true;
+    if (key == LIMIT_NOFILE && descriptors_raised) {
+        r.rlim_cur = job_descriptors;
+    }
+    limit->soft = r.rlim_cur == RLIM_INFINITY ? -1 : (int64_t)r.rlim_cur;
+    limit->have_hard = true;
+    limit->hard = r.rlim_max == RLIM_INFINITY ? -1 : (int64_t)r.rlim_max;
+    return 0;
 }
 
 static int posix_kill_pid(void *ctx, pid_t pid, int signal)
@@ -1134,7 +1289,9 @@ static int posix_reap(void *ctx, pid_t *pid, int *status)
     pid_t got;
 
     (void)ctx;
-    got = waitpid(-1, &st, WNOHANG);
+    do {
+        got = waitpid(-1, &st, WNOHANG);
+    } while (got > 0 && state_program_reaped(got, st));
     if (got > 0) {
         *pid = got;
         *status = st;
@@ -1199,12 +1356,20 @@ static struct platform platform = {
     .spawn_job = posix_spawn_job,
     .spawn_failure = posix_spawn_failure,
     .next_set_up = posix_next_set_up,
+    .state_read = posix_state_read,
+    .state_start = posix_state_start,
+    .next_state_result = posix_next_state_result,
+    .state_cancel = posix_state_cancel,
+    .limit_get = posix_limit_get,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
     .reap = posix_reap,
     .set_pgid = posix_set_pgid,
     .sysctl_initproc_spawned = posix_sysctl_initproc_spawned,
     .bootstrap_port_create = mach_port_create,
+    .domain_port_create = mach_domain_port_create,
+    .control_attach = mach_control_attach,
+    .control_reply = mach_control_reply,
     .bootstrap_port_notify_create = mach_port_notify_create,
     .bootstrap_port_arm_check_in = mach_port_arm_check_in,
     .bootstrap_port_arm_dead_name = mach_port_arm_dead_name,

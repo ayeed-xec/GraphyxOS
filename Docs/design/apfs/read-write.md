@@ -13,7 +13,7 @@ not show or that we could not measure.
 ```
  vnode operations, pager, sync        Kernel/Extensions/apfs     knows xnu, not the format
  -----------------------------------------------------------------------------------------
- volume operations                    libapfs  fsw.c             create, link, rename, extents ...
+ volume operations                    libapfs  names.c, ...      create, link, rename, extents ...
  volume transaction                   libapfs  volume_txn.c      a volume's trees in a transaction
  container transaction, checkpoint    libapfs  txn.c             exists (P1)
  B-trees, object maps, space          libapfs                    exists (P1)
@@ -81,10 +81,13 @@ in their order: if the second is there, the first is.
   less. macOS closes one at 254 to 300 freed blocks (C.1); ours is larger because our
   commit has a fixed price of two barriers. The free queue's nodes set a second limit: the
   transaction also ends before the queue could outgrow its place in the checkpoint.
-- By time: 5 seconds after the first change. macOS took 1 to 22 s (C.1).
+- By time: 5 seconds after the first change. macOS took 1 to 22 s (C.1). While a file is mapped for
+  writing, its pages are looked at every 30 seconds: nothing says when a program writes to them.
 - For space: when an allocation finds nothing but the queue holds blocks, see section 6.
 
-A commit is done by the thread that asks for it, or by the container's own thread for time.
+A commit is done by the thread that asks for it, or by the container's own thread for time. A call
+that finds another commit under way waits for it and needs one of its own only if that one began
+before the call did, so many programs that sync at once share checkpoints.
 
 ### 3.3 The volume's part
 
@@ -99,27 +102,37 @@ superblock to block 0, as macOS does (C.3). The name we write there is `apfs.kex
 
 ## 4. Locks
 
-Outermost first:
+In the order in which they are taken:
 
 | Lock | Kind | Protects |
 |---|---|---|
-| `node.data` | read-write, one for each file | the size of the file and the map from offsets to blocks. Read: `read`, `pagein`, `pageout`, writing inside the file. Exclusive: a new size |
-| `container.gate` | read-write | the point of a commit. Held shared from the allocation of blocks until their contents are on the disk; a commit takes it exclusive |
-| `container.core` | mutex | everything in libapfs: the trees, the caches, the open transaction |
-| `mounted.nodes` | mutex, alone | the table of files in use |
+| `flush_lock` | mutex, one for each mount | one flush of the whole volume at a time |
+| `node.data` | read-write, one for each regular file | the size of the file, and what is reserved and dirty. Shared: `read`, writing inside the file. Exclusive: a new size, a hole |
+| the gate | a count of holders | the point of a commit. Held from the allocation of blocks until their contents are on the disk; a commit waits until nobody holds it |
+| `core_lock` | mutex | everything in libapfs: the trees, the caches, the open transaction |
+| `node.leaf` | mutex, one for each file | what is known of the inode in memory |
 
-- An operation on names takes only `container.core`. The tree is the truth about names, so there is
+`node_lock` (the table of files in use), `gate_lock` and `work_lock` are taken by themselves.
+
+- An operation on names takes only `core_lock`. The tree is the truth about names, so there is
   nothing else to lock, and two directories never have to be locked in an order. A rename checks
   for a loop under the same lock that changes the tree.
 - Two files' `node.data` are never held at once.
-- `core` is held for the time of an operation, which works in memory. A commit holds it too. What
-  this costs is measured in P4b, and it is the first thing to improve if it shows.
-- User memory is never touched under `gate` or `core`, because it may be a mapping of a file here,
-  whose page-in needs them.
-- The pager can run for a thread that holds `node.data` of the same file (writing copies from user
-  memory, and the copy may page). `node.data` is therefore released around the copy, or the
-  pages are brought in first; the pager takes it only shared, and never waits for an exclusive
-  holder that waits for pages.
+- **The pager never takes `node.data`.** It can run for a thread that holds it, and for a page that
+  such a thread waits for. A new size is therefore made in an order that is right for a pager at any
+  point: the size in memory, then the pages (`ubc_setsize`), then the tree. A hole that is being made
+  is noted under `node.leaf`, and pages in it are written nowhere.
+- User memory is never touched under the gate or `core_lock`: it may be a mapping of a file here,
+  whose page-in needs them. Nothing is asked of the pages, and no vnode is made or let go of there.
+- The name cache is changed under `core_lock`, so it never holds a name that the tree does not have.
+  That is safe because letting go of a directory takes none of these locks; a deleted one is
+  taken out of the tree by the container's own thread.
+- What waits in memory for a file (times, a mode) is written to the tree when the file goes out of
+  use, at a commit, or when the tree's record is changed anyway.
+- `core_lock` is held for the time of an operation, which works in memory, and by a commit for all of
+  its writes. An operation may have to allocate memory under it while the pageout thread waits
+  for it with a page of a file. The memory then comes from clean pages and the compressor, whose
+  threads never wait here.
 
 ## 5. When something fails
 
@@ -135,7 +148,11 @@ as ADR-212 has it for the writer:
 
 There is no panic. A write of file contents that fails is the business of that file: `EIO`
 to the caller or to the next `fsync`, and the volume goes on. Its blocks belong to the file and
-hold what the disk gives back.
+hold what the disk gives back. The pages stay dirty and the file stays on the list of what the next sync
+has to write, so whoever asks again is told again, or the contents get there.
+
+A barrier of the device that fails stops the container like a failed commit, also when nothing
+waited for one: nobody knows what the device has lost then.
 
 ## 6. Space
 
@@ -144,6 +161,28 @@ blocks that the file does not have yet, a **reservation**. The blocks are chosen
 are written out, for the whole reserved run at once, so a file written in small pieces is
 still one extent, and one that is deleted at once never reaches the disk. When there is not
 enough left to reserve, `write` gives `ENOSPC`, never a later step.
+
+*What the trees need for it.* A reservation has to hold however many pieces the contents end up in,
+and each piece adds records. So `apfs_volume_reserve` holds everything that is promised, together,
+against the blocks and against the most nodes that the trees can grow by. A promised block is
+at worst an extent of its own behind a new hole, and the first of its file: 192 bytes in at most
+3 leaves of the file-system tree and 40 in the extent-reference tree. A full leaf makes one new leaf,
+and a third one needs half a node of records. So a tree grows by at most the leaves that are
+reached, or by all it has if that is less, and by one for each half node of records; then the
+nodes above, and the object map for all of them. Entries, attributes and contents without a
+reservation leave the same amount alone.
+
+That is far more than is used in the end, so a refusal is the last word only when nothing is promised.
+Before that the kext writes out what waits, which turns the promises into what they really take,
+and tries again (`apfs_room_make`). Each round leaves a part of the rest, so the rounds before a
+volume is full are few. One limit stays: a single `write` that asks for nearly all that is
+free is refused although its blocks would just fit.
+
+*Full leaves.* The bound holds because records that go into a full node soon fill the new one (E.1). They do
+not when the full node is the last one below its parent: the new node can end up below the next parent,
+where the next record cannot be moved, and each record would leave a node with one record
+behind. A file whose holes were filled from its end did that, and took the space that deleting needs.
+Such a node is divided in the middle, unless it is the last of the tree, which grows at its end.
 
 *What a program is told.* `f_bavail` is what is free, plus what the queue will give back, less
 reservations and the amount held back (B.5: it rises in the call that deletes).
@@ -170,9 +209,14 @@ was deleted takes a new one at once.
   size; writing far past the end makes one between. Hole-filling is by blocks, not in the
   steps of 16 KiB that an arm64 Mac takes.
 - **Pages** come and go through `cluster_*` with `VNOP_BLOCKMAP`. A mapped file is the same pages.
+- **What is dirty** is remembered as ranges of the file, added after the pages are. A flush takes the
+  ranges, writes the pages in them and puts back what failed, so it never looks through a whole
+  file to find one page.
   A page of a hole that a mapping made dirty has no reservation; its blocks are taken when it
   is written, and if there are none, the pager reports the error to `msync` and `fsync`.
-- **Compressed files** are decompressed when they are opened for writing (I.4).
+- **Compressed files** are decompressed when they are opened for writing (I.4), a few MiB at a
+  time, so that others get at the volume in between. Setting one of the two attributes that such a
+  file is made of decompresses it as well, as macOS does (probes Q.5).
 
 ## 8. What the calls promise
 
@@ -187,6 +231,12 @@ was deleted takes a new one at once.
 This is what macOS does (C.1), including that `fsync` alone does not make a new file safe. Apple's
 manual page says so and names `F_FULLFSYNC` for it. Ours differs in one point: our commit always
 waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
+
+`sync` returns nothing. `fsync_volume_np` and `unmount` give an error if anything of any file did not get
+to the disk. The VFS drops what the file system says to the first; it ends with an `F_FULLFSYNC` of the
+root directory, which therefore speaks for the whole volume here. An `unmount` that would lose
+something fails while the files are still there, and `umount -f` does it anyway. A volume that has
+stopped (section 5) has said so already and can always go.
 
 ## 9. Deleting
 
@@ -207,7 +257,18 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
    These mount read-only when asked to.
 3. Nothing is written by a mount (C.3), except to finish deletions.
 
-`mount -u` from read-only to read-write opens the writer; the other way commits and closes it.
+`mount -u` from read-only to read-write opens the writer; the other way commits and closes it, and
+gives `EBUSY` while a file is open or mapped for writing. The VFS remembers who may write to a vnode, so those
+answers are forgotten then.
+
+### A limit of the cluster layer
+
+A program can map a file and give that mapping to `write` for the same file. A fault on a page that
+the write itself holds would never end, so contents go through a buffer of the kernel when the
+file is mapped. That is looked at before each part of 1 MiB. A mapping that another thread
+makes while a part is being copied is not seen, and that program then waits for itself. The cluster
+layer of xnu has the same in each of its own writes; no interface for kexts copies without a
+fault, and `VNOP_MMAP` cannot wait for the write, for it is called with the map locked.
 
 ## 11. Limits on hostile disks
 
@@ -241,8 +302,44 @@ files. Both use libapfs, which `Manifests/libapfs_static` builds for programs.
   everything back, the checker, and `inspect.c`.
 - The crash suite with files in its workload, a cut at each barrier.
 - Every read, write, barrier and allocation fails once; the disk must hold the last checkpoint.
+- Files of one block, and files in 512 pieces, filled forwards, backwards and anyhow, until nothing is promised
+  any more: each promise is kept, everything can be deleted on the full volume, and it then takes as
+  much again (`files promises`).
 - Fuzzing of records behind good checksums, through the operations that change them.
 - On macOS in CI: `fsck_apfs -n` and a mount of images that `newfs_apfs` made and images that the
   model run and our kernel wrote.
-- In the guest, on 1 and 4 processors: many threads on the same files and directories, a restart, a
-  power cut, and the speeds.
+- In the guest, on 4 processors: many processes on the same files and directories, a restart, a
+  power cut, and the speeds (`Tests/boot/smoke-apfs-write.sh`). Afterwards the volumes go through our
+  `fsck_apfs`, through `inspect.c`, and through Apple's `fsck_apfs` and mount
+  (`Tests/boot/apfswrite/macos.sh`), where the program of the guest checks the files again.
+
+## 14. How fast it is
+
+Measured on 2026-12-30 in the guest of `smoke-apfs-write.sh`: QEMU that emulates every
+instruction, on a busy server, with a disk image in its page cache. The numbers show how the
+costs grow and where one is out of line. They do not compare with the Mac's of probes N.
+
+| | x86_64, 4 processors | arm64, 1 processor |
+|---|---|---|
+| write 64 MiB in a row | 113 MiB/s | 215 MiB/s |
+| read it, not from the cache | 429 MiB/s | 371 MiB/s |
+| write 2000 blocks at random | 2447 a second | 1335 a second |
+| read 2000 blocks at random | 1135 a second | 1028 a second |
+| `fsync` of a changed block | 859 a second | 651 a second |
+| `F_FULLFSYNC` of a changed block | 84 a second | 67 a second |
+| make 6000 files of 1000 bytes, by quarters | 818, 792, 242, 762 a second | 924, 300, 899, 882 a second |
+| `sync` after that | 3.1 s | 6.0 s |
+| delete them, by quarters | 562, 566, 632, 698 a second | 751, 767, 792, 823 a second |
+
+A quarter in which the worker writes a checkpoint is slower. None gets slower with the number of
+files. The library alone, on the same server and with the volume in memory:
+
+| files on the volume | to make one | to mount | blocks read for that |
+|---|---|---|---|
+| 100 | 73 us | 0.2 ms | 78 |
+| 10,000 | 57 us | 3.3 ms | 1,031 |
+| 100,000 | 84 us | 36 ms | 10,041 |
+| 400,000 | 107 us | 132 ms | 41,851 |
+
+Mounting reads the whole file-system tree, as macOS does (D.2), so it takes a time that grows with
+the number of files, and on a real disk most of it is reading those blocks: 39 MiB for 100,000.
