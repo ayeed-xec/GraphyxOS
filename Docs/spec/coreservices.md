@@ -23,7 +23,7 @@ C1 to C10.
 | D2 | Apple's public documentation, Core Services: File Manager, Text Encoding Conversion Manager, Unicode Utilities, Launch Services, Uniform Type Identifiers, Apple Events |
 | C1 | `Docs/spec/census`: Keynote, Gemini, and the Firefox seed |
 | C2 | the census of Homebrew programs (ADR-1090, branch `wp/real-binaries`); totals only, see [Census](#census) |
-| P | probes R480 to R485 below; **not written and not run yet** |
+| P | probes R480 to R485 below; written but for R484, **not run yet** |
 
 A statement marked `pending-probe` is not known. Nothing may be built on a guess of it: the phase that
 needs it waits, or takes the behaviour named here as ours.
@@ -60,7 +60,7 @@ All of this is macOS 26.3 or another build, not the 26.5 target, and is measured
 | AE | `AE…` | here, C9 |
 | Metadata | `MDItem…`, `MDQuery…` | here, C10, by census. Nobody builds an index (Spotlight) now |
 | OSServices, SearchKit, DictionaryServices, SharedFileList | | here, C10, by census |
-| `UniformTypeIdentifiers.framework` | class `UTType`; a framework of its own, not a part | the class with AppKit or here: to agree. Its data is ours |
+| `UniformTypeIdentifiers.framework` | class `UTType`; a framework of its own, not a part | here, C5, so that C functions and class have one owner |
 
 `NSUserActivity` is in Foundation on macOS 26.3 (file `20261230T173430Z`, `image-class`), but Gemini binds
 the class from CoreServices (C1). So some part re-exports a class of Foundation: which one is
@@ -102,7 +102,7 @@ flowchart TB
   U --> CF["CoreFoundation"]
   FSE <-- "Mach messages" --> D["fseventsd, root"]
   D --> Dev["/dev/fsevents"]
-  LS -- "maps, read only" --> Snap["registry snapshot"]
+  LS -- "reads once" --> Snap["registry file"]
   LS <-- "Mach messages" --> Lsd["lsd, one for each user"]
   Lsd -- "writes" --> Snap
   Lsd -- "control protocol" --> L["launchd"]
@@ -152,8 +152,20 @@ documentation defines these flags for exactly this case (D1), so a correct progr
 dropped give `KernelDropped` to every stream. Streams, paths for a stream and memory are limited for each
 user; over a limit `FSEventStreamStart` returns false, which is its documented failure.
 
-**Event ids** never repeat and never go back, also after a crash or a power cut: the daemon writes the
-end of a block of ids to disk before it uses the first one of the block.
+**Event ids** never repeat and never go back.
+
+- A session of the daemon starts at the larger of two numbers: the end of the last reserved block, from
+  disk, and the clock's seconds since 1970 times 2^20. Then it counts up by one.
+- A block is 2^20 ids. Its end is on disk before its first id is used: written to a new file,
+  `F_FULLFSYNC`, renamed, and the directory synchronised the same way. The next block is reserved when half of the
+  current one is used, so events do not wait for the disk.
+- A crash or a power cut costs the unused ids of at most two blocks. They are skipped; nothing else is lost.
+- When the system volume is read-only or full, streams work as always and ids go on in memory. The next
+  session still starts higher, because its clock is later. Only if the clock also went back could ids
+  repeat; for such a session `FSEventsCopyUUIDForDevice` returns NULL, so that no program keeps them.
+- The numbers stay below 2^53 for more than 200 years, so programs that store them as floating point
+  keep them exact. A session would have to see more than a million events a second, for its whole life,
+  to pass the clock.
 
 **History** (`sinceWhen` in the past) is C2. Until then a stream that asks for it gets one event for each of its
 paths with `MustScanSubDirs`, and then `HistoryDone`: "scan this yourself", which is true. History is kept
@@ -161,8 +173,22 @@ only for the system's own volumes, under `/private/var/db`, in our own format. W
 `.fseventsd` of a disk that came from a Mac, as its format is not published; for such a disk
 `FSEventsCopyUUIDForDevice` returns NULL, the documented answer for "no history".
 
-**Who sees what.** A program gets an event only if its user may look up the file's directory. What macOS
+**Who sees what.** A program gets an event only if its user may look up names in the file's directory. What macOS
 does is pending-probe `coreservices/events:hidden`; until then this strict rule holds.
+
+- *When.* Just before a batch is sent, not when the event arrives. So a right that was taken away while
+  events waited counts. Replayed history is checked at the same point.
+- *As whom.* The user and group of the audit token of the client's latest message. Each answer to a batch
+  brings a new token, so a program that changed its user is judged as the new one. The daemon's own root
+  rights are never used: a thread takes the client's user and group (`settid`) and looks the directory up, so
+  the kernel decides, access lists included. Whether it knows the client's further groups on such a
+  thread is to be tried in C1; where it does not, the answer is "no".
+- *Cache.* An answer is used for other events of the same directory in the same batch, and then forgotten.
+- *Rename.* The old and the new path are two events, each judged by its own directory. One may be
+  sent without the other.
+- *Directory is gone.* Nobody can be asked any more. The event is sent if the kernel's record says that the removed
+  file belonged to the client's user. Otherwise the client gets, in its place, `MustScanSubDirs` for the nearest
+  directory that exists and that it may look up. No name from the lost directory is in it.
 
 **Library side.** The stream object, scheduling on a run loop or a dispatch queue, the three forms of the
 path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsync`, exclusion paths and
@@ -179,9 +205,13 @@ path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsyn
 - **Text Encoding Converter** over ICU's converters, which the tree builds already, and CoreFoundation's
   table of encodings. Sniffers rank by decoding errors. Order and scores of macOS are pending-probe
   `coreservices/text:sniff`.
-- **`UCKeyTranslate`** is one function over a documented table (`uchr`) that the caller passes. The table
-  is untrusted: every offset is checked against the table's own sizes, and it gets a fuzz target. The
-  function has no length argument, so this is as far as a check can go.
+- **`UCKeyTranslate`** is one function over a documented table (`uchr`) that the caller passes. It takes no
+  length: that is the limit of the API itself, on macOS as here, and a caller that passes a short
+  table cannot be protected. Inside, one reader takes the table *with* a length. The public
+  function gives it the largest extent that the table's own counts describe, at most 1 MB.
+- *What its fuzz target checks*, on the inner reader with the true length of the input: no read outside the
+  table for any offset, count or index; no write past the caller's buffer; an end for every chain of dead-key
+  states; and an error, not a guess, for an unknown format number.
 
 ### Types (ADR-1113, C5)
 
@@ -193,7 +223,8 @@ path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsyn
   read or copied. This needs the owner's word, see [Decisions](#decisions-for-the-owner).
 - Types that applications declare come from the registry below. A system type cannot be replaced by an
   application.
-- `UTType…` in LaunchServices and the class `UTType` read the same data through one private interface.
+- `UTType…` in LaunchServices and the class `UTType` in `UniformTypeIdentifiers.framework` are both
+  ours and read the same data through one private interface.
 - Names of unknown types (`dyn.…`) hold their tags in an encoded form, and programs store them. Ours
   must be equal to macOS's. The form is worked out from answers of the public calls
   (`coreservices/types:dynamic`); until that is settled those calls return NULL.
@@ -205,36 +236,74 @@ the default. `lsd`, one for each user, builds it from the `Info.plist` of the bu
 `/Applications`, `/System/Applications` and `~/Applications`, and of bundles registered by
 `LSRegisterURL`. It learns changes from its own file event streams.
 
-- *Form.* One file that is never changed: `lsd` writes a new one and renames it over the old one. Clients
-  map it and read it without a message. A query is a binary search with no lock. A crash leaves the old
-  file or the new one.
-- *Safety.* It is a cache and can always be built again from the bundles. A client checks header, size
-  and check value once, and every offset when it uses it; a bad file means "ask lsd to rebuild".
+- *Form.* One file: `lsd` writes a new one and renames it over the old one, so a crash leaves the old
+  file or the new one. A query is a binary search with no lock and no message.
+- *Reading.* A client reads the file once into its own memory, at its first query, and again when `lsd`
+  says that there is a new one. It does not map it: any program of the same user can write or cut the
+  file, and a mapping would then change under the reader or end it with `SIGBUS`.
+- *Safety.* The client takes at most 64 MB, checks header, size and check value of its own copy, and
+  every offset when it uses it. A bad file means "ask lsd to rebuild".
+- *Size.* Not known. C6 measures it with 50, 500 and 2000 bundles before the form is fixed. If the copy turns out
+  too large for small programs, `lsd` answers their queries instead; mapping the file stays excluded.
 - *Choices of the user*, such as the default browser, are not cache. They are in a property list of
   their own.
+
+**Defaults.** An application can claim any type or scheme in its `Info.plist`. A claim makes it a candidate, never
+the default.
+
+1. What the user chose stays, until the user chooses again or the application is gone.
+2. Without a choice, the system's own application for the type or scheme is the default, if it has one.
+3. Otherwise the application that was the default stays the default. A newly seen one never takes its place.
+4. If there was none, the only candidate in `/Applications` or `/System/Applications` becomes it. With
+   several, the first one that was registered there.
+5. An application anywhere else, such as in `~/Applications` or `~/Downloads`, becomes the default
+   only by the user's choice, or after the user has opened it once and no other candidate exists.
+6. `LSSetDefaultHandlerFor…` is called by programs, not by the user. What macOS does then (it asks the user for
+   web browsers) is part of C7 with the desktop; until that question can be asked, a call that would
+   replace an existing default fails.
+
+Rules 2 to 5 are ours. Whether macOS orders candidates in the same way is not known, and R485 shows
+only the result for system applications.
 
 | Alternative | Why not |
 |---|---|
 | SQLite | not in the tree (ADR-520 keeps it out of Security); a lock and a journal for data that one process writes and that can be rebuilt |
 | Every query is a message to `lsd` | a dead or slow `lsd` would stop every program that asks for a type |
 
-**Opening.** `LSOpen…` and `open(1)` send `lsd` a request. `lsd` finds the application, and asks launchd to run
-it as a job of `gui/<uid>` with the control protocol's `submit` (ADR-412). So each application has a
-parent that reaps it, limits and a bootstrap port, and no program starts another as its own child. Then the document or URL
-goes to it as an Apple event (C9). If the application is running already, only the event is sent.
+**Opening.** `LSOpen…` and `open(1)` send `lsd` a request. `lsd` finds the application and asks launchd to run
+it as a job of `gui/<uid>` with the control protocol's `submit` (ADR-412), `RunAtLoad` and no `KeepAlive`. So each
+application has a parent that reaps it, limits and a bootstrap port, and no program starts another as its own child.
+Each running instance has its own label, `application.<bundle id>.<number>`, as labels are unique in a
+domain. If the application is running already, it only gets the new document or URL.
 
-**Running applications.** `lsd` keeps the list (pid, bundle, state) for `LSCopy…`, the Dock and
-`NSWorkspace`, from launchd's word and the process's own check-in. A process that ends leaves the list by
-a kernel notice, not by its own message.
+**The end of an application.** launchd keeps the definition of a job until it is removed. So `lsd` watches the process
+with kqueue (`NOTE_EXIT`), asks launchd for the exit status, and then sends `remove`, in this order. Two small
+additions to launchd would make this one step; the launchd work has offered them: a key that removes the
+job after its end, and a request that is answered once when the job has ended.
 
-**Proposed boundary**, to be agreed with the two sessions before C6:
+**Arguments, environment and ports.** The first two go with the submitted property list (launchd's limit is
+704 KB). launchd passes no port on: the application finds `lsd` by its service name.
+
+**Running applications.** `lsd` keeps the list: pid, bundle identifier and URL, executable, name, start time, kind
+(regular, accessory, background), finished launching, hidden. The pid comes from the message's audit token;
+everything else that an application says about itself is a claim and is checked where it can be. A process
+that ends leaves the list by the kernel's notice, not by its own message.
+
+**Check-in.** `NSApplication` sends bundle, kind and later changes. It gets back a token, whether an open request started
+it, and the contents of that request: files, URLs, print, activate, hidden. So the first document
+arrives without Apple events; when they exist (C9), the same data comes as an event.
+
+**Boundary**, agreed with the AppKit and launchd work on 2027-01-01:
 
 | Side | Owns |
 |---|---|
-| LaunchServices | registry, default choices, open, list of running applications, notices of launch and end |
-| AppKit, Dock | `NSWorkspace`, `NSRunningApplication`, `NSApplication`'s check-in, all pictures and menus |
-| Window server | which application is in front |
-| launchd | the process: start, limits, end. We need `submit` in `gui/<uid>` and a notice of the job's end |
+| LaunchServices | registry, default choices, open with options, running list, notices of launch, end and change; requests to another application (activate, hide, quit) are asked here |
+| AppKit, Dock | `NSWorkspace`, `NSRunningApplication`, `NSApplication`'s check-in, all pictures and menus, the Dock's own list |
+| Window server | which application is in front; `NSWorkspace` joins that with our list |
+| launchd | the process: start, limits, end |
+
+AppKit reaches us through a small C header without Objective-C, which it can test against a stand-in. That
+includes "does type A conform to type B".
 
 ### Apple events (ADR-1115, C9)
 
@@ -273,7 +342,7 @@ One pull request each. Every phase has host tests, a boot test on both architect
 | C2 | history and event ids over a restart | C1 |
 | C3 | File Manager calls and text encodings of the census | R482, R483 |
 | C4 | `UCKeyTranslate` | R483 |
-| C5 | types: C functions and data for the class `UTType` | R484 |
+| C5 | types: C functions, and `UniformTypeIdentifiers.framework` with the class `UTType` | R484 |
 | C6 | `lsd`, registry, LS queries | R485, C1, C5, launchd L3 |
 | C7 | `open`, `LSOpen…`, running applications | C6, AppKit boundary |
 | C8 | quarantine: keys and the file attribute | C6 |
@@ -284,18 +353,19 @@ C3, C4 and C5 do not depend on C1 and can change places when the Homebrew list s
 
 ## Probes
 
-Six probes, run together with one command. They use public calls and the images' load commands and
-export lists. They write only in the run's own folder, need no password, print no user name and no list
-of installed applications, and change no setting.
+Six probes, run together with one command. R484 waits for the owner's answer about the types. They
+use public calls and the images' load commands and export lists. They write only in the run's own
+folder, need no password, print no user name and no list of installed applications, and change no
+setting.
 
 | Request | Probe | Settles |
 |---|---|---|
 | R480 | `coreservices/library` | for the umbrella and the nine parts inside it: install name, versions, links with kind, exports; the home image of each census name (`home`); re-exported names; names of the services |
 | R481 | `coreservices/events` | flags for create, change, rename, delete; order and ids; latency and `NoDefer`; a path that does not exist; `WatchRoot`; past `sinceWhen`; a callback that blocks; number of events below directories the user cannot read (a count only) |
 | R482 | `coreservices/files` | `FSRef` after rename, move and delete; error codes; folders of `FSFindFolder` |
-| R483 | `coreservices/text` | available encodings, conversion of bad input, sniffer order; `UCKeyTranslate` with tables of our own |
+| R483 | `coreservices/text` | available encodings, conversion of bad input, sniffer order; `UCKeyTranslate` with a table of our own |
 | R484 | `coreservices/types` | declarations of system types, tag look-ups, conformance, dynamic names |
-| R485 | `coreservices/launch` | answers and error codes of the LS queries for system applications and for schemes nobody has |
+| R485 | `coreservices/launch` | answers and error codes of the LS queries for system applications and for schemes nobody has; text of the quarantine keys; coercions, flattened form and attributes of Apple event data, without sending an event |
 
 ## Numbers to reach
 
@@ -307,7 +377,7 @@ Targets, **not measurements**. R481 gives the Mac's values for the first two, an
 | 100,000 files created in a loop, one stream | no kernel drop on 4 processors |
 | One stopped client | no change in the delivery time of the others |
 | `UTTypeConformsTo` for system types | no message and no allocation |
-| First LS query of a process | one `open` and one `mmap`, no message |
+| First LS query of a process | one file read, no message; time and memory recorded for three sizes |
 
 ## Riskiest assumptions, first to be tried
 
@@ -327,6 +397,6 @@ Targets, **not measurements**. R481 gives the Mac's values for the first two, an
 ## Open points
 
 - The Homebrew list (C2), and with it the order of C2 to C5.
-- The boundaries with AppKit, the Dock and launchd are proposed and not yet agreed.
+- The two additions to launchd for the end of an application.
 - All measured values are from 26.3; R480 is to run on the Mac as it is then, and says which version it was.
-- Hard links on APFS (`APFSIOC_NEXT_LINK`).
+- Hard links on APFS (`APFSIOC_NEXT_LINK`): on the list of the APFS work.

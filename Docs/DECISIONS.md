@@ -10592,7 +10592,9 @@ not find it. Empty parts or functions that return success: programs would go on 
 
 *Decision.* `fseventsd`, a launchd service, reads the device and serves all streams over Mach messages. One batch
 is in flight for each stream; what a stream cannot hold becomes `MustScanSubDirs` with `UserDropped`. Event
-ids are reserved on disk in blocks before use. Live events come first, history second; until then a
+ids are reserved on disk in blocks before use, and a session starts no lower than the clock says, so they do
+not repeat even when the disk cannot be written. The right to see an event is checked when its batch is
+sent, as the client's user, by the kernel. Live events come first, history second; until then a
 request for the past is answered with "scan". History is ours, outside `.fseventsd`.
 
 *Alternatives.* kqueue in the library: one descriptor for each file, and no events below a directory. libxpc
@@ -10618,13 +10620,16 @@ the registry and cannot replace a system type. The C functions and the class `UT
 *Alternatives.* All types in the registry: a command-line program would need a service to learn that JPEG is
 an image.
 
-### ADR-1114 — The application registry is an immutable file that one process writes
+### ADR-1114 — The application registry is a file that one process writes and clients copy
 
-**Proposed**; the boundaries with AppKit and launchd are to be agreed. `lsd`, one for each user, builds the
-file from the bundles and renames it into place; clients map it. It is a cache. The user's choices are
-in a property list beside it. Applications are started by launchd as jobs of `gui/<uid>`.
+**Proposed**; AppKit and launchd agree with the boundaries. `lsd`, one for each user, builds the file from the
+bundles and renames it into place; a client reads it once into its own memory. It is a cache. The user's
+choices are in a property list beside it. A newly seen application never takes over an existing default by
+itself. Applications are started by launchd as submitted jobs of `gui/<uid>`, one label for each instance.
+`UniformTypeIdentifiers.framework` is built here too, so that types have one owner.
 
-*Alternatives.* SQLite: not in the tree, and locks for data with one writer that can be rebuilt. A message for
+*Alternatives.* Mapping the file: any program of the user can change or cut it under the reader. SQLite: not in the
+tree, and locks for data with one writer that can be rebuilt. A message for
 every query: every program would depend on `lsd` being quick. Starting applications with `posix_spawn`
 from the caller: the application would be a child of whoever opened it and would inherit from it.
 
