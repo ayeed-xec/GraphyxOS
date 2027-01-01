@@ -5343,6 +5343,42 @@ them.
 - We write `newfs_apfs (GRAPHYX)` and `apfs.kext (GRAPHYX)` where macOS writes the names and versions of
   its own tools: an image must not claim to come from Apple's.
 
+### ADR-223 — APFS is mounted for writing
+
+**Accepted (2026-12-30).** `apfs.kext` changes a volume through the volume operations of libapfs
+(ADR-220) and keeps contents in the unified buffer cache. The locks and their order are in
+`Docs/design/apfs/read-write.md`, section 4.
+
+- The pager takes no lock of a file. Whatever changes a file's size or makes a hole leaves
+  a state after each step that a page-out may meet.
+- What waits in memory is bounded in time: 5 seconds for changes, 30 for pages of a mapping.
+- An operation on names takes one lock for the container. macOS works on several directories at once;
+  ours gives that up for an order of locks that can be checked by reading, and a commit is the
+  only long holder.
+- Before it goes on from a root on a disk, xnu on arm64 asks the file system whether it can vouch
+  for it. We have no seals yet (P10), so `apfs.kext` answers with the boot policy,
+  `CSR_ALLOW_UNAUTHENTICATED_ROOT`, as `csrutil authenticated-root disable` sets it on a Mac. The
+  loader hands that over in `/chosen/asmb` as `lp-sip1`: 0, unless the boot arguments have
+  `authenticated-root=0`.
+- The time of the last read moves when it is older than that of the last write, as Apple's reference
+  says and macOS does (probes Q.5), and at every read with `strictatime`.
+- A file whose Finder information says that it is invisible is shown with `UF_HIDDEN` (probes H.4).
+- A full node gives its last record to its right neighbour, and to a new node only when that is
+  full too (probes E.1). A new node each time left folders with one record in most leaves. Without a
+  neighbour below the same parent it is divided in the middle, except at the end of the tree.
+- A block that is promised to a file is promised together with what the trees can need for it. When
+  that is refused, what waits is written first and it is tried again: `write` says `ENOSPC`, no later
+  step (`read-write.md`, section 6).
+
+*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine four times with one disk: the third
+time after a power cut, the fourth with a disk that fails every flush. Apple's tools judge the
+volumes on macOS CI. `Tests/host/apfs_ranges` tests the ranges.
+
+*Alternatives considered.* A lock for each directory: renames need an order between any two
+directories and a check for loops across them, and all of them meet again in the one open
+transaction. Metadata in the buffer cache of the kernel (`buf_t`): its writes cannot be held back
+until the barrier in an order of our own, and libapfs would no longer run whole on the host.
+
 ### ADR-201 — Disks: Apple's PCI and storage families, our host bridge and NVMe controller
 
 **Accepted.** A file is only safe on a machine that has a disk. macOS drives one through

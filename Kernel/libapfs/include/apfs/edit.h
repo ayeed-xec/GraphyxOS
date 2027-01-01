@@ -34,6 +34,9 @@ struct apfs_open_options {
     uint32_t cache_blocks; /* of the metadata cache, at least APFS_CACHE_BLOCKS_MIN */
     uint64_t before;       /* see apfs_writer_open_before */
     const char *name;      /* of the program, for the volumes' list of who changed them */
+    /* The caller has the contents of files in a cache of its own. Before a file grows it clears
+     * there what the last block has behind the end, and apfs_volume_truncate leaves it alone. */
+    int clears_tails;
 };
 
 int apfs_container_open(struct apfs_host *device, const struct apfs_open_options *options,
@@ -44,9 +47,15 @@ const struct apfs_nx *apfs_container_nx(const struct apfs_container *c);
 int apfs_container_error(const struct apfs_container *c);
 /* Writes a checkpoint, or nothing when there is nothing new. */
 int apfs_container_commit(struct apfs_container *c);
+/* The device's own cache, for contents that went to blocks which a checkpoint has already. After an
+ * error nobody knows what the device has lost, so it stops the container as a failed commit does.
+ */
+int apfs_container_barrier(struct apfs_container *c);
 /* Whether something waits for a commit, and whether so much that it should come soon. */
 int apfs_container_changed(const struct apfs_container *c);
 int apfs_container_due(const struct apfs_container *c);
+/* Whether any volume has blocks promised (apfs_volume_reserve). */
+int apfs_container_promises(const struct apfs_container *c);
 
 /* Opens a volume for reading and writing. APFS_ERR_UNSUPPORTED: there is something in it that the
  * operations would not carry on correctly (snapshots, clones, encryption, a seal, statistics of
@@ -74,7 +83,13 @@ struct apfs_space {
     uint64_t used;   /* by this volume */
 };
 int apfs_volume_space(const struct apfs_volume *vol, struct apfs_space *out);
-/* Sets blocks aside for contents that are written later. Never APFS_ERR_AGAIN. */
+/*
+ * Sets blocks aside for contents that are written later. Never APFS_ERR_AGAIN. What is promised
+ * here can be allocated whatever comes between, however many pieces it is in, so it is also held
+ * against what the trees can need for it. That is more than they will need: APFS_ERR_NOSPACE is
+ * the last word only when nothing is promised (apfs_container_promises), and else once the
+ * promises are kept.
+ */
 int apfs_volume_reserve(struct apfs_volume *vol, uint64_t blocks);
 void apfs_volume_unreserve(struct apfs_volume *vol, uint64_t blocks);
 
@@ -164,10 +179,13 @@ int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *n
  * the offset if need be. *out starts at the offset and can be shorter than asked for. *fresh says
  * that the blocks are new: the caller writes every one of them, before the next commit. With
  * `reserved` set the new blocks were set aside by apfs_volume_reserve and are taken off there.
- * The size of the file stays: apfs_volume_extend follows when the contents are written.
+ * The file grows to `size` as far as *out reaches, in the same operation. With 0 its size stays,
+ * and apfs_volume_extend can follow when the contents are written. A caller that goes past the
+ * end, and leaves blocks out that were allocated beforehand, makes a hole of them first with
+ * apfs_volume_truncate; apfs_volume_extent at the end of the file tells whether there are any.
  */
 int apfs_volume_allocate(struct apfs_volume *vol, uint64_t ino, uint64_t offset, uint64_t length,
-                         int reserved, struct apfs_extent *out, int *fresh);
+                         uint64_t size, int reserved, struct apfs_extent *out, int *fresh);
 /* The size becomes at least this. The blocks for it have to be there. */
 int apfs_volume_extend(struct apfs_volume *vol, uint64_t ino, uint64_t size);
 /* Sets the size. Longer: with a hole, also in place of blocks that were behind the end. What
@@ -183,7 +201,8 @@ int apfs_volume_write(struct apfs_volume *vol, uint64_t ino, uint64_t offset, co
                       size_t len, uint64_t time, size_t *done);
 
 /* Turns a compressed file into a plain one, step by step. The caller sets the state to zero and
- * gives it back with each call. The file changes in the last step only. */
+ * gives it back with each call, until one succeeds and leaves `hidden` 0. A call does a few MiB at
+ * most. The file changes in the last step only. */
 struct apfs_expansion {
     uint64_t hidden; /* the inode that collects the contents */
     uint64_t done;
