@@ -23,7 +23,7 @@ static unsigned long checks;
         }                                                                                          \
     } while (0)
 
-static const enum pixel_format formats[] = {PIXEL_ALPHA8, PIXEL_GRAY8, PIXEL_RGBA8, PIXEL_RGBX8};
+static const enum pixel_format formats[] = {PIXEL_ALPHA8, PIXEL_GRAY8, PIXEL_GRAYA8, PIXEL_RGBA8};
 static const enum blend_mode modes[] = {BLEND_NORMAL, BLEND_COPY, BLEND_CLEAR};
 enum { FORMATS = 4, MODES = 3 };
 
@@ -72,22 +72,29 @@ static void make_reference(void)
             exact[a][b] = (uint8_t)((2 * a * b + 255) / 510);
 }
 
-static uint8_t reference(enum blend_mode mode, int s, int alpha, int k, int d)
+// blend.h's formulas with whole divisions, as the Mac's lines gave them.
+static uint8_t reference(enum blend_mode mode, size_t size, int s, int a, int k, int d)
 {
-    int painted = exact[s][k], sum;
-
-    if (mode == BLEND_NORMAL)
-        sum = painted + exact[d][255 - exact[alpha][k]];
-    else if (mode == BLEND_COPY)
-        sum = painted + exact[d][255 - k];
-    else
-        sum = exact[d][255 - k];
-    return (uint8_t)(sum > 255 ? 255 : sum);
+    if (mode == BLEND_CLEAR)
+        return exact[d][255 - k];
+    if (mode == BLEND_NORMAL && size == 1)
+        return (uint8_t)((s * k + 254) / 255 + d * (255 - (a * k + 254) / 255) / 255);
+    if (mode == BLEND_NORMAL && a < 255)
+        return (uint8_t)((s * k + d * (255 - exact[a][k]) + 127) / 255);
+    return (uint8_t)((s * k + d * (255 - k)) / 255);
 }
 
 static size_t pixel_size(enum pixel_format format)
 {
-    return format == PIXEL_ALPHA8 || format == PIXEL_GRAY8 ? 1 : 4;
+    switch (format) {
+    case PIXEL_ALPHA8:
+    case PIXEL_GRAY8:
+        return 1;
+    case PIXEL_GRAYA8:
+        return 2;
+    default:
+        return 4;
+    }
 }
 
 // What the span should leave in a whole surface.
@@ -100,12 +107,9 @@ static void reference_span(const struct blend_paint *paint, const struct span *s
         uint8_t *p = bytes + (size_t)span->y * surface->row + (size_t)(span->x + i) * size;
         int k = span->mask ? span->mask[i] : span->coverage;
 
-        for (size_t c = 0; c < size; c++) {
-            bool unused = surface->format == PIXEL_RGBX8 && c == surface->position[3];
-            p[c] = unused ? 255
-                          : reference(paint->mode, paint->source.pixel[c], paint->source.alpha, k,
-                                      p[c]);
-        }
+        for (size_t c = 0; c < size; c++)
+            p[c] =
+                reference(paint->mode, size, paint->source.pixel[c], paint->source.alpha, k, p[c]);
     }
 }
 
@@ -147,6 +151,15 @@ static void check_mul(void)
         for (uint32_t b = 0; b < 256; b++)
             right = right && blend_mul(a, b) == exact[a][b];
     CHECK(right);
+    right = true;
+    for (uint32_t a = 0; a < 256; a++)
+        for (uint32_t b = 0; b < 256; b++)
+            right = right && blend_mul_up(a, b) == (a * b + 254) / 255;
+    CHECK(right);
+    right = true;
+    for (uint32_t x = 0; x <= 65279; x++)
+        right = right && blend_div255(x) == x / 255;
+    CHECK(right);
 }
 
 static void check_source(void)
@@ -154,7 +167,7 @@ static void check_source(void)
     struct surface surface = {NULL, 0, 0, 0, PIXEL_RGBA8, {2, 1, 0, 3}};
     const double wild[3] = {NAN, INFINITY, -INFINITY}, more[3] = {1.5, -1, 0.5};
     struct blend_source s;
-    bool gray = true, rgba = true, alpha_only = true;
+    bool gray = true, gray_alpha = true, rgba = true, alpha_only = true;
 
     // round(i / 255 * j / 255 * 255) has no ties, so the exact product says all of it.
     for (int i = 0; i < 256; i++)
@@ -164,6 +177,16 @@ static void check_source(void)
             surface.format = PIXEL_GRAY8;
             s = blend_source_make(&surface, color, alpha);
             gray = gray && s.pixel[0] == exact[i][j] && s.alpha == j;
+            for (uint8_t last = 0; last < 2; last++) { // the alpha first, and last
+                surface.format = PIXEL_GRAYA8;
+                surface.position[0] = !last;
+                surface.position[3] = last;
+                s = blend_source_make(&surface, color, alpha);
+                gray_alpha = gray_alpha && s.pixel[!last] == exact[i][j] && s.pixel[last] == j &&
+                             s.alpha == j;
+            }
+            surface.position[0] = 2;
+            surface.position[3] = 3;
             surface.format = PIXEL_ALPHA8;
             s = blend_source_make(&surface, color, alpha);
             alpha_only = alpha_only && s.pixel[0] == j && s.alpha == j;
@@ -173,6 +196,7 @@ static void check_source(void)
                    s.pixel[0] == j && s.pixel[3] == j && s.alpha == j;
         }
     CHECK(gray);
+    CHECK(gray_alpha);
     CHECK(alpha_only);
     CHECK(rgba);
 
@@ -191,8 +215,7 @@ static void check_source(void)
 }
 
 // Every format and mode at every order of the channels, over all boundary values of source,
-// alpha, coverage and destination. Sources with a colour above their alpha are among them: there
-// the sum is limited.
+// alpha, coverage and destination. A source has no byte above its alpha.
 static void check_formulas(void)
 {
     for (int order = 0; order < 24; order++) {
@@ -220,7 +243,8 @@ static void check_formulas(void)
                     memcpy(surface.position, position, sizeof position);
                     paint.source.alpha = edges[n / EDGES % EDGES];
                     for (int c = 0; c < 4; c++)
-                        paint.source.pixel[position[c]] = edges[(n + c) % EDGES];
+                        paint.source.pixel[position[c]] =
+                            exact[edges[(n + c) % EDGES]][paint.source.alpha];
                     for (size_t i = 0; i < sizeof before; i++)
                         before[i] = edges[(i / size + i % size * 2) % EDGES];
                     memcpy(want, before, sizeof want);
@@ -254,7 +278,7 @@ static void check_one_byte(void)
 
                 paint.source.pixel[0] = (uint8_t)s;
                 for (int i = 0; i < 65536; i++)
-                    want[i] = reference(modes[m], s, alpha, mask[i], before[i]);
+                    want[i] = reference(modes[m], 1, s, alpha, mask[i], before[i]);
                 for (int form = -1; form < table_count; form++) {
                     struct span whole = {0, 0, 65536, 255, mask};
 
@@ -301,14 +325,14 @@ static void check_lengths(void)
                         struct blend_paint paint = {&surface, {{0}, random_byte()}, modes[m]};
                         struct span span = {0, (int32_t)(GUARD / size), length, 255, NULL};
 
-                        for (int c = 0; c < 4; c++)
-                            paint.source.pixel[c] = random_byte();
                         for (size_t i = 0; i < used; i++)
                             before[i] = random_byte();
                         for (size_t i = 0; i < sizeof mask; i++)
                             mask[i] = random_byte();
                         if (kind == 0 && align % 2)
                             paint.source.alpha = 255; // the fill
+                        for (int c = 0; c < 4; c++)
+                            paint.source.pixel[c] = exact[random_byte()][paint.source.alpha];
                         if (kind == 1)
                             span.coverage = (uint8_t)(random_byte() | 1);
                         if (kind == 2)
@@ -341,7 +365,7 @@ static void check_rows(void)
                                     (uint8_t)(random_byte() | 1), NULL};
 
                 for (int c = 0; c < 4; c++)
-                    paint.source.pixel[c] = random_byte();
+                    paint.source.pixel[c] = exact[random_byte()][paint.source.alpha];
                 for (size_t i = 0; i < sizeof before; i++)
                     before[i] = random_byte();
                 for (size_t i = 0; i < sizeof mask; i++)

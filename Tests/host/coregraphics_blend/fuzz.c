@@ -34,8 +34,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         mask[i] = data[(i + HEADER) % size];
 
     struct surface surface = {want, ROW, WIDTH, HEIGHT, (enum pixel_format)(data[0] % 4), {0}};
-    for (int c = 0; c < 4; c++) // a rotation, or its mirror image
+    for (int c = 0; c < 4; c++) { // a rotation, or its mirror image
         surface.position[c] = (uint8_t)((data[1] & 4 ? 3 - c : c) + data[1]) & 3;
+        if (surface.format == PIXEL_GRAYA8) // 0 and 3 are the ones that count, and they differ
+            surface.position[c] &= 1;
+    }
     struct blend_paint paint = {&surface, blend_source_make(&surface, color, color[3]),
                                 (enum blend_mode)(data[2] % 3)};
     struct span span = {data[3] % HEIGHT, data[4] % WIDTH, 0, data[6], NULL};

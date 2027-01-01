@@ -15,33 +15,50 @@
 // Phase 1 has three of the 28 modes.
 enum blend_mode { BLEND_NORMAL, BLEND_COPY, BLEND_CLEAR };
 
-// How a pixel lies in memory. In the four-byte formats `position` of a surface says which byte
-// holds which channel.
+// How a pixel lies in memory: premultiplied, where there is alpha. In the formats with more than
+// one byte `position` of a surface says which byte holds which channel. A format that skips the
+// byte of the alpha is one of these too, because the alpha is stored there all the same.
 enum pixel_format {
     PIXEL_ALPHA8, // coverage alone
     PIXEL_GRAY8,  // no alpha: the destination is opaque
-    PIXEL_RGBA8,  // premultiplied, with alpha
-    PIXEL_RGBX8,  // no alpha: the destination is opaque; the fourth byte is stored as 255
+    PIXEL_GRAYA8, // gray and alpha
+    PIXEL_RGBA8,
 };
+
+static inline size_t blend_pixel_size(enum pixel_format format)
+{
+    return format == PIXEL_RGBA8 ? 4 : format == PIXEL_GRAYA8 ? 2 : 1;
+}
 
 struct surface {
     uint8_t *bytes; // of row 0
     size_t row;     // bytes from one row to the next
     int32_t width, height;
     enum pixel_format format;
-    uint8_t position[4]; // byte offset of R, G, B and A or X; only in four-byte formats
+    uint8_t position[4]; // byte offset of R, G, B and A; of gray, -, - and A
 };
 
-// a times b / 255 to the nearest, for a, b <= 255; exact.
+// x / 255 without its fraction, for x <= 65279; exact, and every sum below is within that.
+static inline uint8_t blend_div255(uint32_t x)
+{
+    return (uint8_t)((x + 1 + (x >> 8)) >> 8);
+}
+
+// a times b / 255 to the nearest, for a, b <= 255; exact, as there are no ties.
 static inline uint8_t blend_mul(uint32_t a, uint32_t b)
 {
-    uint32_t t = a * b + 128;
-    return (uint8_t)((t + (t >> 8)) >> 8);
+    return blend_div255(a * b + 127);
+}
+
+// The same to the next whole number above.
+static inline uint8_t blend_mul_up(uint32_t a, uint32_t b)
+{
+    return blend_div255(a * b + 254);
 }
 
 // One colour, ready for a surface: premultiplied bytes in memory order.
 struct blend_source {
-    uint8_t pixel[4]; // 1 byte used in one-byte formats
+    uint8_t pixel[4]; // as many bytes as a pixel has, none above `alpha`
     uint8_t alpha;
 };
 
@@ -50,12 +67,18 @@ struct blend_source {
 struct blend_source blend_source_make(const struct surface *surface, const double *color,
                                       double alpha);
 
-// With k = coverage and s' = mul(s, k):
-//   normal: d = s' + mul(d, 255 - mul(alpha, k))
-//   copy:   d = s' + mul(d, 255 - k)
-//   clear:  d = mul(d, 255 - k)
+// With k = coverage, s and a = the source's byte and alpha, and / without the fraction:
+//   normal, a < 255:  d = (s k + d (255 - mul(a, k)) + 127) / 255
+//   normal, a = 255:  d = (s k + d (255 - k)) / 255
+//   copy:             d = (s k + d (255 - k)) / 255
+//   clear:            d = mul(d, 255 - k)
+// and in the formats of one byte
+//   normal:           d = mul_up(s, k) + d (255 - mul_up(a, k)) / 255
+// The roundings differ because they do on macOS (coregraphics/blend:over-gray, over-rgba,
+// over-table, cover-alpha, copy-clear and coregraphics/fill:alpha). Not measured: partial coverage
+// in gray, in gray with alpha, and for copy and clear in one byte.
 // In formats without alpha copy stores the colour times its alpha and clear stores 0.
-// Sums are limited to 255. The span lies inside the surface.
+// The span lies inside the surface.
 struct blend_paint {
     const struct surface *surface;
     struct blend_source source;

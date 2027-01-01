@@ -27,12 +27,11 @@ static __m128i repeat(const uint8_t four[4])
     return _mm_set1_epi32(word);
 }
 
-// blend_mul in 16-bit lanes. With t = a b + 128, which is at most 65153, the high half of 257 t
-// is (t + t / 256) / 256, and dropping the fraction of t / 256 first does not change it.
-static __m128i mul(__m128i a, __m128i b)
+// blend_div255 in 16-bit lanes.
+static __m128i div255(__m128i x)
 {
-    __m128i t = _mm_add_epi16(_mm_mullo_epi16(a, b), _mm_set1_epi16(128));
-    return _mm_mulhi_epu16(t, _mm_set1_epi16(257));
+    __m128i t = _mm_add_epi16(x, _mm_set1_epi16(1));
+    return _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(x, 8)), 8);
 }
 
 static void fill(uint8_t *bytes, size_t count, const uint8_t source[4])
@@ -51,48 +50,62 @@ static void fill(uint8_t *bytes, size_t count, const uint8_t source[4])
     blend_fill_rest(bytes, i, count, source);
 }
 
-static void constant(uint8_t *bytes, size_t count, const struct blend_pattern *pattern)
+static void constant(uint8_t *bytes, size_t count, const uint16_t add[4], uint8_t keep)
 {
-    __m128i zero = _mm_setzero_si128();
-    __m128i s = repeat(pattern->source), set = repeat(pattern->set);
-    __m128i keep = _mm_set1_epi16((short)(255 - pattern->alpha));
+    __m128i zero = _mm_setzero_si128(), q = _mm_set1_epi16(keep), p;
+    int64_t four;
     size_t i = 0;
 
+    memcpy(&four, add, sizeof four);
+    p = _mm_set1_epi64x(four);
     for (; i + 16 <= count; i += 16) {
         __m128i d = load(bytes + i);
-        __m128i low = mul(_mm_unpacklo_epi8(d, zero), keep);
-        __m128i high = mul(_mm_unpackhi_epi8(d, zero), keep);
-        d = _mm_adds_epu8(_mm_packus_epi16(low, high), s);
-        store(bytes + i, _mm_or_si128(d, set));
+        __m128i low = _mm_mullo_epi16(_mm_unpacklo_epi8(d, zero), q);
+        __m128i high = _mm_mullo_epi16(_mm_unpackhi_epi8(d, zero), q);
+        low = div255(_mm_add_epi16(low, p));
+        high = div255(_mm_add_epi16(high, p));
+        store(bytes + i, _mm_packus_epi16(low, high));
     }
-    blend_constant_rest(bytes, i, count, pattern);
+    blend_constant_rest(bytes, i, count, add, keep);
 }
 
-// The whole sum for eight bytes in 16-bit lanes. It may reach 510; the caller's pack limits it.
-static __m128i sum(__m128i d, __m128i s, __m128i alpha, __m128i k)
+// The first sum for eight bytes in 16-bit lanes.
+static __m128i sum(__m128i d, __m128i s, __m128i alpha, __m128i k, __m128i bias)
 {
-    __m128i keep = _mm_sub_epi16(_mm_set1_epi16(255), mul(alpha, k));
-    return _mm_add_epi16(mul(s, k), mul(d, keep));
+    __m128i nearest = _mm_add_epi16(_mm_mullo_epi16(alpha, k), _mm_set1_epi16(127));
+    __m128i keep = _mm_sub_epi16(_mm_set1_epi16(255), div255(nearest));
+    __m128i p = _mm_add_epi16(_mm_mullo_epi16(s, k), bias);
+    return div255(_mm_add_epi16(p, _mm_mullo_epi16(d, keep)));
+}
+
+// The second.
+static __m128i sum_up(__m128i d, __m128i s, __m128i alpha, __m128i k)
+{
+    __m128i up = _mm_set1_epi16(254);
+    __m128i taken = div255(_mm_add_epi16(_mm_mullo_epi16(alpha, k), up));
+    __m128i keep = _mm_sub_epi16(_mm_set1_epi16(255), taken);
+    __m128i painted = div255(_mm_add_epi16(_mm_mullo_epi16(s, k), up));
+    return _mm_add_epi16(painted, div255(_mm_mullo_epi16(d, keep)));
 }
 
 // Sixteen bytes, each with its own coverage.
-static void masked(uint8_t *bytes, __m128i k, __m128i s, __m128i alpha, __m128i set)
+static void masked(uint8_t *bytes, __m128i k, __m128i s, __m128i alpha, __m128i bias)
 {
     __m128i zero = _mm_setzero_si128(), d = load(bytes);
-    __m128i low = sum(_mm_unpacklo_epi8(d, zero), s, alpha, _mm_unpacklo_epi8(k, zero));
-    __m128i high = sum(_mm_unpackhi_epi8(d, zero), s, alpha, _mm_unpackhi_epi8(k, zero));
-    store(bytes, _mm_or_si128(_mm_packus_epi16(low, high), set));
+    __m128i low = sum(_mm_unpacklo_epi8(d, zero), s, alpha, _mm_unpacklo_epi8(k, zero), bias);
+    __m128i high = sum(_mm_unpackhi_epi8(d, zero), s, alpha, _mm_unpackhi_epi8(k, zero), bias);
+    store(bytes, _mm_packus_epi16(low, high));
 }
 
 static void mask1(uint8_t *bytes, size_t count, const uint8_t *mask,
                   const struct blend_pattern *pattern)
 {
     __m128i s = _mm_unpacklo_epi8(repeat(pattern->source), _mm_setzero_si128());
-    __m128i alpha = _mm_set1_epi16(pattern->alpha), set = repeat(pattern->set);
+    __m128i alpha = _mm_set1_epi16(pattern->alpha), bias = _mm_set1_epi16(pattern->bias);
     size_t i = 0;
 
     for (; i + 16 <= count; i += 16)
-        masked(bytes + i, load(mask + i), s, alpha, set);
+        masked(bytes + i, load(mask + i), s, alpha, bias);
     blend_mask1_rest(bytes, i, count, mask, pattern);
 }
 
@@ -100,7 +113,7 @@ static void mask4(uint8_t *bytes, size_t pixels, const uint8_t *mask,
                   const struct blend_pattern *pattern)
 {
     __m128i s = _mm_unpacklo_epi8(repeat(pattern->source), _mm_setzero_si128());
-    __m128i alpha = _mm_set1_epi16(pattern->alpha), set = repeat(pattern->set);
+    __m128i alpha = _mm_set1_epi16(pattern->alpha), bias = _mm_set1_epi16(pattern->bias);
     size_t i = 0;
 
     for (; i + 4 <= pixels; i += 4) {
@@ -110,11 +123,28 @@ static void mask4(uint8_t *bytes, size_t pixels, const uint8_t *mask,
         memcpy(&four, mask + i, sizeof four);
         k = _mm_cvtsi32_si128(four);
         k = _mm_unpacklo_epi8(k, k);
-        masked(bytes + 4 * i, _mm_unpacklo_epi16(k, k), s, alpha, set);
+        masked(bytes + 4 * i, _mm_unpacklo_epi16(k, k), s, alpha, bias);
     }
     blend_mask4_rest(bytes, i, pixels, mask, pattern);
 }
 
-const struct blend_kernels blend_kernels_sse2 = {fill, constant, mask1, mask4};
+static void mask1_up(uint8_t *bytes, size_t count, const uint8_t *mask,
+                     const struct blend_pattern *pattern)
+{
+    __m128i zero = _mm_setzero_si128();
+    __m128i s = _mm_unpacklo_epi8(repeat(pattern->source), zero);
+    __m128i alpha = _mm_set1_epi16(pattern->alpha);
+    size_t i = 0;
+
+    for (; i + 16 <= count; i += 16) {
+        __m128i d = load(bytes + i), k = load(mask + i);
+        __m128i low = sum_up(_mm_unpacklo_epi8(d, zero), s, alpha, _mm_unpacklo_epi8(k, zero));
+        __m128i high = sum_up(_mm_unpackhi_epi8(d, zero), s, alpha, _mm_unpackhi_epi8(k, zero));
+        store(bytes + i, _mm_packus_epi16(low, high));
+    }
+    blend_mask1_up_rest(bytes, i, count, mask, pattern);
+}
+
+const struct blend_kernels blend_kernels_sse2 = {fill, constant, mask1, mask4, mask1_up};
 
 #endif

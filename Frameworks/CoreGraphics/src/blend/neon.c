@@ -17,17 +17,17 @@ static uint8x16_t repeat(const uint8_t four[4])
     return vld1q_u8(all);
 }
 
-// blend_mul: with x = a b, t = x + 128, the rounding shift gives t >> 8, and the rounding
-// narrowing add gives (x + (t >> 8) + 128) >> 8.
-static uint8x8_t reduce(uint16x8_t x)
+// blend_div255, as a narrowing add of the high halves.
+static uint8x8_t div255(uint16x8_t x)
 {
-    return vraddhn_u16(x, vrshrq_n_u16(x, 8));
+    return vaddhn_u16(vaddq_u16(x, vdupq_n_u16(1)), vshrq_n_u16(x, 8));
 }
 
-static uint8x16_t mul(uint8x16_t a, uint8x16_t b)
+// (a b + c) / 255
+static uint8x16_t scale(uint8x16_t a, uint8x16_t b, uint16x8_t c)
 {
-    return vcombine_u8(reduce(vmull_u8(vget_low_u8(a), vget_low_u8(b))),
-                       reduce(vmull_high_u8(a, b)));
+    return vcombine_u8(div255(vmlal_u8(c, vget_low_u8(a), vget_low_u8(b))),
+                       div255(vmlal_high_u8(c, a, b)));
 }
 
 static void fill(uint8_t *bytes, size_t count, const uint8_t source[4])
@@ -46,56 +46,74 @@ static void fill(uint8_t *bytes, size_t count, const uint8_t source[4])
     blend_fill_rest(bytes, i, count, source);
 }
 
-static void constant(uint8_t *bytes, size_t count, const struct blend_pattern *pattern)
+static void constant(uint8_t *bytes, size_t count, const uint16_t add[4], uint8_t keep)
 {
-    uint8x16_t s = repeat(pattern->source), set = repeat(pattern->set);
-    uint8x16_t keep = vdupq_n_u8((uint8_t)(255 - pattern->alpha));
+    uint16x4_t four = vld1_u16(add);
+    uint16x8_t p = vcombine_u16(four, four);
+    uint8x16_t q = vdupq_n_u8(keep);
     size_t i = 0;
 
-    for (; i + 16 <= count; i += 16) {
-        uint8x16_t d = vqaddq_u8(mul(vld1q_u8(bytes + i), keep), s);
-        vst1q_u8(bytes + i, vorrq_u8(d, set));
-    }
-    blend_constant_rest(bytes, i, count, pattern);
+    for (; i + 16 <= count; i += 16)
+        vst1q_u8(bytes + i, scale(vld1q_u8(bytes + i), q, p));
+    blend_constant_rest(bytes, i, count, add, keep);
 }
 
 // Sixteen bytes, each with its own coverage. 255 - x is the complement of a byte.
-static void masked(uint8_t *bytes, uint8x16_t k, uint8x16_t s, uint8x16_t alpha, uint8x16_t set)
+static void masked(uint8_t *bytes, uint8x16_t k, uint8x16_t s, uint8x16_t alpha, uint16x8_t bias)
 {
-    uint8x16_t keep = vmvnq_u8(mul(alpha, k));
-    uint8x16_t d = vqaddq_u8(mul(s, k), mul(vld1q_u8(bytes), keep));
-    vst1q_u8(bytes, vorrq_u8(d, set));
+    uint8x16_t keep = vmvnq_u8(scale(alpha, k, vdupq_n_u16(127))), d = vld1q_u8(bytes);
+    uint16x8_t low = vmlal_u8(bias, vget_low_u8(s), vget_low_u8(k));
+    uint16x8_t high = vmlal_high_u8(bias, s, k);
+
+    low = vmlal_u8(low, vget_low_u8(d), vget_low_u8(keep));
+    high = vmlal_high_u8(high, d, keep);
+    vst1q_u8(bytes, vcombine_u8(div255(low), div255(high)));
 }
 
 static void mask1(uint8_t *bytes, size_t count, const uint8_t *mask,
                   const struct blend_pattern *pattern)
 {
-    uint8x16_t s = repeat(pattern->source), set = repeat(pattern->set);
-    uint8x16_t alpha = vdupq_n_u8(pattern->alpha);
+    uint8x16_t s = repeat(pattern->source), alpha = vdupq_n_u8(pattern->alpha);
+    uint16x8_t bias = vdupq_n_u16(pattern->bias);
     size_t i = 0;
 
     for (; i + 16 <= count; i += 16)
-        masked(bytes + i, vld1q_u8(mask + i), s, alpha, set);
+        masked(bytes + i, vld1q_u8(mask + i), s, alpha, bias);
     blend_mask1_rest(bytes, i, count, mask, pattern);
 }
 
 static void mask4(uint8_t *bytes, size_t pixels, const uint8_t *mask,
                   const struct blend_pattern *pattern)
 {
-    uint8x16_t s = repeat(pattern->source), set = repeat(pattern->set);
-    uint8x16_t alpha = vdupq_n_u8(pattern->alpha);
+    uint8x16_t s = repeat(pattern->source), alpha = vdupq_n_u8(pattern->alpha);
+    uint16x8_t bias = vdupq_n_u16(pattern->bias);
     size_t i = 0;
 
     for (; i + 8 <= pixels; i += 8) {
         uint8x8_t k = vld1_u8(mask + i);
         uint8x16_t twice = vcombine_u8(vzip1_u8(k, k), vzip2_u8(k, k));
 
-        masked(bytes + 4 * i, vzip1q_u8(twice, twice), s, alpha, set);
-        masked(bytes + 4 * i + 16, vzip2q_u8(twice, twice), s, alpha, set);
+        masked(bytes + 4 * i, vzip1q_u8(twice, twice), s, alpha, bias);
+        masked(bytes + 4 * i + 16, vzip2q_u8(twice, twice), s, alpha, bias);
     }
     blend_mask4_rest(bytes, i, pixels, mask, pattern);
 }
 
-const struct blend_kernels blend_kernels_neon = {fill, constant, mask1, mask4};
+static void mask1_up(uint8_t *bytes, size_t count, const uint8_t *mask,
+                     const struct blend_pattern *pattern)
+{
+    uint8x16_t s = repeat(pattern->source), alpha = vdupq_n_u8(pattern->alpha);
+    uint16x8_t up = vdupq_n_u16(254), down = vdupq_n_u16(0);
+    size_t i = 0;
+
+    for (; i + 16 <= count; i += 16) {
+        uint8x16_t k = vld1q_u8(mask + i), keep = vmvnq_u8(scale(alpha, k, up));
+        uint8x16_t kept = scale(vld1q_u8(bytes + i), keep, down);
+        vst1q_u8(bytes + i, vaddq_u8(scale(s, k, up), kept));
+    }
+    blend_mask1_up_rest(bytes, i, count, mask, pattern);
+}
+
+const struct blend_kernels blend_kernels_neon = {fill, constant, mask1, mask4, mask1_up};
 
 #endif
