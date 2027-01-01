@@ -398,6 +398,7 @@ pub fn make(
         let options = codesign::Options {
             runtime: spec.runtime.contains(path),
             library_validation: false,
+            page_shift: None,
         };
         let cdhash =
             codesign::sign_and_hash_with(&file, &identifier, entitlements.as_deref(), options)?;

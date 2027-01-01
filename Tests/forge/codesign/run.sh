@@ -183,6 +183,18 @@ if [ "$(cd_field "$dir/both" 8 8)" = "0002050000012002" ]; then ok; else bad "bo
 expect_fail "--verify with --runtime is refused" "$FORGE" codesign --verify --runtime "$dir/lv"
 expect_fail "--cdhash with --library-validation is refused" "$FORGE" codesign --cdhash --library-validation "$dir/lv"
 
+# --pagesize, as codesign(1) has it: the page the hashes cover. An x86_64 image
+# takes 4096 alone, which is what the kernel reads for it.
+expect_ok "fixture for a named page size" "$mkmacho" "$dir/paged" 0x9000
+expect_ok "sign with 4096-byte pages" "$FORGE" codesign --pagesize 4096 "$dir/paged"
+expect_contains "the size is the one named" "9 code page(s) of 4096 bytes"
+expect_ok "verify the named page size" "$FORGE" codesign --verify "$dir/paged"
+expect_ok "fixture for a page size the cpu has not" "$mkmacho" "$dir/large" 0x9000
+expect_fail "16384-byte pages for x86_64 are refused" "$FORGE" codesign --pagesize 16384 "$dir/large"
+expect_contains "the refusal names the size" "no 16384-byte pages for this CPU"
+expect_fail "another page size is refused" "$FORGE" codesign --pagesize 8192 "$dir/large"
+expect_fail "--verify with --pagesize is refused" "$FORGE" codesign --verify --pagesize 4096 "$dir/paged"
+
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"
 [ "$failed" -eq 0 ]

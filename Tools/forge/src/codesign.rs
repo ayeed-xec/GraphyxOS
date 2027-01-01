@@ -80,6 +80,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
             },
             "--runtime" => options.runtime = true,
             "--library-validation" => options.library_validation = true,
+            "--pagesize" => {
+                options.page_shift = match rest.next().map(String::as_str) {
+                    Some("4096") => Some(12),
+                    Some("16384") => Some(14),
+                    _ => {
+                        return Err(String::from(
+                            "error: E-USAGE: --pagesize needs 4096 or 16384",
+                        ));
+                    }
+                }
+            }
             other if other.starts_with('-') => {
                 return Err(format!("error: E-USAGE: unknown switch {other}"));
             }
@@ -88,14 +99,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(String::from(
-            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] [--runtime] [--library-validation] <mach-o>...",
+            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] [--runtime] [--library-validation] [--pagesize <bytes>] <mach-o>...",
         ));
     }
     if (verify || cdhash)
         && (identifier.is_some() || entitlements.is_some() || options != Options::default())
     {
         return Err(String::from(
-            "error: E-USAGE: --identifier, --entitlements, --runtime and --library-validation sign; --verify and --cdhash do not read them",
+            "error: E-USAGE: --identifier, --entitlements, --runtime, --library-validation and --pagesize sign; --verify and --cdhash do not read them",
         ));
     }
     let ent_bytes = match &entitlements {
@@ -216,6 +227,9 @@ pub struct Options {
     pub runtime: bool,
     /// `CS_REQUIRE_LV`: library validation.
     pub library_validation: bool,
+    /// The page the hashes cover, as a shift, when it is not the CPU's own:
+    /// codesign(1)'s `--pagesize`.
+    pub page_shift: Option<u8>,
 }
 
 impl Options {
@@ -415,7 +429,14 @@ fn sign(
         }
         None => None,
     };
-    let shift = page_shift(&data);
+    let shift = options.page_shift.unwrap_or(page_shift(&data));
+    if !page_shift_accepted(shift, page_shift(&data)) {
+        return Err(fail(&format!(
+            "{}: the kernel reads no {}-byte pages for this CPU",
+            path.display(),
+            1usize << shift
+        )));
+    }
     let (out, blob_len) = signed(data, &l, &ident, ent_blob.as_deref(), options, shift)?;
     std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
     Ok(format!(
