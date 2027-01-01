@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <mach/notify.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -165,6 +166,17 @@ static pid_t child_start(int (*part)(void))
         _exit(status);
     }
     CHECK(child > 0);
+    return child;
+}
+
+// A program of its own, for what may not be used after a fork: CoreFoundation.
+static pid_t program_start(const char *path)
+{
+    extern char **environ;
+    char *const arguments[] = {(char *)path, NULL};
+    pid_t child = 0;
+    fflush(stdout);
+    CHECK(posix_spawn(&child, path, NULL, NULL, arguments, environ) == 0);
     return child;
 }
 
@@ -363,6 +375,17 @@ int main(void)
     CHECK(child_wait(child_start(latency_main), 120000) == 0);
     clean_check(&before);
     said("times", start);
+
+    start = ms();
+    L.kill_expected = true;
+    const uint32_t before_loop = L.servers;
+    const pid_t loop = program_start("/bin/run-loop");
+    CHECK(loop > 0 && child_wait(loop, 120000) == 0);
+    CHECK(L.servers == before_loop + 1);
+    clean_check(&before);
+    L.kill_expected = false;
+    before = state_quiet();
+    said("a program with a run loop", start);
 
     // Each time a server that dies at another turn of the script, and one that lives.
     start = ms();
