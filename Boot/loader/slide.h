@@ -29,6 +29,22 @@
 #define SLIDE_STEP 0x200000ull
 #define SLIDE_STEPS 255u
 
+/*
+ * arm64 XNU is loaded at one physical address and runs at the virtual address
+ * boot_args' virtBase gives it; it moves every address of the collection
+ * itself, from the collection's chains (arm_slide_rebase_and_sign_image,
+ * osfmk/arm/arm_init.c). The slide is therefore virtual only: 1 to 255 steps
+ * of 32 MiB, the size of the blocks xnu's first mapping is made of
+ * (start.s), so that virtual and physical addresses keep the same offset
+ * inside a block. The kernel then stays inside the first 64 GiB of the
+ * kernel's address space, below where its heap begins
+ * (KERNEL_PMAP_HEAP_RANGE_START, osfmk/arm/pmap/pmap.h).
+ */
+#define SLIDE_STEP_ARM64 0x2000000ull
+
+// The arm64 slide for these random bits: every step is as likely as any other.
+uint64_t slide_virtual(uint64_t random);
+
 // What must hold at a slide for the kernel to be loaded there.
 struct slide_request {
     uint64_t start;     // first page of the image at slide 0

@@ -322,7 +322,7 @@ A64_UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf macho memmap util-arm64 dtree acpi pci cmdline video placement fdt adt-arm64 cpu-arm64 rng \
+for src in main elf macho memmap util-arm64 dtree acpi pci cmdline video placement fdt adt-arm64 cpu-arm64 rng slide \
 	manifest policy keys epoch; do
 	clang "${A64_UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/a64-loader-$src.o"
 done

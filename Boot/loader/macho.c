@@ -514,6 +514,10 @@ static int parse_collection(const uint8_t *data, uint64_t size, uint64_t hdr,
     // xnu from the collection's chains, so kexts without chains stay put.
     if (kexts != 0 && !have_chains)
         image->can_slide = 0;
+#if defined(__aarch64__)
+    // On arm64 xnu moves the whole collection itself, from the chains.
+    image->can_slide = have_chains;
+#endif
 
     // Second walk: map the top-level segments and every kext's segments.
     offset = hdr + 32;

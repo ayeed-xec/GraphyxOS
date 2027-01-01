@@ -41,6 +41,11 @@ uint32_t slide_pick(const struct firmware_memory_map *map, const struct slide_re
     return count;
 }
 
+uint64_t slide_virtual(uint64_t random)
+{
+    return (1 + random % SLIDE_STEPS) * SLIDE_STEP_ARM64;
+}
+
 // mach-o/reloc.h, relocation_info: r_address, then r_symbolnum:24, r_pcrel:1,
 // r_length:2, r_extern:1, r_type:4.
 #define RECORD_BYTES 8u

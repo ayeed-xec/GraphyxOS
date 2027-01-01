@@ -1416,7 +1416,8 @@ static void boot_args_begin(const struct boot_plan *plan, const struct video_mod
         ba->CommandLine[i] = command_line[i];
 #if defined(__aarch64__)
     ba->physBase = plan->image.base_paddr;
-    ba->virtBase = plan->image.base_vaddr;
+    // Where the kernel runs: the address it was linked for plus the slide.
+    ba->virtBase = plan->image.base_vaddr + plan->image.slide;
     // A whole 16 KiB kernel page past the arena (efi_main sizes it so).
     ba->topOfKernelData = plan->arena.end;
 #else
@@ -1812,6 +1813,32 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     // 32 MiB above the kernel's lowest page, so the arena reaches that far
     // (the extra pages are reserved with it and stay unused) and ends on a
     // 16 KiB kernel page.
+    // The kernel's address (BOOT-TRUST.md section 10, slide.h): xnu runs
+    // where it was linked only when the signed policy says so. The slide is
+    // virtual, so nothing the loader places moves.
+    if (plan.image.kind == KERNEL_MACHO && (manifest.policy & POLICY_FIXED_ADDRESS) == 0) {
+        uint8_t draw[RANDOM_SEED_LENGTH];
+        uint64_t random = 0;
+        int drawn = plan.image.can_slide && random_seed(gBS, draw) != 0;
+        if (!drawn) {
+            gBS->free_pool(snap.buf);
+            serial_puts(plan.image.can_slide ? "LOADER ERR slide no-random-source\n"
+                                             : "LOADER ERR slide fixed-kernel\n");
+            boot_fail("slide", EFI_UNSUPPORTED);
+            return EFI_LOAD_ERROR;
+        }
+        for (uint32_t i = 0; i < 8; i++)
+            random |= (uint64_t)draw[i] << (8 * i);
+        plan.image.slide = slide_virtual(random);
+        cc_clear(sizeof(draw), draw);
+        random = 0;
+        serial_puts("LOADER slide choices=");
+        serial_hex16(SLIDE_STEPS);
+        serial_puts("\n");
+    }
+    else if (plan.image.kind == KERNEL_MACHO) {
+        serial_puts("LOADER slide fixed\n");
+    }
     {
         uint64_t floor = plan.image.base_paddr + 0x2000000ull;
         uint64_t end = (plan.arena.end + 0x3fffull) & ~0x3fffull;
