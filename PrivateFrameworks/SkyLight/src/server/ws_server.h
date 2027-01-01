@@ -69,8 +69,8 @@ struct ws_server_config {
     // computes HMAC-SHA-256 under the key in the epoch file, which only the _windowserver user
     // reads, and makes a new key when the epochs start again at 1; a host test gives a plain
     // function. The input is made by the server and begins with a byte that names its kind:
-    //   1, u32 epoch, u32 client, u32 pid    the token of a connection
-    //   2, u32 window, u32 pid               the ticket of a window
+    //   1, u32 epoch, u32 client, u32 pid, u32 version    the token of a connection
+    //   2, u32 window, u32 pid, u32 version               the ticket of a window
     // with the numbers little-endian. `context` is the host's. It may not be NULL.
     void (*seal)(void *context, const uint8_t *bytes, size_t length,
                  uint8_t out[WS_WIRE_TOKEN_SIZE]);
@@ -93,22 +93,32 @@ void ws_server_destroy(struct ws_server *server); // unmaps every surface
 enum ws_status ws_server_set_displays(struct ws_server *server, const struct ws_display *displays,
                                       size_t count, uint64_t now);
 
-// `pid` comes from the kernel (the audit token of the first message), never from the
-// client, and stands for the program. A client may do nothing before its HELLO. WS_ERR_LIMIT when
-// the program has WS_SERVER_PROGRAM_CONNECTIONS_MAX connections or the server
-// WS_SERVER_CONNECTIONS_MAX. A client number is not used again until all the others were.
+// Who a program is, from the kernel's audit token of the first message and never from the client.
+// The pid and its version are the program: the version is another one after each fork and exec, so
+// a pid that is used again is another program. The user is as of that message.
+struct ws_program_id {
+    uint32_t pid;
+    uint32_t version;
+    uint32_t user; // effective
+};
+
+// A client may do nothing before its HELLO. WS_ERR_LIMIT when the program has
+// WS_SERVER_PROGRAM_CONNECTIONS_MAX connections, its user WS_SERVER_USER_CONNECTIONS_MAX, or the
+// server WS_SERVER_CONNECTIONS_MAX. A client number is not used again until all the others were.
 #define WS_SERVER_CONNECTIONS_MAX 4096u
+#define WS_SERVER_USER_CONNECTIONS_MAX 3072u // so one user cannot keep the others out
 #define WS_SERVER_PROGRAM_CONNECTIONS_MAX 8u
-enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_client_id *out);
+enum ws_status ws_server_connect(struct ws_server *server, struct ws_program_id program,
+                                 ws_client_id *out);
 
 // The client is gone: its windows, surfaces, events, capture and focus go. When a HELLO names a
-// client of this epoch that is still here, with the same pid and that client's WELCOME token, the
-// server does this for that one by itself; it never sends to a client that is gone, and a call
-// for one does nothing. A HELLO whose claim does not stand is that of a new client. What gives a
-// window number back is its ticket alone, in RESTORE_WINDOW (ADR-590).
-// When the active client goes or gives up being it, the client of the front window on screen at
-// level 0 that is not its own becomes active, or nobody. ACTIVATE with 0 from a client that is not
-// active changes nothing. That is our choice; macOS's rule is not known.
+// client of this epoch that is still here, of the same program and with that client's WELCOME
+// token, the server does this for that one by itself; it never sends to a client that is gone, and
+// a call for one does nothing. A HELLO whose claim does not stand is that of a new client. What
+// gives a window number back is its ticket alone, in RESTORE_WINDOW (ADR-590). When the active
+// client goes or gives up being it, the client of the front window on screen at level 0 that is not
+// its own becomes active, or nobody. ACTIVATE with 0 from a client that is not active changes
+// nothing. That is our choice; macOS's rule is not known.
 void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_t now);
 
 // One message from a client. WS_OK also when the request was refused, for then the client

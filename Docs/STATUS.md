@@ -1331,13 +1331,15 @@ and add `zlib1g-dev` to `Tools/ci/Containerfile` so the zlib cases run on Linux.
 GAP-44: hfs was edited in place (BUG-28) and neither hfs
 nor msdosfs records its Apple release tag.
 
-**S22–S25 graphics and AppKit** — GAP-28: nothing runs yet. The window server is designed
+**S22–S25 graphics and AppKit** — GAP-28: only the window server's core runs. It is designed
 (`Docs/design/WINDOWSERVER.md`, ADR-400; behavior in `Docs/spec/windowserver.md`); step 1 of
 `Docs/design/WINDOWSERVER-WORK.md` (WS-1 to WS-8: regions, wire format, scene, compositor,
 router, pacer, shadows, HID), step 2 (the server and the client half) and step 3 (both joined,
 with restarts) are built, each with a host suite under `Tests/host/skylight_*` that the clang
-Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Nothing of it runs in GRAPHYX yet:
-step 4, the Mach transport, the display and the services, is next. The old-tree seeds
+Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach transport runs in
+GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
+QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
+ADR-656, ADR-657). The service and IOSurface are next. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
