@@ -1121,3 +1121,16 @@ windows they open themselves, take no picture and ask for no permission.
   `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
   safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
 - State: open
+
+### R377 appkit/imports: the AppKit names that installed programs import, with counts
+- Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";
+  `Docs/spec/census/appkit-demand.md`; ADR-991, ADR-997).
+- Spec: `Docs/spec/census/appkit-demand.md`
+- Probe: `Tests/probes/appkit/imports`
+- Asks: `tool` (whether the Mac has `nm`), `scanned` (how many programs under `/Applications`
+  and `/System/Applications` were read and how many import from AppKit), `class` and `symbol`
+  (each imported name with the number of programs that import it, most used first), `total`.
+  It reads each program's own list of undefined symbols through the Mac's `nm` and names no
+  program and no path. It may run for some minutes.
+- Run: `Tests/probes/run.sh appkit/imports`
+- State: open

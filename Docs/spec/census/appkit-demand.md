@@ -26,7 +26,7 @@ From Apple's public documentation index, counted by `forge parity` in
 
 The names of the exported classes, their superclasses and their images are asked of a Mac
 by the probe `appkit/classes` (R370); the exported functions and constants by name need a
-reader of the framework's text-based stub in the SDK, which is part of R377. Not measured
+reader of the framework's text-based stub in the SDK, for which no probe is written. Not measured
 yet.
 
 ## What programs import

@@ -512,7 +512,7 @@ tables, the constraint solver) before their phases open.
 6. Modal sessions, sheets and tracking loops: event and notification order (R375, not
    written).
 7. Nib archive keys and the compact container (R376, not written).
-8. A census of the AppKit classes that real programs import, by name (R377, not written):
+8. A census of the AppKit classes that real programs import, by name (R377):
    the files in `Docs/spec/census` have only counts for AppKit.
 9. Key release after an application switch, secure input, the pointer's pictures: open in
    `Docs/spec/windowserver.md`, needed by A1, A8 and A3.
