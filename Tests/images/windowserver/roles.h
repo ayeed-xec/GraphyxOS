@@ -108,6 +108,7 @@ mach_port_t programs_control(void);
 // How they find the service: a send right to keep, or null. When this is NULL they ask process 1.
 extern mach_port_t (*service_find)(void);
 // A server's `seal`. Not a secret: what the tokens are worth is the epoch file's to test.
+bool admits_all(uint32_t user);
 void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32]);
 uint32_t names_count(void);
 uint64_t footprint(void);

@@ -146,7 +146,8 @@ int server_main(void)
     const uint32_t before = names_count();
     struct ws_port_server_config config = {
         .server = {.epoch = S.role.epoch, .background = 0xFF204060u, .seal = seal_plain},
-        .service = S.role.service};
+        .service = S.role.service,
+        .admits = admits_all};
     struct ws_port_server_host host = {NULL, begin_frame, end_frame};
     S.port = ws_port_server_create(&config, &host);
     CHECK(S.port != NULL);

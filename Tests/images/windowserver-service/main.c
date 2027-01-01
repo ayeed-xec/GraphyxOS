@@ -21,6 +21,7 @@
 #include "programs.h"
 #include "roles.h"
 #include "scene.h"
+#include "ws_port_client.h"
 #include "ws_port_message.h"
 
 #define SERVICE "org.graphyx.windowserver"
@@ -47,11 +48,36 @@ static void server_kill(void)
     CHECK(read(FROM_ROOT, &answer, 1) == 1 && answer == 'k');
 }
 
+static mach_port_t service_right(void *context)
+{
+    (void)context;
+    return look_up();
+}
+
+// Before this user is the console's: who asks hears that it may not.
+static void programs_wait(void)
+{
+    char answer = 0;
+    struct ws_port_client *client =
+        ws_port_client_create(&(struct ws_port_client_config){NULL, service_right});
+    CHECK(client != NULL);
+    for (int i = 0; i < 6000 && ws_port_client_status(client) != WS_ERR_NOT_OWNER; i++) {
+        while (ws_port_client_turn(client))
+            ;
+        usleep(5000);
+    }
+    CHECK(ws_port_client_status(client) == WS_ERR_NOT_OWNER);
+    ws_port_client_destroy(client);
+    CHECK(write(TO_ROOT, "c", 1) == 1);
+    CHECK(read(FROM_ROOT, &answer, 1) == 1 && answer == 'c');
+}
+
 static int programs_play(void)
 {
     CHECK(setgid(USER) == 0 && setuid(USER) == 0 && geteuid() == USER);
     CHECK(open(DIRECTORY "/epoch", O_RDONLY) < 0 && errno == EACCES); // the key is the server's
     service_find = look_up;
+    programs_wait();
     programs_connect();
     struct ws_rect screen = scene_display();
     if (screen.width == 0)
@@ -196,6 +222,11 @@ int main(int count, char **arguments)
     uint32_t kills = 0;
     char word;
     while (read(out[0], &word, 1) == 1) {
+        if (word == 'c') { // as login does
+            CHECK(chown("/dev/console", USER, (gid_t)-1) == 0);
+            CHECK(write(in[1], "c", 1) == 1);
+            continue;
+        }
         server = server_wait(0);
         CHECK(server > 0 && kill(server, SIGKILL) == 0);
         kills++;

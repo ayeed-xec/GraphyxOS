@@ -89,12 +89,20 @@ static void seal(void *context, const uint8_t *bytes, size_t length,
         out[i] = (uint8_t)(sum >> (i % 8 * 8));
 }
 
+static uint32_t kept_out; // a user
+
+static bool admits(uint32_t user)
+{
+    return user != kept_out;
+}
+
 static struct ws_port_server *server_make(void)
 {
     struct ws_port_server_config config = {
         .server = {.epoch = S.epoch, .background = 0xFF204060u, .seal = seal},
         .service = S.service,
         .mapped_max = S.mapped_max,
+        .admits = admits,
     };
     struct ws_port_server_host host = {&S, begin_frame, end_frame};
     return ws_port_server_create(&config, &host);
@@ -1132,6 +1140,25 @@ static void t_ends(void)
     world_stop();
 }
 
+// The server asks at every connection whether the user may have one.
+static void t_admitted(void)
+{
+    kept_out = 501;
+    world_start();
+    struct program *a = program_start(0);
+    frames(3);
+    CHECK(!ready(a) && counts().connections == 0 && counts().programs == 0);
+    CHECK(ws_port_client_status(a->client) == WS_ERR_NOT_OWNER);
+    CHECK(ws_port_client_wake_time(a->client) != 0);
+    kept_out = 502;
+    until_ready(a); // it asked again by itself
+    kept_out = 501;
+    frames(3);
+    CHECK(ready(a) && ws_port_client_status(a->client) == WS_OK);
+    kept_out = 0;
+    world_stop();
+}
+
 // A server of another version says so once, and is not asked again.
 static void t_other_version(void)
 {
@@ -1563,7 +1590,7 @@ int main(void)
         t_server_dies,      t_client_dies,    t_hostile_connect, t_hostile_victim,
         t_hostile_messages, t_hostile_former, t_memory,          t_client,
         t_failures,         t_fuzz_server,    t_fuzz_client,     t_ends,
-        t_other_version,
+        t_other_version,    t_admitted,
     };
     const char *only = getenv("ONLY"); // a test's number, to look at it alone
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {

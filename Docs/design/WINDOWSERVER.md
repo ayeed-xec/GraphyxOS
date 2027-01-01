@@ -280,7 +280,9 @@ at 1 with a new key, and windows of the round before are then not given back.
   display's size takes, the memory they read included (ADR-595), so one that piles up glass cannot
   stop the picture for the others. Opaque windows cost at most the display, however many there are
   and however they lie (ADR-596).
-- The server limits how many surfaces a client has, not their bytes: 12288 of up to 2 GB each. The
+- Only root and the console's user may connect (ADR-661). One user's programs together have limits
+  too, for connections, windows, surfaces and lists, which are below those for all (ADR-659).
+- The server limits how many surfaces a program has, not their bytes: 12288 of up to 2 GB each. The
   host counts the bytes it maps for each program, over all its connections, and refuses
   the surface that goes past its limit (WS-20).
 - A keystroke goes to the active client alone. There are no event taps.
@@ -365,6 +367,15 @@ with the same benchmark, before the fix and after:
 | A commit of 1024 other surfaces beside those | 67 ms | 4 ms |
 | A commit that orders 1024 windows beside those | 33 ms | 3.4 ms |
 | The longest that an input waits, a frame of 32760 windows | 20 to 24 ms | 16 ms |
+
+Later the limit for all became 16384 windows (ADR-659), and the benchmark uses 16000 of four programs.
+On a shared machine in the cloud (x86_64, clang 21.1.6), where numbers are larger than above, the
+commit of new contents for one window, which was a copy of the whole scene before:
+
+| Case | Before | After |
+|---|---|---|
+| With no other windows | not measured | 0.00008 ms |
+| Beside 15360 windows of 15 other programs | 1.0 ms | 0.00009 ms |
 
 The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
 M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):
