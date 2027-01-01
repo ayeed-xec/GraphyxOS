@@ -976,6 +976,10 @@ if part kernel-x86_64; then
 step "iig: the headers it writes are the checked-in ones, byte for byte"
 bash Tools/iig/build.sh --out "$build_root/host/bin/iig" >/dev/null
 IIG="$build_root/host/bin/iig" FORGE="$FORGE" bash Tests/iig/golden.sh
+
+step "iig: it refuses what it cannot generate from, with a reason and no output"
+IIG="$build_root/host/bin/iig" FORGE="$FORGE" BUILD_DIR="$build_root/host/iig-refused" \
+    bash Tests/iig/refused.sh
 fi # part
 
 if part tree; then

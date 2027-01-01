@@ -9775,6 +9775,12 @@ stand-ins for the headers that are missing. The numbers are the same on both.
 - Without a notice and needed: `IOHIDElementContainer`, `IOHIDDeviceElementContainer` (the
   elements of a device and its reports), `IOHIDDebug.h`, `IOHIDWorkLoop` and
   `IOHIDPointingEventDevice.h`: eight files, 1,259 lines. They compile unchanged.
+- The five property lists of the bundles (`Info-IOHIDFamily`, `Info-IOHIDEventDriver`,
+  `Info-IOHIDEventDriverSafeBoot`, `Info-IOHIDUserClient` and `Info-IOHIDSystem`) have no
+  notice either and were read: they hold bundle names, versions and the personalities that
+  match drivers, and no words about their use. The same decision covers them. The gate of
+  ADR-620 reads source files and no property lists, in this tree as in every other, so they
+  have no line in `licence-notices.txt`.
 - `IOHIDEventService.cpp` names `IOHIDEventServiceFastPathUserClient` in one place. Its
   header is not in the release. The user client is left out by a patch.
 
@@ -9858,7 +9864,8 @@ change what a descriptor can do to the kernel by patch:
   them was read outside the report (patch 0018).
 - The resolution of a pointer is computed with 64 bits and never divided by zero. A physical
   range of 2^28 with the exponent 7 is zero in 32 bits, and on x86_64 the division stopped the
-  kernel (patch 0015).
+  kernel (patch 0015). The device and the driver of its events share one function for it, and no
+  step of that overflows for any ranges and exponent (patch 0030).
 - The selectors of an array are compared in one pass. Each was compared with every other, up to
   65,536 of them for one report, with the input lock held. One report of 16,000 selectors took
   10.5 s in QEMU and takes 8 ms now (patch 0016).
@@ -9870,6 +9877,8 @@ change what a descriptor can do to the kernel by patch:
   events (patch 0023). Each collection was compared with all before it: a device with 10,880
   collections took 103 s to make in QEMU. With the device's half alone its driver still kept a
   processor busy for 14 s; with both, device and driver are there after 1.6 s.
+  Without memory for the table of pairs the list is not left empty: every pair counts as new,
+  a pair can then be named twice, and the log says so.
 - A game pad without a button that the driver knows has an empty list and not none. 34 bytes
   stopped the kernel (patch 0027).
 
