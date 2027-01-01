@@ -188,3 +188,9 @@ that one sets and another inherits.
 Programs that need more than their signature gives say so in it. The launchd tests that count
 launchd's ports and memory carry `task_for_pid-allow`; the Objective-C suite, which starts its
 tests with dyld variables, is listed as user code (`forge image --add`).
+
+Programs built and signed elsewhere go into an image as they are with `forge image --keep`:
+each file keeps its bytes, its permission bits and its links, nothing is signed again, and the
+hash of each signature that matches its file is listed as user code. A program without a
+signature is named in the output and is not listed. `forge codesign --verify` and `--cdhash`
+read a signature over 4 KiB pages for either CPU, which is what the kernel accepts.

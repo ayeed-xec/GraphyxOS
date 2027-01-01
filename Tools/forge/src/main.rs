@@ -62,7 +62,7 @@ usage: forge hostinfo [-productName|-productVersion|-buildVersion]
 usage: forge parity --framework <name>|all [--check]
 usage: forge test [<name>...]
 usage: forge check-links [-t <target>] [<component>...]
-usage: forge image [-t <target>] [--add <directory>] <name>
+usage: forge image [-t <target>] [--add <directory> | --keep <directory>] <name>
 usage: forge vendors check | import <name> --tag <tag>
 usage: forge audit [license|size] [-t <target>]
 usage: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] [--runtime] [--library-validation] <mach-o>...
@@ -445,8 +445,10 @@ fn main() {
                 }
             }
             names = rest.cloned().collect();
-            let add = names.first().is_some_and(|name| name == "--add");
-            if names.len() != if add { 3 } else { 1 } {
+            let tree = names
+                .first()
+                .is_some_and(|name| name == "--add" || name == "--keep");
+            if names.len() != if tree { 3 } else { 1 } {
                 usage();
             }
             Cmd::Image
@@ -565,9 +567,15 @@ fn run(
         }
         Cmd::CheckLinks => links::check(tree, &manifests, target, names),
         Cmd::Image => {
-            // `<name>`, or `--add <directory> <name>`.
+            // `<name>`, or `--add <directory> <name>`, or `--keep <directory> <name>`.
             let name = names.last().map(String::as_str).unwrap_or("");
-            let add = (names.len() == 3).then(|| std::path::Path::new(&names[1]));
+            let extra = match names {
+                [switch, dir, _] if switch == "--keep" => {
+                    image::Extra::Keep(std::path::Path::new(dir))
+                }
+                [_, dir, _] => image::Extra::Add(std::path::Path::new(dir)),
+                _ => image::Extra::None,
+            };
             let spec = image::load(tree, name)?;
             let components = spec.components();
             build(tree, &manifests, &deps, target, &components, flags)?;
@@ -585,7 +593,7 @@ fn run(
                 target: table,
                 dir: &build_dir,
             };
-            image::make(tree, &built, name, &spec, add).map(|_| ())
+            image::make(tree, &built, name, &spec, extra).map(|_| ())
         }
         Cmd::Codesign => codesign::run(args),
         Cmd::Symbolicate => not_built("S34", "symbolicate"),

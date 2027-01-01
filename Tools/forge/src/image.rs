@@ -298,14 +298,26 @@ pub struct Built<'a> {
     pub dir: &'a Path,
 }
 
-/// Makes the image from what is built and, with `add`, from a directory of other
-/// files; returns its directory, which holds `root/`, `root.img` and `cdhashes`.
+/// A directory of files that forge did not build, for the image.
+#[derive(Clone, Copy)]
+pub enum Extra<'a> {
+    None,
+    /// Each Mach-O file is signed here and trusted as user code.
+    Add(&'a Path),
+    /// Each file goes in with the bytes it has: a signature it carries is the
+    /// one it runs under, and a file without one is named and not trusted.
+    Keep(&'a Path),
+}
+
+/// Makes the image from what is built and, with `extra`, from a directory of
+/// other files; returns its directory, which holds `root/`, `root.img`,
+/// `cdhashes` and `user-cdhashes`.
 pub fn make(
     tree: &Path,
     built: &Built,
     name: &str,
     spec: &Spec,
-    add: Option<&Path>,
+    extra: Extra,
 ) -> Result<PathBuf, String> {
     let Built {
         manifests,
@@ -416,10 +428,18 @@ pub fn make(
         std::os::unix::fs::symlink(to, below(&root, path))
             .map_err(|e| format!("error: link {path}: {e}"))?;
     }
-    let mut added = 0;
-    if let Some(from) = add {
-        added = add_tree(from, from, &root, &mut user_hashes)?;
-    }
+    let added = match extra {
+        Extra::None => 0,
+        Extra::Add(from) => add_tree(from, from, &root, &mut user_hashes)?,
+        Extra::Keep(from) => {
+            let mut unsigned = Vec::new();
+            let kept = keep_tree(from, from, &root, &mut user_hashes, &mut unsigned)?;
+            for line in &unsigned {
+                println!("image: {name}: not trusted: {line}");
+            }
+            kept
+        }
+    };
     let list = out.join("cdhashes");
     std::fs::write(&list, hashes).map_err(|e| format!("error: write {}: {e}", list.display()))?;
     let list = out.join("user-cdhashes");
@@ -521,6 +541,83 @@ fn add_tree(top: &Path, dir: &Path, root: &Path, hashes: &mut String) -> Result<
     Ok(count)
 }
 
+/// Copies what is below `dir`, a part of `top`, to the same place below `root`
+/// and changes nothing: programs that were built and signed elsewhere, which are
+/// to run as they were shipped. A file keeps its bytes and its permission bits,
+/// and a symbolic link stays one. The hash of a Mach-O file whose signature
+/// matches its pages goes to `hashes`, for code that is trusted without being
+/// part of the system (ADR-790); one with no signature, or with one that does
+/// not match, is named in `unsigned` with the reason. Returns how many Mach-O
+/// files there were. Nothing that is there already is written over.
+fn keep_tree(
+    top: &Path,
+    dir: &Path,
+    root: &Path,
+    hashes: &mut String,
+    unsigned: &mut Vec<String>,
+) -> Result<usize, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut count = 0;
+    let mut entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("error: E-IMAGE: read {}: {e}", dir.display()))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("error: E-IMAGE: read {}: {e}", dir.display()))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let from = entry.path();
+        let below_top = from.strip_prefix(top).expect("it is below top");
+        let path = format!("/{}", below_top.display());
+        let to = root.join(below_top);
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?;
+        if kind.is_dir() {
+            directory(root, &path)?;
+            count += keep_tree(top, &from, root, hashes, unsigned)?;
+            continue;
+        }
+        if to.symlink_metadata().is_ok() {
+            return Err(format!("error: E-IMAGE: {path} is taken"));
+        }
+        if kind.is_symlink() {
+            let target = std::fs::read_link(&from)
+                .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?;
+            std::os::unix::fs::symlink(&target, &to)
+                .map_err(|e| format!("error: link {path}: {e}"))?;
+            continue;
+        }
+        if !kind.is_file() {
+            return Err(format!(
+                "error: E-IMAGE: {} is not a file, a directory or a link",
+                from.display()
+            ));
+        }
+        let mode = entry
+            .metadata()
+            .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?
+            .permissions()
+            .mode()
+            & 0o777;
+        std::fs::copy(&from, &to)
+            .map_err(|e| format!("error: copy {} to {path}: {e}", from.display()))?;
+        set_mode(&to, mode)?;
+        if macho::loads(&to).is_err() {
+            continue;
+        }
+        count += 1;
+        match codesign::carried_cdhash(&to) {
+            Ok(Some(cdhash)) => {
+                if !hashes.contains(&cdhash) {
+                    hashes.push_str(&format!("{cdhash} {path}\n"));
+                }
+            }
+            Ok(None) => unsigned.push(format!("{path}: no signature")),
+            Err(why) => unsigned.push(format!("{path}: {why}")),
+        }
+    }
+    Ok(count)
+}
+
 /// Makes the directory and those above it, each with the mode 755 whatever the
 /// umask here is.
 fn directory(root: &Path, path: &str) -> Result<(), String> {
@@ -581,6 +678,53 @@ mod tests {
         assert_eq!(std::fs::read(root.join("a/b/list")).unwrap(), b"x\n");
         assert!(hashes.is_empty());
         assert!(add_tree(&top, &top, &root, &mut hashes).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_tree_keeps_bytes_modes_and_links() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("forge-keep-{}", std::process::id()));
+        let (top, root) = (dir.join("top"), dir.join("root"));
+        std::fs::create_dir_all(top.join("bin")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(top.join("bin/tool"), "#!/bin/sh\n").unwrap();
+        set_mode(&top.join("bin/tool"), 0o750).unwrap();
+        std::fs::write(top.join("bin/notes"), "x\n").unwrap();
+        set_mode(&top.join("bin/notes"), 0o600).unwrap();
+        std::os::unix::fs::symlink("tool", top.join("bin/alias")).unwrap();
+        // A Mach-O header with no load commands: a program with no signature.
+        let mut bare = vec![0u8; 64];
+        bare[..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+        bare[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
+        bare[12..16].copy_from_slice(&2u32.to_le_bytes());
+        std::fs::write(top.join("bin/bare"), &bare).unwrap();
+        set_mode(&top.join("bin/bare"), 0o755).unwrap();
+
+        let (mut hashes, mut unsigned) = (String::new(), Vec::new());
+        let kept = keep_tree(&top, &top, &root, &mut hashes, &mut unsigned);
+        let mode = |name: &str| {
+            std::fs::symlink_metadata(root.join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+        };
+        assert_eq!(
+            std::fs::read(root.join("bin/tool")).unwrap(),
+            b"#!/bin/sh\n"
+        );
+        assert_eq!(mode("bin/tool"), 0o750);
+        assert_eq!(mode("bin/notes"), 0o600);
+        assert_eq!(
+            std::fs::read_link(root.join("bin/alias")).unwrap(),
+            Path::new("tool")
+        );
+        assert_eq!(std::fs::read(root.join("bin/bare")).unwrap(), bare);
+        assert_eq!(kept, Ok(1));
+        assert_eq!(unsigned, ["/bin/bare: no signature"]);
+        assert!(hashes.is_empty());
+        assert!(keep_tree(&top, &top, &root, &mut hashes, &mut unsigned).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
