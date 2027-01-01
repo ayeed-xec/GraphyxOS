@@ -10403,6 +10403,10 @@ Bytes stay limited for a program (half of the memory) and not for a user. The me
 programs' own, and the kernel counts it for them; the server only maps it. A limit for a user would
 have to be more than one program may have, so it would be all of the memory, which says nothing.
 
+Numbers for windows are not limited for a user either, only for a program (ADR-403). They come back
+with the next server, which starts in time (ADR-658) and gives every window back. A user's share
+would not come back, so a long session with many programs would one day get no window any more.
+
 ### ADR-661 — Window server: the console's user may connect, and root
 
 **Accepted.** The name of the service is there for every process of the system, so the server has to
@@ -10413,6 +10417,10 @@ is how macOS says who is at the screen: login gives the device to the user, and 
 The user is the effective one of the CONNECT's audit token. It is asked at each connection, and who
 is refused hears WS_ERR_NOT_OWNER and asks again later, so a program that starts a little before the
 login is over gets in.
+
+Who is let in may ask for the place, level and owner of every window (LIST_WINDOWS, QUERY_WINDOW),
+as any program of the session may on macOS through CGWindowListCopyWindowInfo: screenshot tools and
+window managers need it. The answer has no title and no pixels.
 
 Alternatives. (a) Mode or owner of something in the file system: there is no file to open. (b) A
 domain of launchd for the session, so that only its processes find the name. That is right as well,
