@@ -7,6 +7,7 @@
 # SANITIZE_CC names the compiler; else the first that has the runtimes. None
 # is a failure, not a skip.
 
+: "${root:?}" "${dir:?}"
 cc=${SANITIZE_CC:-}
 if [ -z "$cc" ]; then
 	for candidate in clang gcc; do
@@ -23,7 +24,7 @@ if [ -z "$cc" ]; then
 	exit 1
 fi
 build=("$cc" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow -Wconversion
-	-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+	"-fsanitize=address,undefined" -fno-sanitize-recover=all -fno-omit-frame-pointer
 	-I "$root/Frameworks/CFNetwork/src")
 if ! printf '#ifndef __clang__\n#error\n#endif\n' | "$cc" -x c -E - >/dev/null 2>&1; then
 	build+=(-Wno-maybe-uninitialized)

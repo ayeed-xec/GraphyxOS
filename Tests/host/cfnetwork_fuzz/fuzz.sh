@@ -27,7 +27,7 @@ cc=${FUZZ_CC:-clang}
 read -r -a targets <<<"${FUZZ_TARGETS:-message request url}"
 
 flags=(-std=gnu11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
-	-fsanitize=address,undefined -fno-sanitize-recover=all -I"$source")
+	"-fsanitize=address,undefined" -fno-sanitize-recover=all -I"$source")
 reference="$root/Tests/host/cfnetwork_http1_diff"
 
 build() {
