@@ -634,7 +634,10 @@ int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
                        const struct xhci_endpoint_info *info)
 {
     struct xhci_slot *s = slot_of(c, slot);
-    if (s == NULL || s->closing || !idle(c) || index < 2 || index >= XHCI_ENDPOINTS ||
+    /* Bulk and interrupt only: there is no way here to queue what the other kinds need. */
+    const bool known = info->type == XHCI_EP_BULK_OUT || info->type == XHCI_EP_BULK_IN ||
+                       info->type == XHCI_EP_INTERRUPT_OUT || info->type == XHCI_EP_INTERRUPT_IN;
+    if (s == NULL || s->closing || !idle(c) || index < 2 || index >= XHCI_ENDPOINTS || !known ||
         s->endpoint[1] == NULL || s->endpoint[index] != NULL || info->max_packet == 0) {
         return -1;
     }

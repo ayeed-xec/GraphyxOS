@@ -137,6 +137,9 @@ static struct model {
     uint32_t command_code;  /* the code commands get, when not 0 */
     uint32_t ports;
     unsigned long commands, doorbells;
+    /* The data blocks of the last transfer that an interrupt endpoint answered. */
+    uint32_t blocks, block_length[8], block_after[8];
+    uint64_t block_bus[8];
 } m;
 
 static void post(uint32_t lo, uint32_t hi, uint32_t status, uint32_t control)
@@ -337,8 +340,15 @@ static void run_endpoint(uint32_t slot, uint32_t index)
             m.ep[slot][index].ready--;
             uint32_t report = m.sequence++, moved = 0;
             bool gave = false;
+            m.blocks = 0;
             while (trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_NORMAL) {
                 uint32_t length = trb->status & 0x1ffffu;
+                if (m.blocks < 8) {
+                    m.block_bus[m.blocks] = (uint64_t)trb->parameter_hi << 32 | trb->parameter_lo;
+                    m.block_length[m.blocks] = length;
+                    m.block_after[m.blocks] = trb->status >> 17 & 0x1fu;
+                }
+                m.blocks++;
                 uint8_t *data = mem((uint64_t)trb->parameter_hi << 32 | trb->parameter_lo, length);
                 CHECK((trb->control & XHCI_TRB_CHAIN) != 0 && (length == 0 || data != NULL));
                 if (!gave && data != NULL && length >= 4) {
@@ -827,6 +837,82 @@ static void test_interrupt(void)
     down();
 }
 
+/* A page of the test's own at this place among the pages, so that its address is known. */
+static uint64_t hold_page(unsigned i)
+{
+    CHECK(pages[i].memory == NULL);
+    pages[i].memory = aligned_alloc(XHCI_PAGE, XHCI_PAGE);
+    memset(pages[i].memory, 0, XHCI_PAGE);
+    pages[i].bus = 0x10000000ull + (uint64_t)i * XHCI_PAGE;
+    live_pages++;
+    held++;
+    return pages[i].bus;
+}
+
+static void release_page(unsigned i)
+{
+    free(pages[i].memory);
+    pages[i].memory = NULL;
+    live_pages--;
+    held--;
+}
+
+/* A piece that crosses 64 KiB of addresses goes in two blocks, and each block says how many
+   packets of the transfer come after it. Only bulk and interrupt endpoints open. */
+static void test_split(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    (void)hold_page(15);
+    const uint64_t edge = hold_page(16);
+    CHECK(edge % XHCI_MAX_TRB_BYTES == 0);
+    CHECK(up() && device(&slot));
+    /* 52 bytes in packets of 8: seven packets. */
+    struct xhci_range pieces[3] = {{edge - 20, 44}, {edge + 200, 0}, {edge + 100, 8}};
+    CHECK(xhci_transfer(&c, slot, 3, pieces, 3, (void *)(uintptr_t)39500));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    xhci_poll(&c);
+    CHECK(m.blocks == 3);
+    CHECK(m.block_bus[0] == edge - 20 && m.block_length[0] == 20 && m.block_after[0] == 5);
+    CHECK(m.block_bus[1] == edge && m.block_length[1] == 24 && m.block_after[1] == 2);
+    CHECK(m.block_bus[2] == edge + 100 && m.block_length[2] == 8 && m.block_after[2] == 0);
+    CHECK(ended[39500] == 1 && result_of[39500] == XHCI_DONE && bytes_of[39500] == 4);
+    /* A piece that ends at the edge is one block, and one that starts there too. */
+    struct xhci_range before = {edge - 8, 8}, after = {edge, 8};
+    CHECK(xhci_transfer(&c, slot, 3, &before, 1, (void *)(uintptr_t)39501));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    CHECK(m.blocks == 1 && m.block_bus[0] == edge - 8 && m.block_length[0] == 8);
+    CHECK(xhci_transfer(&c, slot, 3, &after, 1, (void *)(uintptr_t)39502));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    CHECK(m.blocks == 1 && m.block_bus[0] == edge && m.block_length[0] == 8);
+    xhci_poll(&c);
+    CHECK(ended[39501] == 1 && ended[39502] == 1);
+    /* More packets to come than the field can say is said as 31. */
+    struct xhci_range many[2] = {{edge - 8, 8}, {edge, 2048}};
+    CHECK(xhci_transfer(&c, slot, 3, many, 2, (void *)(uintptr_t)39503));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    xhci_poll(&c);
+    CHECK(m.blocks == 2 && m.block_after[0] == 31 && m.block_after[1] == 0);
+    CHECK(ended[39503] == 1);
+
+    static const uint8_t others[] = {0, 1, XHCI_EP_CONTROL, 5, 8, 255};
+    const unsigned long pages_before = live_pages, allocs_before = live_allocs;
+    for (unsigned i = 0; i < sizeof(others); i++) {
+        struct xhci_endpoint_info info = {others[i], 3, 0, 8};
+        CHECK(xhci_endpoint_open(&c, slot, 4, &info) == -1);
+    }
+    CHECK(live_pages == pages_before && live_allocs == allocs_before);
+    struct xhci_endpoint_info bulk = {XHCI_EP_BULK_OUT, 0, 0, 512};
+    CHECK(xhci_endpoint_open(&c, slot, 4, &bulk) == XHCI_CC_SUCCESS);
+    release_page(15);
+    release_page(16);
+    down();
+}
+
 /* Transfers under way end once when their endpoint, their slot or the controller goes. */
 static void test_endings(void)
 {
@@ -1125,6 +1211,7 @@ int main(void)
     test_ports();
     test_control();
     test_interrupt();
+    test_split();
     test_endings();
     test_commands();
     test_hostile_events();

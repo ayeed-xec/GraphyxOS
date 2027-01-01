@@ -9970,6 +9970,72 @@ second device or a program that opens the device would each need another one).
 `IOUSBHostPipe::io`) that a kext built for macOS 26 calls is not provided by this decision; the
 classes have the names but the family's own methods.
 
+### ADR-631 — USB: the xHCI controller core knows nothing of the kernel
+
+**Accepted (2027-01-01).** The driver for the controller is ours, from the public xHCI
+specification (revision 1.2) and nothing else (ADR-630). Its hardware half is one C file,
+`Kernel/Extensions/AppleUSBXHCI/src/xhci.c`, that includes no kernel header. It reaches the
+machine through eight calls that its owner gives it (`struct xhci_host`): read and write a
+register, wait, take and give back a page of memory with its bus address, take and give back
+plain memory, and the two answers, "a transfer is done" and "a port changed". In the kernel the
+owner is a subclass of `IOUSBControllerV3`; on the host it is the test. So the same code that
+runs in the kernel runs under the sanitizers against a controller that lies, before it first
+sees a machine (`Tests/host/xhci`).
+
+*What the core trusts.* The registers and the events are written by the controller, and a
+controller can be a broken or a hostile device on a bus that takes cards. The core reads from
+memory the controller can write only what it must: the events. Nothing else comes back from
+there: the addresses of the scratchpad pages, the rings and the contexts are kept in the core's
+own memory, so a controller that overwrites its copy changes nothing the core frees or follows.
+
+*Rings.* A ring that the core fills has up to four segments of one page, joined by Link blocks
+that hold bus addresses; only the last of them toggles the cycle. A block belongs to the
+controller from the moment its cycle bit is written, so that bit is written last, with a
+barrier before and after, and for a transfer of several blocks the first block's bit is written
+after all the others. The event ring is the controller's to fill: one segment, named by the
+Event Ring Segment Table, with no Link blocks, and every block in it is an event.
+
+*What a transfer is.* A transfer on a bulk or interrupt endpoint is a chain of Normal blocks
+and one Event Data block that carries a serial number of 64 bits. The controller answers with
+that number, and the core looks it up among at most 32 transfers that wait on the ring; a number
+that fits none is counted and dropped. A control transfer is matched by the address of its
+blocks, which must lie in the ring and on a block that was given out. The length that came back
+is never more than what was asked for. So no event, in any order or twice, makes the core free
+or complete something it did not start.
+
+*Commands.* One command at a time. The core waits for its answer through the owner's wait, five
+seconds; then it asks the controller to abort the command, and a controller that does not
+answer that either is stopped and called failed. Every call after that fails, every transfer
+that waited ends as lost, and the owner is told once.
+
+*A device that is pulled.* Closing an endpoint stops it, moves what waited to "aborted" and gives
+the ring back only after the controller has answered the stop, or has failed. A call from
+inside one of the two answers may start transfers; it may not close the endpoint or the slot it
+is being told about, and is refused if it tries.
+
+*Limits.* As many slots as the controller has, at most 255; 31 endpoints each; 32 waiting
+transfers on an endpoint. A block of data stays inside 64 KiB of addresses, so a piece that
+crosses such an edge goes in two blocks, and each block says how many packets of the transfer
+come after it. A transfer has at most 64 blocks and less than 16 MiB. Only bulk and interrupt
+endpoints open, beside the control endpoint of each device: a keyboard, a mouse and a hub need
+no other kind, and to open an isochronous endpoint is an error and not a guess.
+
+*Proof.* The host suite builds the core with clang and gcc-14, warnings as errors, with the
+address and undefined-behaviour sanitizers, for rings of one and of three segments. Its
+controller answers out of order, twice, with addresses outside the ring, with lengths that are
+too long, not at all, and with 1,024 port changes at once; every allocation fails in turn.
+Twenty-one changed copies of the core, each with one of these rules taken out, all fail the
+suite.
+
+*Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
+controller, interrupts and the work loop) comes with the step that first boots it.
+
+*Alternatives considered.* The core in C++ inside the driver class: it could not be built
+without xnu's headers, and the hostile controller would have had to be a QEMU device. A port of
+another system's driver: the ones with a licence we could take are written against their own
+kernel's bus layer, and the rules above (what is trusted, what an event may cause) are the part
+that matters and would have had to be checked line by line anyway.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.
