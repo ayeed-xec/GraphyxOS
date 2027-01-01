@@ -1123,6 +1123,11 @@ windows they open themselves, take no picture and ask for no permission.
   `flags` (`csops` with `CS_OPS_STATUS`), `mmap-rwx`, `mmap-jit`, `mprotect-x`, `write-text`
   (its own code made writable, written, made executable, run: the last line says how far it
   came), and for each `.end` how the copy ended. On arm64 the unsigned copy is started once.
+  For `adhoc` and `runtime` also `exception.*`, each for a bad access and a port the program
+  sets with `task_set_exception_ports` (`.set`: what the call answered, plain and with
+  `EXCEPTION_IDENTITY_PROTECTED`): `on-itself`, `other-holds` (set by the one that faults, the
+  receive right in its parent), `before-fork` (set by the parent, the child faults),
+  `before-exec` (set, then exec of the same copy, which faults): whether the message arrived.
 - Leaves: nothing in its work directory. A copy that macOS ends may leave a crash report in
   `~/Library/Logs/DiagnosticReports`; there are few such copies.
 - State: open

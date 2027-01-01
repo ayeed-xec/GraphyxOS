@@ -14,6 +14,8 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <mach/mach.h>
+#include <pthread.h>
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -168,6 +170,141 @@ static int answer_inserted(const char *check)
     return 0;
 }
 
+// ---- Exception ports ----
+
+#ifndef EXCEPTION_IDENTITY_PROTECTED
+#define EXCEPTION_IDENTITY_PROTECTED 4
+#endif
+
+static int fault(void)
+{
+    volatile char *nothing = NULL;
+
+    return *nothing;
+}
+
+static void *fault_thread(void *unused)
+{
+    (void)unused;
+    (void)fault();
+    return NULL;
+}
+
+// Sets the port for bad accesses on this task: first the plain behaviour, then
+// the one that hides the task's identity. The note says which the kernel took.
+static kern_return_t set_port(const char *check, mach_port_t port)
+{
+    char name[96];
+    kern_return_t plain = task_set_exception_ports(
+        mach_task_self(), EXC_MASK_BAD_ACCESS, port,
+        (exception_behavior_t)(EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES), THREAD_STATE_NONE);
+    kern_return_t hidden = plain;
+
+    if (plain != KERN_SUCCESS)
+        hidden = task_set_exception_ports(
+            mach_task_self(), EXC_MASK_BAD_ACCESS, port,
+            (exception_behavior_t)(EXCEPTION_IDENTITY_PROTECTED | MACH_EXCEPTION_CODES),
+            THREAD_STATE_NONE);
+    snprintf(name, sizeof(name), "%s.set", check);
+    probe_note(name, "plain=%d identity-protected=%d", plain, hidden);
+    return hidden;
+}
+
+static mach_port_t new_port(void)
+{
+    mach_port_t port = MACH_PORT_NULL;
+
+    must(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS &&
+             mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) ==
+                 KERN_SUCCESS,
+         "a port");
+    return port;
+}
+
+// Waits two seconds for an exception message. It is never answered: the one
+// that faulted is ended by whoever asked.
+static int arrives(mach_port_t port)
+{
+    struct {
+        mach_msg_header_t header;
+        char rest[2048];
+    } message;
+
+    return mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), port,
+                    2000, MACH_PORT_NULL) == KERN_SUCCESS;
+}
+
+static void note_child(const char *check, mach_port_t port, pid_t pid)
+{
+    int delivered = arrives(port);
+    int status = 0;
+
+    (void)kill(pid, SIGKILL);
+    must(waitpid(pid, &status, 0) == pid, "waitpid");
+    probe_note(check, "delivered=%d child-signal=%d", delivered, signal_of(status));
+}
+
+// The four ways a program comes to an exception port, each for a bad access:
+// set on itself; set by the one that faults with the receive right in another
+// process; set before fork and used by the child; set before exec.
+static int answer_exceptions(const char *check, const char *self)
+{
+    char name[96];
+    mach_port_t port = new_port();
+    mach_port_t given = MACH_PORT_NULL;
+    pthread_t thread;
+    pid_t pid;
+
+    // The parent's port reaches a child as its bootstrap port, which fork hands on.
+    must(task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, port) == KERN_SUCCESS,
+         "hand the port on");
+
+    snprintf(name, sizeof(name), "%s.other-holds", check);
+    pid = fork();
+    must(pid >= 0, "fork");
+    if (pid == 0) {
+        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) != KERN_SUCCESS ||
+            set_port(name, given) != KERN_SUCCESS)
+            _exit(3);
+        _exit(fault());
+    }
+    note_child(name, port, pid);
+
+    snprintf(name, sizeof(name), "%s.before-exec", check);
+    pid = fork();
+    must(pid >= 0, "fork");
+    if (pid == 0) {
+        char *argv[] = {(char *)self, "--answer", "fault", name, NULL};
+
+        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) != KERN_SUCCESS ||
+            set_port(name, given) != KERN_SUCCESS)
+            _exit(3);
+        execv(self, argv);
+        _exit(4);
+    }
+    note_child(name, port, pid);
+
+    snprintf(name, sizeof(name), "%s.before-fork", check);
+    if (set_port(name, port) == KERN_SUCCESS) {
+        pid = fork();
+        must(pid >= 0, "fork");
+        if (pid == 0)
+            _exit(fault());
+        note_child(name, port, pid);
+    }
+
+    // Last, since a message that arrives leaves the thread that faulted waiting.
+    // The port is set from the step before; without it the step is set anew.
+    snprintf(name, sizeof(name), "%s.on-itself", check);
+    if (set_port(name, port) == KERN_SUCCESS) {
+        signal(SIGSEGV, SIG_DFL);
+        signal(SIGBUS, SIG_DFL);
+        must(pthread_create(&thread, NULL, fault_thread, NULL) == 0, "a thread");
+        probe_note(name, "delivered=%d", arrives(port));
+    }
+    return 0;
+}
+
 static int answer(int argc, char **argv)
 {
     const char *what = argv[2];
@@ -192,6 +329,10 @@ static int answer(int argc, char **argv)
         return answer_open(check, more);
     if (strcmp(what, "inserted") == 0)
         return answer_inserted(check);
+    if (strcmp(what, "exceptions") == 0)
+        return answer_exceptions(check, argv[0]);
+    if (strcmp(what, "fault") == 0)
+        return fault();
     return 2;
 }
 
@@ -341,6 +482,13 @@ static void memory(const char *self)
     }
 }
 
+// R263: who receives the exception message of a program only its author signed.
+static void exceptions(void)
+{
+    ask("adhoc", "exceptions", "adhoc.exception", "");
+    ask("runtime", "exceptions", "runtime.exception", "");
+}
+
 // R264: entitlement keys.
 static void keys(const char *self)
 {
@@ -453,6 +601,7 @@ int main(int argc, char **argv)
     probe_note("arch", "%s", ARCH);
 
     memory(self);
+    exceptions();
     keys(self);
     loading();
     return 0;
