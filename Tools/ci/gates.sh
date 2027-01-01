@@ -145,6 +145,9 @@ Tests/boot/video.sh
 step "boot tests: a line the kernel cut on the console is read as one line"
 Tests/boot/serial-text-test.sh
 
+step "boot tests: a machine is stopped at the end of a line"
+Tests/boot/until-test.sh
+
 step "boot loader: ExitBootServices retries without boot services"
 Tests/boot/exit-boot.sh
 
