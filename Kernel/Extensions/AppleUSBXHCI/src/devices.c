@@ -5,7 +5,17 @@
 
 void xhci_devices_init(struct xhci_devices *d, struct xhci_controller *c)
 {
+    uint32_t found = 0;
+
     d->controller = c;
+    for (uint32_t port = 1; port <= c->max_ports; port++) {
+        found += xhci_port_protocol(c, port);
+    }
+    if (found == 0) {
+        /* It went while it was asked. The hubs keep the ports they have, to say so with. */
+        xhci_devices_forget(d);
+        return;
+    }
     d->roots[0] = d->roots[1] = 0;
     for (uint32_t port = 1; port <= c->max_ports; port++) {
         uint32_t major = xhci_port_protocol(c, port);

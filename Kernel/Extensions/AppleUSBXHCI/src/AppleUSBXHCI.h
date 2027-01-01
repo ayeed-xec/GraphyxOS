@@ -48,6 +48,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     virtual IOReturn UIMEnableAddressEndpoints(USBDeviceAddress address, bool enable) override;
     virtual IOReturn UIMEnableAllEndpoints(bool enable) override;
     virtual IOReturn EnableInterruptsFromController(bool enable) override;
+    virtual IOReturn EnableBusMastering(bool enable) override;
     virtual void PollInterrupts(IOUSBCompletionAction safeAction) override;
     virtual void UIMCheckForTimeouts(void) override;
     virtual UInt32 GetBandwidthAvailable(void) override;
@@ -206,6 +207,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     bool _ready;                      /* the controller was started */
     bool _entered;                    /* a call that may wait for the controller is at work */
     bool _delivering;
+    uint32_t _resting; /* threads that sleep in here */
     bool _portsChanged;
     struct xhci_controller _xhci;
     struct xhci_devices _devices;
@@ -233,6 +235,8 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     static void transferDone(void *context, void *cookie, enum xhci_result result, uint32_t done);
     static void portChanged(void *context, uint32_t port);
 
+    void rest(void *event);
+    bool isAnswering(void);
     void enter(void);
     void leave(void);
     struct xhci_host host(void);

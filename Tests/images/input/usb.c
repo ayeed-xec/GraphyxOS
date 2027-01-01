@@ -19,6 +19,7 @@
 enum { kKeyboardUse = 6, kMouseUse = 2 }; /* HID usage tables, generic desktop */
 enum { kAcknowledged = 8 };               /* events; smoke-usb.sh has the same number */
 enum { kWarm = 10 };                      /* plugs pulled before memory is counted */
+enum { kMore = 4 };                       /* times as many, before growth is called a leak */
 enum { kZones = 4096 };
 
 static uint32_t times[1 << 16];
@@ -179,7 +180,9 @@ static void remember(void)
     known = zones(used_before, zone_names);
 }
 
-static void compare(const char *what, uint32_t rounds)
+/* Each processor keeps some freed elements to itself, which looks like growth over a few rounds and
+   does not go on. So a caller that gets a number may do more rounds and ask again. */
+static uint32_t compare(const char *what, uint32_t rounds)
 {
     static uint64_t after[kZones];
     uint32_t leaks = 0;
@@ -199,7 +202,7 @@ static void compare(const char *what, uint32_t rounds)
             leaks++;
         }
     }
-    CHECK(leaks == 0);
+    return leaks;
 }
 
 /* The events of a device that stays, opened and closed. */
@@ -207,19 +210,27 @@ static void open_again(uint32_t use, uint32_t rounds)
 {
     struct device device;
 
-    for (uint32_t i = 0; i < kWarm + rounds && failures == 0; i++) {
-        if (i == kWarm)
-            remember();
-        if (open_use(&device, use))
+    uint32_t done = 0, leaks;
+
+    for (; done < kWarm && open_use(&device, use); done++)
+        close_use(&device);
+    remember();
+    done = 0;
+    do {
+        for (uint32_t i = 0; i < rounds && open_use(&device, use); i++, done++)
             close_use(&device);
-    }
-    compare("opened", rounds);
+        leaks = compare("opened", done);
+    } while (leaks != 0 && failures == 0 && done < kMore * rounds);
+    CHECK(leaks == 0);
 }
 
 /* The plug of the keyboard is pulled while it types, and put back. */
 static void pull_plugs(struct device *keyboard, uint32_t plugs)
 {
-    for (uint32_t i = 0; i < plugs && failures == 0; i++) {
+    const uint32_t most = plugs > kWarm ? kWarm + kMore * (plugs - kWarm) : plugs;
+    uint32_t until = plugs, leaks = 0;
+
+    for (uint32_t i = 0; i < until && failures == 0; i++) {
         uint8_t event[512];
         int tries = 1000;
 
@@ -244,10 +255,14 @@ static void pull_plugs(struct device *keyboard, uint32_t plugs)
         say("plugged in", i);
         for (uint32_t key = 0; key < kAcknowledged; key++)
             CHECK(read_key(keyboard, key));
+        if (i + 1 == until && until > kWarm) {
+            leaks = compare("plugged in", until - kWarm);
+            if (leaks != 0 && until < most)
+                until += plugs - kWarm;
+        }
     }
-    if (plugs > kWarm)
-        compare("plugged in", plugs - kWarm);
-    else if (plugs > 0)
+    CHECK(leaks == 0);
+    if (plugs > 0 && plugs <= kWarm)
         printf("usb: with %u plugs the memory was not counted\n", plugs);
 }
 

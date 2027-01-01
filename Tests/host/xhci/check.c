@@ -1706,6 +1706,12 @@ static void test_devices(void)
     devices.controller = &nobody;
     CHECK(xhci_devices_root_ports(&devices, high) == 4);
     CHECK(xhci_devices_root_port(&devices, super, 4) == 8);
+    /* It may also go while it is asked for its capabilities, which then end before the ports. */
+    nobody = c;
+    nobody.protocols = 0;
+    xhci_devices_init(&devices, &nobody);
+    CHECK(xhci_devices_root_ports(&devices, high) == 4);
+    CHECK(xhci_devices_root_port(&devices, super, 4) == 8);
     devices.controller = &c;
     m.gone = false;
 

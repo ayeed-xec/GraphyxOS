@@ -189,11 +189,20 @@ bool AppleUSBXHCI::init(OSDictionary *properties)
     return true;
 }
 
+/* Sleeps until `event`, and is counted: finalizeGated() lets nobody sleep on in here. */
+void AppleUSBXHCI::rest(void *event)
+{
+    _resting++;
+    _commandGate->commandSleep(event, THREAD_UNINT);
+    if (--_resting == 0)
+        _commandGate->commandWakeup(&_resting);
+}
+
 /* One call at a time may wait for the controller. The others wait for it here. */
 void AppleUSBXHCI::enter(void)
 {
     while (_entered)
-        _commandGate->commandSleep(&_entered, THREAD_UNINT);
+        rest(&_entered);
     _entered = true;
 }
 
@@ -309,6 +318,10 @@ IOReturn AppleUSBXHCI::finalizeGated(void)
         _interrupt->disable();
     takeDown();
     leaveSettled(0, 0);
+    /* The work loop may be among those who waited, and goes back into the source of the interrupt,
+       which is released next. Nobody can begin to wait for the controller: it is not ready. */
+    while (_resting != 0 && !isAnswering())
+        _commandGate->commandSleep(&_resting, THREAD_UNINT);
     return kIOReturnSuccess;
 }
 
@@ -417,6 +430,13 @@ IOReturn AppleUSBXHCI::EnableInterruptsFromController(bool enable)
     else
         _interrupt->disable();
     return kIOReturnSuccess;
+}
+
+/* The family switches it on before it starts the controller. It stays off until the controller has
+   had its reset and knows nothing of memory that it was given before (reachMemory). */
+IOReturn AppleUSBXHCI::EnableBusMastering(bool enable)
+{
+    return enable ? kIOReturnSuccess : super::EnableBusMastering(false);
 }
 
 /* A controller that failed is started anew, and its devices are found again. */
@@ -723,16 +743,18 @@ IOReturn AppleUSBXHCI::UIMDeleteEndpoint(short address, short endpoint, short di
         return UIMAbortEndpoint(address, endpoint, direction);
     enter();
     _endedAs = kIOReturnAborted;
-    uint32_t slot = xhci_devices_slot(&_devices, device);
+    uint32_t slot = xhci_devices_slot(&_devices, device), index = 0;
     if (slot != 0 && endpoint == 0) {
+        /* What hangs behind a hub goes with it, so this waits for the answers of all. */
         xhci_devices_remove(&_devices, device);
+        slot = 0;
     }
     else if (slot != 0) {
-        uint32_t index = xhci_endpoint_index((uint32_t)endpoint, direction == kUSBIn);
+        index = xhci_endpoint_index((uint32_t)endpoint, direction == kUSBIn);
         if (index != 0)
             (void)xhci_endpoint_close(&_xhci, slot, index);
     }
-    leaveSettled(0, 0);
+    leaveSettled(slot, index);
     return kIOReturnSuccess;
 }
 
@@ -975,9 +997,18 @@ void AppleUSBXHCI::startControl(void)
     }
 }
 
-/* Answers what has ended, in that order, and tells the hubs of their ports. */
+/*
+ * Answers what has ended, in that order, and tells the hubs of their ports. Only on the
+ * work loop: the family refuses a request that waits for its answer there, and only
+ * there, so an answer that asked for one on another thread would wait for itself.
+ */
 void AppleUSBXHCI::deliver(void)
 {
+    if (!_workLoop->onThread()) {
+        if (_answers)
+            _answers->interruptOccurred(NULL, NULL, 0);
+        return;
+    }
     /* An answer may end others, which comes here again: the first call goes on with them. */
     if (_delivering)
         return;
@@ -999,6 +1030,16 @@ void AppleUSBXHCI::deliver(void)
     _delivering = false;
 }
 
+/* Whether this thread is inside an answer. */
+bool AppleUSBXHCI::isAnswering(void)
+{
+    for (Answer *at = _answering; at; at = at->next) {
+        if (at->thread == current_thread())
+            return true;
+    }
+    return false;
+}
+
 /*
  * For who ended transfers and will take their memory away on return: answers the ones of
  * an endpoint that ended, or all of them for slot 0, and waits for those that another
@@ -1007,10 +1048,8 @@ void AppleUSBXHCI::deliver(void)
  */
 void AppleUSBXHCI::settle(uint32_t slot, uint32_t index)
 {
-    for (Answer *at = _answering; at; at = at->next) {
-        if (at->thread == current_thread())
-            return;
-    }
+    if (isAnswering())
+        return;
     for (;;) {
         Answer *other = _answering;
         Request *request = _ended.first;
@@ -1018,7 +1057,7 @@ void AppleUSBXHCI::settle(uint32_t slot, uint32_t index)
         while (other && slot != 0 && (other->slot != slot || other->index != index))
             other = other->next;
         if (other) {
-            _commandGate->commandSleep(&_answering, THREAD_UNINT);
+            rest(&_answering);
             continue;
         }
         while (request && slot != 0 && (request->slot != slot || request->index != index))

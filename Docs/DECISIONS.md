@@ -10120,13 +10120,17 @@ decides nothing that they can decide.
 - *One at a time.* Everything runs on the family's work loop. A call that waits for the
   controller gives the gate back while it waits, so the other calls that wait take turns.
 - *An answer never comes from inside the question.* A request that ends, for whatever reason, is
-  put on a list, and its completion is called later from the work loop. Drivers ask for the
-  next transfer inside a completion, and some hold a lock while they ask.
-- *Who aborts may forget.* A call that ends transfers returns after they were answered, also when
-  another thread is at it: the answer may go to a place on the caller's stack. Only a call from
+  put on a list, and its completion is called later, from the work loop and nowhere else: the
+  family refuses a request that waits for its answer there, which would otherwise wait for
+  itself. Drivers ask for the next transfer inside a completion, and some hold a lock while they
+  ask.
+- *Who aborts may forget.* A call that ends transfers answers those itself and returns after that,
+  also when another thread is at it: the answer may go to a place on the caller's stack. Only a call from
   inside an answer cannot wait for that, and what it ended is answered next.
 - *Both root hubs are made up* from the ports of each protocol, as the family wants them. They keep
   their ports when the controller is gone, to report every device as unplugged.
+- *The way to memory opens after the reset.* The family would open it before it starts the
+  controller; the driver leaves that out and does it once the controller has forgotten the past.
 
 *What stays out, and says so with `kIOReturnUnsupported`:* isochronous transfers (sound, video),
 streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
@@ -10152,16 +10156,18 @@ reason of ADR-624.
 
 *Proof.* `Tests/boot/smoke-usb.sh` types on a USB keyboard of QEMU and moves its mouse. A program
 reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
-to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is pulled
-while it types, and put back, 40 times, in a port of the controller and in one of a hub by turns. After the first ten, no zone of the kernel may grow with
-the plugs; the same is asked of opening and closing the events of a device that stays. One zone is
-left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for a mapping while its
-reserve is exactly full, with any program that maps a page a second time.
+to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is
+pulled while it types, and put back, 40 times, in a port of the controller and in one of a hub by
+turns. After the first ten, no zone of the kernel may grow with the plugs, and where one seems to,
+up to four times as many plugs decide whether it goes on: each processor keeps some freed elements
+to itself. The same is asked of opening and closing the events of a device that stays. One zone is
+left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for a mapping while
+its reserve is exactly full, with any program that maps a page a second time.
 
 *Time.* From the interrupt of the controller, which gives an event its time, to the program, half
-of 20,000 events took at most 0.7 ms on both architectures, and 99 of 100 at most 1.3 ms. Other
-runs took up to 0.9 and 1.8 ms. That is QEMU without hardware help on a shared server with four processors: it says that
-nothing waits, not how fast a Mac would be.
+of 20,000 events took 0.6 to 0.9 ms on both architectures, and 99 of 100 at most 1.1 to 1.8 ms in
+several runs. That is QEMU without hardware help on a shared server with four processors: it says
+that nothing waits, not how fast a Mac would be.
 
 *Alternatives considered.* A family of our own with the newer class names of macOS
 (`IOUSBHostFamily`): nothing of it is published but headers, and the HID drivers stand on the
