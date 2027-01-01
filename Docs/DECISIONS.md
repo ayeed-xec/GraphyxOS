@@ -9873,3 +9873,50 @@ the kernel's flags and the vector code off.
 *Alternatives considered.* Building forge in every bench job: a Rust toolchain on each runner for
 one line of text. The bench inside the booted system: the right end, and it needs a quiet machine
 that CI does not have; QEMU counts instructions, not time.
+
+### ADR-763 — Which other components are built for speed
+
+**Accepted (2027-01-01).**
+
+*The question.* With the level a setting (ADR-760), which components besides the crypto library
+should have `speed`. Candidates by reputation: the string routines of libplatform, the message
+path of libobjc, the collections of CoreFoundation, the APFS core, zlib, the compositor.
+
+*Decision.* A component changes level only with a measurement of its speed and size at both
+levels on x86_64 and arm64. `Tests/host/optimize_levels/run.sh` makes it, with forge's flags. By
+that rule (`Docs/design/BUILD-SETTINGS.md`, "The other candidates"): `libapfs` and
+`libapfs_static` get `speed` (random reads in 44% of the time, a second read of a compressed file
+in 20%, for 43 to 66 KiB). zlib and libplatform stay at `size`: the gain is one-sided or in three
+routines, and for libplatform the right work is vector routines, as Apple has. The compositor has
+no shipped target yet. objc4, CoreFoundation, libmalloc and libdispatch are not measured, because
+their benches need the booted system, and stay as they are.
+
+*Alternatives considered.* `speed` for everything: a quarter to three quarters more code
+everywhere for a gain that is measured in two places. The level by the name of the component
+("it is a hot library"): what this ADR is there to end.
+
+### ADR-764 — LTO, dead-stripping and order files are not switched on across the tree
+
+**Accepted (2027-01-01).**
+
+*The question.* What link-time optimisation, dead-stripping and an order file would give, and
+which to build now.
+
+*Measured* (`Docs/design/BUILD-SETTINGS.md`, on the crypto bench program). LTO: the same speed in
+the mean (-0.2%, single rows -9% to +15%), text 646 to 287 KiB. Dead-stripping alone: 246 KiB.
+Order file: 78 to 56 pages touched for one workload.
+
+*Decision.* None of the three becomes a default now.
+- LTO: no. It gives this code no speed, its size gain is dead-stripping's, and the linker of stage 1 is built
+  without libLTO (`Tools/toolchain/ld64/build.sh`), so it would first need that.
+  It comes back when a component shows a gain that nothing else gives.
+- Dead-stripping: stays a link flag in the manifest of the component that wants it, as Apple sets
+  `DEAD_CODE_STRIPPING` project by project. Turning it on for a program is a change with its own
+  boot test, and is listed as follow-up work for the kernel, dyld and the APFS tools.
+- Order files: forge has `order_files`; a component uses the order file its upstream project
+  ships (libdispatch does). An order file of our own needs a trace of the booted system and is
+  made when there is one.
+
+*Alternatives considered.* Turning all three on for the crypto library alone, as a trial: it is a
+static archive and a dylib whose exports keep every function, so none of the three changes what
+ships there.

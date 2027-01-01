@@ -18,9 +18,9 @@ sources = [
 
 # Built for speed, as the kext is (Kernel/kext.sh compiles these sources with
 # -O2): fsck_apfs reads a whole volume through this archive. With -Os random
-# reads took 2.2 times as long and a second read of a compressed file 4.6
-# times, for 1% more code on x86_64 and 5% on arm64 (ADR-763,
-# Docs/design/BUILD-SETTINGS.md).
+# reads took 2.3 times as long and a second read of a compressed file 5 times.
+# The code is 54% larger on x86_64 (66 KiB) and 37% on arm64 (43 KiB)
+# (ADR-763, Docs/design/BUILD-SETTINGS.md).
 optimize = "speed"
 
 deps.internal = []

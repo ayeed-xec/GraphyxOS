@@ -16,8 +16,8 @@ sources = [
 deps.internal = []
 
 # Built for speed, as xnu is, which this archive is linked into
-# (makedefs/MakeInc.def: -O2). With -Os AES-256-GCM ran at 36% of the speed and
-# P-256 at 52 to 60% (ADR-761, Docs/design/BUILD-SETTINGS.md).
+# (makedefs/MakeInc.def: -O2). With -Os the scalar AES the kernel runs had 59% of
+# the speed and P-256 50 to 63% (ADR-761, Docs/design/BUILD-SETTINGS.md).
 # Tests/host/libcc_kext_bench is compiled with what `forge flags` prints for this
 # component and for libcorecrypto; Tests/toolchain/shipped-flags holds the two
 # together, so a change here changes what the speed gate measures.
