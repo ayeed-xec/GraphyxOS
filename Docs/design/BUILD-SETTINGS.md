@@ -260,6 +260,27 @@ objects.
   which this machine cannot build. Not measured, so not changed. Apple's
   settings for libmalloc and objc4 are `-Os` with LTO.
 
+A limit of these numbers: forge compiles every Mach-O component with
+`-ffreestanding -fno-builtin`, user space too, so the compiler may not inline
+or fold a C library call. The candidates were measured with those flags,
+because that is what ships. If user space is built hosted later, zlib and the
+libplatform strings are to be measured again; the level of a component does
+not answer that question.
+
+### What changed in the build plan
+
+`forge build --ninja-only` for the whole tree, with forge before this work and
+after it, every compile edge compared by its flags and its level.
+
+| Target | Compile edges | Identical | Different |
+|---|---:|---:|---:|
+| x86_64 | 4055 | 3759 | 296 |
+| arm64 | 3948 | 3652 | 296 |
+
+The 296 are `libcc_kext` (125), `libcorecrypto` (125), `libapfs` (23) and
+`libapfs_static` (23): `-Os` became `-O2`, and on x86_64 the two crypto
+components also have `-falign-functions=64`. No other edge differs.
+
 ### LTO, dead-stripping, order file (ADR-764)
 
 One example each, on the crypto bench program (library and harness, ELF,
