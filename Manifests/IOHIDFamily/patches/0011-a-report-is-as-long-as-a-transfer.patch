@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a descriptor of a few bytes could ask for two thousand million bits, or for four
+#      thousand million fields of no bits, and an element was made for each.
+--- a/IOHIDSystem/IOHIDDescriptorParser/HIDProcessReportItem.c
++++ b/IOHIDSystem/IOHIDDescriptorParser/HIDProcessReportItem.c
+@@ -68,6 +68,9 @@
+ 
+ #include "HIDLib.h"
+ 
++// A length is 16 bits wide on every transport, and the report ID may come on top.
++#define kHIDMaxReportBits ((65535 + 1) * 8)
++
+ /*
+  *------------------------------------------------------------------------------
+  *
+@@ -194,8 +197,9 @@
+ 		return kHIDBufferTooSmallErr;
+ 	}
+ 	
+-	// Check if the result fits in an int
+-	if (totalBits > 0x7FFFFFFF) {
++	// An item of no bits may still ask for any number of fields. The count is signed.
++	if (totalBits > kHIDMaxReportBits ||
++	    (UInt32)ptReportItem->globals.reportCount > kHIDMaxReportBits) {
+ 		return kHIDBufferTooSmallErr;
+ 	}
+ 	
+@@ -206,21 +210,24 @@
+ 		case kHIDTagFeature:
+ 			ptReportItem->reportType = kHIDFeatureReport;
+             ptReportItem->startBit = ptReport->featureBitCount;
+-			if (os_add_overflow(ptReport->featureBitCount, iBits, &ptReport->featureBitCount)) {
++			if (os_add_overflow(ptReport->featureBitCount, iBits, &ptReport->featureBitCount) ||
++			    ptReport->featureBitCount > kHIDMaxReportBits) {
+ 				return kHIDBufferTooSmallErr;
+ 			}
+ 			break;
+ 		case kHIDTagOutput:
+ 			ptReportItem->reportType = kHIDOutputReport;
+             ptReportItem->startBit = ptReport->outputBitCount;
+-			if (os_add_overflow(ptReport->outputBitCount, iBits, &ptReport->outputBitCount)) {
++			if (os_add_overflow(ptReport->outputBitCount, iBits, &ptReport->outputBitCount) ||
++			    ptReport->outputBitCount > kHIDMaxReportBits) {
+ 				return kHIDBufferTooSmallErr;
+ 			}
+ 			break;
+ 		case kHIDTagInput:
+ 			ptReportItem->reportType = kHIDInputReport;
+             ptReportItem->startBit = ptReport->inputBitCount;
+-			if (os_add_overflow(ptReport->inputBitCount, iBits, &ptReport->inputBitCount)) {
++			if (os_add_overflow(ptReport->inputBitCount, iBits, &ptReport->inputBitCount) ||
++			    ptReport->inputBitCount > kHIDMaxReportBits) {
+ 				return kHIDBufferTooSmallErr;
+ 			}
+ 			break;

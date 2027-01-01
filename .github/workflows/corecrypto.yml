@@ -32,6 +32,7 @@ on:
       - "Tools/ci/check-libcorecrypto-link.sh"
       - "Tools/ci/libcorecrypto-symbols.txt"
       - "Tools/ci/xnu-corecrypto-symbols.txt"
+      - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
       - "Tools/ci/run-host-suites.sh"
@@ -86,6 +87,7 @@ on:
       - "Tools/ci/check-libcorecrypto-link.sh"
       - "Tools/ci/libcorecrypto-symbols.txt"
       - "Tools/ci/xnu-corecrypto-symbols.txt"
+      - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
       - "Tools/ci/run-host-suites.sh"
@@ -132,8 +134,11 @@ concurrency:
   group: corecrypto-${{ github.ref }}
   cancel-in-progress: true
 
+# actions: read is for Tools/ci/bench-baseline.sh, which asks whether the run of an
+# earlier commit was green.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   host:
@@ -163,9 +168,11 @@ jobs:
             # themselves, in the clang jobs. The kernel is built with clang alone.
             skip: >-
               libcc_kext_kernel_vectors
-              skylight_client skylight_composite skylight_hid skylight_joined
+              skylight_client skylight_composite skylight_displays skylight_hid
+              skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene
-              skylight_server skylight_shadow skylight_wire
+              skylight_server skylight_shadow skylight_swap skylight_transport
+              skylight_wire
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang
@@ -299,31 +306,23 @@ jobs:
           set -euo pipefail
           bash Tools/ci/check-corecrypto-contract.sh
 
-      - name: Benchmark against the parent commit
+      - name: Benchmark against the last accepted commit
         if: matrix.bench == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p .scratch/bench
-          # The commit to compare against: the first parent whose bench harness
-          # writes BENCH_JSON. A pull_request checkout is GitHub's merge ref
-          # (base + PR head), so there the PR head's parents are the ones read;
-          # on a push HEAD is the real commit, a merge included. One side of a
-          # merge can predate the harness and has no numbers to compare.
+          # The commit to compare against is the nearest one that was accepted:
+          # Tools/ci/bench-baseline.sh says which and why. A pull_request
+          # checkout is GitHub's merge ref (base + PR head), so there the PR
+          # head is the commit judged; on a push HEAD is the real commit, a
+          # merge included.
           head=HEAD
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             head=HEAD^2
           fi
-          parent=
-          for candidate in $(git rev-parse "$head^@"); do
-            if git grep -q BENCH_JSON "$candidate" -- Tests/host/libcc_kext_bench/run.sh; then
-              parent=$candidate
-              break
-            fi
-          done
-          if [ -z "$parent" ]; then
-            echo "error: no parent of $head has a bench harness that writes BENCH_JSON" >&2
-            exit 1
-          fi
+          parent=$(bash Tools/ci/bench-baseline.sh "$head" "origin/${GITHUB_BASE_REF:-main}")
           echo "comparing against $parent"
           mkdir -p .scratch/bench/parent-src
           # Only the trees the bench reads: a bare archive of the whole tree

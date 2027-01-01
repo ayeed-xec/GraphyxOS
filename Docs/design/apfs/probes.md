@@ -1087,7 +1087,13 @@ Repeated: once each. Confidence: high.
 - **A file whose Finder information has the invisible bit (0x4000 in the flags at byte 8) is
   shown with `UF_HIDDEN`**, though the inode's flags are 0. Seen with the image `plain-1` of
   `Tests/host/apfs_files`: of its eight names with Finder information, macOS added the flag to
-  the one with the bit. The macOS part of that suite now asks for this case by itself.
+  the one with the bit. The macOS part of that suite asks for the rest by itself, on the runner:
+  - Setting such information sets the flag, and it stays when the information is removed or
+    changed to one without the bit.
+  - `chflags nohidden` clears the bit as well. Information with nothing else in it is then gone
+    (ENOATTR).
+  - `chflags hidden` makes no Finder information.
+  Whether the flag is in the inode after the first of these was not looked at; ours puts it there.
 - A symlink's own attributes work with `XATTR_NOFOLLOW`, next to `com.apple.fs.symlink`
   (flags 0x6).
 - 200 attributes of 3000 bytes on one file were accepted.
@@ -1759,3 +1765,19 @@ for 8, a record of the pool queue for 8. That gives every row here and in B.7.
   exits 64. What those six need is open; ours refuses them with 69.
 - `newfs_apfs -A` on a container that is attached as a disk image fails with `unable to format volume
   inside /dev/disk6: Result too large` and 73.
+
+### Q.5 What macOS says to our kernel's volumes, and two of its rules
+
+`Tests/boot/apfswrite/macos.sh` in CI on **macOS 15.8.3**, run once. *high* for the verdicts,
+*medium* for the rules.
+
+- `fsck_apfs -n` exits 0 without a warning for the eight volumes that our kernel wrote: the root and
+  the data volume, x86_64 and arm64, after the first start and after the power cut. macOS mounts the
+  data volumes with the contents, holes, owners, flags, times and attributes that were written.
+- **The time of the last read** moves when it is older than that of the last write, for a file and a
+  folder. A file with a later one kept it, though it was from 2020 and the change time was new, and
+  so did one of 25 hours ago. A second read moved nothing. Two equal times were not tried; Apple's
+  reference says "older".
+- **Setting `com.apple.ResourceFork` or `com.apple.decmpfs` on a compressed file** succeeds and
+  decompresses it: the flag 0x20 is gone, the contents are the same, and the only attribute is then
+  the one that was set.

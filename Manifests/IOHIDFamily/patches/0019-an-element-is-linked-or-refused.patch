@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: without memory for a link, a device was made all the same. When the link to the handler of
+#      an array was missing, the first report never ended, with the input lock held.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -628,8 +628,15 @@
+             }
+ 
+             // Register this new element with this collection
+-            _colArrayReportHandlers->setObject(uniqueID, arrayReportHandler);
++            bool known = _colArrayReportHandlers->setObject(uniqueID, arrayReportHandler);
+             arrayReportHandler->release();
++
++            // The next child would make another handler, newer than itself, and the
++            // chain of report handlers would be a circle.
++            if ( !known )
++            {
++                return false;
++            }
+         }
+                 
+         // Now that we have the info from the child, revert
+@@ -641,10 +648,12 @@
+         child->_logicalMax         = child->_physicalMax = 1;
+ 
+         // Add the chile to the array list
+-        arrayReportHandler->_arrayItems->setObject(child);
++        if ( !arrayReportHandler->_arrayItems->setObject(child) )
++            return false;
+     }
+ 
+-    _childArray->setObject( child );
++    if ( !_childArray->setObject( child ) )
++        return false;
+     child->_parent = this;
+     
+     // RY: only override the child if you are not the root element

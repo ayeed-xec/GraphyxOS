@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: each selector of an array was compared with every other one. A device can have 65536 of
+#      them, and then a single report kept the input lock for seconds.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -128,6 +128,8 @@
+     _arrayItems = 0;
+     _duplicateElements = 0;
+     _oldArraySelectors = 0;
++    _arrayMarks = 0;
++    _arrayMarkCount = 0;
+     _usagePage = 0;
+     _usageMin = _usageMax = 0;
+     _usage = 0;
+@@ -545,6 +547,12 @@
+         _duplicateElements = 0;
+     }
+     
++    if (_arrayMarks)
++    {
++        IODeleteData(_arrayMarks, UInt8, _arrayMarkCount);
++        _arrayMarks = 0;
++    }
++    
+     if (_oldArraySelectors)
+     {
+         IODeleteData(_oldArraySelectors, UInt32, _reportCount);
+@@ -1657,6 +1665,24 @@
+     element->enqueueValue(element->_elementValue);
+ }
+ 
++enum { kArrayItemIsNew = 1, kArrayItemIsOld = 2 };
++
++// Mark the items that the new and the old selectors name; 0 takes the marks away.
++void IOHIDElementPrivate::markArrayItems(UInt8 newMark, UInt8 oldMark)
++{
++    for (UInt32 i = 0; i < _reportCount; i++)
++    {
++        IOHIDElementPrivate * element = _duplicateElements ? (IOHIDElementPrivate *)_duplicateElements->getObject(i) : this;
++        UInt32 newIndex = element ? GetArrayItemIndex(element->_elementValue->value[0]) : _arrayMarkCount;
++        UInt32 oldIndex = GetArrayItemIndex(_oldArraySelectors[i]);
++        
++        if (newIndex < _arrayMarkCount)
++            _arrayMarks[newIndex] = newMark ? _arrayMarks[newIndex] | newMark : 0;
++        if (oldIndex < _arrayMarkCount)
++            _arrayMarks[oldIndex] = oldMark ? _arrayMarks[oldIndex] | oldMark : 0;
++    }
++}
++
+ bool IOHIDElementPrivate::processArrayReport(	UInt8			reportID,
+                                         void *			reportData,
+                                         UInt32			reportBits,
+@@ -1697,51 +1723,38 @@
+         }
+     }
+                                     
+-    // Check the existing indexes against the originals
+-    for (iOldArray = 0; iOldArray < _reportCount; iOldArray ++)
++    // An item is marked when the old or the new report names it, so that each selector is
++    // looked at once and not compared with every other: there can be 65536 of them.
++    if (!_arrayMarks && _arrayItems->getCount())
+     {
+-        arraySel = _oldArraySelectors[iOldArray];
+-        
+-        found = false;
++        _arrayMarks = IONewZeroData(UInt8, _arrayItems->getCount());
++        if (!_arrayMarks)
++            return false;
++        _arrayMarkCount = _arrayItems->getCount();
++    }
+ 
+-        for (iNewArray = 0; iNewArray < _reportCount; iNewArray ++)
+-        {
+-            element = (_duplicateElements) ? (IOHIDElementPrivate *)_duplicateElements->getObject(iNewArray) : this;
+-            if (element && (arraySel == element->_elementValue->value[0]))
+-            {
+-                found = true;
+-                break;
+-            }
+-        }
+-        
+-        // The index is no longer present.  Set its value to 0.
+-        if (!found)
+-            setArrayElementValue(GetArrayItemIndex(arraySel), 0);
++    markArrayItems(kArrayItemIsNew, kArrayItemIsOld);
++    
++    // The index is no longer present.  Set its value to 0.
++    for (iOldArray = 0; iOldArray < _reportCount; iOldArray ++)
++    {
++        arraySel = GetArrayItemIndex(_oldArraySelectors[iOldArray]);
++        if (arraySel < _arrayMarkCount && !(_arrayMarks[arraySel] & kArrayItemIsNew))
++            setArrayElementValue(arraySel, 0);
+     }
+     
+-    // Now add new indexes to _oldArraySelectors
++    // This is a new index.  Set its value to 1.
+     for (iNewArray = 0; iNewArray < _reportCount; iNewArray ++)
+     {
+         if (!(element = (_duplicateElements) ? (IOHIDElementPrivate *)_duplicateElements->getObject(iNewArray) : this))
+             continue;
+             
+-        arraySel = element->_elementValue->value[0];
+-                
+-        found = false;
+-
+-        for (iOldArray = 0; iOldArray < _reportCount; iOldArray ++)
+-        {
+-            if (arraySel == _oldArraySelectors[iOldArray])
+-            {
+-                found = true;
+-                break;
+-            }
+-        }
+-        
+-        // This is a new index.  Set its value to 1.
+-        if (!found)
+-            setArrayElementValue(GetArrayItemIndex(arraySel), 1);
++        arraySel = GetArrayItemIndex(element->_elementValue->value[0]);
++        if (arraySel < _arrayMarkCount && !(_arrayMarks[arraySel] & kArrayItemIsOld))
++            setArrayElementValue(arraySel, 1);
+     }
++    
++    markArrayItems(0, 0);
+             
+     // save the new array to _oldArraySelectors for future reference
+     for (iOldArray = 0; iOldArray < _reportCount; iOldArray ++)
+--- a/IOHIDFamily/IOHIDElementPrivate.h
++++ b/IOHIDFamily/IOHIDElementPrivate.h
+@@ -86,6 +86,8 @@
+     OSArray                *_arrayItems;
+     OSArray                *_duplicateElements;
+     UInt32                 *_oldArraySelectors;
++    UInt8                  *_arrayMarks;
++    UInt32                 _arrayMarkCount;
+ 
+     IOHIDElementPrivateCalibrationData *_calibration;
+ 
+@@ -192,6 +194,8 @@
+                                UInt32 *        reportLength,
+                                IOHIDElementPrivate ** next );
+                                
++    void markArrayItems(UInt8 newMark, UInt8 oldMark);
++
+     virtual bool processArrayReport(UInt8         reportID,
+                                     void *               reportData,
+                                     UInt32               reportBits,

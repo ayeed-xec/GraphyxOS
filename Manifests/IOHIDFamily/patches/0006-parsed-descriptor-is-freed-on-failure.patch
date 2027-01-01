@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a descriptor that parses and then gives no element hierarchy left the parsed
+#      data allocated, once each time the device is connected.
+--- a/IOHIDFamily/IOHIDElementContainer.cpp
++++ b/IOHIDFamily/IOHIDElementContainer.cpp
+@@ -66,7 +66,7 @@
+                                  IOByteCount length)
+ {
+     OSStatus status = kIOReturnError;
+-    HIDPreparsedDataRef parseData;
++    HIDPreparsedDataRef parseData = NULL;
+     IOReturn ret = kIOReturnError;
+     bool result = false;
+     
+@@ -89,8 +89,6 @@
+     
+     getReportCountAndSizes(parseData);
+     
+-    HIDCloseReportDescriptor(parseData);
+-    
+     _flattenedElements = createFlattenedElements((IOHIDElement *)_elements->getObject(0));
+     __Require(_flattenedElements, exit);
+     
+@@ -100,6 +98,9 @@
+     result = true;
+     
+ exit:
++    if (parseData) {
++        HIDCloseReportDescriptor(parseData);
++    }
+     return result;
+ }
+ 

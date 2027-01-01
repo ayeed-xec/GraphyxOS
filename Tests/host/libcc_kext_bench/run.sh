@@ -24,6 +24,14 @@ while IFS= read -r line; do units+=("$line"); done < <(find "$root/Kernel/libcc_
 
 cc=(clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion
 	-I"$library/include" -I"$library/src/cpu" -O2)
+# On x86_64 every function starts on a cache line. Where the linker puts a
+# function is not what a commit decides, and the bench must not answer to it:
+# with the compiler's 16 bytes the same objects, linked in another order, ran up
+# to 7% apart in single rows, which Tools/ci/bench-compare.sh takes for a
+# slowdown (Docs/design/LIBCC_KEXT-PROGRESS.md, "Placement").
+case $(uname -m) in
+x86_64 | amd64) cc+=(-falign-functions=64) ;;
+esac
 mkdir -p "$dir/objects"
 # shellcheck disable=SC2016 # the inner shell expands these
 printf '%s\0' "${units[@]}" |

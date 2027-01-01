@@ -71,8 +71,12 @@ std::string attrValue(const std::string &a, const std::string &key) {
 
 // The annotation string of an AnnotateAttr is its spelling. Its extent is not
 // usable: an attribute that came from a macro expands to the rest of the file.
+// The keyword is matched in lower case; the name in TYPE(C::M) keeps its own,
+// since the generated code spells it.
 std::string annotation(CXCursor attr) {
-	return lower(take(clang_getCursorSpelling(attr)));
+	std::string a = take(clang_getCursorSpelling(attr));
+	const std::size_t value = std::min(a.find_first_of("(="), a.size());
+	return lower(a.substr(0, value)) + a.substr(value);
 }
 
 std::vector<std::string> annotationsOf(CXCursor cursor, CXTranslationUnit tu) {
@@ -939,6 +943,59 @@ void inheritOverrides(Unit &unit, const std::string &dir, const std::vector<std:
 	}
 }
 
+// Whether the class has a method of this name that is a message, here or in an
+// included input. Only those get the _ID a TYPE() is written as.
+bool hasMessage(CXTranslationUnit tu, const std::string &className, const std::string &name) {
+	struct Search {
+		CXTranslationUnit tu;
+		const std::string &className;
+		const std::string &name;
+		bool found;
+	} search = { tu, className, name, false };
+	clang_visitChildren(
+	    clang_getTranslationUnitCursor(tu),
+	    [](CXCursor cursor, CXCursor parent, CXClientData data) {
+		    auto *s = static_cast<Search *>(data);
+		    CXCursorKind kind = clang_getCursorKind(cursor);
+		    if (kind == CXCursor_ClassDecl || kind == CXCursor_StructDecl) {
+			    // What EXTENDS() a class adds its methods to it.
+			    std::string of = take(clang_getCursorSpelling(cursor));
+			    for (const std::string &a : annotationsOf(cursor, s->tu)) {
+				    std::string extended = attrValue(a, "extends");
+				    of = extended.empty() ? of : extended;
+			    }
+			    return of == s->className ? CXChildVisit_Recurse : CXChildVisit_Continue;
+		    }
+		    if (kind != CXCursor_CXXMethod || clang_getCursorKind(parent) == CXCursor_TranslationUnit ||
+		        take(clang_getCursorSpelling(cursor)) != s->name) {
+			    return CXChildVisit_Continue;
+		    }
+		    std::vector<std::string> annots = annotationsOf(cursor, s->tu);
+		    s->found = std::find(annots.begin(), annots.end(), "localonly") == annots.end();
+		    return s->found ? CXChildVisit_Break : CXChildVisit_Continue;
+	    },
+	    &search);
+	return search.found;
+}
+
+// A TYPE() that names nothing would give a message id no class answers.
+std::string unknownTarget(CXTranslationUnit tu, const Unit &unit) {
+	for (const Class &c : unit.classes) {
+		for (const Method &m : c.methods) {
+			if (m.typeTarget.empty()) {
+				continue;
+			}
+			size_t sep = m.typeTarget.find("::");
+			bool local = sep == std::string::npos;
+			if (!hasMessage(tu, local ? c.name : m.typeTarget.substr(0, sep),
+			        local ? m.typeTarget : m.typeTarget.substr(sep + 2))) {
+				return c.name + "::" + m.name + ": TYPE(" + m.typeTarget + ") names no message";
+			}
+		}
+	}
+	return "";
+}
+
 }  // namespace
 
 bool parse(const std::string &path, const std::string &framework,
@@ -1028,6 +1085,13 @@ bool parse(const std::string &path, const std::string &framework,
 
 	if (ctx.failed) {
 		error = ctx.error;
+		clang_disposeTranslationUnit(tu);
+		clang_disposeIndex(index);
+		return false;
+	}
+
+	error = unknownTarget(tu, unit);
+	if (!error.empty()) {
 		clang_disposeTranslationUnit(tu);
 		clang_disposeIndex(index);
 		return false;
