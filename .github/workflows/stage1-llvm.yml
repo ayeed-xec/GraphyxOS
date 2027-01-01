@@ -45,7 +45,13 @@ on:
       - '.github/actions/ci-image/**'
       - '.github/workflows/stage1-llvm.yml'
   # A pull request reads only the caches of its own ref and of its base, so an
-  # entry for an LLVM input it changes has to be built here, in its scope.
+  # entry for an LLVM input it changes has to be built here, in its scope. That
+  # holds for the pull requests whose own ci run does the work (ADR-870): from a
+  # fork, or from a branch that no push triggers. For a branch of this
+  # repository that a push triggers, ci runs for the push and reads the entry
+  # this workflow's push run saves in the branch's scope; a second build of
+  # hours in the pull request's scope would be read by nobody, so the bootstrap
+  # job, and the verify job with it, is skipped there.
   pull_request:
     branches: [main]
     paths:
@@ -71,6 +77,10 @@ concurrency:
 jobs:
   bootstrap:
     name: forge bootstrap llvm
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name != github.repository ||
+      !(github.head_ref == 'main' || startsWith(github.head_ref, 'wp/'))
     runs-on: ubuntu-latest
     timeout-minutes: 350
     outputs:
