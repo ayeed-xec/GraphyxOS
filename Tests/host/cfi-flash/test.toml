@@ -5,4 +5,4 @@
 name = "cfi-flash"
 kind = "script"
 run = "bash run.sh"
-expect = "cfi-flash: 56 passed, 0 failed"
+expect = "cfi-flash: 59 passed, 0 failed"
