@@ -1603,6 +1603,66 @@ static void test_map_repeats(const char *path)
     fclose(base_dev.f);
 }
 
+static size_t g_asked;
+
+static void *counting_alloc(size_t n)
+{
+    g_asked += n;
+    return malloc(n);
+}
+
+/*
+ * A superblock counts far more blocks than the device has. What a writer keeps in memory for the
+ * space manager grows with that count, so it asks the device for the last of them first, and
+ * makes no room for the rest when the device has no such block.
+ */
+static void test_count_beyond_device(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    uint8_t sb[4096];
+    const size_t count_at = offsetof(struct apfs_nx_superblock, nx_block_count);
+    int rc;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    CHECK(fseek(base_dev.f, 0, SEEK_END) == 0);
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = counting_alloc;
+    host.free = mem_free;
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(nx.block_count == base_dev.blocks);
+    CHECK(log_read(&ld, nx.sb_paddr, 1, sb) == 0);
+    apfs_put_le64(sb + count_at, (uint64_t)1 << 37);
+    apfs_put_le64(sb, apfs_fletcher64(sb, 4096));
+    CHECK(log_write(&ld, nx.sb_paddr, 1, sb) == 0);
+    g_asked = 0;
+    rc = apfs_writer_open(&host, &w);
+    CHECK(rc == APFS_ERR_IO && w == NULL);
+    CHECK(g_asked < ((size_t)16 << 20));
+    if (w != NULL)
+        apfs_writer_close(w);
+    free(ld.ev);
+    fclose(base_dev.f);
+}
+
 static void test_reorder_cuts(const char *path)
 {
     uint64_t oid2 = 0;
@@ -2271,6 +2331,7 @@ int main(int argc, char **argv)
         test_barrier2_fails(argv[1]);
         test_first_write_fails(argv[1]);
         test_map_repeats(argv[1]);
+        test_count_beyond_device(argv[1]);
         test_reorder_cuts(argv[1]);
     }
 

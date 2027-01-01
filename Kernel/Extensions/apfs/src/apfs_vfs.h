@@ -62,6 +62,7 @@ struct apfs_mounted {
     vnode_t device;
     dev_t dev;
     uint32_t device_block; /* the size the device counts in */
+    uint64_t device_bytes;
     uint32_t block_size;
     uint64_t block_count;
     uint64_t fs_oid;

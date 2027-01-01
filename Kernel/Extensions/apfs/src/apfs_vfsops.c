@@ -150,7 +150,13 @@ static int volume_open(struct apfs_mounted *m, bool writing)
         newest = nx->xid;
         m->block_size = nx->block_size;
         m->block_count = nx->block_count;
-        if (m->fs_oid == 0)
+        /* Before anything that grows with the count. */
+        if (m->block_count > m->device_bytes / m->block_size) {
+            printf("apfs: the container has %llu blocks and its device ends before them\n",
+                   m->block_count);
+            rc = APFS_ERR_IO;
+        }
+        if (rc == APFS_ERR_OK && m->fs_oid == 0)
             rc = volume_choose(m, nx, &m->fs_oid);
         if (rc == APFS_ERR_OK)
             rc = writing ? open_writing(m, 0) : open_reading(m, nx, 0);
@@ -217,7 +223,7 @@ static int volume_close(struct apfs_mounted *m)
     return rc;
 }
 
-static int device_measure(struct apfs_mounted *m, uint64_t *bytes, vfs_context_t context)
+static int device_measure(struct apfs_mounted *m, vfs_context_t context)
 {
     uint32_t size = 0;
     uint64_t count = 0;
@@ -231,7 +237,7 @@ static int device_measure(struct apfs_mounted *m, uint64_t *bytes, vfs_context_t
     if (size < DEV_BSIZE || size > 4096 || !powerof2(size) || count > UINT64_MAX / size)
         return ENXIO;
     m->device_block = size;
-    *bytes = count * size;
+    m->device_bytes = count * size;
     return 0;
 }
 
@@ -367,8 +373,8 @@ static int apfs_vfs_mount(mount_t mp, vnode_t device, user_addr_t data, vfs_cont
     struct apfs_file_info root;
     struct apfs_mounted *m;
     struct timeval now;
-    uint64_t bytes = 0;
     int error;
+    int rc;
 
     (void)data;
     if (vfs_isupdate(mp)) {
@@ -385,10 +391,9 @@ static int apfs_vfs_mount(mount_t mp, vnode_t device, user_addr_t data, vfs_cont
     m = mounted_new(mp, device);
     error = apfs_nodes_init(m);
     if (error == 0)
-        error = device_measure(m, &bytes, context);
+        error = device_measure(m, context);
     if (error == 0) {
-        const int rc = volume_open(m, writing);
-
+        rc = volume_open(m, writing);
         if (rc != APFS_ERR_OK) {
             if (rc == APFS_ERR_UNSUPPORTED && writing)
                 printf("apfs: the volume has something that is not written here yet; it can be "
@@ -404,18 +409,10 @@ static int apfs_vfs_mount(mount_t mp, vnode_t device, user_addr_t data, vfs_cont
     }
 
     lck_mtx_lock(m->core_lock);
-    if (m->block_count > bytes / m->block_size) {
-        printf("apfs: the container has %llu blocks and its device ends before them\n",
-               m->block_count);
-        error = EIO;
-    }
-    else {
-        const int rc = apfs_volume_stat(&m->volume, APFS_ROOT_INODE, &root);
-
-        error = apfs_errno(rc == APFS_ERR_OK && !S_ISDIR(root.mode) ? APFS_ERR_CORRUPT : rc);
-        if (error != 0)
-            printf("apfs: %s: damaged volume (%d)\n", m->volume.info.name, rc);
-    }
+    rc = apfs_volume_stat(&m->volume, APFS_ROOT_INODE, &root);
+    error = apfs_errno(rc == APFS_ERR_OK && !S_ISDIR(root.mode) ? APFS_ERR_CORRUPT : rc);
+    if (error != 0)
+        printf("apfs: %s: damaged volume (%d)\n", m->volume.info.name, rc);
     lck_mtx_unlock(m->core_lock);
     if (error == 0 && writing) {
         error = apfs_worker_start(m);

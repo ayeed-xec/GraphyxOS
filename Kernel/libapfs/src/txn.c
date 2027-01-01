@@ -359,6 +359,20 @@ static int check_reaper(const struct apfs_writer *w)
     return busy ? APFS_ERR_UNSUPPORTED : APFS_ERR_OK;
 }
 
+/* The device has the last block the container counts. What the space manager keeps in memory
+   grows with that count, so it is the device that vouches for it, before room is made. */
+static int check_last_block(const struct apfs_writer *w)
+{
+    uint8_t *buf = w->host->alloc(w->bs);
+    int rc;
+
+    if (buf == NULL)
+        return APFS_ERR_NOMEM;
+    rc = host_read(w->host, w->nx.block_count - 1u, 1, buf);
+    w->host->free(buf, w->bs);
+    return rc;
+}
+
 static int load_spaceman(struct apfs_writer *w)
 {
     const struct cp_entry *e = cp_find(&w->objs, APFS_OID_SPACEMAN);
@@ -517,6 +531,8 @@ static int writer_load(struct apfs_writer *w, uint64_t before)
         rc = data_ring_room(w);
     if (rc == APFS_ERR_OK)
         rc = check_reaper(w);
+    if (rc == APFS_ERR_OK)
+        rc = check_last_block(w);
     if (rc == APFS_ERR_OK)
         rc = load_spaceman(w);
     if (rc == APFS_ERR_OK)

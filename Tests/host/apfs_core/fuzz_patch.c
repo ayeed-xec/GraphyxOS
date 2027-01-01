@@ -7,7 +7,7 @@
  * and contents. Then a writer opens the container, changes it, commits
  * and opens it again. Then the volume is opened for writing and its files are changed. Whatever the
  * patches say, nothing may crash, hang or leak, and a container that takes a commit has to open
- * afterwards.
+ * afterwards, and the library holds no more memory than a few times the image.
  *
  * A patch is 8 bytes: object (2), offset (2), length less one (1, up to 4 values), 3 bytes used
  * as the value, repeated.
@@ -26,8 +26,17 @@
 #define PATCHES 32u
 #define LEAVES 4096
 
+#define ROOM 4u /* the memory the library may hold, in images */
+
 int LLVMFuzzerInitialize(int *argc, char ***argv);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+/* Inputs that found something once; every run begins with them. */
+static const uint8_t g_known[][16] = {
+    /* on aged.raw: a block count in the superblock far beyond the image */
+    {0x11, 0x99, 0x9a, 0x00, 0x2e, 0x0d, 0x0d, 0x0d, 0x01, 0x38, 0x20, 0x00, 0x05, 0x26, 0x12,
+     0x00},
+};
 
 static uint8_t *g_base;
 static uint64_t g_blocks;
@@ -40,6 +49,8 @@ static uint32_t *g_changed;
 static uint32_t g_ncopies;
 static uint32_t g_copies_cap;
 static long g_live;
+static size_t g_held; /* the bytes the library holds */
+static size_t g_room;
 
 static uint8_t *change(uint64_t block)
 {
@@ -92,18 +103,29 @@ static int patched_barrier(void *dev)
     return 0;
 }
 
+/* No count in the image is a reason to hold more memory than a few times the image itself. */
 static void *heap_alloc(size_t n)
 {
-    void *p = malloc(n);
+    void *p;
 
-    g_live += p != NULL;
+    if (n > g_room - g_held) {
+        fprintf(stderr, "fuzz_patch: %zu bytes asked for while %zu are held\n", n, g_held);
+        abort();
+    }
+    p = malloc(n);
+    if (p != NULL) {
+        g_live++;
+        g_held += n;
+    }
     return p;
 }
 
 static void heap_free(void *p, size_t n)
 {
-    (void)n;
-    g_live -= p != NULL;
+    if (p != NULL) {
+        g_live--;
+        g_held -= n;
+    }
     free(p);
 }
 
@@ -394,6 +416,9 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     }
     if (g_nobjects == 0)
         exit(2);
+    g_room = (size_t)g_blocks * BLOCK * ROOM;
+    for (i = 0; i < sizeof(g_known) / sizeof(g_known[0]); i++)
+        LLVMFuzzerTestOneInput(g_known[i], sizeof(g_known[i]));
     return 0;
 }
 
