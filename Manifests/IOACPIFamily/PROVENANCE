@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOACPIFamily.git
+* Tag: IOACPIFamily-8
+* Commit: cc036fa50c532d2ef738cf2a9c13f3ff00fb5b1f
+* Upstream URL: https://github.com/apple-oss-distributions/IOACPIFamily
+* Files vendored: two headers, IOACPIPlatformDevice.h and IOACPITypes.h, into
+  Kernel/Extensions/IOACPIFamily. Left out: the sources of the family, its projects and its
+  other headers; nothing here builds them (ADR-632)
+* License: APSL-1.1 (the notice of both files; the project has no licence file; ADR-22
+  accepts it)
+* Local patches: none
+* Built from it: nothing. IOUSBFamily includes <IOKit/acpi/IOACPIPlatformDevice.h> to ask
+  the firmware which ports are inside the machine (Kernel/families.sh)

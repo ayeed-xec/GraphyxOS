@@ -126,6 +126,7 @@ graphyx/
 │       │                         IOHIDFamily-support, two header names it uses, ours
 │       ├── IOHIDEventHeaders/    four headers of an older release of it
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
+│       ├── IOACPIFamily/         Apple's, APSL, pinned: two headers the USB family includes (ADR-632)
 │       ├── AppleUSBXHCI/         xHCI USB controllers, ours, from the specification (ADR-631)
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
