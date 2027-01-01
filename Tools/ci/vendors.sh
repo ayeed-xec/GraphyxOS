@@ -144,7 +144,7 @@ vendors_read() {
 		# escape this reader does not decode, so it is refused.
 		[[ $raw != *\\* ]] || vendors_die "$file:$lineno: an escape this reader cannot decode: $line"
 		case $key in
-		name | path | upstream | tag | commit | tree | license | patches | provenance | fetch | prune | subdirs) ;;
+		name | path | upstream | tag | commit | tree | license | patches | provenance | fetch | prune | subdirs | unused) ;;
 		*) vendors_die "$file:$lineno: unknown key $key" ;;
 		esac
 		case $key in
@@ -156,18 +156,22 @@ vendors_read() {
 			esac
 			continue
 			;;
-		prune | subdirs)
+		prune | subdirs | unused)
 			[[ $raw == \[* ]] || vendors_die "$file:$lineno: $key is an array of strings"
-			[ "$key" = prune ] || continue
+			[ "$key" != subdirs ] || continue
 			list=${raw:1:${#raw}-2}
 			while [[ $list =~ ^[[:space:]]*\"([^\"]*)\"[[:space:]]*(,|$)(.*)$ ]]; do
 				item=${BASH_REMATCH[1]}
 				list=${BASH_REMATCH[3]}
-				[ -n "$item" ] || vendors_die "$file:$lineno: empty prune path"
-				validate_rel "$item" "$file:$lineno: prune path"
-				prunes+="$item"$'\n'
+				[ -n "$item" ] || vendors_die "$file:$lineno: empty $key path"
+				validate_rel "$item" "$file:$lineno: $key path"
+				if [ "$key" = prune ]; then
+					prunes+="$item"$'\n'
+				elif [[ $item == */* ]]; then
+					vendors_die "$file:$lineno: unused '$item' is not the name of one folder"
+				fi
 			done
-			[[ $list =~ ^[[:space:]]*$ ]] || vendors_die "$file:$lineno: cannot read the prune list: $raw"
+			[[ $list =~ ^[[:space:]]*$ ]] || vendors_die "$file:$lineno: cannot read the $key list: $raw"
 			continue
 			;;
 		esac

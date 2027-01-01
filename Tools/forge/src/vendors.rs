@@ -33,6 +33,8 @@ pub struct Vendor {
     #[serde(default)]
     prune: Vec<String>,
     #[serde(default)]
+    unused: Vec<String>,
+    #[serde(default)]
     fetch: bool,
 }
 
@@ -63,6 +65,7 @@ pub fn check(tree_root: &Path) -> Result<(), String> {
         // A fetched tree's pruned paths must stay out of its download in
         // build/vendor as much as a committed tree's out of git (ADR-37).
         failures.extend(prune_failures(tree_root, v));
+        failures.extend(unused_failures(tree_root, v));
         if v.fetch {
             continue;
         }
@@ -363,6 +366,8 @@ pub struct Pin {
     pub path: String,
     pub tree: String,
     pub patches: String,
+    /// Folders at the top of the tree that no build copy gets.
+    pub unused: Vec<String>,
 }
 
 /// The committed pin whose tree holds the tree-relative path `rel`, if any.
@@ -382,6 +387,7 @@ pub fn pin_for(tree_root: &Path, rel: &str) -> Result<Option<Pin>, String> {
             path: v.path,
             tree: v.tree,
             patches: v.patches,
+            unused: v.unused,
         }))
 }
 
@@ -415,6 +421,32 @@ fn prune_failures(tree_root: &Path, v: &Vendor) -> Vec<String> {
         }
     }
     failures
+}
+
+/// Whether `name`, as it stands, is that of a folder right under `tree`.
+pub fn is_folder_at_the_top(tree: &Path, name: &str) -> bool {
+    !matches!(name, "" | "." | "..") && !name.contains('/') && tree.join(name).is_dir()
+}
+
+/// A name in `unused` is a folder right under the entry's `path`; one that is
+/// not there, or a longer path, would leave nothing out without a word.
+fn unused_failures(tree_root: &Path, v: &Vendor) -> Vec<String> {
+    if !v.unused.is_empty() && v.patches.is_empty() {
+        return vec![format!(
+            "{}: 'unused' without 'patches': no build copy is made of this tree",
+            v.name
+        )];
+    }
+    v.unused
+        .iter()
+        .filter(|name| !is_folder_at_the_top(&tree_root.join(&v.path), name))
+        .map(|name| {
+            format!(
+                "{}: unused '{name}' is no folder at the top of '{}'",
+                v.name, v.path
+            )
+        })
+        .collect()
 }
 
 /// SYSTEM-DESIGN.md 2.1: every vendored tree has a provenance file, and
@@ -548,6 +580,7 @@ tree   = "cba06fba7c9d041633c55cfa3e3130fc367a5a1b"
             license: "APSL-2.0".to_string(),
             provenance: "Manifests/mig/PROVENANCE".to_string(),
             prune,
+            unused: Vec::new(),
             fetch: false,
         }
     }
@@ -588,6 +621,34 @@ prune   = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
         assert!(failures[0].contains("reappeared"), "{failures:?}");
 
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_unused_name_is_a_folder_at_the_top() {
+        let root =
+            std::env::temp_dir().join(format!("forge-vendors-unused-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("K/family/Driver/Classes")).unwrap();
+        std::fs::write(root.join("K/family/README"), "").unwrap();
+        let entry = |name: &str| Vendor {
+            path: String::from("K/family"),
+            patches: String::from("K/patches"),
+            unused: vec![name.to_string()],
+            ..migcom(Vec::new())
+        };
+        assert!(unused_failures(&root, &entry("Driver")).is_empty());
+        for bad in ["Drivr", "README", "Driver/Classes", "..", ".", "", "/"] {
+            let failures = unused_failures(&root, &entry(bad));
+            assert!(
+                failures.len() == 1 && failures[0].contains("is no folder at the top"),
+                "{bad}: {failures:?}"
+            );
+        }
+        let plain = Vendor {
+            patches: String::new(),
+            ..entry("Driver")
+        };
+        assert!(unused_failures(&root, &plain)[0].contains("without 'patches'"));
+        std::fs::remove_dir_all(&root).ok();
     }
 
     /// A fetched tree is held to its prune list too: byacc's GPL autoconf

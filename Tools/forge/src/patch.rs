@@ -57,6 +57,9 @@ fn copy_with(
 ) -> Result<(), String> {
     let patches = series(tree, pin)?;
     let mut key = format!("tree {}\n", pin.tree);
+    for name in &pin.unused {
+        key.push_str(&format!("without {name}\n"));
+    }
     for patch in &patches {
         let bytes = std::fs::read(patch)
             .map_err(|e| format!("error: E-PATCH: read {}: {e}", patch.display()))?;
@@ -80,7 +83,10 @@ fn copy_with(
                 key.lines().next().unwrap_or_default()
             )
         } else {
-            format!("was made with other patches from {}", pin.patches)
+            format!(
+                "was made with other patches from {} or other unused folders",
+                pin.patches
+            )
         };
         return Err(format!(
             "error: E-STALE-COPY: {} {why}; move it aside and build again",
@@ -96,7 +102,7 @@ fn copy_with(
     };
     let work = dest.with_extension("partial");
     set_aside_failed(&work)?;
-    copy_tree(&tree.join(&pin.path), &work)?;
+    copy_used(&tree.join(&pin.path), &work, &pin.unused)?;
     for patch in &patches {
         let status = Command::new(patchseries)
             .arg("-p1")
@@ -181,12 +187,30 @@ fn series(tree: &Path, pin: &Pin) -> Result<Vec<PathBuf>, String> {
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    copy_used(from, to, &[])
+}
+
+/// Copies a tree without the entries at its top that `unused` names. A name that
+/// is not there is an error: a list that has gone wrong leaves nothing out.
+fn copy_used(from: &Path, to: &Path, unused: &[String]) -> Result<(), String> {
+    if let Some(name) = unused
+        .iter()
+        .find(|name| !crate::vendors::is_folder_at_the_top(from, name))
+    {
+        return Err(format!(
+            "error: VENDORS: unused '{name}' is no folder in {}",
+            from.display()
+        ));
+    }
     let fail = |p: &Path, e: std::io::Error| format!("error: copy {}: {e}", p.display());
     std::fs::create_dir_all(to).map_err(|e| fail(to, e))?;
     for entry in std::fs::read_dir(from)
         .map_err(|e| fail(from, e))?
         .flatten()
     {
+        if unused.iter().any(|name| entry.file_name() == name.as_str()) {
+            continue;
+        }
         let src = entry.path();
         let dst = to.join(entry.file_name());
         let kind = entry.file_type().map_err(|e| fail(&src, e))?;
@@ -236,6 +260,7 @@ mod tests {
             path: String::from("K/xnu"),
             tree: String::from("t"),
             patches: String::from("K/patches"),
+            unused: Vec::new(),
         };
         let names: Vec<String> = series(&root, &pin)
             .unwrap()
@@ -266,6 +291,7 @@ mod tests {
             path: String::from("K/xnu"),
             tree: String::from("t1"),
             patches: String::from("K/patches"),
+            unused: Vec::new(),
         };
         let dest = root.join("build/src");
         copy(&root, &pin, &dest).unwrap();
@@ -279,6 +305,42 @@ mod tests {
                 && err.contains("made from tree t1, and VENDORS now pins tree t2"),
             "{err}"
         );
+        fs::remove_dir_all(&root).ok();
+    }
+
+    /// What VENDORS names as unused does not get into a copy, and a name that
+    /// is not in the tree is refused.
+    #[test]
+    fn an_unused_folder_is_not_copied() {
+        let root = std::env::temp_dir().join(format!("forge-patch-unused-{}", std::process::id()));
+        fs::create_dir_all(root.join("K/patches")).unwrap();
+        fs::create_dir_all(root.join("K/family/used/other")).unwrap();
+        fs::create_dir_all(root.join("K/family/other")).unwrap();
+        fs::write(root.join("K/family/other/a.c"), "a\n").unwrap();
+        fs::write(root.join("K/family/used/other/b.c"), "b\n").unwrap();
+        fs::write(root.join("K/patches/series"), "").unwrap();
+        let mut pin = Pin {
+            path: String::from("K/family"),
+            tree: String::from("t"),
+            patches: String::from("K/patches"),
+            unused: vec![String::from("other")],
+        };
+        copy(&root, &pin, &root.join("build/src")).unwrap();
+        assert!(!root.join("build/src/other").exists());
+        assert!(
+            root.join("build/src/used/other/b.c").is_file(),
+            "only at the top"
+        );
+        for bad in ["", ".", "..", "other/", "./other", "used/other", "/"] {
+            pin.unused = vec![String::from(bad)];
+            let err = copy(&root, &pin, &root.join("build/new")).unwrap_err();
+            assert!(err.contains("is no folder"), "{bad}: {err}");
+        }
+        pin.unused = vec![String::from("othr")];
+        let err = copy(&root, &pin, &root.join("build/src")).unwrap_err();
+        assert!(err.contains("E-STALE-COPY"), "{err}");
+        let err = copy(&root, &pin, &root.join("build/new")).unwrap_err();
+        assert!(err.contains("unused 'othr' is no folder"), "{err}");
         fs::remove_dir_all(&root).ok();
     }
 
@@ -301,6 +363,7 @@ mod tests {
             path: String::from("K/xnu"),
             tree: String::from("t"),
             patches: String::from("K/patches"),
+            unused: Vec::new(),
         };
         let dest = root.join("build/src");
         let err = copy_with(&root, &pin, &dest, None).unwrap_err();
