@@ -68,7 +68,7 @@ boot() {
 		fail "$arch: it did not come to its end ($out/serial.log)"
 	}
 	log=$out/serial.txt
-	tr -d '\000\r' <"$out/serial.log" >"$log"
+	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$log"
 	grep -aE '^windowserver: |: failed: ' "$log" || true
 	grep -aqE '^windowserver: [0-9]+ checks, 0 failed$' "$log" ||
 		fail "$arch: checks failed ($log)"
