@@ -9,9 +9,10 @@ phase F9 in [Foundation.md](Foundation.md)). Apple does not publish the current 
 design from public documents, RFCs and measurements. It covers HTTP/1.1, HTTP/2, HTTP/3, TLS, proxies,
 cookies, caches and hostile servers.
 
-**Status: design, nothing built.** The decisions are ADR-530 to ADR-539. On 2026-12-31 the owner accepted
-531, 532 and 533; the others are proposed. Phases are N1 to N29, some in
-parts.
+**Status: N1 in work, nothing else built.** The decisions are ADR-530 to ADR-539. On 2026-12-31 the owner
+accepted 531, 532 and 533; the others are proposed. Phases are N1 to N29, some in parts. The design was
+checked against the tree on 2027-01-01; what differs is in [Changes since the design](#changes-since-the-design)
+and in ADR-1050 to ADR-1052.
 
 ## Sources
 
@@ -27,6 +28,7 @@ parts.
 | P2 | RFC 9846 (TLS 1.3, July 2026; replaces RFC 8446 and RFC 5246), 9000, 9001 and 9002 (QUIC), 8305 (Happy Eyeballs), 9460 (HTTPS records), 7838 (Alt-Svc) |
 | P3 | RFC 6265 (cookies), 7616 and 7617 (Digest, Basic), 6455 and 7692 (WebSocket), 1950 to 1952 (zlib, deflate, gzip), 7932 (brotli) |
 | T | this tree at a9107d37, by file |
+| T2 | this tree at 2aded27d (2027-01-01), by file; used only in [Changes since the design](#changes-since-the-design) |
 
 R80 to R83 are one file,
 `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`: **macOS 26.3 (25D125)**, arm64, and x86_64 **under
@@ -36,6 +38,68 @@ again, and says nothing about an Intel Mac.
 A measured statement quotes a check, such as R83 `framing chunk-no-end`. A documented one names its RFC
 section or header. Everything else is a decision or an **assumption** and says so. Error numbers without
 a domain are in `NSURLErrorDomain`.
+
+## Changes since the design
+
+The design was written at a9107d37. On 2027-01-01 it was read again against 2aded27d (T2), 436 commits later.
+No decision of ADR-530 to ADR-539 changes. Three new decisions are ADR-1050 to ADR-1052. The text below this
+section is the design as accepted; where a row here contradicts it, this row holds.
+
+| # | The design says | Today (T2) | Effect |
+|---|---|---|---|
+| C1 | CoreFoundation calls a null pointer when CFNetwork is missing; N3 to N6 wait for the patch | On main since f770f44b: `Manifests/CoreFoundation/patches/0017-socket-streams-without-cfnetwork.patch` returns no streams | N3 is startable after N2. Open point 14 is done |
+| C2 | Foundation F1b is in work | F1a, F1b and F1c are on main. No class of F2 to F6 is: no `NSURL`, `NSDate`, notifications, `NSRunLoop`, `NSStream`, `NSOperationQueue` | N7 and later still wait. The order is Foundation's: `NSURL` and streams first, then queues, then our classes |
+| C3 | `libcommonCrypto` is not a library | `/usr/lib/system/libcommonCrypto.dylib` is built (experimental) | None: TLS and Digest call libcorecrypto directly, as planned |
+| C4 | RSA-PSS with SHA-384 and SHA-512 is missing | `ccrsa_verify_pss_digest` takes any digest (`ccrsa.h`) | N17 no longer waits for it |
+| C5 | Security: design only | The same. No `SecTrust`, no trustd, libDER as headers only | N18a waits, as planned. Until then `https` fails closed, and N5 has the test that proves it |
+| C6 | Differential test of N1 against a parser in Python | `Tools/ci/check-host-tools.sh` refuses `python3` in a suite | ADR-1050: the second parser is C, in the test tree only |
+| C7 | The 60 s fuzz step is modelled on `apfs.yml` | That step is in `corecrypto.yml` ("APFS fuzz smoke"); `apfs.yml` is the nightly run | N1 adds its 60 s step to `corecrypto.yml` and its nightly run to a workflow of its own |
+| C8 | Cookie, cache, login and proxy rules come with their classes (N8, N10, N6, N16) | The rules are plain C and need no class | ADR-1051: each rule set lands as a fuzzed C file before its class; the class then only wraps it |
+| C9 | Boot tests: server and client in one image on 127.0.0.1 | Still the only network an image has. QEMU is started with `-nic none` and a bare `e1000e`, no program gives `en0` an address, and no test has sent a packet through the card | ADR-1052: loopback is the boot test; a fetch from outside the image waits for an address on `en0` |
+| C10 | Sources in `Frameworks/CFNetwork` | `Tools/ci/check-arch.sh` compiles every `Frameworks/*/src/*.c` for three architectures without system headers and allows only the calls in `System/surface.h` | The N1 core lives in `src/` and uses no libc function at all. Files that need CoreFoundation, sockets or dispatch live in sub-directories, as Foundation's Objective-C does |
+| C11 | ADR numbers and probe numbers | ADR-1050 to ADR-1069 and R420 to R439 are reserved for this work | New decisions and measurements use them |
+
+Checked and unchanged: the 951 names and the 106 re-exports (no new probe run; 26.5 is still not measured), the pins of
+picotls, nghttp2, ngtcp2, nghttp3, sfparse and brotli (each is looked at again when its phase starts), the forge
+has no key for a list of re-exported symbols, `network_cmds`, `configd` and `mDNSResponder` have no sources in
+their manifests, and the licence policy.
+
+### Pull requests
+
+The phases keep their numbers. They reach main in this order; each pull request is one row and is merged before
+the next starts.
+
+| Pull request | Phases | Contains | Needs | Proven by |
+|---|---|---|---|---|
+| 1 | N1 | The HTTP/1 core in `src/`: response and request heads, fields, body framing, chunks, trailers, the limits, request checks (D1), origin from an address (rule b); this section; ADR-1050 to 1052 | nothing | host suites with exact values, every split of every case, the second parser, fuzzers, the architecture gate |
+| 2 | N2 | The framework, `CFHTTPMessage`, the list of 951 names and its gate | PR 1 | the image: a test program; the gate on both architectures |
+| 3 | N3, N4 | Socket streams for CoreFoundation, CFNetwork's errors, RFC 8305, `CFHost` for numbers and `/etc/hosts` | PR 2 | hostile server on the host; in the image on 127.0.0.1 |
+| 4 | N5 | `CFReadStreamCreateForHTTPRequest`, connection reuse, gzip and deflate, the limits of waits; `https` refused | PR 3 | the R83 cases against the hostile server; a fetch in the image; the refusal test |
+| 5 | N6 and the rule cores of N8, N10, N16 | `CFHTTPAuthentication` (Basic, Digest); cookie, cache and proxy rules as C files (ADR-1051) | PR 4 | host suites and fuzzers for each rule set |
+| 6 | N17 | picotls core, the binding to libcorecrypto, the wrapper with the three records; not reachable from a program | PR 1 for the build pattern only | RFC 8448 traces, a second implementation as a test tool, the four refusal tests |
+| 7 | N19, host part | nghttp2 with our limits over the N17 engine; not reachable | PR 6 | one test per flood, a second implementation as a test tool |
+| later | N7 to N16 classes, N18a to N18d, N19 in the loader, N20 to N29 | as the phase table says | Foundation's `NSURL`, streams and queues; Security S3 and S5c | as the phase table says |
+
+### What N1 settled
+
+- **Files.** `http1.[ch]` has messages, `url.[ch]` has addresses and the one definition of origin (rule b). Both take a
+  pointer and a length, allocate nothing and call no library.
+- **Length fields.** Several equal lengths are one length, also in a list, as the classic loader has it (R83
+  `length-twice-same`, `length-list`). A length that is no number counts for more than two that differ, in any order.
+- **Lines that end with LF alone** are accepted in a head and in trailers (R83 `bare-lf`, RFC 9112 2.2), not around
+  chunks (R83 `chunk-bare-lf`).
+- **Status line.** Exactly three digits from 100 to 999. More than one space is accepted (R83 `status-extra-space`);
+  `000` is refused, which the classic loader accepts. `HTTP/2.0` in text is refused (D2); classic reads it as 1.x.
+- **CONNECT.** Any 2xx opens the tunnel, a 204 too (RFC 9110 9.3.6).
+- **Requests.** A control byte other than CR, LF and NUL in a value is sent as the caller gave it: D1 refuses only what
+  ends a line or a message.
+- **Origins.** A second `@`, a backslash, an escaped byte in the host, port 0 and a zone in a literal are refused. Two
+  spellings of one address are two origins: when in doubt nothing is shared.
+- **Fuzzing hours.** ADR-539 does not say which hours. We count the hours that fuzzer processes of one parser ran,
+  on unchanged source, added up over processes; the pull request says how many in which time.
+- **Speed**, on a cloud machine with x86_64, clang 18 -O2, median of 31 runs: a head of 10 fields (479 bytes) takes
+  0.70 us and one of 100 fields (4,979 bytes) 6.2 us to find, parse and frame. It was 1.77 us and 17.7 us before the
+  scans read eight bytes at a time. Apple's numbers are **not measured**; N2 brings the probe.
 
 ## What macOS does
 
@@ -651,7 +715,7 @@ One pull request each. Every phase builds, passes the gates and boots on both ar
 |---|---|---|---|---|
 | **N1** HTTP/1 core | Static library: heads, fields, framing, limits; fuzzers; directory and layout entry | — | **yes** | everything public |
 | **N2** Messages | The framework, `CFHTTPMessage`, headers, list and gate | N1 | after N1 | loading |
-| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation | no: the check is not on main | TLS, SOCKS (setting them returns false) |
+| **N3** Socket streams | The three socket and error functions for CoreFoundation, RFC 8305, CFNetwork's errors | N2, the permanent check in CoreFoundation (on main, C1) | after N2 | TLS, SOCKS (setting them returns false) |
 | **N4** Host look-up | `CFHost` | N3 | after N3 | reachability; names need a DNS daemon |
 | **N5** HTTP stream | `CFReadStreamCreateForHTTPRequest`, connection reuse; http only | N3 | after N3 | https: error |
 | **N6** Login, C part | `CFHTTPAuthentication`: Basic, Digest | N5 | after N5 | NTLM, Negotiate: reported as unsupported, as Bearer is on macOS |
@@ -716,7 +780,7 @@ finished, so no date can be given.
 | Comparison | One source, built against Apple's framework and ours, output compared line by line. R81 to R83 are that source. Each accepted difference is a line in a list; an unlisted one fails, and so does a listed one that no longer appears | by hand on a Mac: Apple's side is recorded once as a file; CI compares the image's output with that file |
 | Host suites | N1, N17, the HTTP/2 and QUIC glue, cookie and cache rules as far as they are plain C: `Tests/host/cfnetwork_*` with `run.sh` and `test.toml` | `corecrypto.yml` matrix: Linux x86_64 (clang, gcc), Linux arm64, macOS arm64. The new names must be added to `run-host-suites.sh` and to the `only` list of the Mac lane, and the paths of CFNetwork, picotls, nghttp2 and the others to **both** `paths` filters (push and pull request), or the workflow silently does not run. N1 does this first |
 | Fuzzing | libFuzzer with ASan and UBSan for **every** parser: head, chunks, fields, cookies, dates, authentication fields, cache fields, `Alt-Svc`, WebSocket frames, TLS messages, HTTP/2 and QUIC input. **24 hours without a finding before merge**, recorded; 60 s per push; nightly | as `apfs.yml` and its 60 s step do. A run without the libFuzzer runtime fails, it is not a skip |
-| Differential | N1 against a second, slow parser in Python written from the RFC's grammar | host suites |
+| Differential | N1 against a second, slow parser written from the RFC's grammar, in C and in the test tree only (ADR-1050) | host suites |
 | TLS | RFC 8448 traces, Wycheproof-style edge cases of our own, a real server: `openssl s_server` from the CI image, as a test tool only | host suites on Linux |
 | Interop | HTTP/2 and HTTP/3 against a second implementation in CI as a test tool, never shipped; which one is chosen in N19 | Linux |
 | Threads | Cancel, invalidate and release at every step on several threads, with TSan | host suites for the C core; the Objective-C part needs a TSan run on a Mac against our library, **not known to work** |
