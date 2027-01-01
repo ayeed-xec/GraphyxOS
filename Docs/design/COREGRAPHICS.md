@@ -399,6 +399,58 @@ Phases 2 to 5 follow the order the work was given in. AppKit can draw rectangles
 strokes from phase 1; it needs images (5) and glyphs (7) before a window looks like one, so
 those two may move forward if the AppKit session asks.
 
+## Phase 2: gradients and shadings
+
+One pull request: the 22 functions that `Docs/spec/CoreGraphics-exports.md` has for phase 2. What
+is marked R319 is decided by the lines of `coregraphics/gradient` and by nothing else; each such
+point is one function or one constant, so an answer changes that and its test.
+
+```
+ CGGradient ─┐   ramp: place -> colour     place: pixel -> t          blend: row of pixels
+ CGShading  ─┴─> in the context's space -> linear, radial, conic ->   x clip x alpha -> memory
+ (CGFunction)    src/paint/ramp.c          src/paint/place.c          src/blend
+```
+
+- **Objects** (`src/api/CGGradient.c`, `CGShading.c`, `CGFunction.c`). None changes after it is made.
+  A gradient keeps its space, its stops in order, and its headroom. A function keeps the callbacks,
+  and calls `releaseInfo` once, when the last reference goes. Which wrong arguments give NULL: R319
+  `stops`, `function`, `wrong`.
+- **Ramp.** From a place between 0 and 1 to a colour of the surface. Made for one drawing call, and
+  complete before the first pixel is painted, because a `CGFunction` is the program's code and may
+  draw into the same context. Open, R319: a table, and of how many entries, or exact stops (`steps`);
+  mixed in the gradient's space or the context's (`space`); alpha mixed before or after it is
+  multiplied in (`alpha`); where a function is evaluated (`function`).
+- **Place.** For each row the clip's spans are walked, and the place of each pixel's middle is
+  computed through the inverse of the matrix, in doubles. A matrix without an inverse paints nothing
+  until R319 `matrix` says otherwise.
+  - Linear: a sum that is linear in x; for each pixel it is computed from x and never by adding up,
+    so that a clip or a band does not change a byte.
+  - Radial: the circles of S1 8.7.4.5.4. The place is the larger root of the quadratic whose radius
+    is not negative and that is inside the ends or extended; no such root is no colour.
+  - Conic: the angle around the centre as a part of a turn. Direction and seam: R319 `conic`.
+- **Compositing.** `src/blend` gets a second kind of source, a row of premultiplied pixels, for
+  normal, copy and clear, with coverage and the state's alpha. Phase 4's layers and phase 5's images
+  need the same kernel. Scalar first, which is the definition, then SSE2, AVX2 and NEON with the same
+  bytes (ADR-895).
+- **Front end.** `context_ops` gets one entry, `paint_shading`, that takes the ramp and the place.
+  The current path stays as it is. The painted region is the clip; edges inside it are not smoothed.
+- **Untrusted input.** Places, components, points and radii can be anything, also not finite. The
+  memory of a ramp does not depend on them, and the time of a call is bounded by the pixels of the
+  clip and the number of stops. The fuzzer of the API suite gets the new calls.
+
+**Speed.** The Mac takes 2.0 ms for the linear and 2.2 ms for the radial gradient of
+`coregraphics/speed`. Scenes without overlaps take 1.1 to 1.35 times the Mac's time on the machine
+that the benchmark has run on, so the targets there are 2.7 ms and 3.0 ms. That is no claim against
+the Mac.
+
+**Tests.** `Tests/host/coregraphics_paint`: places against a slow reference in `long double`, ramps
+against the formula, every clip box against the whole. `coregraphics_blend`: the new source, SIMD
+against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics_bench` its two
+scenes, and the boot program a small picture with its checksum.
+
+**Order.** The blend source, the places and the objects with their limits do not wait for R319 and
+can be written side by side. The ramp and the lists of `coregraphics_measured` come after its lines.
+
 ## What the other sessions can rely on
 
 From PR 1, for CoreText (`wp/coretext`), QuartzCore (`wp/quartzcore`) and AppKit (`wp/appkit`):

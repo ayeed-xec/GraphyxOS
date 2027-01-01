@@ -668,9 +668,18 @@ phase.
 
 - **Gradients and shadings** (D1, S1 8.7.4, 7.10): `CGGradient` with colour stops,
   `CGContextDrawLinearGradient`, `DrawRadialGradient`, conic gradients, `CGShading` with a
-  `CGFunction`, extension before the start and after the end. Not measured: the space the
-  colours are interpolated in, the number of steps, pixel values. Planned probe: R319
-  `coregraphics/gradient`.
+  `CGFunction`, extension before the start and after the end. Measured are two sums of
+  `coregraphics/speed` (M2), from red over green to blue on 1024 by 1024 pixels:
+  - `gradient-radial`, radius 512, paints 823592 pixels. That is the number of pixels whose middle is
+    at most 512 from the centre, so the colour is that of the middle and the edge of a circle is not
+    smoothed.
+  - In `gradient-linear` all bytes together are 226 less than 510 for each pixel, and in
+    `gradient-radial` they are 151 less than 510 for each painted one. Rounding every byte down or up would miss by
+    more than 800000, so bytes are rounded to the nearest, or close to it.
+  - The linear sum is the same on arm64 and x86_64; the radial one differs by 1.
+
+  The sums do not tell in which space and with which alpha colours are mixed, how finely the place
+  is divided, or what the ends and odd stops do. Pending-probe: R319 `coregraphics/gradient`.
 - **Patterns** (D1, S1 8.7.3): coloured and stencil patterns, tiling modes, pattern phase in
   device space. Planned: R320 `coregraphics/pattern`.
 - **Transparency layers, shadows, layers** (D1, D2): a transparency layer is painted as one
