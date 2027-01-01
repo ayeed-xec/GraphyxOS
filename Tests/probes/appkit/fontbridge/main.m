@@ -4,7 +4,8 @@
 // appkit/fontbridge: which Objective-C class a CTFont and a CTFontDescriptor have before and
 // after AppKit (and with it UIFoundation) is loaded, and what NSFont's own objects are. This
 // program links CoreText and Foundation only and loads AppKit itself, half way. Class names
-// come from the runtime's public functions.
+// come from the runtime's public functions. It also asks, each in a process of its own, what
+// CoreText's functions do with an object of a subclass of NSFont that CoreText did not make.
 
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
@@ -13,10 +14,13 @@
 #include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <spawn.h>
 
 #include "../../probe.h"
 
 __asm__(".linker_option \"-framework\", \"CoreText\"");
+
+extern char **environ;
 
 static const char *base(const char *path)
 {
@@ -41,6 +45,28 @@ static void images(const char *when)
                loaded("UIFoundation"), loaded("CoreText"));
 }
 
+// A font class that CoreText did not make: a subclass of NSFont made at run time, whose
+// pointSize and ascender answer values no real font has. Each override counts its calls, so
+// the lines show whether CoreText's functions send messages to such an object, and which.
+static int size_calls;
+static int ascent_calls;
+
+static CGFloat odd_size(id self, SEL command)
+{
+    (void)self;
+    (void)command;
+    size_calls++;
+    return 77.25;
+}
+
+static CGFloat odd_ascent(id self, SEL command)
+{
+    (void)self;
+    (void)command;
+    ascent_calls++;
+    return 33.5;
+}
+
 // The class of an object and the classes above it, with the image of each.
 static void chain(const char *when, const char *what, id object)
 {
@@ -63,10 +89,99 @@ static void chain(const char *when, const char *what, id object)
                descriptor != Nil && [object isKindOfClass:descriptor]);
 }
 
+// One question in a process of its own, since any of them may end it. "made" is how the
+// object came to be: "alloc" is the subclass's bare allocation, "named" is what the subclass
+// answers to fontWithName:size:.
+static int subclass_child(const char *made, const char *step)
+{
+    quiet_signals();
+    alarm(30);
+    if (dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW) == NULL) {
+        probe_note("subclass", "made=%s step=%s AppKit=failed", made, step);
+        return 0;
+    }
+    Class font_class = NSClassFromString(@"NSFont");
+    Class odd = font_class != Nil ? objc_allocateClassPair(font_class, "ProbeOddFont", 0) : Nil;
+    if (odd == Nil) {
+        probe_note("subclass", "made=%s step=%s class=not-made", made, step);
+        return 0;
+    }
+    class_addMethod(odd, NSSelectorFromString(@"pointSize"), (IMP)odd_size, "d@:");
+    class_addMethod(odd, NSSelectorFromString(@"ascender"), (IMP)odd_ascent, "d@:");
+    objc_registerClassPair(odd);
+
+    id font = nil;
+    if (strcmp(made, "alloc") == 0)
+        font = ((id(*)(id, SEL))objc_msgSend)(odd, NSSelectorFromString(@"alloc"));
+    else
+        font = ((id(*)(id, SEL, id, CGFloat))objc_msgSend)(
+            odd, NSSelectorFromString(@"fontWithName:size:"), @"Helvetica", (CGFloat)13);
+    if (font == nil) {
+        probe_note("subclass", "made=%s step=%s object=nil", made, step);
+        _exit(0);
+    }
+    // A line before the call, so that a call which ends the process is still seen.
+    probe_note("subclass", "made=%s step=%s stage=calling", made, step);
+    if (strcmp(step, "class") == 0) {
+        chain("subclass", made, font);
+    }
+    else if (strcmp(step, "size") == 0) {
+        CGFloat size = CTFontGetSize((__bridge CTFontRef)font);
+        probe_note("subclass", "made=%s step=size value=%g pointSize-calls=%d ascender-calls=%d",
+                   made, size, size_calls, ascent_calls);
+    }
+    else if (strcmp(step, "ascent") == 0) {
+        CGFloat ascent = CTFontGetAscent((__bridge CTFontRef)font);
+        probe_note("subclass", "made=%s step=ascent value=%g pointSize-calls=%d ascender-calls=%d",
+                   made, ascent, size_calls, ascent_calls);
+    }
+    // No release of an object that may never have been set up.
+    _exit(0);
+}
+
+static void subclass(const char *work)
+{
+    char self[4096];
+    uint32_t room = sizeof(self);
+    if (_NSGetExecutablePath(self, &room) != 0) {
+        probe_note("subclass", "self=not-found");
+        return;
+    }
+    static const char *const makes[] = {"alloc", "named"};
+    static const char *const steps[] = {"class", "size", "ascent"};
+    for (size_t m = 0; m < sizeof(makes) / sizeof(makes[0]); m++) {
+        for (size_t s = 0; s < sizeof(steps) / sizeof(steps[0]); s++) {
+            char *const arguments[] = {self,
+                                       (char *)(uintptr_t)work,
+                                       "--subclass",
+                                       (char *)(uintptr_t)makes[m],
+                                       (char *)(uintptr_t)steps[s],
+                                       NULL};
+            pid_t child;
+            fflush(stdout);
+            if (posix_spawn(&child, self, NULL, NULL, arguments, environ) != 0) {
+                probe_note("subclass", "made=%s step=%s spawn=failed", makes[m], steps[s]);
+                continue;
+            }
+            int status = 0;
+            while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+            }
+            probe_note("subclass", "made=%s step=%s child-exit=%d child-signal=%d", makes[m],
+                       steps[s], WIFEXITED(status) ? WEXITSTATUS(status) : -1, signal_of(status));
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 5 && strcmp(argv[2], "--subclass") == 0) {
+        @autoreleasepool {
+            return subclass_child(argv[3], argv[4]);
+        }
+    }
     @autoreleasepool {
         probe_enter(argc, argv);
+        subclass(argv[1]);
         images("before");
         probe_note("type-id", "CTFont=%lu CTFontDescriptor=%lu", (unsigned long)CTFontGetTypeID(),
                    (unsigned long)CTFontDescriptorGetTypeID());

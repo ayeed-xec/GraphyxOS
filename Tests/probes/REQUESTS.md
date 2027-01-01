@@ -1163,5 +1163,9 @@ windows they open themselves, take no picture and ask for no permission.
   loads AppKit), `type-id`, `class` (the class chain with images, the type ID, and whether it is
   an `NSFont` or `NSFontDescriptor`, of a `CTFont`, a `CTFontDescriptor` and a UI font made
   before the load, of the same objects after it, of ones made after it, and of `NSFont`'s own
-  system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`.
+  system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
+  `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
+  and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
+  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  of its own with that process's exit status and signal).
 - State: open
