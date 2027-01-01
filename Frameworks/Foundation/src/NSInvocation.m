@@ -11,6 +11,7 @@
 #include "FoundationPrivate.h"
 #include "NSMethodSignaturePrivate.h"
 
+#include "NSMethodSignatureParse.h"
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
@@ -458,6 +459,12 @@ static void read_pieces(const unsigned char *block, const struct frame_place *pl
 {
     const struct ns_sig_arg *const result = _NSMethodSignatureReturnInfo(_signature);
 
+    /* A value whose size the type string does not give has no place, and those after it
+       would be in wrong ones. */
+    if (!_NSMethodSignatureIsCallable(_signature))
+        _NSRaise(NSInvalidArgumentException,
+                 @"-[NSInvocation invoke]: the method signature has a value of unknown size, so "
+                 @"the method cannot be called");
     if (result->place.indirect)
         memcpy(_frame + _rules->result_address, &_resultMemory, sizeof(void *));
     if (_rules->vector_count != SIZE_MAX)

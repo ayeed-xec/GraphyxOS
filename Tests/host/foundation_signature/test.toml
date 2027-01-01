@@ -8,4 +8,4 @@ name    = "foundation_signature"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 120
-expect  = "foundation_signature: 1055 cases, 0 failed"
+expect  = "foundation_signature: 1106 cases, 0 failed"

@@ -2,55 +2,16 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+#include "NSMethodSignatureParse.h"
 #include "NSMethodSignaturePrivate.h"
 
+#include <os/lock.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* The kinds of a type for the frame layout. GPR is one or two integer registers, FPR one
-   vector register or the 1 to 4 registers of a homogeneous float aggregate, ARRAY takes no
-   register in Foundation's frame and VOID has no size. */
-enum sig_kind {
-    SIG_VOID,
-    SIG_GPR,
-    SIG_FPR,
-    SIG_STRUCT,
-    SIG_ARRAY,
-};
-
-struct sig_buf {
-    char *text;
-    size_t length;
-    size_t capacity;
-};
-
-struct sig_type {
-    char *text;
-    char *key;
-    size_t size;
-    size_t align;
-    enum sig_kind kind;
-    int regs;
-    size_t spill;
-    char code;
-    char mods[8];
-    size_t nmods;
-    bool incomplete;
-    bool is_block;
-    bool overflow;
-    char *class_name;
-    struct sig_type **fields;
-    size_t *field_offsets;
-    size_t nfields;
-    int hfa;
-    char hfa_base;
-    bool has_bitfield;
-    struct sig_type *element;
-    size_t count;
-};
-
+/* What a signature holds. The types and this struct itself are in `parsed`'s memory. */
 struct sig_data {
     struct sig_type ret;
     struct sig_type *args;
@@ -58,834 +19,185 @@ struct sig_data {
     size_t frame;
     unsigned vectors;
     bool oneway;
+    bool callable;
     struct ns_sig_arg ret_info;
     struct ns_sig_arg *arg_infos;
+    struct sig_parsed *parsed;
 };
 
-struct sig_parser {
-    const char *whole;
-    const char *p;
-};
+_Static_assert(sizeof(struct sig_data) <= SIG_ROOM_FOR_CALLER,
+               "the parser keeps room for a sig_data in its first allocation");
 
-static void sig_buf_addn(struct sig_buf *buf, const char *text, size_t length)
+/* `length` bytes as a C string that lives until the pool is emptied, for an exception text. */
+static const char *spec_text(const char *spec, size_t length)
 {
-    if (buf->length + length + 1 > buf->capacity) {
-        size_t capacity = buf->capacity ? buf->capacity : 32;
-        while (capacity < buf->length + length + 1)
-            capacity *= 2;
-        char *const grown = realloc(buf->text, capacity);
-        if (grown == NULL)
-            abort();
-        buf->text = grown;
-        buf->capacity = capacity;
-    }
-    memcpy(buf->text + buf->length, text, length);
-    buf->length += length;
-    buf->text[buf->length] = '\0';
+    NSMutableData *const text = [NSMutableData dataWithLength:length + 1];
+
+    if (text == nil)
+        return "";
+    memcpy([text mutableBytes], spec, length);
+    return [text bytes];
 }
 
-static void sig_buf_add(struct sig_buf *buf, const char *text)
+/* The exception for a string the reader gave up on. Nothing of the parse is left by now, so
+   the texts come from the caller's string. */
+static void raise_parse_error(const char *types, const struct sig_error *error)
+    __attribute__((noreturn));
+static void raise_parse_error(const char *types, const struct sig_error *error)
 {
-    sig_buf_addn(buf, text, strlen(text));
-}
+    const char *const at = types + error->at;
 
-static void sig_buf_addc(struct sig_buf *buf, char character)
-{
-    sig_buf_addn(buf, &character, 1);
-}
-
-static void sig_buf_addrange(struct sig_buf *buf, const char *start, const char *end)
-{
-    sig_buf_addn(buf, start, (size_t)(end - start));
-}
-
-static void raise_size_unsupported(const char *pos, char character)
-{
-    _NSRaise(NSInvalidArgumentException,
-             @"NSGetSizeAndAlignment(): unsupported type encoding spec '%c' at '%s' in '%s'",
-             character, pos, pos);
-}
-
-static void raise_size_malformed(const char *pos, const char *what)
-{
-    _NSRaise(NSInvalidArgumentException,
-             @"NSGetSizeAndAlignment(): malformed %s spec at '%s' in '%s'", what, pos, pos);
-}
-
-static void raise_top_unsupported(const char *pos, char character)
-{
-    if (pos[1] == '\0') {
+    switch (error->status) {
+    case SIG_SIZE_UNSUPPORTED:
         _NSRaise(NSInvalidArgumentException,
-                 @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported type encoding "
-                 @"spec '%c'",
-                 character);
-    }
-    _NSRaise(NSInvalidArgumentException,
-             @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported type encoding spec "
-             @"'%c' in '%s'",
-             character, pos);
-}
-
-static void raise_top_return(const char *spec, size_t length)
-{
-    char *const text = malloc(length + 1);
-    if (text == NULL)
-        abort();
-    memcpy(text, spec, length);
-    text[length] = '\0';
-    _NSRaise(NSInvalidArgumentException,
-             @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported return type encoding "
-             @"spec '%s'",
-             text);
-}
-
-static void raise_top_array(const char *spec, size_t length)
-{
-    char *const text = malloc(length + 1);
-    if (text == NULL)
-        abort();
-    memcpy(text, spec, length);
-    text[length] = '\0';
-    _NSRaise(NSInvalidArgumentException,
-             @"+[NSMethodSignature signatureWithObjCTypes:]: array too small or too large in "
-             @"spec '%s'",
-             text);
-}
-
-/* The end of the array, union or struct that starts at `start`, for an error text. */
-static const char *sig_spec_end(const char *start)
-{
-    char const open = *start;
-    char const close = open == '[' ? ']' : open == '(' ? ')' : '}';
-    int depth = 0;
-    const char *p = start + 1;
-
-    while (*p != '\0') {
-        if (*p == open)
-            depth++;
-        else if (*p == close) {
-            if (depth == 0)
-                return p + 1;
-            depth--;
-        }
-        p++;
-    }
-    return p;
-}
-
-static bool is_qualifier(char character)
-{
-    return character == 'r' || character == 'n' || character == 'N' || character == 'o' ||
-           character == 'O' || character == 'R' || character == 'V';
-}
-
-static bool is_digit(char character)
-{
-    return character >= '0' && character <= '9';
-}
-
-/* A scalar's size, alignment, register kind and length in a register slot. */
-static bool scalar_lookup(char code, struct sig_type *out)
-{
-    int regs = 1;
-    enum sig_kind kind = SIG_GPR;
-
-    switch (code) {
-    case 'c':
-    case 'C':
-    case 'B':
-        out->size = 1;
-        out->align = 1;
-        break;
-    case 's':
-    case 'S':
-        out->size = 2;
-        out->align = 2;
-        break;
-    case 'i':
-    case 'I':
-    case 'l':
-    case 'L':
-        out->size = 4;
-        out->align = 4;
-        break;
-    case 'q':
-    case 'Q':
-        out->size = 8;
-        out->align = 8;
-        break;
-    case 't':
-    case 'T':
-        out->size = 16;
-        out->align = 16;
-        regs = 2;
-        break;
-    case 'f':
-        out->size = 4;
-        out->align = 4;
-        kind = SIG_FPR;
-        break;
-    case 'd':
-        out->size = 8;
-        out->align = 8;
-        kind = SIG_FPR;
-        break;
-    case 'D':
-        out->size = sizeof(long double);
-        out->align = _Alignof(long double);
-        kind = SIG_FPR;
-        break;
-    case '*':
-    case '#':
-    case ':':
-        out->size = 8;
-        out->align = 8;
-        break;
-    case 'v':
-        out->size = 0;
-        out->align = 1;
-        kind = SIG_VOID;
-        regs = 0;
-        break;
-    default:
-        return false;
-    }
-    out->kind = kind;
-    out->regs = regs;
-    out->spill = out->size;
-    return true;
-}
-
-static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_level);
-
-/* The text after a pointer: it may be an unknown type (`^?`) or a union, which have no size. */
-static void parse_pointee(struct sig_parser *ps, struct sig_type *out)
-{
-    struct sig_type inner;
-
-    if (*ps->p == '?') {
-        ps->p++;
-        return;
-    }
-    if (*ps->p == '(') {
-        const char *const start = ps->p;
-        int depth = 0;
-        while (*ps->p != '\0') {
-            if (*ps->p == '(')
-                depth++;
-            else if (*ps->p == ')') {
-                depth--;
-                ps->p++;
-                if (depth == 0)
-                    return;
-                continue;
-            }
-            ps->p++;
-        }
-        raise_size_malformed(start, "union");
-    }
-    parse_type(ps, &inner, false);
-    out->fields = calloc(1, sizeof(*out->fields));
-    out->field_offsets = calloc(1, sizeof(*out->field_offsets));
-    out->fields[0] = malloc(sizeof(struct sig_type));
-    if (out->fields == NULL || out->field_offsets == NULL || out->fields[0] == NULL)
-        abort();
-    *out->fields[0] = inner;
-    out->field_offsets[0] = 0;
-    out->nfields = 1;
-}
-
-static void parse_object(struct sig_parser *ps, struct sig_type *out, const char *start)
-{
-    bool quoted = false;
-
-    ps->p++;
-    if (*ps->p == '"') {
-        const char *const open = ps->p;
-        ps->p++;
-        const char *const name = ps->p;
-        while (*ps->p != '\0' && *ps->p != '"')
-            ps->p++;
-        if (*ps->p == '\0')
-            raise_size_malformed(start, "extended class info");
-        const size_t length = (size_t)(ps->p - name);
-        out->class_name = malloc(length + 1);
-        if (out->class_name == NULL)
-            abort();
-        memcpy(out->class_name, name, length);
-        out->class_name[length] = '\0';
-        (void)open;
-        ps->p++;
-        quoted = true;
-    }
-    else if (*ps->p == '?') {
-        ps->p++;
-        out->is_block = true;
-        if (*ps->p == '<') {
-            int depth = 0;
-            while (*ps->p != '\0') {
-                if (*ps->p == '<')
-                    depth++;
-                else if (*ps->p == '>') {
-                    depth--;
-                    if (depth == 0) {
-                        ps->p++;
-                        break;
-                    }
-                }
-                ps->p++;
-            }
-            if (depth != 0)
-                raise_size_malformed(start, "extended block");
-        }
-    }
-    out->size = 8;
-    out->align = 8;
-    out->kind = SIG_GPR;
-    out->regs = 1;
-    out->spill = 8;
-    struct sig_buf key = {0};
-    sig_buf_addn(&key, out->mods, out->nmods);
-    if (quoted)
-        sig_buf_addc(&key, '@');
-    else
-        sig_buf_addrange(&key, start + out->nmods, ps->p);
-    out->key = key.text;
-}
-
-/* Layout of C fields: natural alignment, then the struct aligned to its own alignment. */
-static void struct_align_field(size_t *size, size_t *align, size_t field_size, size_t field_align)
-{
-    if (field_align > 1)
-        *size = (*size + field_align - 1) & ~(field_align - 1);
-    if (field_align > *align)
-        *align = field_align;
-    *size += field_size;
-}
-
-/* A struct written without `=` holds its fields where its name would be. macOS keeps the text
-   as `{}` but still lays the fields out, and gives 0 when one of them is not a type. */
-static bool tolerant_struct_layout(const char *p, const char *end, size_t *out_size,
-                                   size_t *out_align)
-{
-    size_t size = 0;
-    size_t align = 1;
-
-    while (p < end) {
-        if (*p == '"') {
-            p++;
-            while (p < end && *p != '"')
-                p++;
-            if (p >= end)
-                return false;
-            p++;
-            continue;
-        }
-        if (*p == 'b')
-            return false;
-        if (is_qualifier(*p)) {
-            p++;
-            continue;
-        }
-        if (*p == '^') {
-            while (p < end && *p == '^')
-                p++;
-            if (p >= end)
-                return false;
-            if (*p == '?') {
-                p++;
-            }
-            else if (*p == '{') {
-                int depth = 0;
-                while (p < end) {
-                    if (*p == '{')
-                        depth++;
-                    else if (*p == '}') {
-                        depth--;
-                        if (depth == 0) {
-                            p++;
-                            break;
-                        }
-                    }
-                    p++;
-                }
-                if (depth != 0)
-                    return false;
-            }
-            else {
-                struct sig_type ignored;
-                if (!scalar_lookup(*p, &ignored))
-                    return false;
-                p++;
-            }
-            struct_align_field(&size, &align, 8, 8);
-            continue;
-        }
-        if (*p == '{') {
-            const char *const open = p;
-            int depth = 0;
-            while (p < end) {
-                if (*p == '{')
-                    depth++;
-                else if (*p == '}') {
-                    depth--;
-                    if (depth == 0) {
-                        p++;
-                        break;
-                    }
-                }
-                p++;
-            }
-            if (depth != 0)
-                return false;
-            const char *inner = open + 1;
-            const char *const close = p - 1;
-            const char *eq = inner;
-            while (eq < close && *eq != '=')
-                eq++;
-            const char *const fields = eq < close ? eq + 1 : inner;
-            size_t child_size;
-            size_t child_align;
-            if (!tolerant_struct_layout(fields, close, &child_size, &child_align))
-                return false;
-            struct_align_field(&size, &align, child_size, child_align);
-            continue;
-        }
-        if (*p == '@' || *p == '*' || *p == '#' || *p == ':') {
-            if (*p == '@') {
-                p++;
-                if (p < end && *p == '"') {
-                    p++;
-                    while (p < end && *p != '"')
-                        p++;
-                    if (p >= end)
-                        return false;
-                    p++;
-                }
-            }
-            else {
-                p++;
-            }
-            struct_align_field(&size, &align, 8, 8);
-            continue;
-        }
-        if (is_digit(*p)) {
-            p++;
-            continue;
-        }
-        struct sig_type scalar;
-        memset(&scalar, 0, sizeof(scalar));
-        if (!scalar_lookup(*p, &scalar))
-            return false;
-        p++;
-        struct_align_field(&size, &align, scalar.size, scalar.align);
-    }
-    if (align > 1)
-        size = (size + align - 1) & ~(align - 1);
-    *out_size = size;
-    *out_align = align;
-    return true;
-}
-
-/* A struct or array text as macOS keeps it: the qualifiers in front of the type stay part
-   of its encoding. */
-static char *sig_text_with_mods(const struct sig_type *type, const char *text)
-{
-    const size_t length = strlen(text);
-    char *const full = malloc(type->nmods + length + 1);
-
-    if (full == NULL)
-        abort();
-    memcpy(full, type->mods, type->nmods);
-    memcpy(full + type->nmods, text, length + 1);
-    return full;
-}
-
-static void parse_struct(struct sig_parser *ps, struct sig_type *out, const char *start)
-{
-    const char *name_start;
-    size_t name_length;
-    bool collapse = false;
-    bool bitfield = false;
-    bool broken = false;
-    bool incomplete_field = false;
-    size_t size = 0;
-    size_t align = 1;
-    struct sig_type **fields = NULL;
-    size_t *offsets = NULL;
-    size_t nfields = 0;
-    struct sig_buf values = {0};
-
-    ps->p++;
-    name_start = ps->p;
-    {
-        int depth = 0;
-        while (*ps->p != '\0') {
-            if (*ps->p == '<' || *ps->p == '{' || *ps->p == '[' || *ps->p == '(')
-                depth++;
-            else if (*ps->p == '>' || *ps->p == ']' || *ps->p == ')') {
-                if (depth > 0)
-                    depth--;
-            }
-            else if (*ps->p == '}') {
-                if (depth == 0)
-                    break;
-                depth--;
-            }
-            else if (depth == 0 && *ps->p == '=')
-                break;
-            ps->p++;
-        }
-        if (*ps->p == '\0')
-            raise_size_malformed(start, "struct");
-    }
-    name_length = (size_t)(ps->p - name_start);
-    if (*ps->p == '}') {
-        size_t size = 0;
-        size_t align = 1;
-        (void)tolerant_struct_layout(name_start, ps->p, &size, &align);
-        ps->p++;
-        out->text = sig_text_with_mods(out, "{}");
-        out->key = strdup(out->text);
-        out->size = size;
-        out->align = align;
-        out->kind = SIG_STRUCT;
-        out->incomplete = true;
-        out->hfa = 0;
-        if (size == 0) {
-            out->regs = 0;
-            out->spill = 0;
-        }
-        else if (size <= 16) {
-            out->regs = (int)((size + 7) / 8);
-            out->spill = size;
-        }
-        else {
-            out->regs = 1;
-            out->spill = 8;
-        }
-        return;
-    }
-    ps->p++;
-    for (;;) {
-        if (*ps->p == '\0')
-            raise_size_malformed(start, "struct");
-        if (*ps->p == '}')
-            break;
-        if (*ps->p == '"') {
-            collapse = true;
-            ps->p++;
-            while (*ps->p != '\0' && *ps->p != '"')
-                ps->p++;
-            if (*ps->p == '\0')
-                raise_size_malformed(start, "struct");
-            ps->p++;
-            if (*ps->p == '}' || *ps->p == '\0') {
-                broken = true;
-                break;
-            }
-        }
-        if (*ps->p == 'b') {
-            bitfield = true;
-            ps->p++;
-            if (!is_digit(*ps->p))
-                raise_size_malformed(start, "struct");
-            while (is_digit(*ps->p))
-                ps->p++;
-            continue;
-        }
-        struct sig_type *const field = calloc(1, sizeof(*field));
-        if (field == NULL)
-            abort();
-        parse_type(ps, field, false);
-        if (field->has_bitfield)
-            bitfield = true;
-        struct sig_type **const grown = realloc(fields, (nfields + 1) * sizeof(*fields));
-        if (grown == NULL)
-            abort();
-        fields = grown;
-        size_t *const grown_offsets = realloc(offsets, (nfields + 1) * sizeof(*offsets));
-        if (grown_offsets == NULL)
-            abort();
-        offsets = grown_offsets;
-        size_t offset = size;
-        if (field->align > 1)
-            offset = (offset + field->align - 1) & ~(field->align - 1);
-        offsets[nfields] = offset;
-        size = offset;
-        struct_align_field(&size, &align, field->size, field->align);
-        if (field->kind == SIG_STRUCT && field->incomplete)
-            incomplete_field = true;
-        if (field->overflow)
-            collapse = true;
-        if (collapse || incomplete_field || bitfield) {
-            /* The fields are not copied. */
-        }
-        else {
-            sig_buf_add(&values, field->text);
-        }
-        fields[nfields++] = field;
-    }
-    ps->p++;
-    if (bitfield || broken)
-        size = 0;
-    else if (align > 1)
-        size = (size + align - 1) & ~(align - 1);
-    out->fields = fields;
-    out->field_offsets = offsets;
-    out->nfields = nfields;
-    out->size = size;
-    out->align = align;
-    out->kind = SIG_STRUCT;
-    out->code = '{';
-    out->incomplete = false;
-    out->has_bitfield = bitfield || broken;
-    (void)values;
-
-    struct sig_buf text = {0};
-    sig_buf_addc(&text, '{');
-    sig_buf_addn(&text, name_start, name_length);
-    if (!(collapse || bitfield || incomplete_field || broken)) {
-        sig_buf_addc(&text, '=');
-        for (size_t i = 0; i < nfields; i++)
-            sig_buf_add(&text, fields[i]->text);
-    }
-    sig_buf_addc(&text, '}');
-    out->text = sig_text_with_mods(out, text.text);
-    free(text.text);
-    out->key = strdup(out->text);
-    if (out->key == NULL)
-        abort();
-
-    /* A homogeneous float aggregate: 1 to 4 float or double members, nested ones included. */
-    if (!(bitfield || broken || collapse || incomplete_field)) {
-        int hfa = 0;
-        bool homogeneous = nfields > 0;
-        char base = 0;
-        for (size_t i = 0; i < nfields && homogeneous; i++) {
-            const struct sig_type *const field = fields[i];
-            char field_base = 0;
-            if (field->code == 'f' || field->code == 'd') {
-                field_base = field->code;
-                hfa += 1;
-            }
-            else if (field->code == '{' && field->hfa > 0) {
-                field_base = field->hfa_base;
-                hfa += field->hfa;
-            }
-            else {
-                homogeneous = false;
-                break;
-            }
-            if (base == 0)
-                base = field_base;
-            else if (base != field_base)
-                homogeneous = false;
-        }
-        if (homogeneous && hfa >= 1 && hfa <= 4) {
-            out->hfa = hfa;
-            out->hfa_base = base;
-        }
-    }
-    if (out->hfa > 0) {
-        out->kind = SIG_FPR;
-        out->regs = out->hfa;
-        out->spill = out->size;
-    }
-    else if (out->size == 0) {
-        out->kind = SIG_STRUCT;
-        out->regs = 0;
-        out->spill = 0;
-    }
-    else if (out->size <= 16) {
-        out->kind = SIG_STRUCT;
-        out->regs = (int)((out->size + 7) / 8);
-        out->spill = out->size;
-    }
-    else {
-        /* Larger structs go by reference in one integer register. */
-        out->kind = SIG_STRUCT;
-        out->regs = 1;
-        out->spill = 8;
-    }
-}
-
-static void parse_array(struct sig_parser *ps, struct sig_type *out, const char *start,
-                        bool top_level)
-{
-    size_t count = 0;
-    bool any = false;
-
-    ps->p++;
-    if (*ps->p == ']' || *ps->p == '\0')
-        raise_size_malformed(start, "array");
-    while (is_digit(*ps->p)) {
-        const size_t digit = (size_t)(*ps->p - '0');
-        any = true;
-        if (count > (SIZE_MAX - digit) / 10) {
+                 @"NSGetSizeAndAlignment(): unsupported type encoding spec '%c' at '%s' in '%s'",
+                 error->character, at, at);
+    case SIG_SIZE_MALFORMED:
+        _NSRaise(NSInvalidArgumentException,
+                 @"NSGetSizeAndAlignment(): malformed %s spec at '%s' in '%s'", error->what, at,
+                 at);
+    case SIG_ARRAY_COUNT:
+        _NSRaise(NSInvalidArgumentException,
+                 @"NSGetSizeAndAlignment(): malformed array spec at '%s' in '%s' -- size "
+                 @"is too large",
+                 at, at);
+    case SIG_STRUCT_SIZE:
+        /* Open question (signature-probes.md, "struct larger than the address space"): what
+           macOS does with such a struct is not measured. */
+        _NSRaise(NSInvalidArgumentException,
+                 @"NSGetSizeAndAlignment(): malformed struct spec at '%s' in '%s' -- size "
+                 @"is too large",
+                 at, at);
+    case SIG_TOP_UNSUPPORTED:
+        if (at[0] == '\0' || at[1] == '\0') {
             _NSRaise(NSInvalidArgumentException,
-                     @"NSGetSizeAndAlignment(): malformed array spec at '%s' in '%s' -- size "
-                     @"is too large",
-                     start, start);
+                     @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported type encoding "
+                     @"spec '%c'",
+                     error->character);
         }
-        count = count * 10 + digit;
-        ps->p++;
+        _NSRaise(NSInvalidArgumentException,
+                 @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported type encoding spec "
+                 @"'%c' in '%s'",
+                 error->character, at);
+    case SIG_TOP_RETURN:
+        _NSRaise(NSInvalidArgumentException,
+                 @"+[NSMethodSignature signatureWithObjCTypes:]: unsupported return type encoding "
+                 @"spec '%s'",
+                 spec_text(at, error->length));
+    case SIG_TOP_ARRAY:
+        _NSRaise(NSInvalidArgumentException,
+                 @"+[NSMethodSignature signatureWithObjCTypes:]: array too small or too large in "
+                 @"spec '%s'",
+                 spec_text(at, error->length));
+    case SIG_TOO_DEEP:
+        /* Open question (signature-probes.md, "deep nesting"): macOS's limit, if it has one,
+           is not measured. The text does not quote the string, which is long by nature. */
+        _NSRaise(NSInvalidArgumentException,
+                 @"+[NSMethodSignature signatureWithObjCTypes:]: type encoding spec is nested "
+                 @"more than %d levels deep",
+                 SIG_MOST_DEPTH);
+    case SIG_OK:
+    case SIG_NO_MEMORY:
+    default:
+        _NSRaise(NSMallocException,
+                 @"*** +[NSMethodSignature signatureWithObjCTypes:]: no memory for the signature");
     }
-    (void)any;
-    if (!top_level && (count < 1 || count > 65536))
-        out->overflow = true;
-    if (top_level && (count < 1 || count > 65536)) {
-        const char *const end = sig_spec_end(start);
-        raise_top_array(start, (size_t)(end - start));
-    }
-    if (*ps->p == ']' || *ps->p == '\0')
-        raise_size_malformed(start, "array");
-    struct sig_type element;
-    memset(&element, 0, sizeof(element));
-    parse_type(ps, &element, false);
-    if (*ps->p != ']')
-        raise_size_malformed(start, "array");
-    ps->p++;
-    out->size = count >= 1 && element.size <= SIZE_MAX / count ? count * element.size : 0;
-    out->align = element.align;
-    out->kind = SIG_ARRAY;
-    out->regs = 0;
-    out->spill = 0;
-    out->element = malloc(sizeof(element));
-    if (out->element == NULL)
-        abort();
-    *out->element = element;
-    out->count = count;
-}
-
-static void parse_type(struct sig_parser *ps, struct sig_type *out, bool top_level)
-{
-    const char *const start = ps->p;
-    char character;
-
-    memset(out, 0, sizeof(*out));
-    out->align = 1;
-    while (is_qualifier(*ps->p)) {
-        if (out->nmods < sizeof(out->mods))
-            out->mods[out->nmods++] = *ps->p;
-        ps->p++;
-    }
-    character = *ps->p;
-    out->code = character;
-    if (character == '\0')
-        raise_top_unsupported(start, *start);
-    if (character == '^') {
-        const char *const caret = ps->p;
-        ps->p++;
-        if (*ps->p == '\0')
-            raise_top_unsupported(caret, '^');
-        parse_pointee(ps, out);
-        out->text = strndup(start, (size_t)(ps->p - start));
-        out->key = strdup(out->text);
-        if (out->text == NULL || out->key == NULL)
-            abort();
-        out->size = 8;
-        out->align = 8;
-        out->kind = SIG_GPR;
-        out->regs = 1;
-        out->spill = 8;
-        return;
-    }
-    if (character == '@') {
-        parse_object(ps, out, start);
-        out->text = strndup(start, (size_t)(ps->p - start));
-        if (out->text == NULL)
-            abort();
-        return;
-    }
-    if (character == '{') {
-        parse_struct(ps, out, start);
-        return;
-    }
-    if (character == '[') {
-        parse_array(ps, out, start, top_level);
-        out->text = strndup(start, (size_t)(ps->p - start));
-        out->key = strdup(out->text);
-        if (out->text == NULL || out->key == NULL)
-            abort();
-        return;
-    }
-    if (character == '(') {
-        const char *scan = ps->p + 1;
-        int depth = 1;
-        while (*scan != '\0' && depth > 0) {
-            if (*scan == '(')
-                depth++;
-            else if (*scan == ')')
-                depth--;
-            scan++;
-        }
-        if (depth != 0)
-            raise_size_malformed(ps->p, "union");
-        /* Apple reports the offset digits that precede the union, as part of the spec. */
-        const char *at = ps->p;
-        while (at > ps->whole && at[-1] >= '0' && at[-1] <= '9')
-            at--;
-        raise_top_unsupported(at, '(');
-    }
-    ps->p++;
-    if (!scalar_lookup(character, out)) {
-        ps->p--;
-        raise_size_unsupported(ps->p, character);
-    }
-    out->code = character;
-    out->text = strndup(start, (size_t)(ps->p - start));
-    out->key = strdup(out->text);
-    if (out->text == NULL || out->key == NULL)
-        abort();
-}
-
-static void free_type(struct sig_type *type)
-{
-    free(type->text);
-    free(type->key);
-    free(type->class_name);
-    for (size_t i = 0; i < type->nfields; i++) {
-        free_type(type->fields[i]);
-        free(type->fields[i]);
-    }
-    free(type->fields);
-    free(type->field_offsets);
-    if (type->element != NULL) {
-        free_type(type->element);
-        free(type->element);
-    }
-    memset(type, 0, sizeof(*type));
 }
 
 static void free_data(struct sig_data *data)
 {
-    free_type(&data->ret);
-    for (size_t i = 0; i < data->count; i++)
-        free_type(&data->args[i]);
-    free(data->args);
+    struct sig_parsed *const parsed = data->parsed;
+
     free(data->arg_infos);
-    free(data);
+    /* `data` is part of what this frees. */
+    sig_parsed_free(parsed);
 }
 
-/* After some qualifiers: the return value or an argument, with the checks macOS makes before
-   it asks for the size. */
-static void parse_top_type(struct sig_parser *ps, struct sig_type *out, bool is_return)
+/*
+ * One signature per type string, for as long as the process runs: callers compare signatures
+ * by address and keep them without a reference. The table is keyed by the bytes of the string
+ * itself, open addressing with linear probing, so a hit costs one hash of the string and no
+ * allocation. An unfair lock guards it: a hit holds the lock for a few loads only, which is
+ * cheaper than what a reader-writer lock costs to take, and it is not a lock that any other
+ * code can hold.
+ */
+struct sig_slot {
+    uint64_t hash;
+    size_t length;
+    const char *types;
+    NSMethodSignature *signature;
+};
+
+static os_unfair_lock cache_lock = OS_UNFAIR_LOCK_INIT;
+static struct sig_slot *cache_slots;
+static size_t cache_capacity;
+static size_t cache_count;
+
+/* FNV-1a over the string, which also finds its length. */
+static uint64_t hash_types(const char *types, size_t *length)
 {
-    const char *q = ps->p;
-    while (is_qualifier(*q))
-        q++;
-    if (*q == '\0')
-        raise_top_unsupported(ps->p, *ps->p);
-    if (is_return && *q == '[') {
-        const char *const end = sig_spec_end(q);
-        raise_top_return(ps->p, (size_t)(end - ps->p));
+    uint64_t hash = 1469598103934665603ULL;
+    const char *p = types;
+
+    for (; *p != '\0'; p++) {
+        hash ^= (unsigned char)*p;
+        hash *= 1099511628211ULL;
     }
-    if (*q == '"')
-        raise_top_unsupported(q, '"');
-    if (is_digit(*q))
-        raise_top_unsupported(q, *q);
-    parse_type(ps, out, true);
+    *length = (size_t)(p - types);
+    /* The table takes the low bits; fold the better-mixed high ones into them. */
+    return hash ^ (hash >> 32);
+}
+
+/* With the lock held. The slot of the string, or the free slot where it belongs. */
+static struct sig_slot *cache_find(const char *types, size_t length, uint64_t hash)
+{
+    const size_t mask = cache_capacity - 1;
+    size_t i = (size_t)hash & mask;
+
+    for (;;) {
+        struct sig_slot *const slot = &cache_slots[i];
+        if (slot->signature == nil)
+            return slot;
+        if (slot->hash == hash && slot->length == length && memcmp(slot->types, types, length) == 0)
+            return slot;
+        i = (i + 1) & mask;
+    }
+}
+
+static NSMethodSignature *cache_lookup(const char *types, size_t length, uint64_t hash)
+{
+    if (cache_capacity == 0)
+        return nil;
+    return cache_find(types, length, hash)->signature;
+}
+
+/* With the lock held, and the string not in the table. At most three slots of four are in
+   use, so a probe always ends. `types` must live as long as the signature. */
+static void cache_insert(const char *types, size_t length, uint64_t hash,
+                         NSMethodSignature *signature)
+{
+    if (cache_count + 1 > cache_capacity / 4 * 3) {
+        struct sig_slot *const old = cache_slots;
+        const size_t old_capacity = cache_capacity;
+        const size_t capacity = old_capacity == 0 ? 64 : old_capacity * 2;
+        struct sig_slot *const slots = calloc(capacity, sizeof(*slots));
+
+        if (slots == NULL || capacity < old_capacity)
+            abort();
+        cache_slots = slots;
+        cache_capacity = capacity;
+        for (size_t i = 0; i < old_capacity; i++) {
+            if (old[i].signature != nil)
+                *cache_find(old[i].types, old[i].length, old[i].hash) = old[i];
+        }
+        free(old);
+    }
+    struct sig_slot *const slot = cache_find(types, length, hash);
+    slot->hash = hash;
+    slot->length = length;
+    slot->types = types;
+    slot->signature = signature;
+    cache_count++;
 }
 
 /* The scalars of a type for the calling standard: members of structs and arrays, opened. */
@@ -900,6 +212,9 @@ static void add_scalars(const struct sig_type *type, size_t base, struct frame_v
         return;
     }
     if (type->code == '[') {
+        /* Elements without a size have no scalars, however many there are said to be. */
+        if (type->element->size == 0)
+            return;
         for (size_t i = 0; i < type->count && *whole; i++)
             add_scalars(type->element, base + i * type->element->size, value, whole);
         return;
@@ -989,9 +304,6 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
 
 + (NSMethodSignature *)signatureWithObjCTypes:(const char *)types
 {
-    static NSMutableDictionary *cache;
-    NSString *key;
-
     if (types == NULL || types[0] == '\0')
         return nil;
     if (frame_rules_native() == NULL) {
@@ -999,47 +311,33 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
                  @"*** +[NSMethodSignature signatureWithObjCTypes:]: this processor has no rules "
                  @"for where the arguments of a call are");
     }
-    key = [NSString stringWithUTF8String:types];
-    @synchronized([NSMethodSignature class]) {
-        if (cache == nil)
-            cache = [[NSMutableDictionary alloc] init];
-        NSMethodSignature *const found = key != nil ? [cache objectForKey:key] : nil;
-        if (found != nil)
-            return found;
-    }
 
-    struct sig_parser ps = {types, types};
-    struct sig_data *const data = calloc(1, sizeof(*data));
-    if (data == NULL)
-        abort();
-    parse_top_type(&ps, &data->ret, true);
-    data->oneway =
-        data->ret.code == 'v' && data->ret.nmods > 0 && strchr(data->ret.mods, 'V') != NULL;
-    while (*ps.p != '\0') {
-        while (is_digit(*ps.p) || (*ps.p == '+' && is_digit(ps.p[1]))) {
-            if (*ps.p == '+')
-                ps.p++;
-            while (is_digit(*ps.p))
-                ps.p++;
-        }
-        if (*ps.p == '\0')
-            break;
-        {
-            /* A qualifier with no type after it ends the list; macOS drops it. */
-            const char *q = ps.p;
-            while (is_qualifier(*q))
-                q++;
-            if (*q == '\0')
-                break;
-        }
-        struct sig_type *const grown = realloc(data->args, (data->count + 1) * sizeof(*grown));
-        if (grown == NULL)
-            abort();
-        data->args = grown;
-        memset(&data->args[data->count], 0, sizeof(struct sig_type));
-        parse_top_type(&ps, &data->args[data->count], false);
-        data->count++;
+    size_t length;
+    const uint64_t hash = hash_types(types, &length);
+
+    os_unfair_lock_lock(&cache_lock);
+    NSMethodSignature *const found = cache_lookup(types, length, hash);
+    os_unfair_lock_unlock(&cache_lock);
+    /* The table keeps its signatures for good, so this one needs no reference here. */
+    if (found != nil)
+        return found;
+
+    struct sig_error error;
+    struct sig_parsed *const parsed = sig_parse(types, &error);
+    if (parsed == NULL)
+        raise_parse_error(types, &error);
+    struct sig_data *const data = sig_parsed_allocate(parsed, sizeof(*data));
+    if (data == NULL) {
+        sig_parsed_free(parsed);
+        error.status = SIG_NO_MEMORY;
+        raise_parse_error(types, &error);
     }
+    data->parsed = parsed;
+    data->ret = parsed->ret;
+    data->args = parsed->args;
+    data->count = parsed->count;
+    data->oneway = parsed->oneway;
+    data->callable = parsed->callable;
 
     const struct frame_rules *const rules = frame_rules_native();
     struct frame_state state;
@@ -1061,19 +359,23 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     data->vectors = state.vector;
     data->frame = data->count == 0 ? 0 : frame_length(rules, &state);
 
-    NSMethodSignature *signature = [[NSMethodSignature alloc] _initWithData:data];
-    if (key != nil) {
-        @synchronized([NSMethodSignature class]) {
-            /* Another thread may have made one meanwhile; the first stays the only one. */
-            NSMethodSignature *const first = [cache objectForKey:key];
-            if (first != nil) {
-                [signature release];
-                return first;
-            }
-            [cache setObject:signature forKey:key];
-        }
+    NSMethodSignature *const signature = [[NSMethodSignature alloc] _initWithData:data];
+    if (signature == nil) {
+        free_data(data);
+        return nil;
     }
-    return [signature autorelease];
+    os_unfair_lock_lock(&cache_lock);
+    /* Another thread may have made one meanwhile; the first stays the only one. */
+    NSMethodSignature *const first = cache_lookup(types, length, hash);
+    if (first == nil)
+        cache_insert(parsed->types, length, hash, signature);
+    os_unfair_lock_unlock(&cache_lock);
+    if (first != nil) {
+        [signature release];
+        return first;
+    }
+    /* The reference from alloc is the table's. */
+    return signature;
 }
 
 - (NSUInteger)numberOfArguments
@@ -1131,11 +433,9 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
 - (NSUInteger)hash
 {
     uint64_t hash = 1469598103934665603ULL;
-    const char *parts[1 + 1];
 
-    parts[0] = _data->ret.text;
     for (size_t i = 0; i <= _data->count; i++) {
-        const char *text = i == 0 ? parts[0] : _data->args[i - 1].text;
+        const char *const text = i == 0 ? _data->ret.text : _data->args[i - 1].text;
         for (const char *p = text; *p != '\0'; p++) {
             hash ^= (unsigned char)*p;
             hash *= 1099511628211ULL;
@@ -1166,6 +466,13 @@ static bool types_equal(const struct sig_type *a, const struct sig_type *b)
     return &_data->arg_infos[index];
 }
 
+/* A function and not a method, so that it adds no selector to a public class; it is here
+   because only the implementation sees the instance variable. */
+bool _NSMethodSignatureIsCallable(NSMethodSignature *signature)
+{
+    return signature != nil && signature->_data->callable;
+}
+
 /* How a type is placed for the debug description, as macOS prints it. */
 enum sig_print_mode {
     SIG_PRINT_PLACE,   /* in a register or on the stack */
@@ -1179,6 +486,43 @@ struct sig_print_pos {
     struct frame_place place;
     size_t memory;
 };
+
+/* How many types one return value or argument may print. macOS prints every element of every
+   array, and a string can ask for more of them than there is memory: `^[65536[65536[65536c]]]`
+   is 2^48 elements. An array that does not fit in what is left prints without its elements.
+   The largest array of scalars that can be an argument, 65536 elements, fits. */
+#define SIG_PRINT_MOST ((size_t)1 << 18)
+
+/* How many types `type` prints, itself included; SIZE_MAX when that is not a number. */
+static size_t print_count(const struct sig_type *type)
+{
+    size_t total = 1;
+
+    if (type->code == '^') {
+        if (type->nfields > 0 && type->fields[0]->kind != SIG_VOID) {
+            const size_t inner = print_count(type->fields[0]);
+            return inner == SIZE_MAX ? SIZE_MAX : inner + 1;
+        }
+        return 1;
+    }
+    if (type->code == '[') {
+        const size_t each = print_count(type->element);
+        if (type->count == 0)
+            return 1;
+        if (each > (SIZE_MAX - 1) / type->count)
+            return SIZE_MAX;
+        return 1 + each * type->count;
+    }
+    if (type->code != '{' || type->nfields == 0 || type->size == 0)
+        return 1;
+    for (size_t i = 0; i < type->nfields; i++) {
+        const size_t inner = print_count(type->fields[i]);
+        if (inner > SIZE_MAX - total)
+            return SIZE_MAX;
+        total += inner;
+    }
+    return total;
+}
 
 static NSString *sig_pad(size_t indent)
 {
@@ -1257,7 +601,7 @@ static void append_modifiers(NSMutableString *text, NSString *pad, const struct 
 
 static void append_type(NSMutableString *text, const struct sig_type *type,
                         enum sig_print_mode mode, struct sig_print_pos pos, size_t indent,
-                        bool pointer_flag)
+                        bool pointer_flag, size_t *budget)
 {
     NSString *const pad = sig_pad(indent);
     long offset = 0;
@@ -1286,6 +630,8 @@ static void append_type(NSMutableString *text, const struct sig_type *type,
         pointer_flag ||
         (type->code == '^' && !(type->nfields > 0 && type->fields[0]->kind == SIG_VOID));
 
+    if (*budget > 0)
+        *budget -= 1;
     [text appendFormat:@"%@type encoding (%c) '%s'\n", pad, type->code, type->text];
     append_flags(text, pad, type, is_pointer);
     append_modifiers(text, pad, type);
@@ -1300,11 +646,14 @@ static void append_type(NSMutableString *text, const struct sig_type *type,
         if (type->nfields > 0 && type->fields[0]->kind != SIG_VOID) {
             struct sig_print_pos const child = {{0, 0, 0, 0, false}, 0};
             append_type(text, type->fields[0], SIG_PRINT_POINTER, child, indent + 4,
-                        type->fields[0]->code == '[');
+                        type->fields[0]->code == '[', budget);
         }
         return;
     }
     if (type->code == '[') {
+        const size_t each = print_count(type->element);
+        if (type->count == 0 || each > *budget / type->count)
+            return;
         for (size_t i = 0; i < type->count; i++) {
             struct sig_print_pos child = pos;
             const size_t step = i * type->element->size;
@@ -1313,13 +662,15 @@ static void append_type(NSMutableString *text, const struct sig_type *type,
                 child.place.offset = pos.place.offset + (long)step;
                 child.place.size = (long)type->element->size;
                 child.place.adjust = 0;
-                append_type(text, type->element, SIG_PRINT_PLACE, child, indent + 4, false);
+                append_type(text, type->element, SIG_PRINT_PLACE, child, indent + 4, false, budget);
             }
             else if (mode == SIG_PRINT_MEMORY) {
-                append_type(text, type->element, SIG_PRINT_MEMORY, child, indent + 4, false);
+                append_type(text, type->element, SIG_PRINT_MEMORY, child, indent + 4, false,
+                            budget);
             }
             else {
-                append_type(text, type->element, SIG_PRINT_POINTER, child, indent + 4, false);
+                append_type(text, type->element, SIG_PRINT_POINTER, child, indent + 4, false,
+                            budget);
             }
         }
         return;
@@ -1342,12 +693,12 @@ static void append_type(NSMutableString *text, const struct sig_type *type,
             if (field->code == '{') {
                 units = field->hfa > 0 ? (size_t)field->hfa : 0;
                 child.place.size = (long)units * 16;
-                append_type(text, field, SIG_PRINT_HFA, child, indent + 4, false);
+                append_type(text, field, SIG_PRINT_HFA, child, indent + 4, false, budget);
             }
             else {
                 child.place.size = 16;
                 child.place.adjust = (long)field->size - 16;
-                append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false);
+                append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false, budget);
             }
             unit += units;
         }
@@ -1360,16 +711,16 @@ static void append_type(NSMutableString *text, const struct sig_type *type,
 
         child.memory = pos.memory + step;
         if (mode == SIG_PRINT_MEMORY) {
-            append_type(text, field, SIG_PRINT_MEMORY, child, indent + 4, false);
+            append_type(text, field, SIG_PRINT_MEMORY, child, indent + 4, false, budget);
         }
         else if (mode == SIG_PRINT_POINTER) {
-            append_type(text, field, SIG_PRINT_POINTER, child, indent + 4, false);
+            append_type(text, field, SIG_PRINT_POINTER, child, indent + 4, false, budget);
         }
         else {
             child.place.offset = pos.place.offset + (long)step;
             child.place.size = (long)field->size;
             child.place.adjust = 0;
-            append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false);
+            append_type(text, field, SIG_PRINT_PLACE, child, indent + 4, false, budget);
         }
     }
 }
@@ -1380,6 +731,8 @@ static void append_value(NSMutableString *text, const struct sig_type *type,
                          const struct ns_sig_arg *info, size_t indent)
 {
     struct sig_print_pos pos;
+    size_t left = SIG_PRINT_MOST;
+    size_t *const budget = &left;
 
     memset(&pos, 0, sizeof(pos));
     pos.place = info->place;
@@ -1396,14 +749,15 @@ static void append_value(NSMutableString *text, const struct sig_type *type,
             appendFormat:@"%@frame {offset = %ld, offset adjust = 0, size = 8, size adjust = 0}\n",
                          pad, info->place.offset];
         [text appendFormat:@"%@memory {offset = 0, size = 8}\n", pad];
-        append_type(text, type, SIG_PRINT_INDIRECT, child, indent + 4, false);
+        append_type(text, type, SIG_PRINT_INDIRECT, child, indent + 4, false, budget);
         return;
     }
     if (info->place.indirect) {
-        append_type(text, type, SIG_PRINT_INDIRECT, pos, indent, false);
+        append_type(text, type, SIG_PRINT_INDIRECT, pos, indent, false, budget);
         return;
     }
-    append_type(text, type, info->members ? SIG_PRINT_HFA : SIG_PRINT_PLACE, pos, indent, false);
+    append_type(text, type, info->members ? SIG_PRINT_HFA : SIG_PRINT_PLACE, pos, indent, false,
+                budget);
 }
 
 - (NSString *)debugDescription

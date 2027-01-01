@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -83,6 +84,134 @@ static void index_case(const char *types, NSUInteger index)
                [[exception name] UTF8String], [[exception reason] UTF8String]);
     }
 }
+
+#ifdef OURS
+bool _NSMethodSignatureIsCallable(NSMethodSignature *signature);
+
+static bool sig_refused(const char *types)
+{
+    @try {
+        (void)[NSMethodSignature signatureWithObjCTypes:types];
+    }
+    @catch (NSException *exception) {
+        return [[exception name] isEqualToString:NSInvalidArgumentException];
+    }
+    return false;
+}
+
+static char *sig_repeated(const char *head, const char *piece, size_t count, const char *tail)
+{
+    const size_t head_length = strlen(head);
+    const size_t piece_length = strlen(piece);
+    char *const text = malloc(head_length + piece_length * count + strlen(tail) + 1);
+
+    memcpy(text, head, head_length);
+    for (size_t i = 0; i < count; i++)
+        memcpy(text + head_length + i * piece_length, piece, piece_length);
+    strcpy(text + head_length + piece_length * count, tail);
+    return text;
+}
+
+/* What our NSMethodSignature does with strings that macOS is not asked about, because it may
+   crash on them or never return: print a line only when our behaviour is wrong. */
+static void sig_ours_checks(void)
+{
+    static const char *const refused[] = {
+        /* Sizes that are not numbers of the machine. */
+        "v@:{a=[9223372036854775807c][9223372036854775807c][2c]}",
+        "v@:{a=[9223372036854775807c]q}",
+        /* A member name as the last thing in the string. */
+        "v@:{a=\"x\"",
+        "v@:{a=i\"x\"",
+    };
+    static const struct {
+        const char *types;
+        bool callable;
+    } calls[] = {
+        {"v@:", true},           {"{P=ii}@:q", true}, {"v@:{E=}q", true}, {"v@:^{B=b3}q", true},
+        {"v@:{B=b3b5}q", false}, {"{B=b3}@:", false}, {"v@:{P}q", false}, {"v@:{a={B=b3}q}", false},
+        {"v@:[2{B=b3}]", false}, {"{ii}@:", true},
+    };
+    char *types;
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        if (!sig_refused(refused[i]))
+            printf("ours-signature: not refused: %s\n", refused[i]);
+    }
+    for (size_t i = 0; i < sizeof(calls) / sizeof(calls[0]); i++) {
+        NSMethodSignature *const s = [NSMethodSignature signatureWithObjCTypes:calls[i].types];
+        if (_NSMethodSignatureIsCallable(s) != calls[i].callable)
+            printf("ours-signature: callable is not %d: %s\n", calls[i].callable, calls[i].types);
+    }
+    if (_NSMethodSignatureIsCallable(nil))
+        printf("ours-signature: nil is callable\n");
+
+    /* Nesting has a limit instead of the stack's. */
+    types = sig_repeated("v@:", "^", 100000, "i");
+    if (!sig_refused(types))
+        printf("ours-signature: 100000 pointers not refused\n");
+    free(types);
+    types = sig_repeated("v@:", "^{a=[2", 100000, "i");
+    if (!sig_refused(types))
+        printf("ours-signature: 100000 nested types not refused\n");
+    free(types);
+    types = sig_repeated("v@:", "^", 200, "i");
+    if ([[NSMethodSignature signatureWithObjCTypes:types] numberOfArguments] != 3)
+        printf("ours-signature: 200 pointers refused\n");
+    free(types);
+
+    /* One object per string, found by its bytes, with nothing of the caller's kept. */
+    types = strdup("q@:q^vd");
+    {
+        NSMethodSignature *const made = [NSMethodSignature signatureWithObjCTypes:types];
+        memset(types, 'x', strlen(types));
+        free(types);
+        if (made != [NSMethodSignature signatureWithObjCTypes:"q@:q^vd"])
+            printf("ours-signature: two objects for one string\n");
+        if ([NSMethodSignature signatureWithObjCTypes:"v@:{\xff\xfe=i}"] !=
+            [NSMethodSignature signatureWithObjCTypes:"v@:{\xff\xfe=i}"])
+            printf("ours-signature: two objects for one string that is not text\n");
+    }
+
+    /* All qualifiers are kept, however many. */
+    {
+        NSMethodSignature *const s = [NSMethodSignature signatureWithObjCTypes:"rrrrrrrrVv@:"];
+        if (![s isOneway] || strcmp([s methodReturnType], "rrrrrrrrVv") != 0)
+            printf("ours-signature: the ninth qualifier is lost\n");
+    }
+
+    /* The description of 2^48 elements ends. */
+    {
+        NSMethodSignature *const s =
+            [NSMethodSignature signatureWithObjCTypes:"v@:^[65536[65536[65536c]]]"];
+        if ([[s debugDescription] length] > 100000)
+            printf("ours-signature: an endless description\n");
+    }
+
+    /* 100 000 refused strings leave nothing allocated: the resident size stays where it is.
+       Before the parser freed what it had built this grew by tens of megabytes. */
+    {
+        struct rusage before, after;
+
+        for (int i = 0; i < 1000; i++) {
+            @autoreleasepool {
+                (void)sig_refused("v@:{a=i{b=^{c=dd}[4q]}(u=i)}");
+            }
+        }
+        getrusage(RUSAGE_SELF, &before);
+        for (int i = 0; i < 100000; i++) {
+            @autoreleasepool {
+                (void)sig_refused("v@:{a=i{b=^{c=dd}[4q]}(u=i)}");
+            }
+        }
+        getrusage(RUSAGE_SELF, &after);
+        /* ru_maxrss is in bytes on macOS. */
+        if (after.ru_maxrss - before.ru_maxrss > 8 * 1024 * 1024)
+            printf("ours-signature: 100000 refused strings grew the process by %ld bytes\n",
+                   (long)(after.ru_maxrss - before.ru_maxrss));
+    }
+}
+#endif
 
 /* ---- NSInvocation and forwarding: the rest of probe foundation/invocation (R66). ---- */
 
@@ -2934,6 +3063,7 @@ int main(void)
                        (unsigned long)[s frameLength], spill[i].frame);
         }
     }
+    sig_ours_checks();
 #endif
     @autoreleasepool {
         inv_probe();

@@ -6,6 +6,7 @@
 
 #include "FoundationPrivate.h"
 
+#include "NSMethodSignatureParse.h"
 #include "NSMethodSignaturePrivate.h"
 #include <objc/runtime.h>
 
@@ -140,6 +141,12 @@ void *NSFoundationForward(void *registers, void *stack, unsigned long stret)
         signature = [receiver methodSignatureForSelector:selector];
     if (signature == nil || !responds(receiver, @selector(forwardInvocation:)))
         unrecognized(receiver, selector);
+    if (!_NSMethodSignatureIsCallable(signature)) {
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s %s]: the method signature has a value of unknown size, so the "
+                 @"message cannot be forwarded",
+                 object_getClassName(receiver), sel_getName(selector));
+    }
     if (_NSMethodSignatureReturnInfo(signature)->place.indirect != (stret != 0) &&
         rules->result_address == 0) {
         /* The sender and the signature disagree about where the result is, so the registers

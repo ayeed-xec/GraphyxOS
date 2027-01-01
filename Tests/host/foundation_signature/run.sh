@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 # Runs the NSMethodSignature, NSInvocation and forwarding cases against Apple's
-# Foundation and against our NSMethodSignature.m, NSInvocation.m, NSInvocationTrampoline.c
-# and NSForwarding.m built under other class names, and compares both outputs.
+# Foundation and against our NSMethodSignature.m with its parser and frame rules, NSInvocation.m,
+# NSInvocationTrampoline.c and NSForwarding.m built under other class names, and compares both
+# outputs.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -31,11 +32,13 @@ ours=("${common[@]}" -fno-objc-arc -D OURS -include "$here/ours.h" -I "$here" -W
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSProxy.m" -o "$out/proxy.o"
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSProtocolChecker.m" -o "$out/checker.o"
 "$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/NSInvocationTrampoline.c" -o "$out/trampoline.o"
+"$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/NSMethodSignatureParse.c" -o "$out/parse.o"
+"$compiler" "${common[@]}" -c "$root/Frameworks/Foundation/src/MethodFrame.c" -o "$out/frame.o"
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSKeyValueCoding.m" -o "$out/kvc.o"
 "$compiler" "${ours[@]}" -c "$root/Frameworks/Foundation/src/NSKeyValueProxy.m" -o "$out/kvcproxy.o"
 "$compiler" "${common[@]}" -D OURS -I "$here" "$here/checks.m" \
     "$out/signature.o" "$out/invocation.o" "$out/forwarding.o" "$out/proxy.o" "$out/checker.o" \
-    "$out/trampoline.o" "$out/kvc.o" "$out/kvcproxy.o" -o "$out/ours"
+    "$out/trampoline.o" "$out/parse.o" "$out/frame.o" "$out/kvc.o" "$out/kvcproxy.o" -o "$out/ours"
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"
