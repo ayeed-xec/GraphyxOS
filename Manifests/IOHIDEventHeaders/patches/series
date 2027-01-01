@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned IOHIDEventHeaders tree takes, applied in order (ADR-622).
+0001-events-of-the-current-release.patch

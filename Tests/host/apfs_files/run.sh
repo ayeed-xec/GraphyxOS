@@ -43,11 +43,13 @@ model_small() { "$dir/files_sanitized" model "$dir/small.raw" 4000; }
 cuts() { "$dir/files" cuts "$dir/small.raw" 120; }
 storm() { "$dir/files_sanitized" storm "$dir/small.raw" 100; }
 faults() { "$dir/files_sanitized" faults "$dir/small.raw" 150; }
+promises() { "$dir/files" promises "$dir/made.raw"; }
 speed() { "$dir/files" speed "$dir/large.raw" 24000; }
 first=${FILES_SEED:-0}
 for ((round = 0; round < ${FILES_ROUNDS:-1}; round++)); do
 	export FILES_SEED=$((first + round))
-	if ! together run_cache expand model_plain model_exact model_small cuts storm faults; then
+	if ! together run_cache expand model_plain model_exact model_small cuts storm faults \
+		promises; then
 		echo "apfs_files: failed with FILES_SEED=$FILES_SEED" >&2
 		exit 1
 	fi

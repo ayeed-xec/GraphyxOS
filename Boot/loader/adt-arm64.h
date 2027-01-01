@@ -123,10 +123,12 @@ struct adt_arm64 {
  * identity, /chosen's RAM range, seed and debug flag, /cpus with a cpuN for each
  * processor that has no fault, /arm-io and
  * its gic, uart0, rtc and psci, /defaults and /product. `cntfrq` is
- * CNTFRQ_EL0. Returns 0, or -1 when the tree storage is full.
+ * CNTFRQ_EL0. `unsealed_root` is the boot policy that lets xnu start from a
+ * volume without a seal. Returns 0, or -1 when the tree storage is full.
  */
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
-                    uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled);
+                    uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled,
+                    int unsealed_root);
 
 // What iBoot sets aside for the text of a panic (PE_init_panicheader's comment
 // in pexpert/arm/pe_init.c gives this size).

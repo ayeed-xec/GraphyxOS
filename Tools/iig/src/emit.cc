@@ -87,6 +87,34 @@ bool localOnly(const Method &m)
     return hasOption(m, "localonly");
 }
 
+// A class that a kext declares in its own header, such as IOHIDDevice. xnu
+// implements the LOCALONLY methods of its own classes, so those are declared in
+// the kernel; the LOCALONLY methods of a family are the driver extension's side
+// alone. The family's class has functions of the same names, and a second
+// declaration makes its calls ambiguous (IOHIDDevice::getReport takes an
+// IOHIDCompletion * where the interface takes an OSAction *).
+bool familyClass(const Unit &unit, const Class &c)
+{
+    return c.owned && unit.framework != "DriverKit";
+}
+
+// The TYPE methods that get a CreateAction<M>: in xnu those the kernel answers,
+// in a family all of them (AppleUserHIDDevice.cpp:687 CreateAction_CompleteReport).
+bool hasActionFactory(const Unit &unit, const Class &c, const Method &m)
+{
+    return c.owned && !m.typeTarget.empty() && (hasOption(m, "kernel") || familyClass(unit, c));
+}
+
+// The message id of a method's TYPE(C::M); TYPE(M) means the same class.
+std::string typeID(const Class &c, const Method &m)
+{
+    std::size_t sep = m.typeTarget.find("::");
+    if (sep == std::string::npos) {
+        return c.name + "_" + m.typeTarget + "_ID";
+    }
+    return m.typeTarget.substr(0, sep) + "_" + m.typeTarget.substr(sep + 2) + "_ID";
+}
+
 // INVOKEREPLY is what puts the IORPC in front of the kernel's M_Impl: the base
 // declaration carries it (IODispatchSource.iig:63 CheckForWork) and the kernel
 // defines M_Impl(const IORPC rpc, ...) for the classes that answer it
@@ -413,7 +441,8 @@ void emitArgsAndMessages(std::string &out, const Unit &unit)
     }
 }
 
-void emitMethodsMacro(std::string &out, const Class &c, const char *name, bool kernelHalf)
+void emitMethodsMacro(std::string &out, const Unit &unit, const Class &c, const char *name,
+                      bool kernelHalf)
 {
     out += "#define " + c.name + "_" + name;
     // Every class body pastes this macro where
@@ -480,6 +509,9 @@ void emitMethodsMacro(std::string &out, const Class &c, const char *name, bool k
                 // there is a redeclaration, not an overload.
                 continue;
             }
+            if (familyClass(unit, c) && localOnly(m)) {
+                continue;
+            }
             // The kernel .cpp defines these out-of-line under their own names
             // (IOService::Start, IODispatchQueue::OnQueue) and calls them from
             // inside the class, so the class body needs the declaration whether
@@ -534,7 +566,7 @@ void emitMethodsMacro(std::string &out, const Class &c, const char *name, bool k
         // OSAction **action)`), which is what the kernel calls at
         // IOUserServer.cpp:6592 CreateActionKernelCompletion.
         for (const Method &m : c.methods) {
-            if (m.typeTarget.empty() || !hasOption(m, "kernel")) {
+            if (!hasActionFactory(unit, c, m)) {
                 continue;
             }
             out += " \\\n\tkern_return_t CreateAction" + m.name +
@@ -885,8 +917,8 @@ std::string emitHeader(const Unit &unit)
 
     out += "#if KERNEL\n\n";
     for (const Class &c : unit.classes) {
-        emitMethodsMacro(out, c, "Methods", false);
-        emitMethodsMacro(out, c, "KernelMethods", true);
+        emitMethodsMacro(out, unit, c, "Methods", false);
+        emitMethodsMacro(out, unit, c, "KernelMethods", true);
     }
     // The kernel's own class body pastes those macros, so it must be included
     // after them; the include is guarded, so the reverse order works too
@@ -1296,10 +1328,12 @@ std::string emitImpl(const Unit &unit)
         // A TYPE method on an owned class gets the CreateAction<M> factory
         // the header declares (OSAction.h:55-66): it allocates the action
         // bound to this object and the method's own message id, which is
-        // what IOUserServer.cpp:6592 CreateActionKernelCompletion calls.
+        // what IOUserServer.cpp:6592 CreateActionKernelCompletion calls. The
+        // sender uses the id of the TYPE method, and the kernel puts the
+        // method's own in its place (IOUserServer.cpp:3185-3192 target).
         if (c.owned) {
             for (const Method &m : c.methods) {
-                if (m.typeTarget.empty() || !hasOption(m, "kernel")) {
+                if (!hasActionFactory(unit, c, m)) {
                     continue;
                 }
                 out += "kern_return_t\n";
@@ -1307,7 +1341,7 @@ std::string emitImpl(const Unit &unit)
                 out += "\tsize_t referenceSize, OSAction ** action)\n";
                 out += "{\n";
                 out += "\treturn OSAction::Create(this, " + c.name + "_" + m.name + "_ID, " +
-                       c.name + "_" + m.name + "_ID, referenceSize, action);\n";
+                       typeID(c, m) + ", referenceSize, action);\n";
                 out += "}\n\n";
             }
         }
@@ -1317,7 +1351,7 @@ std::string emitImpl(const Unit &unit)
         // ones such as IOEventLink) leave theirs to a dext; a weak default
         // keeps the vtable complete without clashing with a kernel definition.
         for (const Method &m : c.methods) {
-            if (!localOnly(m) || m.isStatic) {
+            if (!localOnly(m) || m.isStatic || familyClass(unit, c)) {
                 continue;
             }
             if (c.owned && isCtorOrFree(m)) {
@@ -1350,8 +1384,9 @@ bool writeFile(const std::string &path, const std::string &text, std::string &er
         return false;
     }
     size_t written = std::fwrite(text.data(), 1, text.size(), f);
-    std::fclose(f);
-    if (written != text.size()) {
+    // What the library still holds is written here, so a full disk can show only now.
+    bool closed = std::fclose(f) == 0;
+    if (written != text.size() || !closed) {
         error = "short write to " + tmp;
         std::remove(tmp.c_str());
         return false;

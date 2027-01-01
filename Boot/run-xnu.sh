@@ -248,6 +248,14 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	"${nic_opt[@]}" &
 QEMU=$!
 
+# The text is there, and its line has come to its end: the kernel writes a line in pieces, and
+# whoever reads the log wants all of it.
+seen() {
+	local at
+	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
+}
+
 found=0
 if [[ -n "$UNTIL" ]]; then
 	# Stop the machine as soon as the text is on the serial port; the

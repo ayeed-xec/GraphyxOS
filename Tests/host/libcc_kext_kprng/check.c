@@ -381,6 +381,62 @@ static uint64_t *master_counter(void)
     return &((struct kprng_prefix *)(void *)ctx)->master.reseed_counter;
 }
 
+/* One generator of kprng.c, and where the first of them is. */
+struct kprng_gen_view {
+    struct ccctrdrbg_state drbg;
+    uint64_t epoch;
+    uint32_t lock;
+    uint32_t ready;
+} __attribute__((aligned(64)));
+
+struct kprng_view {
+    struct kprng_prefix prefix;
+    cckprng_getentropy_fn getentropy;
+    void *getentropy_arg;
+    uint64_t epoch;
+    uint64_t pending_samples;
+    uint32_t health_failures;
+    uint32_t lock;
+    uint32_t ready;
+    unsigned ngens;
+    struct kprng_gen_view gens[];
+};
+
+static void initgen_taken(void)
+{
+    alarm(5);
+    funcs->initgen(ctx, 1);
+    /* The answer "it came back"; SIGALRM is the other one. */
+    __builtin_trap();
+}
+
+/*
+ * A thread that draws from a generator may lose its CPU with the generator
+ * claimed. The thread that took the CPU must not wait for it in initgen.
+ */
+static void test_initgen_taken(void)
+{
+    struct kprng_gen_view *gens = ((struct kprng_view *)(void *)ctx)->gens;
+    struct ccctrdrbg_info info;
+    struct ccctrdrbg_state master, gen;
+    unsigned char want[16], got[16];
+
+    boot(4, 0);
+    funcs->initgen(ctx, 0);
+    check(gens[0].ready == 1 && gens[0].lock == 0 && gens[1].ready == 0,
+          "initgen seeds its generator and no other");
+    gens[1].lock = 1;
+    check(traps(initgen_taken), "initgen does not wait for a generator in use");
+    gens[1].lock = 0;
+    funcs->generate(ctx, 1, sizeof(got), got);
+    model_boot(&info, &master);
+    model_gen(&info, &master, &gen, 0);
+    model_gen(&info, &master, &gen, 1);
+    ccctrdrbg_generate(&info, &gen, sizeof(want), want, 0, NULL);
+    check(memcmp(want, got, sizeof(got)) == 0,
+          "a generator initgen left is seeded when it is used");
+}
+
 static void unhealthy(void)
 {
     boot(8, -1);
@@ -575,6 +631,7 @@ int main(void)
     test_wrap();
     test_large();
     test_threads();
+    test_initgen_taken();
     test_health();
     test_master_renew();
     test_bad_lengths();
