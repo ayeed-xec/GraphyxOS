@@ -140,6 +140,8 @@ static struct model {
     uint32_t news;     /* events posted since the driver said how far it read */
     /* How it lies. */
     bool gone, hang, deaf, never_ready, never_halts, loop_capabilities, no_page, wild_links;
+    bool no_protocols;
+    uint32_t goes_after; /* so many reads, when it is not 0 */
     bool refuse_address, may_disable, late, never_lets_go;
     bool slow, owed;     /* it answers a command only once time has passed */
     uint32_t hang_on;    /* the type of command it hangs on, when not 0 */
@@ -512,11 +514,14 @@ static void run_endpoint(uint32_t slot, uint32_t index)
     }
 }
 
+static bool open_at_reset; /* whether it could reach memory when it was last reset */
+
 static uint32_t model_read(void *context, uint32_t offset)
 {
     (void)context;
     CHECK(offset <= MMIO - 4 && offset % 4 == 0);
-    if (m.gone) {
+    if (m.gone || (m.goes_after != 0 && --m.goes_after == 0)) {
+        m.gone = true;
         return UINT32_MAX;
     }
     if (offset >= OP + 0x400 && offset < OP + 0x400 + 0x10 * PORTS && (offset - OP) % 0x10 == 0) {
@@ -560,6 +565,9 @@ static uint32_t model_read(void *context, uint32_t offset)
     case EXTENDED:
         return 1u | 4u << 8 | 1u << 24;
     case EXTENDED + 16:
+        if (m.no_protocols) {
+            return 0;
+        }
         return 2u | 4u << 8 | 2u << 24;
     case EXTENDED + 24:
         return 1u | 4u << 8;
@@ -618,6 +626,7 @@ static void model_write(void *context, uint32_t offset, uint32_t value)
     switch (offset) {
     case OP + XHCI_USBCMD:
         if (value & XHCI_CMD_RESET) {
+            open_at_reset = m.reach;
             if (m.never_lets_go) {
                 break; /* not even this stops it */
             }
@@ -869,6 +878,9 @@ static void test_init(void)
     m.gone = true;
     CHECK(!xhci_init(&c, &host, MMIO));
     m.gone = false;
+    m.no_protocols = true; /* then it has no ports that can be used */
+    CHECK(!xhci_init(&c, &host, MMIO));
+    m.no_protocols = false;
     m.loop_capabilities = true; /* a list that never ends is left */
     CHECK(xhci_init(&c, &host, MMIO));
     m.loop_capabilities = false;
@@ -897,7 +909,8 @@ static void test_start(void)
     fresh();
     CHECK(xhci_init(&c, &host, MMIO));
     m.not_ready = 5; /* nothing is written to it before */
-    CHECK(xhci_start(&c) && m.reach);
+    m.reach = true;  /* as the firmware may leave it */
+    CHECK(xhci_start(&c) && m.reach && !open_at_reset);
     down();
     CHECK(!m.reach);
 
@@ -1703,13 +1716,20 @@ static void test_devices(void)
     m.gone = true;
     struct xhci_controller nobody;
     CHECK(!xhci_init(&nobody, &host, MMIO));
+    /* It may also go at any read while it is asked for what it can do. */
+    for (uint32_t reads = 1;; reads++) {
+        m.gone = false;
+        m.goes_after = reads;
+        const bool there = xhci_init(&nobody, &host, MMIO);
+        CHECK(there == !m.gone);
+        if (!m.gone) {
+            CHECK(reads > 10 && nobody.protocols == 2);
+            break;
+        }
+    }
+    m.goes_after = 0;
+    m.gone = true;
     devices.controller = &nobody;
-    CHECK(xhci_devices_root_ports(&devices, high) == 4);
-    CHECK(xhci_devices_root_port(&devices, super, 4) == 8);
-    /* It may also go while it is asked for its capabilities, which then end before the ports. */
-    nobody = c;
-    nobody.protocols = 0;
-    xhci_devices_init(&devices, &nobody);
     CHECK(xhci_devices_root_ports(&devices, high) == 4);
     CHECK(xhci_devices_root_port(&devices, super, 4) == 8);
     devices.controller = &c;

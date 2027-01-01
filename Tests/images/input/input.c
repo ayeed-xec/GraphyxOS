@@ -722,8 +722,7 @@ static void unplug(struct device *device, uint32_t product)
     CHECK(tries > 0);
 }
 
-/* Set the properties of a registry entry, or of a connection, and say what came of it. */
-static kern_return_t set(mach_port_t entry, int is_connection, const char *properties)
+kern_return_t set(mach_port_t entry, int is_connection, const char *properties)
 {
     char *const text = (char *)(uintptr_t)properties;
     const mach_msg_type_number_t size = (mach_msg_type_number_t)strlen(properties) + 1;

@@ -1169,7 +1169,9 @@ bool xhci_init(struct xhci_controller *c, const struct xhci_host *host, uint32_t
             c->protocols++;
         }
     }
-    return true;
+    /* A controller that went in between answered with ones, and the list may be cut. One that names
+     * no ports at all is of no use, and the hubs would lose theirs. */
+    return c->protocols != 0 && rd(c, XHCI_CAPLENGTH) != UINT32_MAX;
 }
 
 bool xhci_start(struct xhci_controller *c)
@@ -1192,6 +1194,8 @@ bool xhci_start(struct xhci_controller *c)
     if (!settle(c, c->op + XHCI_USBSTS, XHCI_STS_HALTED, XHCI_STS_HALTED, 100)) {
         goto fail;
     }
+    /* The firmware may have left the way to memory open. Until here the controller was its own. */
+    c->host.reach_memory(c->host.context, false);
     wr(c, c->op + XHCI_USBCMD, XHCI_CMD_RESET);
     if (!settle(c, c->op + XHCI_USBCMD, XHCI_CMD_RESET, 0, 1000) ||
         !settle(c, c->op + XHCI_USBSTS, XHCI_STS_CNR, 0, 1000)) {

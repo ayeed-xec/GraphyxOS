@@ -167,7 +167,7 @@ void AppleUSBXHCI::transferDone(void *context, void *cookie, enum xhci_result re
             break;
         }
     }
-    me->_answers->interruptOccurred(NULL, NULL, 0);
+    me->signal();
 }
 
 void AppleUSBXHCI::portChanged(void *context, uint32_t)
@@ -175,7 +175,7 @@ void AppleUSBXHCI::portChanged(void *context, uint32_t)
     AppleUSBXHCI *me = (AppleUSBXHCI *)context;
 
     me->_portsChanged = true;
-    me->_answers->interruptOccurred(NULL, NULL, 0);
+    me->signal();
 }
 
 /* --- Starting and stopping --- */
@@ -187,6 +187,13 @@ bool AppleUSBXHCI::init(OSDictionary *properties)
     /* The family asks for two root hubs where the speed of the controller is this one. */
     _controllerSpeed = kUSBDeviceSpeedSuper;
     return true;
+}
+
+/* Has the work loop run deliver(). */
+void AppleUSBXHCI::signal(void)
+{
+    if (_answers)
+        _answers->interruptOccurred(NULL, NULL, 0);
 }
 
 /* Sleeps until `event`, and is counted: finalizeGated() lets nobody sleep on in here. */
@@ -313,15 +320,18 @@ IOReturn AppleUSBXHCI::UIMInitialize(IOService *)
 
 IOReturn AppleUSBXHCI::finalizeGated(void)
 {
+    /* First of all, so that nobody who waits to enter before this starts it once more. */
+    _gone = true;
     enter();
     if (_interrupt)
         _interrupt->disable();
     takeDown();
     leaveSettled(0, 0);
     /* The work loop may be among those who waited, and goes back into the source of the interrupt,
-       which is released next. Nobody can begin to wait for the controller: it is not ready. */
+       which is released next. Who waits from now on is through at once: nothing starts again. */
     while (_resting != 0 && !isAnswering())
         _commandGate->commandSleep(&_resting, THREAD_UNINT);
+    releaseAll();
     return kIOReturnSuccess;
 }
 
@@ -329,7 +339,6 @@ IOReturn AppleUSBXHCI::UIMFinalize(void)
 {
     _commandGate->runAction(
         OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::finalizeGated));
-    releaseAll();
     return kIOReturnSuccess;
 }
 
@@ -382,9 +391,9 @@ IOReturn AppleUSBXHCI::RestartControllerFromReset(void)
 IOReturn AppleUSBXHCI::restartGated(void)
 {
     enter();
-    bool up = bringUp();
+    bool up = !_gone && bringUp();
     leave();
-    if (!up)
+    if (!up && !_gone)
         IOLog("AppleUSBXHCI: the controller does not start\n");
     return up ? kIOReturnSuccess : kIOReturnNotResponding;
 }
@@ -425,6 +434,8 @@ IOReturn AppleUSBXHCI::UIMEnableAllEndpoints(bool)
 
 IOReturn AppleUSBXHCI::EnableInterruptsFromController(bool enable)
 {
+    if (!_interrupt || (enable && _gone))
+        return kIOReturnNotReady;
     if (enable)
         _interrupt->enable();
     else
@@ -451,7 +462,7 @@ void AppleUSBXHCI::recover(void)
             _firstRestart = now;
             _restarts = 0;
         }
-        bool again = _restarts++ < kRestarts;
+        bool again = !_gone && _restarts++ < kRestarts;
         bool up = again && bringUp();
         IOLog("AppleUSBXHCI: the controller failed%s\n", up ? " and was started again" : "");
         _portsChanged = true;
@@ -527,7 +538,7 @@ UInt32 AppleUSBXHCI::GetBandwidthAvailable(void)
 }
 
 /* The controller counts 2048 frames (5.5.1); once a second is often enough to miss none. */
-UInt64 AppleUSBXHCI::GetFrameNumber(void)
+IOReturn AppleUSBXHCI::frameGated(UInt64 *now)
 {
     if (_ready) {
         uint32_t index = readRegister(this, _xhci.runtime);
@@ -537,7 +548,18 @@ UInt64 AppleUSBXHCI::GetFrameNumber(void)
             _lastFrame = frame;
         }
     }
-    return _frame;
+    *now = _frame;
+    return kIOReturnSuccess;
+}
+
+/* Programs ask for it from outside of the gate. */
+UInt64 AppleUSBXHCI::GetFrameNumber(void)
+{
+    UInt64 now = 0;
+
+    _commandGate->runAction(
+        OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::frameGated), &now);
+    return now;
 }
 
 UInt32 AppleUSBXHCI::GetFrameNumber32(void)
@@ -986,14 +1008,14 @@ void AppleUSBXHCI::startControl(void)
         request->result =
             xhci_devices_bind(&_devices, address) ? kIOReturnSuccess : kIOReturnNotResponding;
         append(&_ended, request);
-        _answers->interruptOccurred(NULL, NULL, 0);
+        signal();
     }
     else if (control->broken ||
              !xhci_control(&_xhci, control->slot, control->setup, control->ranges, control->count,
                            control->in, request)) {
         take(&_active, request);
         append(&_ended, request);
-        _answers->interruptOccurred(NULL, NULL, 0);
+        signal();
     }
 }
 
@@ -1005,8 +1027,7 @@ void AppleUSBXHCI::startControl(void)
 void AppleUSBXHCI::deliver(void)
 {
     if (!_workLoop->onThread()) {
-        if (_answers)
-            _answers->interruptOccurred(NULL, NULL, 0);
+        signal();
         return;
     }
     /* An answer may end others, which comes here again: the first call goes on with them. */
@@ -1028,6 +1049,16 @@ void AppleUSBXHCI::deliver(void)
         }
     }
     _delivering = false;
+}
+
+/* Whether another request of the same endpoint is being answered. */
+bool AppleUSBXHCI::isAnswered(const Request *request)
+{
+    for (Answer *at = _answering; at; at = at->next) {
+        if (at->slot == request->slot && at->index == request->index)
+            return true;
+    }
+    return false;
 }
 
 /* Whether this thread is inside an answer. */
@@ -1054,18 +1085,20 @@ void AppleUSBXHCI::settle(uint32_t slot, uint32_t index)
         Answer *other = _answering;
         Request *request = _ended.first;
 
-        while (other && slot != 0 && (other->slot != slot || other->index != index))
-            other = other->next;
-        if (other) {
-            rest(&_answering);
+        /* Its own work first: who answers the others may wait for this thread. */
+        while (request && ((slot != 0 && (request->slot != slot || request->index != index)) ||
+                           isAnswered(request)))
+            request = request->next;
+        if (request) {
+            take(&_ended, request);
+            answer(request);
             continue;
         }
-        while (request && slot != 0 && (request->slot != slot || request->index != index))
-            request = request->next;
-        if (!request)
+        while (other && slot != 0 && (other->slot != slot || other->index != index))
+            other = other->next;
+        if (!other)
             return;
-        take(&_ended, request);
-        answer(request);
+        rest(&_answering);
     }
 }
 
@@ -1377,7 +1410,7 @@ IOReturn AppleUSBXHCI::ClearRootHubPortFeature(UInt16 wValue, UInt16 port)
         /* Seen. What the port itself has to tell comes next. */
         _vanished[hub == XHCI_ROOT_HUB_SUPER] &= (UInt16) ~(1u << port);
         _portsChanged = true;
-        _answers->interruptOccurred(NULL, NULL, 0);
+        signal();
         return kIOReturnSuccess;
     }
     if (!_ready)

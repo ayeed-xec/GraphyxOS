@@ -9940,7 +9940,8 @@ IOUSBHostFamily, which Apple does not publish. What Apple does publish is IOUSBF
   `Manifests/IOUSBFamily/patches`, as for the input family (ADR-622). This gives programs the
   published `IOUSBLib` interfaces with Apple's own code on both sides of the call.
 - **The controller driver is ours.** `AppleUSBXHCI`, `AppleUSBEHCI`, `AppleUSBOHCI` and
-  `AppleUSBUHCI` in that tree are not built, and `AppleUSBXHCI` is not read. Our driver is
+  `AppleUSBUHCI` in that tree are not built. `AppleUSBXHCI` is not read, and no build copy of
+  the tree has it (`unused` in `VENDORS`). Our driver is
   written from the xHCI specification as a subclass of `IOUSBControllerV3`, the class Apple's
   family gives a controller: the family already has what a controller of this kind needs (two
   root hubs, one per speed; an address the controller chooses; endpoints for SuperSpeed). Its
@@ -10037,7 +10038,7 @@ no other kind, and to open an isochronous endpoint is an error and not a guess.
 address and undefined-behaviour sanitizers, for rings of one and of three segments. Its
 controller answers out of order, twice, with addresses outside the ring, with lengths that are
 too long, not at all, and with 1,024 port changes at once; every allocation fails in turn.
-Forty-two changed copies of the code, each with one of these rules taken out, all fail the
+Forty-five changed copies of the code, each with one of these rules taken out, all fail the
 suite.
 
 *Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
@@ -10120,17 +10121,23 @@ decides nothing that they can decide.
 - *One at a time.* Everything runs on the family's work loop. A call that waits for the
   controller gives the gate back while it waits, so the other calls that wait take turns.
 - *An answer never comes from inside the question.* A request that ends, for whatever reason, is
-  put on a list, and its completion is called later, from the work loop and nowhere else: the
-  family refuses a request that waits for its answer there, which would otherwise wait for
-  itself. Drivers ask for the next transfer inside a completion, and some hold a lock while they
-  ask.
+  put on a list, and its completion is called later, from the work loop, where the family refuses
+  a request that waits for its answer. The one exception is the next point. Drivers ask for the
+  next transfer inside a completion, and some hold a lock while they ask.
 - *Who aborts may forget.* A call that ends transfers answers those itself and returns after that,
-  also when another thread is at it: the answer may go to a place on the caller's stack. Only a call from
-  inside an answer cannot wait for that, and what it ended is answered next.
+  also when another thread is at it: the answer may go to a place on the caller's stack. Only a
+  call from inside an answer cannot wait for that, and what it ended is answered next.
+- *A known limit.* If an answer that an aborting thread gives goes to sleep, the work loop may
+  give the next one of the same endpoint before the first has returned. No driver here does that.
+  To hold the later one back would be worse: an answer that sleeps until it comes would sleep for
+  ever.
 - *Both root hubs are made up* from the ports of each protocol, as the family wants them. They keep
   their ports when the controller is gone, to report every device as unplugged.
 - *The way to memory opens after the reset.* The family would open it before it starts the
   controller; the driver leaves that out and does it once the controller has forgotten the past.
+  What the firmware left open is closed once the controller is taken over and halted.
+- *Nothing starts after the stop has begun,* whoever was waiting to do so, and what the driver
+  holds is released inside the gate.
 
 *What stays out, and says so with `kIOReturnUnsupported`:* isochronous transfers (sound, video),
 streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
@@ -10158,11 +10165,24 @@ reason of ADR-624.
 reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
 to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is
 pulled while it types, and put back, 40 times, in a port of the controller and in one of a hub by
-turns. After the first ten, no zone of the kernel may grow with the plugs, and where one seems to,
-up to four times as many plugs decide whether it goes on: each processor keeps some freed elements
-to itself. The same is asked of opening and closing the events of a device that stays. One zone is
-left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for a mapping while
-its reserve is exactly full, with any program that maps a page a second time.
+turns; every fourth time the hub goes with it, and the mouse moves all the while. After the first
+twelve, no zone of the kernel may grow with the plugs. Each processor keeps some freed elements to
+itself, which looks like growth, now in one zone and then in another; a zone that grows four times
+in turn, each time counted anew over as many plugs, has a leak. The same is asked of opening and
+closing the events of a device that stays. One zone is left out, `pv_list` of x86_64: the pmap's
+own store of entries grows by one for a mapping while its reserve is exactly full, with any
+program that maps a page a second time.
+
+*The driver stops and starts.* `Tests/kexts/usbstop` ends the driver while both devices are at
+work, as often as plugs were pulled, and has the PCI device matched again; it is in a collection
+of its own, `usb.kc`, that nothing else starts. This found that the family never freed the table
+of power states of a controller (patch 0014 of IOUSBFamily). The PCI family resets a device that
+its driver has left before the next match; the controller of QEMU has no such reset, so its first
+match fails and the second does not.
+
+*A tablet* of QEMU says where the pointer is. Eight places, the corners among them, come out as
+they went in, to three parts in 65,536. IOHIDEventDriver can take a part off each end of such a
+range, but only where a personality asks for it.
 
 *Time.* From the interrupt of the controller, which gives an event its time, to the program, half
 of 20,000 events took 0.6 to 0.9 ms on both architectures, and 99 of 100 at most 1.1 to 1.8 ms in

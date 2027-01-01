@@ -18,8 +18,8 @@
 
 enum { kKeyboardUse = 6, kMouseUse = 2 }; /* HID usage tables, generic desktop */
 enum { kAcknowledged = 8 };               /* events; smoke-usb.sh has the same number */
-enum { kWarm = 10 };                      /* plugs pulled before memory is counted */
-enum { kMore = 4 };                       /* times as many, before growth is called a leak */
+enum { kWarm = 12 };                      /* plugs pulled before memory is counted */
+enum { kMore = 4 };                       /* times it has to grow to be called a leak */
 enum { kZones = 4096 };
 
 static uint32_t times[1 << 16];
@@ -45,10 +45,10 @@ static mach_port_t find_use(uint32_t use, int tries)
     return find(matching, tries);
 }
 
-static int open_use(struct device *device, uint32_t use)
+static int open_service(struct device *device, mach_port_t service)
 {
     memset(device, 0, sizeof(*device));
-    device->service = find_use(use, 1200);
+    device->service = service;
     CHECK(device->service != MACH_PORT_NULL);
     if (device->service == MACH_PORT_NULL)
         return 0;
@@ -56,6 +56,11 @@ static int open_use(struct device *device, uint32_t use)
     map_queue(device, 0);
     CHECK(call(device->events, kOpenEvents, 0, 1, NULL, 0) == KERN_SUCCESS);
     return failures == 0;
+}
+
+static int open_use(struct device *device, uint32_t use)
+{
+    return open_service(device, find_use(use, 1200));
 }
 
 /* The queue stays mapped after its device has gone, until the last right to the connection does. */
@@ -147,6 +152,64 @@ static void how_long(void)
            times[count / 2], times[count - 1 - count / 100], times[count - 1]);
 }
 
+static mach_port_t find_tablet(int tries)
+{
+    return find("<dict><key>IOProviderClass</key><string>IOHIDEventService</string>"
+                "<key>IOPropertyMatch</key><dict><key>Product</key>"
+                "<string>QEMU USB Tablet</string></dict></dict>",
+                tries);
+}
+
+/* A tablet says where the pointer is and not how far it went. Its range is the window of the host,
+   so each place has to come out as it went in, at the edges too. */
+static void point(void)
+{
+    enum { kLast = 32767, kWhole = 65536 }; /* the range of the tablet, and of an event */
+    static const uint16_t places[][2] = {{16384, 16384}, {0, 0},        {kLast, 0}, {0, kLast},
+                                         {kLast, kLast}, {6553, 26214}, {1, 32766}, {2457, 30310}};
+    struct device tablet;
+    uint8_t event[512];
+    int tries = 1000;
+
+    printf("usb: plug in a tablet\n");
+    fflush(stdout);
+    if (!open_service(&tablet, find_tablet(1200)))
+        return;
+    for (size_t i = 0; i < sizeof(places) / sizeof(places[0]) && failures == 0; i++) {
+        uint32_t size;
+        int good = 1;
+
+        printf("usb: point at %u %u\n", places[i][0], places[i][1]);
+        fflush(stdout);
+        size = next(&tablet, event, sizeof(event), 10000);
+        CHECK(size >= kPointerButtons + 4 && u32(event, kEventType) == kTypePointer);
+        for (uint32_t axis = 0; axis < 2 && failures == 0; axis++) {
+            const int32_t is = (int32_t)u32(event, kPointerX + 4 * axis);
+            const int32_t want = (int32_t)((uint32_t)places[i][axis] * kWhole / kLast);
+
+            good = good && is >= want - 3 && is <= want + 3;
+        }
+        if (!good)
+            printf("usb: the tablet is at %d %d of %d\n", (int)u32(event, kPointerX),
+                   (int)u32(event, kPointerY), kWhole);
+        CHECK(good);
+    }
+    printf("usb: pull the tablet\n");
+    fflush(stdout);
+    for (;;) {
+        const mach_port_t left = find_tablet(1);
+
+        if (left == MACH_PORT_NULL || --tries == 0)
+            break;
+        mach_port_deallocate(mach_task_self(), left);
+        usleep(10000);
+    }
+    CHECK(tries > 0);
+    while (next(&tablet, event, sizeof(event), 0) != 0)
+        ;
+    close_use(&tablet);
+}
+
 /* How many elements every zone of the kernel has in use. */
 static uint32_t zones(uint64_t *used, mach_zone_name_t *names)
 {
@@ -175,13 +238,25 @@ static uint64_t used_before[kZones];
 static mach_zone_name_t zone_names[kZones];
 static uint32_t known;
 
+static uint8_t grew[kZones]; /* times in turn */
+static uint32_t counted;
+
 static void remember(void)
 {
     known = zones(used_before, zone_names);
 }
 
-/* Each processor keeps some freed elements to itself, which looks like growth over a few rounds and
-   does not go on. So a caller that gets a number may do more rounds and ask again. */
+static void start_count(void)
+{
+    remember();
+    memset(grew, 0, sizeof(grew));
+    counted = 0;
+}
+
+/* Each processor keeps some freed elements to itself, which looks like growth, now in one zone and
+   then in another. What is lost with the rounds grows each time. So this counts anew from here, and
+   returns how many zones have grown every time since start_count(). A caller that gets a number
+   does as many rounds again: one that grows kMore times in turn has a leak. */
 static uint32_t compare(const char *what, uint32_t rounds)
 {
     static uint64_t after[kZones];
@@ -189,19 +264,25 @@ static uint32_t compare(const char *what, uint32_t rounds)
 
     known = zones(after, zone_names) == known ? known : 0;
     CHECK(known != 0);
+    counted++;
     for (uint32_t i = 0; i < known; i++) {
         /* The pmap of x86_64 keeps entries that it had for a mapping, and when its reserve for the
            kernel is exactly full it takes a new one from this zone for the next all the same. */
         if (strcmp(zone_names[i].mzn_name, "pv_list") == 0)
             continue;
-        /* A zone goes up and down by a few for other reasons. Every second plug is in a hub, so
-           what is lost there alone is half as many. */
-        if (after[i] > used_before[i] + rounds / 4) {
+        /* A zone goes up and down by a few for other reasons. Every second plug is in a hub,
+           and every fourth is that of the hub, so what is lost there alone is a quarter as many. */
+        if (after[i] > used_before[i] + rounds / 6) {
             printf("usb: %s: zone %.80s: %llu in use, %llu more\n", what, zone_names[i].mzn_name,
                    (unsigned long long)after[i], (unsigned long long)(after[i] - used_before[i]));
-            leaks++;
+            if (++grew[i] == counted)
+                leaks++;
         }
+        else
+            grew[i] = 0;
     }
+    if (leaks != 0)
+        remember();
     return leaks;
 }
 
@@ -214,40 +295,51 @@ static void open_again(uint32_t use, uint32_t rounds)
 
     for (; done < kWarm && open_use(&device, use); done++)
         close_use(&device);
-    remember();
+    start_count();
     done = 0;
     do {
         for (uint32_t i = 0; i < rounds && open_use(&device, use); i++, done++)
             close_use(&device);
-        leaks = compare("opened", done);
+        leaks = compare("opened", rounds);
     } while (leaks != 0 && failures == 0 && done < kMore * rounds);
     CHECK(leaks == 0);
 }
 
-/* The plug of the keyboard is pulled while it types, and put back. */
-static void pull_plugs(struct device *keyboard, uint32_t plugs)
+/* Reads what is left of a device until the system has it no more. */
+static void gone(struct device *device, uint32_t use)
+{
+    uint8_t event[512];
+    int tries = 1000;
+
+    for (;;) {
+        mach_port_t left;
+
+        while (next(device, event, sizeof(event), 10) != 0)
+            ;
+        left = find_use(use, 1);
+        if (left == MACH_PORT_NULL || --tries == 0)
+            break;
+        mach_port_deallocate(mach_task_self(), left);
+    }
+    CHECK(tries > 0);
+}
+
+/* The plug of the keyboard is pulled while it types, and put back. The mouse moves before and after
+   that, 48 to the right and 32 up in all, and nothing of it may be lost. */
+static void pull_plugs(struct device *keyboard, struct device *mouse, uint32_t plugs)
 {
     const uint32_t most = plugs > kWarm ? kWarm + kMore * (plugs - kWarm) : plugs;
     uint32_t until = plugs, leaks = 0;
 
     for (uint32_t i = 0; i < until && failures == 0; i++) {
-        uint8_t event[512];
-        int tries = 1000;
+        int32_t at[2] = {0};
 
         if (i == kWarm)
-            remember();
+            start_count();
         say("pull plug", i);
-        for (;;) {
-            mach_port_t left;
-
-            while (next(keyboard, event, sizeof(event), 10) != 0)
-                ;
-            left = find_use(kKeyboardUse, 1);
-            if (left == MACH_PORT_NULL || --tries == 0)
-                break;
-            mach_port_deallocate(mach_task_self(), left);
-        }
-        CHECK(tries > 0);
+        gone(keyboard, kKeyboardUse);
+        follow(mouse, at, 48, -32, 10000);
+        CHECK(at[0] == 48 && at[1] == -32);
         close_use(keyboard);
         say("put back plug", i);
         if (!open_use(keyboard, kKeyboardUse))
@@ -256,7 +348,7 @@ static void pull_plugs(struct device *keyboard, uint32_t plugs)
         for (uint32_t key = 0; key < kAcknowledged; key++)
             CHECK(read_key(keyboard, key));
         if (i + 1 == until && until > kWarm) {
-            leaks = compare("plugged in", until - kWarm);
+            leaks = compare("plugged in", plugs - kWarm);
             if (leaks != 0 && until < most)
                 until += plugs - kWarm;
         }
@@ -264,6 +356,52 @@ static void pull_plugs(struct device *keyboard, uint32_t plugs)
     CHECK(leaks == 0);
     if (plugs > 0 && plugs <= kWarm)
         printf("usb: with %u plugs the memory was not counted\n", plugs);
+}
+
+/* The driver of the controller stops while both devices are at work, and starts again. What was
+   typed before is letters that the first key after that, an A, is not among. */
+static void stop_driver(struct device *keyboard, struct device *mouse, uint32_t stops)
+{
+    const mach_port_t stop = find_class("USBStop");
+    const uint32_t warm = stops / 3, most = warm + kMore * (stops - warm);
+    uint32_t until = stops, leaks = 0;
+
+    CHECK(stop != MACH_PORT_NULL);
+    for (uint32_t i = 0; i < until && failures == 0; i++) {
+        uint8_t event[512];
+        uint32_t size;
+
+        if (i == warm)
+            start_count();
+        say("stop the driver", i);
+        /* Each time a little later, to find it at something else. */
+        usleep(i % 16 * 500);
+        CHECK(set(stop, 0, "<string>stop</string>") == KERN_SUCCESS);
+        gone(keyboard, kKeyboardUse);
+        gone(mouse, kMouseUse);
+        close_use(keyboard);
+        close_use(mouse);
+        CHECK(set(stop, 0, "<string>start</string>") == KERN_SUCCESS);
+        if (!open_use(keyboard, kKeyboardUse) || !open_use(mouse, kMouseUse))
+            return;
+        say("started the driver", i);
+        do {
+            size = next(keyboard, event, sizeof(event), 10000);
+        } while (size >= kKeyboardDown + 4 && u16(event, kKeyboardUsage) != 4);
+        CHECK(size >= kKeyboardDown + 4 && (u32(event, kKeyboardDown) & 1) == 1);
+        for (uint32_t key = 1; key < kAcknowledged; key++)
+            CHECK(read_key(keyboard, key));
+        CHECK(next(mouse, event, sizeof(event), 10000) != 0);
+        while (next(mouse, event, sizeof(event), 200) != 0)
+            ;
+        if (i + 1 == until && stops >= kWarm) {
+            leaks = compare("stopped", stops - warm);
+            if (leaks != 0 && until < most)
+                until += stops - warm;
+        }
+    }
+    CHECK(leaks == 0);
+    printf("usb: the driver stopped and started %u times\n", until);
 }
 
 void usb(uint32_t events, uint32_t plugs)
@@ -274,9 +412,13 @@ void usb(uint32_t events, uint32_t plugs)
         listen(&keyboard, &mouse, events);
         how_long();
         if (failures == 0)
+            point();
+        if (failures == 0)
             open_again(kMouseUse, 30);
         if (failures == 0)
-            pull_plugs(&keyboard, plugs);
+            pull_plugs(&keyboard, &mouse, plugs);
+        if (failures == 0)
+            stop_driver(&keyboard, &mouse, plugs);
     }
     (void)finish("usb");
     printf("usb: done\n");

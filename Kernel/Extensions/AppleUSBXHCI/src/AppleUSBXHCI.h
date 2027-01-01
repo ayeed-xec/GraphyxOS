@@ -204,6 +204,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     volatile uint8_t *_registers;
     IOInterruptEventSource *_interrupt;
     IOInterruptEventSource *_answers; /* runs deliver() on the work loop */
+    bool _gone;                       /* the driver stops: nothing starts any more */
     bool _ready;                      /* the controller was started */
     bool _entered;                    /* a call that may wait for the controller is at work */
     bool _delivering;
@@ -236,7 +237,9 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     static void portChanged(void *context, uint32_t port);
 
     void rest(void *event);
+    void signal(void);
     bool isAnswering(void);
+    bool isAnswered(const Request *request);
     void enter(void);
     void leave(void);
     struct xhci_host host(void);
@@ -247,6 +250,7 @@ class AppleUSBXHCI : public IOUSBControllerV3 {
     IOReturn finalizeGated(void);
     IOReturn resetGated(void);
     IOReturn restartGated(void);
+    IOReturn frameGated(UInt64 *now);
     void releaseAll(void);
     void interruptOccurred(IOInterruptEventSource *source, int count);
     void answersWaiting(IOInterruptEventSource *source, int count);

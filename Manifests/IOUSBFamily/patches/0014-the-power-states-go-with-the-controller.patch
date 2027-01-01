@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: A controller that stops kept the table of its power states, which the next one makes anew. The
+#      system has a copy of its own.
+--- a/IOUSBFamily/Classes/IOUSBControllerV3.cpp
++++ b/IOUSBFamily/Classes/IOUSBControllerV3.cpp
+@@ -618,6 +618,11 @@
+     //
+     if (_v3ExpansionData)
+     {
++		if (_myPowerStates)
++		{
++			IOFree(_myPowerStates, kUSBNumberBusPowerStates * sizeof(IOPMPowerState));
++			_myPowerStates = NULL;
++		}
+ 		IOFree(_v3ExpansionData, sizeof(V3ExpansionData));
+ 		_v3ExpansionData = NULL;
+     }

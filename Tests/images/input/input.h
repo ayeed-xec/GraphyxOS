@@ -51,6 +51,8 @@ kern_return_t create(struct device *device, uint32_t product, const uint8_t *des
                      uint32_t size);
 void map_queue(struct device *device, uint32_t type);
 uint32_t next(struct device *device, uint8_t *event, uint32_t room, uint32_t wait);
+/* Set the properties of a registry entry, or of a connection, and say what came of it. */
+kern_return_t set(mach_port_t entry, int is_connection, const char *properties);
 kern_return_t report(struct device *device, const uint8_t *bytes, uint32_t size);
 
 /* clients.c: programs that use a device in ways no honest one does; 0 when all is well. */
