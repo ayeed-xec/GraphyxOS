@@ -10,10 +10,10 @@
 /*
  * Where the kernel and the loader's hand-off data go (Docs/BootArgs.md).
  *
- * x86_64 XNU runs at the physical address its link address implies and with
- * kslide 0 the loader may not move it, so [kaddr, kaddr + ksize) is a fixed
- * range. What the firmware keeps there decides whether the kernel can be
- * loaded at all:
+ * x86_64 XNU runs at the physical address its link address implies, plus the
+ * slide (slide.h). For each slide [kaddr, kaddr + ksize) is one range, and
+ * what the firmware keeps there decides whether the kernel can be loaded at
+ * that slide:
  *
  *  - free memory can be claimed before ExitBootServices;
  *  - boot-services and loader memory is the firmware's until

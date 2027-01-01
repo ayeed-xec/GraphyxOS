@@ -132,6 +132,15 @@ one() {
 	if grep -aq -e 'LOADER developer-mode' -e 'Darwin Kernel Version' "$out/serial.txt"; then
 		fail "$arch: developer mode, or a kernel console on the serial port, without the policy for it"
 	fi
+	# The kernel was moved (BOOT-TRUST.md section 10), and without developer
+	# mode the loader does not print where to.
+	if [[ $arch == x86_64 ]]; then
+		grep -aq 'LOADER slide choices=0x' "$out/serial.txt" ||
+			fail "$arch: the loader did not choose an address for the kernel"
+		if grep -aq -e 'LOADER arena' -e 'LOADER placement' -e 'ebs-ok entry=' -e 'range paddr=' "$out/serial.txt"; then
+			fail "$arch: the loader printed where the kernel lies without developer mode"
+		fi
+	fi
 	echo "smoke-xnu-strict: $arch: policy 0: xnu ran T0 as /sbin/launchd to its end (on the screen: ${seen[*]})"
 
 	# A file the manifest does not name goes no further than the loader.

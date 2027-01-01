@@ -20,6 +20,7 @@
 #include "policy.h"
 #include "rng.h"
 #include "runtime.h"
+#include "slide.h"
 #include "tsc.h"
 #include "util.h"
 #include "video.h"
@@ -195,6 +196,10 @@ static int query_file_size(void *file, uint64_t *size_out)
 // files, hashing them and checking the signature, by the processor's own
 // counter. They are reported once its frequency is known.
 static uint64_t ticks_read, ticks_hash, ticks_verify;
+// And in checking the kernel's relocation records and moving the kernel.
+#if defined(__x86_64__) || defined(__aarch64__)
+static uint64_t ticks_slide;
+#endif
 
 static uint64_t ticks_now(void)
 {
@@ -220,6 +225,7 @@ static void report_trust_time(uint64_t hz)
     serial_field(" hash-us=", ticks_hash * 1000000 / hz);
     serial_field(" verify-us=", ticks_verify * 1000000 / hz);
     serial_field(" total-us=", (ticks_read + ticks_hash + ticks_verify) * 1000000 / hz);
+    serial_field(" slide-us=", ticks_slide * 1000000 / hz);
     serial_puts("\n");
 }
 #endif
@@ -509,6 +515,10 @@ static efi_status prove_ramdisk(void *data, uint64_t size)
 
 #define PAGE_MASK ((uint64_t)EFI_PAGE_SIZE - 1)
 
+// Cleared for a kernel that lies at a drawn address unless the policy is a
+// developer's: the lines that would tell the address are then left out.
+static int show_addresses = 1;
+
 // The page-aligned span the image's segments cover.
 static int image_span(const struct kernel_image *image, uint64_t *start_out, uint64_t *end_out)
 {
@@ -540,11 +550,11 @@ static int image_span(const struct kernel_image *image, uint64_t *start_out, uin
  * and the arena are written where the kernel will find them. That is how the
  * ELF test kernels and the arm64 and riscv64 kernels are loaded.
  *
- * Staged: an x86_64 Mach-O kernel runs at the address it was linked for
- * (kslide 0), and the firmware may still be using part of that range for its
- * own boot-services data. The loader then builds the image and the arena in
- * memory of its own and the hand-off code moves them into place once boot
- * services are gone and paging is off (handoff.S).
+ * Staged: an x86_64 Mach-O kernel runs at the address it was linked for plus
+ * the slide the loader chose (slide.h), and the firmware may still be using
+ * part of that range for its own boot-services data. The loader then builds the image and the arena
+ * in memory of its own and the hand-off code moves them into place once boot services are gone and
+ * paging is off (handoff.S).
  */
 struct boot_plan {
     struct kernel_image image;
@@ -1261,7 +1271,8 @@ static efi_status stage_kernel(struct boot_plan *plan, const struct firmware_mem
         placement_report("LOADER ERR placement ", plan, &place);
         return EFI_LOAD_ERROR;
     }
-    placement_report("LOADER placement ", plan, &place);
+    if (show_addresses)
+        placement_report("LOADER placement ", plan, &place);
     efi_status status = reserve_free(snap, plan->image_start, plan->arena.end);
     if (status != EFI_SUCCESS)
         return status;
@@ -1422,7 +1433,9 @@ static void boot_args_begin(const struct boot_plan *plan, const struct video_mod
     }
     // kaddr is the lowest segment's physical address and ksize reaches the end
     // of the arena, so XNU's first free page is the one after the loader's
-    // last (BUG-25). kslide stays zero: the image is where it was linked.
+    // last (BUG-25). kslide is how far the image lies from where it was
+    // linked; xnu checks it against kaddr (i386_vm_init.c).
+    ba->kslide = (uint32_t)plan->image.slide;
     ba->kaddr = (uint32_t)plan->image.base_paddr;
     ba->ksize = (uint32_t)(plan->arena.end - plan->image.base_paddr);
     // A kernel collection names its own header region so xnu can read the
@@ -1719,6 +1732,65 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         return EFI_LOAD_ERROR;
     }
 #if defined(__x86_64__)
+    // The kernel's address (BOOT-TRUST.md section 10, slide.h). xnu runs at
+    // the address it was linked for only when the signed policy says so.
+    // Otherwise the loader draws a slide, the image and the arena move up by
+    // it, and a kernel that cannot be moved is not started.
+    if (xnu_entry && (manifest.policy & POLICY_FIXED_ADDRESS) == 0) {
+        uint8_t draw[RANDOM_SEED_LENGTH];
+        uint64_t random = 0;
+        uint64_t slide = 0;
+        uint32_t choices = 0;
+        uint64_t began = ticks_now();
+        int movable = plan.image.can_slide && slide_records_check(data, size, &plan.image) == 0;
+        ticks_slide += ticks_now() - began;
+        // A draw of its own: the seed goes to the kernel, which need not be
+        // able to tell where it is from it.
+        if (movable && random_seed(gBS, draw) != 0) {
+            for (uint32_t i = 0; i < 8; i++)
+                random |= (uint64_t)draw[i] << (8 * i);
+            struct slide_request request = {
+                .start = plan.image_start,
+                .end = plan.arena.end + bootstrap_bytes(&snap),
+                .map_bytes = STATIC_MAP_BYTES,
+            };
+            choices = slide_pick(&snap, &request, random, &slide);
+        }
+        cc_clear(sizeof(draw), draw);
+        random = 0;
+        if (choices != 0) {
+            slide_image(&plan.image, slide);
+            slide = 0;
+        }
+        if (choices == 0 || image_span(&plan.image, &plan.image_start, &plan.image_end) != 0 ||
+            arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
+                                 trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
+            gBS->free_pool(snap.buf);
+            serial_puts(movable ? "LOADER ERR slide no-place\n"
+                                : "LOADER ERR slide fixed-kernel\n");
+            boot_fail("slide", EFI_UNSUPPORTED);
+            return EFI_LOAD_ERROR;
+        }
+        // How many places there were says nothing of the one taken. The
+        // addresses below do, and are shown to a developer only.
+        serial_puts("LOADER slide choices=");
+        serial_hex16(choices);
+        serial_puts("\n");
+        show_addresses = (manifest.policy & POLICY_DEVELOPER) != 0;
+    }
+    else if (xnu_entry) {
+        serial_puts("LOADER slide fixed\n");
+    }
+    // xnu fills its first page tables for everything below the first page it
+    // takes for itself, and has them for the early map only (Idle_PTs_init,
+    // placement.h). A slide was chosen inside it; the fixed address is
+    // checked here.
+    if (xnu_entry && plan.arena.end + bootstrap_bytes(&snap) > STATIC_MAP_BYTES) {
+        gBS->free_pool(snap.buf);
+        serial_puts("LOADER ERR early-map the kernel and its files end above it\n");
+        boot_fail("early-map", EFI_BAD_BUFFER_SIZE);
+        return EFI_LOAD_ERROR;
+    }
     // xnu reads the firmware's tables in the window through its early map
     // (placement.h), so a window outside that map is refused now and not
     // found out after ExitBootServices.
@@ -1746,15 +1818,17 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         plan.arena.end = end > floor ? end : floor;
     }
 #endif
-    serial_field("LOADER arena base=", plan.arena.base);
-    serial_field(" device-tree=", plan.arena.device_tree);
-    serial_field(" memory-map=", plan.arena.memory_map);
-    serial_field(" ramdisk=", plan.arena.ramdisk);
-    serial_field(" ramdisk-pages=", plan.arena.ramdisk_pages);
-    serial_field(" trust-cache=", plan.arena.trust_cache);
-    serial_field(" runtime=", plan.arena.runtime);
-    serial_field(" end=", plan.arena.end);
-    serial_puts("\n");
+    if (show_addresses) {
+        serial_field("LOADER arena base=", plan.arena.base);
+        serial_field(" device-tree=", plan.arena.device_tree);
+        serial_field(" memory-map=", plan.arena.memory_map);
+        serial_field(" ramdisk=", plan.arena.ramdisk);
+        serial_field(" ramdisk-pages=", plan.arena.ramdisk_pages);
+        serial_field(" trust-cache=", plan.arena.trust_cache);
+        serial_field(" runtime=", plan.arena.runtime);
+        serial_field(" end=", plan.arena.end);
+        serial_puts("\n");
+    }
 
 #if defined(__x86_64__)
     uint64_t handoff32 = 0;
@@ -1771,6 +1845,11 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         serial_puts("\n");
         fill_bytes((void *)(uintptr_t)plan.stage, 0, plan.arena.end - plan.image_start);
         copy_segments(&plan, data);
+        if (plan.image.slide != 0) {
+            uint64_t began = ticks_now();
+            slide_rebase(data, &plan.image, (uint8_t *)(uintptr_t)plan.stage, plan.image_start);
+            ticks_slide += ticks_now() - began;
+        }
         gBS->free_pool(data);
         if (ramdisk_file) {
             struct efi_file_protocol *rf = ramdisk_file;
@@ -1877,7 +1956,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
                 return EFI_LOAD_ERROR;
             }
-            serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+            if (show_addresses)
+                serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+            else
+                serial_puts("LOADER trust cache range");
             serial_field(" length=", trust_cache_bytes);
             serial_puts(" modules=1\n");
         }
@@ -1904,7 +1986,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
             boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
             return EFI_LOAD_ERROR;
         }
-        serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+        if (show_addresses)
+            serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+        else
+            serial_puts("LOADER trust cache range");
         serial_field(" length=", trust_cache_bytes);
         serial_puts(" modules=1\n");
     }
@@ -1995,10 +2080,13 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
 #endif
 
     uint64_t bootargs = plan.arena.boot_args;
-    serial_puts("LOADER ebs-ok entry=");
-    serial_hex64(plan.image.entry_paddr);
-    serial_puts(" bootargs=");
-    serial_hex64(bootargs);
+    serial_puts("LOADER ebs-ok");
+    if (show_addresses) {
+        serial_puts(" entry=");
+        serial_hex64(plan.image.entry_paddr);
+        serial_puts(" bootargs=");
+        serial_hex64(bootargs);
+    }
     serial_puts("\n");
 
 #if defined(__x86_64__)

@@ -80,7 +80,7 @@ UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf macho memmap util dtree acpi pci cmdline video placement runtime rng tsc \
+for src in main elf macho memmap util dtree acpi pci cmdline video placement runtime rng tsc slide \
 	manifest policy keys epoch; do
 	clang "${UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/loader-$src.obj"
 done

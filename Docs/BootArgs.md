@@ -29,8 +29,10 @@ gets no `SetVirtualAddressMap`: that path exists for the loader's own smokes.
 
 XNU for x86_64 is linked to run at `0xffffff8000200000` with `__HIB` at
 `0xffffff8000100000`, and its physical address is the virtual one minus
-`0xffffff8000000000`. The loader places every segment at exactly that physical
-address and sets `kslide` to zero.
+`0xffffff8000000000`. The kernel runs at those addresses plus a slide, physical and
+virtual together, and the loader chooses the slide (see "The slide" below). With
+policy bit 3 (fixed address) in the boot manifest the slide is zero and every segment
+lies at exactly the address it was linked for.
 
 1. The range the kernel needs is `[kaddr, kaddr + ksize)` plus the pages XNU takes
    straight above it for its first page tables before it reads the memory map
@@ -46,7 +48,8 @@ address and sets `kslide` to zero.
    runtime code and data, MMIO, unusable, persistent, or a hole) blocks the placement.
 4. A blocked placement is refused, before and again after `ExitBootServices`, with
    `LOADER ERR placement blocked start=<range> end=<range> at=<page> type=<type>`.
-   The loader never moves the kernel and never overwrites a page the firmware keeps.
+   That is the case for a fixed address only: a slide is chosen among the places that
+   are not blocked. The loader never overwrites a page the firmware keeps.
 5. Otherwise the loader builds the kernel and its arena in a staging area elsewhere
    below 4 GiB, allocates the free pages of the destination so the firmware cannot
    hand them out, calls `ExitBootServices`, and only then copies the staging area to
@@ -59,10 +62,37 @@ offers ACPI S3, OVMF also keeps `0x800000`-`0x8fffff` as ACPI NVS for good, and 
 kernel whose range reaches 8 MiB is refused; the XNU platform therefore runs with
 `-global ICH9-LPC.disable_s3=1` (`Boot/run-xnu.sh`, `Boot/run.sh --s3 off`).
 
-A slide is the way to boot on a machine whose firmware keeps memory in the range.
-XNU supports one (`kslide`, a multiple of 2 MiB the booter applies to every address),
-but only for a kernel the booter has rebased, which needs the image's relocation
-information; the loader does not implement it and says so by refusing.
+### The slide
+
+`Boot/loader/slide.c`, `Docs/design/BOOT-TRUST.md` section 10, ADR-820.
+
+1. A slide is 1 to 255 steps of 2 MiB. A step is a choice when the range of point 1
+   above, moved by it, is free or reclaimable and ends inside XNU's early map: XNU's
+   first page tables describe everything below the first page it takes for itself, and
+   there are 500 of them, for the first 1000 MiB (`Idle_PTs_init`, `NKPT`). The same
+   bound holds at the fixed address (`LOADER ERR early-map`). The loader draws 64 random bits from the sources of the random
+   seed, in a draw of their own, and takes one of the choices, each as likely as any
+   other. No random source, or no choice: no boot (`LOADER ERR slide no-place`).
+2. The loader then moves every address it keeps for the image, lays the arena out
+   again above the moved image, and, once the image is in the staging area, adds the
+   slide to every address the kernel proper holds. The kernel's own relocation records
+   say where those are (`LC_DYSYMTAB`, local records, counted from the first writable
+   segment): 8 bytes for an address the kernel runs at, 4 bytes for a physical one in
+   the code that runs before paging is on. Before anything is moved every record is
+   checked: a plain local address, in bytes the file provides, holding an address of
+   the image itself.
+3. `kslide` is the slide and `kaddr` the moved base; XNU compares the two
+   (`i386_vm_init.c`). XNU moves the kexts' addresses itself, from the collection's
+   chained fixups (`i386_slide_and_rebase_image`).
+4. A kernel that cannot be moved (no records, not position independent, or kexts
+   without chains) is started only with policy bit 3; otherwise
+   `LOADER ERR slide fixed-kernel`. The loader's own test kernels are of that kind.
+5. Serial: `LOADER slide choices=<n>` or `LOADER slide fixed`. Without developer mode
+   the lines that would tell where the kernel lies (`LOADER arena`, `LOADER placement`,
+   the addresses of `LOADER ebs-ok` and of the trust cache range) are not printed.
+
+A slide is also the way to boot on a machine whose firmware keeps memory in the
+kernel's linked range: only the fixed address is refused there.
 
 ### The arena
 
@@ -98,7 +128,7 @@ memory map and the runtime window and name each in `/chosen/memory-map`
 | `efiRuntimeServicesPageStart`, `PageCount` | the runtime window: first physical page and page count | see "EFI runtime services" |
 | `efiRuntimeServicesVirtualPageStart` | the window's first virtual page (`0xffffff8000000000 + physical`, in pages) | |
 | `efiSystemTable` | low 32 bits of the system table's virtual address after `SetVirtualAddressMap` | `efi_init` reads the table at `ml_static_ptovirt(efiSystemTable)` |
-| `kslide` | 0 | see "Placement" |
+| `kslide` | the slide, 0 with policy bit 3 | see "The slide" |
 | `performanceDataStart`, `performanceDataSize` | 0 | the loader records no boot performance data |
 | `keyStoreDataStart`, `keyStoreDataSize` | 0 | no FileVault key store exists before the kernel |
 | `bootMemStart`, `bootMemSize` | the arena | the memory the booter allocated beyond the kernel image |

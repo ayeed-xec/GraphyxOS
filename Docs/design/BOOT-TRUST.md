@@ -251,7 +251,7 @@ Measured here with the same source on the host (Xeon 2.3 GHz, 256 MiB, one run):
 SHA-384 at 736 MiB/s with AVX2, 485 MiB/s scalar. A 40 MiB collection with a 128 MiB
 RAM disk costs about 0.25 s with AVX2. One Ed25519 verify is well under 1 ms.
 
-The loader prints `LOADER time read-us= hash-us= verify-us= total-us=` from the TSC or
+The loader prints `LOADER time read-us= hash-us= verify-us= total-us= slide-us=` from the TSC or
 the arm64 counter.
 
 Measured on 2027-01-01 with the x86_64 xnu kernel of this tree (17.9 MB, no RAM disk)
@@ -334,9 +334,35 @@ So on x86_64 the tool writes chains for the kexts' pointers only and keeps the
 kernel's relocation records; on arm64, where xnu rebases itself, it writes chains for
 every pointer.
 
-The ranges and steps are taken from xnu's early mapping code in the stage and recorded
-in its ADR. Tests: the kernel reports a non-zero slide, two boots differ, and a
-developer manifest with bit 3 gives slide 0.
+What the stage fixed for x86_64 (ADR-820, `Boot/loader/slide.c`, `Docs/BootArgs.md`
+"The slide"):
+
+- 1 to 255 steps of 2 MiB, so 255 places at most: the kernel's text stays on the
+  2 MiB boundary its page tables are built for. A step is a choice when the kernel,
+  the arena and the pages xnu takes above them for its first page tables are memory
+  the kernel may have, and end inside the first 1000 MiB, which is all that xnu's
+  first page tables can describe (`Idle_PTs_init`, `NKPT`).
+- The random bits are a draw of their own from the sources of the seed, so the seed,
+  which the kernel keeps, does not tell the slide.
+- Every relocation record is checked before anything is moved: a plain local address
+  of 4 or 8 bytes, in bytes the file provides, holding an address of the image. The
+  manifest has already proved the file; the check keeps the loader's own writes
+  inside the image whatever a signed file holds.
+- `kmod_info.address` is the one address of a kext that is not chained: xnu adds the
+  slide to it by hand when it reads the prelink info.
+- A kernel that cannot be moved starts only with policy bit 3.
+- Without developer mode the loader prints how many places there were and no address.
+  The loader's copy of the random bits is cleared as soon as the place is chosen.
+
+Cost, measured on 2027-01-02 under QEMU TCG, x86_64, four boots: checking the
+kernel's 66118 records and adding the slide takes 3.5 to 3.9 ms together
+(`slide-us=` of `LOADER time`), against about 215 ms for reading and proving the
+files. Not measured: hardware.
+
+Tests: the loader's arithmetic on the host (`Tests/boot/handoff-units.sh`); under
+QEMU the kernel reports a slide that is not zero, boots differ, a developer manifest
+with bit 3 gives slide 0, and a kernel that cannot be moved is refused without it
+(`Tests/boot/smoke-xnu-slide.sh`).
 
 ## 11. Code layout
 
@@ -350,6 +376,9 @@ developer manifest with bit 3 gives slide 0.
 | `Tests/host/boot_manifest/` | vectors, ASan/UBSan, a fuzzer, every signature and digest byte flipped |
 | `Tests/boot/smoke-trust*.sh` | the boot tests of section 12 |
 | `Tests/boot/smoke-xnu-strict.sh` | xnu and T0 under policy 0, read from the screen; the other xnu boot tests sign with developer mode and the kernel debugger (0x5, or 0x15 for a root that is not sealed) because they read the serial console |
+| `Boot/loader/slide.c`, `.h` | the slide: the choice among the free places, the check of the kernel's relocation records, the move; no firmware calls |
+| `Tools/kernelcache/src/chain.rs` | the collection's chained fixups: written for the kexts, and walked as xnu walks them by the checker |
+| `Tests/boot/smoke-xnu-slide.sh` | xnu reports a slide that is not zero, boots differ, a fixed-address policy gives slide 0 |
 
 ## 12. Stages
 

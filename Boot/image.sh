@@ -25,9 +25,10 @@ CONFIG=""
 # The boot manifest (Docs/design/BOOT-TRUST.md). Every image carries one: the
 # loader starts nothing without it. The default is what the harness needs, a
 # developer image signed with this build's key: developer mode, operator
-# arguments (\boot.cfg) and the kernel debugger, policy 0x7.
+# arguments (\boot.cfg), the kernel debugger, and a fixed address, because the
+# loader's test kernels cannot be moved (BOOT-TRUST.md section 10): policy 0xf.
 COMMAND_LINE=""
-POLICY=0x7
+POLICY=0xf
 EPOCH=0
 KEY_ID=2
 SEED=""

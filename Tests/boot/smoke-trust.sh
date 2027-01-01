@@ -115,8 +115,17 @@ full=(--test-kernel "$KERNEL" --trustcache "$BUILD/trust.bin" --ramdisk "$BUILD/
 # RAM disk and a trust cache beside it, and the ELF test kernel alone.
 RUN_OPTIONS=(--entry xnu)
 boot good --test-kernel "$MACHO" --trustcache "$BUILD/trust.bin" --ramdisk "$BUILD/ramdisk.bin" \
-	--command-line "bootline signed-line" --policy 0x1
+	--command-line "bootline signed-line" --policy 0x9
+# That kernel cannot be moved, so it starts only at a fixed address, which is
+# policy bit 3 (BOOT-TRUST.md section 10). Without the bit it is not started.
+boot_refused fixed-kernel --test-kernel "$MACHO" --command-line "bootline signed-line" --policy 0x1
 RUN_OPTIONS=()
+expect fixed-kernel 'LOADER ERR slide fixed-kernel'
+if grep -aq -e 'TESTKERNEL' -e 'PANIC BEGIN' -e 'LOADER ebs-ok' "$BUILD/fixed-kernel.log"; then
+	echo "smoke-trust: FAIL fixed-kernel: a kernel that cannot be moved was started without the policy for it" >&2
+	FAILED=1
+fi
+expect good 'LOADER slide fixed'
 expect good 'LOADER trust ok kernel'
 expect good 'LOADER trust ok trust-cache'
 expect good 'LOADER trust ok ramdisk'
