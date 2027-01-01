@@ -255,6 +255,7 @@ jobs:
             Tests/boot/smoke-windowserver-display.sh
             Tests/boot/smoke-input.sh
             Tests/boot/smoke-nvram.sh x86_64
+            BOOT_CPUS=2 Tests/boot/smoke-nvram.sh x86_64
             for smoke in apfs disk network display input launchd windowserver windowserver-display nvram; do
               BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
             done
