@@ -10566,3 +10566,31 @@ a stage of a directory above it copied each earlier run into the next.
 set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` said. The scripts in
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
+
+### ADR-874 — Shards by measured time, the SMP boots by architecture
+
+**Accepted.** Three changes to the jobs of ADR-871 and ADR-872, after their first run (114 minutes).
+
+The shards of `forge test` are filled by the time each test took (`Tools/ci/test-weights.txt`,
+`Tools/ci/test-shards.sh`): the tests are taken heaviest first, and each goes to the shard that is
+lightest so far. By name order, shard 0 took 39 minutes (CoreFoundation alone is 13) and the others
+12 to 23. Six shards of about 27 minutes each replace eight: the arm64 kernel part takes 31
+minutes, so two more jobs would not end the gates sooner. A weight decides only which job runs a
+test. Every name gets one shard whatever the file says, a test without a line counts as 30 seconds,
+and `Tests/gates/test-shards-test.sh` holds that for one to nine shards.
+
+`smoke-xnu-smp.sh` runs as two commands, one an architecture, in two jobs. Without an argument it
+did x86_64 and then arm64 in one job of 49 minutes, the longest of the run; it loops over its
+arguments and nothing in it spans both. The boots are the same ones, with `SMP_REPEATS=3` each.
+
+`smoke-macho-arm64.sh` runs in the `arm64-smp4` group. No job ran it before.
+
+*Measured.* In the first run jobs started at once when runners were free, and the boot jobs waited
+7 to 24 minutes when other branches held them; jobs of other branches waited up to 65 minutes that
+evening. The limit is on jobs running at once for the whole account, so under load what counts is
+the runner minutes a head costs: 393 in the first run of the parallel jobs, against about 640 for
+the two runs a head cost before. A job costs about 2 minutes before its first gate (checkout,
+image, LLVM, build tools, forge), so sixteen jobs spend about 30 of the 393 on that.
+
+*Open.* The `userland` boot group (46 minutes) is now the longest job. The second arm64 pass with
+`BOOT_CPUS=4` is kept.
