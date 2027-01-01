@@ -117,6 +117,9 @@ bash Tests/gates/bench-compare-test.sh
 step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
+step "bench-baseline: a commit that was never judged is not compared with"
+bash Tests/gates/bench-baseline-test.sh
+
 step "check-bti: a global arm64 function without a landing pad must fail"
 bash Tests/gates/check-bti-test.sh
 

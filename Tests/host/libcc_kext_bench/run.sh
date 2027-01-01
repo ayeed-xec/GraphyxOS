@@ -74,6 +74,12 @@ shipped_compile "$dir/objects" "${common[@]}"
 # lane it turns the vector code off before the first call.
 harness=(clang "${common[@]}" -O2)
 [ "$lane" = user ] || harness+=(-DBENCH_NO_ACCEL=1)
+# On x86_64 the library's functions start on a cache line because the shipped
+# flags say so (Docs/design/LIBCC_KEXT-PROGRESS.md, "Placement"); the harness's
+# own functions get the same, so no row answers to where the linker put one.
+case $(uname -m) in
+x86_64 | amd64) harness+=(-falign-functions=64) ;;
+esac
 build() {
 	"${harness[@]}" -o "$dir/bench" \
 		"$dir"/objects/*.o "$here"/{bench,publickey}.c "$@"
