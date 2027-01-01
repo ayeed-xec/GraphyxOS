@@ -37,6 +37,7 @@ private_headers = true
 current_version       = "61901.120.67"
 compatibility_version = "1.0.0"
 install_name          = "/System/Library/Frameworks/Security.framework/Versions/A/Security"
+exported_symbols      = ["Manifests/Security/exports.txt"]
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
