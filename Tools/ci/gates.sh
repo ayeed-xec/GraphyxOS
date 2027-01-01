@@ -137,6 +137,9 @@ Tests/boot/pci-host.sh
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
 
+step "boot tests: a machine is stopped at the end of a line"
+Tests/boot/until-test.sh
+
 step "boot loader: ExitBootServices retries without boot services"
 Tests/boot/exit-boot.sh
 
