@@ -44,7 +44,7 @@ static NSUInteger associatedOf(unsigned long value)
 static NSString *describeOptions(unsigned long options)
 {
     return
-        [NSString stringWithFormat:@"%s%lu", (options & GXCollectionDiffInferMoves) ? "infer " : "",
+        [NSString stringWithFormat:@"%s%lu", (options & CollectionDiffInferMoves) ? "infer " : "",
                                    (unsigned long)(options & 3)];
 }
 
@@ -71,9 +71,9 @@ static void check(NSArray *receiver, NSArray *other, unsigned long options)
         otherPtr[i] = (const void *)[other objectAtIndex:i];
     for (NSUInteger i = 0; i < m; i++)
         receiverPtr[i] = (const void *)[receiver objectAtIndex:i];
-    GXCollectionDifferenceResult result;
-    bool ok = GXCollectionDifferenceCompute(otherPtr, n, receiverPtr, m, options, equalObjects,
-                                            NULL, hashObject, &result);
+    CollectionDifferenceResult result;
+    bool ok = CollectionDifferenceCompute(otherPtr, n, receiverPtr, m, options, equalObjects, NULL,
+                                          hashObject, &result);
     rounds++;
     if (!ok) {
         report("out of memory", receiver, other, options);
@@ -86,7 +86,7 @@ static void check(NSArray *receiver, NSArray *other, unsigned long options)
     NSUInteger appleCount = [[apple insertions] count] + [[apple removals] count];
     if (appleCount != result.insertionCount + result.removalCount) {
         report("linear edit count", receiver, other, options);
-        GXCollectionDifferenceFree(&result);
+        CollectionDifferenceFree(&result);
         return;
     }
 #else
@@ -110,7 +110,7 @@ static void check(NSArray *receiver, NSArray *other, unsigned long options)
     }
     if (!same) {
         report("difference", receiver, other, options);
-        GXCollectionDifferenceFree(&result);
+        CollectionDifferenceFree(&result);
         return;
     }
 #endif
@@ -136,7 +136,7 @@ static void check(NSArray *receiver, NSArray *other, unsigned long options)
         if (!valid || ![applied isEqual:receiver])
             report("apply", receiver, other, options);
     }
-    GXCollectionDifferenceFree(&result);
+    CollectionDifferenceFree(&result);
 }
 
 static void checkFixed(void)

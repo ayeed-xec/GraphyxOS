@@ -1209,7 +1209,7 @@ The diff is Myers' shortest edit script over the objects' hashes with `-hash`/`-
 (or the caller's block). Up to an edit distance of 1024 the trace is recorded; deeper diffs
 fall back to the linear-space middle-snake recursion, so memory is O(N+M) for any input. A
 million equal objects and a million different ones both finish (suite linear build,
-`-DGX_TRACE_DEPTH=0UL`).
+`-DDIFFERENCE_TRACE_DEPTH=0UL`).
 
 Moves with `NSOrderedCollectionDifferenceCalculationInferMoves` are inferred only for an
 object that appears exactly once among removals and exactly once among insertions; with a

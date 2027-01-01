@@ -7,29 +7,31 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#pragma GCC visibility push(hidden)
+
 /* One change: an index in the receiver (insertion) or in the other collection (removal). */
-typedef struct GXCollectionChangeRecord {
+typedef struct CollectionChangeRecord {
     unsigned long index;
     unsigned long associatedIndex;
     const void *object;
-} GXCollectionChangeRecord;
+} CollectionChangeRecord;
 
-typedef struct GXCollectionDifferenceResult {
-    GXCollectionChangeRecord *removals;
+typedef struct CollectionDifferenceResult {
+    CollectionChangeRecord *removals;
     unsigned long removalCount;
-    GXCollectionChangeRecord *insertions;
+    CollectionChangeRecord *insertions;
     unsigned long insertionCount;
-} GXCollectionDifferenceResult;
+} CollectionDifferenceResult;
 
-typedef bool (*GXCollectionEqual)(const void *context, const void *left, const void *right);
+typedef bool (*CollectionEqual)(const void *context, const void *left, const void *right);
 /* Returns false from the callback or a non-equal hash for equal objects is a misuse by the caller.
  */
-typedef unsigned long (*GXCollectionHash)(const void *object);
+typedef unsigned long (*CollectionHash)(const void *object);
 
 enum {
-    GXCollectionDiffOmitInserted = 1,
-    GXCollectionDiffOmitRemoved = 2,
-    GXCollectionDiffInferMoves = 4,
+    CollectionDiffOmitInserted = 1,
+    CollectionDiffOmitRemoved = 2,
+    CollectionDiffInferMoves = 4,
 };
 
 /*
@@ -38,13 +40,14 @@ enum {
  * index. associatedIndex is (unsigned long)-1 when a change is not part of a
  * move. object is NULL for an omitted object. Returns false when out of memory.
  */
-bool GXCollectionDifferenceCompute(const void *const *other, unsigned long otherCount,
-                                   const void *const *receiver, unsigned long receiverCount,
-                                   unsigned long options, GXCollectionEqual equal,
-                                   const void *context, GXCollectionHash hash,
-                                   GXCollectionDifferenceResult *result);
+bool CollectionDifferenceCompute(const void *const *other, unsigned long otherCount,
+                                 const void *const *receiver, unsigned long receiverCount,
+                                 unsigned long options, CollectionEqual equal, const void *context,
+                                 CollectionHash hash, CollectionDifferenceResult *result);
 
 /* Frees the arrays of a result that is no longer needed. */
-void GXCollectionDifferenceFree(GXCollectionDifferenceResult *result);
+void CollectionDifferenceFree(CollectionDifferenceResult *result);
+
+#pragma GCC visibility pop
 
 #endif

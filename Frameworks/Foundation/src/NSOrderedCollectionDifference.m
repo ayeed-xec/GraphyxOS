@@ -442,7 +442,7 @@ static void copyPointers(NSArray *array, id **storage)
     *storage = buffer;
 }
 
-static NSMutableArray *changesFromRecords(const GXCollectionChangeRecord *records, NSUInteger count,
+static NSMutableArray *changesFromRecords(const CollectionChangeRecord *records, NSUInteger count,
                                           NSCollectionChangeType type)
 {
     NSMutableArray *const changes = [[NSMutableArray alloc] initWithCapacity:count];
@@ -472,10 +472,10 @@ differenceOfArrays(NSArray *receiver, NSArray *other,
     id *otherBuffer = NULL, *receiverBuffer = NULL;
     copyPointers(other, &otherBuffer);
     copyPointers(receiver, &receiverBuffer);
-    GXCollectionDifferenceResult result;
+    CollectionDifferenceResult result;
     bool ok = false;
     @try {
-        ok = GXCollectionDifferenceCompute(
+        ok = CollectionDifferenceCompute(
             (const void *const *)otherBuffer, (unsigned long)[other count],
             (const void *const *)receiverBuffer, (unsigned long)[receiver count],
             (unsigned long)options, block != nil ? blockEqual : objectEqual, (const void *)block,
@@ -492,7 +492,7 @@ differenceOfArrays(NSArray *receiver, NSArray *other,
         changesFromRecords(result.removals, result.removalCount, NSCollectionChangeRemove);
     NSMutableArray *const insertions =
         changesFromRecords(result.insertions, result.insertionCount, NSCollectionChangeInsert);
-    GXCollectionDifferenceFree(&result);
+    CollectionDifferenceFree(&result);
     NSMutableArray *const all =
         [NSMutableArray arrayWithCapacity:[insertions count] + [removals count]];
     [all addObjectsFromArray:insertions];

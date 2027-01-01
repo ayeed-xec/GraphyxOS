@@ -6,21 +6,21 @@
 #include <System/surface.h>
 #include <limits.h>
 
-#define GX_NO_INDEX (~(unsigned long)0)
+#define NO_INDEX (~(unsigned long)0)
 /* Trace snapshots take 8 * (D + 1)^2 bytes; beyond this depth the linear-space search runs. */
-#ifndef GX_TRACE_DEPTH
-#define GX_TRACE_DEPTH ((unsigned long)1024)
+#ifndef DIFFERENCE_TRACE_DEPTH
+#define DIFFERENCE_TRACE_DEPTH ((unsigned long)1024)
 #endif
 
 typedef struct {
     const void *const *other;
     const void *const *receiver;
-    GXCollectionEqual equal;
+    CollectionEqual equal;
     const void *context;
 } DiffEnv;
 
 typedef struct {
-    GXCollectionChangeRecord *items;
+    CollectionChangeRecord *items;
     unsigned long count;
     unsigned long capacity;
 } RecordList;
@@ -36,7 +36,7 @@ static bool list_reserve(RecordList *list, unsigned long extra)
             return false;
         capacity *= 2;
     }
-    GXCollectionChangeRecord *items = realloc(list->items, capacity * sizeof(*items));
+    CollectionChangeRecord *items = realloc(list->items, capacity * sizeof(*items));
     if (items == NULL)
         return false;
     list->items = items;
@@ -49,7 +49,7 @@ static bool list_push(RecordList *list, unsigned long index, const void *object)
     if (!list_reserve(list, 1))
         return false;
     list->items[list->count].index = index;
-    list->items[list->count].associatedIndex = GX_NO_INDEX;
+    list->items[list->count].associatedIndex = NO_INDEX;
     list->items[list->count].object = object;
     list->count++;
     return true;
@@ -58,7 +58,7 @@ static bool list_push(RecordList *list, unsigned long index, const void *object)
 static bool list_reverse(RecordList *list)
 {
     for (unsigned long low = 0, high = list->count; low + 1 < high; low++, high--) {
-        GXCollectionChangeRecord swap = list->items[low];
+        CollectionChangeRecord swap = list->items[low];
         list->items[low] = list->items[high - 1];
         list->items[high - 1] = swap;
     }
@@ -82,7 +82,7 @@ static int myers_trace(const DiffEnv *env, unsigned long otherCount, unsigned lo
     unsigned long maxD = otherCount + receiverCount;
     if (maxD < otherCount)
         return 1;
-    unsigned long depth = maxD < GX_TRACE_DEPTH ? maxD : GX_TRACE_DEPTH;
+    unsigned long depth = maxD < DIFFERENCE_TRACE_DEPTH ? maxD : DIFFERENCE_TRACE_DEPTH;
     size_t snapshotCount = (size_t)(depth + 1) * (size_t)(depth + 1);
     if (snapshotCount / (depth + 1) != depth + 1)
         return 1;
@@ -322,8 +322,8 @@ static bool linear_diff(const DiffEnv *env, unsigned long a0, unsigned long a1, 
  */
 static unsigned long unique_equal(const RecordList *list, const unsigned long *heads,
                                   const unsigned long *next, unsigned long buckets,
-                                  unsigned long mask, const void *object, GXCollectionHash hash,
-                                  GXCollectionEqual equal, const void *context)
+                                  unsigned long mask, const void *object, CollectionHash hash,
+                                  CollectionEqual equal, const void *context)
 {
     unsigned long found = ULONG_MAX;
     if (heads != NULL) {
@@ -353,8 +353,8 @@ static unsigned long unique_equal(const RecordList *list, const unsigned long *h
  * object is unambiguous on both sides, that is it appears exactly once among the removals and
  * exactly once among the insertions; with duplicates on either side no move is reported.
  */
-static bool infer_moves(RecordList *removals, RecordList *insertions, GXCollectionHash hash,
-                        GXCollectionEqual equal, const void *context)
+static bool infer_moves(RecordList *removals, RecordList *insertions, CollectionHash hash,
+                        CollectionEqual equal, const void *context)
 {
     unsigned long count = insertions->count;
     if (removals->count == 0 || count == 0)
@@ -404,11 +404,10 @@ static bool infer_moves(RecordList *removals, RecordList *insertions, GXCollecti
     return ok;
 }
 
-bool GXCollectionDifferenceCompute(const void *const *other, unsigned long otherCount,
-                                   const void *const *receiver, unsigned long receiverCount,
-                                   unsigned long options, GXCollectionEqual equal,
-                                   const void *context, GXCollectionHash hash,
-                                   GXCollectionDifferenceResult *result)
+bool CollectionDifferenceCompute(const void *const *other, unsigned long otherCount,
+                                 const void *const *receiver, unsigned long receiverCount,
+                                 unsigned long options, CollectionEqual equal, const void *context,
+                                 CollectionHash hash, CollectionDifferenceResult *result)
 {
     memset(result, 0, sizeof(*result));
     DiffEnv env = {other, receiver, equal, context};
@@ -427,18 +426,18 @@ bool GXCollectionDifferenceCompute(const void *const *other, unsigned long other
         insertions.count = 0;
         ok = linear_diff(&env, 0, otherCount, 0, receiverCount, &removals, &insertions);
     }
-    if (ok && (options & GXCollectionDiffInferMoves))
+    if (ok && (options & CollectionDiffInferMoves))
         ok = infer_moves(&removals, &insertions, hash, equal, context);
     if (!ok) {
         free(removals.items);
         free(insertions.items);
         return false;
     }
-    if (options & GXCollectionDiffOmitInserted) {
+    if (options & CollectionDiffOmitInserted) {
         for (unsigned long i = 0; i < insertions.count; i++)
             insertions.items[i].object = NULL;
     }
-    if (options & GXCollectionDiffOmitRemoved) {
+    if (options & CollectionDiffOmitRemoved) {
         for (unsigned long i = 0; i < removals.count; i++)
             removals.items[i].object = NULL;
     }
@@ -449,7 +448,7 @@ bool GXCollectionDifferenceCompute(const void *const *other, unsigned long other
     return true;
 }
 
-void GXCollectionDifferenceFree(GXCollectionDifferenceResult *result)
+void CollectionDifferenceFree(CollectionDifferenceResult *result)
 {
     free(result->removals);
     free(result->insertions);
