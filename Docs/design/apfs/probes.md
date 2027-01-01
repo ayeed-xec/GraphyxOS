@@ -1776,8 +1776,10 @@ for 8, a record of the pool queue for 8. That gives every row here and in B.7.
   data volumes with the contents, holes, owners, flags, times and attributes that were written.
 - **The time of the last read** moves when it is older than that of the last write, for a file and a
   folder. A file with a later one kept it, though it was from 2020 and the change time was new, and
-  so did one of 25 hours ago. A second read moved nothing. Two equal times were not tried; Apple's
-  reference says "older".
+  so did one of 25 hours ago. A second read moved nothing. A file whose two times are equal kept
+  its own as well (a later run, same macOS): "older" is meant strictly, as Apple's reference says.
 - **Setting `com.apple.ResourceFork` or `com.apple.decmpfs` on a compressed file** succeeds and
   decompresses it: the flag 0x20 is gone, the contents are the same, and the only attribute is then
   the one that was set.
+- Not tried: removing `com.apple.decmpfs` from a compressed file with `XATTR_SHOWCOMPRESSION`. Our
+  kernel refuses it (EPERM), because the size of the file is in that attribute.
