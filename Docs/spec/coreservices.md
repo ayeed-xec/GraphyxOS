@@ -22,7 +22,7 @@ C1 to C10.
 | D1 | Apple's public documentation, File System Events and the File System Events Programming Guide |
 | D2 | Apple's public documentation, Core Services: File Manager, Text Encoding Conversion Manager, Unicode Utilities, Launch Services, Uniform Type Identifiers, Apple Events |
 | C1 | `Docs/spec/census`: Keynote, Gemini, and the Firefox seed |
-| C2 | the census of Homebrew programs (ADR-1090, branch `wp/real-binaries`); totals only, see [Census](#census) |
+| C2 | the census of Homebrew programs (ADR-1090, branch `wp/real-binaries`): arm64 for macOS 26, x86_64 for macOS 14 |
 | P | probes R480 to R485 below; written but for R484, **not run yet** |
 
 A statement marked `pending-probe` is not known. Nothing may be built on a guess of it: the phase that
@@ -84,8 +84,17 @@ pending-probe `coreservices/library:home`.
 | Apple events | `AEGetAttributePtr`; `AEDeterminePermissionToAutomateTarget` | Keynote; Gemini |
 | Recent documents, metadata | `LSSharedFileList…`, `MDItemCreate`, `MDItemCopyAttribute` | Firefox |
 
-**Homebrew programs (C2):** on arm64 6 images bind 34 symbols, on x86_64 2 images bind 28. The list by
-symbol and program is requested from that work and replaces the order below where it disagrees.
+**Homebrew programs (C2)**, from their bind tables. All binds are strong and name the umbrella, never a part. Every
+load command is an ordinary one with current version 1226.0.0 and compatibility 1.0.0.
+
+| Program | Architecture | Binds |
+|---|---|---|
+| git 2.98.0 | arm64 | the six `FSEventStream…` functions that Gemini binds |
+| trash 0.9.2 | both | `FSPathMakeRefWithOptions`, `FSOpenIterator`, `FSGetCatalogInfoBulk`, `FSCloseIterator`, `FSMoveObjectToTrashSync`, `GetMacOSStatusCommentString`, `AESendMessage`, `AEGetParamDesc` |
+| duti 1.5.4 | both | `LSCopyAllHandlersForURLScheme`, `LSCopyAllRoleHandlersForContentType`, `LSCopyDefaultHandlerForURLScheme`, `LSCopyDefaultRoleHandlerForContentType`, `LSCopyDisplayNameForURL`, `LSGetApplicationForInfo`, `LSSetDefaultHandlerForURLScheme`, `LSSetDefaultRoleHandlerForContentType`; `UTTypeConformsTo`, `UTTypeCopyDeclaration`, `UTTypeCopyDescription`, `UTTypeCreateAllIdentifiersForTag`, `UTTypeCreatePreferredIdentifierForTag`; `kUTTagClassFilenameExtension`, `kUTTagClassMIMEType`, `kUTTypeArchive`, `kUTTypeContact`, `kUTTypeContent`, `kUTTypeItem`, `kUTTypeMessage` |
+| curl 8.24.0 (program and library), gettext 1.0 (`libintl`) | arm64 | nothing, but they load it; git loads `libintl` |
+
+So 34 names on arm64 and 28 on x86_64, where no git was measured. C1 alone makes git, curl and `libintl` load.
 
 ## Design
 
@@ -258,11 +267,11 @@ the default.
    several, the first one that was registered there.
 5. An application anywhere else, such as in `~/Applications` or `~/Downloads`, becomes the default
    only by the user's choice, or after the user has opened it once and no other candidate exists.
-6. `LSSetDefaultHandlerFor…` is called by programs, not by the user. What macOS does then (it asks the user for
-   web browsers) is part of C7 with the desktop; until that question can be asked, a call that would
-   replace an existing default fails.
+6. `LSSetDefaultHandlerForURLScheme` and `LSSetDefaultRoleHandlerForContentType` count as the user's choice: `duti`
+   is a program for exactly that. The exceptions are `http` and `https`: until the desktop can ask the
+   user, a call that would replace an existing web browser fails.
 
-Rules 2 to 5 are ours. Whether macOS orders candidates in the same way is not known, and R485 shows
+Rules 2 to 6 are ours. Whether macOS orders candidates in the same way is not known, and R485 shows
 only the result for system applications.
 
 | Alternative | Why not |
@@ -349,7 +358,7 @@ One pull request each. Every phase has host tests, a boot test on both architect
 | C9 | Apple events | C7 |
 | C10 | the rest by census: Metadata, SharedFileList, others | census |
 
-C3, C4 and C5 do not depend on C1 and can change places when the Homebrew list says so.
+C3, C4 and C5 do not depend on C1.
 
 ## Probes
 
@@ -396,7 +405,8 @@ Targets, **not measurements**. R481 gives the Mac's values for the first two, an
 
 ## Open points
 
-- The Homebrew list (C2), and with it the order of C2 to C5.
+- `FSMoveObjectToTrashSync` and `AESendMessage` (trash) are not probed: the first would put a file into the
+  user's Trash, the second needs another program to answer.
 - The two additions to launchd for the end of an application.
 - All measured values are from 26.3; R480 is to run on the Mac as it is then, and says which version it was.
 - Hard links on APFS (`APFSIOC_NEXT_LINK`): on the list of the APFS work.

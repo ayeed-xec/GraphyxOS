@@ -1102,6 +1102,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/coreservices.md`
 - Probe: `Tests/probes/coreservices/files`
 - Asks: `make`, `path`, `compare`, `bytes`, `small-buffer` (rename, move, delete, links, damaged references);
+  `make-options`, `iterator-open`, `iterator-bulk`, `iterator-close`, `status-comment`;
   `folder` (15 folder types in five domains; nothing is created).
 - State: open
 
@@ -1117,7 +1118,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: CoreServices C6, C8 and C9 (ADR-1114, ADR-1115).
 - Spec: `Docs/spec/coreservices.md`
 - Probe: `Tests/probes/coreservices/launch`
-- Asks: `by-identifier`, `default-for-url`, `all-for-url`, `default-for-type`, `handler`, `time`; `constant`
+- Asks: `by-identifier`, `default-for-url`, `all-for-url`, `default-for-type`, `handler`, `role-handlers`,
+  `scheme-handlers`, `display-name`, `time`; `constant`
   (quarantine keys); `flatten`, `unflatten`, `coerce`, `attribute`, `permission`. Applications that are
   not part of macOS are never named.
 - State: open

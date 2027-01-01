@@ -115,6 +115,69 @@ static void references(void)
     path_of("pattern", &other);
 }
 
+static void path_options(void)
+{
+    static const char *const names[] = {"list/link", "list/dangling", "list/missing"};
+    char name[PATH_MAX + 32];
+
+    must(mkdir("list", 0755) == 0, "mkdir");
+    touch("list/file");
+    must(mkdir("list/folder", 0755) == 0, "mkdir");
+    must(symlink("file", "list/link") == 0, "symlink");
+    must(symlink("nowhere", "list/dangling") == 0, "symlink");
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        snprintf(name, sizeof(name), "%s/%s", work, names[i]);
+        for (OptionBits options = 0; options <= 1; options++) {
+            FSRef ref;
+            Boolean directory = 9;
+            const OSStatus status =
+                FSPathMakeRefWithOptions((const UInt8 *)name, options, &ref, &directory);
+            probe_note("make-options", "path=%s options=%u status=%d directory=%d", names[i],
+                       (unsigned)options, (int)status, directory);
+            if (status == noErr)
+                path_of(names[i], &ref);
+        }
+    }
+}
+
+// The four entries of the folder that path_options made, two at a time.
+static void iterate(void)
+{
+    char name[PATH_MAX + 16];
+    FSRef folder;
+    FSRef refs[2];
+    FSIterator iterator = NULL;
+
+    snprintf(name, sizeof(name), "%s/list", work);
+    must(make("list", name, &folder) == noErr, "FSPathMakeRef");
+    OSErr status = FSOpenIterator(&folder, kFSIterateFlat, &iterator);
+    probe_note("iterator-open", "status=%d", status);
+    if (status != noErr)
+        return;
+    for (int round = 0; round < 4; round++) {
+        ItemCount got = 99;
+        Boolean changed = 9;
+        status = FSGetCatalogInfoBulk(iterator, 2, &got, &changed, kFSCatInfoNone, NULL, refs, NULL,
+                                      NULL);
+        probe_note("iterator-bulk", "round=%d status=%d count=%lu changed=%d", round, status,
+                   (unsigned long)got, changed);
+        for (ItemCount i = 0; i < got && i < 2; i++)
+            path_of("iterator", &refs[i]);
+    }
+    probe_note("iterator-close", "status=%d", FSCloseIterator(iterator));
+}
+
+static void comments(void)
+{
+    static const OSStatus codes[] = {0,    -35,   -36,   -43,   -50,    -120,   -128,
+                                     -600, -1701, -1712, -1728, -10810, -10814, 123456};
+    for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
+        const char *const comment = GetMacOSStatusCommentString(codes[i]);
+        probe_note("status-comment", "status=%d text=%s", (int)codes[i],
+                   comment != NULL ? comment : "null");
+    }
+}
+
 static void folders(void)
 {
     static const struct {
@@ -149,6 +212,9 @@ int main(int argc, char **argv)
     probe_enter(argc, argv);
     must(getcwd(work, sizeof(work)) != NULL, "getcwd");
     references();
+    path_options();
+    iterate();
+    comments();
     folders();
     return 0;
 }

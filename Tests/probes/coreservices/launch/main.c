@@ -135,6 +135,54 @@ static void handlers(void)
     }
 }
 
+// Other people's applications are not counted either, only whether there are any.
+static void role_handlers(void)
+{
+    static const char *const types[] = {"public.plain-text", "org.graphyx.not-there"};
+    static const char *const schemes[] = {"https", "graphyx-not-there"};
+    for (size_t i = 0; i < 2; i++) {
+        CFStringRef const type = CFStringCreateWithCString(NULL, types[i], kCFStringEncodingUTF8);
+        CFStringRef const scheme =
+            CFStringCreateWithCString(NULL, schemes[i], kCFStringEncodingUTF8);
+        CFArrayRef const for_type = LSCopyAllRoleHandlersForContentType(type, kLSRolesAll);
+        CFArrayRef const for_scheme = LSCopyAllHandlersForURLScheme(scheme);
+        CFStringRef const handler = LSCopyDefaultRoleHandlerForContentType(type, kLSRolesAll);
+        probe_note("role-handlers", "type=%s array=%d empty=%d default=%d", types[i],
+                   for_type != NULL, for_type == NULL || CFArrayGetCount(for_type) == 0,
+                   handler != NULL);
+        probe_note("scheme-handlers", "scheme=%s array=%d empty=%d", schemes[i], for_scheme != NULL,
+                   for_scheme == NULL || CFArrayGetCount(for_scheme) == 0);
+        if (for_type != NULL)
+            CFRelease(for_type);
+        if (for_scheme != NULL)
+            CFRelease(for_scheme);
+        if (handler != NULL)
+            CFRelease(handler);
+        CFRelease(type);
+        CFRelease(scheme);
+    }
+}
+
+static void display_names(void)
+{
+    static const char *const urls[] = {"file:///System/Applications/TextEdit.app/",
+                                       "file:///System/Library/",
+                                       "file:///nonexistent-folder/a.txt", "https://example.org/a"};
+    for (size_t i = 0; i < sizeof(urls) / sizeof(urls[0]); i++) {
+        CFURLRef const url = CFURLCreateWithBytes(
+            NULL, (const UInt8 *)urls[i], (CFIndex)strlen(urls[i]), kCFStringEncodingUTF8, NULL);
+        char text[TEXT_SIZE];
+        CFStringRef name = NULL;
+        must(url != NULL, "url");
+        const OSStatus status = LSCopyDisplayNameForURL(url, &name);
+        probe_note("display-name", "url=%s status=%d name=%s", urls[i], (int)status,
+                   text_of(name, text));
+        if (name != NULL)
+            CFRelease(name);
+        CFRelease(url);
+    }
+}
+
 // The text of each key: programs store these in files.
 static void constants(void)
 {
@@ -260,6 +308,8 @@ int main(int argc, char **argv)
     by_url();
     by_type();
     handlers();
+    role_handlers();
+    display_names();
     constants();
     event_data();
     return 0;
