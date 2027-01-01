@@ -16,8 +16,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-mkdir -p "$root/.scratch/launchctl"
-dir=$(mktemp -d "$root/.scratch/launchctl/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchctl"
+	dir=$(mktemp -d "$root/.scratch/launchctl/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 blocks_cc=${BLOCKS_CC:-clang}
 launchd=${LAUNCHD_SRC:-$root/Services/launchd/src}
