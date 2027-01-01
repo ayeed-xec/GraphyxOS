@@ -581,6 +581,7 @@ fn validate_arm64_kernel(kernel: &MachFile) -> Result<(), String> {
         return Err(fail("arm64 kernel __LASTDATA_CONST is empty"));
     }
     for segment in &kernel.segments {
+        check_segment_fill("kernel", segment)?;
         kernel_class(&segment.name)?;
         if segment.vmaddr % PAGE != 0 {
             return Err(fail(&format!(

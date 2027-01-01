@@ -34,6 +34,25 @@ fn fail(what: &str) -> String {
     format!("error: E-KERNELCACHE: {what}")
 }
 
+/// The most memory a member's segment may have beyond its bytes in the file.
+/// The collection holds every segment's memory as file bytes, so this bounds
+/// what one member can make the tool write. xnu's own segments stay under
+/// 2 MiB of it.
+pub(crate) const SEGMENT_FILL_LIMIT: u64 = 64 << 20;
+
+/// Refuses a segment that asks for more memory beyond its file bytes than
+/// `SEGMENT_FILL_LIMIT`, and names it.
+pub(crate) fn check_segment_fill(who: &str, segment: &Segment) -> Result<(), String> {
+    if segment.vmsize > segment.filesize && segment.vmsize - segment.filesize > SEGMENT_FILL_LIMIT {
+        return Err(fail(&format!(
+            "{who}: segment {} has 0x{:x} bytes more memory than its file, above the limit 0x{SEGMENT_FILL_LIMIT:x}",
+            segment.name,
+            segment.vmsize - segment.filesize
+        )));
+    }
+    Ok(())
+}
+
 #[derive(Clone)]
 struct Pseudo {
     plist: Plist,
@@ -678,6 +697,7 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
     }
     // Every sum of an address or an offset and a size that follows is below this.
     for segment in &mach.segments {
+        check_segment_fill(&format!("kext {id}"), segment)?;
         let ends = [
             segment.vmaddr.checked_add(segment.vmsize),
             segment.fileoff.checked_add(segment.filesize),
@@ -989,6 +1009,7 @@ fn validate_kernel(
         return Err(fail("kernel is stripped (no symbol table)"));
     }
     for segment in &kernel.segments {
+        check_segment_fill("kernel", segment)?;
         if segment.vmaddr < base {
             return Err(fail(&format!(
                 "kernel segment {} lies below the x86_64 kernel base",
@@ -2714,6 +2735,44 @@ mod tests {
         assert!(err.contains("overlaps"), "{err}");
         let err = build("wrap.kext", u64::MAX - 0xfff).unwrap_err();
         assert!(err.contains("ends past 4 GiB"), "{err}");
+    }
+
+    #[test]
+    fn a_segment_with_far_more_memory_than_file_is_refused() {
+        let dir = TestDir::new("zerofill");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let build = |bundle: &str, memory: u64| {
+            let mut data = vec![0u8; 0x120];
+            put_i32(&mut data, 8, 1);
+            put_u64(&mut data, 172, 196);
+            let binary = FixtureSpec::new(MH_KEXT_BUNDLE)
+                .segment(
+                    SegmentSpec::new("__TEXT", 0, 5, 5, &[0x90u8; 32]).section("__text", 0, 32),
+                )
+                .segment(
+                    SegmentSpec::new("__DATA", 0x1000, 3, 3, &data).section("__data", 0, 0x120),
+                )
+                .segment(
+                    SegmentSpec::new("__BIG", 0x2000, 3, 3, &[1u8; 8])
+                        .vmsize(memory)
+                        .section("__x", 0, 8),
+                )
+                .segment(SegmentSpec::new("__LINKEDIT", 0x2000 + memory, 1, 1, &[]))
+                .symbol("_kmod_info", N_SECT | N_EXT, 2, 0, 0x1000)
+                .uuid(fixture_uuid())
+                .build();
+            let kext = write_kext(&dir, bundle, KEXT_ID, "f", &binary, &[(KPI_ID, "1.0")]);
+            build_collection(kernel_fixture(), Some(&pseudo), vec![kext])
+        };
+
+        build("fits.kext", 0x4000).unwrap();
+        let err = build("huge.kext", 0x1000 + SEGMENT_FILL_LIMIT + 0x1000)
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("segment __BIG") && err.contains("more memory than its file"),
+            "{err}"
+        );
     }
 
     #[test]
