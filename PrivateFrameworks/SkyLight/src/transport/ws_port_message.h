@@ -29,7 +29,7 @@ struct ws_port_accept { // to the client
     mach_msg_body_t body;
     mach_msg_port_descriptor_t server; // a send right to this connection, null unless WS_OK
     uint32_t version;
-    uint32_t status; // enum ws_status: WS_ERR_VERSION, WS_ERR_LIMIT, WS_ERR_NO_MEMORY
+    uint32_t status; // enum ws_status: WS_OK, WS_ERR_VERSION, _LIMIT, _NO_MEMORY, _NOT_OWNER
 };
 
 struct ws_port_surface { // an ADD_SURFACE; every other message is a header alone

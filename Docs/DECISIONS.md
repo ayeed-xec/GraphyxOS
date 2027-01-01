@@ -10383,6 +10383,26 @@ service, so what programs send while there is no server waits for the next one.
 *Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
 first-boot setup, with the user's entry in the directory service.
 
+### ADR-659 — Window server: a user has limits for windows and surfaces, below those for all
+
+**Accepted.** ADR-652 limits the connections of a user. What the connections have was limited for a
+program only, and surfaces for a connection only.
+
+- **Windows:** 4096 for a program as before, 12288 for a user, 16384 in all. Every one on screen
+  costs something in each frame, so this also bounds a frame.
+- **Surfaces:** 12288 for a program, now over all its connections, 24576 for a user, 32768 in all:
+  two for each window, which is what drawing into one while the other is shown takes.
+- **Lists:** an answer to LIST_WINDOWS that is not read yet is memory of the server. Together those
+  of a user hold at most 262144 windows, sixteen lists of all there may be.
+- **One user never reaches what is for all.** So root and a user who comes to the console after
+  another still get windows.
+- **A connection whose place a HELLO takes (ADR-401) ends in the transport as well.** `ws_server`
+  forgets it and says so with `replaced`.
+
+Bytes stay limited for a program (half of the memory) and not for a user. The memory is the
+programs' own, and the kernel counts it for them; the server only maps it. A limit for a user would
+have to be more than one program may have, so it would be all of the memory, which says nothing.
+
 ### ADR-660 — IOSurface: the kernel makes the memory, a send right gives it
 
 **Accepted.** `Docs/design/IOSURFACE.md` has the whole. IOSurface.kext makes each surface and is the
@@ -10404,6 +10424,26 @@ own, from the public documentation and what the probes saw (claims 25 to 33).
 hide that it drew. (c) One message for each lock: 12 times as long on arm64, 4 times on x86_64 (QEMU).
 
 *Not yet.* XPC objects of surfaces, components, ownership (`Docs/design/IOSURFACE.md`).
+
+### ADR-661 — Window server: the console's user may connect, and root
+
+**Accepted.** The name of the service is there for every process of the system, so the server has to
+decide by itself whose programs may use the screen.
+
+It lets in root, for the programs that the system shows itself, and the owner of `/dev/console`. That
+is how macOS says who is at the screen: login gives the device to the user, and logout back to root.
+The user is the effective one of the CONNECT's audit token. It is asked at each connection, and who
+is refused hears WS_ERR_NOT_OWNER and asks again later, so a program that starts a little before the
+login is over gets in.
+
+Alternatives. (a) Mode or owner of something in the file system: there is no file to open. (b) A
+domain of launchd for the session, so that only its processes find the name. That is right as well,
+and comes with sessions (ADR-410); but a name can be handed on, so the server asks all the same.
+
+*Not yet.* No login program gives the device away in GRAPHYX, so until there is one, the programs of
+ordinary users get in only where something else does, as in the boot test. Connections that are open
+when the owner changes stay; ending them is for the session's end. Which programs may take the focus
+by themselves, and secure entry of passwords, are open points of `Docs/design/WINDOWSERVER.md`.
 
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 

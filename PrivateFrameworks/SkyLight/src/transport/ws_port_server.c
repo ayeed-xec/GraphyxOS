@@ -66,6 +66,7 @@ struct ws_port_server {
                  uint8_t out[WS_WIRE_TOKEN_SIZE]);
     mach_port_t service;
     uint64_t mapped_max;
+    bool (*admits)(uint32_t user);
 
     // Port sets: everything, what is looked at between two messages, and input.
     mach_port_t all;
@@ -123,6 +124,12 @@ static enum ws_send_result host_send(void *context, ws_client_id client, const v
     if (result == WS_SEND_GONE)
         connection_leave(s, c);
     return result;
+}
+
+static void host_replaced(void *context, ws_client_id client)
+{
+    struct ws_port_server *s = context;
+    connection_leave(s, connection_of(s, client));
 }
 
 static bool host_map_surface(void *context, ws_client_id client, const struct ws_surface_info *info,
@@ -367,6 +374,11 @@ static bool connection_port(struct ws_port_server *s, struct connection *c)
 static void connection_begin(struct ws_port_server *s, const struct ws_port_content *content,
                              mach_port_t client)
 {
+    if (!s->admits(content->sender.user)) {
+        accept_send(s, client, MACH_PORT_NULL, WS_ERR_NOT_OWNER);
+        ws_port_release(client);
+        return;
+    }
     enum ws_status status = WS_ERR_NO_MEMORY;
     ws_client_id id = 0;
     struct connection *c = calloc(1, sizeof *c);
@@ -566,7 +578,8 @@ struct ws_port_server *ws_port_server_create(const struct ws_port_server_config 
                                              const struct ws_port_server_host *host)
 {
     const mach_port_t self = mach_task_self();
-    if (host->begin_frame == NULL || host->end_frame == NULL || config->server.seal == NULL)
+    if (host->begin_frame == NULL || host->end_frame == NULL || config->server.seal == NULL ||
+        config->admits == NULL)
         return NULL;
     struct ws_port_server *s = calloc(1, sizeof *s);
     if (s == NULL)
@@ -574,6 +587,7 @@ struct ws_port_server *ws_port_server_create(const struct ws_port_server_config 
     s->host = *host;
     s->seal = config->server.seal;
     s->service = config->service;
+    s->admits = config->admits;
     s->mapped_max = config->mapped_max != 0 ? config->mapped_max : half_of_memory();
     ws_list_init(&s->ending);
     struct ws_server_config logic = config->server;
@@ -581,6 +595,7 @@ struct ws_port_server *ws_port_server_create(const struct ws_port_server_config 
     s->logic = ws_server_create(&logic, &(struct ws_server_host){
                                             .context = s,
                                             .send = host_send,
+                                            .replaced = host_replaced,
                                             .map_surface = host_map_surface,
                                             .unmap_surface = host_unmap_surface,
                                             .begin_frame = host_begin_frame,

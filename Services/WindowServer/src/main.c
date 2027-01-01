@@ -10,6 +10,7 @@
 #include <servers/bootstrap.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 
 #include "epoch.h"
 #include "seal.h"
@@ -30,6 +31,13 @@ static void seal_with_epoch(void *context, const uint8_t *bytes, size_t length,
 {
     (void)context;
     seal(epoch.key, bytes, length, out);
+}
+
+// The screen is the console user's, who owns /dev/console from login to logout, and root's.
+static bool admits(uint32_t user)
+{
+    struct stat console;
+    return user == 0 || (stat("/dev/console", &console) == 0 && console.st_uid == user);
 }
 
 static _Noreturn void give_up(const char *why)
@@ -70,6 +78,7 @@ int main(int count, char **arguments)
     const struct ws_port_server_config config = {
         .server = {.epoch = epoch.number, .background = BACKGROUND, .seal = seal_with_epoch},
         .service = service,
+        .admits = admits,
     };
     const struct ws_port_server_host host = ws_port_displays_host(displays);
     struct ws_port_server *server = ws_port_server_create(&config, &host);
