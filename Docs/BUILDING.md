@@ -39,6 +39,14 @@ forge build -t x86_64-graphyx
 
 Set `BUILD_DIR` to put the output somewhere other than `build/`.
 
+## The gates
+
+`Tools/ci/gates.sh <stage-1 LLVM directory> <commit-range>` runs every CI gate but the boot tests,
+inside the CI image. A third argument runs one part of them, as the parallel jobs of CI do:
+`checks`, `tree`, `kernel-x86_64`, `kernel-arm64` or `tests:I/N` (shard I of N of `forge test`).
+The boot tests are listed in `Tests/boot/ci-groups.txt`; `Tools/ci/boot-group.sh <group>` runs one
+group. A QEMU that runs from its build tree needs `QEMU_DATA_DIR` set to the folder of its ROMs.
+
 ## The kernel (xnu)
 
 xnu is built by its own Makefiles (ADR-60, ADR-69). On top of the stage-1 LLVM
