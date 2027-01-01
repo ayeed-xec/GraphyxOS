@@ -6,3 +6,8 @@
 0002-algorithms-as-libder-has-them.patch
 0003-certificates-without-xpc-ct-and-built-in-roots.patch
 0004-certificates-without-keys-until-s3.patch
+0005-six-policies.patch
+0006-policy-setters-check-first.patch
+0007-logging-without-the-daemons.patch
+0008-random-bytes-and-error-texts.patch
+0009-errors-without-the-icloud-keychain.patch

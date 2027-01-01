@@ -12,7 +12,20 @@ framework_version = "A"
 source_root = "Frameworks/Security"
 
 sources = [
+    "OSX/sec/Security/SecBase.c",
+    "OSX/sec/Security/SecBase64.c",
     "OSX/sec/Security/SecCertificate.c",
+    "OSX/sec/Security/SecDigest.c",
+    "OSX/sec/Security/SecFramework.c",
+    "OSX/sec/Security/SecItemConstants.c",
+    "OSX/sec/Security/SecPolicy.c",
+    "OSX/sec/Security/SecCFAllocator.c",
+    "OSX/utilities/SecBuffer.c",
+    "OSX/utilities/SecCFCCWrappers.c",
+    "OSX/utilities/SecCFError.c",
+    "OSX/utilities/SecCFWrappers.c",
+    "OSX/utilities/SecSCTUtils.c",
+    "OSX/utilities/debugging.c",
 ]
 
 include_dirs = [
