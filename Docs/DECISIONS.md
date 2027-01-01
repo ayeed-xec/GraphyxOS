@@ -10577,3 +10577,39 @@ that would claim Apple made our code, which is false and is what the third row f
 *Legal.* Nobody who wrote this is a lawyer. Using a name so that software can find an
 interface is the practice of Wine, ReactOS and Darling, and the rule keeps every statement
 of origin true. A legal check is advised before GRAPHYX is distributed commercially.
+
+### ADR-841 — SystemVersion.plist says macOS 26.5, made by the GRAPHYX Authors
+
+**Accepted (2027-01-01).** Applies ADR-840 to the version file of the system.
+
+*Context.* No image had `/System/Library/CoreServices/SystemVersion.plist`, so a program that
+asked CoreFoundation or Foundation for the version of macOS got nothing, and launchd had
+nothing to set `kern.osproductversion` from.
+
+*Decision.*
+
+- Every image has the file. `ProductName` is `macOS`, `ProductVersion` and
+  `ProductUserVisibleVersion` are `26.5`, `ProductBuildVersion` is `25F71`. Programs look these up
+  and compare them, so they are macOS's (first row of ADR-840). `ProductName` is here an answer
+  to a program. It is not a name of ours, and nothing that a person sees as the name of this
+  system may use it.
+- `ProductCopyright` is `Copyright (c) 2026 The GRAPHYX Authors`: it says who made the system.
+- One source: `forge system-version` writes the file from `Tools/forge/deployment-version`, the
+  version forge stamps into every binary, and the build number in `hostinfo.rs`, which
+  `forge hostinfo` answers with too. `Manifests/SystemVersion` builds it, and each `image.toml`
+  names it under `[files]`. A test of forge fails for an image that does not.
+- `ReleaseType` is absent, as on a system for customers (`libdarwin/variant.c`).
+- launchd reads the file at start and sets the sysctls (`Docs/spec/mac-names.md`, claim 16).
+
+*Open, until probe R282 has run (`Tests/probes/system/version`).*
+
+- `SystemVersionCompat.plist`. Real programs need it: every macOS program linked against an SDK
+  older than macOS 11 is sent to it by libSystem, since such programs often test for `10.`. The
+  version in it is not known here: Apple's `compat(5)` says `10.16`, reports from the macOS 26 beta
+  say `16.0`. Until it is measured those programs get `26.5`, because libsystem_kernel opens the
+  real file when this one is absent.
+- `iOSSupportVersion`, for Mac Catalyst programs.
+
+*Alternatives.* A file checked in by hand: a second place for the version, which would differ
+from the binaries after the next change. `GRAPHYX` as `ProductName`: programs that compare it with
+`macOS` would take the system for an unknown one.

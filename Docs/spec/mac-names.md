@@ -56,6 +56,24 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
     no Intel Mac is at hand. On x86_64 the kernel asks the platform expert for it, so
     ACPIPlatform answers; the same test holds it. `hw.model` is a product name of Apple's and
     stays unanswered on x86_64.
+15. `/System/Library/CoreServices/SystemVersion.plist` has the strings `ProductName`,
+    `ProductVersion`, `ProductUserVisibleVersion` and `ProductBuildVersion`; CoreFoundation
+    (`CFUtilities.c`) and programs read them there. On macOS 26.5 they are `macOS`, `26.5`,
+    `26.5` and `25F71`. The build is the one of Apple's release page
+    (<https://developer.apple.com/news/releases/release-20260511c/>). The values as the file has
+    them: `pending-probe`, `system/version:file`.
+16. launchd, and no other process, sets the version sysctls, once (A1,
+    `bsd/kern/kern_sysctl.c`): `kern.osproductversion` is `ProductVersion`, `kern.osversion` the
+    build, `kern.osreleasetype` is `ReleaseType`, `kern.iossupportversion` is
+    `iOSSupportVersion`, and `kern.osproductversioncompat` is `ProductVersion` of
+    `SystemVersionCompat.plist`. A system for customers has no `ReleaseType`
+    (`Libraries/Libc/libdarwin/variant.c`).
+17. A macOS program linked against an SDK older than macOS 11, or run with
+    `SYSTEM_VERSION_COMPAT=1`, gets `SystemVersionCompat.plist` when it opens
+    `SystemVersion.plist`, and `kern.osproductversioncompat` for `kern.osproductversion`
+    (`Libraries/libSystem/init.c`, A1 `libsyscall/wrappers/system-version-compat.c`). Without
+    the file and with an empty sysctl it gets the real version. The version in that file:
+    `pending-probe`, `system/version:file`.
 
 ## State and formats
 
@@ -65,9 +83,10 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
 
 `Tools/ci/check-kext-ids.sh` (with its planted defects in `Tests/gates/planted.sh`),
 `Tests/host/manifest_versions`,
-`Tests/images/userland/kernel-version.c` in `Tests/boot/smoke-userland.sh`, and the version
+`Tests/images/userland/kernel-version.c` and `system-version.c` in
+`Tests/boot/smoke-userland.sh`, and the version
 patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatform.sh`.
 
 ## Open points
 
-Claims 1 and 7 to 12, by requests R280 and R281 of `Tests/probes/REQUESTS.md`.
+Claims 1, 7 to 12 and 15 to 17, by requests R280, R281 and R282 of `Tests/probes/REQUESTS.md`.
