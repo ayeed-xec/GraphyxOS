@@ -10459,3 +10459,178 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-990 — AppKit is written by us in Objective-C, from documentation and measurement
+
+**Accepted.** `Frameworks/AppKit` is Objective-C with ARC in every file, against the objc4 runtime,
+and its install name is Apple's. Apple publishes no source for it, so all of it is ours: headers
+written from the public documentation by the rule of ADR-310, behaviour from the documentation and
+from probes run on a Mac. A probe may use the runtime's public introspection for names,
+superclasses and images. Nothing comes from Apple's compiled code, from extracted private
+interfaces, from the old desktop tree, from Cocotron-lineage code (ADR-161) or from GNUstep, which
+is not read at all. `Docs/spec/AppKit.md` is the design.
+
+*Alternatives.* Adopting an open implementation: the only ones are LGPL or of a lineage ADR-161
+rules out. Writing it in Swift: programs subclass these classes from Objective-C and archive them by
+Objective-C class name, and the binary interface is objc4's.
+
+### ADR-991 — AppKit's phases follow what programs use, and a declared method is implemented
+
+**Accepted.** The order of classes is the census's (`Docs/spec/census/appkit-demand.md`), not the
+alphabet and not the documentation's chapters. A header declares only what its phase implements: a
+class or method that waits is absent, never present and empty, so a program that links gets either
+the behaviour or a missing symbol that the census can count. A class is done by the five points of
+the spec's "What done means for a class".
+
+*Alternatives.* Declaring the whole interface first and filling it in: it makes every program link
+and then fail at run time in ways nobody can count, which DESIGN.md 1 names as the core failure.
+
+*Open.* The rank in use is a judgement until probe request R377 gives counts by name.
+
+### ADR-992 — The look: measured numbers are matched, every picture is original
+
+**Accepted.** So that an application laid out for macOS looks right, AppKit equals macOS 26 in what
+can be written as numbers and was measured by a probe: sizes, insets, spacing, alignment rectangles,
+baselines, corner radii, window and menu geometry, system colours as components, the font sizes and
+line metrics chosen for each use, behaviour and animation timing. Everything that is a picture or a
+design is our own work: the system font's glyphs, symbol images, named images, window buttons,
+cursors, icons, wallpapers, sounds, and the drawing code of every control. Apple's images, icons,
+symbols, fonts, cursors, sounds and wallpapers are never copied and never traced, and no picture of
+them is committed: a probe commits numbers and hashes only. A point that is legally unclear stops
+the work on it until the coordinating session answers.
+
+*Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
+misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
+
+*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
+sense is asked and not decided; until then neither is taken.
+
+### ADR-993 — One seam between AppKit and the window server
+
+**Accepted.** Only `Frameworks/AppKit/src/server` includes SkyLight's headers. It owns the
+connection (SkyLight's client half and its transport), makes `NSEvent`s from the server's events,
+gathers window changes, and sends them as one commit in a run-loop observer before the loop waits.
+The connection's port is a source of the main run loop. Every other part of AppKit speaks to this
+part in AppKit's terms and does not know the protocol, which is private and may change with any
+release (ADR-400). A server restart is handled here and in SkyLight (ADR-594) and is not seen by
+the classes above.
+
+*Assumes.* SkyLight is built for the GRAPHYX targets with its client transport, and the transport
+can take a message that the run loop received.
+
+*Alternatives.* Calling private `SLS` and `CGS` names as Apple's AppKit is believed to: their
+behaviour is not documented and WINDOWSERVER.md adds such a name only when a program needs it.
+
+### ADR-994 — AppKit's coordinates are converted at the seam
+
+**Accepted.** The server counts whole points from the top left of the main display with y down.
+AppKit's screen coordinates count from the bottom left of the primary screen with y up and may have
+fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
+frame to whole points of the server; nothing else in AppKit knows the server's direction.
+
+*Open.* How macOS rounds a fractional window frame is not measured.
+
+### ADR-995 — Views are layer-backed by default, and a window owns its surfaces
+
+**Accepted.** Every view in a window has a QuartzCore layer unless the program is linked on an SDK
+older than 10.14, and the window's contents are its root layer rendered into the window's surfaces.
+`NSWindow` owns those surfaces (two or three, alternating as the server releases them). Phase A1,
+before QuartzCore, fills them with the window's background colour through the same ownership, so
+the later change is inside `NSWindow` and no interface moves.
+
+*Alternatives.* A drawing model without layers first: it is a second display path to write, test
+and then keep for old programs only.
+
+### ADR-996 — Characters are made in the program from a key layout of ours
+
+**Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
+core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
+from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
+Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
+ASCII's control codes).
+
+*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
+text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+uses it is decided when `UCKeyTranslate` is first needed by a program.
+
+### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
+
+**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+editor and every older program use them, and `NSTextView` must answer a program that asks for its
+`layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
+same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
+later.
+
+*Open.* Which of the two programs use most is not measured (R377); the order is confirmed or turned
+round by that count.
+
+### ADR-998 — Menus belong to the program, the bar to the menu bar program
+
+**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
+The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
+top-level items over a Mach service carried by libxpc; the bar tells the program which title was
+pressed and where, and the program opens the menu there. A program that hangs leaves its titles
+standing and cannot stop the bar.
+
+*Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
+a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
+
+*Open.* What macOS does is not measured (R374, not written yet).
+
+### ADR-999 — The pasteboard is a daemon; its client is a C core with a store behind it
+
+**Accepted.** Named pasteboards that programs share are held by a pasteboard daemon: change count,
+owner, items, types, with data fetched from the owner when it is first read. `NSPasteboard` is a
+thin class over a C core that keeps types, items and promises and speaks to a store through one
+interface. Two stores exist: in the process, for a pasteboard with a unique name that one program
+made for itself, and the daemon. Phase A1 has the first; the daemon is phase A11.
+
+*Open.* The daemon's service name and protocol are designed in A11. What macOS limits a program to
+read of the general pasteboard is not measured.
+
+### ADR-1000 — Nib contents are learned from archives of our own files
+
+**Accepted.** A compiled nib is read with `NSKeyedUnarchiver` and each class's `initWithCoder:`. The
+keys that Interface Builder writes for a class are learned by a probe that compiles xib files
+written by us with the tool on the Mac and prints the archive's classes and keys; the compact
+container that current tools also write is learned the same way and described in the spec before a
+reader exists. No key is taken from Apple's compiled code.
+
+### ADR-1001 — One theme draws every standard part
+
+**Accepted.** No control draws a standard look itself. One internal part, the theme, answers for a
+part, its state, control size, appearance and scale with metrics and with drawing. The metrics are
+tables of measured numbers that name their results file; the drawing is original code (ADR-992).
+So the look is in one place, a new appearance is one more table and drawing set, and parts are
+tested by rendering them on the host.
+
+### ADR-1002 — The menu bar, the Dock and loginwindow are programs, each its own phase
+
+**Accepted.** None of them is part of AppKit or of the window server (WINDOWSERVER.md, "Processes").
+They are AppKit programs started by launchd, in this order: the menu bar after AppKit's menus, the
+Dock after panels and the launch service, loginwindow last, because it needs Security, a directory
+service, secure input and the rule for who owns the console.
+
+*Open.* What each needs of the window server (reserved screen space, who may activate, a list of
+programs, secure input, a level for the login and lock screens) is listed in the spec and is not
+designed in the server yet.
+
+### ADR-1003 — The main thread owns the user interface
+
+**Accepted.** The connection to the server, windows, views and the responder chain are used on the
+main thread only, as macOS asks of programs. What Apple documents as safe on any thread takes its
+own lock. AppKit does not check the thread on every call in release builds; a debug build traps on
+a window or view touched from another thread.
+
+### ADR-1004 — Logic without objects is C, tested on the host
+
+**Accepted.** Key translation, colour conversion, the constraint solver, rectangle arithmetic, the
+pasteboard's type store, the theme's metrics tables and the readers of outside data are plain C
+under `Frameworks/AppKit/src`, with no system header beyond C11's, as SkyLight's logic is. Each has
+a suite under `Tests/host/appkit_<name>` with sanitizers, and a fuzzer where it reads outside data.
+The repository has no Objective-C runtime for the host, so the classes over these cores are tested
+by programs in GRAPHYX images.
+
+*Alternatives.* A host Objective-C runtime for tests: the free ones have another binary interface
+than objc4, so they would test classes on a runtime no program here runs on.
