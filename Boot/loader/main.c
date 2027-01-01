@@ -274,16 +274,29 @@ static int set_command_line(struct efi_simple_file_system_protocol *sfs,
     command_line[n] = 0;
     if ((manifest.policy & POLICY_OPERATOR_ARGUMENTS) != 0) {
         static char operator_text[COMMAND_LINE_LENGTH];
+        const char *source = "load-options";
         int have =
             cmdline_from_utf16((const uint16_t *)loaded->load_options, loaded->load_options_size,
-                               operator_text, COMMAND_LINE_LENGTH, "");
-        if (!have && read_config(sfs) == 0)
+                               operator_text, COMMAND_LINE_LENGTH);
+        if (have == CMDLINE_NOT_TEXT) {
+            // Firmware may put data of its own there; it is not a command line.
+            serial_puts("LOADER load options ignored: not text\n");
+            have = CMDLINE_NONE;
+        }
+        if (have == CMDLINE_NONE && read_config(sfs) == 0) {
+            source = "boot.cfg";
             have = cmdline_from_config(config_text, config_len, operator_text, COMMAND_LINE_LENGTH);
-        if (have) {
-            uint64_t extra = string_length(operator_text);
-            // A line that does not fit is refused, never cut.
-            if (n + 1 + extra >= COMMAND_LINE_LENGTH)
-                return -1;
+        }
+        uint64_t extra = have == CMDLINE_TEXT ? string_length(operator_text) : 0;
+        // A line that does not fit is refused, never cut, and a file that is
+        // not text is not repaired.
+        if (have < 0 || n + 1 + extra >= COMMAND_LINE_LENGTH) {
+            serial_puts("LOADER ERR operator arguments ");
+            serial_puts(source);
+            serial_puts(have == CMDLINE_NOT_TEXT ? " not-text\n" : " too-long\n");
+            return -1;
+        }
+        if (extra != 0) {
             if (n != 0)
                 command_line[n++] = ' ';
             copy_bytes(command_line + n, operator_text, extra);
