@@ -192,8 +192,15 @@ the split is done after it and keeps each piece's virtual address in step.
 When the firmware has no such table, the table does not read as one, or a page of a code
 region is not in it, the loader cannot know what is safe. It then says so on the
 console (`LOADER WARN runtime services withheld ...`) and hands the kernel a system
-table without runtime services. The machine starts; it has no NVRAM, and `EFINVRAM`
-logs why. There is no xnu patch.
+table without runtime services. There is no xnu patch.
+
+Measured with a loader made to withhold them on the CI firmware: the machine starts and
+does not panic, `EFINVRAM` logs "the firmware gave the kernel no runtime services", and
+xnu's own `IODTNVRAM` keeps `/options`. That costs what the first version removed: the
+`IONVRAM` resource is never published, so the kernel sits out its 30 s wait (first
+program 31.8 s after the kernel), and variables set are held in memory only and are gone
+at the next start. That is the price of firmware that does not describe its runtime
+pages; the console line names the cause. Not done: a store for such machines.
 
 ### 5.2 Who may do what
 
