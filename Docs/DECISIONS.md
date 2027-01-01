@@ -10189,6 +10189,33 @@ their distance, the number of candidates and the size of the exponents.
 
 *Riskiest assumption first.* None.
 
+### ADR-649 — A generator of the kernel PRNG is held masked, for 4 KiB
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* xnu calls `generate` from any context, with `cpu_number()` as a hint and without turning
+preemption off (`osfmk/prng/prng_random.c`), for up to 1 MiB in one call; ADR-163 allows callers that hold a
+spinlock. The PRNG has one generator for each CPU and a caller takes a free one without waiting. A holder
+that kept interrupts on could lose its CPU with the generator taken; with every generator taken like that, a
+caller that cannot be preempted found none. The entropy source, which takes a mutex, was called with a
+generator held.
+
+*Decision.* A generator is held with interrupts masked, so that its holder keeps its CPU; then at most one
+is held for each running CPU and a caller finds a free one in bounded time. One hold gives 4 KiB at most; a
+longer request lets go and takes a generator again for each piece. The entropy source is called before a
+generator is taken. `initgen` does not wait for a generator in use.
+
+*Consequences.* Interrupts are off for the time of 4 KiB of AES-256 in counter mode: 0.74 microseconds
+measured with the AES instructions, some tens without them. Requests up to 4 KiB cost what they did; 1 MiB
+in one call goes from 8.0 to 5.3 GB/s. The bytes of a request over 4 KiB are other bytes than before.
+
+*Alternatives considered.* 64 KiB for one hold, the DRBG's limit: near a millisecond with interrupts off
+where AES is in software. 16 KiB: 12 % off the 1 MiB rate for four times the masked time. Turning preemption
+off instead of interrupts: the library has no call for that, and an interrupt handler that asks for random
+bytes would still meet a taken generator.
+
+*Riskiest assumption first.* That no caller needs more than 5 GB/s in requests over 4 KiB.
+
 ### ADR-680 — The kernel's crypto library uses no vector registers
 
 **Accepted (2026-12-31).**

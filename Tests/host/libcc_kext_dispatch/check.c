@@ -17,8 +17,12 @@
  * typedef, so a signature drift is a compile error even on a host build.
  */
 
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <corecrypto/cc.h>
 #include <corecrypto/ccaes.h>
@@ -131,6 +135,29 @@ static int all_zero(const void *buf, size_t len)
 static unsigned char dctx[CCK_MAX_CTX] CC_ALIGNED(8);
 static unsigned char hctx[CCK_MAX_HMAC_CTX] CC_ALIGNED(8);
 static unsigned char rngctx[CRYPTO_RANDOM_MAX_CTX_SIZE] CC_ALIGNED(8);
+
+/* True when `fn` ends its process through cc_abort(). */
+static int stops(void (*fn)(void))
+{
+    const pid_t pid = fork();
+    int status = 0;
+
+    if (pid < 0) {
+        abort();
+    }
+    if (pid == 0) {
+        fclose(stderr);
+        fn();
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+}
+
+static void init_unseeded(void)
+{
+    random_kmem_init(rngctx);
+}
 
 static const struct kat {
     crypto_digest_alg_t alg;
@@ -398,11 +425,8 @@ static void test_drbg(void)
     CHECK(rng == NULL);
     CHECK(error == -1);
 
-    /* An unseeded KMEM context fails closed. */
-    memset(out, 0xAA, sizeof(out));
-    random_kmem_init(rngctx);
-    random_generate(rngctx, out, 16);
-    CHECK(all_zero(out, 16));
+    /* Without a seed no KMEM context is made: zeros would pass for random. */
+    CHECK(stops(init_unseeded));
 
     CHECK(random_kmem_ctx_size() > 0);
     CHECK(random_kmem_ctx_size() <= CRYPTO_RANDOM_MAX_CTX_SIZE);
