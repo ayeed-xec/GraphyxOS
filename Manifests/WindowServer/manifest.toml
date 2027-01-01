@@ -16,11 +16,15 @@ sources = [
     "PrivateFrameworks/SkyLight/src/shared/*.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_device.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_displays.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_iosurface.c",
+    "Frameworks/IOSurface/src/IOSurfaceConnection.c",
+    "Frameworks/IOSurface/src/trap.S",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_memory.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_message.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_server.c",
 ]
 include_dirs = [
+    "Frameworks/IOSurface/src",
     "Services/WindowServer/src",
     "PrivateFrameworks/SkyLight/src/server",
     "PrivateFrameworks/SkyLight/src/shared",
@@ -60,6 +64,22 @@ argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IO
 outputs = ["org.graphyx.windowserver.plist"]
 tool    = "forge"
 argv    = ["stage", "$tree/Services/WindowServer/launchd/org.graphyx.windowserver.plist", "$out"]
+
+# The connection to IOSurface.kext, which its framework has too (ADR-660).
+[[generate]]
+outputs = ["IOSurfaceShared.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOSurface-kext/include/IOSurfaceShared.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DIOKIT=1"]

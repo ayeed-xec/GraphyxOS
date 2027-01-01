@@ -25,9 +25,9 @@ and a header disagree about a function, the header is right and this text has a 
 | the display | written, and runs in GRAPHYX; same document, suites `skylight_swap` and `skylight_displays`, boot test `smoke-windowserver-display.sh` |
 | `Services/WindowServer` | written, and runs in GRAPHYX as launchd's job (ADR-658); suite `windowserver_epoch`, the `service` plan of the same script |
 
-GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers
-(ADR-610 to ADR-616). It has no IOSurface, no HID driver and no CoreAnimation yet. So the server is
-built from the inside out: everything that is logic is plain C that runs and is tested on any
+GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers (ADR-610
+to ADR-616). It has IOSurface (ADR-660), and no HID driver and no CoreAnimation yet. So the server
+is built from the inside out: everything that is logic is plain C that runs and is tested on any
 host, and the parts that need the machine are thin and come last.
 
 ## Goals

@@ -115,4 +115,9 @@ uint64_t footprint(void);
 // Waits until there is a message for a port or a port set, which stays there.
 bool message_wait(mach_port_t port, uint32_t milliseconds);
 
+// Where every second memory of a window comes from; NULL: from ws_port_memory_create as the others.
+struct ws_port_memory;
+extern struct ws_port_memory *(*memory_other)(uint32_t width, uint32_t height, uint32_t **pixels);
+struct ws_port_memory *memory_of_surface(uint32_t width, uint32_t height, uint32_t **pixels);
+
 #endif

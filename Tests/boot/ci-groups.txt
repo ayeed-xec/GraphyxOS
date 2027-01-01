@@ -24,6 +24,7 @@ devices Tests/boot/smoke-disk.sh
 devices APFS_IMAGES=build/apfs-images Tests/boot/smoke-apfs-write.sh
 devices Tests/boot/smoke-network.sh
 devices Tests/boot/smoke-display.sh
+devices Tests/boot/smoke-iosurface.sh
 devices Tests/boot/smoke-windowserver.sh
 devices Tests/boot/smoke-windowserver-display.sh
 devices Tests/boot/smoke-input.sh
@@ -36,6 +37,7 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-network.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-display.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-input.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-launchd.sh arm64
+arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-iosurface.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64

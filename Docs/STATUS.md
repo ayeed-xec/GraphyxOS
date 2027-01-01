@@ -1348,7 +1348,9 @@ Linux jobs of `corecrypto.yml` run (ADR-590 to ADR-596). Of step 4 the Mach tran
 GRAPHYX (WS-20, `Tests/boot/smoke-windowserver.sh`, ADR-650 to ADR-655), and windows are seen on
 QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-windowserver-display.sh`,
 ADR-656, ADR-657). The service is a job of launchd, which brings the windows back after a kill
-(WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan). IOSurface is next.
+(WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
+IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
+the server draws from surfaces too.
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
 QuartzCore (Core Animation) is designed and

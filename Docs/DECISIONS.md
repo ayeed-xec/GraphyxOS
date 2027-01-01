@@ -10563,6 +10563,28 @@ Numbers for windows are not limited for a user either, only for a program (ADR-4
 with the next server, which starts in time (ADR-658) and gives every window back. A user's share
 would not come back, so a long session with many programs would one day get no window any more.
 
+### ADR-660 — IOSurface: the kernel makes the memory, a send right gives it
+
+**Accepted.** `Docs/design/IOSURFACE.md` has the whole. IOSurface.kext makes each surface and is the
+judge of its size, planes and rows; IOSurface.framework has Apple's public names for it. Both are our
+own, from the public documentation and what the probes saw (claims 25 to 33).
+
+- **The memory is the kernel's from the start**, not a program's that it lends. So no program can take
+  it back, cut it or put other pages in its place while the window server or a driver reads it.
+- **A surface's number gives nothing.** A send right does, to an object of a class of ours, which no
+  program can make and no other driver's port passes for.
+- **What is done for each frame sends no message**: locks and use counts are traps, and the seed is read
+  from a page that only the kernel writes.
+- **A process has one object for a surface**, and its use count is its own.
+- **The kext's folder is `IOSurface-kext`**, as the framework is the component `IOSurface`. In the
+  system it is `IOSurface.kext`.
+
+*Not chosen.* (a) Named memory entries that programs make: the server asks the kernel about each
+(ADR-653), and a driver cannot be given one. (b) The seed in memory that clients write: a program could
+hide that it drew. (c) One message for each lock: 12 times as long on arm64, 4 times on x86_64 (QEMU).
+
+*Not yet.* XPC objects of surfaces, components, ownership (`Docs/design/IOSURFACE.md`).
+
 ### ADR-661 — Window server: the console's user may connect, and root
 
 **Accepted.** The name of the service is there for every process of the system, so the server has to

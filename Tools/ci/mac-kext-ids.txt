@@ -23,3 +23,4 @@ VirtBoardPlatform	org.graphyx.driver.VirtBoardPlatform	ours	the platform expert 
 VirtIOGPU	org.graphyx.driver.VirtIOGPU	ours	the virtio display of a virtual machine
 apfs	com.apple.filesystems.apfs	apple	published kextstat listings of macOS; not yet in a results file: R280 kernel/kexts confirms it
 tmpfs	org.graphyx.driver.tmpfs	open	R280 kernel/kexts: the identifier of macOS's tmpfs kext
+IOSurface-kext	com.apple.iokit.IOSurface	apple	Kernel/xnu/libkern/c++/OSKext.cpp (gIOSurfaceIdentifier)

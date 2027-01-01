@@ -146,7 +146,7 @@ struct program_surface *program_surface(struct program *p, uint32_t width, uint3
         surface++;
     memory_free(surface->memory);
     *surface = (struct program_surface){.width = width, .height = height};
-    surface->memory = memory_new((size_t)width * height * 4, &surface->pixels);
+    surface->memory = memory_new(width, height, &surface->pixels);
     CHECK(ws_client_add_surface(p->client, surface->memory, width, height, width * 4,
                                 &surface->number) == WS_OK);
     return surface;

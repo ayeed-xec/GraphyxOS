@@ -9,6 +9,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "IOSurfaceConnection.h"
 #include "programs.h"
 #include "roles.h"
 #include "ws_port_server.h"
@@ -142,7 +143,11 @@ int server_main(void)
     S.role = role_take(true);
     S.refresh = mk_timer_create();
     CHECK(S.refresh != MACH_PORT_NULL);
-    names_count(); // whatever the first call of it makes, it has made
+    // Whatever the first call of these makes, it has made: the connection to IOSurface.kext, and
+    // what libdispatch keeps for a process that calls a driver.
+    struct IOSurfaceInfo none;
+    CHECK(connection_look_up(kIOSurfaceMethodLookup, 0, &none) != KERN_SUCCESS);
+    names_count();
     const uint32_t before = names_count();
     struct ws_port_server_config config = {
         .server = {.epoch = S.role.epoch, .background = 0xFF204060u, .seal = seal_plain},

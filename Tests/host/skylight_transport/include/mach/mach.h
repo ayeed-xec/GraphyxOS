@@ -21,6 +21,7 @@ typedef int boolean_t;
 #define KERN_INVALID_ADDRESS 1
 #define KERN_NO_SPACE 3
 #define KERN_INVALID_ARGUMENT 4
+#define KERN_FAILURE 5
 #define KERN_RESOURCE_SHORTAGE 6
 #define KERN_INVALID_NAME 15
 #define KERN_INVALID_RIGHT 17

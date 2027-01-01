@@ -495,13 +495,15 @@ build_families() {
 family_kext() {
     local extra=()
     [ "$1" = IO82574L ] && extra=(--cflag -D__PRIVATE_SPI__)
+    # What a kext and its framework both read.
+    [ -d "Kernel/Extensions/$1/include" ] && extra+=(--include "Kernel/Extensions/$1/include")
     FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
         --kernel-framework "$kframework" \
         --xnu-src "$xnu_src" \
         --families "$families/include" --private-first "${extra[@]}" \
         --src "Kernel/Extensions/$1/src" \
         --plist "Kernel/Extensions/$1/Info.plist" \
-        --out "$boot_out/$1.kext"
+        --out "$boot_out/${1%-kext}.kext"
 }
 sign_disk() {
     bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
@@ -515,11 +517,13 @@ build_disk() {
     family_kext IO82574L
     family_kext GOPFramebuffer
     family_kext VirtIOGPU
+    family_kext IOSurface-kext # its framework has the name (ADR-660)
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
         "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$boot_out/IOSurface.kext"
         "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
         "$families/IOHIDEventDriverSafeBoot.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
@@ -609,14 +613,15 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655), one that types
-# (Tests/boot/smoke-input.sh, ADR-624), one that stores variables
-# (Tests/boot/smoke-nvram.sh, ADR-770) and one with the window server as launchd's job
+# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
+# (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
+# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
+# window server as launchd's job
 # (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver windowserver-service input nvram; do
+    for name in display iosurface windowserver windowserver-service input nvram; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

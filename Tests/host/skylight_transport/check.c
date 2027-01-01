@@ -706,7 +706,7 @@ static void t_hostile_connect(void)
     world_start();
     // Rights the server may never send to, nor keep.
     const uint32_t objects[] = {IPC_OTYPE_TASK_CONTROL, IPC_OTYPE_CLOCK, IPC_OTYPE_TIMER,
-                                IPC_OTYPE_NAMED_ENTRY};
+                                IPC_OTYPE_NAMED_ENTRY, IPC_OTYPE_IOKIT_IDENT};
     for (size_t i = 0; i < sizeof objects / sizeof objects[0]; i++) {
         hostile_start();
         struct ws_port_connect message =
@@ -1042,6 +1042,90 @@ static void t_memory(void)
     world_stop();
 }
 
+static bool pixel_is(int32_t x, int32_t y, uint32_t pixel)
+{
+    return S.pixels[(size_t)y * WIDTH + (size_t)x] == pixel;
+}
+
+static struct IOSurfaceInfo iosurface_info(uint32_t width, uint32_t height, uint32_t row_bytes)
+{
+    return (struct IOSurfaceInfo){
+        .whole = {.width = width, .height = height, .bytesPerElement = 4, .bytesPerRow = row_bytes},
+        .allocSize = (uint64_t)height * row_bytes,
+        .pixelFormat = 0x42475241};
+}
+
+static uint32_t iosurface_give(struct program *p, mach_port_t right, uint32_t row_bytes)
+{
+    uint32_t number = 0;
+    task_run(p->task);
+    struct ws_port_memory *memory = ws_port_memory_create_with_right(right);
+    CHECK(ws_client_add_surface(logic(p), memory, 8, 8, row_bytes, &number) == WS_OK);
+    return number;
+}
+
+static void t_iosurface(void)
+{
+    const uint32_t green = 0xFF00FF00u;
+    world_start();
+    struct program *a = program_start(0);
+    struct program *b = program_start(1);
+    until_ready(a);
+    until_ready(b);
+    // One surface, in a window of each. Its pixels do not begin where its memory does.
+    struct IOSurfaceInfo info = iosurface_info(8, 8, 128);
+    info.whole.offset = 256;
+    info.allocSize = 256 + 8 * 128;
+    task_run(a->task);
+    const mach_port_t right = iosurface_new(&info, green, false);
+    const mach_port_t given = right_give(a->task, right, b->task);
+    const ws_window_id first = window_new(a), second = window_new(b);
+    const uint32_t of_a = iosurface_give(a, right, 128), of_b = iosurface_give(b, given, 128);
+    task_run(a->task);
+    window_show(a, first, of_a, 0, 0, 8, 8);
+    task_run(b->task);
+    window_show(b, second, of_b, 20, 0, 8, 8);
+    frames(3);
+    CHECK(pixel_is(3, 3, green) && pixel_is(23, 3, green));
+    CHECK(counts().surfaces == 2 && counts().mapped == 2 * 4096);
+    // The next server gets both again.
+    server_kill();
+    memset(S.pixels, 0, sizeof S.pixels);
+    S.mapped_max = UINT64_C(20) * 4096;
+    server_start();
+    until_ready(a);
+    until_ready(b);
+    frames(3);
+    CHECK(pixel_is(3, 3, green) && pixel_is(23, 3, green));
+    // The end of one is not the end of the other's.
+    program_stop(a);
+    frames(3);
+    CHECK(!pixel_is(3, 3, green) && counts().surfaces == 1 && counts().mapped == 4096);
+    task_run(b->task);
+    window_show(b, second, of_b, 30, 0, 8, 8);
+    frames(3);
+    CHECK(pixel_is(33, 3, green) && iosurface_count() == 1);
+
+    // What is not as the message says, or not to be drawn from.
+    for (int i = 0; i < 12; i++) {
+        info = iosurface_info(4, 16, 128);
+        info.whole.width += i == 1;
+        info.whole.height -= i == 2;
+        info.whole.bytesPerRow += i == 3 ? 128 : 0;
+        info.whole.bytesPerElement = i == 4 ? 8 : 4;
+        info.whole.offset = i == 5 ? 2 : 0;
+        info.pixelFormat = i == 6 ? 0x34323076 : info.pixelFormat;
+        info.planeCount = i == 7;
+        info.allocSize = i == 8 ? S.mapped_max + 4096 : 16 * 256; // only its rows are small
+        task_run(b->task);
+        const mach_port_t odd =
+            i == 10 ? object_new(IPC_OTYPE_IOKIT_IDENT) : iosurface_new(&info, 0, i == 9);
+        CHECK((surface_try(b, odd, 16, 128) == WS_OK) == (i == 0 || i == 11));
+        CHECK(iosurface_count() == 1 && counts().surfaces == 1 && counts().mapped == 4096);
+    }
+    world_stop();
+}
+
 // ---- the client's other ways ----
 
 static void t_client(void)
@@ -1207,11 +1291,6 @@ static bool failed(void)
     return alloc_failed || kernel_failed;
 }
 
-static bool pixel_is(int32_t x, int32_t y, uint32_t pixel)
-{
-    return S.pixels[(size_t)y * WIDTH + (size_t)x] == pixel;
-}
-
 // One try to have a window of a colour at a place. Any step may fail once.
 static bool paint_try(struct program *p, int32_t x, uint32_t pixel)
 {
@@ -1226,11 +1305,18 @@ static bool paint_try(struct program *p, int32_t x, uint32_t pixel)
         frames(1);
     if (answer.type != WS_MSG_REPLY || answer.u.reply.status != WS_OK)
         return false;
-    struct ws_port_memory *memory = ws_port_memory_create(8 * 8 * 4);
+    struct ws_port_memory *memory;
+    if (x == 20) { // the other kind
+        struct IOSurfaceInfo info = iosurface_info(8, 8, 32);
+        memory = ws_port_memory_create_with_right(iosurface_new(&info, pixel, false));
+    }
+    else {
+        memory = ws_port_memory_create(8 * 8 * 4);
+        for (size_t i = 0; memory != NULL && i < 64; i++)
+            ((uint32_t *)ws_port_memory_address(memory))[i] = pixel;
+    }
     if (memory == NULL)
         return false;
-    for (size_t i = 0; i < 64; i++)
-        ((uint32_t *)ws_port_memory_address(memory))[i] = pixel;
     if (ws_client_add_surface(logic(p), memory, 8, 8, 32, &surface) != WS_OK) {
         ws_port_memory_release(memory);
         return false;
@@ -1358,14 +1444,18 @@ static uint32_t roll(uint32_t sides)
 static mach_msg_port_descriptor_t any_right(void)
 {
     static const uint32_t objects[] = {IPC_OTYPE_TASK_CONTROL, IPC_OTYPE_CLOCK, IPC_OTYPE_TIMER,
-                                       IPC_OTYPE_NAMED_ENTRY};
+                                       IPC_OTYPE_NAMED_ENTRY, IPC_OTYPE_IOKIT_IDENT};
     mach_msg_port_descriptor_t right = {.type = MACH_MSG_PORT_DESCRIPTOR,
                                         .disposition = MACH_MSG_TYPE_MOVE_SEND};
     switch (roll(8)) {
     case 0:
-        right.name = object_new(objects[roll(4)]);
+        right.name = object_new(objects[roll(5)]);
         break;
-    case 1:
+    case 1: {
+        struct IOSurfaceInfo info = iosurface_info(1 + roll(16), 1 + roll(16), 64);
+        right.name = iosurface_new(&info, 0, roll(8) == 0);
+        break;
+    }
     case 2:
     case 3:
         right.name = memory_new((size_t)roll(4) * 4096 + 1, roll(8) == 0, roll(8) == 0);
@@ -1586,11 +1676,13 @@ static void t_fuzz_client(void)
 int main(void)
 {
     static void (*const tests[])(void) = {
-        t_window,           t_full,           t_turns,           t_sources,
-        t_server_dies,      t_client_dies,    t_hostile_connect, t_hostile_victim,
-        t_hostile_messages, t_hostile_former, t_memory,          t_client,
-        t_failures,         t_fuzz_server,    t_fuzz_client,     t_ends,
-        t_other_version,    t_admitted,
+        t_window,          t_full,           t_turns,
+        t_sources,         t_server_dies,    t_client_dies,
+        t_hostile_connect, t_hostile_victim, t_hostile_messages,
+        t_hostile_former,  t_memory,         t_iosurface,
+        t_client,          t_failures,       t_fuzz_server,
+        t_fuzz_client,     t_ends,           t_other_version,
+        t_admitted,
     };
     const char *only = getenv("ONLY"); // a test's number, to look at it alone
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
