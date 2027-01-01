@@ -7,7 +7,7 @@
 #
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-#      and version 150.0.0 (current and compatibility);
+#      and current version 4302.0.0, compatibility version 150.0.0;
 #   2. links libicucore and libSystem.B, re-exports libobjc and links Foundation upward,
 #      and nothing else;
 #   3. links completely: a staged sysroot dylib exports every undefined symbol;
@@ -54,7 +54,7 @@ identity() {
     read -r _ _ _ _ ftype _ <<<"$mh"
     [ "$ftype" = DYLIB ] &&
         grep -q 'name /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation ' <<<"$dylib_id" &&
-        grep -q 'current version 150.0.0' <<<"$dylib_id" &&
+        grep -q 'current version 4302.0.0' <<<"$dylib_id" &&
         grep -q 'compatibility version 150.0.0' <<<"$dylib_id"
 }
 
