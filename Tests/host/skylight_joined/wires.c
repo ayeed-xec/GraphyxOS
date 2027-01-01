@@ -225,9 +225,9 @@ void programs_stop(void)
 
 // ---- what the script asks of the world ----
 
-void *memory_new(size_t size, uint32_t **pixels)
+void *memory_new(uint32_t width, uint32_t height, uint32_t **pixels)
 {
-    *pixels = checked(calloc(1, size));
+    *pixels = checked(calloc((size_t)width * height, sizeof **pixels));
     return *pixels;
 }
 

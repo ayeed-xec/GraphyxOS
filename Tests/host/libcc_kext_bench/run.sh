@@ -12,9 +12,16 @@
 # with LIBCC_KEXT_BENCH_JSON naming a new file each time: one process is not a
 # measurement (see bench.c), and Tools/ci/bench-compare.sh and bench-floor.sh
 # read a directory of such files.
+#
+# For the comparison of two commits:
+#   BENCH_TREE         the tree whose library and bench are built (default: this
+#                      one), so that both sides get the same flags.
+#   BENCH_LINK_ORDERS  N: link the same objects in N more orders, as
+#                      $BUILD_DIR/orders/1 to N. The order is a function of the
+#                      number alone.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+root=${BENCH_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libcc_kext_bench.XXXXXX")}
 mkdir -p "$dir"
 
@@ -41,9 +48,11 @@ printf '%s\0' "${units[@]}" |
 		exec "$@" -c -o "$out/$(echo "${unit##*/src/}" | tr / _).o" "$unit"' \
 		sh {} "$dir/objects" "${cc[@]}"
 
+objects=("$dir"/objects/*.o)
+program=$dir/bench
 build() {
-	"${cc[@]}" -o "$dir/bench" \
-		"$dir"/objects/*.o "$root"/Tests/host/libcc_kext_bench/{bench,publickey}.c "$@"
+	"${cc[@]}" -o "$program" \
+		"${objects[@]}" "$root"/Tests/host/libcc_kext_bench/{bench,publickey}.c "$@"
 }
 
 ref_flags=(-DBENCH_OPENSSL=1)
@@ -64,6 +73,28 @@ if ! build "${ref_flags[@]}" 2>"$dir/ref.log"; then
 	echo "libcc_kext_bench: no OpenSSL libcrypto (set OPENSSL_PREFIX); the ratio column stays" >&2
 	echo "empty and Tools/ci/bench-compare.sh would refuse this run." >&2
 	build
+fi
+
+orders=${BENCH_LINK_ORDERS:-0}
+if [ "$orders" -gt 0 ]; then
+	flags=()
+	[ "$have_ref" -eq 0 ] || flags=("${ref_flags[@]}")
+	sorted=("${objects[@]}")
+	mkdir "$dir/orders"
+	for order in $(seq 1 "$orders"); do
+		objects=()
+		while IFS= read -r line; do objects+=("$line"); done < <(
+			printf '%s\n' "${sorted[@]}" | shuf --random-source=<(yes "order $order")
+		)
+		program=$dir/orders/$order
+		build ${flags[@]+"${flags[@]}"}
+		# The same bytes again would be one placement measured twice.
+		if cmp -s "$program" "$dir/bench"; then
+			echo "error: link order $order gave the program of the sorted order" >&2
+			exit 1
+		fi
+	done
+	echo "libcc_kext_bench: linked in $orders more orders"
 fi
 
 if [ -n "${BENCH_JSON:-}" ]; then

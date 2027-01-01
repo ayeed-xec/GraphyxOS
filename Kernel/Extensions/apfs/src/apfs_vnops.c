@@ -127,7 +127,19 @@ WITH_ROOM(rename, a_fdvp)
 WITH_ROOM(renamex, a_fdvp)
 WITH_ROOM(open, a_vp)
 WITH_ROOM(setattr, a_vp)
-WITH_ROOM(allocate, a_vp)
+
+/* A length that no file can have is refused whatever room there is. */
+static int allocate_with_room(struct vnop_allocate_args *ap)
+{
+    unsigned round = 0;
+    int error;
+
+    do
+        error = apfs_vnop_allocate(ap);
+    while ((uint64_t)ap->a_length <= APFS_MAX_FILE &&
+           apfs_room_make(apfs_node_of(ap->a_vp)->mounted, error, &round));
+    return error;
+}
 
 /* A write goes on where it was when there was no more, unless the caller has all of it back. */
 static int write_with_room(struct vnop_write_args *ap)

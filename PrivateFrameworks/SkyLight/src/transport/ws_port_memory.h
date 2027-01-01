@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // The memory of a surface on both sides (ADR-653). A program shares it by a send right; which
-// kind of right, the server learns from the kernel and not from the message. Today it is a memory
-// entry.
+// kind of right, the server learns from the kernel and not from the message: a memory entry, which
+// is here, or an IOSurface (ws_port_iosurface.h).
 
 #ifndef WS_PORT_MEMORY_H
 #define WS_PORT_MEMORY_H
@@ -35,7 +35,9 @@ void ws_port_memory_release(struct ws_port_memory *memory); // NULL is allowed
 
 struct ws_port_mapping {
     mach_vm_address_t address;
-    mach_vm_size_t size; // whole pages
+    mach_vm_size_t size;      // whole pages
+    mach_vm_address_t pixels; // the first one
+    uint32_t iosurface;       // its number, 0 for a memory entry
 };
 
 // Whole pages for `size`, or 0 when that is not a number.

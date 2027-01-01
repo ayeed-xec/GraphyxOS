@@ -5,7 +5,8 @@
 # Tools/tcsign, the build-time trust cache signer (ADR-165): an image it signs
 # with a build key verifies under that key's header and nowhere else, and a
 # flipped byte, a reused output path, a malformed cdhash and a seed that is not
-# the production key's are all refused.
+# the production key's are all refused; a refused run leaves no file, and the
+# signer leaves nothing of the key on its stack.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -64,8 +65,10 @@ expect_fail "trailing bytes are refused" "$tcsign" verify "$work/long.img" --key
 
 expect_fail "an existing output is not overwritten" "$tcsign" build --out "$work/tc.img" \
 	--key-header "$work/key/other.h" --cdhash "$a"
+if [[ -e $work/key/other.h ]]; then bad "a key header was left without its image"; else ok; fi
 expect_fail "an existing key header is not overwritten" "$tcsign" build --out "$work/tc3.img" \
 	--key-header "$work/key/tc_build_key.h" --cdhash "$a"
+if [[ -e $work/tc3.img ]]; then bad "an image was left without its key header"; else ok; fi
 expect_fail "a short cdhash is refused" "$tcsign" build --out "$work/tc4.img" \
 	--key-header "$work/key/k4.h" --cdhash 0011
 expect_fail "a repeated cdhash is refused" "$tcsign" build --out "$work/tc5.img" \
@@ -90,6 +93,16 @@ else
 fi
 expect_fail "one cdhash as both kinds is refused" "$tcsign" build --out "$work/tc9.img" \
 	--key-header "$work/key9/tc_build_key.h" --cdhash "$a" --user-cdhash "$a"
+
+# The signer leaves nothing of the key on its stack, at the tool's own
+# optimisation level and without any: see wipe.c.
+kext=$root/Kernel/Extensions/Image4
+for level in -O2 -O0; do
+	expect_ok "build the stack search at $level" clang -std=gnu11 "$level" -Wall -Wextra -Werror \
+		-DED25519_ENABLE_SIGN -I"$kext/include" -o "$work/wipe$level" \
+		"$kext/src/sha512.c" "$kext/src/ed25519.c" "$root/Tests/host/tcsign/wipe.c"
+	expect_ok "no key bytes on the stack at $level" "$work/wipe$level"
+done
 
 echo "tcsign: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

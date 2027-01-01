@@ -11,6 +11,7 @@
 #include "efi.h"
 #include "kernelimg.h"
 #include "memmap.h"
+#include "nvram.h"
 #include "pci.h"
 #include "placement.h"
 #include "rng.h"
@@ -177,6 +178,24 @@ static const char default_command_line[] = "bootline w1-harness debug=0x14e";
 // the built-in one (S04). W1 closed here: the line is the operator's, not a
 // constant.
 static char command_line[COMMAND_LINE_LENGTH];
+
+#if defined(__x86_64__) || defined(__aarch64__)
+// 1 when the boot arguments hold a word that starts with `word`.
+static int boot_args_have(const char *word)
+{
+    uint64_t n = string_length(word);
+    for (uint64_t i = 0; command_line[i] != 0; i++) {
+        if (i != 0 && command_line[i - 1] != ' ')
+            continue;
+        uint64_t k = 0;
+        while (k < n && command_line[i + k] == word[k])
+            k++;
+        if (k == n)
+            return 1;
+    }
+    return 0;
+}
+#endif
 static char config_text[4096];
 static uint32_t config_len;
 
@@ -376,7 +395,7 @@ static void dump_memory_map(const struct firmware_memory_map *map)
  * about to be placed in. The hand-off arena is sized from the finished tree;
  * a tree that outgrows the storage is refused, never truncated.
  */
-#define DT_STORAGE_WORDS 8192u
+#define DT_STORAGE_WORDS (8192u + NVRAM_BANK_SIZE / 8u) // a tree, and the NVRAM image in it
 #define DT_MAX_NODES 96u
 static uint64_t dt_storage[DT_STORAGE_WORDS];
 
@@ -393,14 +412,15 @@ struct boot_tree {
     uint64_t panic_region;          // arm64: where a panic goes, or 0
 };
 
-// A blank CHRP v2 NVRAM bank for /chosen/nvram-proxy-data. IONVRAM's CHRP
+// A blank CHRP v2 NVRAM bank for /chosen/nvram-proxy-data, for a machine
+// whose variable store is not handed over in the tree. IONVRAM's CHRP
 // handler parses the bank header and the common and system partitions from it
 // (IONVRAMCHRPHandler.cpp:415), and without an image it would walk its
 // variable regions from a null base. xnu checks each header's checksum and
 // the adler32 over everything from the generation field to the bank's end.
-#define NVRAM_BANK_SIZE 0x2000u
-#define NVRAM_COMMON_SIZE 0x1000u
-static uint8_t nvram_bank[NVRAM_BANK_SIZE];
+#define CHRP_BANK_SIZE 0x2000u
+#define CHRP_COMMON_SIZE 0x1000u
+static uint8_t chrp_bank[CHRP_BANK_SIZE];
 
 static void nvram_partition(uint8_t *p, uint16_t blocks, const char *name)
 {
@@ -433,21 +453,37 @@ static uint32_t adler32_checksum(const uint8_t *p, uint32_t length)
 
 static void nvram_blank(void)
 {
-    const uint16_t bank_blocks = NVRAM_BANK_SIZE / 16u;
-    const uint16_t common_blocks = (uint16_t)((16u + NVRAM_COMMON_SIZE) / 16u);
+    const uint16_t bank_blocks = CHRP_BANK_SIZE / 16u;
+    const uint16_t common_blocks = (uint16_t)((16u + CHRP_COMMON_SIZE) / 16u);
     const uint16_t system_blocks = (uint16_t)(bank_blocks - 2u - common_blocks);
     uint32_t adler;
 
-    fill_bytes(nvram_bank, 0, sizeof(nvram_bank));
-    nvram_partition(nvram_bank, 2u, "2nvram");
-    nvram_partition(nvram_bank + 0x20, common_blocks, "2common");
-    nvram_partition(nvram_bank + 0x20 + 16u + NVRAM_COMMON_SIZE, system_blocks, "2system");
-    nvram_bank[20] = 1; // generation
-    adler = adler32_checksum(nvram_bank + 20, NVRAM_BANK_SIZE - 20);
-    nvram_bank[16] = (uint8_t)adler;
-    nvram_bank[17] = (uint8_t)(adler >> 8);
-    nvram_bank[18] = (uint8_t)(adler >> 16);
-    nvram_bank[19] = (uint8_t)(adler >> 24);
+    fill_bytes(chrp_bank, 0, sizeof(chrp_bank));
+    nvram_partition(chrp_bank, 2u, "2nvram");
+    nvram_partition(chrp_bank + 0x20, common_blocks, "2common");
+    nvram_partition(chrp_bank + 0x20 + 16u + CHRP_COMMON_SIZE, system_blocks, "2system");
+    chrp_bank[20] = 1; // generation
+    adler = adler32_checksum(chrp_bank + 20, CHRP_BANK_SIZE - 20);
+    chrp_bank[16] = (uint8_t)adler;
+    chrp_bank[17] = (uint8_t)(adler >> 8);
+    chrp_bank[18] = (uint8_t)(adler >> 16);
+    chrp_bank[19] = (uint8_t)(adler >> 24);
+}
+
+// NVRAM geometry and contents for IONVRAM's CHRP handler (IONVRAM.cpp:1304
+// reads these from /chosen). Open Firmware Macs pass them from boot; the
+// blank bank gives the handler an empty variable store. On x86_64 the
+// variables are the firmware's and the kernel reads them there
+// (ACPIPlatform's EFINVRAM), so this store is only what xnu falls back to.
+static int tree_nvram_blank(struct device_tree *dt, int chosen)
+{
+    nvram_blank();
+    if (dt_u32(dt, chosen, "nvram-bank-size", CHRP_BANK_SIZE) != 0 ||
+        dt_u32(dt, chosen, "nvram-bank-count", 1u) != 0 ||
+        dt_u32(dt, chosen, "nvram-current-bank", 0u) != 0 ||
+        dt_prop(dt, chosen, "nvram-proxy-data", chrp_bank, sizeof(chrp_bank)) != 0)
+        return -1;
+    return 0;
 }
 
 static int tree_begin(struct boot_tree *tree)
@@ -478,15 +514,11 @@ static int tree_begin(struct boot_tree *tree)
 #endif
     if (dt_string(&tree->dt, tree->chosen, "boot-args", command_line) != 0)
         return -1;
-    // NVRAM geometry and contents for IONVRAM's CHRP handler (IONVRAM.cpp:1304
-    // reads these from /chosen). Open Firmware Macs pass them from boot; the
-    // blank bank gives the handler an empty variable store.
-    nvram_blank();
-    if (dt_u32(&tree->dt, tree->chosen, "nvram-bank-size", NVRAM_BANK_SIZE) != 0 ||
-        dt_u32(&tree->dt, tree->chosen, "nvram-bank-count", 1u) != 0 ||
-        dt_u32(&tree->dt, tree->chosen, "nvram-current-bank", 0u) != 0 ||
-        dt_prop(&tree->dt, tree->chosen, "nvram-proxy-data", nvram_bank, sizeof(nvram_bank)) != 0)
+#if !defined(__aarch64__)
+    // (arm64 first finds out whether the board has a variable store: tree_arm64.)
+    if (tree_nvram_blank(&tree->dt, tree->chosen) != 0)
         return -1;
+#endif
     return 0;
 }
 
@@ -509,19 +541,37 @@ static const void *firmware_dtb(void)
     return 0;
 }
 
-static int boot_args_have(const char *word)
+/*
+ * The board's variable store for /chosen (Docs/design/platform-nvram.md,
+ * section 6): a copy of the current bank of the flash, read while the
+ * firmware still maps it, as iBoot hands over its NVRAM partition. A board
+ * with no such flash gets the blank store, and its variables last one boot.
+ */
+static int tree_nvram_flash(struct device_tree *dt, int chosen, const struct arm64_platform *p)
 {
-    uint64_t n = string_length(word);
-    for (uint64_t i = 0; command_line[i] != 0; i++) {
-        if (i != 0 && command_line[i - 1] != ' ')
-            continue;
-        uint64_t k = 0;
-        while (k < n && command_line[i + k] == word[k])
-            k++;
-        if (k == n)
-            return 1;
+    static uint8_t image[NVRAM_BANK_SIZE];
+    uint8_t headers[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER];
+    struct nvram_store store;
+
+    if (p->nvram_size == 0) {
+        serial_puts("LOADER nvram none\n");
+        return tree_nvram_blank(dt, chosen);
     }
-    return 0;
+    const uint8_t *banks = (const uint8_t *)(uintptr_t)p->nvram;
+    for (uint32_t bank = 0; bank < NVRAM_BANK_COUNT; bank++)
+        for (uint32_t i = 0; i < NVRAM_STORE_HEADER; i++)
+            headers[bank][i] = banks[(uint64_t)bank * NVRAM_BANK_SIZE + i];
+    nvram_choose(headers, &store);
+    const uint32_t end =
+        nvram_image(&store, banks + (uint64_t)store.current_bank * NVRAM_BANK_SIZE, image);
+    serial_field("LOADER nvram banks=", p->nvram);
+    serial_puts(store.fresh ? " store=fresh" : " store=bank");
+    if (!store.fresh)
+        serial_hex16(store.current_bank);
+    if (end != NVRAM_BANK_SIZE)
+        serial_field(" cut=", end);
+    serial_puts("\n");
+    return adt_nvram(dt, chosen, store.current_bank, image);
 }
 
 /*
@@ -537,6 +587,8 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     *virtboard = 0;
     if (blob == 0) {
         serial_puts("LOADER fdt none\n");
+        if (tree_nvram_blank(dt, tree->chosen) != 0)
+            return -1;
         return dt_string(dt, tree->root, "compatible", "graphyx,vm");
     }
     struct fdt fdt;
@@ -592,6 +644,8 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
                         debug_enabled, unsealed_root) != 0)
         return -1;
     tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
+    if (tree_nvram_flash(dt, tree->chosen, &platform) != 0)
+        return -1;
     const uint64_t kernel_page = 0x4000;
     // Without this region arm64 xnu has nowhere to write a panic, and its
     // report of one fails in turn, again and again (ADR-615). The kernel looks
@@ -1024,10 +1078,54 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
         serial_puts("\n");
         return -1;
     }
+    // Read before the firmware moves its pointers; the table itself stays
+    // where it is.
+    const struct efi_memory_attributes_table *attributes = runtime_attributes(
+        (const struct efi_configuration_table *)(uintptr_t)cfg_physical, (efi_uintn)cfg_count);
     efi_status status = apply_virtual_address_map(rt, map);
     if (status != EFI_SUCCESS) {
         boot_fail("set-virtual-address-map", status);
         return -1;
+    }
+    // The kernel maps runtime code so that it cannot be written: give it the
+    // firmware's code and data apart, or no runtime services (runtime.h).
+    uint64_t code_pages = 0, data_pages = 0;
+    // What the firmware says of its runtime pages, for the log: the split
+    // below goes by it.
+    const struct efi_memory_descriptor *entry;
+    for (uint32_t i = 0; i < 64 && (entry = runtime_attributes_entry(attributes, i)) != 0; i++) {
+        serial_puts("LOADER mat type=");
+        serial_hex16(entry->type);
+        serial_field(" start=", entry->physical_start);
+        serial_field(" pages=", entry->number_of_pages);
+        serial_field(" attr=", entry->attribute);
+        serial_puts("\n");
+    }
+    // efi-runtime=0 in the boot arguments: the firmware is not to be called
+    // once the kernel runs, whatever it says of its pages.
+    const int refused = boot_args_have("efi-runtime=0");
+    enum runtime_split_result split = RUNTIME_SPLIT_NO_TABLE;
+    if (!refused)
+        split = runtime_split(map, attributes, &code_pages, &data_pages);
+    if (refused) {
+        serial_puts("LOADER runtime services withheld: efi-runtime=0\n");
+        runtime_withhold(gST);
+        runtime_table = 0;
+    }
+    else if (split == RUNTIME_SPLIT_OK) {
+        serial_puts("LOADER rt-split entries=");
+        serial_hex16(attributes->number_of_entries);
+        serial_field(" code-pages=", code_pages);
+        serial_field(" data-pages=", data_pages);
+        serial_puts("\n");
+    }
+    else {
+        serial_puts("LOADER WARN runtime services withheld: the firmware does not say which "
+                    "pages of its runtime code are written, reason=");
+        serial_hex16((uint32_t)split);
+        serial_puts("\n");
+        runtime_withhold(gST);
+        runtime_table = 0;
     }
     // R1 (Docs/design/w2d/design-platform-kexts.md 9): XNU counts the MADT
     // processors before efi_init maps the runtime regions, reading the system

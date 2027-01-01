@@ -21,6 +21,10 @@
 #   Tools/ci/check-arch.sh                    # riscv64 leg skipped if no RISC-V compiler
 #   Tools/ci/check-arch.sh --require-riscv64  # a skipped riscv64 leg is a failure
 #
+# IOSurface is left out, by name: it is calls to the kernel and to CoreFoundation's runtime from
+# end to end, so no stand-in for the system can hold it. forge builds and links it for both
+# Mach-O targets against the real one, and Tests/boot/smoke-iosurface.sh runs it (ADR-660).
+#
 # CC names the compiler for the Mach-O targets (default clang), as in
 # Tests/apps/ui-runtime/run-host.sh.
 #
@@ -196,7 +200,13 @@ seam=(-I"$root/Manifests/libSystem/include"
 cflags=(-std=c11 -O1 -g -Wall -Wextra -Werror -fno-stack-protector)
 
 shopt -s nullglob
-sources=("$root"/Frameworks/*/src/*.c)
+sources=()
+for source in "$root"/Frameworks/*/src/*.c; do
+    case $source in
+        "$root"/Frameworks/IOSurface/src/*) ;;
+        *) sources+=("$source") ;;
+    esac
+done
 if [ "${#sources[@]}" -eq 0 ]; then
     echo "error: no Frameworks/*/src/*.c sources found under $root." >&2
     exit 1

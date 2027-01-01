@@ -89,6 +89,12 @@ bool state_ask(mach_port_t control, struct state *out, uint32_t milliseconds)
     return ok;
 }
 
+bool admits_all(uint32_t user)
+{
+    (void)user;
+    return true;
+}
+
 void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32])
 {
     (void)context;

@@ -5,4 +5,4 @@
 name = "tcsign"
 kind = "script"
 run = "bash run.sh"
-expect = "tcsign: 23 passed, 0 failed"
+expect = "tcsign: 29 passed, 0 failed"

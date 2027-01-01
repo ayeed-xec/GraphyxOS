@@ -5,3 +5,5 @@
 # against them (Docs/spec/vproc-priv.md).
 * - usr/include/vproc_priv.h gen:vproc_priv.h
 * - usr/include/vproc.h gen:vproc.h
+* - usr/include/launch.h gen:launch.h
+* - usr/include/reboot2.h gen:reboot2.h

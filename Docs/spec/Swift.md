@@ -7,7 +7,8 @@ The goal: a command-line Swift program that Apple's `swiftc` compiled on a norma
 macOS 26 runs on GRAPHYX unchanged, on x86_64 and arm64, on our own build of the public
 Swift source. This is the design of subsystem S16 of
 [../design/archive/SYSTEM-DESIGN.md](../design/archive/SYSTEM-DESIGN.md); where the archive
-differs, this document holds. The decisions are ADR-550 to ADR-563. Nothing is built yet.
+differs, this document holds. The decisions are ADR-550 to ADR-566. The work is ordered in
+"Step plan" below. No library is linked yet; what was tried is in "The first build".
 
 The names that differ from macOS are in [Swift-exports.md](Swift-exports.md), and every
 function Swift needs from the system is in [Swift-needs.md](Swift-needs.md).
@@ -29,6 +30,7 @@ recorded and settle no x86_64 claim.
 | S1 | `swiftlang/swift` at `swift-6.3.2-RELEASE`, read as source |
 | S2 | the public swift-6.3.2-RELEASE macOS toolchain, run and read on the Mac |
 | T1 | trials on the Mac, described where they are used |
+| T2 | trials on Linux x86_64 with the pinned compiler, described in "The first build" |
 
 ## Behavior
 
@@ -115,9 +117,11 @@ This is the largest risk, so it was measured first.
 
 ### From libSystem, libobjc and libc++
 
-Of 179 names from libSystem, **5 are missing**. All 55 from libobjc are there. libc++ (21
-names) has no export list in the tree, so 20 are not checked. No library uses ICU. Built
-with our headers the runtime uses 16 more names, and all are there.
+Of 179 names from libSystem, **5 are missing**. All 55 from libobjc are there. All 21 from
+libc++, and the two more that our headers add, are in LLVM's own list of libc++'s names
+for both architectures (`Libraries/libcxx/lib/abi`), which `Tools/ci/libcxx-exports.sh`
+holds our libc++ to. No library uses ICU. Built with our headers the runtime uses 16 more
+names, and all are there.
 
 | Missing | Used for | Owner | Needed in |
 |---|---|---|---|
@@ -157,6 +161,29 @@ its headers were not staged. No Swift file has been compiled against the GRAPHYX
 
 The tree has no umbrella `Darwin` clang module, which `import Darwin` and the standard
 library's own build need. Step 1 adds the module map to the SDK that forge writes.
+
+### The first build
+
+On Linux x86_64 (4 processors), with the pinned compiler archive (its SHA-256 checked) and
+upstream's `Runtimes/Core` project, run by CMake 3.30.2 and Ninja against the headers that
+forge stages for `arm64-graphyx`. (T2)
+
+- The compiler accepts `arm64-graphyx-macosx26.5` and `x86_64-graphyx-macosx26.5`, and a
+  file compiled for them sees `os(macOS)` and `_runtime(_ObjC)`.
+- Every compile step of `libswiftCore` for arm64 passes: the runtime's C++ and Objective-C++
+  files and the whole Swift module, with Objective-C interoperation and library evolution.
+  `Swift.o` is 24 MB and defines 24,910 global names. The module files are written under the
+  name `arm64-apple-macos`, the name a program built for macOS looks for.
+- It passes only with these changes, none of them committed by the trial: tracing off
+  (`os/signpost.h`), the include that `ImageInspectionMachO.cpp` lacks, and declarations of
+  `NSCoder` and `-[NSString decomposedStringWithCanonicalMapping]`. With the include, the
+  error about `_dyld_lookup_section_info` goes too; it was a consequence.
+- The link was not tried: the stage-1 linker was not built on that machine yet. x86_64 was
+  not built. Nothing was run.
+- Time: about 1 minute for the C++ files and 5 minutes 31 seconds for the Swift module,
+  which one compiler process builds. The build tree is 120 MB. The same machine was building
+  LLVM at the time, so a runner should not be slower.
+- Upstream's projects ask for CMake 3.29. The CI image has 3.28.3 (ADR-564).
 
 ### Objective-C, CoreFoundation and Foundation
 
@@ -252,10 +279,60 @@ the small ones re-export `_DarwinFoundation1` (`_errno`, `_math`), `2` (`_stdio`
 `sys_time`) or `3` (`_signal`, `unistd`). (O1) What was left out of `Darwin` in 6.3.2 is
 probably in them; step 2 compares the names before it writes a design for them.
 
+## Step plan
+
+Each row is one pull request on `wp/swift-runtime`, merged before the next begins. "Cost"
+is what it adds to one CI run on a standard runner; numbers marked "trial" come from "The
+first build" and are replaced by the first CI run's.
+
+### Step 1
+
+| | Contains | Needs | Cost |
+|---|---|---|---|
+| A | This plan, ADR-564 to ADR-566, corrections to this spec | nothing | none |
+| B | `<os/signpost.h>` and its four functions in `libsystem_trace`, with the socket test of ADR-557; `os_system_version_get_current_version`; the `Darwin` module map in the SDK | A | the normal run |
+| C | The pins in `VENDORS` (swift, swift-experimental-string-processing) and of CMake; `Tools/toolchain/swift` (fetch, key, build); `Manifests/swift` with the patch series; forge's target recipe (ADR-565); `stage1-swift.yml` (ADR-566). Builds Core, SwiftOnoneSupport, `_Builtin_float` and ObjectiveC for both architectures | B; the two Foundation declarations below | about 15 minutes for each architecture when the key changes (trial: 7 for Core alone), a restore otherwise; under 100 MB of cache for each architecture |
+| D | The export comparison in `Tools/ci`; a Swift hello and the `values` program in the userland image on both architectures; the tests of `#available` and of the system version | C | two more programs in the userland boot test |
+| E | The 192 names (ADR-555) | D | a longer Swift compile; measured there |
+| F | The tests of upstream's suites that can run in the image, each one left out with its reason; the start cost of ADR-563 and the tracing cost of ADR-557, measured | D | a boot test of its own group; measured there |
+
+Foundation's headers must declare `NSCoder` (a forward `@class` is enough for the runtime)
+and `-[NSString decomposedStringWithCanonicalMapping]` before C builds. Both are
+Foundation's; its branch adds them, or C does if that branch says so.
+
+### Step 2
+
+One pull request for each library, in the order of "Libraries": Darwin, `_Concurrency`,
+`_RegexParser` with `_StringProcessing` and `RegexBuilder`, Synchronization, Observation,
+Dispatch, CoreFoundation. Each has its tests, and its names compared with the probe's
+export count. `_Concurrency` also has the tests of ADR-558 on 1, 2, 4 and 8 processors.
+The step is eight libraries and was one row in the first design; it is split so that
+each part can be reviewed and its CI cost seen alone.
+
+### The proof on a Mac
+
+Request R440 is a probe the owner runs on a Mac. It compiles small programs there with
+Apple's `swiftc`, records what each links and prints, then boots a GRAPHYX image with them
+and compares the output. The programs stay on the Mac (ADR-561). Without a Mac, CI can show
+the same source compiled by the pinned compiler, the export names, and the install names;
+it cannot show that Apple's own code generation binds to our library.
+
+## Points from the review of the design
+
+| Point | Answer | Affects |
+|---|---|---|
+| The Combine import | Only `Schedulers+DispatchQueue.swift` of the Dispatch overlay imports Combine. Combine has no public source, so that file is not built, and the names it would export are listed as missing with this reason. No source of step 1 imports it | Dispatch, step 2 |
+| Bridging needs more of Foundation than F1b | The table "Objective-C, CoreFoundation and Foundation" lists each class and message. Until all are there, the bridging tests are listed as not passing with the missing name as the reason (ADR-556); no test is removed and Swift gets no replacement | F of step 1, and Foundation |
+| The size of step 2 | One pull request for each library, above | step 2 |
+| Public sources that are missing | "Overlays" names them. Darwin and CoreFoundation get a pin of the last public source. The small re-exporting libraries and `System`, `XPC`, `IOKit`, `os` get a design before they are built, and until then they are absent, which a weak link tolerates (claim 8) | step 2 |
+| Private Apple modules the standard library's build expects | Core imports `SwiftShims` only, its own C headers, and builds without any system module (T2). `_Concurrency`, Synchronization and Observation import `Darwin`; they get the module map of B and our Darwin overlay. The C++ side uses private headers that are in our tree; the files they did not accept are in "Headers" | B, and step 2 |
+
 ## Tests
 
 - The probes `swift/values`, `swift/objc` and `swift/concurrency` become the programs of the
-  userland image. The image is built from source in CI, on both architectures.
+  userland image. The image is built from source in CI, on both architectures: the gate
+  parts that build the kernel also build the image, so they restore the Swift libraries
+  (ADR-566).
 - The goal itself needs a program that Apple's `swiftc` compiled. No compiled program is
   committed, so that check runs on a Mac with a booted image, and its command and output go
   in the report (ADR-561).
@@ -271,11 +348,10 @@ probably in them; step 2 compares the names before it writes a design for them.
 - Everything measured by a probe is `pending-probe` on 26.5, and natively on x86_64:
   `swift/libraries:link`, `swift/libraries:exports`, `swift/values:version`,
   and every line of `swift/objc` and `swift/concurrency`.
-- Whether the Linux build of the swift.org compiler builds the standard library for a
-  `macosx` triple with Objective-C interoperation. It is the first thing step 1 tries,
-  because the rest depends on it.
-- Time and disk of the build in CI. Nothing was built, so there is no number.
-- Whether the names from libc++ are in ours: 20, and two more with our headers.
+- Whether the libraries that the Linux compiler builds link and run. It compiles all of
+  `libswiftCore` for arm64 ("The first build"); the link, x86_64 and a run are C of step 1.
+- Time and disk of the build in CI. The trial's numbers are in "The first build"; the first
+  CI run replaces them.
 - The arguments of `_os_signpost_emit_with_name_impl`. They must come from a published
   open-source caller, not from the SDK's header (ADR-13).
 - What a program without Foundation gets when it casts a `String` or an `Array` to

@@ -19,6 +19,9 @@ struct ws_port_server_config {
     mach_port_t service;
     // The most that may be mapped for one program; 0 for half of the machine's memory.
     uint64_t mapped_max;
+    // Whether programs of that effective user may connect now. It is asked at each CONNECT, and
+    // who may not is told WS_ERR_NOT_OWNER. What is connected stays when the answer changes.
+    bool (*admits)(uint32_t user);
 };
 
 // The half of ws_server_host that is about displays, with its rules.

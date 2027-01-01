@@ -8,7 +8,7 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd_state", "launchctl", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd-leave", "shutdown", "reboot", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
 
 # A user's own program, which takes dyld's variables from its job (ADR-794): a
 # trust cache entry without the platform flag.
@@ -19,9 +19,16 @@ user = ["/bin/launchd-agent"]
 "/bin/launchd-job" = "launchd-job"
 "/usr/libexec/xpcproxy" = "xpcproxy"
 "/usr/libexec/launchd_state" = "launchd_state"
+"/usr/libexec/launchd_watch" = "launchd_watch"
+"/usr/libexec/launchd_sockets" = "launchd_sockets"
+"/usr/libexec/launchd_unmount" = "launchd_unmount"
 "/bin/launchctl" = "launchctl"
 "/bin/launchd-control" = "launchd-control"
 "/bin/launchd-agent" = "launchd-control"
+"/bin/launchd-demand" = "launchd-demand"
+"/bin/launchd-leave" = "launchd-leave"
+"/sbin/shutdown" = "shutdown"
+"/sbin/reboot" = "reboot"
 "/sbin/launchd-init" = "test-init"
 "/sbin/mount_tmpfs" = "mount_tmpfs"
 
@@ -51,6 +58,8 @@ user = ["/bin/launchd-agent"]
 "/private/var/tmp"   = "1777"
 # The control job mounts a file system here, so that launchd can keep settings.
 "/private/var/db"    = "755"
+# Of root alone: the job org.graphyx.loglink must not get a file in it.
+"/private/var/root"  = "700"
 "/private/rootfs"    = "755"
 # Writable by a group: what is in it may be anybody's program.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/MacOS" = "775"
@@ -59,6 +68,9 @@ user = ["/bin/launchd-agent"]
 "/etc" = "private/etc"
 "/tmp" = "private/tmp"
 "/var" = "private/var"
+"/sbin/halt" = "reboot"
+# Where org.graphyx.loglink has its output: a name for a file in a directory of root.
+"/private/tmp/loglink" = "/private/var/root/loglink"
 # A program that is outside of its bundle.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 

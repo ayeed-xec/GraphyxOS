@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned system_cmds tree takes, applied in order.
+
+0001-no-kext-manager-to-lock.patch
+0002-shutdown-without-libbsm-and-iokit.patch
+0003-say-what-launchd-refuses.patch
+0004-shutdown-bounds.patch

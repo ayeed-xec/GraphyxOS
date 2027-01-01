@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// An argument of a type that nothing declares.
+
+#include <DriverKit/IOService.iig>
+
+class KERNEL UnknownTypeDevice : public IOService
+{
+public:
+	virtual kern_return_t
+	getReport(NoSuchType * report);
+};

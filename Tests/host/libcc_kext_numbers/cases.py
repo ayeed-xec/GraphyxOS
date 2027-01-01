@@ -144,7 +144,7 @@ def digits(value, radix):
     text = ""
     rest = abs(value)
     while rest or not text:
-        text = "0123456789abcdefghijklmnopqrstuvwxyz"[rest % radix] + text
+        text = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"[rest % radix] + text
         rest //= radix
     return "-" * (value < 0) + text
 
@@ -183,6 +183,7 @@ def integers(rng):
         emit("zmod", 0, a, m, 0, a % m)
         emit("zmulmod", 0, a, b, m, a * b % m)
         e = rng.getrandbits(rng.randrange(1, 90))
+        m = m | 1 if m > 1 else 3  # an even modulus and 1 are refused
         emit("zexpmod", 0, a, e, m, pow(a, e, m))
 
 

@@ -86,17 +86,23 @@ static int read_file(const char *path, uint8_t **data, size_t *length, size_t li
         fprintf(stderr, "tcsign: %s: %s\n", path, strerror(errno));
         return -1;
     }
+    // One of the files read here is the seed: no second copy in a stdio
+    // buffer, and none in memory that is given back as it is.
+    setvbuf(f, NULL, _IONBF, 0);
     uint8_t *buf = malloc(limit + 1);
     size_t got = buf ? fread(buf, 1, limit + 1, f) : 0;
     int err = ferror(f);
     fclose(f);
     if (buf == NULL || err) {
         fprintf(stderr, "tcsign: %s: read failed\n", path);
+        if (buf != NULL)
+            ed25519_wipe(buf, limit + 1);
         free(buf);
         return -1;
     }
     if (got > limit) {
         fprintf(stderr, "tcsign: %s: larger than %zu bytes\n", path, limit);
+        ed25519_wipe(buf, limit + 1);
         free(buf);
         return -1;
     }
@@ -106,13 +112,18 @@ static int read_file(const char *path, uint8_t **data, size_t *length, size_t li
 }
 
 // Creates path, refusing one that exists.
-static int write_new(const char *path, const void *data, size_t length)
+// A new file, never one that is there: the descriptor, or -1 with a message.
+static int create_new(const char *path)
 {
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) {
+    if (fd < 0)
         fprintf(stderr, "tcsign: %s: %s\n", path, strerror(errno));
-        return -1;
-    }
+    return fd;
+}
+
+// Writes all of it and closes the descriptor.
+static int write_all(int fd, const char *path, const void *data, size_t length)
+{
     const uint8_t *p = data;
     while (length > 0) {
         ssize_t n = write(fd, p, length);
@@ -135,6 +146,7 @@ static int read_seed(const char *path, uint8_t seed[32])
 
     if (read_file(path, &data, &length, 130) != 0)
         return -1;
+    const size_t whole = length;
     if (length == 32) {
         memcpy(seed, data, 32);
         rc = 0;
@@ -147,16 +159,17 @@ static int read_seed(const char *path, uint8_t seed[32])
             memcpy(text, data, 64);
             text[64] = 0;
             rc = parse_hex(text, seed, 32);
+            ed25519_wipe(text, sizeof(text));
         }
     }
-    memset(data, 0, length);
+    ed25519_wipe(data, whole);
     free(data);
     if (rc != 0)
         fprintf(stderr, "tcsign: %s: not a 32-byte seed (raw or 64 hex digits)\n", path);
     return rc;
 }
 
-static int write_key_header(const char *path, const uint8_t pub[32])
+static int write_key_header(int fd, const char *path, const uint8_t pub[32])
 {
     char text[512];
     int n = snprintf(text, sizeof(text),
@@ -167,7 +180,41 @@ static int write_key_header(const char *path, const uint8_t pub[32])
     for (unsigned i = 0; i < 32; i++)
         n += snprintf(text + n, sizeof(text) - (size_t)n, "%s0x%02x", i ? ", " : "", pub[i]);
     n += snprintf(text + n, sizeof(text) - (size_t)n, "}\n");
-    return write_new(path, text, (size_t)n);
+    return write_all(fd, path, text, (size_t)n);
+}
+
+/*
+ * The image and the header of the key that signed it, both or neither: a header
+ * without its image, or an image without its header, is a key the build would
+ * trust for nothing, or an image nothing can verify. Both files are made
+ * before either is written, so a path that is taken stops the run with nothing
+ * left; a file this run made is removed again when the other cannot be written.
+ */
+static int write_outputs(const char *out, const uint8_t *image, size_t total,
+                         const char *key_header, const uint8_t pub[32])
+{
+    int image_fd = create_new(out);
+    if (image_fd < 0)
+        return -1;
+    int key_fd = -1;
+    if (key_header != NULL && (key_fd = create_new(key_header)) < 0) {
+        close(image_fd);
+        unlink(out);
+        return -1;
+    }
+    int rc = write_all(image_fd, out, image, total);
+    if (key_header != NULL) {
+        if (rc != 0)
+            close(key_fd);
+        else
+            rc = write_key_header(key_fd, key_header, pub);
+    }
+    if (rc != 0) {
+        unlink(out);
+        if (key_header != NULL)
+            unlink(key_header);
+    }
+    return rc;
 }
 
 static int read_key_header(const char *path, uint8_t pub[32])
@@ -248,8 +295,10 @@ static int cmd_build(int argc, char **argv)
     uint8_t seed[32], pub[32], sig[64];
     uint32_t key_id;
     if (seed_path != NULL) {
-        if (read_seed(seed_path, seed) != 0)
+        if (read_seed(seed_path, seed) != 0) {
+            ed25519_wipe(seed, sizeof(seed));
             return 1;
+        }
         key_id = TC_KEY_ID;
     }
     else {
@@ -261,7 +310,7 @@ static int cmd_build(int argc, char **argv)
     }
     ed25519_sign(seed, (const uint8_t *)"", 0, sig, pub);
     if (seed_path != NULL && memcmp(pub, tc_production_public_key, 32) != 0) {
-        memset(seed, 0, sizeof(seed));
+        ed25519_wipe(seed, sizeof(seed));
         fprintf(stderr, "tcsign: %s is not the production key's seed\n", seed_path);
         return 1;
     }
@@ -269,8 +318,10 @@ static int cmd_build(int argc, char **argv)
     size_t body = TC_HEADER_SIZE + (size_t)count * TC_ENTRY_SIZE;
     size_t total = body + TC_SIGNATURE_SIZE;
     uint8_t *image = calloc(1, total);
-    if (image == NULL)
+    if (image == NULL) {
+        ed25519_wipe(seed, sizeof(seed));
         return 1;
+    }
     memcpy(image, "TCHE", 4);
     put32(image + 4, TC_VERSION);
     put32(image + 8, TC_HEADER_SIZE);
@@ -293,7 +344,7 @@ static int cmd_build(int argc, char **argv)
     sha512_final(&ctx, digest);
     memcpy(image + 28, digest, TC_UUID_SIZE);
     ed25519_sign(seed, image, body, image + body, pub);
-    memset(seed, 0, sizeof(seed));
+    ed25519_wipe(seed, sizeof(seed));
 
     tc_validated_t tc;
     tc_result_t r = tc_validate(image, total, pub, key_id, &tc);
@@ -303,11 +354,7 @@ static int cmd_build(int argc, char **argv)
         free(image);
         return 1;
     }
-    if (key_header != NULL && write_key_header(key_header, pub) != 0) {
-        free(image);
-        return 1;
-    }
-    if (write_new(out, image, total) != 0) {
+    if (write_outputs(out, image, total, key_header, pub) != 0) {
         free(image);
         return 1;
     }

@@ -883,6 +883,14 @@ static void gcm_tags(void)
         int good;
 
         memcpy(bad, tag, sizeof(bad));
+        if (len < 8) {
+            /* Under 64 bits nothing is compared: CCCryptorGCMFinalize() asks for
+               8 bytes at least, and the mode holds the same line. */
+            good = gcm_run(DECRYPT, NULL, key, 16, iv, 12, 7, crypted, other, 100, bad, len) ==
+                   CCERR_PARAMETER;
+            check(good, "GCM", "a tag under 64 bits is refused");
+            continue;
+        }
         good = gcm_run(DECRYPT, NULL, key, 16, iv, 12, 7, crypted, other, 100, bad, len) == 0;
         bad[len - 1] ^= 0x80;
         good &= gcm_run(DECRYPT, NULL, key, 16, iv, 12, 7, crypted, other, 100, bad, len) ==
