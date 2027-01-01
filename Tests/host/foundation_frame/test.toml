@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The places of arguments for arm64 and x86_64 against the two calling standards, and on an
+# x86_64 host calls through the trampoline and the forwarding handler that the compiler's own
+# code checks, with an exception through both.
+name    = "foundation_frame"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 120
+expect  = "foundation_frame: 22 layouts, 0 failed"
