@@ -19,6 +19,7 @@ sources = [
     "src/timer.c",
     "src/plist.c",
     "src/log.c",
+    "src/console.c",
     "src/service.c",
     "src/domain.c",
     "src/runtime.c",

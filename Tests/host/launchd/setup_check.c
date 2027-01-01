@@ -17,8 +17,10 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 const struct platform *posix_platform(void);
@@ -422,18 +424,95 @@ static void test_same_pid(void)
     test_runs();
 }
 
-int main(void)
+const char *test_console_device = "/dev/null";
+static int console_end = -1; /* where the test reads what launchd says */
+
+/* Reads what is there. Every line is whole; counts the test's lines and what was lost. */
+static bool read_console(unsigned *lines, unsigned long long *said, long long *last)
+{
+    static char text[1 << 20];
+    static size_t have;
+    size_t at = 0;
+    ssize_t n = read(console_end, text + have, sizeof(text) - have);
+
+    if (n <= 0) {
+        return false;
+    }
+    have += (size_t)n;
+    for (;;) {
+        char *end = memchr(text + at, '\n', have - at);
+        unsigned long long lost;
+        unsigned number;
+        char rest[4];
+
+        if (end == NULL) {
+            break;
+        }
+        if (sscanf(text + at, "[E] launchd: console: %llu lines los%1[t]", &lost, rest) == 2) {
+            *said += lost;
+        }
+        else if (sscanf(text + at, "[I] line %8u of the tes%1[t]", &number, rest) == 2) {
+            CHECK_INT(end - (text + at), 29);
+            CHECK((long long)number > *last);
+            *last = number;
+            (*lines)++;
+        }
+        else {
+            CHECK(*lines == 0); /* of before the test */
+        }
+        at = (size_t)(end - text) + 1;
+    }
+    memmove(text, text + at, have - at);
+    have -= at;
+    return true;
+}
+
+/* A console that takes nothing does not hold launchd up, and loses no line without saying so. */
+static void test_console_full(void)
+{
+    unsigned long long said = 0;
+    long long last = -1;
+    unsigned lines = 0;
+    uint32_t woken;
+
+    for (unsigned i = 0; i < 20000; i++) {
+        char line[32];
+        int n = snprintf(line, sizeof(line), "line %08u of the test", i);
+
+        platform->log_write(platform->ctx, LOG_INFO, line, (size_t)n);
+    }
+    for (int idle = 0; idle < 3;) {
+        idle = read_console(&lines, &said, &last) ? 0 : idle + 1;
+        platform->wait_events(platform->ctx, 0, 0, &woken);
+    }
+    CHECK(said > 0);
+    CHECK(lines > 2000); /* the pipe and the store were full of them */
+    CHECK_INT(lines + said, 20000);
+    platform->log_write(platform->ctx, LOG_INFO, "line 00020000 of the test", 25);
+    CHECK(read_console(&lines, &said, &last));
+    CHECK_INT(last, 20000); /* and with room it goes out at once */
+}
+
+int main(int argc, char **argv)
 {
     int out = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 100);
     int err = fcntl(STDERR_FILENO, F_DUPFD_CLOEXEC, 100);
+    static char fifo[4096]; /* beside the program, in the folder of this run */
 
     (void)signal(SIGPIPE, SIG_IGN); /* SO_NOSIGPIPE */
+    if (argc < 1 || snprintf(fifo, sizeof(fifo), "%s.console", argv[0]) >= (int)sizeof(fifo) ||
+        (mkfifo(fifo, 0600) != 0 && errno != EEXIST)) {
+        return 2;
+    }
+    console_end = open(fifo, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    test_console_device = fifo;
     platform = posix_platform();
     /* posix.c has put the console there. */
     if (out < 0 || err < 0 || platform == NULL || dup2(out, STDOUT_FILENO) < 0 ||
         dup2(err, STDERR_FILENO) < 0) {
         return 2;
     }
+    test_console_full();
     test_runs();
     test_killed();
     test_record();

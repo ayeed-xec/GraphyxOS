@@ -21,6 +21,10 @@ typedef uint32_t mach_port_name_t;
 #define TASK_BOOTSTRAP_PORT 4
 
 /* sys/event.h */
+/* The console of a test: a pipe that the test reads, or not. */
+extern const char *test_console_device;
+#define CONSOLE_DEVICE test_console_device
+
 #define EVFILT_READ (-1)
 #define EVFILT_WRITE (-2)
 #define EVFILT_PROC (-5)

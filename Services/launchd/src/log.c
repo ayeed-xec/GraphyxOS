@@ -4,7 +4,8 @@
 /*
  * Bounded, rate-limited log formatter. Every line is truncated to LOG_LINE_MAX bytes.
  *
- * A write to the console blocks, so the lines of one second are limited. The system has
+ * A console takes only so much in a second (and what it does not take is kept in console.c,
+ * or lost and counted there), so the lines of one second are limited. The system has
  * LOG_BURST of each level, which no user can use up. Each user has LOG_USER_LINES, and
  * after those takes from LOG_SHARED_LINES that are for all users. Users for whom the table
  * has no place in this second are one user together, so nobody gets more by being many.
