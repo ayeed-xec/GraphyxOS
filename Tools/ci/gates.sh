@@ -145,6 +145,8 @@ step "the parts of this script and the boot groups are all run by CI (ADR-871)"
 Tools/ci/check-ci-parts.sh
 bash Tests/gates/check-ci-parts-test.sh
 bash Tests/gates/run-plan-test.sh
+bash Tests/gates/changed-jobs-test.sh
+bash Tests/gates/probes-compile-test.sh
 bash Tests/gates/test-shards-test.sh
 bash Tests/gates/boot-group-test.sh
 Tools/ci/check-doc-readers.sh

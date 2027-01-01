@@ -12328,3 +12328,35 @@ with the number of suites. It judges nothing.
 *Open.* Turning the runtime on moves the stage-1 LLVM key, which costs one build and one verify of
 hours. It is to go with the next change that moves the key anyway; before that, whether the pruned
 LLVM tree still holds what libFuzzer builds from (its own libc++) must be checked.
+
+### ADR-875 — CI compiles the Mac probes
+
+**Accepted.** The programs under `Tests/probes` observe macOS. They are written on Linux and were
+first compiled on a person's Mac, where one failed on an error the compiler names at once.
+`Tests/probes/run.sh --compile-only` builds every probe for arm64 and x86_64 with the same compiler
+lines as the run for results (one function makes the line for both), as many at once as the machine
+has processors, reports them in the order of the list, runs none and writes no results file. The
+job `probes-macos` of `corecrypto.yml` runs it on the macOS runner when a file under `Tests/probes`
+changed.
+
+*The SDK.* The step prints the runner's macOS, Xcode, SDK and compiler versions first. A probe that
+uses an API newer than some SDK says so in its source, `probe-sdk: 26.4`. In compile-only mode a
+probe whose SDK is newer than the runner's is listed as skipped with both versions, in the log and
+in the job summary: it is neither failed nor passed, and a probe CI has never compiled is known
+before it goes to a person. A probe without the line must build; when it fails, either the error is
+real or the line is missing. The job fails when it could compile no probe at all. The run for
+results does not read the line: on a person's Mac every probe is built, and a build failure is a
+result to send back.
+
+*The other jobs.* `Tests/probes/**` starts the workflow now, so `Tools/ci/changed-jobs.sh` divides
+the run by the changed files: the host suites run unless every changed file is a probe outside
+`Tests/probes/keymgr` (which started them before), the probes are compiled when a probe changed, and
+when the files are not known both run. `Tests/gates/changed-jobs-test.sh` and
+`Tests/gates/probes-compile-test.sh` (with stand-ins for the Mac's tools) hold the rules on Linux.
+
+*Alternatives.* A step in the suites' macOS job: a job's condition cannot see its matrix entry, so a
+probe-only change would have needed a condition on each step of that job. A job of its own costs a
+macOS runner for the minutes it compiles, only when a probe changed. Beside `apfs-macos` in `ci.yml`:
+that job starts after the gates and the boot tests, about 90 minutes in.
+
+*Open.* The mode is not run on bash 3.2 or a real SDK until its first CI run.
