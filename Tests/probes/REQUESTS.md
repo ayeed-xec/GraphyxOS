@@ -1077,3 +1077,37 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+The next requests are for the names and versions that software looks up (ADR-840).
+
+### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for
+- Needed by: ADR-840 and `Tools/ci/mac-kext-ids.txt`. Our `Image4`, `tmpfs`, `ACPIPlatform` and
+  `IO82574L` keep an identifier of ours until a Mac shows the one macOS has, and every kext of
+  ours has version `1.0.0` until a Mac shows Apple's. xnu loads early only identifiers under
+  `com.apple.kec.`; Apple's Image4 is not under it, and no public source says how it is loaded
+  before the trust caches.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/kernel/kexts`
+- Asks: `disk` (how many kexts `/System/Library/Extensions` has); `kext` (identifier, bundle,
+  versions, `OSBundleRequired`, whether it is a kernel external component or a security
+  extension); `needs` (its `OSBundleLibraries`); `user` (every kext of Apple that names Image4 or
+  AMFI as a library); `loaded` (the order in which the running kernel loaded its first sixty
+  kexts and ours, with versions and dependencies).
+- Run: `Tests/probes/run.sh kernel/kexts`, on each Mac, and on an Intel Mac if there is one (the
+  ACPI and Intel network kexts are only there). It reads `Info.plist` files and asks IOKit for the
+  list of loaded kexts. It prints only kexts whose identifier is under `com.apple.`, loads and
+  changes nothing, and needs no permission.
+- State: open
+
+### R281 libsystem/dylib-ids: the versions macOS's dynamic libraries state about themselves
+- Needed by: ADR-840 and the host suite `manifest_versions`, which compares each manifest with the
+  `kind=id` lines of the results. Most of the 45 libraries we build have no such line yet; what
+  the results have comes from load commands of other programs. This reads each library's own
+  `LC_ID_DYLIB` and prints it in that form.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/libsystem/dylib-ids`
+- Asks: `link kind=id` (for each install name: current and compatibility version, or
+  `loaded=no` when macOS has no such library).
+- Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
+  far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
+- State: open
