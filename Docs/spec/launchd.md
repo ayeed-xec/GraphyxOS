@@ -456,6 +456,12 @@ inserted).
   `MachServices` is `SERVICE_ACTIVE`.
   A right that may not be sent on (of a connection, notification or reply
   port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
+  One port may be registered under several names, by one job or by several. launchd then has
+  one Mach name for it, and the kernel keeps one dead-name request for a name. So launchd
+  finds the registrations by that Mach name: when the port dies, every one of its names goes,
+  and when the registration goes that the kernel's request was made for, the request is made
+  again for one that is left. What the kernel has said to a notify port is read before that
+  port is given up, so no reference to a dead name stays in launchd.
 - A request with a reply right that is no send-once right is destroyed
   unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
