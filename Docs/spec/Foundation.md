@@ -714,6 +714,37 @@ they do on macOS (ADR-300). Decoders never allocate from an untrusted length
 without checking the remaining input. Fuzzers cover every parser and unarchiver,
 and ASan/UBSan runs are part of the phase gates.
 
+## Order of the remaining work
+
+The phase of a class in the table says what it belongs to; the work goes in this order, one
+pull request per step, because of what depends on what and of what AppKit, CFNetwork,
+QuartzCore and Swift need first.
+
+1. Key-value observing (F2, rest).
+2. Threads and the run loop (F6): the locks, `NSCondition`, `NSThread`, `NSRunLoop`, `NSTimer`,
+   `NSPort`, `NSMachPort`, `NSProcessInfo`.
+3. Dates and character sets (F3): `NSDate`, `NSTimeZone`, `NSCharacterSet`, `NSLocale`,
+   `NSCalendar`, `NSDateComponents`, `NSScanner`. Files, URLs, property lists and archiving
+   need them.
+4. URLs, files and bundles (F4): `NSURL`, `NSURLComponents`, `NSURLQueryItem`, `NSFileManager`,
+   `NSFileHandle`, `NSDirectoryEnumerator`, `NSBundle`, `NSPropertyListSerialization`,
+   `NSJSONSerialization`, the streams, and the file methods of the collections.
+5. Operations and the other collections (F6): `NSOperation` and its queue, `NSHashTable`,
+   `NSMapTable`, `NSPointerArray`, `NSPointerFunctions`, `NSCache`, `NSProgress`, `NSPipe`,
+   `NSTask`.
+6. Archiving (F5), with `initWithCoder:` and `encodeWithCoder:` on every class so far.
+7. `NSUserDefaults` (F8) and the value classes of URL loading (F9): requests, responses,
+   cookies, credentials, protection spaces, cached responses.
+8. Text and formatting (F3): `NSAttributedString`, `NSRegularExpression`, the formatters,
+   measurements and units, `NSSortDescriptor`, text checking, linguistic tagging, morphology.
+9. Predicates and expressions (F7), and the predicate methods of the collections.
+10. XML, metadata and file coordination (F4, F8).
+11. Ports between processes and XPC (F6 rest, F8): message and socket ports, name servers,
+    distributed lock and notifications, the XPC classes, user activity, item providers,
+    extensions, background activity, the ubiquitous store, user notifications.
+12. URL loading (F9), on CFNetwork.
+13. Scripting and distributed objects (F7 rest).
+
 ## Test plan
 
 The Mac probes ran on macOS 26.3 (O1 to O10). They run again on macOS 26.5 with:
