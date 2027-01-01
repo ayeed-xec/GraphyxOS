@@ -8,7 +8,14 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-out=$(mktemp -d "$root/.scratch/foundation_signature.XXXXXX")
+if [ "$(uname -s)" != Darwin ]; then
+    # Every case is compared with Apple's Foundation in the same process. What runs without a
+    # Mac is the same classes in the booted system: Tests/images/userland/foundation-*.m.
+    echo "foundation_signature: SKIP: the comparison with Apple's Foundation needs a Mac"
+    exit 77
+fi
+mkdir -p "$root/.scratch/foundation_signature"
+out=$(mktemp -d "$root/.scratch/foundation_signature/run.XXXXXX")
 echo "output in $out"
 compiler=$(xcrun --find clang)
 SDKROOT=$(xcrun --show-sdk-path)
