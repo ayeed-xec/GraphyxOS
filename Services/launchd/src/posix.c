@@ -34,6 +34,7 @@
 #include <limits.h>
 #include <mach/mach.h>
 #include <mach/task_special_ports.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -106,6 +107,7 @@ static struct posix_state state = {.kq = -1,
 #define CONSOLE_DEVICE "/dev/console"
 #endif
 #define LOG_POLL_MS 50
+#define CONSOLE_LAST_MS 500u /* for the last lines, before the machine ends */
 
 static void channel_event(const struct kevent *ev);
 static void read_execs(void);
@@ -1606,11 +1608,33 @@ static int posix_coalition_reap(void *ctx, uint64_t id)
     return coalition_reap(id, 0) == 0 ? 0 : errno;
 }
 
+/*
+ * The last lines before the machine ends: the console gets a short time to take what is
+ * kept, and not more. Nothing else is left to do in that time, and a console that takes
+ * nothing does not hold the end up.
+ */
+static void console_last(void)
+{
+    uint64_t until = posix_clock(CLOCK_MONOTONIC_RAW) + CONSOLE_LAST_MS;
+
+    log_fd_ready();
+    while (console_pending(&state.console)) {
+        uint64_t now = posix_clock(CLOCK_MONOTONIC_RAW);
+        struct pollfd room = {state.log_fd, POLLOUT, 0};
+
+        if (now >= until || state.log_fd < 0 || poll(&room, 1, (int)(until - now)) <= 0) {
+            return;
+        }
+        log_fd_ready();
+    }
+}
+
 static int posix_machine_end(void *ctx, bool halt, bool quick)
 {
     int how = halt ? RB_HALT : RB_AUTOBOOT;
 
     (void)ctx;
+    console_last();
     if (quick) {
         how |= RB_QUICK | RB_NOSYNC;
     }

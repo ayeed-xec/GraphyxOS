@@ -279,6 +279,9 @@ every turn of the loop, at the latest after 50 ms. Lines leave in the order in w
 came. When the store is full as well, the line is lost and counted, and the count is said
 as soon as there is room for it: `[E] launchd: console: <n> lines lost`. The same store
 holds the lines while there is no console at all.
+Before launchd asks the kernel to end the machine, the console gets 500 ms to take what is
+kept (L5): the last lines of a shutdown are the ones somebody wants to read. A console that
+takes nothing in that time does not hold the end up.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to

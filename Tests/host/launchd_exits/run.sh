@@ -25,7 +25,7 @@ sanitizers=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefine
 	-fno-omit-frame-pointer)
 files=("$here/main.c" "$here/exits_check.c" "$here/coalition_check.c" "$here/posix_check.c"
 	"$here/others.c" "$src/coalition.c" "$src/exits.c" "$src/timer.c" "$src/log.c" "$src/map.c"
-	"$src/jobwire.c" "$src/spawn.c" "$src/environment.c")
+	"$src/jobwire.c" "$src/spawn.c" "$src/environment.c" "$src/console.c")
 
 "$cc" "${flags[@]}" "${sanitizers[@]}" -include "$here/include/darwin.h" \
 	-c -o "$dir/posix-asan.o" "$src/posix.c"
