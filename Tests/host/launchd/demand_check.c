@@ -1280,6 +1280,38 @@ static void test_queue(void)
     close_world();
 }
 
+/*
+ * A watcher that answers at once. What it says while the job runs is of that time: the job
+ * empties its queue and ends, and only a look after that says whether there is more.
+ */
+static void test_queue_after_the_end(void)
+{
+    struct service *svc;
+
+    open_world();
+    svc = load("j", QUEUE("/q"));
+    say("/q", WATCH_NOT_EMPTY, true);
+    settle();
+    CHECK_INT(svc->runs, 1);
+    CHECK(svc->pid > 0 && svc->set_up);
+    /* Longer than its throttle, and every question so far has its answer. */
+    pass(20000);
+    answer_looks();
+    looks_wait = true;
+    fake_exit_child(&f, svc->pid, 0);
+    settle();
+    pass(20000);
+    CHECK_INT(svc->runs, 1);
+    CHECK_INT(svc->state, STATE_LOADED);
+    /* The look after the end finds it empty. */
+    say("/q", WATCH_NOT_EMPTY, false);
+    answer_looks();
+    pass(20000);
+    CHECK_INT(svc->runs, 1);
+    looks_wait = false;
+    close_world();
+}
+
 /* A start that waits for a descriptor or for sockets. */
 static void test_waiting(void)
 {
@@ -2438,6 +2470,7 @@ int main(int argc, char **argv)
     test_watch_paths();
     test_mounts();
     test_queue();
+    test_queue_after_the_end();
     test_waiting();
     test_ready();
     test_failed_start();

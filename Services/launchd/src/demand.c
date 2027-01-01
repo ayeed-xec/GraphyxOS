@@ -1142,10 +1142,11 @@ void demand_service_changed(struct runtime *rt, struct service *svc)
             }
             d->early = 0;
         }
-        if (svc->pid > 0 && !svc->set_up) {
+        if (svc->pid > 0) {
             d->ran = true;
         }
         else if (d->ran) {
+            /* It has a process no more: the question is for what the paths are after that. */
             d->ran = false;
             ask_paths(rt, d);
         }
