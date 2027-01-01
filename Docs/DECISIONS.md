@@ -10550,8 +10550,8 @@ and sets `kslide`. Slide 0 needs policy bit 3. Ranges and steps are recorded whe
 **Proposed (2027-01-01).** Checked on x86_64 on 2027-01-01: `Kernel/make.sh x86_64`
 compiles 1065 units with 0 failed, and that kernel starts under QEMU, sets up its zones
 and runs until IOKit finds no platform driver, which is where a kernel without kexts
-stops. Not verified: arm64, and a boot with the kexts and a user process (the CI boot
-job).
+stops. `Kernel/make.sh arm64` compiles 1080 units with 0 failed. Not verified: an arm64
+boot, and a boot with the kexts and a user process on either architecture.
 
 *What was wrong.* `kalloc-type-host-clang` gave `__builtin_xnu_type_summary` the value 0. In
 `kalloc.h` a summary is a set of granule kinds, and an empty set passes the test for "data only",
