@@ -191,6 +191,39 @@ static int query_file_size(void *file, uint64_t *size_out)
     return 0;
 }
 
+// What the chain costs (BOOT-TRUST.md section 7): the ticks spent reading
+// files, hashing them and checking the signature, by the processor's own
+// counter. They are reported once its frequency is known.
+static uint64_t ticks_read, ticks_hash, ticks_verify;
+
+static uint64_t ticks_now(void)
+{
+#if defined(__x86_64__)
+    return read_tsc();
+#elif defined(__aarch64__)
+    uint64_t now;
+    __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(now)::"memory");
+    return now;
+#else
+    return 0;
+#endif
+}
+
+// riscv64 has no counter the loader reads, and so no report.
+#if defined(__x86_64__) || defined(__aarch64__)
+static void report_trust_time(uint64_t hz)
+{
+    if (hz == 0)
+        return;
+    // Ticks are far below 2^44 here, so the product does not wrap.
+    serial_field("LOADER time read-us=", ticks_read * 1000000 / hz);
+    serial_field(" hash-us=", ticks_hash * 1000000 / hz);
+    serial_field(" verify-us=", ticks_verify * 1000000 / hz);
+    serial_field(" total-us=", (ticks_read + ticks_hash + ticks_verify) * 1000000 / hz);
+    serial_puts("\n");
+}
+#endif
+
 // Reads a whole file into memory the caller already owns: no pool block the
 // firmware could place inside the range the arena is about to take.
 static int read_into(void *file, void *dst, uint64_t size)
@@ -198,16 +231,19 @@ static int read_into(void *file, void *dst, uint64_t size)
     struct efi_file_protocol *f = file;
     efi_uintn remaining = (efi_uintn)size;
     uint8_t *cursor = dst;
+    uint64_t began = ticks_now();
+    int result = 0;
     while (remaining) {
         efi_uintn chunk = remaining;
-        if (f->read(f, &chunk, cursor) != EFI_SUCCESS)
-            return -1;
-        if (chunk == 0)
-            return -1;
+        if (f->read(f, &chunk, cursor) != EFI_SUCCESS || chunk == 0) {
+            result = -1;
+            break;
+        }
         cursor += chunk;
         remaining -= chunk;
     }
-    return 0;
+    ticks_read += ticks_now() - began;
+    return result;
 }
 
 // The static trust cache region xnu's load_static_trust_cache() reads
@@ -334,8 +370,10 @@ static efi_status load_manifest(struct efi_simple_file_system_protocol *sfs)
     ((struct efi_file_protocol *)file)->close(file);
     if (bad)
         return trust_refuse(TRUST_MANIFEST, TRUST_SIZE);
+    uint64_t began = ticks_now();
     struct trust_verdict verdict =
         manifest_verify(bytes, size, boot_keys, BOOT_KEY_SLOTS, LOADER_ARCHITECTURE, &manifest);
+    ticks_verify += ticks_now() - began;
     if (verdict.reason != TRUST_OK)
         return trust_fail(verdict);
     serial_puts("LOADER trust manifest key=");
@@ -447,7 +485,9 @@ static efi_status open_object(struct efi_simple_file_system_protocol *sfs,
 // Compares an object, whole in memory, with its digest in the manifest.
 static efi_status prove_object(enum manifest_object object, const void *data, uint64_t size)
 {
+    uint64_t began = ticks_now();
     struct trust_verdict verdict = manifest_object_check(&manifest, object, data, size);
+    ticks_hash += ticks_now() - began;
     if (verdict.reason != TRUST_OK)
         return trust_fail(verdict);
     serial_puts("LOADER trust ok ");
@@ -1791,6 +1831,13 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     trust = store_epoch();
     if (trust != EFI_SUCCESS)
         return trust;
+#if defined(__aarch64__)
+    {
+        uint64_t counter_hz = 0;
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(counter_hz));
+        report_trust_time(counter_hz);
+    }
+#endif
 
     struct xnu_boot_args *ba = staged_address(&plan, plan.arena.boot_args);
     boot_args_begin(&plan, tree.video, ba);
@@ -1891,6 +1938,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("tsc-calibrate", (efi_status)fw.tsc.source);
         halt_forever();
     }
+    report_trust_time(tsc.tsc_hz);
     serial_puts("LOADER tsc source=");
     serial_hex16((uint32_t)tsc.source);
     serial_field(" hz=", tsc.tsc_hz);

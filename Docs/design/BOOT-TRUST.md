@@ -251,7 +251,7 @@ Measured here with the same source on the host (Xeon 2.3 GHz, 256 MiB, one run):
 SHA-384 at 736 MiB/s with AVX2, 485 MiB/s scalar. A 40 MiB collection with a 128 MiB
 RAM disk costs about 0.25 s with AVX2. One Ed25519 verify is well under 1 ms.
 
-The loader prints `LOADER time read-ms= hash-ms= verify-ms= total-ms=` from the TSC or
+The loader prints `LOADER time read-us= hash-us= verify-us= total-us=` from the TSC or
 the arm64 counter. Boot time is measured before and after on the same image, on both
 architectures, and recorded in the ADR when the stage lands. Not verified: no boot
 was run for this document; there is no QEMU and no stage-1 toolchain in this session.
