@@ -63,7 +63,7 @@ One file, `\system\boot.manifest`, at most 4096 bytes, little-endian, fixed layo
 | 20 | 4 | architecture | the Mach-O CPU type the loader was built for |
 | 24 | 8 | epoch | section 6 |
 | 32 | 8 | policy | section 5 |
-| 40 | 16 | build id | the same value the kernel collection carries as its UUID |
+| 40 | 16 | build id | given by the build, else the first 16 bytes of the kernel's digest |
 | 56 | 4 | object count | 1 to 3 |
 | 60 | 4 | command line length | 0 to 1023 |
 | 64 | 64 each | objects | tag (4), flags (4, zero), size (8), SHA-384 (48) |
@@ -133,7 +133,9 @@ A good chain prints `LOADER trust ok key=<id> epoch=<n> policy=<hex> build=<uuid
 - A loader is built with key 1, key 2, or both. A slot without a key accepts nothing.
 - Boot keys sign boot manifests only. They are not the trust cache keys, although the
   same build step makes the per-build pair of each.
-- The per-build private half is never written to disk, as today for the trust cache.
+- The per-build seed lives in that build's own directory, because one build signs many
+  test images at different times. It is never in the tree and never leaves the build.
+  Whoever holds it can sign only for the loader of that one build.
 - The tree holds no private key. Tests that need a "production" manifest generate a
   key in the test and build a loader with it; the loader then reports `test-keys=1`
   because the key did not come from a release build.
@@ -202,9 +204,12 @@ The loader accepts a manifest when
   the firmware accepted runs before that point.
 - **Floor.** A constant in the loader. A new loader refuses old manifests even on a
   machine whose variable store was reset.
-- After all checks pass and before `ExitBootServices`, a higher epoch is written to the
-  variable. If the variable cannot be read (other than "not found") or written, the
-  boot is refused (`epoch store`); developer mode continues with a visible warning.
+- Only a chain signed by key 1 raises the variable, after all checks pass and before
+  `ExitBootServices`. A per-build or developer chain never writes it, so a test image
+  cannot lock a machine against a production image.
+- Under key 1, a variable that cannot be read (other than "not found") or written
+  refuses the boot (`epoch store`). Under key 2 a variable that cannot be read is
+  ignored, with a message; the loader's floor still holds.
 - The epoch is not a machine identity. Apple binds a manifest to one device with a
   nonce from the Secure Enclave; we have no such component, and say so.
 

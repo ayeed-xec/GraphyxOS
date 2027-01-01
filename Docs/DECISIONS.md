@@ -10513,7 +10513,8 @@ production key with any policy bit is refused. The mode is shown on serial, on t
 
 A manifest carries a 64-bit epoch. The loader accepts it when it is not below the loader's own
 floor and not below the value in a non-volatile UEFI variable with boot-services access only, and
-raises the variable before `ExitBootServices`. A store that fails refuses the boot. The static
+a chain signed by the production key raises the variable before `ExitBootServices`; a per-build
+chain never writes it. Under the production key a store that fails refuses the boot. The static
 trust cache is bound to the manifest by digest and so shares the epoch; for caches loaded later
 the loader publishes the epoch in the device tree, and Image4 is asked to compare (TCHE
 version 2). *Alternative considered:* raising the variable only after the system reports a good
