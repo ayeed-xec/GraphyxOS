@@ -9,7 +9,9 @@
 // The probe copies its own file, signs the copies with codesign(1) in several ways
 // and starts each with a question. It needs no password and changes no setting.
 // Everything it makes is in its work directory and is removed at the end, also
-// after a signal. A copy that macOS ends may leave a crash report on the Mac.
+// after a signal; a tool or copy that is running then is ended first. A copy that
+// macOS ends may leave a crash report on the Mac. No copy asks for a sandbox,
+// which would leave a container directory in the user's Library.
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -36,7 +38,7 @@ extern char **environ;
 #endif
 
 // The names of what the probe made, so that leaving removes each.
-#define MOST_MADE 64
+#define MOST_MADE 128
 static char made[MOST_MADE][64];
 static int made_count;
 
@@ -53,8 +55,18 @@ static void remove_made(void)
         (void)unlink(made[i]);
 }
 
+// The tool or copy that is running, so that leaving ends it first: one that went
+// on would write its file after the names were removed.
+static volatile pid_t running;
+
 static void leave(int number)
 {
+    pid_t child = running;
+
+    if (child > 0) {
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, NULL, 0);
+    }
     remove_made();
     _exit(100 + number);
 }
@@ -91,9 +103,17 @@ static int answer_protect(const char *check)
     return 0;
 }
 
-__attribute__((noinline)) static int in_text(void)
+// Two functions on pages of their own, so that making the first one's page
+// writable takes the right to execute from nothing else that runs meanwhile.
+__attribute__((noinline, used, section("__TEXT,__probe"), aligned(16384))) static int in_text(void)
 {
     return 7;
+}
+
+__attribute__((noinline, used, section("__TEXT,__probe"), aligned(16384))) static int
+after_text(void)
+{
+    return 8;
 }
 
 // Makes a page of its own code writable, writes the byte that is there already,
@@ -206,7 +226,10 @@ static kern_return_t set_port(const char *check, mach_port_t port)
             (exception_behavior_t)(EXCEPTION_IDENTITY_PROTECTED | MACH_EXCEPTION_CODES),
             THREAD_STATE_NONE);
     snprintf(name, sizeof(name), "%s.set", check);
-    probe_note(name, "plain=%d identity-protected=%d", plain, hidden);
+    if (plain == KERN_SUCCESS)
+        probe_note(name, "plain=0 identity-protected=not-tried");
+    else
+        probe_note(name, "plain=%d identity-protected=%d", plain, hidden);
     return hidden;
 }
 
@@ -221,27 +244,37 @@ static mach_port_t new_port(void)
     return port;
 }
 
-// Waits two seconds for an exception message. It is never answered: the one
-// that faulted is ended by whoever asked.
+// Waits two seconds for an exception message and returns its number, 0 for
+// none. Other messages on the port are passed over: it is also the bootstrap
+// port of the children. The message is never answered: the one that faulted is
+// ended by whoever asked.
 static int arrives(mach_port_t port)
 {
     struct {
         mach_msg_header_t header;
-        char rest[2048];
+        char rest[4096];
     } message;
 
-    return mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), port,
-                    2000, MACH_PORT_NULL) == KERN_SUCCESS;
+    for (int tries = 0; tries < 8; tries++) {
+        if (mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message), port,
+                     2000, MACH_PORT_NULL) != KERN_SUCCESS)
+            return 0;
+        // mach_exc and exc: the raise calls and their forms with state.
+        if (message.header.msgh_id >= 2401 && message.header.msgh_id <= 2407)
+            return message.header.msgh_id;
+    }
+    return 0;
 }
 
 static void note_child(const char *check, mach_port_t port, pid_t pid)
 {
-    int delivered = arrives(port);
+    int message = arrives(port);
     int status = 0;
 
     (void)kill(pid, SIGKILL);
     must(waitpid(pid, &status, 0) == pid, "waitpid");
-    probe_note(check, "delivered=%d child-signal=%d", delivered, signal_of(status));
+    probe_note(check, "delivered=%d message=%d child-signal=%d", message != 0, message,
+               signal_of(status));
 }
 
 // The four ways a program comes to an exception port, each for a bad access:
@@ -256,33 +289,38 @@ static int answer_exceptions(const char *check, const char *self)
     pid_t pid;
 
     // The parent's port reaches a child as its bootstrap port, which fork hands on.
-    must(task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, port) == KERN_SUCCESS,
-         "hand the port on");
+    kern_return_t handed = task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, port);
 
-    snprintf(name, sizeof(name), "%s.other-holds", check);
-    pid = fork();
-    must(pid >= 0, "fork");
-    if (pid == 0) {
-        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) != KERN_SUCCESS ||
-            set_port(name, given) != KERN_SUCCESS)
-            _exit(3);
-        _exit(fault());
+    snprintf(name, sizeof(name), "%s.hand-on", check);
+    probe_note(name, "kr=%d", handed);
+    if (handed == KERN_SUCCESS) {
+        snprintf(name, sizeof(name), "%s.other-holds", check);
+        pid = fork();
+        must(pid >= 0, "fork");
+        if (pid == 0) {
+            if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) !=
+                    KERN_SUCCESS ||
+                set_port(name, given) != KERN_SUCCESS)
+                _exit(3);
+            _exit(fault());
+        }
+        note_child(name, port, pid);
+
+        snprintf(name, sizeof(name), "%s.before-exec", check);
+        pid = fork();
+        must(pid >= 0, "fork");
+        if (pid == 0) {
+            char *argv[] = {(char *)self, "--answer", "fault", name, NULL};
+
+            if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) !=
+                    KERN_SUCCESS ||
+                set_port(name, given) != KERN_SUCCESS)
+                _exit(3);
+            execv(self, argv);
+            _exit(4);
+        }
+        note_child(name, port, pid);
     }
-    note_child(name, port, pid);
-
-    snprintf(name, sizeof(name), "%s.before-exec", check);
-    pid = fork();
-    must(pid >= 0, "fork");
-    if (pid == 0) {
-        char *argv[] = {(char *)self, "--answer", "fault", name, NULL};
-
-        if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) != KERN_SUCCESS ||
-            set_port(name, given) != KERN_SUCCESS)
-            _exit(3);
-        execv(self, argv);
-        _exit(4);
-    }
-    note_child(name, port, pid);
 
     snprintf(name, sizeof(name), "%s.before-fork", check);
     if (set_port(name, port) == KERN_SUCCESS) {
@@ -294,13 +332,13 @@ static int answer_exceptions(const char *check, const char *self)
     }
 
     // Last, since a message that arrives leaves the thread that faulted waiting.
-    // The port is set from the step before; without it the step is set anew.
     snprintf(name, sizeof(name), "%s.on-itself", check);
     if (set_port(name, port) == KERN_SUCCESS) {
-        signal(SIGSEGV, SIG_DFL);
-        signal(SIGBUS, SIG_DFL);
+        int message;
+
         must(pthread_create(&thread, NULL, fault_thread, NULL) == 0, "a thread");
-        probe_note(name, "delivered=%d", arrives(port));
+        message = arrives(port);
+        probe_note(name, "delivered=%d message=%d", message != 0, message);
     }
     return 0;
 }
@@ -359,7 +397,9 @@ static int run(char *const argv[], char *const envp[], int quiet)
         errno = error;
         return -1;
     }
+    running = pid;
     must(waitpid(pid, &status, 0) == pid, "waitpid");
+    running = 0;
     return status;
 }
 
@@ -396,9 +436,14 @@ static void ask(const char *program, const char *what, const char *check, const 
 static void copy_file(const char *from, const char *to, mode_t mode)
 {
     static char bytes[65536];
+    char beside[64];
     int in = open(from, O_RDONLY);
     int out = open(remember(to), O_WRONLY | O_CREAT | O_EXCL, 0700);
     ssize_t length;
+
+    // codesign(1) writes its result beside the file under this name first.
+    snprintf(beside, sizeof(beside), "%s.cstemp", to);
+    (void)remember(beside);
 
     must(in >= 0 && out >= 0, "open for a copy");
     while ((length = read(in, bytes, sizeof(bytes))) > 0)
@@ -499,7 +544,6 @@ static void keys(const char *self)
         {"key-jit", "com.apple.security.cs.allow-jit"},
         {"key-debuggable", "com.apple.security.get-task-allow"},
         {"key-no-validation", "com.apple.security.cs.disable-library-validation"},
-        {"key-sandbox", "com.apple.security.app-sandbox"},
         {"key-private", "com.apple.private.security.no-sandbox"},
         {"key-private-made-up", "com.apple.private.graphyx-probe"},
         {"key-task-for-pid", "task_for_pid-allow"},
@@ -530,41 +574,70 @@ static void loading(void)
 {
     char *compile[] = {"/usr/bin/xcrun",  "clang", "-arch", ARCH, "-dynamiclib", "-o",
                        "lib-adhoc.dylib", "lib.c", NULL};
-    char script[256], directory[160];
-    int status;
+    char script[1200], directory[1024];
+    gid_t groups[64];
+    int count, status;
 
     write_text("lib.c", "int probe_library_mark = 1;\n");
     remember("lib-adhoc.dylib");
     status = run(compile, environ, 1);
     probe_note("library.compile", "status=0x%x", status);
-    if (status != 0)
-        return;
-    copy_file("lib-adhoc.dylib", "lib-unsigned.dylib", 0700);
-    codesign("lib-adhoc", "lib-adhoc.dylib", "-f", "-s", "-", NULL);
-    codesign("lib-unsigned", "lib-unsigned.dylib", "--remove-signature", NULL, NULL, NULL);
+    if (status == 0) {
+        copy_file("lib-adhoc.dylib", "lib-unsigned.dylib", 0700);
+        codesign("lib-adhoc", "lib-adhoc.dylib", "-f", "-s", "-", NULL);
+        codesign("lib-unsigned", "lib-unsigned.dylib", "--remove-signature", NULL, NULL, NULL);
 
-    ask("adhoc", "dlopen", "adhoc.dlopen-adhoc", "./lib-adhoc.dylib");
-    ask("adhoc", "dlopen", "adhoc.dlopen-unsigned", "./lib-unsigned.dylib");
-    ask("runtime", "dlopen", "runtime.dlopen-adhoc", "./lib-adhoc.dylib");
-    ask("runtime", "dlopen", "runtime.dlopen-unsigned", "./lib-unsigned.dylib");
-    ask_with("adhoc", "inserted", "adhoc.dyld-insert", "", "./lib-adhoc.dylib");
-    ask_with("runtime", "inserted", "runtime.dyld-insert", "", "./lib-adhoc.dylib");
+        ask("adhoc", "dlopen", "adhoc.dlopen-adhoc", "./lib-adhoc.dylib");
+        ask("adhoc", "dlopen", "adhoc.dlopen-unsigned", "./lib-unsigned.dylib");
+        ask("runtime", "dlopen", "runtime.dlopen-adhoc", "./lib-adhoc.dylib");
+        ask("runtime", "dlopen", "runtime.dlopen-unsigned", "./lib-unsigned.dylib");
+        ask_with("adhoc", "inserted", "adhoc.dyld-insert", "", "./lib-adhoc.dylib");
+        ask_with("runtime", "inserted", "runtime.dyld-insert", "", "./lib-adhoc.dylib");
+    }
 
-    // A set-user-ID copy. Its owner is the user who runs the probe, so it gains
-    // no rights; the question is what the process is told and whether the
-    // variable still works. It is removed as soon as it has answered.
-    copy_file("adhoc", "setuid", 0700);
-    if (chmod("setuid", 04755) == 0) {
-        ask_with("setuid", "inserted", "setuid.dyld-insert", "", "./lib-adhoc.dylib");
+    // A set-user-ID copy whose owner is the user who runs the probe: the kernel
+    // changes no identity for it, so this line is the same question as
+    // adhoc.dyld-insert and says only whether the bit alone changes anything.
+    // Nobody but the owner may run it, and it is removed as soon as it answered.
+    copy_file("adhoc", "setuid-self", 0700);
+    if (chmod("setuid-self", 04700) == 0)
+        ask_with("setuid-self", "inserted", "setuid-self.dyld-insert", "", "./lib-adhoc.dylib");
+    else
+        probe_ret("setuid-self.chmod", -1, errno);
+    (void)unlink("setuid-self");
+
+    // A set-group-ID copy in another group of the same user: here the kernel
+    // does change the group, which is what a set-ID program is. Owner only.
+    count = getgroups((int)(sizeof(groups) / sizeof(groups[0])), groups);
+    status = -1;
+    for (int i = 0; i < count; i++) {
+        if (groups[i] != getgid() && groups[i] != getegid()) {
+            status = i;
+            break;
+        }
+    }
+    if (status < 0) {
+        probe_note("setgid.dyld-insert", "skipped=no-other-group");
     }
     else {
-        probe_ret("setuid.chmod", -1, errno);
+        copy_file("adhoc", "setgid", 0700);
+        if (chown("setgid", (uid_t)-1, groups[status]) == 0 && chmod("setgid", 02700) == 0)
+            ask_with("setgid", "inserted", "setgid.dyld-insert", "", "./lib-adhoc.dylib");
+        else
+            probe_ret("setgid.chown-chmod", -1, errno);
+        (void)unlink("setgid");
     }
-    (void)unlink("setuid");
 
     // A script whose interpreter is the ad hoc copy, and one whose interpreter
-    // may not be executed.
+    // may not be executed. The kernel splits the first line at a blank and reads
+    // no more than 512 bytes of it, so a work directory it cannot name is skipped.
     must(getcwd(directory, sizeof(directory)) != NULL, "getcwd");
+    if (strchr(directory, ' ') != NULL || strchr(directory, '\t') != NULL ||
+        strlen(directory) > 400) {
+        probe_note("script.adhoc-interpreter", "skipped=path");
+        probe_note("script.interpreter-without-x", "skipped=path");
+        return;
+    }
     snprintf(script, sizeof(script), "#!%s/adhoc --script\n", directory);
     write_text("script", script);
     must(chmod("script", 0700) == 0, "chmod the script");
@@ -578,7 +651,8 @@ static void loading(void)
 
 int main(int argc, char **argv)
 {
-    static const int signals[] = {SIGINT, SIGTERM, SIGHUP, SIGALRM, SIGSEGV, SIGBUS, SIGABRT};
+    static const int signals[] = {SIGINT,  SIGTERM, SIGHUP, SIGQUIT, SIGPIPE,
+                                  SIGALRM, SIGSEGV, SIGBUS, SIGABRT};
     char self[1024];
     uint32_t size = sizeof(self);
 
@@ -587,8 +661,11 @@ int main(int argc, char **argv)
     // As an interpreter: "--script", the script's path, then what the script was
     // given. The flags of this process are the answer.
     if (argc >= 3 && strcmp(argv[1], "--script") == 0) {
+        char name[96];
+
         probe_note(argc > 5 ? argv[5] : "script", "interpreter-ran=1 arguments=%d", argc);
-        return answer_flags(argc > 5 ? argv[5] : "script.flags");
+        snprintf(name, sizeof(name), "%s.flags", argc > 5 ? argv[5] : "script");
+        return answer_flags(name);
     }
 
     probe_enter(argc, argv);

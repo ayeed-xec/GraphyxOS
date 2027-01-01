@@ -1124,8 +1124,9 @@ windows they open themselves, take no picture and ask for no permission.
   (its own code made writable, written, made executable, run: the last line says how far it
   came), and for each `.end` how the copy ended. On arm64 the unsigned copy is started once.
   For `adhoc` and `runtime` also `exception.*`, each for a bad access and a port the program
-  sets with `task_set_exception_ports` (`.set`: what the call answered, plain and with
-  `EXCEPTION_IDENTITY_PROTECTED`): `on-itself`, `other-holds` (set by the one that faults, the
+  sets with `task_set_exception_ports` (`.set`: what the call answered, plain and, if that was
+  refused, with `EXCEPTION_IDENTITY_PROTECTED`; `.hand-on`: whether the port could be handed to
+  a child): `on-itself`, `other-holds` (set by the one that faults, the
   receive right in its parent), `before-fork` (set by the parent, the child faults),
   `before-exec` (set, then exec of the same copy, which faults): whether the message arrived.
 - Leaves: nothing in its work directory. A copy that macOS ends may leave a crash report in
@@ -1133,12 +1134,13 @@ windows they open themselves, take no picture and ask for no permission.
 - State: open
 
 ### R264 security/local-code: entitlement keys of a program signed ad hoc
-- Needed by: ADR-800 (points 3, 6 and 7).
+- Needed by: ADR-800 (points 6 and 7). No copy asks for a sandbox: it would leave a container
+  directory in the user's Library, so point 3 is not asked of the Mac.
 - Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
 - Probe: the same run, the lines that start with `key-`.
 - Asks, for a copy signed ad hoc with one key each (`com.apple.security.cs.allow-jit`,
   `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
-  `com.apple.security.app-sandbox`, `com.apple.private.security.no-sandbox`, the made-up
+  `com.apple.private.security.no-sandbox`, the made-up
   `com.apple.private.graphyx-probe`, `task_for_pid-allow`, `org.graphyx.probe.key`): `.codesign`
   (whether codesign(1) signed it), `.flags`, `.entitlements` (the length of what `csops` with
   `CS_OPS_ENTITLEMENTS_BLOB` hands out and whether the key is in it), `.end` (started or not,
@@ -1148,13 +1150,15 @@ windows they open themselves, take no picture and ask for no permission.
 ### R265 security/local-code: libraries, a set-user-ID copy and scripts
 - Needed by: ADR-800 (points 2, 4 and 5).
 - Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
-- Probe: the same run, the lines `*.dlopen-*`, `*.dyld-insert`, `setuid.*` and `script.*`. It
+- Probe: the same run, the lines `*.dlopen-*`, `*.dyld-insert`, `setuid-self.*`, `setgid.*` and `script.*`. It
   compiles a one-line library with the Mac's clang.
 - Asks: `dlopen-adhoc` and `dlopen-unsigned` from the `adhoc` and the `runtime` copy (opened or
   not, the flags after, how the copy ended); `dyld-insert` (whether `DYLD_INSERT_LIBRARIES`
-  brought the library in); `setuid.dyld-insert` (a copy with mode 4755 owned by the user who
-  runs the probe: `issetugid`, the user IDs, the variable; it gains no rights and is removed
-  as soon as it has answered, also after a signal); `script.adhoc-interpreter` and
+  brought the library in); `setuid-self.dyld-insert` (mode 4700, owner the user who runs the
+  probe: the kernel changes no identity, so it shows only whether the bit alone matters) and
+  `setgid.dyld-insert` (mode 2700 in another group of the same user, where the group does
+  change: `issetugid`, the IDs, the variable); both are for the owner alone and are removed as
+  soon as they have answered, also after a signal; `script.adhoc-interpreter` and
   `script.interpreter-without-x`.
 - State: open
 
