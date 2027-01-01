@@ -11,8 +11,17 @@
 #include <string.h>
 #include <time.h>
 
+/* xnu's own values, to hold the policy's copies against. The header needs
+ * one macro of xnu's <sys/cdefs.h> that the host's has not. */
+#define __enum_decl(_name, _type, ...)                                                             \
+    typedef _type _name;                                                                           \
+    enum __VA_ARGS__
+#include <kern/cs_blobs.h>
+
+#include "dyld_policy.h"
 #include "ed25519.h"
 #include "entitlements_xml.h"
+#include "signature_policy.h"
 #include "trustcache.h"
 
 extern void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message_length,
@@ -820,6 +829,226 @@ static void test_entitlements_fuzz(void)
     check(bad == 0, "entitlements: 4000 fuzz iterations agree with the invariants");
 }
 
+/* The policy's copies of xnu's flags are xnu's. */
+static void test_flag_values(void)
+{
+    check(
+        SIGNATURE_CS_VALID == CS_VALID && SIGNATURE_CS_ADHOC == CS_ADHOC &&
+            SIGNATURE_CS_GET_TASK_ALLOW == CS_GET_TASK_ALLOW &&
+            SIGNATURE_CS_FORCED_LV == CS_FORCED_LV && SIGNATURE_CS_HARD == CS_HARD &&
+            SIGNATURE_CS_KILL == CS_KILL && SIGNATURE_CS_CHECK_EXPIRATION == CS_CHECK_EXPIRATION &&
+            SIGNATURE_CS_RESTRICT == CS_RESTRICT && SIGNATURE_CS_ENFORCEMENT == CS_ENFORCEMENT &&
+            SIGNATURE_CS_REQUIRE_LV == CS_REQUIRE_LV && SIGNATURE_CS_RUNTIME == CS_RUNTIME &&
+            SIGNATURE_CS_LINKER_SIGNED == CS_LINKER_SIGNED &&
+            SIGNATURE_CS_PLATFORM_BINARY == CS_PLATFORM_BINARY && SIGNATURE_CS_SIGNED == CS_SIGNED,
+        "policy: the code signing flag values are xnu's");
+}
+
+static uint32_t signature_flags(signature_trust_t trust, uint32_t signed_flags, int library,
+                                int entitlements, int disable_lv, int get_task_allow, int *accepted)
+{
+    struct signature_facts facts = {
+        .trust = trust,
+        .signed_flags = signed_flags,
+        .for_library = library != 0,
+        .entitlements = entitlements != 0,
+        .disable_library_validation = disable_lv != 0,
+        .get_task_allow = get_task_allow != 0,
+    };
+    uint32_t flags = 0xffffffffu;
+
+    *accepted = signature_policy_flags(&facts, &flags);
+    return flags;
+}
+
+/* Docs/design/CODESIGN-ENFORCEMENT.md section 2, row by row. */
+static void test_signature_policy(void)
+{
+    const uint32_t enforced = CS_VALID | CS_SIGNED | CS_ENFORCEMENT | CS_KILL | CS_HARD;
+    const uint32_t in = CS_VALID | CS_ADHOC;
+    uint32_t flags;
+    int ok;
+
+    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 0, 0, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_PLATFORM_BINARY),
+          "signature: platform code is enforced, validates its libraries, is platform");
+    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 0, 1, 1, 1, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_PLATFORM_BINARY),
+          "signature: no entitlement takes library validation from platform code or "
+          "makes it debuggable");
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 0, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC),
+          "signature: a trusted program is enforced and is not platform");
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 1, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV),
+          "signature: a program with entitlements validates its libraries");
+    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 0, 0, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME | CS_REQUIRE_LV),
+          "signature: the runtime flag validates libraries");
+    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 0, 1, 1, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME),
+          "signature: disable-library-validation is honoured for a trusted program");
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 1, 0, 1, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_GET_TASK_ALLOW),
+          "signature: get-task-allow marks a trusted program debuggable");
+    flags =
+        signature_flags(SIGNATURE_TRUST_USER, in | CS_RESTRICT | CS_LINKER_SIGNED, 0, 0, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_RESTRICT | CS_LINKER_SIGNED),
+          "signature: the signer's restricting flags are kept");
+    /* A signer cannot ask for less, or for what only the policy gives. */
+    flags = signature_flags(SIGNATURE_TRUST_USER,
+                            CS_ADHOC | CS_PLATFORM_BINARY | CS_GET_TASK_ALLOW | CS_INSTALLER |
+                                CS_DEBUGGED | CS_ENTITLEMENTS_VALIDATED | CS_DEV_CODE |
+                                CS_EXEC_SET_HARD | CS_NVRAM_UNRESTRICTED | CS_DATAVAULT_CONTROLLER,
+                            0, 0, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC),
+          "signature: flags only the policy gives are not taken from the signer");
+    flags = signature_flags(SIGNATURE_TRUST_USER, 0, 0, 0, 0, 0, &ok);
+    check(ok && flags == enforced,
+          "signature: valid, signed, enforcement, kill and hard do not depend on the signer");
+
+    flags = signature_flags(SIGNATURE_TRUST_NONE, in, 0, 0, 0, 0, &ok);
+    check(!ok, "signature: exec of code in no trust cache is refused");
+    flags = signature_flags(SIGNATURE_TRUST_NONE, in, 0, 1, 1, 1, &ok);
+    check(!ok, "signature: entitlements do not make unknown code acceptable");
+    flags = signature_flags(SIGNATURE_TRUST_NONE, CS_VALID, 1, 0, 0, 0, &ok);
+    check(!ok,
+          "signature: a library signature that is not ad hoc and in no trust cache is refused");
+    flags = signature_flags(SIGNATURE_TRUST_NONE, in | CS_RUNTIME | CS_KILL, 1, 1, 0, 1, &ok);
+    check(ok && flags == (CS_VALID | CS_SIGNED | CS_ADHOC),
+          "signature: an ad hoc library in no trust cache is attached with no accepted flag");
+    check((flags & (CS_ENFORCEMENT | CS_KILL | CS_HARD)) == 0,
+          "signature: so exec, which requires them, cannot run it");
+    check(!signature_policy_flags(NULL, &flags), "signature: no facts, no answer");
+}
+
+/* Docs/design/CODESIGN-ENFORCEMENT.md section 3. */
+static void test_library_policy(void)
+{
+    const uint32_t plain = CS_VALID | CS_SIGNED | CS_ENFORCEMENT | CS_KILL | CS_HARD;
+
+    check(signature_policy_library(0, 0, 0, SIGNATURE_TRUST_NONE) == LIBRARY_ALLOWED,
+          "library: the kernel's own process is not judged");
+    check(signature_policy_library(plain, 0, 0, SIGNATURE_TRUST_NONE) == LIBRARY_UNSIGNED,
+          "library: an unsigned file is not code in any process");
+    check(signature_policy_library(plain, 0, 1, SIGNATURE_TRUST_NONE) == LIBRARY_ALLOWED,
+          "library: an ad hoc library loads without library validation");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 0, 1, SIGNATURE_TRUST_NONE) ==
+              LIBRARY_UNTRUSTED,
+          "library: and not with it");
+    check(signature_policy_library(plain | CS_FORCED_LV, 0, 1, SIGNATURE_TRUST_NONE) ==
+              LIBRARY_UNTRUSTED,
+          "library: nor when it is forced");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 0, 0, SIGNATURE_TRUST_NONE) ==
+              LIBRARY_UNSIGNED,
+          "library: unsigned with library validation");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 0, 1, SIGNATURE_TRUST_USER) ==
+              LIBRARY_ALLOWED,
+          "library: a trusted library passes library validation");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 0, 1, SIGNATURE_TRUST_PLATFORM) ==
+              LIBRARY_ALLOWED,
+          "library: a platform library passes library validation");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 1, 1, SIGNATURE_TRUST_USER) ==
+              LIBRARY_NOT_PLATFORM,
+          "library: a platform process loads platform code only");
+    check(signature_policy_library(plain, 1, 1, SIGNATURE_TRUST_NONE) == LIBRARY_UNTRUSTED,
+          "library: a platform process validates even if its flag was lost");
+    check(signature_policy_library(plain | CS_REQUIRE_LV, 1, 1, SIGNATURE_TRUST_PLATFORM) ==
+              LIBRARY_ALLOWED,
+          "library: platform code loads into a platform process");
+    check(strstr(signature_policy_library_message(LIBRARY_UNTRUSTED),
+                 "library load disallowed by system policy") != NULL &&
+              strstr(signature_policy_library_message(LIBRARY_NOT_PLATFORM),
+                     "library load disallowed by system policy") != NULL &&
+              strstr(signature_policy_library_message(LIBRARY_UNSIGNED), "no code signature") !=
+                  NULL,
+          "library: each refusal has its message");
+}
+
+static uint64_t dyld_flags(uint32_t cs_flags, int valid, int setugid, int platform, int allow,
+                           uint64_t input)
+{
+    struct dyld_policy_process process = {
+        .cs_flags = cs_flags,
+        .valid = valid != 0,
+        .setugid = setugid != 0,
+        .platform = platform != 0,
+        .allow_environment = allow != 0,
+    };
+
+    return dyld_policy_flags(&process, input);
+}
+
+/* Docs/design/CODESIGN-ENFORCEMENT.md section 5: every flag, in every kind of process. */
+static void test_dyld_policy(void)
+{
+    const uint32_t plain = CS_VALID | CS_SIGNED | CS_ENFORCEMENT | CS_KILL | CS_HARD;
+    static const struct {
+        uint64_t flag;
+        const char *name;
+        int development; /* an unrestricted program */
+        int validated;   /* library validation or the runtime flag */
+        int environment; /* the same with allow-dyld-environment-variables */
+        int platform;
+    } flags[] = {
+        {DYLD_ALLOW_AT_PATH, "AT_PATH", 1, 1, 1, 1},
+        {DYLD_ALLOW_PATH_VARS, "PATH_VARS", 1, 0, 1, 0},
+        {DYLD_ALLOW_CUSTOM_SHARED_CACHE, "CUSTOM_SHARED_CACHE", 1, 0, 0, 0},
+        {DYLD_ALLOW_FALLBACK_PATHS, "FALLBACK_PATHS", 1, 0, 1, 0},
+        {DYLD_ALLOW_PRINT_VARS, "PRINT_VARS", 1, 0, 1, 0},
+        {DYLD_ALLOW_FAILED_LIBRARY_INSERTION, "FAILED_LIBRARY_INSERTION", 1, 0, 0, 0},
+        {DYLD_ALLOW_LIBRARY_INTERPOSING, "LIBRARY_INTERPOSING", 1, 0, 0, 0},
+        {DYLD_ALLOW_EMBEDDED_VARS, "EMBEDDED_VARS", 1, 1, 1, 0},
+        {DYLD_ALLOW_DEVELOPMENT_VARS, "DEVELOPMENT_VARS", 1, 0, 1, 0},
+        {DYLD_ALLOW_LIBSYSTEM_OVERRIDE, "LIBSYSTEM_OVERRIDE", 1, 0, 0, 0},
+    };
+    static const uint32_t validated[] = {CS_REQUIRE_LV, CS_FORCED_LV, CS_RUNTIME};
+    char name[128];
+    uint64_t all = 0;
+
+    for (size_t i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+        uint64_t flag = flags[i].flag;
+
+        all |= flag;
+        snprintf(name, sizeof(name), "dyld: %s in an unrestricted program", flags[i].name);
+        check(((dyld_flags(plain, 1, 0, 0, 0, 0) & flag) != 0) == flags[i].development, name);
+        for (size_t j = 0; j < sizeof(validated) / sizeof(validated[0]); j++) {
+            snprintf(name, sizeof(name), "dyld: %s with validated libraries (%#x)", flags[i].name,
+                     validated[j]);
+            check(((dyld_flags(plain | validated[j], 1, 0, 0, 0, 0) & flag) != 0) ==
+                      flags[i].validated,
+                  name);
+            snprintf(name, sizeof(name), "dyld: %s with the environment entitlement (%#x)",
+                     flags[i].name, validated[j]);
+            check(((dyld_flags(plain | validated[j], 1, 0, 0, 1, 0) & flag) != 0) ==
+                      flags[i].environment,
+                  name);
+        }
+        snprintf(name, sizeof(name), "dyld: %s in a platform binary", flags[i].name);
+        check(((dyld_flags(plain | CS_REQUIRE_LV, 1, 0, 1, 1, 0) & flag) != 0) == flags[i].platform,
+              name);
+        snprintf(name, sizeof(name), "dyld: %s in a restricted process", flags[i].name);
+        check((dyld_flags(plain, 1, 1, 0, 1, 0) & flag) == 0 &&
+                  (dyld_flags(plain | CS_RESTRICT, 1, 0, 0, 1, 0) & flag) == 0 &&
+                  (dyld_flags(plain, 1, 0, 0, 1, DYLD_INPUT_HAS_RESTRICT_SEGMENT) & flag) == 0 &&
+                  (dyld_flags(plain, 0, 0, 0, 1, 0) & flag) == 0,
+              name);
+    }
+    check(all == DYLD_ALLOW_ALL && dyld_flags(plain, 1, 0, 0, 0, 0) == DYLD_ALLOW_ALL,
+          "dyld: the ten flags are all there is");
+    check(dyld_flags(plain, 1, 0, 0, 1, DYLD_INPUT_IN_SIMULATOR | DYLD_INPUT_IS_ENCRYPTED) ==
+              DYLD_ALLOW_ALL,
+          "dyld: the other inputs restrict nothing");
+    check(dyld_policy_flags(NULL, 0) == 0, "dyld: no process, no flag");
+    /* dyld prunes DYLD_* only without these three (DyldProcessConfig.cpp). */
+    check((dyld_flags(plain | CS_RUNTIME, 1, 0, 0, 0, 0) &
+           (DYLD_ALLOW_PRINT_VARS | DYLD_ALLOW_PATH_VARS | DYLD_ALLOW_CUSTOM_SHARED_CACHE)) == 0 &&
+              (dyld_flags(plain | CS_REQUIRE_LV, 1, 0, 1, 0, 0) &
+               (DYLD_ALLOW_PRINT_VARS | DYLD_ALLOW_PATH_VARS | DYLD_ALLOW_CUSTOM_SHARED_CACHE)) ==
+                  0,
+          "dyld: validated and platform processes have DYLD_* pruned");
+}
+
 int main(void)
 {
     test_crypto();
@@ -827,6 +1056,10 @@ int main(void)
     test_key_ring();
     test_entitlements();
     test_entitlements_fuzz();
+    test_flag_values();
+    test_signature_policy();
+    test_library_policy();
+    test_dyld_policy();
     printf("image4: %d passed, %d failed\n", checks - failures, failures);
     return failures == 0 ? 0 : 1;
 }

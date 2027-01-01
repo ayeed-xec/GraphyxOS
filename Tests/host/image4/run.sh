@@ -14,9 +14,9 @@ kext="$root/Kernel/Extensions/Image4"
 clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion -Wmissing-prototypes \
 	-DED25519_ENABLE_SIGN \
 	-fsanitize=address,undefined -fno-omit-frame-pointer \
-	-I"$kext/include" \
+	-I"$kext/include" -I"$root/Kernel/xnu/osfmk" \
 	-o "$dir/check" \
 	"$kext/src/sha512.c" "$kext/src/ed25519.c" "$kext/src/trustcache.c" \
-	"$kext/src/entitlements_xml.c" \
+	"$kext/src/entitlements_xml.c" "$kext/src/dyld_policy.c" "$kext/src/signature_policy.c" \
 	"$root/Tests/host/image4/check.c"
 "$dir/check"
