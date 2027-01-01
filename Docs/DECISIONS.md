@@ -9820,3 +9820,56 @@ area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes 
 is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
 measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
 the above, and is speed too.
+
+### ADR-760 — The optimisation level is a setting of the component
+
+**Accepted (2027-01-01).**
+
+*The fault.* A component could change its level only with a second `-O` flag after the `-Os` that
+forge gives every compile (ADR-273). Forty-four manifests repeated `-Os`, none said anything else,
+and nothing told a reader which of two flags counts.
+
+*Decision.* A manifest has `optimize`: `size` (`-Os`, the default, as ADR-273 chose), `speed`
+(`-O2`) or `fastest` (`-O3`). A `[[file_flags]]` entry may have it for its files, as Xcode has
+`GCC_OPTIMIZATION_LEVEL` for a target and compiler flags for a file. `Tools/forge/optimize-levels`
+is the table. Each compile names the flag once. A `-O` flag among a manifest's flags is refused.
+The setting is for Darwin targets; the loader, the test kernels and host tools get no level from
+forge, as before.
+
+*Alternatives considered.* Leaving `-O2` in `cflags`: it works, and is how the fault stayed unseen.
+A table of hot components inside forge: the manifest is where a component says how it is built.
+Numbers as in Xcode (`s`, `2`, `3`): the words say why a component has the level.
+
+### ADR-761 — The crypto library is built for speed
+
+**Accepted (2027-01-01).**
+
+*The fault.* `libcc_kext` and `libcorecrypto` were compiled with `-Os`. Their speed gate compiled
+the same sources with `-O2`. With the shipped flags AES-256-GCM ran at 36% of the speed the gate
+reported, P-256 at 52 to 60%, P-384 at 64 to 70% (`Docs/design/BUILD-SETTINGS.md`).
+
+*Decision.* Both have `optimize = "speed"`. xnu, which `libcc_kext` is linked into, is built with
+`-O2` by its own Makefiles. On x86_64 both also have `-falign-functions=64`: the link order alone
+moved single rows by up to 7%, and the gate may not be built with a flag the library lacks.
+`libcorecrypto_static`, inside dyld, stays at `size`.
+
+*Alternatives considered.* `-O3` for all of it: faster in some rows and slower in others. `-O2`
+only for the files that are slow: the list would be most of the library.
+
+### ADR-762 — The speed gate is built with the flags that ship
+
+**Accepted (2027-01-01).**
+
+*The fault.* The bench had its own flags. Besides the level it lacked `-ffreestanding
+-fno-builtin`, which alone moves some rows by 12 to 19%.
+
+*Decision.* `forge flags` prints the code-generation flags of a component: all that forge gives
+clang except the words for the target, the sysroot, header directories and macros.
+`Tests/host/libcc_kext_bench/shipped-flags.txt` is the copy the bench compiles with, because the
+bench runs where forge is not built. `Tests/toolchain/shipped-flags` fails when forge and the copy
+differ, or when the bench names a flag that is not in the copy. The bench has a second lane with
+the kernel's flags and the vector code off.
+
+*Alternatives considered.* Building forge in every bench job: a Rust toolchain on each runner for
+one line of text. The bench inside the booted system: the right end, and it needs a quiet machine
+that CI does not have; QEMU counts instructions, not time.
