@@ -215,7 +215,7 @@ Rules that hold for every part:
   turn of the loop is one frame.
 - **Modal sessions, sheets and tracking loops** are inner loops on the same queue in
   `NSModalPanelRunLoopMode` and `NSEventTrackingRunLoopMode`. Their event order is
-  `pending-probe` (R375, not written yet).
+  `pending-probe` (no probe written yet).
 - **Termination**: `terminate:` asks the delegate and documents, posts
   `NSApplicationWillTerminateNotification`, and calls `exit`.
 
@@ -529,7 +529,7 @@ attributed strings, formatters; 9 predicates; 11 XPC, distributed notifications)
 | A4 theme and first controls | `NSAppearance`, the theme, `NSControl`, `NSCell`, `NSButton`, `NSTextField` as label, `NSImageView`, `NSBox`, `NSProgressIndicator`, `NSSlider`, `NSStepper`, `NSSegmentedControl`, `NSLevelIndicator` | A2, A3; results of R371, R372 |
 | A5 menus | `NSMenu`, `NSMenuItem`, key equivalents, validation, context and pop-up menus, `NSPopUpButton`, `NSComboBox` list, main menu and the bar's client | A4; R374; libxpc |
 | S1 menu bar program | the strip, titles, status items, clock | A5; launchd session jobs; the server's reserved-space message |
-| A6 nibs and bundles | `NSNib`, `NSBundle` additions, `NSApplicationMain`, `initWithCoder:` of all classes so far, storyboards, `NSUserInterfaceItemIdentification`, state restoration's coding | F 4, F 6; R376 |
+| A6 nibs and bundles | `NSNib`, `NSBundle` additions, `NSApplicationMain`, `initWithCoder:` of all classes so far, storyboards, `NSUserInterfaceItemIdentification`, state restoration's coding | F 4, F 6; a probe of nib archives |
 | A7 layout | Auto Layout (`NSLayoutConstraint`, anchors, guides, priorities; solver in C), `NSStackView`, `NSGridView`, `NSScrollView`, `NSClipView`, `NSScroller`, `NSSplitView`, `NSTabView` | A4 |
 | A8 text | TextKit 1, `NSTextView`, field editor and editing in `NSTextField`, `NSSecureTextField`, `NSSearchField`, text input and key bindings, undo, rulers; then TextKit 2 | CoreText typesetting; F 8; secure input in the server |
 | A9 data views and bindings | `NSTableView`, `NSOutlineView`, `NSCollectionView`, `NSBrowser`, `NSArrayController` and the controller classes, Cocoa bindings | A7, A8; F 1, F 9 |
@@ -611,10 +611,10 @@ tables, the constraint solver) before their phases open.
    CoreText and keeps no width table of its own.
 3. The image of each documented class beyond the 31 asked (R370 answered for those), and a
    run on 26.5 of all four probes.
-4. What R371 to R373 did not ask: widths against titles, states, rows, toolbars, corner
-   radii, shadows, other accent colours (see "Measured on macOS 26.3").
+4. What R371 to R373 did not ask: widths against titles and menus (R371 extended, R374),
+   drawn edges, corner radii, states and accent colours (R375), rows, toolbars, shadows (see "Measured on macOS 26.3").
 5. Menus: who owns the bar, item metrics, tracking event order (R374, not written).
-6. Modal sessions, sheets and tracking loops: event and notification order (R375, not
+6. Modal sessions, sheets and tracking loops: event and notification order (no probe
    written).
 7. Nib archive keys and the compact container (no probe written).
 11. The class of a `CTFont` once UIFoundation is loaded, and of `NSFont`'s objects (R376).
