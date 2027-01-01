@@ -47,8 +47,9 @@ user = ["/bin/launchd-agent"]
 [entitlements]
 # A reply port that may have a send right, to show that launchd does not answer to one.
 "/bin/launchd-control" = "Tests/images/launchd/control/control.plist"
-# launchd-job and the client measure launchd through its task port (ADR-795).
+# launchd-job, launchd-demand and the client measure launchd through its task port (ADR-795).
 "/bin/launchd-job" = "Tests/images/launchd/task-port.plist"
+"/bin/launchd-demand" = "Tests/images/launchd/task-port.plist"
 "/Applications/BundleClient.app/Contents/MacOS/client" = "Tests/images/launchd/task-port.plist"
 
 [directories]
