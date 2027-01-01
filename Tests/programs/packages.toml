@@ -1,0 +1,227 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Open-source macOS programs built elsewhere, as test subjects (ADR-1090). They are
+# Homebrew's bottles: fetched by digest, never committed, and run only inside the
+# guest. `licence` is what the formula states; a package under the GPL is run as a
+# subject and no part of it enters this tree.
+
+[[package]]
+name    = "bzip2"
+version = "1.0.8"
+licence = "bzip2-1.0.6"
+source  = "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/bzip2/blobs/sha256:e823d1ae6f9409cd524669dfe94dd9922e5661998be5ae416b237aa4713c8d54", sha256 = "e823d1ae6f9409cd524669dfe94dd9922e5661998be5ae416b237aa4713c8d54" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/bzip2/blobs/sha256:0aa9de4f40daf644d2c5745e35a20fac2babda8df0218e58bd471d0132ba8457", sha256 = "0aa9de4f40daf644d2c5745e35a20fac2babda8df0218e58bd471d0132ba8457" }
+
+[[package]]
+name    = "lz4"
+version = "1.12.0"
+licence = "BSD-2-Clause"
+source  = "https://github.com/lz4/lz4/archive/refs/tags/v1.12.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/lz4/blobs/sha256:39c5a14a9a3b9254faffac6a3a7dc282860a02cd13660975506c7421278e56bb", sha256 = "39c5a14a9a3b9254faffac6a3a7dc282860a02cd13660975506c7421278e56bb" }
+
+[[package]]
+name    = "brotli"
+version = "1.2.1"
+licence = "MIT"
+source  = "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/brotli/blobs/sha256:c5a6fba2965b2423acfbf5084a4d8291bf95b96bbc64b534c8ef83a480413e49", sha256 = "c5a6fba2965b2423acfbf5084a4d8291bf95b96bbc64b534c8ef83a480413e49" }
+
+[[package]]
+name    = "lua"
+version = "5.5.1"
+licence = "MIT"
+source  = "https://www.lua.org/ftp/lua-5.5.1.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/lua/blobs/sha256:494c75d37ed889cd4deaf7cb40613e8ba2206b53af68a5ab3d47167c22138b50", sha256 = "494c75d37ed889cd4deaf7cb40613e8ba2206b53af68a5ab3d47167c22138b50" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/lua/blobs/sha256:13ba70d9eeb49a39ed8d44b688f38cee7185bbe2ca88b400796a76a482833423", sha256 = "13ba70d9eeb49a39ed8d44b688f38cee7185bbe2ca88b400796a76a482833423" }
+
+[[package]]
+name    = "cmark"
+version = "0.31.2"
+licence = "BSD-2-Clause"
+source  = "https://github.com/commonmark/cmark/archive/refs/tags/0.31.2.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/cmark/blobs/sha256:23df2262fb8ef016f8f60bdfcd875a08de7f184f60c2263991c79af9cd772ae6", sha256 = "23df2262fb8ef016f8f60bdfcd875a08de7f184f60c2263991c79af9cd772ae6" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/cmark/blobs/sha256:768afbf8cba6067e2c4935dfaf79c3fab51bd0561c0daebb126b6501d63054a6", sha256 = "768afbf8cba6067e2c4935dfaf79c3fab51bd0561c0daebb126b6501d63054a6" }
+
+[[package]]
+name    = "xz"
+version = "5.8.5"
+licence = "0BSD AND GPL-2.0-or-later"
+source  = "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/xz/blobs/sha256:58830f1135725271937d2a70246d6dfc63dc87212a55d0722709798f9a12686a", sha256 = "58830f1135725271937d2a70246d6dfc63dc87212a55d0722709798f9a12686a" }
+
+[[package]]
+name    = "pkgconf"
+version = "3.0.12"
+licence = "ISC"
+source  = "https://distfiles.ariadne.space/pkgconf/pkgconf-3.0.12.tar.xz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/pkgconf/blobs/sha256:232473374f766507330d4abf1dd16e8bdeaab92dbf38369287508bf1ca468378", sha256 = "232473374f766507330d4abf1dd16e8bdeaab92dbf38369287508bf1ca468378" }
+
+[[package]]
+name    = "expat"
+version = "2.11.0"
+licence = "MIT"
+source  = "https://github.com/libexpat/libexpat/releases/download/R_2_11_0/expat-2.11.0.tar.xz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/expat/blobs/sha256:60236e1bc7a8526ad2bbc8e80ea919e60521ced50d7fbae8e3505fb2574a3eb8", sha256 = "60236e1bc7a8526ad2bbc8e80ea919e60521ced50d7fbae8e3505fb2574a3eb8" }
+
+[[package]]
+name    = "pcre2"
+version = "10.50"
+licence = "BSD-3-Clause"
+source  = "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.50/pcre2-10.50.tar.bz2"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:502f474e64361a467974dfed30cb604170c147eb13be8e046412a7a0bdb18be4", sha256 = "502f474e64361a467974dfed30cb604170c147eb13be8e046412a7a0bdb18be4" }
+
+[[package]]
+name    = "jq"
+version = "1.8.2"
+licence = "MIT"
+source  = "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/jq/blobs/sha256:ca67c64d0aaf1e5472790ec2cc081ff7972316f27095d8a8aab81b3321247036", sha256 = "ca67c64d0aaf1e5472790ec2cc081ff7972316f27095d8a8aab81b3321247036" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/jq/blobs/sha256:af9ddba2379910ceed96961891002b1c8c133f6f3f290ccb3d7c7d877dd4e9e9", sha256 = "af9ddba2379910ceed96961891002b1c8c133f6f3f290ccb3d7c7d877dd4e9e9" }
+
+[[package]]
+name    = "oniguruma"
+version = "6.9.10"
+licence = "BSD-2-Clause"
+source  = "https://github.com/kkos/oniguruma/releases/download/v6.9.10/onig-6.9.10.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/oniguruma/blobs/sha256:eb6bda3b333f497b5d294388f39fd0902a5c79a52ae16858eff711d2d104cc4d", sha256 = "eb6bda3b333f497b5d294388f39fd0902a5c79a52ae16858eff711d2d104cc4d" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/oniguruma/blobs/sha256:174fa500f45c9421915e22c34f51abc2849cbce2c05b64f013e4949bf2edd7e0", sha256 = "174fa500f45c9421915e22c34f51abc2849cbce2c05b64f013e4949bf2edd7e0" }
+
+[[package]]
+name    = "zstd"
+version = "1.6.0"
+licence = "(BSD-3-Clause OR GPL-2.0-only) AND BSD-2-Clause AND MIT"
+source  = "https://github.com/meta/zstd/archive/refs/tags/v1.6.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/zstd/blobs/sha256:406c93bb4ed7d09e857ba4d00e30fb72c2f6e7d610bd5e888a498b9269c957c4", sha256 = "406c93bb4ed7d09e857ba4d00e30fb72c2f6e7d610bd5e888a498b9269c957c4" }
+
+[[package]]
+name    = "c-ares"
+version = "1.34.9"
+licence = "MIT"
+source  = "https://github.com/c-ares/c-ares/releases/download/v1.34.9/c-ares-1.34.9.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/c-ares/blobs/sha256:b14c8350a3ce4e0ee7ee87fc679bfde9e3034e47a0fe1240fd42dcb1d6a134e9", sha256 = "b14c8350a3ce4e0ee7ee87fc679bfde9e3034e47a0fe1240fd42dcb1d6a134e9" }
+
+[[package]]
+name    = "libpng"
+version = "1.6.59"
+licence = "libpng-2.0"
+source  = "https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/libpng-1.6.59.tar.xz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/libpng/blobs/sha256:bf1792d7a60f267ef890b2e21d4b6275b076341db258b62ae6ff7d122d4fbdfe", sha256 = "bf1792d7a60f267ef890b2e21d4b6275b076341db258b62ae6ff7d122d4fbdfe" }
+
+[[package]]
+name    = "ninja"
+version = "1.13.2"
+licence = "Apache-2.0"
+source  = "https://github.com/ninja-build/ninja/archive/refs/tags/v1.13.2.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/ninja/blobs/sha256:7bb261a70d9337d765956329580e10f16a0d1ea4eef5a106db39c9e1f8917f00", sha256 = "7bb261a70d9337d765956329580e10f16a0d1ea4eef5a106db39c9e1f8917f00" }
+
+[[package]]
+name    = "leveldb"
+version = "1.23"
+licence = "BSD-3-Clause"
+source  = "https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/leveldb/blobs/sha256:3a3373ff147b1d86903e34ffbb189d010826bf7acfeae4de3481fabd01e156e4", sha256 = "3a3373ff147b1d86903e34ffbb189d010826bf7acfeae4de3481fabd01e156e4" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/leveldb/blobs/sha256:5a757793bb447bf5a91ee7fc38864c7dd4d870f857324524a4bd016c767afdda", sha256 = "5a757793bb447bf5a91ee7fc38864c7dd4d870f857324524a4bd016c767afdda" }
+
+[[package]]
+name    = "snappy"
+version = "1.3.1"
+licence = "BSD-3-Clause"
+source  = "https://github.com/google/snappy/archive/refs/tags/1.3.1.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/snappy/blobs/sha256:11f6a15644bc2dece119e6d0cf912e702ed5355ec706409a57bb8d482ff022b0", sha256 = "11f6a15644bc2dece119e6d0cf912e702ed5355ec706409a57bb8d482ff022b0" }
+
+[[package]]
+name    = "ripgrep"
+version = "16.0.0"
+licence = "Unlicense"
+source  = "https://github.com/BurntSushi/ripgrep/archive/refs/tags/16.0.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/ripgrep/blobs/sha256:15e2b23e8774d6876b857705bb8bc2ac94d8694aaea8dd61895e4a66b4d4a319", sha256 = "15e2b23e8774d6876b857705bb8bc2ac94d8694aaea8dd61895e4a66b4d4a319" }
+
+[[package]]
+name    = "fd"
+version = "10.5.2"
+licence = "Apache-2.0 OR MIT"
+source  = "https://github.com/sharkdp/fd/archive/refs/tags/v10.5.2.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/fd/blobs/sha256:69f9dca716c226f0f803c45887c3458ad4aecb87ab44e6af3905ef8cab3c046d", sha256 = "69f9dca716c226f0f803c45887c3458ad4aecb87ab44e6af3905ef8cab3c046d" }
+
+[[package]]
+name    = "duti"
+version = "1.5.4"
+licence = "LicenseRef-Homebrew-public-domain"
+source  = "https://github.com/moretension/duti/archive/refs/tags/duti-1.5.4.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/duti/blobs/sha256:0682c28b17ef7f44de34a1fd7a6d3eba5b40b8428f78c18462619386bd564cb2", sha256 = "0682c28b17ef7f44de34a1fd7a6d3eba5b40b8428f78c18462619386bd564cb2" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/duti/blobs/sha256:53e88a9b0bb7c477056523e4c90920e0ba1bf5885a6e573722c0bd904586d23b", sha256 = "53e88a9b0bb7c477056523e4c90920e0ba1bf5885a6e573722c0bd904586d23b" }
+
+[[package]]
+name    = "trash"
+version = "0.9.2"
+licence = "MIT"
+source  = "https://github.com/ali-rantakari/trash/archive/refs/tags/v0.9.2.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/trash/blobs/sha256:c8ea446c49b05c3be652742ae95a0be1bda3354746add8c2721c337462fe8bdb", sha256 = "c8ea446c49b05c3be652742ae95a0be1bda3354746add8c2721c337462fe8bdb" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/trash/blobs/sha256:c26e06202022f708790f22f4477b65e3337d611c42e9a814ada1526bda03d923", sha256 = "c26e06202022f708790f22f4477b65e3337d611c42e9a814ada1526bda03d923" }
+
+[[package]]
+name    = "curl"
+version = "8.24.0"
+licence = "curl"
+source  = "https://curl.se/download/curl-8.24.0.tar.bz2"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/curl/blobs/sha256:3a70383ebdb6e616d75167c96694c1ed497ce7eba11b811cfeee62360f12f5ab", sha256 = "3a70383ebdb6e616d75167c96694c1ed497ce7eba11b811cfeee62360f12f5ab" }
+
+[[package]]
+name    = "libnghttp2"
+version = "1.72.0"
+licence = "MIT"
+source  = "https://github.com/nghttp2/nghttp2/releases/download/v1.72.0/nghttp2-1.72.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/libnghttp2/blobs/sha256:dfedc443228d046b7874a2f9e66bb3a9ee178fd110226f546fbcac70f777dbd7", sha256 = "dfedc443228d046b7874a2f9e66bb3a9ee178fd110226f546fbcac70f777dbd7" }
+
+[[package]]
+name    = "libssh2"
+version = "1.11.1"
+licence = "BSD-3-Clause"
+source  = "https://libssh2.org/download/libssh2-1.11.1.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/libssh2/blobs/sha256:d51f26fef662c9f562f8d6bee348c9e9fdd2a917cc96bb1b26aa53116b9e7481", sha256 = "d51f26fef662c9f562f8d6bee348c9e9fdd2a917cc96bb1b26aa53116b9e7481" }
+
+[[package]]
+name    = "xcbeautify"
+version = "3.2.1"
+licence = "MIT"
+source  = "https://github.com/cpisciotta/xcbeautify/archive/refs/tags/3.2.1.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/xcbeautify/blobs/sha256:55d10b6b29942408802a3f7c141c8245b310054331c39be16f027f93867ad005", sha256 = "55d10b6b29942408802a3f7c141c8245b310054331c39be16f027f93867ad005" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/xcbeautify/blobs/sha256:da329e9b36ffc742e9dcba04f9bc2d2dcb05e41ecb9d902b5ab016145a46ac2c", sha256 = "da329e9b36ffc742e9dcba04f9bc2d2dcb05e41ecb9d902b5ab016145a46ac2c" }
+
+[[package]]
+name    = "dockutil"
+version = "3.1.3"
+licence = "Apache-2.0"
+source  = "https://github.com/kcrawford/dockutil/archive/refs/tags/3.1.3.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/dockutil/blobs/sha256:4f404c2ab7fcf02ede4213e5a5a81c92b27fd55c5e508bdb773a01e1bfe64c56", sha256 = "4f404c2ab7fcf02ede4213e5a5a81c92b27fd55c5e508bdb773a01e1bfe64c56" }
+x86_64  = { url = "https://ghcr.io/v2/homebrew/core/dockutil/blobs/sha256:23624766ad896d382bf343aeb1b1c46d26f117a8928ab06e3cd3ad29437afacf", sha256 = "23624766ad896d382bf343aeb1b1c46d26f117a8928ab06e3cd3ad29437afacf" }
+
+[[package]]
+name    = "ruby"
+version = "4.1.0"
+licence = "Ruby"
+source  = "https://cache.ruby-lang.org/pub/ruby/4.1/ruby-4.1.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/ruby/blobs/sha256:b5f4c81c85d4abdf0e889f3a3cf6b631342744f52e457530cbac222c06d59e3a", sha256 = "b5f4c81c85d4abdf0e889f3a3cf6b631342744f52e457530cbac222c06d59e3a" }
+
+[[package]]
+name    = "libyaml"
+version = "0.2.7"
+licence = "MIT"
+source  = "https://github.com/yaml/libyaml/archive/refs/tags/0.2.7.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/libyaml/blobs/sha256:ccfa9b03cc309ee805fe13767172a1fb1698cbdda862919a883cdf052c60cb48", sha256 = "ccfa9b03cc309ee805fe13767172a1fb1698cbdda862919a883cdf052c60cb48" }
+
+[[package]]
+name    = "git"
+version = "2.98.0"
+licence = "GPL-2.0-only AND GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause AND MIT"
+source  = "https://mirrors.edge.kernel.org/pub/software/scm/git/git-2.98.0.tar.xz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/git/blobs/sha256:ec38d88dcd5033785acda12e1f02c5615adebf77ddda8b7db01ef4bcef399666", sha256 = "ec38d88dcd5033785acda12e1f02c5615adebf77ddda8b7db01ef4bcef399666" }
+
+[[package]]
+name    = "gettext"
+version = "1.0"
+licence = "GPL-3.0-or-later AND LGPL-2.1-or-later"
+source  = "https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz"
+arm64   = { url = "https://ghcr.io/v2/homebrew/core/gettext/blobs/sha256:3af5392939e50a6ef73e42799fc3ead6ef72fe0040c0a45183d04a4008306d6a", sha256 = "3af5392939e50a6ef73e42799fc3ead6ef72fe0040c0a45183d04a4008306d6a" }

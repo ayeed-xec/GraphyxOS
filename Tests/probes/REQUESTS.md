@@ -1077,3 +1077,11 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R460 libsystem/stack-probe: which library holds the stack probe clang calls
+- Needed by: programs built by Apple's clang, whose large frames call it (ADR-1090).
+- Spec: `Docs/spec/real-binaries.md`, "The stack probe".
+- Probe: `Tests/probes/libsystem/stack-probe`
+- Asks: `___chkstk_darwin`, `____chkstk_darwin` and `_thread_chkstk_darwin`: the image that
+  holds each, and the nearest symbol there.
+- State: open
