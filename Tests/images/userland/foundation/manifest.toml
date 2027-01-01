@@ -7,7 +7,7 @@ license = "BSD-2-Clause"
 state   = "working"
 kind    = "executable"
 source_root = "Tests/images/userland"
-sources = ["foundation.m", "foundation-strings.m", "foundation-bridge.m", "foundation-numbers.m", "foundation-values.m", "foundation-errors.m", "foundation-uuid.m", "foundation-decimal.m", "foundation-transform.m", "foundation-f1d.m", "foundation-invocation.m"]
+sources = ["foundation.m", "foundation-strings.m", "foundation-bridge.m", "foundation-numbers.m", "foundation-values.m", "foundation-errors.m", "foundation-uuid.m", "foundation-decimal.m", "foundation-transform.m", "foundation-f1d.m", "foundation-invocation.m", "foundation-bench.m"]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 

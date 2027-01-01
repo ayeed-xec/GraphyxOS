@@ -1066,3 +1066,16 @@ windows they open themselves, take no picture and ask for no permission.
 - State: open. The code retains the target like an argument and holds one reference for
   each argument and the result.
 
+### R242 foundation/hot-paths: what the hot paths of the runtime services cost on macOS
+- Needed by: Foundation F2, the rule that speed claims are measured.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/hot-paths` (`paths.h` is the work, and is also built into
+  the `foundation` image program, which prints the same lines for GRAPHYX)
+- Asks: `hot-path` (nanoseconds for one round of: a post with no observer, with one, with
+  one among 1001; adding and removing an observer; key-value get and set of an object and
+  of a `long`, and a key path; a signature for a type string; an invocation invoked, and
+  made and invoked; a message forwarded to a target, and through `forwardInvocation:`).
+  Run natively on arm64 and as x86_64: `Tests/probes/run.sh foundation/hot-paths`.
+- State: open. No speed of these paths is claimed until a Mac and GRAPHYX have run it on
+  the same hardware.
+

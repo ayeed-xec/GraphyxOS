@@ -413,6 +413,7 @@ int main(void)
         failures += part.failures;
     }
 
+    hot_path_times();
     [pool drain];
 
     return finish("foundation");

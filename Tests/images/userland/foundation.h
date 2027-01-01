@@ -41,6 +41,7 @@ struct tally decimal_checks(void);
 struct tally transform_checks(void);
 struct tally f1d_checks(void);
 struct tally invocation_checks(void);
+void hot_path_times(void);
 
 /* A string class of a program's own, with the two methods that NSString asks for. */
 @interface ProbeString : NSString {
