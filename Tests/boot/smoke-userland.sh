@@ -71,13 +71,20 @@ boot() {
 		"${machine[@]}" \
 		--until 'initproc failed to start'
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
-	grep -aE '^[a-z-]+: .*(FAIL|failed:)|^sh-suite:   stderr:|^dyld' "$out/serial.txt" >&2 || true
+	grep -aE '^[a-z-]+: .*(FAIL|failed:)|^[A-Za-z0-9_.-]+:[0-9]+: failed:|^sh-suite:   stderr:|^dyld' "$out/serial.txt" >&2 || true
 	# tmpfs.kext counts what a volume still holds when it goes.
 	! grep -aE '^tmpfs: .* are left over' "$out/serial.txt" >&2 || fail "$arch: tmpfs lost memory"
 	local prev=0 line want
 	for want in "$@"; do
 		line=$(grep -anE "$want" "$out/serial.txt" | head -n 1 | cut -d: -f1 || true)
 		if [[ -z "$line" || "$line" -le "$prev" ]]; then
+			# What the log has after the last line that was found, up to the end of the
+			# program that should have printed this one: its failed checks, or how it died.
+			local rest end
+			rest=$(tail -n "+$((prev + 1))" "$out/serial.txt")
+			end=$(grep -anE '^init: [a-z0-9-]+ (exited with|was ended by)' <<<"$rest" | head -n 1 | cut -d: -f1 || true)
+			echo "smoke-userland: $arch: the serial log after line $prev:" >&2
+			head -n "${end:-400}" <<<"$rest" | head -n 400 >&2 || true
 			fail "$arch: the serial log lacks (or has out of order): $want"
 		fi
 		prev=$line

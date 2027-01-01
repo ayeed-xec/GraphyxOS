@@ -92,6 +92,10 @@
 
 int main(void)
 {
+    /* Each line is written when it ends: a failed check is in the log even if the program
+       dies after it. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
     NSString *text = [NSString stringWithFormat:@"%@-%d-%.1f", @"value", 42, 2.5];
@@ -408,7 +412,17 @@ int main(void)
         error_checks,        uuid_checks,          decimal_checks,   transform_checks,
         f1d_checks,          invocation_checks,    signature_checks, undo_checks,
         notification_checks, kvc_checks,           kvc_arc_checks};
+    static const char *const names[] = {"string",       "string-bridge", "number",    "value",
+                                        "error",        "uuid",          "decimal",   "transform",
+                                        "f1d",          "invocation",    "signature", "undo",
+                                        "notification", "kvc",           "kvc-arc"};
+    _Static_assert(sizeof(names) / sizeof(names[0]) == sizeof(parts) / sizeof(parts[0]),
+                   "a name for each part");
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        /* Said before the part runs and written at once, so that the log names the part a
+           crash or a hang is in. */
+        printf("foundation: part %s\n", names[i]);
+        fflush(stdout);
         struct tally const part = parts[i]();
 
         checks += part.checks;
