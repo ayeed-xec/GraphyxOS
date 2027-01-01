@@ -6,6 +6,9 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
+#include <mach/mach_host.h>
+#include <mach_debug/mach_debug.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
@@ -512,7 +515,126 @@ static void crowds(void)
     CHECK(rmdir("left") == 0 && rmdir("right") == 0 && count(".") == 2);
 }
 
+/*
+ * What mach_memory_info says of a counter, and the counter of the kernel's own address space.
+ * <mach/vm_statistics.h> of xnu has them for the kernel and for Apple's zprint only.
+ */
+#ifndef VM_KERN_SITE_COUNTER
+#define VM_KERN_SITE_TYPE 0x000000FF
+#define VM_KERN_SITE_COUNTER 0x00000003
+#define VM_KERN_COUNT_MAP_KERNEL 6
+#endif
+
+/* What the kernel's own address space has in use, or -1. */
+static int64_t kernel_map_in_use(void)
+{
+    mach_zone_name_array_t names = NULL;
+    mach_zone_info_array_t zones = NULL;
+    mach_memory_info_array_t memory = NULL;
+    mach_msg_type_number_t name_count = 0;
+    mach_msg_type_number_t zone_count = 0;
+    mach_msg_type_number_t memory_count = 0;
+    int64_t in_use = -1;
+
+    if (mach_memory_info(mach_host_self(), &names, &name_count, &zones, &zone_count, &memory,
+                         &memory_count) != KERN_SUCCESS)
+        return -1;
+    for (mach_msg_type_number_t i = 0; i < memory_count; i++) {
+        if ((memory[i].flags & VM_KERN_SITE_TYPE) == VM_KERN_SITE_COUNTER &&
+            memory[i].site == VM_KERN_COUNT_MAP_KERNEL)
+            in_use = (int64_t)(memory[i].size - memory[i].free);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)names, name_count * sizeof(*names));
+    vm_deallocate(mach_task_self(), (vm_address_t)zones, zone_count * sizeof(*zones));
+    vm_deallocate(mach_task_self(), (vm_address_t)memory, memory_count * sizeof(*memory));
+    return in_use;
+}
+
+/*
+ * A file of many pages far apart, all of them out of the page cache. The volume is charged for
+ * what that takes of the kernel, and the kernel's own address space has none of it.
+ */
+static void sparse(void)
+{
+    enum { pages = 1024, apart = 64, cost = 1024 };
+    const size_t unit = (size_t)getpagesize();
+    const size_t step = apart * unit;
+    const size_t size = pages * step;
+    struct statfs before;
+    struct statfs after;
+    int64_t had;
+    int64_t has;
+    uint64_t taken;
+    char *map;
+    int bad = 0;
+    int fd;
+
+    fd = open("sparse", O_CREAT | O_RDWR, 0644);
+    CHECK(ftruncate(fd, (off_t)size) == 0 && statfs(".", &before) == 0);
+    map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(map != MAP_FAILED);
+    had = kernel_map_in_use();
+    for (size_t i = 0; i < pages; i++)
+        map[i * step] = (char)(i % 127 + 1);
+    CHECK(msync(map, size, MS_SYNC | MS_INVALIDATE) == 0);
+    has = kernel_map_in_use();
+    CHECK(had > 0 && has > 0 && has - had < (int64_t)(size / 8));
+    CHECK(statfs(".", &after) == 0);
+    taken = (before.f_bfree - after.f_bfree) * unit;
+    CHECK(taken >= pages * unit && taken <= pages * (unit + cost) + unit);
+    for (size_t i = 0; i < pages; i++)
+        bad += map[i * step] != (char)(i % 127 + 1) || map[i * step + unit - 1] != 0;
+    CHECK(bad == 0);
+    printf("tmpfs: %d pages far apart took %lld KiB of the kernel's address space\n", (int)pages,
+           (long long)((has - had) / 1024));
+    CHECK(munmap(map, size) == 0 && close(fd) == 0 && unlink("sparse") == 0);
+}
+
 /* ---- A small volume, with an end ---- */
+
+/*
+ * A file with a hole larger than the volume, read through one map and then written through
+ * another. Every page the page cache has of it is charged, so the writer comes to the end of the
+ * space and is told with a signal: no page gets into the volume for nothing.
+ */
+static int holes_through_maps(void)
+{
+    const size_t size = 2 << 20;
+    const size_t unit = (size_t)getpagesize();
+    int held = open("lent", O_CREAT | O_RDWR, 0644);
+    int ok = held >= 0 && ftruncate(held, (off_t)size) == 0;
+
+    fflush(stdout);
+    for (int turn = 0; turn < 2 && ok; turn++) {
+        int status = 0;
+        const pid_t child = fork();
+
+        if (child == 0) {
+            const int fd = open("lent", turn == 0 ? O_RDONLY : O_RDWR);
+            char *map =
+                mmap(NULL, size, turn == 0 ? PROT_READ : PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            int sum = 0;
+
+            if (map == MAP_FAILED)
+                _exit(1);
+            for (size_t i = 0; i < size; i += unit) {
+                if (turn == 0)
+                    sum += map[i];
+                else
+                    map[i] = 1;
+            }
+            if (turn == 0)
+                _exit(sum == 0 ? 0 : 3);
+            _exit(msync(map, size, MS_SYNC) == 0 ? 2 : 3);
+        }
+        ok = waitpid(child, &status, 0) == child;
+        if (WIFSIGNALED(status))
+            ok = ok && WTERMSIG(status) == SIGBUS;
+        else
+            ok = ok && turn == 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    }
+    return close(held) == 0 && unlink("lent") == 0 && ok;
+}
 
 /* How many of a thousand files are still there a while after they lost their name and then
  * their last user, which is a map (ADR-276). */
@@ -597,6 +719,15 @@ static void limits(void)
      * process, for the crash report, and until then the map holds the file and its space.
      * The node goes after the blocks, and is too small to show in their number.
      */
+    for (int i = 0; i < 10000; i++) {
+        if (statfs(".", &after) != 0 ||
+            (after.f_bfree == before.f_bfree && after.f_ffree == before.f_ffree))
+            break;
+        usleep(1000);
+    }
+    CHECK(after.f_bfree == before.f_bfree && after.f_ffree == before.f_ffree);
+
+    CHECK(holes_through_maps());
     for (int i = 0; i < 10000; i++) {
         if (statfs(".", &after) != 0 ||
             (after.f_bfree == before.f_bfree && after.f_ffree == before.f_ffree))
@@ -755,6 +886,7 @@ static void speed(void)
     char *other = malloc(size);
     double t[7];
     char name[32];
+    char *map;
     int fd;
 
     CHECK(memory != NULL && other != NULL);
@@ -786,6 +918,24 @@ static void speed(void)
     t[6] = now();
     printf("tmpfs: a file made and removed in %.1f us, one of the root opened in %.1f us\n",
            (t[5] - t[4]) * 1e6 / 2000, (t[6] - t[5]) * 1e6 / 2000);
+    /* Through a map, then out of the page cache and back into it. */
+    fd = open("speed", O_CREAT | O_RDWR, 0644);
+    CHECK(ftruncate(fd, (off_t)size) == 0);
+    map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(map != MAP_FAILED);
+    t[0] = now();
+    memcpy(map, memory, size);
+    t[1] = now();
+    CHECK(msync(map, size, MS_SYNC | MS_INVALIDATE) == 0);
+    t[2] = now();
+    memset(other, 0, size);
+    t[3] = now();
+    memcpy(other, map, size);
+    t[4] = now();
+    CHECK(memcmp(memory, other, size) == 0);
+    CHECK(munmap(map, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
+    printf("tmpfs: 32 MiB through a map: write %.1f ms, to the store %.1f ms, back %.1f ms\n",
+           (t[1] - t[0]) * 1e3, (t[2] - t[1]) * 1e3, (t[4] - t[3]) * 1e3);
     free(memory);
     free(other);
 }
@@ -796,14 +946,15 @@ int main(void)
         const char *name;
         void (*run)(void);
     } parts[] = {
-        {"mounting", mounting}, {"files", files},
-        {"names", names},       {"directories", directories},
-        {"links", links},       {"attributes", attributes},
-        {"mappings", mappings}, {"holes", holes},
-        {"programs", programs}, {"crowds", crowds},
-        {"limits", limits},     {"lists", lists},
-        {"reading", reading},   {"recycling", recycling},
-        {"pressure", pressure}, {"speed", speed},
+        {"mounting", mounting},   {"files", files},
+        {"names", names},         {"directories", directories},
+        {"links", links},         {"attributes", attributes},
+        {"mappings", mappings},   {"holes", holes},
+        {"sparse", sparse},       {"programs", programs},
+        {"crowds", crowds},       {"limits", limits},
+        {"lists", lists},         {"reading", reading},
+        {"recycling", recycling}, {"pressure", pressure},
+        {"speed", speed},
     };
 
     umask(022);
