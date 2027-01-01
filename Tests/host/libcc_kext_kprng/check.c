@@ -390,6 +390,62 @@ static uint64_t *master_counter(void)
     return &((struct kprng_prefix *)(void *)ctx)->master.reseed_counter;
 }
 
+/* One generator of kprng.c, and where the first of them is. */
+struct kprng_gen_view {
+    struct ccctrdrbg_state drbg;
+    uint64_t epoch;
+    uint32_t lock;
+    uint32_t ready;
+} __attribute__((aligned(64)));
+
+struct kprng_view {
+    struct kprng_prefix prefix;
+    cckprng_getentropy_fn getentropy;
+    void *getentropy_arg;
+    uint64_t epoch;
+    uint64_t pending_samples;
+    uint32_t health_failures;
+    uint32_t lock;
+    uint32_t ready;
+    unsigned ngens;
+    struct kprng_gen_view gens[];
+};
+
+static void initgen_taken(void)
+{
+    alarm(5);
+    funcs->initgen(ctx, 1);
+    /* The answer "it came back"; SIGALRM is the other one. */
+    __builtin_trap();
+}
+
+/*
+ * A thread that draws from a generator may lose its CPU with the generator
+ * claimed. The thread that took the CPU must not wait for it in initgen.
+ */
+static void test_initgen_taken(void)
+{
+    struct kprng_gen_view *gens = ((struct kprng_view *)(void *)ctx)->gens;
+    struct ccctrdrbg_info info;
+    struct ccctrdrbg_state master, gen;
+    unsigned char want[16], got[16];
+
+    boot(4, 0);
+    funcs->initgen(ctx, 0);
+    check(gens[0].ready == 1 && gens[0].lock == 0 && gens[1].ready == 0,
+          "initgen seeds its generator and no other");
+    gens[1].lock = 1;
+    check(traps(initgen_taken), "initgen does not wait for a generator in use");
+    gens[1].lock = 0;
+    funcs->generate(ctx, 1, sizeof(got), got);
+    model_boot(&info, &master);
+    model_gen(&info, &master, &gen, 0);
+    model_gen(&info, &master, &gen, 1);
+    ccctrdrbg_generate(&info, &gen, sizeof(want), want, 0, NULL);
+    check(memcmp(want, got, sizeof(got)) == 0,
+          "a generator initgen left is seeded when it is used");
+}
+
 static void unhealthy(void)
 {
     boot(8, -1);
@@ -496,6 +552,38 @@ static int finishes(void (*fn)(void))
 static void test_source_unheld(void)
 {
     check(finishes(drawing_source), "the entropy source is called with no generator held");
+}
+
+static void draw_with_three_taken(void)
+{
+    unsigned char b[8192];
+
+    funcs->generate(ctx, 0, sizeof(b), b);
+}
+
+/*
+ * Generators whose holders are elsewhere are passed over, for every piece of a
+ * request: the one that is free serves all of it and is free again afterwards.
+ */
+static void test_others_taken(void)
+{
+    struct kprng_gen_view *gens = ((struct kprng_view *)(void *)ctx)->gens;
+    struct ccctrdrbg_info info;
+    struct ccctrdrbg_state master, gen;
+    unsigned char want[8192], got[8192];
+
+    boot(4, 0);
+    gens[0].lock = gens[1].lock = gens[2].lock = 1;
+    check(finishes(draw_with_three_taken), "a request finds the one generator that is free");
+    funcs->generate(ctx, 0, sizeof(got), got);
+    check(gens[3].lock == 0 && gens[3].ready == 1 && gens[0].ready == 0 && gens[0].lock == 1,
+          "the free generator is let go, and the taken ones are left alone");
+    gens[0].lock = gens[1].lock = gens[2].lock = 0;
+    model_boot(&info, &master);
+    model_gen(&info, &master, &gen, 3);
+    ccctrdrbg_generate(&info, &gen, 4096, want, 0, NULL);
+    ccctrdrbg_generate(&info, &gen, 4096, want + 4096, 0, NULL);
+    check(memcmp(want, got, sizeof(got)) == 0, "and gives both pieces of the request");
 }
 
 #define THREADS 8
@@ -619,9 +707,11 @@ int main(void)
     test_wrap();
     test_large();
     test_threads();
+    test_initgen_taken();
     test_health();
     test_master_renew();
     test_source_unheld();
+    test_others_taken();
     test_bad_lengths();
 
     printf("libcc_kext_kprng: %d passed, %d failed\n", passed, failed);

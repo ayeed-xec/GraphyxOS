@@ -86,10 +86,17 @@ struct commit {
     uint64_t presented_at;
 };
 
+// Who has connections. It is forgotten with the last one.
+struct user {
+    uint32_t number; // the table's key
+    uint32_t connections;
+};
+
 // A program is a process. It is remembered after its last connection for the count of the
 // windows it made, or a new connection would be a way around the limit (ADR-591).
 struct program {
-    uint32_t pid; // the table's key
+    uint32_t version; // of its pid, the table's key
+    uint32_t pid;
     uint32_t connections;
     uint32_t windows;
     uint32_t created;
@@ -120,6 +127,7 @@ struct client {
     struct ws_link flush_link; // in the server's `to_flush` while `to_flush`
     bool to_flush;
     struct program *program;
+    struct user *user;
     bool greeted; // had its WELCOME
     bool refused; // had a REPLY to its HELLO instead
     bool full;    // `send` had no room; ws_server_writable comes
@@ -147,6 +155,7 @@ struct ws_server {
     struct ws_router *router;
     struct ws_table clients;
     struct ws_table programs;
+    struct ws_table users;
     size_t programs_gone; // those without a connection
     ws_client_id last_client;
     size_t commits_waiting;  // in all clients' `commits`
@@ -682,20 +691,26 @@ static void commits_move(struct ws_server *s, uint64_t now)
 
 // ---- connections ----
 
-static struct program *program_join(struct ws_server *s, uint32_t pid)
+static struct program *program_join(struct ws_server *s, struct ws_program_id id)
 {
-    struct program *program = ws_table_find(&s->programs, pid);
+    struct program *program = ws_table_find(&s->programs, id.version);
     if (program == NULL) {
         if (!ws_table_reserve(&s->programs, 1))
             return NULL;
         program = calloc(1, sizeof *program);
         if (program == NULL)
             return NULL;
-        program->pid = pid;
+        program->version = id.version;
+        program->pid = id.pid;
         ws_table_add(&s->programs, program);
     }
     else if (program->connections == 0) {
         s->programs_gone--;
+        // The kernel's versions start again after 2^32 processes: then it is another one.
+        if (program->pid != id.pid) {
+            program->pid = id.pid;
+            program->created = 0;
+        }
     }
     program->connections++;
     return program;
@@ -728,6 +743,30 @@ static void program_leave(struct ws_server *s, struct program *program)
     program_forget(s, least);
 }
 
+static struct user *user_join(struct ws_server *s, uint32_t number)
+{
+    struct user *user = ws_table_find(&s->users, number);
+    if (user == NULL) {
+        if (!ws_table_reserve(&s->users, 1))
+            return NULL;
+        user = calloc(1, sizeof *user);
+        if (user == NULL)
+            return NULL;
+        user->number = number;
+        ws_table_add(&s->users, user);
+    }
+    user->connections++;
+    return user;
+}
+
+static void user_leave(struct ws_server *s, struct user *user)
+{
+    if (--user->connections > 0)
+        return;
+    ws_table_remove(&s->users, user);
+    free(user);
+}
+
 static void window_destroy(struct ws_server *s, struct client *c, struct window *window)
 {
     if (window->visibility.waiting)
@@ -756,26 +795,38 @@ static void client_free(struct ws_server *s, struct client *c)
     free(c->windows.items);
     free(c->surfaces.items);
     program_leave(s, c->program);
+    user_leave(s, c->user);
     ws_table_remove(&s->clients, c);
     free(c);
 }
 
-enum ws_status ws_server_connect(struct ws_server *server, uint32_t pid, ws_client_id *out)
+enum ws_status ws_server_connect(struct ws_server *server, struct ws_program_id program,
+                                 ws_client_id *out)
 {
     if (server->composing)
         return WS_ERR_INVALID;
     if (server->clients.count >= WS_SERVER_CONNECTIONS_MAX)
         return WS_ERR_LIMIT;
-    const struct program *known = ws_table_find(&server->programs, pid);
-    if (known != NULL && known->connections >= WS_SERVER_PROGRAM_CONNECTIONS_MAX)
+    const struct user *user = ws_table_find(&server->users, program.user);
+    if (user != NULL && user->connections >= WS_SERVER_USER_CONNECTIONS_MAX)
         return WS_ERR_LIMIT;
+    const struct program *known = ws_table_find(&server->programs, program.version);
+    if (known != NULL && known->connections > 0 &&
+        (known->pid != program.pid || known->connections >= WS_SERVER_PROGRAM_CONNECTIONS_MAX))
+        return WS_ERR_LIMIT; // two processes at one time never have the same version
     if (!ws_table_reserve(&server->clients, 1))
         return WS_ERR_NO_MEMORY;
     struct client *c = calloc(1, sizeof *c);
     if (c == NULL)
         return WS_ERR_NO_MEMORY;
-    c->program = program_join(server, pid);
+    c->user = user_join(server, program.user);
+    if (c->user == NULL) {
+        free(c);
+        return WS_ERR_NO_MEMORY;
+    }
+    c->program = program_join(server, program);
     if (c->program == NULL) {
+        user_leave(server, c->user);
         free(c);
         return WS_ERR_NO_MEMORY;
     }
@@ -828,19 +879,21 @@ static size_t put_number(uint8_t *bytes, size_t at, uint32_t number)
 static void seal_connection(const struct ws_server *s, const struct client *c,
                             uint8_t out[WS_WIRE_TOKEN_SIZE])
 {
-    uint8_t bytes[13] = {SEAL_CONNECTION};
+    uint8_t bytes[17] = {SEAL_CONNECTION};
     size_t length = put_number(bytes, 1, s->config.epoch);
     length = put_number(bytes, length, c->id);
     length = put_number(bytes, length, c->program->pid);
+    length = put_number(bytes, length, c->program->version);
     s->config.seal(s->host.context, bytes, length, out);
 }
 
 static void seal_window(const struct ws_server *s, const struct client *c, ws_window_id window,
                         uint8_t out[WS_WIRE_TOKEN_SIZE])
 {
-    uint8_t bytes[9] = {SEAL_WINDOW};
+    uint8_t bytes[13] = {SEAL_WINDOW};
     size_t length = put_number(bytes, 1, window);
     length = put_number(bytes, length, c->program->pid);
+    length = put_number(bytes, length, c->program->version);
     s->config.seal(s->host.context, bytes, length, out);
 }
 
@@ -1770,6 +1823,7 @@ void ws_server_destroy(struct ws_server *server)
         free(server->programs.items[i]);
     free(server->clients.items);
     free(server->programs.items);
+    free(server->users.items);
     if (server->screens != NULL)
         screens_free(server->screens, WS_DISPLAYS_MAX);
     ws_region_free(&server->damage);

@@ -21,6 +21,7 @@ struct workload {
     uint64_t time;
     uint32_t cache;
     int aligned;    /* contents are never written over in place, which a power cut would show */
+    int tails;      /* the library leaves what is behind the ends of files to the workload */
     int open_modes; /* everybody can read everything, for a look through a mount */
     uint64_t hidden[MODEL_NODES]; /* removed, but kept */
     uint32_t hidden_n;
@@ -58,7 +59,8 @@ static int commit(struct workload *w)
 
 static int work_open(struct workload *w)
 {
-    const struct apfs_open_options options = {.cache_blocks = w->cache, .name = "files (1)"};
+    const struct apfs_open_options options = {
+        .cache_blocks = w->cache, .name = "files (1)", .clears_tails = w->tails = (int)rnd(2)};
     int rc = apfs_container_open(&w->device, &options, &w->c);
 
     if (rc != APFS_ERR_OK)
@@ -351,6 +353,127 @@ static void work_rename(struct workload *w)
         removed(w, gone, keep, left);
 }
 
+/* The run of a file at an offset, up to an end. */
+static struct apfs_extent run_at(struct workload *w, const struct apfs_file_info *info,
+                                 uint64_t offset, uint64_t end)
+{
+    struct apfs_extent x = {0};
+
+    CHECK(apfs_volume_extent(&w->vol, info->private_id, offset, &x) == APFS_ERR_OK);
+    CHECK(offset >= x.offset && offset - x.offset < x.length);
+    if (x.paddr != 0)
+        x.paddr += (offset - x.offset) / BLOCK;
+    x.length -= offset - x.offset;
+    x.offset = offset;
+    if (x.length > end - offset)
+        x.length = end - offset;
+    return x;
+}
+
+/* What a caller with a cache of its own does before a file grows. */
+static void clear_tail(struct workload *w, const struct model_node *n)
+{
+    struct apfs_file_info info;
+    struct apfs_extent x;
+    uint8_t block[BLOCK];
+    const uint32_t from = (uint32_t)(n->size % BLOCK);
+
+    if (from == 0)
+        return;
+    CHECK(apfs_volume_stat(&w->vol, n->ino, &info) == APFS_ERR_OK);
+    if ((info.bsd_flags & 0x20u) != 0)
+        return;
+    x = run_at(w, &info, n->size - from, n->size - from + BLOCK);
+    if (x.paddr == 0)
+        return;
+    CHECK(w->device.read_blocks(w->device.dev, x.paddr, 1, block) == 0);
+    memset(block + from, 0, BLOCK - from);
+    CHECK(w->device.write_blocks(w->device.dev, x.paddr, 1, block) == 0);
+    apfs_volume_forget(&w->vol, x.paddr, 1);
+}
+
+/* Writes as the kernel does: space is set aside first, blocks come later, and the contents do not
+   go through the library. */
+static void work_place(struct workload *w)
+{
+    static uint8_t blocks[DATA_MOST + 2u * BLOCK];
+    const int node = any_node(w->m, 8);
+    struct model_node *n = &w->m->node[node];
+    uint32_t len = rnd(4) == 0 ? rnd(DATA_MOST) + 1u : rnd(9000) + 1u;
+    uint64_t offset = rnd(3) == 0 ? n->size : rnd(3) == 0 ? rnd(1u << 20) : rnd(20000);
+    struct apfs_file_info info;
+    struct apfs_extent x;
+    uint64_t holes = 0;
+    uint64_t first;
+    uint64_t end;
+    uint64_t at;
+    int rc = APFS_ERR_OK;
+
+    if (n->kind != 8)
+        return;
+    if (w->aligned) {
+        len = len / BLOCK * BLOCK + (len < BLOCK ? BLOCK : 0);
+        offset = n->size + (rnd(3) == 0 ? rnd(20) * BLOCK : 0);
+    }
+    CHECK(apfs_volume_stat(&w->vol, n->ino, &info) == APFS_ERR_OK);
+    if ((info.bsd_flags & 0x20u) != 0)
+        return;
+    w->time++;
+    if (offset > n->size) {
+        /* Holes are not in info.allocated, so only the extents tell of blocks behind the end. */
+        first = (n->size + BLOCK - 1u) / BLOCK * BLOCK;
+        clear_tail(w, n);
+        if (run_at(w, &info, first, first + BLOCK).paddr != 0) {
+            REPEAT(w, rc, apfs_volume_truncate(&w->vol, n->ino, offset, w->time));
+            if (!agreed(w, "truncate to write", rc, APFS_ERR_OK))
+                return;
+            model_resize(w->m, node, offset);
+            n->mod_time = n->change_time = w->time;
+        }
+    }
+    first = offset / BLOCK * BLOCK;
+    end = (offset + len + BLOCK - 1u) / BLOCK * BLOCK;
+    for (at = first; at < end; at += x.length) {
+        x = run_at(w, &info, at, end);
+        holes += x.paddr == 0 ? x.length / BLOCK : 0;
+    }
+    rc = apfs_volume_reserve(&w->vol, holes);
+    if (!agreed(w, "reserve", rc, APFS_ERR_OK))
+        return;
+    fill(len);
+    if (offset + len > n->size)
+        model_resize(w->m, node, offset + len);
+    memcpy(n->data + offset, g_data, len);
+    memset(blocks, 0, (size_t)(end - first));
+    memcpy(blocks, n->data + first, (size_t)((end < n->size ? end : n->size) - first));
+    for (at = first; rc == APFS_ERR_OK && at < end; at += x.length) {
+        int reserved;
+        int fresh;
+
+        x = run_at(w, &info, at, end);
+        reserved = x.paddr == 0;
+        REPEAT(w, rc,
+               apfs_volume_allocate(&w->vol, n->ino, at, x.length, offset + len, reserved, &x,
+                                    &fresh));
+        CHECK(rc == APFS_ERR_OK && x.offset == at && (fresh || !reserved));
+        if (rc != APFS_ERR_OK)
+            break;
+        CHECK(w->device.write_blocks(w->device.dev, x.paddr, (uint32_t)(x.length / BLOCK),
+                                     blocks + (at - first)) == 0);
+        apfs_volume_forget(&w->vol, x.paddr, x.length / BLOCK);
+    }
+    {
+        const struct apfs_file_change change = {.set = APFS_SET_MOD_TIME | APFS_SET_CHANGE_TIME |
+                                                       APFS_SET_WRITTEN,
+                                                .mod_time = w->time,
+                                                .change_time = w->time};
+
+        REPEAT(w, rc, apfs_volume_setattr(&w->vol, n->ino, &change));
+        CHECK(rc == APFS_ERR_OK);
+    }
+    n->mod_time = n->change_time = w->time;
+}
+
 static void work_write(struct workload *w)
 {
     const int node = any_node(w->m, 8);
@@ -371,6 +494,8 @@ static void work_write(struct workload *w)
     if (len > DATA_MOST)
         len = DATA_MOST;
     fill(len);
+    if (w->tails && offset > n->size)
+        clear_tail(w, n);
     for (;;) {
         size_t done = 0;
 
@@ -419,6 +544,8 @@ static void work_truncate(struct workload *w)
     if (w->aligned)
         size = size / BLOCK * BLOCK;
     w->time++;
+    if (w->tails && size > n->size)
+        clear_tail(w, n);
     REPEAT(w, rc, apfs_volume_truncate(&w->vol, n->ino, size, w->time));
     CHECK(rc != APFS_ERR_NOSPACE || size > n->size);
     if (agreed(w, "truncate", rc, APFS_ERR_OK)) {
@@ -486,7 +613,7 @@ static void work_setattr(struct workload *w)
     if ((c.set & APFS_SET_GROUP) != 0)
         n->group = c.group;
     if ((c.set & APFS_SET_FLAGS) != 0)
-        n->flags = c.bsd_flags & ~0x20u;
+        model_set_flags(w->m, node, c.bsd_flags & ~0x20u);
     if ((c.set & APFS_SET_CREATE_TIME) != 0)
         n->create_time = c.create_time;
     if ((c.set & APFS_SET_MOD_TIME) != 0)
@@ -516,6 +643,10 @@ static void work_xattr(struct workload *w)
         return;
     }
     fill(len);
+    if (which == 4 && len == 32 && rnd(3) == 0) {
+        memset(g_data, 0, len); /* only that nobody is to see it */
+        g_data[8] = 0x40;
+    }
     REPEAT(w, rc,
            apfs_volume_setxattr(&w->vol, w->m->node[node].ino, name, strlen(name), g_data, len,
                                 flags, w->time));
@@ -570,11 +701,11 @@ static void work_reap(struct workload *w)
 static void work(struct workload *w)
 {
     static void (*const all[])(struct workload *) = {
-        work_make,    work_make,     work_make,     work_link,  work_remove,
-        work_remove,  work_rename,   work_write,    work_write, work_write,
-        work_write,   work_truncate, work_truncate, work_punch, work_preallocate,
-        work_setattr, work_xattr,    work_xattr,    work_fork,  work_reap};
-    uint32_t which = rnd(20);
+        work_make,     work_make,  work_make,        work_link,    work_remove, work_remove,
+        work_rename,   work_write, work_write,       work_write,   work_write,  work_truncate,
+        work_truncate, work_punch, work_preallocate, work_setattr, work_xattr,  work_xattr,
+        work_fork,     work_reap,  work_place,       work_place,   work_place};
+    uint32_t which = rnd(23);
 
     if (w->m->names > 300u || w->hidden_n > 100u) /* it does not grow for ever */
         which = rnd(2) == 0 ? 4 : 19;

@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a descriptor of 28 bytes made the driver store a button in a list that it had not made. A
+#      driver that starts now sends the state of the lamps once for each report and not for each
+#      lamp, asks for the state of a keyboard and for a report rate once, and gives back what a
+#      descriptor names twice.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -523,6 +523,11 @@
+ {
+     super::setOptions(0, kImmutable);
+     
++    if ( _calibration )
++    {
++        IOFreeType(_calibration, IOHIDElementPrivateCalibrationData);
++    }
++
+     if ( _childArray )
+     {
+         _childArray->release();
+--- a/IOHIDFamily/IOHIDEventDriver.cpp
++++ b/IOHIDFamily/IOHIDEventDriver.cpp
+@@ -695,9 +695,9 @@
+             
+             if (_relative.elements && _relative.elements->getCount()) {
+                 _relative.elements->setObject(element);
+-            } else if ( _gameController.capable ) {
++            } else if ( _gameController.capable && _gameController.elements ) {
+                 _gameController.elements->setObject(element);
+-            } else if ( _multiAxis.capable ) {
++            } else if ( _multiAxis.capable && _multiAxis.elements ) {
+                 _multiAxis.elements->setObject(element);
+             } else if ( _digitizer.transducers && _digitizer.transducers->getCount() ) {
+                 DigitizerTransducer * transducer = OSDynamicCast(DigitizerTransducer, _digitizer.transducers->getObject(0));
+@@ -847,11 +847,18 @@
+ //====================================================================================================
+ void IOHIDEventDriver::processLEDElements()
+ {
++    // Every value is still 0, and to set one sends the whole report that it is in.
++    bool sent[2][UINT8_MAX + 1] = {};
++
+     __Require(_led.elements, exit);
+ 
+     for (int index = 0; index < _led.elements->getCount(); ++index) {
+         IOHIDElement *element = (IOHIDElement *)_led.elements->getObject(index);
+-        element->setValue(0, kIOHIDValueOptionsUpdateElementValues);
++        bool &done = sent[element->getType() == kIOHIDElementTypeFeature][element->getReportID() & UINT8_MAX];
++        if (!done) {
++            done = true;
++            element->setValue(0, kIOHIDValueOptionsUpdateElementValues);
++        }
+     }
+ 
+ exit:
+@@ -966,6 +973,7 @@
+     UInt32 index, count;
+     UInt8 buttonState = 0;
+     UInt8 dPadState   = 0;
++    bool  ledSet      = false;
+     
+     __Require(_gameController.elements, exit);
+     
+@@ -986,7 +994,8 @@
+ 
+         switch (usagePage) {
+             case kHIDPage_LEDs:
+-                if (usage == kHIDUsage_MFiGameController_LED0) {
++                if (usage == kHIDUsage_MFiGameController_LED0 && !ledSet) {
++                    ledSet = true;
+                     element->setValue(1, kIOHIDValueOptionsUpdateElementValues);
+                 }
+                 continue;
+@@ -1986,8 +1995,7 @@
+         _digitizer.surfaceSwitch = element;
+     }
+     
+-    if (element->getUsagePage() == kHIDPage_Digitizer && element->getUsage() == kHIDUsage_Dig_ReportRate) {
+-        OSSafeReleaseNULL(_digitizer.reportRate);
++    if (element->getUsagePage() == kHIDPage_Digitizer && element->getUsage() == kHIDUsage_Dig_ReportRate && !_digitizer.reportRate) {
+         element->retain();
+         _digitizer.reportRate = element;
+         // reports per second
+@@ -2003,8 +2011,9 @@
+     switch ( parent->getUsage() ) {
+         case kHIDUsage_Dig_DeviceSettings:
+             if  ( element->getUsagePage() == kHIDPage_Digitizer && element->getUsage() == kHIDUsage_Dig_DeviceMode ) {
++                element->retain();
++                OSSafeReleaseNULL(_digitizer.deviceModeElement);
+                 _digitizer.deviceModeElement = element;
+-                _digitizer.deviceModeElement->retain();
+                 result = true;
+             }
+             goto exit;
+@@ -2367,7 +2376,7 @@
+                 // we require this report to be a feature report so that the current
+                 // state can be polled if necessary
+ 
+-                if (element->getType() == kIOHIDElementTypeFeature) {
++                if (element->getType() == kIOHIDElementTypeFeature && !_keyboard.keyboardPower) {
+                     _keyboard.keyboardPower = element;
+                     _keyboard.keyboardPower->retain();
+                     

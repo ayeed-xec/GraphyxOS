@@ -101,7 +101,12 @@ static uint64_t kprng_mask(void)
 {
     uint64_t state;
 
-    __asm__ __volatile__("mrs %0, daif; msr daifset, #3" : "=r"(state) : : "memory");
+    /* Two lines: for Mach-O the arm64 assembler takes ';' for a comment. */
+    __asm__ __volatile__("mrs %0, daif\n"
+                         "msr daifset, #3"
+                         : "=r"(state)
+                         :
+                         : "memory");
     return state;
 }
 
@@ -350,11 +355,18 @@ static void kprng_initgen(struct cckprng_ctx *ctx, unsigned gen_idx)
     if (kprng_master_worn(ctx)) {
         kprng_master_renew(ctx);
     }
-    state = kprng_lock(&gen->lock);
-    if (gen->ready == 0) {
-        kprng_gen_seed(ctx, gen);
+    /* One in use is not waited for: kprng_generate() seeds it before it gives
+       any output. */
+    state = kprng_mask();
+    if (kprng_trylock(&gen->lock)) {
+        if (gen->ready == 0) {
+            kprng_gen_seed(ctx, gen);
+        }
+        kprng_unlock(&gen->lock, state);
     }
-    kprng_unlock(&gen->lock, state);
+    else {
+        kprng_unmask(state);
+    }
 }
 
 static void kprng_reseed(struct cckprng_ctx *ctx, size_t entropy_nbytes, const void *entropy)

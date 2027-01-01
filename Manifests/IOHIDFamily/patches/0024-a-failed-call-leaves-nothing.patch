@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an asynchronous read of values that failed kept its buffer, its place among the pending calls
+#      and a reference to the client, whose stop then waited for ever. Any program could do that, up
+#      to 128 KB a call. The last call that fails now also wakes a stop that waits for it.
+--- a/IOHIDFamily/IOHIDLibUserClient.cpp
++++ b/IOHIDFamily/IOHIDLibUserClient.cpp
+@@ -1575,6 +1575,17 @@
+     return kIOReturnBadArgument;
+ }
+ 
++// A call that failed has no completion that would do this.
++void IOHIDLibUserClient::forgetPending(OSObject * call)
++{
++    if (call) {
++        _pending->removeObject(call);
++    }
++    if (_pending->getCount() == 0) {
++        fGate->commandWakeup(&_pending);
++    }
++}
++
+ IOReturn IOHIDLibUserClient::_updateElementValues(IOHIDLibUserClient * target, void * reference __unused, IOExternalMethodArguments * arguments)
+ {
+     IOReturn          ret           = kIOReturnNoMemory;
+@@ -1606,14 +1617,14 @@
+     }
+ 
+     if (arguments->structureOutputDescriptor) {
+-        return target->updateElementValues((const IOHIDElementCookie *)arguments->structureInput, arguments->structureInputSize, arguments->structureOutputDescriptor, arguments->structureOutputDescriptorSize, options, timeout, completion, buff);
++        ret = target->updateElementValues((const IOHIDElementCookie *)arguments->structureInput, arguments->structureInputSize, arguments->structureOutputDescriptor, arguments->structureOutputDescriptorSize, options, timeout, completion, buff);
+     } else {
+-        return target->updateElementValues((const IOHIDElementCookie *)arguments->structureInput, arguments->structureInputSize, arguments->structureOutput, arguments->structureOutputSize, options, timeout, completion, buff);
++        ret = target->updateElementValues((const IOHIDElementCookie *)arguments->structureInput, arguments->structureInputSize, arguments->structureOutput, arguments->structureOutputSize, options, timeout, completion, buff);
+     }
+ 
+ exit:
+     if (ret && arguments->asyncWakePort) {
+-        target->_pending->removeObject(asyncData);
++        target->forgetPending(asyncData);
+         target->release();
+         OSSafeReleaseNULL(buff);
+         OSSafeReleaseNULL(asyncData);
+@@ -1722,7 +1733,7 @@
+ 
+ exit:
+     if (ret && arguments->asyncWakePort) {
+-        target->_pending->removeObject(asyncData);
++        target->forgetPending(asyncData);
+         target->release();
+         OSSafeReleaseNULL(asyncData);
+     }
+@@ -1861,7 +1872,7 @@
+ 
+ exit:
+     if (ret && arguments->asyncWakePort) {
+-        target->_pending->removeObject(asyncData);
++        target->forgetPending(asyncData);
+         target->release();
+         OSSafeReleaseNULL(asyncData);
+     }
+@@ -1965,7 +1976,7 @@
+ 
+ exit:
+     if (ret && arguments->asyncWakePort) {
+-        target->_pending->removeObject(asyncData);
++        target->forgetPending(asyncData);
+         target->release();
+         OSSafeReleaseNULL(asyncData);
+     }
+--- a/IOHIDFamily/IOHIDLibUserClient.h
++++ b/IOHIDFamily/IOHIDLibUserClient.h
+@@ -218,6 +218,8 @@
+     OSSet       *_pending;
+     bool fClientSuspended;
+ 
++    void forgetPending(OSObject * call);
++
+     UInt32 fSetReportCnt;
+     UInt32 fSetReportErrCnt;
+     UInt32 fGetReportCnt;

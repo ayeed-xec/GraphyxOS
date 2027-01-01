@@ -9,11 +9,12 @@
 #      undefined symbols, although the plain symbols are in the kernel.
 #      Private KPI is the set these private companions belong to. IOPCIFamily and
 #      IOStorageFamily need those of IOUserClient, IOMemoryDescriptor and OSObject.
+#      IOHIDFamily subclasses IOBufferMemoryDescriptor and OSAction too.
 # fate: replace with the plain names in IOKit.exports once the export lists
 #       are generated from the kernel symbol table.
 --- a/config/Private.exports
 +++ b/config/Private.exports
-@@ -1462,3 +1462,58 @@
+@@ -1462,3 +1462,66 @@
  
  __Z34IOInterruptDispatchSourceInterruptP8OSObjectPvP9IOServicei
  __ZN18IOMemoryDescriptor9withVNodeEP5vnodeyyj
@@ -29,6 +30,14 @@
 +__ZN18IOMemoryDescriptor13CreateMappingEyyyyyPP11IOMemoryMap
 +__ZN18IOMemoryDescriptor3MapEyyyyPyS0_
 +__ZN18IOMemoryDescriptor9GetLengthEPy
++__ZN24IOBufferMemoryDescriptor15GetAddressRangeEP16IOAddressSegment
++__ZN24IOBufferMemoryDescriptor9SetLengthEy
++__ZN8OSAction12Aborted_ImplEv
++__ZN8OSAction4WaitEP17OSActionWaitTokenyy
++__ZN8OSAction6CancelEU13block_pointerFvvE
++__ZN8OSAction7AbortedEv
++__ZN8OSAction7EndWaitEP17OSActionWaitToken
++__ZN8OSAction8WillWaitEPP17OSActionWaitToken
 +__ZN8OSObject16SetDispatchQueueEPKcP15IODispatchQueue
 +__ZN8OSObject17CopyDispatchQueueEPKcPP15IODispatchQueue
 +__ZN9IOService10AdjustBusyEi
