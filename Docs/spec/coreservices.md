@@ -270,6 +270,7 @@ the default.
 6. `LSSetDefaultHandlerForURLScheme` and `LSSetDefaultRoleHandlerForContentType` count as the user's choice: `duti`
    is a program for exactly that. The exceptions are `http` and `https`: until the desktop can ask the
    user, a call that would replace an existing web browser fails.
+   `lsd` logs each change with the program that made it, so that the user can find out.
 
 Rules 2 to 6 are ours. Whether macOS orders candidates in the same way is not known, and R485 shows
 only the result for system applications.
@@ -390,9 +391,29 @@ Targets, **not measurements**. R481 gives the Mac's values for the first two, an
 
 ## Riskiest assumptions, first to be tried
 
-1. That `/dev/fsevents` in our kernel delivers events, and accepts our signed entitlement. A small
-   program in the userland image shows it, before anything of C1 is written.
+1. Tried, and it holds: `/dev/fsevents` in our kernel delivers events and accepts our signed
+   entitlement (below). The test that stays in the tree comes with C1.
 2. That launchd runs an application as a submitted job of `gui/<uid>`. To be tried before C6.
+
+What a static program saw as process 1, and a second one signed with
+`com.apple.private.vfs.fsevents-watcher`, in QEMU on x86_64 (1 and 2 processors) and arm64 (1). The
+kernel was the one CI built from main at `5cdb5846`, with the test key of its trust cache replaced:
+
+- Each change on two APFS volumes came once, in order, with the path from `/`, the inode, the device,
+  the mode, the owner and the pid: new file, write, `utimes`, `chmod`, `chown`, extended attribute set
+  and removed, rename (also over a file, and of a directory), link, symbolic link, unlink, mkdir, rmdir.
+- `chmod` is reported as `FSE_CHOWN`, like `chown`; `FSE_STAT_CHANGED` is for the other attributes. A
+  link also reports `FSE_STAT_CHANGED` for its directory.
+- `select` and `kevent` wake the reader, so a dispatch source can wait for it.
+- A queue of 64 places and 200 new files without a read: the program with the entitlement kept the
+  first 63, the other only the last 4. Both are told `FSE_EVENTS_DROPPED` *before* the events that
+  were kept, even when the lost ones are later. So `fseventsd` cannot know from its place what is
+  missing. Both got new events again after reading.
+- Only the program with the entitlement got the file in `.Spotlight-V100`. A ninth watcher gets `ENOSPC`;
+  `open` as user 501 gets `EPERM`.
+
+Not tried: tmpfs, `clonefile` (our APFS answers `ENOTSUP`), exchange, unmounting, arm64 with more
+processors, and how many events a second it delivers.
 
 ## Decisions for the owner
 
