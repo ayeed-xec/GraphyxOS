@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Sourced by the suites that must compile Kernel/libcc_kext as it is shipped
+# (ADR-762): the bench and the constant-time suite. It reads shipped-flags.txt,
+# the recorded copy of what `forge flags` prints, and compiles the library's
+# units with it. Tests/toolchain/shipped-flags asks each suite for its commands
+# (--print-commands) and fails when one differs from forge.
+#
+#   BENCH_SHIPPED_FLAGS   another record, for the test's plant
+#   BENCH_ARCH            another architecture than the host's, for printing
+#
+# shipped_load <lane>: lane "user" is libcorecrypto, the library of every
+# program; "kernel" is libcc_kext, whose flags keep the compiler off the vector
+# registers. Returns 77 when nothing is shipped for the architecture, or when
+# the kernel lane is asked of a compiler that lacks its flags (gcc).
+# shipped_commands <common flags...>: one line a unit, its path and flags.
+# shipped_compile <objects dir> <common flags...>: every unit to an object.
+
+shipped_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
+shipped_library=$shipped_root/Kernel/libcc_kext
+shipped_record=${BENCH_SHIPPED_FLAGS:-$shipped_root/Tests/host/libcc_kext_bench/shipped-flags.txt}
+shipped_default=
+declare -A shipped_own=()
+shipped_units=()
+
+shipped_load() {
+	local lane=$1 component target row_component row_target row_file row_flags line
+	case $lane in
+	user) component=libcorecrypto ;;
+	kernel) component=libcc_kext ;;
+	*)
+		echo "error: the lane is user or kernel, not $lane" >&2
+		return 2
+		;;
+	esac
+	case ${BENCH_ARCH:-$(uname -m)} in
+	x86_64 | amd64) target=x86_64-graphyx ;;
+	arm64 | aarch64) target=arm64-graphyx ;;
+	*)
+		echo "SKIP: the library is not shipped for $(uname -m)"
+		return 77
+		;;
+	esac
+	shipped_default=
+	shipped_own=()
+	while read -r row_component row_target row_file row_flags; do
+		[ "$row_component $row_target" = "$component $target" ] || continue
+		if [ "$row_file" = "*" ]; then
+			shipped_default=$row_flags
+		else
+			shipped_own[$row_file]=$row_flags
+		fi
+	done <"$shipped_record"
+	if [ -z "$shipped_default" ]; then
+		echo "error: $shipped_record has no line for $component on $target" >&2
+		return 1
+	fi
+	shipped_units=()
+	while IFS= read -r line; do shipped_units+=("$line"); done < <(find "$shipped_library/src" -name '*.c' | sort)
+}
+
+# Whether this compiler can build the lane at all.
+shipped_lane_builds() {
+	[ "$1" = user ] || clang --version | grep -q clang
+}
+
+shipped_commands() {
+	local unit name
+	for unit in "${shipped_units[@]}"; do
+		name=${unit#"$shipped_library/"}
+		echo "$name $* ${shipped_own[$name]:-$shipped_default}"
+	done
+}
+
+shipped_compile() {
+	local objects=$1 unit name jobs running=0 failed=0
+	shift
+	mkdir -p "$objects"
+	jobs=$(getconf _NPROCESSORS_ONLN)
+	for unit in "${shipped_units[@]}"; do
+		name=${unit#"$shipped_library/"}
+		# shellcheck disable=SC2086 # the recorded flags are words
+		clang "$@" ${shipped_own[$name]:-$shipped_default} -c -o "$objects/${name//\//_}.o" "$unit" &
+		running=$((running + 1))
+		if [ "$running" -ge "$jobs" ]; then
+			wait -n || failed=1
+			running=$((running - 1))
+		fi
+	done
+	while [ "$running" -gt 0 ]; do
+		wait -n || failed=1
+		running=$((running - 1))
+	done
+	return "$failed"
+}

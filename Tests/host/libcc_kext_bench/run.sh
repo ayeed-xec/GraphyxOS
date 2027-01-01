@@ -20,6 +20,9 @@
 #           compiler off the vector registers, with the vector code off as it is
 #           in the kernel (ADR-680). clang only: gcc lacks one of the flags.
 #
+# shipped-flags.sh reads the file and compiles the units, for this suite and for
+# Tests/host/libcc_kext_ct.
+#
 # What still differs from the shipped library: the compiler is the host's, the
 # objects are the host's format, and the macros that choose the platform's side
 # of a file (KERNEL, CC_USERSPACE) are not set, since that side needs its system.
@@ -38,40 +41,16 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 here=$root/Tests/host/libcc_kext_bench
 library="$root/Kernel/libcc_kext"
-record=${BENCH_SHIPPED_FLAGS:-$here/shipped-flags.txt}
+# shellcheck source=Tests/host/libcc_kext_bench/shipped-flags.sh
+. "$here/shipped-flags.sh"
 
 lane=${BENCH_LANE:-user}
-case $lane in
-user) component=libcorecrypto ;;
-kernel) component=libcc_kext ;;
-*)
-	echo "libcc_kext_bench: BENCH_LANE is user or kernel, not $lane" >&2
-	exit 2
-	;;
-esac
-case ${BENCH_ARCH:-$(uname -m)} in
-x86_64 | amd64) target=x86_64-graphyx ;;
-arm64 | aarch64) target=arm64-graphyx ;;
-*)
-	echo "libcc_kext_bench: SKIP: the library is not shipped for $(uname -m)"
-	exit 77
-	;;
-esac
-
-# The flags of a unit: the line of the record that names it, or the `*` line.
-declare -A own_flags=()
-shipped=
-while read -r row_component row_target row_file row_flags; do
-	[ "$row_component $row_target" = "$component $target" ] || continue
-	if [ "$row_file" = "*" ]; then shipped=$row_flags; else own_flags[$row_file]=$row_flags; fi
-done <"$record"
-if [ -z "$shipped" ]; then
-	echo "error: $record has no line for $component on $target" >&2
-	exit 1
+status=0
+shipped_load "$lane" || status=$?
+if [ "$status" -ne 0 ]; then
+	[ "$status" -ne 77 ] || echo "libcc_kext_bench: nothing to measure on this machine"
+	exit "$status"
 fi
-
-units=()
-while IFS= read -r line; do units+=("$line"); done < <(find "$library/src" -name '*.c' | sort)
 
 # What every unit is compiled with besides its shipped flags: the language, the
 # warnings and where the headers are.
@@ -79,36 +58,17 @@ common=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion
 	-I"$library/include" -I"$library/src/cpu")
 
 if [ "${1:-}" = --print-commands ]; then
-	for unit in "${units[@]}"; do
-		name=${unit#"$library/"}
-		echo "$name ${common[*]} ${own_flags[$name]:-$shipped}"
-	done
+	shipped_commands "${common[@]}"
 	exit 0
 fi
 
-if [ "$lane" = kernel ] && ! clang --version | grep -q clang; then
+if ! shipped_lane_builds "$lane"; then
 	echo "libcc_kext_bench: SKIP: the kernel lane needs clang (-mno-implicit-float)"
 	exit 77
 fi
 
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libcc_kext_bench.XXXXXX")}
-mkdir -p "$dir/objects"
-jobs=$(getconf _NPROCESSORS_ONLN)
-running=0
-for unit in "${units[@]}"; do
-	name=${unit#"$library/"}
-	# shellcheck disable=SC2086 # the recorded flags are words
-	clang "${common[@]}" ${own_flags[$name]:-$shipped} -c -o "$dir/objects/${name//\//_}.o" "$unit" &
-	running=$((running + 1))
-	if [ "$running" -ge "$jobs" ]; then
-		wait -n
-		running=$((running - 1))
-	fi
-done
-while [ "$running" -gt 0 ]; do
-	wait -n
-	running=$((running - 1))
-done
+shipped_compile "$dir/objects" "${common[@]}"
 
 # The harness is not the library: it is built as any program is. In the kernel
 # lane it turns the vector code off before the first call.

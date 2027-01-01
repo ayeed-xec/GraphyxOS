@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The bench of the crypto library (Tests/host/libcc_kext_bench) must be compiled as
-# the library is shipped (ADR-762). Three things are checked, for x86_64 and arm64:
+# The suites that judge the crypto library as compiled code, its bench
+# (Tests/host/libcc_kext_bench) and its constant-time suite (Tests/host/libcc_kext_ct),
+# must compile it as it is shipped (ADR-762). Three things are checked, for x86_64
+# and arm64:
 #
 #   - Tests/host/libcc_kext_bench/shipped-flags.txt holds what `forge flags` prints
 #     for libcorecrypto and libcc_kext today, no more and no less;
-#   - the bench, asked for its compile commands, compiles every unit of the library
-#     with those code-generation flags and no other, in both of its lanes;
+#   - each suite, asked for its compile commands, compiles every unit of the
+#     library with those code-generation flags and no other, in both of its lanes;
 #   - a copy with another level is seen, so the comparison is not blind.
 #
 # Each run works in a new directory (AGENTS.md).
@@ -19,8 +21,8 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)
 base=${BUILD_DIR:-$root/.scratch}/shipped-flags
 mkdir -p "$base"
 work=$(mktemp -d "$base/run.XXXXXX") || exit 1
-bench=$root/Tests/host/libcc_kext_bench
-record=$bench/shipped-flags.txt
+record=$root/Tests/host/libcc_kext_bench/shipped-flags.txt
+suites=(libcc_kext_bench libcc_kext_ct)
 library=$root/Kernel/libcc_kext
 
 pass=0
@@ -59,20 +61,20 @@ flags_of() {
     cut -d' ' -f4- <<<"${found% }"
 }
 
-# bench_differs <record> <arch> <component> <forge's lines>: prints each unit the
-# bench compiles with other code-generation flags than forge's, and the count of
-# units it compiles at all.
-bench_differs() {
-    local file=$1 arch=$2 component=$3 lines=$4 unit words have want seen=0
+# suite_differs <suite> <record> <arch> <component> <forge's lines>: prints each
+# unit the suite compiles with other code-generation flags than forge's, and the
+# count of units it compiles at all.
+suite_differs() {
+    local suite=$1 file=$2 arch=$3 component=$4 lines=$5 unit words have want seen=0
     while read -r unit words; do
         [ -n "$unit" ] || continue
         seen=$((seen + 1))
         # shellcheck disable=SC2086 # the words of a command line
         have=$("$FORGE" flags --codegen $words)
         want=$(flags_of "$lines" "$unit")
-        [ "$have" = "$want" ] || echo "$unit: the bench has \"$have\", forge \"$want\""
+        [ "$have" = "$want" ] || echo "$unit: the suite has \"$have\", forge \"$want\""
     done < <(BENCH_SHIPPED_FLAGS=$file BENCH_ARCH=$arch BENCH_LANE=${lane[$component]} \
-        bash "$bench/run.sh" --print-commands 2>"$work/print.log")
+        bash "$root/Tests/host/$suite/run.sh" --print-commands 2>"$work/print.log")
     echo "units $seen"
 }
 
@@ -88,9 +90,11 @@ for arch in x86_64 arm64; do
   Write forge's lines into the file, and measure before a level changes (ADR-763)." \
             test "$want" = "$have"
 
-        out=$(bench_differs "$record" "$arch" "$component" "$want")
-        check "$component $arch: the ${lane[$component]} lane of the bench is compiled otherwise than the library:
+        for suite in "${suites[@]}"; do
+            out=$(suite_differs "$suite" "$record" "$arch" "$component" "$want")
+            check "$component $arch: the ${lane[$component]} lane of $suite is compiled otherwise than the library:
 $(head -n 5 <<<"$out")" test "$out" = "units $unit_count"
+        done
     done
 done
 
@@ -111,8 +115,8 @@ while IFS= read -r line; do
     printf '%s\n' "$line"
 done <"$record" >"$work/planted.txt"
 want=$(BUILD_DIR=$work/build "$FORGE" --root "$root" flags -t x86_64-graphyx libcorecrypto 2>>"$work/forge.log")
-out=$(bench_differs "$work/planted.txt" x86_64 libcorecrypto "$want")
-check "a bench built with -O0 is not seen: $out" test "$(grep -c 'the bench has' <<<"$out")" -eq "$unit_count"
+out=$(suite_differs libcc_kext_bench "$work/planted.txt" x86_64 libcorecrypto "$want")
+check "a bench built with -O0 is not seen: $out" test "$(grep -c 'the suite has' <<<"$out")" -eq "$unit_count"
 
 echo "shipped-flags: $pass checks passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -2,10 +2,10 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The speed gate of the crypto library is built with the flags forge ships it
-# with (ADR-762): the recorded copy is forge's answer, and the bench compiles
-# every unit with it.
+# with (ADR-762): the recorded copy is forge's answer, and the bench and the
+# constant-time suite compile every unit with it.
 name    = "shipped-flags"
 kind    = "script"
 run     = "bash run.sh"
-expect  = "shipped-flags: 14 checks passed, 0 failed"
+expect  = "shipped-flags: 18 checks passed, 0 failed"
 timeout = 600
