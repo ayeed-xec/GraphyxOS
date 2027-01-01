@@ -66,7 +66,7 @@ expect_lacks() {
 # $dir/ARCH. FIXUPS is the linker's switch for the program's fixup format.
 build() {
 	local arch=$1 fixups=$2 to=$dir/$1 flags
-	flags=(--target="$arch-apple-macos13.0" -O1 -Wall -Wextra -Werror -c)
+	flags=(--target="$arch-graphyx-macosx13.0" -O1 -Wall -Wextra -Werror -c)
 	local link=(ld64.lld -arch "$arch" -platform_version macos 13.0 14.0)
 	mkdir -p "$to/full/usr/lib/system" "$to/root/usr/lib/system" "$to/app/bin" "$to/app/lib" "$to/obj" || return 1
 	clang "${flags[@]}" -DFULL "$here/system.c" -o "$to/obj/system-full.o" &&
@@ -231,10 +231,10 @@ expect_contains "the old library is flagged" "| present | 0.9.0, 0.9.0 (**older 
 chained=$dir/chained
 mkdir -p "$chained/bin" "$chained/lib/nested/own" "$chained/deep" "$chained/side"
 for part in own side inner outer; do
-	expect_ok "compile lib$part" clang --target=x86_64-apple-macos13.0 -O1 -Wall -Wextra -Werror -c \
+	expect_ok "compile lib$part" clang --target=x86_64-graphyx-macosx13.0 -O1 -Wall -Wextra -Werror -c \
 		-D"LIB${part^^}" "$here/other.c" -o "$x86/obj/$part.o"
 done
-expect_ok "compile the chained program" clang --target=x86_64-apple-macos13.0 -O1 -Wall -Wextra -Werror -c \
+expect_ok "compile the chained program" clang --target=x86_64-graphyx-macosx13.0 -O1 -Wall -Wextra -Werror -c \
 	-DCHAINED "$here/other.c" -o "$x86/obj/chained.o"
 link=(ld64.lld -arch x86_64 -platform_version macos 13.0 14.0 -fixup_chains)
 expect_ok "link libown" "${link[@]}" -dylib -install_name @rpath/libown.dylib \
