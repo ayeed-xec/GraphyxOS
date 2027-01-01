@@ -22,6 +22,10 @@ static const CGFloat black_white[8] = {0, 0, 0, 1, 1, 1, 1, 1};
 static const CGFloat red_blue[8] = {1, 0, 0, 1, 0, 0, 1, 1};
 static const CGFloat red_green_blue[12] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1};
 
+// Left out arguments. Variables, so that the compiler takes them for any header's nullability.
+static const CGFloat *no_numbers;
+static CGColorSpaceRef no_space;
+
 static CGColorSpaceRef named(CFStringRef name)
 {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(name);
@@ -231,7 +235,7 @@ static void space(void)
         for (size_t from = 0; from < COUNT(spaces); from++) {
             CGColorSpaceRef source = named(spaces[from].space);
             CGGradientRef gradient =
-                CGGradientCreateWithColorComponents(source, red_green_blue, NULL, 3);
+                CGGradientCreateWithColorComponents(source, red_green_blue, no_numbers, 3);
             CGColorSpaceRelease(source);
             cg_canvas_clear(&c);
             linear(&c, gradient, 0, 0, 64, 0, 0);
@@ -239,7 +243,7 @@ static void space(void)
             CGGradientRelease(gradient);
         }
         CGColorSpaceRef source = named(kCGColorSpaceLinearGray);
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(source, gray, NULL, 2);
+        CGGradientRef gradient = CGGradientCreateWithColorComponents(source, gray, no_numbers, 2);
         CGColorSpaceRelease(source);
         cg_canvas_clear(&c);
         linear(&c, gradient, 0, 0, 64, 0, 0);
@@ -281,9 +285,10 @@ static void colors(void)
         for (int b = 0; b < 3; b++)
             for (int given = 0; given < 2; given++) {
                 const void *pair[2] = {made[a], made[b]};
-                CFArrayRef array = CFArrayCreate(NULL, pair, 2, &kCFTypeArrayCallBacks);
+                CFArrayRef array =
+                    CFArrayCreate(kCFAllocatorDefault, pair, 2, &kCFTypeArrayCallBacks);
                 CGGradientRef gradient =
-                    CGGradientCreateWithColors(given ? spaces[0] : NULL, array, places);
+                    CGGradientCreateWithColors(given ? spaces[0] : no_space, array, places);
                 CFRelease(array);
                 probe_note("colors", "case=%s-%s-%s made=%d", names[a], names[b],
                            given ? "in-srgb" : "no-space", gradient != NULL);
@@ -559,7 +564,7 @@ static void function(void)
     CGFunctionRelease(f);
     cg_canvas_free(&square);
     for (size_t outputs = 1; outputs <= 5; outputs++) {
-        f = CGFunctionCreate(&r, 1, unit, outputs, NULL, &calls);
+        f = CGFunctionCreate(&r, 1, unit, outputs, no_numbers, &calls);
         shading = f == NULL ? NULL
                             : CGShadingCreateAxial(srgb, CGPointMake(0, 0), CGPointMake(64, 0), f,
                                                    false, false);
@@ -573,18 +578,18 @@ static void function(void)
 }
 
 // What can be made of wrong arguments. Each in a process of its own.
-static void no_space(void)
+static void without_space(void)
 {
-    CGColorSpaceRef nothing = NULL;
     probe_note("wrong", "case=components-no-space made=%d",
-               CGGradientCreateWithColorComponents(nothing, red_blue, NULL, 2) != NULL);
+               CGGradientCreateWithColorComponents(no_space, red_blue, no_numbers, 2) != NULL);
 }
 
 static void empty_colors(void)
 {
-    CFArrayRef none = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+    const void *unused[1] = {kCFBooleanTrue};
+    CFArrayRef none = CFArrayCreate(kCFAllocatorDefault, unused, 0, &kCFTypeArrayCallBacks);
     probe_note("wrong", "case=no-colors made=%d",
-               CGGradientCreateWithColors(NULL, none, NULL) != NULL);
+               CGGradientCreateWithColors(no_space, none, no_numbers) != NULL);
 }
 
 static void null_gradient(void)
@@ -639,7 +644,7 @@ int main(int argc, char **argv)
     cg_child("matrix", "all", matrix);
     cg_child("state", "all", state);
     cg_child("function", "all", function);
-    cg_child("wrong", "components-no-space", no_space);
+    cg_child("wrong", "components-no-space", without_space);
     cg_child("wrong", "no-colors", empty_colors);
     cg_child("wrong", "null-gradient", null_gradient);
     cg_child("wrong", "not-finite", not_finite);
