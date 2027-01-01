@@ -13,6 +13,7 @@
 #define DIRECTORY 4u
 #define FILE_KIND 8u
 #define SYMLINK 10u
+#define HIDDEN_FLAG 0x8000u
 #define KIND_OF(mode) ((uint32_t)(mode) >> 12)
 
 /* One that fits its record, some that do not, one that its value turns into another flag, and one
@@ -305,8 +306,23 @@ int model_set_attribute(struct model *m, int node, uint32_t which, const uint8_t
     a->len = len;
     a->value = must(realloc(a->value, (size_t)len + 1u));
     memcpy(a->value, value, len);
+    /* Finder information that says invisible sets the flag, for good (probes H.4). */
+    if (which == 4 && (value[8] & 0x40) != 0)
+        m->node[node].flags |= HIDDEN_FLAG;
     m->node[node].change_time = time;
     return APFS_ERR_OK;
+}
+
+void model_set_flags(struct model *m, int node, uint32_t flags)
+{
+    static const uint8_t zero[32];
+    struct model_attribute *a = &m->node[node].attribute[4];
+
+    m->node[node].flags = flags;
+    if ((flags & HIDDEN_FLAG) != 0 || !a->exists)
+        return;
+    a->value[8] &= (uint8_t)~0x40u;
+    a->exists = memcmp(a->value, zero, sizeof(zero)) != 0;
 }
 
 /* ---- digests ---- */
@@ -567,6 +583,28 @@ static int check_entry(const uint8_t *name, uint32_t len, const struct apfs_drec
     return 0;
 }
 
+/* The first byte of a file that is not what the model has. */
+static uint64_t first_difference(const struct model_node *n, const struct apfs_volume *vol)
+{
+    uint8_t block[4096];
+    uint64_t at = 0;
+
+    while (at < n->size) {
+        size_t got = 0;
+        size_t i;
+
+        if (apfs_volume_read(vol, n->ino, at, block, sizeof(block), &got) != APFS_ERR_OK ||
+            got == 0)
+            break;
+        for (i = 0; i < got && at + i < n->size; i++) {
+            if (block[i] != n->data[at + i])
+                return at + i;
+        }
+        at += got;
+    }
+    return at;
+}
+
 void model_compare(const struct model *m, const struct apfs_volume *vol, char *text, size_t cap)
 {
     int i;
@@ -597,7 +635,8 @@ void model_compare(const struct model *m, const struct apfs_volume *vol, char *t
             snprintf(text, cap, "inode %llu: size %llu, not %llu", (unsigned long long)n->ino,
                      (unsigned long long)got.size, (unsigned long long)want.size);
         else if (want.contents != got.contents)
-            snprintf(text, cap, "inode %llu: contents", (unsigned long long)n->ino);
+            snprintf(text, cap, "inode %llu: contents at %llu of %llu", (unsigned long long)n->ino,
+                     (unsigned long long)first_difference(n, vol), (unsigned long long)n->size);
         else if (want.attributes != got.attributes)
             snprintf(text, cap, "inode %llu: attributes", (unsigned long long)n->ino);
     }

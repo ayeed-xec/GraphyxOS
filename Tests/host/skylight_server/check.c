@@ -146,9 +146,11 @@ static void t_hello(void)
     machine_start(EPOCH);
     // The token is the seal of what ws_server.h says.
     struct peer *a = peer_ready(300);
-    uint8_t input[13] = {1, EPOCH, 0, 0, 0, 0, 0, 0, 0, 300 & 0xff, 300 >> 8, 0, 0};
-    for (int i = 0; i < 4; i++)
+    uint8_t input[17] = {1, EPOCH, 0, 0, 0, 0, 0, 0, 0, 300 & 0xff, 300 >> 8};
+    for (int i = 0; i < 4; i++) {
         input[5 + i] = (uint8_t)(a->id >> (8 * i));
+        input[13 + i] = (uint8_t)(process(300).version >> (8 * i));
+    }
     uint8_t token[WS_WIRE_TOKEN_SIZE];
     seal_bytes(&M, input, sizeof input, token);
     CHECK(memcmp(token, a->token, sizeof token) == 0);
@@ -259,9 +261,11 @@ static void t_claims(void)
     CHECK(ask_status(same, restore(window, ticket)) == WS_OK);
     CHECK(info_of(stranger, window).pid == 10);
     // The ticket is the seal of what ws_server.h says.
-    uint8_t input[9] = {2, 0, 0, 0, 0, 10};
-    for (int i = 0; i < 4; i++)
+    uint8_t input[13] = {2, 0, 0, 0, 0, 10};
+    for (int i = 0; i < 4; i++) {
         input[1 + i] = (uint8_t)(window >> (8 * i));
+        input[9 + i] = (uint8_t)(process(10).version >> (8 * i));
+    }
     uint8_t seal[WS_WIRE_TOKEN_SIZE];
     seal_bytes(&M, input, sizeof input, seal);
     CHECK(memcmp(seal, ticket, sizeof seal) == 0);
@@ -276,7 +280,7 @@ static void t_connections(void)
     ws_client_id last = 0;
     ws_client_id id = 0;
     for (int i = 0; i < 6000; i++) { // more than may be connected at one time
-        CHECK(ws_server_connect(M.server, 50, &id) == WS_OK);
+        CHECK(ws_server_connect(M.server, process(50), &id) == WS_OK);
         CHECK(id > last);
         last = id;
         ws_server_disconnect(M.server, id, M.now);
@@ -284,16 +288,57 @@ static void t_connections(void)
     // One program has eight connections, all programs together 4096.
     ws_client_id own[WS_SERVER_PROGRAM_CONNECTIONS_MAX];
     for (size_t i = 0; i < WS_SERVER_PROGRAM_CONNECTIONS_MAX; i++)
-        CHECK(ws_server_connect(M.server, 50, &own[i]) == WS_OK);
-    CHECK(ws_server_connect(M.server, 50, &id) == WS_ERR_LIMIT);
+        CHECK(ws_server_connect(M.server, process(50), &own[i]) == WS_OK);
+    CHECK(ws_server_connect(M.server, process(50), &id) == WS_ERR_LIMIT);
     ws_server_disconnect(M.server, own[3], M.now);
-    CHECK(ws_server_connect(M.server, 50, &own[3]) == WS_OK);
-    size_t more = WS_SERVER_CONNECTIONS_MAX - WS_SERVER_PROGRAM_CONNECTIONS_MAX;
+    CHECK(ws_server_connect(M.server, process(50), &own[3]) == WS_OK);
+    // A pid that is used again is another program.
+    struct ws_program_id again = process(50);
+    again.version++;
+    CHECK(ws_server_connect(M.server, again, &id) == WS_OK);
+    ws_server_disconnect(M.server, id, M.now);
+    // One user has 3072.
+    size_t more = WS_SERVER_USER_CONNECTIONS_MAX - WS_SERVER_PROGRAM_CONNECTIONS_MAX;
     for (size_t i = 0; i < more; i++)
-        CHECK(ws_server_connect(M.server, (uint32_t)(100 + i / 8), &id) == WS_OK);
-    CHECK(ws_server_connect(M.server, 60, &id) == WS_ERR_LIMIT);
+        CHECK(ws_server_connect(M.server, process((uint32_t)(100 + i / 8)), &id) == WS_OK);
+    CHECK(ws_server_connect(M.server, process(60), &id) == WS_ERR_LIMIT);
     ws_server_disconnect(M.server, own[0], M.now);
-    CHECK(ws_server_connect(M.server, 60, &id) == WS_OK);
+    CHECK(ws_server_connect(M.server, process(60), &id) == WS_OK);
+    more = WS_SERVER_CONNECTIONS_MAX - WS_SERVER_USER_CONNECTIONS_MAX;
+    ws_client_id theirs = 0;
+    for (size_t i = 0; i < more; i++) {
+        struct ws_program_id other = process((uint32_t)(5000 + i / 8));
+        other.user = 88;
+        CHECK(ws_server_connect(M.server, other, &theirs) == WS_OK);
+    }
+    struct ws_program_id last_one = process(61);
+    last_one.user = 0;
+    CHECK(ws_server_connect(M.server, last_one, &id) == WS_ERR_LIMIT);
+    ws_server_disconnect(M.server, theirs, M.now);
+    CHECK(ws_server_connect(M.server, last_one, &id) == WS_OK);
+    machine_stop();
+}
+
+// Counts of a program that is gone stay with it, and are not another's (ADR-652).
+static void t_program_versions(void)
+{
+    machine_start(EPOCH);
+    uint8_t ticket[WS_WIRE_TOKEN_SIZE];
+    struct peer *first = peer_ready(30);
+    ws_window_id window = window_new(first, ticket);
+    peer_disconnect(first);
+    struct ws_program_id next = process(30);
+    next.version++;
+    struct peer *second = peer_connect_as(next);
+    CHECK(ask(second, hello(3, 3)).type == WS_MSG_WELCOME);
+    CHECK(ask_status(second, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    // The kernel's versions went round: the same version, but another pid.
+    struct ws_program_id round = process(30);
+    round.pid = 31;
+    struct peer *third = peer_connect_as(round);
+    CHECK(ask(third, hello(3, 3)).type == WS_MSG_WELCOME);
+    CHECK(ask_status(third, restore(window, ticket)) == WS_ERR_NOT_OWNER);
+    CHECK(info_of(third, window_new(third, NULL)).pid == 31);
     machine_stop();
 }
 
@@ -1265,7 +1310,7 @@ static void session(void)
     struct peer *a = NULL;
     for (int i = 0; i < 3 && a == NULL; i++) {
         ws_client_id id;
-        enum ws_status status = ws_server_connect(M.server, 140, &id);
+        enum ws_status status = ws_server_connect(M.server, process(140), &id);
         CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && alloc_failed));
         if (status != WS_OK)
             continue;
@@ -1784,7 +1829,7 @@ static struct peer *during_peer;
 static void during_forbidden(void)
 {
     ws_client_id id = 0;
-    CHECK(ws_server_connect(M.server, 7, &id) == WS_ERR_INVALID && id == 0);
+    CHECK(ws_server_connect(M.server, process(7), &id) == WS_ERR_INVALID && id == 0);
     ws_server_disconnect(M.server, during_peer->id, M.now);
     CHECK(ws_server_set_displays(M.server, NULL, 0, M.now) == WS_ERR_INVALID);
     CHECK(ws_server_compose(M.server, M.now) == WS_ERR_INVALID);
@@ -1869,21 +1914,13 @@ static void t_during_frame(void)
 int main(void)
 {
     static void (*const tests[])(void) = {
-        t_create,       t_hello,
-        t_claims,       t_connections,
-        t_window_limit, t_lists,
-        t_displays,     t_surfaces,
-        t_release,      t_release_waiting,
-        t_presented,    t_slow_clients,
-        t_cursor,       t_presented_displays,
-        t_visibility,   t_input,
-        t_activation,   t_drawing,
-        t_allocations,  t_no_memory,
-        t_garbage,      t_no_memory_window,
-        t_frame_names,  t_input_refused,
-        t_glass,        t_glass_share,
-        t_during_frame, t_glass_far,
-        t_glass_memory, t_no_memory_cover,
+        t_create,          t_hello,       t_claims,           t_connections, t_program_versions,
+        t_window_limit,    t_lists,       t_displays,         t_surfaces,    t_release,
+        t_release_waiting, t_presented,   t_slow_clients,     t_cursor,      t_presented_displays,
+        t_visibility,      t_input,       t_activation,       t_drawing,     t_allocations,
+        t_no_memory,       t_garbage,     t_no_memory_window, t_frame_names, t_input_refused,
+        t_glass,           t_glass_share, t_during_frame,     t_glass_far,   t_glass_memory,
+        t_no_memory_cover,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();

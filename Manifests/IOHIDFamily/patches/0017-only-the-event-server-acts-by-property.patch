@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: any program could set the modifiers that are held, say that a device is allowed, change
+#      a keyboard through its registry entry, or move the pointer with a screen of its own
+#      (ADR-625).
+--- a/IOHIDFamily/AppleUserHIDEventService.cpp
++++ b/IOHIDFamily/AppleUserHIDEventService.cpp
+@@ -509,6 +509,10 @@
+ 
+ IOReturn AppleUserHIDEventService::setProperties(OSObject *properties)
+ {
++    if (!IOHIDCallerMayActForUser()) {
++        return kIOReturnNotPermitted;
++    }
++
+     OSDictionaryPtr propDict = OSDynamicCast(OSDictionary, properties);
+     __block IOReturn status = kIOReturnNotReady;
+     SetPropertiesCaller caller;
+--- a/IOHIDFamily/IOHIDEventDriver.cpp
++++ b/IOHIDFamily/IOHIDEventDriver.cpp
+@@ -1659,6 +1659,10 @@
+ //====================================================================================================
+ IOReturn IOHIDEventDriver::setProperties( OSObject * properties )
+ {
++    if (!IOHIDCallerMayActForUser()) {
++        return kIOReturnNotPermitted;
++    }
++
+     __block IOReturn result         = kIOReturnUnsupported;
+     OSDictionary *  propertyDict    = OSDynamicCast(OSDictionary, properties);
+     OSBoolean *     boolVal         = NULL;
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -612,6 +612,10 @@
+ //====================================================================================================
+ IOReturn IOHIDEventService::setProperties( OSObject * properties )
+ {
++    if (!IOHIDCallerMayActForUser()) {
++        return kIOReturnNotPermitted;
++    }
++
+     OSDictionary *  propertyDict    = OSDynamicCast(OSDictionary, properties);
+     IOReturn        ret             = kIOReturnBadArgument;
+     if (propertyDict) {
+--- a/IOHIDFamily/IOHIDFamilyPrivate.cpp
++++ b/IOHIDFamily/IOHIDFamilyPrivate.cpp
+@@ -473,6 +473,28 @@
+     return false;
+ }
+ 
++bool IOHIDCallerMayActForUser(void)
++{
++    static const char * const entitlements[] = {
++        "com.apple.hid.system.server-access",
++        "com.apple.hid.system.user-access-service",
++    };
++    
++    if (IOUserClient::clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) == kIOReturnSuccess) {
++        return true;
++    }
++    for (unsigned index = 0; index < sizeof(entitlements)/sizeof(entitlements[0]); ++index) {
++        OSObject * entitlement = IOUserClient::copyClientEntitlement(current_task(), entitlements[index]);
++        bool       granted     = entitlement == kOSBooleanTrue;
++        
++        OSSafeReleaseNULL(entitlement);
++        if (granted) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ void IOHIDSystemActivityTickle(SInt32 nxEventType, IOService *sender)
+ {
+     HIDLogInfo("HID Activity Tickle (type:%d sender:%llx)", nxEventType, sender ? sender->getRegistryEntryID() : 0);
+--- a/IOHIDFamily/IOHIDFamilyPrivate.h
++++ b/IOHIDFamily/IOHIDFamilyPrivate.h
+@@ -112,6 +112,12 @@
+ */
+ IOFixed getFixedValue(uint32_t value, uint32_t unit, uint32_t exponent);
+ 
++/*!
++ * May the program that calls act for the user? Root may, and the event server, which has
++ * the entitlement for the events or for the server connection.
++ */
++bool IOHIDCallerMayActForUser(void);
++
+ #define kHIDDtraceDebug "hid_dtrace_debug"
+ 
+ typedef enum {
+--- a/IOHIDSystem/IOHIDSystem.cpp
++++ b/IOHIDSystem/IOHIDSystem.cpp
+@@ -58,6 +58,7 @@
+ #include "IOHIDKeyboardDevice.h"
+ #include "IOHIDPrivate.h"
+ #include "IOHIDPrivateKeys.h"
++#include "IOHIDFamilyPrivate.h"
+ #include "IOHIDEventServiceQueue.h"
+ #include "IOLLEvent.h"
+ #include "IOHIDPointingEventDevice.h"
+@@ -3756,6 +3757,15 @@
+   
+     dict = OSDynamicCast( OSDictionary, properties );
+     if( dict) {
++        OSDictionary *settings = OSDynamicCast( OSDictionary, dict->getObject(kIOHIDParametersKey));
++        
++        // Settings are for every program of the user. The modifiers that are held and the
++        // answer whether a device may be used are not settings.
++        if ((dict->getObject(kIOHIDKeyboardGlobalModifiersKey) || dict->getObject(kIOHIDRMDeviceStateKey) ||
++             (settings && settings->getObject(kIOHIDRMDeviceStateKey))) &&
++            !IOHIDCallerMayActForUser()) {
++            return kIOReturnNotPermitted;
++        }
+         
+         OSObject *userIdleState = dict->getObject(kIOHIDActivityUserIdleKey);
+         if (userIdleState) {
+--- a/IOHIDSystem/IOHIDUserClient.cpp
++++ b/IOHIDSystem/IOHIDUserClient.cpp
+@@ -299,9 +299,10 @@
+ 
+ IOReturn IOHIDParamUserClient::externalMethod(uint32_t selector, IOExternalMethodArgumentsOpaque * arguments)
+ {
+-    // To post an event (3), move the pointer (4) or set a lock key (6) is to act for the
+-    // user. Nobody here can ask whether this program may.
+-    if ((selector == 3 || selector == 4 || selector == 6) &&
++    // To post an event (3), move the pointer (4), set a lock key (6) or change the screens
++    // that hold the pointer (7 to 9, 11) is to act for the user. Nobody here can ask whether
++    // this program may. To read a lock key (5) or the activity (10) is not.
++    if (selector != 5 && selector != 10 &&
+         clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
+         return kIOReturnNotPermitted;
+     }
+--- a/IOHIDSystem/IOHIDevice.cpp
++++ b/IOHIDSystem/IOHIDevice.cpp
+@@ -142,6 +142,10 @@
+ // to be set per device, instead of globally via setParamProperties.
+ IOReturn IOHIDevice::setProperties( OSObject * properties )
+ {
++    if (!IOHIDCallerMayActForUser()) {
++        return kIOReturnNotPermitted;
++    }
++
+     OSDictionary * propertyDict = OSDynamicCast(OSDictionary, properties);
+     IOReturn       ret          = kIOReturnBadArgument;
+ 

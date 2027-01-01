@@ -20,6 +20,7 @@ struct xpc_pipe_state {
     pthread_mutex_t lock;
     /* MACH_PORT_NULL once the pipe is invalid. */
     mach_port_t port;
+    bool inside; /* XPC_PIPE_INSIDE */
 };
 
 static struct xpc_pipe_state *pipe_state(xpc_pipe_t pipe)
@@ -32,26 +33,48 @@ static struct xpc_pipe_state *pipe_state(xpc_pipe_t pipe)
     return object->u.pipe;
 }
 
-xpc_pipe_t xpc_pipe_create(const char *name, uint64_t flags)
+/* A pipe without a port yet. */
+static struct _xpc_object_s *pipe_alloc(uint64_t flags)
 {
-    struct _xpc_object_s *pipe;
-    struct xpc_pipe_state *state;
+    struct _xpc_object_s *pipe = xpc_object_alloc(&xpc_type_pipe);
+    struct xpc_pipe_state *state = calloc(1, sizeof(*state));
 
-    if (name == NULL) {
-        return NULL;
-    }
-    pipe = xpc_object_alloc(&xpc_type_pipe);
-    state = calloc(1, sizeof(*state));
     if (pipe == NULL || state == NULL) {
         free(pipe);
         free(state);
         return NULL;
     }
     pthread_mutex_init(&state->lock, NULL);
+    state->inside = (flags & XPC_PIPE_INSIDE) != 0;
     pipe->u.pipe = state;
+    return pipe;
+}
+
+xpc_pipe_t xpc_pipe_create_from_port(mach_port_t port, uint64_t flags)
+{
+    struct _xpc_object_s *pipe = MACH_PORT_VALID(port) ? pipe_alloc(flags) : NULL;
+
+    if (pipe == NULL) {
+        return NULL;
+    }
+    if (mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS) {
+        xpc_release(pipe);
+        return NULL;
+    }
+    pipe->u.pipe->port = port;
+    return pipe;
+}
+
+xpc_pipe_t xpc_pipe_create(const char *name, uint64_t flags)
+{
+    struct _xpc_object_s *pipe = name != NULL ? pipe_alloc(flags) : NULL;
+
+    if (pipe == NULL) {
+        return NULL;
+    }
     /* XPC_PIPE_PROPAGATE_QOS and XPC_PIPE_USE_SYNC_IPC_OVERRIDE ask for what
      * the kernel does for every message with a reply port. */
-    if (bootstrap_look_up2(bootstrap_port, name, &state->port, 0,
+    if (bootstrap_look_up2(bootstrap_port, name, &pipe->u.pipe->port, 0,
                            (flags & XPC_PIPE_PRIVILEGED) != 0 ? BOOTSTRAP_PRIVILEGED_SERVER : 0) !=
         KERN_SUCCESS) {
         xpc_release(pipe);
@@ -180,7 +203,10 @@ int xpc_pipe_routine(xpc_pipe_t pipe, xpc_object_t message, xpc_object_t *reply)
         xpc_serialized_dispose(&request);
         return EPIPE;
     }
-    error = request.port_count > XPC_MAX_PORTS ? EINVAL : pipe_exchange(port, &request, reply);
+    request.inside = state->inside;
+    error = request.port_count > (state->inside ? 0 : XPC_MAX_PORTS)
+                ? EINVAL
+                : pipe_exchange(port, &request, reply);
     mach_port_deallocate(mach_task_self(), port);
     xpc_serialized_dispose(&request);
     return error;

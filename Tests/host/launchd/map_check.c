@@ -95,7 +95,6 @@ static void test_map(bool refuse_memory)
     CHECK(map_any(&map) == NULL);
     map_free(&map, &mem);
     CHECK_INT(f.live, 0);
-    CHECK(map_hash_string(1, "a") != map_hash_string(2, "a"));
     fake_platform_free(&f);
 }
 

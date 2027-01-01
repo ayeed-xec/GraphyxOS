@@ -11,7 +11,12 @@ state   = "incomplete"
 kind    = "dylib"
 
 source_root = "PrivateFrameworks/SkyLight"
-sources = ["src/**.c", "src/**.h"]
+# src/transport is not among them: it needs Mach, and is built for the targets that have it.
+sources = [
+    "src/client/**.c", "src/client/**.h",
+    "src/server/**.c", "src/server/**.h",
+    "src/shared/**.c", "src/shared/**.h",
+]
 
 deps.internal = ["libSystem"]
 

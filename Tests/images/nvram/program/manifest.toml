@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# The program that stores and reads NVRAM variables (ADR-775). The registry calls
+# The program that stores and reads NVRAM variables (ADR-770). The registry calls
 # are generated from xnu's device.defs, as for test-en0, so no message layout is
 # written out here.
 name    = "test-nvram"

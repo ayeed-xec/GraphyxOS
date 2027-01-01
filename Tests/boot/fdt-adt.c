@@ -266,7 +266,7 @@ static void check_cpus(const uint8_t *dtb, long size, uint32_t count, uint32_t b
         dt_init(&dt, storage, sizeof(storage), 96);
         int root = dt_root(&dt, "/");
         int chosen = dt_node(&dt, root, "chosen");
-        ok = adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0) == 0;
+        ok = adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0, 0) == 0;
         uint32_t tree_size = dt_size(&dt), len = 0, id = 0;
         uint8_t *tree = calloc(1, tree_size);
         ok = ok && tree_size != 0 && dt_build(&dt, tree, tree_size) == tree_size;
@@ -419,7 +419,8 @@ int main(int argc, char **argv)
     uint8_t seed[ADT_SEED_LENGTH];
     for (int i = 0; i < (int)ADT_SEED_LENGTH; i++)
         seed[i] = (uint8_t)i;
-    check(adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 1) == 0, "the Apple tree builds");
+    check(adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 1, 1) == 0,
+          "the Apple tree builds");
     check(adt_panic_region(&dt, root, chosen, 0xbc700000ull) == 0, "the panic region fits in");
     uint8_t *store_image = malloc(NVRAM_BANK_SIZE);
     for (uint32_t i = 0; i < NVRAM_BANK_SIZE; i++)
@@ -442,6 +443,9 @@ int main(int argc, char **argv)
     check(n != NULL && adt_prop(n, "random-seed", &len) != NULL && len == 256,
           "/chosen random-seed is the 256 bytes arm64 prng_random.c asks for");
     check(n != NULL && prop_is_u32(n, "debug-enabled", 1), "/chosen debug-enabled is 1");
+    const uint8_t *policy = adt_path(tree, end, "chosen/asmb");
+    check(policy != NULL && prop_is_u32(policy, "lp-sip1", 1),
+          "the boot policy allows a root without a seal");
     check(n != NULL && prop_is_u32(n, "kernel-ctrr-to-be-enabled", 1),
           "/chosen kernel-ctrr-to-be-enabled is 1 (ml_unsafe_kernel_text)");
     n = adt_path(tree, end, "machine-timeouts");
@@ -553,13 +557,16 @@ int main(int argc, char **argv)
     dt_init(&dt, storage, sizeof(storage), 64);
     root = dt_root(&dt, "/");
     chosen = dt_node(&dt, root, "chosen");
-    adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0);
+    adt_arm64_build(&dt, root, chosen, &p, 62500000u, seed, 0, 0);
     tree_size = dt_size(&dt);
     uint8_t *tree2 = calloc(1, tree_size);
     dt_build(&dt, tree2, tree_size);
     n = adt_path(tree2, tree2 + tree_size, "chosen");
     check(n != NULL && adt_prop(n, "debug-enabled", &len) == NULL,
           "without debug= /chosen has no debug-enabled");
+    n = adt_path(tree2, tree2 + tree_size, "chosen/asmb");
+    check(n != NULL && prop_is_u32(n, "lp-sip1", 0),
+          "and the boot policy asks for a sealed root unless it is told not to");
 
     // Damaged trees.
     struct fdt bad;

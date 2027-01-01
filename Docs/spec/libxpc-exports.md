@@ -7,14 +7,15 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**143** exports on `x86_64-graphyx` and **143** on `arm64-graphyx` (measured
-with `llvm-nm -gUj`); both targets export the same 143 symbols. The library
+**144** exports (counted in `Manifests/libxpc/libxpc.tbd`); both targets
+export the same symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
-records **798** symbols for each of its targets, and all 143 here are among
-them. Those name and count facts come from the symbol-name comparison
+records **798** symbols for each of its targets. The first 143 here are among
+them; `_xpc_pipe_create_from_port` came later and is still to be compared
+(pending-probe). Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
 listed Sources.
@@ -82,6 +83,7 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
   `_xpc_double_create`, `_xpc_double_get_value`, `_xpc_endpoint_create`,
   `_xpc_equal`, `_xpc_get_type`, `_xpc_hash`, `_xpc_int64_create`,
   `_xpc_int64_get_value`, `_xpc_main`, `_xpc_null_create`, `_xpc_pipe_create`,
+  `_xpc_pipe_create_from_port`,
   `_xpc_pipe_invalidate`, `_xpc_pipe_routine`, `_xpc_release`, `_xpc_retain`,
   `_xpc_string_create`, `_xpc_string_create_with_format`,
   `_xpc_string_create_with_format_and_arguments`, `_xpc_string_get_length`,

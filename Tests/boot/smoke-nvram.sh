@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# NVRAM variables and the clock (Docs/design/platform-nvram.md, ADR-775). xnu
+# NVRAM variables and the clock (Docs/design/platform-nvram.md, ADR-770). xnu
 # boots with Tests/images/nvram as its root, three times on one machine:
 #
 #   1. the program stores variables, sets the clock and restarts the machine;

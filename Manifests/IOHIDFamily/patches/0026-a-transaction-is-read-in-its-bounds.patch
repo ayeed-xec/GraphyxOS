@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the header of a value was read without a look at how much of the buffer was left, up to 7
+#      bytes past its end. The way out for a device without elements gave back a lock that it had
+#      not taken.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1857,12 +1857,13 @@
+     size_t     index = 0;
+     uint8_t    *data = (uint8_t*)elementData;
+     IOMemoryDescriptor *elementDesc = getMemoryWithCurrentElementValues();
+-    __Require(_elementArray && elementDesc, fail);
+ 
+     WORKLOOP_LOCK;
++    __Require(_elementArray && elementDesc, fail);
+ 
+     // Find the number of cookies in the data. The data from elementData is shared with user space and may change at any time.
+     while (dataOffset < dataSize) {
++        __Require_Action(dataSize - dataOffset >= sizeof(IOHIDElementValueHeader), fail, ret = kIOReturnAborted);
+         volatile IOHIDElementValueHeader *headerPtr = (volatile IOHIDElementValueHeader *)(data + dataOffset);
+         uint32_t dataLength = headerPtr->length;
+         IOHIDElementPrivate *element = GetElement(headerPtr->cookie);
+@@ -1905,6 +1906,11 @@
+         uint32_t dataLength;
+         uint32_t cookie;
+ 
++        // The program can have changed the lengths since they were added up.
++        if (dataSize - dataOffset < sizeof(IOHIDElementValueHeader)) {
++            break;
++        }
++
+         headerPtr = (volatile IOHIDElementValueHeader *)(data + dataOffset);
+         cookie = headerPtr->cookie;
+         dataLength = headerPtr->length;

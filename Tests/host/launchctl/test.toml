@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Commands/launchctl: every command against a launchd of the suite's own, and the
+# transport over the real libxpc, sanitized and optimised.
+name    = "launchctl"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 600
+expect  = "launchctl: both builds passed"

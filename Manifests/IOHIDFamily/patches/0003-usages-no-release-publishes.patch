@@ -1,0 +1,451 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the usages of Apple's sensor, HID event and UARP pages, some of its motion and
+#      multitouch pages, the long press of a keyboard and the collection that
+#      announces several interfaces have no published value. They come from
+#      headphones, watches and trackpads. A guessed number would give a meaning to
+#      a report that has another one, so such a report goes unread instead. A
+#      device with the property for several interfaces still gets them.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -571,18 +571,6 @@
+ 
+         interfaceElementArrays = OSArray::withArray(container->getFlattenedCollections());
+         assert(interfaceElementArrays);
+-
+-        // if present, remove the special vendor collection that indicates support for multiple
+-        // interfaces so an interface is not created for it.
+-        const unsigned int count = interfaceElementArrays->getCount();
+-        for (unsigned int i = 0; i < count; ++i) {
+-            OSArray * elements = OSRequiredCast(OSArray, interfaceElementArrays->getObject(i));
+-            IOHIDElement * root = OSRequiredCast(IOHIDElement, elements->getObject(0));
+-            if (root->getUsagePage() == kHIDPage_AppleVendor && root->getUsage() == kHIDUsage_AppleVendor_MultipleInterfaces) {
+-                interfaceElementArrays->removeObject(i);
+-                break;
+-            }
+-        }
+     }
+     else {
+         // Single interface behavior - all elements in single array, including additional top-level collections.
+@@ -596,15 +584,6 @@
+ 
+ bool IOHIDDevice::supportsMultipleInterfaces()
+ {
+-    // Enable multiple interfaces if support is not already explicitly defined via the property
+-    // key AND the first top-level collection has (Usage Page, Usage) = (kHIDPage_AppleVendor,
+-    // kHIDUsage_AppleVendor_MultipleInterfaces).
+-    if (!getProperty(kIOHIDMultipleInterfaceEnabledKey) &&
+-        _elementArray->getCount() > 1 &&
+-        ((IOHIDElement *)_elementArray->getObject(1))->getUsagePage() == kHIDPage_AppleVendor &&
+-        ((IOHIDElement *)_elementArray->getObject(1))->getUsage() == kHIDUsage_AppleVendor_MultipleInterfaces) {
+-        setProperty(kIOHIDMultipleInterfaceEnabledKey, kOSBooleanTrue);
+-    }
+     return getProperty(kIOHIDMultipleInterfaceEnabledKey) == kOSBooleanTrue;
+ }
+ 
+--- a/IOHIDFamily/IOHIDEventDriver.cpp
++++ b/IOHIDFamily/IOHIDEventDriver.cpp
+@@ -1960,12 +1960,6 @@
+     }
+     
+     if(_appleVendorSupported) {
+-         if (element->getUsagePage() == kHIDPage_AppleVendorMultitouch && element->getUsage() == kHIDUsage_AppleVendorMultitouch_NoiseMetric) {
+-             OSSafeReleaseNULL(_digitizer.noiseMetric);
+-             element->retain();
+-             _digitizer.noiseMetric = element;
+-         }
+-
+          if (element->getUsagePage() == kHIDPage_AppleVendorMultitouch && element->getUsage() == kHIDUsage_AppleVendorMultitouch_TouchCancel) {
+              OSSafeReleaseNULL(_digitizer.touchCancelElement);
+              element->retain();
+@@ -2601,26 +2595,6 @@
+                     break;
+             }
+             break;
+-        case kHIDPage_AppleVendorSensor:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorSensor_TimeSyncTimestamp:
+-                    store = true;
+-                    break;
+-            }
+-            break;
+-        case kHIDPage_AppleVendorMotion:
+-            if (parent &&
+-                (parent->getUsage() == kHIDUsage_Snsr_Motion_Accelerometer ||
+-                parent->getUsage() == kHIDUsage_Snsr_Motion_Accelerometer3D)) {
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        store = true;
+-                        break;
+-                }
+-            }
+-            break;
+     }
+     
+     __Require(store, exit);
+@@ -2658,26 +2632,6 @@
+                     break;
+             }
+             break;
+-        case kHIDPage_AppleVendorSensor:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorSensor_TimeSyncTimestamp:
+-                    store = true;
+-                    break;
+-            }
+-            break;
+-        case kHIDPage_AppleVendorMotion:
+-            if (parent &&
+-                (parent->getUsage() == kHIDUsage_Snsr_Motion_Gyrometer ||
+-                parent->getUsage() == kHIDUsage_Snsr_Motion_Gyrometer3D)) {
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        store = true;
+-                        break;
+-                }
+-            }
+-            break;
+     }
+     
+     __Require(store, exit);
+@@ -2714,19 +2668,6 @@
+                     break;
+             }
+             break;
+-        case kHIDPage_AppleVendorMotion:
+-            if (parent &&
+-                (parent->getUsage() == kHIDUsage_Snsr_Orientation_CompassD ||
+-                parent->getUsage() == kHIDUsage_Snsr_Orientation_Compass3D)) {
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        store = true;
+-                        break;
+-                }
+-            }
+-            break;
+     }
+     
+     __Require(store, exit);
+@@ -2803,13 +2744,6 @@
+                     break;
+             }
+             break;
+-        case kHIDPage_AppleVendorSensor:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorSensor_BTSniffOff:
+-                    propertyElement = &_sensorProperty.sniffControl;
+-                    break;
+-            }
+-            break;
+     }
+     
+     __Require(propertyElement, exit);
+@@ -2837,18 +2771,6 @@
+ 
+     __Require(usage <= kHIDUsage_MaxUsage, exit);
+     switch (usagePage) {
+-        case kHIDPage_AppleVendorMotion:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypeAmbiguous:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypePortrait:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypePortraitUpsideDown:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypeLandscapeLeft:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypeLandscapeRight:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypeFaceUp:
+-                case kHIDUsage_AppleVendorMotion_DeviceOrientationTypeFaceDown:
+-                    store = &(_orientation.cmElements);
+-            }
+-            break;
+         case kHIDPage_Sensor:
+             switch (usage) {
+                 case kHIDUsage_Snsr_Data_Orientation_TiltXAxis:
+@@ -2909,56 +2831,9 @@
+     return store;
+ }
+ 
+-bool IOHIDEventDriver::parsePhaseElement(IOHIDElement * element)
++bool IOHIDEventDriver::parsePhaseElement(IOHIDElement * element __unused)
+ {
+-    UInt32 usagePage    = element->getUsagePage();
+-    UInt32 usage        = element->getUsage();
+-    bool   store        = false;
+-
+-    __Require(usage <= kHIDUsage_MaxUsage, exit);
+-    switch (usagePage) {
+-        case kHIDPage_AppleVendorKeyboard:
+-            switch(usage) {
+-                case kHIDUsage_AppleVendorKeyboard_LongPress:
+-                    _phase.longPress = element;
+-                    _phase.longPress->retain();
+-                    return true;
+-            }
+-            break;
+-
+-        default:
+-            break;
+-    }
+- 
+-    switch (usagePage) {
+-        case kHIDPage_AppleVendorHIDEvent:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseBegan:
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseEnded:
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseChanged:
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseCancelled:
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseMayBegin:
+-                    store = true;
+-                    break;
+-
+-                default:
+-                    break;
+-            }
+-        default:
+-            break;
+-    }
+-
+-    __Require(store, exit);
+-
+-    if (!_phase.phaseElements) {
+-        _phase.phaseElements = OSArray::withCapacity(5);
+-        __Require(_phase.phaseElements, exit);
+-    }
+-
+-    _phase.phaseElements->setObject(element);
+-
+-exit:
+-    return store;
++    return false;
+ }
+ 
+ bool IOHIDEventDriver::parseProximityElement(IOHIDElement *element) {
+@@ -3013,18 +2888,6 @@
+                     break;
+             }
+             break;
+-        case kHIDPage_AppleVendorSensor:
+-            switch (usage) {
+-                case kHIDUsage_AppleVendorSensor_MeasurementConfidence:
+-                    calibrateJustifiedPreferredStateElement(element, 0);
+-                case kHIDUsage_AppleVendorSensor_Property_Location_Watch:
+-                case kHIDUsage_AppleVendorSensor_Property_Location_LeftHeadphone:
+-                case kHIDUsage_AppleVendorSensor_Property_Location_RightHeadphone:
+-                case kHIDUsage_AppleVendorSensor_MeasurementGeneration:
+-                    store = true;
+-                    break;
+-            }
+-            break;
+     }
+     
+     __Require(store, exit);
+@@ -3958,10 +3821,6 @@
+     TransducerState       * state           = NULL;
+     TransducerState       * backup          = NULL;
+     IOHIDDigitizerTransducerType transducerType = transducer->type;
+-    IOHIDEvent            * unfilteredXEvent = NULL;
+-    OSData                * unfilteredXValue = NULL;
+-    IOHIDEvent            * unfilteredYEvent = NULL;
+-    OSData                * unfilteredYValue = NULL;
+     bool                    inDigitizerCollection = false;
+   
+     __Require_Quiet(transducer->elements, exit);
+@@ -4109,23 +3968,6 @@
+                         break;
+                 }
+                 break;
+-            case kHIDPage_AppleVendorMultitouch:
+-                switch(usage) {
+-                    case kHIDUsage_AppleVendorMultitouch_SignalSum:
+-                        signalSum = element->getScaledFixedValue(kIOHIDValueScaleTypePhysical);
+-                        orientationType = kIOHIDDigitizerOrientationTypeQuality;
+-                        handled    |= elementIsCurrent;
+-                        break;
+-                    case kHIDUsage_AppleVendorMultitouch_UnfilteredX:
+-                        unfilteredXValue = element->getDataValue(0);
+-                        handled    |= elementIsCurrent;
+-                        break;
+-                    case kHIDUsage_AppleVendorMultitouch_UnfilteredY:
+-                        unfilteredYValue = element->getDataValue(0);
+-                        handled    |= elementIsCurrent;
+-                        break;
+-                }
+-                break;
+         }
+     }
+     
+@@ -4230,23 +4072,6 @@
+                 event->setFixedValue(kIOHIDEventFieldDigitizerQuality, signalSum);
+             }
+         }
+-                
+-        if(_appleVendorSupported) {
+-            if (unfilteredXValue && unfilteredXValue->getLength()) {
+-                unfilteredXEvent =  IOHIDEvent::vendorDefinedEvent( timeStamp, kHIDPage_AppleVendorMultitouch, kHIDUsage_AppleVendorMultitouch_UnfilteredX, 0, (uint8_t *)unfilteredXValue->getBytesNoCopy(), unfilteredXValue->getLength());
+-                if (unfilteredXEvent) {
+-                    event->appendChild(unfilteredXEvent);
+-                    unfilteredXEvent->release();
+-                }
+-            }
+-            if (unfilteredYValue && unfilteredYValue->getLength()) {
+-                unfilteredYEvent =  IOHIDEvent::vendorDefinedEvent( timeStamp, kHIDPage_AppleVendorMultitouch, kHIDUsage_AppleVendorMultitouch_UnfilteredY, 0, (uint8_t *)unfilteredYValue->getBytesNoCopy(), unfilteredYValue->getLength());
+-                if (unfilteredYEvent) {
+-                    event->appendChild(unfilteredYEvent);
+-                    unfilteredYEvent->release();
+-                }
+-            }
+-        }
+     }
+     
+     if (inRange) {
+@@ -4628,19 +4453,6 @@
+                         break;
+                 }
+                 break;
+-            case kHIDPage_AppleVendorMotion:
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                        type = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                        subType = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        generation = element->getValue();
+-                        break;
+-                }
+-                break;
+             default:
+                 break;
+         }
+@@ -4714,19 +4526,6 @@
+                         break;
+                 }
+                 break;
+-            case kHIDPage_AppleVendorMotion:
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                        type = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                        subType = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        generation = element->getValue();
+-                        break;
+-                }
+-                break;
+             default:
+                 break;
+         }
+@@ -4797,19 +4596,6 @@
+                         break;
+                 }
+                 break;
+-            case kHIDPage_AppleVendorMotion:
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorMotion_Type:
+-                        type = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Path:
+-                        subType = element->getValue();
+-                        break;
+-                    case kHIDUsage_AppleVendorMotion_Generation:
+-                        generation = element->getValue();
+-                        break;
+-                }
+-                break;
+             default:
+                 break;
+         }
+@@ -4994,41 +4780,8 @@
+ //====================================================================================================
+ // IOHIDEventDriver::handlePhaseReport
+ //====================================================================================================
+-void IOHIDEventDriver::handlePhaseReport(AbsoluteTime timeStamp, UInt32 reportID)
++void IOHIDEventDriver::handlePhaseReport(AbsoluteTime timeStamp __unused, UInt32 reportID __unused)
+ {
+-    UInt32 index;
+-    UInt32 count;
+-
+-    __Require_Quiet(_phase.phaseElements, exit);
+-    
+-    _phase.prevPhaseFlags = _phase.phaseFlags;
+-    
+-    _phase.phaseFlags = 0;
+-    for (index = 0, count = _phase.phaseElements->getCount(); index < count; ++index) {
+-        IOHIDElement *element = OSDynamicCast(IOHIDElement, _phase.phaseElements->getObject(index));
+-        if (element->getValue() != 0) {
+-            switch (element->getUsage()) {
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseBegan:
+-                    _phase.phaseFlags |= kIOHIDEventPhaseBegan;
+-                    break;
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseChanged:
+-                    _phase.phaseFlags |= kIOHIDEventPhaseChanged;
+-                    break;
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseEnded:
+-                    _phase.phaseFlags |= kIOHIDEventPhaseEnded;
+-                    break;
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseCancelled:
+-                    _phase.phaseFlags |= kIOHIDEventPhaseCancelled;
+-                    break;
+-                case kHIDUsage_AppleVendorHIDEvent_PhaseMayBegin:
+-                    _phase.phaseFlags |= kIOHIDEventPhaseMayBegin;
+-                    break;
+-            }
+-        }
+-    }
+-
+-exit:
+-    return;
+ }
+ 
+ void IOHIDEventDriver::handleProximityReport(AbsoluteTime timeStamp, UInt32 reportID)
+@@ -5227,33 +4980,6 @@
+                         break;
+                     default:
+                         break;
+-                }
+-                break;
+-            case kHIDPage_AppleVendorSensor:
+-                switch (usage) {
+-                    case kHIDUsage_AppleVendorSensor_MeasurementConfidence:
+-                        confidence = CAST_FIXED_TO_DOUBLE(element->getScaledFixedValue(kIOHIDValueScaleTypeCalibrated));
+-                        break;
+-                    case kHIDUsage_AppleVendorSensor_Property_Location_LeftHeadphone:
+-                        if (value) {
+-                            location = kIOHIDHeartRateSensorLocationLeftHeadphone;
+-                        }
+-                        break;
+-                    case kHIDUsage_AppleVendorSensor_Property_Location_RightHeadphone:
+-                        if (value) {
+-                            location = kIOHIDHeartRateSensorLocationRightHeadphone;
+-                        }
+-                        break;
+-                    case kHIDUsage_AppleVendorSensor_Property_Location_Watch:
+-                        if (value) {
+-                            location = kIOHIDHeartRateSensorLocationWatch;
+-                        }
+-                        break;
+-                    case kHIDUsage_AppleVendorSensor_MeasurementGeneration:
+-                        generation = value;
+-                        break;
+-                    default:
+-                        break;
+                 }
+                 break;
+             default:
+--- a/IOHIDFamily/IOHIDInductiveAllowList.h
++++ b/IOHIDFamily/IOHIDInductiveAllowList.h
+@@ -25,7 +25,6 @@
+ // The following Inductive Allow List follows the struct pattern {usagePage, usageMin, usageMax}
+ #define InductiveAllowList \
+ {kHIDPage_AppleVendor, 0x00, 0xFF}, \
+-{kHIDPage_AppleVendorUARP, kHIDUsage_AppleVendorUARP_Input, kHIDUsage_AppleVendorUARP_Input}, \
+ {kHIDPage_PowerDevice, kHIDUsage_PD_Temperature, kHIDUsage_PD_Temperature}, \
+ {kHIDPage_PowerDevice, kHIDUsage_PD_Voltage, kHIDUsage_PD_Voltage}, \
+ {kHIDPage_PowerDevice, kHIDUsage_PD_Current, kHIDUsage_PD_Current}, \
