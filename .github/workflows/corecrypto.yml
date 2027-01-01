@@ -142,8 +142,9 @@ jobs:
             blocks_cc: clang-18
             require_tools: "1"
             # The window server's suites build with gcc-14 beside clang by
-            # themselves, in the clang jobs.
+            # themselves, in the clang jobs. The kernel is built with clang alone.
             skip: >-
+              libcc_kext_kernel_vectors
               skylight_client skylight_composite skylight_hid skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene
               skylight_server skylight_shadow skylight_transport skylight_wire
@@ -159,6 +160,7 @@ jobs:
               libcc_kext_arch libcc_kext_arm64 libcc_kext_arm64_chacha
               libcc_kext_arm64_sha3 libcc_kext_riscv64 libcc_kext_riscv64_ghash
               libcc_kext_sha1_shani libcc_kext_ghash libcc_kext_rsa_sign
+              libcc_kext_kernel_vectors
             bench: "0"
             gates: "1"
           - name: macos-arm64-clang

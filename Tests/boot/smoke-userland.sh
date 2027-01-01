@@ -5,7 +5,7 @@
 # Boot xnu into dynamically linked programs: the root is the image that
 # `forge image userland` builds (Tests/images/userland), with dyld and libSystem
 # at their macOS paths. /sbin/launchd is Tests/images/userland/init.c, which runs
-# hello and the memory, thread, queue, image, process and tmpfs checks one by one.
+# hello and the memory, vector register, thread, queue, image, process and tmpfs checks one by one.
 #
 #   smoke-userland.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -41,6 +41,9 @@ boot() {
 		run="run-xnu.sh"
 		# CI takes 600 s, most of it in the shell's tests.
 		timeout=1800
+		# run-xnu.sh's model has AVX2; with the SHA extensions as well, libcc_kext has
+		# vector code for every digest, and vectors.c sees whether the kernel runs it.
+		machine+=(--cpu "Skylake-Client,+sha-ni")
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -94,6 +97,8 @@ for arch in "$@"; do
 		'^init: hello-cli exited with 0$' \
 		'^memory: 9 checks, 0 failed$' \
 		'^init: memory exited with 0$' \
+		'^vectors: 22 checks, 0 failed$' \
+		'^init: vectors exited with 0$' \
 		'^threads: 16 checks, 0 failed$' \
 		'^init: threads exited with 0$' \
 		'^queues: 10 checks, 0 failed$' \
@@ -135,7 +140,7 @@ for arch in "$@"; do
 		'^collections: [0-9]+ checks, 0 failed$' \
 		'^collections, freed memory overwritten: [0-9]+ checks, 0 failed$' \
 		'^init: collections exited with 0$' \
-		'^init: 0 of 23 programs failed$' \
+		'^init: 0 of 24 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

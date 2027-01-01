@@ -25,6 +25,7 @@
 #ifndef _CORECRYPTO_CCASN1_H_
 #define _CORECRYPTO_CCASN1_H_
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -75,6 +76,12 @@
 /* 1.3.36.3.2.1 */
 #define CCASN1_OID_RIPEMD160 "\x06\x05\x2b\x24\x03\x02\x01"
 #define CCASN1_OID_RIPEMD160_LEN 7
+
+/* An OID as DER, tag and length included, with less than 128 bytes in it. */
+typedef const unsigned char *ccoid_t;
+#define ccoid_size(_oid_) ((size_t)(_oid_)[1] + 2)
+
+bool ccoid_equal(ccoid_t a, ccoid_t b);
 
 /*
  * Encode arcs[0..narcs) as a DER OID into out. The first arc must be 0, 1 or 2,

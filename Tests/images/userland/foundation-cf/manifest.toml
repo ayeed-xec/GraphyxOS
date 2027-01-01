@@ -13,9 +13,13 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
 cflags = ["-fblocks", "-fobjc-exceptions", "-fexceptions", "-funwind-tables"]
+# Every name of libobjc is bound in CoreFoundation, as if there were no libobjc to load.
+ldflags = ["-no_implicit_dylibs"]
 
 [flags.arm64-graphyx]
 cflags = ["-fblocks", "-fobjc-exceptions", "-fexceptions", "-funwind-tables"]
+# Every name of libobjc is bound in CoreFoundation, as if there were no libobjc to load.
+ldflags = ["-no_implicit_dylibs"]
 
 [deps]
 internal = [
@@ -33,7 +37,6 @@ internal = [
     "dyld-headers",
     "libSystem-headers",
     "objc4-headers",
-    "objc4",
     "CarbonHeaders-headers",
     "CoreFoundation-headers",
     "CoreFoundation",

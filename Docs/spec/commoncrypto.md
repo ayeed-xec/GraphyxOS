@@ -109,7 +109,7 @@ standards or the callers leave a choice, and what settled it:
 | CCM | Nonce 7 to 13 bytes, tag 4 to 16 and even, associated data below 2^64 with all three length forms; declared lengths have to be kept or there is no tag | SP 800-38C appendix A |
 | GCM IV | Any length from 1 byte; empty through the legacy call | SP 800-38D; `CommonCryptoSymGCM.c` |
 | GCM IVs made here (`ccgcm_inc_iv`) | One more than the last, 4 fixed bytes and a 64-bit counter; refused without `ccgcm_init_with_iv` and once the counter is used up | xnu `esp_rijndael.c`; RFC 4106; SP 800-38D section 8.2.1 |
-| GCM tag | Compared in constant time; `-3` when it does not match | `CommonCryptorGCM.c`, `CCCryptorGCMFinal` |
+| GCM tag | Compared in constant time; `CCERR_INTEGRITY` when it does not match. `CCCryptorGCMFinal` hides that and reports every other failure (R154 asks macOS) | `CommonCryptorGCM.c`, `CCCryptorGCMFinal` |
 | XTS | Ciphertext stealing from 17 bytes up; shorter than a block is not touched | IEEE 1619 section 5.3 |
 | XTS, equal keys | Reported, and the context works | `CommonCryptor.c`, `ccInitCryptor` |
 | CBC with stealing | CS3, always swapped; one block alone is plain CBC | RFC 3962 section 5; `CommonCryptoCTSPadding.c` |

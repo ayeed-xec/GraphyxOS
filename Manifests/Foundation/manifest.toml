@@ -3,8 +3,8 @@
 
 # Foundation.framework: the root classes, collections, data, decimals and UUIDs. Sources are in
 # Frameworks/Foundation/src, public headers in Frameworks/Foundation/include/Foundation and
-# staged by the Foundation-headers component. Foundation links CoreFoundation; CoreFoundation finds
-# Foundation's superclasses by name at startup (ADR-314).
+# staged by the Foundation-headers component. Foundation links CoreFoundation, and
+# CoreFoundation links it upward (ADR-327).
 name    = "Foundation"
 layer   = "frameworks"
 license = "BSD-2-Clause"

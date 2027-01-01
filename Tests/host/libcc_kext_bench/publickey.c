@@ -7,6 +7,7 @@
  * has no row; how long it takes is up to the numbers it happens to draw.
  */
 
+#include "../libcc_kext_rsa_openssl/keys.h"
 #include "bench.h"
 #include "keys.h"
 
@@ -50,14 +51,14 @@ static bool wrong;
 /* ---- RSA ----------------------------------------------------------------- */
 
 struct rsa {
-    cc_unit key[ccrsa_full_ctx_n_(ccn_nof(4096))];
-    uint8_t signature[512];
+    cc_unit key[ccrsa_full_ctx_n_(ccn_nof(8192))];
+    uint8_t signature[1024];
     size_t size;
 #if defined(BENCH_OPENSSL)
     RSA *ref;
 #endif
 };
-static struct rsa rsa2048, rsa3072, rsa4096;
+static struct rsa rsa2048, rsa3072, rsa4096, rsa6144, rsa8192;
 
 static ccrsa_full_ctx_t rsa_full(struct rsa *rsa)
 {
@@ -329,6 +330,8 @@ static void ref_dh_agree(void)
 RSA_OPERATIONS(rsa2048)
 RSA_OPERATIONS(rsa3072)
 RSA_OPERATIONS(rsa4096)
+RSA_OPERATIONS(rsa6144)
+RSA_OPERATIONS(rsa8192)
 EC_OPERATIONS(p192)
 EC_OPERATIONS(p224)
 EC_OPERATIONS(p256)
@@ -352,6 +355,8 @@ const struct bench_row *public_key_rows(size_t *count)
         RSA_ROWS("RSA-2048", rsa2048),
         RSA_ROWS("RSA-3072", rsa3072),
         RSA_ROWS("RSA-4096", rsa4096),
+        RSA_ROWS("RSA-6144", rsa6144),
+        RSA_ROWS("RSA-8192", rsa8192),
         EC_ROWS("P-192", p192),
         EC_ROWS("P-224", p224),
         EC_ROWS("P-256", p256),
@@ -366,6 +371,8 @@ const struct bench_row *public_key_rows(size_t *count)
     rsa_setup(&rsa2048, sizeof(rsa2048_p), rsa2048_p, rsa2048_q);
     rsa_setup(&rsa3072, sizeof(rsa3072_p), rsa3072_p, rsa3072_q);
     rsa_setup(&rsa4096, sizeof(rsa4096_p), rsa4096_p, rsa4096_q);
+    rsa_setup(&rsa6144, sizeof(p_6144), p_6144, q_6144);
+    rsa_setup(&rsa8192, sizeof(p_8192), p_8192, q_8192);
 #if defined(BENCH_OPENSSL)
     ec_setup(&p192, 192, NID_X9_62_prime192v1);
     ec_setup(&p224, 224, NID_secp224r1);

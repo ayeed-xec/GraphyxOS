@@ -295,12 +295,32 @@ static void ctr_batch(unsigned char *blocks, size_t batch, unsigned char *counte
 }
 #endif
 
+/* Eight bytes at a time; the byte loop the compiler leaves scalar here is a
+ * measurable share of a CTR call at these speeds. */
+static void xor_bytes_scalar(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                             size_t n)
+{
+    size_t i = 0;
+
+    for (; i + 8 <= n; i += 8) {
+        uint64_t a;
+        uint64_t b;
+
+        memcpy(&a, src + i, 8);
+        memcpy(&b, ks + i, 8);
+        a ^= b;
+        memcpy(dst + i, &a, 8);
+    }
+    for (; i < n; i++) {
+        dst[i] = (unsigned char)(src[i] ^ ks[i]);
+    }
+}
+
 #if defined(__x86_64__) || defined(__i386__)
-/* Four 16-byte vectors per step; SSE2 is part of the x86_64 baseline, so this
- * needs no dispatch. Every load in a step happens before the stores, which
- * keeps an in-place call (dst == src) correct. */
-static void xor_bytes(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
-                      size_t n)
+/* Four 16-byte vectors per step. Every load in a step happens before the
+ * stores, which keeps an in-place call (dst == src) correct. */
+static void xor_bytes_vector(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                             size_t n)
 {
     size_t i = 0;
 
@@ -329,26 +349,23 @@ static void xor_bytes(unsigned char *dst, const unsigned char *src, const unsign
         dst[i] = (unsigned char)(src[i] ^ ks[i]);
     }
 }
-#else
-/* Eight bytes at a time; the byte loop the compiler leaves scalar here is a
- * measurable share of a CTR call at these speeds. */
+
+/* Every x86_64 CPU has SSE2, but the kernel may not use it (ADR-680), so this
+ * asks like all other vector code. */
 static void xor_bytes(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
                       size_t n)
 {
-    size_t i = 0;
-
-    for (; i + 8 <= n; i += 8) {
-        uint64_t a;
-        uint64_t b;
-
-        memcpy(&a, src + i, 8);
-        memcpy(&b, ks + i, 8);
-        a ^= b;
-        memcpy(dst + i, &a, 8);
+    if (ctr_have_ssse3()) {
+        xor_bytes_vector(dst, src, ks, n);
+        return;
     }
-    for (; i < n; i++) {
-        dst[i] = (unsigned char)(src[i] ^ ks[i]);
-    }
+    xor_bytes_scalar(dst, src, ks, n);
+}
+#else
+static void xor_bytes(unsigned char *dst, const unsigned char *src, const unsigned char *ks,
+                      size_t n)
+{
+    xor_bytes_scalar(dst, src, ks, n);
 }
 #endif
 
