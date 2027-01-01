@@ -16,6 +16,13 @@ sources = [
     "include/apfs/*.h",
 ]
 
+# Built for speed, as the kext is (Kernel/kext.sh compiles these sources with
+# -O2): fsck_apfs reads a whole volume through this archive. With -Os random
+# reads took 2.2 times as long and a second read of a compressed file 4.6
+# times, for 1% more code on x86_64 and 5% on arm64 (ADR-763,
+# Docs/design/BUILD-SETTINGS.md).
+optimize = "speed"
+
 deps.internal = []
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
