@@ -9072,8 +9072,8 @@ the display of the machines that run us now.
 - The modes are the display's preferred size, then the usual sizes that fit in it or in
   1920 x 1200: a larger one costs memory that no display asked for. The driver makes
   the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
-- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
-  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer, the
+  device's copy of it and the three buffers of a swap client have less than a third. A device may ask for 16384 x 16384, which is a
   gigabyte. A size that cannot be allocated when the driver starts is no mode either.
 - A frame that the device refuses half way leaves its screen unknown. The driver shows the
   picture of before again, and tells the client only then.
@@ -9090,8 +9090,17 @@ the display of the machines that run us now.
 | The program closes it, or dies | the kernel's console | it takes the screen again |
 | A panic | the kernel's console | it takes the screen from anybody |
 
-- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
-  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- `virtio-gpu` has no memory the console could draw in. The driver gives it a buffer in RAM.
+  Nobody says when the kernel or a program draws there, so the driver compares the buffer with
+  a copy, 60 times a second, and sends the rows from the first to the last that changed. After
+  half a second without a change it looks 10 times a second until there is one.
+- The device reads the copy, never the buffer itself. So the copy is what the device has, and a
+  pixel that changes and changes back while a frame is on its way is not missed. A sum over each
+  row would save the memory and miss that.
+- *Measured* in QEMU, one run each, 20 seconds of a console where nothing happens: 1200 pictures
+  before, none now. The processor time of QEMU, before and now, in milliseconds: 1570 and 830
+  on arm64 and 1550 and 520 on x86_64 with 1280 x 800; 4210 and 2670 on arm64 and 3940 and
+  1550 on x86_64 with 2560 x 1600.
 - The driver gives the console its first screen as: pause, release, the new screen, acquire.
   xnu's console makes the buffers it scrolls with only when it acquires a screen, and counts
   "no video" as one it has. With pause and go on alone, a full screen did not scroll, and each
