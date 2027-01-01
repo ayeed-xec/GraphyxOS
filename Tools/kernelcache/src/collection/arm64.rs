@@ -613,28 +613,30 @@ fn kernel_exports(moved: &Moved) -> Result<HashMap<String, u64>, String> {
     Ok(ext)
 }
 
-fn kext_symbol_map(entry: &ArmKext, exported_only: bool) -> Result<HashMap<String, u64>, String> {
+/// The address of a symbol of the kext itself, and none for an import; see `own_symbol` of the
+/// x86_64 collection for why a relocation is not resolved by name.
+fn own_symbol(entry: &ArmKext, symbol: &Symbol) -> Result<Option<u64>, String> {
+    Ok(match symbol.n_type & N_TYPE {
+        N_SECT => Some(entry.moved.map_symbol(symbol.n_sect, symbol.n_value)?),
+        N_ABS => Some(symbol.n_value),
+        _ => None,
+    })
+}
+
+/// What a kext exports to the ones that name it as a library.
+fn kext_exports(entry: &ArmKext) -> Result<HashMap<String, u64>, String> {
     let mut out = HashMap::new();
     for symbol in &entry.kext.symbols {
-        if symbol.is_stab() || symbol.name.is_empty() {
-            continue;
-        }
-        if exported_only
-            && (symbol.n_type & N_EXT == 0
-                || symbol.n_type & N_PEXT != 0
-                || KEXT_OWN_SYMBOLS.contains(&symbol.name.as_str()))
+        if symbol.is_stab()
+            || symbol.name.is_empty()
+            || symbol.n_type & N_EXT == 0
+            || symbol.n_type & N_PEXT != 0
+            || KEXT_OWN_SYMBOLS.contains(&symbol.name.as_str())
         {
             continue;
         }
-        match symbol.n_type & N_TYPE {
-            N_SECT => {
-                let value = entry.moved.map_symbol(symbol.n_sect, symbol.n_value)?;
-                out.entry(symbol.name.clone()).or_insert(value);
-            }
-            N_ABS => {
-                out.entry(symbol.name.clone()).or_insert(symbol.n_value);
-            }
-            _ => {}
+        if let Some(value) = own_symbol(entry, symbol)? {
+            out.entry(symbol.name.clone()).or_insert(value);
         }
     }
     Ok(out)
@@ -751,13 +753,9 @@ pub(super) fn build(
             weak_fallback: "_gOSKextUnresolved".to_string(),
         },
     };
-    let pseudos = load_pseudo(pseudo_path)?;
+    let mut pseudos = load_pseudo(pseudo_path)?;
     check_pseudo_versions(&pseudos, &sets)?;
-    let mut plain = Vec::new();
-    for path in kext_paths {
-        plain.push(load_kext(path, CPU_TYPE_ARM64)?);
-    }
-    let order = resolve_dependencies(&pseudos, &sets, &mut plain)?;
+    let (plain, order) = load_members(kext_paths, CPU_TYPE_ARM64, &mut pseudos, &sets)?;
     let mut kexts = Vec::new();
     for kext in plain {
         for segment in &kext.old_segments {
@@ -1014,7 +1012,7 @@ pub(super) fn build(
         .collect();
     let mut exports = Vec::new();
     for entry in &kexts {
-        exports.push(kext_symbol_map(entry, true)?);
+        exports.push(kext_exports(entry)?);
     }
     for index in &order {
         let entry = &kexts[*index];
@@ -1032,9 +1030,6 @@ pub(super) fn build(
                     }
                 }
             }
-        }
-        for (name, value) in kext_symbol_map(entry, false)? {
-            visible.insert(name, value);
         }
         let moved = &entry.moved;
         moved.copy_into(&mut file, link)?;
@@ -1063,14 +1058,17 @@ pub(super) fn build(
                         "kext {id}: relocation at 0x{site:x} names no symbol"
                     ))
                 })?;
-            let target = lookup_visible(
-                &symbol.name,
-                &visible,
-                &entry.kext,
-                &sets,
-                &kernel_ext,
-                symbol.is_weak_ref(),
-            )?;
+            let target = match own_symbol(entry, symbol)? {
+                Some(address) => address,
+                None => lookup_visible(
+                    &symbol.name,
+                    &visible,
+                    &entry.kext,
+                    &sets,
+                    &kernel_ext,
+                    symbol.is_weak_ref(),
+                )?,
+            };
             let new_site = moved.map_va(site).ok_or_else(|| {
                 fail(&format!(
                     "kext {id}: relocation at 0x{site:x} is outside every segment"
@@ -1615,6 +1613,50 @@ mod tests {
         assert_eq!(own.n_value, seg("__TEXT_EXEC") + 0x10);
         assert!(out.map.contains("bind"));
         assert!(kext.linkedit_data.iter().all(|entry| entry.datasize == 0));
+    }
+
+    #[test]
+    fn a_static_name_hides_no_import() {
+        let mut data = vec![0u8; 0x120];
+        put_i32(&mut data, 8, 1);
+        let mut uuid = [0x20u8; 16];
+        uuid[6] = 0x40;
+        uuid[8] = 0x80;
+        let kext = FixtureSpec {
+            cputype: CPU_TYPE_ARM64,
+            cpusubtype: 0,
+            ..FixtureSpec::new(MH_KEXT_BUNDLE)
+        }
+        .segment(SegmentSpec::new("__TEXT", 0, 5, 5, &[0u8; 32]).section("__cstring", 0, 32))
+        .segment(
+            SegmentSpec::new("__TEXT_EXEC", 0x4000, 5, 5, &[0u8; 0x20])
+                .code_section("__text", 0, 0x20),
+        )
+        .segment(
+            SegmentSpec::new("__DATA_CONST", 0x8000, 3, 3, &[0u8; 0x10]).section("__got", 0, 0x10),
+        )
+        .segment(SegmentSpec::new("__DATA", 0xc000, 3, 3, &data).section("__data", 0, 0x120))
+        .segment(SegmentSpec::new("__LINKEDIT", 0x10000, 1, 1, &[]))
+        .symbol("_tk_print", N_SECT, 2, 0, 0x4008)
+        .symbol("_kmod_info", N_SECT | N_EXT, 4, 0, 0xc000)
+        .symbol("_tk_print", N_UNDF | N_EXT, 0, 0, 0)
+        .extreloc(0x8000, reloc_info(2, false, 3, true, 0))
+        .uuid(uuid)
+        .linkedit_blob(
+            LC_SEGMENT_SPLIT_INFO,
+            encode(&[r(split::KIND_ARM64_OFF12, 2, 4, 0, 0)]),
+        )
+        .build();
+        let out = build_one(kernel_spec().build(), Some(kext)).unwrap();
+        let top = MachFile::parse("collection", out.bytes.clone()).unwrap();
+        let at = top.filesets[0].fileoff as usize;
+        let kernel = MachFile::parse_at("kernel", out.bytes.clone(), at).unwrap();
+        let print = kernel.segment("__TEXT_EXEC").unwrap().vmaddr + 0x20;
+        assert!(
+            out.map.contains(&format!("= 0x{print:016x}")),
+            "{}",
+            out.map
+        );
     }
 
     #[test]

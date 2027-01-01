@@ -212,6 +212,7 @@ pub fn import(tree_root: &Path, name: &str, tag: &str) -> Result<(), String> {
             tree_root,
             &[
                 "rm",
+                "-r",
                 "-q",
                 "-f",
                 "--ignore-unmatch",
@@ -690,6 +691,8 @@ prune   = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
         run(&up, &["init", "-q"]);
         std::fs::write(lib.join("a.c"), "one\n").unwrap();
         std::fs::write(lib.join("gen.c"), "bison output\n").unwrap();
+        std::fs::create_dir_all(lib.join("tools")).unwrap();
+        std::fs::write(lib.join("tools/t.c"), "tool\n").unwrap();
         run(&up, &["add", "."]);
         run(&up, &["commit", "-q", "-m", "one"]);
         run(&up, &["tag", "v1"]);
@@ -705,8 +708,11 @@ prune   = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
         run(&work, &["add", "."]);
         let tree = run(&work, &["write-tree", &format!("--prefix={prefix}/")]);
         let (subdirs, prune) = match sub {
-            Some(s) => (format!("subdirs  = [\"{s}\"]\n"), format!("{s}/gen.c")),
-            None => (String::new(), String::from("gen.c")),
+            Some(s) => (
+                format!("subdirs  = [\"{s}\"]\n"),
+                format!("{s}/gen.c\", \"{s}/tools"),
+            ),
+            None => (String::new(), String::from("gen.c\", \"tools")),
         };
         let vendors = format!(
             "# pins\n[[vendor]]\nname     = \"up\"\npath     = \"V/up\"\nupstream = \"file://{}\"\n\
@@ -775,7 +781,8 @@ prune   = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Import replaces the tree with the tag's, keeps a pruned file out and
+    /// Import replaces the tree with the tag's, keeps a pruned file and a pruned
+    /// directory out and
     /// stages a VENDORS entry that `forge vendors check` accepts once committed.
     #[test]
     fn import_replaces_the_tree_and_repins_it() {
@@ -791,6 +798,7 @@ prune   = ["migcom.tproj/parser.c", "migcom.tproj/lexxer.c"]
             "two\n"
         );
         assert!(!work.join("V/up/lib/gen.c").exists());
+        assert!(!work.join("V/up/lib/tools").exists());
         let text = std::fs::read_to_string(work.join("VENDORS")).unwrap();
         assert!(text.starts_with("# pins\n"), "{text}");
         assert!(text.contains("tag      = \"v2\"\n"), "{text}");

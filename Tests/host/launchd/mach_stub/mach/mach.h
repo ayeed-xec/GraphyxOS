@@ -108,6 +108,7 @@ typedef struct {
 
 #define MACH_MSG_PORT_DESCRIPTOR 0
 #define MACH_MSG_OOL_DESCRIPTOR 1
+#define MACH_MSG_VIRTUAL_COPY 1
 #define MACH_MSG_OOL_PORTS_DESCRIPTOR 2
 #define MACH_MSG_OOL_VOLATILE_DESCRIPTOR 3
 #define MACH_MSG_GUARDED_PORT_DESCRIPTOR 4
@@ -121,16 +122,16 @@ typedef struct {
     unsigned int pad : 16;
 } mach_msg_port_descriptor_t;
 
+#pragma pack(push, 4) /* as in <mach/message.h> */
 typedef struct {
-    mach_vm_address_t address;
+    void *address;
     mach_msg_size_t size;
-    unsigned int deallocate : 8;
     unsigned int copy : 8;
-    unsigned int pad : 16;
-    unsigned int type : 8;
-    unsigned int pad2 : 8;
-    unsigned int pad3 : 16;
+    unsigned int type : 8; /* where every kind of descriptor has it */
+    unsigned int deallocate : 8;
+    unsigned int pad : 8;
 } mach_msg_ool_descriptor_t;
+#pragma pack(pop)
 
 typedef struct {
     unsigned int type;
@@ -271,6 +272,7 @@ typedef struct {
 #define MACH_SEND_INVALID_DEST 0x00000044
 #define MACH_SEND_TIMED_OUT 0x00000048
 #define MACH_SEND_INVALID_HEADER 0x0000004a
+#define MACH_SEND_INVALID_RIGHT 0x1000000a
 #define MACH_SEND_INVALID_TYPE 0x0000004b
 #define MACH_SEND_INVALID_REPLY 0x0000004d
 #define MACH_SEND_TOO_LARGE 0x0000004f
@@ -334,6 +336,17 @@ kern_return_t mach_port_get_attributes(mach_port_t task, mach_port_name_t name, 
 kern_return_t task_set_special_port(mach_port_t task, int which, mach_port_name_t port);
 kern_return_t task_get_special_port(mach_port_t task, int which, mach_port_t *port);
 
+/* The flags of mach_msg2 that say what the sender takes the destination for. */
+typedef uint64_t mach_msg_option64_t;
+#define MACH64_SEND_MSG 0x0000000000000001ull
+#define MACH64_SEND_TIMEOUT 0x0000000000000010ull
+#define MACH64_SEND_MQ_CALL 0x0000000400000000ull
+#define MACH64_SEND_ANY 0x0000000800000000ull
+#define MACH_SEND_INVALID_OPTIONS 0x10000013
+
+mach_msg_return_t mach_msg2(void *data, mach_msg_option64_t option, mach_msg_header_t header,
+                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
+                            mach_port_t receive_name, uint64_t timeout, uint32_t priority);
 mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
                            mach_msg_size_t send_size, mach_msg_size_t receive_limit,
                            mach_port_t receive_name, mach_msg_timeout_t timeout,

@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the ranges and the exponent that a device gives do not fit in the sums of a scaled value,
+#      and an overflow of a signed number is undefined.
+--- a/IOHIDFamily/IOHIDElementPrivate.cpp
++++ b/IOHIDFamily/IOHIDElementPrivate.cpp
+@@ -2262,14 +2262,16 @@
+     }
+ 
+     SInt64 inValue      = logicalValue - logicalMin;
+-    SInt64 rangeFactor  = ((physicalRange << 16) / denomExp) * numExp;
+-    SInt64 rangeOffset  = ((physicalMin << 16) / denomExp) * numExp;
++    // Only the low 32 bits are the result, so a device with a range out of all proportion gets
++    // a wrong value and no undefined one.
++    SInt64 rangeFactor  = (SInt64)((UInt64)((physicalRange << 16) / denomExp) * numExp);
++    SInt64 rangeOffset  = (SInt64)((UInt64)((physicalMin << 16) / denomExp) * numExp);
+ 
+     // The product can be the smallest number there is, and that divided by -1 is a trap.
+-    SInt64 product      = inValue * rangeFactor;
++    SInt64 product      = (SInt64)((UInt64)inValue * (UInt64)rangeFactor);
+     SInt64 quotient     = logicalRange == -1 ? (SInt64)(0 - (UInt64)product) : product / logicalRange;
+ 
+-    returnValue = (IOFixed)(quotient + rangeOffset);
++    returnValue = (IOFixed)((UInt64)quotient + (UInt64)rangeOffset);
+  
+     return returnValue;
+ }

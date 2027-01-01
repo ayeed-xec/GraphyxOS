@@ -14,6 +14,7 @@ use crate::util::{
 };
 
 const FOUR_GIB: u64 = 0x1_0000_0000;
+const COLLECTION: &str = "collection";
 const MAX_IMAGE_SIZE: u64 = 0x1_0000_0000;
 const S_ATTR_PURE_INSTRUCTIONS: u32 = 0x8000_0000;
 const S_ATTR_SOME_INSTRUCTIONS: u32 = 0x0000_0400;
@@ -168,6 +169,14 @@ fn check_segment_mapping(
 fn check_segment_overlaps(segments: &[(&str, &Segment)]) -> Result<(), String> {
     for (i, (id_a, a)) in segments.iter().enumerate() {
         for (id_b, b) in segments.iter().skip(i + 1) {
+            // The segments of the collection hold those of its members; any other two are apart.
+            let members = *id_a != COLLECTION && *id_b != COLLECTION;
+            if members && ranges_overlap(a.vmaddr, a.vmsize, b.vmaddr, b.vmsize) {
+                return Err(bad(&format!(
+                    "{id_a}: segment {} overlaps {id_b}: segment {}",
+                    a.name, b.name
+                )));
+            }
             let a_delta = a.fileoff as i128 - a.vmaddr as i128;
             let b_delta = b.fileoff as i128 - b.vmaddr as i128;
             let va_overlap = a.vmaddr < b.vmaddr + b.vmsize && b.vmaddr < a.vmaddr + a.vmsize;
@@ -800,7 +809,7 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     }
     let mut segment_list: Vec<(&str, &Segment)> = Vec::new();
     for segment in &top.segments {
-        segment_list.push(("collection", segment));
+        segment_list.push((COLLECTION, segment));
     }
     for (id, member) in &members {
         for segment in &member.mach.segments {

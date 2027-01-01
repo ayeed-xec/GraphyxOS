@@ -1,0 +1,778 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the code of IOHIDFamily-2238.120.5 uses a heart rate event, the usage of a
+#      collection event, a roll angle and the four lower buttons of a game
+#      controller, which these older headers do not have. The numbers, sizes and
+#      places are what macOS shows for each field (probe R130). Which of the last
+#      two heart rate fields is the location, and which buttons fields 21 to 24
+#      are, is a conclusion from the order in the code. Types 40 to 42 have no
+#      user here and therefore no layout.
+--- a/IOHIDFamily/IOHIDEventFieldDefs.h
++++ b/IOHIDFamily/IOHIDEventFieldDefs.h
+@@ -103,19 +103,32 @@
+ static const IOHIDEventField kIOHIDEventFieldMotionGestureProgress                             =  (kIOHIDEventFieldMotionGestureBase | 1);
+ static const IOHIDEventField kIOHIDEventFieldMotionGestureGestureType                          =  (kIOHIDEventFieldMotionGestureBase | 0);
+ 
++#define kIOHIDEventFieldCollectionBase IOHIDEventFieldBase(kIOHIDEventTypeCollection)
++static const IOHIDEventField kIOHIDEventFieldCollectionUsagePage                               =  (kIOHIDEventFieldCollectionBase | 0);
++static const IOHIDEventField kIOHIDEventFieldCollectionUsage                                   =  (kIOHIDEventFieldCollectionBase | 1);
++static const IOHIDEventField kIOHIDEventFieldCollectionUngroupForLegacy                        =  (kIOHIDEventFieldCollectionBase | 2);
++
++#define kIOHIDEventFieldHeartRateBase IOHIDEventFieldBase(kIOHIDEventTypeHeartRate)
++static const IOHIDEventField kIOHIDEventFieldHeartRateRate                                     =  (kIOHIDEventFieldHeartRateBase | 0);
++static const IOHIDEventField kIOHIDEventFieldHeartRateConfidence                               =  (kIOHIDEventFieldHeartRateBase | 1);
++static const IOHIDEventField kIOHIDEventFieldHeartRateLocation                                 =  (kIOHIDEventFieldHeartRateBase | 2);
++static const IOHIDEventField kIOHIDEventFieldHeartRateGenerationCount                          =  (kIOHIDEventFieldHeartRateBase | 3);
++
+ #define kIOHIDEventFieldGameControllerBase IOHIDEventFieldBase(kIOHIDEventTypeGameController)
+ static const IOHIDEventField kIOHIDEventFieldGameControllerJoyStickAxisX                       =  (kIOHIDEventFieldGameControllerBase | 13);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerJoyStickAxisY                       =  (kIOHIDEventFieldGameControllerBase | 14);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerJoyStickAxisZ                       =  (kIOHIDEventFieldGameControllerBase | 15);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerThumbstickButtonRight               =  (kIOHIDEventFieldGameControllerBase | 18);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerButtonR4                            =  (kIOHIDEventFieldGameControllerBase | 20);
+-static const IOHIDEventField kIOHIDEventFieldGameControllerButtonR5                            =  (kIOHIDEventFieldGameControllerBase | 22);
++static const IOHIDEventField kIOHIDEventFieldGameControllerButtonM2                            =  (kIOHIDEventFieldGameControllerBase | 22);
++static const IOHIDEventField kIOHIDEventFieldGameControllerButtonM3                            =  (kIOHIDEventFieldGameControllerBase | 23);
++static const IOHIDEventField kIOHIDEventFieldGameControllerButtonM4                            =  (kIOHIDEventFieldGameControllerBase | 24);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerShoulderButtonR1                    =  (kIOHIDEventFieldGameControllerBase | 10);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerShoulderButtonR2                    =  (kIOHIDEventFieldGameControllerBase | 12);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerType                                =  (kIOHIDEventFieldGameControllerBase | 0);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerDirectionPadLeft                    =  (kIOHIDEventFieldGameControllerBase | 3);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerButtonL4                            =  (kIOHIDEventFieldGameControllerBase | 19);
+-static const IOHIDEventField kIOHIDEventFieldGameControllerButtonL5                            =  (kIOHIDEventFieldGameControllerBase | 21);
++static const IOHIDEventField kIOHIDEventFieldGameControllerButtonM1                            =  (kIOHIDEventFieldGameControllerBase | 21);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerShoulderButtonL2                    =  (kIOHIDEventFieldGameControllerBase | 11);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerShoulderButtonL1                    =  (kIOHIDEventFieldGameControllerBase | 9);
+ static const IOHIDEventField kIOHIDEventFieldGameControllerDirectionPadRight                   =  (kIOHIDEventFieldGameControllerBase | 4);
+@@ -157,6 +170,7 @@
+ static const IOHIDEventField kIOHIDEventFieldDigitizerWillUpdateMask                           =  (kIOHIDEventFieldDigitizerBase | 28);
+ static const IOHIDEventField kIOHIDEventFieldDigitizerIdentity                                 =  (kIOHIDEventFieldDigitizerBase | 6);
+ static const IOHIDEventField kIOHIDEventFieldDigitizerTwist                                    =  (kIOHIDEventFieldDigitizerBase | 12);
++static const IOHIDEventField kIOHIDEventFieldDigitizerRoll                                     =  (kIOHIDEventFieldDigitizerBase | 23);
+ static const IOHIDEventField kIOHIDEventFieldDigitizerX                                        =  (kIOHIDEventFieldDigitizerBase | 0);
+ static const IOHIDEventField kIOHIDEventFieldDigitizerIsDisplayIntegrated                      =  (kIOHIDEventFieldDigitizerBase | 25);
+ static const IOHIDEventField kIOHIDEventFieldDigitizerZ                                        =  (kIOHIDEventFieldDigitizerBase | 2);
+--- a/IOHIDFamily/IOHIDEventMacroDefs.h
++++ b/IOHIDFamily/IOHIDEventMacroDefs.h
+@@ -1837,6 +1837,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            ((IOHIDCollectionEventData*)event)->usagePage = (typeof(((IOHIDCollectionEventData*)event)->usagePage)) CAST_INTEGER_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            ((IOHIDCollectionEventData*)event)->usage = (typeof(((IOHIDCollectionEventData*)event)->usage)) CAST_INTEGER_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            ((IOHIDCollectionEventData*)event)->ungroupForLegacy = value ? 1 : 0; \
++            break; \
+         _IOHIDCollectionSetSynthesizedFieldsAsIntegerMacro(event,field) \
+     }\
+     break;\
+@@ -1847,6 +1856,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDCollectionEventData*)event)->usagePage); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDCollectionEventData*)event)->usage); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDCollectionEventData*)event)->ungroupForLegacy); \
++            break; \
+         _IOHIDCollectionGetSynthesizedFieldsAsIntegerMacro(event,field) \
+     }\
+     break;\
+@@ -1857,6 +1875,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            ((IOHIDCollectionEventData*)event)->usagePage = (typeof(((IOHIDCollectionEventData*)event)->usagePage)) CAST_DOUBLE_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            ((IOHIDCollectionEventData*)event)->usage = (typeof(((IOHIDCollectionEventData*)event)->usage)) CAST_DOUBLE_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            ((IOHIDCollectionEventData*)event)->ungroupForLegacy = value ? 1 : 0; \
++            break; \
+         _IOHIDCollectionSetSynthesizedFieldsAsDoubleMacro(event,field) \
+     }\
+     break;\
+@@ -1867,6 +1894,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDCollectionEventData*)event)->usagePage); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDCollectionEventData*)event)->usage); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDCollectionEventData*)event)->ungroupForLegacy); \
++            break; \
+         _IOHIDCollectionGetSynthesizedFieldsAsDoubleMacro(event,field) \
+     }\
+     break;\
+@@ -1877,6 +1913,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            ((IOHIDCollectionEventData*)event)->usagePage = (typeof(((IOHIDCollectionEventData*)event)->usagePage)) CAST_FIXED_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            ((IOHIDCollectionEventData*)event)->usage = (typeof(((IOHIDCollectionEventData*)event)->usage)) CAST_FIXED_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            ((IOHIDCollectionEventData*)event)->ungroupForLegacy = value ? 1 : 0; \
++            break; \
+         _IOHIDCollectionSetSynthesizedFieldsAsFixedMacro(event,field) \
+     }\
+     break;\
+@@ -1887,6 +1932,15 @@
+ {\
+     switch (field)\
+     {\
++        case kIOHIDEventFieldCollectionUsagePage: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDCollectionEventData*)event)->usagePage); \
++            break; \
++        case kIOHIDEventFieldCollectionUsage: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDCollectionEventData*)event)->usage); \
++            break; \
++        case kIOHIDEventFieldCollectionUngroupForLegacy: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDCollectionEventData*)event)->ungroupForLegacy); \
++            break; \
+         _IOHIDCollectionGetSynthesizedFieldsAsFixedMacro(event,field) \
+     }\
+     break;\
+@@ -1896,6 +1950,142 @@
+ 
+ #define _IOHIDCollectionGetFieldsAsDataMacro(event, field) \
+ 
++#define _IOHIDHeartRateSetFieldsAsIntegerMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            ((IOHIDHeartRateEventData*)event)->rate = (typeof(((IOHIDHeartRateEventData*)event)->rate)) CAST_INTEGER_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            ((IOHIDHeartRateEventData*)event)->confidence = (typeof(((IOHIDHeartRateEventData*)event)->confidence)) CAST_INTEGER_TO_DOUBLE(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            ((IOHIDHeartRateEventData*)event)->location = (typeof(((IOHIDHeartRateEventData*)event)->location)) CAST_INTEGER_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            ((IOHIDHeartRateEventData*)event)->generationCount = (typeof(((IOHIDHeartRateEventData*)event)->generationCount)) CAST_INTEGER_TO_INTEGER(value); \
++            break; \
++        _IOHIDHeartRateSetSynthesizedFieldsAsIntegerMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateGetFieldsAsIntegerMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDHeartRateEventData*)event)->rate); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            value = (typeof(value))CAST_DOUBLE_TO_INTEGER(((IOHIDHeartRateEventData*)event)->confidence); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDHeartRateEventData*)event)->location); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDHeartRateEventData*)event)->generationCount); \
++            break; \
++        _IOHIDHeartRateGetSynthesizedFieldsAsIntegerMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateSetFieldsAsDoubleMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            ((IOHIDHeartRateEventData*)event)->rate = (typeof(((IOHIDHeartRateEventData*)event)->rate)) CAST_DOUBLE_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            ((IOHIDHeartRateEventData*)event)->confidence = (typeof(((IOHIDHeartRateEventData*)event)->confidence)) CAST_DOUBLE_TO_DOUBLE(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            ((IOHIDHeartRateEventData*)event)->location = (typeof(((IOHIDHeartRateEventData*)event)->location)) CAST_DOUBLE_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            ((IOHIDHeartRateEventData*)event)->generationCount = (typeof(((IOHIDHeartRateEventData*)event)->generationCount)) CAST_DOUBLE_TO_INTEGER(value); \
++            break; \
++        _IOHIDHeartRateSetSynthesizedFieldsAsDoubleMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateGetFieldsAsDoubleMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDHeartRateEventData*)event)->rate); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            value = (typeof(value))CAST_DOUBLE_TO_DOUBLE(((IOHIDHeartRateEventData*)event)->confidence); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDHeartRateEventData*)event)->location); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDHeartRateEventData*)event)->generationCount); \
++            break; \
++        _IOHIDHeartRateGetSynthesizedFieldsAsDoubleMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateSetFieldsAsFixedMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            ((IOHIDHeartRateEventData*)event)->rate = (typeof(((IOHIDHeartRateEventData*)event)->rate)) CAST_FIXED_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            ((IOHIDHeartRateEventData*)event)->confidence = (typeof(((IOHIDHeartRateEventData*)event)->confidence)) CAST_FIXED_TO_DOUBLE(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            ((IOHIDHeartRateEventData*)event)->location = (typeof(((IOHIDHeartRateEventData*)event)->location)) CAST_FIXED_TO_INTEGER(value); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            ((IOHIDHeartRateEventData*)event)->generationCount = (typeof(((IOHIDHeartRateEventData*)event)->generationCount)) CAST_FIXED_TO_INTEGER(value); \
++            break; \
++        _IOHIDHeartRateSetSynthesizedFieldsAsFixedMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateGetFieldsAsFixedMacro(event, field) \
++case kIOHIDEventTypeHeartRate:\
++{\
++    switch (field)\
++    {\
++        case kIOHIDEventFieldHeartRateRate: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDHeartRateEventData*)event)->rate); \
++            break; \
++        case kIOHIDEventFieldHeartRateConfidence: \
++            value = (typeof(value))CAST_DOUBLE_TO_FIXED(((IOHIDHeartRateEventData*)event)->confidence); \
++            break; \
++        case kIOHIDEventFieldHeartRateLocation: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDHeartRateEventData*)event)->location); \
++            break; \
++        case kIOHIDEventFieldHeartRateGenerationCount: \
++            value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDHeartRateEventData*)event)->generationCount); \
++            break; \
++        _IOHIDHeartRateGetSynthesizedFieldsAsFixedMacro(event,field) \
++    }\
++    break;\
++}\
++
++#define _IOHIDHeartRateSetFieldsAsDataMacro(event, field) \
++
++#define _IOHIDHeartRateGetFieldsAsDataMacro(event, field) \
++
+ #define _IOHIDGameControllerSetFieldsAsIntegerMacro(event, field) \
+ case kIOHIDEventTypeGameController:\
+ {\
+@@ -1961,14 +2151,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             ((__IOHIDGameControllerEventData*)event)->l4 = (typeof(((__IOHIDGameControllerEventData*)event)->l4)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            ((__IOHIDGameControllerEventData*)event)->l5 = (typeof(((__IOHIDGameControllerEventData*)event)->l5)) CAST_INTEGER_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m1 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m1)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             ((__IOHIDGameControllerEventData*)event)->r4 = (typeof(((__IOHIDGameControllerEventData*)event)->r4)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            ((__IOHIDGameControllerEventData*)event)->r5 = (typeof(((__IOHIDGameControllerEventData*)event)->r5)) CAST_INTEGER_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m2 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m2)) CAST_INTEGER_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m3 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m3)) CAST_INTEGER_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m4 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m4)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+         _IOHIDGameControllerSetSynthesizedFieldsAsIntegerMacro(event,field) \
+     }\
+@@ -2040,14 +2236,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->l4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->l5); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->bottom.m1); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->r4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->r5); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->bottom.m2); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->bottom.m3); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((__IOHIDGameControllerEventData*)event)->bottom.m4); \
+             break; \
+         _IOHIDGameControllerGetSynthesizedFieldsAsIntegerMacro(event,field) \
+     }\
+@@ -2119,14 +2321,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             ((__IOHIDGameControllerEventData*)event)->l4 = (typeof(((__IOHIDGameControllerEventData*)event)->l4)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            ((__IOHIDGameControllerEventData*)event)->l5 = (typeof(((__IOHIDGameControllerEventData*)event)->l5)) CAST_DOUBLE_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m1 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m1)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             ((__IOHIDGameControllerEventData*)event)->r4 = (typeof(((__IOHIDGameControllerEventData*)event)->r4)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            ((__IOHIDGameControllerEventData*)event)->r5 = (typeof(((__IOHIDGameControllerEventData*)event)->r5)) CAST_DOUBLE_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m2 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m2)) CAST_DOUBLE_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m3 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m3)) CAST_DOUBLE_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m4 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m4)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+         _IOHIDGameControllerSetSynthesizedFieldsAsDoubleMacro(event,field) \
+     }\
+@@ -2198,14 +2406,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->l4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->l5); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->bottom.m1); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->r4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->r5); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->bottom.m2); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->bottom.m3); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((__IOHIDGameControllerEventData*)event)->bottom.m4); \
+             break; \
+         _IOHIDGameControllerGetSynthesizedFieldsAsDoubleMacro(event,field) \
+     }\
+@@ -2277,14 +2491,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             ((__IOHIDGameControllerEventData*)event)->l4 = (typeof(((__IOHIDGameControllerEventData*)event)->l4)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            ((__IOHIDGameControllerEventData*)event)->l5 = (typeof(((__IOHIDGameControllerEventData*)event)->l5)) CAST_FIXED_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m1 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m1)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             ((__IOHIDGameControllerEventData*)event)->r4 = (typeof(((__IOHIDGameControllerEventData*)event)->r4)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            ((__IOHIDGameControllerEventData*)event)->r5 = (typeof(((__IOHIDGameControllerEventData*)event)->r5)) CAST_FIXED_TO_FIXED(value); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m2 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m2)) CAST_FIXED_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m3 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m3)) CAST_FIXED_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            ((__IOHIDGameControllerEventData*)event)->bottom.m4 = (typeof(((__IOHIDGameControllerEventData*)event)->bottom.m4)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+         _IOHIDGameControllerSetSynthesizedFieldsAsFixedMacro(event,field) \
+     }\
+@@ -2356,14 +2576,20 @@
+         case kIOHIDEventFieldGameControllerButtonL4: \
+             value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->l4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonL5: \
+-            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->l5); \
++        case kIOHIDEventFieldGameControllerButtonM1: \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->bottom.m1); \
+             break; \
+         case kIOHIDEventFieldGameControllerButtonR4: \
+             value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->r4); \
+             break; \
+-        case kIOHIDEventFieldGameControllerButtonR5: \
+-            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->r5); \
++        case kIOHIDEventFieldGameControllerButtonM2: \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->bottom.m2); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM3: \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->bottom.m3); \
++            break; \
++        case kIOHIDEventFieldGameControllerButtonM4: \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((__IOHIDGameControllerEventData*)event)->bottom.m4); \
+             break; \
+         _IOHIDGameControllerGetSynthesizedFieldsAsFixedMacro(event,field) \
+     }\
+@@ -2543,7 +2769,10 @@
+             ((IOHIDDigitizerEventData*)event)->auxPressure = (typeof(((IOHIDDigitizerEventData*)event)->auxPressure)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            ((IOHIDDigitizerEventData*)event)->twist = (typeof(((IOHIDDigitizerEventData*)event)->twist)) CAST_INTEGER_TO_FIXED(value); \
++            ((IOHIDDigitizerEventData*)event)->angle.twist = (typeof(((IOHIDDigitizerEventData*)event)->angle.twist)) CAST_INTEGER_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            ((IOHIDDigitizerEventData*)event)->angle.roll = (typeof(((IOHIDDigitizerEventData*)event)->angle.roll)) CAST_INTEGER_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerGenerationCount: \
+             ((IOHIDDigitizerEventData*)event)->generationCount = (typeof(((IOHIDDigitizerEventData*)event)->generationCount)) CAST_INTEGER_TO_INTEGER(value); \
+@@ -2681,7 +2910,10 @@
+             value = (typeof(value))CAST_FIXED_TO_INTEGER(((IOHIDDigitizerEventData*)event)->auxPressure); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            value = (typeof(value))CAST_FIXED_TO_INTEGER(((IOHIDDigitizerEventData*)event)->twist); \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((IOHIDDigitizerEventData*)event)->angle.twist); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            value = (typeof(value))CAST_FIXED_TO_INTEGER(((IOHIDDigitizerEventData*)event)->angle.roll); \
+             break; \
+         case kIOHIDEventFieldDigitizerOrientationType: \
+             value = (typeof(value))CAST_INTEGER_TO_INTEGER(((IOHIDDigitizerEventData*)event)->orientationType); \
+@@ -2822,7 +3054,10 @@
+             ((IOHIDDigitizerEventData*)event)->auxPressure = (typeof(((IOHIDDigitizerEventData*)event)->auxPressure)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            ((IOHIDDigitizerEventData*)event)->twist = (typeof(((IOHIDDigitizerEventData*)event)->twist)) CAST_DOUBLE_TO_FIXED(value); \
++            ((IOHIDDigitizerEventData*)event)->angle.twist = (typeof(((IOHIDDigitizerEventData*)event)->angle.twist)) CAST_DOUBLE_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            ((IOHIDDigitizerEventData*)event)->angle.roll = (typeof(((IOHIDDigitizerEventData*)event)->angle.roll)) CAST_DOUBLE_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerGenerationCount: \
+             ((IOHIDDigitizerEventData*)event)->generationCount = (typeof(((IOHIDDigitizerEventData*)event)->generationCount)) CAST_DOUBLE_TO_INTEGER(value); \
+@@ -2960,7 +3195,10 @@
+             value = (typeof(value))CAST_FIXED_TO_DOUBLE(((IOHIDDigitizerEventData*)event)->auxPressure); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((IOHIDDigitizerEventData*)event)->twist); \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((IOHIDDigitizerEventData*)event)->angle.twist); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            value = (typeof(value))CAST_FIXED_TO_DOUBLE(((IOHIDDigitizerEventData*)event)->angle.roll); \
+             break; \
+         case kIOHIDEventFieldDigitizerOrientationType: \
+             value = (typeof(value))CAST_INTEGER_TO_DOUBLE(((IOHIDDigitizerEventData*)event)->orientationType); \
+@@ -3101,7 +3339,10 @@
+             ((IOHIDDigitizerEventData*)event)->auxPressure = (typeof(((IOHIDDigitizerEventData*)event)->auxPressure)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            ((IOHIDDigitizerEventData*)event)->twist = (typeof(((IOHIDDigitizerEventData*)event)->twist)) CAST_FIXED_TO_FIXED(value); \
++            ((IOHIDDigitizerEventData*)event)->angle.twist = (typeof(((IOHIDDigitizerEventData*)event)->angle.twist)) CAST_FIXED_TO_FIXED(value); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            ((IOHIDDigitizerEventData*)event)->angle.roll = (typeof(((IOHIDDigitizerEventData*)event)->angle.roll)) CAST_FIXED_TO_FIXED(value); \
+             break; \
+         case kIOHIDEventFieldDigitizerGenerationCount: \
+             ((IOHIDDigitizerEventData*)event)->generationCount = (typeof(((IOHIDDigitizerEventData*)event)->generationCount)) CAST_FIXED_TO_INTEGER(value); \
+@@ -3239,7 +3480,10 @@
+             value = (typeof(value))CAST_FIXED_TO_FIXED(((IOHIDDigitizerEventData*)event)->auxPressure); \
+             break; \
+         case kIOHIDEventFieldDigitizerTwist: \
+-            value = (typeof(value))CAST_FIXED_TO_FIXED(((IOHIDDigitizerEventData*)event)->twist); \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((IOHIDDigitizerEventData*)event)->angle.twist); \
++            break; \
++        case kIOHIDEventFieldDigitizerRoll: \
++            value = (typeof(value))CAST_FIXED_TO_FIXED(((IOHIDDigitizerEventData*)event)->angle.roll); \
+             break; \
+         case kIOHIDEventFieldDigitizerOrientationType: \
+             value = (typeof(value))CAST_INTEGER_TO_FIXED(((IOHIDDigitizerEventData*)event)->orientationType); \
+@@ -7135,9 +7379,15 @@
+ #ifndef _IOHIDCollectionGetSynthesizedFieldsAsIntegerMacro
+ #define _IOHIDCollectionGetSynthesizedFieldsAsIntegerMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateGetSynthesizedFieldsAsIntegerMacro
++#define _IOHIDHeartRateGetSynthesizedFieldsAsIntegerMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDCollectionSetSynthesizedFieldsAsIntegerMacro
+ #define _IOHIDCollectionSetSynthesizedFieldsAsIntegerMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateSetSynthesizedFieldsAsIntegerMacro
++#define _IOHIDHeartRateSetSynthesizedFieldsAsIntegerMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDGameControllerGetSynthesizedFieldsAsIntegerMacro
+ #define _IOHIDGameControllerGetSynthesizedFieldsAsIntegerMacro _IOHIDUnknowDefaultField
+ #endif
+@@ -7369,9 +7619,15 @@
+ #ifndef _IOHIDCollectionGetSynthesizedFieldsAsDoubleMacro
+ #define _IOHIDCollectionGetSynthesizedFieldsAsDoubleMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateGetSynthesizedFieldsAsDoubleMacro
++#define _IOHIDHeartRateGetSynthesizedFieldsAsDoubleMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDCollectionSetSynthesizedFieldsAsDoubleMacro
+ #define _IOHIDCollectionSetSynthesizedFieldsAsDoubleMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateSetSynthesizedFieldsAsDoubleMacro
++#define _IOHIDHeartRateSetSynthesizedFieldsAsDoubleMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDGameControllerGetSynthesizedFieldsAsDoubleMacro
+ #define _IOHIDGameControllerGetSynthesizedFieldsAsDoubleMacro _IOHIDUnknowDefaultField
+ #endif
+@@ -7603,9 +7859,15 @@
+ #ifndef _IOHIDCollectionGetSynthesizedFieldsAsFixedMacro
+ #define _IOHIDCollectionGetSynthesizedFieldsAsFixedMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateGetSynthesizedFieldsAsFixedMacro
++#define _IOHIDHeartRateGetSynthesizedFieldsAsFixedMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDCollectionSetSynthesizedFieldsAsFixedMacro
+ #define _IOHIDCollectionSetSynthesizedFieldsAsFixedMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateSetSynthesizedFieldsAsFixedMacro
++#define _IOHIDHeartRateSetSynthesizedFieldsAsFixedMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDGameControllerGetSynthesizedFieldsAsFixedMacro
+ #define _IOHIDGameControllerGetSynthesizedFieldsAsFixedMacro _IOHIDUnknowDefaultField
+ #endif
+@@ -7837,9 +8099,15 @@
+ #ifndef _IOHIDCollectionGetSynthesizedFieldsAsDataMacro
+ #define _IOHIDCollectionGetSynthesizedFieldsAsDataMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateGetSynthesizedFieldsAsDataMacro
++#define _IOHIDHeartRateGetSynthesizedFieldsAsDataMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDCollectionSetSynthesizedFieldsAsDataMacro
+ #define _IOHIDCollectionSetSynthesizedFieldsAsDataMacro _IOHIDUnknowDefaultField
+ #endif
++#ifndef _IOHIDHeartRateSetSynthesizedFieldsAsDataMacro
++#define _IOHIDHeartRateSetSynthesizedFieldsAsDataMacro _IOHIDUnknowDefaultField
++#endif
+ #ifndef _IOHIDGameControllerGetSynthesizedFieldsAsDataMacro
+ #define _IOHIDGameControllerGetSynthesizedFieldsAsDataMacro _IOHIDUnknowDefaultField
+ #endif
+@@ -8006,6 +8274,7 @@
+      _IOHIDForceSetFieldsAsIntegerMacro(event, field)\
+      _IOHIDMotionGestureSetFieldsAsIntegerMacro(event, field)\
+      _IOHIDCollectionSetFieldsAsIntegerMacro(event, field)\
++     _IOHIDHeartRateSetFieldsAsIntegerMacro(event, field)\
+      _IOHIDGameControllerSetFieldsAsIntegerMacro(event, field)\
+      _IOHIDTranslationSetFieldsAsIntegerMacro(event, field)\
+      _IOHIDDigitizerSetFieldsAsIntegerMacro(event, field)\
+@@ -8047,6 +8316,7 @@
+      _IOHIDForceSetFieldsAsDoubleMacro(event, field)\
+      _IOHIDMotionGestureSetFieldsAsDoubleMacro(event, field)\
+      _IOHIDCollectionSetFieldsAsDoubleMacro(event, field)\
++     _IOHIDHeartRateSetFieldsAsDoubleMacro(event, field)\
+      _IOHIDGameControllerSetFieldsAsDoubleMacro(event, field)\
+      _IOHIDTranslationSetFieldsAsDoubleMacro(event, field)\
+      _IOHIDDigitizerSetFieldsAsDoubleMacro(event, field)\
+@@ -8088,6 +8358,7 @@
+      _IOHIDForceSetFieldsAsFixedMacro(event, field)\
+      _IOHIDMotionGestureSetFieldsAsFixedMacro(event, field)\
+      _IOHIDCollectionSetFieldsAsFixedMacro(event, field)\
++     _IOHIDHeartRateSetFieldsAsFixedMacro(event, field)\
+      _IOHIDGameControllerSetFieldsAsFixedMacro(event, field)\
+      _IOHIDTranslationSetFieldsAsFixedMacro(event, field)\
+      _IOHIDDigitizerSetFieldsAsFixedMacro(event, field)\
+@@ -8129,6 +8400,7 @@
+      _IOHIDForceSetFieldsAsDataMacro(event, field)\
+      _IOHIDMotionGestureSetFieldsAsDataMacro(event, field)\
+      _IOHIDCollectionSetFieldsAsDataMacro(event, field)\
++     _IOHIDHeartRateSetFieldsAsDataMacro(event, field)\
+      _IOHIDGameControllerSetFieldsAsDataMacro(event, field)\
+      _IOHIDTranslationSetFieldsAsDataMacro(event, field)\
+      _IOHIDDigitizerSetFieldsAsDataMacro(event, field)\
+@@ -8171,6 +8443,7 @@
+     _IOHIDForceGetFieldsAsIntegerMacro(event, field) \
+     _IOHIDMotionGestureGetFieldsAsIntegerMacro(event, field) \
+     _IOHIDCollectionGetFieldsAsIntegerMacro(event, field) \
++    _IOHIDHeartRateGetFieldsAsIntegerMacro(event, field) \
+     _IOHIDGameControllerGetFieldsAsIntegerMacro(event, field) \
+     _IOHIDTranslationGetFieldsAsIntegerMacro(event, field) \
+     _IOHIDDigitizerGetFieldsAsIntegerMacro(event, field) \
+@@ -8212,6 +8485,7 @@
+     _IOHIDForceGetFieldsAsDoubleMacro(event, field) \
+     _IOHIDMotionGestureGetFieldsAsDoubleMacro(event, field) \
+     _IOHIDCollectionGetFieldsAsDoubleMacro(event, field) \
++    _IOHIDHeartRateGetFieldsAsDoubleMacro(event, field) \
+     _IOHIDGameControllerGetFieldsAsDoubleMacro(event, field) \
+     _IOHIDTranslationGetFieldsAsDoubleMacro(event, field) \
+     _IOHIDDigitizerGetFieldsAsDoubleMacro(event, field) \
+@@ -8253,6 +8527,7 @@
+     _IOHIDForceGetFieldsAsFixedMacro(event, field) \
+     _IOHIDMotionGestureGetFieldsAsFixedMacro(event, field) \
+     _IOHIDCollectionGetFieldsAsFixedMacro(event, field) \
++    _IOHIDHeartRateGetFieldsAsFixedMacro(event, field) \
+     _IOHIDGameControllerGetFieldsAsFixedMacro(event, field) \
+     _IOHIDTranslationGetFieldsAsFixedMacro(event, field) \
+     _IOHIDDigitizerGetFieldsAsFixedMacro(event, field) \
+@@ -8294,6 +8569,7 @@
+     _IOHIDForceGetFieldsAsDataMacro(event, field) \
+     _IOHIDMotionGestureGetFieldsAsDataMacro(event, field) \
+     _IOHIDCollectionGetFieldsAsDataMacro(event, field) \
++    _IOHIDHeartRateGetFieldsAsDataMacro(event, field) \
+     _IOHIDGameControllerGetFieldsAsDataMacro(event, field) \
+     _IOHIDTranslationGetFieldsAsDataMacro(event, field) \
+     _IOHIDDigitizerGetFieldsAsDataMacro(event, field) \
+@@ -8364,6 +8640,9 @@
+       case kIOHIDEventTypeCollection:\
+           size = sizeof (IOHIDCollectionEventData);\
+           break;\
++      case kIOHIDEventTypeHeartRate:\
++          size = sizeof (IOHIDHeartRateEventData);\
++          break;\
+       case kIOHIDEventTypeGameController:\
+           size = sizeof (IOHIDGameControllerEventData);\
+           break;\
+@@ -8488,6 +8767,9 @@
+       case kIOHIDEventTypeCollection:\
+           size = sizeof (__IOHIDCollectionEventData);\
+           break; \
++      case kIOHIDEventTypeHeartRate:\
++          size = sizeof (__IOHIDHeartRateEventData);\
++          break; \
+       case kIOHIDEventTypeGameController:\
+           size = sizeof (__IOHIDGameControllerEventData);\
+           break; \
+--- a/IOHIDFamily/IOHIDEventStructDefs.h
++++ b/IOHIDFamily/IOHIDEventStructDefs.h
+@@ -255,6 +255,9 @@
+     uint32_t options;
+     uint8_t depth;
+     uint8_t reserved[3];
++    uint16_t usagePage;
++    uint16_t usage;
++    uint32_t ungroupForLegacy:1;
+ } IOHIDCollectionEventData;
+ 
+ typedef struct {
+@@ -267,6 +270,22 @@
+     uint32_t options;
+     uint8_t depth;
+     uint8_t reserved[3];
++    uint32_t rate;
++    IOHIDDouble confidence;
++    IOHIDHeartRateSensorLocation location;
++    uint32_t generationCount;
++} IOHIDHeartRateEventData;
++
++typedef struct {
++    IOHIDHeartRateEventData base;
++} __IOHIDHeartRateEventData;
++
++typedef struct {
++    uint32_t size;
++    IOHIDEventType type;
++    uint32_t options;
++    uint8_t depth;
++    uint8_t reserved[3];
+     uint32_t controllerType;
+     struct {
+         IOFixed up;
+@@ -299,9 +318,13 @@
+     uint32_t thumbstickButtonLeft:1;
+     uint32_t thumbstickButtonRight:1;
+     IOFixed l4;
+-    IOFixed l5;
+     IOFixed r4;
+-    IOFixed r5;
++    struct {
++        IOFixed m1;
++        IOFixed m2;
++        IOFixed m3;
++        IOFixed m4;
++    } bottom;
+ } __IOHIDGameControllerEventData;
+ 
+ typedef struct {
+@@ -348,7 +371,10 @@
+     uint32_t buttonMask;
+     IOFixed pressure;
+     IOFixed auxPressure;
+-    IOFixed twist;
++    union  {
++        IOFixed twist;
++        IOFixed roll;
++    } angle;
+     uint32_t orientationType;
+     union  {
+         struct {
+--- a/IOHIDFamily/IOHIDEventTypes.h
++++ b/IOHIDFamily/IOHIDEventTypes.h
+@@ -80,6 +80,7 @@
+     @constant kIOHIDEventTypeGameController
+     @constant kIOHIDEventTypeHumidity
+     @constant kIOHIDEventTypeCollection
++    @constant kIOHIDEventTypeHeartRate
+     @constant kIOHIDEventTypeSwipe DEPRECATED
+     @constant kIOHIDEventTypeMouse DEPRECATED
+ 
+@@ -125,6 +126,7 @@
+     kIOHIDEventTypeCollection,
+     kIOHIDEventTypeBrightness,
+     kIOHIDEventTypeGenericGesture,
++    kIOHIDEventTypeHeartRate = 43,          // 40 to 42 have no layout here
+     kIOHIDEventTypeCount, // This should always be last
+     
+     
+@@ -196,6 +198,15 @@
+ };
+ 
+ /*!
++ @typedef IOHIDHeartRateSensorLocation
++ @abstract Where a heart rate sensor is worn. Only the unknown place has a name here.
++*/
++enum {
++    kIOHIDHeartRateSensorLocationUnknown = 0
++};
++typedef uint16_t IOHIDHeartRateSensorLocation;
++
++/*!
+  @typedef IOHIDMotionType
+  @abstract  Type of Motion event triggered.
+  @constant kIOHIDMotionTypeNormal
+@@ -563,6 +574,7 @@
+     kIOHIDDigitizerEventEstimatedAltitude                   = 1<<28,
+     kIOHIDDigitizerEventEstimatedAzimuth                    = 1<<29,
+     kIOHIDDigitizerEventEstimatedPressure                   = 1<<30,
++    kIOHIDDigitizerEventEstimatedRoll                       = 1<<31,
+     kIOHIDDigitizerEventSwipeMask                           = 0xF<<24,
+ };
+ typedef uint32_t IOHIDDigitizerEventMask;
+@@ -595,6 +607,7 @@
+     kIOHIDDigitizerEventUpdateMajorRadiusMask               = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerMajorRadius),
+     kIOHIDDigitizerEventUpdateMinorRadiusMask               = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerMinorRadius),
+     kIOHIDDigitizerEventUpdateCollectionMask                = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerCollection),
++    kIOHIDDigitizerEventUpdateRollMask                      = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerRoll),
+     kIOHIDDigitizerEventUpdateChildEventMaskMask            = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerChildEventMask),
+     kIOHIDDigitizerEventUpdateIsDisplayIntegratedMask       = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerIsDisplayIntegrated),
+     kIOHIDDigitizerEventUpdateQualityRadiiAccuracyMask      = 1<<IOHIDEventFieldOffsetOf(kIOHIDEventFieldDigitizerQualityRadiiAccuracy),

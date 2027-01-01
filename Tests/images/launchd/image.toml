@@ -8,12 +8,15 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd_state", "launchctl", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
 "/bin/launchd-job" = "launchd-job"
 "/usr/libexec/xpcproxy" = "xpcproxy"
+"/usr/libexec/launchd_state" = "launchd_state"
+"/bin/launchctl" = "launchctl"
+"/bin/launchd-control" = "launchd-control"
 "/sbin/launchd-init" = "test-init"
 "/sbin/mount_tmpfs" = "mount_tmpfs"
 
@@ -29,11 +32,17 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.damaged.xpc/Contents/MacOS/damaged-service" = "launchd-service"
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.system.xpc/Contents/MacOS/system-service" = "launchd-service"
 
+[entitlements]
+# A reply port that may have a send right, to show that launchd does not answer to one.
+"/bin/launchd-control" = "Tests/images/launchd/control/control.plist"
+
 [directories]
 "/dev"               = "755"
 "/private/etc"       = "755"
 "/private/tmp"       = "1777"
 "/private/var/tmp"   = "1777"
+# The control job mounts a file system here, so that launchd can keep settings.
+"/private/var/db"    = "755"
 "/private/rootfs"    = "755"
 # Writable by a group: what is in it may be anybody's program.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/MacOS" = "775"
@@ -47,6 +56,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 
 [files]
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
+"/System/Library/LaunchAgents" = "launchd-job:gen/agents"
 "/private/etc/passwd" = "launchd-job:gen/etc/passwd"
 "/private/etc/master.passwd" = "launchd-job:gen/etc/master.passwd"
 "/private/etc/group" = "launchd-job:gen/etc/group"

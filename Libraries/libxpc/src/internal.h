@@ -125,6 +125,7 @@ struct xpc_serialized {
     mach_port_t *ports;
     size_t port_count;
     size_t port_capacity;
+    bool inside; /* never out of line; then there are no ports */
 };
 
 bool xpc_serialize(xpc_object_t object, uint64_t message_id, uint16_t flags,
