@@ -3,7 +3,7 @@
 
 #include "NSCollectionDifferenceCore.h"
 
-#include <System/surface.h>
+#include "LibSystem.h"
 #include <limits.h>
 
 #define NO_INDEX (~(unsigned long)0)

@@ -112,10 +112,6 @@ NS_AVAILABLE_MAC(10.0)
 @property(readonly) NSDecimal decimalValue NS_AVAILABLE_MAC(10.0);
 @end
 
-@interface NSString (NSDecimalNumberExtensions)
-@property(readonly) NSDecimal decimalValue NS_AVAILABLE_MAC(10.0);
-@end
-
 NS_ASSUME_NONNULL_END
 
 #endif
