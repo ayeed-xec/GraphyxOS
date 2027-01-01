@@ -543,6 +543,10 @@ One pull request for each phase to `wp/quartzcore`, each with its suites.
 
 The run-loop observer of claim 40 needs CFRunLoop on GRAPHYX. Until a boot test shows it
 there, phase 1 proves the transaction logic through the core's own entry points.
+Phase 1 needs nothing of Foundation that is not in `main`: no key-value observing, no
+`NSRunLoop`, `NSTimer`, `NSThread` or Foundation lock, and no archiving. Its lock and its
+value for each thread come from pthread; completion timers and archiving come with the
+phases that follow Foundation's.
 
 ## Tests
 
