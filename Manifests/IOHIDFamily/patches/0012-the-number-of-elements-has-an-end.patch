@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an item of four bytes makes up to 65536 elements, and a descriptor holds
+#      thousands of such items, so a device could use up the kernel's memory.
+--- a/IOHIDFamily/IOHIDElementContainer.cpp
++++ b/IOHIDFamily/IOHIDElementContainer.cpp
+@@ -39,6 +39,9 @@
+ 
+ #define kMaxStackString 256
+ 
++// One item can name all 65536 usages of a page; the rest is for everything else.
++#define kMaxElements (65536 + 4096)
++
+ static void printDescriptor(void *descriptor,
+                             IOByteCount length)
+ {
+@@ -539,6 +542,9 @@
+     UInt32 index = _elements->getCount();
+     bool result = false;
+     
++    // The device says how many elements there are, so there is an end to it.
++    __Require(index < kMaxElements, exit);
++    
+     // Add the element to the elements array.
+     __Require(_elements->setObject(index, element), exit);
+     

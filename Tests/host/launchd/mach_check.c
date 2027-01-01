@@ -22,11 +22,16 @@
 
 #include "bootstrap_protocol.h"
 #include "bootstrap_protocolServer.h"
+#include "control.h"
+#include "control_wire.h"
 #include "endpoint.h"
 #include "launchd.h"
 #include "mach.h"
 #include "mach_stub.h"
 #include "platform.h"
+
+/* More than launchd has room for in one message. */
+#define OVERSIZED (CONTROL_REQUEST_MAX + 8192)
 
 static int failures;
 static int checks;
@@ -219,6 +224,26 @@ static mach_port_name_t send_register(mach_port_name_t reply, const char *name,
     return dest;
 }
 
+static size_t request_size(mach_msg_id_t id)
+{
+    switch (id) {
+    case 401:
+        return sizeof(__Request__check_in_t);
+    case 403:
+        return sizeof(__Request__look_up_t);
+    case 404:
+        return sizeof(__Request__parent_t);
+    case 405:
+        return sizeof(__Request__swap_integer_t);
+    case 406:
+        return sizeof(__Request__switch_session_t);
+    case 407:
+        return sizeof(__Request__look_up_bundle_t);
+    default:
+        return sizeof(mach_msg_header_t);
+    }
+}
+
 /* A complex message with a bad id must reply MIG_BAD_ID and drop
  * every right it received without walking launchd's stack. */
 static void test_malformed_complex_bad_id(void)
@@ -292,6 +317,203 @@ static void test_malformed_complex_bad_size(void)
     stop_launchd();
 }
 
+/* ---- control requests, and the ports of domains ---- */
+
+static struct {
+    int calls;
+    struct control_request last;
+    unsigned char bytes[CONTROL_REQUEST_MAX];
+    bool answer_later;
+} control;
+
+static void take_request(void *handler, const struct control_request *request)
+{
+    static const unsigned char answer[] = "the answer";
+
+    check_true(handler == &control, "control handler");
+    control.calls++;
+    control.last = *request;
+    if (request->length <= sizeof(control.bytes)) {
+        memcpy(control.bytes, request->bytes, request->length);
+    }
+    if (!control.answer_later) {
+        mach_control_reply(NULL, request->reply, answer, sizeof(answer));
+    }
+}
+
+/* A payload with a frame that says it has body_length bytes after it. */
+static mach_port_name_t send_control(mach_port_name_t port, mach_port_name_t reply, size_t size,
+                                     uint32_t body_length)
+{
+    static union {
+        mach_msg_header_t head;
+        unsigned char bytes[CONTROL_REQUEST_MAX + 65536];
+    } req;
+    mach_port_name_t dest = mk_client_send_right_for_launchd_name(port);
+
+    memset(&req, 0, sizeof(req.head) + size);
+    req.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req.head.msgh_id = CONTROL_MESSAGE_ID;
+    for (size_t i = 0; i < size; i++) {
+        req.bytes[sizeof(req.head) + i] = (unsigned char)(i * 7);
+    }
+    if (size >= 12) {
+        memcpy(req.bytes + sizeof(req.head) + 8, &body_length, sizeof(body_length));
+    }
+    check_int(mk_client_send(dest, reply, &req, sizeof(req.head) + size), 0, "send control");
+    return dest;
+}
+
+static void test_control(void)
+{
+    union {
+        struct {
+            mach_msg_header_t head;
+            mach_msg_body_t body;
+            mach_msg_ool_descriptor_t payload;
+        } reply;
+        unsigned char bytes[256];
+    } got;
+    mach_port_name_t reply;
+    mach_port_name_t port;
+    size_t size;
+
+    start_launchd();
+    port = mk_service_recv_name(0);
+    mach_control_attach(NULL, take_request, &control);
+    memset(&control, 0, sizeof(control));
+    reply = mk_client_reply_port();
+    mk_set_client_identity(501, 77);
+    (void)send_control(port, reply, 24 + 104, 99);
+    wake(boot_token);
+    check_int(control.calls, 1, "control call");
+    check_int(control.last.euid, 501, "euid from the token");
+    check_int(control.last.pid, 77, "pid from the token");
+    check_int((long long)control.last.scope, 0, "system scope");
+    check_int((long long)control.last.length, 24 + 99, "padding is no payload");
+    check_int(control.bytes[24], (unsigned char)(24 * 7), "payload byte");
+    check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "control reply");
+    check_int(got.reply.head.msgh_id, CONTROL_MESSAGE_ID, "reply id");
+    check_int(got.reply.payload.size, 11, "reply size");
+    check_true(memcmp(got.reply.payload.address, "the answer", 11) == 0, "reply bytes");
+    free(got.reply.payload.address);
+    check_int(mk_client_recv(reply, &got, sizeof(got), &size), MACH_RCV_TIMED_OUT, "one reply");
+    check_int(mk_launchd_right_count(), base_rights, "rights after a control request");
+
+    /* A length that the message has not is for control_wire.c to refuse. */
+    (void)send_control(port, reply, 24 + 104, 5);
+    (void)send_control(port, reply, 24 + 104, 4000);
+    (void)send_control(port, reply, 8, 0);
+    wake(boot_token);
+    check_int(control.calls, 4, "bad lengths are passed on");
+    for (int i = 0; i < 3; i++) {
+        check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "reply to a bad length");
+        free(got.reply.payload.address);
+    }
+
+    /* The largest one, and one that is too large, which is dropped with its reply right. */
+    (void)send_control(port, reply, CONTROL_REQUEST_MAX, CONTROL_REQUEST_MAX - 24);
+    (void)send_control(port, reply, CONTROL_REQUEST_MAX + 8192, 0);
+    wake(boot_token);
+    check_int(control.calls, 5, "largest control request");
+    check_int((long long)control.last.length, CONTROL_REQUEST_MAX, "largest length");
+    check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "reply to the largest");
+    free(got.reply.payload.address);
+    check_int(mk_launchd_right_count(), base_rights, "rights after large requests");
+
+    /* Without a reply right nobody can be answered, so nothing is done. */
+    (void)send_control(port, MACH_PORT_NULL, 24, 0);
+    wake(boot_token);
+    check_int(control.calls, 5, "no reply right");
+
+    /* An answer can come later, or never, or when the client is gone. */
+    control.answer_later = true;
+    (void)send_control(port, reply, 24, 0);
+    wake(boot_token);
+    check_int(mk_launchd_right_count(), base_rights + 1, "the reply right waits");
+    mach_control_reply(NULL, control.last.reply, NULL, 0);
+    check_int(mk_launchd_right_count(), base_rights, "a dropped answer");
+    (void)send_control(port, reply, 24, 0);
+    wake(boot_token);
+    (void)mk_client_destroy_receive(reply);
+    mach_control_reply(NULL, control.last.reply, (const unsigned char *)"x", 1);
+    check_int(mk_launchd_right_count(), base_rights, "an answer to nobody");
+
+    /* One turn takes a bounded number of them. */
+    reply = mk_client_reply_port();
+    control.answer_later = false;
+    control.calls = 0;
+    for (int i = 0; i < 20; i++) {
+        (void)send_control(port, reply, 24, 0);
+    }
+    wake(boot_token);
+    check_int(control.calls, 16, "control requests in one turn");
+    wake(boot_token);
+    check_int(control.calls, 20, "the rest in the next");
+    for (int i = 0; i < 20; i++) {
+        check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "reply of twenty");
+        free(got.reply.payload.address);
+    }
+    /* The kernel hands over whole pages, and launchd's memory is nobody's business. */
+    for (size_t length = 1; length <= 3 * 65536; length = length * 5 + 3) {
+        unsigned char *answer = malloc(length + 64);
+
+        if (answer == NULL) {
+            abort();
+        }
+        memset(answer, 0xa5, length + 64);
+        control.answer_later = true;
+        (void)send_control(port, reply, 24, 0);
+        wake(boot_token);
+        mach_control_reply(NULL, control.last.reply, answer, length);
+        check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "an answer of any length");
+        check_int(got.reply.payload.size, (long long)length, "its length");
+        check_true(memcmp(got.reply.payload.address, answer, length) == 0, "its bytes");
+        free(got.reply.payload.address);
+        free(answer);
+    }
+    check_int(mk_ool_leaks(), 0, "bytes of launchd beside its answers");
+    control.answer_later = false;
+
+    mach_control_attach(NULL, NULL, NULL);
+    (void)send_control(port, reply, 24, 0);
+    wake(boot_token);
+    check_int(mk_launchd_right_count(), base_rights, "rights with no handler");
+    stop_launchd();
+}
+
+static void test_domain_port(void)
+{
+    bootstrap_port_t user = 0;
+    mach_port_name_t reply;
+    int before;
+
+    start_launchd();
+    mach_control_attach(NULL, take_request, &control);
+    memset(&control, 0, sizeof(control));
+    control.answer_later = true;
+    check_int(pf.domain_port_create(NULL, "domain.user.501", 0, &user), EINVAL, "scope 0");
+    before = mk_launchd_right_count();
+    check_int(pf.domain_port_create(NULL, "domain.user.501", 80, &user), 0, "domain port");
+    check_true(mach_domain_port_name(user) != MACH_PORT_NULL, "its name for a job");
+    check_true(mach_domain_port_name(boot_token) != mach_domain_port_name(user),
+               "a port of its own");
+    reply = mk_client_reply_port();
+    (void)send_control(mach_domain_port_name(user), reply, 24, 0);
+    wake(user);
+    check_int((long long)control.last.scope, 80, "scope of the domain");
+    mach_control_reply(NULL, control.last.reply, NULL, 0);
+    (void)send_control(mk_service_recv_name(0), reply, 24, 0);
+    wake(boot_token);
+    check_int((long long)control.last.scope, 0, "scope of the system");
+    mach_control_reply(NULL, control.last.reply, NULL, 0);
+    pf.bootstrap_port_release(NULL, user);
+    check_int(mach_domain_port_name(user), MACH_PORT_NULL, "a released domain port");
+    check_int(mk_launchd_right_count(), before, "rights after the domain");
+    check_true(mach_domain_port_name(boot_token) != MACH_PORT_NULL, "the system's port stays");
+    stop_launchd();
+}
+
 /* ---- look_up_bundle (407) ---- */
 
 static mach_port_name_t look_up(const char *name, int *code);
@@ -323,7 +545,10 @@ static int test_look_up_bundle(void *ctx, const struct endpoint_request *req, ui
 
 static void start_with_bundles(void)
 {
-    static const struct endpoint_clients clients = {NULL, test_scope_of, test_look_up_bundle};
+    static const struct endpoint_clients clients = {
+        .scope_of = test_scope_of,
+        .look_up_bundle = test_look_up_bundle,
+    };
 
     start_launchd();
     endpoint_set_clients(dom, &clients);
@@ -610,6 +835,31 @@ static void test_registered_name_is_served(void)
     stop_launchd();
 }
 
+/* A right that launchd could not send on is refused before anybody can look it up. */
+static void test_immovable_right_is_refused(void)
+{
+    mach_port_name_t owned;
+    int code = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    for (int i = 0; i < 20; i++) {
+        owned = mk_client_port(MK_IMMOVABLE);
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        check_int(register_port("reg.i", owned, 200), KERN_INVALID_RIGHT, "register refused");
+        check_int(look_up("reg.i", &code), 0, "the name does not exist");
+        check_int(code, BOOTSTRAP_UNKNOWN_SERVICE, "look-up of the refused name");
+        mk_client_destroy_receive(owned);
+    }
+    check_int(mk_guards(), 0, "the kernel had no reason to end launchd");
+    check_int(mk_launchd_right_count(), base_rights, "refused rights released");
+    owned = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    check_int(register_port("reg.i", owned, 200), KERN_SUCCESS, "the name is free");
+    stop_launchd();
+}
+
 /* A job registers a second name for its own service port. launchd's send right
  * for the service has to outlive the alias: it keeps the port's name, and xnu
  * panics when a service port returns to launchd under another one. */
@@ -740,9 +990,9 @@ static void test_oversized_message_does_not_starve_drain(void)
     check_int(endpoint_add_service(dom, 7, "job", true, "svc.f", false, false), 0, "add service");
     base_rights = mk_launchd_right_count();
     reply = mk_client_reply_port();
-    big = malloc(70000);
+    big = malloc(OVERSIZED);
     check_true(big != NULL, "alloc big message");
-    memset(big, 0, 70000);
+    memset(big, 0, OVERSIZED);
     {
         mach_msg_header_t *h = (mach_msg_header_t *)big;
 
@@ -750,11 +1000,11 @@ static void test_oversized_message_does_not_starve_drain(void)
         h->msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
         h->msgh_local_port = reply;
         h->msgh_id = 403;
-        h->msgh_size = 70000;
+        h->msgh_size = OVERSIZED;
     }
     before = logs;
-    check_int(mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, 70000), 0,
-              "send oversized");
+    check_int(mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, OVERSIZED),
+              0, "send oversized");
     reply = mk_client_reply_port();
     send_lookup(reply, "svc.f");
     wake(boot_token);
@@ -776,9 +1026,9 @@ static void test_oversized_flood_is_rate_limited(void)
 
     start_launchd();
     reply = mk_client_reply_port();
-    big = malloc(70000);
+    big = malloc(OVERSIZED);
     check_true(big != NULL, "alloc big message");
-    memset(big, 0, 70000);
+    memset(big, 0, OVERSIZED);
     {
         mach_msg_header_t *h = (mach_msg_header_t *)big;
 
@@ -786,11 +1036,12 @@ static void test_oversized_flood_is_rate_limited(void)
         h->msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
         h->msgh_local_port = reply;
         h->msgh_id = 403;
-        h->msgh_size = 70000;
+        h->msgh_size = OVERSIZED;
     }
     for (i = 0; i < 150; i++) {
-        check_int(mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, 70000),
-                  0, "send oversized flood");
+        check_int(
+            mk_client_send(((mach_msg_header_t *)big)->msgh_remote_port, reply, big, OVERSIZED), 0,
+            "send oversized flood");
     }
     free(big);
     for (i = 0; i < 8; i++) {
@@ -936,6 +1187,84 @@ static void test_check_in_then_job_message(void)
     stop_launchd();
 }
 
+/*
+ * A reply right that is no send-once right gets no answer: it can name any port that the
+ * client has a send right to, a kernel object too, and launchd would call that in its own name.
+ */
+static void test_reply_right_is_send_once(void)
+{
+    static const mach_msg_id_t ids[] = {9999, 401, 403, 404, 405, 406, 407, CONTROL_MESSAGE_ID};
+    static const mach_msg_type_name_t rights[] = {MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND};
+    static const enum mk_kind kinds[] = {MK_QUEUE, MK_KERNEL_OBJECT, MK_TIMER};
+    union {
+        mach_msg_header_t head;
+        __Request__look_up_bundle_t largest;
+    } req;
+    mach_port_name_t dest;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+        mach_port_name_t port = mk_client_port(kinds[k]);
+        const int before = mk_launchd_right_count();
+
+        check_int(mk_client_make_send(port), KERN_SUCCESS, "a send right to the reply port");
+        for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+            for (size_t r = 0; r < sizeof(rights) / sizeof(rights[0]); r++) {
+                memset(&req, 0, sizeof(req));
+                req.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, rights[r]);
+                req.head.msgh_remote_port = dest;
+                req.head.msgh_local_port = port;
+                req.head.msgh_id = ids[i];
+                req.head.msgh_size = (mach_msg_size_t)request_size(ids[i]);
+                check_int(mk_client_send(dest, port, &req, request_size(ids[i])), 0, "send");
+                wake(boot_token);
+                check_int(mk_client_recv(port, rbuf, sizeof(rbuf), &rsize) != 0, 1,
+                          "a send right gets no answer");
+            }
+        }
+        check_int(mk_guards(), 0, "guards");
+        check_int(mk_kernel_calls(), 0, "calls of kernel objects");
+        check_int(mk_launchd_right_count(), before, "rights after refused replies");
+        mk_client_destroy_receive(port);
+    }
+    stop_launchd();
+}
+
+/* A timer port gives a send-once right too, so the answer itself must not raise the guard. */
+static void test_reply_to_timer_port(void)
+{
+    static const mach_msg_id_t ids[] = {9999, 401, 403, 404, 405, 406, 407};
+    union {
+        mach_msg_header_t head;
+        __Request__look_up_bundle_t largest;
+    } req;
+    mach_port_name_t dest;
+    mach_port_name_t port;
+    int before;
+
+    start_launchd();
+    dest = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    port = mk_client_port(MK_TIMER);
+    before = mk_launchd_right_count();
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); i++) {
+        memset(&req, 0, sizeof(req));
+        req.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+        req.head.msgh_remote_port = dest;
+        req.head.msgh_local_port = port;
+        req.head.msgh_id = ids[i];
+        req.head.msgh_size = (mach_msg_size_t)request_size(ids[i]);
+        check_int(mk_client_send(dest, port, &req, request_size(ids[i])), 0, "send");
+        wake(boot_token);
+    }
+    check_int(mk_guards(), 0, "guards");
+    mk_client_destroy_receive(port);
+    check_int(mk_launchd_right_count(), before, "rights after answers to a timer port");
+    stop_launchd();
+}
+
 /* A deterministic fuzzer sends real complex messages with random
  * ids, sizes, dispositions and descriptor counts through the bootstrap port.
  * Under ASan/UBSan it must not read outside the buffer, crash or leak a
@@ -1017,6 +1346,7 @@ int main(void)
     pf.clock_monotonic_ms = test_clock;
     pf.bootstrap_port_create = mach_port_create;
     pf.bootstrap_port_notify_create = mach_port_notify_create;
+    pf.domain_port_create = mach_domain_port_create;
     pf.bootstrap_port_arm_check_in = mach_port_arm_check_in;
     pf.bootstrap_port_arm_dead_name = mach_port_arm_dead_name;
     pf.bootstrap_port_copy_send = mach_port_copy_send;
@@ -1040,6 +1370,8 @@ int main(void)
 
     test_lookup_happy_path();
     test_check_in_then_job_message();
+    test_control();
+    test_domain_port();
     test_malformed_complex_bad_id();
     test_malformed_complex_bad_size();
     test_reply_send_failure_releases_rights();
@@ -1048,6 +1380,7 @@ int main(void)
     test_look_up_bundle_complex();
     test_look_up_bundle_reply_failure();
     test_registered_name_is_served();
+    test_immovable_right_is_refused();
     test_alias_keeps_service_reachable();
     test_full_reply_queue_releases_right();
     test_unwatched_service_is_refused();
@@ -1057,6 +1390,8 @@ int main(void)
     test_stranger_check_in_after_move();
     test_dead_name_reference_is_released();
     test_failed_check_in_reply_keeps_child_alive();
+    test_reply_right_is_send_once();
+    test_reply_to_timer_port();
     test_fuzz_malformed_complex_messages();
 
     endpoint_domain_destroy(dom);

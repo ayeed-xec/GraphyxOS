@@ -6,8 +6,9 @@
  * by read and by mapping, directories in small and large parts, paths, and that nothing can be
  * written. tree.c made the volume's files.
  *
- * It starts as init, on Tests/boot/t0/start.S, prints a line per check and exits 42, or 44 if a
- * check failed.
+ * It starts as init, on Tests/boot/t0/start.S, and prints a line per check. Then it restarts the
+ * machine, which unmounts the volume with all that was read from it in the cache, or exits with 44
+ * if a check failed.
  */
 
 #include "pattern.h"
@@ -30,8 +31,11 @@ enum {
     SYS_unlink = 10,
     SYS_chmod = 15,
     SYS_access = 33,
+    SYS_reboot = 55,
     SYS_readlink = 58,
+    SYS_msync = 65,
     SYS_munmap = 73,
+    SYS_madvise = 75,
     SYS_fcntl = 92,
     SYS_rename = 128,
     SYS_mkdir = 136,
@@ -235,6 +239,28 @@ static void check_names(void)
     check("is the file", st.size, PATTERN_SMALL);
 }
 
+/*
+ * Touches single pages of a file through a mapping, so that a read then finds a part of it there.
+ * The kernel maps those pages with the ones it reads, and on arm64 they look modified after that.
+ */
+static void touch_pages(const char *path, unsigned long long size)
+{
+    const long fd = open_path(path);
+    const long mapped = trap(SYS_mmap, 0, (long)size, 1, 2, fd, 0);
+    long long good = 0;
+    long long pages = 0;
+
+    check("map a file nobody has read", mapped > 0, 1);
+    if (mapped > 0) {
+        check("for single pages", call(SYS_madvise, mapped, (long)size, 1, 0), 0);
+        for (unsigned long long at = 100000; at < size; at += 200000, pages++)
+            good += matching((const u8 *)mapped + at, at, 1);
+        check("which are right", good, pages);
+        call(SYS_munmap, mapped, (long)size, 0, 0);
+    }
+    call(SYS_close, fd, 0, 0, 0);
+}
+
 static void check_contents(void)
 {
     static const long sizes[] = {1, 511, 4096, 4097, 65536, 299999};
@@ -357,6 +383,30 @@ static void check_refusals(void)
     check("the files are still there", status_of("/data/large"), 0);
 }
 
+/* A sync of what was read, of which some looks modified, has to end and leave the contents. */
+static void check_cache(void)
+{
+    const long fd = open_path("/data/large");
+    const long mapped = trap(SYS_mmap, 0, PATTERN_LARGE, 1, 2, fd, 0);
+    long long good = 0;
+    long long at = 0;
+    long n;
+
+    check("map what was read", mapped > 0, 1);
+    if (mapped > 0) {
+        /* MS_SYNC and MS_INVALIDATE */
+        check("sync it", call(SYS_msync, mapped, PATTERN_LARGE, 0x12, 0), 0);
+        call(SYS_munmap, mapped, PATTERN_LARGE, 0, 0);
+    }
+    while ((n = call(SYS_read, fd, P(buffer), sizeof(buffer), 0)) > 0) {
+        good += matching(buffer, (unsigned long long)at, n);
+        at += n;
+    }
+    check("read it again", n, 0);
+    check("each byte is right", good, PATTERN_LARGE);
+    call(SYS_close, fd, 0, 0, 0);
+}
+
 int t0_main(long *stack)
 {
     (void)stack;
@@ -366,12 +416,16 @@ int t0_main(long *stack)
     say("apfsroot: begin\n");
     check_volume();
     check_names();
+    touch_pages("/data/large", PATTERN_LARGE);
     check_contents();
     check_directory("a directory in small parts", 1100);
     check_directory("a directory in large parts", 262144);
     check_bulk();
     check_refusals();
+    check_cache();
     say(failures == 0 ? "apfsroot: all checks passed\n" : "apfsroot: some checks failed\n");
     say("apfsroot: done\n");
-    return failures == 0 ? 42 : 44;
+    if (failures == 0)
+        call(SYS_reboot, 0, 0, 0, 0);
+    return 44;
 }

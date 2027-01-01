@@ -419,8 +419,8 @@ void IOUserClient::KernelCompletion(OSAction *action, IOReturn status,
 
 kern_return_t IOUserClient::CreateActionKernelCompletion(size_t referenceSize, OSAction **action)
 {
-    return OSAction::Create(this, IOUserClient_KernelCompletion_ID,
-                            IOUserClient_KernelCompletion_ID, referenceSize, action);
+    return OSAction::Create(this, IOUserClient_KernelCompletion_ID, IOUserClient_AsyncCompletion_ID,
+                            referenceSize, action);
 }
 
 __attribute__((weak)) kern_return_t IOUserClient::ExternalMethod(

@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * The class of what CFErrorCreate makes (ADR-500). NSError, which is Foundation's, becomes its
- * superclass in __CFInitializeObjC and has the methods that this does not.
+ * The class of what CFErrorCreate makes (ADR-500). Its superclass is Foundation's and
+ * has the methods that this does not.
  */
 
 #include "CFCollections.h"

@@ -24,7 +24,8 @@ static unsigned char *put_port(unsigned char *cursor, mach_port_t name,
 unsigned char *xpc_message_build(mach_port_t remote, mach_port_t reply_port, mach_port_t inbox,
                                  const struct xpc_serialized *serialized, size_t capacity)
 {
-    bool out_of_line = serialized->port_count != 0 || serialized->length > XPC_INLINE_MAX;
+    bool out_of_line =
+        serialized->port_count != 0 || (serialized->length > XPC_INLINE_MAX && !serialized->inside);
     size_t rights = serialized->port_count + (inbox != MACH_PORT_NULL ? 1 : 0);
     size_t total = sizeof(mach_msg_header_t);
     mach_msg_header_t *header;

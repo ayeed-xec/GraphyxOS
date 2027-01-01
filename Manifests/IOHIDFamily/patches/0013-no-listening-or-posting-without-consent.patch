@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: macOS lets a program read the reports of a keyboard or post an event only after
+#      the user agreed, and that is decided outside of this family. Without the part that
+#      asks, every program of the user at the console could do both (ADR-625).
+--- a/IOHIDFamily/IOHIDLibUserClient.cpp
++++ b/IOHIDFamily/IOHIDLibUserClient.cpp
+@@ -712,6 +712,11 @@
+         // If this is a keyboard and the client is attempting to seize, the client needs to be admin
+         __Require_Action(!fNubIsKeyboard || ((options & kIOHIDOptionsTypeSeizeDevice) == 0), exit, ret = kIOReturnNotPrivileged);
+         __Require_noErr((ret = clientHasPrivilege(fClient, kIOClientPrivilegeLocalUser)), exit);
++        
++        // Nobody here can ask the user whether this program may listen, so it may not. The
++        // key is not set for a keypad, and PINs are typed there.
++        __Require_Action(fNub->getProperty(kIOHIDRequiresTCCAuthorizationKey) != kOSBooleanTrue &&
++                         !fNub->conformsTo(kHIDPage_GenericDesktop, kHIDUsage_GD_Keypad), exit, ret = kIOReturnNotPermitted);
+     }
+ 
+     if (!fNub->open(this, options)) {
+--- a/IOHIDSystem/IOHIDUserClient.cpp
++++ b/IOHIDSystem/IOHIDUserClient.cpp
+@@ -299,6 +299,13 @@
+ 
+ IOReturn IOHIDParamUserClient::externalMethod(uint32_t selector, IOExternalMethodArgumentsOpaque * arguments)
+ {
++    // To post an event (3), move the pointer (4) or set a lock key (6) is to act for the
++    // user. Nobody here can ask whether this program may.
++    if ((selector == 3 || selector == 4 || selector == 6) &&
++        clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
++        return kIOReturnNotPermitted;
++    }
++    
+     return IOUserClient::externalMethod(selector, (IOExternalMethodArguments *)arguments);
+ }
+ 

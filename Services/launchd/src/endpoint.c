@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "endpoint.h"
+#include "hash.h"
 
 struct endpoint_domain {
     const struct platform *p;
@@ -64,7 +65,7 @@ static struct endpoint *find_by_notify(struct endpoint_domain *d, bootstrap_port
                : MAP_ENTRY(map_first(&d->notify_ports, notify_port), struct endpoint, by_notify);
 }
 
-static struct endpoint_owner *find_owner(struct endpoint_domain *d, uint64_t id)
+static struct endpoint_owner *find_owner(const struct endpoint_domain *d, uint64_t id)
 {
     return MAP_ENTRY(map_first(&d->owners, id), struct endpoint_owner, by_id);
 }
@@ -193,8 +194,15 @@ static void insert_endpoint(struct endpoint_domain *d, struct endpoint *ep,
         ep->owner_next->owner_link = &ep->owner_next;
     }
     owner->endpoints = ep;
-    map_insert(&d->names, &d->mem, &ep->by_name, map_hash_string(owner->scope, ep->name));
+    map_insert(&d->names, &d->mem, &ep->by_name, hash_string(owner->scope, ep->name));
     d->count++;
+}
+
+const struct endpoint *endpoint_first_of(const struct endpoint_domain *d, uint64_t owner_id)
+{
+    const struct endpoint_owner *owner = find_owner(d, owner_id);
+
+    return owner != NULL ? owner->endpoints : NULL;
 }
 
 int endpoint_add_owner(struct endpoint_domain *d, uint64_t owner_id, const char *label,
@@ -275,7 +283,7 @@ struct endpoint *endpoint_find_in(struct endpoint_domain *d, uint64_t scope, con
     if (d == NULL || !valid_name(name)) {
         return NULL;
     }
-    for (node = map_first(&d->names, map_hash_string(scope, name)); node != NULL;
+    for (node = map_first(&d->names, hash_string(scope, name)); node != NULL;
          node = map_next(node)) {
         struct endpoint *ep = MAP_ENTRY(node, struct endpoint, by_name);
 
@@ -648,23 +656,11 @@ static int handle_register(struct endpoint_domain *d, const struct endpoint_requ
     return 0;
 }
 
-static int reply_with_send(struct endpoint_domain *d, struct endpoint *ep,
-                           const struct endpoint_request *req, struct endpoint_reply *rep)
+static int copy_send(struct endpoint_domain *d, bootstrap_port_t port, struct endpoint_reply *rep)
 {
     bootstrap_port_t send = 0;
-    int r;
+    int r = d->p->bootstrap_port_copy_send(d->p->ctx, port, &send);
 
-    if (ep == NULL || !ep->visible) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 && !ep->privileged) {
-        return BOOTSTRAP_UNKNOWN_SERVICE;
-    }
-    r = renew_port(d, ep);
-    if (r != 0) {
-        return r;
-    }
-    r = d->p->bootstrap_port_copy_send(d->p->ctx, ep->port, &send);
     if (r != 0) {
         return map_platform_error(r);
     }
@@ -676,27 +672,51 @@ static int reply_with_send(struct endpoint_domain *d, struct endpoint *ep,
     return 0;
 }
 
+static int reply_with_send(struct endpoint_domain *d, struct endpoint *ep,
+                           const struct endpoint_request *req, struct endpoint_reply *rep)
+{
+    int r;
+
+    if (ep == NULL || !ep->visible) {
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    }
+    if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 && !ep->privileged) {
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    }
+    r = renew_port(d, ep);
+    return r != 0 ? r : copy_send(d, ep->port, rep);
+}
+
 /*
- * The caller's own domain, then the system. A privileged look-up skips the
- * first, so that no private name hides a system name from it, and one that asks
- * for a process's names skips the second and sees the caller's only.
+ * The caller's private domain, the domain it runs in, that one's parents, then the
+ * system. A privileged look-up goes to the system alone, so that no other domain
+ * hides a system name from it, and one that asks for a process's names sees the
+ * caller's private ones only.
  */
 static int handle_look_up(struct endpoint_domain *d, const struct endpoint_request *req,
                           struct endpoint_reply *rep)
 {
     bool own_only = (req->flags & BOOTSTRAP_PER_PID_SERVICE) != 0 || req->target != 0;
+    bool system_only = (req->flags & BOOTSTRAP_PRIVILEGED_SERVER) != 0 || req->kernel;
     struct endpoint *ep = NULL;
     uint64_t scope = 0;
 
     if (!valid_name(req->name) || (req->target != 0 && (req->kernel || req->target != req->pid))) {
         return BOOTSTRAP_UNKNOWN_SERVICE;
     }
-    if ((req->flags & BOOTSTRAP_PRIVILEGED_SERVER) == 0 && !req->kernel &&
-        d->clients.scope_of != NULL) {
+    if (!system_only && d->clients.scope_of != NULL) {
         scope = d->clients.scope_of(d->clients.ctx, req);
     }
     if (scope != 0) {
         ep = endpoint_find_in(d, scope, req->name);
+    }
+    if (ep == NULL && !own_only && !system_only && d->clients.domains_of != NULL) {
+        uint64_t scopes[ENDPOINT_DOMAINS_MAX];
+        size_t n = d->clients.domains_of(d->clients.ctx, req, scopes);
+
+        for (size_t i = 0; i < n && ep == NULL; i++) {
+            ep = endpoint_find_in(d, scopes[i], req->name);
+        }
     }
     if (ep == NULL && !own_only) {
         ep = endpoint_find(d, req->name);
@@ -723,15 +743,22 @@ static int handle_look_up_bundle(struct endpoint_domain *d, const struct endpoin
     return reply_with_send(d, scope != 0 ? endpoint_find_in(d, scope, req->name) : NULL, req, rep);
 }
 
-static int handle_parent(struct endpoint_domain *d, const struct endpoint_request *req,
-                         struct endpoint_reply *rep)
+/*
+ * Only root gets the port of another domain: with it a process leaves its own.
+ */
+static int handle_domain_port(struct endpoint_domain *d, const struct endpoint_request *req,
+                              int (*find)(void *ctx, const struct endpoint_request *req,
+                                          bootstrap_port_t *port),
+                              struct endpoint_reply *rep)
 {
-    (void)d;
-    if (req->kernel || req->pid <= 0) {
-        return BOOTSTRAP_NO_CHILDREN;
+    bootstrap_port_t port = 0;
+    int r;
+
+    if (req->kernel || req->euid != 0 || find == NULL) {
+        return BOOTSTRAP_NOT_PRIVILEGED;
     }
-    rep->kind = ENDPOINT_REPLY_SYSTEM;
-    return 0;
+    r = find(d->clients.ctx, req, &port);
+    return r != 0 ? r : copy_send(d, port, rep);
 }
 
 static int handle_swap_integer(struct endpoint_domain *d, const struct endpoint_request *req,
@@ -763,11 +790,11 @@ int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *r
     case ENDPOINT_ROUTINE_LOOK_UP:
         return handle_look_up(d, req, rep);
     case ENDPOINT_ROUTINE_PARENT:
-        return handle_parent(d, req, rep);
+        return handle_domain_port(d, req, d->clients.parent_port, rep);
     case ENDPOINT_ROUTINE_SWAP_INTEGER:
         return handle_swap_integer(d, req, rep);
     case ENDPOINT_ROUTINE_SWITCH_SESSION:
-        return BOOTSTRAP_NOT_PRIVILEGED;
+        return handle_domain_port(d, req, d->clients.session_port, rep);
     case ENDPOINT_ROUTINE_LOOK_UP_BUNDLE:
         return handle_look_up_bundle(d, req, rep);
     }

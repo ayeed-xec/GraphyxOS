@@ -14,6 +14,7 @@ sources = [
     "src/bundle.c",
     "src/jobwire.c",
     "src/plist.c",
+    "src/hash.c",
 ]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]

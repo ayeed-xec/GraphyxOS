@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The program that types and points (ADR-624). The IOConnect client is generated
+# from xnu's device.defs, as for test-en0, so no message layout is written out here.
+name    = "test-input"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images/input"
+sources = ["input.c", "clients.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+[flags.x86_64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "CarbonHeaders-headers",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]

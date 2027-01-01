@@ -56,6 +56,22 @@ struct dir_entry {
 };
 
 struct endpoint_domain;
+struct control_request;
+
+/* One run of the program that reads or writes a file with enabled and disabled labels. */
+struct state_request {
+    const char *name;
+    bool write;
+    bool set_aside;             /* keep the old file under another name */
+    const unsigned char *bytes; /* of a write; borrowed */
+    size_t length;
+};
+
+struct state_result {
+    int error;            /* 0, or an errno value */
+    unsigned char *bytes; /* of a read; allocated with alloc, for the caller to free */
+    size_t length;
+};
 
 /* Why xpcproxy could not start a job. */
 struct spawn_failure {
@@ -134,6 +150,28 @@ struct platform {
     int (*set_pgid)(void *ctx, pid_t pid, pid_t pgid);
 
     int (*sysctl_initproc_spawned)(void *ctx);
+
+    /*
+     * Reads one file of launchd_state in launchd itself, which may block: for the start
+     * alone. EPERM and EFBIG: it is not one to believe (state_file.h). *bytes is from
+     * alloc.
+     */
+    int (*state_read)(void *ctx, const char *name, size_t cap, unsigned char **bytes,
+                      size_t *length);
+    /*
+     * Starts the program for one file; one at a time. next_state_result gives its
+     * result (1) when it has been reaped, or none (0). state_cancel kills it: a
+     * result still comes, once the kernel lets the process go. reap does not report it.
+     */
+    int (*state_start)(void *ctx, const struct state_request *request);
+    int (*next_state_result)(void *ctx, struct state_result *result);
+    void (*state_cancel)(void *ctx);
+
+    /*
+     * One of launchd's own resource limits, which its jobs inherit; -1 is no limit.
+     * 0 or an errno value.
+     */
+    int (*limit_get)(void *ctx, enum rlimit_key key, struct limit *limit);
     void (*exit)(void *ctx, int status);
 
     /*
@@ -151,6 +189,11 @@ struct platform {
      */
     int (*bootstrap_port_create)(void *ctx, const char *name, uint64_t guard,
                                  bootstrap_port_t *service_port, bootstrap_port_t *notify_port);
+    /*
+     * The bootstrap port of another domain than the system's; its scope comes back
+     * with every request on it. bootstrap_port_release ends it.
+     */
+    int (*domain_port_create)(void *ctx, const char *name, uint64_t scope, bootstrap_port_t *port);
     /* A notification-only port for a registered name's dead-name request. */
     int (*bootstrap_port_notify_create)(void *ctx, uint64_t guard, bootstrap_port_t *notify_port);
     /*
@@ -193,6 +236,15 @@ struct platform {
     int (*next_client_end)(void *ctx, pid_t *pid);
     /* How many processes the kernel lets one user have; 0 when it does not say. */
     unsigned (*user_process_limit)(void *ctx);
+    /*
+     * Answers a control request, once, without waiting; the reply right is gone after
+     * it. NULL bytes: there is no answer. The bytes are copied.
+     */
+    void (*control_reply)(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
+    /* Who gets the control requests from now on; NULL: nobody, they are dropped. */
+    void (*control_attach)(void *ctx,
+                           void (*handle)(void *handler, const struct control_request *request),
+                           void *handler);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };
