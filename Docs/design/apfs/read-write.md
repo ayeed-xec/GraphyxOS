@@ -274,6 +274,14 @@ turned away. It does not give up after a number of rounds: each of the causes en
 gives `EBUSY` while a file is open or mapped for writing. The VFS remembers who may write to a vnode, so those
 answers are forgotten then.
 
+### Who mounts, and with which flags
+
+The file system has no rule of its own for this, as Apple's has none: device nodes and set-id
+files of a volume are honoured unless the mount says `nodev` and `nosuid`. xnu's `mount(2)` adds
+both for a caller who is not root. Whatever mounts a disk that a user brought, as root and for
+them, has to pass both itself, as Apple's disk arbitration does for removable media. There is no
+such helper in the tree yet; this is the rule for it.
+
 ### A limit of the cluster layer
 
 A program can map a file and give that mapping to `write` for the same file. A fault on a page that
