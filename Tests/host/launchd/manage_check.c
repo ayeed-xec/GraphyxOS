@@ -614,20 +614,20 @@ static void test_too_many_services(void)
 
 static void test_limits(void)
 {
-    struct limit limit = {true, 10, true, 20};
+    struct limit limit = {true, 10, true, 20, false};
     struct service *svc;
 
     open_world();
-    f.launchd_limit = (struct limit){true, 256, true, -1};
+    f.launchd_limit = (struct limit){true, 256, true, -1, false};
     CHECK_INT(manage_limit_get(&rt, LIMIT_NOFILE, &limit), 0);
     CHECK(limit.soft == 256 && limit.hard == -1);
-    limit = (struct limit){true, 30, true, 20};
+    limit = (struct limit){true, 30, true, 20, false};
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), EINVAL);
-    limit = (struct limit){true, -1, true, 20};
+    limit = (struct limit){true, -1, true, 20, false};
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), EINVAL);
-    limit = (struct limit){true, 10, false, 0};
+    limit = (struct limit){true, 10, false, 0, false};
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), EINVAL);
-    limit = (struct limit){true, 10, true, 20};
+    limit = (struct limit){true, 10, true, 20, false};
     CHECK_INT(manage_limit_set(&rt, LIMIT_COUNT, &limit), EINVAL);
     CHECK_INT(manage_limit_get(&rt, LIMIT_COUNT, &limit), EINVAL);
     CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &limit), 0);
@@ -1647,6 +1647,23 @@ static void test_merged_limits(void)
         {1000, 2000, false, false, 0, 0, 1000, 2000},
         {100, 100, false, true, 0, 100, 100, 100},
     };
+    static const struct {
+        bool set;
+        int64_t set_soft, set_hard;
+        bool have_soft;
+        int64_t soft, hard;
+        int64_t want_soft, want_hard;
+        bool want_lowers;
+    } user[] = {
+        {true, 1000, 2000, false, 0, 1000000, 1000, 2000, false},
+        {true, 1000, 2000, false, 0, -1, 1000, 2000, false},
+        {true, 1000, 2000, true, 5000, 1000000, 2000, 2000, false},
+        {true, 1000, 2000, false, 0, 500, 500, 500, false},
+        {true, 1000, 2000, false, 0, 2000, 1000, 2000, false},
+        {true, -1, -1, false, 0, 1000000, 1000000, 1000000, false},
+        {false, 0, 0, false, 0, 1000000, 0, 1000000, true},
+        {false, 0, 0, true, 7, -1, 7, -1, true},
+    };
 
     open_world();
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -1663,11 +1680,42 @@ static void test_merged_limits(void)
         job[LIMIT_NOFILE].have_hard = cases[i].have_hard;
         job[LIMIT_NOFILE].soft = cases[i].soft;
         job[LIMIT_NOFILE].hard = cases[i].hard;
-        manage_job_limits(&rt, job);
-        CHECK(l->have_soft && l->have_hard);
+        manage_job_limits(&rt, job, false);
+        CHECK(l->have_soft && l->have_hard && !l->hard_lowers);
         CHECK_INT(l->soft, cases[i].want_soft);
         CHECK_INT(l->hard, cases[i].want_hard);
     }
+    /*
+     * A user wrote the property list: its hard limit lowers what root set and never raises
+     * it. Where root set nothing, xpcproxy holds it to what the job inherits.
+     */
+    for (size_t i = 0; i < sizeof(user) / sizeof(user[0]); i++) {
+        struct limit set = {.have_soft = true,
+                            .have_hard = true,
+                            .soft = user[i].set_soft,
+                            .hard = user[i].set_hard};
+        struct limit job[LIMIT_COUNT];
+        const struct limit *l = &job[LIMIT_NOFILE];
+
+        memset(rt.job_limits, 0, sizeof(rt.job_limits));
+        if (user[i].set) {
+            CHECK_INT(manage_limit_set(&rt, LIMIT_NOFILE, &set), 0);
+        }
+        memset(job, 0, sizeof(job));
+        job[LIMIT_NOFILE].have_soft = user[i].have_soft;
+        job[LIMIT_NOFILE].have_hard = true;
+        job[LIMIT_NOFILE].soft = user[i].soft;
+        job[LIMIT_NOFILE].hard = user[i].hard;
+        job[LIMIT_NOFILE].hard_lowers = !user[i].want_lowers; /* it is worked out, never believed */
+        manage_job_limits(&rt, job, true);
+        CHECK(l->have_hard);
+        CHECK_INT(l->hard, user[i].want_hard);
+        CHECK_INT(l->hard_lowers, user[i].want_lowers);
+        if (l->have_soft) {
+            CHECK_INT(l->soft, user[i].want_soft);
+        }
+    }
+    memset(rt.job_limits, 0, sizeof(rt.job_limits));
     close_world();
 }
 

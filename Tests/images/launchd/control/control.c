@@ -586,11 +586,28 @@ static void ask_with_send_right(void)
           (unsigned)mr);
 }
 
-/* Names what is no message queue. The kernel may end this program for it, but not launchd. */
+#define OBJECT_MADE "made "
+
+/*
+ * Names what is no message queue as the port for the answer: a semaphore, to which a client
+ * holds a send right, or a timer's port, to which it can make a send-once right. This kernel
+ * ends the sender inside mach_msg for either, so such a request never reaches launchd; the
+ * test says so, and that launchd lives. Were the kernel to let one through, this client would
+ * stay until launchd is through with it, and the test would fail and show what ADR-418 has to
+ * hold against then.
+ */
 static void ask_with_object(bool timer)
 {
+    static struct wire message;
+    static struct {
+        mach_msg_header_t header;
+        unsigned char bytes[65536];
+    } answer;
     mach_msg_header_t header;
     mach_port_t object = MACH_PORT_NULL;
+    mach_port_t reply = make_reply_port();
+    size_t length = make_request(message.bytes, "print", "system");
+    mach_msg_return_t mr;
 
     if (timer) {
         object = mk_timer_create();
@@ -598,7 +615,7 @@ static void ask_with_object(bool timer)
     else {
         (void)semaphore_create(mach_task_self(), &object, SYNC_POLICY_FIFO, 0);
     }
-    check(object != MACH_PORT_NULL, "no object to name");
+    check(object != MACH_PORT_NULL && reply != MACH_PORT_NULL, "no object to name");
     memset(&header, 0, sizeof(header));
     header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, timer ? MACH_MSG_TYPE_MAKE_SEND_ONCE
                                                                      : MACH_MSG_TYPE_COPY_SEND);
@@ -606,8 +623,16 @@ static void ask_with_object(bool timer)
     header.msgh_remote_port = bootstrap_port;
     header.msgh_local_port = object;
     header.msgh_id = 9999;
-    (void)mach_msg(&header, MACH_SEND_MSG, sizeof(header), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
-                   MACH_PORT_NULL);
+    (void)write(STDOUT_FILENO, OBJECT_MADE, sizeof(OBJECT_MADE) - 1);
+    mr = mach_msg(&header, MACH_SEND_MSG, sizeof(header), 0, MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE,
+                  MACH_PORT_NULL);
+    printf("the send returned %#x", (unsigned)mr);
+    fflush(stdout);
+    /* launchd reads in order: with this answer it is through with that one. */
+    check(send_request(&message, length, reply) == MACH_MSG_SUCCESS, "cannot ask");
+    mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                  WAIT_SECONDS * 1000, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "no answer to a good request: %#x", (unsigned)mr);
 }
 
 /* The other end of hostile: one client, which is an ordinary user. */
@@ -766,10 +791,16 @@ static void test_hostile_ports(void)
 {
     hostile("send-right", 0);
     say("launchd sends nothing to a port that came as a send right");
-    (void)hostile_status("semaphore", 0);
-    (void)hostile_status("timer", 0);
+    for (int i = 0; i < 2; i++) {
+        const char *kind = i == 0 ? "semaphore" : "timer";
+        int status = hostile_status(kind, 0);
+
+        check(WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL &&
+                  strcmp(printed, OBJECT_MADE) == 0,
+              "the client that names a %s: status %#x [%.200s]", kind, (unsigned)status, printed);
+    }
     expect(0, 0, "print system/org.graphyx.control", "state");
-    say("launchd outlives clients that name a semaphore or a timer");
+    say("the kernel ends a client that names a semaphore or a timer, and launchd lives");
     test_immovable_right();
 }
 

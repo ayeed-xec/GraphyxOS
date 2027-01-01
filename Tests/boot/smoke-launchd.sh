@@ -391,7 +391,7 @@ boot() {
 		'^control: an ordinary user changes its own domains and no others$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
 		'^control: launchd sends nothing to a port that came as a send right$' \
-		'^control: launchd outlives clients that name a semaphore or a timer$' \
+		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \
 		'^control: a right that cannot be sent on is refused$' \
 		'^control: times: launchctl print system [0-9]+ us$' \
 		'^control: a domain ends with its agents$' \

@@ -122,6 +122,8 @@ struct limit {
     int64_t soft;
     bool have_hard;
     int64_t hard;
+    bool
+        hard_lowers; /* the user's own number: it lowers what the job would have, never raises it */
 };
 
 enum process_type {

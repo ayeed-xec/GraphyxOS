@@ -756,11 +756,25 @@ int manage_limit_set(struct runtime *rt, enum rlimit_key key, const struct limit
     return 0;
 }
 
-void manage_job_limits(const struct runtime *rt, struct limit limits[LIMIT_COUNT])
+/*
+ * A job of a user's domain has a property list that the user wrote. Its hard limit can lower
+ * what root set with `launchctl limit`; where root set nothing it can lower what the job
+ * inherits from launchd, which only xpcproxy knows.
+ */
+void manage_job_limits(const struct runtime *rt, struct limit limits[LIMIT_COUNT], bool for_user)
 {
     for (size_t i = 0; i < LIMIT_COUNT; i++) {
         const struct limit *given = &rt->job_limits[i];
 
+        limits[i].hard_lowers = false;
+        if (for_user && limits[i].have_hard) {
+            if (!given->have_hard) {
+                limits[i].hard_lowers = true;
+            }
+            else if (limit_above(limits[i].hard, given->hard)) {
+                limits[i].hard = given->hard;
+            }
+        }
         if (given->have_hard && !limits[i].have_hard) {
             limits[i].have_hard = true;
             limits[i].hard = given->hard;

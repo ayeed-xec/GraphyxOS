@@ -237,7 +237,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     if (process_owns(svc)) {
         process_spawn_request(rt, svc, &req);
     }
-    manage_job_limits(rt, req.limits);
+    manage_job_limits(rt, req.limits, req.for_user);
     error = rt->platform->spawn_job(rt->platform->ctx, &req, &pid);
     spawn_request_free(&rt->mem, &req);
     if (error == 0 && pid <= 0) {

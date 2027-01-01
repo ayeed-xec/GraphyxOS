@@ -9894,6 +9894,16 @@ The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks
 promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
 breaks the promise, and process 1 must not end.
 
+*Assumes.* Two things, both of this kernel. xnu honours `MACH64_SEND_ANY` only when it is built for
+macOS (`XNU_TARGET_OS_OSX`): built for another target it takes the flag away and every answer of
+launchd would break the rule it was meant to keep. The kernels here are built for macOS, and each
+boot test that gets an answer from launchd shows it, `Tests/boot/smoke-launchd.sh` first. And no
+client can make a send-once right to an object of the kernel: that takes the receive right, which
+stays in the kernel. A timer's port is the client's own, but this kernel ends a sender that names
+one, or a semaphore, as the port for the answer, inside `mach_msg`: the request never arrives. The
+control test of `Tests/boot/smoke-launchd.sh` holds both to it. So the send-once right of a request
+that does arrive names a message queue.
+
 *Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
 kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.
 
