@@ -8979,6 +8979,60 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
 
+### ADR-564 — Swift's build uses a pinned CMake from Kitware
+
+**Accepted.** Upstream's projects under `Runtimes/` require CMake 3.29; they rely on how that
+version compiles Swift. The CI image has 3.28.3, from Ubuntu 24.04. `Tools/toolchain/swift`
+downloads Kitware's `cmake-3.30.2-linux-x86_64.tar.gz` from the project's releases on
+GitHub, refuses it unless its SHA-256 is
+`cdd7fb352605cee3ae53b0e18b5929b642900e33d6b0173e19f6d4f2067ebf16`, and runs it for Swift
+only. CMake is BSD-3-Clause. It is a host tool: nothing of it goes into the system.
+
+*Alternatives considered.* A newer CMake in the image: the image is an input of the LLVM
+key, so LLVM would be rebuilt and verified for a tool LLVM does not need. Lowering the
+version the projects ask for: they ask for it because of behavior, not by habit. Building
+CMake from source: it needs a CMake or its own long bootstrap.
+
+### ADR-565 — forge builds a target component by a recipe, with declared outputs
+
+**Accepted.** Amends ADR-552, which took this for granted. Today a `recipe` builds a host
+tool only, forge refuses `.swift` files, and an image takes one library from a component.
+forge gets one addition: a component for a target whose manifest names a recipe and the
+files it installs. forge runs the recipe once for each target after the component's
+dependencies are staged, gives it the target, the staged SDK and an empty output directory,
+and fails if a declared file is absent or an undeclared one appears. Each declared
+library is then staged, signed, put in the trust cache and found by its install name like
+a library forge linked itself. The recipe's inputs are declared, so the build graph knows
+when to run it again.
+
+*Alternatives considered.* Building Swift outside forge and adding the files to an image
+with `--add`: the image would not know which component a program's library comes from, and
+the link check would not see it. Teaching forge to compile the standard library itself:
+ADR-552 says why not.
+
+### ADR-566 — The Swift libraries are restored where the images are built
+
+**Accepted.** Amends ADR-562 in two places.
+
+- The userland images are built in the gate parts `kernel-x86_64` and `kernel-arm64`, and the
+  boot jobs receive them as artifacts. So those two parts restore the Swift libraries, and
+  fail if the entry is missing. The boot jobs restore nothing of Swift.
+- The compiler archive is downloaded and checked by the job that builds the libraries, and
+  is not cached: only that job uses it, and it runs when the key changes. If the first
+  runs show the download to be slow or unreliable, the pruned compiler gets a cache entry as
+  ADR-562 describes.
+
+`stage1-swift.yml` has one job for each architecture. The key is a hash over the pins, the
+patch series, the scripts of `Tools/toolchain/swift`, the hashes of the compiler and of
+CMake, and the headers and import libraries the build reads. The workflow adds no `part`
+and no `group` to `ci.yml`.
+
+| Item | Size or time | Source |
+|---|---|---|
+| All compile steps of `libswiftCore`, arm64 | about 7 minutes, 4 processors | trial, `Docs/spec/Swift.md`, "The first build" |
+| Its build tree | 120 MB | the same |
+| Linked libraries, each architecture | unknown | not linked yet |
+
 ### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
 
 **Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
