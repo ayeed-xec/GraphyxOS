@@ -156,14 +156,35 @@ fn cdhash_of(path: &Path) -> Result<String, String> {
     Ok(hex(&read_signature(&data)?.cdhash))
 }
 
-/// The hash of the code directory the file carries, when its pages match it;
-/// `None` for a file with no `LC_CODE_SIGNATURE`. Nothing is written.
-pub fn carried_cdhash(path: &Path) -> Result<Option<String>, String> {
-    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-    if layout(&data)?.codesig.is_none() {
+/// The hash of the code directory a thin image carries, when its pages match
+/// it; `None` for one with no `LC_CODE_SIGNATURE`.
+pub fn carried_cdhash(data: &[u8]) -> Result<Option<String>, String> {
+    if layout(data)?.codesig.is_none() {
         return Ok(None);
     }
-    cdhash_of(path).map(Some)
+    verify(data)?;
+    Ok(Some(hex(&read_signature(data)?.cdhash)))
+}
+
+/// A signed image with no load commands but its signature, for tests elsewhere.
+#[cfg(test)]
+pub fn signed_image(cpu: u32, size: usize) -> Vec<u8> {
+    let mut data = vec![0x5au8; size];
+    data[..32].fill(0);
+    put_u32(&mut data, 0, MH_MAGIC_64);
+    put_u32(&mut data, 4, cpu);
+    let l = layout(&data).unwrap();
+    let shift = page_shift(&data);
+    signed(
+        data,
+        &l,
+        "org.graphyx.made",
+        None,
+        Options::default(),
+        shift,
+    )
+    .unwrap()
+    .0
 }
 
 /// The code page of the image's CPU, as a shift (see the module comment).

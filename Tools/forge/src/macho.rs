@@ -66,6 +66,69 @@ pub fn loads(path: &Path) -> Result<Vec<Load>, String> {
     loads_of(&data).map_err(|e| format!("error: E-FORMAT: {}: {e}", path.display()))
 }
 
+/// A Mach-O image in a file: its CPU type and where it lies.
+pub type Slice = (u32, std::ops::Range<usize>);
+
+/// The 64-bit little-endian Mach-O images of a file, each with its CPU type and
+/// where it lies: the whole of a thin file, or the slices of a universal one
+/// (`mach-o/fat.h`: big-endian, `fat_arch` of 20 bytes or `fat_arch_64` of 32).
+/// `None` for a file that is neither. A universal file whose table or slices do
+/// not fit it, or that holds a slice of another form, is an error.
+pub fn slices(data: &[u8]) -> Result<Option<Vec<Slice>>, String> {
+    // A Java class file starts with the same four bytes and then its version,
+    // 45 or more; no universal file holds that many slices.
+    const MOST_SLICES: usize = 16;
+    let le = |at: usize| -> Option<u32> {
+        let bytes = data.get(at..at.checked_add(4)?)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let be = |at: usize| le(at).map(u32::swap_bytes);
+    if le(0) == Some(0xfeed_facf) && data.len() >= 32 {
+        return Ok(Some(vec![(le(4).unwrap_or(0), 0..data.len())]));
+    }
+    let wide = match be(0) {
+        Some(0xcafe_babe) => false,
+        Some(0xcafe_babf) => true,
+        _ => return Ok(None),
+    };
+    let count = be(4).unwrap_or(0) as usize;
+    if count == 0 || count > MOST_SLICES {
+        return Ok(None);
+    }
+    let mut found = Vec::new();
+    for index in 0..count {
+        let at = 8 + index * if wide { 32 } else { 20 };
+        let short = "the table of a universal file runs past its end";
+        let cpu = be(at).ok_or(short)?;
+        let (offset, size) = if wide {
+            let wide_at = |at: usize| -> Option<u64> {
+                Some(u64::from(be(at)?) << 32 | u64::from(be(at + 4)?))
+            };
+            (
+                wide_at(at + 8).ok_or(short)?,
+                wide_at(at + 16).ok_or(short)?,
+            )
+        } else {
+            (
+                u64::from(be(at + 8).ok_or(short)?),
+                u64::from(be(at + 12).ok_or(short)?),
+            )
+        };
+        let end = offset
+            .checked_add(size)
+            .filter(|&end| end <= data.len() as u64)
+            .ok_or("a slice of a universal file lies outside it")?;
+        let range = offset as usize..end as usize;
+        if le(range.start) != Some(0xfeed_facf) || range.len() < 32 {
+            return Err(format!(
+                "the slice for cpu type {cpu:#x} is not a 64-bit Mach-O image"
+            ));
+        }
+        found.push((cpu, range));
+    }
+    Ok(Some(found))
+}
+
 fn loads_of(data: &[u8]) -> Result<Vec<Load>, String> {
     const HEADER: usize = 32;
     let word = |at: usize| -> Option<u32> {

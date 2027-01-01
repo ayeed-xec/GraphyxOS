@@ -543,12 +543,21 @@ fn add_tree(top: &Path, dir: &Path, root: &Path, hashes: &mut String) -> Result<
 
 /// Copies what is below `dir`, a part of `top`, to the same place below `root`
 /// and changes nothing: programs that were built and signed elsewhere, which are
-/// to run as they were shipped. A file keeps its bytes and its permission bits,
-/// and a symbolic link stays one. The hash of a Mach-O file whose signature
-/// matches its pages goes to `hashes`, for code that is trusted without being
-/// part of the system (ADR-790); one with no signature, or with one that does
-/// not match, is named in `unsigned` with the reason. Returns how many Mach-O
-/// files there were. Nothing that is there already is written over.
+/// to run as they were shipped. A file keeps its bytes and its permission bits.
+///
+/// A symbolic link stays one, with the target it has: the target is a path in
+/// the image and is never followed here. A relative target that climbs above
+/// the image's root is refused. Nothing is written through a link either: a
+/// directory of the tree whose place in the image is a link, or a file, is
+/// refused, and so is a file or link whose place is taken. So nothing is written
+/// outside `root` and nothing that is there is replaced.
+///
+/// The hash of a Mach-O image whose signature matches its pages goes to
+/// `hashes`, for code that is trusted without being part of the system
+/// (ADR-790); one with no signature, or with one that does not match, is named
+/// in `unsigned` with the reason. A universal file is read slice by slice, and
+/// each slice is listed or named as a thin file is. Returns how many Mach-O
+/// files there were.
 fn keep_tree(
     top: &Path,
     dir: &Path,
@@ -571,17 +580,36 @@ fn keep_tree(
         let kind = entry
             .file_type()
             .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?;
+        let there = to.symlink_metadata().ok();
         if kind.is_dir() {
-            directory(root, &path)?;
+            match there {
+                None => {
+                    std::fs::create_dir(&to)
+                        .map_err(|e| format!("error: create {}: {e}", to.display()))?;
+                    set_mode(&to, 0o755)?;
+                }
+                Some(meta) if meta.file_type().is_dir() => {}
+                Some(_) => {
+                    return Err(format!(
+                        "error: E-IMAGE: {path} is a directory to keep, and the image has a link or a file there"
+                    ));
+                }
+            }
             count += keep_tree(top, &from, root, hashes, unsigned)?;
             continue;
         }
-        if to.symlink_metadata().is_ok() {
+        if there.is_some() {
             return Err(format!("error: E-IMAGE: {path} is taken"));
         }
         if kind.is_symlink() {
             let target = std::fs::read_link(&from)
                 .map_err(|e| format!("error: E-IMAGE: {}: {e}", from.display()))?;
+            if !stays_in_image(&path, &target) {
+                return Err(format!(
+                    "error: E-IMAGE: the link {path} to {} leads above the image's root",
+                    target.display()
+                ));
+            }
             std::os::unix::fs::symlink(&target, &to)
                 .map_err(|e| format!("error: link {path}: {e}"))?;
             continue;
@@ -601,21 +629,56 @@ fn keep_tree(
         std::fs::copy(&from, &to)
             .map_err(|e| format!("error: copy {} to {path}: {e}", from.display()))?;
         set_mode(&to, mode)?;
-        if macho::loads(&to).is_err() {
-            continue;
-        }
-        count += 1;
-        match codesign::carried_cdhash(&to) {
-            Ok(Some(cdhash)) => {
-                if !hashes.contains(&cdhash) {
-                    hashes.push_str(&format!("{cdhash} {path}\n"));
-                }
+        let data = std::fs::read(&to).map_err(|e| format!("error: read {path}: {e}"))?;
+        let slices = match macho::slices(&data) {
+            Ok(Some(slices)) => slices,
+            Ok(None) => continue,
+            Err(why) => {
+                count += 1;
+                unsigned.push(format!("{path}: {why}"));
+                continue;
             }
-            Ok(None) => unsigned.push(format!("{path}: no signature")),
-            Err(why) => unsigned.push(format!("{path}: {why}")),
+        };
+        count += 1;
+        let universal = slices.len() > 1 || slices[0].1 != (0..data.len());
+        for (cpu, range) in slices {
+            let name = if universal {
+                format!("{path} (cpu type {cpu:#x})")
+            } else {
+                path.clone()
+            };
+            match codesign::carried_cdhash(&data[range]) {
+                Ok(Some(cdhash)) => {
+                    if !hashes.contains(&cdhash) {
+                        hashes.push_str(&format!("{cdhash} {name}\n"));
+                    }
+                }
+                Ok(None) => unsigned.push(format!("{name}: no signature")),
+                Err(why) => unsigned.push(format!("{name}: {why}")),
+            }
         }
     }
     Ok(count)
+}
+
+/// Whether a link at `path` of the image with this target names a place in the
+/// image: an absolute target does, and a relative one does unless its `..`
+/// climb above the root.
+fn stays_in_image(path: &str, target: &Path) -> bool {
+    use std::path::Component;
+    if target.is_absolute() {
+        return true;
+    }
+    let mut depth = path.split('/').filter(|part| !part.is_empty()).count() - 1;
+    for part in target.components() {
+        match part {
+            Component::ParentDir if depth == 0 => return false,
+            Component::ParentDir => depth -= 1,
+            Component::Normal(_) => depth += 1,
+            _ => {}
+        }
+    }
+    true
 }
 
 /// Makes the directory and those above it, each with the mode 755 whatever the
@@ -725,6 +788,232 @@ mod tests {
         assert_eq!(unsigned, ["/bin/bare: no signature"]);
         assert!(hashes.is_empty());
         assert!(keep_tree(&top, &top, &root, &mut hashes, &mut unsigned).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A tree to keep with one entry made by `fill`, over an image root made by
+    /// `before`; what keeping it gives, and the two directories.
+    fn kept(
+        tag: &str,
+        before: impl Fn(&Path),
+        fill: impl Fn(&Path),
+    ) -> (Result<usize, String>, PathBuf, String, Vec<String>) {
+        let dir = std::env::temp_dir().join(format!("forge-keep-{tag}-{}", std::process::id()));
+        let (top, root) = (dir.join("top"), dir.join("root"));
+        std::fs::create_dir_all(&top).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        before(&root);
+        fill(&top);
+        let (mut hashes, mut unsigned) = (String::new(), Vec::new());
+        let result = keep_tree(&top, &top, &root, &mut hashes, &mut unsigned);
+        (result, dir, hashes, unsigned)
+    }
+
+    #[test]
+    fn a_kept_link_names_a_place_in_the_image_and_is_never_followed() {
+        use std::os::unix::fs::symlink;
+        // Absolute: a path of the image. The host's /etc is not read.
+        let (result, dir, ..) = kept(
+            "abs",
+            |_| {},
+            |top| symlink("/etc/passwd", top.join("passwd")).unwrap(),
+        );
+        assert_eq!(result, Ok(0));
+        assert_eq!(
+            std::fs::read_link(dir.join("root/passwd")).unwrap(),
+            Path::new("/etc/passwd")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Out of the kept tree and still in the image.
+        let (result, dir, ..) = kept(
+            "out",
+            |_| {},
+            |top| {
+                std::fs::create_dir(top.join("opt")).unwrap();
+                symlink("../usr/lib/libz.dylib", top.join("opt/libz.dylib")).unwrap();
+            },
+        );
+        assert_eq!(result, Ok(0));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Above the image's root.
+        let (result, dir, ..) = kept(
+            "above",
+            |_| {},
+            |top| {
+                std::fs::create_dir(top.join("opt")).unwrap();
+                symlink("../../host", top.join("opt/up")).unwrap();
+            },
+        );
+        assert!(result.unwrap_err().contains("leads above the image's root"));
+        assert!(dir.join("root/opt/up").symlink_metadata().is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_tree_writes_through_no_link_and_over_nothing() {
+        use std::os::unix::fs::symlink;
+        // The image has a link where the tree has a directory: nothing goes
+        // through it, here to a directory outside the image.
+        let (result, dir, ..) = kept(
+            "through",
+            |root| {
+                std::fs::create_dir(root.join("../outside")).unwrap();
+                symlink("../outside", root.join("tmp")).unwrap();
+            },
+            |top| {
+                std::fs::create_dir(top.join("tmp")).unwrap();
+                std::fs::write(top.join("tmp/file"), "x").unwrap();
+            },
+        );
+        assert!(result
+            .unwrap_err()
+            .contains("the image has a link or a file there"));
+        assert_eq!(std::fs::read_dir(dir.join("outside")).unwrap().count(), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The image has a file of that name: it stays as it is.
+        let (result, dir, ..) = kept(
+            "taken",
+            |root| std::fs::write(root.join("tool"), "the image's").unwrap(),
+            |top| std::fs::write(top.join("tool"), "the tree's").unwrap(),
+        );
+        assert!(result.unwrap_err().contains("/tool is taken"));
+        assert_eq!(
+            std::fs::read(dir.join("root/tool")).unwrap(),
+            b"the image's"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // The same for a link of the image, also one that leads nowhere.
+        let (result, dir, ..) = kept(
+            "taken-link",
+            |root| symlink("nowhere", root.join("tool")).unwrap(),
+            |top| std::fs::write(top.join("tool"), "the tree's").unwrap(),
+        );
+        assert!(result.unwrap_err().contains("/tool is taken"));
+        assert!(!dir.join("nowhere").exists() && !dir.join("root/nowhere").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_kept_universal_file_is_read_slice_by_slice() {
+        // Two slices, each a bare header: neither has a signature.
+        let slice = |cpu: u32| {
+            let mut bare = vec![0u8; 64];
+            bare[..4].copy_from_slice(&0xfeed_facfu32.to_le_bytes());
+            bare[4..8].copy_from_slice(&cpu.to_le_bytes());
+            bare
+        };
+        let mut fat = Vec::new();
+        for word in [
+            0xcafe_babeu32,
+            2,
+            0x0100_0007,
+            3,
+            64,
+            64,
+            0,
+            0x0100_000c,
+            0,
+            128,
+            64,
+            0,
+        ] {
+            fat.extend_from_slice(&word.to_be_bytes());
+        }
+        fat.resize(64, 0);
+        fat.extend_from_slice(&slice(0x0100_0007));
+        fat.extend_from_slice(&slice(0x0100_000c));
+        let whole = fat.clone();
+        let (result, dir, hashes, unsigned) = kept(
+            "fat",
+            |_| {},
+            |top| std::fs::write(top.join("both"), &whole).unwrap(),
+        );
+        assert_eq!(result, Ok(1));
+        assert!(hashes.is_empty());
+        assert_eq!(
+            unsigned,
+            [
+                "/both (cpu type 0x1000007): no signature",
+                "/both (cpu type 0x100000c): no signature"
+            ]
+        );
+        assert_eq!(std::fs::read(dir.join("root/both")).unwrap(), fat);
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Signed slices: each one's hash is listed, under its CPU.
+        let (intel, arm) = (
+            codesign::signed_image(0x0100_0007, 0x3000),
+            codesign::signed_image(0x0100_000c, 0x3000),
+        );
+        let mut signed = Vec::new();
+        let words = [
+            0xcafe_babeu32,
+            2,
+            0x0100_0007,
+            3,
+            0x1000,
+            intel.len() as u32,
+            12,
+            0x0100_000c,
+            0,
+            0x8000,
+            arm.len() as u32,
+            14,
+        ];
+        for word in words {
+            signed.extend_from_slice(&word.to_be_bytes());
+        }
+        signed.resize(0x1000, 0);
+        signed.extend_from_slice(&intel);
+        signed.resize(0x8000, 0);
+        signed.extend_from_slice(&arm);
+        let (result, dir, hashes, unsigned) = kept(
+            "fat-signed",
+            |_| {},
+            |top| std::fs::write(top.join("both"), &signed).unwrap(),
+        );
+        assert_eq!(result, Ok(1));
+        assert!(unsigned.is_empty(), "{unsigned:?}");
+        let lines: Vec<&str> = hashes.lines().collect();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with(" /both (cpu type 0x1000007)"));
+        assert!(lines[1].ends_with(" /both (cpu type 0x100000c)"));
+        assert_eq!(
+            lines[0].split(' ').next(),
+            codesign::carried_cdhash(&intel).unwrap().as_deref()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A slice that lies outside the file: named, not listed.
+        let cut = fat[..100].to_vec();
+        let (result, dir, hashes, unsigned) = kept(
+            "fat-cut",
+            |_| {},
+            |top| std::fs::write(top.join("cut"), &cut).unwrap(),
+        );
+        assert_eq!(result, Ok(1));
+        assert!(hashes.is_empty());
+        assert_eq!(
+            unsigned,
+            ["/cut: a slice of a universal file lies outside it"]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // A Java class file has the same first bytes and is data.
+        let mut class = 0xcafe_babeu32.to_be_bytes().to_vec();
+        class.extend_from_slice(&52u32.to_be_bytes());
+        class.resize(2048, 0);
+        let (result, dir, _, unsigned) = kept(
+            "class",
+            |_| {},
+            |top| std::fs::write(top.join("A.class"), &class).unwrap(),
+        );
+        assert_eq!(result, Ok(0));
+        assert!(unsigned.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
