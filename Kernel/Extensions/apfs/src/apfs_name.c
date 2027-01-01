@@ -28,7 +28,8 @@
 /* A position in a directory: "." and "..", and then those of the core. */
 #define DIR_DOTDOT 1ull
 #define DIR_ENTRIES 2ull
-#define NAME_MOVED 1 /* beside the errors of the core: a name leads to another file by now */
+#define NAME_MOVED 1   /* beside the errors of the core: a name leads to another file by now */
+#define MAKE_TRIES 16u /* for a file that somebody removes as soon as it is made */
 
 /* ---- Finding ---- */
 
@@ -212,6 +213,7 @@ static int make(vnode_t dvp, struct componentname *cnp, struct vnode_attr *vap, 
     struct apfs_drec record;
     uint64_t version;
     uint64_t ino = 0;
+    unsigned tries = 0;
     int error;
     int rc;
 
@@ -264,8 +266,9 @@ again:
         error = EILSEQ;
     if (error == 0) {
         error = apfs_node_get(m, ino, vpp);
-        /* Somebody has removed it already. The caller wants one, and the name is free again. */
-        if (error == ENOENT)
+        /* Somebody has removed it already. The caller wants one, and the name is free again. Who
+         * loses that race time after time is told what he would see if he looked. */
+        if (error == ENOENT && ++tries < MAKE_TRIES)
             goto again;
     }
     if (error == 0) {
