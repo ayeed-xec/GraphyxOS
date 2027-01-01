@@ -51,6 +51,11 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
 13. Telling GRAPHYX from macOS: the builder in the version string (`kern.version`,
     `uname -v`) is `GRAPHYX` where macOS has `root` (claim 2). There is no other key: a program
     looks for `; GRAPHYX:` in that string. `Tests/images/userland/kernel-version.c` holds it.
+14. `hw.machine`, which `uname -m` prints, is `arm64` on arm64 (A1, `bsd/kern/kern_mib.c`) and
+    `x86_64` on an Intel Mac. The x86_64 value is common public knowledge, not a probe result:
+    no Intel Mac is at hand. On x86_64 the kernel asks the platform expert for it, so
+    ACPIPlatform answers; the same test holds it. `hw.model` is a product name of Apple's and
+    stays unanswered on x86_64.
 
 ## State and formats
 

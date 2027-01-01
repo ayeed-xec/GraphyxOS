@@ -453,6 +453,19 @@ int ACPIPlatformExpert::haltRestart(unsigned int type)
     return super::haltRestart(type);
 }
 
+/*
+ * hw.machine, which uname(3) reports as the machine: "x86_64" on an Intel Mac. The device tree
+ * the loader builds has no "model" for IODTPlatformExpert to read, and without a name the sysctl
+ * fails and uname() with it.
+ */
+bool ACPIPlatformExpert::getMachineName(char *name, int maxLength)
+{
+    if (!name || maxLength <= 0)
+        return false;
+    strlcpy(name, "x86_64", (size_t)maxLength);
+    return true;
+}
+
 void ACPIPlatformExpert::free(void)
 {
     if (_timer) {
