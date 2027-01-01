@@ -196,6 +196,7 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers and
 │                                 IOKitUser-headers stage their framework headers)

@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+name = "quartzcore_timing"
+kind = "script"
+run = "bash run.sh"
+expect = "quartzcore_timing: 14616 checks, 0 failed"

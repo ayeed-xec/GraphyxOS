@@ -179,6 +179,7 @@ comp  Frameworks/Foundation-headers
 comp  Frameworks/CoreText
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
+comp  Frameworks/QuartzCore
 comp  Frameworks/Security
 
 dir   PrivateFrameworks

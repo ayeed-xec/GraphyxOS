@@ -10531,13 +10531,17 @@ place is a `pending-probe` claim in the spec with a request (R350 to R357). The 
 *Why.* The standards are public and describe the same mathematics. A probe result then changes a
 value and its test, not a design.
 
-### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+### ADR-965 — QuartzCore: the core has geometry structs of its own; the public headers use the shared ones
 
-**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
-CoreGraphics' headers are being written by another work package. Until its first pull request is
-in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
-documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
-header is then removed in the same change.
+**Accepted (amended in phase 1).** The C core includes no system header and also runs on the render
+side, where no framework is. It keeps its own plain structs for a point, a size, a rectangle and a
+matrix, laid out as the public ones are. The public headers take `CGFloat`, `CGPoint`, `CGSize` and
+`CGRect` from `CoreFoundation/CFCGTypes.h` (ADR-328). `CGAffineTransform` is not there, so the
+functions that use it (`CATransform3DMakeAffineTransform`, `CATransform3DGetAffineTransform`,
+`affineTransform`) come when CoreGraphics' headers are in `main`.
+
+*Alternative.* A second, internal definition of the public types until then, as this record first
+said: two definitions of one type in one program, for four types that exist already.
 
 ### ADR-966 — QuartzCore: which layer classes, and when
 

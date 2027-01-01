@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// The properties of a layer, each once: PROPERTY(number, id, name, type, default, traits).
+//
+// The number is the property's place in a commit and never changes meaning; the numbers below 32
+// are the switches, whose values share one word. A default of NONE is nil here; where macOS gives
+// a constant string instead (contentsGravity and its like) the class does.
+//
+// Traits: ANIMATES, a change is animated without being asked; FADES, the same by a transition;
+// LAYOUT and DISPLAY, a change asks for them (DISPLAY only with needsDisplayOnBoundsChange);
+// GEOMETRY, a NaN is refused.
+
+PROPERTY(0, HIDDEN, "hidden", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(1, DOUBLE_SIDED, "doubleSided", CA_NUMBER, ca_number(1), 0)
+PROPERTY(2, GEOMETRY_FLIPPED, "geometryFlipped", CA_NUMBER, ca_number(0), LAYOUT)
+PROPERTY(3, MASKS_TO_BOUNDS, "masksToBounds", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(4, OPAQUE, "opaque", CA_NUMBER, ca_number(0), 0)
+PROPERTY(5, NEEDS_DISPLAY_ON_BOUNDS_CHANGE, "needsDisplayOnBoundsChange", CA_NUMBER, ca_number(0),
+         0)
+PROPERTY(6, DRAWS_ASYNCHRONOUSLY, "drawsAsynchronously", CA_NUMBER, ca_number(0), 0)
+PROPERTY(7, ALLOWS_EDGE_ANTIALIASING, "allowsEdgeAntialiasing", CA_NUMBER, ca_number(0), 0)
+PROPERTY(8, ALLOWS_GROUP_OPACITY, "allowsGroupOpacity", CA_NUMBER, ca_number(1), 0)
+PROPERTY(9, SHOULD_RASTERIZE, "shouldRasterize", CA_NUMBER, ca_number(0), 0)
+
+PROPERTY(32, BOUNDS, "bounds", CA_RECT, ca_rect_value(0, 0, 0, 0),
+         ANIMATES | LAYOUT | DISPLAY | GEOMETRY)
+PROPERTY(33, POSITION, "position", CA_POINT, ca_point_value(0, 0), ANIMATES | GEOMETRY)
+PROPERTY(34, ANCHOR_POINT, "anchorPoint", CA_POINT, ca_point_value(0.5, 0.5), ANIMATES | GEOMETRY)
+PROPERTY(35, ANCHOR_POINT_Z, "anchorPointZ", CA_NUMBER, ca_number(0), ANIMATES | GEOMETRY)
+PROPERTY(36, Z_POSITION, "zPosition", CA_NUMBER, ca_number(0), ANIMATES | GEOMETRY)
+PROPERTY(37, TRANSFORM, "transform", CA_TRANSFORM, ca_transform_value(ca_transform_identity),
+         ANIMATES)
+PROPERTY(38, SUBLAYER_TRANSFORM, "sublayerTransform", CA_TRANSFORM,
+         ca_transform_value(ca_transform_identity), ANIMATES)
+PROPERTY(39, OPACITY, "opacity", CA_NUMBER, ca_number(1), ANIMATES)
+
+PROPERTY(40, CONTENTS, "contents", CA_OBJECT, CA_NO_VALUE, ANIMATES)
+PROPERTY(41, CONTENTS_RECT, "contentsRect", CA_RECT, ca_rect_value(0, 0, 1, 1), ANIMATES)
+PROPERTY(42, CONTENTS_CENTER, "contentsCenter", CA_RECT, ca_rect_value(0, 0, 1, 1), ANIMATES)
+PROPERTY(43, CONTENTS_SCALE, "contentsScale", CA_NUMBER, ca_number(1), ANIMATES)
+PROPERTY(44, CONTENTS_GRAVITY, "contentsGravity", CA_OBJECT, CA_NO_VALUE, 0)
+PROPERTY(45, CONTENTS_FORMAT, "contentsFormat", CA_OBJECT, CA_NO_VALUE, 0)
+PROPERTY(46, MINIFICATION_FILTER, "minificationFilter", CA_OBJECT, CA_NO_VALUE, 0)
+PROPERTY(47, MAGNIFICATION_FILTER, "magnificationFilter", CA_OBJECT, CA_NO_VALUE, 0)
+PROPERTY(48, MINIFICATION_FILTER_BIAS, "minificationFilterBias", CA_NUMBER, ca_number(0), 0)
+
+PROPERTY(49, BACKGROUND_COLOR, "backgroundColor", CA_COLOR, CA_NO_VALUE, ANIMATES)
+PROPERTY(50, CORNER_RADIUS, "cornerRadius", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(51, MASKED_CORNERS, "maskedCorners", CA_NUMBER, ca_number(15), 0)
+PROPERTY(52, CORNER_CURVE, "cornerCurve", CA_OBJECT, CA_NO_VALUE, 0)
+PROPERTY(53, BORDER_WIDTH, "borderWidth", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(54, BORDER_COLOR, "borderColor", CA_COLOR, ca_color_value(0, 0, 0, 1), ANIMATES)
+PROPERTY(55, SHADOW_COLOR, "shadowColor", CA_COLOR, ca_color_value(0, 0, 0, 1), ANIMATES)
+PROPERTY(56, SHADOW_OPACITY, "shadowOpacity", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(57, SHADOW_OFFSET, "shadowOffset", CA_SIZE, ca_size_value(0, -3), ANIMATES)
+PROPERTY(58, SHADOW_RADIUS, "shadowRadius", CA_NUMBER, ca_number(3), ANIMATES)
+PROPERTY(59, SHADOW_PATH, "shadowPath", CA_OBJECT, CA_NO_VALUE, 0)
+
+PROPERTY(60, EDGE_ANTIALIASING_MASK, "edgeAntialiasingMask", CA_NUMBER, ca_number(15), 0)
+PROPERTY(61, RASTERIZATION_SCALE, "rasterizationScale", CA_NUMBER, ca_number(1), 0)
+PROPERTY(62, AUTORESIZING_MASK, "autoresizingMask", CA_NUMBER, ca_number(0), 0)
+PROPERTY(63, FILTERS, "filters", CA_OBJECT, CA_NO_VALUE, ANIMATES)
+PROPERTY(64, BACKGROUND_FILTERS, "backgroundFilters", CA_OBJECT, CA_NO_VALUE, FADES)
+PROPERTY(65, COMPOSITING_FILTER, "compositingFilter", CA_OBJECT, CA_NO_VALUE, FADES)
