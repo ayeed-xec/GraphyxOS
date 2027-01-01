@@ -1544,6 +1544,13 @@ other way. `addObserverForName:object:queue:usingBlock:` with a queue raises unt
 a part in the `foundation` image program (`Tests/images/userland/foundation-*.m`), and
 `Tests/host/foundation_headers` compiles each public header alone.
 
+Known cost: the table of key-value coding only grows. An entry (a key's text and what was
+found for it, under 100 bytes) is kept for every pair of class and key that was ever used, and
+the entries of a class that was disposed of are unlinked, not freed, because a reader may
+hold one without a lock. A program that makes and disposes classes without end, each used
+with key-value coding, therefore grows by those entries; freeing them safely needs readers to
+announce themselves, which is an open item and not done.
+
 Open item: macOS's `NSSimpleCString` also answers `initWithCStringNoCopy:length:` (measured
 method list, probe `simple-string`); who then owns the bytes is not measured, so the class
 here has no such method yet.
