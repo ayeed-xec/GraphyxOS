@@ -217,11 +217,6 @@ echo "run-xnu.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
-# seen: the text of --until is there, once for each start of the machine.
-seen() {
-	[[ $(grep -a -c -F -- "$UNTIL" "$LOG") -gt "$RESTARTS" ]]
-}
-
 # Without --restarts a machine that restarts stands still, so that a loop is not missed.
 reboot_opt=(-no-reboot)
 [[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
@@ -248,11 +243,13 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	"${nic_opt[@]}" &
 QEMU=$!
 
-# The text is there, and its line has come to its end: the kernel writes a line in pieces, and
-# whoever reads the log wants all of it.
+# The text is there, once for each start of the machine (--restarts), and the line of the last
+# one has come to its end: the kernel writes a line in pieces, and whoever reads the log wants
+# all of it.
 seen() {
 	local at
-	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	at=$(grep -a -b -o -F -- "$UNTIL" "$LOG" | tail -n "+$((RESTARTS + 1))" | head -n 1) || true
+	[[ -n "$at" ]] || return 1
 	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
 }
 
