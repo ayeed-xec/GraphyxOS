@@ -6,6 +6,9 @@
 # and every line they print compared with the line macOS printed (compare.c).
 # What is not the same is named in differences.txt.
 #
+# The Mac printed the lines once as arm64 and once as x86_64, and each processor has its own.
+# PROCESSOR=arm64 on an x86_64 host builds static programs for arm64 and runs them under qemu-user.
+#
 # Four probes are left out. clip has no lines from a Mac yet (R309); library asks
 # the macOS image itself; types needs the window side, and coregraphics_headers has
 # the sizes, offsets and values it printed; speed is coregraphics_bench.
@@ -22,16 +25,28 @@ mkdir -p "$base"
 out="$(mktemp -d "$base/coregraphics_measured.XXXXXX")"
 echo "coregraphics_measured: output in $out"
 
-if [ "$(uname -m)" != x86_64 ]; then
-    echo "coregraphics_measured: the lines are those of an x86_64 program" >&2
-    exit 1
+case $(uname -m) in
+aarch64 | arm64) host=arm64 ;;
+*) host=$(uname -m) ;;
+esac
+processor=${PROCESSOR:-$host}
+target=()
+runner=()
+if [ "$processor" != "$host" ]; then
+    if [ "$processor" != arm64 ]; then
+        echo "coregraphics_measured: cannot run $processor programs on $host" >&2
+        exit 1
+    fi
+    target=(--target=aarch64-linux-gnu -static)
+    runner=("$(command -v qemu-aarch64-static || command -v qemu-aarch64)")
 fi
-flags=(-std=gnu11 -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Werror -I "$standin/include"
+flags=(-std=gnu11 -O2 -ffp-contract=off -Wall -Wextra -Wno-unused-parameter -Werror
+       -I "$standin/include"
        -I "$framework/include" -I "$framework/src")
 mkdir -p "$out/objects"
 jobs=()
 for source in "$framework"/src/*/*.c "$standin"/src/*.c "$here/later.c"; do
-    clang "${flags[@]}" -c "$source" \
+    clang "${target[@]}" "${flags[@]}" -c "$source" \
         -o "$out/objects/$(basename "$(dirname "$source")")-$(basename "$source" .c).o" &
     jobs+=("$!")
 done
@@ -44,9 +59,9 @@ done
 # probe <name>: a probe ends programs on purpose, so what it writes to stderr is kept apart.
 probe() {
     mkdir -p "$out/work-$1"
-    clang "${flags[@]}" -include "$here/before.h" "$root/Tests/probes/coregraphics/$1/main.c" \
+    clang "${target[@]}" "${flags[@]}" -include "$here/before.h" "$root/Tests/probes/coregraphics/$1/main.c" \
         "$out"/objects/*.o -lm -lpthread -o "$out/$1"
-    "$out/$1" "$out/work-$1" >"$out/$1.lines" 2>"$out/$1.errors"
+    "${runner[@]}" "$out/$1" "$out/work-$1" >"$out/$1.lines" 2>"$out/$1.errors"
 }
 jobs=()
 for name in "${probes[@]}"; do
@@ -59,7 +74,8 @@ done
 
 failed=0
 for name in "${probes[@]}"; do
-    "$out/compare" "$name" "$results" "$out/$name.lines" "$here/differences.txt" || failed=1
+    "$out/compare" "$name" "$results" "$out/$name.lines" "$here/differences.txt" \
+        "$processor" || failed=1
 done
 [ "$failed" -eq 0 ] || exit 1
 echo "coregraphics_measured: ${#probes[@]} probes as on the Mac but for the differences listed"

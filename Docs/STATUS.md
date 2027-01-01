@@ -1349,8 +1349,8 @@ to ADR-906): the public headers of phases 1 to 9, geometry, colours, paths, data
 in memory, bitmap contexts with fills, strokes, clips and the state stack, 276 exported names of
 863. Host suites: `Tests/host/coregraphics_*`, with a stand-in for the Core Foundation runtime
 (`Tests/host/corefoundation`). `coregraphics_measured` compares every line that macOS 26.3 printed
-for ten probes: 10260 are the same, and the rest are listed, with a bound each, or wait for a later
-phase. Clips (R309) and strokes narrower than a pixel (R313) are not measured yet. Speeds
+for ten probes, arm64 and x86_64 each with its own: 10271 and 10260 are the same, and the rest are
+listed, with a bound each, or wait for a later phase. Clips (R309) and strokes narrower than a pixel (R313) are not measured yet. Speeds
 (`Tests/host/coregraphics_bench`, 1024 by 1024 BGRA, Xeon at 2.30 GHz, a shared virtual machine):
 an opaque full rectangle 0.14 ms, a half transparent one 0.20 ms, 2000 circles of radius 4 in
 4.0 ms, 2000 lines of width 1 in 7.1 ms and of width 5 in 24 ms. macOS's times are of an M3 Pro

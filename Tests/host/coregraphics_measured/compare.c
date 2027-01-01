@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // compare <probe> <file of the Mac's results> <file with our lines> <file of differences>
+// <processor>
 //
 // Every line that the Mac printed has to be among ours, byte for byte, and the other way around.
 // A line that is not has to be named in the list of differences, and every difference in the list
@@ -16,7 +17,8 @@
 //     digits:E   the same but for numbers that are at most E apart, relative to the larger one
 //     other      anything; the comment above the line has to say why
 //     later      anything; it waits for a later phase
-// The first line of the list that matches counts.
+// The first line of the list that matches counts. <probe>@<processor> is for that processor alone:
+// macOS itself prints some lines differently on x86_64 and on arm64.
 
 #include <ctype.h>
 #include <fnmatch.h>
@@ -127,7 +129,8 @@ static struct lines lines_read(const char *name, const char *first)
     return lines;
 }
 
-static struct difference *differences_read(const char *name, const char *probe, size_t *count)
+static struct difference *differences_read(const char *name, const char *probe,
+                                           const char *processor, size_t *count)
 {
     struct difference *all = NULL;
     FILE *file = fopen(name, "r");
@@ -147,7 +150,11 @@ static struct difference *differences_read(const char *name, const char *probe, 
         if (sscanf(text, "%63s %63s %lu %31s %511[^\n]", of, d.check, &d.lines, d.kind,
                    d.pattern) != 5)
             fail("cannot understand the difference", text);
-        if (strcmp(of, probe) != 0)
+        char *only = strchr(of, '@');
+
+        if (only != NULL)
+            *only++ = 0;
+        if (strcmp(of, probe) != 0 || (only != NULL && strcmp(only, processor) != 0))
             continue;
         all = must(realloc(all, (*count + 1) * sizeof *all));
         all[(*count)++] = d;
@@ -250,13 +257,13 @@ int main(int count, char **arguments)
     unsigned long same = 0, known = 0, later = 0, wrong = 0;
     size_t differences = 0;
 
-    if (count != 5)
-        fail("usage: compare <probe> <results> <ours>", "<differences>");
-    // Only the processor of this host: the two kinds of Mac differ in some last digits.
-    snprintf(first, sizeof first, "== probe coregraphics/%s arch=x86_64 ", arguments[1]);
+    if (count != 6)
+        fail("usage: compare <probe> <results> <ours> <differences>", "<processor>");
+    snprintf(first, sizeof first, "== probe coregraphics/%s arch=%s ", arguments[1], arguments[5]);
 
     struct lines mac = lines_read(arguments[2], first), ours = lines_read(arguments[3], NULL);
-    struct difference *all = differences_read(arguments[4], arguments[1], &differences);
+    struct difference *all =
+        differences_read(arguments[4], arguments[1], arguments[5], &differences);
 
     if (mac.count == 0)
         fail("the results have no lines of", arguments[1]);

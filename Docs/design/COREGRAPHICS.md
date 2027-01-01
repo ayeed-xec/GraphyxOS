@@ -343,7 +343,7 @@ STATUS.md with the machine they were measured on.
   (a transfer function's value from S3's formula, a blend from S1's), never from the code
   under test.
 - **Against macOS** (`Tests/host/coregraphics_measured`): the Mac probes built with our sources,
-  and every line compared with what the Mac printed, byte for byte. `differences.txt` names each
+  and every line compared with what the Mac printed on the same kind of processor, byte for byte. `differences.txt` names each
   line that differs, with its bound and the reason; a difference that grows, and one that is gone,
   fail the suite.
 - **Reference comparison.** `Tests/host/coregraphics_raster` holds a second rasteriser that

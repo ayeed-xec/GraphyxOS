@@ -9,12 +9,13 @@
 # Strings in the place of numbers end a program on the Mac; ours returns false. Claim 25.
 geometry dictionary 8 other case=*-strings*
 # The sign of a zero, on the Mac's x86_64 only: its arm64 lines have ours.
-geometry rect-get 1 digits:0 case=neg-zero *
-geometry rect-integral 1 digits:0 case=neg-zero *
-geometry rect-standardize 1 digits:0 case=neg-zero *
+geometry@x86_64 rect-get 1 digits:0 case=neg-zero *
+geometry@x86_64 rect-integral 1 digits:0 case=neg-zero *
+geometry@x86_64 rect-standardize 1 digits:0 case=neg-zero *
 # Last digits. Both come from sines and cosines of the C library.
-geometry transform-decompose 7 digits:1e-14 *
-geometry transform-make 2 digits:1e-15 *1e20*
+geometry@x86_64 transform-decompose 7 digits:1e-14 *
+geometry@arm64 transform-decompose 2 digits:1e-14 *
+geometry@x86_64 transform-make 2 digits:1e-15 *1e20*
 
 # ---- color ----
 
@@ -35,8 +36,10 @@ color match 13 later case=GenericRGB-*
 color match 13 later *-GenericXYZ-*
 color match 13 later *-GenericLab-*
 # macOS converts in single precision and ours in double, from the published numbers.
-color match 146 digits:1e-6 *
-color ramp 108 digits:1e-6 *
+color@x86_64 match 146 digits:1e-6 *
+color@arm64 match 142 digits:1e-6 *
+color@x86_64 ramp 108 digits:1e-6 *
+color@arm64 ramp 114 digits:1e-6 *
 
 # ---- bitmap ----
 
@@ -54,7 +57,7 @@ bitmap size 2 other case=w1-h2to30 *
 # ---- blend ----
 
 # One step under Rosetta; the arm64 lines are ours. Claim 71.
-blend copy-clear 8 bytes:1 case=normal-*
+blend@x86_64 copy-clear 8 bytes:1 case=normal-*
 # The Mac's conversion from grey to Display P3 rounds red down here.
 blend space 1 bytes:1 case=display-p3-8-white50-over-black *
 blend space 10 later case=*-float-*
@@ -71,7 +74,10 @@ data cfdata 1 other case=mutable-earlier-copy-after-byte-change *
 # PDF contexts, phase 8.
 data consumer 6 later case=pdf*
 # Drawing an image, phase 5.
-data direct 55 later case=*-image *
+data@x86_64 direct 55 later case=*-image *
+data@arm64 direct 12 later case=*-image *
+# There macOS ends a program that draws an image of a provider without a byte pointer.
+data@arm64 direct 1 other case=position-only signal=11
 data sequential 5 later case=image *
 data with-data 2 later case=image *
 
@@ -151,8 +157,10 @@ gstate save 3 later case=text-*
 # ---- path ----
 
 # Last digits.
-path build 4 digits:1e-14 case=*rounded-half *
-path arc 8 digits:1e-14 case=[!n]*
+path@x86_64 build 4 digits:1e-14 case=*rounded-half *
+path@arm64 build 7 digits:1e-14 case=*rounded-*
+path@x86_64 arc 8 digits:1e-14 case=[!n]*
+path@arm64 arc 6 digits:1e-14 case=[!n]*
 path current 1 digits:1e-14 *
 path dash 3 digits:1e-14 case=* i=* type=*
 path dash 1 digits:1e-14 case=quad-4-2 count=*
@@ -164,4 +172,5 @@ path dash 1 other case=cubic-1-1 count=*
 # A threshold of 0 gives 2^17 lines on the Mac and at most 1024 here. Claim 41.
 path flatten 19 other case=*/0 *
 # Last digits again.
-path flatten 9 digits:1e-13 *
+path@x86_64 flatten 9 digits:1e-13 *
+path@arm64 flatten 8 digits:1e-13 *

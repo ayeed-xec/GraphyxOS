@@ -219,12 +219,11 @@ jobs:
             clang_link: ""
             require_tools: "1"
             # x86 asm suites and the cross lanes belong to the x86_64 jobs.
-            # So does coregraphics_measured, which has the lines of an x86_64 program.
             skip: >-
               libcc_kext_arch libcc_kext_arm64 libcc_kext_arm64_chacha
               libcc_kext_arm64_sha3 libcc_kext_riscv64 libcc_kext_riscv64_ghash
               libcc_kext_sha1_shani libcc_kext_ghash libcc_kext_rsa_sign
-              libcc_kext_kernel_vectors coregraphics_measured
+              libcc_kext_kernel_vectors
             bench: "0"
             gates: "1"
           - name: macos-arm64-clang
