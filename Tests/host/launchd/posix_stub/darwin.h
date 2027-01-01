@@ -21,15 +21,21 @@ typedef uint32_t mach_port_name_t;
 #define TASK_BOOTSTRAP_PORT 4
 
 /* sys/event.h */
+/* The console of a test: a pipe that the test reads, or not. */
+extern const char *test_console_device;
+#define CONSOLE_DEVICE test_console_device
+
 #define EVFILT_READ (-1)
 #define EVFILT_WRITE (-2)
 #define EVFILT_PROC (-5)
 #define EVFILT_SIGNAL (-6)
 #define EVFILT_MACHPORT (-8)
+#define EVFILT_FS (-9)
 #define EV_ADD 0x0001
 #define EV_DELETE 0x0002
 #define EV_ENABLE 0x0004
 #define EV_ONESHOT 0x0010
+#define EV_CLEAR 0x0020
 #define NOTE_EXIT 0x80000000u
 #define NOTE_EXEC 0x20000000u
 
@@ -55,6 +61,10 @@ struct kevent {
 int kqueue(void);
 int kevent(int kq, const struct kevent *changes, int nchanges, struct kevent *events, int nevents,
            const struct timespec *timeout);
+
+/* sys/mount.h and time.h */
+#define VQ_MOUNT 0x0008
+#define CLOCK_UPTIME_RAW CLOCK_MONOTONIC
 
 /* sys/socket.h: an option that Linux takes and that changes nothing here. */
 #define SO_NOSIGPIPE SO_KEEPALIVE

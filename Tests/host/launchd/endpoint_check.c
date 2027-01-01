@@ -987,6 +987,7 @@ static void test_domain_look_up(void)
 {
     static const struct endpoint_clients clients = {
         NULL, test_scope_of, test_bundle, test_domains_of, test_parent_port, test_session_port,
+        NULL,
     };
     static const struct {
         uint64_t domain;

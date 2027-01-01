@@ -8,12 +8,14 @@
  * the runtime must carry out. That keeps every transition table-testable.
  */
 
+#include "demand.h"
 #include "launchd.h"
 #include "platform.h"
 #include "target.h"
 
 #include <errno.h>
 #include <limits.h>
+#include <signal.h>
 #include <string.h>
 
 static const char *state_names[] = {
@@ -107,6 +109,7 @@ void definition_free(const struct alloc *mem, struct definition *def)
     mem->free(mem->ctx, def->stderr_path);
     mem->free(mem->ctx, def->mach_services);
     mem->free(mem->ctx, def->bundle_path);
+    demand_def_free(mem, def->demand);
     memset(def, 0, sizeof(*def));
 }
 
@@ -145,14 +148,16 @@ static const struct key_phase known_keys[] = {
     {"AbandonProcessGroup", 1},
     {"LaunchOnlyOnce", 1},
     {"MachServices", 1},
-    {"BonjourServices", 2},
-    {"Sockets", 2},
-    {"inetdCompatibility", 2},
-    {"WatchPaths", 4},
-    {"QueueDirectories", 4},
-    {"StartInterval", 4},
-    {"StartCalendarInterval", 4},
-    {"EnablePressuredExit", 4},
+    {"Sockets", 1},
+    {"WatchPaths", 1},
+    {"QueueDirectories", 1},
+    {"StartOnMount", 1},
+    {"StartInterval", 1},
+    {"StartCalendarInterval", 1},
+    /* Not supported, which demand.c says in the log. */
+    {"EnablePressuredExit", 1},
+    {"LaunchEvents", 1},
+    {"inetdCompatibility", 1},
     {"LowPriorityIO", 5},
 };
 
@@ -226,29 +231,6 @@ static bool bool_key(struct log *log, const struct plist *dict, const char *key,
     }
     *out = v->u.boolean;
     return true;
-}
-
-/* true or a dictionary, of whose conditions SuccessfulExit is the one that is known yet. */
-static void keep_alive_key(struct log *log, const struct plist *dict, struct definition *def)
-{
-    const struct plist *v = plist_dict_get(dict, "KeepAlive");
-
-    if (v == NULL || v->type != PLIST_DICT) {
-        bool_key(log, dict, "KeepAlive", &def->keep_alive);
-        return;
-    }
-    for (size_t i = 0; i < v->u.dict.count; i++) {
-        const char *key = v->u.dict.keys[i];
-
-        if (strcmp(key, "SuccessfulExit") != 0) {
-            log_message(log, LOG_NOTE, "%s: KeepAlive %s: phase 4; ignored", def->label, key);
-        }
-        else if (bool_key(log, v, key, &def->keep_alive_after_success)) {
-            def->keep_alive_after_exit = true;
-            /* There is no exit to look at before it ran once. */
-            def->run_at_load = true;
-        }
-    }
 }
 
 static bool int_key(struct log *log, const struct plist *dict, const char *key, int64_t min,
@@ -603,7 +585,6 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     def->stderr_path = path_key(platform, log, plist, "StandardErrorPath", &oom);
 
     bool_key(log, plist, "RunAtLoad", &def->run_at_load);
-    keep_alive_key(log, plist, def);
     bool_key(log, plist, "Disabled", &def->disabled);
     bool_key(log, plist, "AbandonProcessGroup", &def->abandon_process_group);
     bool_key(log, plist, "LaunchOnlyOnce", &def->launch_only_once);
@@ -624,6 +605,11 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     if (int_key(log, plist, "ThrottleInterval", -INT64_MAX, INT64_MAX, &value)) {
         if (value < 0 || (uint64_t)value > MAX_SECONDS) {
             log_message(log, LOG_NOTE, "ThrottleInterval: value out of range; default kept");
+        }
+        else if ((uint64_t)value * 1000u < MIN_THROTTLE_MS) {
+            /* Each start is work of process 1: no job may have it more often than this. */
+            log_message(log, LOG_NOTE, "ThrottleInterval: less than 1 second; 1 second taken");
+            def->throttle_ms = MIN_THROTTLE_MS;
         }
         else {
             def->throttle_ms = (uint64_t)value * 1000u;
@@ -703,12 +689,14 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
         limits_key(log, plist, "HardResourceLimits", true, def->limits);
     }
     env_key(platform, log, &mem, plist, def, &oom);
+    if (demand_parse(platform, log, kind, plist, def) != 0) {
+        oom = true;
+    }
     mach_services_key(log, &mem, plist, def, &oom);
 
     /* Keys known to the specification but not handled in this phase. */
     for (i = 0; i < sizeof(known_keys) / sizeof(known_keys[0]); i++) {
-        if (known_keys[i].phase > 1 && plist_dict_get(plist, known_keys[i].key) != NULL &&
-            strcmp(known_keys[i].key, "KeepAlive") != 0) {
+        if (known_keys[i].phase > 1 && plist_dict_get(plist, known_keys[i].key) != NULL) {
             log_message(log, LOG_NOTE, "%s: phase %d key; ignored in this phase", known_keys[i].key,
                         known_keys[i].phase);
         }
@@ -778,8 +766,8 @@ bool service_disabled(const struct service *svc)
 
 static bool wanted(const struct service *svc)
 {
-    return !svc->halted &&
-           (svc->pending_start || svc->demand || svc->def.keep_alive || svc->keep_alive_demand);
+    return !svc->halted && (svc->pending_start || svc->demand || svc->def.keep_alive ||
+                            svc->keep_alive_demand || svc->condition_holds);
 }
 
 static uint32_t enter_waiting(struct service *svc, struct log *log)
@@ -788,13 +776,21 @@ static uint32_t enter_waiting(struct service *svc, struct log *log)
         svc->because = svc->wanted_by;
     }
     else {
-        svc->because = svc->demand ? REASON_MESSAGE : REASON_KEEP_ALIVE;
+        svc->because = svc->demand ? svc->demand_by : REASON_KEEP_ALIVE;
     }
     log_message(log, LOG_INFO, "%s: starting", svc->def.label);
     svc->state = STATE_WAITING;
     clear_pending(svc);
     svc->ignore_logged = false;
     return ACT_SPAWN | ACT_CANCEL_TIMERS;
+}
+
+static void set_demand(struct service *svc, enum start_reason reason)
+{
+    if (!svc->demand || reason == REASON_EVENT) {
+        svc->demand_by = reason;
+    }
+    svc->demand = true;
 }
 
 static uint32_t settle_idle(struct service *svc)
@@ -881,6 +877,8 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
     svc->starts++;
     svc->set_up = false;
     svc->started = true;
+    svc->demand_at_spawn = svc->demand && svc->demand_by == REASON_EVENT;
+    svc->set_up_failed = false;
     svc->demand = false;
     svc->last_start_ms = now_ms;
     svc->run_started_ms = now_ms;
@@ -963,6 +961,7 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
 
         svc->pid = 0;
         svc->pgid = 0;
+        svc->set_up_failed = true;
         svc->ignore_logged = false;
         if (svc->runs > 0) {
             svc->runs--;
@@ -981,8 +980,13 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     if (service_disabled(svc)) {
         return settle_idle(svc);
     }
-    if (svc->def.keep_alive_after_exit && !svc->def.keep_alive_after_success) {
+    if ((svc->def.keep_alive_after_exit && !svc->def.keep_alive_after_success) ||
+        (svc->def.keep_alive_crash_set && !svc->def.keep_alive_crash)) {
         svc->keep_alive_demand = true;
+    }
+    /* The job has not seen it, and it does not come again as the word of a port does. */
+    if (svc->because == REASON_EVENT || (async && svc->demand_at_spawn)) {
+        set_demand(svc, REASON_EVENT);
     }
     if (!wanted(svc) && !svc->halted && is_shortage(arg->error) && svc->because != REASON_REQUEST) {
         /* Nobody else would ask again; who asks by hand hears of the shortage. */
@@ -1002,6 +1006,13 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     return settle_idle(svc);
 }
 
+/* "a signal which is typically associated with a crash", launchd.plist(5); pending-probe R103 */
+static bool is_crash(int signal)
+{
+    return signal == SIGILL || signal == SIGTRAP || signal == SIGABRT || signal == SIGFPE ||
+           signal == SIGBUS || signal == SIGSEGV || signal == SIGSYS;
+}
+
 static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, struct log *log)
 {
     bool was_exiting = svc->state == STATE_EXITING;
@@ -1010,6 +1021,10 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     if (svc->state != STATE_RUNNING && svc->state != STATE_EXITING) {
         set_ignored(svc, EV_EXIT, log);
         return ACT_NONE;
+    }
+    if (svc->condition_asked) {
+        /* What is known of its paths is from before it ended (demand.c asks again). */
+        svc->condition_holds = false;
     }
     if (arg->signal != 0) {
         log_message(log, LOG_NOTE, "%s: exited on signal %d", svc->def.label, arg->signal);
@@ -1033,10 +1048,11 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pid = 0;
     svc->pgid = 0;
     svc->ignore_logged = false;
-    if (svc->def.keep_alive_after_exit) {
-        svc->keep_alive_demand =
-            (arg->signal == 0 && arg->status == 0) == svc->def.keep_alive_after_success;
-    }
+    svc->keep_alive_demand =
+        (svc->def.keep_alive_after_exit &&
+         (arg->signal == 0 && arg->status == 0) == svc->def.keep_alive_after_success) ||
+        (svc->def.keep_alive_crash_set &&
+         (is_crash(arg->signal) && !svc->killed_by_us) == svc->def.keep_alive_crash);
 
     if (svc->remove_requested) {
         svc->state = STATE_REMOVED;
@@ -1142,18 +1158,24 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
     case STATE_LOADED:
         svc->wanted_by = reason;
         svc->pending_start = true;
-        svc->demand = lasting;
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         return start_or_throttle(svc, arg->now_ms, log);
     case STATE_WAITING:
         /* The start that it waits for is the one for this, too. */
-        svc->demand = svc->demand || lasting;
+        if (svc->because == REASON_KEEP_ALIVE) {
+            svc->because = reason;
+        }
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         return ACT_NONE;
     case STATE_SPAWNING:
-        svc->demand = svc->demand || lasting;
-        svc->pending_start = true;
-        return ACT_NONE;
     case STATE_THROTTLED:
-        svc->demand = svc->demand || lasting;
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         svc->wanted_by = reason;
         svc->pending_start = true;
         return ACT_NONE;
@@ -1163,7 +1185,9 @@ static uint32_t handle_demand(struct service *svc, enum event event, const struc
         svc->pending_start = true;
         return ACT_NONE;
     case STATE_DISABLED:
-        svc->demand = svc->demand || lasting;
+        if (lasting) {
+            set_demand(svc, reason);
+        }
         set_ignored(svc, event, log);
         return ACT_NONE;
     case STATE_REMOVED:
@@ -1265,34 +1289,27 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
     case EV_TIMER:
     case EV_PATH:
         return handle_demand(svc, event, arg, log);
-    case EV_KEEPALIVE: {
-        bool on = arg->retry;
-
-        svc->keep_alive_demand = on;
-        switch (svc->state) {
-        case STATE_LOADED:
-            return on ? start_or_throttle(svc, arg->now_ms, log) : ACT_NONE;
-        case STATE_WAITING:
-            if (on)
-                return ACT_NONE;
-            return settle_idle(svc);
-        case STATE_SPAWNING:
-            set_ignored(svc, event, log);
-            return ACT_NONE;
-        case STATE_RUNNING:
-            return ACT_NONE;
-        case STATE_EXITING:
-            set_ignored(svc, event, log);
-            return ACT_NONE;
-        case STATE_THROTTLED:
-            return wanted(svc) ? ACT_NONE : settle_idle(svc);
-        case STATE_DISABLED:
-        case STATE_REMOVED:
-            set_ignored(svc, event, log);
+    case EV_KEEPALIVE:
+        svc->condition_holds = arg->holds;
+        if (svc->spent) {
             return ACT_NONE;
         }
+        switch (svc->state) {
+        case STATE_LOADED:
+            return arg->holds && !svc->halted ? start_or_throttle(svc, arg->now_ms, log) : ACT_NONE;
+        case STATE_WAITING:
+            /* Another reason for the start is still one. */
+            return svc->because != REASON_KEEP_ALIVE || wanted(svc) ? ACT_NONE : settle_idle(svc);
+        case STATE_THROTTLED:
+            return wanted(svc) ? ACT_NONE : settle_idle(svc);
+        case STATE_SPAWNING:
+        case STATE_RUNNING:
+        case STATE_EXITING:
+        case STATE_DISABLED:
+        case STATE_REMOVED:
+            return ACT_NONE; /* it is looked at when the job could start */
+        }
         return ACT_NONE;
-    }
     case EV_JOB_ENABLE:
         if (svc->state == STATE_DISABLED && !svc->refused) {
             svc->disabled_flag = false;
@@ -1304,10 +1321,11 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
                 return ACT_NONE;
             }
             if (svc->def.run_at_load || wanted(svc)) {
+                /* A condition that holds is a reason only as long as it holds. */
                 if (svc->def.run_at_load) {
                     svc->wanted_by = REASON_LOAD;
+                    svc->pending_start = true;
                 }
-                svc->pending_start = true;
                 return start_or_throttle(svc, arg->now_ms, log);
             }
             return ACT_NONE;

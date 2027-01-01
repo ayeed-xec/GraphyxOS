@@ -11,27 +11,50 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-mkdir -p "$root/.scratch/launchd"
-dir=$(mktemp -d "$root/.scratch/launchd/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchd"
+	dir=$(mktemp -d "$root/.scratch/launchd/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 
 src="$root/Services/launchd/src"
-core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/service.c" "$src/domain.c"
+core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$src/console.c" "$src/service.c" "$src/domain.c"
 	"$src/runtime.c" "$src/process.c" "$src/usage.c" "$src/spawn.c" "$src/jobwire.c" "$src/endpoint.c"
 	"$src/target.c" "$src/access.c" "$src/environment.c" "$src/overrides.c" "$src/manage.c"
-	"$src/store.c" "$src/control.c" "$src/control_wire.c")
+	"$src/store.c" "$src/control.c" "$src/control_wire.c" "$src/demand.c" "$src/calendar.c"
+	"$src/watch.c" "$src/sockets.c" "$src/sockets_wire.c"
+	"$src/activity.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"
-	"$here/hash_check.c" "$here/log_check.c"
+	"$here/hash_check.c" "$here/log_check.c" "$here/console_check.c"
 	"$here/process_check.c" "$here/manage_check.c" "$here/model_check.c"
-	"$here/whole_check.c" "$here/../launchd_control/message.c")
+	"$here/whole_check.c" "$here/activity_check.c" "$here/../launchd_control/message.c")
 
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
 	-fno-omit-frame-pointer -I"$src" -I"$here" -I"$here/../launchd_control" \
 	-o "$dir/check-asan" "${core[@]}" "${tests[@]}"
 ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/check-asan"
+
+# The engine for conditions, with a calendar, a watcher and sockets that the test plays.
+demand=()
+for file in "${core[@]}"; do
+	case $file in
+	*/calendar.c | */watch.c | */sockets.c) ;;
+	*) demand+=("$file") ;;
+	esac
+done
+demand+=("$here/fake_platform.c" "$here/demand_check.c")
+"$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
+	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
+	-fno-omit-frame-pointer -I"$src" -I"$here" -o "$dir/demand-asan" "${demand[@]}"
+ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/demand-asan"
+"$cc" -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -DRUNS=600 \
+	-I"$src" -I"$here" -o "$dir/demand-opt" "${demand[@]}"
+"$dir/demand-opt"
 
 # The Mach layer, src/mach.c, against the in-memory Mach model in mach_stub/.
 mach=("$src/mach.c" "$src/map.c" "$src/hash.c" "$src/endpoint.c" "$src/log.c" "$here/mach_stub/mach_stub.c"
@@ -47,7 +70,7 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/mach-asan"
 "$dir/mach-opt" >/dev/null
 
 # The set-up of a job, src/posix.c, against the model of kqueues in setup_check.c.
-setup=("$src/posix.c" "$src/map.c" "$src/jobwire.c" "$src/state_file.c"
+setup=("$src/posix.c" "$src/console.c" "$src/map.c" "$src/jobwire.c" "$src/state_file.c"
 	"$here/posix_stub/unused.c" "$here/setup_check.c")
 "$cc" -std=gnu11 -D_GNU_SOURCE -O1 -g -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

@@ -17,6 +17,7 @@ kind    = "dylib"
 source_root = "Libraries/libxpc"
 
 sources = [
+    "src/activity.c",
     "src/bootstrap.c",
     "src/bootstrap_protocol.defs",
     "src/bundles.c",
@@ -24,6 +25,7 @@ sources = [
     "src/container.c",
     "src/files.c",
     "src/image.c",
+    "src/launch.c",
     "src/main.c",
     "src/message.c",
     "src/misc.c",

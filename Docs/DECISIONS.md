@@ -5569,18 +5569,14 @@ wait deaf to signals would hold up a handler for as long as the lock is held.
 
 ### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
 
-**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
-launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
-`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
-from about 2013, has no service domains, and its job execution depends on private Apple
-parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
-does not want to grow.
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's old
+launchd source. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`.
 
-- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
-  pages are a reference for behaviour only, next to public documentation and what macOS
-  does when observed. No code from it is copied into a file of ours. If code is ever
-  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
-  which file and why.
+- Apple's old launchd source, launchd-842, is not used and not read: no code comes from
+  it, and it is no source of behaviour. This ADR first allowed it as a reference for
+  behaviour; the user's rule "nothing from launchd-842" ended that. The sources are the
+  manual pages, public documentation and what macOS does when observed.
 - No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
   macOS documents poorly is recorded by the read-only probe
   `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
@@ -10457,13 +10453,21 @@ answer to the command waits for its result, so `launchctl` can say whether the s
 limit of open files or processes on launchd itself would stop process 1 from starting anything,
 and nothing could raise a hard limit again but root's rights in that same process.
 
-### ADR-416 — A user's job takes on its account before any path is opened
+### ADR-416 — A job takes on its account before any path is opened
 
 **Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
 limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
 the files, the directory and the program that the property list names. The kernel then checks every
 path for the user. Opening first would let a user read or create files as root through a link. Soft
 limits set by root would let a user have as many processes as root.
+
+A job of the system with `UserName` or `GroupName` follows the same rule for its own paths. The proxy
+does what needs root (`RootDirectory`, the limits, `Nice`), sets `Umask`, becomes the job's group and
+user and checks that no way back is left, and only then enters `WorkingDirectory` and opens
+`StandardInPath`, `StandardOutPath` and `StandardErrorPath`. The order is the one of a program that
+gives up its rights before it touches a name that another account may have made. No step stays root
+to reach a directory of root for the job: what macOS does there is asked in R105, and nothing is
+built on a guess. The streams are opened without waiting, so a pipe cannot hold the proxy.
 
 ### ADR-417 — One user can take only a part of launchd
 
@@ -10513,6 +10517,50 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-420 — One engine turns every start condition into the events of the state table
+
+**Accepted.** `demand.c` holds the conditions of a job and reports moments and levels
+(Docs/spec/launchd.md, "Starting on demand"). It starts nothing, so the throttle, the limits of a
+user, `Disabled` and the shutdown hold for every kind of start, and several conditions at once are
+one start. A key that cannot be honoured is logged as unsupported and never silently accepted.
+
+### ADR-421 — Deadlines of jobs run on uptime, `StartInterval` on continuous time
+
+**Accepted.** A time-out that went on in sleep would kill a job that had no time to end. An interval
+is a grid from the load, and a firing that falls into sleep is missed, as `launchd.plist(5)` says.
+Calendar times are looked at again at least once an hour and when the kernel says that the clock
+was changed.
+
+### ADR-422 — launchd computes local time from the TZif bytes itself
+
+**Accepted.** `localtime` reads files, which process 1 must not wait for, and says nothing about
+gaps and hours that come twice. `calendar.c` reads the rules of the zone (RFC 9636) from bytes that
+the watcher delivers. An entry with an hour that does not exist is due right after the gap, and one
+in an hour that comes twice is due once, so a daily job runs once on every day.
+
+### ADR-423 — A program with the user's rights watches paths
+
+**Accepted.** `launchd_watch` runs once for each uid that has watched paths. Opening a path as root in
+process 1 could wait for a dead disk and would tell a user about files that the user may not see. It
+reports what a path is, not that something happened, so nothing is lost when it is started again.
+
+### ADR-424 — A program makes the sockets, and jobs ask for them as fileports
+
+**Accepted.** `launchd_sockets` resolves names and binds with the rights of the domain's owner.
+launchd keeps the descriptors as long as the job is loaded. `launch_activate_socket` asks over the
+bootstrap port and gets fileports; the audit token says which job asks. Handing them down at the
+spawn would make xpcproxy and the job carry descriptors they did not ask for.
+
+### ADR-426 — launchd keeps the time of XPC activities, and clients ask for the next one
+
+**Accepted.** A client waits with a request that launchd answers when an activity is due. launchd
+never sends to a port that a client chose, so one that does not read holds up nothing.
+
+### ADR-427 — launchd raises its own descriptor limit and jobs keep the old one
+
+**Accepted.** Sockets of all jobs stay open in launchd, more than its soft limit of 256. The limits
+from before are what `launchctl limit` shows and what every job gets.
 
 ### ADR-870 — CI tests a commit once
 

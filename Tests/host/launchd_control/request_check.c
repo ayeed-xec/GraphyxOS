@@ -569,8 +569,9 @@ static void test_reduced(void)
         text = w.bytes != NULL ? reply_text(w.bytes, w.length, ID) : NULL;
         CHECK(text != NULL && strstr(text, "SECRET") == NULL);
         free(text);
+        /* The activities at the end are the stranger's own. */
+        CHECK_INT(w.changes, n < SAMPLES - 4 ? 0 : n - (SAMPLES - 5));
     }
-    CHECK_INT(w.changes, 0);
     world_end(&w);
 }
 
@@ -694,6 +695,7 @@ static void test_allocations(void)
 
                 sample_world(&w);
                 w.when = (mode & 1) != 0 ? WAIT_LATER : WAIT_NOW;
+                w.unready = (mode & 1) != 0;
                 w.f.fail_sticky = (mode & 2) != 0;
                 w.f.fail_at = w.f.alloc_calls + at;
                 (void)world_send(&w, m.bytes, m.length, 0, 0);
@@ -752,6 +754,88 @@ static void test_bad_requests(void)
 }
 
 /* Bytes that began as a request, from every caller, on every port, at any time. */
+/* Nobody needs a right for these, and nobody can name another process. */
+static void test_activities(void)
+{
+#define DUE "identifier", "s", "due"
+#define SET "op", "s", "activity-set", DUE
+#define CRITERIA " state:0u delay:0u grace_period:0u interval:0u repeating:false"
+#define NOT_VALID "{version:1u error:22 reason:\"the criteria are not valid\"}"
+#define NO_NAME                                                                                    \
+    "{version:1u error:22 reason:\"\"identifier\" has to be a string of at most 127 bytes\"}"
+    static const char *const ops[] = {"activity-set", "activity-unset", "activity-state"};
+    char name[129];
+
+    sample_world(&w);
+    ASK(501, 1, "{version:1u error:0 state:0u delay:5u grace_period:6u interval:7u repeating:true}",
+        SET, "delay", "u", (uint64_t)5, "grace_period", "u", (uint64_t)6, "interval", "u",
+        (uint64_t)7, "repeating", "b", 1);
+    CHECK_CALL("set due of 4242.9, 501");
+    CHECK(w.criteria.delay_ms == 5000 && w.criteria.grace_ms == 6000 &&
+          w.criteria.interval_ms == 7000 && w.criteria.repeating);
+    CHECK_INT(w.lookups, 0);
+    /* The words of the client about itself count for nothing. */
+    ASK(502, 0, "{version:1u error:0" CRITERIA "}", SET, "pid", "i", (int64_t)1, "target", "s",
+        "user/501/u");
+    CHECK_CALL("set due of 4242.9, 502");
+    ASK(502, 0, "{version:1u error:0" CRITERIA "}", SET, "check_in", "b", 1);
+    CHECK_CALL("find due of 4242.9, 502");
+
+    ASK(0, 0, NOT_VALID, SET, "delay", "u", (uint64_t)MAX_SECONDS + 1);
+    ASK(0, 0, NOT_VALID, SET, "interval", "u", UINT64_MAX);
+    ASK(0, 0, NOT_VALID, SET, "grace_period", "i", (int64_t)1);
+    ASK(0, 0, NOT_VALID, SET, "repeating", "u", (uint64_t)1);
+    ASK(0, 0, NOT_VALID, SET, "check_in", "s", "yes");
+    CHECK_CALL("");
+    ASK(0, 0,
+        "{version:1u error:0 state:0u delay:3153600000u grace_period:0u interval:0u "
+        "repeating:false}",
+        SET, "delay", "u", (uint64_t)MAX_SECONDS);
+
+    memset(name, 'n', sizeof(name));
+    name[128] = '\0';
+    for (size_t i = 0; i < 3; i++) {
+        ASK(0, 0, NO_NAME, "op", "s", ops[i]);
+        ASK(0, 0, NO_NAME, "op", "s", ops[i], "identifier", "u", (uint64_t)1);
+        ASK(0, 0, NO_NAME, "op", "s", ops[i], "identifier", "s", name);
+        CHECK_CALL("");
+    }
+    name[127] = '\0';
+    ASK_ERROR(0, 0, ENOENT, "op", "s", "activity-unset", "identifier", "s", name);
+
+    ASK(501, 0, OK, "op", "s", "activity-unset", DUE);
+    CHECK_CALL("unset due of 4242.9, 501");
+    ASK(501, 0, "{version:1u error:0 defer:false}", "op", "s", "activity-state", DUE, "state", "u",
+        (uint64_t)ACTIVITY_CONTINUE);
+    CHECK_CALL("report due of 4242.9, 501");
+    CHECK_INT(w.activity, ACTIVITY_CONTINUE);
+    ASK(501, 0, "{version:1u error:22 reason:\"\"state\" is no state\"}", "op", "s",
+        "activity-state", DUE, "state", "u", (uint64_t)6);
+    CHECK_CALL("");
+    w.rt.shutting_down = true;
+    ASK(501, 0,
+        "{version:1u error:0 state:4u delay:3153600000u grace_period:0u interval:0u "
+        "repeating:false defer:true}",
+        "op", "s", "activity-state", DUE);
+    w.rt.shutting_down = false;
+
+    w.error = ENOSPC;
+    ASK(501, 0, "{version:1u error:28 reason:\"too many activities\"}", SET);
+    w.error = ENOMEM;
+    ASK_ERROR(501, 0, ENOMEM, SET);
+    w.error = 0;
+
+    /* What launchd cannot see is said once. */
+    w.f.nlogs = 0;
+    for (int i = 0; i < 3; i++) {
+        ASK_ERROR(501, 0, 0, SET, "unsupported", "u", UINT64_MAX);
+    }
+    CHECK_INT(w.f.nlogs, 6);
+    CHECK_INT(fake_log_count_with(&w.f, "activity due: RequireScreenSleep: not supported"), 1);
+    CHECK_INT(fake_log_count_with(&w.f, "activity due: Priority: not supported"), 1);
+    world_end(&w);
+}
+
 static void test_random_requests(void)
 {
     static const uid_t uids[] = {0, 0, 501, 502};
@@ -775,6 +859,7 @@ static void test_random_requests(void)
             }
             memcpy(copy, m.bytes, m.length);
             w.when = next_random(&seed) % 2 != 0 ? WAIT_LATER : WAIT_NOW;
+            w.unready = next_random(&seed) % 2 != 0;
             w.wait_error = next_random(&seed) % 2 != 0 ? EIO : 0;
             w.error = next_random(&seed) % 8 == 0 ? EBUSY : 0;
             w.f.fail_at =
@@ -784,7 +869,7 @@ static void test_random_requests(void)
             free(copy);
             looked += w.lookups > 0;
             /* Each is answered or waits. */
-            CHECK_INT(w.next_right - 1 - w.nanswered, w.nservices + w.noverrides);
+            CHECK_INT(w.next_right - 1 - w.nanswered, w.nservices + w.noverrides + w.nnexts);
             if (next_random(&seed) % 20 == 0) {
                 world_answer(&w, next_random(&seed) % 2 != 0 ? EINPROGRESS : 0, 9);
             }
@@ -833,6 +918,7 @@ void run_request_tests(void)
     test_truncation();
     test_allocations();
     test_bad_requests();
+    test_activities();
     test_random_requests();
     message_free(&m);
 }

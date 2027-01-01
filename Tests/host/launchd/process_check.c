@@ -6,6 +6,7 @@
  * (Services/launchd/src/process.c) with the whole runtime around them.
  */
 
+#include "activity.h"
 #include "check.h"
 #include "endpoint.h"
 #include "fake_platform.h"
@@ -480,7 +481,7 @@ static void test_refusal(void)
         CHECK_INT(look_up(alice, name, 0), BOOTSTRAP_UNKNOWN_SERVICE);
         if (svc != NULL) {
             for (enum event event = EV_START; event < EV_COUNT; event++) {
-                struct event_arg arg = {.now_ms = w.f.now_ms, .retry = true};
+                struct event_arg arg = {.now_ms = w.f.now_ms, .holds = true};
 
                 if (event != EV_REMOVE) {
                     (void)runtime_event(&w.rt, svc, event, &arg);
@@ -1056,6 +1057,87 @@ static void test_many_ends(void)
     close_world();
 }
 
+static int activity(struct who who, bool keep)
+{
+    const struct activity_criteria once = {3600000, 0, 0, false};
+    const struct activity_caller caller = {who.pid, who.version, who.uid};
+
+    return keep ? activity_set(&w.rt, &caller, "a", &once) : activity_unset(&w.rt, &caller, "a");
+}
+
+/* A private domain and activities need the same watch, and none takes it from the other. */
+static void test_watch_for_activities(void)
+{
+    struct who next = {alice.pid, 9, 501};
+
+    /* Activities alone. */
+    open_world(0);
+    fake_client_start(&w.f, alice.pid, alice.version);
+    CHECK_INT(activity(alice, true), 0);
+    turn();
+    CHECK_INT(w.f.nwatches, 1);
+    fake_client_exit(&w.f, alice.pid);
+    turn();
+    CHECK(w.rt.activities == NULL);
+    check_clean();
+
+    /* What is left still hears of the end. */
+    fake_client_start(&w.f, alice.pid, alice.version);
+    CHECK_INT(activity(alice, true), 0);
+    CHECK_INT(ask_bundle(alice, "com.a.one"), 0);
+    CHECK_INT(activity(alice, false), 0);
+    CHECK_INT(w.f.nwatches, 1);
+    CHECK_INT(activity(alice, true), 0);
+    fake_client_exit(&w.f, alice.pid);
+    turn();
+    CHECK(w.rt.activities == NULL);
+    CHECK(domain_for(alice.pid) == NULL);
+    check_clean();
+
+    /* Both are of the old program, whichever of them the new one asks about first. */
+    for (int first = 0; first < 2; first++) {
+        next.version = 9 + (uint32_t)first;
+        fake_client_start(&w.f, alice.pid, alice.version);
+        CHECK_INT(activity(alice, true), 0);
+        CHECK_INT(ask_bundle(alice, "com.a.one"), 0);
+        fake_client_exec(&w.f, alice.pid, next.version);
+        if (first == 0) {
+            CHECK_INT(look_up(next, "com.a.one", 0), BOOTSTRAP_UNKNOWN_SERVICE);
+        }
+        else {
+            CHECK_INT(activity(next, false), ENOENT);
+        }
+        CHECK(w.rt.activities == NULL);
+        CHECK(domain_for(alice.pid) == NULL);
+        CHECK_INT(w.f.nwatches, 0);
+        CHECK_INT(w.f.nclient_ends, 0);
+        /* The end of the old one does not touch what the new one makes. */
+        CHECK_INT(activity(next, true), 0);
+        CHECK_INT(ask_bundle(next, "com.a.one"), 0);
+        turn();
+        CHECK(w.rt.activities != NULL);
+        CHECK(domain_for(alice.pid) != NULL);
+        fake_client_exit(&w.f, alice.pid);
+        turn();
+        CHECK(w.rt.activities == NULL);
+        check_clean();
+    }
+
+    /* The process is found to be gone when it is watched for the other. */
+    fake_client_start(&w.f, alice.pid, alice.version);
+    CHECK_INT(ask_bundle(alice, "com.a.one"), 0);
+    w.f.watch_error = ESRCH;
+    CHECK_INT(activity(alice, true), ESRCH);
+    CHECK(domain_for(alice.pid) == NULL);
+    check_clean();
+    CHECK_INT(activity(alice, true), 0);
+    w.f.watch_error = ESRCH;
+    CHECK(ask_bundle(alice, "com.a.one") != 0);
+    CHECK(w.rt.activities == NULL);
+    check_clean();
+    close_world();
+}
+
 static void test_cycles(void)
 {
     long live = 0;
@@ -1386,6 +1468,7 @@ void run_process_tests(void)
     test_client_exit();
     test_new_version();
     test_end_seen_by_watch();
+    test_watch_for_activities();
     test_refusal();
     test_client_ends_in_setup();
     test_spawn_error();

@@ -119,6 +119,26 @@ struct fake_group {
     gid_t gid;
 };
 
+#define FAKE_MAX_HELPERS 64
+#define FAKE_MAX_DESCRIPTORS 8192
+#define FAKE_FIRST_DESCRIPTOR 100000 /* a real close of one is an error */
+
+/* One run of a helper. Its channel is its index + 1. */
+struct fake_helper {
+    char name[32];
+    uid_t uid;
+    pid_t pid;
+    bool open;           /* launchd's end */
+    bool ended;          /* the other end is gone */
+    unsigned char *sent; /* what launchd sent, all of it */
+    size_t nsent;
+    unsigned char *said; /* what launchd has still to receive */
+    size_t nsaid;
+    int descriptors[64]; /* that come with the next bytes */
+    size_t ndescriptors;
+    size_t takes; /* how many bytes it still takes; SIZE_MAX at first */
+};
+
 struct fake_platform {
     struct platform p;
 
@@ -218,6 +238,20 @@ struct fake_platform {
     struct state_result state_result;
     struct limit launchd_limit;
 
+    struct fake_helper helpers[FAKE_MAX_HELPERS]; /* in the order of their starts */
+    size_t nhelpers;
+    size_t next_ready;
+    int helper_error; /* the next start fails with it */
+    bool descriptors[FAKE_MAX_DESCRIPTORS];
+    size_t ndescriptors;                           /* open now */
+    uint64_t socket_watches[FAKE_MAX_DESCRIPTORS]; /* the id, or 0 */
+    bool socket_readable[FAKE_MAX_DESCRIPTORS];
+    uint64_t asleep_ms;
+    uint64_t realtime_ms; /* the wall clock is ahead by this */
+    bool clock_was_set;
+    bool mounts_watched;
+    bool was_mounted;
+
     int initproc_spawned_calls;
     int exit_calls;
     int exit_status;
@@ -254,6 +288,19 @@ void fake_add_group(struct fake_platform *f, const char *name, gid_t gid);
 void fake_exit_child(struct fake_platform *f, pid_t pid, int status);
 /* The program for the state files ends; text is what a read gives. */
 void fake_state_end(struct fake_platform *f, int error, const char *text);
+/* The last helper with the name that was started, or NULL. */
+struct fake_helper *fake_helper_of(struct fake_platform *f, const char *name);
+/* The helper says something, with ndescriptors new descriptors of its own. */
+void fake_helper_says(struct fake_platform *f, struct fake_helper *helper, const void *bytes,
+                      size_t length, size_t ndescriptors);
+/* It exits; its process is there to be reaped. */
+void fake_helper_ends(struct fake_platform *f, struct fake_helper *helper, int status);
+/* Something to read or accept on the descriptor, or nothing any more. */
+void fake_socket_readable(struct fake_platform *f, int descriptor, bool readable);
+/* The machine sleeps for that long, and wakes. */
+void fake_sleep(struct fake_platform *f, uint64_t ms);
+void fake_set_clock(struct fake_platform *f, uint64_t realtime_ms);
+void fake_mount(struct fake_platform *f);
 /* The child is xpcproxy, which reports that a step failed and exits. */
 void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error);
 struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid);

@@ -17,6 +17,8 @@
  * same descriptor (Docs/spec/launchd.md, ADR-250).
  */
 
+#include "console.h"
+#include "helper.h"
 #include "jobwire.h"
 #include "mach.h"
 #include "map.h"
@@ -40,6 +42,7 @@
 #include <string.h>
 #include <sys/coalition.h>
 #include <sys/event.h>
+#include <sys/mount.h>
 #include <sys/proc_info_private.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -72,14 +75,31 @@ extern char **environ;
 
 struct posix_state {
     int kq;
-    int client_kq; /* process events of clients; readable in kq while it has one */
-    int exec_kq;   /* the same for jobs that xpcproxy sets up */
-    int console_fd;
+    int client_kq;    /* process events of clients; readable in kq while it has one */
+    int socket_kq;    /* the same for the sockets of jobs */
+    int exec_kq;      /* the same for jobs that xpcproxy sets up */
+    int log_fd;       /* the console for what launchd says: its own open file, which never waits */
+    bool log_watched; /* kq says when it has room */
+    bool log_polled;  /* no kq could: looked at in every turn */
+    struct console console;
+    bool mounted;
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
 };
 
-static struct posix_state state = {-1, -1, -1, -1, {0}, 0};
+static const struct console_ops console_ops;
+
+static struct posix_state state = {.kq = -1,
+                                   .client_kq = -1,
+                                   .socket_kq = -1,
+                                   .exec_kq = -1,
+                                   .log_fd = -1,
+                                   .console = {.ops = &console_ops}};
+
+#ifndef CONSOLE_DEVICE
+#define CONSOLE_DEVICE "/dev/console"
+#endif
+#define LOG_POLL_MS 50
 
 static void channel_event(const struct kevent *ev);
 static void read_execs(void);
@@ -112,10 +132,17 @@ static uint64_t posix_clock(int clock_id)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000);
 }
 
+/* CLOCK_MONOTONIC of Libc goes on in sleep and follows the wall clock's adjustments. */
 static uint64_t posix_clock_monotonic(void *ctx)
 {
     (void)ctx;
-    return posix_clock(CLOCK_MONOTONIC);
+    return posix_clock(CLOCK_UPTIME_RAW);
+}
+
+static uint64_t posix_clock_continuous(void *ctx)
+{
+    (void)ctx;
+    return posix_clock(CLOCK_MONOTONIC_RAW);
 }
 
 static uint64_t posix_clock_realtime(void *ctx)
@@ -124,30 +151,15 @@ static uint64_t posix_clock_realtime(void *ctx)
     return posix_clock(CLOCK_REALTIME);
 }
 
-static int write_all(int fd, const char *buf, size_t len)
-{
-    while (len > 0) {
-        ssize_t n = write(fd, buf, len);
-
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            return -1;
-        }
-        if (n == 0) {
-            errno = EIO;
-            return -1;
-        }
-        buf += n;
-        len -= (size_t)n;
-    }
-    return 0;
-}
-
+/*
+ * The console, twice. Descriptors 1 and 2 are for the jobs, which inherit them, and a write
+ * there waits as a job expects. What launchd says goes through an open file of its own that
+ * never waits: the flag is of the open file, so the jobs' descriptors do not have it.
+ */
 static int posix_console_open(void)
 {
-    int fd = open("/dev/console", O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    int fd = open(CONSOLE_DEVICE, O_WRONLY | O_NOCTTY | O_CLOEXEC);
+    int own;
 
     if (fd < 0) {
         return -1;
@@ -165,32 +177,72 @@ static int posix_console_open(void)
     }
     (void)fcntl(STDOUT_FILENO, F_SETFD, 0);
     (void)fcntl(STDERR_FILENO, F_SETFD, 0);
-    state.console_fd = STDERR_FILENO;
+    own = open(CONSOLE_DEVICE, O_WRONLY | O_NOCTTY | O_CLOEXEC | O_NONBLOCK);
+    if (own < 0) {
+        return -1;
+    }
+    if (state.log_fd >= 0) {
+        (void)close(state.log_fd); /* and with it what kq watched */
+        state.log_watched = false;
+    }
+    state.log_fd = own;
     return 0;
 }
 
-static void console_write_bytes(const char *buf, size_t length)
+static ssize_t log_fd_write(void *ctx, const char *bytes, size_t length)
 {
-    int fd;
+    (void)ctx;
+    if (state.log_fd < 0) {
+        errno = ENXIO;
+        return -1;
+    }
+    return write(state.log_fd, bytes, length);
+}
 
-    if (state.console_fd < 0 && posix_console_open() != 0) {
+static void log_fd_want_room(void *ctx)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    if (state.log_watched) {
         return;
     }
-    fd = state.console_fd;
-    if (write_all(fd, buf, length) == 0) {
-        return;
+    if (state.kq >= 0 && state.log_fd >= 0) {
+        EV_SET(&ev, (uintptr_t)state.log_fd, EVFILT_WRITE, EV_ADD | EV_ENABLE, 0, 0, NULL);
+        if (kevent(state.kq, &ev, 1, NULL, 0, NULL) == 0) {
+            state.log_watched = true;
+            state.log_polled = false;
+            return;
+        }
     }
-    if (posix_console_open() != 0) {
-        return;
+    state.log_polled = true;
+}
+
+static int log_fd_renew(void *ctx)
+{
+    (void)ctx;
+    return posix_console_open();
+}
+
+static const struct console_ops console_ops = {log_fd_write, log_fd_want_room, log_fd_renew};
+
+/* The console has room, or may have: sends what is kept, and stops watching when none is. */
+static void log_fd_ready(void)
+{
+    struct kevent ev;
+
+    console_ready(&state.console);
+    if (state.log_watched && !console_pending(&state.console)) {
+        EV_SET(&ev, (uintptr_t)state.log_fd, EVFILT_WRITE, EV_DELETE, 0, 0, NULL);
+        (void)kevent(state.kq, &ev, 1, NULL, 0, NULL);
+        state.log_watched = false;
     }
-    (void)write_all(state.console_fd, buf, length);
 }
 
 static void posix_console_write(void *ctx, const char *line, size_t length)
 {
     (void)ctx;
-    console_write_bytes(line, length);
-    console_write_bytes("\n", 1);
+    console_line(&state.console, line, length);
 }
 
 static void posix_log_write(void *ctx, enum log_level level, const char *line, size_t length)
@@ -210,8 +262,7 @@ static void posix_log_write(void *ctx, enum log_level level, const char *line, s
     buf[pos++] = ' ';
     memcpy(buf + pos, line, length);
     pos += length;
-    buf[pos++] = '\n';
-    console_write_bytes(buf, pos);
+    console_line(&state.console, buf, pos);
 }
 
 static int posix_plist_read(void *ctx, const char *path, size_t cap, unsigned char **bytes,
@@ -442,10 +493,14 @@ static void close_kqueues(void)
     if (state.client_kq >= 0) {
         (void)close(state.client_kq);
     }
+    if (state.socket_kq >= 0) {
+        (void)close(state.socket_kq);
+    }
     if (state.exec_kq >= 0) {
         (void)close(state.exec_kq);
     }
     (void)close(state.kq);
+    state.socket_kq = -1;
     state.client_kq = -1;
     state.exec_kq = -1;
     state.kq = -1;
@@ -454,7 +509,7 @@ static void close_kqueues(void)
 
 static int posix_init(void)
 {
-    struct kevent ev[6];
+    struct kevent ev[7];
     static const int sigs[4] = {SIGCHLD, SIGTERM, SIGINT, SIGHUP};
     size_t i;
 
@@ -466,8 +521,9 @@ static int posix_init(void)
         return -1;
     }
     state.client_kq = kqueue();
+    state.socket_kq = kqueue();
     state.exec_kq = kqueue();
-    if (state.client_kq < 0 || state.exec_kq < 0) {
+    if (state.client_kq < 0 || state.socket_kq < 0 || state.exec_kq < 0) {
         close_kqueues();
         return -1;
     }
@@ -475,8 +531,9 @@ static int posix_init(void)
         EV_SET(&ev[i], (uintptr_t)sigs[i], EVFILT_SIGNAL, EV_ADD | EV_ENABLE, 0, 0, NULL);
     }
     EV_SET(&ev[4], (uintptr_t)state.client_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    EV_SET(&ev[5], (uintptr_t)state.exec_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
-    if (kevent(state.kq, ev, 6, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
+    EV_SET(&ev[5], (uintptr_t)state.socket_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    EV_SET(&ev[6], (uintptr_t)state.exec_kq, EVFILT_READ, EV_ADD | EV_ENABLE, 0, 0, NULL);
+    if (kevent(state.kq, ev, 7, NULL, 0, NULL) != 0 || mach_init(state.kq) != 0) {
         close_kqueues();
         return -1;
     }
@@ -494,6 +551,13 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
     (void)ctx;
     (void)events;
     *woken = 0;
+    if (state.log_polled && console_pending(&state.console)) {
+        /* No kq says when the console has room: asked now, and soon again. */
+        log_fd_ready();
+        if (console_pending(&state.console) && (timeout_ms < 0 || timeout_ms > LOG_POLL_MS)) {
+            timeout_ms = LOG_POLL_MS;
+        }
+    }
     if (timeout_ms >= 0) {
         ts.tv_sec = timeout_ms / 1000;
         ts.tv_nsec = (long)(timeout_ms % 1000) * 1000000L;
@@ -515,14 +579,28 @@ static void posix_wait_events(void *ctx, uint32_t events, int timeout_ms, uint32
                 *woken |= WAKE_CHILD;
             }
         }
+        else if (ev[i].filter == EVFILT_WRITE && (int)ev[i].ident == state.log_fd) {
+            log_fd_ready();
+        }
         else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.client_kq) {
             *woken |= WAKE_CLIENT;
+        }
+        else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.socket_kq) {
+            *woken |= WAKE_DEMAND;
+        }
+        else if (ev[i].filter == EVFILT_FS) {
+            state.mounted = true;
+            *woken |= WAKE_DEMAND;
         }
         else if (ev[i].filter == EVFILT_READ && (int)ev[i].ident == state.exec_kq) {
             read_execs();
             *woken |= WAKE_SOCKET;
         }
         else if (ev[i].filter == EVFILT_READ || ev[i].filter == EVFILT_WRITE) {
+            if (helper_event(&ev[i])) {
+                *woken |= WAKE_HELPER;
+                continue;
+            }
             if (!state_program_event(&ev[i])) {
                 channel_event(&ev[i]);
             }
@@ -873,8 +951,9 @@ static int channel_open(int fd, unsigned char *out, size_t out_length, struct jo
 
 /*
  * Each start holds a descriptor of launchd until its program runs, and a user can hold it for
- * ever. This is room for the starts of hundreds of users (USER_SET_UPS_MAX in usage.h), where
- * the kernel's 256 are those of 16. A job must not notice: it gets what launchd had.
+ * ever; the sockets of jobs are open here too. This is room for both for hundreds of users
+ * (usage.h), where the kernel's 256 are the starts of 16. A job must not notice: it gets what
+ * launchd had.
  */
 #define LAUNCHD_DESCRIPTORS 10240
 
@@ -1186,6 +1265,65 @@ static int posix_next_client_end(void *ctx, pid_t *pid)
     return 1;
 }
 
+static int posix_socket_watch(void *ctx, int descriptor, uint64_t id)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, (uintptr_t)descriptor, EVFILT_READ, EV_ADD | EV_ENABLE | EV_ONESHOT, 0, 0,
+           (void *)(uintptr_t)id);
+    return kevent(state.socket_kq, &ev, 1, NULL, 0, NULL) == 0 ? 0 : errno;
+}
+
+static void posix_socket_unwatch(void *ctx, int descriptor)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, (uintptr_t)descriptor, EVFILT_READ, EV_DELETE, 0, 0, NULL);
+    /* ENOENT when it was reported already. */
+    (void)kevent(state.socket_kq, &ev, 1, NULL, 0, NULL);
+}
+
+static int posix_next_socket_ready(void *ctx, uint64_t *id)
+{
+    static const struct timespec now = {0, 0};
+    struct kevent ev;
+
+    (void)ctx;
+    if (kevent(state.socket_kq, NULL, 0, &ev, 1, &now) <= 0) {
+        return 0;
+    }
+    *id = (uint64_t)(uintptr_t)ev.udata;
+    return 1;
+}
+
+static void posix_descriptor_close(void *ctx, int descriptor)
+{
+    (void)ctx;
+    (void)close(descriptor);
+}
+
+static void posix_mounts_watch(void *ctx, bool on)
+{
+    struct kevent ev;
+
+    (void)ctx;
+    EV_SET(&ev, 0, EVFILT_FS, on ? EV_ADD | EV_ENABLE | EV_CLEAR : EV_DELETE, VQ_MOUNT, 0, NULL);
+    (void)kevent(state.kq, &ev, 1, NULL, 0, NULL);
+    /* What was mounted before the watch is looked at once; so is a watch that failed. */
+    state.mounted = false;
+}
+
+static bool posix_mounted(void *ctx)
+{
+    bool mounted = state.mounted;
+
+    (void)ctx;
+    state.mounted = false;
+    return mounted;
+}
+
 static unsigned posix_user_process_limit(void *ctx)
 {
     int limit = 0;
@@ -1337,13 +1475,33 @@ static const char *const *posix_environ(void *ctx)
     return (const char *const *)environ;
 }
 
+static int posix_helper_start(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid)
+{
+    (void)ctx;
+    return helper_start(state.kq, &channel_mem, name, uid, channel, pid);
+}
+
 static struct platform platform = {
     .ctx = NULL,
     .alloc = posix_alloc,
     .realloc = posix_realloc,
     .free = posix_free,
     .clock_monotonic_ms = posix_clock_monotonic,
+    .clock_continuous_ms = posix_clock_continuous,
     .clock_realtime_ms = posix_clock_realtime,
+    .helper_start = posix_helper_start,
+    .helper_send = helper_send,
+    .helper_receive = helper_receive,
+    .helper_close = helper_close,
+    .next_helper_ready = helper_next_ready,
+    .socket_watch = posix_socket_watch,
+    .socket_unwatch = posix_socket_unwatch,
+    .next_socket_ready = posix_next_socket_ready,
+    .socket_port = mach_descriptor_port,
+    .descriptor_close = posix_descriptor_close,
+    .clock_changed = mach_clock_changed,
+    .mounts_watch = posix_mounts_watch,
+    .mounted = posix_mounted,
     .console_write = posix_console_write,
     .log_write = posix_log_write,
     .plist_read = posix_plist_read,

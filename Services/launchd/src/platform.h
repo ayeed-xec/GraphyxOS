@@ -21,10 +21,12 @@ enum wake {
     WAKE_SOCKET = 1u << 3,
     WAKE_MESSAGE = 1u << 4,
     WAKE_CLIENT = 1u << 5, /* a watched client ended */
+    WAKE_HELPER = 1u << 6, /* next_helper_ready has something */
+    WAKE_DEMAND = 1u << 7, /* next_socket_ready, clock_changed or mounted has */
 };
 
 /* A bootstrap port handle. 0 is none. The backend owns the real right. */
-typedef uint32_t bootstrap_port_t;
+typedef uint64_t bootstrap_port_t;
 
 enum bootstrap_event_kind {
     BOOTSTRAP_EVENT_MESSAGE = 1, /* a message is queued on a service port */
@@ -87,7 +89,10 @@ struct platform {
     void *(*realloc)(void *ctx, void *ptr, size_t size);
     void (*free)(void *ctx, void *ptr);
 
+    /* Stands still while the machine sleeps: for every deadline. */
     uint64_t (*clock_monotonic_ms)(void *ctx);
+    /* Goes on in sleep. NULL: the machine never sleeps. */
+    uint64_t (*clock_continuous_ms)(void *ctx);
     uint64_t (*clock_realtime_ms)(void *ctx);
 
     /* Writes one already-formed line (no trailing newline). */
@@ -168,7 +173,50 @@ struct platform {
     void (*state_cancel)(void *ctx);
 
     /*
-     * One of launchd's own resource limits, which its jobs inherit; -1 is no limit.
+     * Helpers: programs of launchd that do for it what can wait for a disk or a network.
+     * helper_start runs one of /usr/libexec as root, with the uid as its argument, which
+     * it takes on itself, and a socket as its descriptor 3; launchd's end is the channel.
+     * reap reports its end like that of every child. Nothing here waits.
+     */
+    int (*helper_start)(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid);
+    /*
+     * 0 and how many bytes were taken, which may be none: then next_helper_ready gives
+     * the channel when it takes more. EPIPE when the helper is gone.
+     */
+    int (*helper_send)(void *ctx, int channel, const void *bytes, size_t length, size_t *sent);
+    /*
+     * 0 with the bytes that are there and the descriptors that came with them, up to *count
+     * of them, which are the caller's to close; EAGAIN when there is nothing, EPIPE
+     * at the end. EPROTO when more descriptors came than *count, which were closed; the ones
+     * in the list are still the caller's.
+     */
+    int (*helper_receive)(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
+                          int *descriptors, size_t *count);
+    void (*helper_close)(void *ctx, int channel);
+    /* A channel that has something to read, its end included, or takes bytes again (1), or
+     * none (0). The same one comes again as long as that is so. */
+    int (*next_helper_ready)(void *ctx, int *channel);
+
+    /*
+     * Sockets. socket_watch asks for one report by next_socket_ready, with the id, as soon as
+     * there is something to read or accept; socket_unwatch takes that back. socket_port
+     * makes a send right that stands for the descriptor, for bootstrap_port_release_send.
+     */
+    int (*socket_watch)(void *ctx, int descriptor, uint64_t id);
+    void (*socket_unwatch)(void *ctx, int descriptor);
+    int (*next_socket_ready)(void *ctx, uint64_t *id);
+    int (*socket_port)(void *ctx, int descriptor, bootstrap_port_t *port);
+    void (*descriptor_close)(void *ctx, int descriptor);
+
+    /* True once after the wall clock was set or the machine woke up. */
+    bool (*clock_changed)(void *ctx);
+    /* Whether anybody wants to know of mounts; and true once after there were some. */
+    void (*mounts_watch)(void *ctx, bool on);
+    bool (*mounted)(void *ctx);
+
+    /*
+     * One of launchd's resource limits as they were at its start, which its jobs inherit; -1 is
+     * no limit.
      * 0 or an errno value.
      */
     int (*limit_get)(void *ctx, enum rlimit_key key, struct limit *limit);

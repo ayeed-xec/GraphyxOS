@@ -32,6 +32,7 @@
 #define MAX_PLIST_FILES 512
 #define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_THROTTLE_MS 10000u
+#define MIN_THROTTLE_MS 1000u /* what ThrottleInterval 0 gets */
 #define XPC_SERVICE_START_BURST 5u
 #define BUNDLE_PATH_MAX 1024
 #define CLIENT_GROUPS_MAX 16
@@ -88,6 +89,10 @@ enum event {
 enum timer_event {
     TIMER_WAITER = EV_COUNT + 1, /* a service_waiter (manage.h) */
     TIMER_STORE,                 /* the program that reads or writes a file (store.h) */
+    TIMER_DEMAND,                /* these four are of the files with the same names */
+    TIMER_WATCH,
+    TIMER_SOCKETS,
+    TIMER_ACTIVITY,
 };
 
 /* Why a job was started. */
@@ -227,8 +232,11 @@ struct definition {
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;
     size_t nmach_services;
-    unsigned start_burst; /* starts in one ThrottleInterval; 0 is 1 */
-    char *bundle_path;    /* an XPC service: its bundle, and no program or argv */
+    bool keep_alive_crash_set; /* KeepAlive has Crashed, */
+    bool keep_alive_crash;     /* and this is its value */
+    struct demand_def *demand; /* what else starts it (demand.h), or NULL */
+    unsigned start_burst;      /* starts in one ThrottleInterval; 0 is 1 */
+    char *bundle_path;         /* an XPC service: its bundle, and no program or argv */
 };
 
 /* The process a private domain belongs to, as the kernel described it. */
@@ -248,7 +256,7 @@ struct spawn_request {
     char **envp; /* owned by the request */
     const char *program;
     bool for_user;           /* a job of a user's domain: xpcproxy finds the account of uid */
-    uint32_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
+    uint64_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
     const char *working_directory;
     const char *root_directory;
     bool umask_set;
@@ -344,20 +352,29 @@ struct service {
     struct service_waiter *waiters;
     unsigned crashes;
 
-    bool started;              /* last_start_ms holds the time of a start */
-    bool pending_start;        /* a start is wanted once the current run ends */
-    bool start_now;            /* a start by hand waits for the process to end */
-    bool halted;               /* launchd is shutting down: never again */
-    bool demand;               /* a message, socket or path waits for a started job */
-    bool spawn_deferred;       /* waiting for a spawn channel to become free */
-    bool user_deferred;        /* and that is for its user's processes, not the system's */
-    bool stop_requested;       /* exiting because of stop */
-    bool remove_requested;     /* exiting because of remove */
-    bool disabled_by_override; /* L3; the flag exists from L1 */
-    bool disabled_flag;        /* Disabled set while running/spawning */
-    bool killed_by_us;         /* SIGKILL sent after ExitTimeOut */
-    bool spent;                /* LaunchOnlyOnce and it has run */
-    bool keep_alive_demand;    /* L4 dictionary conditions */
+    bool started;                /* last_start_ms holds the time of a start */
+    bool pending_start;          /* a start is wanted once the current run ends */
+    bool start_now;              /* a start by hand waits for the process to end */
+    bool halted;                 /* launchd is shutting down: never again */
+    bool demand;                 /* a message, socket or path waits for a started job */
+    enum start_reason demand_by; /* which of them */
+    bool demand_at_spawn;        /* what demand was before the process that is being set up */
+    bool set_up_failed;          /* its last process ended before the program ran */
+    bool spawn_deferred;         /* waiting for a spawn channel to become free */
+    bool user_deferred;          /* and that is for its user's processes, not the system's */
+    bool stop_requested;         /* exiting because of stop */
+    bool remove_requested;       /* exiting because of remove */
+    bool disabled_by_override;   /* L3; the flag exists from L1 */
+    bool disabled_flag;          /* Disabled set while running/spawning */
+    bool killed_by_us;           /* SIGKILL sent after ExitTimeOut */
+    bool spent;                  /* LaunchOnlyOnce and it has run */
+    bool keep_alive_demand;      /* its last exit was one that KeepAlive names */
+    bool condition_holds;        /* a path, a queue or a job that keeps it alive (demand.h) */
+    bool condition_asked;        /* it has paths, which are looked at anew after each exit */
+    bool sockets_deferred;       /* its start waits for its sockets */
+    struct demand *conditions;   /* these three belong to the files with their names */
+    struct service_sockets *sockets;
+    struct service_activities *activities;
 
     enum event ignore_event;
     enum state ignore_state;
@@ -373,7 +390,7 @@ struct event_arg {
     enum start_reason reason; /* of EV_START; none is a request */
     const char *spawn_step;
     const char *spawn_reason; /* NULL or empty: none */
-    bool retry;
+    bool holds;               /* of EV_KEEPALIVE */
 };
 
 /* ---- logging (log.c) ---- */
@@ -448,6 +465,13 @@ void spawn_request_free(const struct alloc *mem, struct spawn_request *req);
 /* ---- domains (domain.c) ---- */
 
 struct saved_set;
+struct demand;
+struct demand_engine;
+struct service_sockets;
+struct service_activities;
+struct watchers;
+struct socket_engine;
+struct activity_engine;
 
 struct domain {
     enum domain_kind kind;
@@ -465,7 +489,7 @@ struct domain {
     bool ended;                     /* the last service that is reaped frees it */
 
     /* DOMAIN_USER and DOMAIN_GUI only. */
-    uint32_t port; /* a bootstrap_port_t */
+    uint64_t port; /* a bootstrap_port_t */
     struct saved_set *saved;
     struct map_node by_uid; /* these two until it is freed */
     struct map_node by_scope;
@@ -533,6 +557,13 @@ struct runtime {
     struct timer_heap timers;
     struct start_queue deferred;       /* starts that wait for a free descriptor or process */
     struct start_queue deferred_users; /* the same of ordinary users; the system's go first */
+    struct start_queue for_sockets;    /* starts that wait for the sockets of their job */
+    unsigned mount_watchers;
+    struct demand_engine *demand; /* each of these four is NULL until it is needed */
+    struct watchers *watchers;
+    struct socket_engine *sockets;
+    struct activity_engine *activities;
+    uint64_t asleep_ms; /* how long the machine has slept since its start */
     bool shutting_down;
     unsigned loop_turns;
 
@@ -554,10 +585,15 @@ void runtime_run(struct runtime *rt, unsigned long max_turns);
 uint32_t runtime_event(struct runtime *rt, struct service *service, enum event event,
                        const struct event_arg *arg);
 /*
- * Gives a service that was just added to its domain an id and registers its names.
- * Fails only when the namespace of a user's domain has no room for it.
+ * Gives a service that was just added to its domain an id, registers its names and starts to
+ * look at what it waits for. Fails, with *why, when that needs more than there is.
  */
-int runtime_register(struct runtime *rt, struct service *service);
+int runtime_register(struct runtime *rt, struct service *service, const char **why);
+/* The first attempt to make the sockets of the service is over: it may start. */
+void runtime_sockets_ready(struct runtime *rt, struct service *service);
+/* One more or one less wants to hear of mounts. */
+void runtime_watch_mounts(struct runtime *rt, bool on);
+struct service *runtime_service_of_pid(struct runtime *rt, pid_t pid);
 /* Starts it when RunAtLoad or KeepAlive says so. */
 void runtime_start_loaded(struct runtime *rt, struct service *service);
 

@@ -3,19 +3,21 @@
 
 /*
  * What control.c calls, small enough to check by reading: manage.c, access.c,
- * target.c, overrides.c and environment.c as their headers and the tables of
+ * target.c, overrides.c, environment.c and activity.c as their headers and the tables of
  * Docs/spec/launchd.md have them. One world exists at a time.
  */
 
 #ifndef FAKES_H
 #define FAKES_H
 
+#include "activity.h"
 #include "control.h"
 #include "fake_platform.h"
 #include "manage.h"
 
 #define WORLD_REPLIES 32768
 #define WORLD_WAITERS 512
+#define WORLD_NEXTS 8192
 
 enum when {
     WAIT_NOW,   /* done is called within the call that takes the waiter */
@@ -41,6 +43,7 @@ struct world {
     const char *why; /* of manage_load */
     enum when when;
     int wait_error;
+    bool unready; /* what is loaded has to wait for its paths and sockets */
     pid_t wait_pid;
     char call[600]; /* the last change asked for */
     unsigned changes;
@@ -50,6 +53,14 @@ struct world {
     size_t nservices;
     struct override_waiter *overrides[WORLD_WAITERS];
     size_t noverrides;
+
+    /* Who asks, and activity.c: it knows one activity, "due". */
+    pid_t pid;
+    uint32_t pid_version;
+    struct activity_criteria criteria;
+    enum activity_state activity;
+    struct activity_waiter *nexts[WORLD_NEXTS];
+    size_t nnexts;
 
     struct limit limits[LIMIT_COUNT];
     int limit_error;

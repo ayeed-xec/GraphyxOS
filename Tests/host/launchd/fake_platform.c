@@ -62,11 +62,307 @@ static uint64_t fake_clock(void *ctx)
     return f->now_ms;
 }
 
+static void copy_str(char *dst, size_t dst_size, const char *src)
+{
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    snprintf(dst, dst_size, "%s", src);
+}
+
+static void fake_descriptor_close(void *ctx, int descriptor);
+
 static uint64_t fake_realtime(void *ctx)
+{
+    const struct fake_platform *f = ctx;
+
+    return f->realtime_ms + f->now_ms + f->asleep_ms;
+}
+
+static uint64_t fake_continuous(void *ctx)
+{
+    const struct fake_platform *f = ctx;
+
+    return f->now_ms + f->asleep_ms;
+}
+
+/* ---- helpers, sockets, clocks and mounts ---- */
+
+static struct fake_helper *helper_at(struct fake_platform *f, int channel)
+{
+    if (channel < 1 || (size_t)channel > f->nhelpers || !f->helpers[channel - 1].open) {
+        abort();
+    }
+    return &f->helpers[channel - 1];
+}
+
+/* Not through fake_alloc: this memory is not launchd's. */
+static void append(unsigned char **to, size_t *length, const void *bytes, size_t count)
+{
+    unsigned char *grown = realloc(*to, *length + count + 1);
+
+    if (grown == NULL) {
+        abort();
+    }
+    if (count != 0) {
+        memcpy(grown + *length, bytes, count);
+    }
+    *to = grown;
+    *length += count;
+}
+
+static int fake_helper_start(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+    struct fake_helper *h;
+    struct fake_child *c;
+    int error = f->helper_error;
+
+    f->helper_error = 0;
+    if (error != 0) {
+        return error;
+    }
+    if (f->nhelpers == FAKE_MAX_HELPERS || f->nchildren == FAKE_MAX_CHILDREN) {
+        return EAGAIN;
+    }
+    h = &f->helpers[f->nhelpers++];
+    memset(h, 0, sizeof(*h));
+    copy_str(h->name, sizeof(h->name), name);
+    h->uid = uid;
+    h->pid = f->next_pid++;
+    h->open = true;
+    h->takes = SIZE_MAX;
+    c = &f->children[f->nchildren++];
+    memset(c, 0, sizeof(*c));
+    c->pid = h->pid;
+    *channel = (int)f->nhelpers;
+    *pid = h->pid;
+    return 0;
+}
+
+static int fake_helper_send(void *ctx, int channel, const void *bytes, size_t length, size_t *sent)
+{
+    struct fake_helper *h = helper_at(ctx, channel);
+
+    *sent = 0;
+    if (h->ended) {
+        return EPIPE;
+    }
+    *sent = length < h->takes ? length : h->takes;
+    append(&h->sent, &h->nsent, bytes, *sent);
+    if (h->takes != SIZE_MAX) {
+        h->takes -= *sent;
+    }
+    return 0;
+}
+
+static int fake_helper_receive(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
+                               int *descriptors, size_t *count)
+{
+    struct fake_helper *h = helper_at(ctx, channel);
+    size_t n = h->nsaid < cap ? h->nsaid : cap;
+    size_t room = count != NULL ? *count : 0;
+
+    *length = 0;
+    if (count != NULL) {
+        *count = 0;
+    }
+    if (n == 0) {
+        return h->ended ? EPIPE : EAGAIN;
+    }
+    memcpy(bytes, h->said, n);
+    memmove(h->said, h->said + n, h->nsaid - n);
+    h->nsaid -= n;
+    *length = n;
+    for (size_t i = 0; i < h->ndescriptors; i++) {
+        if (i < room) {
+            descriptors[(*count)++] = h->descriptors[i];
+        }
+        else {
+            /* The kernel drops what finds no room. */
+            fake_descriptor_close(ctx, h->descriptors[i]);
+        }
+    }
+    h->ndescriptors = 0;
+    return 0;
+}
+
+static void fake_helper_close(void *ctx, int channel)
+{
+    struct fake_helper *h = helper_at(ctx, channel);
+
+    for (size_t i = 0; i < h->ndescriptors; i++) {
+        fake_descriptor_close(ctx, h->descriptors[i]);
+    }
+    h->ndescriptors = 0;
+    h->nsaid = 0;
+    h->open = false;
+}
+
+static int fake_next_helper_ready(void *ctx, int *channel)
 {
     struct fake_platform *f = ctx;
 
-    return 1700000000000ull + f->now_ms;
+    /* In turns, so that a test does not depend on one order. */
+    for (size_t i = 0; i < f->nhelpers; i++) {
+        size_t at = (f->next_ready + i) % f->nhelpers;
+        const struct fake_helper *h = &f->helpers[at];
+
+        if (h->open && (h->nsaid != 0 || h->ended)) {
+            f->next_ready = at + 1;
+            *channel = (int)at + 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+struct fake_helper *fake_helper_of(struct fake_platform *f, const char *name)
+{
+    for (size_t i = f->nhelpers; i-- > 0;) {
+        if (strcmp(f->helpers[i].name, name) == 0) {
+            return &f->helpers[i];
+        }
+    }
+    return NULL;
+}
+
+void fake_helper_says(struct fake_platform *f, struct fake_helper *h, const void *bytes,
+                      size_t length, size_t ndescriptors)
+{
+    append(&h->said, &h->nsaid, bytes, length);
+    for (size_t i = 0; i < ndescriptors; i++) {
+        size_t at = 0;
+
+        while (at < FAKE_MAX_DESCRIPTORS && f->descriptors[at]) {
+            at++;
+        }
+        if (at == FAKE_MAX_DESCRIPTORS || h->ndescriptors == 64) {
+            abort();
+        }
+        f->descriptors[at] = true;
+        f->ndescriptors++;
+        h->descriptors[h->ndescriptors++] = FAKE_FIRST_DESCRIPTOR + (int)at;
+    }
+}
+
+void fake_helper_ends(struct fake_platform *f, struct fake_helper *h, int status)
+{
+    h->ended = true;
+    fake_exit_child(f, h->pid, status);
+}
+
+static size_t descriptor_at(const struct fake_platform *f, int descriptor)
+{
+    size_t at = (size_t)(descriptor - FAKE_FIRST_DESCRIPTOR);
+
+    if (at >= FAKE_MAX_DESCRIPTORS || !f->descriptors[at]) {
+        abort(); /* not open: launchd closed it twice, or it never was one */
+    }
+    return at;
+}
+
+static void fake_descriptor_close(void *ctx, int descriptor)
+{
+    struct fake_platform *f = ctx;
+    size_t at = descriptor_at(f, descriptor);
+
+    f->descriptors[at] = false;
+    f->socket_watches[at] = 0;
+    f->socket_readable[at] = false;
+    f->ndescriptors--;
+}
+
+static int fake_socket_watch(void *ctx, int descriptor, uint64_t id)
+{
+    struct fake_platform *f = ctx;
+
+    f->socket_watches[descriptor_at(f, descriptor)] = id;
+    return 0;
+}
+
+static void fake_socket_unwatch(void *ctx, int descriptor)
+{
+    struct fake_platform *f = ctx;
+
+    f->socket_watches[descriptor_at(f, descriptor)] = 0;
+}
+
+static int fake_next_socket_ready(void *ctx, uint64_t *id)
+{
+    struct fake_platform *f = ctx;
+
+    if (f->ndescriptors == 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < FAKE_MAX_DESCRIPTORS; i++) {
+        if (f->socket_watches[i] != 0 && f->socket_readable[i]) {
+            *id = f->socket_watches[i];
+            f->socket_watches[i] = 0; /* one report */
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fake_socket_port(void *ctx, int descriptor, bootstrap_port_t *port)
+{
+    struct fake_platform *f = ctx;
+    char name[32];
+
+    snprintf(name, sizeof(name), "fileport.%zu", descriptor_at(f, descriptor));
+    *port = fake_new_registered(f, name);
+    return *port != 0 ? 0 : ENOMEM;
+}
+
+void fake_socket_readable(struct fake_platform *f, int descriptor, bool readable)
+{
+    f->socket_readable[descriptor_at(f, descriptor)] = readable;
+}
+
+static bool fake_clock_changed(void *ctx)
+{
+    struct fake_platform *f = ctx;
+    bool changed = f->clock_was_set;
+
+    f->clock_was_set = false;
+    return changed;
+}
+
+void fake_sleep(struct fake_platform *f, uint64_t ms)
+{
+    f->asleep_ms += ms;
+    f->clock_was_set = true;
+}
+
+void fake_set_clock(struct fake_platform *f, uint64_t realtime_ms)
+{
+    f->realtime_ms = realtime_ms - f->now_ms - f->asleep_ms;
+    f->clock_was_set = true;
+}
+
+static void fake_mounts_watch(void *ctx, bool on)
+{
+    struct fake_platform *f = ctx;
+
+    f->mounts_watched = on;
+    /* As posix.c: a new watch begins with nothing. */
+    f->was_mounted = false;
+}
+
+static bool fake_mounted(void *ctx)
+{
+    struct fake_platform *f = ctx;
+    bool mounted = f->was_mounted;
+
+    f->was_mounted = false;
+    return mounted;
+}
+
+void fake_mount(struct fake_platform *f)
+{
+    f->was_mounted = f->mounts_watched;
 }
 
 static void fake_console(void *ctx, const char *line, size_t length)
@@ -239,15 +535,6 @@ static int fake_next_signal(void *ctx)
     }
     sig = f->signals[f->signal_pos++];
     return sig;
-}
-
-static void copy_str(char *dst, size_t dst_size, const char *src)
-{
-    if (src == NULL) {
-        dst[0] = '\0';
-        return;
-    }
-    snprintf(dst, dst_size, "%s", src);
 }
 
 static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
@@ -1217,6 +1504,20 @@ void fake_platform_init(struct fake_platform *f)
     f->p.free = fake_free;
     f->p.clock_monotonic_ms = fake_clock;
     f->p.clock_realtime_ms = fake_realtime;
+    f->p.clock_continuous_ms = fake_continuous;
+    f->p.helper_start = fake_helper_start;
+    f->p.helper_send = fake_helper_send;
+    f->p.helper_receive = fake_helper_receive;
+    f->p.helper_close = fake_helper_close;
+    f->p.next_helper_ready = fake_next_helper_ready;
+    f->p.socket_watch = fake_socket_watch;
+    f->p.socket_unwatch = fake_socket_unwatch;
+    f->p.next_socket_ready = fake_next_socket_ready;
+    f->p.socket_port = fake_socket_port;
+    f->p.descriptor_close = fake_descriptor_close;
+    f->p.clock_changed = fake_clock_changed;
+    f->p.mounts_watch = fake_mounts_watch;
+    f->p.mounted = fake_mounted;
     f->p.console_write = fake_console;
     f->p.log_write = fake_log_write;
     f->p.plist_read = fake_plist_read;
@@ -1263,6 +1564,11 @@ void fake_platform_init(struct fake_platform *f)
 
 void fake_platform_free(struct fake_platform *f)
 {
+    for (size_t i = 0; i < f->nhelpers; i++) {
+        free(f->helpers[i].sent);
+        free(f->helpers[i].said);
+    }
+    f->nhelpers = 0;
     f->p = (struct platform){0};
     if (f->ports != f->few_ports) {
         free(f->ports);

@@ -301,7 +301,9 @@ static void test_matrix(void)
             arg.pid = 300;
             arg.status = 1;
             arg.error = 5;
-            arg.retry = false;
+            if (event == EV_KEEPALIVE) {
+                svc.because = REASON_KEEP_ALIVE; /* the condition was the only reason */
+            }
             if (event == EV_EXIT && state == STATE_EXITING) {
                 arg.status = 0;
             }
@@ -414,11 +416,32 @@ static void test_lifecycle(void)
     setup_state(&svc, &def, STATE_THROTTLED, 100000);
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = 100000;
-    arg.retry = true;
+    arg.holds = true;
     actions = service_event(&svc, EV_KEEPALIVE, &arg, &log);
     CHECK((actions & ACT_SPAWN) == 0);
     CHECK(svc.state == STATE_THROTTLED);
     CHECK_INT(service_next_deadline(&svc), 105000);
+
+    /*
+     * A condition of paths is known as it was before the job ended, and the job may have
+     * changed it: it is no reason for a start until the engine says so again. Other
+     * conditions stay what they are.
+     */
+    for (int asked = 0; asked < 2; asked++) {
+        setup_state(&svc, &def, STATE_RUNNING, 1000);
+        svc.condition_holds = true;
+        svc.condition_asked = asked != 0;
+        memset(&arg, 0, sizeof(arg));
+        arg.now_ms = 100000;
+        actions = service_event(&svc, EV_EXIT, &arg, &log);
+        CHECK_INT((actions & ACT_SPAWN) != 0, !asked);
+        CHECK_INT(svc.state, asked ? STATE_LOADED : STATE_WAITING);
+        CHECK_INT(svc.condition_holds, !asked);
+        arg.holds = true;
+        actions = service_event(&svc, EV_KEEPALIVE, &arg, &log);
+        CHECK_INT((actions & ACT_SPAWN) != 0, asked);
+        CHECK_INT(svc.state, STATE_WAITING);
+    }
 
     /* Spawn fail: retried when wanted, otherwise back to loaded. */
     base_def(&def);
@@ -817,12 +840,11 @@ static void test_failure_pause(void)
             arg.pid = 500;
             arg.error = 2;
             for (int turn = 0; turn < 100; turn++) {
-                arg.retry = events[i] == EV_KEEPALIVE;
+                arg.holds = events[i] == EV_KEEPALIVE;
                 if ((service_event(&svc, events[i], &arg, &log) & ACT_SPAWN) == 0) {
                     continue;
                 }
                 spawns++;
-                arg.retry = false;
                 if (async != 0) {
                     arg.spawn_step = "exec";
                     (void)service_event(&svc, EV_SPAWN_OK, &arg, &log);
@@ -846,7 +868,7 @@ static void test_failure_pause(void)
     fake_platform_free(&f);
 }
 
-/* A start that launchd owes is not lost to a shortage; one by hand was answered. */
+/* A start that launchd owes is not lost to a failure; one by hand was answered. */
 static void test_shortage(void)
 {
     static const enum start_reason reasons[] = {REASON_LOAD, REASON_EVENT, REASON_REQUEST};
@@ -862,7 +884,9 @@ static void test_shortage(void)
     for (size_t i = 0; i < sizeof(reasons) / sizeof(reasons[0]); i++) {
         for (size_t e = 0; e < sizeof(errors) / sizeof(errors[0]); e++) {
             for (int async = 0; async < 2; async++) {
-                bool again = reasons[i] != REASON_REQUEST && errors[e] != ENOENT;
+                /* What an event said is not said again, so its start is owed after any failure. */
+                bool again = reasons[i] == REASON_EVENT ||
+                             (reasons[i] != REASON_REQUEST && errors[e] != ENOENT);
 
                 base_def(&def);
                 setup_state(&svc, &def, STATE_LOADED, 0);

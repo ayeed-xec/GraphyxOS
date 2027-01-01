@@ -9,8 +9,10 @@
 #include "manage.h"
 
 #include "access.h"
+#include "demand.h"
 #include "platform.h"
 #include "process.h"
+#include "sockets.h"
 #include "store.h"
 #include "usage.h"
 
@@ -20,6 +22,7 @@
 #define WAIT_START_MS 30000u
 #define WAIT_BEYOND_EXIT_MS 5000u
 #define WAIT_EXIT_MAX_MS 600000u
+#define WAIT_READY_MS 5000u /* a path can hang for ever */
 #define SIGNAL_MAX 31
 
 /* Where an audit token has its fields (Kernel/xnu, set_security_token). */
@@ -106,6 +109,7 @@ void manage_service_changed(struct runtime *rt, struct service *svc, enum event 
 void manage_service_gone(struct runtime *rt, struct service *svc)
 {
     finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, MANAGE_NO_SERVICE, 0);
+    finish_all(rt, svc->waiters, SERVICE_READY, ALL, MANAGE_NO_SERVICE, 0);
     finish_all(rt, svc->waiters, SERVICE_GONE, ALL, 0, 0);
 }
 
@@ -113,6 +117,26 @@ void manage_cancel_waiters(struct runtime *rt, struct service *svc)
 {
     finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, ECANCELED, 0);
     finish_all(rt, svc->waiters, SERVICE_GONE, ALL, ECANCELED, 0);
+    finish_all(rt, svc->waiters, SERVICE_READY, ALL, ECANCELED, 0);
+}
+
+bool manage_ready(const struct service *svc)
+{
+    /* A disabled job has no sockets until it is enabled. */
+    return demand_ready(svc) && (service_disabled(svc) || sockets_ready(svc));
+}
+
+void manage_wait_ready(struct runtime *rt, struct service *svc, struct service_waiter *waiter)
+{
+    waiter->after = 0;
+    wait_for(rt, &svc->waiters, waiter, SERVICE_READY, WAIT_READY_MS);
+}
+
+void manage_service_ready(struct runtime *rt, struct service *svc)
+{
+    if (svc->waiters != NULL && manage_ready(svc)) {
+        finish_all(rt, svc->waiters, SERVICE_READY, ALL, 0, 0);
+    }
 }
 
 static uint64_t exit_wait_ms(const struct service *svc)
@@ -563,9 +587,8 @@ static int load(struct runtime *rt, struct domain *domain, const unsigned char *
     else {
         manage_apply_override(rt, svc);
     }
-    error = runtime_register(rt, svc);
+    error = runtime_register(rt, svc, why);
     if (error != 0) {
-        *why = "out of memory";
         (void)runtime_event(rt, svc, EV_REMOVE, NULL);
         return error;
     }

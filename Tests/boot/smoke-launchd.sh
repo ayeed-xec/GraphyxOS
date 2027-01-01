@@ -21,6 +21,7 @@
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
+#   org.graphyx.loglink      output behind a link into a directory of root: failed at stdout
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
 #   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
 #   org.graphyx.xpc-*        clients of the XPC services in BundleClient.app
@@ -31,6 +32,9 @@
 #                            of a user's domain, and hostile control clients
 #                            (Tests/images/launchd/control/control.c); xpc-many
 #                            starts it with launchctl kickstart
+#   org.graphyx.demand       makes jobs and what starts them: sockets, paths, queues, times,
+#                            mounts, other jobs, and a thousand at once
+#                            (Tests/images/launchd/demand/demand.c)
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 #
@@ -230,6 +234,9 @@ boot() {
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+	# A job with a user is that user before its output is opened: a name in /private/tmp
+	# for a file in a directory of root gets it nothing.
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.loglink: setup failed at stdout: 13$'
 
 	# Orphans: killed with the process group, or left alone.
 	expect_in_order "$log" \
@@ -396,6 +403,23 @@ boot() {
 	expect_absent "$log" '^control: .*FAIL'
 	echo "smoke-launchd: $arch: $(grep -aE '^control: launchd after ' "$log")"
 	echo "smoke-launchd: $arch: $(grep -aE '^control: times: ' "$log")"
+
+	# What starts a job. A check that finds something wrong prints a line with FAIL.
+	expect_in_order "$log" \
+		'^control: a domain ends with its agents$' \
+		'^demand: a socket waits for its job, outlives it, and starts it again: pids [0-9]+ [0-9]+$' \
+		'^demand: a watched path starts its job when it is made, written, replaced and moved away$' \
+		'^demand: a queue runs its job until it is empty: 3 runs for 3 files$' \
+		'^demand: StartInterval 2: the fourth start came [0-9]+ ms after the first$' \
+		'^demand: an XPC activity starts its job when it is due, once, and runs in a process that is none$' \
+		'^demand: StartCalendarInterval: at its time, once after a jump of the clock, and again after one back$' \
+		'^demand: KeepAlive: Crashed, PathState and OtherJobEnabled hold and end; a mount starts a job$' \
+		'^demand: launchd after 1000 jobs, twice: ports [0-9]+ -> [0-9]+, memory [0-9]+ -> [0-9]+$' \
+		'^job: stopper calling reboot\(RB_HALT\)$'
+	expect_absent "$log" '^demand: .*FAIL'
+	grep -aE '^demand: (times|launchd after)' "$log" | while read -r want; do
+		echo "smoke-launchd: $arch: $want"
+	done
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
 	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
