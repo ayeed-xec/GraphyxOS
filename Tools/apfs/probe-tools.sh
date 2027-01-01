@@ -203,6 +203,30 @@ done <<'SIZES'
 65536 20480
 SIZES
 
+# A container of 64 MiB on a device of 32.
+echo "== a container larger than its device"
+attach long 64
+run /sbin/newfs_apfs -v Long "$disk"
+detach
+head -c 33554432 long.raw >short.raw
+run hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount short.raw >short.devices
+cat short.devices
+volume=
+while read -r word type _; do
+	case $word in /dev/disk*) [ -n "$disk" ] || disk=$word ;; esac
+	case $type in 41504653-*) volume=$word ;; esac
+done <short.devices
+if [ -n "$disk" ]; then
+	run /sbin/fsck_apfs -n "$disk"
+	mkdir short.mnt
+	# Without a container of its own, the device itself is what a mount is asked for.
+	for options in rdonly rw; do
+		run /sbin/mount_apfs -o "$options" "${volume:-$disk}" short.mnt
+		/sbin/umount short.mnt 2>/dev/null
+	done
+	detach
+fi
+
 # The role that a letter stands for: the 16 bits at byte 964 of the volume superblock, whose
 # magic number is APSB.
 echo "== the letters of -R"
