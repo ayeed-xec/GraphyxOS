@@ -1077,3 +1077,88 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R350 quartzcore/census: what QuartzCore exports, and which classes it has
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
+  list of the framework's stub, and the class table.
+- Spec: `Docs/spec/QuartzCore.md`, "Census" (marked not measured).
+- Probe: `Tests/probes/quartzcore/census`.
+- Asks: `link` and `link-count` (the libraries it links); `export` and `export-count` (every
+  exported name); `class` and `class-count` (the classes its image registers, with
+  superclasses); `public-class` (image and instance size of each documented class);
+  `constant` (the text of every public string constant).
+- State: open.
+
+### R351 quartzcore/values: defaults, transform bits, key paths and hit testing
+- Needed by: S24 Core Animation, phase 1: the expected values of the host suites
+  `quartzcore_transform` and `quartzcore_model`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 11, 18, 20, 22, 23 and 27 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/values` (opens no window).
+- Asks: `default` (every property of a new layer, of each animation class and of a
+  transaction); `timing-function` (control points of the five named functions);
+  `transform` (each entry of what the `CATransform3D` functions give, as hexadecimal
+  doubles); `key-path` and `key-path-transform` (reading and setting fields of points,
+  sizes, rectangles and transforms); `frame`; `hit-test`.
+- State: open.
+
+### R352 quartzcore/animation: implicit actions
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Actions and implicit
+  animation").
+- Spec: `Docs/spec/QuartzCore.md`, claims 4, 30 and 31 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation` (opens one small window of its own).
+- Asks: `implicit` (the action for each key, in a window and outside, its class, key path,
+  values, fill mode and timing function; the search order with a delegate, `actions` and
+  `style`); `keys` (the order of `animationKeys`, and whether an added animation can be
+  changed); `default-duration`.
+- State: open.
+
+### R353 quartzcore/animation: time, and the curve of a timing function
+- Needed by: S24 Core Animation, phase 1: the expected values of `quartzcore_timing`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 5, 8 and 13 (`pending-probe`); ADR-963.
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `timing` (a ramp from 0 to 1 read at 18 times for each fill mode, for repeats,
+  autoreverse, `timeOffset`, speeds 2, 0.5, 0 and -1, groups, additive and cumulative);
+  `timing-function-values` (17 inputs for each named function and seven others);
+  `basic` (the seven ways to give from, to and by); `begin-time`.
+- State: open.
+
+### R354 quartzcore/animation: how each type of value is mixed
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`; ADR-964 for transforms.
+- Spec: `Docs/spec/QuartzCore.md`, claims 35, 38 and 39 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `interpolate` (colors of different alpha and color space, transforms a quarter, half,
+  three quarters and a full turn apart, with scale, mirror, shear and perspective, rectangles,
+  points, paths, `contents`, booleans, strings, a key of the program's own); `keyframe`
+  (each calculation mode for numbers, points and a path, with key times, segment timing
+  functions, tension, continuity and bias, rotation modes, and the value functions).
+- State: open.
+
+### R355 quartzcore/animation: springs
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`.
+- Spec: `Docs/spec/QuartzCore.md`, claim 36 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `spring` (`settlingDuration` for 14 sets of mass, stiffness, damping and velocity;
+  the curve of each at 33 times; whether a duration cuts or stretches the curve; what a
+  perceptual duration and a bounce give as mass, stiffness and damping).
+- State: open.
+
+### R356 quartzcore/animation: presentation layers, delegates and completion blocks
+- Needed by: S24 Core Animation, phases 1 and 2 (`Docs/spec/QuartzCore.md`, "The three
+  trees", "Transactions").
+- Spec: `Docs/spec/QuartzCore.md`, claims 25, 32, 44 and 45 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `presentation` (for a layer in no window, before and after a commit; the same
+  object twice or not); `delegate` (thread and time of did-start and did-stop, and
+  `finished` for a removed animation); `completion` (nested transactions, an animation
+  removed early, a block set twice, a commit from a second thread); `transaction-values`
+  (what a nested transaction reads, and what is left after a commit).
+- State: open.
+
+### R357 quartzcore/speed: the program's side of Core Animation on a Mac
+- Needed by: S24 Core Animation, the goals of `Docs/spec/QuartzCore.md`, "Performance".
+- Spec: `Docs/spec/QuartzCore.md`, "Performance" (marked not measured).
+- Probe: `Tests/probes/quartzcore/speed` (opens one small window of its own).
+- Asks: `speed` lines, least, median, 95th percentile and worst of 30 runs over 1,000
+  layers: making a layer, setting a property with and without an implicit animation,
+  reading one, adding an animation, a presentation layer, a hit test, and whole commits.
+- State: open.
