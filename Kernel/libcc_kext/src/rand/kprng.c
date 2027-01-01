@@ -78,7 +78,7 @@ static uint32_t kprng_swap_acquire(uint32_t *word, uint32_t value)
  * an interrupt handler that wants the lock there would spin for ever. The
  * kernel build therefore masks interrupts while one is held, the master's and
  * a generator's alike. The master's sections are a few AES blocks long; a
- * generator is held for one request of the DRBG at most, and never across a
+ * generator is held for one piece of 4 KiB at most, and never across a
  * call of the entropy source, which may sleep.
  */
 #if defined(__x86_64__) && (defined(KERNEL) || defined(__KERNEL__))
@@ -154,6 +154,16 @@ static void kprng_unlock(uint32_t *lock, uint64_t state)
     __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
     kprng_unmask(state);
 }
+
+/*
+ * What one hold of a generator gives: interrupts are masked for as long as
+ * this takes. 4 KiB is under a microsecond with the AES instructions and some
+ * tens of microseconds without them; 64 KiB, the DRBG's own limit, would be
+ * sixteen times that. Requests up to this size, which is nearly all of them,
+ * cost what they did; 1 MiB in one call comes a third slower (8.0 to 5.3 GB/s
+ * on the x86_64 it was measured on).
+ */
+#define KPRNG_PIECE_NBYTES ((size_t)4096)
 
 /*
  * A free generator, from gen_idx on, held with interrupts masked; *state is for
@@ -393,11 +403,10 @@ static void kprng_generate(struct cckprng_ctx *ctx, unsigned gen_idx, size_t out
         kprng_fail();
     }
     gen_idx %= ctx->ngens;
-    /* One request of the DRBG for each time a generator is held; the next one
-       starts its search at the generator that served the last. */
+    /* One piece for each time a generator is held; the next one starts its
+       search at the generator that served the last. */
     while (out_nbytes > 0) {
-        const size_t n =
-            out_nbytes < CCCTRDRBG_MAX_REQUEST_BYTES ? out_nbytes : CCCTRDRBG_MAX_REQUEST_BYTES;
+        const size_t n = out_nbytes < KPRNG_PIECE_NBYTES ? out_nbytes : KPRNG_PIECE_NBYTES;
         uint64_t state;
         struct kprng_gen *gen = kprng_take(ctx, gen_idx, &state);
 

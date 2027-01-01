@@ -284,13 +284,14 @@ static void test_large(void)
     funcs->generate(ctx, 0, n, a);
     model_boot(&info, &master);
     model_gen(&info, &master, &gen, 0);
-    for (size_t off = 0; off < n; off += CCCTRDRBG_MAX_REQUEST_BYTES) {
-        if (ccctrdrbg_generate(&info, &gen, CCCTRDRBG_MAX_REQUEST_BYTES, b + off, 0, NULL) != 0) {
+    /* One generator is held for 4 KiB at a time. */
+    for (size_t off = 0; off < n; off += 4096) {
+        if (ccctrdrbg_generate(&info, &gen, 4096, b + off, 0, NULL) != 0) {
             abort();
         }
     }
     same = memcmp(a, b, n) == 0;
-    check(same, "1 MiB is 16 requests of 64 KiB");
+    check(same, "1 MiB is 256 pieces of 4 KiB");
     free(a);
     free(b);
 }
