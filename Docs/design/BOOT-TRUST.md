@@ -318,6 +318,7 @@ developer manifest with bit 3 gives slide 0.
 | `Boot/image.sh` | writes and signs a manifest for every image it makes |
 | `Tests/host/boot_manifest/` | vectors, ASan/UBSan, a fuzzer, every signature and digest byte flipped |
 | `Tests/boot/smoke-trust*.sh` | the boot tests of section 12 |
+| `Tests/boot/smoke-xnu-strict.sh` | xnu and T0 under policy 0, read from the screen; the other xnu boot tests sign with developer mode and the kernel debugger (0x5, or 0x15 for a root that is not sealed) because they read the serial console |
 
 ## 12. Stages
 

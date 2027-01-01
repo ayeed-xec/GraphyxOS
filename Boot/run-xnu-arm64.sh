@@ -50,12 +50,16 @@ UNTIL=""
 # developer mode with the kernel debugger, which the default line asks for.
 # A root that is not sealed needs 0x15.
 POLICY=0x5
+# --manifest FILE puts a manifest that was signed elsewhere on the image, in
+# place of one made here from --boot-args and --policy: a test signs once and
+# then changes a file.
+MANIFEST=""
 AAVMF_DIR=${AAVMF_DIR:-/usr/share/AAVMF}
 
 usage() {
 	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTAA64.EFI]" >&2
-	echo "                  [--boot-args LINE] [--policy WORD] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
 	exit 2
@@ -73,6 +77,7 @@ while [[ $# -gt 0 ]]; do
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
 	--policy) POLICY="$2" ;;
+	--manifest) MANIFEST="$2" ;;
 	--cpu) CPU="$2" ;;
 	--mem) MEM="$2" ;;
 	--smp) SMP="$2" ;;
@@ -189,12 +194,15 @@ if [[ -n "$TRUSTCACHE" ]]; then
 	ramdisk_opt+=(--trustcache "$TRUSTCACHE")
 fi
 image_mib=$(((kernel_bytes + ramdisk_bytes) / 1048576 + 34))
+manifest_opt=()
+[[ -z "$MANIFEST" ]] || manifest_opt=(--manifest "$MANIFEST")
 bash "$ROOT/image.sh" \
 	--loader "$LOADER" \
 	--kernel "$KERNEL" \
 	"${ramdisk_opt[@]}" \
 	--command-line "$BOOT_ARGS" \
 	--policy "$POLICY" \
+	"${manifest_opt[@]+"${manifest_opt[@]}"}" \
 	--size "$image_mib" \
 	--boot-name BOOTAA64.EFI \
 	--aavmf-dir "$AAVMF_DIR" \
