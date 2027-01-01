@@ -8979,6 +8979,60 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
 
+### ADR-564 — Swift's build uses a pinned CMake from Kitware
+
+**Accepted.** Upstream's projects under `Runtimes/` require CMake 3.29; they rely on how that
+version compiles Swift. The CI image has 3.28.3, from Ubuntu 24.04. `Tools/toolchain/swift`
+downloads Kitware's `cmake-3.30.2-linux-x86_64.tar.gz` from the project's releases on
+GitHub, refuses it unless its SHA-256 is
+`cdd7fb352605cee3ae53b0e18b5929b642900e33d6b0173e19f6d4f2067ebf16`, and runs it for Swift
+only. CMake is BSD-3-Clause. It is a host tool: nothing of it goes into the system.
+
+*Alternatives considered.* A newer CMake in the image: the image is an input of the LLVM
+key, so LLVM would be rebuilt and verified for a tool LLVM does not need. Lowering the
+version the projects ask for: they ask for it because of behavior, not by habit. Building
+CMake from source: it needs a CMake or its own long bootstrap.
+
+### ADR-565 — forge builds a target component by a recipe, with declared outputs
+
+**Accepted.** Amends ADR-552, which took this for granted. Today a `recipe` builds a host
+tool only, forge refuses `.swift` files, and an image takes one library from a component.
+forge gets one addition: a component for a target whose manifest names a recipe and the
+files it installs. forge runs the recipe once for each target after the component's
+dependencies are staged, gives it the target, the staged SDK and an empty output directory,
+and fails if a declared file is absent or an undeclared one appears. Each declared
+library is then staged, signed, put in the trust cache and found by its install name like
+a library forge linked itself. The recipe's inputs are declared, so the build graph knows
+when to run it again.
+
+*Alternatives considered.* Building Swift outside forge and adding the files to an image
+with `--add`: the image would not know which component a program's library comes from, and
+the link check would not see it. Teaching forge to compile the standard library itself:
+ADR-552 says why not.
+
+### ADR-566 — The Swift libraries are restored where the images are built
+
+**Accepted.** Amends ADR-562 in two places.
+
+- The userland images are built in the gate parts `kernel-x86_64` and `kernel-arm64`, and the
+  boot jobs receive them as artifacts. So those two parts restore the Swift libraries, and
+  fail if the entry is missing. The boot jobs restore nothing of Swift.
+- The compiler archive is downloaded and checked by the job that builds the libraries, and
+  is not cached: only that job uses it, and it runs when the key changes. If the first
+  runs show the download to be slow or unreliable, the pruned compiler gets a cache entry as
+  ADR-562 describes.
+
+`stage1-swift.yml` has one job for each architecture. The key is a hash over the pins, the
+patch series, the scripts of `Tools/toolchain/swift`, the hashes of the compiler and of
+CMake, and the headers and import libraries the build reads. The workflow adds no `part`
+and no `group` to `ci.yml`.
+
+| Item | Size or time | Source |
+|---|---|---|
+| All compile steps of `libswiftCore`, arm64 | about 7 minutes, 4 processors | trial, `Docs/spec/Swift.md`, "The first build" |
+| Its build tree | 120 MB | the same |
+| Linked libraries, each architecture | unknown | not linked yet |
+
 ### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
 
 **Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
@@ -10566,3 +10620,737 @@ a stage of a directory above it copied each earlier run into the next.
 set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` said. The scripts in
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
+
+### ADR-990 — AppKit is written by us in Objective-C, from documentation and measurement
+
+**Accepted.** `Frameworks/AppKit` is Objective-C with ARC in every file, against the objc4 runtime,
+and its install name is Apple's. Apple publishes no source for it, so all of it is ours: headers
+written from the public documentation by the rule of ADR-310, behaviour from the documentation and
+from probes run on a Mac. A probe may use the runtime's public introspection for names,
+superclasses and images. Nothing comes from Apple's compiled code, from extracted private
+interfaces, from the old desktop tree, from Cocotron-lineage code (ADR-161) or from GNUstep, which
+is not read at all. `Docs/spec/AppKit.md` is the design.
+
+*Alternatives.* Adopting an open implementation: the only ones are LGPL or of a lineage ADR-161
+rules out. Writing it in Swift: programs subclass these classes from Objective-C and archive them by
+Objective-C class name, and the binary interface is objc4's.
+
+### ADR-991 — AppKit's phases follow what programs use, and a declared method is implemented
+
+**Accepted.** The order of classes is the census's (`Docs/spec/census/appkit-demand.md`), not the
+alphabet and not the documentation's chapters. A header declares only what its phase implements: a
+class or method that waits is absent, never present and empty, so a program that links gets either
+the behaviour or a missing symbol that the census can count. A class is done by the five points of
+the spec's "What done means for a class".
+
+*Alternatives.* Declaring the whole interface first and filling it in: it makes every program link
+and then fail at run time in ways nobody can count, which DESIGN.md 1 names as the core failure.
+
+*Open.* The rank in use is a judgement until probe request R377 gives counts by name.
+
+### ADR-992 — The look: measured numbers are matched, every picture is original
+
+**Accepted.** So that an application laid out for macOS looks right, AppKit equals macOS 26 in what
+can be written as numbers and was measured by a probe: sizes, insets, spacing, alignment rectangles,
+baselines, corner radii, window and menu geometry, system colours as components, the font sizes and
+line metrics chosen for each use, behaviour and animation timing. Everything that is a picture or a
+design is our own work: the system font's glyphs, symbol images, named images, window buttons,
+cursors, icons, wallpapers, sounds, and the drawing code of every control. Apple's images, icons,
+symbols, fonts, cursors, sounds and wallpapers are never copied and never traced, and no picture of
+them is committed: a probe commits numbers and hashes only. A point that is legally unclear stops
+the work on it until the coordinating session answers.
+
+*Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
+misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
+
+*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
+sense is asked and not decided; until then neither is taken.
+
+### ADR-993 — One seam between AppKit and the window server
+
+**Accepted.** Only `Frameworks/AppKit/src/server` includes SkyLight's headers. It owns the
+connection (SkyLight's client half and its transport), makes `NSEvent`s from the server's events,
+gathers window changes, and sends them as one commit in a run-loop observer before the loop waits.
+The connection's port is a source of the main run loop. Every other part of AppKit speaks to this
+part in AppKit's terms and does not know the protocol, which is private and may change with any
+release (ADR-400). A server restart is handled here and in SkyLight (ADR-594) and is not seen by
+the classes above.
+
+*Assumes.* SkyLight is built for the GRAPHYX targets with its client transport, and the transport
+can take a message that the run loop received.
+
+*Alternatives.* Calling private `SLS` and `CGS` names as Apple's AppKit is believed to: their
+behaviour is not documented and WINDOWSERVER.md adds such a name only when a program needs it.
+
+### ADR-994 — AppKit's coordinates are converted at the seam
+
+**Accepted.** The server counts whole points from the top left of the main display with y down.
+AppKit's screen coordinates count from the bottom left of the primary screen with y up and may have
+fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
+frame to whole points of the server; nothing else in AppKit knows the server's direction.
+
+*Open.* How macOS rounds a fractional window frame is not measured.
+
+### ADR-995 — Views are layer-backed by default, and a window owns its surfaces
+
+**Accepted.** Every view in a window has a QuartzCore layer unless the program is linked on an SDK
+older than 10.14, and the window's contents are its root layer rendered into the window's surfaces.
+`NSWindow` owns those surfaces (two or three, alternating as the server releases them). Phase A1,
+before QuartzCore, fills them with the window's background colour through the same ownership, so
+the later change is inside `NSWindow` and no interface moves.
+
+*Alternatives.* A drawing model without layers first: it is a second display path to write, test
+and then keep for old programs only.
+
+### ADR-996 — Characters are made in the program from a key layout of ours
+
+**Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
+core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
+from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
+Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
+ASCII's control codes).
+
+*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
+text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+uses it is decided when `UCKeyTranslate` is first needed by a program.
+
+### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
+
+**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+editor and every older program use them, and `NSTextView` must answer a program that asks for its
+`layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
+same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
+later.
+
+*Open.* Which of the two programs use most is not measured (R377); the order is confirmed or turned
+round by that count.
+
+### ADR-998 — Menus belong to the program, the bar to the menu bar program
+
+**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
+The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
+top-level items over a Mach service carried by libxpc; the bar tells the program which title was
+pressed and where, and the program opens the menu there. A program that hangs leaves its titles
+standing and cannot stop the bar.
+
+*Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
+a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
+
+*Open.* What macOS does is not measured (R374, not written yet).
+
+### ADR-999 — The pasteboard is a daemon; its client is a C core with a store behind it
+
+**Accepted.** Named pasteboards that programs share are held by a pasteboard daemon: change count,
+owner, items, types, with data fetched from the owner when it is first read. `NSPasteboard` is a
+thin class over a C core that keeps types, items and promises and speaks to a store through one
+interface. Two stores exist: in the process, for a pasteboard with a unique name that one program
+made for itself, and the daemon. Phase A1 has the first; the daemon is phase A11.
+
+*Open.* The daemon's service name and protocol are designed in A11. What macOS limits a program to
+read of the general pasteboard is not measured.
+
+### ADR-1000 — Nib contents are learned from archives of our own files
+
+**Accepted.** A compiled nib is read with `NSKeyedUnarchiver` and each class's `initWithCoder:`. The
+keys that Interface Builder writes for a class are learned by a probe that compiles xib files
+written by us with the tool on the Mac and prints the archive's classes and keys; the compact
+container that current tools also write is learned the same way and described in the spec before a
+reader exists. No key is taken from Apple's compiled code.
+
+### ADR-1001 — One theme draws every standard part
+
+**Accepted.** No control draws a standard look itself. One internal part, the theme, answers for a
+part, its state, control size, appearance and scale with metrics and with drawing. The metrics are
+tables of measured numbers that name their results file; the drawing is original code (ADR-992).
+So the look is in one place, a new appearance is one more table and drawing set, and parts are
+tested by rendering them on the host.
+
+### ADR-1002 — The menu bar, the Dock and loginwindow are programs, each its own phase
+
+**Accepted.** None of them is part of AppKit or of the window server (WINDOWSERVER.md, "Processes").
+They are AppKit programs started by launchd, in this order: the menu bar after AppKit's menus, the
+Dock after panels and the launch service, loginwindow last, because it needs Security, a directory
+service, secure input and the rule for who owns the console.
+
+*Open.* What each needs of the window server (reserved screen space, who may activate, a list of
+programs, secure input, a level for the login and lock screens) is listed in the spec and is not
+designed in the server yet.
+
+### ADR-1003 — The main thread owns the user interface
+
+**Accepted.** The connection to the server, windows, views and the responder chain are used on the
+main thread only, as macOS asks of programs. What Apple documents as safe on any thread takes its
+own lock. AppKit does not check the thread on every call in release builds; a debug build traps on
+a window or view touched from another thread.
+
+### ADR-1004 — Logic without objects is C, tested on the host
+
+**Accepted.** Key translation, colour conversion, the constraint solver, rectangle arithmetic, the
+pasteboard's type store, the theme's metrics tables and the readers of outside data are plain C
+under `Frameworks/AppKit/src`, with no system header beyond C11's, as SkyLight's logic is. Each has
+a suite under `Tests/host/appkit_<name>` with sanitizers, and a fuzzer where it reads outside data.
+The repository has no Objective-C runtime for the host, so the classes over these cores are tested
+by programs in GRAPHYX images.
+
+*Alternatives.* A host Objective-C runtime for tests: the free ones have another binary interface
+than objc4, so they would test classes on a runtime no program here runs on.
+### ADR-960 — QuartzCore: Objective-C classes over a C core, in one framework
+
+**Accepted.** `Frameworks/QuartzCore` builds `QuartzCore.framework`. The classes programs name
+(`CALayer`, `CAAnimation`, `CATransaction` and the rest of `Docs/spec/QuartzCore.md`, "Census") are
+Objective-C and thin. Values, timing, interpolation, the layer model, the commit format, the render
+tree and the drawing are C11 with no system header, no clock and no global state, as ADR-400 did for
+the window server. One table of properties (`properties.def`) makes the accessors, key-value coding,
+the encoder, the decoder and the render node.
+
+*Why.* The numbers that must match a Mac (a curve at a time, a matrix, a pixel) can then be tested
+with exact values on any host, where there is no objc4, and fuzzed. The render half can run in
+another process, which has no use for the program's objects.
+
+*Alternatives.* C++ for the core: the tree has no C++ of ours, every
+host suite and gate is built for C, and nothing here needs what C++ adds. All in Objective-C: nothing
+could be tested before the runtime runs, and the render server would carry a second object model.
+
+### ADR-961 — QuartzCore: a commit is bytes for a render server, drawn in the program at first
+
+**Accepted.** macOS sends layers to a render server in the window server's process
+(`Docs/spec/windowserver.md`, claim 4). GRAPHYX does that. A commit is a message of our own fixed
+layout (ADR-07), decoded as untrusted bytes, applied whole or not at all; pictures go as IOSurface
+ports, never in the message. Until the window server can host it (phase 6 of the spec), the same
+render core runs in the program as a local context and draws into the window's surface.
+
+*Why a server.* Animations go on while a program is busy or stopped. The server draws layers
+straight into the display's buffer, so a window costs no copy of its own each frame. Layers of one
+process can be shown in another's window, which Chromium needs. A program cannot make the server
+draw more than its share, because the server sees the tree and not a finished picture.
+
+*Why in the program first.* It needs no change to the window server's protocol, which another work
+package owns and is still building, and drawing a tree in the program is needed for good for
+`renderInContext:` and `CARenderer`. The bytes are the same in both, so phase 6 moves the decoder
+and does not rewrite it.
+
+*Trade-off.* Until phase 6 a stopped program's animations stop with it. That differs from a Mac and
+the spec says so.
+
+### ADR-962 — QuartzCore: the software backend is the reference, behind a list of draw commands
+
+**Accepted.** The render side turns a tree into a flat list of commands (fill, image, rounded
+rectangle, border, gradient, path coverage, shadow, group). A backend only executes the list. The
+first backend is in software, because QEMU gives no GPU today, and stays as the reference: a GPU
+backend must give the same picture within a tolerance that its ADR states. Pixels and blending are
+those of `ws_composite.h`, to the bit.
+
+*Alternatives.* A renderer that walks the tree and draws as it goes: every later backend would
+repeat the walk, the culling and the animation, and they would drift apart.
+
+### ADR-963 — QuartzCore: the render side animates from time; the program stamps the begin
+
+**Accepted.** An animation crosses in the commit as data. Each frame's values are computed on the
+render side from the frame's time by the same C functions that give the program its
+`presentationLayer`. An animation whose begin time is 0 gets the time of its commit from the
+program. So both sides agree without messages, and the program times `animationDidStop:` and
+completion blocks with its own clock.
+
+*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
+the frame's, the render side will report the begin once and this ADR is replaced.
+
+### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
+
+**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
+Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
+place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
+`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+
+*Why.* The standards are public and describe the same mathematics. A probe result then changes a
+value and its test, not a design.
+
+### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+
+**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
+CoreGraphics' headers are being written by another work package. Until its first pull request is
+in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
+documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
+header is then removed in the same change.
+
+### ADR-966 — QuartzCore: which layer classes, and when
+
+**Accepted.** In the order of the spec's phases: `CALayer` first; then shape, gradient, text,
+scroll, transform, replicator and tiled layers; then remote layers with the render server; then
+emitter and Metal layers. `CAOpenGLLayer` exists as a class and draws nothing: Apple has deprecated
+OpenGL and GRAPHYX plans none. `CAMetalLayer` exists and gives no drawable until there is Metal.
+Core Image filters are kept as values and not drawn.
+
+*Why.* The order follows what AppKit, the Dock and the menu bar need first, and what each class
+needs from others (CoreText, the render server, a GPU).
+
+### ADR-967 — QuartzCore: frames are drawn only when something changes, for the next refresh
+
+**Accepted.** A context draws when its tree changed or an animation runs, for the time of the next
+refresh, and hands the frame over before the window server's pacer composes. `CADisplayLink` is a
+state machine in C without a clock, fed with the window server's PRESENTED times. The goals for each
+step at 60 and 120 Hz are in the spec's "Performance"; CI holds counts of work, and times are
+printed by benchmarks beside the goals.
+### ADR-890 — CoreGraphics is written new, and the prototype leaves the component
+
+**Accepted (2027-01-01).** `Frameworks/CoreGraphics` holds four files of the C prototype of the UI
+runtime (DESIGN.md 2). Their names look like Apple's and their interface is not: a program built
+for macOS cannot call them. CoreGraphics is written new, in C, from Apple's public documentation,
+public standards and our probes (`Docs/spec/CoreGraphics.md`, `Docs/design/COREGRAPHICS.md`).
+
+- PR 1 moves the four files to `Docs/design/archive/c-prototype/`, where the rest of that prototype
+  is, and points `Tests/apps/cf-string/run-host.sh`, `Tools/ci/check-quality.sh` and the seam of
+  `Tools/ci/check-arch.sh` at them there. Those gates measure the prototype and go on doing so.
+- The component becomes a framework that forge builds for `x86_64-graphyx` and `arm64-graphyx`,
+  as Foundation is. `check-arch.sh` compiles sources through the prototype's seam, which has no
+  CoreFoundation and no `<math.h>`; CoreGraphics's sources leave its list, and
+  `Tests/userland/CoreGraphics` reads the architecture of what forge built instead.
+- `Frameworks/CoreText/src/CTFont.c` includes the prototype's header. It keeps compiling against
+  the archived copy until the CoreText work replaces it.
+
+*Alternatives.* Growing the prototype into the real interface: every signature changes, so nothing
+of it would remain but the file names. Keeping both under one include path: two headers named
+`CoreGraphics.h`.
+
+### ADR-891 — CoreGraphics draws, SkyLight talks to the window server, ImageIO reads files
+
+**Accepted (2027-01-01).** macOS ships displays, windows and events under CoreGraphics's name
+beside Quartz 2D. Here Quartz 2D is CoreGraphics proper and needs CoreFoundation and libSystem
+only. The window functions are a thin part of CoreGraphics (`src/window`) that calls SkyLight's
+client half; SkyLight never calls CoreGraphics. Image files are ImageIO's (ADR-904).
+
+*Why.* The window server must not load a rasteriser, a PDF reader and a font parser in order to
+move a window, and a program that only draws into memory must not need a window server. One
+direction of linking keeps both true.
+
+*Open.* `coregraphics/library:owner` and `link` (R300) say which library holds the window
+functions on macOS and how the two link. If CoreGraphics passes SkyLight's functions on, so do we,
+under the same names.
+
+### ADR-892 — Apple's names outside, plain names inside, Core Foundation objects
+
+**Accepted (2027-01-01).** Every public type of CoreGraphics that macOS documents as a Core
+Foundation type is a class registered with `_CFRuntimeRegisterClass`, so that `CFRetain`,
+`CFEqual`, collections and the Objective-C bridge treat it as on macOS. The base geometry types
+stay in `CoreFoundation/CFCGTypes.h` (ADR-328). Internal functions and types have plain names
+with the module first (`path_flatten`, `struct color_space`) and no prefix of the project
+(ADR-161).
+
+*Alternatives.* Objects with a reference count of our own: `CFRetain` on a `CGColorRef` is in
+every program.
+
+### ADR-893 — The engine is plain C and is proved on the host
+
+**Accepted (2027-01-01).** Everything under `Frameworks/CoreGraphics/src` except `api/` and
+`window/` is C11 with `<math.h>` and no other header, as SkyLight's logic is (ADR-400). It is
+built, run under sanitizers, fuzzed and benchmarked on any host. `api/` alone uses CoreFoundation.
+A stand-in for the Core Foundation runtime, kept with the tests, lets the public interface run on
+the host as well; what it cannot run is tested on GRAPHYX.
+
+*Alternatives.* (a) Building the adopted CoreFoundation for the Linux host: it needs ICU,
+libdispatch and a blocks runtime there, and a second build of it to keep alive. Right if several
+frameworks need it; the coordinating session decides. (b) Testing only on GRAPHYX: a boot for
+each run, no sanitizers, no fuzzing, and CI time that the project does not have.
+
+*Risk.* The stand-in differs from the real runtime. The boot program repeats the object tests
+against the real one.
+
+### ADR-894 — The rasteriser adds exact areas, in integers, a band at a time
+
+**Accepted (2027-01-01).** Coverage is the signed area that a path's edges leave in each pixel,
+accumulated in fixed point and summed along the row (the method of FreeType's smooth rasteriser
+and of Blend2D), in bands of 16 rows, with a bit for each group of cells that was touched.
+
+Options. (a) Sample points, 4 by 4 or 8 by 8 for each pixel. Rejected: 17 or 65 levels of
+coverage, where a rectangle at a fractional position has an exact answer. (b) Sub-scanlines with
+exact horizontal coverage. Rejected: exact one way only, and more work for each row. (c) Exact
+area. Chosen: exact for every shape whose edges do not overlap within a pixel, fastest of the
+three, and the running sum is one SIMD instruction for each four cells. (d) A polygon clipper that
+forms the true union first. Rejected as the general path: many times the cost for a difference
+in single pixels at self-intersections.
+
+*Assumes.* That macOS does not resolve two edges in one pixel exactly. `coregraphics/fill:overlap`
+(R306) measures it. If it does, cells touched by more than two edges take their coverage from
+the winding at 16 by 16 points; the bands, spans and everything after them stay.
+
+*Integers.* Coordinates have 8 fractional bits, as one constant, which `fill:sweep-fine` may
+change. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
+machines unless every compiler option is held.
+
+### ADR-895 — Blending is premultiplied, in the context's encoding, and SIMD equals scalar
+
+**Accepted (2027-01-01).** Pixels are premultiplied while they are worked on. Values are blended
+as the context's colour space encodes them, not as linear light. 8-bit contexts are blended in 8
+bits in their own byte order; deeper ones and the non-separable modes in 32-bit float.
+
+Each kernel's scalar form is its definition. The NEON, SSE2 and AVX2 forms must give the same
+bytes for every input, and a test proves it. A faster form that rounds differently is a bug.
+
+*Why.* Two results for one drawing, by machine or by how a span was cut into SIMD and leftover
+pixels, would make every pixel test depend on the width of a rectangle.
+
+*Open.* The rounding of the 8-bit products and the blending space are ours until R308 runs.
+
+### ADR-896 — A clip is rows of runs
+
+**Accepted (2027-01-01).** A clip is a box, and beyond that a list of rows of `(length, coverage)`
+runs, with equal rows stored once. It is immutable and counted, so a saved state shares it.
+
+*Alternatives.* A byte for each pixel of the box: 16 MB for a rounded clip of a 4K window, read
+in full by every fill. A list of rectangles: no anti-aliased edge. The path itself, clipped
+geometrically against each shape drawn: exact, and far too slow for a clip that every view sets.
+
+### ADR-897 — A stroke is an outline, one side after the other
+
+**Accepted (2027-01-01).** The stroker flattens in user space and emits for each subpath one
+closed outline, left side forwards and right side backwards, with joins and caps between, into a
+sink that either rasterises it or records it as a path.
+
+*Why.* A quadrilateral for each segment with a patch for each join overlaps itself along every
+curve, and with summed coverage (ADR-894) each overlap shows as a darker pixel. One outline
+overlaps itself only on the inner side of sharp corners.
+
+### ADR-898 — Colour is converted by our own engine, from published numbers
+
+**Accepted (2027-01-01).** `src/color` converts between colour spaces through CIE XYZ at D50 as
+ICC.1:2010 defines it. The numbers of each named space come from its standard (IEC 61966-2-1,
+SMPTE EG 432-1, ITU-R BT.709, BT.2020, BT.2100, Adobe RGB (1998), ISO 22028-2). No Apple profile
+is shipped or read. `CGColorSpaceCopyICCData` returns a profile that we write from those numbers.
+The module uses none of CoreGraphics's objects, so it can become `ColorSync.framework` when a
+program links that.
+
+*Trade-off.* A profile of ours is not Apple's byte for byte, and a program that compares profile
+bytes sees it. Converted values are compared with macOS by probe (R304); 8-bit results may differ
+by one where the two engines round tables differently, and the spec will say where.
+
+*Not decided.* Calibrated CMYK needs characterisation data under an open licence; until phase 6
+device CMYK converts by the formulas of ISO 32000-1, 10.3.
+
+### ADR-899 — The same bytes on every machine
+
+**Accepted (2027-01-01).** For one input CoreGraphics stores the same bytes on arm64 and x86_64.
+The rasteriser works in integers. Floating-point code is compiled with contraction off
+(`-ffp-contract=off`), uses no fast-math option, and calls no library function whose last bit
+differs between the two libm builds in a place that reaches a pixel: transfer functions reach
+pixels through tables that are made of correctly rounded values.
+
+*Why.* A test recorded on one architecture is valid on the other, and a picture drawn by a
+program is the same on every GRAPHYX machine.
+
+### ADR-900 — All headers first, and a function is exported when it works
+
+**Accepted (2027-01-01).** PR 1 installs the public headers of the whole of Quartz 2D, written
+from the documentation (ADR-310), so that CoreText, QuartzCore and AppKit compile against the
+final types from the start. The library exports a function only from the phase that implements
+and tests it; `Docs/spec/CoreGraphics-exports.md` lists each name with its phase, and
+`Tests/userland/CoreGraphics` fails when the exports and the list differ.
+
+*Alternatives.* Stubs that return nothing: a program would link and then draw nothing, which is
+the failure DESIGN.md 1 names. Headers that grow with the phases: each phase would change what
+three other branches compile against.
+
+### ADR-901 — Bytes from outside are parsed with limits and fuzzed
+
+**Accepted (2027-01-01).** ICC profiles, fonts, PDF files and image files come from anywhere. Each
+parser reads through a cursor that checks every length, computes every size with overflow-checked
+arithmetic (`src/base`), has written limits (dimensions, nesting depth, object count, expanded
+size), and fails the whole object on the first violation. Each has a fuzzer in its host suite
+that runs in CI, and a corpus under `Tests/fixtures/coregraphics`. Geometry is outside input too:
+NaN, infinity and huge coordinates have defined results, and the path and rasteriser fuzzers
+check them. A parser is not exported before its fuzzer exists.
+
+### ADR-902 — Speed is measured against macOS on the same Mac, and guarded in CI
+
+**Accepted (2027-01-01).** `coregraphics/speed` (R318) times macOS's renderer on fixed scenes and
+prints a checksum of each picture. `Tests/host/coregraphics_bench` draws the same scenes with the
+engine; it builds on macOS, so both run on the owner's Mac, one after the other. That comparison
+is the claim "as fast as Apple's", scene by scene, and nothing else is. In CI the bench runs on
+Linux and is compared with the last accepted commit (`Tools/ci/bench-compare.sh`).
+
+Rules that follow: no allocation while spans are drawn; special loops only for cases a benchmark
+shows; several cores only above a size that a benchmark sets.
+
+### ADR-903 — One font parser below CoreGraphics and CoreText; CoreGraphics draws the glyph
+
+**Proposed (2027-01-01); agreed in outline with the CoreText work, accepted when both sides have
+the headers.** Font data is parsed once, by a C library below both frameworks
+(`PrivateFrameworks/FontServices`, `libFontParser`, built by the CoreText work): bytes in, plain
+structs out, outlines through callbacks, no Core Foundation and no CoreGraphics types.
+
+- CoreGraphics owns the `CGFont` object and every public `CGFont` function, on that parser; the
+  context's text state; the glyph drawing functions; rasterising outlines; the glyph cache;
+  anti-aliasing and subpixel positions; fonts in PDF output.
+- CoreText owns the parser, glyph lookup, shaping, layout, its own objects and the shipped fonts.
+  It draws only through public CoreGraphics functions.
+- A `CGFont` wraps one parser face. `CoreGraphics/private/CGFontPrivate.h` has two functions:
+  make a `CGFont` from a face, and get the face of a `CGFont`.
+
+*Conditions on the parser.* The same results on arm64 and x86_64 (ADR-899); outlines as doubles
+in font units with no allocation for each glyph; limits and a fuzzer (ADR-901).
+
+*Why.* CoreGraphics cannot link CoreText, and two parsers of untrusted font data would be two
+places to get it wrong. An earlier draft put the parser inside CoreGraphics; a library of its
+own lets CoreText use it without CoreGraphics's objects.
+
+### ADR-904 — ImageIO is a framework of its own, built with CoreGraphics's work
+
+**Proposed (2027-01-01); accepted when the coordinating session confirms who builds it.**
+`Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
+phase 6 of the CoreGraphics work. CoreGraphics's `CGImageCreateWithPNGDataProvider` and
+`CGImageCreateWithJPEGDataProvider` reach it by an upward link (as ADR-327). Whether a codec is
+written here or adopted under a permissive licence is decided, with a VENDORS entry, in that
+phase.
+
+### ADR-905 — QuartzCore gets display lists through a private header
+
+**Proposed (2027-01-01); accepted when the QuartzCore work agrees.** A display list is a context
+kind that records drawing calls with their state, and can be replayed into any other context.
+QuartzCore uses it to keep a layer's contents without pixels. The interface is a private header
+of CoreGraphics, agreed before phase 9.
+### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
+
+**Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.
+CoreGraphics' conditions are in `Docs/spec/CoreText.md`, "Boundaries": the same result bytes on
+arm64 and x86_64, doubles in font units, no allocation per glyph, and the list of what `CGFont` needs.
+
+*Context.* `CGFont` needs tables, metrics, advances and outlines. CoreText needs the same and more.
+CoreGraphics is below CoreText and may not reach into it (DESIGN 3.1). Two parsers of the same
+untrusted bytes would be two places to be wrong.
+
+*Decision.* One C library, `libFontParser`, reads font files. It knows no CF type and no CG type:
+bytes in, plain structures out, outlines through a sink of callbacks. Its proposed home is
+`PrivateFrameworks/FontServices`. Its install path on macOS is asked by probe R330; until that
+answers, ours is a private path that no program names. A face is immutable, reference counted, safe
+on any thread, and has a 64-bit identity for cache keys. The CoreText work owns the library.
+
+*Alternatives.* The parser inside CoreGraphics: then shaping tables and the registry's scan live in
+the drawing library. The parser inside CoreText with CoreGraphics calling up: against the layering.
+
+### ADR-931 — Where CoreText ends and CoreGraphics begins
+
+**Accepted (2027-01-01)** by the CoreGraphics work. The two SPI calls are
+`CGFontCreateWithParserFace` and `CGFontGetParserFace` in its `CGFontPrivate.h`.
+
+*Decision.* CoreGraphics owns `CGFont`, `CGPath`, the text state of a context, the glyph drawing
+calls, rasterising, the cache of rasterised glyphs and pixel quantisation. CoreText owns glyph
+lookup policy, shaping, layout, every `CT` object, the registry, the cascade and colour glyph
+composition. A `CGFont` wraps one parser face; CoreGraphics offers two SPI calls, face to `CGFont`
+and back, so `CTFontCopyGraphicsFont` and `CTFontCreateWithGraphicsFont` never parse twice.
+CoreText draws only through public CoreGraphics calls and passes fractional positions.
+
+*Why.* It is the split that Apple's public headers show: `CGFont` has metrics and tables but no
+layout; CoreText has layout and takes a `CGContext`.
+
+*Open.* Whether macOS draws colour glyphs from `CGContextShowGlyphsAtPositions` is not measured.
+
+### ADR-932 — A font file is hostile input: one bounded reader, a table of limits, fuzzing
+
+**Proposed (2027-01-01).**
+
+*Decision.* Every byte of a font is read through one reader that checks the range first. Offsets and
+counts are computed in 64 bits with overflow checks. Nothing is allocated by a size the file
+chooses unless a limit from one table in the source caps it; each limit has a test at it and one
+above it. Recursion that a file can deepen carries a depth, and work is bounded as well as memory.
+A table that fails is absent; a face without sound `head`, `hhea`, `maxp`, `cmap` and `hmtx` is
+refused. Each entry has a fuzz target under ASan and UBSan, run as ADR-539 says: 24 hours without a
+finding before the merge, 60 seconds on each push, every night. The vendored shaper is fuzzed
+through our entry under the same rule. The limits are in `Docs/spec/CoreText.md`.
+
+*Trade-off.* A font that a Mac opens and that exceeds a limit is refused here. Limits move only
+with a font that shows the need.
+
+### ADR-933 — Shaping is HarfBuzz, vendored, behind our own interface
+
+**Proposed (2027-01-01).**
+
+*Context.* Shaping needs an engine for `GSUB` and `GPOS`, rules for each complex script, and an AAT
+engine for `morx` and `kerx`. The choice is to write them or to take HarfBuzz.
+
+*Licence.* HarfBuzz 12.3.0's `COPYING` says it is under the "Old MIT" licence: use, copy, modify
+and distribute "without written agreement and without license or royalty fees", provided the
+copyright notice and two disclaimer paragraphs stay in all copies. No copyleft term. `src/ms-use`
+is MIT. The Unicode data is under the Unicode licence. No file under `src` names the GPL or LGPL.
+The rule (no GPL or LGPL; permissive code with an ADR, a VENDORS entry and its licence) is met. The
+SPDX id for the policy file is fixed in the pull request that vendors the tree.
+
+*Measured* (clang 18, x86-64 Linux, Xeon 2.1 GHz, one thread). 168 207 lines of C++. One
+translation unit builds in 34 s. 1 160 472 bytes of code at `-O2` with everything; 585 156 bytes at
+`-Os` without what we do not use. It needs libc, libm and pthread mutexes only: no C++ runtime
+library. Latin with kerning and ligatures: 92 ns a glyph. Arabic: 734 ns a glyph. Urdu Nastaliq:
+837 ns a glyph. A shaper of ours has no numbers; it does not exist.
+
+*Decision.* Vendor HarfBuzz at a pinned tag, build it without exceptions and RTTI with hidden
+symbols, and link it statically into CoreText, so no `hb_` name is exported. It reads no file: our
+parser hands it table bytes, and our font functions answer glyph and advance questions. Layout
+calls one interface of ours, which can be given another engine later without touching layout.
+
+*Why.* A shaper that is wrong for one script makes that language unreadable, and only years of real
+fonts find the errors. HarfBuzz has had them. Our time goes where nobody else's code fits:
+CoreText's objects, matching, the cascade and parity with the probes.
+
+*Trade-off.* Results are HarfBuzz's where macOS differs. A difference a probe shows is corrected in
+what we pass in or in our layer; a patch to the vendored tree goes through `Manifests/` and needs a
+probe result. 0.6 to 1.2 MB of code. C++ in a C framework.
+
+### ADR-934 — No hinting: instructions are never run and advances scale linearly
+
+**Proposed (2027-01-01).**
+
+*Decision.* TrueType instructions (`fpgm`, `prep`, `cvt `, glyph programs) are never executed and
+CFF hints are dropped. An outline is the font's points scaled by size over units per em. Advances
+are not rounded. Device tables (`hdmx`, `LTSH`, `VDMX`, `gasp`) are not read.
+
+*Why.* We take macOS to do the same (not measured, see below), and it removes an interpreter of
+untrusted programs from every process that shows text.
+
+*Riskiest assumption first.* That macOS 26.5 does the same for every outline font. Probe R332 draws
+the test font at quarter-pixel offsets and prints paths at fractional sizes; R331 prints advances
+at fractional sizes. If they show grid fitting, this ADR is replaced before phase 1 draws anything.
+
+### ADR-935 — Unicode data: ICU for text structure, HarfBuzz's own tables for shaping
+
+**Proposed (2027-01-01).**
+
+*Decision.* Bidi levels (`ubidi`), line, word and cluster breaks (`ubrk`), script codes and locale
+matching come from libicucore (ADR-197). Inside the shaper, HarfBuzz uses its built-in Unicode
+tables. Both are at Unicode 17 today; the vendoring check compares the two versions and fails when
+they differ.
+
+*Why.* HarfBuzz's script rules are tested against its own tables. CoreFoundation already uses ICU
+for the same strings, so breaks agree between `CFString` and CoreText.
+
+### ADR-936 — The fonts we ship are openly licensed, and their metrics are their own
+
+**Proposed (2027-01-01).** Applies ADR-16.
+
+*Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
+VENDORS entry and its licence file, unmodified. Candidates: Inter for the system font, Liberation
+for the Helvetica, Times and Courier names, a monospace and a serif to be chosen, STIX Two for
+mathematics, Noto for every other script, Noto Color Emoji in its `COLR` build, and Unicode's Last
+Resort Font. The set is fixed in phase 4 with a measured table. No Apple font is shipped, fetched
+or read, and no metric of an Apple font is copied into ours.
+
+*What it means.* For text in our fonts, line breaks, truncation and pixels differ from a Mac. For
+text in a font the program or document supplies, the bytes are the same and results must match.
+Parity is claimed and tested for the second case only. `Docs/spec/CoreText.md` says so in plain words.
+
+### ADR-937 — A font reached by an Apple name answers to that name
+
+**Proposed (2027-01-01).**
+
+*Decision.* A property list maps the PostScript, family and display names that programs ask for to
+faces of ours. A font found through it reports the asked name from the name calls and descriptor
+attributes. The font's file, its tables and its URL are reported as they are.
+
+*Why.* Programs store PostScript names in documents and compare them. A document saved here must
+open on a Mac with the font its author chose.
+
+*Trade-off.* A program sees "Helvetica" and gets other outlines. This is what the map is for, and
+the file's own name table stays readable. A font of that real name installed by the user wins.
+
+### ADR-938 — Layout is a pipeline over parallel arrays; no allocation for a glyph
+
+**Proposed (2027-01-01).**
+
+*Decision.* A typesetter cuts the string by attributes, paragraphs, bidi levels, scripts and
+fallback fonts, shapes each run once, and keeps glyph ids, advances, positions and string indices
+in parallel arrays inside one arena. A `CTRun` is a window into the arrays, and a `CTLine` an
+array of runs in visual order. All objects are immutable. Each rule that documentation leaves open
+(line metrics, caret offsets, hit testing, justification, frame origins) is one function, so a
+probe result replaces one function.
+
+*Why.* The `...Ptr` calls of `CTRun` promise direct pointers, and per-glyph objects are where text
+layout loses its speed.
+
+### ADR-939 — Lines break at ICU's opportunities and reshape only where the shaper says it must
+
+**Proposed (2027-01-01).**
+
+*Decision.* Break opportunities are ICU's (Unicode annex 14). Widths come from the glyphs shaped
+for the whole paragraph. When a break falls inside a shaped run, the two sides are reshaped only
+if the glyph at the break carries the shaper's unsafe-to-break flag.
+
+*Why.* Shaping each candidate line again is the simple design and the slow one.
+
+*Open.* What `CTTypesetterSuggestLineBreak` counts (trailing spaces, newlines, nothing fits) is
+asked by R334.
+
+### ADR-940 — The system's fonts are indexed by a daemon; a process maps the index
+
+**Proposed (2027-01-01).**
+
+*Decision.* `fontd` scans the font directories, checks each file with the parser in its own
+process, and publishes one read-only index: names, traits, coverage summary, path and scope of each
+face. Processes map it. Session and user registrations go to the daemon; process registrations
+stay in the library. The registered-fonts notification follows what R338 measures.
+
+*Why.* Starting a program must not parse hundreds of fonts, and a bad font file should fail in one
+small process.
+
+*Trade-off.* A daemon to write and a message protocol to keep. Until it exists (phase 4), a process
+knows only the fonts it opens by data or URL.
+
+### ADR-941 — Fallback is a data table by script and language
+
+**Proposed (2027-01-01).**
+
+*Decision.* The cascade is a property list of ours: for each generic class, script and language, an
+ordered list of families, ending in a last-resort font. `CTFontCopyDefaultCascadeListForLanguages`
+and fallback during layout read the same table. Han is ordered by the language list. A descriptor's
+`kCTFontCascadeListAttribute` goes first.
+
+*Why.* Which font shows a character is policy that changes with the fonts installed, not code.
+
+*Open.* Apple's choices by script are asked by R337, as names only.
+
+### ADR-942 — Caches have a size, a key and a benchmark row
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText keeps: a lazy character-to-glyph table per face, advance deltas per variable
+instance, shape plans, a shaping cache for short words bounded in bytes, a fallback cache, and the
+mapped registry index. Rasterised glyphs are CoreGraphics'. Each cache is named in
+`Docs/spec/CoreText.md` with its key, and each benchmark row there gets a floor in the bench gate
+once measured. Our layer over the shaper may cost at most 10 % of a direct call.
+
+*Why.* "Fast" is a number in the tree, or it is a wish.
+
+*Open.* Apple's own speed is asked by R339; no claim against it before that.
+
+### ADR-943 — Colour glyphs: `COLR`, `CPAL` and `sbix`, composed in CoreText
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText draws `COLR` version 0 and 1 glyphs as fills through CoreGraphics with `CPAL`
+colours, and `sbix` strikes as PNG images through `CGImage`. The paint graph of version 1 is
+walked with a depth limit and a visited set. `SVG `, `CBDT` and `EBDT` are not drawn.
+
+*Why.* These are the formats named in the goal, and the emoji font we can ship has a `COLR` build.
+
+*Open.* Which formats macOS 26.5 draws is not measured.
+
+### ADR-944 — CoreText's headers are written from documentation; the placeholder goes
+
+**Proposed (2027-01-01).** Extends ADR-310 to CoreText.
+
+*Decision.* One header per type, named as Apple's (`CTFont.h`, `CTLine.h`, and so on) under the
+umbrella `CoreText.h`, written by us from the public documentation: names, types and constant
+values match, no SDK text is copied. A constant whose value is not certain stays out until a probe
+(R330 prints the exported string constants) or documentation gives it. The 5x7 bitmap face in
+`Frameworks/CoreText/src/CTFont.c` and its header are removed in phase 1b.
+
+### ADR-945 — One test font, built from a definition, for the Mac and for us
+
+**Proposed (2027-01-01).**
+
+*Decision.* `Tests/probes/coretext/testfont.h` builds a small TrueType font in memory from a
+written definition: its glyphs, advances, outlines, kerning and one ligature are in the header.
+The probes give these bytes to macOS; the host suites and the boot test give the same bytes to our
+code. Expected values come from the definition, the standards and the Mac's answers.
+
+*Why.* It makes "the same result as macOS" exact without touching a font of Apple's, and it keeps
+expected values from being copies of our own output.
+
+*Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
+licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.

@@ -1077,3 +1077,341 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
+- Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/classes`
+- Asks: `image` (the path AppKit's classes are loaded from, with its version letter), `owner`
+  (the image of 31 classes that AppKit's headers declare and another library may define),
+  `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
+  superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
+  process that uses AppKit). Names from the runtime's public functions only.
+- State: open
+
+### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/metrics`
+- Asks: for each control size, `control` (intrinsic and fitting size, alignment rectangle
+  insets, baselines of 11 button styles, checkbox, radio, label, text, secure, search and combo
+  fields, date picker, colour well, level indicator, stepper, switch, sliders, pop-up and
+  pull-down buttons, a segmented control, progress indicators), `fit`, `cell` (drawing, title
+  and image rectangles), `font` (point size and line metrics of the fonts the system chooses;
+  no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
+- State: open
+
+### R372 appkit/colors: the system colours as numbers, for each appearance
+- Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/colors`
+- Asks: `setting` (which accent is chosen on the Mac that ran it), `system` (sRGB components of
+  57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
+  high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
+  pressed, disabled and rollover forms).
+- State: open
+
+### R373 appkit/frames: window frames, title bar buttons, levels and screens
+- Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/frames`
+- Asks: `frame` (what eight style masks add on each side of the content, and the least width
+  for a title), `window` (frame, layout rectangle, content view, least sizes, shadow, whether it
+  can be key or main, level), `button` (the standard buttons' rectangles in the window),
+  `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
+  safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
+- State: open
+### R350 quartzcore/census: what QuartzCore exports, and which classes it has
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
+  list of the framework's stub, and the class table.
+- Spec: `Docs/spec/QuartzCore.md`, "Census" (marked not measured).
+- Probe: `Tests/probes/quartzcore/census`.
+- Asks: `link` and `link-count` (the libraries it links); `export` and `export-count` (every
+  exported name); `class` and `class-count` (the classes its image registers, with
+  superclasses); `public-class` (image and instance size of each documented class);
+  `constant` (the text of every public string constant).
+- State: open.
+
+### R351 quartzcore/values: defaults, transform bits, key paths and hit testing
+- Needed by: S24 Core Animation, phase 1: the expected values of the host suites
+  `quartzcore_transform` and `quartzcore_model`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 11, 18, 20, 22, 23 and 27 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/values` (opens no window).
+- Asks: `default` (every property of a new layer, of each animation class and of a
+  transaction); `timing-function` (control points of the five named functions);
+  `transform` (each entry of what the `CATransform3D` functions give, as hexadecimal
+  doubles); `key-path` and `key-path-transform` (reading and setting fields of points,
+  sizes, rectangles and transforms); `frame`; `hit-test`.
+- State: open.
+
+### R352 quartzcore/animation: implicit actions
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Actions and implicit
+  animation").
+- Spec: `Docs/spec/QuartzCore.md`, claims 4, 30 and 31 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation` (opens one small window of its own).
+- Asks: `implicit` (the action for each key, in a window and outside, its class, key path,
+  values, fill mode and timing function; the search order with a delegate, `actions` and
+  `style`); `keys` (the order of `animationKeys`, and whether an added animation can be
+  changed); `default-duration`.
+- State: open.
+
+### R353 quartzcore/animation: time, and the curve of a timing function
+- Needed by: S24 Core Animation, phase 1: the expected values of `quartzcore_timing`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 5, 8 and 13 (`pending-probe`); ADR-963.
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `timing` (a ramp from 0 to 1 read at 18 times for each fill mode, for repeats,
+  autoreverse, `timeOffset`, speeds 2, 0.5, 0 and -1, groups, additive and cumulative);
+  `timing-function-values` (17 inputs for each named function and seven others);
+  `basic` (the seven ways to give from, to and by); `begin-time`.
+- State: open.
+
+### R354 quartzcore/animation: how each type of value is mixed
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`; ADR-964 for transforms.
+- Spec: `Docs/spec/QuartzCore.md`, claims 35, 38 and 39 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `interpolate` (colors of different alpha and color space, transforms a quarter, half,
+  three quarters and a full turn apart, with scale, mirror, shear and perspective, rectangles,
+  points, paths, `contents`, booleans, strings, a key of the program's own); `keyframe`
+  (each calculation mode for numbers, points and a path, with key times, segment timing
+  functions, tension, continuity and bias, rotation modes, and the value functions).
+- State: open.
+
+### R355 quartzcore/animation: springs
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`.
+- Spec: `Docs/spec/QuartzCore.md`, claim 36 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `spring` (`settlingDuration` for 14 sets of mass, stiffness, damping and velocity;
+  the curve of each at 33 times; whether a duration cuts or stretches the curve; what a
+  perceptual duration and a bounce give as mass, stiffness and damping).
+- State: open.
+
+### R356 quartzcore/animation: presentation layers, delegates and completion blocks
+- Needed by: S24 Core Animation, phases 1 and 2 (`Docs/spec/QuartzCore.md`, "The three
+  trees", "Transactions").
+- Spec: `Docs/spec/QuartzCore.md`, claims 25, 32, 44 and 45 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `presentation` (for a layer in no window, before and after a commit; the same
+  object twice or not); `delegate` (thread and time of did-start and did-stop, and
+  `finished` for a removed animation); `completion` (nested transactions, an animation
+  removed early, a block set twice, a commit from a second thread); `transaction-values`
+  (what a nested transaction reads, and what is left after a commit).
+- State: open.
+
+### R357 quartzcore/speed: the program's side of Core Animation on a Mac
+- Needed by: S24 Core Animation, the goals of `Docs/spec/QuartzCore.md`, "Performance".
+- Spec: `Docs/spec/QuartzCore.md`, "Performance" (marked not measured).
+- Probe: `Tests/probes/quartzcore/speed` (opens one small window of its own).
+- Asks: `speed` lines, least, median, 95th percentile and worst of 30 runs over 1,000
+  layers: making a layer, setting a property with and without an implicit animation,
+  reading one, adding an animation, a presentation layer, a hit test, and whole commits.
+- State: open.
+### R300 coregraphics/library: what CoreGraphics links and exports, which headers it has and which image owns a function
+- Needed by: CoreGraphics, all phases; the export list (`Docs/spec/CoreGraphics-exports.md`) and ADR-891.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/library`
+- Asks: `library`, `link`, `dependency` (install name, versions, linked libraries and what they
+  re-export); `owner` (the image of sixteen public functions, among them displays, windows,
+  events and the two image file functions); `sdk`, `header`, `type-home` (which header defines
+  the base types); `export`, `export-count`, `export-total`, `private-family`, `swift-count`,
+  `not-in-stub`, `stub-only`. It needs the command line tools for the SDK.
+- State: open
+
+### R301 coregraphics/types: layouts, enum values, constants and how the objects behave as Core Foundation types
+- Needed by: CoreGraphics, phase 1, before the headers merge (ADR-310).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/types`
+- Asks: `layout`, `enum`, `constant`, `type-id`, `description`, `equal-hash`, `retain`, `null`.
+- State: open
+
+### R302 coregraphics/geometry: what every rectangle and transform function answers, also for NaN, infinity and null
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/geometry`
+- Asks: `make`; `rect-get`, `rect-standardize`, `rect-is`, `rect-integral`, `rect-inset`,
+  `rect-offset`, `rect-union`, `rect-intersection`, `rect-intersects`, `rect-contains-rect`,
+  `rect-equal`, `rect-contains-point`, `rect-divide`; `point-equal`, `size-equal`;
+  `dictionary`; `transform-make`, `transform-op`, `transform-invert`, `transform-is`,
+  `transform-apply`, `transform-decompose`.
+- State: open
+
+### R303 coregraphics/path: the elements that every path function makes, boxes, hit tests and copies
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/path`
+- Asks: `build`, `arc`, `transform`, `box`, `is-rect`, `contains`, `equal`, `copy`, `dash`,
+  `stroke`, `flatten`, `nan`, `current`.
+- State: open
+
+### R304 coregraphics/color: colour spaces, converted values and what an 8-bit context stores for a colour
+- Needed by: CoreGraphics, phase 1 and phase 6 (ADR-898).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/color`
+- Asks: `space-made`, `space`, `space-flags`, `space-icc` (a length, never the bytes); `color`;
+  `match`; `ramp`; `draw8`; `intent`.
+- State: open
+
+### R305 coregraphics/bitmap: which pixel formats a bitmap context accepts and how it lays them out
+- Needed by: CoreGraphics, phase 1 and phase 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/bitmap`
+- Asks: `format`, `format-count`, `row`, `row-given`, `size`, `initial`, `getters`, `defaults`,
+  `image`, `orientation`, `with-data`, `pixel-formats`.
+- State: open
+
+### R306 coregraphics/fill: the coverage of filled shapes, pixel by pixel
+- Needed by: CoreGraphics, phase 1 (ADR-894).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/fill`
+- Asks: `sweep-x`, `sweep-y`, `sweep-fine`, `sweep-width`, `diagonal`, `overlap`, `rule`,
+  `aliased`, `circle`, `tiny`, `alpha`, `quantize`, `clear`, `ctm`, `mode`.
+- State: open
+
+### R307 coregraphics/stroke: the pixels of strokes: caps, joins, dashes, thin lines and degenerate subpaths
+- Needed by: CoreGraphics, phase 1 (ADR-897).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/stroke`
+- Asks: `line`, `cap`, `join`, `closed`, `degenerate`, `dash`, `scale`, `curve`, `rect`,
+  `segments`, `replace`, `alpha`.
+- State: open
+
+### R308 coregraphics/blend: the arithmetic of source-over and of every blend mode
+- Needed by: CoreGraphics, phases 1 and 4 (ADR-895).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/blend`
+- Asks: `over-gray`, `over-rgba`, `over-table`, `mode`, `mode-gray`, `space`, `deep`,
+  `global-alpha`, `cover-alpha`, `copy-clear`.
+- State: open
+
+### R309 coregraphics/clip: the edges of clips, how clips combine, and clip masks
+- Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/clip`
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
+- State: open
+
+### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/gstate`
+- Asks: `ctm`, `save`, `path`, `no-point`, `fill-empty`, `colors`, `alpha`, `flush`, `type`.
+- State: open
+
+### R311 coregraphics/image: which images can be made and the pixels that drawing them stores
+- Needed by: CoreGraphics, phases 1 and 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/image`
+- Asks: `create`, `create-count`, `provider-short`, `draw-exact`, `decode`, `mask`, `crop`, `copy`,
+  `scale-up`, `scale-down`, `subpixel`, `edge`, `rotate`, `alpha`, `tiled`, `colorspace`,
+  `from-context`, `getters`.
+- State: open
+
+### R312 coregraphics/data: when data providers and consumers call their callbacks
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/data`
+- Asks: `sequential`, `direct`, `with-data`, `cfdata`, `file`, `info`, `consumer`, `typeid`.
+- State: open
+
+### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
+- Needed by: CoreGraphics, the benchmark comparison (ADR-902).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/speed`
+- Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
+  an idle machine on mains power; the times differ from run to run.
+- State: open
+
+The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
+in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
+Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline
+coretext/line coretext/typesetter coretext/frame coretext/descriptor coretext/cascade
+coretext/manager coretext/speed`.
+
+### R330 coretext/library: what CoreText exports, loads and which class a `CTFont` has
+- Needed by: CoreText phase 1, AppKit (`NSFont`), ADR-930.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/library`
+- Asks: `version`, `type`, `class` (the Objective-C class and CF type of one object of each kind), `image`
+  (the font and text libraries that are loaded), `export` (every documented name, and the image that
+  has it), `constant` (values of the exported constants).
+- State: open
+
+### R331 coretext/font: the numbers, names and traits `CTFont` gives for a font whose tables are known
+- Needed by: CoreText phase 1 and ADR-934.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/font`
+- Asks: `metrics`, `bounding-box`, `matrix`, `name`, `name-key`, `traits` (weight and width classes to
+  trait values), `glyphs-for-characters`, `advance`, `bounding-rect`, `optical-bounds`,
+  `vertical-translation`, `ligature-carets`, `tables`, `character-set`, `features`,
+  `variation-axes`, `descriptor-from-data` (bytes that are no font), and copies of a font.
+- State: open
+
+### R332 coretext/outline: the shape of a glyph's path, and whether anything is fitted to the pixel grid
+- Needed by: CoreText phase 1 and ADR-934, CoreGraphics' glyph drawing.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/outline`
+- Asks: `path`, `path-bounds`, `element` (every path element of our own font's glyphs at three sizes),
+  `render` and `row` (one glyph drawn at quarter pixels with each text setting of the context).
+- State: open
+
+### R333 coretext/line: what `CTLine` measures, and how it maps positions to characters
+- Needed by: CoreText phase 2.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/line`
+- Asks: `line`, `line-run`, `bounds`, `image-bounds`, `offsets`, `hits`, `carets`, `flush`, `justified`,
+  `truncated`, each for 35 strings.
+- State: open
+
+### R334 coretext/typesetter: where lines break, what tabs do, and the order of bidirectional runs
+- Needed by: CoreText phase 3 and ADR-939.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/typesetter`
+- Asks: `whole`, `rest`, `break`, `break-offset`, `wrap`, `offsets`, `hits`.
+- State: open
+
+### R335 coretext/frame: where a frame puts its lines, for each paragraph setting and path
+- Needed by: CoreText phase 3.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/frame`
+- Asks: `frame`, `frame-line`, `style-value`, `suggest`, `delegate`, `attachment-line`, `vertical-line`.
+- State: open
+
+### R336 coretext/descriptor: how descriptors match, in which order, and what a missing font becomes
+- Needed by: CoreText phase 4 and ADR-937.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/descriptor`
+- Asks: `unmatched-attributes`, `attribute`, `localized`, `match-all`, `match-one`, `match-size`,
+  `descriptor-copy`, `create-with-descriptor`, `create-with-name`, `create-with-options`,
+  `font-copy-traits`, `font-copy-family`, `collection`, `collection-sorted`, `available-...`,
+  `system-name`, `ui-font`.
+- Note: registers nine fonts of ours in process scope only. Of Apple's fonts it prints names,
+  traits and paths.
+- State: open
+
+### R337 coretext/cascade: which font shows a character the chosen font lacks
+- Needed by: CoreText phase 4 and ADR-941.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/cascade`
+- Asks: `base`, `cascade-list`, `for-string`, `line-runs`, `for-string-language`, `line-language`,
+  `last-resort`.
+- Note: prints names of Apple's fonts only.
+- State: open
+
+### R338 coretext/manager: registration in process scope, its errors and its notification
+- Needed by: CoreText phase 4 and ADR-940.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/manager`
+- Asks: `constant`, `constant-string`, `supported`, `scope`, `descriptors-from-url`,
+  `descriptors-from-data`, `data-only`, `lists`, `register`, `unregister`, `lookup`, `held-font`,
+  `notification`, `register-graphics-font`, `register-urls`, `register-descriptors`,
+  `auto-activation`.
+- Note: process scope only; the Mac's own fonts and settings are not changed. Temporary files are
+  removed at the end.
+- State: open
+
+### R339 coretext/speed: how long the calls of our benchmark plan take on a Mac
+- Needed by: CoreText's benchmark floors, ADR-942.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/speed`
+- Asks: `speed` (one line a row of the plan, nanoseconds for one unit), `speed-frame`, `speed-breaks`.
+- Run: on a Mac that is otherwise idle; its rows under Rosetta settle nothing.
+- State: open
