@@ -1348,7 +1348,13 @@ CoreGraphics is designed and not
 written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
 phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
 have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
-`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890). The old-tree seeds
+`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890).
+CoreText is designed and not coded
+(`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
+the font registry and the fonts we ship are set out there with their phases; its ten Mac probes
+(`Tests/probes/coretext`, R330 to R339) have not run, so every claim about macOS in that spec is
+still `pending-probe`. What `Frameworks/CoreText` builds today is a 5x7 bitmap face, which phase 1b
+removes. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with

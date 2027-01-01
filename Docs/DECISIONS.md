@@ -11001,3 +11001,249 @@ phase.
 kind that records drawing calls with their state, and can be replayed into any other context.
 QuartzCore uses it to keep a layer's contents without pixels. The interface is a private header
 of CoreGraphics, agreed before phase 9.
+### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
+
+**Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.
+CoreGraphics' conditions are in `Docs/spec/CoreText.md`, "Boundaries": the same result bytes on
+arm64 and x86_64, doubles in font units, no allocation per glyph, and the list of what `CGFont` needs.
+
+*Context.* `CGFont` needs tables, metrics, advances and outlines. CoreText needs the same and more.
+CoreGraphics is below CoreText and may not reach into it (DESIGN 3.1). Two parsers of the same
+untrusted bytes would be two places to be wrong.
+
+*Decision.* One C library, `libFontParser`, reads font files. It knows no CF type and no CG type:
+bytes in, plain structures out, outlines through a sink of callbacks. Its proposed home is
+`PrivateFrameworks/FontServices`. Its install path on macOS is asked by probe R330; until that
+answers, ours is a private path that no program names. A face is immutable, reference counted, safe
+on any thread, and has a 64-bit identity for cache keys. The CoreText work owns the library.
+
+*Alternatives.* The parser inside CoreGraphics: then shaping tables and the registry's scan live in
+the drawing library. The parser inside CoreText with CoreGraphics calling up: against the layering.
+
+### ADR-931 — Where CoreText ends and CoreGraphics begins
+
+**Accepted (2027-01-01)** by the CoreGraphics work. The two SPI calls are
+`CGFontCreateWithParserFace` and `CGFontGetParserFace` in its `CGFontPrivate.h`.
+
+*Decision.* CoreGraphics owns `CGFont`, `CGPath`, the text state of a context, the glyph drawing
+calls, rasterising, the cache of rasterised glyphs and pixel quantisation. CoreText owns glyph
+lookup policy, shaping, layout, every `CT` object, the registry, the cascade and colour glyph
+composition. A `CGFont` wraps one parser face; CoreGraphics offers two SPI calls, face to `CGFont`
+and back, so `CTFontCopyGraphicsFont` and `CTFontCreateWithGraphicsFont` never parse twice.
+CoreText draws only through public CoreGraphics calls and passes fractional positions.
+
+*Why.* It is the split that Apple's public headers show: `CGFont` has metrics and tables but no
+layout; CoreText has layout and takes a `CGContext`.
+
+*Open.* Whether macOS draws colour glyphs from `CGContextShowGlyphsAtPositions` is not measured.
+
+### ADR-932 — A font file is hostile input: one bounded reader, a table of limits, fuzzing
+
+**Proposed (2027-01-01).**
+
+*Decision.* Every byte of a font is read through one reader that checks the range first. Offsets and
+counts are computed in 64 bits with overflow checks. Nothing is allocated by a size the file
+chooses unless a limit from one table in the source caps it; each limit has a test at it and one
+above it. Recursion that a file can deepen carries a depth, and work is bounded as well as memory.
+A table that fails is absent; a face without sound `head`, `hhea`, `maxp`, `cmap` and `hmtx` is
+refused. Each entry has a fuzz target under ASan and UBSan, run as ADR-539 says: 24 hours without a
+finding before the merge, 60 seconds on each push, every night. The vendored shaper is fuzzed
+through our entry under the same rule. The limits are in `Docs/spec/CoreText.md`.
+
+*Trade-off.* A font that a Mac opens and that exceeds a limit is refused here. Limits move only
+with a font that shows the need.
+
+### ADR-933 — Shaping is HarfBuzz, vendored, behind our own interface
+
+**Proposed (2027-01-01).**
+
+*Context.* Shaping needs an engine for `GSUB` and `GPOS`, rules for each complex script, and an AAT
+engine for `morx` and `kerx`. The choice is to write them or to take HarfBuzz.
+
+*Licence.* HarfBuzz 12.3.0's `COPYING` says it is under the "Old MIT" licence: use, copy, modify
+and distribute "without written agreement and without license or royalty fees", provided the
+copyright notice and two disclaimer paragraphs stay in all copies. No copyleft term. `src/ms-use`
+is MIT. The Unicode data is under the Unicode licence. No file under `src` names the GPL or LGPL.
+The rule (no GPL or LGPL; permissive code with an ADR, a VENDORS entry and its licence) is met. The
+SPDX id for the policy file is fixed in the pull request that vendors the tree.
+
+*Measured* (clang 18, x86-64 Linux, Xeon 2.1 GHz, one thread). 168 207 lines of C++. One
+translation unit builds in 34 s. 1 160 472 bytes of code at `-O2` with everything; 585 156 bytes at
+`-Os` without what we do not use. It needs libc, libm and pthread mutexes only: no C++ runtime
+library. Latin with kerning and ligatures: 92 ns a glyph. Arabic: 734 ns a glyph. Urdu Nastaliq:
+837 ns a glyph. A shaper of ours has no numbers; it does not exist.
+
+*Decision.* Vendor HarfBuzz at a pinned tag, build it without exceptions and RTTI with hidden
+symbols, and link it statically into CoreText, so no `hb_` name is exported. It reads no file: our
+parser hands it table bytes, and our font functions answer glyph and advance questions. Layout
+calls one interface of ours, which can be given another engine later without touching layout.
+
+*Why.* A shaper that is wrong for one script makes that language unreadable, and only years of real
+fonts find the errors. HarfBuzz has had them. Our time goes where nobody else's code fits:
+CoreText's objects, matching, the cascade and parity with the probes.
+
+*Trade-off.* Results are HarfBuzz's where macOS differs. A difference a probe shows is corrected in
+what we pass in or in our layer; a patch to the vendored tree goes through `Manifests/` and needs a
+probe result. 0.6 to 1.2 MB of code. C++ in a C framework.
+
+### ADR-934 — No hinting: instructions are never run and advances scale linearly
+
+**Proposed (2027-01-01).**
+
+*Decision.* TrueType instructions (`fpgm`, `prep`, `cvt `, glyph programs) are never executed and
+CFF hints are dropped. An outline is the font's points scaled by size over units per em. Advances
+are not rounded. Device tables (`hdmx`, `LTSH`, `VDMX`, `gasp`) are not read.
+
+*Why.* We take macOS to do the same (not measured, see below), and it removes an interpreter of
+untrusted programs from every process that shows text.
+
+*Riskiest assumption first.* That macOS 26.5 does the same for every outline font. Probe R332 draws
+the test font at quarter-pixel offsets and prints paths at fractional sizes; R331 prints advances
+at fractional sizes. If they show grid fitting, this ADR is replaced before phase 1 draws anything.
+
+### ADR-935 — Unicode data: ICU for text structure, HarfBuzz's own tables for shaping
+
+**Proposed (2027-01-01).**
+
+*Decision.* Bidi levels (`ubidi`), line, word and cluster breaks (`ubrk`), script codes and locale
+matching come from libicucore (ADR-197). Inside the shaper, HarfBuzz uses its built-in Unicode
+tables. Both are at Unicode 17 today; the vendoring check compares the two versions and fails when
+they differ.
+
+*Why.* HarfBuzz's script rules are tested against its own tables. CoreFoundation already uses ICU
+for the same strings, so breaks agree between `CFString` and CoreText.
+
+### ADR-936 — The fonts we ship are openly licensed, and their metrics are their own
+
+**Proposed (2027-01-01).** Applies ADR-16.
+
+*Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
+VENDORS entry and its licence file, unmodified. Candidates: Inter for the system font, Liberation
+for the Helvetica, Times and Courier names, a monospace and a serif to be chosen, STIX Two for
+mathematics, Noto for every other script, Noto Color Emoji in its `COLR` build, and Unicode's Last
+Resort Font. The set is fixed in phase 4 with a measured table. No Apple font is shipped, fetched
+or read, and no metric of an Apple font is copied into ours.
+
+*What it means.* For text in our fonts, line breaks, truncation and pixels differ from a Mac. For
+text in a font the program or document supplies, the bytes are the same and results must match.
+Parity is claimed and tested for the second case only. `Docs/spec/CoreText.md` says so in plain words.
+
+### ADR-937 — A font reached by an Apple name answers to that name
+
+**Proposed (2027-01-01).**
+
+*Decision.* A property list maps the PostScript, family and display names that programs ask for to
+faces of ours. A font found through it reports the asked name from the name calls and descriptor
+attributes. The font's file, its tables and its URL are reported as they are.
+
+*Why.* Programs store PostScript names in documents and compare them. A document saved here must
+open on a Mac with the font its author chose.
+
+*Trade-off.* A program sees "Helvetica" and gets other outlines. This is what the map is for, and
+the file's own name table stays readable. A font of that real name installed by the user wins.
+
+### ADR-938 — Layout is a pipeline over parallel arrays; no allocation for a glyph
+
+**Proposed (2027-01-01).**
+
+*Decision.* A typesetter cuts the string by attributes, paragraphs, bidi levels, scripts and
+fallback fonts, shapes each run once, and keeps glyph ids, advances, positions and string indices
+in parallel arrays inside one arena. A `CTRun` is a window into the arrays, and a `CTLine` an
+array of runs in visual order. All objects are immutable. Each rule that documentation leaves open
+(line metrics, caret offsets, hit testing, justification, frame origins) is one function, so a
+probe result replaces one function.
+
+*Why.* The `...Ptr` calls of `CTRun` promise direct pointers, and per-glyph objects are where text
+layout loses its speed.
+
+### ADR-939 — Lines break at ICU's opportunities and reshape only where the shaper says it must
+
+**Proposed (2027-01-01).**
+
+*Decision.* Break opportunities are ICU's (Unicode annex 14). Widths come from the glyphs shaped
+for the whole paragraph. When a break falls inside a shaped run, the two sides are reshaped only
+if the glyph at the break carries the shaper's unsafe-to-break flag.
+
+*Why.* Shaping each candidate line again is the simple design and the slow one.
+
+*Open.* What `CTTypesetterSuggestLineBreak` counts (trailing spaces, newlines, nothing fits) is
+asked by R334.
+
+### ADR-940 — The system's fonts are indexed by a daemon; a process maps the index
+
+**Proposed (2027-01-01).**
+
+*Decision.* `fontd` scans the font directories, checks each file with the parser in its own
+process, and publishes one read-only index: names, traits, coverage summary, path and scope of each
+face. Processes map it. Session and user registrations go to the daemon; process registrations
+stay in the library. The registered-fonts notification follows what R338 measures.
+
+*Why.* Starting a program must not parse hundreds of fonts, and a bad font file should fail in one
+small process.
+
+*Trade-off.* A daemon to write and a message protocol to keep. Until it exists (phase 4), a process
+knows only the fonts it opens by data or URL.
+
+### ADR-941 — Fallback is a data table by script and language
+
+**Proposed (2027-01-01).**
+
+*Decision.* The cascade is a property list of ours: for each generic class, script and language, an
+ordered list of families, ending in a last-resort font. `CTFontCopyDefaultCascadeListForLanguages`
+and fallback during layout read the same table. Han is ordered by the language list. A descriptor's
+`kCTFontCascadeListAttribute` goes first.
+
+*Why.* Which font shows a character is policy that changes with the fonts installed, not code.
+
+*Open.* Apple's choices by script are asked by R337, as names only.
+
+### ADR-942 — Caches have a size, a key and a benchmark row
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText keeps: a lazy character-to-glyph table per face, advance deltas per variable
+instance, shape plans, a shaping cache for short words bounded in bytes, a fallback cache, and the
+mapped registry index. Rasterised glyphs are CoreGraphics'. Each cache is named in
+`Docs/spec/CoreText.md` with its key, and each benchmark row there gets a floor in the bench gate
+once measured. Our layer over the shaper may cost at most 10 % of a direct call.
+
+*Why.* "Fast" is a number in the tree, or it is a wish.
+
+*Open.* Apple's own speed is asked by R339; no claim against it before that.
+
+### ADR-943 — Colour glyphs: `COLR`, `CPAL` and `sbix`, composed in CoreText
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText draws `COLR` version 0 and 1 glyphs as fills through CoreGraphics with `CPAL`
+colours, and `sbix` strikes as PNG images through `CGImage`. The paint graph of version 1 is
+walked with a depth limit and a visited set. `SVG `, `CBDT` and `EBDT` are not drawn.
+
+*Why.* These are the formats named in the goal, and the emoji font we can ship has a `COLR` build.
+
+*Open.* Which formats macOS 26.5 draws is not measured.
+
+### ADR-944 — CoreText's headers are written from documentation; the placeholder goes
+
+**Proposed (2027-01-01).** Extends ADR-310 to CoreText.
+
+*Decision.* One header per type, named as Apple's (`CTFont.h`, `CTLine.h`, and so on) under the
+umbrella `CoreText.h`, written by us from the public documentation: names, types and constant
+values match, no SDK text is copied. A constant whose value is not certain stays out until a probe
+(R330 prints the exported string constants) or documentation gives it. The 5x7 bitmap face in
+`Frameworks/CoreText/src/CTFont.c` and its header are removed in phase 1b.
+
+### ADR-945 — One test font, built from a definition, for the Mac and for us
+
+**Proposed (2027-01-01).**
+
+*Decision.* `Tests/probes/coretext/testfont.h` builds a small TrueType font in memory from a
+written definition: its glyphs, advances, outlines, kerning and one ligature are in the header.
+The probes give these bytes to macOS; the host suites and the boot test give the same bytes to our
+code. Expected values come from the definition, the standards and the Mac's answers.
+
+*Why.* It makes "the same result as macOS" exact without touching a font of Apple's, and it keeps
+expected values from being copies of our own output.
+
+*Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
+licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.
