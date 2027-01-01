@@ -145,6 +145,48 @@ static void mask1_up(uint8_t *bytes, size_t count, const uint8_t *mask,
     blend_mask1_up_rest(bytes, i, count, mask, pattern);
 }
 
-const struct blend_kernels blend_kernels_sse2 = {fill, constant, mask1, mask4, mask1_up};
+// 127 in the lanes where alpha is below 255.
+static __m128i row_bias(__m128i alpha)
+{
+    return _mm_andnot_si128(_mm_cmpeq_epi16(alpha, _mm_set1_epi16(255)), _mm_set1_epi16(127));
+}
+
+static void row(uint8_t *bytes, size_t count, const uint8_t *source, const uint8_t *alpha,
+                const uint8_t *mask)
+{
+    __m128i zero = _mm_setzero_si128();
+    size_t i = 0;
+
+    for (; i + 16 <= count; i += 16) {
+        __m128i d = load(bytes + i), s = load(source + i), a = load(alpha + i), k = load(mask + i);
+        __m128i low_a = _mm_unpacklo_epi8(a, zero), high_a = _mm_unpackhi_epi8(a, zero);
+        __m128i low = sum(_mm_unpacklo_epi8(d, zero), _mm_unpacklo_epi8(s, zero), low_a,
+                          _mm_unpacklo_epi8(k, zero), row_bias(low_a));
+        __m128i high = sum(_mm_unpackhi_epi8(d, zero), _mm_unpackhi_epi8(s, zero), high_a,
+                           _mm_unpackhi_epi8(k, zero), row_bias(high_a));
+        store(bytes + i, _mm_packus_epi16(low, high));
+    }
+    blend_row_rest(bytes, i, count, source, alpha, mask);
+}
+
+static void row_up(uint8_t *bytes, size_t count, const uint8_t *source, const uint8_t *alpha,
+                   const uint8_t *mask)
+{
+    __m128i zero = _mm_setzero_si128();
+    size_t i = 0;
+
+    for (; i + 16 <= count; i += 16) {
+        __m128i d = load(bytes + i), s = load(source + i), a = load(alpha + i), k = load(mask + i);
+        __m128i low = sum_up(_mm_unpacklo_epi8(d, zero), _mm_unpacklo_epi8(s, zero),
+                             _mm_unpacklo_epi8(a, zero), _mm_unpacklo_epi8(k, zero));
+        __m128i high = sum_up(_mm_unpackhi_epi8(d, zero), _mm_unpackhi_epi8(s, zero),
+                              _mm_unpackhi_epi8(a, zero), _mm_unpackhi_epi8(k, zero));
+        store(bytes + i, _mm_packus_epi16(low, high));
+    }
+    blend_row_up_rest(bytes, i, count, source, alpha, mask);
+}
+
+const struct blend_kernels blend_kernels_sse2 = {fill,     constant, mask1, mask4,
+                                                 mask1_up, row,      row_up};
 
 #endif

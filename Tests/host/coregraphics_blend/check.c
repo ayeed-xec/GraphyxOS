@@ -382,6 +382,137 @@ static void check_rows(void)
         }
 }
 
+// A row of pixels: what reference() says for each pixel with its own source and alpha.
+static bool row_forms_give(const struct surface *surface, enum blend_mode mode,
+                           const struct span *span, const struct blend_row *row,
+                           const uint8_t *before, size_t size)
+{
+    size_t pixel = pixel_size(surface->format);
+    bool right = true;
+    uint8_t *want = malloc(size), *bytes = malloc(size);
+
+    if (!want || !bytes)
+        abort();
+    memcpy(want, before, size);
+    for (size_t i = 0; i < (size_t)span->length; i++) {
+        uint8_t *p = want + (size_t)span->y * surface->row + ((size_t)span->x + i) * pixel;
+        int k = span->mask ? span->mask[i] : span->coverage;
+        int a = surface->format == PIXEL_ALPHA8  ? row->pixels[i]
+                : surface->format == PIXEL_GRAY8 ? row->alpha[i]
+                                                 : row->pixels[i * pixel + surface->position[3]];
+        for (size_t c = 0; c < pixel; c++)
+            p[c] = reference(mode, pixel, row->pixels[i * pixel + c], a, k, p[c]);
+    }
+    for (int form = -2; form < table_count; form++) {
+        struct surface copy = *surface;
+
+        copy.bytes = bytes;
+        memcpy(bytes, before, size);
+        if (form == -2)
+            blend_row_scalar(&copy, mode, span, row);
+        else if (form == -1)
+            blend_row(&copy, mode, span, row);
+        else
+            blend_row_with(tables[form], &copy, mode, span, row);
+        right = right && memcmp(bytes, want, size) == 0;
+    }
+    free(want);
+    free(bytes);
+    return right;
+}
+
+// Every alpha with every coverage and destination, in every format; the colour is a part of the
+// alpha that changes with it.
+static void check_row_values(void)
+{
+    enum { COUNT = 65536 };
+    static uint8_t before[4 * COUNT], pixels[4 * COUNT], alphas[COUNT], mask[COUNT];
+
+    for (int i = 0; i < COUNT; i++)
+        mask[i] = (uint8_t)(i >> 8);
+    for (int f = 0; f < FORMATS; f++)
+        for (int m = 0; m < MODES; m++) {
+            size_t size = pixel_size(formats[f]);
+            uint8_t last = (uint8_t)(size - 1);
+            struct surface surface = {NULL, size * COUNT, COUNT, 1, formats[f], {0, 1, 2, last}};
+            bool right = true;
+
+            for (int alpha = 0; alpha < 256; alpha++) {
+                struct blend_row row = {pixels, alphas, alpha == 255};
+                struct span span = {0, 0, COUNT, 255, mask};
+
+                memset(alphas, alpha, sizeof alphas);
+                for (size_t i = 0; i < COUNT * size; i++) {
+                    bool is_alpha = formats[f] != PIXEL_GRAY8 && i % size == last;
+                    before[i] = (uint8_t)(i / size + i % size * 85);
+                    pixels[i] = is_alpha ? (uint8_t)alpha
+                                         : exact[((size_t)alpha * 7 + i * 31) % 256][alpha];
+                }
+                right =
+                    right && row_forms_give(&surface, modes[m], &span, &row, before, COUNT * size);
+            }
+            CHECK(right);
+        }
+}
+
+// Every pixel with an alpha of its own, at all lengths and starts, with what lies around the span
+// unchanged. The rows end where their allocations end, so that reading further is found.
+static void check_row_lengths(void)
+{
+    enum { WIDTH = 300 };
+    static const uint8_t orders[3][4] = {{0, 1, 2, 3}, {2, 1, 0, 3}, {1, 2, 3, 0}};
+
+    for (int f = 0; f < FORMATS; f++)
+        for (int m = 0; m < MODES; m++)
+            for (int kind = 0; kind < 4; kind++) { // full, constant, mask, opaque with a mask
+                size_t size = pixel_size(formats[f]), bytes = 2 * size * WIDTH + 1;
+                bool right = true;
+
+                for (int length = 0; length < WIDTH; length++) {
+                    size_t count = (size_t)length;
+                    uint8_t *before = malloc(bytes), *pixels = malloc(count * size + 1);
+                    uint8_t *alphas = malloc(count + 1), *mask = malloc(count + 1);
+                    struct surface surface = {NULL, size * WIDTH + 1, WIDTH, 2, formats[f], {0}};
+                    struct span span = {1, (int32_t)(next_random() % (uint32_t)(WIDTH - length)),
+                                        length, 255, NULL};
+                    struct blend_row row = {pixels + 1, alphas + 1, kind == 3};
+
+                    if (!before || !pixels || !alphas || !mask)
+                        abort();
+                    memcpy(surface.position, orders[length % 3], 4);
+                    if (size == 2) {
+                        surface.position[0] = length & 1;
+                        surface.position[3] = !(length & 1);
+                    }
+                    for (size_t i = 0; i < bytes; i++)
+                        before[i] = random_byte();
+                    for (size_t i = 0; i < count; i++) {
+                        uint8_t a = kind == 3 ? 255 : random_byte();
+
+                        alphas[i + 1] = a;
+                        mask[i + 1] = random_byte();
+                        for (size_t c = 0; c < size; c++)
+                            pixels[i * size + c + 1] = exact[random_byte()][a];
+                        if (size == 1 && formats[f] == PIXEL_ALPHA8)
+                            pixels[i + 1] = a;
+                        else if (size > 1)
+                            pixels[i * size + surface.position[3] + 1] = a;
+                    }
+                    if (kind == 1)
+                        span.coverage = (uint8_t)(random_byte() | 1);
+                    if (kind >= 2)
+                        span.mask = mask + 1;
+                    right = right && row_forms_give(&surface, modes[m], &span, &row, before,
+                                                    surface.row * 2 - 1);
+                    free(before);
+                    free(pixels);
+                    free(alphas);
+                    free(mask);
+                }
+                CHECK(right);
+            }
+}
+
 static void check_choice(void)
 {
     const struct blend_kernels *best = blend_kernels_best();
@@ -400,6 +531,8 @@ int main(void)
     check_one_byte();
     check_lengths();
     check_rows();
+    check_row_values();
+    check_row_lengths();
     check_choice();
     printf("coregraphics_blend: %lu checks, 0 failed\n", checks);
     return 0;

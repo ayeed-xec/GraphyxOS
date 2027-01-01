@@ -156,6 +156,49 @@ AVX2 static void mask1_up(uint8_t *bytes, size_t count, const uint8_t *mask,
     blend_kernels_sse2.mask1_up(bytes + i, count - i, mask + i, pattern);
 }
 
-const struct blend_kernels blend_kernels_avx2 = {fill, constant, mask1, mask4, mask1_up};
+// 127 in the lanes where alpha is below 255.
+AVX2 static __m256i row_bias(__m256i alpha)
+{
+    return _mm256_andnot_si256(_mm256_cmpeq_epi16(alpha, _mm256_set1_epi16(255)),
+                               _mm256_set1_epi16(127));
+}
+
+AVX2 static void row(uint8_t *bytes, size_t count, const uint8_t *source, const uint8_t *alpha,
+                     const uint8_t *mask)
+{
+    __m256i zero = _mm256_setzero_si256();
+    size_t i = 0;
+
+    for (; i + 32 <= count; i += 32) {
+        __m256i d = load(bytes + i), s = load(source + i), a = load(alpha + i), k = load(mask + i);
+        __m256i low_a = _mm256_unpacklo_epi8(a, zero), high_a = _mm256_unpackhi_epi8(a, zero);
+        __m256i low = sum(_mm256_unpacklo_epi8(d, zero), _mm256_unpacklo_epi8(s, zero), low_a,
+                          _mm256_unpacklo_epi8(k, zero), row_bias(low_a));
+        __m256i high = sum(_mm256_unpackhi_epi8(d, zero), _mm256_unpackhi_epi8(s, zero), high_a,
+                           _mm256_unpackhi_epi8(k, zero), row_bias(high_a));
+        store(bytes + i, _mm256_packus_epi16(low, high));
+    }
+    blend_kernels_sse2.row(bytes + i, count - i, source + i, alpha + i, mask + i);
+}
+
+AVX2 static void row_up(uint8_t *bytes, size_t count, const uint8_t *source, const uint8_t *alpha,
+                        const uint8_t *mask)
+{
+    __m256i zero = _mm256_setzero_si256();
+    size_t i = 0;
+
+    for (; i + 32 <= count; i += 32) {
+        __m256i d = load(bytes + i), s = load(source + i), a = load(alpha + i), k = load(mask + i);
+        __m256i low = sum_up(_mm256_unpacklo_epi8(d, zero), _mm256_unpacklo_epi8(s, zero),
+                             _mm256_unpacklo_epi8(a, zero), _mm256_unpacklo_epi8(k, zero));
+        __m256i high = sum_up(_mm256_unpackhi_epi8(d, zero), _mm256_unpackhi_epi8(s, zero),
+                              _mm256_unpackhi_epi8(a, zero), _mm256_unpackhi_epi8(k, zero));
+        store(bytes + i, _mm256_packus_epi16(low, high));
+    }
+    blend_kernels_sse2.row_up(bytes + i, count - i, source + i, alpha + i, mask + i);
+}
+
+const struct blend_kernels blend_kernels_avx2 = {fill,     constant, mask1, mask4,
+                                                 mask1_up, row,      row_up};
 
 #endif

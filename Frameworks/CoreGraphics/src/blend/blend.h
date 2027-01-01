@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Painting spans of one colour into 8-bit pixels (ADR-895). Each kernel has a scalar form, which
-// is the definition, and SIMD forms that give the same bytes.
+// Painting spans of one colour, or of a row of pixels, into 8-bit pixels (ADR-895). Each kernel has
+// a scalar form, which is the definition, and SIMD forms that give the same bytes.
 
 #ifndef BLEND_BLEND_H
 #define BLEND_BLEND_H
@@ -88,5 +88,18 @@ struct blend_paint {
 void blend_span(void *context, const struct span *span);
 // The same through the scalar forms only, for tests.
 void blend_span_scalar(void *context, const struct span *span);
+
+// A colour for each pixel of a span, as the bytes the surface would hold: premultiplied and in
+// its order. Each pixel is painted as if it were the one colour of a span. That is a choice: what
+// macOS does with the pixels of a gradient or an image under partial coverage is not measured.
+struct blend_row {
+    const uint8_t *pixels; // the first belongs to span->x; no byte is above its pixel's alpha
+    const uint8_t *alpha;  // of each pixel, for PIXEL_GRAY8 in normal mode, else not read
+    bool opaque;           // every alpha is 255; false is always right, only slower
+};
+void blend_row(const struct surface *surface, enum blend_mode mode, const struct span *span,
+               const struct blend_row *row);
+void blend_row_scalar(const struct surface *surface, enum blend_mode mode, const struct span *span,
+                      const struct blend_row *row);
 
 #endif

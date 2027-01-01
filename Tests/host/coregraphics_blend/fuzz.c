@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Fuzzer for src/blend: any colour, span and pixels give the same bytes by blend_span, by every
-// table of this machine and by the scalar form.
+// Fuzzer for src/blend: any colour or row of colours, span and pixels give the same bytes by
+// blend_span, by every table of this machine and by the scalar form.
 
 #include <stdlib.h>
 #include <string.h>
@@ -60,6 +60,38 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 #endif
         memcpy(bytes, start, sizeof bytes);
         blend_span_with(tables[t], &paint, &span);
+        if (memcmp(bytes, want, sizeof want) != 0)
+            abort();
+    }
+
+    // The same span with a colour for each pixel, none of whose bytes is above its alpha.
+    uint8_t pixels[4 * WIDTH], alphas[WIDTH];
+    size_t pixel = blend_pixel_size(surface.format);
+    struct blend_row row = {pixels, alphas, (data[7] & 2) != 0};
+    for (size_t i = 0; i < WIDTH; i++) {
+        uint8_t alpha = alphas[i] = row.opaque ? 255 : data[(3 * i + 1) % size];
+        for (size_t c = 0; c < pixel; c++)
+            pixels[i * pixel + c] = blend_mul(data[(i * pixel + c) % size], alpha);
+        if (surface.format == PIXEL_ALPHA8)
+            pixels[i] = alpha;
+        else if (pixel > 1)
+            pixels[i * pixel + surface.position[3]] = alpha;
+    }
+    surface.bytes = want;
+    memcpy(want, start, sizeof want);
+    blend_row_scalar(&surface, paint.mode, &span, &row);
+    surface.bytes = bytes;
+    memcpy(bytes, start, sizeof bytes);
+    blend_row(&surface, paint.mode, &span, &row);
+    if (memcmp(bytes, want, sizeof want) != 0)
+        abort();
+    for (size_t t = 0; t < sizeof tables / sizeof tables[0]; t++) {
+#if defined(__x86_64__)
+        if (tables[t] == &blend_kernels_avx2 && !blend_has_avx2())
+            continue;
+#endif
+        memcpy(bytes, start, sizeof bytes);
+        blend_row_with(tables[t], &surface, paint.mode, &span, &row);
         if (memcmp(bytes, want, sizeof want) != 0)
             abort();
     }

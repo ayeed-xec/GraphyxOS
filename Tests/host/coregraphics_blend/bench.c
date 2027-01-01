@@ -44,6 +44,27 @@ static void paint_all(enum form form, const struct blend_kernels *kernels,
     }
 }
 
+// The same with a row of pixels.
+static double measure_row(enum form form, const struct blend_kernels *kernels,
+                          const struct surface *surface, struct span span,
+                          const struct blend_row *row)
+{
+    double best = 1e30;
+
+    for (int run = 0; run < (form == SCALAR ? 3 : RUNS); run++) {
+        double start = now(), time;
+
+        for (span.y = 0; span.y < SIDE; span.y++)
+            if (form == SCALAR)
+                blend_row_scalar(surface, BLEND_NORMAL, &span, row);
+            else
+                blend_row_with(kernels, surface, BLEND_NORMAL, &span, row);
+        time = now() - start;
+        best = time < best ? time : best;
+    }
+    return best / (SIDE * SIDE);
+}
+
 // The best of several runs, in nanoseconds a pixel.
 static double measure(enum form form, const struct blend_kernels *kernels,
                       struct blend_paint *paint, struct span span)
@@ -124,6 +145,26 @@ int main(void)
         printf("%-36s", cases[i].name);
         for (int f = 0; f < form_count; f++)
             printf("%9.4f", measure(forms[f].form, forms[f].kernels, &paint, span));
+        printf("\n");
+    }
+
+    static uint8_t pixels[4 * SIDE];
+    for (int i = 0; i < 4; i++) { // opaque or not, full coverage or a mask
+        struct blend_row colors = {pixels, NULL, i < 2};
+        struct span span = row;
+
+        for (size_t p = 0; p < sizeof pixels; p++)
+            pixels[p] = (uint8_t)(colors.opaque ? p % 4 == 3 ? 255 : p * 7
+                                  : p % 4 == 3  ? 200
+                                                : p * 7 % 200);
+        if (i % 2)
+            span.mask = mask;
+        printf("row of pixels, %-21s", i == 0   ? "opaque"
+                                       : i == 1 ? "opaque, mask"
+                                       : i == 2 ? "full coverage"
+                                                : "mask");
+        for (int f = 0; f < form_count; f++)
+            printf("%9.4f", measure_row(forms[f].form, forms[f].kernels, &surface, span, &colors));
         printf("\n");
     }
 

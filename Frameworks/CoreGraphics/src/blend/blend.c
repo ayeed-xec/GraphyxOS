@@ -4,6 +4,7 @@
 #include "blend.h"
 
 #include <math.h>
+#include <string.h>
 
 #include "kernels.h"
 
@@ -51,6 +52,18 @@ static uint8_t *first_pixel(const struct surface *surface, const struct span *sp
 }
 
 // The definition: blend.h's formulas as they stand there.
+static uint8_t paint_byte(enum blend_mode mode, size_t size, uint32_t s, uint32_t a, uint32_t k,
+                          uint32_t d)
+{
+    if (mode == BLEND_CLEAR)
+        return blend_mul(d, 255 - k);
+    if (mode == BLEND_NORMAL && size == 1)
+        return (uint8_t)(blend_mul_up(s, k) + blend_div255(d * (255 - blend_mul_up(a, k))));
+    if (mode == BLEND_NORMAL && a < 255)
+        return blend_div255(s * k + d * (255 - blend_mul(a, k)) + 127);
+    return blend_div255(s * k + d * (255 - k));
+}
+
 void blend_span_scalar(void *context, const struct span *span)
 {
     const struct blend_paint *paint = context;
@@ -66,19 +79,8 @@ void blend_span_scalar(void *context, const struct span *span)
     for (int32_t i = 0; i < span->length; i++, pixel += size) {
         uint32_t k = span->mask ? span->mask[i] : span->coverage;
 
-        for (size_t c = 0; c < size; c++) {
-            uint32_t s = source->pixel[c], d = pixel[c];
-
-            if (paint->mode == BLEND_CLEAR)
-                pixel[c] = blend_mul(d, 255 - k);
-            else if (paint->mode == BLEND_NORMAL && size == 1)
-                pixel[c] =
-                    (uint8_t)(blend_mul_up(s, k) + blend_div255(d * (255 - blend_mul_up(a, k))));
-            else if (paint->mode == BLEND_NORMAL && a < 255)
-                pixel[c] = blend_div255(s * k + d * (255 - blend_mul(a, k)) + 127);
-            else
-                pixel[c] = blend_div255(s * k + d * (255 - k));
-        }
+        for (size_t c = 0; c < size; c++)
+            pixel[c] = paint_byte(paint->mode, size, source->pixel[c], a, k, pixel[c]);
     }
 }
 
@@ -156,4 +158,112 @@ void blend_span(void *context, const struct span *span)
         blend_span_with(kernels, context, span);
     else
         blend_span_scalar(context, span);
+}
+
+// Where the alpha of the first pixel of a row is; the next is a pixel further.
+static const uint8_t *first_alpha(const struct surface *surface, const struct blend_row *row)
+{
+    switch (surface->format) {
+    case PIXEL_ALPHA8:
+        return row->pixels;
+    case PIXEL_GRAY8:
+        return row->alpha;
+    case PIXEL_GRAYA8:
+        return row->pixels + (surface->position[3] & 1);
+    case PIXEL_RGBA8:
+        break;
+    }
+    return row->pixels + (surface->position[3] & 3);
+}
+
+void blend_row_scalar(const struct surface *surface, enum blend_mode mode, const struct span *span,
+                      const struct blend_row *row)
+{
+    size_t size = blend_pixel_size(surface->format);
+    const uint8_t *source = row->pixels, *alpha = first_alpha(surface, row);
+    uint8_t *pixel;
+
+    if (span->length <= 0)
+        return;
+    pixel = first_pixel(surface, span);
+    for (size_t i = 0; i < (size_t)span->length; i++) {
+        uint32_t k = span->mask ? span->mask[i] : span->coverage;
+        uint32_t a = mode == BLEND_NORMAL ? alpha[i * size] : 255;
+
+        for (size_t c = 0; c < size; c++, pixel++, source++)
+            *pixel = paint_byte(mode, size, *source, a, k, *pixel);
+    }
+}
+
+// Values that are `step` bytes apart, each `size` times.
+static void spread(uint8_t *bytes, size_t pixels, size_t size, const uint8_t *values, size_t step)
+{
+    if (size == 4)
+        for (size_t i = 0; i < pixels; i++) {
+            uint32_t four = values[i * step] * 0x01010101u;
+            memcpy(bytes + 4 * i, &four, 4);
+        }
+    else
+        for (size_t i = 0; i < pixels; i++)
+            bytes[2 * i] = bytes[2 * i + 1] = values[i * step];
+}
+
+void blend_row_with(const struct blend_kernels *kernels, const struct surface *surface,
+                    enum blend_mode mode, const struct span *span, const struct blend_row *row)
+{
+    enum { BLOCK = 256 };
+    size_t size = blend_pixel_size(surface->format), length, pixels = BLOCK / size;
+    bool solid = mode == BLEND_COPY || row->opaque;
+    const uint8_t *source = row->pixels, *alpha = first_alpha(surface, row), *mask = span->mask;
+    uint8_t alphas[BLOCK], coverage[BLOCK], *bytes;
+
+    if (span->length <= 0)
+        return;
+    if (mode == BLEND_CLEAR) { // no colour is used
+        struct blend_paint paint = {surface, {{0}, 0}, mode};
+        blend_span_with(kernels, &paint, span);
+        return;
+    }
+    bytes = first_pixel(surface, span);
+    length = (size_t)span->length;
+    if (solid && !mask && span->coverage == 255) {
+        memcpy(bytes, source, length * size);
+        return;
+    }
+    if (solid)
+        memset(alphas, 255, sizeof alphas);
+    if (!mask)
+        memset(coverage, span->coverage, sizeof coverage);
+    for (size_t count; length > 0; length -= count) {
+        const uint8_t *a = alphas, *k = coverage;
+
+        count = length < pixels ? length : pixels;
+        if (!solid && size == 1)
+            a = alpha;
+        else if (!solid)
+            spread(alphas, count, size, alpha, size);
+        if (mask && size == 1)
+            k = mask;
+        else if (mask)
+            spread(coverage, count, size, mask, 1);
+        (size == 1 && mode == BLEND_NORMAL ? kernels->row_up : kernels->row)(bytes, count * size,
+                                                                             source, a, k);
+        bytes += count * size;
+        source += count * size;
+        if (!solid)
+            alpha += count * size;
+        if (mask)
+            mask += count;
+    }
+}
+
+void blend_row(const struct surface *surface, enum blend_mode mode, const struct span *span,
+               const struct blend_row *row)
+{
+    const struct blend_kernels *kernels = blend_kernels_best();
+
+    if (kernels)
+        blend_row_with(kernels, surface, mode, span, row);
+    else
+        blend_row_scalar(surface, mode, span, row);
 }
