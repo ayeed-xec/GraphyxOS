@@ -1,0 +1,53 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The records that a read of /dev/fsevents gives (bsd/sys/fsevents.h), in the compact form
+ * (FSEVENTS_WANT_COMPACT_EVENTS) with extended information. Kernel-free, no state.
+ */
+
+#ifndef FSEVENTSD_DEVICE_H
+#define FSEVENTSD_DEVICE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* MAXPATHLEN, with the 0 at the end. */
+#define DEVICE_PATH_MAX 1024
+
+/* The kernel gives no information of a place that a rename takes for the first time. */
+struct device_file {
+    const char *path; /* in the buffer that was parsed; ends with 0 and begins with / */
+    size_t length;    /* without the 0 */
+    bool known;       /* the fields below were given */
+    uint64_t ino;
+    int32_t dev;
+    uint32_t mode; /* with the FSE_MODE_ bits above those of a mode_t */
+    uint32_t uid;
+};
+
+struct device_event {
+    uint32_t type;  /* FSE_... */
+    uint32_t flags; /* FSE_COMBINED_EVENTS, FSE_CONTAINS_DROPPED_EVENTS */
+    int32_t pid;
+    uint64_t time; /* mach_absolute_time */
+    unsigned files;
+    struct device_file file[2]; /* of a rename: from and to */
+};
+
+enum device_result {
+    DEVICE_END,
+    DEVICE_EVENT,
+    DEVICE_MALFORMED, /* where the next record begins is not known */
+};
+
+/*
+ * Reads the record at *at and moves *at behind it. Arguments of a kind it does not know are
+ * skipped, as each has its length. After DEVICE_MALFORMED the rest of the buffer is lost, which the
+ * caller treats like events that the kernel dropped.
+ */
+enum device_result device_next(const void *buffer, size_t length, size_t *at,
+                               struct device_event *event);
+
+#endif
