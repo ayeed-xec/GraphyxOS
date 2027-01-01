@@ -359,10 +359,33 @@ kernel's 66118 records and adding the slide takes 3.5 to 3.9 ms together
 (`slide-us=` of `LOADER time`), against about 215 ms for reading and proving the
 files. Not measured: hardware.
 
+What the bound means for a system image: on x86_64 the kernel collection, the RAM
+disk and the trust cache together must end inside the first 1000 MiB
+(`Docs/BootArgs.md`, "The slide"). The integrated system image therefore has its
+root on a disk; a RAM disk is for small test roots only.
+
+What the stage fixed for arm64 (ADR-821):
+
+- The tool writes every address of the collection as a chain
+  (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`: 30 bits from the collection's header, the
+  next place up to 4095 steps of 4 bytes on, one start for each 16 KiB page), the
+  kernel's as well as the kexts'; `kmod_info.address` stays plain as on x86_64. xnu
+  walks them before it uses any address (`arm_slide_rebase_and_sign_image`).
+- The slide is virtual only: the loader adds 1 to 255 steps of 32 MiB to
+  `virtBase`. 32 MiB is the block xnu's first mapping is built of, so an address
+  keeps its offset inside a block; 255 steps keep the kernel inside the first
+  64 GiB of the kernel's address space, which one first-level table entry covers and
+  below which its heap does not begin.
+- Every step is a choice: nothing physical moves, so the memory map does not enter.
+  The cost in the loader is one random draw; xnu's walk of the chains replaces the
+  plain addresses it read before.
+- A collection without chains starts only with policy bit 3.
+
 Tests: the loader's arithmetic on the host (`Tests/boot/handoff-units.sh`); under
-QEMU the kernel reports a slide that is not zero, boots differ, a developer manifest
-with bit 3 gives slide 0, and a kernel that cannot be moved is refused without it
-(`Tests/boot/smoke-xnu-slide.sh`).
+QEMU, for x86_64 and arm64, the kernel reports a slide that is not zero, boots
+differ, a developer manifest with bit 3 gives slide 0
+(`Tests/boot/smoke-xnu-slide.sh`), and a kernel that cannot be moved is refused
+without that bit (`Tests/boot/smoke-trust.sh`).
 
 ## 11. Code layout
 

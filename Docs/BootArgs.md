@@ -94,6 +94,23 @@ kernel whose range reaches 8 MiB is refused; the XNU platform therefore runs wit
 A slide is also the way to boot on a machine whose firmware keeps memory in the
 kernel's linked range: only the fixed address is refused there.
 
+What counts against the 1000 MiB is everything the loader hands over in one piece
+from the kernel's first byte: the kernel collection, the arena above it (device tree,
+memory map, runtime area, RAM disk, trust cache) and the pages XNU takes above that
+for its first page tables. The RAM disk counts. Today that ends near 30 MiB (a
+collection of 22 MiB, a RAM disk of one page). A boot that does not fit is refused by
+name, with the sizes: `LOADER ERR early-map: ... end at mib=<n>, and xnu maps the
+first mib=0x3e8 ...`. The bound is XNU's, not the loader's: it holds for a root on a
+RAM disk, not for a root on a disk.
+
+**arm64** (ADR-821). The kernel is loaded at one physical address and runs at the
+virtual address `virtBase` gives it. The loader draws 1 to 255 steps of 32 MiB, adds
+them to the address the collection was linked for, and XNU moves every address of the
+collection itself, from the collection's chained fixups
+(`arm_slide_rebase_and_sign_image`). Nothing the loader places moves, and the loader
+prints no virtual address. Policy bit 3 gives the linked address; a collection without
+chains starts only with it.
+
 ### The arena
 
 Everything the loader builds for the kernel is in one arena, page-aligned, straight

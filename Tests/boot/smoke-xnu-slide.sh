@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The kernel's address (Docs/design/BOOT-TRUST.md section 10, ADR-820). The
-# loader draws a slide for xnu at every boot, moves the kernel by it and tells
-# the kernel; xnu moves the kexts. This test boots the real kernel collection
+# The kernel's address (Docs/design/BOOT-TRUST.md section 10, ADR-820 and
+# ADR-821). The loader draws a slide for xnu at every boot and tells the
+# kernel. On x86_64 it moves the kernel by it and xnu moves the kexts; on arm64
+# xnu moves all of the collection. This test boots the real kernel collection
 # and reads what xnu itself says about where it runs:
-#   - the slide is not zero, is a whole number of 2 MiB steps, and the kernel
-#     that was moved by it runs T0 as /sbin/launchd to its end;
+#   - the slide is not zero, is a whole number of steps (2 MiB on x86_64,
+#     32 MiB on arm64), and the kernel that was moved by it runs T0 as
+#     /sbin/launchd to its end;
 #   - boots differ: the loader had many places to choose from and two boots
 #     did not get the same one (a third is made if they did, so that one equal
 #     draw in 255 does not fail the test);
@@ -19,10 +21,10 @@
 # The images are signed with developer mode, because the kernel's console on
 # the serial port is what the test reads.
 #
-#   smoke-xnu-slide.sh [x86_64]...
+#   smoke-xnu-slide.sh [x86_64|arm64]...      (both without an argument)
 #
 # Tools/ci/gates.sh builds the files; XNU_KERNELCACHE, XNU_RAMDISK and
-# XNU_TRUSTCACHE name them.
+# XNU_TRUSTCACHE name them for x86_64, XNU_ARM64_* for arm64.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -41,14 +43,13 @@ fail() {
 	exit 1
 }
 
-STEP=$((0x200000))
-
-# boot ARCH NAME POLICY: boots the collection to the end of T0 and prints the
-# slide xnu reports, in hex without a prefix.
+# boot ARCH NAME POLICY: boots the collection to the end of T0 and sets SLIDE,
+# the slide xnu reports in hex without a prefix, and KIND. x86_64 xnu says it
+# at the start; arm64 xnu says it in the report it writes when T0 has ended.
 boot() {
 	local arch=$1 name=$2 policy=$3 out=$BUILD/$1-$2 text
 	bash "$BOOT/$RUN" --kernel "$COLLECTION" --ramdisk "$RAMDISK" --trustcache "$TRUSTCACHE" \
-		--policy "$policy" --out "$out" --timeout 300 --until 'exit status 42' \
+		--policy "$policy" --out "$out" --timeout 300 --until "$UNTIL" \
 		>"$out.txt" 2>&1 || {
 		tail -n 30 "$out.txt" >&2
 		fail "$arch: $name: the system did not run T0 to its end ($out/serial.log)"
@@ -56,6 +57,14 @@ boot() {
 	tr -d '\000\r' <"$out/serial.log" >"$out/serial.txt"
 	grep -aq 'exit status 42' "$out/serial.txt" ||
 		fail "$arch: $name: T0 did not run to its end ($out/serial.log)"
+	if [[ $arch == arm64 ]]; then
+		text=$(grep -aoE -m1 'KernelCache slide: 0x[0-9a-f]{16}' "$out/serial.txt") ||
+			fail "$arch: $name: xnu did not report its slide ($out/serial.log)"
+		SLIDE=${text#KernelCache slide: 0x}
+		KIND=dynamic
+		((16#$SLIDE != 0)) || KIND='static and ignored'
+		return
+	fi
 	text=$(grep -aoE -m1 'KASLR slide: 0x[0-9a-f]{16} (dynamic|static and ignored)' "$out/serial.txt") ||
 		fail "$arch: $name: xnu did not report its slide ($out/serial.log)"
 	KIND=${text##*0x???????????????? }
@@ -71,8 +80,18 @@ one() {
 		RAMDISK=${XNU_RAMDISK:-$ROOT/build/xnu-boot/launchd}
 		TRUSTCACHE=${XNU_TRUSTCACHE:-$ROOT/build/xnu-boot/trustcache.img}
 		RUN=run-xnu.sh
+		UNTIL='exit status 42'
+		STEP=$((0x200000))
 		;;
-	*) fail "$arch: not x86_64" ;;
+	arm64)
+		COLLECTION=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
+		RAMDISK=${XNU_ARM64_RAMDISK:-$ROOT/build/xnu-boot-arm64/launchd}
+		TRUSTCACHE=${XNU_ARM64_TRUSTCACHE:-$ROOT/build/xnu-boot-arm64/trustcache.img}
+		RUN=run-xnu-arm64.sh
+		UNTIL='Kernel text exec slide:'
+		STEP=$((0x2000000))
+		;;
+	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
 	local name
 	for name in "$COLLECTION" "$RAMDISK" "$TRUSTCACHE"; do
@@ -86,7 +105,7 @@ one() {
 		boot "$arch" "$name" 0x5
 		[[ $KIND == dynamic ]] || fail "$arch: $name: xnu took its address as fixed: $KIND"
 		((16#$SLIDE != 0)) || fail "$arch: $name: the slide is zero"
-		((16#$SLIDE % STEP == 0)) || fail "$arch: $name: slide 0x$SLIDE is no whole number of 2 MiB steps"
+		((16#$SLIDE % STEP == 0)) || fail "$arch: $name: slide 0x$SLIDE is no whole number of steps of $((STEP >> 20)) MiB"
 		choices=$(grep -aoE -m1 'LOADER slide choices=0x[0-9a-f]+' "$BUILD/$arch-$name/serial.txt") ||
 			fail "$arch: $name: the loader did not say how many places it had"
 		((16#${choices##*=0x} >= 64)) ||
@@ -111,7 +130,7 @@ one() {
 }
 
 if [[ $# -eq 0 ]]; then
-	set -- x86_64
+	set -- x86_64 arm64
 fi
 for arch in "$@"; do
 	one "$arch"

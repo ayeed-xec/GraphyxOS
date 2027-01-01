@@ -687,6 +687,14 @@ static void test_slide(void)
     check("slide: never the address the image was linked for",
           slide != 0 && (slide % SLIDE_STEP) == 0);
 
+    // arm64: the slide is virtual, so every step is a choice.
+    check("slide: arm64, the first step", slide_virtual(0) == SLIDE_STEP_ARM64);
+    check("slide: arm64, the last step", slide_virtual(254) == 255 * SLIDE_STEP_ARM64);
+    check("slide: arm64, never the linked address", slide_virtual(255) == SLIDE_STEP_ARM64);
+    check("slide: arm64, the kernel stays in the first 64 GiB of its address space",
+          0x7004000ull + slide_virtual(~0ull) + (1ull << 30) < (64ull << 30) &&
+              slide_virtual(~0ull) % SLIDE_STEP_ARM64 == 0);
+
     // The kernel's first page tables bound it.
     struct slide_request bounded = request;
     bounded.map_bytes = 0x500000 + 4 * SLIDE_STEP;

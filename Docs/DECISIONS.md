@@ -10605,10 +10605,36 @@ below its first free page, with 500 tables, so nothing the loader hands over may
 of several hundred MiB inside that bound at every step.
 
 *Cost.* 3.5 to 3.9 ms a boot under QEMU TCG for the 66118 records of today's kernel
-(`Docs/design/BOOT-TRUST.md` section 10). *Not done here:* arm64, where xnu rebases
-itself and the loader only chooses (`virtBase`), and where the collection needs chains for
-every address.
+(`Docs/design/BOOT-TRUST.md` section 10). arm64 is ADR-821.
 
 *Alternative considered:* chains for the kernel proper too, applied by the loader. xnu's x86_64
 code expects the booter to have moved the kernel from its records and hides them afterwards;
 following that keeps the kernel unpatched.
+
+### ADR-821 — The arm64 slide: the loader chooses `virtBase`, xnu moves the collection from its chains
+
+**Proposed (2027-01-02).** Carries out ADR-817 for arm64. Amends ADR-85.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes every address of an arm64 collection, the kernel's and the
+   kexts', as chained fixups (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_64_KERNEL_CACHE`),
+   counted from the collection's header. `kmod_info.address` stays a plain address, as on
+   x86_64. The checker walks the chains as xnu does before it checks the collection.
+2. The loader loads the collection at the physical address it always had and sets `virtBase`
+   to the linked address plus 1 to 255 steps of 32 MiB, each as likely as any other, from a
+   random draw of its own. xnu finds the slide from its own header and moves every address
+   (`arm_slide_rebase_and_sign_image`).
+3. The linked address is used only with policy bit 3, and a collection without chains starts
+   only with it.
+
+*Why these numbers.* xnu's first mapping is made of 32 MiB blocks (16 KiB pages), and a
+virtual address must keep its offset inside a block. 255 steps are just under 8 GiB: the
+kernel stays inside the first 64 GiB of the kernel's address space, which one first-level
+entry of the bootstrap tables covers.
+
+*Why xnu moves it and not the loader.* That is what xnu's arm64 code does, and it leaves the
+kernel unpatched; on x86_64 xnu's code expects the opposite for the kernel proper (ADR-820).
+
+*Cost.* One random draw in the loader. Not measured: xnu's walk of the chains against
+reading plain addresses.
