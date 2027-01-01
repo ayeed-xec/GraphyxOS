@@ -938,9 +938,11 @@ static void run_rounds(uint32_t seed, int rounds)
             ws_window_id id = m.dead[pick((uint32_t)m.nd)];
             ws_client_id client = 1 + pick(3);
             if (mfind(&m, id) >= 0) {
-                struct ws_region before = s->damage;
+                struct ws_region before = {0};
+                REQUIRE(ws_region_copy(&before, &s->damage) == WS_OK);
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_ERR_NOT_OWNER);
                 REQUIRE(damage_equal(&before, &s->damage));
+                ws_region_free(&before);
                 verify(&m, true);
             }
             else {
@@ -963,7 +965,8 @@ static void run_rounds(uint32_t seed, int rounds)
             size_t want_failed = 0;
             bool ok = model_ops(&m2, client, ops, n, &want, &want_failed);
             size_t failed = 999;
-            struct ws_region before = s->damage;
+            struct ws_region before = {0};
+            REQUIRE(ws_region_copy(&before, &s->damage) == WS_OK);
             enum ws_status st = ws_scene_apply(s, client, ops, n, &failed);
             if (ok) {
                 REQUIRE(st == WS_OK);
@@ -992,6 +995,7 @@ static void run_rounds(uint32_t seed, int rounds)
                     fail("failed commit changed damage", __LINE__);
                 verify(&m, true);
             }
+            ws_region_free(&before);
         }
     }
     verify(&m, false);

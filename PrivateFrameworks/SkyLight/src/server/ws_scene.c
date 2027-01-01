@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
+// How it holds together:
+//
+//   - a commit changes the scene in place and notes what each window it touches was before
+//     (struct undo), so that it costs what it changes and not what all programs have. A window it
+//     destroys is only marked; once nothing can fail any more it is taken out;
+//   - the windows lie close together in no order. The table of numbers, the list of each client's
+//     windows and `shown` say where one is, and window_remove keeps all three right.
+
 #include "ws_scene.h"
 
 #include <float.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../shared/ws_table.h"
 #include "ws_cover.h"
 
 #define WS_WINDOW_NUMBER_MAX 0xffffffu
@@ -20,7 +29,22 @@
 struct scene_window {
     struct ws_window window;
     bool reported;
-    bool seen; // while visibility is looked for
+    bool seen;  // while visibility is looked for
+    bool noted; // in the undo of the commit that is being done
+    bool going; // that commit destroys it
+    struct scene_client *owner;
+    size_t next; // of its owner's windows, by place in `windows`; NONE for the last
+    size_t previous;
+    size_t shown_at; // where `shown` has it, while it is on screen
+};
+
+#define NONE SIZE_MAX
+
+// Who has windows. It is forgotten with the last one.
+struct scene_client {
+    ws_client_id id; // the table's key
+    size_t window_count;
+    size_t first; // of its windows, by place in `windows`
 };
 
 struct release_report {
@@ -48,6 +72,7 @@ struct ws_scene {
     struct scene_window *windows;
     size_t window_count;
     size_t window_capacity;
+    struct ws_table clients;
     struct scene_slot *slots; // open addressing from window id to index in `windows`
     size_t slot_capacity;     // a power of two, or 0 before the first window
     size_t slot_used;         // slots not empty, removed entries included
@@ -115,16 +140,14 @@ static void slots_fill(struct scene_slot *slots, size_t capacity,
     }
 }
 
-// Room for one more window, rebuilding the table when removed entries pile up.
+// Room for `need` windows, one more than there are. A new table has the size for the windows that
+// there are and not for those that were, and room for as many changes as it took to make it.
 static bool slots_reserve(struct ws_scene *scene, size_t need)
 {
-    if (need > (SIZE_MAX - 1) / 2)
-        return false;
-    size_t wanted = need * 2 + 1;
-    if (scene->slot_capacity >= wanted && (scene->slot_used + 1) * 2 <= scene->slot_capacity)
+    if ((scene->slot_used + 1) * 2 <= scene->slot_capacity)
         return true;
-    size_t capacity = scene->slot_capacity ? scene->slot_capacity : 8;
-    while (capacity < wanted || (scene->slot_used + 1) * 2 > capacity) {
+    size_t capacity = 8;
+    while (capacity / 4 < need) {
         if (capacity > SIZE_MAX / 2 / sizeof(*scene->slots))
             return false;
         capacity *= 2;
@@ -188,30 +211,6 @@ static void slot_remove(struct ws_scene *scene, ws_window_id id)
     }
 }
 
-static void scene_free_arrays(struct ws_scene *scene)
-{
-    free(scene->windows);
-    free(scene->slots);
-    free(scene->order);
-    free(scene->shown);
-    free(scene->changed);
-    ws_region_free(&scene->damage);
-    free(scene->released);
-    memset(scene, 0, sizeof(*scene));
-}
-
-static void scene_take(struct ws_scene *scene, struct ws_scene *from)
-{
-    free(scene->windows);
-    free(scene->slots);
-    free(scene->order);
-    free(scene->shown);
-    free(scene->changed);
-    ws_region_free(&scene->damage);
-    free(scene->released);
-    *scene = *from;
-}
-
 static bool reserve_changed(struct ws_scene *scene, size_t need)
 {
     if (need <= scene->changed_capacity)
@@ -228,70 +227,6 @@ static bool reserve_changed(struct ws_scene *scene, size_t need)
     scene->changed = changed;
     scene->changed_capacity = capacity;
     return true;
-}
-
-static bool scene_clone(const struct ws_scene *src, struct ws_scene *dst)
-{
-    memset(dst, 0, sizeof(*dst));
-    dst->epoch = src->epoch;
-    dst->next_count = src->next_count;
-    memcpy(dst->displays, src->displays, sizeof(dst->displays));
-    dst->display_count = src->display_count;
-    dst->damage_all = src->damage_all;
-    dst->visible_stale = src->visible_stale;
-    if (src->window_count > 0) {
-        size_t bytes = src->window_count * sizeof(*dst->windows);
-        dst->windows = malloc(bytes);
-        if (dst->windows == NULL)
-            goto fail;
-        memcpy(dst->windows, src->windows, bytes);
-        dst->window_count = src->window_count;
-        dst->window_capacity = src->window_count;
-    }
-    if (src->slot_capacity > 0) {
-        size_t bytes = src->slot_capacity * sizeof(*dst->slots);
-        dst->slots = malloc(bytes);
-        if (dst->slots == NULL)
-            goto fail;
-        memcpy(dst->slots, src->slots, bytes);
-        dst->slot_capacity = src->slot_capacity;
-        dst->slot_used = src->slot_used;
-    }
-    dst->contents_count = src->contents_count;
-    if (!reserve_changed(dst, src->window_count))
-        goto fail;
-    if (src->order_count > 0) {
-        size_t bytes = src->order_count * sizeof(*dst->order);
-        dst->order = malloc(bytes);
-        if (dst->order == NULL)
-            goto fail;
-        memcpy(dst->order, src->order, bytes);
-        dst->order_count = src->order_count;
-        dst->order_capacity = src->order_count;
-        size_t shown_bytes = src->order_count * sizeof(*dst->shown);
-        dst->shown = malloc(shown_bytes);
-        if (dst->shown == NULL)
-            goto fail;
-        memcpy(dst->shown, src->shown, shown_bytes);
-        dst->shown_capacity = src->order_count;
-    }
-    if (ws_region_copy(&dst->damage, &src->damage) != WS_OK)
-        goto fail;
-    if (src->release_capacity > 0) {
-        size_t bytes = src->release_capacity * sizeof(*dst->released);
-        dst->released = malloc(bytes);
-        if (dst->released == NULL)
-            goto fail;
-        dst->release_capacity = src->release_capacity;
-        dst->release_count = src->release_count;
-        if (src->release_count > 0) {
-            memcpy(dst->released, src->released, src->release_count * sizeof(*dst->released));
-        }
-    }
-    return true;
-fail:
-    scene_free_arrays(dst);
-    return false;
 }
 
 static bool reserve_windows(struct ws_scene *scene, size_t need)
@@ -366,6 +301,147 @@ static bool reserve_releases(struct ws_scene *scene, size_t need)
     return true;
 }
 
+static struct scene_client *scene_client(const struct ws_scene *scene, ws_client_id id)
+{
+    return ws_table_find(&scene->clients, id);
+}
+
+static size_t client_window_count(const struct ws_scene *scene, ws_client_id id)
+{
+    const struct scene_client *client = scene_client(scene, id);
+    return client == NULL ? 0 : client->window_count;
+}
+
+static void client_forget(struct ws_scene *scene, struct scene_client *client)
+{
+    if (client->window_count > 0)
+        return;
+    ws_table_remove(&scene->clients, client);
+    free(client);
+}
+
+// Adds a new window with this number. On failure nothing has changed.
+static bool window_add(struct ws_scene *scene, ws_client_id id, ws_window_id number)
+{
+    const size_t at = scene->window_count;
+    if (!reserve_windows(scene, at + 1) || !reserve_changed(scene, at + 1) ||
+        !slots_reserve(scene, at + 1))
+        return false;
+    struct scene_client *client = scene_client(scene, id);
+    if (client == NULL) {
+        if (!ws_table_reserve(&scene->clients, 1))
+            return false;
+        client = malloc(sizeof *client);
+        if (client == NULL)
+            return false;
+        *client = (struct scene_client){.id = id, .first = NONE};
+        ws_table_add(&scene->clients, client);
+    }
+    scene->windows[at] = (struct scene_window){
+        .window = {.id = number, .client = id, .alpha = 1.0f},
+        .owner = client,
+        .next = client->first,
+        .previous = NONE,
+    };
+    if (client->first != NONE)
+        scene->windows[client->first].previous = at;
+    client->first = at;
+    client->window_count++;
+    slot_put(scene, number, at);
+    scene->window_count++;
+    return true;
+}
+
+// Takes a window out that `order` and `shown` no longer have. The last one takes its place.
+static void window_remove(struct ws_scene *scene, size_t at)
+{
+    const struct scene_window gone = scene->windows[at];
+    if (gone.next != NONE)
+        scene->windows[gone.next].previous = gone.previous;
+    if (gone.previous != NONE)
+        scene->windows[gone.previous].next = gone.next;
+    else
+        gone.owner->first = gone.next;
+    gone.owner->window_count--;
+    client_forget(scene, gone.owner);
+    slot_remove(scene, gone.window.id);
+    const size_t last = --scene->window_count;
+    if (at == last)
+        return;
+    const struct scene_window *moved = &scene->windows[at];
+    scene->windows[at] = scene->windows[last];
+    if (moved->next != NONE)
+        scene->windows[moved->next].previous = at;
+    if (moved->previous != NONE)
+        scene->windows[moved->previous].next = at;
+    else
+        moved->owner->first = at;
+    if (moved->window.on_screen)
+        scene->shown[moved->shown_at] = at;
+    slot_put(scene, moved->window.id, at);
+}
+
+// What a commit changed, to take it back. Of the order nothing is needed: it changes at the end.
+struct undo {
+    struct note { // a window before the first op on it
+        size_t at;
+        struct scene_window was;
+    } *notes;
+    size_t count;
+    struct ws_region damage;
+    struct release_report *released;
+    size_t release_count;
+    size_t contents_count;
+};
+
+static void undo_free(struct undo *undo)
+{
+    free(undo->notes);
+    free(undo->released);
+    ws_region_free(&undo->damage);
+}
+
+static bool undo_make(struct undo *undo, const struct ws_scene *scene, size_t ops)
+{
+    *undo = (struct undo){.release_count = scene->release_count,
+                          .contents_count = scene->contents_count};
+    undo->notes = malloc(ops * sizeof *undo->notes);
+    if (undo->notes == NULL || ws_region_copy(&undo->damage, &scene->damage) != WS_OK)
+        goto fail;
+    if (scene->release_count > 0) {
+        undo->released = malloc(scene->release_count * sizeof *undo->released);
+        if (undo->released == NULL)
+            goto fail;
+        memcpy(undo->released, scene->released, scene->release_count * sizeof *undo->released);
+    }
+    return true;
+fail:
+    undo_free(undo);
+    return false;
+}
+
+static void undo_note(struct undo *undo, struct ws_scene *scene, size_t at)
+{
+    if (scene->windows[at].noted)
+        return;
+    undo->notes[undo->count++] = (struct note){at, scene->windows[at]};
+    scene->windows[at].noted = true;
+}
+
+static void undo_do(struct undo *undo, struct ws_scene *scene)
+{
+    for (size_t i = 0; i < undo->count; i++)
+        scene->windows[undo->notes[i].at] = undo->notes[i].was;
+    const struct ws_region damage = scene->damage;
+    scene->damage = undo->damage;
+    undo->damage = damage;
+    if (undo->release_count > 0)
+        memcpy(scene->released, undo->released, undo->release_count * sizeof *undo->released);
+    scene->release_count = undo->release_count;
+    scene->contents_count = undo->contents_count;
+    undo_free(undo);
+}
+
 // The order while a commit changes it, made for the first op that does: a ring through the windows
 // on screen. To look for a place in `order` for every op would let a client pay for the windows of
 // all the others.
@@ -416,15 +492,6 @@ static void ring_insert_above(const struct ring *ring, size_t at, size_t below)
     ring->links[below].above = at;
 }
 
-// The window at `from`, which is on screen, is now at `to`.
-static void ring_moved(const struct ring *ring, size_t from, size_t to)
-{
-    struct ring_link link = ring->links[from];
-    ring->links[to] = link;
-    ring->links[link.above].below = to;
-    ring->links[link.below].above = to;
-}
-
 static void ring_store(const struct ring *ring, struct ws_scene *scene)
 {
     if (ring->links == NULL)
@@ -454,51 +521,32 @@ static void level_merge(const struct ws_scene *scene, size_t *a, size_t *tmp, si
     memcpy(a + lo, tmp + lo, (hi - lo) * sizeof(*a));
 }
 
-static bool rebuild_shown(struct ws_scene *scene)
+// Makes the order that the ring says, if there is one, and `shown` with it. On failure nothing has
+// changed.
+static bool order_store(struct ws_scene *scene, const struct ring *ring)
 {
-    if (!reserve_shown(scene, scene->order_count))
-        return false;
-    if (scene->order_count == 0)
-        return true;
-    size_t *work = malloc(scene->order_count * sizeof(*work));
-    if (work == NULL)
-        return false;
-    for (size_t i = 0; i < scene->order_count; i++) {
-        scene->shown[i] = find_index(scene, scene->order[i]);
-        if (scene->shown[i] == SIZE_MAX) {
-            free(work);
-            return false;
-        }
+    size_t count = scene->order_count;
+    if (ring->links != NULL) {
+        count = 0;
+        for (size_t at = ring->links[ring->end].below; at != ring->end; at = ring->links[at].below)
+            count++;
     }
-    level_merge(scene, scene->shown, work, 0, scene->order_count);
+    if (!reserve_shown(scene, count))
+        return false;
+    size_t *work = NULL;
+    if (count > 0) {
+        work = malloc(count * sizeof(*work));
+        if (work == NULL)
+            return false;
+    }
+    ring_store(ring, scene);
+    for (size_t i = 0; i < count; i++)
+        scene->shown[i] = find_index(scene, scene->order[i]);
+    level_merge(scene, scene->shown, work, 0, count);
+    for (size_t i = 0; i < count; i++)
+        scene->windows[scene->shown[i]].shown_at = i;
     free(work);
     return true;
-}
-
-// Called when no memory may be obtained; the order is rebuilt in place.
-static void rebuild_shown_slow(struct ws_scene *scene)
-{
-    if (scene->order_count == 0)
-        return;
-    if (scene->shown_capacity < scene->order_count)
-        return;
-    for (size_t i = 0; i < scene->order_count; i++)
-        scene->shown[i] = find_index(scene, scene->order[i]);
-    for (size_t i = 1; i < scene->order_count; i++) {
-        size_t current = scene->shown[i];
-        int32_t level = current == SIZE_MAX ? 0 : scene->windows[current].window.level;
-        size_t j = i;
-        while (j > 0) {
-            size_t previous = scene->shown[j - 1];
-            int32_t previous_level =
-                previous == SIZE_MAX ? 0 : scene->windows[previous].window.level;
-            if (previous_level >= level)
-                break;
-            scene->shown[j] = previous;
-            j--;
-        }
-        scene->shown[j] = current;
-    }
 }
 
 static enum ws_status damage_add_clipped(struct ws_scene *scene, struct ws_rect rect)
@@ -569,16 +617,6 @@ static bool display_visibility(struct ws_scene *scene, struct ws_rect display,
     return true;
 }
 
-static size_t client_window_count(const struct ws_scene *scene, ws_client_id client)
-{
-    size_t count = 0;
-    for (size_t i = 0; i < scene->window_count; i++) {
-        if (scene->windows[i].window.client == client)
-            count++;
-    }
-    return count;
-}
-
 // How many windows of the client that commits show each of its surfaces, made for the first op of a
 // commit that needs it: to look at every window for every op would let a client pay for what the
 // others have. Sorted, and no hash table, because a client chooses its numbers.
@@ -634,9 +672,9 @@ static bool uses_make(struct uses *uses, const struct ws_scene *scene, ws_client
     if (uses->at == NULL)
         return false;
     size_t n = 0;
-    for (size_t i = 0; i < scene->window_count; i++) {
+    for (size_t i = scene_client(scene, client)->first; i != NONE; i = scene->windows[i].next) {
         const struct ws_window *window = &scene->windows[i].window;
-        if (window->client == client && window->surface != 0)
+        if (window->surface != 0)
             uses->at[n++] = (struct surface_use){window->surface, 1};
     }
     for (size_t i = 0; i < count; i++) {
@@ -709,7 +747,8 @@ static void candidate_add(struct candidate *candidates, size_t *count, ws_client
     (*count)++;
 }
 
-static bool finalize_releases(struct ws_scene *scene, const struct uses *uses,
+// There is room, from release_ensure_for_state.
+static void finalize_releases(struct ws_scene *scene, const struct uses *uses,
                               const struct candidate *candidates, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
@@ -718,21 +757,11 @@ static bool finalize_releases(struct ws_scene *scene, const struct uses *uses,
         if (use_find(uses, surface)->windows > 0)
             continue;
         bool already = false;
-        for (size_t r = 0; r < scene->release_count; r++) {
-            if (scene->released[r].client == client && scene->released[r].surface == surface) {
-                already = true;
-                break;
-            }
-        }
-        if (already)
-            continue;
-        if (!reserve_releases(scene, scene->release_count + 1))
-            return false;
-        scene->released[scene->release_count].client = client;
-        scene->released[scene->release_count].surface = surface;
-        scene->release_count++;
+        for (size_t r = 0; r < scene->release_count && !already; r++)
+            already = scene->released[r].client == client && scene->released[r].surface == surface;
+        if (!already)
+            scene->released[scene->release_count++] = (struct release_report){client, surface};
     }
-    return true;
 }
 
 static bool op_kind_valid(uint16_t kind)
@@ -819,7 +848,16 @@ void ws_scene_destroy(struct ws_scene *scene)
 {
     if (scene == NULL)
         return;
-    scene_free_arrays(scene);
+    for (size_t i = 0; i < scene->clients.count; i++)
+        free(scene->clients.items[i]);
+    free(scene->clients.items);
+    free(scene->windows);
+    free(scene->slots);
+    free(scene->order);
+    free(scene->shown);
+    free(scene->changed);
+    ws_region_free(&scene->damage);
+    free(scene->released);
     free(scene);
 }
 
@@ -832,20 +870,9 @@ enum ws_status ws_scene_window_create(struct ws_scene *scene, ws_client_id clien
         return WS_ERR_LIMIT;
     if (scene->next_count > WS_WINDOW_NUMBER_MAX)
         return WS_ERR_LIMIT;
-    if (!reserve_windows(scene, scene->window_count + 1) ||
-        !reserve_changed(scene, scene->window_count + 1))
+    ws_window_id id = ((uint32_t)scene->epoch << WS_EPOCH_SHIFT) | scene->next_count;
+    if (!window_add(scene, client, id))
         return WS_ERR_NO_MEMORY;
-    if (!slots_reserve(scene, scene->window_count + 1))
-        return WS_ERR_NO_MEMORY;
-    uint32_t count = scene->next_count;
-    ws_window_id id = ((uint32_t)scene->epoch << WS_EPOCH_SHIFT) | count;
-    struct scene_window *entry = &scene->windows[scene->window_count];
-    memset(entry, 0, sizeof(*entry));
-    entry->window.id = id;
-    entry->window.client = client;
-    entry->window.alpha = 1.0f;
-    slot_put(scene, id, scene->window_count);
-    scene->window_count++;
     scene->next_count++;
     if (out != NULL)
         *out = id;
@@ -871,18 +898,8 @@ enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id clie
         return WS_ERR_NOT_OWNER;
     if (client_window_count(scene, client) >= WS_SCENE_MAX_WINDOWS_PER_CLIENT)
         return WS_ERR_LIMIT;
-    if (!reserve_windows(scene, scene->window_count + 1) ||
-        !reserve_changed(scene, scene->window_count + 1))
+    if (!window_add(scene, client, id))
         return WS_ERR_NO_MEMORY;
-    if (!slots_reserve(scene, scene->window_count + 1))
-        return WS_ERR_NO_MEMORY;
-    struct scene_window *entry = &scene->windows[scene->window_count];
-    memset(entry, 0, sizeof(*entry));
-    entry->window.id = id;
-    entry->window.client = client;
-    entry->window.alpha = 1.0f;
-    slot_put(scene, id, scene->window_count);
-    scene->window_count++;
     return WS_OK;
 }
 
@@ -979,6 +996,8 @@ static enum ws_status apply_order(struct ws_scene *scene, struct scene_window *e
     size_t beside = SIZE_MAX;
     if (relative != 0) {
         size_t index = beside = find_index(scene, relative);
+        if (index != SIZE_MAX && scene->windows[index].going)
+            index = SIZE_MAX;
         if (index != SIZE_MAX) {
             if (scene->windows[index].window.client == client) {
                 if (!scene->windows[index].window.on_screen)
@@ -1029,8 +1048,8 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             *failed = 0;
         return WS_ERR_INVALID;
     }
-    struct ws_scene tmp;
-    if (!scene_clone(scene, &tmp)) {
+    struct undo undo;
+    if (!undo_make(&undo, scene, count)) {
         if (failed != NULL)
             *failed = 0;
         return WS_ERR_NO_MEMORY;
@@ -1038,8 +1057,9 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
     struct candidate *candidates = malloc(count * sizeof(*candidates));
     struct uses uses = {NULL, 0};
     struct ring ring = {NULL, 0};
+    bool order_changed = false;
     if (candidates == NULL) {
-        scene_free_arrays(&tmp);
+        undo_free(&undo);
         if (failed != NULL)
             *failed = 0;
         return WS_ERR_NO_MEMORY;
@@ -1054,18 +1074,19 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             fail_index = i;
             goto done;
         }
-        size_t wi = find_index(&tmp, op->window);
-        if (wi == SIZE_MAX) {
+        size_t wi = find_index(scene, op->window);
+        if (wi == SIZE_MAX || scene->windows[wi].going) {
             status = WS_ERR_NOT_FOUND;
             fail_index = i;
             goto done;
         }
-        struct scene_window *entry = &tmp.windows[wi];
+        struct scene_window *entry = &scene->windows[wi];
         if (entry->window.client != client) {
             status = WS_ERR_NOT_OWNER;
             fail_index = i;
             goto done;
         }
+        undo_note(&undo, scene, wi);
         switch (op->kind) {
         case WS_OP_SET_BOUNDS: {
             if (!ws_rect_valid(op->u.bounds)) {
@@ -1079,10 +1100,10 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
                 bounds.height != old.height) {
                 if (entry->window.on_screen) {
                     bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                    status = damage_add_whole(&tmp, old, shadow);
+                    status = damage_add_whole(scene, old, shadow);
                     if (status != WS_OK)
                         goto done;
-                    status = damage_add_whole(&tmp, bounds, shadow);
+                    status = damage_add_whole(scene, bounds, shadow);
                     if (status != WS_OK)
                         goto done;
                 }
@@ -1094,8 +1115,9 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             if (entry->window.level != op->u.level) {
                 entry->window.level = op->u.level;
                 if (entry->window.on_screen) {
+                    order_changed = true;
                     bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    status = damage_add_whole(scene, entry->window.bounds, shadow);
                     if (status != WS_OK)
                         goto done;
                 }
@@ -1103,7 +1125,7 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             break;
         }
         case WS_OP_ORDER:
-            status = apply_order(&tmp, entry, client, op, &ring);
+            status = apply_order(scene, entry, client, op, &ring);
             if (status == WS_ERR_NO_MEMORY)
                 goto done;
             if (status != WS_OK) {
@@ -1126,7 +1148,7 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
                 entry->window.alpha = alpha;
                 if (entry->window.on_screen) {
                     bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
-                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    status = damage_add_whole(scene, entry->window.bounds, shadow);
                     if (status != WS_OK)
                         goto done;
                 }
@@ -1143,7 +1165,7 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
                 bool shadow = ((entry->window.flags | op->u.flags) & WS_WINDOW_SHADOW) != 0;
                 entry->window.flags = op->u.flags;
                 if (entry->window.on_screen) {
-                    status = damage_add_whole(&tmp, entry->window.bounds, shadow);
+                    status = damage_add_whole(scene, entry->window.bounds, shadow);
                     if (status != WS_OK)
                         goto done;
                 }
@@ -1151,11 +1173,11 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             break;
         }
         case WS_OP_SET_SURFACE:
-            if (!uses_make(&uses, &tmp, client, ops, count)) {
+            if (!uses_make(&uses, scene, client, ops, count)) {
                 status = WS_ERR_NO_MEMORY;
                 goto done;
             }
-            status = apply_surface(&tmp, entry, client, op, &uses, candidates, &candidate_count);
+            status = apply_surface(scene, entry, client, op, &uses, candidates, &candidate_count);
             if (status == WS_ERR_INVALID) {
                 fail_index = i;
                 goto done;
@@ -1167,34 +1189,27 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             struct ws_rect bounds = entry->window.bounds;
             bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
             uint32_t surface = entry->window.surface;
-            ws_window_id id = entry->window.id;
-            if (!ring_make(&ring, &tmp) || !uses_make(&uses, &tmp, client, ops, count)) {
+            if ((entry->window.on_screen && !ring_make(&ring, scene)) ||
+                (surface != 0 && !uses_make(&uses, scene, client, ops, count))) {
                 status = WS_ERR_NO_MEMORY;
                 goto done;
             }
+            entry->going = true;
             if (entry->window.on_screen) {
-                status = damage_add_whole(&tmp, bounds, shadow);
+                status = damage_add_whole(scene, bounds, shadow);
                 if (status != WS_OK)
                     goto done;
                 ring_remove(&ring, wi);
+                entry->window.on_screen = false;
             }
-            slot_remove(&tmp, id);
-            size_t last = tmp.window_count - 1;
-            if (wi != last) {
-                tmp.windows[wi] = tmp.windows[last];
-                if (tmp.windows[wi].window.on_screen)
-                    ring_moved(&ring, last, wi);
-                slot_put(&tmp, tmp.windows[wi].window.id, wi);
-            }
-            tmp.window_count = last;
             if (surface != 0) {
-                tmp.contents_count--;
+                scene->contents_count--;
                 if (--use_find(&uses, surface)->windows == 0)
                     candidate_add(candidates, &candidate_count, client, surface);
-            }
-            if (!release_ensure_for_state(&tmp, candidate_count)) {
-                status = WS_ERR_NO_MEMORY;
-                goto done;
+                if (!release_ensure_for_state(scene, candidate_count)) {
+                    status = WS_ERR_NO_MEMORY;
+                    goto done;
+                }
             }
             break;
         }
@@ -1210,26 +1225,32 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             goto done;
         }
     }
-    ring_store(&ring, &tmp);
-    if (!rebuild_shown(&tmp)) {
+    if ((order_changed || ring.links != NULL) && !order_store(scene, &ring)) {
         status = WS_ERR_NO_MEMORY;
         goto done;
     }
-    if (!finalize_releases(&tmp, &uses, candidates, candidate_count)) {
-        status = WS_ERR_NO_MEMORY;
-        goto done;
+    // Nothing below can fail.
+    finalize_releases(scene, &uses, candidates, candidate_count);
+    for (size_t i = 0; i < undo.count; i++)
+        scene->windows[undo.notes[i].at].noted = false;
+    for (size_t i = 0; i < undo.count; i++) {
+        size_t at = find_index(scene, undo.notes[i].was.window.id); // others moved meanwhile
+        if (scene->windows[at].going)
+            window_remove(scene, at);
     }
+    scene->changed_count = 0;
+    scene->changed_next = 0;
+    scene->visible_stale = true;
     free(candidates);
     free(uses.at);
     free(ring.links);
-    tmp.visible_stale = true;
-    scene_take(scene, &tmp);
+    undo_free(&undo);
     return WS_OK;
 done:
     free(candidates);
     free(uses.at);
     free(ring.links);
-    scene_free_arrays(&tmp);
+    undo_do(&undo, scene);
     if (status == WS_ERR_NO_MEMORY)
         fail_index = 0;
     if (failed != NULL)
@@ -1250,42 +1271,41 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client)
         kept_reports++;
     }
     scene->release_count = kept_reports;
-    size_t kept_order = 0;
-    for (size_t i = 0; i < scene->order_count; i++) {
-        ws_window_id id = scene->order[i];
-        size_t wi = find_index(scene, id);
-        if (wi != SIZE_MAX && scene->windows[wi].window.client == client)
+    struct scene_client *leaving = scene_client(scene, client);
+    if (leaving == NULL)
+        return;
+    bool on_screen = false;
+    for (size_t i = leaving->first; i != NONE; i = scene->windows[i].next) {
+        const struct ws_window *window = &scene->windows[i].window;
+        scene->contents_count -= window->surface != 0;
+        if (!window->on_screen)
             continue;
-        scene->order[kept_order++] = id;
-    }
-    scene->order_count = kept_order;
-    size_t kept = 0;
-    for (size_t i = 0; i < scene->window_count; i++) {
-        struct ws_window *window = &scene->windows[i].window;
-        if (window->client == client) {
-            if (window->on_screen) {
-                bool shadow = (window->flags & WS_WINDOW_SHADOW) != 0;
-                if (damage_add_whole(scene, window->bounds, shadow) != WS_OK) {
-                    scene->damage_all = true;
-                    ws_region_clear(&scene->damage);
-                }
-            }
-            continue;
+        on_screen = true;
+        bool shadow = (window->flags & WS_WINDOW_SHADOW) != 0;
+        if (damage_add_whole(scene, window->bounds, shadow) != WS_OK) {
+            scene->damage_all = true;
+            ws_region_clear(&scene->damage);
         }
-        if (kept != i)
-            scene->windows[kept] = scene->windows[i];
-        kept++;
     }
-    scene->window_count = kept;
-    scene->contents_count = 0;
-    for (size_t i = 0; i < kept; i++)
-        scene->contents_count += scene->windows[i].window.surface != 0;
-    if (scene->slot_capacity > 0) {
-        slots_fill(scene->slots, scene->slot_capacity, scene->windows, scene->window_count);
-        scene->slot_used = scene->window_count;
+    if (on_screen) { // the others stay in their order
+        size_t kept = 0;
+        for (size_t i = 0; i < scene->order_count; i++) {
+            size_t at = find_index(scene, scene->order[i]);
+            if (scene->windows[at].owner != leaving)
+                scene->order[kept++] = scene->order[i];
+        }
+        kept = 0;
+        for (size_t i = 0; i < scene->order_count; i++) {
+            size_t at = scene->shown[i];
+            if (scene->windows[at].owner == leaving)
+                continue;
+            scene->windows[at].shown_at = kept;
+            scene->shown[kept++] = at;
+        }
+        scene->order_count = kept;
     }
-    if (!rebuild_shown(scene))
-        rebuild_shown_slow(scene);
+    for (size_t left = leaving->window_count; left > 0; left--)
+        window_remove(scene, leaving->first);
     scene->visible_stale = true;
 }
 
