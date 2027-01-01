@@ -10,6 +10,7 @@
  * sanitizers watch), and nothing allocated is left after xhci_stop.
  */
 #include "devices.h"
+#include "roothub.h"
 #include "xhci.h"
 
 #include <stdio.h>
@@ -134,7 +135,8 @@ static struct model {
     uint32_t sequence; /* the next report's number */
     /* How it lies. */
     bool gone, hang, deaf, never_ready, never_halts, loop_capabilities, no_page, wild_links;
-    bool refuse_address;
+    bool refuse_address, may_disable;
+    uint32_t warm_resets;
     uint32_t stall_control; /* control transfers to stall */
     uint32_t short_by;      /* bytes a control data stage stays short */
     uint32_t short_lie;     /* what it says it stayed short by, when not 0 */
@@ -510,7 +512,11 @@ static void model_write(void *context, uint32_t offset, uint32_t value)
     if (offset >= OP + 0x400 && offset < OP + 0x400 + 0x10 * PORTS && (offset - OP) % 0x10 == 0) {
         uint32_t *port = &m.portsc[(offset - OP - 0x400) / 0x10 + 1];
         /* Enabled and the change bits go when 1 is written; reset enables a connected port. */
-        CHECK((value & XHCI_PORT_ENABLED) == 0);
+        CHECK((value & XHCI_PORT_ENABLED) == 0 || m.may_disable);
+        if (value & XHCI_PORT_ENABLED) {
+            *port &= ~XHCI_PORT_ENABLED;
+        }
+        m.warm_resets += (value & XHCI_PORT_WARM_RESET) != 0;
         *port &= ~(value & XHCI_PORT_CHANGES);
         *port = (*port & ~XHCI_PORT_POWER) | (value & XHCI_PORT_POWER);
         if ((value & XHCI_PORT_RESET) && (*port & XHCI_PORT_CONNECTED)) {
@@ -791,10 +797,17 @@ static void test_ports(void)
     /* Only the change that was named goes; power and the indicator stay. */
     CHECK(xhci_port_status(&c, 2) ==
           (XHCI_PORT_CONNECTED | XHCI_PORT_POWER | XHCI_PORT_ENABLE_CHANGE | 3u << 14));
-    xhci_port_reset(&c, 2);
+    xhci_port_reset(&c, 2, false);
     xhci_poll(&c);
     CHECK(port_events == 1 && last_port == 2);
     CHECK((xhci_port_status(&c, 2) & XHCI_PORT_ENABLED) != 0);
+    m.may_disable = true;
+    xhci_port_disable(&c, 2);
+    m.may_disable = false;
+    CHECK((xhci_port_status(&c, 2) & XHCI_PORT_ENABLED) == 0);
+    CHECK((xhci_port_status(&c, 2) & XHCI_PORT_POWER) != 0 && m.warm_resets == 0);
+    xhci_port_reset(&c, 6, true);
+    CHECK(m.warm_resets == 1);
     xhci_port_power(&c, 2, false);
     CHECK((xhci_port_status(&c, 2) & XHCI_PORT_POWER) == 0);
     /* Port events for ports that are not there reach nobody. */
@@ -1596,6 +1609,91 @@ static void test_describe(void)
     down();
 }
 
+/* One transfer that takes too long is taken back; the ones behind it are not. */
+static void test_expire(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    CHECK(listen(slot, 1) && listen(slot, 2) && listen(slot, 3));
+    CHECK(xhci_endpoint_expire(&c, slot, 3, (void *)2) == -1); /* not the oldest */
+    CHECK(xhci_endpoint_expire(&c, slot, 1, (void *)1) == -1); /* nothing there */
+    CHECK(xhci_endpoint_expire(&c, slot, 3, (void *)1) == XHCI_CC_SUCCESS);
+    CHECK(ended[1] == 1 && result_of[1] == XHCI_ABORTED && ended[2] == 0 && ended[3] == 0);
+    CHECK(m.ep[slot][3].state == EP_RUNNING); /* the doorbell was rung for the next one */
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    xhci_poll(&c);
+    CHECK(ended[2] == 1 && result_of[2] == XHCI_DONE && ended[3] == 0);
+    /* It answers at the last moment: then it is done, and the next one is not touched. */
+    CHECK(listen(slot, 4));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    CHECK(xhci_endpoint_expire(&c, slot, 3, (void *)3) == XHCI_CC_SUCCESS);
+    CHECK(ended[3] == 1 && result_of[3] == XHCI_DONE && ended[4] == 0);
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    xhci_poll(&c);
+    CHECK(ended[4] == 1 && result_of[4] == XHCI_DONE && bytes_of[4] == 4);
+    CHECK(c.strays == 0);
+    down();
+}
+
+/* The descriptors are as long as they say, and every one in a chain too. */
+static void test_root_hubs(void)
+{
+    uint8_t out[XHCI_HUB_DESCRIPTOR_BYTES + 1];
+    for (uint32_t super = 0; super < 2; super++) {
+        out[XHCI_HUB_DESCRIPTOR_BYTES] = 0x77;
+        CHECK(xhci_hub_device(super, out) == 18 && out[0] == 18 && out[1] == 1);
+        CHECK(out[3] == (super ? 3 : 2) && out[7] == (super ? 9 : 64) && out[17] == 1);
+        for (uint32_t ports = 1; ports <= XHCI_ROOT_HUB_PORTS; ports++) {
+            uint32_t length = xhci_hub_configuration(super, ports, out), at = 0, pieces = 0;
+            CHECK(out[2] == length && out[3] == 0);
+            while (at < length) {
+                CHECK(out[at] >= 2);
+                at += out[at];
+                pieces++;
+            }
+            CHECK(at == length && pieces == (super ? 4 : 3));
+            CHECK(out[18 + 4] == ports / 8 + 1); /* a bit for the hub, one for each port */
+            length = xhci_hub_class(super, ports, out);
+            CHECK(length == out[0] && out[1] == (super ? 0x2a : 0x29) && out[2] == ports);
+            CHECK(length == (super ? 12 : 7 + 2 * (ports / 8 + 1)));
+        }
+    }
+    CHECK(xhci_hub_capabilities(out) == 22 && out[2] == 22 && out[5] == 7 && out[12] == 10);
+    CHECK(out[XHCI_HUB_DESCRIPTOR_BYTES] == 0x77);
+
+    const uint32_t up_bits = XHCI_PORT_CONNECTED | XHCI_PORT_ENABLED | XHCI_PORT_POWER;
+    CHECK(xhci_hub_port_status(false, up_bits | XHCI_SPEED_HIGH << 10) == 0x503);
+    CHECK(xhci_hub_port_status(false, up_bits | XHCI_SPEED_LOW << 10) == 0x303);
+    CHECK(xhci_hub_port_status(false, up_bits | XHCI_SPEED_FULL << 10) == 0x103);
+    CHECK(xhci_hub_port_status(false, XHCI_PORT_POWER | XHCI_SPEED_HIGH << 10) == 0x100);
+    CHECK(xhci_hub_port_status(false, up_bits | 3u << 5) == 0x107);
+    CHECK(xhci_hub_port_status(true, up_bits | XHCI_SPEED_SUPER << 10) == 0x203);
+    CHECK(xhci_hub_port_status(true, up_bits | 5u << 5) == 0x2a3);
+    CHECK(xhci_hub_port_status(false, XHCI_PORT_CHANGES) == 0x1b0000);
+    CHECK(xhci_hub_port_status(true, XHCI_PORT_CHANGES) == 0xb90000);
+    CHECK(xhci_hub_port_status(false, 0) == 0 && xhci_hub_port_status(true, 0) == 0);
+    /* Every change that is shown can be given back, and nothing but changes ever is. */
+    uint32_t all = 0;
+    for (uint32_t feature = 0; feature < 64; feature++) {
+        uint32_t bits = xhci_hub_port_change(feature);
+        CHECK((bits & ~XHCI_PORT_CHANGES) == 0);
+        all |= bits;
+    }
+    CHECK(all == XHCI_PORT_CHANGES);
+    for (uint32_t bit = 0; bit < 16; bit++) {
+        /* The family clears change `bit` of a port with feature 16 + bit, or 20 + bit there. */
+        uint32_t feature = bit < 5 ? 16 + bit : bit == 5 ? 29 : 19 + bit;
+        uint32_t given = xhci_hub_port_change(feature);
+        uint32_t shown = xhci_hub_port_status(true, XHCI_PORT_CHANGES) >> 16 & 1u << bit;
+        CHECK(shown == 0 ||
+              (xhci_hub_port_status(true, XHCI_PORT_CHANGES & ~given) >> 16 & 1u << bit) == 0);
+    }
+}
+
 int main(void)
 {
     test_init();
@@ -1618,6 +1716,8 @@ int main(void)
     test_devices();
     test_devices_random();
     test_describe();
+    test_expire();
+    test_root_hubs();
     page_free(NULL, buffer, buffer_bus);
     printf("xhci: %lu checks, %lu failed\n", checks, failures);
     return failures != 0;

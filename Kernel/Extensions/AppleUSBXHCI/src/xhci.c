@@ -713,6 +713,30 @@ int xhci_endpoint_abort(struct xhci_controller *c, uint32_t slot, uint32_t index
     return code;
 }
 
+int xhci_endpoint_expire(struct xhci_controller *c, uint32_t slot, uint32_t index, void *cookie)
+{
+    struct xhci_endpoint *e = endpoint_of(c, slot, index);
+    if (e == NULL || e->state != XHCI_ENDPOINT_RUNNING || !idle(c) || e->ring.td_count == 0 ||
+        ring_head(&e->ring)->cookie != cookie) {
+        return -1;
+    }
+    e->state = XHCI_ENDPOINT_STOPPING;
+    int code =
+        command(c, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_STOP_ENDPOINT) | index << 16 | slot << 24, NULL);
+    /* It may have ended by itself meanwhile. Then the next one goes on where it was stopped. */
+    struct xhci_td *td = ring_head(&e->ring);
+    if (td != NULL && td->cookie == cookie) {
+        drop(c, &e->ring, 1, XHCI_ABORTED);
+        code = set_dequeue(c, slot, index, e);
+    }
+    bool running = code == XHCI_CC_SUCCESS && e->state == XHCI_ENDPOINT_STOPPING;
+    e->state = running ? XHCI_ENDPOINT_RUNNING : XHCI_ENDPOINT_HALTED;
+    if (running && e->ring.td_count != 0) {
+        doorbell(c, slot, index);
+    }
+    return code;
+}
+
 int xhci_endpoint_reset(struct xhci_controller *c, uint32_t slot, uint32_t index)
 {
     struct xhci_endpoint *e = endpoint_of(c, slot, index);
@@ -1146,11 +1170,19 @@ void xhci_port_acknowledge(struct xhci_controller *c, uint32_t port, uint32_t ch
     }
 }
 
-void xhci_port_reset(struct xhci_controller *c, uint32_t port)
+void xhci_port_reset(struct xhci_controller *c, uint32_t port, bool warm)
 {
     if (port_ok(c, port)) {
         uint32_t keep = xhci_port_status(c, port) & XHCI_PORT_KEEP;
-        wr(c, c->op + XHCI_PORTSC(port), keep | XHCI_PORT_RESET);
+        wr(c, c->op + XHCI_PORTSC(port), keep | (warm ? XHCI_PORT_WARM_RESET : XHCI_PORT_RESET));
+    }
+}
+
+void xhci_port_disable(struct xhci_controller *c, uint32_t port)
+{
+    if (port_ok(c, port)) {
+        uint32_t keep = xhci_port_status(c, port) & XHCI_PORT_KEEP;
+        wr(c, c->op + XHCI_PORTSC(port), keep | XHCI_PORT_ENABLED);
     }
 }
 

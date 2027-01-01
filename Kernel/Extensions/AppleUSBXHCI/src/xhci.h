@@ -71,6 +71,7 @@
 #define XHCI_PORT_OVERCURRENT_CHANGE (1u << 20)
 #define XHCI_PORT_RESET_CHANGE (1u << 21)
 #define XHCI_PORT_LINK_CHANGE (1u << 22)
+#define XHCI_PORT_CONFIG_CHANGE (1u << 23)
 #define XHCI_PORT_KEEP ((1u << 9) | (3u << 14) | (7u << 25)) /* power, indicator, wake */
 #define XHCI_PORT_WARM_RESET (1u << 31)
 
@@ -358,7 +359,9 @@ void xhci_poll(struct xhci_controller *c);
 uint32_t xhci_port_status(struct xhci_controller *c, uint32_t port);
 /* Gives back the change bits named in `changes` and nothing else. */
 void xhci_port_acknowledge(struct xhci_controller *c, uint32_t port, uint32_t changes);
-void xhci_port_reset(struct xhci_controller *c, uint32_t port);
+/* A warm reset is for a SuperSpeed port whose link does not come up (USB 3 7.4.2). */
+void xhci_port_reset(struct xhci_controller *c, uint32_t port, bool warm);
+void xhci_port_disable(struct xhci_controller *c, uint32_t port);
 void xhci_port_power(struct xhci_controller *c, uint32_t port, bool on);
 /* 2 or 3 for the protocol of a port, 0 for a port no protocol names. */
 uint32_t xhci_port_protocol(const struct xhci_controller *c, uint32_t port);
@@ -386,6 +389,11 @@ int xhci_endpoint_open(struct xhci_controller *c, uint32_t slot, uint32_t index,
 int xhci_endpoint_close(struct xhci_controller *c, uint32_t slot, uint32_t index);
 /* Ends every transfer of the endpoint as XHCI_ABORTED and leaves it running. */
 int xhci_endpoint_abort(struct xhci_controller *c, uint32_t slot, uint32_t index);
+/*
+ * Ends the oldest transfer of the endpoint as XHCI_ABORTED, when it is the one with
+ * that cookie; the ones behind it go on.
+ */
+int xhci_endpoint_expire(struct xhci_controller *c, uint32_t slot, uint32_t index, void *cookie);
 /* Takes a halted endpoint back into use; its other transfers stay queued. */
 int xhci_endpoint_reset(struct xhci_controller *c, uint32_t slot, uint32_t index);
 /* Ends the device's transfers as XHCI_ABORTED and gives the slot back. */
