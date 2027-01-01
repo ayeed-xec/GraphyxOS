@@ -654,7 +654,73 @@ fn filetype_name(filetype: u32) -> &'static str {
     }
 }
 
+/// Walks the collection's chains as xnu does at slide 0 and returns the bytes
+/// with every address in place, which is what the checks below read. A
+/// collection without chains is returned as it is.
+pub(crate) fn resolve_chains(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let hdr_off = find_header(bytes)?;
+    let top = MachFile::parse_at("collection", bytes.to_vec(), hdr_off)?;
+    let mut resolved = bytes.to_vec();
+    if top.linkedit_data.is_empty() {
+        return Ok(resolved);
+    }
+    if top.linkedit_data.len() != 1 || top.linkedit_data[0].cmd != LC_DYLD_CHAINED_FIXUPS {
+        return Err(bad(
+            "collection header carries link-edit data other than one chain command",
+        ));
+    }
+    if top.cputype != CPU_TYPE_X86_64 {
+        return Err(bad("chains are read for an x86_64 collection only"));
+    }
+    let linkedit = top
+        .segment("__LINKEDIT")
+        .ok_or_else(|| bad("collection has chains and no top-level __LINKEDIT"))?;
+    let dataoff = u64::from(top.linkedit_data[0].dataoff);
+    let datasize = u64::from(top.linkedit_data[0].datasize);
+    if dataoff < linkedit.fileoff
+        || dataoff + datasize > linkedit.fileoff + linkedit.filesize
+        || dataoff + datasize > bytes.len() as u64
+    {
+        return Err(bad("the chain data lies outside the top-level __LINKEDIT"));
+    }
+    let mapped = || top.segments.iter().filter(|segment| segment.vmsize != 0);
+    let target_base = mapped()
+        .map(|segment| segment.vmaddr)
+        .min()
+        .ok_or_else(|| bad("collection has no mapped top-level segment"))?;
+    let end_va = mapped()
+        .map(|segment| segment.vmaddr.saturating_add(segment.vmsize))
+        .max()
+        .unwrap_or(0);
+    let frame = crate::chain::Frame {
+        header_va: X86_KERNEL_BASE + hdr_off as u64,
+        file_va: X86_KERNEL_BASE,
+        target_base,
+        end_va,
+        page_size: PAGE_SIZE as u64,
+        format: crate::chain::PTR_X86_64_KERNEL_CACHE,
+        segment_count: top.segments.len(),
+    };
+    let blob = &bytes[dataoff as usize..(dataoff + datasize) as usize];
+    let sites = crate::chain::resolve(&mut resolved, &frame, blob)?;
+    // Only a kext's own bytes are chained: the kernel proper keeps its
+    // relocation records, and nothing else in the collection holds an address.
+    let kexts = top
+        .segment("__PRELINK_TEXT")
+        .ok_or_else(|| bad("collection has chains and no top-level __PRELINK_TEXT"))?;
+    for site in sites {
+        if site < kexts.vmaddr || site + 8 > kexts.vmaddr + kexts.vmsize {
+            return Err(bad(&format!(
+                "chained place 0x{site:x} lies outside the top-level __PRELINK_TEXT"
+            )));
+        }
+    }
+    Ok(resolved)
+}
+
 pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
+    let resolved = resolve_chains(bytes)?;
+    let bytes = resolved.as_slice();
     let hdr_off = find_header(bytes)?;
     let top = MachFile::parse_at("collection", bytes.to_vec(), hdr_off)?;
     let arm64 = top.cputype == CPU_TYPE_ARM64;
@@ -670,8 +736,8 @@ pub fn check_collection(bytes: &[u8]) -> Result<(), String> {
     if top.flags != 0 {
         return Err(bad("collection header flags are not zero"));
     }
-    if !top.linkedit_data.is_empty() || !top.dyld_infos.is_empty() {
-        return Err(bad("collection header carries dyld/linkedit data commands"));
+    if !top.dyld_infos.is_empty() {
+        return Err(bad("collection header carries dyld info commands"));
     }
     let text = top
         .segment("__TEXT")
