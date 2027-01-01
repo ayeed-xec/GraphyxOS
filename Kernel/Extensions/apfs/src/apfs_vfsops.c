@@ -460,7 +460,6 @@ static int apfs_vfs_unmount(mount_t mp, int flags, vfs_context_t context)
     const bool writing = m->writer != NULL;
     /* Of a volume that has stopped everybody was told, and it can only go. */
     const bool strict = writing && !force && !atomic_load(&m->stopped);
-    uint64_t failures;
     int error;
     int rc;
 
@@ -472,14 +471,14 @@ static int apfs_vfs_unmount(mount_t mp, int flags, vfs_context_t context)
         /* The worker has vnodes in use while it works. */
         apfs_worker_pause(m);
     }
-    failures = apfs_write_failures(m);
     error = vflush(mp, NULLVP, force ? FORCECLOSE : 0);
     if (error == 0 && strict) {
-        /* What came with the end of the last users is written too, or the caller hears of it. */
+        /* What came with the end of the last users is written too, or the caller hears of it. So
+         * it is with the checkpoint that the volume is left with. */
         apfs_removed_reap(m);
-        error = apfs_sync_all(m);
-        if (error == 0 && apfs_write_failures(m) != failures)
-            error = EIO;
+        error = apfs_sync_volume(m);
+        if (error == 0)
+            error = apfs_commit_last(m);
     }
     if (error != 0) {
         if (writing)
@@ -632,9 +631,15 @@ static int apfs_vfs_setattr(mount_t mp, struct vfs_attr *a, vfs_context_t contex
 
 static int apfs_vfs_sync(mount_t mp, int wait, vfs_context_t context)
 {
+    struct apfs_mounted *m = apfs_mounted_of(mp);
+    /* Of a volume that has stopped everybody was told. The VFS asks before an unmount and does not
+     * go on after an error, and such a volume can only go. */
+    const bool stopped = atomic_load(&m->stopped);
+    const int error = apfs_sync_all(m);
+
     (void)wait;
     (void)context;
-    return apfs_sync_all(apfs_mounted_of(mp));
+    return stopped ? 0 : error;
 }
 
 static int apfs_vfs_init(struct vfsconf *conf)

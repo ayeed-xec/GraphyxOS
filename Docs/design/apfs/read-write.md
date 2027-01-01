@@ -235,8 +235,21 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
 `sync` returns nothing. `fsync_volume_np` and `unmount` give an error if anything of any file did not get
 to the disk. The VFS drops what the file system says to the first; it ends with an `F_FULLFSYNC` of the
 root directory, which therefore speaks for the whole volume here. An `unmount` that would lose
-something fails while the files are still there, and `umount -f` does it anyway. A volume that has
-stopped (section 5) has said so already and can always go.
+something fails while the files are still there, and `umount -f` does it anyway. So it is with the
+last thing an unmount writes: when the checkpoint with the time of the unmount, or block 0, does not
+get to the disk, the unmount fails and the volume stays, stopped. A volume that has stopped
+(section 5) has said so already and can always go, also without `-f`: the VFS syncs before it
+unmounts and gives up after an error, so a sync of such a volume says nothing.
+
+What did not get to the disk stays in memory and is tried again, so the error of a file is that of
+the newest try: `fsync` after a failure that has passed says nothing. A file that leaves memory
+with such an error (the VFS asks before it takes a vnode away, and drops the answer) has nobody
+left to tell. The volume keeps that error for whoever asks it next, `fsync_volume_np` or `unmount`,
+and says it once.
+
+Pages can be turned away without a fault of theirs: the pages before them have no blocks yet, a
+hole is being made where they are, or `mount -u` is at work. A sync sends them again until none is
+turned away. It does not give up after a number of rounds: each of the causes ends by itself.
 
 ## 9. Deleting
 
