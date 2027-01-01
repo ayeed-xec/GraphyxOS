@@ -105,6 +105,37 @@ static void buttons(NSControlSize size)
     control("radio", size, [NSButton radioButtonWithTitle:TITLE target:nil action:NULL]);
 }
 
+// How a width follows its title: the title's own width beside the control's, for titles of
+// several lengths, so that the padding is known apart from the text.
+static void widths(NSControlSize size)
+{
+    NSFont *font = [NSFont systemFontOfSize:[NSFont systemFontSizeForControlSize:size]];
+    for (NSString *title in @[ @"", @"O", @"OK", @"Button", @"A longer title of words" ]) {
+        CGFloat text = [title sizeWithAttributes:@{NSFontAttributeName : font}].width;
+        NSButton *push = [NSButton buttonWithTitle:title target:nil action:NULL];
+        NSButton *check = [NSButton checkboxWithTitle:title target:nil action:NULL];
+        NSTextField *label = [NSTextField labelWithString:title];
+        NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        [popup addItemWithTitle:title.length > 0 ? title : @" "];
+        NSSegmentedControl *segmented =
+            [NSSegmentedControl segmentedControlWithLabels:@[ title ]
+                                              trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                    target:nil
+                                                    action:NULL];
+        for (NSControl *c in @[ push, check, label, popup, segmented ]) {
+            c.controlSize = size;
+            c.font = font;
+        }
+        probe_note("width",
+                   "size=%s characters=%lu text=%g push=%g checkbox=%g label=%g pop-up=%g "
+                   "segment=%g",
+                   ak_size_name(size), (unsigned long)title.length, text,
+                   push.intrinsicContentSize.width, check.intrinsicContentSize.width,
+                   label.intrinsicContentSize.width, popup.intrinsicContentSize.width,
+                   segmented.intrinsicContentSize.width);
+    }
+}
+
 static void others(NSControlSize size)
 {
     control("label", size, [NSTextField labelWithString:TITLE]);
@@ -216,6 +247,7 @@ int main(int argc, char **argv)
               for (size_t i = 0; i < SIZE_COUNT; i++) {
                   buttons(SIZES[i]);
                   others(SIZES[i]);
+                  widths(SIZES[i]);
                   fonts(SIZES[i]);
               }
               text_styles();
