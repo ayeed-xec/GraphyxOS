@@ -10566,3 +10566,87 @@ a stage of a directory above it copied each earlier run into the next.
 set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` said. The scripts in
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
+
+### ADR-1110 — CoreServices is an umbrella without code over one library for each part
+
+**Proposed.** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.
+
+*Context.* On macOS 26.3 the umbrella has 12 links, 11 of them re-exports. Programs bind the umbrella's
+name, and dyld finds the symbol in a part.
+
+*Decision.* Each part is a component in `Frameworks/CoreServices/<part>` with its macOS install name. The
+umbrella re-exports the parts that exist. A function is exported when it works; a missing one stops the
+program in dyld with its name. A function may come earlier only when its documented error is the true
+answer here.
+
+*Alternatives.* One library with everything: a program or a library that links a part by its own path would
+not find it. Empty parts or functions that return success: programs would go on with wrong answers.
+
+*Riskiest assumption first.* That a framework inside a framework stages, links and loads. C1 shows it.
+
+### ADR-1111 — One daemon reads the kernel's file events, and a slow client costs only itself
+
+**Proposed.**
+
+*Context.* xnu lets only root open `/dev/fsevents`, has 8 readers at most, and holds 4096 events.
+
+*Decision.* `fseventsd`, a launchd service, reads the device and serves all streams over Mach messages. One batch
+is in flight for each stream; what a stream cannot hold becomes `MustScanSubDirs` with `UserDropped`. Event
+ids are reserved on disk in blocks before use. Live events come first, history second; until then a
+request for the past is answered with "scan". History is ours, outside `.fseventsd`.
+
+*Alternatives.* kqueue in the library: one descriptor for each file, and no events below a directory. libxpc
+connections: batches need an answer before the next one and fixed limits for each user, which the
+service has to count itself. Apple's `.fseventsd` format: not published.
+
+*Riskiest assumption first.* That our kernel delivers events and accepts the daemon's entitlement.
+
+### ADR-1112 — An FSRef is a file system id and a file id
+
+**Proposed.** `fsgetpath(2)` turns it into a path, so it follows a renamed file. Only the File Manager calls
+that measured programs bind are built. The Text Encoding Converter uses ICU's converters.
+
+*Alternatives.* A path inside the `FSRef`: does not fit into 80 bytes and breaks on a rename. A table in the
+process: an `FSRef` is copied as bytes, and nobody would know when to free an entry.
+
+### ADR-1113 — System types are a table in the library
+
+**Proposed**; the source of the table needs the owner's word. Types of the system are constant data, from
+Apple's public documentation and the answers of public calls on a Mac. Types of applications come from
+the registry and cannot replace a system type. The C functions and the class `UTType` read one source.
+
+*Alternatives.* All types in the registry: a command-line program would need a service to learn that JPEG is
+an image.
+
+### ADR-1114 — The application registry is an immutable file that one process writes
+
+**Proposed**; the boundaries with AppKit and launchd are to be agreed. `lsd`, one for each user, builds the
+file from the bundles and renames it into place; clients map it. It is a cache. The user's choices are
+in a property list beside it. Applications are started by launchd as jobs of `gui/<uid>`.
+
+*Alternatives.* SQLite: not in the tree, and locks for data with one writer that can be rebuilt. A message for
+every query: every program would depend on `lsd` being quick. Starting applications with `posix_spawn`
+from the caller: the application would be a child of whoever opened it and would inherit from it.
+
+*Riskiest assumption first.* That launchd can run an application as a submitted job.
+
+### ADR-1115 — Apple events: data first, then four events, then the census
+
+**Proposed.** `AEDesc` and its coercions need no other process and come first. Then open application, open
+documents, open URL and quit, sent by `lsd`. Until a consent service exists, other events between
+programs fail with `errAEEventNotPermitted`.
+
+*Alternatives.* Delivering all events without asking: one program could control every other one.
+
+### ADR-1116 — Parsers of CoreServices are plain C with limits and a fuzz target
+
+**Proposed.** Messages, the registry file, `uchr` tables, flattened descriptors and property lists of bundles
+are untrusted. Each parser is a file without CoreFoundation that also runs on Linux under ASan, UBSan and
+a fuzzer. Limits are checked before memory is taken. A service identifies a client by its audit token
+and never waits for it.
+
+### ADR-1117 — Parts that others build enter the umbrella when they exist
+
+**Proposed.** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
+has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
+window server says which application is in front; LaunchServices says which are running.
