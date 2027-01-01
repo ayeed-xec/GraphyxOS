@@ -285,7 +285,8 @@ static void bench_commit_beside(void)
 // windows of 15 others.
 static void bench_frame_beside(void)
 {
-    enum { CLIENTS = 15, EACH = 1024, RUNS = 1000 };
+    enum { CLIENTS = 15, EACH = 1024 };
+    const int runs = 1000;
     struct ws_op *ops = xalloc(EACH * 2 * sizeof *ops);
     for (int others = 0; others < 2; others++) {
         struct ws_scene *s = scene_with_rect(R(0, 0, 512, 512));
@@ -304,7 +305,7 @@ static void bench_frame_beside(void)
         struct ws_op frame = {.kind = WS_OP_SET_SURFACE, .window = own};
         frame.u.contents.width = frame.u.contents.height = 100;
         double start = now_ms();
-        for (int i = 0; i < RUNS; i++) {
+        for (int i = 0; i < runs; i++) {
             frame.u.contents.surface = 1 + (uint32_t)i % 2;
             apply(s, 1, &frame, 1);
             ws_client_id client;
@@ -314,7 +315,7 @@ static void bench_frame_beside(void)
         }
         double end = now_ms();
         printf("bench scene: a frame's commit beside %5d windows          %9.6f ms\n",
-               others ? CLIENTS * EACH : 0, (end - start) / RUNS);
+               others ? CLIENTS * EACH : 0, (end - start) / runs);
         ws_scene_destroy(s);
     }
     free(ops);

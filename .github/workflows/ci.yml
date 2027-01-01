@@ -14,11 +14,25 @@
 # key does not exist until stage1-llvm.yml has built it, hours later. When
 # that workflow succeeds on the default branch, workflow_run starts this one
 # again for the commit it built, so the gates run without anyone re-running
-# them. The `rerun` job skips that second run when the push's own run already
+# them. The plan job skips that second run when the push's own run already
 # passed (an LLVM input that left the key alone). A workflow_run runs in the
 # default branch's cache scope and cannot read an entry another branch saved,
 # so for a branch it could only fail, and as a run of the default branch: there
 # the failed jobs of the branch's own runs are re-run once the entry exists.
+#
+# A commit is tested once (ADR-870). The run of its push tests it: for a branch
+# of this repository with a pull request, the pull_request run leaves the work to
+# the push run of the same commit, and its jobs end as skipped. A pull request
+# from a fork, or from a branch that no push triggers, has no push run here and
+# runs in full. A push to main of a commit that already passed in the push run
+# of its branch (a fast-forward) loads the images and tests nothing again.
+# Tools/ci/run-plan.sh decides, in the plan job, and says why in its log.
+#
+# The gates and the boot tests run as parallel jobs (ADR-871, ADR-872): one job
+# for each part of Tools/ci/gates.sh and for each group of Tests/boot/ci-groups.txt.
+# Tools/ci/check-ci-parts.sh, a gate itself, fails when a part or a group has no job.
+# Every job starts from the checkout, the image and the cached LLVM, and takes
+# nothing from another job but the two kernel artifacts named below.
 name: ci
 
 on:
@@ -30,8 +44,8 @@ on:
     workflows: [stage1-llvm]
     types: [completed]
 
-# A run takes hours. A newer push to a branch or a pull request makes the older run of the
-# same event useless, so that one is stopped and its runners are free. Each run on main
+# A newer push to a branch or a pull request makes the older run of the same
+# event useless, so that one is stopped and its runners are free. Each run on main
 # has a group of its own: every push there is checked to the end.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}-${{ github.ref == 'refs/heads/main' && github.run_id || 'latest' }}
@@ -42,33 +56,54 @@ permissions:
   actions: read
 
 jobs:
-  rerun:
-    name: run again after stage1-llvm
-    if: >-
-      github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event != 'pull_request' &&
-      github.event.workflow_run.head_branch == github.event.repository.default_branch
+  plan:
+    name: does this run test the commit
     runs-on: ubuntu-latest
     outputs:
-      needed: ${{ steps.earlier.outputs.needed }}
+      run: ${{ steps.plan.outputs.run }}
     steps:
-      - name: Did this commit's own run pass already?
-        id: earlier
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tools/ci/run-plan.sh
+        id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA" \
-            --jq '[.workflow_runs[] | select(.event == "push" or .event == "pull_request")
-                   | select(.conclusion == "success")] | length')
-          if [ "$passed" -eq 0 ]; then needed=true; else needed=false; fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+          PLAN_WORKFLOW: ci.yml
+          PLAN_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PLAN_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PLAN_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          # Only a successful stage1-llvm run of a push to the default branch starts this one.
+          PLAN_RERUN: >-
+            ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event != 'pull_request' &&
+            github.event.workflow_run.head_branch == github.event.repository.default_branch }}
+          PLAN_RERUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash Tools/ci/run-plan.sh
+
+  # The one cache this workflow fills for the branches is the two images, which the
+  # ci-image action saves on main only. A push to main that tests nothing again
+  # still loads them, so a changed recipe is saved by the first run on main.
+  images:
+    name: the CI images are cached on main
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'false' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [stage0, gates]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: The ${{ matrix.target }} image
+        uses: ./.github/actions/ci-image
+        with:
+          target: ${{ matrix.target }}
 
   llvm:
     name: stage-1 LLVM component
-    needs: rerun
-    if: >-
-      !cancelled() && (github.event_name != 'workflow_run' || needs.rerun.outputs.needed == 'true')
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.key.outputs.key }}
@@ -107,13 +142,19 @@ jobs:
           echo "       for this commit by itself once that succeeds. If stage1-llvm did not start, run it" >&2
           echo "       by hand (workflow_dispatch) on this branch." >&2
 
+  # One job a part of Tools/ci/gates.sh. The list is on one line:
+  # Tools/ci/check-ci-parts.sh reads it and fails when a part of gates.sh or a
+  # shard of the tests is missing from it. A part that fails does not stop the
+  # others, so one run shows every failure.
   gates:
-    name: gates in the pinned image
+    name: gates in the pinned image (${{ matrix.part }})
     needs: llvm
-    # The rerun job is skipped on a push, and a skipped job anywhere up the
-    # chain would skip this one without an explicit condition.
     if: ${{ !cancelled() && needs.llvm.result == 'success' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [checks, tree, kernel-x86_64, kernel-arm64, 'tests:0/8', 'tests:1/8', 'tests:2/8', 'tests:3/8', 'tests:4/8', 'tests:5/8', 'tests:6/8', 'tests:7/8']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -132,8 +173,9 @@ jobs:
           key: stage1-llvm-${{ runner.arch }}-${{ needs.llvm.outputs.key }}
           fail-on-cache-miss: true
 
-      # Every commit the push brings is checked, not only the last one. A new
-      # branch has no "before"; its commits are the ones main lacks.
+      # Every commit the branch has and main lacks is checked, on each push: the
+      # run of an earlier push may have been stopped for this one before it
+      # judged its commits. On main the commits are those the push brought.
       - name: Commit range of this push
         id: range
         env:
@@ -150,7 +192,8 @@ jobs:
             range="$BASE..$HEAD_SHA"
           elif [ "$RERUN_BRANCH" = main ]; then
             range="HEAD^1..HEAD"
-          elif [ -n "$BEFORE" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
+          elif [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$BEFORE" ] \
+              && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] \
               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             range="$BEFORE..HEAD"
           else
@@ -158,7 +201,9 @@ jobs:
           fi
           echo "range=$range" >> "$GITHUB_OUTPUT"
 
-      - name: Run every gate inside it
+      - name: Run the gates of this part inside it
+        env:
+          PART: ${{ matrix.part }}
         run: |
           set +e
           set -o pipefail
@@ -166,36 +211,51 @@ jobs:
           docker run --rm -v "$PWD:/src" -w /src \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
             graphyx-gates Tools/ci/gates.sh "build/toolchain/${{ needs.llvm.outputs.key }}" \
-            "${{ steps.range.outputs.range }}" 2>&1 | tee "$log"
+            "${{ steps.range.outputs.range }}" "$PART" 2>&1 | tee "$log"
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
             while IFS= read -r line; do
               line=${line//'%'/'%25'}
               line=${line//$'\r'/'%0D'}
-              printf '::error::gates: %s\n' "$line"
+              printf '::error::gates %s: %s\n' "$PART" "$line"
             done < <(tail -n 8 "$log")
           fi
           exit "$rc"
 
-      - name: Keep the linked x86_64 kernel for the boot job
+      # What the part left on the runner's disk, for the next change to these jobs.
+      - name: Disk after the gates
+        if: always()
+        run: df -h / "$PWD"
+
+      - name: Keep the linked x86_64 kernel for the boot jobs
+        if: matrix.part == 'kernel-x86_64'
         uses: actions/upload-artifact@v4
         with:
           name: xnu-x86_64-kernel
           path: build/gates/xnu-boot/
           if-no-files-found: error
 
-      - name: Keep the linked arm64 kernel (VIRTBOARD) for the boot job
+      - name: Keep the linked arm64 kernel (VIRTBOARD) for the boot jobs
+        if: matrix.part == 'kernel-arm64'
         uses: actions/upload-artifact@v4
         with:
           name: xnu-arm64-kernel
           path: build/gates/xnu-boot-arm64/
           if-no-files-found: error
 
+  # One job a group of Tests/boot/ci-groups.txt, after every part of the gates
+  # passed. The list is on one line, for Tools/ci/check-ci-parts.sh. Each job
+  # takes both kernels, as the one job before did: a test says itself which
+  # architectures it boots.
   boot:
-    name: boot smokes in the pinned image (QEMU TCG)
+    name: boot smokes in the pinned image (QEMU TCG, ${{ matrix.group }})
     needs: [llvm, gates]
     if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [devices, arm64-smp4, userland, smp]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -225,8 +285,9 @@ jobs:
           name: xnu-arm64-kernel
           path: build/xnu-boot-arm64
 
-      - name: x86_64, Mach-O, arm64 (EL1, EL2 and xnu to T0) and riscv64 smokes
+      - name: The boot tests of this group
         env:
+          GROUP: ${{ matrix.group }}
           LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
           XNU_KERNEL: build/xnu-boot/kernel
           XNU_KERNELCACHE: build/xnu-boot/boot.kc
@@ -236,39 +297,14 @@ jobs:
           XNU_ARM64_RAMDISK: build/xnu-boot-arm64/launchd
           XNU_ARM64_TRUSTCACHE: build/xnu-boot-arm64/trustcache.img
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK -e XNU_TRUSTCACHE -e XNU_ARM64_KERNELCACHE -e XNU_ARM64_RAMDISK -e XNU_ARM64_TRUSTCACHE graphyx-gates bash -eu -c '
+          docker run --rm -v "$PWD:/src" -w /src -e GROUP -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK -e XNU_TRUSTCACHE -e XNU_ARM64_KERNELCACHE -e XNU_ARM64_RAMDISK -e XNU_ARM64_TRUSTCACHE graphyx-gates bash -eu -c '
             PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
-            Tests/boot/smoke.sh
-            Tests/boot/smoke-macho.sh
-            Tests/boot/smoke-kernelcache.sh
-            Tests/boot/smoke-xnu-handoff.sh
-            Tests/boot/smoke-xnu.sh
-            Tests/boot/smoke-machipc.sh
-            Tests/boot/smoke-xnu-trustcache.sh
-            Tests/boot/smoke-acpiplatform.sh
-            Tests/boot/smoke-apfs.sh
-            Tests/boot/smoke-disk.sh
-            APFS_IMAGES=build/apfs-images Tests/boot/smoke-apfs-write.sh
-            Tests/boot/smoke-network.sh
-            Tests/boot/smoke-display.sh
-            Tests/boot/smoke-iosurface.sh
-            Tests/boot/smoke-windowserver.sh
-            Tests/boot/smoke-windowserver-display.sh
-            Tests/boot/smoke-input.sh
-            for smoke in apfs disk network display input launchd iosurface windowserver windowserver-display; do
-              BOOT_CPUS=4 Tests/boot/smoke-$smoke.sh arm64
-            done
-            Tests/boot/smoke-userland.sh
-            SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
-            Tests/boot/smoke-xnu-arm64-cpus.sh
-            Tests/boot/smoke-launchd.sh
-            Tests/boot/smoke-objc.sh
-            Tests/boot/smoke-arm64.sh
-            Tests/boot/smoke-xnu-arm64.sh
-            Tests/boot/smoke-riscv64.sh
+            Tools/ci/boot-group.sh "$GROUP"
           '
 
+      # Tests/boot/smoke-apfs-write.sh, in the devices group, wrote them.
       - name: Keep the volumes the kernel wrote for macOS to judge
+        if: matrix.group == 'devices'
         uses: actions/upload-artifact@v4
         with:
           name: apfs-images
