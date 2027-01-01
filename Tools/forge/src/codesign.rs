@@ -9,9 +9,11 @@
 //! `--cdhash` prints a signed file's cdhash, the first 20 bytes of the SHA-256
 //! of its `CodeDirectory`, which is what a trust cache entry names (ADR-165).
 //!
-//! The hashed page is the target's: 4 KiB for x86_64 and 16 KiB otherwise, as
-//! xnu accepts only its own `PAGE_SHIFT` or 4 KiB (`bsd/kern/ubc_subr.c`,
-//! `cs_validate_codedirectory`), and x86_64's `PAGE_SHIFT` is 12.
+//! The page forge signs with is the target's: 4 KiB for x86_64 and 16 KiB
+//! otherwise. `--verify` and `--cdhash` read what xnu accepts, its own
+//! `PAGE_SHIFT` or 4 KiB (`bsd/kern/ubc_subr.c`, `cs_validate_codedirectory`):
+//! 4 KiB pages for either CPU, as other linkers write them, and 16 KiB pages
+//! for a CPU whose page that is. x86_64's `PAGE_SHIFT` is 12.
 //!
 //! Only thin, little-endian 64-bit Mach-O images are signed: nothing in the tree
 //! produces a universal file, and a big-endian image is not a target output.
@@ -154,6 +156,16 @@ fn cdhash_of(path: &Path) -> Result<String, String> {
     Ok(hex(&read_signature(&data)?.cdhash))
 }
 
+/// The hash of the code directory the file carries, when its pages match it;
+/// `None` for a file with no `LC_CODE_SIGNATURE`. Nothing is written.
+pub fn carried_cdhash(path: &Path) -> Result<Option<String>, String> {
+    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    if layout(&data)?.codesig.is_none() {
+        return Ok(None);
+    }
+    cdhash_of(path).map(Some)
+}
+
 /// The code page of the image's CPU, as a shift (see the module comment).
 fn page_shift(data: &[u8]) -> u8 {
     if data.len() >= 8 && get_u32(data, 4) == CPU_TYPE_X86_64 {
@@ -161,6 +173,12 @@ fn page_shift(data: &[u8]) -> u8 {
     } else {
         14
     }
+}
+
+/// Whether a code directory with pages of `signed` is read for a CPU whose page
+/// is `cpu`: the kernel's rule (see the module comment).
+fn page_shift_accepted(signed: u8, cpu: u8) -> bool {
+    signed == 12 || signed == cpu
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -377,13 +395,37 @@ fn sign(
         None => None,
     };
     let shift = page_shift(&data);
+    let (out, blob_len) = signed(data, &l, &ident, ent_blob.as_deref(), options, shift)?;
+    std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    Ok(format!(
+        "ad-hoc signature, {} code page(s) of {} bytes, {blob_len} byte signature{}",
+        pages(round_up(out.len() - blob_len, 16), shift),
+        1usize << shift,
+        if ent_blob.is_some() {
+            " with entitlements"
+        } else {
+            ""
+        }
+    ))
+}
+
+/// The image with its signature and the signature's length. `shift` is the
+/// page the code directory hashes.
+fn signed(
+    data: Vec<u8>,
+    l: &Layout,
+    ident: &str,
+    ent_blob: Option<&[u8]>,
+    options: Options,
+    shift: u8,
+) -> Result<(Vec<u8>, usize), String> {
     let mut out = data;
     // The hashes cover the finished file up to the blob, so the header's new
     // load command and the grown __LINKEDIT are patched before hashing; the
     // blob's own length is known in advance, which is what lets that work.
     let code_limit = round_up(out.len(), 16);
     out.resize(code_limit, 0);
-    let blob_len = superblob_len(&ident, code_limit, shift, ent_blob.as_deref(), options);
+    let blob_len = superblob_len(ident, code_limit, shift, ent_blob, options);
     let data_off = code_limit;
 
     let lc = 32 + l.sizeofcmds as usize;
@@ -407,30 +449,12 @@ fn sign(
         );
     }
 
-    let blob = superblob(
-        &ident,
-        &out[..code_limit],
-        shift,
-        ent_blob.as_deref(),
-        options,
-        l.exec,
-    );
+    let blob = superblob(ident, &out[..code_limit], shift, ent_blob, options, l.exec);
     if blob.len() != blob_len {
         return Err(fail("internal: the superblob length moved between passes"));
     }
     out.extend_from_slice(&blob);
-
-    std::fs::write(path, &out).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-    Ok(format!(
-        "ad-hoc signature, {} code page(s) of {} bytes, {blob_len} byte signature{}",
-        pages(code_limit, shift),
-        1usize << shift,
-        if ent_blob.is_some() {
-            " with entitlements"
-        } else {
-            ""
-        }
-    ))
+    Ok((out, blob_len))
 }
 
 fn special_slots(entitlements: Option<&[u8]>) -> usize {
@@ -690,18 +714,22 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
 
 fn verify_file(path: &Path) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-    let sig = read_signature(&data)?;
+    verify(&data)
+}
+
+fn verify(data: &[u8]) -> Result<String, String> {
+    let sig = read_signature(data)?;
     if sig.flags & CS_ADHOC == 0 {
         return Err(fail("the CodeDirectory is not ad-hoc"));
     }
     if sig.code_limit > data.len() {
         return Err(fail("the signed range runs past the end of the file"));
     }
-    if sig.page_shift != page_shift(&data) {
+    if !page_shift_accepted(sig.page_shift, page_shift(data)) {
         return Err(fail(&format!(
-            "the CodeDirectory hashes {}-byte pages, not this CPU's {}",
+            "the CodeDirectory hashes {}-byte pages, not 4096 or this CPU's {}",
             1usize << sig.page_shift,
-            1usize << page_shift(&data)
+            1usize << page_shift(data)
         )));
     }
     if sig.n_code_slots != pages(sig.code_limit, sig.page_shift) {
@@ -864,5 +892,59 @@ mod tests {
         assert_eq!(page_shift(&header), 12);
         header[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
         assert_eq!(page_shift(&header), 14);
+    }
+
+    #[test]
+    fn a_small_page_is_read_for_either_cpu_and_a_large_one_for_its_own() {
+        assert!(page_shift_accepted(12, 12));
+        assert!(page_shift_accepted(12, 14));
+        assert!(page_shift_accepted(14, 14));
+        assert!(!page_shift_accepted(14, 12));
+    }
+
+    /// A header with no load commands and `size` bytes, for the CPU.
+    fn image(cpu: u32, size: usize) -> Vec<u8> {
+        let mut data = vec![0x5au8; size];
+        data[..32].fill(0);
+        put_u32(&mut data, 0, MH_MAGIC_64);
+        put_u32(&mut data, 4, cpu);
+        data
+    }
+
+    fn signed_with(cpu: u32, shift: u8) -> Vec<u8> {
+        let data = image(cpu, 0x9000);
+        let l = layout(&data).unwrap();
+        signed(
+            data,
+            &l,
+            "org.graphyx.pages",
+            None,
+            Options::default(),
+            shift,
+        )
+        .unwrap()
+        .0
+    }
+
+    #[test]
+    fn a_signature_over_small_pages_verifies_on_a_large_page_cpu() {
+        let arm64 = 0x0100_000c;
+        let small = signed_with(arm64, 12);
+        assert!(verify(&small).unwrap().contains("9 code page(s)"));
+        let large = signed_with(arm64, 14);
+        assert!(verify(&large).unwrap().contains("3 code page(s)"));
+        assert_ne!(
+            read_signature(&small).unwrap().cdhash,
+            read_signature(&large).unwrap().cdhash
+        );
+        let mut tampered = small;
+        tampered[0x8800] ^= 1;
+        assert!(verify(&tampered).unwrap_err().contains("page 8"));
+    }
+
+    #[test]
+    fn a_signature_over_large_pages_is_refused_on_a_small_page_cpu() {
+        let refused = verify(&signed_with(CPU_TYPE_X86_64, 14)).unwrap_err();
+        assert!(refused.contains("16384-byte pages"), "{refused}");
     }
 }
