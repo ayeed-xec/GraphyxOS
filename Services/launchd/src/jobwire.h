@@ -61,6 +61,7 @@ struct jobwire_limit {
     int64_t soft;
     bool have_hard;
     int64_t hard;
+    bool hard_lowers; /* only with have_hard: never above the hard limit the job starts with */
 };
 
 struct jobwire_spec {

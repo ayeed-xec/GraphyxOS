@@ -190,7 +190,7 @@ magic `JOB1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
 zero tag and length. Tags in order: program, one frame per argv (at most 256),
 one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
-per key (key, soft/hard flags, two `i64`), nice, group list (16), and for an XPC
+per key (key, flags for soft, hard and "the hard one only lowers", two `i64`), nice, group list (16), and for an XPC
 service the bundle's path (17), its name (18) and the client's audit token (19), which
 need uid, gid and groups and exclude a program and arguments. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
@@ -202,19 +202,26 @@ side, when kqueue reports `EVFILT_WRITE`, so a slow xpcproxy never blocks
 process 1.
 
 xpcproxy applies steps in this order, each failure reported at that step:
-request read/decode, RootDirectory (`chroot` then `chdir("/")`),
-WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
-each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
-root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
-with `O_CREAT|O_APPEND`, mode 0644, every open with `O_NOCTTY` so a session
-leader job cannot take the console as its controlling terminal; each source
-is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
-0/1/2 replaces a different descriptor and clears close-on-exec), groups
-(`setgid`, then
+request read/decode, RootDirectory (`chroot` then `chdir("/")`), limits
+(HardResourceLimits first, then SoftResourceLimits, each via
+`getrlimit`/`setrlimit`), Nice, Umask, groups (`setgid`, then
 `initgroups` for a named user, else the job's own group and no other; an empty list
-would make xnu set the effective gid to 0), user (`setuid`), exec
+would make xnu set the effective gid to 0), user (`setuid`, and a check that there is
+no way back), WorkingDirectory, standard streams (stdin, stdout and stderr each use
+their plist path or `/dev/null`, paths with `O_CREAT|O_APPEND`, mode 0644 under the
+job's Umask, every open with `O_NOCTTY` so a session leader job cannot take the
+console as its controlling terminal, and with `O_NONBLOCK`, which is cleared again, so
+a pipe with nobody at its other end fails the step and does not hold the proxy; each
+source is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
+0/1/2 replaces a different descriptor and clears close-on-exec), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
-system's domain needs root first and drops it last. A job of a user's domain takes on its
+system's domain does first what needs root, which is the root directory, the limits
+and the priority, and is its user before its directory is entered and before a stream
+is opened (ADR-416): the kernel checks those paths for the job's user, as it checks
+every path the job opens itself. So a job with `UserName` cannot have its output in a
+directory that only root may write; the file, or its directory, has to be the user's.
+Whether macOS follows a link at such a path for the user is R105; until that is
+answered a link is followed with the user's rights. A job of a user's domain takes on its
 account right after the hard limits, before any path is opened (ADR-416): groups, the login name
 of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
 may have. The job's own code never runs as root. User
@@ -721,6 +728,11 @@ Who may bootstrap into a domain may run any program there anyway, so it adds not
 launchd to know the file. The checks of owner and mode that keep a user from handing a job
 to root are `launchctl`'s, as it acts for root.
 
+When root names a path for a domain of a user (`user/<uid>` or `gui/<uid>`), `launchctl` opens
+the directory and each file with that user's rights, as it does for the standard directories of
+the user. With root's rights, a name that the user put into a directory of theirs could show
+them a file that only root may read.
+
 `bootstrap user/<uid>` or `bootstrap gui/<uid>` without a path makes the domain. Then
 `launchctl` sends what is in `/System/Library/LaunchAgents`, `/Library/LaunchAgents` and
 `Library/LaunchAgents` in the account's home, one job at a time; launchd takes those that fit
@@ -822,6 +834,12 @@ is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse 
 
 A user's job with a soft limit of processes never gets more than `kern.maxprocperuid`, wherever the
 number comes from. To give users more, raise that value.
+
+A job of a user's domain has a property list that the user wrote, and `xpcproxy` sets hard limits
+as root. So a hard limit from such a property list only lowers: it is held to what root set with
+`launchctl limit`, and where root set nothing, to the hard limit the job inherits from launchd. The
+job gets no hard limit that a process of that user could not have set for itself. Its soft limit
+comes down with it.
 
 ### What one user can take (ADR-417)
 

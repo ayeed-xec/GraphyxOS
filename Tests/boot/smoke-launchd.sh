@@ -21,6 +21,7 @@
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
+#   org.graphyx.loglink      output behind a link into a directory of root: failed at stdout
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
 #   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then runs shutdown -h now
 #   org.graphyx.xpc-*        clients of the XPC services in BundleClient.app
@@ -248,6 +249,9 @@ boot() {
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+	# A job with a user is that user before its output is opened: a name in /private/tmp
+	# for a file in a directory of root gets it nothing.
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.loglink: setup failed at stdout: 13$'
 
 	# Orphans: killed with the process group, or left alone.
 	expect_in_order "$log" \
@@ -406,7 +410,7 @@ boot() {
 		'^control: an ordinary user changes its own domains and no others$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
 		'^control: launchd sends nothing to a port that came as a send right$' \
-		'^control: launchd outlives clients that name a semaphore or a timer$' \
+		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \
 		'^control: a right that cannot be sent on is refused$' \
 		'^control: times: launchctl print system [0-9]+ us$' \
 		'^control: a domain ends with its agents$' \

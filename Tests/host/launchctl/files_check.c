@@ -72,17 +72,23 @@ static void test_reading(void)
     make_file("d/readme", "Label readme");
     make_file("d/c.plist.old", "Label old");
     fake.answer = answer_ok;
-    /* Sorted, and nothing but property lists. */
+    /*
+     * Sorted, and nothing but property lists. Root loads them for the user, so the directory
+     * and each file are opened with the user's rights.
+     */
     CHECK(run("bootout", "gui/501", at("d"), NULL) == 0);
-    CHECK(asked("op=bootout target=gui/501/a;op=bootout target=gui/501/b;"));
+    CHECK(asked("enter 501;leave;enter 501;leave;op=bootout target=gui/501/a;"
+                "enter 501;leave;op=bootout target=gui/501/b;"));
     CHECK(run("bootstrap", "gui/501", at("d"), at("d/a.plist"), NULL) == 0);
-    CHECK(asked("op=bootstrap target=gui/501 plist;op=bootstrap target=gui/501 plist;"
-                "op=bootstrap target=gui/501 plist;"));
+    CHECK(asked("enter 501;leave;enter 501;leave;op=bootstrap target=gui/501 plist;"
+                "enter 501;leave;op=bootstrap target=gui/501 plist;"
+                "enter 501;leave;op=bootstrap target=gui/501 plist;"));
     CHECK(strcmp(fake.plist, "Label a") == 0);
 
     /* One bad file is told of, and does not stop the others. */
     CHECK(run("bootout", "gui/501", at("absent.plist"), at("d/a.plist"), NULL) == 1);
-    CHECK(said("absent.plist: No such file") && asked("op=bootout target=gui/501/a;"));
+    CHECK(said("absent.plist: No such file") &&
+          asked("enter 501;leave;enter 501;leave;op=bootout target=gui/501/a;"));
 
     make_file("nolabel.plist", "nothing");
     CHECK(run("unload", at("nolabel.plist"), NULL) == 1 && said("valid Label") &&
@@ -286,7 +292,12 @@ static void test_standard_directories(void)
 
     /* Named by its path, too: for the user's domain, and for no other. */
     CHECK(run("bootstrap", "gui/501", at(home_list), NULL) == 0 &&
-          asked("op=bootstrap target=gui/501 plist;"));
+          asked("enter 501;leave;op=bootstrap target=gui/501 plist;"));
+    /* Not with root's rights: when root cannot read as the user, nothing is opened or sent. */
+    fake.enter_error = EPERM;
+    CHECK(run("bootstrap", "gui/501", at(home_list), NULL) == 1 &&
+          said("cannot read files as user 501") && fake.requests == 0);
+    fake.enter_error = 0;
     CHECK(run("bootstrap", "user/501", at(home_list), NULL) == 0 && fake.requests == 1);
     CHECK(run("bootout", "gui/501", at(home_list), NULL) == 0 && fake.requests == 1);
     CHECK(run("bootstrap", "gui/502", at(home_list), NULL) == 1 && said("not owned") &&

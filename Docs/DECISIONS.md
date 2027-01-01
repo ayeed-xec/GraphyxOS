@@ -9866,13 +9866,21 @@ answer to the command waits for its result, so `launchctl` can say whether the s
 limit of open files or processes on launchd itself would stop process 1 from starting anything,
 and nothing could raise a hard limit again but root's rights in that same process.
 
-### ADR-416 — A user's job takes on its account before any path is opened
+### ADR-416 — A job takes on its account before any path is opened
 
 **Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
 limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
 the files, the directory and the program that the property list names. The kernel then checks every
 path for the user. Opening first would let a user read or create files as root through a link. Soft
 limits set by root would let a user have as many processes as root.
+
+A job of the system with `UserName` or `GroupName` follows the same rule for its own paths. The proxy
+does what needs root (`RootDirectory`, the limits, `Nice`), sets `Umask`, becomes the job's group and
+user and checks that no way back is left, and only then enters `WorkingDirectory` and opens
+`StandardInPath`, `StandardOutPath` and `StandardErrorPath`. The order is the one of a program that
+gives up its rights before it touches a name that another account may have made. No step stays root
+to reach a directory of root for the job: what macOS does there is asked in R105, and nothing is
+built on a guess. The streams are opened without waiting, so a pipe cannot hold the proxy.
 
 ### ADR-417 — One user can take only a part of launchd
 
@@ -9893,6 +9901,16 @@ The answer goes out through `mach_msg2` with `MACH64_SEND_ANY`. `mach_msg` picks
 `MACH64_SEND_MQ_CALL` by whether libdispatch carries activity data in messages, and the second one is a
 promise about the port that launchd cannot make for a port that a client named. xnu ends a sender that
 breaks the promise, and process 1 must not end.
+
+*Assumes.* Two things, both of this kernel. xnu honours `MACH64_SEND_ANY` only when it is built for
+macOS (`XNU_TARGET_OS_OSX`): built for another target it takes the flag away and every answer of
+launchd would break the rule it was meant to keep. The kernels here are built for macOS, and each
+boot test that gets an answer from launchd shows it, `Tests/boot/smoke-launchd.sh` first. And no
+client can make a send-once right to an object of the kernel: that takes the receive right, which
+stays in the kernel. A timer's port is the client's own, but this kernel ends a sender that names
+one, or a semaphore, as the port for the answer, inside `mach_msg`: the request never arrives. The
+control test of `Tests/boot/smoke-launchd.sh` holds both to it. So the send-once right of a request
+that does arrive names a message queue.
 
 *Alternatives.* Asking the kernel what the port is costs a call for each answer and knows only some
 kinds. Leaving it to `mach_msg` makes launchd's life depend on a build option of another library.

@@ -50,6 +50,8 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/private/var/tmp"   = "1777"
 # The control job mounts a file system here, so that launchd can keep settings.
 "/private/var/db"    = "755"
+# Of root alone: the job org.graphyx.loglink must not get a file in it.
+"/private/var/root"  = "700"
 "/private/rootfs"    = "755"
 # Writable by a group: what is in it may be anybody's program.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.open.xpc/Contents/MacOS" = "775"
@@ -59,6 +61,8 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/tmp" = "private/tmp"
 "/var" = "private/var"
 "/sbin/halt" = "reboot"
+# Where org.graphyx.loglink has its output: a name for a file in a directory of root.
+"/private/tmp/loglink" = "/private/var/root/loglink"
 # A program that is outside of its bundle.
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 

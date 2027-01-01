@@ -161,6 +161,9 @@ static void apply_hard_limits(int fd, const struct jobwire_spec *spec)
             continue;
         }
         resource = current_limit(fd, i, &limit);
+        if (spec->limits[i].hard_lowers && limit_value(spec->limits[i].hard) >= limit.rlim_max) {
+            continue;
+        }
         limit.rlim_max = limit_value(spec->limits[i].hard);
         if (limit.rlim_cur > limit.rlim_max) {
             limit.rlim_cur = limit.rlim_max;
@@ -184,6 +187,10 @@ static void apply_soft_limits(int fd, const struct jobwire_spec *spec)
         }
         resource = current_limit(fd, i, &limit);
         limit.rlim_cur = limit_value(spec->limits[i].soft);
+        if (spec->limits[i].hard_lowers && limit.rlim_cur > limit.rlim_max) {
+            /* launchd fitted the pair to the hard limit that was asked for, not to this one. */
+            limit.rlim_cur = limit.rlim_max;
+        }
         if (setrlimit(resource, &limit) != 0) {
             report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
         }
@@ -256,6 +263,30 @@ static void lift_stdio(int fd, int *source, enum jobwire_step step)
     *source = moved;
 }
 
+/*
+ * Opens a stream that the property list names. The open does not wait: a pipe with nobody at
+ * its other end is an error of the step, not a proxy that stands still before launchd. The
+ * job gets the descriptor as an ordinary one that waits.
+ */
+static int open_stream(const char *path, int flags)
+{
+    int stream = open(path, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0644);
+    int status;
+    int error;
+
+    if (stream < 0) {
+        return -1;
+    }
+    status = fcntl(stream, F_GETFL);
+    if (status < 0 || fcntl(stream, F_SETFL, status & ~O_NONBLOCK) != 0) {
+        error = errno;
+        (void)close(stream);
+        errno = error;
+        return -1;
+    }
+    return stream;
+}
+
 static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_stdin,
                         int default_stdout, int default_stderr)
 {
@@ -264,21 +295,19 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     int err_fd = default_stderr;
 
     if (spec->stdin_path != NULL) {
-        in_fd = open(spec->stdin_path, O_RDONLY | O_NOCTTY | O_CLOEXEC);
+        in_fd = open_stream(spec->stdin_path, O_RDONLY);
         if (in_fd < 0) {
             report_failure(fd, JOBWIRE_STEP_STDIN, errno);
         }
     }
     if (spec->stdout_path != NULL) {
-        out_fd =
-            open(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
+        out_fd = open_stream(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND);
     }
     if (out_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
     }
     if (spec->stderr_path != NULL) {
-        err_fd =
-            open(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
+        err_fd = open_stream(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND);
     }
     if (err_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDERR, errno);
@@ -770,10 +799,11 @@ int main(int argc, char **argv)
     }
     if (spec.for_user) {
         /*
-         * The hard limits are launchd's own, and only root can raise one. The user may have
-         * written the soft ones: the kernel gives them no more than it gives the user, which
-         * is less than root for NumberOfProcesses. After this nothing that the user named is
-         * opened or entered with the rights of root.
+         * Only root can raise a hard limit, so the hard limits are set here. One that the
+         * user wrote is marked and only lowers: the job gets no hard limit that a process of
+         * the user could not have set. The soft ones are the user's too: the kernel gives
+         * them no more than it gives the user, which is less than root for NumberOfProcesses.
+         * After this nothing that the user named is opened or entered with the rights of root.
          */
         apply_hard_limits(JOBWIRE_FD, &spec);
         spec.envp = become_user(JOBWIRE_FD, &spec);
@@ -786,14 +816,6 @@ int main(int argc, char **argv)
         if (chdir("/") != 0) {
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_ROOT, errno);
         }
-    }
-    if (spec.working_directory != NULL) {
-        if (chdir(spec.working_directory) != 0) {
-            report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
-        }
-    }
-    else if (spec.bundle_path != NULL && chdir("/") != 0) {
-        report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
     }
     if (!spec.for_user) {
         apply_hard_limits(JOBWIRE_FD, &spec);
@@ -808,12 +830,29 @@ int main(int argc, char **argv)
     if (spec.umask_set) {
         (void)umask((mode_t)spec.umask_value);
     }
+    if (!spec.for_user && spec.bundle_path == NULL) {
+        /*
+         * What needs root is done: the root directory, the limits and the priority. The job
+         * is its user from here on, so the kernel checks its directory and its streams for
+         * that user, as it will check everything the job opens itself. A service of a bundle
+         * takes on its client in run_service, and has no paths of its own here.
+         */
+        apply_groups_and_user(JOBWIRE_FD, &spec);
+        if (spec.user_set) {
+            check_dropped(JOBWIRE_FD, (uid_t)spec.uid, getegid());
+        }
+    }
+    if (spec.working_directory != NULL) {
+        if (chdir(spec.working_directory) != 0) {
+            report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
+        }
+    }
+    else if (spec.bundle_path != NULL && chdir("/") != 0) {
+        report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
+    }
     apply_stdio(JOBWIRE_FD, &spec, default_stdin, default_stdout, default_stderr);
     if (spec.bundle_path != NULL) {
         run_service(JOBWIRE_FD, &spec);
-    }
-    if (!spec.for_user) {
-        apply_groups_and_user(JOBWIRE_FD, &spec);
     }
     run_program(JOBWIRE_FD, &spec, spec.program, spec.argv, spec.envp, false);
 }

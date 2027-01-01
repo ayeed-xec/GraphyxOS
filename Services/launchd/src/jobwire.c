@@ -177,7 +177,8 @@ static int put_limit(struct buffer *b, int key, const struct jobwire_limit *limi
 
     memset(p, 0, sizeof(p));
     p[0] = (unsigned char)key;
-    p[1] = (unsigned char)((limit->have_soft ? 1u : 0u) | (limit->have_hard ? 2u : 0u));
+    p[1] = (unsigned char)((limit->have_soft ? 1u : 0u) | (limit->have_hard ? 2u : 0u) |
+                           (limit->have_hard && limit->hard_lowers ? 4u : 0u));
     put_u64(p + 2, (uint64_t)limit->soft);
     put_u64(p + 11, (uint64_t)limit->hard);
     return put_frame(b, TAG_LIMIT, p, sizeof(p));
@@ -536,7 +537,8 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
             return EPROTO;
         }
         key = payload[0];
-        if (key < 0 || key >= JOBWIRE_LIMIT_COUNT || (payload[1] & ~3u) != 0) {
+        if (key < 0 || key >= JOBWIRE_LIMIT_COUNT || (payload[1] & ~7u) != 0 ||
+            (payload[1] & 6u) == 4u) {
             return EPROTO;
         }
         limit = &spec->limits[key];
@@ -545,6 +547,7 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
         }
         limit->have_soft = (payload[1] & 1u) != 0;
         limit->have_hard = (payload[1] & 2u) != 0;
+        limit->hard_lowers = (payload[1] & 4u) != 0;
         limit->soft = (int64_t)get_u64(payload + 2);
         limit->hard = (int64_t)get_u64(payload + 11);
         return 0;
