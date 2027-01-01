@@ -8,7 +8,12 @@
 #include <string.h>
 
 enum {
-    BAND = 16, // rows that are made together
+    BAND = 64, // rows that are made together
+    // Around the rows and columns that are reported, for what lines write beyond them: then no
+    // single pixel needs a test. cover_band says why this is enough.
+    MARGIN = 8,
+    CHUNK = 64,  // columns
+    PIECES = 16, // that are made together
     FULL = 256,
     REACH = 3, // a piece covers no pixel further than this from its middle
 };
@@ -26,6 +31,7 @@ struct line {
     double a0, a1, b0; // a0 < a1, and b at a0
     double slope;
     double half;        // of the parallelogram's extent along b, in 256ths
+    int32_t height;     // the same, both halves, without the fraction
     int32_t strength;   // in 256ths
     int32_t row0, row1; // the rows it can touch, inside the clip
     uint32_t subpath;   // rises
@@ -46,21 +52,25 @@ struct thin {
     size_t taken;         // lines with a length, also those outside the clip
     struct point only[2]; // the first of them
 
-    // For a sweep. All but `order`, `active` and `merged` are zero between bands.
+    // For a sweep. `mask`, `sums` and `touched` are zero between bands.
     uint32_t *order, *active, *merged;
     size_t order_capacity, active_capacity, merged_capacity;
     size_t *first; // into `order`, for each band
     size_t first_capacity;
-    uint8_t *mask, *sums; // BAND rows of the extent, of all subpaths and of one
+    // BAND rows of the extent with a margin on each side, of all subpaths and of one.
+    uint8_t *mask, *sums;
     size_t mask_capacity, sum_capacity;
     uint32_t *added; // the places of `sums` that are not 0
     size_t added_capacity, added_count;
-    uint64_t *used; // a bit for each byte of `mask` that is not 0
-    size_t used_capacity;
-    size_t stride, words; // of a row of `mask` and of `used`
-    int32_t row;          // the first of the band
-    int32_t x0, x1;       // the columns that lines of the band can touch
-    bool alone;           // one line of its subpath is in the band
+    bool *touched; // for each CHUNK of columns of `mask`: lines of the band can have written there
+    size_t touched_capacity;
+    struct run {
+        size_t from, to;
+    } *runs; // of touched chunks
+    size_t runs_capacity;
+    size_t stride, chunks; // of a row of `mask`
+    int32_t row;           // the first of the band
+    bool alone;            // one line of its subpath is in the band
 };
 
 struct thin *thin_create(void)
@@ -80,7 +90,8 @@ void thin_destroy(struct thin *thin)
     free(thin->mask);
     free(thin->sums);
     free(thin->added);
-    free(thin->used);
+    free(thin->touched);
+    free(thin->runs);
     free(thin);
 }
 
@@ -136,6 +147,13 @@ bool thin_begin(struct thin *thin, const struct affine *m, double width, struct 
 }
 
 // ---- lines ----
+
+// floor() for the numbers that are left after the cuts; it is a call on x86_64.
+static inline int32_t floor_small(double v)
+{
+    int32_t n = (int32_t)v;
+    return n - (v < n);
+}
 
 // The stroke's width in pixels at right angles to a line along `d`.
 static double width_across(const struct thin *thin, struct point d)
@@ -212,6 +230,7 @@ static bool add_line(struct thin *thin, struct point p, struct point q)
     }
     if (!(from < to) || !isfinite(line.half))
         return true;
+    line.height = (int32_t)(2 * line.half + ROUNDING);
     line.b0 = clamp(line.b0 + line.slope * (from - line.a0), -FAR, FAR);
     line.a0 = from;
     line.a1 = to;
@@ -264,119 +283,180 @@ struct path_sink thin_sink(struct thin *thin)
 // ---- coverage ----
 
 // a + b - a b / 255, rounded down.
-static uint8_t unite(uint32_t a, uint32_t b)
+static inline uint8_t unite(uint32_t a, uint32_t b)
 {
     uint32_t x = a * (255 - b);
     return (uint8_t)(b + ((x + 1 + (x >> 8)) >> 8));
 }
 
-static void put_mask(struct thin *thin, size_t row, size_t column, uint32_t coverage)
+// The place in `mask` and `sums` of a pixel, in the margins too.
+static inline size_t place_of(const struct thin *thin, int32_t x, int32_t y)
 {
-    uint8_t *at = &thin->mask[row * thin->stride + column];
-    *at = unite(*at, coverage);
-    thin->used[row * thin->words + column / 64] |= (uint64_t)1 << (column % 64);
+    return (size_t)(y - thin->row + MARGIN) * thin->stride + (size_t)(x - thin->extent.x0 + MARGIN);
 }
 
-// Coverage 1 .. 255 of the line in a pixel, which may be outside of the band.
-static inline void put(struct thin *thin, int32_t x, int32_t y, int32_t coverage)
+// Coverage, 0 or more, of a line that is alone in its subpath.
+static inline void put_mask(uint8_t *at, int32_t coverage)
 {
-    if (coverage <= 0 || x < thin->extent.x0 || x >= thin->extent.x1 || y < thin->row ||
-        y >= thin->row + BAND || y >= thin->extent.y1)
-        return;
-    size_t row = (size_t)(y - thin->row), column = (size_t)(x - thin->extent.x0);
-    uint32_t v = coverage > 255 ? 255 : (uint32_t)coverage;
-    if (thin->alone) {
-        put_mask(thin, row, column, v);
-        return;
-    }
-    size_t place = row * thin->stride + column;
-    uint32_t sum = thin->sums[place] + v;
-    if (thin->sums[place] == 0)
-        thin->added[thin->added_count++] = (uint32_t)place;
+    *at = unite(*at, coverage > 255 ? 255 : (uint32_t)coverage);
+}
+
+// The same of one that is not.
+static inline void put_sum(struct thin *thin, size_t place, int32_t coverage)
+{
+    uint32_t old = thin->sums[place], sum = old + (uint32_t)coverage;
+    thin->added[thin->added_count] = (uint32_t)place;
+    thin->added_count += old == 0 && coverage != 0;
     thin->sums[place] = (uint8_t)(sum > 255 ? 255 : sum);
+}
+
+static void put(struct thin *thin, size_t place, int32_t coverage)
+{
+    if (thin->alone)
+        put_mask(thin->mask + place, coverage);
+    else
+        put_sum(thin, place, coverage);
 }
 
 static void unite_subpath(struct thin *thin)
 {
     for (size_t i = 0; i < thin->added_count; i++) {
         size_t place = thin->added[i];
-        put_mask(thin, place / thin->stride, place % thin->stride, thin->sums[place]);
+        thin->mask[place] = unite(thin->mask[place], thin->sums[place]);
         thin->sums[place] = 0;
     }
     thin->added_count = 0;
 }
 
-// floor() for the numbers that are left after the cuts; it is a call on x86_64.
-static inline int32_t floor_small(double v)
+// Twice the area between 0 and a side that goes from height `high` to height `low` over one pixel,
+// without what is below 0, as a fraction.
+static inline int32_t area_above(int32_t high, int32_t low, int32_t *below)
 {
-    int32_t n = (int32_t)v;
-    return n - (v < n);
-}
-
-// The inner loop is made for each axis: `along_x` is a constant in all that it calls.
-static inline void put_piece(struct thin *thin, bool along_x, int32_t a, int32_t b,
-                             int32_t coverage)
-{
-    if (along_x)
-        put(thin, a, b, coverage);
-    else
-        put(thin, b, a, coverage);
-}
-
-// Twice the area between 0 and a side that goes from height u to height v over one pixel, without
-// what is below 0, as a fraction.
-static inline int32_t area_above(int32_t u, int32_t v, int32_t *below)
-{
-    int32_t high = u > v ? u : v, low = u > v ? v : u;
     *below = low < 0 ? high - low : 1;
-    return low >= 0 ? u + v : high > 0 ? high * high : 0;
+    return low >= 0 ? high + low : high > 0 ? high * high : 0;
 }
 
-// The pixels from the edge of the middle one away from it. The side is u and v 256ths beyond
-// that edge at the two ends of the piece. Returns what they have together.
-static inline int32_t put_beyond(struct thin *thin, bool along_x, int32_t a, int32_t b,
-                                 int32_t step, double from, double to, int32_t weight,
-                                 int32_t strength)
+// What a line covers beyond the pixel of its middle, on one side, where it reaches `high` and `low`
+// 256ths beyond that pixel's edge at the two ends of the piece. Paints those pixels, which are
+// `step` apart, and returns what they have together.
+static int32_t put_beyond(struct thin *thin, size_t place, ptrdiff_t step, int32_t high,
+                          int32_t low, int32_t weight, int32_t strength)
 {
-    int32_t u = floor_small(from + ROUNDING), v = floor_small(to + ROUNDING), sum = 0;
-    while (u > 0 || v > 0) {
+    int32_t sum = 0;
+    while (high > 0) {
         int32_t below, next_below = 1, next = 0;
-        int32_t area = area_above(u, v, &below);
-        u -= FULL;
-        v -= FULL;
-        if (u > 0 || v > 0)
-            next = area_above(u, v, &next_below);
+        int32_t area = area_above(high, low, &below);
+        high -= FULL;
+        low -= FULL;
+        if (high > 0)
+            next = area_above(high, low, &next_below);
         // No factor is above 2^18, so the products are exact, and no quotient of whole numbers
         // of this size is rounded up to the next one.
-        int32_t here = next == 0 ? (int32_t)(area / (2.0 * below))
-                                 : (int32_t)(((double)area * next_below - (double)next * below) /
-                                             (2.0 * below * next_below));
-        b += step;
-        put_piece(thin, along_x, a, b, here * weight / FULL * strength / FULL);
+        int32_t here = (int32_t)(((double)area * next_below - (double)next * below) /
+                                 (2.0 * below * next_below));
+        place += (size_t)step;
+        put(thin, place, here * weight / FULL * strength / FULL);
         sum += here;
     }
     return sum;
 }
 
-// The pieces with a in from .. to - 1, which the line reaches.
-static inline void cover(struct thin *thin, const struct line *line, bool along_x, int32_t from,
-                         int32_t to)
+// Pieces of one line, one after the other.
+struct pieces {
+    int32_t b[PIECES]; // the pixel of the middle
+    // How far the piece reaches beyond that pixel, below [0] and above [1], in 256ths, and how far
+    // at its other end.
+    int32_t high[2][PIECES], low[2][PIECES];
+    // The coverage of the pixels below, above and of the middle, where the piece is whole and
+    // reaches no others.
+    int32_t beyond[2][PIECES], middle[PIECES];
+};
+
+// Makes `count` pieces from `from` on, a multiple of 4. The loops have no branches and no calls, so
+// that the compiler does several pieces at once.
+static inline void make_pieces(const struct line *line, int32_t from, int32_t count,
+                               struct pieces *out)
 {
     const double half = line->half, step = line->slope * FULL;
-    const int32_t height = (int32_t)(2 * half + ROUNDING);
-    for (int32_t a = from; a < to; a++) {
-        double c = line->b0 + line->slope * (a + 0.5 - line->a0);
+    const double a0 = line->a0, b0 = line->b0, slope = line->slope;
+    for (int32_t i = 0; i < count; i++) {
+        double c = b0 + slope * (from + i + 0.5 - a0);
         int32_t b = floor_small(c + NEAR);
-        double begin = line->a0 > a ? line->a0 : a, end = line->a1 < a + 1 ? line->a1 : a + 1;
-        int32_t weight = (int32_t)((end - begin) * FULL + ROUNDING);
         // Over the middle pixel's lower edge, at the piece's two ends.
         double u = (c - b) * FULL - step / 2, v = u + step;
-        int32_t rest = height;
-        rest -= put_beyond(thin, along_x, a, b, -1, half - u, half - v, weight, line->strength);
-        rest -= put_beyond(thin, along_x, a, b, 1, half + u - FULL, half + v - FULL, weight,
-                           line->strength);
-        // At most 256: no parallelogram holds the corners of a pixel and more.
-        put_piece(thin, along_x, a, b, rest * weight / FULL * line->strength / FULL);
+        double least = u < v ? u : v, most = u < v ? v : u;
+        out->b[i] = b;
+        out->high[0][i] = floor_small(half - least + ROUNDING);
+        out->low[0][i] = floor_small(half - most + ROUNDING);
+        out->high[1][i] = floor_small(half + most - FULL + ROUNDING);
+        out->low[1][i] = floor_small(half + least - FULL + ROUNDING);
+    }
+    const int32_t height = line->height, strength = line->strength;
+    for (int32_t i = 0; i < count; i++)
+        out->middle[i] = height;
+    for (int side = 0; side < 2; side++) {
+        const int32_t *highs = out->high[side], *lows = out->low[side];
+        int32_t *beyond = out->beyond[side], *middle = out->middle;
+        for (int32_t i = 0; i < count; i++) {
+            int32_t high = highs[i], low = lows[i], up = high > 0 ? high : 0;
+            int32_t width = high > low ? high - low : 1;
+            // A square of at most 2^16 and a divisor of at most 2^10 are exact in a float, and the
+            // quotient, which is below 2^8, is not rounded up to a whole number.
+            int32_t corner = (int32_t)((float)up * (float)up / (float)(2 * width));
+            int32_t area = low < 0 ? corner : (high + low) >> 1;
+            beyond[i] = area;
+            middle[i] -= area;
+        }
+    }
+    if (strength == FULL)
+        return;
+    for (int32_t i = 0; i < count; i++) {
+        out->beyond[0][i] = out->beyond[0][i] * strength >> 8;
+        out->beyond[1][i] = out->beyond[1][i] * strength >> 8;
+        out->middle[i] = out->middle[i] * strength >> 8;
+    }
+}
+
+// The same for piece `i` of `p` at `a`, when the line starts or ends in it or it reaches further.
+static void put_odd_piece(struct thin *thin, const struct line *line, const struct pieces *p,
+                          int32_t i, int32_t a, size_t place, ptrdiff_t up)
+{
+    double begin = line->a0 > a ? line->a0 : a, end = line->a1 < a + 1 ? line->a1 : a + 1;
+    int32_t weight = (int32_t)((end - begin) * FULL + ROUNDING), rest = line->height;
+    rest -= put_beyond(thin, place, -up, p->high[0][i], p->low[0][i], weight, line->strength);
+    rest -= put_beyond(thin, place, up, p->high[1][i], p->low[1][i], weight, line->strength);
+    put(thin, place, rest * weight / FULL * line->strength / FULL);
+}
+
+// The pieces with a in from .. to - 1, which the line reaches.
+static void cover(struct thin *thin, const struct line *line, int32_t from, int32_t to)
+{
+    const bool alone = thin->alone;
+    const int32_t whole0 = -floor_small(-line->a0), whole1 = floor_small(line->a1);
+    const ptrdiff_t stride = (ptrdiff_t)thin->stride;
+    const ptrdiff_t along = line->along_x ? 1 : stride, up = line->along_x ? stride : 1;
+    const ptrdiff_t origin = (MARGIN - (ptrdiff_t)thin->row) * stride + MARGIN - thin->extent.x0;
+    uint8_t *mask = thin->mask;
+    struct pieces p;
+    for (int32_t count; from < to; from += count) {
+        count = to - from < PIECES ? to - from : PIECES;
+        make_pieces(line, from, (count + 3) / 4 * 4, &p);
+        for (int32_t i = 0; i < count; i++) {
+            int32_t a = from + i;
+            size_t place = (size_t)(origin + a * along + p.b[i] * up);
+            if (a < whole0 || a >= whole1 || p.high[0][i] > FULL || p.high[1][i] > FULL)
+                put_odd_piece(thin, line, &p, i, a, place, up);
+            else if (alone) {
+                put_mask(mask + place - up, p.beyond[0][i]);
+                put_mask(mask + place, p.middle[i]);
+                put_mask(mask + place + up, p.beyond[1][i]);
+            }
+            else {
+                put_sum(thin, place - (size_t)up, p.beyond[0][i]);
+                put_sum(thin, place, p.middle[i]);
+                put_sum(thin, place + (size_t)up, p.beyond[1][i]);
+            }
+        }
     }
 }
 
@@ -387,85 +467,131 @@ static void cover_aliased(struct thin *thin, const struct line *line, int32_t fr
         if (middle < line->a0 || middle >= line->a1)
             continue;
         double c = line->b0 + line->slope * (middle - line->a0);
-        put_piece(thin, line->along_x, a,
-                  (int32_t)(line->along_x ? ceil(c - NEAR) - 1 : floor(c + NEAR)), 255);
+        size_t place = line->along_x ? place_of(thin, a, -floor_small(-(c - NEAR)) - 1)
+                                     : place_of(thin, floor_small(c + NEAR), a);
+        put(thin, place, 255);
     }
 }
 
+// Paints the line's pieces in the band and some more.
 static void cover_band(struct thin *thin, const struct line *line)
 {
     const struct pixel_box *e = &thin->extent;
-    int32_t from = line->along_x ? e->x0 : thin->row, to = line->along_x ? e->x1 : thin->row + BAND;
-    if (!line->along_x && to > e->y1)
-        to = e->y1;
-    double a0 = line->a0, a1 = line->a1;
-    if (line->along_x && line->slope != 0) {
-        // The part of the line that comes near the band.
-        double reach = line->half / FULL + fabs(line->slope) / 2;
-        double low = line->a0 + (thin->row - reach - line->b0) / line->slope;
-        double high = line->a0 + (thin->row + BAND + reach - line->b0) / line->slope;
-        a0 = fmax(a0, fmin(low, high) - 1);
-        a1 = fmin(a1, fmax(low, high) + 1);
-    }
-    from = (int32_t)clamp(floor(a0), from, to);
-    to = (int32_t)clamp(ceil(a1), from, to);
-    if (from >= to)
+    const bool along_x = line->along_x;
+    const int32_t end_row = thin->row + BAND < e->y1 ? thin->row + BAND : e->y1;
+    const double a_low = along_x ? e->x0 : thin->row, a_high = along_x ? e->x1 : end_row;
+    const double b_low = along_x ? thin->row : e->x0, b_high = along_x ? end_row : e->x1;
+    double a0 = line->a0 > a_low ? line->a0 : a_low, a1 = line->a1 < a_high ? line->a1 : a_high;
+    if (!(a0 < a1))
         return;
-    int32_t x0 = from, x1 = to;
-    if (!line->along_x) {
-        double begin = line->b0 + line->slope * (from - line->a0);
-        double end = line->b0 + line->slope * (to - line->a0);
-        x0 = e->x0;
-        x1 = e->x1;
-        if (!pixels_near(fmin(begin, end), fmax(begin, end), &x0, &x1))
-            return;
+    // A piece reaches less than 1.5 from its middle, so those whose middle is further from the
+    // pixels that are reported can be left out. Where the line goes further than that, it is cut 1
+    // beyond there, and the piece in which it is cut has its middle less than 1 further out. So
+    // a middle is at most 3.5 outside, and no piece writes more than 2 pixels from the one of its
+    // middle, which is less than MARGIN.
+    double begin = line->b0 + line->slope * (a0 - line->a0);
+    double end = line->b0 + line->slope * (a1 - line->a0);
+    double least = begin < end ? begin : end, most = begin < end ? end : begin;
+    if (most < b_low - 2 || least > b_high + 2)
+        return;
+    if (least < b_low - 2 || most > b_high + 2) {
+        double low = line->a0 + (b_low - 1.5 - line->b0) / line->slope;
+        double high = line->a0 + (b_high + 1.5 - line->b0) / line->slope;
+        a0 = clamp((low < high ? low : high) - 1, a0, a1);
+        a1 = clamp((low < high ? high : low) + 1, a0, a1);
     }
-    thin->x0 = x0 < thin->x0 ? x0 : thin->x0;
-    thin->x1 = x1 > thin->x1 ? x1 : thin->x1;
+    int32_t from = floor_small(a0), to = -floor_small(-a1);
+    if (along_x)
+        least = from, most = to;
+    int32_t x0 = e->x0 - MARGIN, x1 = e->x1 + MARGIN; // the margins must be cleared too
+    if (from >= to || !pixels_near(least, most, &x0, &x1))
+        return;
+    size_t first = (size_t)(x0 - e->x0 + MARGIN) / CHUNK;
+    size_t last = (size_t)(x1 - 1 - e->x0 + MARGIN) / CHUNK;
+    memset(thin->touched + first, true, last - first + 1);
     if (!thin->antialias)
         cover_aliased(thin, line, from, to);
-    else if (line->along_x)
-        cover(thin, line, true, from, to);
     else
-        cover(thin, line, false, from, to);
+        cover(thin, line, from, to);
 }
 
 // ---- the sweep ----
 
-// The first place from `at` on whose bit is `value`, or a place from `end` on.
-static size_t next_place(const uint64_t *used, size_t end, size_t at, bool value)
+// Bit n says that byte n of a chunk is not 0.
+static inline uint64_t chunk_bits(const uint8_t *chunk)
 {
-    for (size_t w = at / 64; 64 * w < end; w++) {
-        uint64_t bits = value ? used[w] : ~used[w];
-        if (w == at / 64)
-            bits &= ~(uint64_t)0 << (at % 64);
-        if (bits != 0)
-            return 64 * w + (size_t)__builtin_ctzll(bits);
+    const uint64_t low = 0x7f7f7f7f7f7f7f7f;
+    uint64_t bits = 0;
+    for (int i = 0; i < CHUNK / 8; i++) {
+        uint64_t bytes;
+        memcpy(&bytes, chunk + 8 * i, 8);
+        // The top bit of each byte, and then those together in the top byte.
+        bytes = (((bytes & low) + low) | bytes) & ~low;
+        bits |= (bytes >> 7) * 0x0102040810204080 >> 56 << 8 * i;
     }
-    return end;
+    return bits;
 }
 
-// Sends the row, and makes it zero.
-static void send_row(struct thin *thin, size_t row, span_function function, void *context)
+// Sends what the chunks from .. to - 1 of a row have. Their last column is empty, because what a
+// line touches is counted one column further than it writes.
+static void send_chunks(const struct thin *thin, size_t row, size_t from, size_t to,
+                        span_function function, void *context)
 {
-    uint8_t *mask = &thin->mask[row * thin->stride];
-    uint64_t *used = &thin->used[row * thin->words];
-    size_t last = (size_t)(thin->x1 - thin->extent.x0), end;
-    size_t start = next_place(used, last, (size_t)(thin->x0 - thin->extent.x0), true);
-    while (start < last) {
-        end = next_place(used, last, start, false);
-        end = end < last ? end : last;
-        struct span span = {.y = thin->row + (int32_t)row,
-                            .x = thin->extent.x0 + (int32_t)start,
-                            .length = (int32_t)(end - start),
-                            .coverage = 255,
-                            .mask = mask + start};
-        function(context, &span);
-        memset(mask + start, 0, end - start);
-        start = next_place(used, last, end, true);
+    const uint8_t *mask = &thin->mask[(row + MARGIN) * thin->stride];
+    const size_t last = MARGIN + (size_t)(thin->extent.x1 - thin->extent.x0);
+    struct span span = {.y = thin->row + (int32_t)row, .coverage = 255};
+    size_t start = 0;
+    uint64_t before = 0; // 1 inside a span
+    for (size_t chunk = from; chunk < to; chunk++) {
+        uint64_t bits = chunk_bits(mask + chunk * CHUNK);
+        if (chunk == 0)
+            bits &= ~(uint64_t)0 << MARGIN;
+        if ((chunk + 1) * CHUNK > last)
+            bits &= last <= chunk * CHUNK ? 0 : ~(uint64_t)0 >> ((chunk + 1) * CHUNK - last);
+        // Where spans start and end, in turn.
+        uint64_t edges = bits ^ (bits << 1 | before);
+        for (bool inside = before; edges != 0; edges &= edges - 1, inside = !inside) {
+            size_t at = chunk * CHUNK + (size_t)__builtin_ctzll(edges);
+            if (!inside) {
+                start = at;
+                continue;
+            }
+            span.x = thin->extent.x0 + (int32_t)(start - MARGIN);
+            span.length = (int32_t)(at - start);
+            span.mask = mask + start;
+            function(context, &span);
+        }
+        before = bits >> 63;
     }
-    size_t first = (size_t)(thin->x0 - thin->extent.x0) / 64;
-    memset(used + first, 0, ((last + 63) / 64 - first) * sizeof *used);
+}
+
+static size_t find_runs(struct thin *thin)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < thin->chunks; i++) {
+        if (!thin->touched[i])
+            continue;
+        if (i == 0 || !thin->touched[i - 1])
+            thin->runs[count++].from = i;
+        thin->runs[count - 1].to = i + 1;
+    }
+    return count;
+}
+
+// Sends the band's rows, and makes all zero again.
+static void send_band(struct thin *thin, span_function function, void *context)
+{
+    const size_t runs = find_runs(thin);
+    for (size_t row = 0; row < BAND && thin->row + (int32_t)row < thin->extent.y1; row++) {
+        for (size_t i = 0; i < runs; i++)
+            send_chunks(thin, row, thin->runs[i].from, thin->runs[i].to, function, context);
+    }
+    for (size_t i = 0; i < runs; i++) {
+        const size_t from = thin->runs[i].from, count = thin->runs[i].to - from;
+        for (size_t row = 0; row < BAND + 2 * MARGIN; row++)
+            memset(&thin->mask[row * thin->stride + from * CHUNK], 0, count * CHUNK);
+        memset(&thin->touched[from], 0, count * sizeof *thin->touched);
+    }
 }
 
 // Lines in order[first[i]] .. order[first[i + 1] - 1] start in band i, in their own order.
@@ -539,16 +665,18 @@ bool thin_sweep(struct thin *thin, span_function function, void *context)
 
     const struct pixel_box e = thin->extent;
     const size_t bands = ((size_t)(e.y1 - e.y0) + BAND - 1) / BAND;
-    thin->words = ((size_t)(e.x1 - e.x0) + 63) / 64;
-    thin->stride = 64 * thin->words;
+    thin->chunks = ((size_t)(e.x1 - e.x0) + 2 * MARGIN + CHUNK - 1) / CHUNK;
+    thin->stride = CHUNK * thin->chunks;
+    const size_t places = (BAND + 2 * MARGIN) * thin->stride;
     if (!NEED(thin->order, thin->order_capacity, thin->count) ||
         !NEED(thin->active, thin->active_capacity, thin->count) ||
         !NEED(thin->merged, thin->merged_capacity, thin->count) ||
         !NEED(thin->first, thin->first_capacity, bands + 1) ||
-        !NEED(thin->mask, thin->mask_capacity, BAND * thin->stride) ||
-        !NEED(thin->sums, thin->sum_capacity, BAND * thin->stride) ||
-        !NEED(thin->added, thin->added_capacity, BAND * thin->stride) ||
-        !NEED(thin->used, thin->used_capacity, BAND * thin->words))
+        !NEED(thin->mask, thin->mask_capacity, places) ||
+        !NEED(thin->sums, thin->sum_capacity, places) ||
+        !NEED(thin->added, thin->added_capacity, places + 1) ||
+        !NEED(thin->touched, thin->touched_capacity, thin->chunks) ||
+        !NEED(thin->runs, thin->runs_capacity, thin->chunks))
         return false;
     sort_lines(thin, bands);
 
@@ -557,8 +685,6 @@ bool thin_sweep(struct thin *thin, span_function function, void *context)
         thin->row = e.y0 + (int32_t)(band * BAND);
         active = merge_lines(thin, active, thin->order + thin->first[band],
                              thin->first[band + 1] - thin->first[band]);
-        thin->x0 = INT32_MAX;
-        thin->x1 = INT32_MIN;
         for (size_t i = 0, next; i < active; i = next) {
             uint32_t subpath = thin->lines[thin->active[i]].subpath;
             for (next = i + 1; next < active; next++)
@@ -569,9 +695,8 @@ bool thin_sweep(struct thin *thin, span_function function, void *context)
                 cover_band(thin, &thin->lines[thin->active[k]]);
             unite_subpath(thin);
         }
-        for (size_t row = 0; thin->x0 < thin->x1 && row < BAND && thin->row + (int32_t)row < e.y1;
-             row++)
-            send_row(thin, row, function, context);
+        if (active > 0)
+            send_band(thin, function, context);
     }
     return true;
 }

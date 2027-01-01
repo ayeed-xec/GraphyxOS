@@ -6,4 +6,4 @@
 name = "coregraphics_thin"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_thin: 7894 checks, 0 failed"
+expect = "coregraphics_thin: 7956 checks, 0 failed"

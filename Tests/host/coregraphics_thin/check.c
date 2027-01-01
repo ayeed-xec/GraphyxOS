@@ -522,6 +522,55 @@ static void test_clip_box(void)
     }
 }
 
+enum { WIDE = 300, TALL = 200 };
+
+struct wide {
+    uint8_t bytes[TALL][WIDE];
+    int32_t y, x; // the end of the last span
+};
+
+static void wide_span(void *context, const struct span *s)
+{
+    struct wide *w = context;
+    REQUIRE(s->y >= 0 && s->y < TALL && s->x >= 0 && s->length > 0 && s->x + s->length <= WIDE);
+    // Spans that touch would be one.
+    REQUIRE(s->y > w->y || (s->y == w->y && s->x > w->x));
+    w->y = s->y;
+    w->x = s->x + s->length;
+    for (int32_t i = 0; i < s->length; i++) {
+        REQUIRE(s->mask == NULL || s->mask[i] != 0);
+        w->bytes[s->y][s->x + i] = s->mask != NULL ? s->mask[i] : s->coverage;
+    }
+}
+
+// A box of many columns and rows has what small ones have, which the slow reference has checked.
+static void test_wide(void)
+{
+    static struct wide wide;
+    static struct canvas part;
+    struct pixel_box box = {0, 0, WIDE, TALL};
+    for (int round = 0; round < 60; round++) {
+        struct point p[60];
+        int count = random_points(p, 60, -30, WIDE + 30);
+        bool antialias = round % 4 != 0;
+        double width = round % 3 == 0 ? anywhere(0.01, 1) : 1;
+        REQUIRE(thin_begin(thin, &unit, width, box, antialias));
+        send(p, count);
+        memset(&wide, 0, sizeof wide);
+        wide.y = wide.x = -1;
+        REQUIRE(thin_sweep(thin, wide_span, &wide));
+        bool same = true;
+        for (int y = 0; y < TALL; y += 40)
+            for (int x = 0; x < WIDE; x += 50) {
+                draw(&part, (struct pixel_box){x, y, x + 50, y + 40}, &unit, width, antialias, p,
+                     count);
+                for (int row = 0; row < 40; row++)
+                    same &= memcmp(part.bytes[row], wide.bytes[y + row] + x, 50) == 0;
+            }
+        CHECK(same);
+    }
+}
+
 // A level line is a rectangle only when it is alone, and another line counts outside the clip too:
 // half a pixel is 127 then, and 128 otherwise.
 static void test_alone(void)
@@ -822,6 +871,7 @@ int main(void)
     test_measured_scene();
     test_rule();
     test_clip_box();
+    test_wide();
     test_alone();
     test_flat_matrix();
     test_applies();

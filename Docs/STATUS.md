@@ -1353,7 +1353,7 @@ for ten probes, arm64 and x86_64 each with its own: 10271 and 10260 are the same
 listed, with a bound each, or wait for a later phase. Clips (R309) and strokes narrower than a pixel (R313) are not measured yet. Speeds
 (`Tests/host/coregraphics_bench`, 1024 by 1024 BGRA, Xeon at 2.30 GHz, a shared virtual machine):
 an opaque full rectangle 0.14 ms, a half transparent one 0.20 ms, 2000 circles of radius 4 in
-4.0 ms, 2000 lines of width 1 in 7.1 ms and of width 5 in 24 ms. macOS's times are of an M3 Pro
+4.0 ms, 2000 lines of width 1 in 3.6 ms and of width 5 in 24 ms. macOS's times are of an M3 Pro
 (R318), another processor, so the two are not compared.
 Known limit: 1000 nearly level lines in one shape over a million pixels take 5.3 s. Every pixel is
 passed by more than 32 lines and is sampled, and no row has the 2048 edges that make it crowded, so
