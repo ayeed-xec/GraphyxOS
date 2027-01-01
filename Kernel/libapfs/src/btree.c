@@ -319,14 +319,15 @@ static int btree_read(const struct apfs_btree *tree, uint64_t paddr, uint64_t oi
     return APFS_ERR_OK;
 }
 
-int apfs_btree_open(struct apfs_host *host, uint32_t block_size, uint64_t root_oid,
+int apfs_btree_open(struct apfs_host *host, uint32_t block_size, uint64_t blocks, uint64_t root_oid,
                     uint32_t subtype, struct apfs_btree *tree)
 {
-    return apfs_btree_open_at(host, block_size, root_oid, root_oid, subtype, tree);
+    return apfs_btree_open_at(host, block_size, blocks, root_oid, root_oid, subtype, tree);
 }
 
-int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t root_oid,
-                       uint64_t root_paddr, uint32_t subtype, struct apfs_btree *tree)
+int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t blocks,
+                       uint64_t root_oid, uint64_t root_paddr, uint32_t subtype,
+                       struct apfs_btree *tree)
 {
     uint8_t *buf;
     uint32_t type;
@@ -423,6 +424,11 @@ int apfs_btree_open_at(struct apfs_host *host, uint32_t block_size, uint64_t roo
     tree->longest_val = apfs_le32(buf + info_off + 20);
     tree->key_count = apfs_le64(buf + info_off + 24);
     tree->node_count = apfs_le64(buf + info_off + 32);
+    /* Each node is a block of its own, the root among them. */
+    if (tree->node_count == 0 || tree->node_count > blocks) {
+        host->free(buf, block_size);
+        return APFS_ERR_CORRUPT;
+    }
     if (tree->fixed) {
         if (key_size == 0 || key_size > BTREE_MAX_BLOCK_SIZE || val_size < 8 ||
             val_size > BTREE_MAX_BLOCK_SIZE) {
@@ -608,8 +614,13 @@ static int walk_start(const struct apfs_btree *tree, const struct node_view *v,
     return APFS_ERR_OK;
 }
 
+/*
+ * `left` is how many nodes the walk may still read. A tree reaches each of its nodes once, so a
+ * walk that wants more than the tree has is in one where a node is named twice: without the count,
+ * a few blocks that name each other a thousand times each keep it busy for years.
+ */
 static int walk_node(const struct apfs_btree *tree, uint64_t oid, uint64_t paddr, int is_root,
-                     uint16_t level, const struct walk_from *w, int bounded)
+                     uint16_t level, const struct walk_from *w, int bounded, uint64_t *left)
 {
     uint8_t *buf;
     struct node_view v;
@@ -617,6 +628,9 @@ static int walk_node(const struct apfs_btree *tree, uint64_t oid, uint64_t paddr
     uint32_t i;
     int err;
 
+    if (*left == 0)
+        return APFS_ERR_CORRUPT;
+    --*left;
     buf = tree->host->alloc(tree->node_size);
     if (buf == NULL)
         return APFS_ERR_NOMEM;
@@ -650,7 +664,8 @@ static int walk_node(const struct apfs_btree *tree, uint64_t oid, uint64_t paddr
             break;
         }
         /* node_setup holds the level to what the parent says, so this ends at the leaves. */
-        err = walk_node(tree, child, child_pa, 0, (uint16_t)(level - 1), w, bounded && i == first);
+        err = walk_node(tree, child, child_pa, 0, (uint16_t)(level - 1), w, bounded && i == first,
+                        left);
     }
     tree->host->free(buf, tree->node_size);
     return err;
@@ -660,6 +675,7 @@ int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, cons
                          uint32_t target_len, apfs_btree_walk_cb cb, void *arg)
 {
     struct walk_from w;
+    uint64_t left;
 
     if (tree == NULL || tree->host == NULL || cb == NULL)
         return APFS_ERR_INVAL;
@@ -673,8 +689,9 @@ int apfs_btree_walk_from(const struct apfs_btree *tree, apfs_btree_cmp cmp, cons
     w.target_len = target_len;
     w.cb = cb;
     w.arg = arg;
-    return walk_node(tree, tree->root_paddr, tree->root_paddr, 1, tree->root_level, &w,
-                     cmp != NULL);
+    left = tree->node_count;
+    return walk_node(tree, tree->root_paddr, tree->root_paddr, 1, tree->root_level, &w, cmp != NULL,
+                     &left);
 }
 
 int apfs_btree_walk(const struct apfs_btree *tree, apfs_btree_walk_cb cb, void *arg)

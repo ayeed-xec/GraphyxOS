@@ -5380,8 +5380,9 @@ them.
   that is refused, what waits is written first and it is tried again: `write` says `ENOSPC`, no later
   step (`read-write.md`, section 6).
 
-*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine four times with one disk: the third
-time after a power cut, the fourth with a disk that fails every flush. Apple's tools judge the
+*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine five times with one disk: the third
+time after a power cut, the fourth with a disk that does not take the last block of an unmount,
+the fifth with one that fails every flush. Apple's tools judge the
 volumes on macOS CI. `Tests/host/apfs_ranges` tests the ranges.
 
 *Alternatives considered.* A lock for each directory: renames need an order between any two

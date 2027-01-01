@@ -110,7 +110,7 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
     if (nx->block_size < 4096 || nx->block_size > 65536 || nx->block_count == 0 || fs_oid == 0 ||
         nx->xid == 0 || nx->omap_oid == 0 || nx->omap_oid >= nx->block_count)
         return APFS_ERR_INVAL;
-    err = apfs_omap_open(host, nx->block_size, nx->omap_oid, &comap);
+    err = apfs_omap_open(host, nx->block_size, nx->block_count, nx->omap_oid, &comap);
     if (err != APFS_ERR_OK)
         return err;
     /* After a fallback, blocks of this checkpoint can hold valid objects of a later one. */
@@ -192,7 +192,7 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
         return APFS_ERR_CORRUPT;
     if ((tree_type & APFS_OBJ_TYPE_MASK) != APFS_TYPE_BTREE || (tree_type & APFS_OBJ_NOHEADER))
         return APFS_ERR_UNSUPPORTED;
-    err = apfs_omap_open(host, nx->block_size, omap_oid, &vol->omap);
+    err = apfs_omap_open(host, nx->block_size, nx->block_count, omap_oid, &vol->omap);
     if (err != APFS_ERR_OK)
         return err;
     if (vol->omap.xid > nx->xid)
@@ -217,10 +217,11 @@ int apfs_volume_open(struct apfs_host *host, const struct apfs_nx *nx, uint64_t 
         return APFS_ERR_UNSUPPORTED;
     }
     if ((tree_type & APFS_OBJ_STORAGETYPE_MASK) == APFS_OBJ_VIRTUAL)
-        err = apfs_btree_open_at(host, nx->block_size, root_tree_oid, root_paddr, APFS_TYPE_FSTREE,
-                                 &vol->tree);
+        err = apfs_btree_open_at(host, nx->block_size, nx->block_count, root_tree_oid, root_paddr,
+                                 APFS_TYPE_FSTREE, &vol->tree);
     else
-        err = apfs_btree_open(host, nx->block_size, root_tree_oid, APFS_TYPE_FSTREE, &vol->tree);
+        err = apfs_btree_open(host, nx->block_size, nx->block_count, root_tree_oid,
+                              APFS_TYPE_FSTREE, &vol->tree);
     if (err != APFS_ERR_OK)
         return err;
     if (vol->tree.fixed)
@@ -456,6 +457,18 @@ struct lookup_ctx {
     size_t stored_cap;
 };
 
+/* A name is a part of a path: with a '/' or a NUL in it, it would be read as another. */
+static int name_sound(const uint8_t *name, uint32_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i < len; i++) {
+        if (name[i] == '/' || name[i] == 0)
+            return 0;
+    }
+    return 1;
+}
+
 /* Parses a directory record; the name comes back without its NUL. */
 static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec, uint32_t *nlh_out,
                       const uint8_t **name)
@@ -468,6 +481,8 @@ static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec,
     nlh = apfs_le32(e->key + 8);
     nlen = nlh & APFS_DREC_LEN_MASK;
     if (nlen < 2 || nlen > e->key_len - 12 || e->key[12 + nlen - 1] != 0)
+        return APFS_ERR_CORRUPT;
+    if (!name_sound(e->key + 12, nlen - 1))
         return APFS_ERR_CORRUPT;
     drec->file_id = apfs_le64(e->val + offsetof(struct apfs_drec_val, file_id));
     drec->date_added = apfs_le64(e->val + offsetof(struct apfs_drec_val, date_added));
@@ -1598,7 +1613,7 @@ int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name,
         rc = xfield_find(fd.e.val, fd.e.val_len, (uint32_t)sizeof(struct apfs_inode_val),
                          APFS_XF_TYPE_NAME, &data, &size);
     if (rc == APFS_ERR_OK) {
-        if (size < 2 || data[size - 1] != 0)
+        if (size < 2 || data[size - 1] != 0 || !name_sound(data, size - 1))
             rc = APFS_ERR_CORRUPT;
         else if (size - 1 > cap)
             rc = APFS_ERR_OVERFLOW;

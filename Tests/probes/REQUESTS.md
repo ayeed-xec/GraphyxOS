@@ -1531,4 +1531,11 @@ The next requests are for the names and versions that software looks up (ADR-840
 
   In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
   what it found, and asks nothing.
+
+### R27 syscall/files: a name that is there, in a spelling that is too long for a new one
+- Needed by: APFS (`Docs/design/apfs/probes.md`, section P).
+- Spec: `Docs/spec/syscall/files.md`
+- Probe: `Tests/probes/syscall/files`, on APFS.
+- Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
+  `long-apart-unlink`.
 - State: open
