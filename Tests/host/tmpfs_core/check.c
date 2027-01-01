@@ -336,6 +336,20 @@ static void store_against_a_model(void)
             while (at < SPAN && reserved[at / PAGE] == hole)
                 at = (at / PAGE + 1) * PAGE;
             CHECK(tmpfs_store_seek(&store, offset, SPAN, hole) == at);
+            /* A page is where the store says it is, or it is zeros. */
+            for (uint64_t page = offset / PAGE; page * PAGE < offset + length; page++) {
+                size_t where = 0;
+                const struct backing *b = tmpfs_store_page(&store, page * PAGE, &where);
+
+                bool same = true;
+
+                if (b != NULL)
+                    same = where == page % TMPFS_CHUNK_PAGES * PAGE &&
+                           memcmp(b->memory + where, model + page * PAGE, PAGE) == 0;
+                for (uint64_t i = 0; b == NULL && i < PAGE; i++)
+                    same = same && model[page * PAGE + i] == 0;
+                CHECK(same);
+            }
             if (!tmpfs_store_holds(&store, offset, length)) {
                 bool zero = true;
 

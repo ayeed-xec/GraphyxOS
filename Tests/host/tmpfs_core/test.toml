@@ -8,4 +8,4 @@
 name   = "tmpfs_core"
 kind   = "script"
 run    = "bash run.sh"
-expect = "tmpfs_core: 1321355 checks, 0 failed"
+expect = "tmpfs_core: 1475553 checks, 0 failed"

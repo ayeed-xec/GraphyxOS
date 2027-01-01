@@ -18,6 +18,11 @@
 
 #include "tmpfs_vfs.h"
 
+/* xnu exports these to extensions and has them in no header that one can include. */
+extern void bcopy_phys(addr64_t from, addr64_t to, vm_size_t nbytes);
+extern kern_return_t mach_memory_entry_page_op(ipc_port_t entry, vm_object_offset_t offset, int ops,
+                                               ppnum_t *page, int *flags);
+
 lck_grp_t *tmpfs_lock_group;
 
 int tmpfs_locks_init(void)
@@ -99,4 +104,21 @@ void *tmpfs_host_backing_map(void *backing, size_t offset, size_t length)
 void tmpfs_host_backing_unmap(void *address, size_t length)
 {
     (void)mach_vm_deallocate(kernel_map, (mach_vm_offset_t)address, length);
+}
+
+/*
+ * A page of the object that is in memory is held busy, so that it stays where it is, for as long
+ * as it is copied from. Nothing is mapped for that, and no page fault is taken.
+ */
+bool tmpfs_backing_page_out(void *backing, size_t offset, ppnum_t onto)
+{
+    ppnum_t from = 0;
+
+    if (mach_memory_entry_page_op((ipc_port_t)backing, offset, UPL_POP_SET | UPL_POP_BUSY, &from,
+                                  NULL) != KERN_SUCCESS)
+        return false;
+    bcopy_phys(ptoa_64(from), ptoa_64(onto), PAGE_SIZE);
+    (void)mach_memory_entry_page_op((ipc_port_t)backing, offset, UPL_POP_CLR | UPL_POP_BUSY, NULL,
+                                    NULL);
+    return true;
 }

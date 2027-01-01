@@ -162,6 +162,11 @@ void tmpfs_node_touch_locked(struct tmpfs_node *node, uint32_t what); /* the lea
 /* ---- Contents, in tmpfs_file.c ---- */
 
 /* Both with the node's lock held exclusive. */
+/*
+ * Copies a page of a backing onto a page of memory, if the page of the backing is in memory now;
+ * false when it is not, and then it is read through a mapping, which brings it in.
+ */
+bool tmpfs_backing_page_out(void *backing, size_t offset, ppnum_t onto);
 int tmpfs_file_set_size(struct tmpfs_node *node, vnode_t vp, uint64_t size);
 void tmpfs_file_discard(struct tmpfs_node *node, vnode_t vp);
 

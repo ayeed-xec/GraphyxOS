@@ -95,6 +95,11 @@ uint64_t tmpfs_store_reserve_some(struct tmpfs_store *store, uint64_t offset, ui
 uint64_t tmpfs_store_end(struct tmpfs_store *store);
 /* Whether a page of the range is stored; if none is, the range reads as zeros. */
 bool tmpfs_store_holds(struct tmpfs_store *store, uint64_t offset, uint64_t length);
+/*
+ * The backing that has the page of this offset and where the page is in it, or NULL for a page that
+ * is not stored. A host that can copy a page out of a backing without mapping it does so.
+ */
+void *tmpfs_store_page(struct tmpfs_store *store, uint64_t offset, size_t *where);
 /* Holes, and pages that were never stored, read as zeros. ENOMEM is its only error. */
 int tmpfs_store_read(struct tmpfs_store *store, uint64_t offset, void *into, size_t length);
 /*

@@ -308,6 +308,17 @@ bool tmpfs_store_holds(struct tmpfs_store *store, uint64_t offset, uint64_t leng
     return false;
 }
 
+void *tmpfs_store_page(struct tmpfs_store *store, uint64_t offset, size_t *where)
+{
+    const uint64_t page = offset / store->space->page_size;
+    const struct tmpfs_chunk *chunk = chunk_find(store, page / TMPFS_CHUNK_PAGES);
+
+    if (chunk == NULL || !(chunk->stored & (1ull << (page % TMPFS_CHUNK_PAGES))))
+        return NULL;
+    *where = (size_t)((page % TMPFS_CHUNK_PAGES) * store->space->page_size);
+    return chunk->backing;
+}
+
 /* The part of a range that lies in the chunk of its first byte. */
 struct part {
     uint64_t index; /* of the chunk */

@@ -23,23 +23,35 @@ static const uint8_t zeros[4096];
 
 /*
  * Gives pages of a UPL that nobody else can see yet their contents: those of the store, or zeros.
- * The range is of whole pages, and of none that is valid.
+ * The range is of whole pages, and of none that is valid. A page that the store has in memory is
+ * copied from where it is to where it goes; only for one that is not is anything mapped.
  */
-static int pages_fill(struct tmpfs_node *node, upl_t upl, upl_offset_t at, uint64_t offset,
-                      uint32_t length)
+static int pages_fill(struct tmpfs_node *node, upl_t upl, upl_page_info_t *pages, upl_offset_t at,
+                      uint64_t offset, uint32_t length)
 {
     vm_offset_t address = 0;
-    bool stored;
-    int error = 0;
+    uint32_t done = 0;
+    int error;
 
     lck_mtx_lock(node->leaf);
-    stored = tmpfs_store_holds(&node->store, offset, length);
-    lck_mtx_unlock(node->leaf);
-    if (!stored) {
-        /* They stay so: a page gets to the store from the page cache, and this is where it is. */
-        cluster_zero(upl, at, (int)length, NULL);
-        return 0;
+    for (; done < length; done += PAGE_SIZE) {
+        size_t where = 0;
+        void *backing = tmpfs_store_page(&node->store, offset + done, &where);
+
+        /* A hole stays one: a page gets to the store from the page cache, and this is where it is.
+         */
+        if (backing == NULL)
+            cluster_zero(upl, at + done, PAGE_SIZE, NULL);
+        else if (!tmpfs_backing_page_out(backing, where,
+                                         UPL_PHYS_PAGE(pages, (at + done) / PAGE_SIZE)))
+            break;
     }
+    lck_mtx_unlock(node->leaf);
+    if (done == length)
+        return 0;
+    at += done;
+    offset += done;
+    length -= done;
     if (ubc_upl_map_range(upl, at, length, VM_PROT_READ | VM_PROT_WRITE, &address) != KERN_SUCCESS)
         return ENOMEM;
     lck_mtx_lock(node->leaf);
@@ -217,7 +229,7 @@ static int read_some(struct tmpfs_node *node, vnode_t vp, uio_t uio, uint32_t le
 
         n = pages_run(pages, i, count, &valid);
         if (!valid)
-            error = pages_fill(node, upl, i * PAGE_SIZE, first + (uint64_t)i * PAGE_SIZE,
+            error = pages_fill(node, upl, pages, i * PAGE_SIZE, first + (uint64_t)i * PAGE_SIZE,
                                n * PAGE_SIZE);
     }
     if (error == 0) {
@@ -310,10 +322,10 @@ static int write_some(struct tmpfs_node *node, vnode_t vp, uio_t uio, uint32_t l
     /* The first page and the last keep what the write leaves of them. */
     error = 0;
     if (from != 0 && !upl_valid_page(pages, 0))
-        error = pages_fill(node, upl, 0, first, PAGE_SIZE);
+        error = pages_fill(node, upl, pages, 0, first, PAGE_SIZE);
     if (error == 0 && ((from + length) & PAGE_MASK) != 0 && (count > 1 || from == 0) &&
         !upl_valid_page(pages, count - 1))
-        error = pages_fill(node, upl, (count - 1) * PAGE_SIZE,
+        error = pages_fill(node, upl, pages, (count - 1) * PAGE_SIZE,
                            first + (uint64_t)(count - 1) * PAGE_SIZE, PAGE_SIZE);
     if (error != 0) {
         ubc_upl_abort_range(upl, 0, bytes, UPL_ABORT_FREE_ON_EMPTY);
@@ -534,7 +546,8 @@ int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
                 break;
         }
         if (present && !past)
-            failed = pages_fill(node, upl, at, offset + (uint64_t)i * PAGE_SIZE, n * PAGE_SIZE);
+            failed =
+                pages_fill(node, upl, pages, at, offset + (uint64_t)i * PAGE_SIZE, n * PAGE_SIZE);
         else if (present)
             failed = EINVAL;
         if (failed != 0)
