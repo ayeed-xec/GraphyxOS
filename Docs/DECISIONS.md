@@ -10472,8 +10472,8 @@ untrusted bytes would be two places to be wrong.
 
 *Decision.* One C library, `libFontParser`, reads font files. It knows no CF type and no CG type:
 bytes in, plain structures out, outlines through a sink of callbacks. Its proposed home is
-`PrivateFrameworks/FontServices`. Its install path on macOS is asked by probe R330; until that
-answers, ours is a private path that no program names. A face is immutable, reference counted, safe
+`PrivateFrameworks/FontServices`, and it is the binary of that framework. macOS has a framework of
+this name too, with a `libFontParser.dylib` beside it (R330); no program in the census names either. A face is immutable, reference counted, safe
 on any thread, and has a 64-bit identity for cache keys. The CoreText work owns the library.
 
 *Alternatives.* The parser inside CoreGraphics: then shaping tables and the registry's scan live in
@@ -10553,12 +10553,16 @@ probe result. 0.6 to 1.2 MB of code. C++ in a C framework.
 CFF hints are dropped. An outline is the font's points scaled by size over units per em. Advances
 are not rounded. Device tables (`hdmx`, `LTSH`, `VDMX`, `gasp`) are not read.
 
-*Why.* We take macOS to do the same (not measured, see below), and it removes an interpreter of
+*Why.* We take macOS to do the same (see below), and it removes an interpreter of
 untrusted programs from every process that shows text.
 
 *Riskiest assumption first.* That macOS 26.5 does the same for every outline font. Probe R332 draws
 the test font at quarter-pixel offsets and prints paths at fractional sizes; R331 prints advances
 at fractional sizes. If they show grid fitting, this ADR is replaced before phase 1 draws anything.
+
+*Measured (2027-01-01, macOS 26.3).* Paths and advances of the test font scale linearly at every size
+asked, and nothing is fitted to pixels. The test font has no instructions, so what macOS does with a
+font that has them is still not measured.
 
 ### ADR-935 — Unicode data: ICU for text structure, HarfBuzz's own tables for shaping
 
@@ -10572,20 +10576,28 @@ they differ.
 *Why.* HarfBuzz's script rules are tested against its own tables. CoreFoundation already uses ICU
 for the same strings, so breaks agree between `CFString` and CoreText.
 
-### ADR-936 — The fonts we ship are openly licensed, and their metrics are their own
+### ADR-936 — The fonts we ship are openly licensed; only the system font takes its widths from a Mac
 
-**Proposed (2027-01-01).** Applies ADR-16.
+**Proposed (2027-01-01); the widths rule accepted** by the user the same day. Applies ADR-16.
 
 *Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
-VENDORS entry and its licence file, unmodified. Candidates: Inter for the system font, Liberation
+VENDORS entry and its licence file, unmodified but for the system font (ADR-946). Candidates: Inter for the system font, Liberation
 for the Helvetica, Times and Courier names, a monospace and a serif to be chosen, STIX Two for
 mathematics, Noto for every other script, Noto Color Emoji in its `COLR` build, and Unicode's Last
 Resort Font. The set is fixed in phase 4 with a measured table. No Apple font is shipped, fetched
-or read, and no metric of an Apple font is copied into ours.
+or read.
 
-*What it means.* For text in our fonts, line breaks, truncation and pixels differ from a Mac. For
-text in a font the program or document supplies, the bytes are the same and results must match.
-Parity is claimed and tested for the second case only. `Docs/spec/CoreText.md` says so in plain words.
+*Widths.* Asked whether our system font may have the character widths of Apple's, measured on
+their Mac, the user decided on 2027-01-01: "Match Apple widths". The advance widths of our system
+font therefore equal those that public CoreText calls give for the system font on a Mac (R340).
+This covers nothing else: no outline, instruction, kerning or other table, no vertical metric, no
+font file of Apple's, and no name of an Apple font as the name of ours. It covers no other font
+than the system font. Each of these would need a new decision.
+
+*What it means.* An interface laid out for a Mac's system font fits here. Kerning, line height and
+pixels still differ, and so does all text in our other fonts. For text in a font the program or
+document supplies, the bytes are the same and results must match; parity is claimed and tested for
+that case. `Docs/spec/CoreText.md` says so in plain words.
 
 ### ADR-937 — A font reached by an Apple name answers to that name
 
@@ -10706,3 +10718,29 @@ expected values from being copies of our own output.
 
 *Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
 licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.
+
+### ADR-946 — The system font is a modified build that carries the measured widths itself
+
+**Proposed (2027-01-01).** Follows from the widths rule of ADR-936. Waits for R340 and the user.
+
+*Decision.* A tool of ours reads the pinned, unmodified sources of the base font and a table of
+measured widths, and writes the font we ship. For each glyph in the table it sets the advance, and
+scales the outline sideways where the change is too large for the side bearings to take. The table
+is a text file of our own beside the tool: character, weight, size, width, and the request that
+measured it. The font gets a neutral name of its own in every name record, keeps its licence and
+copyright notices, and says in them that it was changed. The result is compared with the table, and
+a width that differs by more than half a font unit fails the build.
+
+*Why not a table beside an unmodified font.* Widths would then have two truths. Every reader of the
+file's own `hmtx` (a PDF, a web view, a program with its own shaper) would place the glyphs
+differently from `CTFont`, and glyphs would stand off-centre in advances they were not drawn for.
+
+*Sizes.* A variable font can follow size only through its optical size axis, in straight lines
+between masters. If R340 shows that widths also follow the size in another way, the difference is a
+tracking value for each size that `CTFont` adds, kept in the same text file. The probe asks sizes
+close enough to tell the two apart.
+
+*Trade-off.* A modified font is ours to maintain: each new release of the base font is built and
+compared again. The licence allows changed versions under the same licence; whether the pinned
+release reserves a font name is read from its licence file when it is vendored, and our name avoids
+the base font's either way.
