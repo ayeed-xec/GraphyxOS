@@ -174,6 +174,27 @@ test_elf2pe() {
 		if [[ "$(le32 "$d/k-$arch.efi" 104)" -ne 0 ]]; then ok; else bad "elf2pe $arch entry point"; fi
 	done
 
+	# An absolute address in a riscv64 image gets a base relocation: directory
+	# entry 5 names a table whose first block covers the page of the pointer.
+	printf 'void _start(void) { for (;;) { } }\nint word = 7;\nint *const address = &word;\n' >"$d/p.c"
+	if clang --target=riscv64-unknown-none-elf -ffreestanding -fno-pic -mcmodel=medany -c -O2 -o "$d/p.o" "$d/p.c" &&
+		ld.lld -e _start --image-base=0 -Ttext=0x1000 --emit-relocs -o "$d/p.elf" "$d/p.o"; then
+		expect_ok "elf2pe converts riscv64 with an absolute address" "$WORK/elf2pe" "$d/p.elf" "$d/p.efi"
+		local table size
+		table=$(le32 "$d/p.efi" 240)
+		size=$(le32 "$d/p.efi" 244)
+		if [[ "$table" -ne 0 && "$size" -ge 12 ]]; then ok; else bad "elf2pe riscv64 base relocation directory"; fi
+		if LC_ALL=C grep -aq '\.reloc' "$d/p.efi"; then ok; else bad "elf2pe riscv64 .reloc section"; fi
+	else
+		bad "elf2pe: build riscv64 with an absolute address"
+	fi
+	if clang --target=x86_64-unknown-none-elf -ffreestanding -fno-pic -c -O2 -o "$d/q.o" "$d/p.c" &&
+		ld.lld -e _start --image-base=0 -Ttext=0x1000 --emit-relocs -o "$d/q.elf" "$d/q.o"; then
+		expect_fail "elf2pe rejects relocations kept for x86_64" "$WORK/elf2pe" "$d/q.elf" "$d/q.efi"
+	else
+		bad "elf2pe: build x86_64 with an absolute address"
+	fi
+
 	expect_fail "elf2pe rejects non-ELF" "$WORK/elf2pe" "$d/k.c" "$d/x.efi"
 	expect_fail "elf2pe rejects empty" "$WORK/elf2pe" /dev/null "$d/x.efi"
 	expect_fail "elf2pe rejects relocatable" "$WORK/elf2pe" "$d/k-x86_64.o" "$d/x.efi"
