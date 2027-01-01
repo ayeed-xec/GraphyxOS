@@ -617,6 +617,97 @@ static void shared_rasteriser(void)
     CGRasterDestroy(raster);
 }
 
+/* Of every byte of the context, which it releases. */
+static uint32_t checksum(CGContextRef c)
+{
+    const uint8_t *bytes = CGBitmapContextGetData(c);
+    size_t row = CGBitmapContextGetBytesPerRow(c), width = CGBitmapContextGetWidth(c) * 4;
+    uint32_t sum = 2166136261u;
+
+    for (size_t y = 0; y < CGBitmapContextGetHeight(c); y++)
+        for (size_t x = 0; x < width; x++)
+            sum = (sum ^ bytes[y * row + x]) * 16777619u;
+    CGContextRelease(c);
+    return sum;
+}
+
+/* Small pictures of one kind of operation each: they show where a change of the large one is. */
+
+static uint32_t fills(void)
+{
+    CGContextRef c = create_window(NULL, 64, 64);
+
+    CGContextFillRect(c, CGRectMake(1.25, 2.5, 20.5, 9.75));
+    CGContextFillEllipseInRect(c, CGRectMake(24, 3, 36.5, 25));
+    for (int i = 0; i < 5; i++) { /* a star, which crosses itself */
+        static const CGFloat star[5][2] = {{30, 34}, {40, 62}, {16, 45}, {45, 44}, {20, 62}};
+        if (i == 0)
+            CGContextMoveToPoint(c, star[i][0], star[i][1]);
+        else
+            CGContextAddLineToPoint(c, star[i][0], star[i][1]);
+    }
+    CGContextFillPath(c);
+    return checksum(c);
+}
+
+static void add_curve(CGContextRef c)
+{
+    CGContextMoveToPoint(c, 6, 8);
+    CGContextAddLineToPoint(c, 50, 12);
+    CGContextAddLineToPoint(c, 14, 30);
+    CGContextAddCurveToPoint(c, 20, 60, 50, 60, 56, 30);
+}
+
+static uint32_t wide_strokes(void)
+{
+    CGContextRef c = create_window(NULL, 64, 64);
+
+    CGContextSetLineWidth(c, 5);
+    CGContextSetLineJoin(c, kCGLineJoinRound);
+    CGContextSetLineCap(c, kCGLineCapSquare);
+    add_curve(c);
+    CGContextStrokePath(c);
+    return checksum(c);
+}
+
+static uint32_t thin_strokes(void)
+{
+    CGContextRef c = create_window(NULL, 64, 64);
+
+    add_curve(c);
+    CGContextStrokePath(c);
+    CGContextSetLineWidth(c, 0.5);
+    CGContextStrokeRect(c, CGRectMake(2, 2, 60, 60));
+    return checksum(c);
+}
+
+static uint32_t dashes(void)
+{
+    CGContextRef c = create_window(NULL, 64, 64);
+
+    CGContextSetLineWidth(c, 3);
+    CGContextSetLineDash(c, 2, (CGFloat[]){7, 3}, 2);
+    add_curve(c);
+    CGContextClosePath(c);
+    CGContextStrokePath(c);
+    return checksum(c);
+}
+
+/* On pixel sides, so that only colours and blending count. */
+static uint32_t blends(void)
+{
+    CGContextRef c = create_window(NULL, 64, 64);
+
+    for (int i = 0; i < 16; i++) {
+        CGContextSetRGBFillColor(c, i / 15.0, 1 - i / 15.0, 0.3, (i + 1) / 16.0);
+        CGContextFillRect(c, CGRectMake(i * 3, i * 2, 20, 30));
+    }
+    CGContextSetBlendMode(c, kCGBlendModeCopy);
+    CGContextFillRect(c, CGRectMake(30, 50, 20, 10));
+    CGContextClearRect(c, CGRectMake(20, 20, 8, 8));
+    return checksum(c);
+}
+
 /*
  * A picture with every kind of operation in it. Its checksum has no source but this code: it is
  * there to be the same on both architectures, with and without SIMD, and from one change to the
@@ -625,8 +716,6 @@ static void shared_rasteriser(void)
 static uint32_t picture(void)
 {
     CGContextRef c = create_window(NULL, 200, 150);
-    const uint8_t *bytes;
-    uint32_t sum = 2166136261u;
 
     CGContextSetRGBFillColor(c, 0.9, 0.95, 1, 1);
     CGContextFillRect(c, CGRectInfinite);
@@ -655,18 +744,34 @@ static uint32_t picture(void)
     CGContextSetBlendMode(c, kCGBlendModeCopy);
     CGContextStrokePath(c);
     CGContextClearRect(c, CGRectMake(150.5, 100.5, 20, 20));
-    bytes = CGBitmapContextGetData(c);
-    for (size_t y = 0; y < 150; y++)
-        for (size_t x = 0; x < 200 * 4; x++)
-            sum = (sum ^ bytes[y * CGBitmapContextGetBytesPerRow(c) + x]) * 16777619u;
-    CGContextRelease(c);
-    return sum;
+    return checksum(c);
+}
+
+static void pictures(void)
+{
+    static const struct {
+        const char *name;
+        uint32_t (*draw)(void);
+        uint32_t want;
+    } all[] = {
+        {"fills", fills, 0x7a1f65b9},
+        {"wide strokes", wide_strokes, 0xbb4d3149},
+        {"thin strokes", thin_strokes, 0xc8cafd70},
+        {"dashes", dashes, 0x5bddafb5},
+        {"blends", blends, 0xe3b61575},
+        {"everything", picture, 0x5f4f737a},
+    };
+
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        uint32_t sum = all[i].draw();
+        CHECK(sum == all[i].want);
+        if (sum != all[i].want)
+            printf("coregraphics: the checksum of %s is 0x%08x\n", all[i].name, (unsigned)sum);
+    }
 }
 
 int main(void)
 {
-    uint32_t sum;
-
     geometry();
     transforms();
     colors();
@@ -677,9 +782,6 @@ int main(void)
     strokes();
     clips();
     shared_rasteriser();
-    sum = picture();
-    CHECK(sum == 0xc5cec559);
-    if (sum != 0xc5cec559)
-        printf("coregraphics: the picture's checksum is 0x%08x\n", (unsigned)sum);
+    pictures();
     return finish("coregraphics");
 }
