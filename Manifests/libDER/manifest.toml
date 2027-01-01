@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # libDER.a: Apple's reader and writer of DER, from the last release that published it,
-# with five patches (ADR-521). Security.framework and trustd link it. The blocks and
+# with six patches (ADR-521). Security.framework and trustd link it. The blocks and
 # memmove() it uses come from the program it is linked into.
 name    = "libDER"
 layer   = "foundation"
