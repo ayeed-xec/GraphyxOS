@@ -10638,3 +10638,22 @@ by programs in GRAPHYX images.
 
 *Alternatives.* A host Objective-C runtime for tests: the free ones have another binary interface
 than objc4, so they would test classes on a runtime no program here runs on.
+
+### ADR-1005 — Classes with an AppKit header are built in the image macOS has them in
+
+**Accepted.** On macOS 26.3 the font and text classes (`NSFont`, `NSFontDescriptor`, `NSLayoutManager`,
+`NSTextStorage`, `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextAttachment`,
+`NSShadow` and others) are in `UIFoundation`, the constraint classes in `CoreAutoLayout`, and the
+diffable snapshot in `CollectionViewCore`
+(`Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, `appkit/classes:owner`). As ADR-312
+decided for Foundation, the header stays in AppKit and the class is built once, in a private
+framework of that name under `PrivateFrameworks/`, which AppKit links and re-exports. A program
+that archives or looks up a class by name, or checks a class's image, so finds what it finds on
+macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
+
+*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
+re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+
+*Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
+runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
+

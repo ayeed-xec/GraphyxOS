@@ -1087,7 +1087,7 @@ windows they open themselves, take no picture and ask for no permission.
   `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
   superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
   process that uses AppKit). Names from the runtime's public functions only.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1097,19 +1097,22 @@ windows they open themselves, take no picture and ask for no permission.
   insets, baselines of 11 button styles, checkbox, radio, label, text, secure, search and combo
   fields, date picker, colour well, level indicator, stepper, switch, sliders, pop-up and
   pull-down buttons, a segmented control, progress indicators), `fit`, `cell` (drawing, title
-  and image rectangles), `font` (point size and line metrics of the fonts the system chooses;
+  and image rectangles), `width` (five titles of different length: the text's width beside the
+  widths of a push button, checkbox, label, pop-up and one segment; added after the first run,
+  not observed yet), `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R372 appkit/colors: the system colours as numbers, for each appearance
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
 - Spec: `Docs/spec/AppKit.md`
 - Probe: `Tests/probes/appkit/colors`
-- Asks: `setting` (which accent is chosen on the Mac that ran it), `system` (sRGB components of
+- Asks: `setting` (which accent is chosen on the Mac that ran it; `accent-set` was added after
+  the first run and is not observed yet), `system` (sRGB components of
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R373 appkit/frames: window frames, title bar buttons, levels and screens
 - Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
@@ -1120,7 +1123,7 @@ windows they open themselves, take no picture and ask for no permission.
   can be key or main, level), `button` (the standard buttons' rectangles in the window),
   `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
   safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R377 appkit/imports: the AppKit names that installed programs import, with counts
 - Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";

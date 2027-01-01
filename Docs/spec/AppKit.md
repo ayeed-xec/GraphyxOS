@@ -22,10 +22,10 @@ measure on a Mac (ADR-990). Where nothing was measured, this text says "not meas
 | D3 | Apple's Human Interface Guidelines, developer.apple.com/design/human-interface-guidelines (words and published numbers only, never its pictures) |
 | D4 | Apple's documentation index, counted in `Docs/spec/parity/appkit.md` |
 | O1 | `Docs/spec/windowserver.md`, claims measured by `Tests/probes/windowserver/*` on macOS 26.3 |
-| O2 | probe `Tests/probes/appkit/classes` (R370), not run yet |
-| O3 | probe `Tests/probes/appkit/metrics` (R371), not run yet |
-| O4 | probe `Tests/probes/appkit/colors` (R372), not run yet |
-| O5 | probe `Tests/probes/appkit/frames` (R373), not run yet |
+| O2 | probe `Tests/probes/appkit/classes` (R370), macOS 26.3 (25D125), Mac15,6, arm64 and x86_64 under translation, `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` |
+| O3 | probe `Tests/probes/appkit/metrics` (R371), same run |
+| O4 | probe `Tests/probes/appkit/colors` (R372), same run |
+| O5 | probe `Tests/probes/appkit/frames` (R373), same run |
 | C1 | `Docs/spec/census/appkit-demand.md`, what real programs import |
 
 Not a source, ever: Apple's compiled code taken apart, private headers extracted from it, the
@@ -35,18 +35,118 @@ superclasses and images, never method bodies.
 
 ## What Apple ships
 
-1. AppKit is one framework with the install name
-   `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (D1; the version letter is
-   `pending-probe` `appkit/classes:image`).
-2. Apple's index lists 694 classes and 347 protocols for AppKit (D4). Which image each class
-   is in is `pending-probe` `appkit/classes:class`. Some classes with an AppKit header are
-   expected in other images, as Foundation showed for CoreFoundation (ADR-312): the class is
-   then built in that image and AppKit re-exports it. Not measured yet.
-3. A program reaches AppKit by `NSApplicationMain`, by `+[NSApplication sharedApplication]`,
+1. AppKit's classes are loaded from
+   `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (O2, `image`).
+2. Apple's index lists 694 classes and 347 protocols for AppKit (D4). AppKit's image defines
+   2571 classes, 902 of them with a leading underscore (O2, `class-count`); most of the rest
+   are not documented either, and a name in a results file is no interface (ADR-991).
+3. Not every class with an AppKit header is in AppKit's image (O2, `owner`; ADR-1005):
+   - `UIFoundation`: `NSFont`, `NSFontDescriptor`, `NSLayoutManager`, `NSTextStorage`,
+     `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextContentStorage`,
+     `NSTextAttachment`, `NSShadow`, `NSStringDrawingContext`, `NSDataAsset`, `NSTextList`,
+     `NSTextTab`, `NSTextBlock`;
+   - `CoreAutoLayout`: `NSLayoutConstraint`, `NSLayoutAnchor`;
+   - `CollectionViewCore`: `NSDiffableDataSourceSnapshot`;
+   - AppKit itself: `NSColor`, `NSImage`, `NSCursor`, `NSPasteboard`, `NSWorkspace`,
+     `NSRunningApplication`, `NSOpenPanel`, `NSSavePanel`, `NSPrintInfo`, `NSSpellChecker`,
+     `NSAccessibilityElement`, `NSCollectionViewLayout`.
+   Only these 31 were asked; the owner of every other documented class is asked before its
+   phase. A process that uses AppKit has 327 system libraries loaded (O2, `loaded`).
+4. A program reaches AppKit by `NSApplicationMain`, by `+[NSApplication sharedApplication]`,
    or through a nib or storyboard named in its `Info.plist` (D1, D2).
-4. Since macOS 10.14 a view of a program linked on a current SDK is drawn into a layer, and
+5. Since macOS 10.14 a view of a program linked on a current SDK is drawn into a layer, and
    the window's contents are a tree of layers (D1, "layer-backed"); O1 claim 34 saw the
    implicit transaction commit in a run-loop observer of order 2,000,000.
+
+## Measured on macOS 26.3
+
+All numbers here are from `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, arm64; the x86_64 run under
+translation gave the same lines for metrics, colours and frames. The Mac ran 26.3 (25D125)
+and the target is 26.5: every number is checked again when a 26.5 run exists, and control
+metrics and colours are what a point release is most likely to change. The theme's tables
+(ADR-1001) are made from the file's lines, not from this summary.
+
+### Controls (O3)
+
+Intrinsic size (-1 is "no intrinsic size on that axis"), and first baseline from the top /
+last baseline from the bottom, for the title "Button" in the system font of the size.
+Alignment rectangle insets are 0 on all sides but where noted.
+
+| Control | mini | small | regular | large |
+|---|---|---|---|---|
+| push button | 46x16, 12/4 | 55x20, 14/6 | 65x24, 17/7 | 69x28, 19/9 |
+| checkbox, radio button | 46x12, 9.5/2.5 | 53x14, 11/3 | 63x16, 13/3 | 65x18, 14/4 |
+| label (insets left and right 2) | 29.5x11, 10/2 | 35x14, 11/3 | 40.5x16, 13/3 | 40.5x16, 13/3 |
+| text field | -1x19, 13/6 | -1x22, 15/7 | -1x24, 17/7 | -1x24, 17/7 |
+| search field | -1x16, 11/4 | -1x20, 14/6 | -1x24, 17/7 | -1x28, 19/5 |
+| pop-up button | 62x16, 11.5/4.5 | 75x20, 13.5/6 | 89x24, 16.5/7 | 97x28, 19/9 |
+| segmented, 3 segments | 134x16, 12/4 | 161x20, 14/6 | 185x24, 17/7 | 197x28, 19/9 |
+| horizontal slider | -1x16 | -1x16 | -1x16 | -1x16 |
+| stepper | 13x20 | 17x22 | 20x26 | 23x30 |
+| switch | 54x24 | 54x24 | 54x24 | 54x24 |
+| progress bar | -1x12 | -1x12 | -1x20 | -1x20 |
+
+- A regular push button's title rectangle is 41 wide in a cell 65 wide: 12 on each side
+  (`cell`). The other button styles, the fields, pickers and indicators are in the file.
+- The system font is 9, 11, 13 and 13 points for the four sizes; at 13 points ascender
+  12.5684, descender -2.74219, leading 0, cap height 9.15967. `systemFontSize` 13,
+  `smallSystemFontSize` 11, `labelFontSize` 10. Menu, menu bar, message and title bar fonts
+  are 13 points, tool tips and palette 11, control content 12. Text styles: large title 26,
+  title 22, 17 and 15, headline, body 13, callout 12, subheadline 11, footnote and captions
+  10 (`font`, `text-style`, `font-size`).
+- Scroller width: 17 for regular and large in both styles; 13 for small and mini in the
+  legacy style, 15 in the overlay style (`scroller`).
+- Not measured: how a width grows with the title (one title was used), controls in a
+  window, pressed and focused states, table and outline rows, tab views, boxes, toolbars.
+
+### Window frames and screens (O5)
+
+| Style | Title bar height | Buttons (in the window, from its bottom left, 400x300 content) |
+|---|---|---|
+| titled; with close, miniaturize, resize; unified | 32 | 14x14 at x 9, 32, 55, y 309: 9 from the top and left, 23 apart |
+| full-size content view | 0 added; layout rectangle 32 shorter | the same, inside the content |
+| utility | 24 | 10x10 at x 8, 25, 42, y 306 |
+| HUD | 19; content layout rectangle 295 high | close only, 14x14 at x 8 |
+| borderless | 0 | none |
+
+- A frame adds nothing at the left, right and bottom of the content in any style.
+- `minSize` is 0 wide and the title bar high; `minFrameWidthWithTitle:` for "Window" is
+  125.8 titled and 99.728 utility.
+- A titled window can become key and not main by default in this probe (it made panels);
+  utility and HUD panels are at level 3. A borderless window has no shadow and cannot
+  become key.
+- Cascading moves a window 29 right and 29 down.
+- Levels: normal 0, floating, submenu and torn-off menu 3, modal panel 8, main menu 24,
+  status 25, pop-up menu 101, screen saver 1000.
+- The screen was 1512x982 at scale 2, 120 frames a second at most, safe area 32 at the top.
+  Its visible frame leaves 33 at the top and 59 at the bottom (the Dock was at the bottom).
+  The status bar's thickness is 22.
+- Not measured: corner radii, shadow extents, resize zones, toolbar heights, the look of
+  key and main state. None of these has public API that gives a number; they need a probe
+  that draws a window of ours into a bitmap and prints edges.
+
+### Colours (O4)
+
+65 lines for each of aqua, dark aqua and their two high-contrast forms: 57 system colours,
+2 alternating row colours, 6 derived forms of the accent colour, as sRGB components. The Mac
+had no accent or highlight colour set by the user, so these are the default (multicolour)
+accent. `scrubberTexturedBackgroundColor` has no sRGB form (it is a pattern). Examples, aqua
+then dark aqua:
+
+| Colour | aqua (r, g, b, a) | dark aqua |
+|---|---|---|
+| `labelColor` | 0, 0, 0, 0.84706 | 1, 1, 1, 0.84706 |
+| `separatorColor` | 0, 0, 0, 0.09804 | 1, 1, 1, 0.09804 |
+| `windowBackgroundColor`, `controlBackgroundColor`, `textBackgroundColor` | 1, 1, 1, 1 | 0.11765, 0.11765, 0.11765, 1 |
+| `controlAccentColor` | 0, 0.47843, 1, 1 | 0, 0.47843, 1, 1 |
+| `selectedContentBackgroundColor` | 0, 0.39216, 0.88235, 1 | 0, 0.34902, 0.81961, 1 |
+| `systemBlueColor` | 0, 0.53333, 1, 1 | 0, 0.56863, 1, 1 |
+| `systemRedColor` | 1, 0.21961, 0.23529, 1 | 1, 0.25882, 0.27059, 1 |
+
+- The accent colour pressed is 0, 0.36078, 0.84314; deep pressed and rollover 0, 0.27059,
+  0.71765; disabled is the accent with alpha 0.35 (aqua, `derived`).
+- Not measured: the other accent colours (the probe changes no setting), vibrant
+  appearances, colours in their own colour spaces before conversion to sRGB.
 
 ## Architecture
 
@@ -146,8 +246,8 @@ Rules that hold for every part:
   noticing (ADR-590, ADR-594).
 - A window has a **frame view** of ours that draws the title bar, its buttons and the
   border, and holds the content view. Style masks choose the frame view's parts. Its
-  geometry (title bar height, button places, corner radius, resize zones) is measured
-  (`pending-probe` `appkit/frames:*`) and its pictures are ours (see "The look").
+  title bar heights and button places are measured (O5); corner radius and resize zones
+  are not and its pictures are ours (see "The look").
 - **Levels** are the public constants; child windows and groups are moved by AppKit in one
   commit, because the server knows no children (WINDOWSERVER.md, "The scene").
 - **Contents.** In phase A1 a window has one plain surface in the server's format (32-bit
@@ -166,7 +266,7 @@ Rules that hold for every part:
 - `NSView` is a tree with frame, bounds, transforms, flipped coordinates, autoresizing,
   hidden state, and `needsDisplay`. Every view in a window has a layer from QuartzCore
   (ADR-995); `wantsLayer` is honoured but the default is layer-backed, as on macOS for
-  programs linked on a current SDK (claim 4).
+  programs linked on a current SDK (claim 5).
 - **The display cycle** runs once a turn, before the commit: update constraints, layout,
   then display. `drawRect:` draws into the layer's backing store through an
   `NSGraphicsContext`; `wantsUpdateLayer` and `updateLayer` avoid the backing store.
@@ -223,7 +323,7 @@ typesetting core (ADR-997):
 - The standard look of a control is not in the control: it asks the theme (below) for
   metrics and drawing by part, state, size and appearance. A control's
   `intrinsicContentSize`, `alignmentRectInsets`, baselines and cell rectangles are the
-  measured numbers (`pending-probe` `appkit/metrics:*`).
+  measured numbers (O3).
 - Order of controls: by the census's rank, not the alphabet (see "Phases").
 
 ### Menus
@@ -509,8 +609,10 @@ tables, the constraint solver) before their phases open.
    widths of the Mac's, measured there with public calls; shapes, kerning, font files and
    font names stay out. CoreText owns that work (ADR-936). AppKit takes text widths from
    CoreText and keeps no width table of its own.
-3. The image of each class and the framework's version letter (R370).
-4. Every control's geometry (R371), colours (R372), window frame geometry (R373).
+3. The image of each documented class beyond the 31 asked (R370 answered for those), and a
+   run on 26.5 of all four probes.
+4. What R371 to R373 did not ask: widths against titles, states, rows, toolbars, corner
+   radii, shadows, other accent colours (see "Measured on macOS 26.3").
 5. Menus: who owns the bar, item metrics, tracking event order (R374, not written).
 6. Modal sessions, sheets and tracking loops: event and notification order (R375, not
    written).
