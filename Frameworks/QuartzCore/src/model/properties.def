@@ -11,15 +11,15 @@
 // LAYOUT and DISPLAY, a change asks for them (DISPLAY only with needsDisplayOnBoundsChange);
 // GEOMETRY, a NaN is refused.
 
-PROPERTY(0, HIDDEN, "hidden", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(0, HIDDEN, "hidden", CA_NUMBER, ca_number(0), FADES)
 PROPERTY(1, DOUBLE_SIDED, "doubleSided", CA_NUMBER, ca_number(1), 0)
 PROPERTY(2, GEOMETRY_FLIPPED, "geometryFlipped", CA_NUMBER, ca_number(0), LAYOUT)
-PROPERTY(3, MASKS_TO_BOUNDS, "masksToBounds", CA_NUMBER, ca_number(0), ANIMATES)
+PROPERTY(3, MASKS_TO_BOUNDS, "masksToBounds", CA_NUMBER, ca_number(0), FADES)
 PROPERTY(4, OPAQUE, "opaque", CA_NUMBER, ca_number(0), 0)
 PROPERTY(5, NEEDS_DISPLAY_ON_BOUNDS_CHANGE, "needsDisplayOnBoundsChange", CA_NUMBER, ca_number(0),
          0)
 PROPERTY(6, DRAWS_ASYNCHRONOUSLY, "drawsAsynchronously", CA_NUMBER, ca_number(0), 0)
-PROPERTY(7, ALLOWS_EDGE_ANTIALIASING, "allowsEdgeAntialiasing", CA_NUMBER, ca_number(0), 0)
+PROPERTY(7, ALLOWS_EDGE_ANTIALIASING, "allowsEdgeAntialiasing", CA_NUMBER, ca_number(1), 0)
 PROPERTY(8, ALLOWS_GROUP_OPACITY, "allowsGroupOpacity", CA_NUMBER, ca_number(1), 0)
 PROPERTY(9, SHOULD_RASTERIZE, "shouldRasterize", CA_NUMBER, ca_number(0), 0)
 
@@ -60,6 +60,6 @@ PROPERTY(59, SHADOW_PATH, "shadowPath", CA_OBJECT, CA_NO_VALUE, 0)
 PROPERTY(60, EDGE_ANTIALIASING_MASK, "edgeAntialiasingMask", CA_NUMBER, ca_number(15), 0)
 PROPERTY(61, RASTERIZATION_SCALE, "rasterizationScale", CA_NUMBER, ca_number(1), 0)
 PROPERTY(62, AUTORESIZING_MASK, "autoresizingMask", CA_NUMBER, ca_number(0), 0)
-PROPERTY(63, FILTERS, "filters", CA_OBJECT, CA_NO_VALUE, ANIMATES)
+PROPERTY(63, FILTERS, "filters", CA_OBJECT, CA_NO_VALUE, FADES)
 PROPERTY(64, BACKGROUND_FILTERS, "backgroundFilters", CA_OBJECT, CA_NO_VALUE, FADES)
 PROPERTY(65, COMPOSITING_FILTER, "compositingFilter", CA_OBJECT, CA_NO_VALUE, FADES)

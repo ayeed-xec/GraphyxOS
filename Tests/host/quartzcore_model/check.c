@@ -419,12 +419,12 @@ static void geometry(void)
         CHECK(ca_layer_point_up(&l->layer, q, &p) && ca_layer_point_down(&l->layer, p, &p));
         NEAR(p.x, q.x, 1e-9);
         NEAR(p.y, q.y, 1e-9);
-        // However it is turned, the origin of the frame is the one that was set; only scaled, all.
+        // However it is turned, the middle of the frame is the one that was set; only scaled, all.
         struct ca_rect want = {{random_in(-9, 9), random_in(-9, 9)}, {12, 34}};
         ca_layer_set_frame(&l->layer, want);
         r = ca_layer_frame(&l->layer);
-        NEAR(r.origin.x, want.origin.x, 1e-11);
-        NEAR(r.origin.y, want.origin.y, 1e-11);
+        NEAR(r.origin.x + r.size.width / 2, want.origin.x + 6, 1e-11);
+        NEAR(r.origin.y + r.size.height / 2, want.origin.y + 17, 1e-11);
         v = ca_transform_value(size);
         ca_layer_set(&l->layer, CA_P_TRANSFORM, &v);
         ca_layer_set_frame(&l->layer, want);
@@ -462,8 +462,8 @@ static void hits(void)
     CHECK(HIT(15, 15) == &a->layer);
     CHECK(HIT(40, 40) == &b->layer);
     CHECK(HIT(75, 72) == &c->layer);
-    CHECK(HIT(85, 72) == &root->layer); // the part of c outside b
-    CHECK(HIT(100, 50) == NULL);        // the far edge is outside
+    CHECK(HIT(85, 72) == &c->layer); // the part of c outside b, which does not mask
+    CHECK(HIT(100, 50) == NULL);     // the far edge is outside
     struct ca_value v = ca_number(1);
     ca_layer_set(&a->layer, CA_P_Z_POSITION, &v);
     CHECK(HIT(40, 40) == &a->layer);
@@ -786,7 +786,7 @@ static void animations(void)
     ca_end_animations(&a->layer, 30);
     ca_end_animations(&a->layer, 31);
     CHECK(noted("A-BxSaEx"));
-    NEAR(shown(a, 40), 1, 0);
+    NEAR(shown(a, 40), 1, 1.1e-6); // the end is 1e-6 s before the end
     ca_remove_animation(&main_thread, &a->layer, "k");
     CHECK(noted("A-"));
     NEAR(shown(a, 40), 0.5, 0);
@@ -952,6 +952,41 @@ static void random_trees(void)
     clean();
 }
 
+// A commit shows what came into a hosted tree; leaving it hides at once.
+static void shown_trees(void)
+{
+    struct object *root = make_box('r', 0, 0, 9, 9), *a = make_box('a', 0, 0, 9, 9);
+    struct object *b = make_box('b', 0, 0, 9, 9), *m = make_box('m', 0, 0, 9, 9);
+    ca_layer_insert(&a->layer, &b->layer, 0);
+    ca_layer_set_mask(&b->layer, &m->layer);
+    ca_layer_insert(&root->layer, &a->layer, 0);
+    ca_reserve(&main_thread);
+    ca_mark(&main_thread, &root->layer, CA_P_SUBLAYERS);
+    ca_flush(&main_thread, 1);
+    CHECK(!root->layer.shown && !a->layer.shown);
+    ca_layer_set_hosted(&root->layer, true);
+    CHECK(!a->layer.shown);
+    ca_reserve(&main_thread);
+    ca_mark(&main_thread, &root->layer, CA_P_SUBLAYERS);
+    ca_flush(&main_thread, 2);
+    CHECK(root->layer.shown && a->layer.shown && b->layer.shown && m->layer.shown);
+    ca_layer_remove(&a->layer);
+    CHECK(root->layer.shown && !a->layer.shown && !b->layer.shown && !m->layer.shown);
+    ca_layer_insert(&root->layer, &a->layer, 0);
+    CHECK(!a->layer.shown);
+    ca_reserve(&main_thread);
+    ca_mark(&main_thread, &root->layer, CA_P_SUBLAYERS);
+    ca_flush(&main_thread, 3);
+    CHECK(m->layer.shown);
+    ca_layer_set_hosted(&root->layer, false);
+    CHECK(!root->layer.shown && !m->layer.shown);
+    let_go(m);
+    let_go(b);
+    let_go(a);
+    let_go(root);
+    clean();
+}
+
 int main(void)
 {
     main_thread.host = &host;
@@ -959,6 +994,7 @@ int main(void)
     tree();
     geometry();
     hits();
+    shown_trees();
     transactions();
     copies();
     animations();

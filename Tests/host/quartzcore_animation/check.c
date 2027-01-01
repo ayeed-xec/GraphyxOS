@@ -76,11 +76,11 @@ static void values(void)
     want = ca_rect_value(5, 10, 15, 20);
     CHECK(ca_value_equal(&m, &want));
 
-    // Half way from opaque red to clear blue is red at half alpha, not purple.
+    // Each component goes its own way: half way from opaque red to clear blue is a half purple.
     struct ca_value red = ca_color_value(1, 0, 0, 1);
     struct ca_value clear = ca_color_value(0, 0, 1, 0);
     m = ca_value_mix(&red, &clear, 0.5);
-    want = ca_color_value(1, 0, 0, 0.5);
+    want = ca_color_value(0.5, 0, 0.5, 0.5);
     CHECK(ca_value_equal(&m, &want));
     m = ca_value_mix(&red, &clear, 1);
     CHECK(ca_value_equal(&m, &clear));
@@ -215,7 +215,9 @@ static void ends(void)
         a.previous = ca_number(2);
         NEAR(opacity_at(&a, 0), rows[i].first, 0);
         NEAR(opacity_at(&a, 1), rows[i].first + (rows[i].last - rows[i].first) / 4, 1e-15);
-        NEAR(opacity_at(&a, 9), rows[i].last, 0);
+        // The end is a microsecond short of the 4 seconds, as a float.
+        NEAR(opacity_at(&a, 9),
+             rows[i].first + (rows[i].last - rows[i].first) * (double)(float)(1 - 0.25e-6), 1e-14);
     }
 
     struct ca_animation a = basic(OPACITY);
@@ -300,7 +302,14 @@ static void keyframes(void)
     k.time_count = 3;
     NEAR(keyed(&k, 0.4), 5, 1e-15);
     NEAR(keyed(&k, 0.9), 25, 1e-14);
-    const double wrong[] = {0.1, 0.8, 1};
+    // Times need not reach the ends, where the first and the last value stay.
+    const double late[] = {0.25, 0.5, 0.75};
+    k.times = late;
+    NEAR(keyed(&k, 0.125), 0, 0);
+    NEAR(keyed(&k, 0.375), 5, 0);
+    NEAR(keyed(&k, 0.625), 25, 0);
+    NEAR(keyed(&k, 0.875), 40, 0);
+    const double wrong[] = {0.5, 0.25, 1};
     k.times = wrong;
     NEAR(keyed(&k, 0.25), 5, 0);
     k.times = times;
@@ -311,11 +320,11 @@ static void keyframes(void)
     const struct ca_curve curves[] = {CA_CURVE_LINEAR, CA_CURVE_EASE_IN};
     k.curves = curves;
     k.curve_count = 2;
-    NEAR(keyed(&k, 0.25), 5, 1e-9);
+    NEAR(keyed(&k, 0.25), 5, 1e-4);
     NEAR(keyed(&k, 0.75), 10 + 30 * ca_curve_at(CA_CURVE_EASE_IN, 0.5), 1e-12);
     k.curves = NULL;
 
-    // Discrete: each value has its own time, so there is one more time than values.
+    // Discrete: each value stands for a while, from its own time if there are times.
     k.calculation = CA_CALCULATION_DISCRETE;
     NEAR(keyed(&k, 0.33), 0, 0);
     NEAR(keyed(&k, 0.34), 10, 0);
@@ -327,21 +336,35 @@ static void keyframes(void)
     NEAR(keyed(&k, 0.05), 0, 0);
     NEAR(keyed(&k, 0.5), 10, 0);
     NEAR(keyed(&k, 0.95), 40, 0);
+    k.time_count = 3;
+    NEAR(keyed(&k, 0.05), 0, 0);
+    NEAR(keyed(&k, 0.5), 10, 0);
+    NEAR(keyed(&k, 0.95), 40, 0);
     k.times = NULL;
 
     // An even pace: 40 long, so 10 is reached after a quarter.
     k.calculation = CA_CALCULATION_PACED;
     for (int i = 0; i <= 100; i++)
         NEAR(keyed(&k, i / 100.0), 40 * i / 100.0, 1e-13);
+    // Times go before the pace.
+    k.times = times;
+    k.time_count = 3;
+    NEAR(keyed(&k, 0.4), 5, 1e-15);
+    k.times = NULL;
 
-    // Catmull-Rom through 0, 1, 2, 3 is the straight line, but for its ends.
+    // Catmull-Rom through 0, 1, 2, 3 is the straight line, its ends too.
     const struct ca_value line[] = {ca_number(0), ca_number(1), ca_number(2), ca_number(3)};
     k = (struct ca_keyframes){.values = line, .count = 4, .calculation = CA_CALCULATION_CUBIC};
     for (int i = 0; i <= 30; i++)
-        NEAR(keyed(&k, (10 + i / 3.0) / 30), (10 + i / 3.0) / 10, 1e-14);
-    // The first piece has a tangent of 1/2 at its start and 1 at its end:
-    // at the middle 1/2 + 1/2 * 1/8 - 1 * 1/8.
-    NEAR(keyed(&k, 1 / 6.0), 0.4375, 1e-14);
+        NEAR(keyed(&k, i / 30.0), i / 10.0, 1e-14);
+    // A way that lasts twice as long as the next has 4/3 of the tangent at its end, and the next
+    // 2/3 at its start. From 0 to 1 that is 1 at the start and 4/3 at the end.
+    const double uneven[] = {0, 0.5, 0.75, 1};
+    k.times = uneven;
+    k.time_count = 4;
+    NEAR(keyed(&k, 0.25), 0.5 + (1 - 4 / 3.0) / 8, 1e-14);
+    NEAR(keyed(&k, 0.625), 1.5 + (2 / 3.0 - 1) / 8, 1e-14);
+    k.times = NULL;
     // With full tension there are no tangents.
     const double tight[] = {1, 1, 1, 1};
     k.tension = tight;
@@ -349,7 +372,7 @@ static void keyframes(void)
     k.tension = NULL;
     // Bias 1/2 and continuity 1/4 at the middle value of 0, 1, 3. The tangents there are
     // 1.5 * 0.75 / 2 * 1 + 0.5 * 1.25 / 2 * 2 on the way in and
-    // 1.5 * 1.25 / 2 * 1 + 0.5 * 0.75 / 2 * 2 on the way out; those of the ends are 1/2 and 1.
+    // 1.5 * 1.25 / 2 * 1 + 0.5 * 0.75 / 2 * 2 on the way out; those of the ends are 1 and 2.
     const struct ca_value bent[] = {ca_number(0), ca_number(1), ca_number(3)};
     const double bias[] = {0, 0.5, 0};
     const double continuity[] = {0, 0.25, 0};
@@ -358,8 +381,8 @@ static void keyframes(void)
                               .calculation = CA_CALCULATION_CUBIC,
                               .bias = bias,
                               .continuity = continuity};
-    NEAR(keyed(&kb, 0.25), 0.5 + (0.5 - 1.1875) / 8, 1e-15);
-    NEAR(keyed(&kb, 0.75), 2 + (1.3125 - 1) / 8, 1e-15);
+    NEAR(keyed(&kb, 0.25), 0.5 + (1 - 1.1875) / 8, 1e-15);
+    NEAR(keyed(&kb, 0.75), 2 + (1.3125 - 2) / 8, 1e-15);
     k.calculation = CA_CALCULATION_CUBIC_PACED;
     double last = 0;
     for (int i = 1; i <= 100; i++) {
@@ -369,22 +392,17 @@ static void keyframes(void)
     }
     NEAR(last, 3, 0);
 
-    // Past both ends, where a timing function may lead.
+    // So near to a key value it is the value.
     k = (struct ca_keyframes){.values = v, .count = 3};
-    NEAR(keyed(&k, -0.25), -5, 0);
-    NEAR(keyed(&k, 1.25), 55, 0);
-    k.calculation = CA_CALCULATION_DISCRETE;
-    NEAR(keyed(&k, -0.25), 0, 0);
-    NEAR(keyed(&k, 1.25), 40, 0);
-    k.calculation = CA_CALCULATION_PACED;
-    NEAR(keyed(&k, -0.25), 0, 0);
-    NEAR(keyed(&k, 1.25), 40, 0);
+    NEAR(keyed(&k, 0.9999995), 40, 0);
+    NEAR(keyed(&k, 0.49), 9.8, 1e-14);
 
+    // One value alone does nothing.
     k = (struct ca_keyframes){.values = v, .count = 1};
-    NEAR(keyed(&k, 0.7), 0, 0);
-    k.count = 0;
     struct ca_value out;
     double angle;
+    CHECK(!ca_keyframes_at(&k, 0.7, &out, &angle));
+    k.count = 0;
     CHECK(!ca_keyframes_at(&k, 0.5, &out, &angle));
 }
 
@@ -437,9 +455,12 @@ static void paths(void)
     CHECK(ca_keyframes_at(&k, 0.5, &v, &angle));
     NEAR(v.point.x, 1, 1e-15);
     NEAR(v.point.y, 1, 1e-15);
+    // Discrete, each piece of a path stands for its beginning.
+    k = (struct ca_keyframes){.path = p, .path_count = 3, .calculation = CA_CALCULATION_DISCRETE};
+    CHECK(ca_keyframes_at(&k, 0.4, &v, &angle) && v.point.x == 0);
+    CHECK(ca_keyframes_at(&k, 1, &v, &angle) && v.point.x == 30 && v.point.y == 0);
     k.path_count = 1;
-    CHECK(ca_keyframes_at(&k, 0.5, &v, &angle));
-    NEAR(v.point.x, 0, 0);
+    CHECK(!ca_keyframes_at(&k, 0.5, &v, &angle));
     k.path_count = 0;
     CHECK(!ca_keyframes_at(&k, 0.5, &v, &angle));
 }
@@ -452,7 +473,7 @@ static void springs_and_groups(void)
     s.from = ca_number(0);
     s.to = ca_number(1);
     for (int i = 0; i < 40; i++)
-        NEAR(opacity_at(&s, i / 10.0), ca_spring_at(&s.spring, i / 10.0), 1e-12);
+        NEAR(opacity_at(&s, i / 10.0), (double)(float)ca_spring_at(&s.spring, i / 10.0), 1e-7);
 
     struct ca_animation fade = basic(OPACITY);
     fade.from = ca_number(0);
@@ -471,9 +492,10 @@ static void springs_and_groups(void)
     struct layer l = after(&group, 12);
     NEAR(l.values[OPACITY].number, 4, 0);
     NEAR(l.values[POSITION].point.x, 1, 0);
+    // It ends a microsecond early, and its members with it.
     l = after(&group, 20);
-    NEAR(l.values[OPACITY].number, 6, 0);
-    NEAR(l.values[POSITION].point.x, 2, 0);
+    NEAR(l.values[OPACITY].number, 6 - 2e-6, 5e-7);
+    NEAR(l.values[POSITION].point.x, 2 - 1e-6, 5e-7);
     group.media.speed = 2;
     l = after(&group, 11);
     NEAR(l.values[OPACITY].number, 4, 0);

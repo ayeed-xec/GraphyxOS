@@ -42,14 +42,14 @@ enum ca_phase {
 struct ca_moment {
     enum ca_phase phase;
     bool shown;      // active, or kept by the fill mode
-    double progress; // 0..1 of one run, also while it plays backwards
+    double progress; // 0..1 of one run, also while it plays backwards; at an end just short of it
     double repeat;   // how many whole units were finished before this one
 };
 
 // Where an animation is at its parent's time. Its time offset moves the place in the run and
-// wraps around; it does not move the end.
+// wraps around; it does not move the end. A speed below 0 plays the run from its end.
 struct ca_moment ca_media_moment(const struct ca_media *media, double parent);
-// From begin to end in the parent's time; infinite when it never ends.
+// From begin to end in the parent's time; infinite with speed 0.
 double ca_media_length(const struct ca_media *media);
 
 struct ca_curve {
@@ -62,7 +62,7 @@ struct ca_curve {
 #define CA_CURVE_EASE_IN_OUT ((struct ca_curve){0.42f, 0, 0.58f, 1})
 #define CA_CURVE_DEFAULT ((struct ca_curve){0.25f, 0.1f, 0.25f, 1})
 
-// The y of the curve at the x given, which is limited to 0..1.
+// The y of the curve at the x given; both are limited to 0..1. Within 1e-5 in x.
 double ca_curve_at(struct ca_curve curve, double x);
 
 struct ca_spring {
@@ -77,7 +77,8 @@ struct ca_spring {
 
 // How much of the way is done after some seconds: 0 at the start, 1 at rest.
 double ca_spring_at(const struct ca_spring *spring, double seconds);
-// When the spring stays within 1/1200 of its target; infinite without damping.
+// When a thousandth of the way is left, by the envelope of a swing, or else by steps of a tenth of
+// a second. FLT_MAX without damping.
 double ca_spring_settling(const struct ca_spring *spring);
 struct ca_spring ca_spring_from_duration(double duration, double bounce);
 

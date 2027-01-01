@@ -3,6 +3,7 @@
 
 #include "ca_timing.h"
 
+#include <float.h>
 #include <math.h>
 
 double ca_media_local(const struct ca_media *media, double parent)
@@ -32,25 +33,27 @@ static double active_length(const struct ca_media *media)
 
 double ca_media_length(const struct ca_media *media)
 {
-    if (!(media->speed > 0))
-        return INFINITY;
-    return active_length(media) / media->speed;
+    return media->speed == 0 ? INFINITY : active_length(media) / fabs(media->speed);
 }
+
+// What a Mac shows at an end is the value this much before it, in the parent's time.
+static const double short_of_end = 1e-6;
 
 struct ca_moment ca_media_moment(const struct ca_media *media, double parent)
 {
     struct ca_moment r = {CA_PHASE_ACTIVE, true, 0, 0};
-    double elapsed = (parent - media->begin) * media->speed;
-    double length = active_length(media);
+    double elapsed = parent - media->begin;
+    double length = ca_media_length(media);
     if (elapsed < 0) {
         r.phase = CA_PHASE_BEFORE;
         r.shown = (media->fill & CA_FILL_BACKWARDS) != 0;
         elapsed = 0;
     }
-    else if (elapsed >= length && media->speed != 0) {
+    else if (elapsed >= length) {
         r.phase = CA_PHASE_AFTER;
-        r.shown = (media->fill & CA_FILL_FORWARDS) != 0;
-        elapsed = length;
+        // The end itself is still shown.
+        r.shown = elapsed == length || (media->fill & CA_FILL_FORWARDS) != 0;
+        elapsed = fmax(length - short_of_end, 0);
     }
     double unit = unit_of(media);
     if (!(unit > 0)) {
@@ -59,30 +62,23 @@ struct ca_moment ca_media_moment(const struct ca_media *media, double parent)
     }
     if (isinf(elapsed))
         return r;
-    double place = elapsed + media->offset;
+    // With a speed below 0 the place goes down from 0 and wraps to the end of a run.
+    double place = elapsed * media->speed + media->offset;
     double whole = floor(place / unit);
     double inside = place - whole * unit;
-    // The end belongs to the run that ends there, not to the one that would begin.
-    if (inside <= 0 && r.phase == CA_PHASE_AFTER) {
-        whole -= 1;
-        inside = unit;
+    if (media->autoreverses && inside >= media->duration) {
+        inside = fmin(unit - inside, media->duration - short_of_end);
     }
-    double progress = inside / media->duration;
-    if (progress > 1)
-        progress = media->autoreverses ? 2 - progress : 1;
-    r.progress = progress < 0 ? 0 : progress;
+    r.progress = fmin(fmax(inside / media->duration, 0), 1);
     r.repeat = whole < 0 ? 0 : whole;
     return r;
 }
 
 double ca_curve_at(struct ca_curve curve, double x)
 {
-    if (!(x > 0))
-        return 0;
-    if (x >= 1)
-        return 1;
-    if (curve.x1 == curve.y1 && curve.x2 == curve.y2)
-        return x;
+    // Newton's steps from x itself, and no nearer than this: a Mac stops there too, and the values
+    // it shows have that error in them (ADR-964).
+    const double near = 1e-5;
     double x1 = (double)curve.x1;
     double y1 = (double)curve.y1;
     double x2 = (double)curve.x2;
@@ -93,27 +89,34 @@ double ca_curve_at(struct ca_curve curve, double x)
     double cy = 3 * y1;
     double by = 3 * (y2 - y1) - cy;
     double ay = 1 - cy - by;
-    // Newton's steps, kept inside a bracket that always holds the answer.
-    double low = 0;
-    double high = 1;
+    x = x > 0 ? fmin(x, 1) : 0;
     double s = x;
-    for (int i = 0; i < 64; i++) {
+    bool found = false;
+    for (int i = 0; i < 8 && !found; i++) {
         double error = ((ax * s + bx) * s + cx) * s - x;
-        if (fabs(error) < 1e-15)
-            break;
-        if (error < 0)
-            low = s;
-        else
-            high = s;
         double slope = (3 * ax * s + 2 * bx) * s + cx;
-        double next = s - error / slope;
-        if (!(next > low && next < high))
-            next = low + (high - low) / 2;
-        if (next == s)
+        found = fabs(error) < near;
+        if (!found && fabs(slope) < 1e-6)
             break;
-        s = next;
+        if (!found)
+            s -= error / slope;
     }
-    return ((ay * s + by) * s + cy) * s;
+    if (!found) {
+        double low = 0;
+        double high = 1;
+        s = x;
+        for (int i = 0; i < 64; i++) {
+            double error = ((ax * s + bx) * s + cx) * s - x;
+            if (fabs(error) < near)
+                break;
+            if (error < 0)
+                low = s;
+            else
+                high = s;
+            s = low + (high - low) / 2;
+        }
+    }
+    return fmin(fmax(((ay * s + by) * s + cy) * s, 0), 1);
 }
 
 // What is left of the way is a * e^(-decay t) * (cos(w t) + b sin(w t)) or its relatives.
@@ -171,49 +174,18 @@ double ca_spring_at(const struct ca_spring *spring, double seconds)
     return 1 - left;
 }
 
-// No swing at or after this time goes farther from the target than this.
-static double reach(const struct motion *m, double t)
-{
-    switch (m->kind) {
-    case SWINGS:
-        return sqrt(1 + m->b * m->b) * exp(-m->decay * t);
-    case CRITICAL: {
-        // (1 + |b| t) e^(-decay t) first rises when |b| > decay.
-        double b = fabs(m->b);
-        double top = b > m->decay ? 1 / m->decay - 1 / b : 0;
-        if (t < top)
-            t = top;
-        return (1 + b * t) * exp(-m->decay * t);
-    }
-    case SLOW:
-        break;
-    }
-    return fabs(m->c1) * exp(m->r1 * t) + fabs(m->c2) * exp(m->r2 * t);
-}
-
 double ca_spring_settling(const struct ca_spring *spring)
 {
-    // Apple's page for settlingDuration gives 2.85 s for a damping of 5 and a little over 1 s for
-    // 15, with the default mass and stiffness. 1/1200 gives both.
-    const double near = 1.0 / 1200;
+    const double near = 0.001;
     struct motion m = motion_of(spring);
-    if (m.kind == SWINGS && !(m.decay > 0))
-        return INFINITY;
-    double high = 1;
-    while (reach(&m, high) > near) {
-        high *= 2;
-        if (high > 1e9)
-            return INFINITY;
+    if (m.kind == SWINGS)
+        return m.decay > 0 ? log((1 + fabs(m.b)) / near) / m.decay : (double)FLT_MAX;
+    // A Mac looks at every tenth of a second.
+    for (double t = 0; t < 1e4; t += 0.1) {
+        if (!(fabs(1 - ca_spring_at(spring, t)) >= near) || isinf(spring->damping))
+            return t;
     }
-    double low = 0;
-    for (int i = 0; i < 80 && low < high; i++) {
-        double middle = low + (high - low) / 2;
-        if (reach(&m, middle) > near)
-            low = middle;
-        else
-            high = middle;
-    }
-    return high;
+    return (double)FLT_MAX;
 }
 
 struct ca_spring ca_spring_from_duration(double duration, double bounce)

@@ -169,8 +169,8 @@ jobs:
               skylight_pacer skylight_region skylight_router skylight_scene
               skylight_server skylight_shadow skylight_swap skylight_transport
               skylight_wire
-              quartzcore_animation quartzcore_model quartzcore_timing
-              quartzcore_transform
+              quartzcore_animation quartzcore_measured quartzcore_model
+              quartzcore_timing quartzcore_transform
             bench: "0"
             gates: "1"
           - name: linux-arm64-clang

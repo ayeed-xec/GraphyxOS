@@ -49,17 +49,24 @@ struct ca_transform ca_transform_scaling(double x, double y, double z)
     return t;
 }
 
+static double without_noise(double v)
+{
+    return fabs(v) < 1e-15 ? 0 : v;
+}
+
 struct ca_transform ca_transform_rotation(double angle, double x, double y, double z)
 {
     struct ca_transform t = ca_transform_identity;
     double length = sqrt(x * x + y * y + z * z);
-    if (!(length > 0) || !isfinite(length))
+    // So short an axis has no direction.
+    if (!(length > 1e-8) || !isfinite(length))
         return t;
     x /= length;
     y /= length;
     z /= length;
-    double s = sin(angle);
-    double c = cos(angle);
+    // Right angles and whole turns are exact.
+    double s = without_noise(sin(angle));
+    double c = without_noise(cos(angle));
     double k = 1 - c;
     t.m[0][0] = c + x * x * k;
     t.m[0][1] = x * y * k + z * s;
@@ -196,6 +203,9 @@ static struct ca_quaternion quaternion_from_rows(double r[3][3])
         q = (struct ca_quaternion){(r[0][2] + r[2][0]) / s, (r[1][2] + r[2][1]) / s, s / 4,
                                    (r[0][1] - r[1][0]) / s};
     }
+    // A half turn can go either way; a Mac goes down from 0.
+    if (trace <= 0 && fabs(q.w) < 1e-12 && q.x + q.y + q.z > 0)
+        q = (struct ca_quaternion){-q.x, -q.y, -q.z, -q.w};
     return q;
 }
 
@@ -243,17 +253,16 @@ bool ca_transform_decompose(const struct ca_transform *t, struct ca_transform_pa
             r[i][j] = n.m[i][j];
     }
     p.scale.x = make_unit(r[0]);
+    p.scale.y = make_unit(r[1]);
+    p.scale.z = make_unit(r[2]);
     p.shear_xy = dot(r[0], r[1]);
     take_off(r[1], r[0], p.shear_xy);
-    p.scale.y = make_unit(r[1]);
-    p.shear_xy /= p.scale.y;
+    p.across_y = make_unit(r[1]);
     p.shear_xz = dot(r[0], r[2]);
     take_off(r[2], r[0], p.shear_xz);
     p.shear_yz = dot(r[1], r[2]);
     take_off(r[2], r[1], p.shear_yz);
-    p.scale.z = make_unit(r[2]);
-    p.shear_xz /= p.scale.z;
-    p.shear_yz /= p.scale.z;
+    p.across_z = make_unit(r[2]);
 
     double cross[3] = {r[1][1] * r[2][2] - r[1][2] * r[2][1], r[1][2] * r[2][0] - r[1][0] * r[2][2],
                        r[1][0] * r[2][1] - r[1][1] * r[2][0]};
@@ -265,10 +274,10 @@ bool ca_transform_decompose(const struct ca_transform *t, struct ca_transform_pa
             r[0][j] = -r[0][j];
     }
     p.rotation = quaternion_from_rows(r);
-    const double all[] = {p.scale.x,        p.scale.y,       p.scale.z,        p.shear_xy,
-                          p.shear_xz,       p.shear_yz,      p.rotation.x,     p.rotation.y,
-                          p.rotation.z,     p.rotation.w,    p.perspective[0], p.perspective[1],
-                          p.perspective[2], p.perspective[3]};
+    const double all[] = {p.scale.x,        p.scale.y,        p.scale.z,        p.shear_xy,
+                          p.shear_xz,       p.shear_yz,       p.across_y,       p.across_z,
+                          p.rotation.x,     p.rotation.y,     p.rotation.z,     p.rotation.w,
+                          p.perspective[0], p.perspective[1], p.perspective[2], p.perspective[3]};
     for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
         if (!isfinite(all[i]))
             return false;
@@ -284,8 +293,9 @@ struct ca_transform ca_transform_recompose(const struct ca_transform_parts *p)
     struct ca_transform t = ca_transform_identity;
     for (int j = 0; j < 3; j++) {
         t.m[0][j] = p->scale.x * r[0][j];
-        t.m[1][j] = p->scale.y * (r[1][j] + p->shear_xy * r[0][j]);
-        t.m[2][j] = p->scale.z * (r[2][j] + p->shear_xz * r[0][j] + p->shear_yz * r[1][j]);
+        t.m[1][j] = p->scale.y * (p->across_y * r[1][j] + p->shear_xy * r[0][j]);
+        t.m[2][j] =
+            p->scale.z * (p->across_z * r[2][j] + p->shear_xz * r[0][j] + p->shear_yz * r[1][j]);
     }
     t.m[3][0] = p->translation.x;
     t.m[3][1] = p->translation.y;
@@ -309,7 +319,13 @@ struct ca_vector3 ca_quaternion_angles(struct ca_quaternion q)
         // x and z turn about the same line: all of it is given to z.
         return (struct ca_vector3){0, s > 0 ? M_PI_2 : -M_PI_2, atan2(-r[1][0], r[1][1])};
     }
-    return (struct ca_vector3){atan2(r[1][2], r[2][2]), asin(s), atan2(r[0][1], r[0][0])};
+    struct ca_vector3 a = {atan2(r[1][2], r[2][2]), asin(s), atan2(r[0][1], r[0][0])};
+    // Every turn can be said in two ways. The one with less turning is the one to read: a turn of
+    // 100 degrees about y is that, and not 80 degrees between two half turns.
+    struct ca_vector3 b = {a.x - copysign(M_PI, a.x), copysign(M_PI, a.y) - a.y,
+                           a.z - copysign(M_PI, a.z)};
+    bool less = fabs(b.x) + fabs(b.y) + fabs(b.z) < fabs(a.x) + fabs(a.y) + fabs(a.z);
+    return less ? b : a;
 }
 
 // First a, then b.
@@ -342,7 +358,7 @@ static struct ca_vector3 mix3(struct ca_vector3 a, struct ca_vector3 b, double t
 static struct ca_quaternion slerp(struct ca_quaternion a, struct ca_quaternion b, double t)
 {
     double c = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
-    if (c < 0) {
+    if (c < -1e-12) {
         b = (struct ca_quaternion){-b.x, -b.y, -b.z, -b.w};
         c = -c;
     }
@@ -376,6 +392,8 @@ struct ca_transform ca_transform_mix(const struct ca_transform *a, const struct 
         .shear_xy = mix(x.shear_xy, y.shear_xy, t),
         .shear_xz = mix(x.shear_xz, y.shear_xz, t),
         .shear_yz = mix(x.shear_yz, y.shear_yz, t),
+        .across_y = mix(x.across_y, y.across_y, t),
+        .across_z = mix(x.across_z, y.across_z, t),
         .rotation = slerp(x.rotation, y.rotation, t),
         .translation = mix3(x.translation, y.translation, t),
     };

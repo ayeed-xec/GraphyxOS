@@ -7,6 +7,7 @@
 #include "QuartzCorePrivate.h"
 
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdlib.h>
 
 CALayer *layer_of(const struct ca_layer *core)
@@ -50,6 +51,14 @@ static id initial_object(unsigned property)
     default:
         return nil;
     }
+}
+
+/* The class's numbers are integers, whatever the property's type. */
+static id number_of(const struct ca_value *v, unsigned property)
+{
+    if (property == CA_P_MASKED_CORNERS || property == CA_P_EDGE_ANTIALIASING_MASK)
+        return object_of(v, property);
+    return [NSNumber numberWithInt:(int)v->number];
 }
 
 static struct ca_value read_value(CALayer *self, unsigned property)
@@ -207,35 +216,46 @@ struct layer_state *state_of(CALayer *layer)
     }
 }
 
+/* Called for a presentation layer, to which the values come afterwards. A subclass copies its
+   variables. */
 - (instancetype)initWithLayer:(id)layer
 {
-    struct layer_state *from = state_of(layer);
-
+    (void)layer;
     self = [super init];
     if (self != nil) {
-        enum ca_status status;
         _state = calloc(1, sizeof(*_state));
         if (_state == NULL) {
             [self release];
             raise_no_memory();
         }
         ca_layer_init(&_state->core, &quartz_host, self);
-        lock_layers();
-        status = ca_layer_present(&from->core,
-                                  ca_layer_convert_time(NULL, &from->core, CACurrentMediaTime()),
-                                  &_state->core);
-        unlock_layers();
-        _state->model = [(from->model != nil ? from->model : layer) retain];
-        _state->values = [from->values mutableCopy];
-        _state->name = [from->name copy];
-        _state->actions = [from->actions copy];
-        _state->style = [from->style copy];
-        if (status == CA_NO_MEMORY) {
-            [self release];
-            raise_no_memory();
-        }
     }
     return self;
+}
+
+- (void)showLayer:(CALayer *)layer
+{
+    struct layer_state *from = state_of(layer);
+    enum ca_status status;
+
+    lock_layers();
+    /* What a subclass may have set is of no use here. */
+    ca_layer_destroy(&_state->core);
+    ca_layer_init(&_state->core, &quartz_host, self);
+    status = ca_layer_present(
+        &from->core, ca_layer_convert_time(NULL, &from->core, CACurrentMediaTime()), &_state->core);
+    unlock_layers();
+    _state->model = [layer retain];
+    [_state->values release];
+    _state->values = [from->values mutableCopy];
+    [_state->name release];
+    _state->name = [from->name copy];
+    [_state->actions release];
+    _state->actions = [from->actions copy];
+    [_state->style release];
+    _state->style = [from->style copy];
+    if (status == CA_NO_MEMORY)
+        raise_no_memory();
 }
 
 - (void)dealloc
@@ -262,9 +282,24 @@ struct layer_state *state_of(CALayer *layer)
 
 - (instancetype)presentationLayer
 {
+    CALayer *copy;
+
     if (_state->model != nil)
         return self;
-    return [[[[self class] alloc] initWithLayer:self] autorelease];
+    if (!_state->core.shown)
+        return nil;
+    if (_state->copy != nil && _state->copy_turn == this_turn() && pthread_main_np())
+        return [[_state->copy retain] autorelease];
+    copy = [[[[self class] alloc] initWithLayer:self] autorelease];
+    [copy showLayer:self];
+    if (copy != nil && pthread_main_np()) {
+        /* The turn has an end when the run loop is asked for one. */
+        quartz_host.arm(NULL, this_thread());
+        keep_for_turn(copy);
+        _state->copy = copy;
+        _state->copy_turn = this_turn();
+    }
+    return copy;
 }
 
 - (instancetype)modelLayer
@@ -272,8 +307,24 @@ struct layer_state *state_of(CALayer *layer)
     return _state->model != nil ? [[(id)_state->model retain] autorelease] : self;
 }
 
+- (void)setHosted:(BOOL)hosted
+{
+    struct ca_thread *thread = this_thread();
+    enum ca_status status;
+
+    lock_layers();
+    status = ca_reserve(thread);
+    if (status == CA_OK) {
+        ca_layer_set_hosted(&_state->core, hosted);
+        ca_mark(thread, &_state->core, CA_P_SUBLAYERS);
+    }
+    unlock_layers();
+    raise_status(status, self, @"the host");
+}
+
 /* Key-value coding. */
 
+/* Nil where the value is 0 or the identity, but for the switches. */
 + (id)defaultValueForKey:(NSString *)key
 {
     unsigned property;
@@ -281,9 +332,33 @@ struct layer_state *state_of(CALayer *layer)
     struct ca_value v;
     id object;
 
+    if ([key isEqualToString:@"duration"])
+        return [NSNumber numberWithDouble:INFINITY];
+    if ([key isEqualToString:@"speed"])
+        return [NSNumber numberWithInt:1];
+    if ([key isEqualToString:@"fillMode"])
+        return kCAFillModeRemoved;
     if (!ca_property_find([key UTF8String], &property, &field) || field != CA_FIELD_WHOLE)
         return nil;
     v = ca_property_initial(property);
+    switch (v.type) {
+    case CA_NUMBER:
+        if (property >= 32)
+            return v.number == 0 ? nil : number_of(&v, property);
+        break;
+    case CA_POINT:
+        if (v.point.x == 0 && v.point.y == 0)
+            return nil;
+        break;
+    case CA_RECT:
+        if (v.rect.size.width == 0 && v.rect.size.height == 0)
+            return nil;
+        break;
+    case CA_TRANSFORM:
+        return nil;
+    default:
+        break;
+    }
     object = object_of(&v, property);
     return object != nil ? object : initial_object(property);
 }
@@ -297,7 +372,17 @@ struct layer_state *state_of(CALayer *layer)
 - (BOOL)shouldArchiveValueForKey:(NSString *)key
 {
     id value = [self valueForKey:key];
-    return value != nil && ![value isEqual:[[self class] defaultValueForKey:key]];
+    unsigned property;
+    enum ca_field field;
+
+    if (value == nil || [value isEqual:[[self class] defaultValueForKey:key]])
+        return NO;
+    if (ca_property_find([key UTF8String], &property, &field) && field == CA_FIELD_WHOLE) {
+        struct ca_value now = read_value(self, property);
+        struct ca_value initial = ca_property_initial(property);
+        return !ca_value_equal(&now, &initial);
+    }
+    return YES;
 }
 
 - (id)valueForKey:(NSString *)key
@@ -731,7 +816,7 @@ static struct ca_layer *parent_of(CALayer *self)
         CALayer *parent = layer_of(state_of(s->model)->core.parent);
         if (parent != nil) {
             s->above = [[parent presentationLayer] retain];
-            s->core.parent = &state_of(s->above)->core;
+            s->core.parent = s->above != nil ? &state_of(s->above)->core : NULL;
         }
     }
     return s->core.parent;
@@ -757,10 +842,12 @@ static void find_parents(CALayer *self)
 - (CALayer *)copyBelow:(CALayer *)layer
 {
     CALayer *copy = [layer presentationLayer];
-    struct layer_state *s = state_of(copy);
+    struct layer_state *s = copy != nil ? state_of(copy) : NULL;
 
-    s->above = [self retain];
-    s->core.parent = &_state->core;
+    if (copy != nil && s->above == nil) {
+        s->above = [self retain];
+        s->core.parent = &_state->core;
+    }
     return copy;
 }
 
@@ -774,7 +861,10 @@ static void find_parents(CALayer *self)
         list = [NSMutableArray arrayWithCapacity:from->child_count];
         for (uint32_t i = 0; i < from->child_count; i++) {
             CALayer *each = layer_of(from->children[i]);
-            [list addObject:_state->model != nil ? [self copyBelow:each] : each];
+            if (_state->model != nil)
+                each = [self copyBelow:each];
+            if (each != nil)
+                [list addObject:each];
         }
     }
     unlock_layers();
@@ -951,6 +1041,8 @@ static void find_parents(CALayer *self)
         ca_mark(thread, &_state->core, CA_P_MASK);
     unlock_layers();
     raise_status(status, mask, @"the place as a mask");
+    if (status == CA_OK)
+        run_event(self, @"mask");
 }
 
 /* Geometry between layers. */
@@ -1057,17 +1149,23 @@ static CFTimeInterval convert_time(CALayer *from, CALayer *to, CFTimeInterval t)
     struct ca_layer **order;
     CALayer *found = nil;
     bool seen;
+    bool inside;
 
     lock_layers();
     parent_of(self);
     seen = ca_layer_point_down(&_state->core, own, &own);
     unlock_layers();
-    if (!seen || [self isHidden] || ![self containsPoint:point_out(own)])
+    if (!seen || [self isHidden] || [self opacity] == 0)
+        return nil;
+    inside = [self containsPoint:point_out(own)];
+    if (!inside && [self masksToBounds])
+        return nil;
+    if ([self mask] != nil && [[self mask] hitTest:point_out(own)] == nil)
         return nil;
     below = [self sublayers];
     count = [below count];
     if (count == 0)
-        return self;
+        return inside ? self : nil;
     order = malloc(count * sizeof(*order));
     if (order == NULL)
         raise_no_memory();
@@ -1079,7 +1177,7 @@ static CFTimeInterval convert_time(CALayer *from, CALayer *to, CFTimeInterval t)
     for (NSUInteger i = count; found == nil && i > 0; i--)
         found = [layer_of(order[i - 1]) hitTest:point_out(own)];
     free(order);
-    return found != nil ? found : self;
+    return found != nil ? found : inside ? self : nil;
 }
 
 /* Layout. */
@@ -1230,9 +1328,21 @@ static CFTimeInterval convert_time(CALayer *from, CALayer *to, CFTimeInterval t)
 /* The value on screen, without a copy of the layer when nothing moves it. */
 static id shown_value(CALayer *self, unsigned property)
 {
+    CALayer *copy;
+
     if (state_of(self)->core.entry_count == 0)
         return read_object(self, property);
-    return read_object([self presentationLayer], property);
+    copy = [self presentationLayer];
+    return read_object(copy != nil ? copy : self, property);
+}
+
+/* The duration stays open until it is added. */
+static CAAnimation *automatic(CAAnimation *animation)
+{
+    [animation setFillMode:kCAFillModeBackwards];
+    [animation
+        setTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault]];
+    return animation;
 }
 
 - (id<CAAction>)actionForKey:(NSString *)event
@@ -1255,22 +1365,21 @@ static id shown_value(CALayer *self, unsigned property)
     if (action != nil)
         return action == [NSNull null] ? nil : action;
 
-    if (!ca_property_find([event UTF8String], &property, &field) || field != CA_FIELD_WHOLE)
+    /* What is not shown changes at once. So does a background that had no color. */
+    if (!_state->core.shown)
+        return nil;
+    if ([event isEqualToString:@"sublayers"] || [event isEqualToString:@"mask"])
+        return automatic([CATransition animation]);
+    if (!ca_property_find([event UTF8String], &property, &field) || field != CA_FIELD_WHOLE ||
+        (property == CA_P_BACKGROUND_COLOR && [self backgroundColor] == NULL))
         return nil;
     traits = ca_property_info(property).traits;
     if (traits & CA_TRAIT_ANIMATES) {
-        CAMediaTimingFunction *function = [CATransaction animationTimingFunction];
         CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:event];
-        if (function == nil)
-            function = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionDefault];
         [animation setFromValue:shown_value(self, property)];
-        [animation setDuration:[CATransaction animationDuration]];
-        [animation setTimingFunction:function];
-        return animation;
+        return automatic(animation);
     }
-    if (traits & CA_TRAIT_FADES)
-        return [CATransition animation];
-    return nil;
+    return traits & CA_TRAIT_FADES ? automatic([CATransition animation]) : nil;
 }
 
 /* Animations. */
@@ -1286,6 +1395,9 @@ static id shown_value(CALayer *self, unsigned property)
     if (anim == nil)
         [NSException raise:NSInvalidArgumentException format:@"no animation to add to %@", self];
     copy = [anim copy];
+    /* A transaction's function takes the place of the animation's own. */
+    if ([CATransaction animationTimingFunction] != nil)
+        [copy setTimingFunction:[CATransaction animationTimingFunction]];
     record = [CAAnimationRecord recordFor:copy layer:self];
     [copy release];
     if ([copy isKindOfClass:[CATransition class]])
@@ -1295,6 +1407,7 @@ static id shown_value(CALayer *self, unsigned property)
                               ![copy isRemovedOnCompletion]);
     if (status == CA_OK)
         [copy media]->duration = record->animation.media.duration;
+    [copy seal];
     unlock_layers();
     raise_status(status, self, @"the animation");
 }

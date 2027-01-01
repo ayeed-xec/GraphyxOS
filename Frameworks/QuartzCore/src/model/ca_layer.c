@@ -250,7 +250,7 @@ enum ca_status ca_layer_set(struct ca_layer *layer, unsigned property, const str
     if (property < SWITCHES) {
         // Between no and yes an animation is yes from the middle on.
         uint32_t bit = 1u << property;
-        uint32_t now = value->number >= 0.5 ? layer->switches | bit : layer->switches & ~bit;
+        uint32_t now = value->number != 0 ? layer->switches | bit : layer->switches & ~bit;
         if (now == layer->switches)
             return CA_SAME;
         layer->switches = now;
@@ -286,7 +286,8 @@ enum ca_status ca_layer_set(struct ca_layer *layer, unsigned property, const str
 
 struct ca_media ca_layer_media(const struct ca_layer *layer)
 {
-    return layer->media != NULL ? *layer->media : CA_MEDIA_DEFAULT;
+    return layer->media != NULL ? *layer->media
+                                : (struct ca_media){.speed = 1, .duration = INFINITY};
 }
 
 enum ca_status ca_layer_set_media(struct ca_layer *layer, const struct ca_media *media)
@@ -301,6 +302,40 @@ enum ca_status ca_layer_set_media(struct ca_layer *layer, const struct ca_media 
 }
 
 // The tree.
+
+void ca_layer_show(struct ca_layer *layer)
+{
+    const struct ca_layer *root = layer;
+    while (root->parent != NULL)
+        root = root->parent;
+    if (!root->hosted)
+        return;
+    layer->shown = true;
+    for (uint32_t i = 0; i < layer->child_count; i++) {
+        if (!layer->children[i]->shown)
+            ca_layer_show(layer->children[i]);
+    }
+    if (layer->mask != NULL && !layer->mask->shown)
+        ca_layer_show(layer->mask);
+}
+
+static void hide(struct ca_layer *layer)
+{
+    if (!layer->shown)
+        return;
+    layer->shown = false;
+    for (uint32_t i = 0; i < layer->child_count; i++)
+        hide(layer->children[i]);
+    if (layer->mask != NULL)
+        hide(layer->mask);
+}
+
+void ca_layer_set_hosted(struct ca_layer *root, bool hosted)
+{
+    root->hosted = hosted;
+    if (!hosted)
+        hide(root);
+}
 
 bool ca_layer_is_inside(const struct ca_layer *layer, const struct ca_layer *ancestor)
 {
@@ -335,6 +370,7 @@ static void put_in(struct ca_layer *parent, struct ca_layer *child, size_t i)
 // Out of its place, and still retained.
 static void detach(struct ca_layer *layer)
 {
+    hide(layer);
     struct ca_layer *parent = layer->parent;
     if (layer->is_mask)
         parent->mask = NULL;
@@ -724,9 +760,6 @@ enum ca_status ca_layer_set_frame(struct ca_layer *layer, struct ca_rect frame)
             size = (struct ca_size){
                 fabs(frame.size.width * back.m[0][0]) + fabs(frame.size.height * back.m[1][0]),
                 fabs(frame.size.width * back.m[0][1]) + fabs(frame.size.height * back.m[1][1])};
-        // Wherever the size puts it, the origin is the one asked for.
-        struct ca_rect at = carried(layer, size);
-        position = (struct ca_point){frame.origin.x - at.origin.x, frame.origin.y - at.origin.y};
     }
     if (size.width == layer->bounds.size.width && size.height == layer->bounds.size.height &&
         position.x == layer->position.x && position.y == layer->position.y)
@@ -745,12 +778,17 @@ bool ca_layer_contains(const struct ca_layer *layer, struct ca_point p)
 
 struct ca_layer *ca_layer_hit(struct ca_layer *layer, struct ca_point p)
 {
-    if (((layer->switches >> CA_P_HIDDEN) & 1) || !ca_layer_point_down(layer, p, &p) ||
-        !ca_layer_contains(layer, p))
+    if (((layer->switches >> CA_P_HIDDEN) & 1) || layer->opacity == 0 ||
+        !ca_layer_point_down(layer, p, &p))
+        return NULL;
+    bool inside = ca_layer_contains(layer, p);
+    if (!inside && ((layer->switches >> CA_P_MASKS_TO_BOUNDS) & 1))
+        return NULL;
+    if (layer->mask != NULL && ca_layer_hit(layer->mask, p) == NULL)
         return NULL;
     size_t n = layer->child_count;
     if (n == 0)
-        return layer;
+        return inside ? layer : NULL;
     struct ca_layer **order = resize(layer->host, NULL, 0, n * sizeof(*order));
     struct ca_layer *found = NULL;
     if (order != NULL && ca_layer_order(layer, order)) {
@@ -758,7 +796,7 @@ struct ca_layer *ca_layer_hit(struct ca_layer *layer, struct ca_point p)
             found = ca_layer_hit(order[i - 1], p);
     }
     resize(layer->host, order, n * sizeof(*order), 0);
-    return found != NULL ? found : layer;
+    return found != NULL ? found : inside ? layer : NULL;
 }
 
 // One axis: the bits are the margin before, the size and the margin after.

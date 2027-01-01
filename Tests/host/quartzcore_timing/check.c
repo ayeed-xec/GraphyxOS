@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Time: the curves against a bisection in long double, runs against values worked out by hand,
-// springs against their equation of motion integrated in small steps.
+// Time: the curves against a bisection in long double, as near as their solver goes (1e-5 in x),
+// runs against values worked out by hand, springs against their equation of motion integrated in
+// small steps.
 
-#include "check.h"
+#include <float.h>
+
 #include "ca_timing.h"
+#include "check.h"
 
 static double by_bisection(struct ca_curve c, double x)
 {
@@ -27,6 +30,14 @@ static double by_bisection(struct ca_curve c, double x)
     return (double)(3 * r * r * low * y1 + 3 * r * low * low * y2 + low * low * low);
 }
 
+// The solver may be 1e-5 off in x, and what it gives is limited to 0..1.
+static void curve_near(struct ca_curve c, double x, int line)
+{
+    double y = by_bisection(c, x);
+    double off = fmax(fabs(by_bisection(c, x - 1e-5) - y), fabs(by_bisection(c, x + 1e-5) - y));
+    near_at(ca_curve_at(c, x), fmin(fmax(y, 0), 1), 1.1 * off + 1e-8, "curve", line);
+}
+
 static void curves(void)
 {
     const struct ca_curve named[] = {
@@ -36,19 +47,22 @@ static void curves(void)
         CHECK(ca_curve_at(named[i], 0) == 0 && ca_curve_at(named[i], 1) == 1);
         CHECK(ca_curve_at(named[i], -1) == 0 && ca_curve_at(named[i], 2) == 1);
         for (int k = 1; k < 1000; k++)
-            NEAR(ca_curve_at(named[i], k / 1000.0), by_bisection(named[i], k / 1000.0), 1e-12);
+            curve_near(named[i], k / 1000.0, __LINE__);
     }
     for (int k = 0; k <= 16; k++)
-        CHECK(ca_curve_at(CA_CURVE_LINEAR, k / 16.0) == k / 16.0);
+        NEAR(ca_curve_at(CA_CURVE_LINEAR, k / 16.0), k / 16.0, 1e-5);
     // Control points are float, and 0.42f + 0.58f is not quite 1.
     NEAR(ca_curve_at(CA_CURVE_EASE_IN_OUT, 0.5), 0.5, 1e-7);
     NEAR(ca_curve_at((struct ca_curve){0.25f, 0, 0.75f, 1}, 0.5), 0.5, 1e-15);
+    // No overshoot, whatever the control points say.
+    CHECK(ca_curve_at((struct ca_curve){0.5f, -0.5f, 0.5f, 1.5f}, 0.125) == 0);
+    CHECK(ca_curve_at((struct ca_curve){0.5f, -0.5f, 0.5f, 1.5f}, 0.875) == 1);
     for (int n = 0; n < 5000; n++) {
         // Kept off the corners, where the slope is without end and the last bits with it.
         struct ca_curve c = {(float)random_in(0.05, 0.95), (float)random_in(-2, 3),
                              (float)random_in(0.05, 0.95), (float)random_in(-2, 3)};
         double x = random_in(0, 1);
-        NEAR(ca_curve_at(c, x), by_bisection(c, x), 1e-10);
+        curve_near(c, x, __LINE__);
     }
     CHECK(ca_curve_at(CA_CURVE_EASE_IN, (double)NAN) == 0);
 }
@@ -59,7 +73,7 @@ static void expect(const struct ca_media *m, double at, enum ca_phase phase, boo
     struct ca_moment r = ca_media_moment(m, at);
     check_at(r.phase == phase, "phase", line);
     check_at(r.shown == shown, "shown", line);
-    near_at(r.progress, progress, 1e-15, "progress", line);
+    near_at(r.progress, progress, 1e-14, "progress", line);
     near_at(r.repeat, repeat, 0, "repeat", line);
 }
 #define AT(m, at, phase, shown, progress, repeat)                                                  \
@@ -73,55 +87,67 @@ static void runs(void)
     AT(m, 0.5, BEFORE, false, 0, 0);
     AT(m, 1, ACTIVE, true, 0, 0);
     AT(m, 1.25, ACTIVE, true, 0.25, 0);
-    AT(m, 2, AFTER, false, 1, 0);
-    AT(m, 9, AFTER, false, 1, 0);
+    // The end is still shown, and what is shown there is a microsecond before it.
+    const double e = 1e-6;
+    AT(m, 2, AFTER, true, 1 - e, 0);
+    AT(m, 2.001, AFTER, false, 1 - e, 0);
+    AT(m, 9, AFTER, false, 1 - e, 0);
     m.fill = CA_FILL_BACKWARDS;
     AT(m, 0.5, BEFORE, true, 0, 0);
-    AT(m, 2, AFTER, false, 1, 0);
+    AT(m, 2.5, AFTER, false, 1 - e, 0);
     m.fill = CA_FILL_FORWARDS;
     AT(m, 0.5, BEFORE, false, 0, 0);
-    AT(m, 2, AFTER, true, 1, 0);
+    AT(m, 2.5, AFTER, true, 1 - e, 0);
     m.fill = CA_FILL_BOTH;
     AT(m, 0.5, BEFORE, true, 0, 0);
-    AT(m, 2, AFTER, true, 1, 0);
+    AT(m, 2.5, AFTER, true, 1 - e, 0);
 
     m.autoreverses = true;
     AT(m, 1.75, ACTIVE, true, 0.75, 0);
+    AT(m, 2, ACTIVE, true, 1 - e, 0);
     AT(m, 2.25, ACTIVE, true, 0.75, 0);
-    AT(m, 3, AFTER, true, 0, 0);
+    AT(m, 3, AFTER, true, e, 0);
     m.repeat_count = 1.5;
     AT(m, 3.25, ACTIVE, true, 0.25, 1);
-    AT(m, 4, AFTER, true, 1, 1);
+    AT(m, 4, AFTER, true, 1 - e, 1);
     CHECK(ca_media_length(&m) == 3);
 
     m.autoreverses = false;
     m.repeat_count = 2.5;
     AT(m, 2, ACTIVE, true, 0, 1);
     AT(m, 3.25, ACTIVE, true, 0.25, 2);
-    AT(m, 3.5, AFTER, true, 0.5, 2);
+    AT(m, 3.5, AFTER, true, 0.5 - e, 2);
     m.repeat_count = 3;
-    AT(m, 4, AFTER, true, 1, 2);
+    AT(m, 4, AFTER, true, 1 - e, 2);
     m.repeat_count = 0;
     m.repeat_duration = 0.5;
-    AT(m, 1.5, AFTER, true, 0.5, 0);
+    AT(m, 1.5, AFTER, true, 0.5 - e, 0);
     m.repeat_duration = 2.5;
     AT(m, 3.25, ACTIVE, true, 0.25, 2);
 
     m.repeat_duration = 0;
     m.speed = 2;
     AT(m, 1.25, ACTIVE, true, 0.5, 0);
-    AT(m, 1.5, AFTER, true, 1, 0);
+    AT(m, 1.5, AFTER, true, 1 - 2 * e, 0);
     CHECK(ca_media_length(&m) == 0.5);
     m.speed = 1;
     m.offset = 0.25;
     AT(m, 1, ACTIVE, true, 0.25, 0);
     AT(m, 1.5, ACTIVE, true, 0.75, 0);
     AT(m, 1.875, ACTIVE, true, 0.125, 1);
-    AT(m, 2, AFTER, true, 0.25, 1);
+    AT(m, 2, AFTER, true, 0.25 - e, 1);
     m.speed = 0;
     AT(m, 1, ACTIVE, true, 0.25, 0);
     AT(m, 100, ACTIVE, true, 0.25, 0);
     CHECK(isinf(ca_media_length(&m)));
+    // Backwards: from the end of the run to its beginning, in the same time.
+    m.speed = -2;
+    m.offset = 0;
+    AT(m, 0.5, BEFORE, true, 0, 0);
+    AT(m, 1.125, ACTIVE, true, 0.75, 0);
+    AT(m, 1.25, ACTIVE, true, 0.5, 0);
+    AT(m, 1.5, AFTER, true, 2 * e, 0);
+    CHECK(ca_media_length(&m) == 0.5);
 
     m = CA_MEDIA_DEFAULT;
     AT(m, 1, AFTER, false, 1, 0);
@@ -180,11 +206,11 @@ static void springs(void)
         }
         double rest = ca_spring_settling(s);
         if (s->damping == 0) {
-            CHECK(isinf(rest));
+            CHECK(rest == (double)FLT_MAX);
             continue;
         }
         for (int k = 0; k < 200; k++)
-            CHECK(fabs(ca_spring_at(s, rest + k * 0.01) - 1) <= 1.0 / 1200 + 1e-12);
+            CHECK(fabs(ca_spring_at(s, rest + k * 0.01) - 1) <= 0.001 + 1e-12);
     }
     // Too much damping counts as just enough, unless it is asked for.
     struct ca_spring just = {1, 100, 20, 0, false};

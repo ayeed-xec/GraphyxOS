@@ -204,6 +204,11 @@ static void parts(void)
         struct ca_vector3 a = {random_in(-3.1, 3.1), random_in(-1.5, 1.5), random_in(-3.1, 3.1)};
         struct ca_quaternion q = ca_quaternion_from_angles(a);
         struct ca_vector3 b = ca_quaternion_angles(q);
+        // The other way to say the same turn; the one that turns less is read back.
+        struct ca_vector3 c = {a.x - copysign(M_PI, a.x), copysign(M_PI, a.y) - a.y,
+                               a.z - copysign(M_PI, a.z)};
+        if (fabs(c.x) + fabs(c.y) + fabs(c.z) < fabs(a.x) + fabs(a.y) + fabs(a.z))
+            a = c;
         NEAR(b.x, a.x, 1e-12);
         NEAR(b.y, a.y, 1e-12);
         NEAR(b.z, a.z, 1e-12);
@@ -213,8 +218,11 @@ static void parts(void)
         struct ca_transform z = ca_transform_rotation(a.z, 0, 0, 1);
         struct ca_transform want = ca_transform_concat(&x, &y);
         want = ca_transform_concat(&want, &z);
-        p = (struct ca_transform_parts){
-            .scale = {1, 1, 1}, .rotation = q, .perspective = {0, 0, 0, 1}};
+        p = (struct ca_transform_parts){.scale = {1, 1, 1},
+                                        .across_y = 1,
+                                        .across_z = 1,
+                                        .rotation = q,
+                                        .perspective = {0, 0, 0, 1}};
         t = ca_transform_recompose(&p);
         same(&t, &want, 1e-14);
     }

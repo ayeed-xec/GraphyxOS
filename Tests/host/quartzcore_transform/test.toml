@@ -3,4 +3,4 @@
 name = "quartzcore_transform"
 kind = "script"
 run = "bash run.sh"
-expect = "quartzcore_transform: 45262 checks, 0 failed"
+expect = "quartzcore_transform: 45502 checks, 0 failed"

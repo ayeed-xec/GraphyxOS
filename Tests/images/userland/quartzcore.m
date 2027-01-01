@@ -53,6 +53,11 @@ static BOOL wait_for(const BOOL *flag)
 
 static int live;
 
+/* What a window does for the layer it shows. */
+@interface CALayer (Window)
+- (void)setHosted:(BOOL)hosted;
+@end
+
 @interface ProbeLayer : CALayer
 @property int laidOut;
 @property int displayed;
@@ -174,7 +179,31 @@ static void check_values(void)
     CHECK([layer valueForKey:@"mine"] == nil);
     [layer setName:@"first"];
     CHECK([[layer name] isEqualToString:@"first"]);
+
+    /* Nil where the default is 0, and each number of its property's type. */
     CHECK(near([[CALayer defaultValueForKey:@"opacity"] doubleValue], 1));
+    CHECK([CALayer defaultValueForKey:@"position"] == nil);
+    CHECK([CALayer defaultValueForKey:@"zPosition"] == nil);
+    CHECK([CALayer defaultValueForKey:@"transform"] == nil);
+    CHECK([[CALayer defaultValueForKey:@"hidden"] isEqual:[NSNumber numberWithBool:NO]]);
+    CHECK(strcmp([[layer valueForKey:@"opacity"] objCType], @encode(float)) == 0);
+    CHECK(strcmp([[layer valueForKey:@"zPosition"] objCType], @encode(double)) == 0);
+    CHECK(isinf([layer duration]));
+    CHECK([CAAnimation defaultValueForKey:@"duration"] == nil);
+    CHECK([CABasicAnimation defaultValueForKey:@"additive"] == nil);
+    CHECK([[[CABasicAnimation animation] valueForKey:@"additive"]
+        isEqual:[NSNumber numberWithBool:NO]]);
+    CHECK([CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn] ==
+          [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseIn]);
+
+    /* The frame of a layer that is turned about its corner puts the corner there. */
+    layer = [CALayer layer];
+    [layer setAnchorPoint:point(0, 0)];
+    [layer setTransform:CATransform3DMakeRotation(M_PI / 2, 0, 0, 1)];
+    [layer setFrame:rect(0, 0, 30, 80)];
+    CHECK(same_rect([layer bounds], rect(0, 0, 80, 30)) &&
+          same_point([layer position], point(0, 0)));
+    CHECK(same_rect([layer frame], rect(-30, 0, 30, 80)));
 }
 
 static void check_tree(void)
@@ -204,8 +233,22 @@ static void check_tree(void)
     CHECK([root hitTest:point(40, 40)] == a);
     CHECK(same_point([a convertPoint:point(25, 25) toLayer:b], point(5, 5)));
 
+    /* What lies outside is hit as well, unless the layer around it cuts it off; clear layers
+       are not. */
+    [c setFrame:rect(0, 0, 10, 10)];
+    [b addSublayer:c];
+    [c setPosition:point(65, 0)];
+    CHECK([root hitTest:point(95, 30)] == c);
+    [b setMasksToBounds:YES];
+    CHECK([root hitTest:point(95, 30)] == root);
+    [b setMasksToBounds:NO];
+    [c setOpacity:0];
+    CHECK([root hitTest:point(95, 30)] == root);
+    [c setOpacity:1];
+
     [c removeFromSuperlayer];
     CHECK([c superlayer] == nil && [[root sublayers] count] == 2);
+    CHECK([b sublayers] == nil);
     [root setMask:c];
     CHECK([root mask] == c && [c superlayer] == root && [[root sublayers] count] == 2);
     [root setSublayers:nil];
@@ -216,7 +259,9 @@ static void check_transactions(void)
 {
     ProbeDelegate *delegate = [[[ProbeDelegate alloc] init] autorelease];
     CALayer *layer = [CALayer layer];
+    CABasicAnimation *automatic;
     __block BOOL completed = NO;
+    BOOL refused = NO;
 
     [layer setDelegate:delegate];
     [CATransaction begin];
@@ -240,6 +285,22 @@ static void check_transactions(void)
     [CATransaction commit];
     CHECK(delegate->asked == 2 && near([layer position].x, 40));
     [layer setDelegate:nil];
+
+    /* A layer that nothing shows changes at once and has no presentation layer. */
+    [layer setPosition:point(45, 0)];
+    [CATransaction flush];
+    CHECK([layer animationKeys] == nil && [layer presentationLayer] == nil);
+    [layer setHosted:YES];
+    CHECK([layer presentationLayer] == nil);
+    [CATransaction flush];
+    CHECK([layer presentationLayer] != nil);
+    CHECK([layer presentationLayer] == [layer presentationLayer]);
+    CHECK([layer actionForKey:@"backgroundColor"] == nil && [layer actionForKey:@"name"] == nil);
+    CHECK([(id)[layer actionForKey:@"hidden"] isKindOfClass:[CATransition class]]);
+    automatic = (CABasicAnimation *)[layer actionForKey:@"position"];
+    CHECK([automatic isKindOfClass:[CABasicAnimation class]] && near([automatic duration], 0));
+    CHECK([[automatic fillMode] isEqualToString:kCAFillModeBackwards]);
+    CHECK([automatic fromValue] != nil && [automatic toValue] == nil);
     [CATransaction begin];
     [CATransaction setAnimationDuration:3];
     [layer setPosition:point(50, 0)];
@@ -247,8 +308,20 @@ static void check_transactions(void)
     CHECK([[layer animationKeys] isEqual:[NSArray arrayWithObject:@"position"]]);
     CHECK(near([[layer animationForKey:@"position"] duration], 3));
     CHECK([(CALayer *)[layer presentationLayer] position].x < 50);
+
+    /* The layer's animation stays as it was added. */
+    @try {
+        [[layer animationForKey:@"position"] setDuration:9];
+    }
+    @catch (NSException *exception) {
+        refused = [[exception name] isEqualToString:@"CAAnimationImmutable"];
+    }
+    CHECK(refused && near([[layer animationForKey:@"position"] duration], 3));
     [layer removeAllAnimations];
     CHECK([layer animationKeys] == nil);
+    [layer setHosted:NO];
+    [CATransaction flush];
+    CHECK([layer presentationLayer] == nil);
 
     [CATransaction begin];
     [CATransaction setCompletionBlock:^{
@@ -267,6 +340,7 @@ static void check_animations(void)
     CAKeyframeAnimation *frames = [CAKeyframeAnimation animationWithKeyPath:@"position.x"];
 
     /* A layer whose time stands still at 1, and animations that began at 0. */
+    [layer setHosted:YES];
     [layer setSpeed:0];
     [layer setTimeOffset:1];
     [fade setFromValue:[NSNumber numberWithDouble:0]];

@@ -118,6 +118,8 @@ struct ca_layer {
     uint16_t entry_count, entry_room;
     bool needs_layout, needs_display;
     bool is_mask;
+    bool hosted; // something shows the tree of which this is the root
+    bool shown;  // a commit put it into a tree that is hosted
 };
 
 void ca_layer_init(struct ca_layer *layer, const struct ca_host *host, const void *owner);
@@ -137,6 +139,10 @@ enum ca_status ca_layer_set_media(struct ca_layer *layer, const struct ca_media 
 enum ca_status ca_layer_insert(struct ca_layer *parent, struct ca_layer *child, size_t index);
 void ca_layer_remove(struct ca_layer *layer);                                    // also a mask
 enum ca_status ca_layer_set_mask(struct ca_layer *layer, struct ca_layer *mask); // NULL: none
+// Only what is shown has a presentation and is animated without being asked. The next commit that
+// has the root's CA_P_SUBLAYERS shows its tree; leaving the tree hides a layer at once.
+void ca_layer_set_hosted(struct ca_layer *root, bool hosted);
+void ca_layer_show(struct ca_layer *layer); // what is new below it, for ca_transaction.c
 bool ca_layer_is_inside(const struct ca_layer *layer, const struct ca_layer *ancestor);
 // The sublayers, back to front: by zPosition, equal ones as they are in the array. False without
 // memory. `out` has room for child_count.
@@ -144,8 +150,10 @@ bool ca_layer_order(const struct ca_layer *layer, struct ca_layer **out);
 bool ca_layer_sort(const struct ca_host *host, struct ca_layer **list, size_t count);
 
 struct ca_rect ca_layer_frame(const struct ca_layer *layer);
-// Sets position and the size of the bounds so that ca_layer_frame gives the rectangle, which it can
-// unless the layer is turned by something else than quarters or has no area.
+// Sets the size of the bounds so that the frame has the size asked for, which it can unless the
+// layer is turned by something else than quarters or has no area; and the position to the anchor
+// point's place in the rectangle. So the frame of a turned layer reads back elsewhere unless the
+// anchor point is the middle.
 enum ca_status ca_layer_set_frame(struct ca_layer *layer, struct ca_rect frame);
 
 // Between a layer and its superlayer, each in its own plane. False when the point cannot be seen
@@ -162,8 +170,9 @@ bool ca_layer_convert_rect(const struct ca_layer *from, const struct ca_layer *t
 double ca_layer_convert_time(const struct ca_layer *from, const struct ca_layer *to, double time);
 
 bool ca_layer_contains(const struct ca_layer *layer, struct ca_point p);
-// The topmost layer under a point of the superlayer. Hidden layers and what lies outside the bounds
-// of a layer around it are not found.
+// The topmost layer under a point of the superlayer. Hidden and clear layers are not found, nor
+// what a mask or a layer that masks to its bounds cuts off; other sublayers also outside the
+// bounds.
 struct ca_layer *ca_layer_hit(struct ca_layer *layer, struct ca_point p);
 
 // Where a sublayer goes when its superlayer's bounds change from one size to another. The bits of

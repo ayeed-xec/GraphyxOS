@@ -72,17 +72,46 @@ static bool can_curve(enum ca_type type)
     return type != CA_NONE && type != CA_TRANSFORM && type != CA_OBJECT;
 }
 
-// Kochanek and Bartels' tangents. An end has nothing beyond it, as if its value was repeated.
+static bool times_fit(const struct ca_keyframes *k, size_t want)
+{
+    if (k->times == NULL || k->time_count != want || want < 2)
+        return false;
+    for (size_t i = 1; i < want; i++) {
+        if (!(k->times[i] >= k->times[i - 1]))
+            return false;
+    }
+    return true;
+}
+
+static bool is_paced(const struct ca_keyframes *k)
+{
+    return k->calculation == CA_CALCULATION_PACED || k->calculation == CA_CALCULATION_CUBIC_PACED;
+}
+
+// How long the way from value i takes, in any unit.
+static double lasts(const struct ca_keyframes *k, size_t i)
+{
+    if (times_fit(k, k->count))
+        return k->times[i + 1] - k->times[i];
+    return is_paced(k) ? ca_value_distance(&k->values[i], &k->values[i + 1]) : 1;
+}
+
+// Kochanek and Bartels' tangents, with their correction for ways that do not last equally long.
+// An end goes on as it came.
 static struct ca_value tangent(const struct ca_keyframes *k, size_t i, bool leaving)
 {
     double t = 1 - number_at(k->tension, i);
     double c = number_at(k->continuity, i) * (leaving ? 1 : -1);
     double b = number_at(k->bias, i);
-    const struct ca_value *here = &k->values[i];
-    struct ca_value in = ca_value_subtract(here, &k->values[i > 0 ? i - 1 : 0]);
-    struct ca_value out = ca_value_subtract(&k->values[i + 1 < k->count ? i + 1 : i], here);
-    in = ca_value_times(&in, t * (1 + c) * (1 + b) / 2);
-    out = ca_value_times(&out, t * (1 - c) * (1 - b) / 2);
+    size_t before = i > 0 ? i - 1 : 0;
+    size_t after = i + 1 < k->count ? i : i - 1;
+    struct ca_value in = ca_value_subtract(&k->values[before + 1], &k->values[before]);
+    struct ca_value out = ca_value_subtract(&k->values[after + 1], &k->values[after]);
+    double here = lasts(k, leaving ? after : before);
+    double both = lasts(k, before) + lasts(k, after);
+    double even = both > 0 ? 2 * here / both : 1;
+    in = ca_value_times(&in, even * t * (1 + c) * (1 + b) / 2);
+    out = ca_value_times(&out, even * t * (1 - c) * (1 - b) / 2);
     return ca_value_add(&in, &out);
 }
 
@@ -188,29 +217,60 @@ static double way_angle(const struct way *w, double t)
     return atan2(y, x);
 }
 
-enum { CHORDS = 16 };
+static double apart(struct ca_point a, struct ca_point b)
+{
+    return sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y));
+}
 
-// The length of a way, or with `stop` not below 0 the place on it that is so far along.
+static struct ca_point middle(struct ca_point a, struct ca_point b)
+{
+    return (struct ca_point){(a.x + b.x) / 2, (a.y + b.y) / 2};
+}
+
+struct measure {
+    double stop;  // a length, or below 0
+    double sum;   // of the parts so far
+    double place; // where the stop was met, or below 0
+};
+
+// A curve is halved until the way along its control points is hardly longer than the straight one;
+// its length is then between the two. These are a Mac's lengths, digit for digit.
+static void measure_curve(struct measure *m, const struct ca_point p[4], double from, double wide)
+{
+    const double even = 0.02;
+    double straight = apart(p[0], p[3]);
+    double around = apart(p[0], p[1]) + apart(p[1], p[2]) + apart(p[2], p[3]);
+    if (around - straight > even * around && wide > 1.0 / 1024) {
+        struct ca_point a = middle(p[0], p[1]);
+        struct ca_point b = middle(p[1], p[2]);
+        struct ca_point c = middle(p[2], p[3]);
+        struct ca_point d = middle(a, b);
+        struct ca_point e = middle(b, c);
+        struct ca_point f = middle(d, e);
+        measure_curve(m, (const struct ca_point[4]){p[0], a, d, f}, from, wide / 2);
+        if (m->place < 0)
+            measure_curve(m, (const struct ca_point[4]){f, e, c, p[3]}, from + wide / 2, wide / 2);
+        return;
+    }
+    double length = (straight + around) / 2;
+    if (m->stop >= 0 && m->sum + length >= m->stop)
+        m->place = from + (length > 0 ? (m->stop - m->sum) / length : 0) * wide;
+    m->sum += length;
+}
+
+// The length of a way, or with `stop` not below 0 the place on it that is so far along. Values are
+// paced by the straight lines between them, also when they are joined by curves.
 static double way_length(const struct way *w, double stop)
 {
-    if (!w->path && !w->curved) {
+    if (!w->path) {
         double length = ca_value_distance(&w->from, &w->to);
         return stop < 0 ? length : length > 0 ? stop / length : 0;
     }
-    double sum = 0;
-    struct ca_value last = way_at(w, 0);
-    for (int i = 1; i <= CHORDS; i++) {
-        struct ca_value next = way_at(w, (double)i / CHORDS);
-        double chord = ca_value_distance(&last, &next);
-        if (stop >= 0 && sum + chord >= stop)
-            return (i - 1 + (chord > 0 ? (stop - sum) / chord : 0)) / CHORDS;
-        sum += chord;
-        last = next;
-    }
-    return stop < 0 ? sum : 1;
+    struct measure m = {.stop = stop, .place = -1};
+    measure_curve(&m, w->p, 0, 1);
+    return stop < 0 ? m.sum : m.place < 0 ? 1 : m.place;
 }
 
-// A timing function may go below 0 and above 1; the first and last pieces go on from there.
 static size_t piece_at(double place, size_t count)
 {
     if (!(place > 0))
@@ -218,16 +278,11 @@ static size_t piece_at(double place, size_t count)
     return place >= (double)count ? count - 1 : (size_t)place;
 }
 
-static bool times_fit(const struct ca_keyframes *k, size_t want)
+// This near to a key value it is the key value.
+static double settle(double inside)
 {
-    if (k->times == NULL || k->time_count != want || want < 2 || k->times[0] != 0 ||
-        k->times[want - 1] != 1)
-        return false;
-    for (size_t i = 1; i < want; i++) {
-        if (!(k->times[i] >= k->times[i - 1]))
-            return false;
-    }
-    return true;
+    const double near = 0.001;
+    return inside < near ? 0 : inside > 1 - near ? 1 : inside;
 }
 
 bool ca_keyframes_at(const struct ca_keyframes *k, double progress, struct ca_value *value,
@@ -237,32 +292,28 @@ bool ca_keyframes_at(const struct ca_keyframes *k, double progress, struct ca_va
     struct way way;
     size_t ways = 0;
     double length = 0;
-    bool paced =
-        k->calculation == CA_CALCULATION_PACED || k->calculation == CA_CALCULATION_CUBIC_PACED;
+    bool discrete = k->calculation == CA_CALCULATION_DISCRETE;
     *angle = 0;
     while (next_way(&walk, &way)) {
         ways++;
-        if (paced)
+        if (is_paced(k))
             length += way_length(&way, -1);
     }
-    if (ways == 0) {
-        if (k->path == NULL && k->count > 0)
-            *value = k->values[0];
-        else if (k->path != NULL && k->path_count > 0)
-            *value = ca_point_value(walk.here.x, walk.here.y);
-        else
-            return false;
-        return true;
-    }
+    // One value alone does nothing.
+    if (ways == 0)
+        return false;
+    bool timed = !discrete && times_fit(k, ways + 1);
+    bool paced = is_paced(k) && !timed;
 
     size_t at = 0;     // which way
     double inside = 0; // where on it
     double along = 0;  // paced: how far on it
-    if (k->calculation == CA_CALCULATION_DISCRETE) {
-        // Each value stands for a time of its own, so there is one more of them than ways.
-        size_t stands = ways + 1;
+    if (discrete) {
+        // Each value stands for a while, and of a path the beginning of each of its pieces. The
+        // times say when one begins; one more of them, when the last ends.
+        size_t stands = k->path != NULL ? ways : ways + 1;
         size_t i = 0;
-        if (times_fit(k, stands + 1)) {
+        if (times_fit(k, stands) || times_fit(k, stands + 1)) {
             while (i + 1 < stands && k->times[i + 1] <= progress)
                 i++;
         }
@@ -273,13 +324,13 @@ bool ca_keyframes_at(const struct ca_keyframes *k, double progress, struct ca_va
         inside = i < ways ? 0 : 1;
     }
     else if (paced) {
-        along = fmin(fmax(progress, 0), 1) * length;
+        along = progress * length;
     }
-    else if (times_fit(k, ways + 1)) {
+    else if (timed) {
         while (at + 1 < ways && k->times[at + 1] <= progress)
             at++;
         double wide = k->times[at + 1] - k->times[at];
-        inside = wide > 0 ? (progress - k->times[at]) / wide : 1;
+        inside = wide > 0 ? fmin(fmax((progress - k->times[at]) / wide, 0), 1) : 1;
     }
     else {
         double place = progress * (double)ways;
@@ -295,17 +346,18 @@ bool ca_keyframes_at(const struct ca_keyframes *k, double progress, struct ca_va
                 along -= own;
                 continue;
             }
-            inside = progress >= 1 ? 1 : own > 0 ? way_length(&way, fmin(along, own)) : 0;
+            inside = own > 0 ? way_length(&way, fmin(along, own)) : 1;
         }
         else if (i < at) {
             continue;
         }
-        else if (k->calculation != CA_CALCULATION_DISCRETE && k->curves != NULL &&
-                 i < k->curve_count) {
+        else if (!discrete && k->curves != NULL && i < k->curve_count) {
             inside = ca_curve_at(k->curves[i], inside);
         }
         break;
     }
+    if (!way.path)
+        inside = settle(inside);
     *value = way_at(&way, inside);
     if (way.path && k->rotates)
         *angle = way_angle(&way, inside) + (k->reversed ? M_PI : 0);
@@ -360,9 +412,10 @@ static void put(const struct ca_animation *a, double progress, double seconds, d
         struct ca_value first;
         struct ca_value last;
         ends_of(a, &rest, &first, &last);
-        value = ca_value_mix(&first, &last,
-                             a->kind == CA_ANIMATION_SPRING ? ca_spring_at(&a->spring, seconds)
-                                                            : progress);
+        // How far it is goes through a float on a Mac.
+        float way =
+            (float)(a->kind == CA_ANIMATION_SPRING ? ca_spring_at(&a->spring, seconds) : progress);
+        value = ca_value_mix(&first, &last, (double)way);
         end = a->media.autoreverses ? first : last;
     }
     if (a->cumulative && repeat > 0) {

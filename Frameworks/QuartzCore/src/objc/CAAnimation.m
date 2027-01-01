@@ -9,6 +9,41 @@
 #include <objc/runtime.h>
 #include <stdlib.h>
 
+struct own_media {
+    struct ca_media media;
+    bool sealed;
+};
+
+/* A class's default is nil for 0; the value of a key that is a number's is one all the same, and
+   of the property's own type. */
+static id typed_value(NSString *key, id value, CAAnimation *animation)
+{
+    static NSString *const flags[] = {@"additive", @"cumulative", @"allowsOverdamping"};
+    static NSString *const doubles[] = {@"mass", @"stiffness", @"damping", @"initialVelocity"};
+    static NSString *const floats[] = {@"startProgress", @"endProgress"};
+
+    if ([animation isKindOfClass:[CAPropertyAnimation class]]) {
+        for (size_t i = 0; i < 3; i++) {
+            if ([key isEqualToString:flags[i]] &&
+                (i < 2 || [animation isKindOfClass:[CASpringAnimation class]]))
+                return [NSNumber numberWithBool:[value boolValue]];
+        }
+    }
+    if ([animation isKindOfClass:[CASpringAnimation class]]) {
+        for (size_t i = 0; i < 4; i++) {
+            if ([key isEqualToString:doubles[i]])
+                return [NSNumber numberWithDouble:[value doubleValue]];
+        }
+    }
+    if ([animation isKindOfClass:[CATransition class]]) {
+        for (size_t i = 0; i < 2; i++) {
+            if ([key isEqualToString:floats[i]])
+                return [NSNumber numberWithFloat:[value floatValue]];
+        }
+    }
+    return value;
+}
+
 @implementation CAAnimation
 
 + (BOOL)resolveInstanceMethod:(SEL)selector
@@ -23,7 +58,11 @@
 
 + (id)defaultValueForKey:(NSString *)key
 {
-    return [key isEqualToString:@"removedOnCompletion"] ? [NSNumber numberWithBool:YES] : nil;
+    if ([key isEqualToString:@"removedOnCompletion"])
+        return [NSNumber numberWithBool:YES];
+    if ([key isEqualToString:@"speed"])
+        return [NSNumber numberWithInt:1];
+    return [key isEqualToString:@"fillMode"] ? kCAFillModeRemoved : nil;
 }
 
 - (instancetype)init
@@ -31,7 +70,7 @@
     self = [super init];
     if (self != nil) {
         _values = [[NSMutableDictionary alloc] init];
-        _media = malloc(sizeof(*_media));
+        _media = calloc(1, sizeof(struct own_media));
         if (_media == NULL || _values == nil) {
             [self release];
             raise_no_memory();
@@ -64,6 +103,20 @@
     return _media;
 }
 
+/* The one that a layer has is a copy of the one it was given, and stays as it is. */
+- (struct ca_media *)change
+{
+    if (((struct own_media *)_media)->sealed)
+        [NSException raise:@"CAAnimationImmutable"
+                    format:@"%@ belongs to a layer and cannot be changed", self];
+    return _media;
+}
+
+- (void)seal
+{
+    ((struct own_media *)_media)->sealed = true;
+}
+
 - (BOOL)shouldArchiveValueForKey:(NSString *)key
 {
     return [_values objectForKey:key] != nil;
@@ -76,12 +129,14 @@
     if (media_has_key(key))
         return media_get(_media, key);
     value = [_values objectForKey:key];
-    return value != nil ? [[value retain] autorelease] : [[self class] defaultValueForKey:key];
+    if (value == nil)
+        value = [[self class] defaultValueForKey:key];
+    return typed_value(key, [[value retain] autorelease], self);
 }
 
 - (void)setValue:(id)value forKey:(NSString *)key
 {
-    if (media_set(_media, key, value))
+    if (media_set([self change], key, value))
         return;
     if (value != nil)
         [_values setObject:value forKey:key];
@@ -98,7 +153,7 @@
 
 - (void)setBeginTime:(CFTimeInterval)time
 {
-    _media->begin = time;
+    [self change]->begin = time;
 }
 
 - (CFTimeInterval)duration
@@ -108,7 +163,7 @@
 
 - (void)setDuration:(CFTimeInterval)duration
 {
-    _media->duration = duration;
+    [self change]->duration = duration;
 }
 
 - (float)speed
@@ -118,7 +173,7 @@
 
 - (void)setSpeed:(float)speed
 {
-    _media->speed = speed;
+    [self change]->speed = speed;
 }
 
 - (CFTimeInterval)timeOffset
@@ -128,7 +183,7 @@
 
 - (void)setTimeOffset:(CFTimeInterval)offset
 {
-    _media->offset = offset;
+    [self change]->offset = offset;
 }
 
 - (float)repeatCount
@@ -138,7 +193,7 @@
 
 - (void)setRepeatCount:(float)count
 {
-    _media->repeat_count = count;
+    [self change]->repeat_count = count;
 }
 
 - (CFTimeInterval)repeatDuration
@@ -148,7 +203,7 @@
 
 - (void)setRepeatDuration:(CFTimeInterval)duration
 {
-    _media->repeat_duration = duration;
+    [self change]->repeat_duration = duration;
 }
 
 - (BOOL)autoreverses
@@ -158,7 +213,7 @@
 
 - (void)setAutoreverses:(BOOL)flag
 {
-    _media->autoreverses = flag;
+    [self change]->autoreverses = flag;
 }
 
 - (CAMediaTimingFillMode)fillMode
@@ -168,7 +223,7 @@
 
 - (void)setFillMode:(CAMediaTimingFillMode)mode
 {
-    _media->fill = fill_named(mode);
+    [self change]->fill = fill_named(mode);
 }
 
 @dynamic timingFunction, delegate;
@@ -263,9 +318,9 @@
     const struct ca_spring spring = CA_SPRING_DEFAULT;
 
     if ([key isEqualToString:@"mass"])
-        return [NSNumber numberWithDouble:spring.mass];
+        return [NSNumber numberWithInt:(int)spring.mass];
     if ([key isEqualToString:@"stiffness"])
-        return [NSNumber numberWithDouble:spring.stiffness];
+        return [NSNumber numberWithInt:(int)spring.stiffness];
     if ([key isEqualToString:@"damping"])
         return [NSNumber numberWithDouble:spring.damping];
     return [super defaultValueForKey:key];
@@ -325,7 +380,7 @@
     if ([key isEqualToString:@"type"])
         return kCATransitionFade;
     if ([key isEqualToString:@"endProgress"])
-        return [NSNumber numberWithFloat:1];
+        return [NSNumber numberWithInt:1];
     return [super defaultValueForKey:key];
 }
 

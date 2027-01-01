@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-/* The string constants. That each value is macOS's is not measured (R350). */
+/* The string constants, with the values of macOS (R350). */
 
 #include "QuartzCorePrivate.h"
 

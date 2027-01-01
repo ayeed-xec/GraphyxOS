@@ -5,23 +5,29 @@
 
 @implementation CAMediaTimingFunction
 
+/* One object for each name, for as long as the program runs. */
 + (instancetype)functionWithName:(CAMediaTimingFunctionName)name
 {
-    struct ca_curve c;
+    static CAMediaTimingFunction *shared[5];
+    static dispatch_once_t once;
+    NSString *const names[5] = {kCAMediaTimingFunctionLinear, kCAMediaTimingFunctionEaseIn,
+                                kCAMediaTimingFunctionEaseOut, kCAMediaTimingFunctionEaseInEaseOut,
+                                kCAMediaTimingFunctionDefault};
+    static const struct ca_curve curves[5] = {CA_CURVE_LINEAR, CA_CURVE_EASE_IN, CA_CURVE_EASE_OUT,
+                                              CA_CURVE_EASE_IN_OUT, CA_CURVE_DEFAULT};
 
-    if ([name isEqualToString:kCAMediaTimingFunctionLinear])
-        c = CA_CURVE_LINEAR;
-    else if ([name isEqualToString:kCAMediaTimingFunctionEaseIn])
-        c = CA_CURVE_EASE_IN;
-    else if ([name isEqualToString:kCAMediaTimingFunctionEaseOut])
-        c = CA_CURVE_EASE_OUT;
-    else if ([name isEqualToString:kCAMediaTimingFunctionEaseInEaseOut])
-        c = CA_CURVE_EASE_IN_OUT;
-    else if ([name isEqualToString:kCAMediaTimingFunctionDefault])
-        c = CA_CURVE_DEFAULT;
-    else
-        [NSException raise:NSInvalidArgumentException format:@"unknown timing function %@", name];
-    return [[[self alloc] initWithControlPoints:c.x1:c.y1:c.x2:c.y2] autorelease];
+    dispatch_once(&once, ^{
+      for (int i = 0; i < 5; i++) {
+          struct ca_curve c = curves[i];
+          shared[i] = [[CAMediaTimingFunction alloc] initWithControlPoints:c.x1:c.y1:c.x2:c.y2];
+      }
+    });
+    for (int i = 0; i < 5; i++) {
+        if ([name isEqualToString:names[i]])
+            return shared[i];
+    }
+    [NSException raise:NSInvalidArgumentException format:@"unknown timing function %@", name];
+    return nil;
 }
 
 + (instancetype)functionWithControlPoints:(float)c1x:(float)c1y:(float)c2x:(float)c2y

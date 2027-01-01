@@ -39,7 +39,9 @@ struct ca_quaternion {
 // A matrix in parts: scale first, then shear, rotation, translation and perspective.
 struct ca_transform_parts {
     struct ca_vector3 scale;
-    double shear_xy, shear_xz, shear_yz;
+    // The rows at length 1, along the axes of the rotation: the first is (1, 0, 0), the second
+    // (shear_xy, across_y, 0), the third (shear_xz, shear_yz, across_z).
+    double shear_xy, shear_xz, shear_yz, across_y, across_z;
     struct ca_quaternion rotation;
     struct ca_vector3 translation;
     double perspective[4];
@@ -69,7 +71,7 @@ bool ca_transform_point_back(const struct ca_transform *t, struct ca_point p, st
 bool ca_transform_decompose(const struct ca_transform *t, struct ca_transform_parts *out);
 struct ca_transform ca_transform_recompose(const struct ca_transform_parts *parts);
 
-// The rotation as turns about x, then y, then z.
+// The rotation as turns about x, then y, then z; of the two ways to say it the one that turns less.
 struct ca_vector3 ca_quaternion_angles(struct ca_quaternion q);
 struct ca_quaternion ca_quaternion_from_angles(struct ca_vector3 angles);
 

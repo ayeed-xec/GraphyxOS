@@ -218,6 +218,11 @@ static void send(struct ca_thread *thread, double now)
     settle(thread);
     for (uint32_t i = 0; i < thread->layer_count; i++)
         start_animations(thread->layers[i], now);
+    for (uint32_t i = 0; i < thread->layer_count; i++) {
+        uint64_t changed = thread->layers[i]->changes.bits[CA_P_SUBLAYERS / 64];
+        if (changed & (UINT64_C(1) << CA_P_SUBLAYERS % 64 | UINT64_C(1) << CA_P_MASK % 64))
+            ca_layer_show(thread->layers[i]);
+    }
     if (thread->layer_count > 0)
         host->send(host->context, thread->layers, thread->layer_count, now);
     // A layer that still asks for layout or display stays for the next commit.

@@ -10517,16 +10517,21 @@ render side from the frame's time by the same C functions that give the program 
 program. So both sides agree without messages, and the program times `animationDidStop:` and
 completion blocks with its own clock.
 
-*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
-the frame's, the render side will report the begin once and this ADR is replaced.
+*Measured.* macOS does the same: the begin time that a program reads after the commit is the
+commit's, and the first frame does not change it (R353, macOS 26.3).
 
 ### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
 
-**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+**Accepted (amended in phase 1).** Where Apple's documentation gives no formula, the first code follows a public
 standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
 Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
-place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
-`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+place was a claim in the spec with a request (R350 to R357).
+
+*Measured.* Where a Mac gives another result, ours follows the Mac, also where it is the less exact
+one: the Bézier is solved to 1e-5 of the input, because the curves of a Mac show that error; the time
+of an animation stops 1e-6 s before its end. `quartzcore_measured` holds the core to the Mac's
+numbers, and prints a known difference instead of leaving its case out. What is still a choice of
+ours is marked "not measured" in the spec and asked by R358 to R362.
 
 *Why.* The standards are public and describe the same mathematics. A probe result then changes a
 value and its test, not a design.

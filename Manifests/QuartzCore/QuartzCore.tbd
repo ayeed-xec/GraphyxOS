@@ -2,12 +2,12 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # What a program links against: the exports of QuartzCore.framework in phase 1 of
-# Docs/spec/QuartzCore.md. The versions are not measured (R350).
+# Docs/spec/QuartzCore.md. The versions are those of macOS 26.3 (R350).
 --- !tapi-tbd
 tbd-version:     4
 targets:         [ x86_64-macos, arm64-macos ]
 install-name:    '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore'
-current-version: 1.11
+current-version: 1194.10.15
 compatibility-version: 1.2
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]

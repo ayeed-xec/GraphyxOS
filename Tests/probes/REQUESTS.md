@@ -1087,7 +1087,8 @@ windows they open themselves, take no picture and ask for no permission.
   exported name); `class` and `class-count` (the classes its image registers, with
   superclasses); `public-class` (image and instance size of each documented class);
   `constant` (the text of every public string constant).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R351 quartzcore/values: defaults, transform bits, key paths and hit testing
 - Needed by: S24 Core Animation, phase 1: the expected values of the host suites
@@ -1099,7 +1100,8 @@ windows they open themselves, take no picture and ask for no permission.
   `transform` (each entry of what the `CATransform3D` functions give, as hexadecimal
   doubles); `key-path` and `key-path-transform` (reading and setting fields of points,
   sizes, rectangles and transforms); `frame`; `hit-test`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R352 quartzcore/animation: implicit actions
 - Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Actions and implicit
@@ -1110,7 +1112,8 @@ windows they open themselves, take no picture and ask for no permission.
   values, fill mode and timing function; the search order with a delegate, `actions` and
   `style`); `keys` (the order of `animationKeys`, and whether an added animation can be
   changed); `default-duration`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R353 quartzcore/animation: time, and the curve of a timing function
 - Needed by: S24 Core Animation, phase 1: the expected values of `quartzcore_timing`.
@@ -1120,7 +1123,8 @@ windows they open themselves, take no picture and ask for no permission.
   autoreverse, `timeOffset`, speeds 2, 0.5, 0 and -1, groups, additive and cumulative);
   `timing-function-values` (17 inputs for each named function and seven others);
   `basic` (the seven ways to give from, to and by); `begin-time`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R354 quartzcore/animation: how each type of value is mixed
 - Needed by: S24 Core Animation, phase 1: `quartzcore_animation`; ADR-964 for transforms.
@@ -1131,7 +1135,8 @@ windows they open themselves, take no picture and ask for no permission.
   points, paths, `contents`, booleans, strings, a key of the program's own); `keyframe`
   (each calculation mode for numbers, points and a path, with key times, segment timing
   functions, tension, continuity and bias, rotation modes, and the value functions).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R355 quartzcore/animation: springs
 - Needed by: S24 Core Animation, phase 1: `quartzcore_animation`.
@@ -1140,7 +1145,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `spring` (`settlingDuration` for 14 sets of mass, stiffness, damping and velocity;
   the curve of each at 33 times; whether a duration cuts or stretches the curve; what a
   perceptual duration and a bounce give as mass, stiffness and damping).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R356 quartzcore/animation: presentation layers, delegates and completion blocks
 - Needed by: S24 Core Animation, phases 1 and 2 (`Docs/spec/QuartzCore.md`, "The three
@@ -1152,7 +1158,8 @@ windows they open themselves, take no picture and ask for no permission.
   `finished` for a removed animation); `completion` (nested transactions, an animation
   removed early, a block set twice, a commit from a second thread); `transaction-values`
   (what a nested transaction reads, and what is left after a commit).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R357 quartzcore/speed: the program's side of Core Animation on a Mac
 - Needed by: S24 Core Animation, the goals of `Docs/spec/QuartzCore.md`, "Performance".
@@ -1161,4 +1168,35 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `speed` lines, least, median, 95th percentile and worst of 30 runs over 1,000
   layers: making a layer, setting a property with and without an implicit animation,
   reading one, adding an animation, a presentation layer, a hit test, and whole commits.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
+
+### R358 quartzcore/animation: when an overdamped spring rests
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 36, marked not measured).
+- Asks: `settlingDuration` for perceptual durations 0.2, 0.5, 1 and 2 with bounces from -0.1 to
+  -0.9, and the curve of each around that time.
+- State: open; the check is not written yet.
+
+### R359 quartzcore/values, animation: angles and mirrors
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 23 and 39, marked not measured).
+- Asks: `transform.rotation.x`, `y` and `z` of 30 turns beyond a quarter about two and three axes;
+  the middle of the identity and matrices mirrored in y, z and two axes.
+- State: open; the check is not written yet.
+
+### R360 quartzcore/animation: limits of key frames
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 35, marked not measured).
+- Asks: paced values along single cubic pieces of eight sizes and bends, which shows when a piece is
+  halved; values 0.0004 to 0.0068 beside a key time.
+- State: open; the check is not written yet.
+
+### R361 quartzcore/values: short axes and frames of turned layers
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 18 and 19, marked not measured).
+- Asks: `MakeRotation` about axes of length 1e-8 to 0.5; `setFrame:` of layers turned by 30 and 90
+  degrees with the anchor points (0.25,0.75), (1,0) and the middle.
+- State: open; the check is not written yet.
+
+### R362 quartzcore/animation: actions outside a window and of the tree
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 28 and 30, marked not measured).
+- Asks: whether the delegate, `actions` and `+defaultActionForKey:` are asked for a layer that is in no
+  window; which events come with `addSublayer:`, `setSublayers:` and `setMask:`.
+- State: open; the check is not written yet.

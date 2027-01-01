@@ -77,17 +77,45 @@ void raise_status(enum ca_status status, id object, NSString *what)
 
 /* Threads. */
 
+static unsigned long turn = 1;
+static NSMutableArray *turn_objects;
+
+unsigned long this_turn(void)
+{
+    return turn;
+}
+
+void keep_for_turn(id object)
+{
+    if (turn_objects == nil)
+        turn_objects = [[NSMutableArray alloc] init];
+    [turn_objects addObject:object];
+}
+
+void end_turn(void)
+{
+    NSMutableArray *old = turn_objects;
+
+    if (!pthread_main_np())
+        return;
+    turn++;
+    turn_objects = nil;
+    /* Without the lock: a layer of the program may go away with its copy. */
+    [old release];
+}
+
 static void commit_turn(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
     struct thread_state *state = info;
 
     (void)observer;
     (void)activity;
-    if (!state->core.implicit)
-        return;
-    lock_layers();
-    ca_flush(&state->core, CACurrentMediaTime());
-    unlock_layers();
+    if (state->core.implicit) {
+        lock_layers();
+        ca_flush(&state->core, CACurrentMediaTime());
+        unlock_layers();
+    }
+    end_turn();
 }
 
 struct ca_thread *this_thread(void)

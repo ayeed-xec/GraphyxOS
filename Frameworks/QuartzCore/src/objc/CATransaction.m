@@ -31,6 +31,8 @@ static void check(enum ca_status status)
     if (status == CA_INVALID)
         [NSException raise:NSInternalInconsistencyException
                     format:@"+[CATransaction commit] without a begin"];
+    if (thread->depth == 0)
+        end_turn();
 }
 
 + (void)flush
@@ -40,6 +42,7 @@ static void check(enum ca_status status)
     lock_layers();
     ca_flush(thread, CACurrentMediaTime());
     unlock_layers();
+    end_turn();
 }
 
 + (void)lock

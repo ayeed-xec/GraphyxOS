@@ -25,6 +25,8 @@ struct layer_state {
     CALayer *above;              /* of a presentation layer: the superlayer's, once asked for */
     NSString *changed_key;       /* while its action runs, and the value before the change */
     id changed_from;
+    CALayer *copy; /* the presentation layer of this turn, which the turn keeps */
+    unsigned long copy_turn;
 };
 
 struct layer_state *state_of(CALayer *layer);
@@ -41,6 +43,10 @@ void call_on_main(void (^block)(void));
    a layer's time has changed. */
 void watch_animations(struct ca_layer *layer);
 void forget_animations(struct ca_layer *layer);
+/* On the main thread a layer has one presentation layer for a turn, which a commit ends. */
+unsigned long this_turn(void);
+void keep_for_turn(id object);
+void end_turn(void);
 void raise_no_memory(void) __attribute__((noreturn));
 void raise_status(enum ca_status status, id object, NSString *what);
 
@@ -73,6 +79,8 @@ BOOL resolve_dynamic(Class cls, SEL selector);
 
 @interface CAAnimation (Private)
 - (struct ca_media *)media;
+- (struct ca_media *)change; /* the same, for a change: raises when it is sealed */
+- (void)seal;
 @end
 
 @interface CASpringAnimation (Private)
@@ -84,6 +92,8 @@ BOOL resolve_dynamic(Class cls, SEL selector);
 - (void)setMedia:(const struct ca_media *)media;
 - (struct ca_media)media;
 - (void)refuseChange;
+/* For what shows the tree of this layer: a window server context or a renderer. */
+- (void)setHosted:(BOOL)hosted;
 - (void)invalidateLayout;
 @end
 

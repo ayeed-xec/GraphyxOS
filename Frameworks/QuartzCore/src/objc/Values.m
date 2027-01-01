@@ -89,12 +89,30 @@ struct ca_value value_of(id object, enum ca_type type)
     return CA_NO_VALUE;
 }
 
+/* As the type of the layer's own property. */
+static id number_object(double number, unsigned property)
+{
+    if (property < 32)
+        return [NSNumber numberWithBool:number != 0];
+    switch (property) {
+    case CA_P_OPACITY:
+    case CA_P_SHADOW_OPACITY:
+    case CA_P_MINIFICATION_FILTER_BIAS:
+        return [NSNumber numberWithFloat:(float)number];
+    case CA_P_MASKED_CORNERS:
+    case CA_P_EDGE_ANTIALIASING_MASK:
+    case CA_P_AUTORESIZING_MASK:
+        return [NSNumber numberWithUnsignedInteger:(NSUInteger)number];
+    default:
+        return [NSNumber numberWithDouble:number];
+    }
+}
+
 id object_of(const struct ca_value *v, unsigned property)
 {
     switch (v->type) {
     case CA_NUMBER:
-        return property < 32 ? [NSNumber numberWithBool:v->number != 0]
-                             : [NSNumber numberWithDouble:v->number];
+        return number_object(v->number, property);
     case CA_POINT:
         return [NSValue valueWithBytes:&v->point objCType:@encode(CGPoint)];
     case CA_SIZE:

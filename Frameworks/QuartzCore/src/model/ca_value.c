@@ -65,9 +65,9 @@ static int numbers_of(const struct ca_value *v, double out[4])
         out[2] = v->vector.z;
         return 3;
     case CA_COLOR:
-        out[0] = v->color.red * v->color.alpha;
-        out[1] = v->color.green * v->color.alpha;
-        out[2] = v->color.blue * v->color.alpha;
+        out[0] = v->color.red;
+        out[1] = v->color.green;
+        out[2] = v->color.blue;
         out[3] = v->color.alpha;
         return 4;
     case CA_NONE:
@@ -98,10 +98,7 @@ static struct ca_value from_numbers(enum ca_type type, const double n[4])
         v.vector = (struct ca_vector3){n[0], n[1], n[2]};
         break;
     case CA_COLOR:
-        if (n[3] != 0)
-            v.color = (struct ca_color){n[0] / n[3], n[1] / n[3], n[2] / n[3], n[3], NULL};
-        else
-            v.color = (struct ca_color){0, 0, 0, 0, NULL};
+        v.color = (struct ca_color){n[0], n[1], n[2], n[3], NULL};
         break;
     case CA_NONE:
     case CA_TRANSFORM:
@@ -296,14 +293,41 @@ enum ca_type ca_field_type(enum ca_type whole, enum ca_field field)
 static struct ca_transform_parts parts_of(const struct ca_transform *t)
 {
     struct ca_transform_parts p;
-    if (ca_transform_decompose(t, &p))
+    if (ca_transform_decompose(t, &p)) {
+        // A key path's scales are measured upright to the rows before, not along the rows.
+        p.scale.y *= p.across_y;
+        p.shear_xy /= p.across_y;
+        p.scale.z *= p.across_z;
+        p.shear_xz /= p.across_z;
+        p.shear_yz /= p.across_z;
+        p.across_y = p.across_z = 1;
+        // Of a mirrored matrix a key path turns all three scales around, and not the first alone.
+        if (p.scale.x < 0) {
+            struct ca_quaternion q = p.rotation;
+            p.scale.y = -p.scale.y;
+            p.scale.z = -p.scale.z;
+            p.shear_xy = -p.shear_xy;
+            p.shear_xz = -p.shear_xz;
+            p.rotation = (struct ca_quaternion){-q.w, q.z, -q.y, q.x};
+        }
         return p;
+    }
     return (struct ca_transform_parts){
         .scale = {t->m[0][0], t->m[1][1], t->m[2][2]},
+        .across_y = 1,
+        .across_z = 1,
         .rotation = {0, 0, 0, 1},
         .translation = {t->m[3][0], t->m[3][1], t->m[3][2]},
         .perspective = {0, 0, 0, 1},
     };
+}
+
+static struct ca_vector3 turns_of(const struct ca_transform_parts *p)
+{
+    struct ca_vector3 a = ca_quaternion_angles(p->rotation);
+    if (p->scale.x < 0 && a.x >= M_PI)
+        a.x = -M_PI;
+    return a;
 }
 
 static struct ca_value transform_field(const struct ca_transform *t, enum ca_field field)
@@ -311,12 +335,12 @@ static struct ca_value transform_field(const struct ca_transform *t, enum ca_fie
     struct ca_transform_parts p = parts_of(t);
     switch (field) {
     case CA_FIELD_ROTATION_X:
-        return ca_number(ca_quaternion_angles(p.rotation).x);
+        return ca_number(turns_of(&p).x);
     case CA_FIELD_ROTATION_Y:
-        return ca_number(ca_quaternion_angles(p.rotation).y);
+        return ca_number(turns_of(&p).y);
     case CA_FIELD_ROTATION:
     case CA_FIELD_ROTATION_Z:
-        return ca_number(ca_quaternion_angles(p.rotation).z);
+        return ca_number(turns_of(&p).z);
     case CA_FIELD_SCALE:
         return ca_number((p.scale.x + p.scale.y + p.scale.z) / 3);
     case CA_FIELD_SCALE_X:
@@ -342,7 +366,7 @@ static void set_transform_field(struct ca_transform *t, enum ca_field field,
                                 const struct ca_value *v)
 {
     struct ca_transform_parts p = parts_of(t);
-    struct ca_vector3 turn = ca_quaternion_angles(p.rotation);
+    struct ca_vector3 turn = turns_of(&p);
     bool turned = false;
     bool moved = false;
     switch (field) {
