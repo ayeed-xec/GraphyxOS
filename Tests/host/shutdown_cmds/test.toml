@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# shutdown and reboot of system_cmds with fakes of every call that touches the machine,
+# and reboot3 of libxpc with a launchd of the suite's own.
+name    = "shutdown_cmds"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 600
+expect  = "shutdown_cmds: all builds passed"

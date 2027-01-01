@@ -25,7 +25,7 @@ core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$sr
 	"$src/target.c" "$src/access.c" "$src/environment.c" "$src/overrides.c" "$src/manage.c"
 	"$src/store.c" "$src/control.c" "$src/control_wire.c" "$src/demand.c" "$src/calendar.c"
 	"$src/watch.c" "$src/sockets.c" "$src/sockets_wire.c"
-	"$src/activity.c")
+	"$src/activity.c" "$src/shutdown.c" "$src/transaction.c" "$src/coalition.c" "$src/exits.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"

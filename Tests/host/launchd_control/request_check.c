@@ -260,8 +260,22 @@ static void test_limit(void)
     CHECK_INT(w.changes, 0);
     w.limit_error = EIO;
     ASK_ERROR(0, 0, EIO, "op", "s", "limit");
-    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot");
-    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "halt");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "userspace");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "logout");
+    ASK_ERROR(0, 0, ENOTSUP, "op", "s", "reboot", "mode", "s", "apps");
+    ASK_ERROR(0, 0, EINVAL, "op", "s", "reboot", "mode", "s", "Halt");
+    ASK_ERROR(0, 0, EINVAL, "op", "s", "reboot", "mode", "s",
+              "a name that is far too long for any mode that there is or will be");
+    CHECK_INT(w.shutdowns, 0);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_RESTART);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot", "mode", "s", "restart");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_RESTART);
+    ASK_ERROR(0, 0, 0, "op", "s", "reboot", "mode", "s", "halt");
+    CHECK_INT(w.shutdown_mode, SHUTDOWN_HALT);
+    CHECK_INT(w.shutdowns, 3);
+    w.shutdown_error = EALREADY;
+    ASK_ERROR(0, 0, EALREADY, "op", "s", "reboot");
     world_end(&w);
 }
 
@@ -552,7 +566,7 @@ static void test_rights(void)
         /* A bad value asks for a change all the same. */
         ASK_ERROR(uids[i], 0, i == 0 ? EINVAL : EPERM, "op", "s", "limit", "name", "s", "cpu",
                   "hard", "s", "20");
-        ASK_ERROR(uids[i], 0, i == 0 ? ENOTSUP : EPERM, "op", "s", "reboot");
+        ASK_ERROR(uids[i], 0, i == 0 ? 0 : EPERM, "op", "s", "reboot");
     }
     CHECK_INT(w.changes, 1);
     world_end(&w);
@@ -604,6 +618,14 @@ static void test_short_targets(void)
     ASK(501, 2, OK, "op", "s", "start", "label", "s", "u", "target", "s", "user/501");
     w.gui.ended = true;
     ASK_ERROR(501, 2, MANAGE_NO_DOMAIN, "op", "s", "list");
+    /* A job of it that still runs can be killed, and nothing else. */
+    ASK(501, 0, OK, "op", "s", "kill", "target", "s", "gui/501/g", "signal", "i", (int64_t)9);
+    CHECK_CALL("signal 9 to g");
+    ASK_ERROR(501, 0, MANAGE_NO_DOMAIN, "op", "s", "kill", "target", "s", "gui/501/none", "signal",
+              "i", (int64_t)9);
+    ASK_ERROR(502, 0, EPERM, "op", "s", "kill", "target", "s", "gui/501/g", "signal", "i",
+              (int64_t)9);
+    ASK_ERROR(501, 0, MANAGE_NO_DOMAIN, "op", "s", "kickstart", "target", "s", "gui/501/g");
     /* The port of an ended domain that is not the caller's shows nothing about it. */
     ASK(502, 2, "{version:1u error:0 " SYSTEM_LIST "}", "op", "s", "list");
     ASK_ERROR(0, 99, MANAGE_NO_DOMAIN, "op", "s", "list");

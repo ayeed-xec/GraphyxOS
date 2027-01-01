@@ -7,15 +7,15 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**174** exports on `x86_64-graphyx` (measured with `llvm-nm -gUj`); both
+**180** exports on `x86_64-graphyx` (measured with `llvm-nm -gUj`); both
 targets export the same symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
 (libxpc has no published source; the values come from the probe in
 `Tests/probes/libsystem/members`). Apple's `libxpc.tbd` (macOS 26.5)
 records **798** symbols for each of its targets. The first 143 here are among
-them. `_xpc_pipe_create_from_port`, `_launch_activate_socket` and the 29 names
-of XPC activities came later and are still to be compared (pending-probe).
+them. `_xpc_pipe_create_from_port`, `_launch_activate_socket`, `_reboot3`, the 29 names
+of XPC activities and the 5 of transactions came later and are still to be compared (pending-probe).
 Those name and count facts come from the symbol-name comparison
 ADR-13 allows as amended (2026-12-22) and are to be rerun on the owner's
 Mac; the behaviour specified in `Docs/spec/libxpc.md` comes only from its
@@ -43,7 +43,8 @@ Both targets: `__libxpc_initializer`, `__vprocmgr_detach_from_console`,
   `__xpc_type_string`, `__xpc_type_uint64`, `__xpc_type_uuid`,
   `_bootstrap_check_in`, `_bootstrap_look_up`, `_bootstrap_look_up2`,
   `_bootstrap_parent`, `_bootstrap_register`, `_bootstrap_register2`,
-  `_bootstrap_strerror`, `_launch_activate_socket`, `_vproc_swap_integer`,
+  `_bootstrap_strerror`, `_launch_activate_socket`, `_reboot3`,
+  `_vproc_swap_integer`,
   `_xpc_array_append_value`,
   `_xpc_array_apply`, `_xpc_array_create`, `_xpc_array_create_empty`,
   `_xpc_array_get_array`, `_xpc_array_get_bool`, `_xpc_array_get_count`,
@@ -109,12 +110,17 @@ XPC activities (`<xpc/activity.h>`), both targets:
   `_xpc_activity_set_state`, `_xpc_activity_should_defer`,
   `_xpc_activity_unregister`
 
+Transactions (`<xpc/transaction.h>`, `<os/transaction_private.h>`), both targets:
+  `_os_transaction_copy_description`, `_os_transaction_create`,
+  `_xpc_transaction_begin`, `_xpc_transaction_end`,
+  `_xpc_transaction_exit_clean`
+
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 654 of them, in these families (the survey counts
+dylib does not export 653 of them, in these families (the survey counts
 below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
-since, as are `__vprocmgr_detach_from_console` and `_launch_activate_socket`):
+since, as are `__vprocmgr_detach_from_console`, `_launch_activate_socket` and `_reboot3`):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:
@@ -134,7 +140,7 @@ since, as are `__vprocmgr_detach_from_console` and `_launch_activate_socket`):
   `launch_*`, `launchd_*`, `bootstrap_*`, `os_transaction_*`, `vproc_*` and
   `reboot*` entries, plus 49 `_vproc*`/`_launch*`/`_spawn*`/`amfi*` private
   entries): launchd's own ABI, not the XPC API. The bootstrap calls,
-  `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets), `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
+  `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets), `reboot3` (the same, Shutdown), `vproc_swap_integer` and `_vprocmgr_detach_from_console` are provided
   (`Docs/spec/libxpc.md`, Bootstrap).
 - 73 `XPC_ACTIVITY_*` keys and 20 `xpc_activity_*` functions, of which the 22
   constants and 7 functions that Apple documents are exported since ADR-426.

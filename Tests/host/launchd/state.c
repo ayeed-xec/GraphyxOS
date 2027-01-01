@@ -375,7 +375,10 @@ static void test_lifecycle(void)
     CHECK((actions & ACT_KILL_GROUP) != 0);
     CHECK(svc.state == STATE_THROTTLED);
     CHECK_INT(svc.throttle_deadline_ms, 10000);
-    CHECK_INT(svc.crashes, 1);
+    CHECK_INT(svc.crashes, 0);
+    CHECK_INT(svc.exits.count, 1);
+    CHECK_INT(exits_get(&svc.exits, 0)->status, 1);
+    CHECK_INT(exits_get(&svc.exits, 0)->pid, 500);
     CHECK_INT(service_next_deadline(&svc), 10000);
     arg.now_ms = 10000;
     actions = service_event(&svc, EV_THROTTLE_EXPIRED, &arg, &log);

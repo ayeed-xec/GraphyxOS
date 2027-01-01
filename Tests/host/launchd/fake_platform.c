@@ -537,6 +537,13 @@ static int fake_next_signal(void *ctx)
     return sig;
 }
 
+/* As process_dirty gives them, Kernel/xnu/bsd/sys/proc_info.h. */
+#ifndef PROC_DIRTY_TRACKED
+#define PROC_DIRTY_TRACKED 0x1
+#define PROC_DIRTY_ALLOWS_IDLE_EXIT 0x2
+#define PROC_DIRTY_IS_DIRTY 0x4
+#endif
+
 static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
 {
     struct fake_platform *f = ctx;
@@ -566,6 +573,9 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     c->pid = f->next_pid++;
     f->last_pid = c->pid;
     c->set_up_due = true;
+    c->dirty = req->track_flags & (PROC_DIRTY_TRACKED | PROC_DIRTY_ALLOWS_IDLE_EXIT);
+    c->coalition = req->coalition;
+    f->last_low_priority_io = req->low_priority_io;
     *pid = c->pid;
     f->channels_open++;
     copy_str(f->last_program, sizeof(f->last_program), req->program);
@@ -624,10 +634,163 @@ struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid)
     return NULL;
 }
 
+/* ---- the end of processes and of the machine ---- */
+
+static int fake_kill_pid(void *ctx, pid_t pid, int sig);
+
+static int fake_process_end(void *ctx, pid_t pid, int *sig)
+{
+    struct fake_child *c = fake_child_of(ctx, pid);
+
+    if (c == NULL || c->exited) {
+        return ESRCH;
+    }
+    *sig = (c->dirty & PROC_DIRTY_TRACKED) != 0 && (c->dirty & PROC_DIRTY_IS_DIRTY) == 0 ? SIGKILL
+                                                                                         : SIGTERM;
+    return fake_kill_pid(ctx, pid, *sig);
+}
+
+static int fake_process_dirty(void *ctx, pid_t pid, uint32_t *flags)
+{
+    const struct fake_child *c = fake_child_of(ctx, pid);
+
+    if (c == NULL) {
+        return ESRCH;
+    }
+    *flags = c->dirty;
+    return 0;
+}
+
+static int fake_exit_reason(void *ctx, pid_t pid, struct exit_reason *reason)
+{
+    struct fake_platform *f = ctx;
+
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (f->children[i].pid == pid) {
+            *reason = f->children[i].reason;
+            return 0;
+        }
+    }
+    return ESRCH;
+}
+
+static int fake_process_list(void *ctx, pid_t *pids, size_t cap, size_t *count)
+{
+    struct fake_platform *f = ctx;
+    size_t n = 0;
+
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (!f->children[i].reaped && !f->children[i].exited) {
+            if (n < cap) {
+                pids[n] = f->children[i].pid;
+            }
+            n++;
+        }
+    }
+    for (size_t i = 0; i < f->nstrangers; i++) {
+        if (n < cap) {
+            pids[n] = f->strangers[i];
+        }
+        n++;
+    }
+    *count = n;
+    return 0;
+}
+
+static struct fake_coalition *coalition_of(struct fake_platform *f, uint64_t id)
+{
+    for (size_t i = 0; i < FAKE_MAX_COALITIONS; i++) {
+        if (f->coalitions[i].id == id) {
+            return &f->coalitions[i];
+        }
+    }
+    return NULL;
+}
+
+static int fake_coalition_create(void *ctx, uint64_t *id)
+{
+    struct fake_platform *f = ctx;
+    struct fake_coalition *c = coalition_of(f, 0);
+
+    if (f->coalition_error != 0 || c == NULL) {
+        return f->coalition_error != 0 ? f->coalition_error : ENOMEM;
+    }
+    memset(c, 0, sizeof(*c));
+    c->id = ++f->next_coalition;
+    *id = c->id;
+    return 0;
+}
+
+static int fake_coalition_close(void *ctx, uint64_t id)
+{
+    struct fake_coalition *c = id != 0 ? coalition_of(ctx, id) : NULL;
+
+    if (c == NULL) {
+        return ESRCH;
+    }
+    if (c->closed) {
+        return EALREADY;
+    }
+    c->closed = true;
+    return 0;
+}
+
+static int fake_coalition_reap(void *ctx, uint64_t id)
+{
+    struct fake_platform *f = ctx;
+    struct fake_coalition *c = id != 0 ? coalition_of(f, id) : NULL;
+
+    if (c == NULL) {
+        return ESRCH;
+    }
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (!f->children[i].reaped && f->children[i].coalition == id) {
+            return EBUSY;
+        }
+    }
+    if (!c->closed || c->members != 0) {
+        return EBUSY;
+    }
+    memset(c, 0, sizeof(*c));
+    return 0;
+}
+
+long fake_live(const struct fake_platform *f, const struct runtime *rt)
+{
+    return f->live - (rt->coalitions.all != NULL);
+}
+
+size_t fake_coalition_count(const struct fake_platform *f)
+{
+    size_t n = 0;
+
+    for (size_t i = 0; i < FAKE_MAX_COALITIONS; i++) {
+        n += f->coalitions[i].id != 0;
+    }
+    return n;
+}
+
+static int fake_machine_end(void *ctx, bool halt, bool quick)
+{
+    struct fake_platform *f = ctx;
+
+    f->machine_ends++;
+    f->machine_halt = halt;
+    f->machine_quick = quick;
+    return f->machine_error;
+}
+
 static int fake_kill_pid(void *ctx, pid_t pid, int sig)
 {
     struct fake_platform *f = ctx;
     struct fake_child *c = fake_child_of(f, pid);
+
+    for (size_t i = 0; i < f->nstrangers && !f->strangers_stay; i++) {
+        if (f->strangers[i] == pid && (sig == SIGKILL || sig == SIGTERM)) {
+            f->strangers[i] = f->strangers[--f->nstrangers];
+            break;
+        }
+    }
 
     if (c != NULL) {
         c->terminated = c->terminated || sig == SIGTERM;
@@ -647,6 +810,11 @@ static int fake_kill_group(void *ctx, pid_t pgid, int sig)
 {
     struct fake_platform *f = ctx;
 
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (f->children[i].pid == pgid && f->children[i].reaped) {
+            f->late_group_kills++;
+        }
+    }
     if (f->nkills < FAKE_MAX_KILLS) {
         f->kills[f->nkills].group = true;
         f->kills[f->nkills].id = pgid;
@@ -684,10 +852,30 @@ static int fake_reap(void *ctx, pid_t *pid, int *status)
     for (i = 0; i < f->nchildren; i++) {
         struct fake_child *c = &f->children[i];
 
-        if (c->exited && !c->reaped) {
+        if (c->exited && !c->reaped && (f->found_ended == 0 || f->found_ended == c->pid)) {
+            f->found_ended = 0;
             c->reaped = true;
             *pid = c->pid;
             *status = c->status;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fake_ended(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+
+    if (f->sigchld_ignored) {
+        return 0;
+    }
+    for (size_t i = 0; i < f->nchildren; i++) {
+        const struct fake_child *c = &f->children[i];
+
+        if (c->exited && !c->reaped && (f->found_ended == 0 || f->found_ended == c->pid)) {
+            f->found_ended = c->pid;
+            *pid = c->pid;
             return 1;
         }
     }
@@ -1531,12 +1719,21 @@ void fake_platform_init(struct fake_platform *f)
     f->p.spawn_job = fake_spawn;
     f->p.spawn_failure = fake_spawn_failure;
     f->p.kill_pid = fake_kill_pid;
+    f->p.process_end = fake_process_end;
+    f->p.process_dirty = fake_process_dirty;
+    f->p.exit_reason = fake_exit_reason;
+    f->p.process_list = fake_process_list;
+    f->p.coalition_create = fake_coalition_create;
+    f->p.coalition_close = fake_coalition_close;
+    f->p.coalition_reap = fake_coalition_reap;
+    f->p.machine_end = fake_machine_end;
     f->p.next_set_up = fake_next_set_up;
     f->p.state_start = fake_state_start;
     f->p.next_state_result = fake_next_state_result;
     f->p.state_cancel = fake_state_cancel;
     f->p.limit_get = fake_limit_get;
     f->p.kill_group = fake_kill_group;
+    f->p.ended = fake_ended;
     f->p.reap = fake_reap;
     f->p.set_pgid = fake_set_pgid;
     f->p.sysctl_initproc_spawned = fake_sysctl_initproc;

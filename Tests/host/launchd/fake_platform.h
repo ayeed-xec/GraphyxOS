@@ -18,6 +18,8 @@
 #define FAKE_MAX_LOGS 1200
 #define FAKE_MAX_KILLS 560
 #define FAKE_MAX_CHILDREN 512
+#define FAKE_MAX_COALITIONS 1024
+#define FAKE_MAX_STRANGERS 64
 #define FAKE_STATE_BYTES 4096
 #define FAKE_MAX_SIGNALS 32
 #define FAKE_MAX_ENV 16
@@ -84,7 +86,10 @@ struct fake_child {
     bool killed;            /* got SIGKILL */
     const char *setup_step; /* xpcproxy reported a failure with setup_error */
     int setup_error;
-    bool set_up_due; /* next_set_up has not given it yet */
+    bool set_up_due;    /* next_set_up has not given it yet */
+    uint32_t dirty;     /* PROC_DIRTY_*, from track_flags of the request */
+    uint64_t coalition; /* it is in this one until it is reaped */
+    struct exit_reason reason;
 };
 
 /* A process that is a client, and launchd's watch on its pid. */
@@ -206,9 +211,29 @@ struct fake_platform {
     bool last_groups_set;
     gid_t last_groups[CLIENT_GROUPS_MAX];
     size_t last_ngroups;
+    bool last_low_priority_io;
+
+    /* The end of processes and of the machine. */
+    struct fake_coalition {
+        uint64_t id; /* 0: free */
+        bool closed;
+        unsigned members; /* more than the children that are in it */
+    } coalitions[FAKE_MAX_COALITIONS];
+    uint64_t next_coalition;
+    int coalition_error;
+    pid_t strangers[FAKE_MAX_STRANGERS]; /* processes that are no child of launchd */
+    size_t nstrangers;
+    bool strangers_stay; /* no signal ends them */
+    unsigned machine_ends;
+    bool machine_halt;
+    bool machine_quick;
+    int machine_error;
 
     struct fake_kill kills[FAKE_MAX_KILLS];
     size_t nkills;
+    /* Signals to the group of a child that was reaped: that number is nobody's any more. */
+    size_t late_group_kills;
+    pid_t found_ended; /* the child that ended() gave and reap gives next */
 
     struct fake_log logs[FAKE_MAX_LOGS];
     size_t nlogs;
@@ -303,6 +328,10 @@ void fake_set_clock(struct fake_platform *f, uint64_t realtime_ms);
 void fake_mount(struct fake_platform *f);
 /* The child is xpcproxy, which reports that a step failed and exits. */
 void fake_fail_child(struct fake_platform *f, pid_t pid, const char *step, int error);
+/* What it has allocated, but for the one block that coalition.c keeps. */
+long fake_live(const struct fake_platform *f, const struct runtime *rt);
+/* Coalitions that launchd has not given back. */
+size_t fake_coalition_count(const struct fake_platform *f);
 struct fake_child *fake_child_of(struct fake_platform *f, pid_t pid);
 pid_t fake_last_child(struct fake_platform *f);
 size_t fake_log_count_with(const struct fake_platform *f, const char *needle);

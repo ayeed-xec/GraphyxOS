@@ -50,13 +50,13 @@ static void open_world(size_t ports)
     w.f.now_ms = 1000;
     CHECK_INT(runtime_init(&w.rt, &w.f.p, NULL, 0), 0);
     w.ports = fake_live_ports(&w.f);
-    w.live = w.f.live;
+    w.live = fake_live(&w.f, &w.rt);
 }
 
 static void close_world(void)
 {
     runtime_free(&w.rt);
-    CHECK_INT(w.f.live, 0);
+    CHECK_INT(fake_live(&w.f, &w.rt), 0);
     CHECK_INT(w.f.nwatches, 0);
     CHECK_INT(fake_live_ports(&w.f), 0);
     CHECK_INT(fake_bad_releases(&w.f), 0);
@@ -443,7 +443,7 @@ static void test_end_seen_by_watch(void)
     CHECK(domain_for(alice.pid) == NULL);
     turn();
     check_clean();
-    CHECK_INT(w.f.live, w.live);
+    CHECK_INT(fake_live(&w.f, &w.rt), w.live);
     close_world();
 }
 
@@ -625,11 +625,11 @@ static void test_limits(void)
         CHECK_INT(ask_bundle(who, name), 0);
     }
     for (unsigned i = 0; i < 5000; i++) {
-        long live = w.f.live;
+        long live = fake_live(&w.f, &w.rt);
 
         snprintf(name, sizeof(name), "com.more.%u", i);
         CHECK_INT(ask_bundle(who, name), BOOTSTRAP_NO_MEMORY);
-        CHECK_INT(w.f.live, live);
+        CHECK_INT(fake_live(&w.f, &w.rt), live);
     }
     CHECK_INT(ask_bundle(who, "com.3"), 0);
     CHECK_INT(fake_log_count_with(&w.f, "no more"), 1);
@@ -859,7 +859,7 @@ static void test_end_without_memory(void)
     turn();
     check_clean();
     CHECK_INT(w.f.failed_allocs, 0);
-    CHECK_INT(w.f.live, w.live);
+    CHECK_INT(fake_live(&w.f, &w.rt), w.live);
     close_world();
 }
 
@@ -975,7 +975,7 @@ static void test_service_is_a_client(void)
     child_exits(innermost, SIGTERM);
     turn();
     check_clean();
-    CHECK_INT(w.f.live, w.live);
+    CHECK_INT(fake_live(&w.f, &w.rt), w.live);
     close_world();
 }
 
@@ -1008,12 +1008,14 @@ static void test_shutdown(void)
     child_exits(child, EXITED(0));
     turn();
     CHECK_INT(w.rt.services_by_pid.count, 1);
-    runtime_run(&w.rt, w.rt.loop_turns + 2);
+    for (int i = 0; i < 4 && !fake_child_of(&w.f, ending)->killed; i++) {
+        runtime_run(&w.rt, w.rt.loop_turns + 1);
+    }
     CHECK(fake_child_of(&w.f, ending)->killed);
     child_exits(ending, SIGKILL);
     runtime_run(&w.rt, 0);
     check_clean();
-    CHECK_INT(w.f.live, w.live);
+    CHECK_INT(fake_live(&w.f, &w.rt), w.live);
     close_world();
 }
 
@@ -1159,12 +1161,12 @@ static void test_cycles(void)
         turn();
         check_clean();
         if (i == 100) {
-            live = w.f.live;
+            live = fake_live(&w.f, &w.rt);
         }
         w.f.nkills = 0;
         w.f.now_ms += 10;
     }
-    CHECK_INT(w.f.live, live);
+    CHECK_INT(fake_live(&w.f, &w.rt), live);
     CHECK_INT(w.rt.timers.first != NULL, 0);
     CHECK_INT(w.f.nclient_ends, 0);
     close_world();

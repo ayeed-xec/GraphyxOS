@@ -373,7 +373,7 @@ static void test_commands(void)
     expect(0, 0, "list org.graphyx.submitted", "org.graphyx.submitted");
     expect(0, 0, "remove org.graphyx.submitted", NULL);
     expect(0, NO_SERVICE, "list org.graphyx.submitted", NULL);
-    expect(0, ENOTSUP, "reboot", "not supported");
+    expect(0, ENOTSUP, "reboot userspace", "not supported");
     say("every command answers");
 
     /* What an ordinary user may not do. */

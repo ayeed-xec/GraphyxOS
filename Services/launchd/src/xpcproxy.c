@@ -14,7 +14,7 @@
  * Setup order (Docs/spec/launchd.md): things that need root first, the user
  * drop last:
  *   RootDirectory, WorkingDirectory, resource limits, Nice, Umask, standard
- *   streams, groups, user, then exec.
+ *   streams, groups, user, the priority of reads and writes, then exec.
  * A job of a user's domain takes on its account at once, right after the hard limits.
  * A failed step writes "JOBFAIL <step> <errno>\n" to the descriptor and exits
  * without running the job. On a successful exec the descriptor is still
@@ -659,17 +659,65 @@ static const char *const *build_environment(int fd, const struct jobwire_spec *s
     return env.entries;
 }
 
-static void __attribute__((noreturn)) run_program(int fd, const char *program,
-                                                  const char *const *argv, const char *const *envp,
-                                                  bool only_stdio)
+/*
+ * Last, so that only the program is slow. A failure ends the job as one of Nice does: a kernel
+ * for macOS refuses neither, and the job may not take the disk from others unseen.
+ */
+static void apply_io_policy(int fd, const struct jobwire_spec *spec)
+{
+    if ((spec->low_priority_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE) != 0) ||
+        (spec->low_priority_background_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_DARWIN_BG, IOPOL_THROTTLE) != 0)) {
+        report_failure(fd, JOBWIRE_STEP_IO, errno);
+    }
+}
+
+/*
+ * The kernel makes a new entry for the process at the exec and does not take over that it was
+ * tracked (forkproc of xnu). So libxpc turns that on, before any code of the program runs, and
+ * has to be told (Libraries/libxpc/src/transaction.h). Until then the process is as good as not
+ * tracked, and SIGTERM ends it. This is set last: nothing in a property list gets around it.
+ */
+static const char *const *with_transactions(int fd, const struct jobwire_spec *spec,
+                                            const char *const *envp)
+{
+    struct program_environment env = {NULL, 0};
+    char value[64];
+    size_t n = 0;
+
+    while (envp[n] != NULL) {
+        n++;
+    }
+    env.entries = calloc(n + 2, sizeof(*env.entries));
+    if (env.entries == NULL) {
+        report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
+    }
+    for (size_t i = 0; i < n; i++) {
+        set_variable(&env, envp[i]);
+    }
+    (void)snprintf(value, sizeof(value), "%d:%u:%u", (int)getpid(), (unsigned)spec->track_flags,
+                   (unsigned)spec->idle_s);
+    set_value(fd, &env, "XPC_TRANSACTIONS", value);
+    return env.entries;
+}
+
+static void __attribute__((noreturn)) run_program(int fd, const struct jobwire_spec *spec,
+                                                  const char *program, const char *const *argv,
+                                                  const char *const *envp, bool only_stdio)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     short flags = POSIX_SPAWN_SETEXEC;
     pid_t pid = 0;
-    int r = posix_spawnattr_init(&attr);
+    int r;
     int i;
 
+    apply_io_policy(fd, spec);
+    if (spec->track_flags != 0) {
+        envp = with_transactions(fd, spec, envp);
+    }
+    r = posix_spawnattr_init(&attr);
     if (r == 0 && only_stdio) {
         /* Whatever a library has left open does not reach the service. */
         flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -703,7 +751,7 @@ static void __attribute__((noreturn)) run_service(int fd, const struct jobwire_s
     drop_rights(fd, spec);
     argv[0] = bundle.program;
     argv[1] = NULL;
-    run_program(fd, bundle.program, argv, build_environment(fd, spec, &bundle), true);
+    run_program(fd, spec, bundle.program, argv, build_environment(fd, spec, &bundle), true);
 }
 
 int main(int argc, char **argv)
@@ -806,5 +854,5 @@ int main(int argc, char **argv)
     if (spec.bundle_path != NULL) {
         run_service(JOBWIRE_FD, &spec);
     }
-    run_program(JOBWIRE_FD, spec.program, spec.argv, spec.envp, false);
+    run_program(JOBWIRE_FD, &spec, spec.program, spec.argv, spec.envp, false);
 }

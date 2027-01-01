@@ -31,8 +31,10 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <libproc.h>
+#include <limits.h>
 #include <mach/mach.h>
 #include <mach/task_special_ports.h>
+#include <poll.h>
 #include <pwd.h>
 #include <signal.h>
 #include <spawn.h>
@@ -44,6 +46,7 @@
 #include <sys/event.h>
 #include <sys/mount.h>
 #include <sys/proc_info_private.h>
+#include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -85,6 +88,10 @@ struct posix_state {
     bool mounted;
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
+    struct log *log;
+    pid_t ended;       /* the child that posix_reap gave last, and why it ended */
+    pid_t found_ended; /* the child that posix_ended gave and posix_reap takes next */
+    struct exit_reason ended_reason;
 };
 
 static const struct console_ops console_ops;
@@ -100,6 +107,7 @@ static struct posix_state state = {.kq = -1,
 #define CONSOLE_DEVICE "/dev/console"
 #endif
 #define LOG_POLL_MS 50
+#define CONSOLE_LAST_MS 500u /* for the last lines, before the machine ends */
 
 static void channel_event(const struct kevent *ev);
 static void read_execs(void);
@@ -678,22 +686,26 @@ static bool jobs_coalition_ready;
 static const struct jobwire_alloc wire_mem = {NULL, posix_alloc, posix_realloc, posix_free};
 static const struct alloc channel_mem = {NULL, posix_alloc, posix_realloc, posix_free};
 
-static int ensure_jobs_coalition(void)
+/*
+ * The one for jobs without their own. Never launchd's: that is privileged, and every process in it,
+ * of any user, may end the coalitions of others (coalition() of xnu). A launchd that may not
+ * make one is not in a privileged one either, and its jobs can be where it is: 0.
+ */
+static int shared_coalition(uint64_t *id)
 {
-    uint64_t cid = 0;
     uint32_t flags = 0;
-    int r;
 
-    if (jobs_coalition_ready) {
-        return 0;
+    if (!jobs_coalition_ready) {
+        COALITION_CREATE_FLAGS_SET_TYPE(flags, COALITION_TYPE_RESOURCE);
+        if (coalition_create(&jobs_coalition, flags) != 0) {
+            jobs_coalition = 0;
+            if (errno != EPERM && errno != ENOSYS && errno != ENOTSUP) {
+                return errno;
+            }
+        }
+        jobs_coalition_ready = true;
     }
-    COALITION_CREATE_FLAGS_SET_TYPE(flags, COALITION_TYPE_RESOURCE);
-    r = coalition_create(&cid, flags);
-    if (r != 0) {
-        return errno != 0 ? errno : EIO;
-    }
-    jobs_coalition = cid;
-    jobs_coalition_ready = true;
+    *id = jobs_coalition;
     return 0;
 }
 
@@ -997,6 +1009,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     int sig;
     bool fa_ready;
     struct job_channel *channel = NULL;
+    uint64_t coalition = req->coalition;
 
     (void)ctx;
     memset(&spec, 0, sizeof(spec));
@@ -1045,10 +1058,16 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     }
     spec.nice_set = req->nice_set;
     spec.nice_value = req->nice_value;
+    spec.low_priority_io = req->low_priority_io;
+    spec.low_priority_background_io = req->low_priority_background_io;
+    spec.track_flags = req->track_flags;
+    spec.idle_s = req->idle_s;
 
-    r = ensure_jobs_coalition();
-    if (r != 0) {
-        return r;
+    if (coalition == 0) {
+        r = shared_coalition(&coalition);
+        if (r != 0) {
+            return r;
+        }
     }
     r = jobwire_encode(&wire_mem, &spec, &bytes, &length);
     if (r != 0) {
@@ -1135,8 +1154,8 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
     if (r == 0) {
         r = posix_spawnattr_setprocesstype_np(&attr, spawn_proc_type(req->process_type));
     }
-    if (r == 0) {
-        r = posix_spawnattr_setcoalition_np(&attr, jobs_coalition, COALITION_TYPE_RESOURCE,
+    if (r == 0 && coalition != 0) {
+        r = posix_spawnattr_setcoalition_np(&attr, coalition, COALITION_TYPE_RESOURCE,
                                             COALITION_TASKROLE_NONE);
     }
     if (r == 0 && req->bootstrap_port != 0) {
@@ -1421,24 +1440,211 @@ static int posix_kill_group(void *ctx, pid_t pgid, int signal)
     return kill(-pgid, signal) == 0 ? 0 : -1;
 }
 
+static void read_exit_reason(pid_t pid)
+{
+    struct proc_exitreasonbasicinfo info;
+
+    state.ended = pid;
+    memset(&state.ended_reason, 0, sizeof(state.ended_reason));
+    /* ENOENT when the kernel has none, as for most that just exit. */
+    if (proc_pidinfo(pid, PROC_PIDEXITREASONBASICINFO, 0, &info, sizeof(info)) ==
+        (int)sizeof(info)) {
+        state.ended_reason.space = info.beri_namespace;
+        state.ended_reason.code = info.beri_code;
+    }
+}
+
+/* A child that has ended, which stays a process entry until posix_reap takes it. */
+static int posix_ended(void *ctx, pid_t *pid)
+{
+    siginfo_t info;
+
+    (void)ctx;
+    if (state.found_ended == 0) {
+        memset(&info, 0, sizeof(info));
+        if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == 0) {
+            return 0;
+        }
+        state.found_ended = info.si_pid;
+    }
+    *pid = state.found_ended;
+    return 1;
+}
+
+/*
+ * The reason goes with the process entry, so the child is found first and reaped after it was
+ * asked for. It stays the same one: nothing else in launchd waits for children, and the kernel
+ * keeps an ended child for its parent.
+ */
 static int posix_reap(void *ctx, pid_t *pid, int *status)
 {
+    siginfo_t info;
     int st;
-    pid_t got;
 
     (void)ctx;
     do {
-        got = waitpid(-1, &st, WNOHANG);
-    } while (got > 0 && state_program_reaped(got, st));
-    if (got > 0) {
-        *pid = got;
-        *status = st;
-        return 1;
+        memset(&info, 0, sizeof(info));
+        if (state.found_ended != 0) {
+            info.si_pid = state.found_ended;
+            state.found_ended = 0;
+        }
+        else if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
+            return errno == ECHILD ? 0 : -1;
+        }
+        if (info.si_pid == 0) {
+            return 0;
+        }
+        read_exit_reason(info.si_pid);
+        if (waitpid(info.si_pid, &st, WNOHANG) != info.si_pid) {
+            return -1;
+        }
+    } while (state_program_reaped(info.si_pid, st));
+    *pid = info.si_pid;
+    *status = st;
+    return 1;
+}
+
+static int posix_exit_reason(void *ctx, pid_t pid, struct exit_reason *reason)
+{
+    (void)ctx;
+    if (pid != state.ended) {
+        return ESRCH;
     }
-    if (got == 0) {
-        return 0;
+    *reason = state.ended_reason;
+    return 0;
+}
+
+static int posix_process_end(void *ctx, pid_t pid, int *sig)
+{
+    (void)ctx;
+    return proc_terminate(pid, sig);
+}
+
+static int posix_process_dirty(void *ctx, pid_t pid, uint32_t *flags)
+{
+    (void)ctx;
+    return proc_get_dirty(pid, flags);
+}
+
+/* The kernel tells nothing of a zombie unless it is asked for one. */
+static bool has_ended(pid_t pid)
+{
+    struct proc_bsdshortinfo info;
+
+    return proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, sizeof(info)) <= 0 && errno == ESRCH;
+}
+
+static int posix_process_name(void *ctx, pid_t pid, char *name, size_t size)
+{
+    (void)ctx;
+    name[0] = '\0';
+    return proc_name(pid, name, (uint32_t)size) > 0 ? 0 : ESRCH;
+}
+
+/* The kernel lists itself and launchd too. Room for one more shows whether there are more. */
+static int posix_process_list(void *ctx, pid_t *pids, size_t cap, size_t *count)
+{
+    const size_t max = INT_MAX / sizeof(pid_t) - 3;
+    size_t room = (cap < max ? cap : max) + 3;
+    size_t kept = 0;
+    size_t got;
+    const pid_t self = getpid();
+    pid_t *all = malloc(room * sizeof(*all));
+    int bytes;
+
+    (void)ctx;
+    if (all == NULL) {
+        return ENOMEM;
     }
-    return errno == ECHILD ? 0 : -1;
+    bytes = proc_listpids(PROC_ALL_PIDS, 0, all, (int)(room * sizeof(*all)));
+    if (bytes <= 0) {
+        int error = errno;
+
+        free(all);
+        return error == ENOSYS ? ENOTSUP : error;
+    }
+    got = (size_t)bytes / sizeof(*all);
+    for (size_t i = 0; i < got; i++) {
+        if (all[i] > 0 && all[i] != self && !has_ended(all[i])) {
+            if (kept < cap) {
+                pids[kept] = all[i];
+            }
+            kept++;
+        }
+    }
+    free(all);
+    if (got == room) {
+        /* This is a little more than there are. */
+        bytes = proc_listpids(PROC_ALL_PIDS, 0, NULL, 0);
+        if (bytes > 0 && (size_t)bytes / sizeof(*all) > kept) {
+            kept = (size_t)bytes / sizeof(*all);
+        }
+        if (kept <= cap) {
+            kept = cap + 1;
+        }
+    }
+    *count = kept;
+    return 0;
+}
+
+static int posix_coalition_create(void *ctx, uint64_t *id)
+{
+    uint32_t flags = 0;
+
+    (void)ctx;
+    COALITION_CREATE_FLAGS_SET_TYPE(flags, COALITION_TYPE_RESOURCE);
+    return coalition_create(id, flags) == 0 ? 0 : errno;
+}
+
+static int posix_coalition_close(void *ctx, uint64_t id)
+{
+    (void)ctx;
+    return coalition_terminate(id, 0) == 0 ? 0 : errno;
+}
+
+static int posix_coalition_reap(void *ctx, uint64_t id)
+{
+    (void)ctx;
+    return coalition_reap(id, 0) == 0 ? 0 : errno;
+}
+
+/*
+ * The last lines before the machine ends: the console gets a short time to take what is
+ * kept, and not more. Nothing else is left to do in that time, and a console that takes
+ * nothing does not hold the end up.
+ */
+static void console_last(void)
+{
+    uint64_t until = posix_clock(CLOCK_MONOTONIC_RAW) + CONSOLE_LAST_MS;
+
+    log_fd_ready();
+    while (console_pending(&state.console)) {
+        uint64_t now = posix_clock(CLOCK_MONOTONIC_RAW);
+        struct pollfd room = {state.log_fd, POLLOUT, 0};
+
+        if (now >= until || state.log_fd < 0 || poll(&room, 1, (int)(until - now)) <= 0) {
+            return;
+        }
+        log_fd_ready();
+    }
+}
+
+static int posix_machine_end(void *ctx, bool halt, bool quick)
+{
+    int how = halt ? RB_HALT : RB_AUTOBOOT;
+
+    (void)ctx;
+    console_last();
+    if (quick) {
+        how |= RB_QUICK | RB_NOSYNC;
+    }
+    return reboot(how) == 0 ? 0 : errno;
+}
+
+static void posix_set_log(void *ctx, struct log *log)
+{
+    state.log = log;
+    mach_set_log(ctx, log);
 }
 
 static int posix_set_pgid(void *ctx, pid_t pid, pid_t pgid)
@@ -1521,8 +1727,18 @@ static struct platform platform = {
     .limit_get = posix_limit_get,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
+    .ended = posix_ended,
     .reap = posix_reap,
     .set_pgid = posix_set_pgid,
+    .process_end = posix_process_end,
+    .process_dirty = posix_process_dirty,
+    .exit_reason = posix_exit_reason,
+    .process_list = posix_process_list,
+    .process_name = posix_process_name,
+    .coalition_create = posix_coalition_create,
+    .coalition_close = posix_coalition_close,
+    .coalition_reap = posix_coalition_reap,
+    .machine_end = posix_machine_end,
     .sysctl_initproc_spawned = posix_sysctl_initproc_spawned,
     .bootstrap_port_create = mach_port_create,
     .domain_port_create = mach_domain_port_create,
@@ -1544,7 +1760,7 @@ static struct platform platform = {
     .client_unwatch = posix_client_unwatch,
     .next_client_end = posix_next_client_end,
     .user_process_limit = posix_user_process_limit,
-    .bootstrap_set_log = mach_set_log,
+    .bootstrap_set_log = posix_set_log,
     .exit = posix_exit,
     .environ = posix_environ,
 };

@@ -278,6 +278,9 @@ every turn of the loop, at the latest after 50 ms. Lines leave in the order in w
 came. When the store is full as well, the line is lost and counted, and the count is said
 as soon as there is room for it: `[E] launchd: console: <n> lines lost`. The same store
 holds the lines while there is no console at all.
+Before launchd asks the kernel to end the machine, the console gets 500 ms to take what is
+kept (L5): the last lines of a shutdown are the ones somebody wants to read. A console that
+takes nothing in that time does not hold the end up.
 
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
@@ -724,7 +727,11 @@ belonged to.
 Ending a domain ends its children first, then its services like `bootout` of each. The
 domain is refused to new requests from the start of its end; its name is free again when
 its last service has been reaped, and until then making it is `EBUSY`. `system` does not end
-(`ENOTSUP`).
+(`ENOTSUP`). A job with `ExitTimeOut` 0 that
+does not end on SIGTERM is never killed by launchd, as `launchd.plist(5)` says, so its domain stays in
+that state. `print` and `kill` still reach the jobs of such a domain, for root and its owner:
+`launchctl kill SIGKILL gui/501/<label>` ends it. Every other request says that there is no such
+domain. At shutdown such a job has the deadline of its state like any other.
 
 ### Which jobs a domain takes (ADR-411)
 
@@ -810,7 +817,7 @@ answer: its reply right is destroyed.
 
 `print` describes the state in one turn of the loop, so it is one consistent picture. A
 service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
-`last_exit_status`, `last_exit_signal`, `because`, `throttle_ms`, `exit_timeout_ms`,
+`last_exit_status`, `last_exit_signal`, `last_exit` (in words), `because`, `throttle_ms`, `exit_timeout_ms`,
 `disabled`, `endpoints` and `environment`; a domain `target`, `type`, `parent`, `services`
 (label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
 makes the text.
@@ -1265,6 +1272,137 @@ sockets.
 What sleep does, and a changed clock, cannot be asked without disturbing the Mac: these follow the
 man page.
 
+## Clean exit and shutdown (L5)
+
+Process 1 stays one loop that never waits. All that can hang (writing, unmounting) is done by a
+program or, as the very last step, by the kernel. The numbers below are ours.
+
+### Shutdown (ADR-430)
+
+`shutdown.c` is a state machine without kernel calls. It begins with the request `reboot` of the
+control protocol (`launchctl reboot`, and `reboot3` for `shutdown`, `reboot` and `halt`), which only root
+may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
+
+| State | What happens | It ends when | At its deadline |
+| --- | --- | --- | --- |
+| `users` | the jobs of all domains but `system` are asked to end | none has a process | SIGKILL to those left, 25 s |
+| `services` | the same for `system` | none has a process | SIGKILL to those left, 35 s |
+| `rest` | SIGTERM to every process that is no job's, after 3 s SIGKILL | none is left | goes on, 7 s |
+| `disks` | `launchd_unmount` writes and unmounts | it exits | it is killed, the disks count as hanging, 20 s |
+| `kernel` | `reboot(2)` | never, when it works | tried again after 1 s; the third time without writing ("The disks") |
+| `stayed` | only the log: the kernel refused | never | none |
+
+- All states together have 90 s. A state gets what is left of them when that is less than its own
+  deadline. A state whose condition holds at its start takes no time.
+- SIGKILL is not the end of a process that hangs in the kernel. So each state goes on after its
+  deadline and logs by name what is left.
+- `ExitTimeOut` of a job holds as ever, but never longer than until 2 s before the end of its state, so
+  that the end of one that was killed is still seen. One without a limit (`ExitTimeOut` 0) gets that.
+- Every job is asked at once, not one after the other: there is no order between services in a
+  property list, and a wait for each would add up. `users` comes before `services`, so that a user's
+  jobs can still save through a system service.
+- A message or a connection to a service that has ended starts nothing. Its ports stay, so a client
+  waits or gives up, and is asked to end itself.
+- A second request changes nothing and is answered `EALREADY`. Losing power is quicker for one who cannot
+  wait.
+- The answer to the request is sent when it has begun, before any job is asked. Who asked is ended with
+  the rest.
+- SIGTERM and SIGINT to process 1 stop the jobs in the same way, but end after `services` and call
+  nothing: xnu sends SIGTERM to process 1 when some process has called `reboot(2)` itself. A request that
+  comes before that end goes on as a whole shutdown, so the machine never stays without jobs.
+- `userspace`, `logout` and `apps` of `launchctl reboot` are `ENOTSUP`.
+
+### The disks (ADR-431)
+
+`/usr/libexec/launchd_unmount` runs as root and has descriptor 3 to launchd, like the other helpers. It
+calls `sync(2)`, then unmounts the newest first, twice when the first pass left something (one mount can
+hold another), and then once with `MNT_FORCE`. What is still there after that, `/` among it, is made
+read-only. Only unmounting and that make sure that all is written: `sync(2)` of xnu does not wait.
+
+- `/` and `devfs` are never unmounted. A volume on the same disk as `/` is never forced: force takes the
+  mapped pages from process 1, which may have a library there, and the kernel panics when it dies.
+- A mount that still holds another is not forced either: xnu takes the inner ones along without a
+  look at whether the system needs them.
+- `EBUSY` for a forced one says that the kernel keeps it (`MNTK_SYSTEM`). It is made read-only, and that is
+  no failure: `reboot(2)` unmounts it.
+- `MNT_NOBLOCK` and `MNT_NOWAIT` keep a file server that is gone from looking like a disk that hangs.
+- Before each call that may never come back, it says where it is. So the log can name the path.
+
+When it does not come back, a disk hangs, and `reboot(2)` would hang in the same place. Then the
+kernel is called with `RB_QUICK|RB_NOSYNC`, and the log says that data may be lost. With less than 5 s left
+of the 90, the program is not started and the kernel does its work.
+
+`EBUSY` from `reboot(2)` says that somebody else has called it. That one writes the disks, so launchd waits up
+to 60 s for it before a try without writing.
+
+Open: a DriverKit driver that serves a disk must live until the disks are unmounted; the kernel does not
+say which process is one. A process that serves a file system in user space is in the same place. The
+system has neither yet.
+
+### Transactions (ADR-432)
+
+A job with `EnableTransactions` or `EnablePressuredExit` says when it is busy. The kernel keeps that for each
+process (`proc_track_dirty`, `proc_set_dirty`), so it costs no message, holds for a process that crashes,
+and cannot be claimed for somebody else.
+
+- The kernel makes a new entry for the process at the exec and forgets that it was tracked. So `libxpc`
+  turns the tracking on when it is initialised, which is before any code of the program. xpcproxy tells it
+  in the environment: `XPC_TRANSACTIONS=<pid>:<PROC_DIRTY flags>:<idle seconds>`. That is ours, not
+  Apple's. `libxpc` believes it only for its own pid and in no set-uid program, and removes it. A process
+  that has not got so far is ended by SIGTERM, like a job without the keys.
+- The property lists of Apple's notifyd and configd have these keys, and their published sources never say
+  that they are busy. They look clean and can be killed at any time. L6 decides this for each of them.
+- `xpc_transaction_begin` and `_end`, `os_transaction_create` and the messages that `libxpc` has given to a
+  handler and that are not answered count in one number in the process. The kernel hears of the first and
+  of the last.
+- launchd ends such a job with `proc_terminate`: SIGKILL when it is clean, else SIGTERM. The kernel looks and
+  sends in one step. A job that says for ever that it is busy gets SIGKILL after `ExitTimeOut`, like any.
+- After SIGTERM the kernel kills a busy one as soon as it is clean. A job that has more to do then has
+  to hold a transaction for it.
+- `EnablePressuredExit` lets the kernel end a clean one when memory is short. That is no crash, and for
+  `KeepAlive` a successful exit, as is the SIGKILL of a clean job that launchd ended. The next demand
+  starts the job.
+- `TimeOut` with one of the two keys: `libxpc` ends the process after that many seconds without a
+  transaction. The time begins with the first end of a transaction or when the service first listens, so
+  a slow start is not cut off. A job that `libxpc` brings no messages (sockets, MIG) has to hold
+  transactions for its work, or it looks clean. The process does it itself, as only it can look and leave in one step; launchd has every
+  port, so nothing sent meanwhile is lost. Without `TimeOut` nothing ends for being idle (pending-probe
+  R105).
+- Without the two keys nothing changes: SIGTERM, then `ExitTimeOut`.
+
+### Coalitions (ADR-433)
+
+Each run of a job gets a resource coalition of its own. It is made before the spawn, and xpcproxy and all
+its children are in it. After the job's process has ended, launchd closes the coalition; when the last
+process has left it, launchd gives it back. The children of a job that are left are killed by process group as
+before (`AbandonProcessGroup` keeps them), so the coalition of such a job can stay for long. launchd looks
+at the ones that are left after 1 s, then 2, up to 60 s, 16 at a time.
+
+Without support or memory the job shares one coalition with others, and the log says so once. No job
+runs in launchd's own: that one is privileged, and every process in it, of any user, may end the
+coalitions of others.
+
+### What is kept of an exit (ADR-433)
+
+The last 4 exits of a job: pid, status or signal, the kernel's reason (`OS_REASON_*` and its code), how
+long it ran, whether launchd had asked for it and whether `ExitTimeOut` was over. A crash is a signal that a
+fault raises (`SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV`, `SIGSYS`) and that launchd did not
+ask for. The reason is read before the process is reaped. `print` shows the last one and the number of runs and
+crashes; `blame` stays the reason of the start.
+
+`LowPriorityIO` sets `IOPOL_TYPE_DISK` to `IOPOL_THROTTLE` for the process in xpcproxy;
+`LowPriorityBackgroundIO` only for the background.
+
+### Files of L5
+
+| File | Holds |
+| --- | --- |
+| `shutdown.h`, `shutdown.c` | the states |
+| `launchd_unmount.c`, `unmount_plan.h`, `unmount_plan.c` | the program that writes and unmounts, and its decisions |
+| `transaction.h`, `transaction.c` | the keys, and how such a job is ended |
+| `coalition.h`, `coalition.c` | coalitions, also the ones that wait for their last process |
+| `exits.h`, `exits.c` | the last exits of a job |
+
 ## Service state machine
 
 States:
@@ -1310,10 +1448,12 @@ here so L1 implements the same table and later phases fill only actions.
 Rules in the `exit` cell, in order:
 
 1. Record exit time, exit status/signal, last exit reason and crash count; if
-   the process was killed by SIGKILL after `ExitTimeOut`, it counts as killed
-   by us, not as a crash.
+   launchd had asked for the end, it is no crash ("What is kept of an exit").
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
-   do not outlive it. `AbandonProcessGroup` skips this.
+   do not outlive it. `AbandonProcessGroup` skips this. The signal goes out while the
+   ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
+   until the reap its pid is still the number of its group, and afterwards the kernel may
+   give that number to another.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a

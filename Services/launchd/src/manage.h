@@ -41,6 +41,11 @@ struct service_waiter {
 /* A domain that is ending is not found. */
 struct domain *manage_find_domain(struct runtime *rt, const struct target *target);
 struct service *manage_find_service(struct runtime *rt, const struct target *target);
+/*
+ * The same, and in a domain that is ending too. Its jobs may still run, one without
+ * ExitTimeOut for as long as it likes, so print and kill have to reach them.
+ */
+struct service *manage_find_leaving(struct runtime *rt, const struct target *target);
 /* The domain whose bootstrap port has the scope, one that is ending too. */
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope);
 void manage_target_of(const struct domain *domain, struct target *target);

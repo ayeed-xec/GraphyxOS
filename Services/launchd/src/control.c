@@ -370,6 +370,12 @@ static void put_last_exit(struct control_writer *w, const struct service *servic
     if (service->last_exit_ms != 0) {
         control_put_int64(w, "last_exit_status", service->last_status);
         control_put_int64(w, "last_exit_signal", service->last_signal);
+        if (exits_get(&service->exits, 0) != NULL) {
+            char text[96];
+
+            exits_describe(exits_get(&service->exits, 0), text, sizeof(text));
+            control_put_string(w, "last_exit", text);
+        }
     }
 }
 
@@ -696,7 +702,8 @@ static int run_kill(struct request *r)
     if (signal < 1 || signal > SIGNAL_MAX) {
         return fail(r, EINVAL, "no such signal");
     }
-    service = manage_find_service(r->rt, &r->target);
+    /* A job that does not end holds up its domain: the signal has to reach it there, too. */
+    service = manage_find_leaving(r->rt, &r->target);
     return service != NULL ? manage_signal(r->rt, service, (int)signal) : no_service(r);
 }
 
@@ -718,7 +725,7 @@ static int run_stop(struct request *r)
 static int run_print(struct request *r)
 {
     if (r->target.label[0] != '\0') {
-        const struct service *service = manage_find_service(r->rt, &r->target);
+        const struct service *service = manage_find_leaving(r->rt, &r->target);
 
         if (service == NULL) {
             return no_service(r);
@@ -965,12 +972,36 @@ static int run_limit(struct request *r)
 
 static int run_reboot(struct request *r)
 {
-    char mode[OP_NAME_MAX];
+    char mode[OP_NAME_MAX] = "";
+    enum shutdown_mode kind;
+    int error;
 
-    if (control_get_string(&r->view, "mode", mode, sizeof(mode)) == EINVAL) {
+    error = control_get_string(&r->view, "mode", mode, sizeof(mode));
+    if (error == EINVAL) {
         return fail(r, EINVAL, "\"mode\" has to be a string");
     }
-    return fail(r, ENOTSUP, "not supported yet");
+    if (error == E2BIG) {
+        return fail(r, EINVAL, "\"mode\" is not known");
+    }
+    if (mode[0] == '\0' || strcmp(mode, "system") == 0 || strcmp(mode, "restart") == 0) {
+        kind = SHUTDOWN_RESTART;
+    }
+    else if (strcmp(mode, "halt") == 0) {
+        kind = SHUTDOWN_HALT;
+    }
+    else if (strcmp(mode, "userspace") == 0 || strcmp(mode, "logout") == 0 ||
+             strcmp(mode, "apps") == 0) {
+        return fail(r, ENOTSUP, "not supported");
+    }
+    else {
+        return fail(r, EINVAL, "\"mode\" is not known");
+    }
+    error = shutdown_begin(r->rt, kind, r->rt->platform->clock_monotonic_ms(r->rt->platform->ctx));
+    if (error != 0) {
+        return fail(r, error, error == EALREADY ? "the system is already going down" : "refused");
+    }
+    log_message(&r->rt->log, LOG_NOTE, "pid %d asked for the end of the system", (int)r->in->pid);
+    return 0;
 }
 
 /* ---- activities ---- */

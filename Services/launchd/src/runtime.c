@@ -89,6 +89,12 @@ static void wake_user(struct runtime *rt, struct usage *usage)
     }
 }
 
+static void forget_pid(struct runtime *rt, struct service *svc)
+{
+    map_remove(&rt->services_by_pid, &svc->by_pid);
+    rt->system_processes -= svc->domain == &rt->system;
+}
+
 /* Brings the indexes, the timer and the deferred queue in line with the state. */
 static void sync_service(struct runtime *rt, struct service *svc)
 {
@@ -96,10 +102,11 @@ static void sync_service(struct runtime *rt, struct service *svc)
 
     if (svc->indexed_pid != svc->pid) {
         if (svc->indexed_pid > 0) {
-            map_remove(&rt->services_by_pid, &svc->by_pid);
+            forget_pid(rt, svc);
         }
         if (svc->pid > 0) {
             map_insert(&rt->services_by_pid, &rt->mem, &svc->by_pid, (uint64_t)svc->pid);
+            rt->system_processes += svc->domain == &rt->system;
         }
         svc->indexed_pid = svc->pid;
     }
@@ -136,6 +143,7 @@ static void free_service(struct runtime *rt, struct service *svc)
     demand_unload(rt, svc);
     sockets_close(rt, svc);
     activity_service_gone(rt, svc);
+    coalition_end(rt, svc, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     timer_disarm(&rt->timers, &svc->timer);
     set_queue(svc, NULL);
     if (usage != NULL) {
@@ -147,7 +155,7 @@ static void free_service(struct runtime *rt, struct service *svc)
         }
     }
     if (svc->indexed_pid > 0) {
-        map_remove(&rt->services_by_pid, &svc->by_pid);
+        forget_pid(rt, svc);
     }
     if (svc->id != 0) {
         map_remove(&rt->services_by_id, &svc->by_id);
@@ -182,6 +190,20 @@ static void signal_job(struct runtime *rt, struct service *svc, int sig)
     }
     if (svc->pgid > 0 && !svc->def.abandon_process_group && p->kill_group != NULL) {
         (void)p->kill_group(p->ctx, svc->pgid, sig);
+    }
+}
+
+/* A clean job is killed at once, and what it left behind follows after its exit. */
+static void ask_to_end(struct runtime *rt, struct service *svc)
+{
+    const struct platform *p = rt->platform;
+
+    if (!svc->def.transactions.enabled || !svc->set_up) {
+        signal_job(rt, svc, SIGTERM);
+    }
+    else if (transaction_end(rt, svc) == SIGTERM && svc->pgid > 0 &&
+             !svc->def.abandon_process_group && p->kill_group != NULL) {
+        (void)p->kill_group(p->ctx, svc->pgid, SIGTERM);
     }
 }
 
@@ -228,8 +250,10 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
         svc->user_deferred = true;
         return;
     }
+    coalition_begin(rt, svc);
     error = spawn_request_build(rt->platform, svc, &req);
     if (error != 0) {
+        coalition_end(rt, svc, now_ms);
         a.error = error;
         (void)runtime_apply(rt, svc, EV_SPAWN_FAIL, &a);
         return;
@@ -242,6 +266,9 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
     spawn_request_free(&rt->mem, &req);
     if (error == 0 && pid <= 0) {
         error = EINVAL;
+    }
+    if (error != 0) {
+        coalition_end(rt, svc, now_ms);
     }
     if ((error == EMFILE || error == ENFILE || error == EAGAIN) && svc->state == STATE_WAITING) {
         svc->spawn_deferred = true;
@@ -274,6 +301,7 @@ static void do_spawn(struct runtime *rt, struct service *svc, uint64_t now_ms)
         /* Stopped or removed while spawning: do not leak the new process. */
         (void)rt->platform->kill_pid(rt->platform->ctx, pid, SIGKILL);
         (void)rt->platform->kill_group(rt->platform->ctx, pid, SIGKILL);
+        coalition_end(rt, svc, now_ms);
     }
 }
 
@@ -285,16 +313,20 @@ static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event 
     uint32_t actions = service_event(svc, event, arg, &rt->log);
 
     if ((actions & ACT_KILL_GROUP) != 0) {
-        if (svc->dead_pgid > 0 && rt->platform->kill_group != NULL) {
+        if (svc->dead_pgid > 0 && !svc->group_ended && rt->platform->kill_group != NULL) {
             (void)rt->platform->kill_group(rt->platform->ctx, svc->dead_pgid, SIGKILL);
         }
         svc->dead_pgid = 0;
+        svc->group_ended = false;
     }
     if ((actions & ACT_SIGTERM) != 0) {
-        signal_job(rt, svc, SIGTERM);
+        ask_to_end(rt, svc);
     }
     if ((actions & ACT_SIGKILL) != 0) {
         signal_job(rt, svc, SIGKILL);
+    }
+    if (svc->coalition != 0 && (event == EV_EXIT || event == EV_SPAWN_FAIL) && svc->pid <= 0) {
+        coalition_end(rt, svc, arg->now_ms);
     }
     if ((actions & ACT_SPAWN) != 0) {
         do_spawn(rt, svc, arg->now_ms);
@@ -358,6 +390,14 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
             activity_timer(rt, t, now_ms);
             continue;
         }
+        if (t->event == TIMER_SHUTDOWN) {
+            shutdown_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_COALITION) {
+            coalition_timer(rt, t, now_ms);
+            continue;
+        }
         memset(&a, 0, sizeof(a));
         a.now_ms = now_ms;
         (void)runtime_apply(rt, MAP_ENTRY(t, struct service, timer), (enum event)t->event, &a);
@@ -381,9 +421,24 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
     for (guard = 0; guard < 4096; guard++) {
         pid_t pid = 0;
         int status = 0;
-        int r = rt->platform->reap(rt->platform->ctx, &pid, &status);
+        int r;
         struct service *svc;
         struct event_arg a;
+
+        if (rt->platform->ended != NULL && rt->platform->ended(rt->platform->ctx, &pid) > 0) {
+            /*
+             * The leader is gone and its number is still taken: what is left of its group is
+             * ended now. After the reap the kernel may give the number to another group.
+             */
+            svc = find_pid(rt, pid);
+            if (svc != NULL && svc->pgid > 0 && !svc->def.abandon_process_group &&
+                rt->platform->kill_group != NULL) {
+                (void)rt->platform->kill_group(rt->platform->ctx, svc->pgid, SIGKILL);
+                svc->group_ended = true;
+            }
+            pid = 0;
+        }
+        r = rt->platform->reap(rt->platform->ctx, &pid, &status);
 
         if (r == 0) {
             return;
@@ -395,7 +450,8 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         if (rt->endpoints != NULL) {
             endpoint_drop_child(rt->endpoints, pid);
         }
-        if (watch_reaped(rt, pid, now_ms) || sockets_reaped(rt, pid, now_ms)) {
+        if (watch_reaped(rt, pid, now_ms) || sockets_reaped(rt, pid, now_ms) ||
+            shutdown_reaped(rt, pid, status, now_ms)) {
             continue;
         }
         memset(&a, 0, sizeof(a));
@@ -429,6 +485,10 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
         else if (WIFSIGNALED(status)) {
             a.signal = WTERMSIG(status);
         }
+        if (rt->platform->exit_reason != NULL &&
+            rt->platform->exit_reason(rt->platform->ctx, pid, &a.exit) != 0) {
+            memset(&a.exit, 0, sizeof(a.exit));
+        }
         (void)runtime_apply(rt, svc, EV_EXIT, &a);
     }
 }
@@ -448,20 +508,113 @@ static void stop_domain(struct runtime *rt, struct domain *domain, uint64_t now_
     }
 }
 
-static void stop_all(struct runtime *rt, uint64_t now_ms)
+static bool in_scope(const struct runtime *rt, const struct service *svc, enum stop_scope scope)
 {
-    process_close_all(rt, now_ms);
-    for (size_t i = 0; i < process_map_buckets(&rt->domains_by_scope); i++) {
-        struct map_node *node = process_map_bucket(&rt->domains_by_scope, i);
+    return (svc->domain == &rt->system) == (scope == STOP_SYSTEM);
+}
+
+static void each_running(struct runtime *rt, enum stop_scope scope, uint64_t deadline_ms,
+                         void (*visit)(struct runtime *, struct service *, uint64_t))
+{
+    for (size_t i = 0; i < process_map_buckets(&rt->services_by_pid); i++) {
+        struct map_node *node = process_map_bucket(&rt->services_by_pid, i);
 
         while (node != NULL) {
-            struct domain *domain = MAP_ENTRY(node, struct domain, by_scope);
+            struct service *svc = MAP_ENTRY(node, struct service, by_pid);
 
             node = node->next;
-            stop_domain(rt, domain, now_ms);
+            if (in_scope(rt, svc, scope)) {
+                visit(rt, svc, deadline_ms);
+            }
         }
     }
-    stop_domain(rt, &rt->system, now_ms);
+}
+
+/* One that is killed already has no deadline any more. */
+static void cut_deadline(struct runtime *rt, struct service *svc, uint64_t deadline_ms)
+{
+    if (svc->state == STATE_EXITING && !svc->killed_by_us &&
+        (svc->exit_deadline_ms == 0 || svc->exit_deadline_ms > deadline_ms)) {
+        svc->exit_deadline_ms = deadline_ms;
+        sync_service(rt, svc);
+    }
+}
+
+/* From the SIGKILL of a job to the deadline of all of them. */
+#define KILL_MARGIN_MS 2000u
+
+void runtime_stop_jobs(struct runtime *rt, enum stop_scope scope, uint64_t deadline_ms,
+                       uint64_t now_ms)
+{
+    if (deadline_ms > now_ms + 2 * KILL_MARGIN_MS) {
+        deadline_ms -= KILL_MARGIN_MS;
+    }
+    if (scope == STOP_SYSTEM) {
+        stop_domain(rt, &rt->system, now_ms);
+    }
+    else {
+        process_close_all(rt, now_ms);
+        for (size_t i = 0; i < process_map_buckets(&rt->domains_by_scope); i++) {
+            struct map_node *node = process_map_bucket(&rt->domains_by_scope, i);
+
+            while (node != NULL) {
+                struct domain *domain = MAP_ENTRY(node, struct domain, by_scope);
+
+                node = node->next;
+                stop_domain(rt, domain, now_ms);
+            }
+        }
+    }
+    each_running(rt, scope, deadline_ms, cut_deadline);
+}
+
+size_t runtime_running_jobs(const struct runtime *rt, enum stop_scope scope)
+{
+    if (scope == STOP_USERS) {
+        return rt->services_by_pid.count - rt->system_processes;
+    }
+    /* What launchd has still to write counts for the system. */
+    return rt->system_processes + (store_busy(rt) ? 1 : 0);
+}
+
+static void kill_job(struct runtime *rt, struct service *svc, uint64_t deadline_ms)
+{
+    (void)deadline_ms;
+    log_message(&rt->log, LOG_ERROR, "%s: pid %d is still there; sending SIGKILL", svc->def.label,
+                (int)svc->pid);
+    svc->killed_by_us = true;
+    svc->exit_deadline_ms = 0;
+    signal_job(rt, svc, SIGKILL);
+    sync_service(rt, svc);
+}
+
+void runtime_kill_jobs(struct runtime *rt, enum stop_scope scope, uint64_t now_ms)
+{
+    (void)now_ms;
+    each_running(rt, scope, 0, kill_job);
+}
+
+void runtime_stop_helpers(struct runtime *rt, uint64_t now_ms)
+{
+    struct service *next;
+
+    rt->shutting_down = true;
+    watch_stop(rt);
+    sockets_stop(rt);
+    /* The system's jobs run on until it is their turn, but none starts again. */
+    for (struct service *svc = rt->system.services; svc != NULL; svc = next) {
+        next = svc->next;
+        if (svc->pid > 0) {
+            svc->halted = true;
+        }
+        else {
+            struct event_arg a;
+
+            memset(&a, 0, sizeof(a));
+            a.now_ms = now_ms;
+            (void)runtime_apply(rt, svc, EV_SHUTDOWN, &a);
+        }
+    }
 }
 
 static void handle_signals(struct runtime *rt, uint64_t now_ms)
@@ -475,12 +628,10 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
             return;
         }
         if (sig == SIGTERM || sig == SIGINT) {
-            if (!rt->shutting_down) {
-                rt->shutting_down = true;
+            if (shutdown_begin(rt, SHUTDOWN_JOBS_ONLY, now_ms) == 0) {
                 log_message(&rt->log, LOG_NOTE, "signal %d: stopping jobs", sig);
-                stop_all(rt, now_ms);
-                watch_stop(rt);
-                sockets_stop(rt);
+                /* Nobody waits for an answer, so nothing more is begun in this turn. */
+                shutdown_turn(rt, now_ms);
             }
         }
         else if (sig == SIGCHLD) {
@@ -493,13 +644,6 @@ static void handle_signals(struct runtime *rt, uint64_t now_ms)
             log_message(&rt->log, LOG_NOTE, "signal %d ignored", sig);
         }
     }
-}
-
-/* Whether a job of any domain has a process or waits for one, or a file is written. */
-static bool any_active(const struct runtime *rt)
-{
-    return rt->services_by_pid.count != 0 || rt->deferred.first != NULL ||
-           rt->deferred_users.first != NULL || store_busy(rt);
 }
 
 static void control_request(void *handler, const struct control_request *request)
@@ -597,11 +741,13 @@ void runtime_free(struct runtime *rt)
         demand_unload(rt, s);
         sockets_close(rt, s);
         activity_service_gone(rt, s);
+        coalition_end(rt, s, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     }
     demand_free(rt);
     sockets_free(rt);
     watch_free(rt);
     activity_free(rt);
+    coalition_free(rt);
     manage_free(rt);
     store_free(rt);
     map_free(&rt->clients, &rt->mem);
@@ -838,7 +984,15 @@ static bool process_demand(struct runtime *rt, uint64_t now_ms)
     unsigned n;
 
     if (rt->shutting_down) {
-        return false;
+        for (n = 0; p->next_helper_ready != NULL && n < HELPER_TURN_BUDGET; n++) {
+            int channel = -1;
+
+            if (p->next_helper_ready(p->ctx, &channel) <= 0) {
+                return false;
+            }
+            (void)shutdown_helper_ready(rt, channel, now_ms);
+        }
+        return n == HELPER_TURN_BUDGET;
     }
     if (p->clock_changed != NULL && p->clock_changed(p->ctx)) {
         if (p->clock_continuous_ms != NULL) {
@@ -886,6 +1040,12 @@ static bool process_demand(struct runtime *rt, uint64_t now_ms)
     return demand_turn(rt, now_ms) || more;
 }
 
+/* Nothing is left to do: the kernel ends the machine, or refused to. */
+static bool runtime_over(const struct runtime *rt)
+{
+    return rt->shutdown.state == SHUTDOWN_STAYED;
+}
+
 void runtime_turn(struct runtime *rt, int timeout_ms)
 {
     const struct platform *p = rt->platform;
@@ -905,9 +1065,10 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     retry_deferred(rt, now_ms);
     more = process_bootstrap_events(rt, now_ms);
     store_turn(rt);
+    shutdown_turn(rt, now_ms);
 
     deadline = rt->timers.first != NULL ? rt->timers.first->deadline_ms : 0;
-    if (rt->shutting_down && !any_active(rt)) {
+    if (runtime_over(rt)) {
         rt->loop_turns++;
         return;
     }
@@ -951,13 +1112,14 @@ void runtime_turn(struct runtime *rt, int timeout_ms)
     }
     process_timers(rt, now_ms);
     retry_deferred(rt, now_ms);
+    shutdown_turn(rt, now_ms);
     rt->loop_turns++;
 }
 
 void runtime_run(struct runtime *rt, unsigned long max_turns)
 {
     while (max_turns == 0 || rt->loop_turns < max_turns) {
-        if (rt->shutting_down && !any_active(rt)) {
+        if (runtime_over(rt)) {
             break;
         }
         runtime_turn(rt, -1);

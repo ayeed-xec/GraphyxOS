@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -478,6 +479,113 @@ static void test_bundle_no_memory(void)
     CHECK_INT(f.live, 0);
 }
 
+/* Each has a frame of its own that says yes, once. */
+static void test_flags(void)
+{
+    enum { FIRST = 21, COUNT = 2, UNKNOWN = 24 };
+    static const size_t offsets[COUNT] = {
+        offsetof(struct jobwire_spec, low_priority_io),
+        offsetof(struct jobwire_spec, low_priority_background_io),
+    };
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t size;
+
+    for (unsigned set = 0; set < 1u << COUNT; set++) {
+        for (int bundle = 0; bundle < 2; bundle++) {
+            if (bundle != 0) {
+                make_bundle_spec(&spec);
+            }
+            else {
+                make_spec(&spec);
+            }
+            for (int i = 0; i < COUNT; i++) {
+                *((bool *)((char *)&spec + offsets[i])) = (set >> i & 1) != 0;
+            }
+            CHECK_INT(recode(&spec, &out), 0);
+            for (int i = 0; i < COUNT; i++) {
+                CHECK_INT(*((bool *)((char *)&out + offsets[i])), set >> i & 1);
+            }
+            jobwire_spec_free(&test_mem, &out);
+        }
+    }
+
+    make_spec(&spec);
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes == NULL) {
+        return;
+    }
+    for (unsigned char tag = FIRST; tag < FIRST + COUNT; tag++) {
+        CHECK(find_frame(bytes, length, tag, &size) == length);
+        CHECK_INT(decode_with(bytes, length, tag, "\1", 1), 0);
+        CHECK_INT(decode_with(bytes, length, tag, "\0", 1), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "\2", 1), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "", 0), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "\1\1", 2), EPROTO);
+    }
+    CHECK_INT(decode_with(bytes, length, UNKNOWN, "\1", 1), EPROTO);
+    free(bytes);
+    bytes = NULL;
+    spec.low_priority_io = true;
+    spec.low_priority_background_io = true;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    for (unsigned char tag = FIRST; bytes != NULL && tag < FIRST + COUNT; tag++) {
+        CHECK_INT(decode_with(bytes, length, tag, "\1", 1), EPROTO);
+    }
+    free(bytes);
+}
+
+/* What the kernel and libxpc are told: both numbers, or no frame. */
+static void test_transactions(void)
+{
+    enum { TAG = 23 };
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t size;
+
+    for (int bundle = 0; bundle < 2; bundle++) {
+        if (bundle != 0) {
+            make_bundle_spec(&spec);
+        }
+        else {
+            make_spec(&spec);
+        }
+        spec.track_flags = 0x80000003u;
+        spec.idle_s = UINT32_MAX;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK_INT(out.track_flags, 0x80000003u);
+        CHECK_INT(out.idle_s, UINT32_MAX);
+        jobwire_spec_free(&test_mem, &out);
+        /* Without transactions nobody can say when it is idle. */
+        spec.track_flags = 0;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK(out.track_flags == 0 && out.idle_s == 0);
+        jobwire_spec_free(&test_mem, &out);
+    }
+
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes == NULL) {
+        return;
+    }
+    CHECK(find_frame(bytes, length, TAG, &size) == length);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), 0);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\0\0\0\0\0", 8), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0", 7), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0\0", 9), EPROTO);
+    free(bytes);
+    bytes = NULL;
+    spec.track_flags = 1;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes != NULL) {
+        CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), EPROTO);
+    }
+    free(bytes);
+}
+
 static void test_failure_record(void)
 {
     static const char *const bad[] = {
@@ -532,6 +640,7 @@ static void test_failure_record(void)
     CHECK(jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, NULL, rec, 4) < 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_ROOT), "root") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_EXEC), "exec") == 0);
+    CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_IO), "io") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_STDERR), "stderr") == 0);
 }
 
@@ -620,6 +729,11 @@ static void test_fuzz(void)
     struct jobwire_spec spec;
 
     make_spec(&spec);
+    fuzz_request(&spec);
+    spec.low_priority_io = true;
+    spec.low_priority_background_io = true;
+    spec.track_flags = 3;
+    spec.idle_s = 60;
     fuzz_request(&spec);
     make_bundle_spec(&spec);
     fuzz_request(&spec);
@@ -939,6 +1053,8 @@ void run_jobwire_tests(void)
     test_bundle_encode_rejections();
     test_bundle_decode_rejections();
     test_bundle_no_memory();
+    test_flags();
+    test_transactions();
     test_failure_record();
     test_write_deadline();
     test_pipe();

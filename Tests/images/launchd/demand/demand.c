@@ -775,5 +775,7 @@ int main(int argc, char **argv)
     mark_done("demand-keep-alive");
     test_crowd();
     mark_done("demand");
+    check(launchctl("kickstart system/org.graphyx.leave") == 0,
+          "cannot start the next test: %.300s", printed);
     return 0;
 }

@@ -42,7 +42,7 @@
 #
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
 #                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
-#                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
+#                   [--timeout SECONDS] [--until TEXT [--restarts N]] [--ovmf-dir DIR]
 #                   [--disk IMAGE]...
 #
 # Everything is written into NEWDIR, which must not exist: the boot image,
@@ -72,6 +72,7 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
+RESTARTS=0
 OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 
 usage() {
@@ -79,7 +80,7 @@ usage() {
 	echo "                  [--loader BOOTX64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
-	echo "                  [--until TEXT] [--ovmf-dir DIR]" >&2
+	echo "                  [--until TEXT [--restarts N]] [--ovmf-dir DIR]" >&2
 	exit 2
 }
 
@@ -99,6 +100,7 @@ while [[ $# -gt 0 ]]; do
 	--smp) SMP="$2" ;;
 	--timeout) TIMEOUT="$2" ;;
 	--until) UNTIL="$2" ;;
+	--restarts) RESTARTS="$2" ;;
 	--ovmf-dir) OVMF_DIR="$2" ;;
 	*)
 		echo "run-xnu.sh: unknown option $1" >&2
@@ -215,6 +217,10 @@ echo "run-xnu.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
+# Without --restarts a machine that restarts stands still, so that a loop is not missed.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 ]] || reboot_opt=()
+
 # A QEMU that is run from the tree it was built in looks for its ROMs (the
 # efi-virtio.rom of a virtio-net device, for one) where it would be installed, and
 # finds none. QEMU_DATA_DIR names the folder that holds them, as its -L does.
@@ -235,7 +241,7 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-vga none \
 	-serial "file:$LOG" \
 	-monitor none \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
 	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
@@ -245,11 +251,13 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	"${nic_opt[@]}" &
 QEMU=$!
 
-# The text is there, and its line has come to its end: the kernel writes a line in pieces, and
-# whoever reads the log wants all of it.
+# The text is there, once for each start of the machine (--restarts), and the line of the last
+# one has come to its end: the kernel writes a line in pieces, and whoever reads the log wants
+# all of it.
 seen() {
 	local at
-	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	at=$(grep -a -b -o -F -- "$UNTIL" "$LOG" | tail -n "+$((RESTARTS + 1))" | head -n 1) || true
+	[[ -n "$at" ]] || return 1
 	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
 }
 
@@ -268,7 +276,7 @@ if [[ -n "$UNTIL" ]]; then
 fi
 STATUS=0
 wait "$QEMU" || STATUS=$?
-if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+if [[ -n "$UNTIL" && "$found" == 0 ]] && seen; then
 	found=1
 fi
 

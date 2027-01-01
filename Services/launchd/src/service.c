@@ -154,11 +154,14 @@ static const struct key_phase known_keys[] = {
     {"StartOnMount", 1},
     {"StartInterval", 1},
     {"StartCalendarInterval", 1},
-    /* Not supported, which demand.c says in the log. */
+    {"EnableTransactions", 1},
     {"EnablePressuredExit", 1},
+    {"TimeOut", 1},
+    {"LowPriorityIO", 1},
+    {"LowPriorityBackgroundIO", 1},
+    /* Not supported, which demand.c says in the log. */
     {"LaunchEvents", 1},
     {"inetdCompatibility", 1},
-    {"LowPriorityIO", 5},
 };
 
 static bool plist_path_ok(const char *s)
@@ -693,6 +696,9 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
         oom = true;
     }
     mach_services_key(log, &mem, plist, def, &oom);
+    transaction_parse(log, def->label, plist, &def->transactions);
+    (void)bool_key(log, plist, "LowPriorityIO", &def->low_priority_io);
+    (void)bool_key(log, plist, "LowPriorityBackgroundIO", &def->low_priority_background_io);
 
     /* Keys known to the specification but not handled in this phase. */
     for (i = 0; i < sizeof(known_keys) / sizeof(known_keys[0]); i++) {
@@ -874,6 +880,7 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
     count_start(svc, now_ms);
     svc->pid = pid;
     svc->pgid = pid;
+    svc->group_ended = false;
     svc->starts++;
     svc->set_up = false;
     svc->started = true;
@@ -1006,11 +1013,42 @@ static uint32_t handle_spawn_fail(struct service *svc, const struct event_arg *a
     return settle_idle(svc);
 }
 
-/* "a signal which is typically associated with a crash", launchd.plist(5); pending-probe R103 */
-static bool is_crash(int signal)
+/*
+ * For KeepAlive. A job that says when it is busy ends well by SIGKILL when it was not: launchd
+ * asked for that, or the kernel did it for want of memory. Else the job would come back at once
+ * and take the memory again.
+ */
+static bool is_success(const struct service *svc, const struct exit_record *record)
 {
-    return signal == SIGILL || signal == SIGTRAP || signal == SIGABRT || signal == SIGFPE ||
-           signal == SIGBUS || signal == SIGSEGV || signal == SIGSYS;
+    if (record->signal == SIGKILL && svc->def.transactions.enabled) {
+        return (record->by_launchd && !record->timed_out) ||
+               (record->reason.space == EXIT_SPACE_JETSAM &&
+                record->reason.code == EXIT_JETSAM_IDLE);
+    }
+    return record->signal == 0 && record->status == 0;
+}
+
+static void keep_exit(struct service *svc, const struct event_arg *arg)
+{
+    struct exit_record record;
+
+    memset(&record, 0, sizeof(record));
+    record.pid = svc->pid;
+    record.status = arg->signal != 0 ? -1 : arg->status;
+    record.signal = arg->signal;
+    record.reason = arg->exit;
+    record.ran_ms = arg->now_ms - svc->run_started_ms;
+    record.at_ms = arg->now_ms;
+    record.by_launchd = svc->stop_requested || svc->remove_requested || svc->killed_by_us;
+    record.timed_out = svc->killed_by_us;
+    exits_add(&svc->exits, &record);
+    svc->keep_alive_demand =
+        (svc->def.keep_alive_after_exit &&
+         is_success(svc, &record) == svc->def.keep_alive_after_success) ||
+        (svc->def.keep_alive_crash_set && exits_is_crash(&record) == svc->def.keep_alive_crash);
+    if (exits_is_crash(&record) && svc->crashes < UINT32_MAX) {
+        svc->crashes++;
+    }
 }
 
 static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, struct log *log)
@@ -1035,12 +1073,7 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->last_exit_ms = arg->now_ms;
     svc->last_status = arg->status;
     svc->last_signal = arg->signal;
-    if (!svc->stop_requested && !svc->killed_by_us && !svc->remove_requested &&
-        (arg->signal != 0 || arg->status != 0)) {
-        if (svc->crashes < UINT32_MAX) {
-            svc->crashes++;
-        }
-    }
+    keep_exit(svc, arg);
     if (svc->pgid > 0 && !svc->def.abandon_process_group) {
         svc->dead_pgid = svc->pgid;
         actions |= ACT_KILL_GROUP;
@@ -1048,11 +1081,6 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pid = 0;
     svc->pgid = 0;
     svc->ignore_logged = false;
-    svc->keep_alive_demand =
-        (svc->def.keep_alive_after_exit &&
-         (arg->signal == 0 && arg->status == 0) == svc->def.keep_alive_after_success) ||
-        (svc->def.keep_alive_crash_set &&
-         (is_crash(arg->signal) && !svc->killed_by_us) == svc->def.keep_alive_crash);
 
     if (svc->remove_requested) {
         svc->state = STATE_REMOVED;

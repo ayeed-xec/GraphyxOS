@@ -356,6 +356,7 @@ commit     = "15832a892bdd86cf3e3f2fde9265142f714437c8"
 tree       = "9dee6df4219925ab4089d0a1842c3b99c6a5eec7"
 license    = "APSL-2.0"
 provenance = "Manifests/system_cmds/PROVENANCE"
+patches    = "Manifests/system_cmds/patches"
 prune      = ["gcore/gcore-internal.1"]
 
 [[vendor]]

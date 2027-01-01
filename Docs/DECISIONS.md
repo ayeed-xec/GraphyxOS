@@ -10562,6 +10562,36 @@ never sends to a port that a client chose, so one that does not read holds up no
 **Accepted.** Sockets of all jobs stay open in launchd, more than its soft limit of 256. The limits
 from before are what `launchctl limit` shows and what every job gets.
 
+### ADR-430 — Shutdown is a state machine with one deadline for the whole and one for each state
+
+**Accepted.** `shutdown.c` asks all jobs of the users to end, then those of the system, then what is left,
+and goes on at each deadline whatever is still there (Docs/spec/launchd.md, "Shutdown"). A shutdown that
+waits for one process or disk without a limit never ends, and the user takes the power away.
+
+*Alternatives.* One service after the other needs an order that property lists do not have, and the
+time-outs add up. Leaving it all to `reboot(2)` gives every process 3 seconds and knows no `ExitTimeOut`.
+
+### ADR-431 — A program unmounts the disks, and the kernel is told when they hang
+
+**Accepted.** `unmount(2)` and `sync(2)` can wait for ever, and process 1 must not. `launchd_unmount` has
+20 s. After that `reboot(2)` is called without writing, because it would wait for the same disk. Volumes on
+the disk of `/` are made read-only and not forced away: process 1 may have files there mapped.
+
+### ADR-432 — The kernel keeps which jobs are busy
+
+**Accepted.** xnu tracks for each process whether it is busy and has `proc_terminate`, which looks and sends
+the signal in one step. A count in launchd would need a message for each change and would be late:
+a job could be killed right after it had said that it was busy. The tracking does not outlive an exec, so
+`libxpc` turns it on in its initialiser, before any code of the program runs.
+
+*Alternative.* The program can start stopped until launchd has turned the tracking on. That costs each
+start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
+
+### ADR-433 — Each run of a job has a resource coalition, and its exit is read before it is reaped
+
+**Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
+uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.
+
 ### ADR-870 — CI tests a commit once
 
 **Accepted.** A commit is tested by the run of its push. The workflows keep both triggers, `push`

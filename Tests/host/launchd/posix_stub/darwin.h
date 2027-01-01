@@ -79,6 +79,15 @@ int posix_spawnattr_setspecialport_np(posix_spawnattr_t *attr, mach_port_name_t 
 #define COALITION_TASKROLE_NONE (-1)
 #define COALITION_CREATE_FLAGS_SET_TYPE(flags, type) ((flags) |= (uint32_t)(type) << 4)
 int coalition_create(uint64_t *id, uint32_t flags);
+int coalition_terminate(uint64_t id, uint32_t flags);
+int coalition_reap(uint64_t id, uint32_t flags);
+
+/* sys/reboot.h: the test must never reach the host's own. */
+#define RB_AUTOBOOT 0
+#define RB_NOSYNC 0x04
+#define RB_HALT 0x08
+#define RB_QUICK 0x400
+int reboot(int how);
 
 /* sys/sysctl.h and libproc.h: only the clients of XPC services need these. */
 #define CTL_KERN 1
@@ -107,5 +116,25 @@ struct proc_uniqidentifierinfo {
 int sysctl(int *name, unsigned count, void *old, size_t *old_length, void *new, size_t new_length);
 int sysctlbyname(const char *name, void *old, size_t *old_length, void *new, size_t new_length);
 int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size);
+
+/* libproc.h: what the shutdown asks about processes. */
+#define PROC_PIDT_SHORTBSDINFO 13
+#define PROC_ALL_PIDS 1
+
+struct proc_bsdshortinfo {
+    uint32_t pbsi_pid;
+};
+
+#define PROC_PIDEXITREASONBASICINFO 25
+
+struct proc_exitreasonbasicinfo {
+    uint32_t beri_namespace;
+    uint64_t beri_code;
+};
+
+int proc_terminate(pid_t pid, int *sig);
+int proc_get_dirty(pid_t pid, uint32_t *flags);
+int proc_name(int pid, void *buffer, uint32_t size);
+int proc_listpids(uint32_t type, uint32_t info, void *buffer, int size);
 
 #endif

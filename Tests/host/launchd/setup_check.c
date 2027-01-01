@@ -21,6 +21,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 const struct platform *posix_platform(void);
@@ -493,6 +494,55 @@ static void test_console_full(void)
     CHECK_INT(last, 20000); /* and with room it goes out at once */
 }
 
+/*
+ * Before the machine ends, what launchd said goes out when the console takes it, and a
+ * console that takes nothing holds the end up for a short time only.
+ */
+static void test_console_at_the_end(void)
+{
+    unsigned long long said = 0;
+    struct timespec before;
+    struct timespec after;
+    long long last = -1;
+    unsigned lines = 0;
+
+    for (unsigned i = 0; i < 20000; i++) {
+        char line[32];
+        int n = snprintf(line, sizeof(line), "line %08u of the test", i);
+
+        platform->log_write(platform->ctx, LOG_INFO, line, (size_t)n);
+    }
+    /* Room again, and no turn of the loop before the end. */
+    while (read_console(&lines, &said, &last)) {
+    }
+    CHECK_INT(platform->machine_end(platform->ctx, false, false), ENOTSUP);
+    while (read_console(&lines, &said, &last)) {
+    }
+    CHECK(lines > 4000); /* what the store had kept, too */
+    /* The kernel was not ready, and launchd asks again: now the count has room as well. */
+    CHECK_INT(platform->machine_end(platform->ctx, false, false), ENOTSUP);
+    while (read_console(&lines, &said, &last)) {
+    }
+    CHECK(said > 0);
+    CHECK_INT(lines + said, 20000);
+    /* No room: the end comes all the same. */
+    for (unsigned i = 0; i < 20000; i++) {
+        char line[32];
+        int n = snprintf(line, sizeof(line), "line %08u of the test", 20000 + i);
+
+        platform->log_write(platform->ctx, LOG_INFO, line, (size_t)n);
+    }
+    (void)clock_gettime(CLOCK_MONOTONIC, &before);
+    CHECK_INT(platform->machine_end(platform->ctx, false, false), ENOTSUP);
+    (void)clock_gettime(CLOCK_MONOTONIC, &after);
+    CHECK(after.tv_sec - before.tv_sec <= 2);
+    while (read_console(&lines, &said, &last)) {
+        uint32_t woken;
+
+        platform->wait_events(platform->ctx, 0, 0, &woken);
+    }
+}
+
 int main(int argc, char **argv)
 {
     int out = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 100);
@@ -513,6 +563,7 @@ int main(int argc, char **argv)
         return 2;
     }
     test_console_full();
+    test_console_at_the_end();
     test_runs();
     test_killed();
     test_record();

@@ -171,7 +171,7 @@ static struct domain *find_scope(const struct runtime *rt, uint64_t scope)
     return MAP_ENTRY(map_first(&rt->domains_by_scope, scope), struct domain, by_scope);
 }
 
-struct domain *manage_find_domain(struct runtime *rt, const struct target *target)
+static struct domain *find_any_domain(struct runtime *rt, const struct target *target)
 {
     struct domain *domain = NULL;
 
@@ -187,12 +187,26 @@ struct domain *manage_find_domain(struct runtime *rt, const struct target *targe
             MAP_ENTRY(map_first(&rt->clients, (uint64_t)target->pid), struct domain, by_client);
         break;
     }
+    return domain;
+}
+
+struct domain *manage_find_domain(struct runtime *rt, const struct target *target)
+{
+    struct domain *domain = find_any_domain(rt, target);
+
     return domain != NULL && !domain->ended ? domain : NULL;
 }
 
 struct service *manage_find_service(struct runtime *rt, const struct target *target)
 {
     struct domain *domain = manage_find_domain(rt, target);
+
+    return domain != NULL ? domain_find(domain, target->label) : NULL;
+}
+
+struct service *manage_find_leaving(struct runtime *rt, const struct target *target)
+{
+    struct domain *domain = find_any_domain(rt, target);
 
     return domain != NULL ? domain_find(domain, target->label) : NULL;
 }
