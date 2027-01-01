@@ -952,6 +952,7 @@ static int posix_spawn_job(void *ctx, const struct spawn_request *req, pid_t *pi
         spec.limits[i].soft = req->limits[i].soft;
         spec.limits[i].have_hard = req->limits[i].have_hard;
         spec.limits[i].hard = req->limits[i].hard;
+        spec.limits[i].hard_lowers = req->limits[i].have_hard && req->limits[i].hard_lowers;
     }
     if (descriptors_raised && !req->limits[LIMIT_NOFILE].have_soft) {
         const struct jobwire_limit *hard = &spec.limits[LIMIT_NOFILE];

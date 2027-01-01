@@ -44,6 +44,8 @@ int xpcproxy_main(int argc, char **argv);
 #define ROOT_PROCESSES 4000 /* kern.maxproc */
 #define USER_PROCESSES 2666 /* kern.maxprocperuid */
 
+static rlim_t start_hard = ROOT_PROCESSES; /* the hard limit of processes launchd has */
+
 /* Shared with the process that runs xpcproxy. */
 /* Moments at which another process can act. */
 enum { AFTER_PROGRAM_PATH, AFTER_CHECKS, SWAPS };
@@ -304,8 +306,9 @@ static void run(const struct jobwire_spec *request, struct result *result)
     }
     model->leaked = -1;
     model->login[0] = '\0';
-    model->processes.rlim_cur = USER_PROCESSES; /* what launchd starts with */
-    model->processes.rlim_max = ROOT_PROCESSES;
+    /* What launchd starts with. */
+    model->processes.rlim_cur = start_hard < USER_PROCESSES ? start_hard : USER_PROCESSES;
+    model->processes.rlim_max = start_hard;
     CHECK_INT(jobwire_encode(&wire_mem, &spec, &bytes, &length), 0);
     CHECK_INT(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, sv), 0);
     fflush(stdout);
@@ -976,6 +979,7 @@ static void test_user_jobs(void)
 
 static void set_processes(struct jobwire_spec *spec, int64_t soft, int64_t hard)
 {
+    spec->limits[JOBWIRE_LIMIT_NPROC].hard_lowers = false;
     struct jobwire_limit *limit = &spec->limits[JOBWIRE_LIMIT_NPROC];
 
     limit->have_soft = soft != 0;
@@ -984,7 +988,10 @@ static void set_processes(struct jobwire_spec *spec, int64_t soft, int64_t hard)
     limit->hard = hard;
 }
 
-/* The hard limit is what root says, and the user may have written the soft one. */
+/*
+ * The hard limit is what root says, and the user may have written the soft one. A hard limit
+ * that the user wrote lowers what the job starts with and never raises it.
+ */
 static void test_limits(void)
 {
     static const char *const envp[] = {NULL};
@@ -1029,6 +1036,35 @@ static void test_limits(void)
     run(&spec, &result);
     RUNS(&result);
     CHECK_INT(model->processes.rlim_max, ROOT_PROCESSES - 50);
+    start_hard = 1000;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, ROOT_PROCESSES - 50);
+    /* The same number from the user's own property list: no process of theirs could set it. */
+    spec.limits[JOBWIRE_LIMIT_NPROC].hard_lowers = true;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, 1000);
+    CHECK_INT(model->processes.rlim_cur, 1000);
+    set_processes(&spec, 0, 1000);
+    spec.limits[JOBWIRE_LIMIT_NPROC].hard_lowers = true;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, 1000);
+    set_processes(&spec, 0, 400);
+    spec.limits[JOBWIRE_LIMIT_NPROC].hard_lowers = true;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, 400);
+    CHECK_INT(model->processes.rlim_cur, 400);
+    /* The soft limit comes down with a hard one that was held. */
+    set_processes(&spec, 2000, 3000);
+    spec.limits[JOBWIRE_LIMIT_NPROC].hard_lowers = true;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->processes.rlim_max, 1000);
+    CHECK_INT(model->processes.rlim_cur, 1000);
+    start_hard = ROOT_PROCESSES;
 
     /* Root wrote the property list of a job of the system, whatever its user. */
     spec.for_user = false;

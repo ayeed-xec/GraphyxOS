@@ -62,6 +62,7 @@ static void make_spec(struct jobwire_spec *spec)
     spec->limits[JOBWIRE_LIMIT_NOFILE].soft = 256;
     spec->limits[JOBWIRE_LIMIT_CORE].have_hard = true;
     spec->limits[JOBWIRE_LIMIT_CORE].hard = 0;
+    spec->limits[JOBWIRE_LIMIT_CORE].hard_lowers = true;
     spec->limits[JOBWIRE_LIMIT_STACK].have_soft = true;
     spec->limits[JOBWIRE_LIMIT_STACK].soft = 8 * 1024 * 1024;
     spec->limits[JOBWIRE_LIMIT_STACK].have_hard = true;
@@ -108,6 +109,9 @@ static void test_roundtrip(void)
           !out.limits[JOBWIRE_LIMIT_NOFILE].have_hard);
     CHECK(!out.limits[JOBWIRE_LIMIT_CORE].have_soft && out.limits[JOBWIRE_LIMIT_CORE].have_hard &&
           out.limits[JOBWIRE_LIMIT_CORE].hard == 0);
+    CHECK(out.limits[JOBWIRE_LIMIT_CORE].hard_lowers &&
+          !out.limits[JOBWIRE_LIMIT_STACK].hard_lowers &&
+          !out.limits[JOBWIRE_LIMIT_NOFILE].hard_lowers);
     CHECK(out.limits[JOBWIRE_LIMIT_STACK].have_soft &&
           out.limits[JOBWIRE_LIMIT_STACK].soft == 8 * 1024 * 1024 &&
           out.limits[JOBWIRE_LIMIT_STACK].have_hard &&

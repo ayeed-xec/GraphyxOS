@@ -190,7 +190,7 @@ magic `JOB1`, then frames of `{u8 tag, u32 LE length, payload}`, ending with a
 zero tag and length. Tags in order: program, one frame per argv (at most 256),
 one per env (at most 512), root directory, working directory, umask, uid,
 gid, init-groups, user name, stdin, stdout, stderr, one 19-byte limit frame
-per key (key, soft/hard flags, two `i64`), nice, group list (16), and for an XPC
+per key (key, flags for soft, hard and "the hard one only lowers", two `i64`), nice, group list (16), and for an XPC
 service the bundle's path (17), its name (18) and the client's audit token (19), which
 need uid, gid and groups and exclude a program and arguments. Strings are at most 64 KiB and
 the whole request at most 1 MiB; decode rejects anything else and leaves no
@@ -818,6 +818,12 @@ is then above the hard one, it is lowered to it, as `setrlimit(2)` would refuse 
 
 A user's job with a soft limit of processes never gets more than `kern.maxprocperuid`, wherever the
 number comes from. To give users more, raise that value.
+
+A job of a user's domain has a property list that the user wrote, and `xpcproxy` sets hard limits
+as root. So a hard limit from such a property list only lowers: it is held to what root set with
+`launchctl limit`, and where root set nothing, to the hard limit the job inherits from launchd. The
+job gets no hard limit that a process of that user could not have set for itself. Its soft limit
+comes down with it.
 
 ### What one user can take (ADR-417)
 

@@ -161,6 +161,9 @@ static void apply_hard_limits(int fd, const struct jobwire_spec *spec)
             continue;
         }
         resource = current_limit(fd, i, &limit);
+        if (spec->limits[i].hard_lowers && limit_value(spec->limits[i].hard) >= limit.rlim_max) {
+            continue;
+        }
         limit.rlim_max = limit_value(spec->limits[i].hard);
         if (limit.rlim_cur > limit.rlim_max) {
             limit.rlim_cur = limit.rlim_max;
@@ -184,6 +187,10 @@ static void apply_soft_limits(int fd, const struct jobwire_spec *spec)
         }
         resource = current_limit(fd, i, &limit);
         limit.rlim_cur = limit_value(spec->limits[i].soft);
+        if (spec->limits[i].hard_lowers && limit.rlim_cur > limit.rlim_max) {
+            /* launchd fitted the pair to the hard limit that was asked for, not to this one. */
+            limit.rlim_cur = limit.rlim_max;
+        }
         if (setrlimit(resource, &limit) != 0) {
             report_failure(fd, JOBWIRE_STEP_LIMITS, errno);
         }
@@ -722,10 +729,11 @@ int main(int argc, char **argv)
     }
     if (spec.for_user) {
         /*
-         * The hard limits are launchd's own, and only root can raise one. The user may have
-         * written the soft ones: the kernel gives them no more than it gives the user, which
-         * is less than root for NumberOfProcesses. After this nothing that the user named is
-         * opened or entered with the rights of root.
+         * Only root can raise a hard limit, so the hard limits are set here. One that the
+         * user wrote is marked and only lowers: the job gets no hard limit that a process of
+         * the user could not have set. The soft ones are the user's too: the kernel gives
+         * them no more than it gives the user, which is less than root for NumberOfProcesses.
+         * After this nothing that the user named is opened or entered with the rights of root.
          */
         apply_hard_limits(JOBWIRE_FD, &spec);
         spec.envp = become_user(JOBWIRE_FD, &spec);

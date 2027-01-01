@@ -87,7 +87,7 @@ struct domain *manage_domain_of_request(struct runtime *rt, const struct endpoin
 /* The callbacks of endpoint.h that are about user and gui domains. */
 void manage_set_callbacks(struct endpoint_clients *clients);
 /* Fills in what is not set. */
-void manage_job_limits(const struct runtime *rt, struct limit limits[LIMIT_COUNT]);
+void manage_job_limits(const struct runtime *rt, struct limit limits[LIMIT_COUNT], bool for_user);
 void manage_apply_override(struct runtime *rt, struct service *service);
 void manage_saved_set_loaded(struct runtime *rt, struct saved_set *set);
 /* After each event of a service: with its error, and pid and starts from before it. */
