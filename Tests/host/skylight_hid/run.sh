@@ -3,8 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Host suite for ws_hid.c, which is boot keyboard and boot mouse reports and
-# repeat timing, and for ws_hid_events.c, which is the kernel's event queue and
-# its events: with address and undefined sanitizers, clang and gcc-14 -Werror,
+# repeat timing, for ws_hid_events.c, which is the kernel's event queue and its
+# events, and for ws_hid_merge.c, which makes one order of all devices: with address and undefined sanitizers, clang and gcc-14 -Werror,
 # and the report fuzzer.
 set -euo pipefail
 
@@ -13,6 +13,7 @@ root="$(cd "$here/../../.." && pwd)"
 inc=(-I "$root/PrivateFrameworks/SkyLight/src/server" -I "$here")
 src="$root/PrivateFrameworks/SkyLight/src/server/ws_hid.c"
 events="$root/PrivateFrameworks/SkyLight/src/server/ws_hid_events.c"
+merge="$root/PrivateFrameworks/SkyLight/src/server/ws_hid_merge.c"
 out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 
@@ -32,9 +33,9 @@ fi
 if ! command -v gcc-14 >/dev/null 2>&1; then
     echo "skylight_hid: PARTIAL SKIP gcc-14: not installed"
 fi
-clang "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check" "$here/check.c" "$here/events.c" "$src" "$events" -lm
+clang "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check" "$here/check.c" "$here/events.c" "$here/merge.c" "$src" "$events" "$merge" -lm
 "$out/check"
 if command -v gcc-14 >/dev/null 2>&1; then
-    gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check-gcc" "$here/check.c" "$here/events.c" "$src" "$events" -lm
+    gcc-14 "${warn[@]}" "${san[@]}" "${inc[@]}" -o "$out/check-gcc" "$here/check.c" "$here/events.c" "$here/merge.c" "$src" "$events" "$merge" -lm
     "$out/check-gcc"
 fi

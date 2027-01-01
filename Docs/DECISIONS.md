@@ -10498,6 +10498,25 @@ with two keyboards that hold the same letter would tell.
 *Alternatives.* One state for each device that programs see: an event has no place for the device, so
 the releases could not be told apart.
 
+### ADR-664 — Window server: inputs go by their time, and a full queue is made good
+
+**Accepted.** Each device has its own queue in the kernel. The window server always takes the oldest
+event of all queues, so the order between two devices is the order in which things happened, and not
+that in which the queues are read. An input keeps the kernel's time, but never one before the input
+that came before it or after now. One that the server has no memory for is given again, and nothing
+passes it.
+
+The kernel drops an event that finds no room, and says nothing. A queue that was more than half full
+when it was read may have lost some. When it is empty the kernel is asked what each key does that the
+device held, and each modifier; a key that it does not tell of is let go. Mouse buttons are left alone,
+for each pointer event names all that are down.
+
+*Limits.* The press of a key that is no modifier, and was lost, is not found. Absolute places, which
+tablets and touch screens send, are dropped and counted.
+
+*Alternatives.* Letting go of everything after a loss would end a held key or a drag whenever the server
+was late, also when nothing was lost.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one

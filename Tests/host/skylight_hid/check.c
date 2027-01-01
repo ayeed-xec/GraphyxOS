@@ -937,6 +937,7 @@ static void test_mouse_of_two(void)
 }
 
 int events_check(unsigned long *all); // events.c
+int merge_check(unsigned long *all);  // merge.c
 
 int main(void)
 {
@@ -956,6 +957,7 @@ int main(void)
     test_keys_of_two();
     test_mouse_of_two();
     failed += (unsigned long)events_check(&checks);
+    failed += (unsigned long)merge_check(&checks);
 
     printf("skylight_hid: %lu checks, %lu failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
