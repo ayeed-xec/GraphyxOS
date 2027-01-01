@@ -363,6 +363,103 @@ static void dash(void)
     cg_canvas_free(&c);
 }
 
+// Where a flat line turns into a steep one, as at 45 degrees on a circle. Each case is printed for
+// the two lines in one subpath, as two subpaths, and each alone: their sum is then known.
+static void turn(void)
+{
+    static const struct {
+        const char *name;
+        double in, out; // degrees
+    } turns[] = {{"flat40-steep50", 40, 50},     {"steep50-flat40", 50, 40},
+                 {"flat44-steep46", 44, 46},     {"flat40-diagonal45", 40, 45},
+                 {"diagonal45-steep50", 45, 50}, {"flat140-steep130", 140, 130},
+                 {"flat20-steep70", 20, 70},     {"flat30-flat40", 30, 40}};
+    static const char *const ways[] = {"one-subpath", "two-subpaths", "first", "second"};
+    static const double places[] = {0, 0.25, 0.5, 0.75};
+    struct cg_canvas c = canvas(12);
+
+    for (size_t i = 0; i < COUNT(turns); i++)
+        for (size_t k = 0; k < COUNT(places) * COUNT(places); k++) {
+            // All sixteen places for the first turn, and four on a slanted line for the others.
+            double x = 6 + places[k % 4], y = 6 + places[k / 4];
+            if (i > 0 && k % 4 != (k / 4 * 3 + 1) % 4)
+                continue;
+            for (int way = 0; way < 4; way++) {
+                double x0 = x - 3.3 * cos(turns[i].in * DEGREE);
+                double y0 = y - 3.3 * sin(turns[i].in * DEGREE);
+                double x1 = x + 3.3 * cos(turns[i].out * DEGREE);
+                double y1 = y + 3.3 * sin(turns[i].out * DEGREE);
+                cg_canvas_clear(&c);
+                CGContextBeginPath(c.context);
+                if (way != 3)
+                    line(c.context, x0, y0, x, y);
+                if (way == 0)
+                    CGContextAddLineToPoint(c.context, x1, y1);
+                else if (way != 2)
+                    line(c.context, x, y, x1, y1);
+                CGContextStrokePath(c.context);
+                print("turn", &c, "%s-at%g,%g-%s", turns[i].name, x, y, ways[way]);
+            }
+        }
+    cg_canvas_free(&c);
+}
+
+// Lines much shorter than a pixel, as a flattened circle has: one straight line, or a bend from 20
+// to 70 degrees, cut into more and more parts of the same length. The pixels differ only by what
+// each part adds.
+static void parts(void)
+{
+    static const int counts[] = {1, 2, 3, 4, 8, 16};
+    struct cg_canvas c = canvas(12);
+
+    for (int bend = 0; bend < 2; bend++)
+        for (size_t i = 0; i < COUNT(counts); i++)
+            for (int moved = 0; moved < 2; moved++) {
+                int n = counts[i];
+                double x = moved ? 2.37 : 2, y = moved ? 3.21 : 3, length = bend ? 6 : 7;
+                cg_canvas_clear(&c);
+                CGContextBeginPath(c.context);
+                CGContextMoveToPoint(c.context, x, y);
+                for (int k = 0; k < n; k++) {
+                    double degrees = bend ? 20 + 50 * (k + 0.5) / n : 30;
+                    x += length / n * cos(degrees * DEGREE);
+                    y += length / n * sin(degrees * DEGREE);
+                    CGContextAddLineToPoint(c.context, x, y);
+                }
+                CGContextStrokePath(c.context);
+                print("parts", &c, "%s-%s-in%d", bend ? "bend20-70" : "straight30",
+                      moved ? "from2.37,3.21" : "from2,3", n);
+            }
+    cg_canvas_free(&c);
+}
+
+// The eighths of a circle around 45 degrees as lines that the caller cuts, so that it is known
+// where each one ends: from 25 to 65 degrees about (1,1), in steps that end at 45 or pass it.
+static void arc(void)
+{
+    static const double radii[] = {3, 5.3, 8};
+    static const int counts[] = {2, 3, 4, 5, 8};
+    struct cg_canvas c = canvas(12);
+
+    for (size_t i = 0; i < COUNT(radii); i++)
+        for (size_t k = 0; k < COUNT(counts); k++) {
+            cg_canvas_clear(&c);
+            CGContextBeginPath(c.context);
+            for (int j = 0; j <= counts[k]; j++) {
+                double degrees = 25 + 40.0 * j / counts[k];
+                double x = 1 + radii[i] * cos(degrees * DEGREE);
+                double y = 1 + radii[i] * sin(degrees * DEGREE);
+                if (j == 0)
+                    CGContextMoveToPoint(c.context, x, y);
+                else
+                    CGContextAddLineToPoint(c.context, x, y);
+            }
+            CGContextStrokePath(c.context);
+            print("arc", &c, "r%g-deg25-65-in%d", radii[i], counts[k]);
+        }
+    cg_canvas_free(&c);
+}
+
 static void curve(void)
 {
     static const double radii[] = {0.5, 1, 2, 3, 5.3, 8};
@@ -499,6 +596,9 @@ int main(int argc, char **argv)
     cg_child("aliased", "all", aliased);
     cg_child("matrix", "all", matrix);
     cg_child("dash", "all", dash);
+    cg_child("turn", "all", turn);
+    cg_child("parts", "all", parts);
+    cg_child("arc", "all", arc);
     cg_child("curve", "all", curve);
     cusp();
     return 0;

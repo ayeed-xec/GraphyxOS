@@ -1349,8 +1349,10 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/hairline`
 - Asks: `width` (0.001 to 1.5), `slope`, `offset`, `ends`, `join`, `meet` (lines that share pixels,
-  in one subpath, two subpaths and two strokes), `aliased`, `matrix`, `dash`, `curve`; `cusp` (the
-  elements of CGPathCreateCopyByStrokingPath and the pixels, for curves that pass through a cusp).
+  in one subpath, two subpaths and two strokes), `aliased`, `matrix`, `dash`, `curve`; `turn` (a flat
+  line that meets a steep one), `parts` (one line or bend in 1 to 16 parts), `arc` (pieces of a circle
+  through 45 degrees); `cusp` (the elements of CGPathCreateCopyByStrokingPath and the pixels, for
+  curves that pass through a cusp).
 - State: open
 
 ### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
