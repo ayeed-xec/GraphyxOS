@@ -9,6 +9,7 @@
  * exactly once, nothing is read or written outside what was allocated (the
  * sanitizers watch), and nothing allocated is left after xhci_stop.
  */
+#include "devices.h"
 #include "xhci.h"
 
 #include <stdio.h>
@@ -122,6 +123,8 @@ static struct model {
     uint64_t crcr, dcbaap, erstba, erdp, command, events;
     uint32_t command_cycle, event_enqueue, event_cycle, event_size;
     bool slot[SLOTS + 1], addressed[SLOTS + 1];
+    uint32_t packet[SLOTS + 1];     /* of endpoint 0 */
+    uint32_t payload;               /* of the endpoint read last, in one interval */
     uint32_t context[SLOTS + 1][3]; /* of a slot, as the driver gave it last */
     struct {
         uint32_t state, cycle;
@@ -131,6 +134,7 @@ static struct model {
     uint32_t sequence; /* the next report's number */
     /* How it lies. */
     bool gone, hang, deaf, never_ready, never_halts, loop_capabilities, no_page, wild_links;
+    bool refuse_address;
     uint32_t stall_control; /* control transfers to stall */
     uint32_t short_by;      /* bytes a control data stage stays short */
     uint32_t short_lie;     /* what it says it stayed short by, when not 0 */
@@ -195,6 +199,7 @@ static void read_endpoint(uint32_t slot, uint32_t index, uint64_t input)
         m.ep[slot][index].dequeue = (uint64_t)words[3] << 32 | (words[2] & ~0xfu);
         m.ep[slot][index].cycle = words[2] & 1u;
         m.ep[slot][index].ready = 0;
+        m.payload = words[4] >> 16;
     }
 }
 
@@ -205,6 +210,25 @@ static void read_slot(uint32_t slot, uint64_t input)
     if (words != NULL) {
         memcpy(m.context[slot], words, sizeof(m.context[slot]));
     }
+}
+
+/* A device with a route hangs on a port of a hub that said it is one (4.5.2). */
+static bool behind_a_hub(uint32_t slot)
+{
+    uint32_t route = m.context[slot][0] & 0xfffffu, above = 0, port = route;
+    for (uint32_t shift = 0; shift < 20; shift += 4) {
+        if (route >> shift != 0) {
+            above = route & ((1u << shift) - 1);
+            port = route >> shift;
+        }
+    }
+    for (uint32_t i = 1; i <= SLOTS && route != 0; i++) {
+        if (i != slot && m.addressed[i] && (m.context[i][0] & 0xfffffu) == above &&
+            ((m.context[i][1] ^ m.context[slot][1]) & 0xff0000u) == 0) {
+            return (m.context[i][0] & XHCI_SLOT_HUB) != 0 && m.context[i][1] >> 24 >= port;
+        }
+    }
+    return route == 0;
 }
 
 static void run_commands(void)
@@ -248,6 +272,8 @@ static void run_commands(void)
         case XHCI_TRB_ADDRESS_DEVICE:
             if (known) {
                 read_slot(slot, parameter);
+                uint32_t *zero = mem(parameter + 2 * m.context_size, 8);
+                m.packet[slot] = zero != NULL ? zero[1] >> 16 : 0;
                 /* One device at a place (4.6.5). */
                 for (uint32_t i = 1; i <= SLOTS; i++) {
                     if (i != slot && m.slot[i] && m.addressed[i] &&
@@ -256,7 +282,11 @@ static void run_commands(void)
                         code = XHCI_CC_TRB;
                     }
                 }
+                if (m.refuse_address) {
+                    code = XHCI_CC_TRANSACTION;
+                }
                 m.addressed[slot] = code == XHCI_CC_SUCCESS;
+                CHECK(behind_a_hub(slot));
                 read_endpoint(slot, 1, parameter);
             }
             break;
@@ -272,6 +302,13 @@ static void run_commands(void)
                 if (flags[1] & 1u << i) {
                     read_endpoint(slot, i, parameter);
                 }
+            }
+            break;
+        }
+        case XHCI_TRB_EVALUATE_CONTEXT: {
+            uint32_t *zero = mem(parameter + 2 * m.context_size, 8);
+            if (known && zero != NULL) {
+                m.packet[slot] = zero[1] >> 16;
             }
             break;
         }
@@ -1308,6 +1345,257 @@ static void test_allocations(void)
     printf("xhci: %lu allocations refused in turn\n", refused);
 }
 
+static struct xhci_devices devices;
+
+/* How many slots the table, the core and the controller have: the same. */
+static uint32_t slots_held(void)
+{
+    uint32_t table = 0, core = 0, model = 0;
+    for (uint32_t i = 0; i < XHCI_ADDRESSES; i++) {
+        table += devices.device[i].slot != 0;
+    }
+    for (uint32_t i = 1; i <= SLOTS; i++) {
+        core += c.slots[i].enabled;
+        model += m.slot[i];
+    }
+    CHECK(table == core && core == model);
+    return table;
+}
+
+/* A new device at a place gets an address. */
+static bool enter(uint32_t hub, uint32_t port, uint32_t speed, uint32_t address)
+{
+    return xhci_devices_begin(&devices, hub, port, speed, 8) &&
+           xhci_devices_bind(&devices, address);
+}
+
+static void test_devices(void)
+{
+    const uint32_t high = XHCI_ROOT_HUB_HIGH, super = XHCI_ROOT_HUB_SUPER;
+    fresh();
+    CHECK(up());
+    xhci_devices_init(&devices, &c);
+    CHECK(xhci_devices_root_ports(&devices, high) == 4);
+    CHECK(xhci_devices_root_ports(&devices, super) == 4);
+    CHECK(xhci_devices_root_ports(&devices, 1) == 0);
+    CHECK(xhci_devices_root_port(&devices, high, 1) == 1);
+    CHECK(xhci_devices_root_port(&devices, super, 1) == 5);
+    CHECK(xhci_devices_root_port(&devices, super, 4) == 8);
+    CHECK(xhci_devices_root_port(&devices, super, 5) == 0);
+    CHECK(xhci_devices_root_port(&devices, high, 0) == 0);
+
+    /* A high speed hub at root port 2, a full speed hub on its port 3, a mouse on port 2 there. */
+    CHECK(xhci_devices_begin(&devices, high, 2, XHCI_SPEED_HIGH, 64));
+    uint32_t hub = xhci_devices_slot(&devices, 0);
+    CHECK(hub != 0 && m.packet[hub] == 64 && m.context[hub][1] >> 16 == 2);
+    CHECK(get(hub, 18, 1));
+    xhci_poll(&c);
+    CHECK(xhci_devices_bind(&devices, 10));
+    CHECK(xhci_devices_slot(&devices, 0) == 0 && xhci_devices_slot(&devices, 10) == hub);
+    CHECK(xhci_devices_set_hub(&devices, 10, 4, 1, true));
+    CHECK(m.context[hub][1] >> 24 == 4 && (m.context[hub][0] & XHCI_SLOT_MTT) != 0);
+    CHECK(enter(10, 3, XHCI_SPEED_FULL, 11));
+    uint32_t slow = xhci_devices_slot(&devices, 11);
+    CHECK((m.context[slow][0] & 0xfffff) == 3 && m.context[slow][2] == (hub | 3u << 8));
+    CHECK(enter(11, 2, XHCI_SPEED_LOW, 12));
+    uint32_t mouse = xhci_devices_slot(&devices, 12);
+    CHECK((m.context[mouse][0] & 0xffffff) == (0x23u | XHCI_SPEED_LOW << 20));
+    CHECK(m.context[mouse][2] == (hub | 3u << 8)); /* the translator is where the speed changes */
+    CHECK(m.context[slow][1] >> 24 == 2);          /* it was told of when it was needed */
+    CHECK((m.context[hub][0] & XHCI_SLOT_MTT) != 0 && m.context[hub][1] >> 24 == 4);
+
+    /* The packet size, once it is known. */
+    CHECK(xhci_devices_set_max_packet(&devices, 11, 64) && m.packet[slow] == 64);
+    unsigned long sent = m.commands;
+    CHECK(xhci_devices_set_max_packet(&devices, 11, 64) && m.commands == sent);
+    CHECK(!xhci_devices_set_max_packet(&devices, 11, 0));
+    CHECK(!xhci_devices_set_max_packet(&devices, 13, 8));
+
+    /* The device at a place is reset: a new slot, the same address, and the old one is gone. */
+    CHECK(get(mouse, 18, 2));
+    uint32_t held_now = slots_held();
+    CHECK(xhci_devices_begin(&devices, 11, 2, XHCI_SPEED_LOW, 8));
+    CHECK(ended[2] == 1 && slots_held() == held_now);
+    CHECK(xhci_devices_slot(&devices, 12) == 0 && xhci_devices_bind(&devices, 12));
+    /* A second device at address 0 puts out the first, which was never given an address. */
+    CHECK(xhci_devices_begin(&devices, high, 1, XHCI_SPEED_LOW, 8));
+    CHECK(xhci_devices_begin(&devices, high, 3, XHCI_SPEED_LOW, 8));
+    CHECK(slots_held() == held_now + 1);
+    CHECK(!xhci_devices_bind(&devices, 12) && !xhci_devices_bind(&devices, 0));
+    CHECK(!xhci_devices_bind(&devices, 128) && xhci_devices_bind(&devices, 127));
+    CHECK(!xhci_devices_bind(&devices, 20)); /* nobody waits for an address */
+
+    /* Places that cannot be. */
+    CHECK(!xhci_devices_begin(&devices, high, 5, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, high, 0, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, high, 4, XHCI_SPEED_SUPER, 512));
+    CHECK(!xhci_devices_begin(&devices, super, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, 50, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, 0, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, 130, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, UINT32_MAX, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, 11, 1, XHCI_SPEED_HIGH, 64)); /* behind full speed */
+    CHECK(!xhci_devices_begin(&devices, 12, 1, XHCI_SPEED_LOW, 8));   /* behind low speed */
+    CHECK(!xhci_devices_begin(&devices, 10, 1, XHCI_SPEED_SUPER, 512));
+    CHECK(!xhci_devices_begin(&devices, 10, 0, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, 10, 256, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_devices_begin(&devices, high, 4, 0, 64));
+    CHECK(!xhci_devices_begin(&devices, high, 4, 5, 64));
+    CHECK(!xhci_devices_begin(&devices, high, 4, XHCI_SPEED_HIGH, 0));
+    CHECK(!xhci_devices_begin(&devices, high, 4, XHCI_SPEED_HIGH, 1024));
+    CHECK(!xhci_devices_set_hub(&devices, 11, 4, 0, false)); /* not of high speed */
+    CHECK(!xhci_devices_set_hub(&devices, 10, 0, 0, false));
+    CHECK(!xhci_devices_set_hub(&devices, 10, 256, 0, false));
+    CHECK(!xhci_devices_set_hub(&devices, 0, 4, 0, false));
+    CHECK(slots_held() == 4);
+
+    /* A hub goes and takes along what is behind it, also the one without an address. */
+    CHECK(xhci_devices_begin(&devices, 11, 7, XHCI_SPEED_LOW, 8));
+    CHECK(slots_held() == 5);
+    xhci_devices_remove(&devices, 10);
+    CHECK(slots_held() == 1 && xhci_devices_slot(&devices, 127) != 0);
+    xhci_devices_remove(&devices, 10);
+    xhci_devices_remove(&devices, 1000);
+
+    /* Five hubs one behind the other, and no sixth. A port above 15 is 15 in the route. */
+    uint32_t at = high;
+    for (uint32_t tier = 0; tier <= XHCI_MAX_TIER; tier++) {
+        CHECK(enter(at, tier == 2 ? 20 : 1, XHCI_SPEED_HIGH, 30 + tier));
+        at = 30 + tier;
+    }
+    CHECK((m.context[xhci_devices_slot(&devices, at)][0] & 0xfffff) == 0x111f1);
+    sent = m.commands;
+    CHECK(!xhci_devices_begin(&devices, at, 1, XHCI_SPEED_HIGH, 64));
+    CHECK(m.commands == sent); /* the controller was not even asked */
+    /* The controller has one slot more; then it has none, and what is there stays. */
+    CHECK(enter(super, 1, XHCI_SPEED_SUPER, 40) && slots_held() == SLOTS);
+    CHECK(!xhci_devices_begin(&devices, high, 4, XHCI_SPEED_HIGH, 64));
+    CHECK(slots_held() == SLOTS);
+    xhci_devices_remove(&devices, 30);
+    CHECK(slots_held() == 2);
+    /* A device that does not take its address leaves no slot behind. */
+    m.refuse_address = true;
+    CHECK(!xhci_devices_begin(&devices, high, 4, XHCI_SPEED_HIGH, 64));
+    CHECK(slots_held() == 2 && xhci_devices_slot(&devices, 0) == 0);
+    m.refuse_address = false;
+    CHECK(xhci_devices_begin(&devices, high, 4, XHCI_SPEED_HIGH, 64));
+    CHECK(!xhci_failed(&c));
+    down();
+    xhci_devices_forget(&devices);
+    CHECK(xhci_devices_slot(&devices, 0) == 0 && xhci_devices_slot(&devices, 40) == 0);
+}
+
+/* Devices come, go and are reset in any order; the three sides never differ. */
+static void test_devices_random(void)
+{
+    uint32_t id = 0, came = 0;
+    fresh();
+    CHECK(up());
+    xhci_devices_init(&devices, &c);
+    for (uint32_t step = 0; step < 40000; step++) {
+        uint32_t what = random32() % 8, address = random32() % 12;
+        uint32_t hub = random32() % 3 == 0 ? 128 + step % 2 : address;
+        uint32_t some = random32(), other = random32();
+        if (what < 3) {
+            came += xhci_devices_begin(&devices, hub, some % 4, other % 5, 8);
+        }
+        else if (what < 5) {
+            xhci_devices_bind(&devices, some % 12);
+        }
+        else if (what == 5) {
+            xhci_devices_remove(&devices, address);
+        }
+        else if (what == 6) {
+            xhci_devices_set_hub(&devices, address, some % 5, other % 4, step % 2);
+        }
+        else {
+            uint32_t slot = xhci_devices_slot(&devices, address);
+            id = (id + 1) % 30000;
+            ended[id] = 0;
+            CHECK(get(slot, 18, id) == (slot != 0));
+            xhci_poll(&c);
+            CHECK(ended[id] == (slot != 0));
+        }
+        slots_held();
+        for (uint32_t i = 0; i < 12; i++) {
+            const struct xhci_device *one = &devices.device[i];
+            CHECK(one->slot == 0 || one->parent >= 128 || devices.device[one->parent].slot != 0);
+        }
+    }
+    CHECK(!xhci_failed(&c));
+    CHECK(came > 1000);
+    printf("xhci: %u devices came and went\n", came);
+    down();
+    /* Every allocation of a device behind a hub fails in turn. */
+    for (unsigned long turn = 1;; turn++) {
+        fresh();
+        CHECK(up());
+        xhci_devices_init(&devices, &c);
+        allocations = 0;
+        fail_at = turn;
+        bool whole =
+            enter(XHCI_ROOT_HUB_HIGH, 1, XHCI_SPEED_HIGH, 1) && enter(1, 1, XHCI_SPEED_LOW, 2);
+        bool hit = allocations >= turn;
+        CHECK(whole == !hit && slots_held() <= 2);
+        down();
+        if (!hit) {
+            CHECK(turn > 8);
+            break;
+        }
+    }
+}
+
+static void test_describe(void)
+{
+    struct xhci_endpoint_info info;
+    CHECK(xhci_endpoint_index(0, true) == 1 && xhci_endpoint_index(0, false) == 1);
+    CHECK(xhci_endpoint_index(1, false) == 2 && xhci_endpoint_index(1, true) == 3);
+    CHECK(xhci_endpoint_index(15, true) == 31 && xhci_endpoint_index(16, false) == 0);
+    /* A keyboard of each speed. */
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_LOW, true, true, 8, 10, 0, &info));
+    CHECK(info.type == XHCI_EP_INTERRUPT_IN && info.interval == 6 && info.max_packet == 8);
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_HIGH, true, true, 8, 7, 0, &info));
+    CHECK(info.interval == 6 && info.max_burst == 0);
+    /* The period is never longer than what the device asked for, nor half as long or less. */
+    for (uint32_t ms = 1; ms <= 255; ms++) {
+        CHECK(xhci_endpoint_describe(XHCI_SPEED_FULL, true, true, 64, ms, 0, &info));
+        CHECK(1u << info.interval <= ms * 8 && 2u << info.interval > ms * 8);
+    }
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_FULL, true, true, 64, 0, 0, &info));
+    CHECK(info.interval == 3);
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_HIGH, true, false, 64, 0, 0, &info));
+    CHECK(info.interval == 0 && info.type == XHCI_EP_INTERRUPT_OUT);
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_HIGH, true, true, 64, 255, 0, &info));
+    CHECK(info.interval == 15);
+    /* High speed says its additional packets in the packet size. */
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_HIGH, true, true, 1024 | 2u << 11, 1, 0, &info));
+    CHECK(info.max_burst == 2 && info.max_packet == 1024);
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_HIGH, true, true, 1024 | 3u << 11, 1, 0, &info));
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_SUPER, false, false, 1024, 0, 15, &info));
+    CHECK(info.type == XHCI_EP_BULK_OUT && info.max_burst == 15 && info.interval == 0);
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_SUPER, false, true, 1024, 0, 16, &info));
+    CHECK(xhci_endpoint_describe(XHCI_SPEED_FULL, false, true, 64, 0, 9, &info));
+    CHECK(info.type == XHCI_EP_BULK_IN && info.max_burst == 0);
+    /* What no device may have. */
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_LOW, false, true, 8, 0, 0, &info));
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_LOW, true, true, 9, 1, 0, &info));
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_FULL, true, true, 65, 1, 0, &info));
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_HIGH, false, true, 513, 0, 0, &info));
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_SUPER, true, true, 1025, 1, 0, &info));
+    CHECK(!xhci_endpoint_describe(XHCI_SPEED_HIGH, true, true, 0, 1, 0, &info));
+    CHECK(!xhci_endpoint_describe(0, true, true, 8, 1, 0, &info));
+    CHECK(!xhci_endpoint_describe(5, true, true, 8, 1, 0, &info));
+    /* The controller is told what one interval carries: the packet and the additional ones. */
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    struct xhci_endpoint_info wide = {XHCI_EP_INTERRUPT_IN, 0, 2, 1024};
+    CHECK(xhci_endpoint_open(&c, slot, 5, &wide) == XHCI_CC_SUCCESS && m.payload == 3072);
+    struct xhci_endpoint_info bulk = {XHCI_EP_BULK_IN, 0, 0, 512};
+    CHECK(xhci_endpoint_open(&c, slot, 7, &bulk) == XHCI_CC_SUCCESS && m.payload == 0);
+    down();
+}
+
 int main(void)
 {
     test_init();
@@ -1327,6 +1615,9 @@ int main(void)
     test_fuzz(32);
     test_fuzz(64);
     test_allocations();
+    test_devices();
+    test_devices_random();
+    test_describe();
     page_free(NULL, buffer, buffer_bus);
     printf("xhci: %lu checks, %lu failed\n", checks, failures);
     return failures != 0;

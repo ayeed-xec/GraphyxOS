@@ -10059,6 +10059,45 @@ no ACPI header either.
 Apple's class); to take the questions out by patch (150 lines of patch for code that already
 copes with having no answer).
 
+### ADR-633 — USB: a table between the family's addresses and the controller's slots
+
+**Accepted (2027-01-01).** Apple's USB family (ADR-630) names a device by an address from 1 to
+127 that it picks itself, and speaks to a new device at address 0. An xHCI controller picks the
+addresses and names a device by its slot; it wants to be told where the device hangs. The two
+meet in `Kernel/Extensions/AppleUSBXHCI/src/devices.c`, which, like the core, includes no
+kernel header and is tested on the host (`Tests/host/xhci`).
+
+- *A new device* is announced by the family with the hub and the port it answers on. It gets a
+  slot and its address on the bus there and then, and is address 0 in the table. The family's
+  own SET_ADDRESS is not sent: it moves the entry from 0 to the address the family picked.
+- *One device at a place.* The controller refuses a second device at the same place, so
+  whatever was there goes first. A device that is reset therefore gets a fresh slot under its
+  old address, and its endpoints are opened anew.
+- *A hub that goes takes along what is behind it*, whatever order the family closes things in.
+  The tree is at most five hubs deep, as the specification says, and a sixth is refused before
+  the controller is asked.
+- *Hubs.* The family describes only high speed hubs to a controller. The others are told of
+  when the first device behind them appears, with as many ports as that needs. A low or full
+  speed device behind a high speed hub carries the slot and the port of the hub that speaks for
+  it, which is where the speed changes and not always the hub it is plugged into.
+- *The two root hubs* have up to 15 ports each, the ports of each protocol in the order of the
+  controller's own numbers; the family keeps the changes of a root hub in 16 bits.
+- *Endpoints.* The packet size, the interval and the burst of an endpoint are worked out from
+  the device's descriptor in one function that refuses what the specification does not allow. A
+  low or full speed interval is rounded down to a power of two, so that no report comes late.
+
+The calls that change the table wait for the controller, so their caller runs one at a time.
+
+*Proof.* The model of a controller refuses a second device at a place, and the suite fails
+when a device comes behind a hub that has not said it is one. In 40,000 random steps the table,
+the core and the model hold the same slots after each. Twelve changed copies of the two files
+fail the suite.
+
+*Alternatives considered.* To let the family's address be the slot number: the family reuses
+addresses in its own order, and the controller gives out the slots. To keep the endpoints of a
+device over its reset: the family closes and opens them itself when the driver asks it to
+(`UIMDeviceToBeReset`), and then there is one way to open an endpoint and not two.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.

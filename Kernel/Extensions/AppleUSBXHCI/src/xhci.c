@@ -535,8 +535,10 @@ static void endpoint_context(struct xhci_controller *c, struct xhci_slot *s, uin
     words[2] = (uint32_t)bus | e->ring.cycle;
     words[3] = (uint32_t)(bus >> 32);
     /* Average block length, and for an interrupt endpoint what one interval carries. */
-    words[4] =
-        info->type == XHCI_EP_CONTROL ? 8u : info->max_packet | (uint32_t)info->max_packet << 16;
+    words[4] = info->type == XHCI_EP_CONTROL ? 8u : info->max_packet;
+    if (info->type == XHCI_EP_INTERRUPT_IN || info->type == XHCI_EP_INTERRUPT_OUT) {
+        words[4] |= (uint32_t)info->max_packet * (info->max_burst + 1u) << 16;
+    }
     e->max_packet = info->max_packet;
 }
 
