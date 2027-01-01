@@ -366,40 +366,164 @@ static void move_mouse(struct device *mouse)
     }
 }
 
-/* Ask for the state of the key that the serialized event `asked` names. */
-static kern_return_t copy_key(struct device *keyboard, const uint8_t *asked, uint32_t size,
-                              uint32_t *type)
+/* Ask the driver for an event of this kind like the serialized one in `asked`. */
+static kern_return_t copy_event(struct device *device, uint32_t type, const uint8_t *asked,
+                                uint32_t size, io_struct_inband_t answer)
 {
-    uint64_t arguments[] = {kTypeKeyboard, 0};
-    io_struct_inband_t answer;
+    uint64_t arguments[] = {type, 0};
     io_scalar_inband64_t values;
     mach_msg_type_number_t answer_size = 512, count = 0;
     mach_vm_size_t none = 0;
-    const kern_return_t kr =
-        io_connect_method(keyboard->events, kCopyEvent, arguments, 2, (char *)(uintptr_t)asked,
-                          size, 0, 0, answer, &answer_size, values, &count, 0, &none);
+    kern_return_t kr;
 
-    *type = kr == KERN_SUCCESS && answer_size >= kEventType + 4
-                ? u32((const uint8_t *)answer, kEventType)
-                : 0;
+    memset(answer, 0, 512);
+    kr = io_connect_method(device->events, kCopyEvent, arguments, 2, (char *)(uintptr_t)asked, size,
+                           0, 0, answer, &answer_size, values, &count, 0, &none);
+    CHECK(kr != KERN_SUCCESS || answer_size >= kKeyboardDown + 4);
     return kr;
+}
+
+static kern_return_t copy_key(struct device *keyboard, const uint8_t *asked, uint32_t size,
+                              uint32_t *type)
+{
+    io_struct_inband_t answer;
+    const kern_return_t kr = copy_event(keyboard, kTypeKeyboard, asked, size, answer);
+
+    *type = u32((const uint8_t *)answer, kEventType);
+    return kr;
+}
+
+enum { kKeySize = 60 };
+
+/* One serialized event about a key of a keyboard, to ask with. */
+static void name_key(uint8_t event[kKeySize], uint16_t usage)
+{
+    const uint32_t size = kKeySize - kPrefix, type = kTypeKeyboard, one = 1;
+    const uint16_t page = 7;
+
+    memset(event, 0, kKeySize);
+    memcpy(event + 24, &one, sizeof(one)); /* one event */
+    memcpy(event + kPrefix, &size, sizeof(size));
+    memcpy(event + kEventType, &type, sizeof(type));
+    memcpy(event + kKeyboardPage, &page, sizeof(page));
+    memcpy(event + kKeyboardUsage, &usage, sizeof(usage));
+}
+
+/* Whether the driver says that the key is down now, whatever is in the queue; 2 for no answer. */
+static uint32_t is_down(struct device *keyboard, uint16_t usage)
+{
+    uint8_t asked[kKeySize];
+    io_struct_inband_t answer;
+    const uint8_t *const event = (const uint8_t *)answer;
+
+    name_key(asked, usage);
+    if (copy_event(keyboard, kTypeKeyboard, asked, sizeof(asked), answer) != KERN_SUCCESS ||
+        u32(event, kEventType) != kTypeKeyboard || u16(event, kKeyboardPage) != 7 ||
+        u16(event, kKeyboardUsage) != usage)
+        return 2;
+    return u32(event, kKeyboardDown) & 1;
+}
+
+/* The bytes that wait in the queue. */
+static uint32_t waiting(const struct device *device)
+{
+    const uint32_t head = __atomic_load_n(&device->queue->head, __ATOMIC_RELAXED);
+    const uint32_t tail = __atomic_load_n(&device->queue->tail, __ATOMIC_ACQUIRE);
+
+    return tail >= head ? tail - head : device->queue->queueSize - head + tail;
+}
+
+/* Whether the port has a message, which is taken. */
+static int woken(struct device *device)
+{
+    struct {
+        mach_msg_header_t header;
+        uint8_t rest[64];
+    } message;
+
+    return mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
+                    device->port, 0, MACH_PORT_NULL) == MACH_MSG_SUCCESS;
+}
+
+/* Nobody reads while more keys are typed than the queue has room for. What came first is there, in
+   order; what is lost is lost for good, and the reader finds out by itself: it is woken, the queue
+   is more than half full, and the driver knows which keys are down. */
+static void overflow(struct device *keyboard)
+{
+    enum { kTyped = 600, kBefore = 0x1d, kAfter = 0x1b }; /* z goes up, x goes down unseen */
+    static const uint8_t none[8] = {0};
+    uint8_t event[512], keys[8] = {0};
+
+    for (uint32_t round = 0; round < 3 && failures == 0; round++) {
+        uint32_t got = 0, size;
+
+        while (woken(keyboard))
+            ;
+        keys[2] = kBefore;
+        CHECK(report(keyboard, keys, sizeof(keys)) == KERN_SUCCESS);
+        CHECK(next(keyboard, event, sizeof(event), 10000) != 0 && waiting(keyboard) == 0);
+        CHECK(is_down(keyboard, kBefore) == 1 && is_down(keyboard, kAfter) == 0);
+        while (woken(keyboard))
+            ;
+        for (uint32_t i = 0; i < kTyped; i++) {
+            /* The letter that is typed is beside z, which stays down. */
+            keys[3] = i % 2 ? 0 : (uint8_t)(4 + i / 2 % 20);
+            CHECK(report(keyboard, keys, sizeof(keys)) == KERN_SUCCESS);
+            if (i == 20) /* the message for the first event, and then none until it is full */
+                CHECK(woken(keyboard) && !woken(keyboard));
+        }
+        keys[2] = kAfter;
+        keys[3] = 0;
+        CHECK(report(keyboard, keys, sizeof(keys)) == KERN_SUCCESS);
+        CHECK(woken(keyboard));
+        size = waiting(keyboard);
+        printf("input: a full queue has %u of %u bytes\n", size, keyboard->queue->queueSize);
+        CHECK(size > keyboard->queue->queueSize / 2);
+        /* The driver answers for now, also with all those events unread. */
+        CHECK(is_down(keyboard, kBefore) == 0 && is_down(keyboard, kAfter) == 1);
+        while ((size = next(keyboard, event, sizeof(event), 0)) != 0) {
+            CHECK(size >= kKeyboardDown + 4 && u32(event, kEventType) == kTypeKeyboard &&
+                  u16(event, kKeyboardUsage) == 4 + got / 2 % 20 &&
+                  (u32(event, kKeyboardDown) & 1) == 1 - got % 2);
+            got++;
+        }
+        printf("input: %u of %u events were kept\n", got, kTyped + 2);
+        CHECK(got > 100 && got < kTyped);
+        CHECK(is_down(keyboard, kBefore) == 0 && is_down(keyboard, kAfter) == 1);
+        /* From here on it is as before. */
+        CHECK(report(keyboard, none, sizeof(none)) == KERN_SUCCESS);
+        CHECK(next(keyboard, event, sizeof(event), 10000) != 0 &&
+              u16(event, kKeyboardUsage) == kAfter && (u32(event, kKeyboardDown) & 1) == 0);
+        CHECK(is_down(keyboard, kAfter) == 0 && waiting(keyboard) == 0);
+        keys[2] = 0;
+    }
+}
+
+/* The driver has no answer for buttons: who may have lost one lets go of it. */
+static void ask_mouse(struct device *mouse)
+{
+    static const uint8_t press[4] = {1, 0, 0, 0}, none[4] = {0};
+    uint8_t event[512];
+    io_struct_inband_t answer;
+    uint32_t size;
+
+    CHECK(report(mouse, press, sizeof(press)) == KERN_SUCCESS);
+    size = next(mouse, event, sizeof(event), 10000);
+    CHECK(size >= kPointerButtons + 4 && u32(event, kPointerButtons) == 1);
+    CHECK(copy_event(mouse, kTypePointer, event, size, answer) != KERN_SUCCESS);
+    CHECK(report(mouse, none, sizeof(none)) == KERN_SUCCESS);
+    CHECK(next(mouse, event, sizeof(event), 10000) != 0);
 }
 
 /* An event from a program is not to be trusted either: cut, of any type, of any size. */
 static void hostile_events(struct device *keyboard)
 {
-    enum { size = 60, event_size = kPrefix };
+    enum { size = kKeySize, event_size = kPrefix };
     static const uint32_t sizes[] = {0, 1, 8, 15, 16, 24, 31, 33, 0x7fffffff, 0xffffffff};
-    const uint32_t good_size = size - kPrefix, good_type = kTypeKeyboard, one = 1;
-    const uint16_t page = 7, usage = 4;
-    uint8_t good[size] = {0}, bad[size];
+    uint8_t good[size], bad[size];
     uint32_t type;
 
-    memcpy(good + 24, &one, sizeof(one)); /* one event */
-    memcpy(good + event_size, &good_size, sizeof(good_size));
-    memcpy(good + kEventType, &good_type, sizeof(good_type));
-    memcpy(good + kKeyboardPage, &page, sizeof(page));
-    memcpy(good + kKeyboardUsage, &usage, sizeof(usage));
+    name_key(good, 4);
     CHECK(copy_key(keyboard, good, size, &type) == KERN_SUCCESS && type == kTypeKeyboard);
     for (uint32_t cut = 0; cut < size; cut++)
         CHECK(copy_key(keyboard, good, cut, &type) != KERN_SUCCESS);
@@ -800,7 +924,9 @@ int main(int argc, char **argv)
         CHECK(run("/bin/denied", 501) == 0);
         type_keys(&keyboard);
         hold_keys(&keyboard);
+        overflow(&keyboard);
         move_mouse(&mouse);
+        ask_mouse(&mouse);
         post_keys(system, server);
         hostile_events(&keyboard);
         unplug(&keyboard, 1);

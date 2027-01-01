@@ -66,6 +66,15 @@ keyboard. `Kernel/Extensions/IOHIDFamily` implements it (ADR-622).
    20,480 in 16.16, `HIDPointerButtonMode` 2 and `HIDFKeyMode` 0. A user can have changed them on
    the machine of the probe.
 
+7. A reader that is too slow (S1, and `Tests/boot/smoke-input.sh` in our system). The queue of an
+   event service has 16,384 bytes, room for 255 key events. When it is full the next event is
+   dropped and the reader is woken. What was there stays, in order, and nothing in the queue says
+   that something is missing. A reader that finds the queue more than half full has to expect a
+   loss. It then reads until the queue is empty and asks the driver for each key that it holds as
+   down (method 2 of the connection, with a keyboard event that names the key): the answer is the
+   state now and not the one in the queue. For a pointer there is no such answer, so its buttons
+   count as released.
+
 ## Open points
 
 S5 is macOS 26.3. That 26.5 answers the same is not shown.
