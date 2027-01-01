@@ -123,6 +123,12 @@ static enum ws_send_result host_send(void *context, ws_client_id client, const v
     return result;
 }
 
+static void host_replaced(void *context, ws_client_id client)
+{
+    struct ws_port_server *s = context;
+    connection_leave(s, connection_of(s, client));
+}
+
 static bool host_map_surface(void *context, ws_client_id client, const struct ws_surface_info *info,
                              struct ws_image *out)
 {
@@ -572,6 +578,7 @@ struct ws_port_server *ws_port_server_create(const struct ws_port_server_config 
     s->logic = ws_server_create(&logic, &(struct ws_server_host){
                                             .context = s,
                                             .send = host_send,
+                                            .replaced = host_replaced,
                                             .map_surface = host_map_surface,
                                             .unmap_surface = host_unmap_surface,
                                             .begin_frame = host_begin_frame,

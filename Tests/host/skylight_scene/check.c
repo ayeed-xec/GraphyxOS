@@ -891,6 +891,34 @@ static void test_client_gone(void)
     ws_scene_destroy(s);
 }
 
+// The windows of the others stay, in their order, wherever those that go lie between them.
+static void test_gone_between(void)
+{
+    enum { N = 7 };
+    for (unsigned own = 0; own < 1u << N; own++) {
+        struct ws_scene *s = make_scene(1, D2);
+        ws_window_id ids[N], stay[N];
+        size_t count = 0;
+        const ws_window_id first = new_window(s, 2, R(0, 0, 5, 5));
+        for (int i = 0; i < N; i++) {
+            ids[i] = new_window(s, (own >> i & 1) != 0 ? 1 : 2, R(i, i, 5, 5));
+            ok1(s, (own >> i & 1) != 0 ? 1 : 2, op_level(ids[i], i % 2));
+        }
+        ok1(s, 2, op_destroy(first)); // and the last one takes its place
+        const struct ws_window *front[N];
+        CHECK(ws_scene_front_to_back(s, front, N) == N);
+        for (int i = 0; i < N; i++) {
+            if (front[i]->client == 2)
+                stay[count++] = front[i]->id;
+        }
+        ws_scene_client_gone(s, 1);
+        expect_order(s, stay, count);
+        ws_scene_client_gone(s, 2);
+        CHECK(ws_scene_front_to_back(s, NULL, 0) == 0);
+        ws_scene_destroy(s);
+    }
+}
+
 static void test_surfaces_and_releases(void)
 {
     struct ws_scene *s = make_scene(1, D1);
@@ -1832,6 +1860,7 @@ int main(void)
     test_cover_and_visibility();
     test_cover_limit();
     test_client_gone();
+    test_gone_between();
     test_surfaces_and_releases();
     test_surface_rules_and_damage();
     test_displays();

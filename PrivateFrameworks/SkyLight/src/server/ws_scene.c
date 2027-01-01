@@ -1276,11 +1276,12 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client)
         return;
     bool on_screen = false;
     for (size_t i = leaving->first; i != NONE; i = scene->windows[i].next) {
-        const struct ws_window *window = &scene->windows[i].window;
+        struct ws_window *window = &scene->windows[i].window;
         scene->contents_count -= window->surface != 0;
         if (!window->on_screen)
             continue;
         on_screen = true;
+        window->on_screen = false; // so that window_remove leaves `shown` to the others
         bool shadow = (window->flags & WS_WINDOW_SHADOW) != 0;
         if (damage_add_whole(scene, window->bounds, shadow) != WS_OK) {
             scene->damage_all = true;

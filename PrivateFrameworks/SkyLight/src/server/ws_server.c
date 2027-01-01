@@ -62,6 +62,7 @@ struct list_answer {
     uint32_t serial;
     uint32_t count;
     uint32_t sent; // messages, the REPLY included
+    size_t room;   // entries it has memory for, which count for the user
     bool replied;
     uint16_t type; // WS_MSG_WINDOW_INFO or WS_MSG_DISPLAY_INFO
     union {
@@ -90,6 +91,9 @@ struct commit {
 struct user {
     uint32_t number; // the table's key
     uint32_t connections;
+    uint32_t windows;
+    uint32_t surfaces;
+    size_t listed; // the `room` of lists not yet all sent
 };
 
 // A program is a process. It is remembered after its last connection for the count of the
@@ -99,6 +103,7 @@ struct program {
     uint32_t pid;
     uint32_t connections;
     uint32_t windows;
+    uint32_t surfaces;
     uint32_t created;
     uint64_t glass;       // points of see-through layers in the layers built last,
     uint64_t glass_built; // which were those of this ws_server.layers_built
@@ -173,6 +178,7 @@ struct ws_server {
     size_t view_count;
     size_t view_capacity;
     size_t window_count;
+    size_t surface_count;
     bool view_stale;
     struct ws_layer *layers;
     size_t layer_capacity;
@@ -215,6 +221,7 @@ static void notice_finish(struct client *c, struct notice *notice)
         break;
     case NOTICE_LIST:
         c->open_requests--;
+        c->user->listed -= c->list->room;
         c->list = NULL;
         free(notice->owner);
         break;
@@ -419,6 +426,9 @@ static void surface_destroy(struct ws_server *s, struct client *c, struct surfac
         notice_finish(c, &surface->released);
     s->host.unmap_surface(s->host.context, c->id, surface->number);
     ws_table_remove(&c->surfaces, surface);
+    c->program->surfaces--;
+    c->user->surfaces--;
+    s->surface_count--;
     free(surface);
 }
 
@@ -773,6 +783,7 @@ static void window_destroy(struct ws_server *s, struct client *c, struct window 
         notice_finish(c, &window->visibility);
     ws_table_remove(&c->windows, window);
     c->program->windows--;
+    c->user->windows--;
     s->window_count--;
     free(window);
 }
@@ -924,8 +935,11 @@ static void handle_hello(struct ws_server *s, struct client *c, const struct ws_
     if (former != NULL && former != c && former->greeted && former->program == c->program) {
         uint8_t token[WS_WIRE_TOKEN_SIZE];
         seal_connection(s, former, token);
-        if (seal_equal(token, message->u.hello.former_token))
+        if (seal_equal(token, message->u.hello.former_token)) {
+            const ws_client_id gone = former->id;
             client_disconnect(s, former, now);
+            s->host.replaced(s->host.context, gone);
+        }
     }
     c->greeted = true;
     struct ws_message welcome = {.type = WS_MSG_WELCOME, .serial = message->serial};
@@ -951,6 +965,8 @@ static void handle_new_window(struct ws_server *s, struct client *c,
         }
     }
     if (program->windows >= WS_SCENE_MAX_WINDOWS_PER_CLIENT ||
+        c->user->windows >= WS_SERVER_USER_WINDOWS_MAX ||
+        s->window_count >= WS_SERVER_WINDOWS_MAX ||
         (!restore && program->created >= WS_SERVER_CREATED_WINDOWS_MAX)) {
         reply(s, c, answer, message->serial, WS_ERR_LIMIT, 0);
         return;
@@ -972,6 +988,7 @@ static void handle_new_window(struct ws_server *s, struct client *c,
     }
     s->window_count++;
     program->windows++;
+    c->user->windows++;
     notice_init(&window->visibility, NOTICE_VISIBILITY, window);
     ws_table_add(&c->windows, window);
     if (restore) {
@@ -1162,6 +1179,10 @@ static void handle_list(struct ws_server *s, struct client *c, const struct ws_m
         view_refresh(s);
         most = message->u.list.all != 0 ? s->window_count : s->view_count;
     }
+    if (c->user->listed > 0 && most > WS_SERVER_USER_LISTED_MAX - c->user->listed) {
+        reply(s, c, answer, message->serial, WS_ERR_LIMIT, 0);
+        return;
+    }
     struct list_answer *list = NULL;
     if (most <= (SIZE_MAX - sizeof *list) / sizeof list->entries[0])
         list = malloc(sizeof *list + most * sizeof list->entries[0]);
@@ -1173,6 +1194,7 @@ static void handle_list(struct ws_server *s, struct client *c, const struct ws_m
     list->serial = message->serial;
     list->count = 0;
     list->sent = 0;
+    list->room = most;
     list->replied = false;
     list->type = windows ? WS_MSG_WINDOW_INFO : WS_MSG_DISPLAY_INFO;
     if (windows) {
@@ -1188,6 +1210,7 @@ static void handle_list(struct ws_server *s, struct client *c, const struct ws_m
     // The list is the answer; the request stays open until all of it is sent.
     c->open_requests++;
     c->list = list;
+    c->user->listed += most;
     notice_finish(c, &answer->notice);
     notice_post(s, c, &list->notice);
 }
@@ -1201,7 +1224,9 @@ static enum ws_status surface_add(struct ws_server *s, struct client *c,
         return WS_ERR_INVALID;
     if (ws_table_find(&c->surfaces, info->surface) != NULL)
         return WS_ERR_INVALID;
-    if (c->surfaces.count >= WS_SURFACES_MAX)
+    if (c->program->surfaces >= WS_SURFACES_MAX ||
+        c->user->surfaces >= WS_SERVER_USER_SURFACES_MAX ||
+        s->surface_count >= WS_SERVER_SURFACES_MAX)
         return WS_ERR_LIMIT;
     struct surface *surface = calloc(1, sizeof *surface);
     if (surface == NULL || !ws_table_reserve(&c->surfaces, 1)) {
@@ -1217,6 +1242,9 @@ static enum ws_status surface_add(struct ws_server *s, struct client *c,
     surface->image = (struct ws_image){image.pixels, info->width, info->height, info->row_bytes};
     notice_init(&surface->released, NOTICE_RELEASED, surface);
     ws_table_add(&c->surfaces, surface);
+    c->program->surfaces++;
+    c->user->surfaces++;
+    s->surface_count++;
     if (image.pixels == NULL || (uintptr_t)image.pixels % 4 != 0) {
         surface_destroy(s, c, surface);
         return WS_ERR_INVALID;
@@ -1797,8 +1825,8 @@ struct ws_server *ws_server_create(const struct ws_server_config *config,
                                    const struct ws_server_host *host)
 {
     if (config == NULL || host == NULL || config->seal == NULL || host->send == NULL ||
-        host->map_surface == NULL || host->unmap_surface == NULL || host->begin_frame == NULL ||
-        host->end_frame == NULL)
+        host->replaced == NULL || host->map_surface == NULL || host->unmap_surface == NULL ||
+        host->begin_frame == NULL || host->end_frame == NULL)
         return NULL;
     struct ws_server *s = calloc(1, sizeof *s);
     if (s == NULL)
