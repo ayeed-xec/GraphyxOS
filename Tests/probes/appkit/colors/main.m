@@ -127,7 +127,9 @@ int main(int argc, char **argv)
 {
     @autoreleasepool {
         ak_start(argc, argv);
-        probe_note("setting", "accent=%ld highlight-set=%d",
+        // An absent accent key reads as 0, which is also a colour's number: say which.
+        probe_note("setting", "accent-set=%d accent=%ld highlight-set=%d",
+                   [[NSUserDefaults standardUserDefaults] objectForKey:@"AppleAccentColor"] != nil,
                    (long)[[NSUserDefaults standardUserDefaults] integerForKey:@"AppleAccentColor"],
                    [[NSUserDefaults standardUserDefaults] objectForKey:@"AppleHighlightColor"] !=
                        nil);
