@@ -19,11 +19,14 @@
 //!
 //! `--map` says where an install-name prefix lives on this host, for libraries
 //! a package brings along (`--map @@HOMEBREW_PREFIX@@=<dir>`); a prefix is
-//! whole path components, and may be one file's full name. `@rpath`,
-//! `@loader_path` and `@executable_path` are expanded from the file's own place.
+//! whole path components, and may be one file's full name.
 //!
-//! A library found that way is part of the program, so it is examined as well,
-//! in the order found, after the files named.
+//! An executable is followed as dyld loads it: `@executable_path` is always its
+//! directory, and `@rpath` is searched in the `LC_RPATH`s of every image from
+//! the one that asks up to the executable, each with its own `@loader_path`. A
+//! library found beside the inputs is part of the program, so it is examined as
+//! well, after the files named. A library named without a program that loads it
+//! has no executable, and what only that could answer is marked as not checked.
 //!
 //! The output is Markdown: a summary, the libraries and symbols missing over
 //! the whole set, ranked by how many files need them, and one section per
@@ -40,7 +43,7 @@ use std::rc::Rc;
 /// is at these paths on a Mac.
 const CACHE_PREFIXES: [&str; 3] = ["/usr/lib/", "/System/Library/", "/System/iOSSupport/"];
 
-/// A chain of symbolic links or re-exports longer than this is a loop.
+/// A chain of symbolic links longer than this is a loop.
 const MAX_HOPS: usize = 40;
 
 struct Options {
@@ -108,26 +111,27 @@ struct Node {
     images: Vec<Image>,
 }
 
+/// The slices a program of `arch` loads, best first: dyld asks every library of
+/// the process for the same list (`GradedArchitectures.cpp`). On arm64 there is
+/// no mixing here: `load_arm64e` holds `arm64e` alone, and a dyld built for
+/// plain arm64, as ours is, takes `load_arm64`. Apple's `arm64e` dyld also gives an arm64
+/// program `arm64e` libraries (`load_arm64e_keysOff`); this system does not.
+/// For x86_64 this is `load_macHaswell`, the list of every Mac macOS 26 runs on.
+fn loadable(arch: &str) -> &'static [&'static str] {
+    match arch {
+        "x86_64" | "x86_64h" => &["x86_64h", "x86_64"],
+        "arm64" => &["arm64"],
+        "arm64e" => &["arm64e"],
+        _ => &[],
+    }
+}
+
 impl Node {
-    /// The slice a client of `arch` loads: its own architecture, or for an
-    /// `arm64e` or `x86_64h` client the plain one of the same CPU.
-    fn image(&self, arch: &str) -> Option<&Image> {
-        let family = |name: &str| {
-            match name {
-                "x86_64h" => "x86_64",
-                "arm64e" => "arm64",
-                _ => "",
-            }
-            .to_string()
-        };
-        self.images
+    /// The index of the slice a process with this list of architectures loads.
+    fn slice(&self, archs: &[&str]) -> Option<usize> {
+        archs
             .iter()
-            .find(|image| image.arch == arch)
-            .or_else(|| {
-                self.images
-                    .iter()
-                    .find(|image| image.arch == family(arch) || family(&image.arch) == arch)
-            })
+            .find_map(|arch| self.images.iter().position(|image| image.arch == *arch))
     }
 }
 
@@ -144,54 +148,64 @@ struct Tree<'a> {
     unreadable: RefCell<BTreeMap<PathBuf, String>>,
 }
 
-/// Where a dependency's install name leads on this host.
+/// One place on this host where a dependency may be.
 enum Place {
     /// A file under `--sysroot`.
     Sysroot(PathBuf),
-    /// A file beside the inputs: a `--map` directory, or a path expanded from
-    /// `@rpath`, `@loader_path` or `@executable_path`.
-    Beside(Vec<PathBuf>),
+    /// A file beside the inputs: in a `--map` directory, or at a path expanded
+    /// from `@loader_path` or `@executable_path`.
+    Beside(PathBuf),
     /// An absolute name and no root to look in.
-    Nowhere,
+    Nowhere(String),
+}
+
+/// What follows `variable` in a load path: nothing, or a path from its `/` on.
+fn after<'p>(path: &'p str, variable: &str) -> Option<&'p str> {
+    path.strip_prefix(variable)
+        .filter(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// A path as the reports show it: from the working directory when below it.
+fn shown(path: PathBuf) -> PathBuf {
+    std::env::current_dir()
+        .ok()
+        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
+        .unwrap_or(path)
 }
 
 impl<'a> Tree<'a> {
-    fn place(&self, name: &str, client: &Path, rpaths: &[String]) -> Place {
-        let here = client.parent().unwrap_or(Path::new("."));
-        let own = |rest: &str| here.join(rest.trim_start_matches('/'));
-        if let Some(rest) = name
-            .strip_prefix("@loader_path")
-            .or_else(|| name.strip_prefix("@executable_path"))
-        {
-            return Place::Beside(vec![own(rest)]);
-        }
-        if let Some(rest) = name.strip_prefix("@rpath") {
-            let mut candidates = Vec::new();
-            for rpath in rpaths {
-                match self.place(rpath, client, &[]) {
-                    Place::Beside(dirs) => {
-                        candidates.extend(dirs.iter().map(|d| d.join(rest.trim_start_matches('/'))))
-                    }
-                    Place::Sysroot(dir) => candidates.push(dir.join(rest.trim_start_matches('/'))),
-                    Place::Nowhere => {}
-                }
-            }
-            return Place::Beside(candidates);
-        }
+    /// Where a path without a variable leads.
+    fn place(&self, name: &str) -> Place {
         for (prefix, dir) in &self.options.maps {
             // A prefix is whole path components: `/opt/z` does not map `/opt/zlib`.
             match name.strip_prefix(prefix.as_str()) {
-                Some("") => return Place::Beside(vec![dir.clone()]),
+                Some("") => return Place::Beside(dir.clone()),
                 Some(rest) if rest.starts_with('/') || prefix.ends_with('/') => {
-                    return Place::Beside(vec![dir.join(rest.trim_start_matches('/'))]);
+                    return Place::Beside(dir.join(rest.trim_start_matches('/')));
                 }
                 _ => {}
             }
         }
         match &self.options.sysroot {
             Some(root) => Place::Sysroot(root.join(name.trim_start_matches('/'))),
-            None => Place::Nowhere,
+            None => Place::Nowhere(name.to_string()),
         }
+    }
+
+    /// The file at a path beside the inputs or, when that path is below the
+    /// root, in the root.
+    fn file(&self, path: &Path, beside: bool) -> Option<(PathBuf, Origin)> {
+        if let Some(root) = self.options.sysroot.as_deref() {
+            if !beside || path.starts_with(root) {
+                return Self::in_root(root, path).map(|file| (file, Origin::Tree));
+            }
+        }
+        // The real path, as dyld takes `@loader_path` from the real path of the
+        // loader.
+        std::fs::canonicalize(path)
+            .ok()
+            .filter(|path| path.is_file())
+            .map(|path| (shown(path), Origin::Package))
     }
 
     /// The file at `path` inside the root, following symbolic links as the
@@ -258,78 +272,244 @@ impl<'a> Tree<'a> {
             .insert(host.to_path_buf(), node.clone());
         node
     }
+}
 
-    /// The library a dependency names, if a file for it is found.
-    fn find(&self, name: &str, client: &Path, rpaths: &[String]) -> Found {
-        match self.place(name, client, rpaths) {
-            Place::Sysroot(path) => {
-                let root = self.options.sysroot.as_deref().unwrap_or(Path::new("/"));
-                match Self::in_root(root, &path).and_then(|file| self.node(&file)) {
-                    Some(node) => Found::File(node, Origin::Tree),
-                    None => Found::Absent,
-                }
-            }
-            // The real path, as dyld takes `@loader_path` from the real path of
-            // the loader; shown from the working directory when it is below it.
-            Place::Beside(candidates) => candidates
-                .iter()
-                .filter_map(|path| std::fs::canonicalize(path).ok())
-                .filter(|path| path.is_file())
-                .map(|path| {
-                    std::env::current_dir()
-                        .ok()
-                        .and_then(|cwd| path.strip_prefix(cwd).ok().map(Path::to_path_buf))
-                        .unwrap_or(path)
-                })
-                .find_map(|path| self.node(&path))
-                .map_or(Found::Absent, |node| Found::File(node, Origin::Package)),
-            Place::Nowhere => match self.declared.get(name) {
-                Some(version) => Found::Declared(version.clone()),
-                None if self.declared.is_empty() => Found::Unchecked,
-                None => Found::Absent,
-            },
+/// One image of a process.
+struct Loaded {
+    node: Rc<Node>,
+    slice: usize,
+    origin: Origin,
+    /// What each load command led to, in their order; empty until `load` ran.
+    dependents: Vec<Found>,
+    searched: bool,
+}
+
+impl Loaded {
+    fn image(&self) -> &Image {
+        &self.node.images[self.slice]
+    }
+}
+
+/// The images that asked for a library, the last one first, up to the file the
+/// process started from: dyld's `LoadChain`, the stack of `LC_RPATH`s.
+struct Chain<'c> {
+    image: usize,
+    previous: Option<&'c Chain<'c>>,
+}
+
+/// The images dyld loads for one file named, which is the first of them.
+struct Process<'t> {
+    tree: &'t Tree<'t>,
+    archs: &'static [&'static str],
+    images: Vec<Loaded>,
+}
+
+impl<'t> Process<'t> {
+    fn start(tree: &'t Tree<'t>, node: Rc<Node>, slice: usize) -> Self {
+        let mut process = Process {
+            tree,
+            archs: loadable(&node.images[slice].arch),
+            images: vec![Loaded {
+                node,
+                slice,
+                origin: Origin::Package,
+                dependents: Vec::new(),
+                searched: false,
+            }],
+        };
+        process.load(0, None);
+        process
+    }
+
+    /// The executable's directory, if the process started from an executable.
+    fn executable_dir(&self) -> Option<&Path> {
+        let first = &self.images[0];
+        (first.image().filetype == "executable").then(|| dir_of(&first.node.host))
+    }
+
+    /// Finds the libraries of one image, then theirs, in dyld's order
+    /// (`JustInTimeLoader::loadDependents`): an image is loaded once, and the
+    /// chain that reached it first is the one its own libraries are found by.
+    fn load(&mut self, image: usize, previous: Option<&Chain>) {
+        if std::mem::replace(&mut self.images[image].searched, true) {
+            return;
+        }
+        let chain = Chain { image, previous };
+        let node = self.images[image].node.clone();
+        let wanted = &node.images[self.images[image].slice].dylibs;
+        let found: Vec<Found> = wanted
+            .iter()
+            .map(|dylib| self.find(&dylib.name, &chain))
+            .collect();
+        let next: Vec<usize> = found
+            .iter()
+            .filter_map(|found| match found {
+                Found::Image(index) => Some(*index),
+                _ => None,
+            })
+            .collect();
+        self.images[image].dependents = found;
+        for index in next {
+            self.load(index, Some(&chain));
         }
     }
 
-    /// The install name of the library that defines `symbol` for a client that
-    /// binds it to `node`: the node itself, or a library it re-exports, by a
-    /// re-export entry of its trie or an `LC_REEXPORT_DYLIB`.
-    fn definer(&self, node: &Node, arch: &str, symbol: &str, hops: usize) -> Option<String> {
-        if hops > MAX_HOPS {
-            return None;
-        }
-        let image = node.image(arch)?;
-        let own = image
-            .exports
-            .binary_search_by(|export| export.name.as_str().cmp(symbol))
-            .ok()
-            .map(|index| &image.exports[index]);
-        let follow = |dylib: &Dylib, name: &str| -> Option<String> {
-            match self.find(&dylib.name, &node.host, &image.rpaths) {
-                Found::File(next, _) => self.definer(&next, arch, name, hops + 1),
-                _ => None,
+    /// The places a load path may mean, in the order dyld tries them
+    /// (`Loader::forEachResolvedAtPathVar`), and whether that is all of them:
+    /// without an executable the places it would add are not known.
+    fn places(&self, name: &str, chain: &Chain) -> (Vec<Place>, bool) {
+        let expand = |path: &str, holder: usize| -> Option<Result<PathBuf, ()>> {
+            let join = |dir: &Path, rest: &str| dir.join(rest.trim_start_matches('/'));
+            if let Some(rest) = after(path, "@loader_path") {
+                return Some(Ok(join(dir_of(&self.images[holder].node.host), rest)));
             }
+            let rest = after(path, "@executable_path")?;
+            Some(self.executable_dir().map(|dir| join(dir, rest)).ok_or(()))
         };
-        if let Some(export) = own {
-            return match &export.reexport {
-                None => Some(
-                    image
-                        .id
-                        .as_ref()
-                        .map_or_else(|| node.host.display().to_string(), |id| id.name.clone()),
-                ),
-                Some((ordinal, name)) => image
-                    .dylibs
-                    .get((*ordinal as usize).checked_sub(1)?)
-                    .and_then(|dylib| follow(dylib, name)),
+        if let Some(expanded) = expand(name, chain.image) {
+            return match expanded {
+                Ok(path) => (vec![Place::Beside(path)], true),
+                Err(()) => (Vec::new(), false),
             };
         }
-        image
-            .dylibs
-            .iter()
-            .filter(|dylib| dylib.kind == LoadKind::Reexport)
-            .find_map(|dylib| follow(dylib, symbol))
+        let Some(tail) = name.strip_prefix("@rpath/") else {
+            return (vec![self.tree.place(name)], true);
+        };
+        let mut places = Vec::new();
+        let mut complete = self.executable_dir().is_some();
+        let mut link = Some(chain);
+        while let Some(Chain { image, previous }) = link {
+            for rpath in &self.images[*image].image().rpaths {
+                match expand(rpath, *image) {
+                    Some(Ok(dir)) => places.push(Place::Beside(dir.join(tail))),
+                    Some(Err(())) => complete = false,
+                    None => {
+                        let path = format!("{}/{tail}", rpath.trim_end_matches('/'));
+                        match self.tree.place(&path) {
+                            // Relative to wherever the program is started.
+                            Place::Sysroot(_) | Place::Nowhere(_) if !path.starts_with('/') => {}
+                            place => places.push(place),
+                        }
+                    }
+                }
+            }
+            link = *previous;
+        }
+        (places, complete)
     }
+
+    /// The library a load path leads to. As in dyld, a file that holds no slice
+    /// for the process does not end the search.
+    fn find(&mut self, name: &str, chain: &Chain) -> Found {
+        // An absolute name also means a library loaded from elsewhere under that
+        // install name (`JustInTimeLoader::matchesPath`).
+        if name.starts_with('/') {
+            let named =
+                |loaded: &Loaded| loaded.image().id.as_ref().is_some_and(|i| i.name == name);
+            if let Some(index) = self.images.iter().position(named) {
+                return Found::Image(index);
+            }
+        }
+        let (places, complete) = self.places(name, chain);
+        let mut answer = if complete {
+            Found::Absent
+        } else {
+            Found::Unchecked
+        };
+        for place in places {
+            let file = match place {
+                Place::Sysroot(path) => self.tree.file(&path, false),
+                Place::Beside(path) => self.tree.file(&path, true),
+                Place::Nowhere(name) => {
+                    if let Some(version) = self.tree.declared.get(&name) {
+                        return Found::Declared(version.clone());
+                    }
+                    if self.tree.declared.is_empty() {
+                        answer = Found::Unchecked;
+                    }
+                    None
+                }
+            };
+            let Some((host, origin)) = file else {
+                continue;
+            };
+            if let Some(index) = self.images.iter().position(|i| i.node.host == host) {
+                return Found::Image(index);
+            }
+            let Some(node) = self.tree.node(&host) else {
+                continue;
+            };
+            let Some(slice) = node.slice(self.archs) else {
+                answer = Found::WrongArchitecture;
+                continue;
+            };
+            self.images.push(Loaded {
+                node,
+                slice,
+                origin,
+                dependents: Vec::new(),
+                searched: false,
+            });
+            return Found::Image(self.images.len() - 1);
+        }
+        answer
+    }
+
+    /// What `symbol` bound to an image of the process leads to: the install name
+    /// of the image itself, or of a library it re-exports, by a re-export entry
+    /// of its trie or an `LC_REEXPORT_DYLIB`. Libraries may re-export each
+    /// other, so an image is asked for one name only once.
+    fn definer(&self, image: usize, symbol: &str) -> SymbolState {
+        let mut asked: BTreeSet<(usize, &str)> = BTreeSet::new();
+        // The next to ask is last. `symbol` is the caller's, the other names are
+        // the images'.
+        let mut pending: Vec<(usize, &str)> = vec![(image, symbol)];
+        let mut unchecked = false;
+        while let Some((index, name)) = pending.pop() {
+            if !asked.insert((index, name)) {
+                continue;
+            }
+            let loaded = &self.images[index];
+            let image = loaded.image();
+            let mut follow = |dependent: usize, name| match loaded.dependents.get(dependent) {
+                Some(Found::Image(next)) => pending.push((*next, name)),
+                Some(Found::Declared(_) | Found::Unchecked) => unchecked = true,
+                _ => {}
+            };
+            let own = image
+                .exports
+                .binary_search_by(|export| export.name.as_str().cmp(name));
+            match own.map(|at| &image.exports[at].reexport) {
+                Ok(None) => {
+                    return SymbolState::Exported(image.id.as_ref().map_or_else(
+                        || loaded.node.host.display().to_string(),
+                        |id| id.name.clone(),
+                    ));
+                }
+                Ok(Some((ordinal, name))) => {
+                    if let Some(dependent) = (*ordinal as usize).checked_sub(1) {
+                        follow(dependent, name.as_str());
+                    }
+                }
+                Err(_) => {
+                    for (dependent, dylib) in image.dylibs.iter().enumerate().rev() {
+                        if dylib.kind == LoadKind::Reexport {
+                            follow(dependent, name);
+                        }
+                    }
+                }
+            }
+        }
+        if unchecked {
+            SymbolState::NotChecked
+        } else {
+            SymbolState::Missing
+        }
+    }
+}
+
+fn dir_of(file: &Path) -> &Path {
+    file.parent().unwrap_or(Path::new(""))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -339,7 +519,10 @@ enum Origin {
 }
 
 enum Found {
-    File(Rc<Node>, Origin),
+    /// The image of the process with this index.
+    Image(usize),
+    /// A file is there, without a slice for the process.
+    WrongArchitecture,
     /// Named by a manifest; no built file was given to read.
     Declared(String),
     Absent,
@@ -382,7 +565,7 @@ impl LibraryState {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct LibraryRow {
     ordinal: u32,
     #[serde(flatten)]
@@ -414,7 +597,7 @@ enum SymbolState {
     NotChecked,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct ImportRow {
     name: String,
     /// The install name it binds to, or the kind of lookup.
@@ -426,6 +609,8 @@ struct ImportRow {
 #[derive(Debug, Serialize)]
 struct Binary {
     path: String,
+    /// The programs of the set that load it; empty for a file named.
+    loaded_by: Vec<String>,
     #[serde(flatten)]
     image: Image,
     header_flags: Vec<&'static str>,
@@ -518,19 +703,13 @@ fn syscall_names(tree: &Path) -> BTreeMap<i64, String> {
     names
 }
 
-/// One image against the tree. Every library found beside the inputs, not in
-/// the tree, is added to `brought` with the architecture that loads it.
-fn examine(
-    tree: &Tree,
-    path: &Path,
-    image: Image,
-    names: &BTreeMap<i64, String>,
-    brought: &mut Vec<(PathBuf, String)>,
-) -> Binary {
+/// One image of a process against what was found for it, under the name `path`.
+fn examine(process: &Process, index: usize, path: &Path, names: &BTreeMap<i64, String>) -> Binary {
+    let loaded = &process.images[index];
+    let found = &loaded.dependents;
+    let image = loaded.image().clone();
     let mut libraries = Vec::new();
-    let mut found: Vec<Found> = Vec::new();
-    for (index, wanted) in image.dylibs.iter().enumerate() {
-        let hit = tree.find(&wanted.name, path, &image.rpaths);
+    for (index, (wanted, hit)) in image.dylibs.iter().zip(found).enumerate() {
         let mut row = LibraryRow {
             ordinal: index as u32 + 1,
             wanted: wanted.clone(),
@@ -540,24 +719,20 @@ fn examine(
             too_old: false,
             cache_path: CACHE_PREFIXES.iter().any(|p| wanted.name.starts_with(p)),
         };
-        match &hit {
-            Found::File(node, origin) => match node.image(&image.arch) {
-                Some(slice) => {
-                    row.state = match origin {
-                        Origin::Tree => LibraryState::Present,
-                        Origin::Package => {
-                            brought.push((node.host.clone(), image.arch.clone()));
-                            LibraryState::Package
-                        }
-                    };
-                    if let Some(id) = &slice.id {
-                        row.found_current = Some(id.current.to_string());
-                        row.found_compatibility = Some(id.compatibility.to_string());
-                        row.too_old = id.current < wanted.compatibility;
-                    }
+        match hit {
+            Found::Image(at) => {
+                let hit = &process.images[*at];
+                row.state = match hit.origin {
+                    Origin::Tree => LibraryState::Present,
+                    Origin::Package => LibraryState::Package,
+                };
+                if let Some(id) = &hit.image().id {
+                    row.found_current = Some(id.current.to_string());
+                    row.found_compatibility = Some(id.compatibility.to_string());
+                    row.too_old = id.current < wanted.compatibility;
                 }
-                None => row.state = LibraryState::WrongArchitecture,
-            },
+            }
+            Found::WrongArchitecture => row.state = LibraryState::WrongArchitecture,
             Found::Declared(version) => {
                 row.state = LibraryState::Declared;
                 row.found_current = Some(version.clone());
@@ -567,32 +742,24 @@ fn examine(
             Found::Unchecked => {}
         }
         libraries.push(row);
-        found.push(hit);
     }
 
     // What one dependency answers for a symbol: the definer, or why not.
     let ask = |index: usize, symbol: &str| -> SymbolState {
         match &found[index] {
-            Found::File(node, _) if node.image(&image.arch).is_some() => {
-                match tree.definer(node, &image.arch, symbol, 0) {
-                    Some(by) => SymbolState::Exported(by),
-                    None => SymbolState::Missing,
-                }
-            }
-            Found::File(..) | Found::Absent => SymbolState::LibraryMissing,
+            Found::Image(at) => process.definer(*at, symbol),
+            Found::WrongArchitecture | Found::Absent => SymbolState::LibraryMissing,
             Found::Declared(..) | Found::Unchecked => SymbolState::NotChecked,
         }
     };
     let mut imports = Vec::new();
     for Import { name, source, weak } in &image.imports {
         let (library, state) = match source {
-            Source::Ordinal(ordinal) => match image.dylibs.get(*ordinal as usize - 1) {
-                Some(dylib) => (dylib.name.clone(), ask(*ordinal as usize - 1, name)),
-                None => (
-                    format!("ordinal {ordinal} (no such library)"),
-                    SymbolState::Missing,
-                ),
-            },
+            // The reader refuses an ordinal without a load command.
+            Source::Ordinal(ordinal) => {
+                let index = *ordinal as usize - 1;
+                (image.dylibs[index].name.clone(), ask(index, name))
+            }
             Source::This => (String::from("(this image)"), SymbolState::Internal),
             Source::MainExecutable => (String::from("(main executable)"), SymbolState::Internal),
             Source::FlatLookup | Source::WeakLookup => {
@@ -639,6 +806,7 @@ fn examine(
         .collect();
     Binary {
         path: path.display().to_string(),
+        loaded_by: Vec::new(),
         header_flags: header_flags(image.flags),
         image,
         libraries,
@@ -831,6 +999,9 @@ fn markdown(report: &Report, all_imports: bool) -> String {
             let _ = writeln!(w, "| {name} | {} |", cell(&value));
         };
         fact("file type", image.filetype.clone());
+        if !binary.loaded_by.is_empty() {
+            fact("loaded by", binary.loaded_by.join(", "));
+        }
         fact(
             "header flags",
             format!("{:#x} ({})", image.flags, binary.header_flags.join(", ")),
@@ -1027,33 +1198,58 @@ pub fn run(tree_dir: &Path, args: &[String]) -> Result<(), String> {
         unreadable: RefCell::new(BTreeMap::new()),
     };
     let names = syscall_names(tree_dir);
-    let mut binaries: Vec<Binary> = Vec::new();
-    let mut examined: BTreeSet<(PathBuf, String)> = BTreeSet::new();
-    // A library the package brings is as much a part of the program as the
-    // file named: it is examined too, for the architecture that loads it.
-    let mut brought: Vec<(PathBuf, String)> = Vec::new();
+    let mut roots: Vec<(&PathBuf, Rc<Node>, usize)> = Vec::new();
     for path in &options.files {
         let data = std::fs::read(path)
             .map_err(|e| format!("error: forge census: read {}: {e}", path.display()))?;
         let images = census_read::read(&data)
             .map_err(|e| format!("error: E-FORMAT: {}: {e}", path.display()))?;
-        for image in images {
-            if examined.insert((path.clone(), image.arch.clone())) {
-                binaries.push(examine(&tree, path, image, &names, &mut brought));
+        let host = shown(std::fs::canonicalize(path).unwrap_or_else(|_| path.clone()));
+        let node = Rc::new(Node { host, images });
+        tree.nodes
+            .borrow_mut()
+            .insert(node.host.clone(), Some(node.clone()));
+        roots.extend((0..node.images.len()).map(|slice| (path, node.clone(), slice)));
+    }
+    // Programs first: a library that is named and that one of them loads is
+    // examined as the program loads it, not as if it stood alone.
+    roots.sort_by_key(|(_, node, slice)| node.images[*slice].filetype != "executable");
+    let mut binaries: Vec<Binary> = Vec::new();
+    let mut brought: Vec<Binary> = Vec::new();
+    // The entries of `brought` for a file and architecture: more than one when
+    // two programs give the same library different answers.
+    let mut views: BTreeMap<(PathBuf, String), Vec<usize>> = BTreeMap::new();
+    for (path, node, slice) in roots {
+        let key = (node.host.clone(), node.images[slice].arch.clone());
+        if views.contains_key(&key) {
+            continue;
+        }
+        views.insert(key, Vec::new());
+        let process = Process::start(&tree, node, slice);
+        binaries.push(examine(&process, 0, path, &names));
+        for (index, loaded) in process.images.iter().enumerate().skip(1) {
+            if loaded.origin == Origin::Tree {
+                continue;
+            }
+            let host = &loaded.node.host;
+            let mut binary = examine(&process, index, host, &names);
+            let program = path.display().to_string();
+            let known = views
+                .entry((host.clone(), binary.image.arch.clone()))
+                .or_default();
+            match known.iter().find(|&&at| {
+                brought[at].libraries == binary.libraries && brought[at].imports == binary.imports
+            }) {
+                Some(&at) => brought[at].loaded_by.push(program),
+                None => {
+                    binary.loaded_by.push(program);
+                    known.push(brought.len());
+                    brought.push(binary);
+                }
             }
         }
     }
-    while let Some((path, arch)) = brought.pop() {
-        let Some(node) = tree.node(&path) else {
-            continue;
-        };
-        let Some(image) = node.image(&arch) else {
-            continue;
-        };
-        if examined.insert((path.clone(), image.arch.clone())) {
-            binaries.push(examine(&tree, &path, image.clone(), &names, &mut brought));
-        }
-    }
+    binaries.append(&mut brought);
     let (missing_libraries, missing_symbols) = rank(&binaries);
     let report = Report {
         compared_with,
@@ -1080,6 +1276,109 @@ pub fn run(tree_dir: &Path, args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::census_read::{Export, ExportKind, Fixups, Signature, Traps};
+
+    /// A dylib that re-exports `reexports` and defines `exports`.
+    fn dylib(arch: &str, name: &str, reexports: &[String], exports: &[&str]) -> Image {
+        let wanted = |name: &str, kind| Dylib {
+            name: name.to_string(),
+            current: Version(0),
+            compatibility: Version(0),
+            kind,
+        };
+        Image {
+            arch: arch.to_string(),
+            filetype: String::from("dylib"),
+            flags: 0,
+            build: Vec::new(),
+            id: Some(wanted(name, LoadKind::Load)),
+            dylibs: reexports
+                .iter()
+                .map(|name| wanted(name, LoadKind::Reexport))
+                .collect(),
+            rpaths: Vec::new(),
+            dylinker: None,
+            entry: "none",
+            fixups: Fixups::None,
+            imports: Vec::new(),
+            exports: exports
+                .iter()
+                .map(|name| Export {
+                    name: name.to_string(),
+                    kind: ExportKind::Regular,
+                    weak_definition: false,
+                    reexport: None,
+                })
+                .collect(),
+            signature: Signature::unsigned(),
+            traps: Traps::default(),
+            features: Vec::new(),
+            encrypted: false,
+        }
+    }
+
+    #[test]
+    fn a_process_takes_only_the_slices_its_dyld_takes() {
+        let node = |archs: &[&str]| Node {
+            host: PathBuf::from("lib"),
+            images: archs.iter().map(|a| dylib(a, "lib", &[], &[])).collect(),
+        };
+        let takes = |program: &str, archs: &[&str]| node(archs).slice(loadable(program));
+        assert_eq!(takes("arm64e", &["arm64"]), None);
+        assert_eq!(takes("arm64", &["arm64e"]), None);
+        assert_eq!(takes("arm64e", &["arm64", "arm64e"]), Some(1));
+        assert_eq!(takes("arm64", &["arm64e", "arm64"]), Some(1));
+        assert_eq!(takes("x86_64", &["x86_64", "x86_64h"]), Some(1));
+        assert_eq!(takes("x86_64h", &["x86_64"]), Some(0));
+        assert_eq!(takes("x86_64", &["arm64"]), None);
+    }
+
+    #[test]
+    fn libraries_that_reexport_each_other_are_asked_once() {
+        // 24 libraries, each re-exporting all of them: a walk that does not
+        // remember where it was takes 24 branches at every step.
+        let options = Options {
+            sysroot: None,
+            maps: Vec::new(),
+            all_imports: true,
+            json: false,
+            files: Vec::new(),
+        };
+        let tree = Tree {
+            options: &options,
+            declared: Declared::new(),
+            nodes: RefCell::new(BTreeMap::new()),
+            unreadable: RefCell::new(BTreeMap::new()),
+        };
+        let names: Vec<String> = (0..24).map(|n| format!("/lib{n}")).collect();
+        let images = (0..24)
+            .map(|n| Loaded {
+                node: Rc::new(Node {
+                    host: PathBuf::from(&names[n]),
+                    images: vec![dylib(
+                        "arm64",
+                        &names[n],
+                        &names,
+                        if n == 23 { &["_last"] } else { &[] },
+                    )],
+                }),
+                slice: 0,
+                origin: Origin::Package,
+                dependents: (0..24).map(Found::Image).collect(),
+                searched: true,
+            })
+            .collect();
+        let process = Process {
+            tree: &tree,
+            archs: loadable("arm64"),
+            images,
+        };
+        assert_eq!(process.definer(0, "_absent"), SymbolState::Missing);
+        assert_eq!(
+            process.definer(0, "_last"),
+            SymbolState::Exported(String::from("/lib23"))
+        );
+    }
 
     #[test]
     fn versions_parse_as_the_linker_packs_them() {

@@ -10580,6 +10580,13 @@ follows them, hold the symbol. It prints a table per image and the missing libra
 symbols of the whole set, ranked by how many images need them. Libraries a package
 brings along are found through `@rpath`, `@loader_path` and `--map`, and examined too.
 
+A program is followed in dyld's own load order: each image once, `@rpath` through the
+`LC_RPATH`s of the whole chain that led to it, `@executable_path` from the executable. A
+library read without its program is marked as not checked where only the program could
+answer. All images of a process take slices from one list. Ours is that of a dyld built
+for plain arm64: an arm64 program takes `arm64` and an arm64e one `arm64e`, never the
+other. Apple's arm64e dyld also gives an arm64 program `arm64e` libraries.
+
 The reader runs nothing and maps nothing. Every offset is checked, and a file that is cut
 or lies about its size is refused with the reason. A system call is reported only when
 the code loads a constant right before the trap instruction; any other trap is counted

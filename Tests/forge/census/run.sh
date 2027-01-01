@@ -225,6 +225,45 @@ expect_ok "link an old libz" ld64.lld -arch x86_64 -platform_version macos 13.0 
 expect_ok "census against an old library" "$FORGE" census --sysroot "$dir/old" "$x86/app/bin/program"
 expect_contains "the old library is flagged" "| present | 0.9.0, 0.9.0 (**older than the compatibility version linked against**) |"
 
+# dyld's loader chain. Each library sits where only the right answer finds it:
+# libinner through the program's rpath, libown through libouter's (and its own
+# @loader_path), libside from the directory of the executable.
+chained=$dir/chained
+mkdir -p "$chained/bin" "$chained/lib/nested/own" "$chained/deep" "$chained/side"
+for part in own side inner outer; do
+	expect_ok "compile lib$part" clang --target=x86_64-apple-macos13.0 -O1 -Wall -Wextra -Werror -c \
+		-D"LIB${part^^}" "$here/other.c" -o "$x86/obj/$part.o"
+done
+expect_ok "compile the chained program" clang --target=x86_64-apple-macos13.0 -O1 -Wall -Wextra -Werror -c \
+	-DCHAINED "$here/other.c" -o "$x86/obj/chained.o"
+link=(ld64.lld -arch x86_64 -platform_version macos 13.0 14.0 -fixup_chains)
+expect_ok "link libown" "${link[@]}" -dylib -install_name @rpath/libown.dylib \
+	-o "$chained/lib/nested/own/libown.dylib" "$x86/obj/own.o"
+expect_ok "link libside" "${link[@]}" -dylib -install_name @executable_path/../side/libside.dylib \
+	-o "$chained/side/libside.dylib" "$x86/obj/side.o"
+expect_ok "link libinner" "${link[@]}" -dylib -install_name @rpath/libinner.dylib \
+	-o "$chained/deep/libinner.dylib" "$x86/obj/inner.o" "$chained/lib/nested/own/libown.dylib"
+expect_ok "link libouter" "${link[@]}" -dylib -install_name @rpath/libouter.dylib -rpath @loader_path/own \
+	-o "$chained/lib/nested/libouter.dylib" "$x86/obj/outer.o" \
+	"$chained/deep/libinner.dylib" "$chained/side/libside.dylib"
+expect_ok "link the chained program" "${link[@]}" -syslibroot "$x86/full" -rpath @loader_path/../lib/nested -rpath @executable_path/../deep \
+	-o "$chained/bin/program" "$x86/obj/chained.o" "$chained/lib/nested/libouter.dylib" \
+	"$x86/full/usr/lib/libSystem.B.dylib"
+# The library is named as well: the program's answer is the one that counts.
+expect_ok "census of a loader chain" "$FORGE" census --sysroot "$x86/full" \
+	"$chained/lib/nested/libouter.dylib" "$chained/bin/program"
+expect_contains "the program's rpath serves its library" "| \`@rpath/libinner.dylib\` | 0.0.0, 0.0.0 | in the package |"
+expect_contains "@executable_path is the program's directory" \
+	"| \`@executable_path/../side/libside.dylib\` | 0.0.0, 0.0.0 | in the package |"
+expect_contains "an rpath's @loader_path is its holder's" "| \`@rpath/libown.dylib\` | 0.0.0, 0.0.0 | in the package |"
+expect_contains "the symbol behind the chain is found" "| \`_ownfn\` | \`@rpath/libown.dylib\` | no | exported |"
+expect_contains "a library says which program loads it" "| loaded by | $chained/bin/program |"
+expect_lacks "nothing of the chain is missing" "**missing**"
+expect_lacks "no library of the chain is unchecked" "| not checked | -"
+expect_ok "census of a library without its program" "$FORGE" census --sysroot "$x86/full" "$chained/lib/nested/libouter.dylib"
+expect_contains "what its program would answer is not called missing" "| \`@rpath/libinner.dylib\` | 0.0.0, 0.0.0 | not checked |"
+expect_contains "nor is a path from the executable" "| \`@executable_path/../side/libside.dylib\` | 0.0.0, 0.0.0 | not checked |"
+
 # An ad-hoc signature with entitlements, written by forge codesign.
 cp "$x86/app/bin/program" "$dir/signed"
 printf '<plist><dict><key>com.apple.security.get-task-allow</key><true/><key>second</key><array><dict><key>inner</key><true/></dict></array></dict></plist>' >"$dir/ent.plist"

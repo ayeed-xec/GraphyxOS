@@ -18,6 +18,7 @@
 use serde::Serialize;
 use std::collections::BTreeSet;
 
+const MH_TWOLEVEL: u32 = 0x80;
 const MH_MAGIC_64: u32 = 0xfeed_facf;
 const MH_MAGIC: u32 = 0xfeed_face;
 const FAT_MAGIC: u32 = 0xcafe_babe;
@@ -344,7 +345,7 @@ pub struct Signature {
 }
 
 impl Signature {
-    fn unsigned() -> Self {
+    pub fn unsigned() -> Self {
         Signature {
             kind: SignatureKind::Unsigned,
             identifier: None,
@@ -722,7 +723,7 @@ fn thin(data: &[u8]) -> Result<Image, String> {
     let mut imports: BTreeSet<Import> = BTreeSet::new();
     if let Some((off, size)) = chained {
         let region = file.region(off, size, "the chained fixups")?;
-        image.fixups = chained_fixups(region, &segments, &mut imports)?;
+        image.fixups = chained_fixups(region, &segments, image.dylibs.len(), &mut imports)?;
     } else if let Some((only, streams)) = dyld_info {
         image.fixups = Fixups::Opcodes { only };
         let [bind, weak, lazy, export] = streams;
@@ -735,6 +736,7 @@ fn thin(data: &[u8]) -> Result<Image, String> {
                 bind_opcodes(
                     file.region(stream.0, stream.1, what)?,
                     is_weak,
+                    image.dylibs.len(),
                     &mut imports,
                 )
                 .map_err(|e| format!("{what}: {e}"))?;
@@ -763,9 +765,17 @@ fn thin(data: &[u8]) -> Result<Image, String> {
             }
             let n_desc = file.u16(entry + 6)?;
             let name = strings.cstr(file.u32(entry)? as usize)?;
+            let ordinal = match image.filetype.as_str() {
+                // No library is chosen before the link; the byte may hold the
+                // alignment of a common symbol.
+                "object" => 0,
+                _ if image.flags & MH_TWOLEVEL == 0 => -2,
+                _ => symbol_table_ordinal(n_desc),
+            };
             imports.insert(Import {
                 name: name.to_string(),
-                source: source_of(i64::from((n_desc >> 8) as u8 as i8), true),
+                source: source_of(ordinal, image.dylibs.len())
+                    .map_err(|e| format!("the symbol {name}: {e}"))?,
                 weak: n_desc & 0x40 != 0,
             });
         }
@@ -820,19 +830,46 @@ fn platform_name(platform: u32) -> String {
     }
 }
 
-/// A library ordinal as the bind formats store it: positive for a load
-/// command, zero and below for the special lookups. The symbol table calls
-/// the executable 0xff and dynamic lookup 0xfe (`EXECUTABLE_ORDINAL`,
-/// `DYNAMIC_LOOKUP_ORDINAL`), which are the same numbers read as signed.
-fn source_of(ordinal: i64, symbol_table: bool) -> Source {
+/// Where a bind looks: a positive ordinal is a load command, zero and below the
+/// special lookups. An ordinal past the last library, or a special number the
+/// format does not define, is refused, as dyld refuses the image
+/// (`invalidBindState` in `MachOAnalyzer.cpp`).
+fn source_of(ordinal: i64, dylibs: usize) -> Result<Source, String> {
     match ordinal {
-        0 => Source::This,
-        -1 => Source::MainExecutable,
-        -2 => Source::FlatLookup,
-        -3 if !symbol_table => Source::WeakLookup,
-        n if n > 0 => Source::Ordinal(n as u32),
-        // Outside what the format defines; a flat search is what is left.
-        _ => Source::FlatLookup,
+        0 => Ok(Source::This),
+        -1 => Ok(Source::MainExecutable),
+        -2 => Ok(Source::FlatLookup),
+        -3 => Ok(Source::WeakLookup),
+        n if n < 0 => Err(format!("special library ordinal {n} is not defined")),
+        n => u32::try_from(n)
+            .ok()
+            .filter(|&n| n as usize <= dylibs)
+            .map(Source::Ordinal)
+            .ok_or_else(|| {
+                format!("library ordinal {n} is too large: the image loads {dylibs} libraries")
+            }),
+    }
+}
+
+/// The ordinal in the high byte of a symbol's `n_desc`. Every value but three
+/// counts load commands, so an image may name up to 253 (`MAX_LIBRARY_ORDINAL`).
+fn symbol_table_ordinal(n_desc: u16) -> i64 {
+    match n_desc >> 8 {
+        0xff => -1, // EXECUTABLE_ORDINAL
+        0xfe => -2, // DYNAMIC_LOOKUP_ORDINAL
+        n => i64::from(n),
+    }
+}
+
+/// The ordinal of a chained import, stored in `bits` bits. dyld reads only the
+/// last 15 values as negative (`forEachChainedFixupTarget` in `MachOFile.cpp`).
+fn chained_ordinal(value: u16, bits: u32) -> i64 {
+    let end = 1i64 << bits;
+    let value = i64::from(value);
+    if value > end - 16 {
+        value - end
+    } else {
+        value
     }
 }
 
@@ -861,6 +898,7 @@ fn pointer_format_name(format: u16) -> String {
 fn chained_fixups(
     region: Bytes<'_>,
     segments: &[String],
+    dylibs: usize,
     imports: &mut BTreeSet<Import>,
 ) -> Result<Fixups, String> {
     let fixups_version = region.u32(0)?;
@@ -898,14 +936,14 @@ fn chained_fixups(
         let (ordinal, weak, name_offset) = if imports_format == 3 {
             let raw = region.u64(at)?;
             (
-                i64::from(raw as u16 as i16),
+                chained_ordinal(raw as u16, 16),
                 raw & (1 << 16) != 0,
                 (raw >> 32) as usize,
             )
         } else {
             let raw = region.u32(at)?;
             (
-                i64::from(raw as u8 as i8),
+                chained_ordinal(raw as u16 & 0xff, 8),
                 raw & (1 << 8) != 0,
                 (raw >> 9) as usize,
             )
@@ -915,7 +953,8 @@ fn chained_fixups(
             .map_err(|e| format!("import {n} of the chained fixups: {e}"))?;
         imports.insert(Import {
             name: name.to_string(),
-            source: source_of(ordinal, false),
+            source: source_of(ordinal, dylibs)
+                .map_err(|e| format!("import {n} of the chained fixups: {e}"))?,
             weak,
         });
     }
@@ -961,6 +1000,7 @@ fn chained_fixups(
 fn bind_opcodes(
     stream: Bytes<'_>,
     weak_stream: bool,
+    dylibs: usize,
     imports: &mut BTreeSet<Import>,
 ) -> Result<(), String> {
     let mut at = 0usize;
@@ -978,7 +1018,8 @@ fn bind_opcodes(
             // DONE ends the plain streams; the lazy stream has one per symbol.
             0x00 => {}
             0x10 => ordinal = i64::from(imm),
-            0x20 => ordinal = stream.uleb(&mut at)? as i64,
+            // Past i64 is past every library as well, and is refused where it is used.
+            0x20 => ordinal = i64::try_from(stream.uleb(&mut at)?).unwrap_or(i64::MAX),
             0x30 => {
                 ordinal = if imm == 0 {
                     0
@@ -1027,7 +1068,7 @@ fn bind_opcodes(
                 source: if weak_stream {
                     Source::WeakLookup
                 } else {
-                    source_of(ordinal, false)
+                    source_of(ordinal, dylibs)?
                 },
                 weak,
             });
@@ -1476,7 +1517,7 @@ mod tests {
         stream.extend_from_slice(b"_flat\0");
         stream.extend_from_slice(&[0x90, 0x00]);
         let mut imports = BTreeSet::new();
-        bind_opcodes(Bytes(&stream), false, &mut imports).unwrap();
+        bind_opcodes(Bytes(&stream), false, 17, &mut imports).unwrap();
         let got: Vec<(String, Source, bool)> = imports
             .into_iter()
             .map(|i| (i.name, i.source, i.weak))
@@ -1489,8 +1530,42 @@ mod tests {
                 (String::from("_puts"), Source::Ordinal(1), false),
             ]
         );
-        assert!(bind_opcodes(Bytes(&[0x90]), false, &mut BTreeSet::new()).is_err());
-        assert!(bind_opcodes(Bytes(&[0xe0]), false, &mut BTreeSet::new()).is_err());
+        assert!(bind_opcodes(Bytes(&[0x90]), false, 1, &mut BTreeSet::new()).is_err());
+        assert!(bind_opcodes(Bytes(&[0xe0]), false, 1, &mut BTreeSet::new()).is_err());
+    }
+
+    #[test]
+    fn a_library_ordinal_the_image_does_not_have_is_refused() {
+        // SET_DYLIB_ORDINAL_ULEB `ordinal`, one symbol, DO_BIND.
+        let bind = |ordinal: &[u8], dylibs: usize| {
+            let mut stream = vec![0x20];
+            stream.extend_from_slice(ordinal);
+            stream.extend_from_slice(b"\x40_f\0\x90");
+            let mut imports = BTreeSet::new();
+            bind_opcodes(Bytes(&stream), false, dylibs, &mut imports)
+                .map(|()| imports.into_iter().next().unwrap().source)
+        };
+        assert_eq!(bind(&[0x02], 2), Ok(Source::Ordinal(2)));
+        assert!(bind(&[0x03], 2).unwrap_err().contains("too large"));
+        // 0x1_0000_0000 is 0 in 32 bits, and u64::MAX is -1 when signed.
+        let wraps = [0x80, 0x80, 0x80, 0x80, 0x10];
+        assert!(bind(&wraps, 2).unwrap_err().contains("too large"));
+        let max = [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01];
+        assert!(bind(&max, 2).unwrap_err().contains("too large"));
+        assert_eq!(source_of(-3, 0), Ok(Source::WeakLookup));
+        assert!(source_of(-4, 9).unwrap_err().contains("not defined"));
+    }
+
+    #[test]
+    fn ordinals_past_127_are_libraries_and_not_special_lookups() {
+        assert_eq!(chained_ordinal(0x80, 8), 128);
+        assert_eq!(chained_ordinal(0xf0, 8), 240);
+        assert_eq!(chained_ordinal(0xfe, 8), -2);
+        assert_eq!(chained_ordinal(0xfff0, 16), 0xfff0);
+        assert_eq!(chained_ordinal(0xfffd, 16), -3);
+        assert_eq!(symbol_table_ordinal(0xfd00), 253);
+        assert_eq!(symbol_table_ordinal(0xfe40), -2);
+        assert_eq!(symbol_table_ordinal(0xff00), -1);
     }
 
     #[test]
@@ -1501,7 +1576,7 @@ mod tests {
         stream.extend_from_slice(b"_shared\0");
         stream.push(0x90);
         let mut imports = BTreeSet::new();
-        bind_opcodes(Bytes(&stream), true, &mut imports).unwrap();
+        bind_opcodes(Bytes(&stream), true, 0, &mut imports).unwrap();
         let got: Vec<Import> = imports.into_iter().collect();
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].name, "_shared");
