@@ -404,8 +404,10 @@ int main(void)
     }
 
     struct tally (*const parts[])(void) = {
-        string_checks, string_bridge_checks, number_checks,    value_checks, error_checks,
-        uuid_checks,   decimal_checks,       transform_checks, f1d_checks,   invocation_checks};
+        string_checks,       string_bridge_checks, number_checks,    value_checks,
+        error_checks,        uuid_checks,          decimal_checks,   transform_checks,
+        f1d_checks,          invocation_checks,    signature_checks, undo_checks,
+        notification_checks, kvc_checks,           kvc_arc_checks};
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
         struct tally const part = parts[i]();
 

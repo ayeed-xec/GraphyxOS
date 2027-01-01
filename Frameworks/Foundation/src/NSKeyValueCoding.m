@@ -5,29 +5,27 @@
 #include "NSKeyValueProxy.h"
 
 #include <Foundation/NSArray.h>
+#include <Foundation/NSData.h>
 #include <Foundation/NSDecimalNumber.h>
 #include <Foundation/NSDictionary.h>
 #include <Foundation/NSException.h>
 #include <Foundation/NSInvocation.h>
 #include <Foundation/NSKeyValueCoding.h>
 #include <Foundation/NSMethodSignature.h>
-#if __has_include(<Foundation/NSNumber.h>)
-#include <Foundation/NSNumber.h>
-#endif
 #include <Foundation/NSNull.h>
+#include <Foundation/NSNumber.h>
 #include <Foundation/NSOrderedSet.h>
 #include <Foundation/NSSet.h>
 #include <Foundation/NSString.h>
 #include <Foundation/NSValue.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <os/lock.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-
-/* The runtime's strong-default instance variable setter, which the macOS SDK headers omit. */
-extern void object_setIvarWithStrongDefault(id object, Ivar ivar, id value);
 
 NSExceptionName const NSUndefinedKeyException = @"NSUnknownKeyException";
 NSString *const NSTargetObjectUserInfoKey = @"NSTargetObjectUserInfoKey";
@@ -45,26 +43,136 @@ NSString *const NSUnionOfArraysKeyValueOperator = @"unionOfArrays";
 NSString *const NSUnionOfObjectsKeyValueOperator = @"unionOfObjects";
 NSString *const NSUnionOfSetsKeyValueOperator = @"unionOfSets";
 
-#pragma mark Accessor and variable lookup
+#pragma mark The table of keys
 
-typedef enum {
-    KVUnsupported = 0,
-    KVObject,
-    KVChar,
-    KVUnsignedChar,
-    KVShort,
-    KVUnsignedShort,
-    KVInt,
-    KVUnsignedInt,
-    KVLong,
-    KVUnsignedLong,
-    KVLongLong,
-    KVUnsignedLongLong,
-    KVFloat,
-    KVDouble,
-    KVBool,
-    KVStruct,
-} KVKind;
+/* The search for a key's accessor or instance variable is done once for a class and a key and
+   kept in one process-wide hash table, keyed by the class and the key's text.
+
+   Readers take no lock. The table only grows: a slot goes from empty to an entry once and an
+   entry is never freed, so a reader can walk a table while a writer adds to it. A writer takes
+   the lock, and when the table is half full it fills a table twice the size and publishes that;
+   the table it replaces stays allocated because a reader may still be in it (the sizes double,
+   so all the replaced ones together are smaller than the one in use). A reader in a replaced
+   table can miss an entry made after it; it then comes to the writer's path, which looks again
+   under the lock. No lock on the reading side also means that the key's own -hash and
+   -isEqualToString:, which a program can override, never run with a lock held.
+
+   Open (entry "cache-invalidation" of the probe requests): nothing tells this table that a
+   class got a method later, by class_addMethod, a category in a bundle or an exchange of
+   implementations, so an answer found before that stays. Apple's documentation describes the
+   search and no way to repeat it. */
+
+struct kv_table {
+    size_t mask;
+    _Atomic(struct kv_key *) slots[];
+};
+
+static _Atomic(struct kv_table *) kv_table_now;
+static os_unfair_lock kv_table_lock = OS_UNFAIR_LOCK_INIT;
+static size_t kv_table_count;
+
+/* What the class field of a forgotten entry holds; no class is at this address. */
+static char kv_no_class;
+
+static inline NSUInteger kv_hash(Class cls, NSString *key)
+{
+    uintptr_t mixed =
+        ((uintptr_t)[key hash] ^ ((uintptr_t)cls >> 3)) * (uintptr_t)0x9E3779B97F4A7C15;
+
+    return (NSUInteger)(mixed ^ (mixed >> (sizeof mixed * 4)));
+}
+
+static struct kv_key *kv_key_find(Class cls, NSString *key, NSUInteger hash)
+{
+    struct kv_table *const table = atomic_load_explicit(&kv_table_now, memory_order_acquire);
+
+    if (table == NULL)
+        return NULL;
+    for (size_t i = hash & table->mask;; i = (i + 1) & table->mask) {
+        struct kv_key *const entry = atomic_load_explicit(&table->slots[i], memory_order_acquire);
+
+        if (entry == NULL)
+            return NULL;
+        if (entry->hash == hash && atomic_load_explicit(&entry->cls, memory_order_relaxed) == cls &&
+            (entry->key == key || [entry->key isEqualToString:key]))
+            return entry;
+    }
+}
+
+static void kv_table_put(struct kv_table *table, struct kv_key *entry)
+{
+    size_t i = entry->hash & table->mask;
+
+    while (atomic_load_explicit(&table->slots[i], memory_order_relaxed) != NULL)
+        i = (i + 1) & table->mask;
+    atomic_store_explicit(&table->slots[i], entry, memory_order_release);
+}
+
+static struct kv_key *kv_key_intern(Class cls, NSString *key, NSUInteger hash)
+{
+    NSString *copy = [key copy];
+    struct kv_key *entry;
+
+    os_unfair_lock_lock(&kv_table_lock);
+    entry = kv_key_find(cls, key, hash);
+    if (entry == NULL) {
+        struct kv_table *table = atomic_load_explicit(&kv_table_now, memory_order_relaxed);
+
+        entry = calloc(1, sizeof *entry);
+        if (entry != NULL && (table == NULL || (kv_table_count + 1) * 2 > table->mask + 1)) {
+            size_t const capacity = table == NULL ? 256 : (table->mask + 1) * 2;
+            struct kv_table *const bigger =
+                calloc(1, sizeof *bigger + capacity * sizeof bigger->slots[0]);
+
+            if (bigger != NULL) {
+                bigger->mask = capacity - 1;
+                for (size_t i = 0; table != NULL && i <= table->mask; i++) {
+                    struct kv_key *const old =
+                        atomic_load_explicit(&table->slots[i], memory_order_relaxed);
+
+                    if (old != NULL)
+                        kv_table_put(bigger, old);
+                }
+                atomic_store_explicit(&kv_table_now, bigger, memory_order_release);
+                table = bigger;
+            }
+            else {
+                free(entry);
+                entry = NULL;
+            }
+        }
+        if (entry != NULL) {
+            atomic_init(&entry->cls, cls);
+            entry->key = copy;
+            entry->hash = hash;
+            copy = nil;
+            kv_table_put(table, entry);
+            kv_table_count++;
+        }
+    }
+    os_unfair_lock_unlock(&kv_table_lock);
+    [copy release];
+    if (entry == NULL)
+        _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
+    return entry;
+}
+
+void kv_forget_class(Class cls)
+{
+    struct kv_table *table;
+
+    os_unfair_lock_lock(&kv_table_lock);
+    table = atomic_load_explicit(&kv_table_now, memory_order_relaxed);
+    for (size_t i = 0; table != NULL && i <= table->mask; i++) {
+        struct kv_key *const entry = atomic_load_explicit(&table->slots[i], memory_order_relaxed);
+
+        if (entry != NULL && atomic_load_explicit(&entry->cls, memory_order_relaxed) == cls)
+            atomic_store_explicit(&entry->cls, (Class)(void *)&kv_no_class, memory_order_relaxed);
+    }
+    os_unfair_lock_unlock(&kv_table_lock);
+}
+
+#pragma mark Accessor and variable lookup
 
 static KVKind kv_kind(const char *type)
 {
@@ -105,137 +213,80 @@ static KVKind kv_kind(const char *type)
     }
 }
 
-/* Builds the C name prefix + (capitalized?) key + suffix, or NULL for an empty name. */
-char *kv_c_name(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
+/* Writes prefix + key + suffix, or prefix + key + middle + key + suffix when there is a middle,
+   with the key's first letter in upper case where asked. Answers the buffer given, or memory
+   the caller frees when the name does not fit, or NULL for an empty name and for no memory. */
+static char *kv_name(char *buffer, size_t size, const char *prefix, const char *key,
+                     BOOL capitalize, const char *middle, const char *suffix)
 {
-    size_t plen = strlen(prefix);
-    size_t klen = strlen(key);
-    size_t slen = strlen(suffix);
-    char *name = malloc(plen + klen + slen + 1);
+    size_t const plen = strlen(prefix);
+    size_t const klen = strlen(key);
+    size_t const mlen = middle != NULL ? strlen(middle) : 0;
+    size_t const slen = strlen(suffix);
+    size_t const total = plen + klen + (middle != NULL ? mlen + klen : 0) + slen;
+    char *name, *at;
 
-    memcpy(name, prefix, plen);
-    memcpy(name + plen, key, klen);
-    memcpy(name + plen + klen, suffix, slen + 1);
-    if (capitalize && klen > 0 && name[plen] >= 'a' && name[plen] <= 'z')
-        name[plen] = (char)(name[plen] - 32);
-    if (name[0] == '\0') {
-        free(name);
+    if (total == 0)
         return NULL;
+    name = total < size ? buffer : malloc(total + 1);
+    if (name == NULL)
+        return NULL;
+    at = name;
+    memcpy(at, prefix, plen);
+    at += plen;
+    for (int pass = 0; pass < (middle != NULL ? 2 : 1); pass++) {
+        if (pass == 1) {
+            memcpy(at, middle, mlen);
+            at += mlen;
+        }
+        memcpy(at, key, klen);
+        if (capitalize && klen > 0 && at[0] >= 'a' && at[0] <= 'z')
+            at[0] = (char)(at[0] - 32);
+        at += klen;
     }
+    memcpy(at, suffix, slen + 1);
     return name;
 }
 
-SEL kv_c_selector(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
+static SEL kv_selector_twice(const char *prefix, const char *key, BOOL capitalize,
+                             const char *middle, const char *suffix)
 {
-    char *name = kv_c_name(prefix, key, capitalize, suffix);
+    char buffer[256];
+    char *const name = kv_name(buffer, sizeof buffer, prefix, key, capitalize, middle, suffix);
+    SEL selector;
+
     if (name == NULL)
         return NULL;
-    SEL sel = sel_registerName(name);
-    free(name);
-    return sel;
-}
-
-/* The first candidate that is an instance method of the receiver's class taking no arguments
-   beyond self and _cmd and returning a type key-value coding can box. */
-Method kv_getter_method(id object, const char *key, SEL *outSelector)
-{
-    static const struct {
-        const char *prefix;
-        BOOL capitalize;
-    } candidates[] = {
-        {"get", YES}, {"", NO}, {"is", YES}, {"_get", YES}, {"_", NO},
-    };
-    Class cls = object_getClass(object);
-
-    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
-        SEL sel = kv_c_selector(candidates[i].prefix, key, candidates[i].capitalize, "");
-        if (sel == NULL)
-            continue;
-        Method method = class_getInstanceMethod(cls, sel);
-        if (method == NULL || method_getNumberOfArguments(method) != 2)
-            continue;
-        char *returnType = method_copyReturnType(method);
-        KVKind kind = kv_kind(returnType);
-        BOOL voidReturn = returnType[0] == 'v';
-        free(returnType);
-        if (kind == KVUnsupported && !voidReturn)
-            continue;
-        *outSelector = sel;
-        return method;
-    }
-    return NULL;
-}
-
-Method kv_setter_method(id object, const char *key, SEL *outSelector)
-{
-    static const struct {
-        const char *prefix;
-        BOOL capitalize;
-    } candidates[] = {
-        {"set", YES},
-        {"_set", YES},
-        {"setIs", YES},
-    };
-    Class cls = object_getClass(object);
-
-    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
-        SEL sel = kv_c_selector(candidates[i].prefix, key, candidates[i].capitalize, ":");
-        if (sel == NULL)
-            continue;
-        Method method = class_getInstanceMethod(cls, sel);
-        if (method == NULL || method_getNumberOfArguments(method) != 3)
-            continue;
-        char *argumentType = method_copyArgumentType(method, 2);
-        KVKind kind = kv_kind(argumentType);
-        free(argumentType);
-        if (kind == KVUnsupported)
-            continue;
-        *outSelector = sel;
-        return method;
-    }
-    return NULL;
-}
-
-Ivar kv_instance_variable(id object, const char *key)
-{
-    Class cls = object_getClass(object);
-
-    static const struct {
-        const char *prefix;
-        BOOL capitalize;
-    } candidates[] = {
-        {"_", NO},
-        {"_is", YES},
-        {"", NO},
-        {"is", YES},
-    };
-
-    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
-        char *name = kv_c_name(candidates[i].prefix, key, candidates[i].capitalize, "");
-        if (name == NULL)
-            continue;
-        Ivar ivar = class_getInstanceVariable(cls, name);
+    selector = sel_registerName(name);
+    if (name != buffer)
         free(name);
-        if (ivar == NULL)
-            continue;
-        const char *type = ivar_getTypeEncoding(ivar);
-        if (type == NULL || kv_kind(type) == KVUnsupported)
-            continue;
-        return ivar;
-    }
-    return NULL;
+    return selector;
 }
 
-#pragma mark Conversion between objects and values
+static SEL kv_selector(const char *prefix, const char *key, BOOL capitalize, const char *suffix)
+{
+    return kv_selector_twice(prefix, key, capitalize, NULL, suffix);
+}
+
+/* The selector when the class has an instance method for it, and NULL when not. */
+static SEL kv_class_selector(Class cls, const char *prefix, const char *key, BOOL capitalize,
+                             const char *middle, const char *suffix)
+{
+    SEL const selector = kv_selector_twice(prefix, key, capitalize, middle, suffix);
+
+    return selector != NULL && class_respondsToSelector(cls, selector) ? selector : NULL;
+}
 
 /* Removes the field names a compiler records in a struct's type encoding, as macOS's NSValue
    does: {CGPoint="x"d"y"d} becomes {CGPoint=dd}. */
 static char *kv_canonical_type(const char *type)
 {
-    char *result = malloc(strlen(type) + 1);
+    char *const result = malloc(strlen(type) + 1);
     size_t out = 0;
     BOOL quoted = NO;
 
+    if (result == NULL)
+        return NULL;
     for (const char *p = type; *p != '\0'; p++) {
         if (quoted) {
             if (*p == '"')
@@ -252,367 +303,704 @@ static char *kv_canonical_type(const char *type)
     return result;
 }
 
-static id kv_box(const char *type, const void *bytes)
+/* The first candidate that is an instance method of the class taking no arguments beyond self
+   and _cmd and returning a type key-value coding can box, or nothing. */
+static BOOL kv_find_getter(Class cls, const char *key, struct kv_access *found)
 {
-    switch (kv_kind(type)) {
-    case KVChar: {
-        char value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithChar:value];
+    static const struct {
+        const char *prefix;
+        BOOL capitalize;
+    } candidates[] = {
+        {"get", YES}, {"", NO}, {"is", YES}, {"_get", YES}, {"_", NO},
+    };
+
+    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
+        SEL const selector = kv_selector(candidates[i].prefix, key, candidates[i].capitalize, "");
+        Method method;
+        char type[8];
+        KVKind kind;
+
+        if (selector == NULL)
+            continue;
+        method = class_getInstanceMethod(cls, selector);
+        if (method == NULL || method_getNumberOfArguments(method) != 2)
+            continue;
+        method_getReturnType(method, type, sizeof type);
+        kind = type[0] == 'v' ? KVVoid : kv_kind(type);
+        if (kind == KVUnsupported)
+            continue;
+        found->via = KVViaMethod;
+        found->kind = (uint8_t)kind;
+        found->code = type[0];
+        found->selector = selector;
+        found->imp = method_getImplementation(method);
+        if (kind == KVStruct) {
+            found->signature =
+                [[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)] retain];
+            found->size = [found->signature methodReturnLength];
+            found->type = [found->signature methodReturnType];
+        }
+        return YES;
     }
-    case KVUnsignedChar: {
-        unsigned char value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithShort:(short)value];
+    return NO;
+}
+
+static BOOL kv_find_setter(Class cls, const char *key, struct kv_access *found)
+{
+    static const char *const prefixes[] = {"set", "_set", "setIs"};
+
+    for (size_t i = 0; i < sizeof prefixes / sizeof prefixes[0]; i++) {
+        SEL const selector = kv_selector(prefixes[i], key, YES, ":");
+        Method method;
+        char type[8];
+        KVKind kind;
+
+        if (selector == NULL)
+            continue;
+        method = class_getInstanceMethod(cls, selector);
+        if (method == NULL || method_getNumberOfArguments(method) != 3)
+            continue;
+        method_getArgumentType(method, 2, type, sizeof type);
+        kind = kv_kind(type);
+        if (kind == KVUnsupported)
+            continue;
+        found->via = KVViaMethod;
+        found->kind = (uint8_t)kind;
+        found->code = type[0];
+        found->selector = selector;
+        found->imp = method_getImplementation(method);
+        if (kind == KVStruct) {
+            found->signature =
+                [[NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)] retain];
+            found->type = [found->signature getArgumentTypeAtIndex:2];
+            NSGetSizeAndAlignment(found->type, &found->size, NULL);
+        }
+        return YES;
     }
-    case KVShort: {
-        short value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithShort:value];
+    return NO;
+}
+
+static BOOL kv_layout_has(const uint8_t *layout, ptrdiff_t word)
+{
+    ptrdiff_t index = 0;
+
+    if (layout == NULL || word < 0)
+        return NO;
+    /* Each byte is a count of words to skip and a count of words that hold an object. */
+    for (uint8_t byte; (byte = *layout) != 0; layout++) {
+        index += byte >> 4;
+        if (index > word)
+            return NO;
+        index += byte & 0x0F;
+        if (index > word)
+            return YES;
     }
-    case KVUnsignedShort: {
-        unsigned short value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithInt:(int)value];
+    return NO;
+}
+
+/* Who owns the object in the instance variable, from the layouts the runtime publishes for the
+   class that declares it (class_getIvarLayout and class_getWeakIvarLayout). */
+static uint8_t kv_ivar_ownership(Class cls, Ivar ivar)
+{
+    const char *const name = ivar_getName(ivar);
+    Class owner = cls;
+    unsigned int count = 0;
+    Ivar *own;
+    ptrdiff_t start, word;
+    const uint8_t *strong;
+
+    for (Class up = class_getSuperclass(cls);
+         up != Nil && name != NULL && class_getInstanceVariable(up, name) == ivar;
+         up = class_getSuperclass(up))
+        owner = up;
+    /* A layout counts words from the class's first own instance variable, rounded up. */
+    own = class_copyIvarList(owner, &count);
+    start = ivar_getOffset(ivar);
+    for (unsigned int i = 0; i < count; i++) {
+        if (ivar_getOffset(own[i]) < start)
+            start = ivar_getOffset(own[i]);
     }
-    case KVInt: {
-        int value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithInt:value];
+    free(own);
+    start = (ptrdiff_t)(((size_t)start + sizeof(id) - 1) & ~(sizeof(id) - 1));
+    if (ivar_getOffset(ivar) < start)
+        return KVOwnRuntime;
+    word = (ivar_getOffset(ivar) - start) / (ptrdiff_t)sizeof(id);
+    strong = class_getIvarLayout(owner);
+    if (kv_layout_has(strong, word))
+        return KVOwnStrong;
+    if (kv_layout_has(class_getWeakIvarLayout(owner), word))
+        return KVOwnWeak;
+    /* Only a class compiled with ARC has a strong layout, and there an object that is in
+       neither layout is unretained. */
+    return strong != NULL ? KVOwnUnretained : KVOwnRuntime;
+}
+
+static BOOL kv_find_ivar(Class cls, const char *key, struct kv_access *found)
+{
+    static const struct {
+        const char *prefix;
+        BOOL capitalize;
+    } candidates[] = {
+        {"_", NO},
+        {"_is", YES},
+        {"", NO},
+        {"is", YES},
+    };
+
+    if (!((BOOL(*)(id, SEL))objc_msgSend)((id)cls, @selector(accessInstanceVariablesDirectly)))
+        return NO;
+    for (size_t i = 0; i < sizeof candidates / sizeof candidates[0]; i++) {
+        char buffer[256];
+        char *const name = kv_name(buffer, sizeof buffer, candidates[i].prefix, key,
+                                   candidates[i].capitalize, NULL, "");
+        Ivar ivar;
+        const char *type;
+        KVKind kind;
+
+        if (name == NULL)
+            continue;
+        ivar = class_getInstanceVariable(cls, name);
+        if (name != buffer)
+            free(name);
+        if (ivar == NULL)
+            continue;
+        type = ivar_getTypeEncoding(ivar);
+        if (type == NULL)
+            continue;
+        kind = kv_kind(type);
+        if (kind == KVUnsupported)
+            continue;
+        found->via = KVViaIvar;
+        found->kind = (uint8_t)kind;
+        found->code = type[0];
+        found->ivar = ivar;
+        found->offset = ivar_getOffset(ivar);
+        if (kind == KVObject)
+            found->ownership = kv_ivar_ownership(cls, ivar);
+        if (kind == KVStruct) {
+            NSGetSizeAndAlignment(type, &found->size, NULL);
+            found->type = kv_canonical_type(type);
+            if (found->type == NULL)
+                _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
+        }
+        return YES;
     }
-    case KVUnsignedInt: {
-        unsigned int value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithLongLong:(long long)value];
+    return NO;
+}
+
+static void kv_find_collection(Class cls, const char *key, struct kv_collection *found)
+{
+    found->count = kv_class_selector(cls, "countOf", key, YES, NULL, "");
+    found->objectAtIndex = kv_class_selector(cls, "objectIn", key, YES, NULL, "AtIndex:");
+    found->objectsAtIndexes = kv_class_selector(cls, "", key, NO, NULL, "AtIndexes:");
+    found->getRange = kv_class_selector(cls, "get", key, YES, NULL, ":range:");
+    found->indexOfObject = kv_class_selector(cls, "indexIn", key, YES, NULL, "OfObject:");
+    found->enumerator = kv_class_selector(cls, "enumeratorOf", key, YES, NULL, "");
+    found->member = kv_class_selector(cls, "memberOf", key, YES, NULL, ":");
+    found->insertObject = kv_class_selector(cls, "insertObject:in", key, YES, NULL, "AtIndex:");
+    found->insertObjects = kv_class_selector(cls, "insert", key, YES, NULL, ":atIndexes:");
+    found->removeObjectAtIndex =
+        kv_class_selector(cls, "removeObjectFrom", key, YES, NULL, "AtIndex:");
+    found->removeObjectsAtIndexes = kv_class_selector(cls, "remove", key, YES, NULL, "AtIndexes:");
+    found->replaceObject =
+        kv_class_selector(cls, "replaceObjectIn", key, YES, NULL, "AtIndex:withObject:");
+    found->replaceObjects = kv_class_selector(cls, "replace", key, YES, "AtIndexes:with", ":");
+    found->addObject = kv_class_selector(cls, "add", key, YES, NULL, "Object:");
+    found->addSet = kv_class_selector(cls, "add", key, YES, NULL, ":");
+    found->removeObject = kv_class_selector(cls, "remove", key, YES, NULL, "Object:");
+    found->removeSet = kv_class_selector(cls, "remove", key, YES, NULL, ":");
+    found->intersectSet = kv_class_selector(cls, "intersect", key, YES, NULL, ":");
+    found->setSet = kv_class_selector(cls, "set", key, YES, NULL, ":");
+}
+
+/* The getter search of valueForKey:: an accessor method, then the collection accessors, then
+   an instance variable. */
+static void kv_search_getter(Class cls, const char *key, struct kv_access *found)
+{
+    if (kv_find_getter(cls, key, found))
+        return;
+    if (kv_class_selector(cls, "countOf", key, YES, NULL, "") != NULL) {
+        struct kv_collection accessors;
+
+        kv_find_collection(cls, key, &accessors);
+        if (accessors.objectAtIndex != NULL || accessors.objectsAtIndexes != NULL) {
+            found->via = KVViaCollection;
+            found->family = accessors.indexOfObject != NULL ? KVFamilyOrderedSet : KVFamilyArray;
+            return;
+        }
+        if (accessors.enumerator != NULL && accessors.member != NULL) {
+            found->via = KVViaCollection;
+            found->family = KVFamilySet;
+            return;
+        }
     }
-    case KVLong: {
-        long value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithLongLong:(long long)value];
+    kv_find_ivar(cls, key, found);
+}
+
+static void kv_search_validator(Class cls, const char *key, struct kv_access *found)
+{
+    SEL const selector = kv_selector("validate", key, YES, ":error:");
+    Method const method = selector != NULL ? class_getInstanceMethod(cls, selector) : NULL;
+
+    if (method == NULL || method_getNumberOfArguments(method) != 4)
+        return;
+    found->via = KVViaMethod;
+    found->selector = selector;
+    found->imp = method_getImplementation(method);
+}
+
+static const struct kv_access kv_undefined = {.via = KVViaUndefined};
+
+static void kv_access_free(struct kv_access *access)
+{
+    [access->signature release];
+    if (access->via == KVViaIvar)
+        free((void *)access->type);
+    free(access);
+}
+
+/* Does the search for one part of a key and remembers the answer. A key that nothing is found
+   for gets no entry: a class that answers any key in valueForUndefinedKey: would otherwise
+   fill the table with every key it was ever asked. */
+static const struct kv_access *kv_resolve(Class cls, NSString *key, NSUInteger hash, int part,
+                                          struct kv_key **entry)
+{
+    struct kv_access found;
+    struct kv_access *copy;
+    const struct kv_access *expected = NULL;
+    const char *const name = [key UTF8String];
+
+    memset(&found, 0, sizeof found);
+    if (name != NULL) {
+        if (part == KVPartGetter)
+            kv_search_getter(cls, name, &found);
+        else if (part == KVPartValidator)
+            kv_search_validator(cls, name, &found);
+        else if (!kv_find_setter(cls, name, &found))
+            kv_find_ivar(cls, name, &found);
     }
-    case KVUnsignedLong: {
-        unsigned long value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithUnsignedLongLong:(unsigned long long)value];
+    if (found.via == KVViaUndefined) {
+        if (*entry != NULL)
+            atomic_compare_exchange_strong(&(*entry)->parts[part], &expected, &kv_undefined);
+        return &kv_undefined;
     }
-    case KVLongLong: {
-        long long value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithLongLong:value];
+    copy = malloc(sizeof *copy);
+    if (copy == NULL) {
+        [found.signature release];
+        if (found.via == KVViaIvar)
+            free((void *)found.type);
+        _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
     }
-    case KVUnsignedLongLong: {
-        unsigned long long value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithUnsignedLongLong:value];
+    *copy = found;
+    if (*entry == NULL) {
+        @try {
+            *entry = kv_key_intern(cls, key, hash);
+        }
+        @catch (id exception) {
+            kv_access_free(copy);
+            @throw;
+        }
     }
-    case KVFloat: {
-        float value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithFloat:value];
+    if (atomic_compare_exchange_strong(&(*entry)->parts[part], &expected, copy))
+        return copy;
+    /* Another thread did the same search first; its answer is the one everybody uses. */
+    kv_access_free(copy);
+    return expected;
+}
+
+/* One lookup in the table for the way to a key; the search runs only the first time. */
+static inline const struct kv_access *kv_access_of(Class cls, NSString *key, int part,
+                                                   struct kv_key **entry)
+{
+    NSUInteger const hash = kv_hash(cls, key);
+    const struct kv_access *access = NULL;
+
+    *entry = kv_key_find(cls, key, hash);
+    if (*entry != NULL)
+        access = atomic_load_explicit(&(*entry)->parts[part], memory_order_acquire);
+    if (access == NULL)
+        access = kv_resolve(cls, key, hash, part, entry);
+    return access;
+}
+
+struct kv_key *kv_key_of_object(id object, NSString *key)
+{
+    Class const cls = object_getClass(object);
+    NSUInteger const hash = kv_hash(cls, key);
+    struct kv_key *const entry = kv_key_find(cls, key, hash);
+
+    return entry != NULL ? entry : kv_key_intern(cls, key, hash);
+}
+
+static const struct kv_access *kv_key_part(struct kv_key *entry, int part)
+{
+    const struct kv_access *const access =
+        atomic_load_explicit(&entry->parts[part], memory_order_acquire);
+
+    if (access != NULL)
+        return access;
+    return kv_resolve(atomic_load_explicit(&entry->cls, memory_order_relaxed), entry->key,
+                      entry->hash, part, &entry);
+}
+
+const struct kv_access *kv_key_getter(struct kv_key *entry)
+{
+    return kv_key_part(entry, KVPartGetter);
+}
+
+const struct kv_access *kv_key_setter(struct kv_key *entry)
+{
+    return kv_key_part(entry, KVPartSetter);
+}
+
+const struct kv_collection *kv_key_collection(struct kv_key *entry)
+{
+    const struct kv_collection *expected =
+        atomic_load_explicit(&entry->collection, memory_order_acquire);
+    struct kv_collection *found;
+    const char *name;
+
+    if (expected != NULL)
+        return expected;
+    found = calloc(1, sizeof *found);
+    if (found == NULL)
+        _NSRaise(NSMallocException, @"*** key-value coding: out of memory");
+    /* A key without a UTF-8 form has no accessor: every selector stays NULL. */
+    name = [entry->key UTF8String];
+    if (name != NULL)
+        kv_find_collection(atomic_load_explicit(&entry->cls, memory_order_relaxed), name, found);
+    if (atomic_compare_exchange_strong(&entry->collection, &expected, found))
+        return found;
+    free(found);
+    return expected;
+}
+
+#pragma mark Conversion between objects and values
+
+/* How each number type is called, unboxed and boxed:
+   X(kind, C type, conversion selector, its return type, NSNumber constructor, its argument type).
+   The constructors are the ones macOS was measured to use (probe foundation/kvc, type-get). */
+#define KV_NUMBERS(X)                                                                              \
+    X(KVChar, char, charValue, char, numberWithChar:, char)                                        \
+    X(KVUnsignedChar, unsigned char, unsignedCharValue, unsigned char, numberWithShort:, short)    \
+    X(KVShort, short, shortValue, short, numberWithShort:, short)                                  \
+    X(KVUnsignedShort, unsigned short, unsignedShortValue, unsigned short, numberWithInt:, int)    \
+    X(KVInt, int, intValue, int, numberWithInt:, int)                                              \
+    X(KVUnsignedInt, unsigned int, unsignedIntValue, unsigned int, numberWithLongLong:, long long) \
+    X(KVLong, long, longLongValue, long long, numberWithLongLong:, long long)                      \
+    X(KVUnsignedLong, unsigned long, unsignedLongLongValue, unsigned long long,                    \
+      numberWithUnsignedLongLong:, unsigned long long)                                             \
+    X(KVLongLong, long long, longLongValue, long long, numberWithLongLong:, long long)             \
+    X(KVUnsignedLongLong, unsigned long long, unsignedLongLongValue, unsigned long long,           \
+      numberWithUnsignedLongLong:, unsigned long long)                                             \
+    X(KVFloat, float, floatValue, float, numberWithFloat:, float)                                  \
+    X(KVDouble, double, doubleValue, double, numberWithDouble:, double)                            \
+    X(KVBool, bool, boolValue, BOOL, numberWithBool:, BOOL)
+
+/* The conversion selector is sent as a message: an object without it raises the runtime's
+   unrecognized-selector exception, as on macOS. */
+#define KV_UNBOX(value, cType, unboxName, unboxType)                                               \
+    ((cType)((unboxType(*)(id, SEL))objc_msgSend)(value, @selector(unboxName)))
+
+enum { KVStackBytes = 128 };
+
+/* The bytes of a struct value, `size` of them, in `stack` or in autoreleased memory when they
+   do not fit there.
+
+   A value that holds fewer bytes than the destination is copied and the rest is zero; macOS
+   accepts such a value without an exception (probe foundation/kvc, type-set-wrong
+   range-into-rect and number-into-point). A value that holds more cannot be copied without
+   writing past the destination, and raises NSInvalidArgumentException as -getValue:size: is
+   documented to for a size that does not match. Open (entry "struct-size" of the probe
+   requests): what macOS stores for the smaller value and what it does with the larger one. */
+static void *kv_struct_bytes(id object, NSString *key, id value, NSUInteger size, char *stack)
+{
+    void *const bytes =
+        size <= KVStackBytes ? (void *)stack : [[NSMutableData dataWithLength:size] mutableBytes];
+
+    memset(bytes, 0, size);
+    /* Something that is no NSValue gets -getValue: at once and raises for that selector. */
+    if ([value respondsToSelector:@selector(objCType)]) {
+        const char *const type =
+            ((const char *(*)(id, SEL))objc_msgSend)(value, @selector(objCType));
+        NSUInteger held = 0;
+
+        NSGetSizeAndAlignment(type, &held, NULL);
+        if (held > size)
+            _NSRaise(NSInvalidArgumentException,
+                     @"[<%s %p> setValue:forKey:]: a value of type %s (%lu bytes) does not fit "
+                     @"the %lu bytes of the key %@.",
+                     object_getClassName(object), (void *)object, type, (unsigned long)held,
+                     (unsigned long)size, key);
     }
-    case KVDouble: {
-        double value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithDouble:value];
-    }
-    case KVBool: {
-        bool value;
-        memcpy(&value, bytes, sizeof value);
-        return [NSNumber numberWithBool:value];
-    }
+    ((void (*)(id, SEL, void *))objc_msgSend)(value, @selector(getValue:), bytes);
+    return bytes;
+}
+
+#pragma mark Calling accessors
+
+/* A getter is called through its implementation, cast to the function type of its return
+   type, so each type comes back the way its calling convention returns it. A struct goes
+   through NSInvocation, which knows where every struct is returned. */
+static id kv_call_getter(id object, const struct kv_access *access)
+{
+    IMP const imp = access->imp;
+    SEL const sel = access->selector;
+
+    switch (access->kind) {
+    case KVObject:
+        return ((id(*)(id, SEL))imp)(object, sel);
+    case KVVoid:
+        ((void (*)(id, SEL))imp)(object, sel);
+        return nil;
+#define KV_CALL_GET(kindName, cType, unboxName, unboxType, boxName, boxType)                       \
+    case kindName:                                                                                 \
+        return [NSNumber boxName(boxType)((cType(*)(id, SEL))imp)(object, sel)];
+        KV_NUMBERS(KV_CALL_GET)
+#undef KV_CALL_GET
     case KVStruct: {
-        char *canonical = kv_canonical_type(type);
-        id value = [NSValue valueWithBytes:bytes objCType:canonical];
-        free(canonical);
-        return value;
+        NSInvocation *const invocation =
+            [NSInvocation invocationWithMethodSignature:access->signature];
+        char stack[KVStackBytes];
+        void *const bytes = access->size <= KVStackBytes
+                                ? (void *)stack
+                                : [[NSMutableData dataWithLength:access->size] mutableBytes];
+
+        memset(bytes, 0, access->size);
+        [invocation setTarget:object];
+        [invocation setSelector:sel];
+        [invocation invoke];
+        if (access->size != 0)
+            [invocation getReturnValue:bytes];
+        return [NSValue valueWithBytes:bytes objCType:access->type];
     }
     default:
         return nil;
     }
 }
 
-/* Sends the conversion selector named for the kind to the incoming object and stores the
-   result. A type the selector does not exist on raises the runtime's unrecognized-selector
-   exception, as macOS's key-value coding does. */
-static void kv_unbox_scalar(id value, KVKind kind, void *out)
+static void kv_call_setter(id object, NSString *key, const struct kv_access *access, id value)
 {
-    switch (kind) {
-    case KVChar: {
-        char v = ((char (*)(id, SEL))objc_msgSend)(value, @selector(charValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVUnsignedChar: {
-        unsigned char v =
-            ((unsigned char (*)(id, SEL))objc_msgSend)(value, @selector(unsignedCharValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVShort: {
-        short v = ((short (*)(id, SEL))objc_msgSend)(value, @selector(shortValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVUnsignedShort: {
-        unsigned short v =
-            ((unsigned short (*)(id, SEL))objc_msgSend)(value, @selector(unsignedShortValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVInt: {
-        int v = ((int (*)(id, SEL))objc_msgSend)(value, @selector(intValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVUnsignedInt: {
-        unsigned int v =
-            ((unsigned int (*)(id, SEL))objc_msgSend)(value, @selector(unsignedIntValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVLong: {
-        long v = ((long long (*)(id, SEL))objc_msgSend)(value, @selector(longLongValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVUnsignedLong: {
-        unsigned long v = ((unsigned long long (*)(id, SEL))objc_msgSend)(value, @selector
-                                                                          (unsignedLongLongValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVLongLong: {
-        long long v = ((long long (*)(id, SEL))objc_msgSend)(value, @selector(longLongValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVUnsignedLongLong: {
-        unsigned long long v = ((unsigned long long (*)(id, SEL))objc_msgSend)(
-            value, @selector(unsignedLongLongValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVFloat: {
-        float v = ((float (*)(id, SEL))objc_msgSend)(value, @selector(floatValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVDouble: {
-        double v = ((double (*)(id, SEL))objc_msgSend)(value, @selector(doubleValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    case KVBool: {
-        bool v = ((bool (*)(id, SEL))objc_msgSend)(value, @selector(boolValue));
-        memcpy(out, &v, sizeof v);
-        break;
-    }
-    default:
-        break;
-    }
-}
+    IMP const imp = access->imp;
+    SEL const sel = access->selector;
 
-static void kv_copy_struct(id value, void *buffer, const char *type)
-{
-    NSUInteger size = 0;
-    NSGetSizeAndAlignment(type, &size, NULL);
-    memset(buffer, 0, size);
-    ((void (*)(id, SEL, void *))objc_msgSend)(value, @selector(getValue:), buffer);
-}
-
-#pragma mark Calling accessors
-
-static id kv_get_via_method(id object, SEL sel, Method method)
-{
-    char *returnType = method_copyReturnType(method);
-    KVKind kind = kv_kind(returnType);
-    id result;
-
-    if (kind == KVObject) {
-        free(returnType);
-        return ((id(*)(id, SEL))objc_msgSend)(object, sel);
-    }
-    if (kind == KVStruct) {
-        NSMethodSignature *signature =
-            [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
-        NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
-        NSUInteger length = [signature methodReturnLength];
-        void *buffer = calloc(1, length == 0 ? 1 : length);
-
-        [invocation setTarget:object];
-        [invocation setSelector:sel];
-        [invocation invoke];
-        if (length != 0)
-            [invocation getReturnValue:buffer];
-        result = [NSValue valueWithBytes:buffer objCType:[signature methodReturnType]];
-        free(buffer);
-        free(returnType);
-        return result;
-    }
-
-    char buffer[16] = {0};
-    switch (kind) {
-#define KV_CALL_GET(kindName, typeName)                                                            \
-    case kindName: {                                                                               \
-        typeName value = ((typeName(*)(id, SEL))objc_msgSend)(object, sel);                        \
-        memcpy(buffer, &value, sizeof value);                                                      \
-        break;                                                                                     \
-    }
-        KV_CALL_GET(KVChar, char)
-        KV_CALL_GET(KVUnsignedChar, unsigned char)
-        KV_CALL_GET(KVShort, short)
-        KV_CALL_GET(KVUnsignedShort, unsigned short)
-        KV_CALL_GET(KVInt, int)
-        KV_CALL_GET(KVUnsignedInt, unsigned int)
-        KV_CALL_GET(KVLong, long)
-        KV_CALL_GET(KVUnsignedLong, unsigned long)
-        KV_CALL_GET(KVLongLong, long long)
-        KV_CALL_GET(KVUnsignedLongLong, unsigned long long)
-        KV_CALL_GET(KVFloat, float)
-        KV_CALL_GET(KVDouble, double)
-        KV_CALL_GET(KVBool, bool)
-#undef KV_CALL_GET
-    default:
-        break;
-    }
-    result = kv_box(returnType, buffer);
-    free(returnType);
-    return result;
-}
-
-static void kv_set_via_method(id object, SEL sel, Method method, id value)
-{
-    char *argumentType = method_copyArgumentType(method, 2);
-    KVKind kind = kv_kind(argumentType);
-
-    if (kind == KVObject) {
-        ((void (*)(id, SEL, id))objc_msgSend)(object, sel, value);
-        free(argumentType);
+    switch (access->kind) {
+    case KVObject:
+        ((void (*)(id, SEL, id))imp)(object, sel, value);
         return;
-    }
-    if (kind == KVStruct) {
-        NSMethodSignature *signature =
-            [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)];
-        const char *type = [signature getArgumentTypeAtIndex:2];
-        NSUInteger size = 0;
-        NSGetSizeAndAlignment(type, &size, NULL);
-        void *buffer = calloc(1, size == 0 ? 1 : size);
-        NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
-
-        kv_copy_struct(value, buffer, type);
-        [invocation setTarget:object];
-        [invocation setSelector:sel];
-        [invocation setArgument:buffer atIndex:2];
-        [invocation invoke];
-        free(buffer);
-        free(argumentType);
-        return;
-    }
-
-    char buffer[16] = {0};
-    kv_unbox_scalar(value, kind, buffer);
-    switch (kind) {
-#define KV_CALL_SET(kindName, typeName)                                                            \
+#define KV_CALL_SET(kindName, cType, unboxName, unboxType, boxName, boxType)                       \
     case kindName: {                                                                               \
-        typeName converted;                                                                        \
-        memcpy(&converted, buffer, sizeof converted);                                              \
-        ((void (*)(id, SEL, typeName))objc_msgSend)(object, sel, converted);                       \
-        break;                                                                                     \
+        cType const converted = KV_UNBOX(value, cType, unboxName, unboxType);                      \
+        ((void (*)(id, SEL, cType))imp)(object, sel, converted);                                   \
+        return;                                                                                    \
     }
-        KV_CALL_SET(KVChar, char)
-        KV_CALL_SET(KVUnsignedChar, unsigned char)
-        KV_CALL_SET(KVShort, short)
-        KV_CALL_SET(KVUnsignedShort, unsigned short)
-        KV_CALL_SET(KVInt, int)
-        KV_CALL_SET(KVUnsignedInt, unsigned int)
-        KV_CALL_SET(KVLong, long)
-        KV_CALL_SET(KVUnsignedLong, unsigned long)
-        KV_CALL_SET(KVLongLong, long long)
-        KV_CALL_SET(KVUnsignedLongLong, unsigned long long)
-        KV_CALL_SET(KVFloat, float)
-        KV_CALL_SET(KVDouble, double)
-        KV_CALL_SET(KVBool, bool)
+        KV_NUMBERS(KV_CALL_SET)
 #undef KV_CALL_SET
-    default:
-        break;
+    case KVStruct: {
+        char stack[KVStackBytes];
+        void *const bytes = kv_struct_bytes(object, key, value, access->size, stack);
+        NSInvocation *const invocation =
+            [NSInvocation invocationWithMethodSignature:access->signature];
+
+        [invocation setTarget:object];
+        [invocation setSelector:sel];
+        [invocation setArgument:bytes atIndex:2];
+        [invocation invoke];
+        return;
     }
-    free(argumentType);
+    default:
+        return;
+    }
 }
 
 #pragma mark Instance variables
 
-static id kv_get_via_ivar(id object, Ivar ivar)
+id kv_read_object_ivar(id object, const struct kv_access *access)
 {
-    const char *type = ivar_getTypeEncoding(ivar);
-    KVKind kind = kv_kind(type);
+    id *const slot = (id *)(void *)((char *)(void *)object + access->offset);
+    id value;
 
-    if (kind == KVObject)
-        return object_getIvar(object, ivar);
-    NSUInteger size = 0;
-    NSGetSizeAndAlignment(type, &size, NULL);
-    void *buffer = calloc(1, size == 0 ? 1 : size);
-    memcpy(buffer, (char *)(void *)object + ivar_getOffset(ivar), size);
-    id result = kv_box(type, buffer);
-    free(buffer);
-    return result;
+    if (access->ownership == KVOwnWeak)
+        return objc_loadWeak(slot);
+    value = *slot;
+    /* The caller gets a reference of its own, so the value outlives a later set of the key.
+       An unretained variable may hold an object that is gone; it is handed over untouched. */
+    return access->ownership == KVOwnUnretained ? value : [[value retain] autorelease];
 }
 
-static void kv_set_via_ivar(id object, Ivar ivar, id value)
+/* The one place that stores into an object's instance variable directly. */
+void kv_write_object_ivar(id object, const struct kv_access *access, id value)
 {
-    const char *type = ivar_getTypeEncoding(ivar);
-    KVKind kind = kv_kind(type);
+    id *const slot = (id *)(void *)((char *)(void *)object + access->offset);
 
-    if (kind == KVObject) {
-        object_setIvarWithStrongDefault(object, ivar, value);
+    switch (access->ownership) {
+    case KVOwnWeak:
+        objc_storeWeak(slot, value);
+        return;
+    case KVOwnStrong: {
+        id const old = *slot;
+
+        *slot = [value retain];
+        [old release];
         return;
     }
-    char *address = (char *)(void *)object + ivar_getOffset(ivar);
-    if (kind == KVStruct) {
-        kv_copy_struct(value, address, type);
+    case KVOwnUnretained:
+        *slot = value;
+        return;
+    default:
+        /* The runtime knows whether the class is compiled with ARC: it retains where the
+           class would, and stores an unretained variable as it is. */
+        object_setIvarWithStrongDefault(object, access->ivar, value);
         return;
     }
-    char buffer[16] = {0};
-    NSUInteger size = 0;
-    NSGetSizeAndAlignment(type, &size, NULL);
-    kv_unbox_scalar(value, kind, buffer);
-    memcpy(address, buffer, size > sizeof buffer ? sizeof buffer : size);
+}
+
+static id kv_read_ivar(id object, const struct kv_access *access)
+{
+    const char *const address = (const char *)(void *)object + access->offset;
+
+    switch (access->kind) {
+    case KVObject:
+        return kv_read_object_ivar(object, access);
+#define KV_READ(kindName, cType, unboxName, unboxType, boxName, boxType)                           \
+    case kindName: {                                                                               \
+        cType stored;                                                                              \
+        memcpy(&stored, address, sizeof stored);                                                   \
+        return [NSNumber boxName(boxType) stored];                                                 \
+    }
+        KV_NUMBERS(KV_READ)
+#undef KV_READ
+    case KVStruct:
+        return [NSValue valueWithBytes:address objCType:access->type];
+    default:
+        return nil;
+    }
+}
+
+static void kv_write_ivar(id object, NSString *key, const struct kv_access *access, id value)
+{
+    char *const address = (char *)(void *)object + access->offset;
+
+    switch (access->kind) {
+    case KVObject:
+        kv_write_object_ivar(object, access, value);
+        return;
+#define KV_WRITE(kindName, cType, unboxName, unboxType, boxName, boxType)                          \
+    case kindName: {                                                                               \
+        cType const converted = KV_UNBOX(value, cType, unboxName, unboxType);                      \
+        memcpy(address, &converted, sizeof converted);                                             \
+        return;                                                                                    \
+    }
+        KV_NUMBERS(KV_WRITE)
+#undef KV_WRITE
+    case KVStruct: {
+        char stack[KVStackBytes];
+        /* The variable is written only after the value gave its bytes, so a value that
+           raises leaves it as it was. */
+        const void *const bytes = kv_struct_bytes(object, key, value, access->size, stack);
+
+        memcpy(address, bytes, access->size);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+#pragma mark Keys
+
+static void kv_raise_nil_key(id object, const char *method, const char *what)
+    __attribute__((noreturn));
+
+static void kv_raise_nil_key(id object, const char *method, const char *what)
+{
+    _NSRaise(NSInvalidArgumentException, @"*** -[%s %s]: attempt to %s a nil key",
+             object_getClassName(object), method, what);
+}
+
+/* NSObject's valueForKey:. A collection also comes here for a key it does not treat itself. */
+static id kv_value_for_key(id object, NSString *key)
+{
+    struct kv_key *entry;
+    const struct kv_access *access;
+
+    if (key == nil)
+        kv_raise_nil_key(object, "valueForKey:", "retrieve a value for");
+    access = kv_access_of(object_getClass(object), key, KVPartGetter, &entry);
+    switch (access->via) {
+    case KVViaMethod:
+        return kv_call_getter(object, access);
+    case KVViaCollection:
+        return kv_collection_get_proxy(object, entry, access->family);
+    case KVViaIvar:
+        return kv_read_ivar(object, access);
+    default:
+        return [object valueForUndefinedKey:key];
+    }
+}
+
+static void kv_set_value_for_key(id object, id value, NSString *key)
+{
+    struct kv_key *entry;
+    const struct kv_access *access;
+
+    if (key == nil)
+        kv_raise_nil_key(object, "setValue:forKey:", "set a value for");
+    access = kv_access_of(object_getClass(object), key, KVPartSetter, &entry);
+    if (access->via == KVViaUndefined) {
+        [object setValue:value forUndefinedKey:key];
+        return;
+    }
+    if (value == nil && access->kind != KVObject) {
+        [object setNilValueForKey:key];
+        return;
+    }
+    if (access->via == KVViaMethod)
+        kv_call_setter(object, key, access, value);
+    else
+        kv_write_ivar(object, key, access, value);
+}
+
+/* Open (entry "validate-empty-key" of the probe requests): a nil key is looked up as the empty
+   key, so a method named validate:error: answers for it; macOS was measured only on a class
+   without that method. */
+static BOOL kv_validate(id object, id *ioValue, NSString *key, NSError **outError)
+{
+    struct kv_key *entry;
+    const struct kv_access *const access =
+        kv_access_of(object_getClass(object), key != nil ? key : @"", KVPartValidator, &entry);
+
+    if (access->via != KVViaMethod)
+        return YES;
+    return ((BOOL(*)(id, SEL, id *, NSError **))access->imp)(object, access->selector, ioValue,
+                                                             outError);
 }
 
 #pragma mark Key paths
 
-static NSArray *kv_split_path(NSString *path)
+/* A key path is its first key and the path after the first '.'; the rest is the business of
+   the object the first key answers, which may be a collection with an operator or a class with
+   a key-path method of its own. */
+static BOOL kv_split_path(NSString *path, NSString **head, NSString **tail)
 {
-    NSUInteger length = [path length];
-    NSMutableArray *parts = [NSMutableArray arrayWithCapacity:2];
-    NSUInteger start = 0;
+    NSRange const dot = [path rangeOfString:@"." options:NSLiteralSearch];
 
-    for (NSUInteger i = 0; i < length; i++) {
-        if ([path characterAtIndex:i] == '.') {
-            [parts addObject:[path substringWithRange:NSMakeRange(start, i - start)]];
-            start = i + 1;
-        }
-    }
-    [parts addObject:[path substringWithRange:NSMakeRange(start, length - start)]];
-    return parts;
+    if (dot.location == NSNotFound)
+        return NO;
+    *head = [path substringToIndex:dot.location];
+    *tail = [path substringFromIndex:dot.location + 1];
+    return YES;
 }
 
-#pragma mark Validation
-
-static BOOL kv_validate(id object, id *ioValue, NSString *key, NSError **outError)
+static id kv_value_for_key_path(id object, NSString *keyPath)
 {
-    const char *keyBytes = key == nil ? "" : [key UTF8String];
-    if (keyBytes == NULL)
-        keyBytes = "";
-    char *name = kv_c_name("validate", keyBytes, YES, ":error:");
-    if (name == NULL)
-        return YES;
-    SEL sel = sel_registerName(name);
-    free(name);
-    Method method = class_getInstanceMethod(object_getClass(object), sel);
-    if (method == NULL || method_getNumberOfArguments(method) != 4)
-        return YES;
-    return ((BOOL(*)(id, SEL, id *, NSError **))method_getImplementation(method))(
-        object, sel, ioValue, outError);
+    NSString *head, *tail;
+
+    if (keyPath == nil)
+        kv_raise_nil_key(object, "valueForKey:", "retrieve a value for");
+    if (!kv_split_path(keyPath, &head, &tail))
+        return [object valueForKey:keyPath];
+    return [[object valueForKey:head] valueForKeyPath:tail];
 }
 
 #pragma mark Collection operators
@@ -622,10 +1010,11 @@ static BOOL kv_validate(id object, id *ioValue, NSString *key, NSError **outErro
 
    valueForKey: and valueForKeyPath: on an array, set or ordered set whose key starts with '@'
    name an operator up to the first '.' and the key path applied to each member after it.
-   @count answers the receiver's count whatever follows it; any other operator without a
-   following key path is an ordinary lookup of the operator's name, which fails with the
-   undefined-key exception for that name. A dictionary answers @count with its count and
-   raises the invalid-argument exception for any other operator that has a following key path.
+   @count answers the receiver's count whatever follows it; any other name without a following
+   key path is an ordinary lookup of that name on the collection itself, as NSObject does it,
+   which fails with the undefined-key exception when the collection has no such method. A
+   dictionary answers @count with its count and raises the invalid-argument exception for any
+   other operator that has a following key path.
    @sum, @avg, @min and @max work on arrays, sets and ordered sets; @unionOfObjects,
    @unionOfArrays and @unionOfSets on arrays only; @distinctUnionOfObjects,
    @distinctUnionOfArrays and @distinctUnionOfSets on arrays and sets, not ordered sets. An
@@ -635,15 +1024,14 @@ static BOOL kv_validate(id object, id *ioValue, NSString *key, NSError **outErro
    @sum and @avg are NSDecimalNumber arithmetic over [value decimalValue] of each member's
    key-path value; nil values are skipped, @avg divides by the receiver's full count, an
    empty @sum is zero and an empty @avg, @min or @max is nil. @min and @max keep the first
-   of equal values; strings compare with compare: and any other value is asked for its
-   objCType first (so an NSNull or a string next to a number raises its unrecognised
-   selector, as macOS does) and compared with compare:. Unions gather each member's value;
-   the distinct ones accumulate in an NSMutableSet and answer [[set allObjects] for an array
-   receiver or the mutable set itself for a set receiver; the plain ones answer the
-   NSMutableArray they accumulated into. @unionOfArrays adds members' values with
-   -addObjectsFromArray:, @unionOfSets the same into its array, and @distinctUnionOfSets
-   merges them with -unionSet:, so a member of the wrong kind raises that method's
-   NSInvalidArgumentException. */
+   of equal values and compare with compare:, so dates, strings and a program's own classes
+   work, and a value that cannot be compared raises from compare: itself. Unions gather each
+   member's value; the distinct ones accumulate in an NSMutableSet and answer
+   [set allObjects] for an array receiver or the mutable set itself for a set receiver; the
+   plain ones answer the NSMutableArray they accumulated into. @unionOfArrays adds members'
+   values with -addObjectsFromArray:, @unionOfSets the same into its array, and
+   @distinctUnionOfSets merges them with -unionSet:, so a member of the wrong kind raises that
+   method's NSInvalidArgumentException. */
 
 enum {
     KVOpCount,
@@ -660,6 +1048,8 @@ enum {
     KVOpUnknown,
 };
 
+/* Open (entry "operator-by-category" of the probe requests): whether macOS finds an operator
+   a program adds in a category of its own; here the list is closed. */
 static const struct {
     const char *name;
     int op;
@@ -680,15 +1070,11 @@ static const struct {
     {"distinctUnionOfSets", KVOpDistinctUnionOfSets, YES, YES, NO},
 };
 
-/* NSDecimal is returned by value; the protocol makes the compiler use the right return
-   convention for it on every architecture. */
-@protocol KVDecimalValue
-- (NSDecimal)decimalValue;
-@end
-
+/* A number and a string both answer -decimalValue; the declaration on NSNumber gives the
+   compiler the return convention of an NSDecimal. */
 static NSDecimal kv_decimal_of(id value)
 {
-    return [(id<KVDecimalValue>)value decimalValue];
+    return [(NSNumber *)value decimalValue];
 }
 
 /* Sums are NSDecimal arithmetic rather than -decimalNumberByAdding: because macOS's sums
@@ -698,14 +1084,14 @@ static NSDecimal kv_decimal_sum(id collection, NSString *rest)
     NSDecimal total = [[NSDecimalNumber zero] decimalValue];
 
     for (id member in collection) {
-        NSDecimal piece;
-
-        id value = [member valueForKeyPath:rest];
+        id const value = [member valueForKeyPath:rest];
+        NSDecimal piece, sum;
 
         if (value == nil)
             continue;
         piece = kv_decimal_of(value);
-        NSDecimalAdd(&total, &total, &piece, NSRoundPlain);
+        NSDecimalAdd(&sum, &total, &piece, NSRoundPlain);
+        total = sum;
     }
     return total;
 }
@@ -723,7 +1109,7 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
     case KVOpSum:
         return [NSDecimalNumber decimalNumberWithDecimal:kv_decimal_sum(collection, rest)];
     case KVOpAvg: {
-        NSUInteger count = [collection count];
+        NSUInteger const count = [collection count];
         NSDecimal total, divisor, quotient;
 
         if (count == 0)
@@ -738,7 +1124,7 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
         id best = nil;
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
             NSComparisonResult order;
 
             if (value == nil)
@@ -747,15 +1133,8 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
                 best = value;
                 continue;
             }
-            if ([best isKindOfClass:[NSString class]] && [value isKindOfClass:[NSString class]]) {
-                order = [(NSString *)best compare:value];
-            }
-            else {
-                /* macOS asks the candidate for its objCType first, so a value that is not a
-                   number raises its unrecognised selector here. */
-                (void)((const char *(*)(id, SEL))objc_msgSend)(value, @selector(objCType));
-                order = [(NSNumber *)best compare:value];
-            }
+            order = ((NSComparisonResult(*)(id, SEL, id))objc_msgSend)(best, @selector(compare:),
+                                                                       value);
             if ((op == KVOpMin && order == NSOrderedDescending) ||
                 (op == KVOpMax && order == NSOrderedAscending))
                 best = value;
@@ -763,10 +1142,10 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
         return best;
     }
     case KVOpUnionOfObjects: {
-        NSMutableArray *values = [NSMutableArray array];
+        NSMutableArray *const values = [NSMutableArray array];
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
 
             if (value != nil)
                 [values addObject:value];
@@ -774,10 +1153,10 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
         return values;
     }
     case KVOpDistinctUnionOfObjects: {
-        NSMutableSet *values = [NSMutableSet set];
+        NSMutableSet *const values = [NSMutableSet set];
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
 
             if (value != nil)
                 [values addObject:value];
@@ -786,10 +1165,10 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
     }
     case KVOpUnionOfArrays:
     case KVOpUnionOfSets: {
-        NSMutableArray *values = [NSMutableArray array];
+        NSMutableArray *const values = [NSMutableArray array];
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
 
             if (value != nil)
                 [values addObjectsFromArray:value];
@@ -797,10 +1176,10 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
         return values;
     }
     case KVOpDistinctUnionOfArrays: {
-        NSMutableSet *values = [NSMutableSet set];
+        NSMutableSet *const values = [NSMutableSet set];
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
 
             if (value != nil)
                 [values addObjectsFromArray:value];
@@ -808,10 +1187,10 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
         return kv_distinct_result(collection, values);
     }
     case KVOpDistinctUnionOfSets: {
-        NSMutableSet *values = [NSMutableSet set];
+        NSMutableSet *const values = [NSMutableSet set];
 
         for (id member in collection) {
-            id value = [member valueForKeyPath:rest];
+            id const value = [member valueForKeyPath:rest];
 
             if (value != nil)
                 [values unionSet:value];
@@ -826,31 +1205,23 @@ static id kv_evaluate_operator(id collection, int op, NSString *rest)
 /* Called for a key or key path that starts with '@' on a collection. */
 static id kv_collection_value_for_key_path(id collection, NSString *keyPath)
 {
-    NSUInteger length = [keyPath length];
-    NSUInteger dot = length;
-    NSString *name, *rest;
-
-    for (NSUInteger i = 1; i < length; i++) {
-        if ([keyPath characterAtIndex:i] == '.') {
-            dot = i;
-            break;
-        }
-    }
-    name = dot < length ? [keyPath substringWithRange:NSMakeRange(1, dot - 1)]
-                        : [keyPath substringFromIndex:1];
-    if ([name isEqualToString:@"count"])
-        return [NSNumber numberWithUnsignedInteger:[collection count]];
-    if (dot == length)
-        return [collection valueForUndefinedKey:name];
-    rest = [keyPath substringFromIndex:dot + 1];
-
-    const char *bytes = [name UTF8String];
-    BOOL isArray = [collection isKindOfClass:[NSArray class]];
-    BOOL isSet = [collection isKindOfClass:[NSSet class]];
-    BOOL isOrderedSet = [collection isKindOfClass:[NSOrderedSet class]];
+    NSString *name = [keyPath substringFromIndex:1];
+    NSString *rest = nil;
+    BOOL const path = kv_split_path(name, &name, &rest);
+    BOOL const isArray = [collection isKindOfClass:[NSArray class]];
+    BOOL const isSet = [collection isKindOfClass:[NSSet class]];
+    BOOL const isOrderedSet = [collection isKindOfClass:[NSOrderedSet class]];
     BOOL supported = NO;
     int op = KVOpUnknown;
+    const char *bytes;
 
+    if ([name isEqualToString:@"count"])
+        return [NSNumber numberWithUnsignedInteger:[collection count]];
+    /* Open (entry "at-name-without-path" of the probe requests): macOS was measured with names
+       the collection has no method for, and with @allKeys on a dictionary's valueForKey:. */
+    if (!path)
+        return kv_value_for_key(collection, name);
+    bytes = [name UTF8String];
     if (bytes != NULL) {
         for (size_t i = 0; i < sizeof kv_operators / sizeof kv_operators[0]; i++) {
             if (strcmp(bytes, kv_operators[i].name) != 0)
@@ -866,21 +1237,6 @@ static id kv_collection_value_for_key_path(id collection, NSString *keyPath)
                  @"[<%s %p> valueForKeyPath:]: this class does not implement the %@ operation.",
                  object_getClassName(collection), (void *)collection, name);
     return kv_evaluate_operator(collection, op, rest);
-}
-
-/* The body of -valueForKeyPath: for objects that are not collections. */
-static id kv_object_value_for_key_path(id object, NSString *keyPath)
-{
-    if (keyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s valueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(object));
-    NSArray *keys = kv_split_path(keyPath);
-    NSUInteger count = [keys count];
-
-    for (NSUInteger i = 0; i < count; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return object;
 }
 
 #pragma mark Undefined keys
@@ -913,89 +1269,30 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 
 - (id)valueForKey:(NSString *)key
 {
-    if (key == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s valueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    const char *keyBytes = [key UTF8String];
-    if (keyBytes != NULL) {
-        SEL sel = NULL;
-        Method method = kv_getter_method(self, keyBytes, &sel);
-        if (method != NULL)
-            return kv_get_via_method(self, sel, method);
-        id collection = kv_collection_get_proxy(self, key);
-        if (collection != nil)
-            return collection;
-        if ([[self class] accessInstanceVariablesDirectly]) {
-            Ivar ivar = kv_instance_variable(self, keyBytes);
-            if (ivar != NULL)
-                return kv_get_via_ivar(self, ivar);
-        }
-    }
-    return [self valueForUndefinedKey:key];
+    return kv_value_for_key(self, key);
 }
 
 - (void)setValue:(id)value forKey:(NSString *)key
 {
-    if (key == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s setValue:forKey:]: attempt to set a value for a nil key",
-                 object_getClassName(self));
-    const char *keyBytes = [key UTF8String];
-    if (keyBytes == NULL) {
-        [self setValue:value forUndefinedKey:key];
-        return;
-    }
-    SEL sel = NULL;
-    Method method = kv_setter_method(self, keyBytes, &sel);
-    if (method != NULL) {
-        char *argumentType = method_copyArgumentType(method, 2);
-        KVKind kind = kv_kind(argumentType);
-        free(argumentType);
-        if (value == nil && kind != KVObject) {
-            [self setNilValueForKey:key];
-            return;
-        }
-        kv_set_via_method(self, sel, method, value);
-        return;
-    }
-    if ([[self class] accessInstanceVariablesDirectly]) {
-        Ivar ivar = kv_instance_variable(self, keyBytes);
-        if (ivar != NULL) {
-            KVKind kind = kv_kind(ivar_getTypeEncoding(ivar));
-            if (value == nil && kind != KVObject) {
-                [self setNilValueForKey:key];
-                return;
-            }
-            kv_set_via_ivar(self, ivar, value);
-            return;
-        }
-    }
-    [self setValue:value forUndefinedKey:key];
+    kv_set_value_for_key(self, value, key);
 }
 
 - (id)valueForKeyPath:(NSString *)keyPath
 {
-    return kv_object_value_for_key_path(self, keyPath);
+    return kv_value_for_key_path(self, keyPath);
 }
 
 - (void)setValue:(id)value forKeyPath:(NSString *)keyPath
 {
-    if (keyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s setValue:forKey:]: attempt to set a value for a nil key",
-                 object_getClassName(self));
-    NSArray *keys = kv_split_path(keyPath);
-    NSUInteger count = [keys count];
+    NSString *head, *tail;
 
-    if (count == 1) {
+    if (keyPath == nil)
+        kv_raise_nil_key(self, "setValue:forKey:", "set a value for");
+    if (!kv_split_path(keyPath, &head, &tail)) {
         [self setValue:value forKey:keyPath];
         return;
     }
-    id object = self;
-    for (NSUInteger i = 0; i + 1 < count; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    [object setValue:value forKey:[keys lastObject]];
+    [[self valueForKey:head] setValue:value forKeyPath:tail];
 }
 
 - (id)valueForUndefinedKey:(NSString *)key
@@ -1045,89 +1342,67 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 
 - (BOOL)validateValue:(id *)ioValue forKeyPath:(NSString *)inKeyPath error:(NSError **)outError
 {
-    if (inKeyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s valueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    NSArray *keys = kv_split_path(inKeyPath);
-    NSUInteger count = [keys count];
-    id object = self;
+    NSString *head, *tail;
 
-    for (NSUInteger i = 0; i + 1 < count; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return [object validateValue:ioValue forKey:[keys lastObject] error:outError];
+    if (inKeyPath == nil)
+        kv_raise_nil_key(self, "valueForKey:", "retrieve a value for");
+    if (!kv_split_path(inKeyPath, &head, &tail))
+        return [self validateValue:ioValue forKey:inKeyPath error:outError];
+    return [[self valueForKey:head] validateValue:ioValue forKeyPath:tail error:outError];
 }
 
 - (NSMutableArray *)mutableArrayValueForKey:(NSString *)key
 {
     if (key == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s mutableArrayValueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    return kv_mutable_array_proxy(self, key);
+        kv_raise_nil_key(self, "mutableArrayValueForKey:", "retrieve a value for");
+    return kv_mutable_proxy(self, key, KVFamilyMutableArray);
 }
 
 - (NSMutableSet *)mutableSetValueForKey:(NSString *)key
 {
     if (key == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s mutableSetValueForKey:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    return kv_mutable_set_proxy(self, key);
+        kv_raise_nil_key(self, "mutableSetValueForKey:", "retrieve a value for");
+    return kv_mutable_proxy(self, key, KVFamilyMutableSet);
 }
 
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKey:(NSString *)key
 {
     if (key == nil)
-        _NSRaise(
-            NSInvalidArgumentException,
-            @"*** -[%s mutableOrderedSetValueForKey:]: attempt to retrieve a value for a nil key",
-            object_getClassName(self));
-    return kv_mutable_ordered_set_proxy(self, key);
+        kv_raise_nil_key(self, "mutableOrderedSetValueForKey:", "retrieve a value for");
+    return kv_mutable_proxy(self, key, KVFamilyMutableOrderedSet);
 }
 
 - (NSMutableArray *)mutableArrayValueForKeyPath:(NSString *)keyPath
 {
-    if (keyPath == nil)
-        _NSRaise(
-            NSInvalidArgumentException,
-            @"*** -[%s mutableArrayValueForKeyPath:]: attempt to retrieve a value for a nil key",
-            object_getClassName(self));
-    NSArray *keys = kv_split_path(keyPath);
-    id object = self;
+    NSString *head, *tail;
 
-    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return [object mutableArrayValueForKey:[keys lastObject]];
+    if (keyPath == nil)
+        kv_raise_nil_key(self, "mutableArrayValueForKeyPath:", "retrieve a value for");
+    if (!kv_split_path(keyPath, &head, &tail))
+        return [self mutableArrayValueForKey:keyPath];
+    return [[self valueForKey:head] mutableArrayValueForKeyPath:tail];
 }
 
 - (NSMutableSet *)mutableSetValueForKeyPath:(NSString *)keyPath
 {
-    if (keyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s mutableSetValueForKeyPath:]: attempt to retrieve a value for a nil key",
-                 object_getClassName(self));
-    NSArray *keys = kv_split_path(keyPath);
-    id object = self;
+    NSString *head, *tail;
 
-    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return [object mutableSetValueForKey:[keys lastObject]];
+    if (keyPath == nil)
+        kv_raise_nil_key(self, "mutableSetValueForKeyPath:", "retrieve a value for");
+    if (!kv_split_path(keyPath, &head, &tail))
+        return [self mutableSetValueForKey:keyPath];
+    return [[self valueForKey:head] mutableSetValueForKeyPath:tail];
 }
 
 - (NSMutableOrderedSet *)mutableOrderedSetValueForKeyPath:(NSString *)keyPath
 {
-    if (keyPath == nil)
-        _NSRaise(NSInvalidArgumentException,
-                 @"*** -[%s mutableOrderedSetValueForKeyPath:]: attempt to retrieve a value for a "
-                 @"nil key",
-                 object_getClassName(self));
-    NSArray *keys = kv_split_path(keyPath);
-    id object = self;
+    NSString *head, *tail;
 
-    for (NSUInteger i = 0; i + 1 < [keys count]; i++)
-        object = [object valueForKey:[keys objectAtIndex:i]];
-    return [object mutableOrderedSetValueForKey:[keys lastObject]];
+    if (keyPath == nil)
+        kv_raise_nil_key(self, "mutableOrderedSetValueForKeyPath:", "retrieve a value for");
+    if (!kv_split_path(keyPath, &head, &tail))
+        return [self mutableOrderedSetValueForKey:keyPath];
+    return [[self valueForKey:head] mutableOrderedSetValueForKeyPath:tail];
 }
 
 @end
@@ -1161,7 +1436,7 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 {
     if (keyPath != nil && [keyPath hasPrefix:@"@"])
         return kv_collection_value_for_key_path(self, keyPath);
-    return kv_object_value_for_key_path(self, keyPath);
+    return kv_value_for_key_path(self, keyPath);
 }
 
 @end
@@ -1188,7 +1463,7 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 {
     if (keyPath != nil && [keyPath hasPrefix:@"@"])
         return kv_collection_value_for_key_path(self, keyPath);
-    return kv_object_value_for_key_path(self, keyPath);
+    return kv_value_for_key_path(self, keyPath);
 }
 
 @end
@@ -1208,14 +1483,14 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
         if (value != nil)
             [values addObject:value];
     }
-    return [NSOrderedSet orderedSetWithOrderedSet:values];
+    return [[values copy] autorelease];
 }
 
 - (id)valueForKeyPath:(NSString *)keyPath
 {
     if (keyPath != nil && [keyPath hasPrefix:@"@"])
         return kv_collection_value_for_key_path(self, keyPath);
-    return kv_object_value_for_key_path(self, keyPath);
+    return kv_value_for_key_path(self, keyPath);
 }
 
 @end
@@ -1226,7 +1501,7 @@ static id kv_raise_undefined(id object, NSString *selectorName, NSString *key)
 {
     if (keyPath != nil && [keyPath hasPrefix:@"@"])
         return kv_collection_value_for_key_path(self, keyPath);
-    return kv_object_value_for_key_path(self, keyPath);
+    return kv_value_for_key_path(self, keyPath);
 }
 
 @end
