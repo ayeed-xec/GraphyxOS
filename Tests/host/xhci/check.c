@@ -1,0 +1,1138 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The xHCI core against a model of a controller. The model does what the
+ * specification says until a test tells it to lie: events that name no
+ * transfer, commands that never answer, slots that are not there, registers
+ * that read as all ones. Whatever it does, every transfer that was taken ends
+ * exactly once, nothing is read or written outside what was allocated (the
+ * sanitizers watch), and nothing allocated is left after xhci_stop.
+ */
+#include "xhci.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static unsigned long checks, failures;
+#define CHECK(x)                                                                                   \
+    do {                                                                                           \
+        checks++;                                                                                  \
+        if (!(x)) {                                                                                \
+            failures++;                                                                            \
+            printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x);                                    \
+        }                                                                                          \
+    } while (0)
+
+/* Memory the controller can reach: the model finds a page by its bus address. */
+#define PAGES 4096
+static struct {
+    void *memory;
+    uint64_t bus;
+} pages[PAGES];
+static unsigned long live_pages, live_allocs, allocations, fail_at;
+static unsigned long held; /* pages the test itself holds */
+static bool high_memory;
+
+static bool refuse(void)
+{
+    allocations++;
+    return fail_at != 0 && allocations == fail_at;
+}
+
+static void *page_alloc(void *context, uint64_t *bus)
+{
+    (void)context;
+    if (refuse()) {
+        return NULL;
+    }
+    for (unsigned i = 0; i < PAGES; i++) {
+        if (pages[i].memory == NULL) {
+            pages[i].memory = aligned_alloc(XHCI_PAGE, XHCI_PAGE);
+            memset(pages[i].memory, 0, XHCI_PAGE);
+            pages[i].bus = (high_memory ? 0x100000000ull : 0x10000000ull) + (uint64_t)i * XHCI_PAGE;
+            *bus = pages[i].bus;
+            live_pages++;
+            return pages[i].memory;
+        }
+    }
+    return NULL;
+}
+
+static void page_free(void *context, void *memory, uint64_t bus)
+{
+    (void)context;
+    for (unsigned i = 0; i < PAGES; i++) {
+        if (pages[i].memory == memory) {
+            CHECK(pages[i].bus == bus);
+            free(memory);
+            pages[i].memory = NULL;
+            live_pages--;
+            return;
+        }
+    }
+    CHECK(memory == NULL); /* a page that was not allocated is freed */
+}
+
+/* `length` bytes at a bus address, or NULL: the model never leaves a page. */
+static void *mem(uint64_t bus, uint32_t length)
+{
+    for (unsigned i = 0; i < PAGES; i++) {
+        if (pages[i].memory != NULL && bus >= pages[i].bus &&
+            bus + length <= pages[i].bus + XHCI_PAGE) {
+            return (uint8_t *)pages[i].memory + (bus - pages[i].bus);
+        }
+    }
+    return NULL;
+}
+
+static void *plain_alloc(void *context, size_t size)
+{
+    (void)context;
+    if (refuse()) {
+        return NULL;
+    }
+    live_allocs++;
+    return calloc(1, size);
+}
+
+static void plain_free(void *context, void *memory, size_t size)
+{
+    (void)context;
+    (void)size;
+    live_allocs--;
+    free(memory);
+}
+
+/* The model. */
+#define OP 0x20u
+#define RUNTIME 0x1000u
+#define DOORBELL 0x2000u
+#define EXTENDED 0x800u
+#define MMIO 0x3000u
+#define SLOTS 8u
+#define PORTS 8u
+
+enum { EP_OFF, EP_RUNNING, EP_HALTED, EP_STOPPED };
+
+static struct model {
+    uint32_t usbcmd, usbsts, config, iman, erstsz, context_size, scratchpads;
+    uint32_t portsc[PORTS + 1];
+    uint64_t crcr, dcbaap, erstba, erdp, command, events;
+    uint32_t command_cycle, event_enqueue, event_cycle, event_size;
+    bool slot[SLOTS + 1];
+    struct {
+        uint32_t state, cycle;
+        uint64_t dequeue;
+        uint32_t ready; /* reports an interrupt endpoint has to give */
+    } ep[SLOTS + 1][XHCI_ENDPOINTS];
+    uint32_t sequence; /* the next report's number */
+    /* How it lies. */
+    bool gone, hang, deaf, never_ready, never_halts, loop_capabilities, no_page, wild_links;
+    uint32_t stall_control; /* control transfers to stall */
+    uint32_t short_by;      /* bytes a control data stage stays short */
+    uint32_t short_lie;     /* what it says it stayed short by, when not 0 */
+    uint32_t give_slot;     /* the slot Enable Slot names, when not 0 */
+    uint32_t command_code;  /* the code commands get, when not 0 */
+    uint32_t ports;
+    unsigned long commands, doorbells;
+} m;
+
+static void post(uint32_t lo, uint32_t hi, uint32_t status, uint32_t control)
+{
+    struct xhci_trb *ring = mem(m.events, XHCI_PAGE);
+    if (ring == NULL || m.event_size == 0) {
+        return;
+    }
+    struct xhci_trb *e = &ring[m.event_enqueue];
+    e->parameter_lo = lo;
+    e->parameter_hi = hi;
+    e->status = status;
+    e->control = (control & ~1u) | m.event_cycle;
+    if (++m.event_enqueue == m.event_size) {
+        m.event_enqueue = 0;
+        m.event_cycle ^= 1;
+    }
+    m.iman |= XHCI_IMAN_PENDING;
+    m.usbsts |= XHCI_STS_EINT;
+}
+
+/* The block at `*at` that is the controller's, links followed; NULL for none. */
+static struct xhci_trb *take(uint64_t *at, uint32_t *cycle, uint64_t *where)
+{
+    for (int hops = 0; hops < 8; hops++) {
+        struct xhci_trb *trb = mem(*at, sizeof(*trb));
+        if (trb == NULL || (trb->control & 1u) != *cycle) {
+            return NULL;
+        }
+        if (XHCI_TRB_TYPE_OF(trb->control) != XHCI_TRB_LINK) {
+            *where = *at;
+            *at += sizeof(*trb);
+            return trb;
+        }
+        *at = (uint64_t)trb->parameter_hi << 32 | (trb->parameter_lo & ~0xfu);
+        if (trb->control & XHCI_TRB_TOGGLE) {
+            *cycle ^= 1;
+        }
+    }
+    return NULL;
+}
+
+static void read_endpoint(uint32_t slot, uint32_t index, uint64_t input)
+{
+    uint32_t *words = mem(input + (uint64_t)(index + 1) * m.context_size, 20);
+    if (words != NULL) {
+        m.ep[slot][index].state = EP_RUNNING;
+        m.ep[slot][index].dequeue = (uint64_t)words[3] << 32 | (words[2] & ~0xfu);
+        m.ep[slot][index].cycle = words[2] & 1u;
+        m.ep[slot][index].ready = 0;
+    }
+}
+
+static void run_commands(void)
+{
+    uint64_t where = 0;
+    struct xhci_trb *trb;
+    while (!m.hang && (trb = take(&m.command, &m.command_cycle, &where)) != NULL) {
+        uint32_t type = XHCI_TRB_TYPE_OF(trb->control);
+        uint32_t slot = XHCI_TRB_SLOT(trb->control);
+        uint32_t index = XHCI_TRB_ENDPOINT(trb->control);
+        uint64_t parameter = (uint64_t)trb->parameter_hi << 32 | trb->parameter_lo;
+        uint32_t code = XHCI_CC_SUCCESS;
+        bool known = slot >= 1 && slot <= SLOTS && m.slot[slot];
+        m.commands++;
+        switch (type) {
+        case XHCI_TRB_ENABLE_SLOT:
+            slot = 0;
+            for (uint32_t i = 1; i <= SLOTS && slot == 0; i++) {
+                if (!m.slot[i]) {
+                    slot = i;
+                }
+            }
+            if (slot == 0) {
+                code = 9; /* no slots */
+            }
+            else {
+                m.slot[slot] = true;
+            }
+            if (m.give_slot != 0) {
+                slot = m.give_slot;
+            }
+            break;
+        case XHCI_TRB_DISABLE_SLOT:
+            if (known) {
+                m.slot[slot] = false;
+                memset(m.ep[slot], 0, sizeof(m.ep[slot]));
+            }
+            break;
+        case XHCI_TRB_ADDRESS_DEVICE:
+            if (known) {
+                read_endpoint(slot, 1, parameter);
+            }
+            break;
+        case XHCI_TRB_CONFIGURE_ENDPOINT: {
+            uint32_t *flags = mem(parameter, 8);
+            for (uint32_t i = 2; known && flags != NULL && i < XHCI_ENDPOINTS; i++) {
+                if (flags[0] & 1u << i) {
+                    m.ep[slot][i].state = EP_OFF;
+                }
+                if (flags[1] & 1u << i) {
+                    read_endpoint(slot, i, parameter);
+                }
+            }
+            break;
+        }
+        case XHCI_TRB_RESET_ENDPOINT:
+            if (known && m.ep[slot][index].state == EP_HALTED) {
+                m.ep[slot][index].state = EP_STOPPED;
+            }
+            else {
+                code = XHCI_CC_CONTEXT_STATE;
+            }
+            break;
+        case XHCI_TRB_STOP_ENDPOINT:
+            if (known && m.ep[slot][index].state == EP_RUNNING) {
+                m.ep[slot][index].state = EP_STOPPED;
+                post(0, 0, XHCI_CC_STOPPED_LENGTH_INVALID << 24,
+                     XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | index << 16 | slot << 24);
+            }
+            else {
+                code = XHCI_CC_CONTEXT_STATE;
+            }
+            break;
+        case XHCI_TRB_SET_DEQUEUE:
+            if (known && m.ep[slot][index].state == EP_STOPPED) {
+                m.ep[slot][index].dequeue = parameter & ~0xfull;
+                m.ep[slot][index].cycle = (uint32_t)parameter & 1u;
+            }
+            else {
+                code = XHCI_CC_CONTEXT_STATE;
+            }
+            break;
+        default:
+            break;
+        }
+        if (m.command_code != 0) {
+            code = m.command_code;
+        }
+        post((uint32_t)where, (uint32_t)(where >> 32), code << 24,
+             XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT) | slot << 24);
+    }
+}
+
+/* Works off an endpoint's ring: one descriptor after another while the device answers. */
+static void run_endpoint(uint32_t slot, uint32_t index)
+{
+    if (slot < 1 || slot > SLOTS || index < 1 || index >= XHCI_ENDPOINTS || !m.slot[slot]) {
+        return;
+    }
+    if (m.ep[slot][index].state == EP_STOPPED) {
+        m.ep[slot][index].state = EP_RUNNING;
+    }
+    uint32_t target = index << 16 | slot << 24;
+    while (m.ep[slot][index].state == EP_RUNNING) {
+        uint64_t at = m.ep[slot][index].dequeue, where = 0, last = 0;
+        uint32_t cycle = m.ep[slot][index].cycle;
+        struct xhci_trb *trb = take(&at, &cycle, &where);
+        if (trb == NULL) {
+            return;
+        }
+        if (index == 1) {
+            CHECK(XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_SETUP);
+            CHECK((trb->control & XHCI_TRB_IDT) != 0 && trb->status == 8);
+            uint32_t asked = trb->parameter_hi >> 16;
+            if (m.stall_control != 0) {
+                m.stall_control--;
+                m.ep[slot][index].state = EP_HALTED;
+                post((uint32_t)where, (uint32_t)(where >> 32), XHCI_CC_STALL << 24,
+                     XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
+                return;
+            }
+            trb = take(&at, &cycle, &where);
+            if (trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_DATA) {
+                uint32_t length = trb->status & 0x1ffffu;
+                uint8_t *data = mem((uint64_t)trb->parameter_hi << 32 | trb->parameter_lo, length);
+                CHECK(length == asked && data != NULL);
+                uint32_t gives = length - (m.short_by < length ? m.short_by : length);
+                if (data != NULL && (trb->control & XHCI_TRB_IN)) {
+                    memset(data, 0x5a, gives);
+                }
+                if (gives != length) {
+                    post((uint32_t)where, (uint32_t)(where >> 32),
+                         XHCI_CC_SHORT_PACKET << 24 | (m.short_lie ? m.short_lie : length - gives),
+                         XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
+                }
+                trb = take(&at, &cycle, &where);
+            }
+            CHECK(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_STATUS);
+            post((uint32_t)where, (uint32_t)(where >> 32), XHCI_CC_SUCCESS << 24,
+                 XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
+        }
+        else {
+            /* An interrupt endpoint answers when it has a report, else not yet. */
+            if (m.ep[slot][index].ready == 0) {
+                return;
+            }
+            m.ep[slot][index].ready--;
+            uint32_t report = m.sequence++, moved = 0;
+            bool gave = false;
+            while (trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_NORMAL) {
+                uint32_t length = trb->status & 0x1ffffu;
+                uint8_t *data = mem((uint64_t)trb->parameter_hi << 32 | trb->parameter_lo, length);
+                CHECK((trb->control & XHCI_TRB_CHAIN) != 0 && (length == 0 || data != NULL));
+                if (!gave && data != NULL && length >= 4) {
+                    memcpy(data, &report, 4);
+                    moved = 4;
+                    gave = true;
+                }
+                last = where;
+                trb = take(&at, &cycle, &where);
+            }
+            (void)last;
+            CHECK(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_EVENT_DATA_TRB);
+            if (trb == NULL) {
+                return;
+            }
+            post(trb->parameter_lo, trb->parameter_hi, XHCI_CC_SHORT_PACKET << 24 | moved,
+                 XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | XHCI_TRB_EVENT_DATA | target);
+        }
+        m.ep[slot][index].dequeue = at;
+        m.ep[slot][index].cycle = cycle;
+    }
+}
+
+static uint32_t model_read(void *context, uint32_t offset)
+{
+    (void)context;
+    CHECK(offset <= MMIO - 4 && offset % 4 == 0);
+    if (m.gone) {
+        return UINT32_MAX;
+    }
+    if (offset >= OP + 0x400 && offset < OP + 0x400 + 0x10 * PORTS && (offset - OP) % 0x10 == 0) {
+        return m.portsc[(offset - OP - 0x400) / 0x10 + 1];
+    }
+    switch (offset) {
+    case XHCI_CAPLENGTH:
+        return OP | 0x0120u << 16;
+    case XHCI_HCSPARAMS1:
+        return SLOTS | 1u << 8 | m.ports << 24;
+    case XHCI_HCSPARAMS2:
+        return (m.scratchpads & 0x1fu) << 27 | (m.scratchpads >> 5) << 21;
+    case XHCI_HCCPARAMS1:
+        return (high_memory ? XHCI_HCC_AC64 : 0) | (m.context_size == 64 ? XHCI_HCC_CSZ : 0) |
+               (EXTENDED / 4) << 16;
+    case XHCI_DBOFF:
+        return DOORBELL;
+    case XHCI_RTSOFF:
+        return RUNTIME;
+    case OP + XHCI_USBCMD:
+        return m.usbcmd;
+    case OP + XHCI_USBSTS:
+        return m.usbsts | (m.never_ready ? XHCI_STS_CNR : 0);
+    case OP + XHCI_PAGESIZE:
+        return m.no_page ? 2 : 1;
+    case OP + XHCI_CONFIG:
+        return m.config;
+    case RUNTIME + XHCI_IMAN:
+        return m.iman;
+    /* The firmware's capability, then one protocol for each half of the ports. */
+    case EXTENDED:
+        return 1u | 4u << 8 | 1u << 24;
+    case EXTENDED + 16:
+        return 2u | 4u << 8 | 2u << 24;
+    case EXTENDED + 24:
+        return 1u | 4u << 8;
+    case EXTENDED + 32:
+        return 2u | (m.loop_capabilities ? 0xf8u : 0u) << 8 | 3u << 24;
+    case EXTENDED + 40:
+        return 5u | 4u << 8;
+    default:
+        return 0;
+    }
+}
+
+static void model_write(void *context, uint32_t offset, uint32_t value)
+{
+    (void)context;
+    CHECK(offset <= MMIO - 4 && offset % 4 == 0);
+    if (m.gone) {
+        return;
+    }
+    if (offset >= OP + 0x400 && offset < OP + 0x400 + 0x10 * PORTS && (offset - OP) % 0x10 == 0) {
+        uint32_t *port = &m.portsc[(offset - OP - 0x400) / 0x10 + 1];
+        /* Enabled and the change bits go when 1 is written; reset enables a connected port. */
+        CHECK((value & XHCI_PORT_ENABLED) == 0);
+        *port &= ~(value & XHCI_PORT_CHANGES);
+        *port = (*port & ~XHCI_PORT_POWER) | (value & XHCI_PORT_POWER);
+        if ((value & XHCI_PORT_RESET) && (*port & XHCI_PORT_CONNECTED)) {
+            *port |= XHCI_PORT_ENABLED | XHCI_PORT_RESET_CHANGE;
+            post((uint32_t)((offset - OP - 0x400) / 0x10 + 1) << 24, 0, XHCI_CC_SUCCESS << 24,
+                 XHCI_TRB_TYPE(XHCI_TRB_PORT_EVENT));
+        }
+        return;
+    }
+    if (offset >= DOORBELL && offset < DOORBELL + 4 * (SLOTS + 1)) {
+        m.doorbells++;
+        if (m.deaf || (m.usbcmd & XHCI_CMD_RUN) == 0) {
+            return;
+        }
+        if (offset == DOORBELL) {
+            run_commands();
+        }
+        else {
+            run_endpoint((offset - DOORBELL) / 4, value & 0xffu);
+        }
+        return;
+    }
+    switch (offset) {
+    case OP + XHCI_USBCMD:
+        if (value & XHCI_CMD_RESET) {
+            bool never = m.never_ready;
+            uint32_t ports = m.ports, size = m.context_size, pads = m.scratchpads;
+            uint32_t saved[PORTS + 1];
+            memcpy(saved, m.portsc, sizeof(saved));
+            memset(&m, 0, sizeof(m));
+            memcpy(m.portsc, saved, sizeof(saved));
+            m.never_ready = never;
+            m.ports = ports;
+            m.context_size = size;
+            m.scratchpads = pads;
+            m.usbsts = XHCI_STS_HALTED;
+            return;
+        }
+        m.usbcmd = value;
+        if (!m.never_halts) {
+            m.usbsts = (m.usbsts & ~XHCI_STS_HALTED) | (value & XHCI_CMD_RUN ? 0 : XHCI_STS_HALTED);
+        }
+        break;
+    case OP + XHCI_USBSTS:
+        m.usbsts &= ~(value & (XHCI_STS_EINT | XHCI_STS_PCD));
+        break;
+    case OP + XHCI_CONFIG:
+        m.config = value;
+        break;
+    case OP + XHCI_CRCR:
+        if (m.usbsts & XHCI_STS_HALTED) {
+            m.command = value & ~0x3fu;
+            m.command_cycle = value & 1u;
+        }
+        else if ((value & XHCI_CRCR_ABORT) && !m.deaf) {
+            /* The command under way ends as aborted, then the ring says it stopped. */
+            uint64_t where = 0;
+            bool hung = m.hang;
+            m.hang = false;
+            if (hung && take(&m.command, &m.command_cycle, &where) != NULL) {
+                post((uint32_t)where, (uint32_t)(where >> 32), XHCI_CC_COMMAND_ABORTED << 24,
+                     XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT));
+            }
+            post((uint32_t)m.command, (uint32_t)(m.command >> 32),
+                 XHCI_CC_COMMAND_RING_STOPPED << 24, XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT));
+        }
+        break;
+    case OP + XHCI_CRCR + 4:
+        m.command |= (uint64_t)value << 32;
+        break;
+    case OP + XHCI_DCBAAP:
+        m.dcbaap = value;
+        break;
+    case OP + XHCI_DCBAAP + 4:
+        m.dcbaap |= (uint64_t)value << 32;
+        break;
+    case RUNTIME + XHCI_IMAN:
+        m.iman = (m.iman & ~(value & XHCI_IMAN_PENDING)) | (value & 2u);
+        break;
+    case RUNTIME + XHCI_ERSTSZ:
+        m.erstsz = value;
+        break;
+    case RUNTIME + XHCI_ERSTBA:
+        m.erstba = value;
+        break;
+    case RUNTIME + XHCI_ERSTBA + 4: {
+        m.erstba |= (uint64_t)value << 32;
+        uint64_t *table = mem(m.erstba, 16);
+        CHECK(table != NULL && m.erstsz == 1);
+        if (table != NULL) {
+            m.events = table[0];
+            m.event_size = (uint32_t)table[1];
+            m.event_enqueue = 0;
+            m.event_cycle = 1;
+        }
+        break;
+    }
+    case RUNTIME + XHCI_ERDP:
+        m.erdp = value & ~0xfu;
+        break;
+    case RUNTIME + XHCI_ERDP + 4:
+        m.erdp |= (uint64_t)value << 32;
+        break;
+    default:
+        break;
+    }
+}
+
+static void wait_ms(void *context, uint32_t ms)
+{
+    (void)context;
+    (void)ms;
+}
+
+/* What the driver was told. */
+#define COOKIES 40000u
+static uint8_t ended[COOKIES];
+static uint8_t result_of[COOKIES];
+static uint32_t bytes_of[COOKIES];
+static unsigned long completions, port_events;
+static bool port_storm; /* every port event brings the next */
+static uint32_t last_port;
+static struct xhci_controller c;
+static void (*on_done)(uint32_t id);
+
+static void transfer_done(void *context, void *cookie, enum xhci_result result, uint32_t done)
+{
+    (void)context;
+    uint32_t id = (uint32_t)(uintptr_t)cookie;
+    CHECK(id < COOKIES && ended[id] == 0);
+    if (id < COOKIES) {
+        ended[id]++;
+        result_of[id] = (uint8_t)result;
+        bytes_of[id] = done;
+    }
+    completions++;
+    if (on_done != NULL) {
+        on_done(id);
+    }
+}
+
+static void port_changed(void *context, uint32_t port)
+{
+    (void)context;
+    CHECK(port >= 1 && port <= PORTS);
+    port_events++;
+    last_port = port;
+    if (port_storm) {
+        post(port << 24, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_PORT_EVENT));
+    }
+}
+
+static const struct xhci_host host = {NULL,          model_read,  model_write, wait_ms,
+                                      page_alloc,    page_free,   plain_alloc, plain_free,
+                                      transfer_done, port_changed};
+
+static void fresh(void)
+{
+    memset(&m, 0, sizeof(m));
+    m.usbsts = XHCI_STS_HALTED;
+    m.context_size = 32;
+    m.ports = PORTS;
+    memset(ended, 0, sizeof(ended));
+    completions = port_events = 0;
+    on_done = NULL;
+    allocations = 0;
+    fail_at = 0;
+}
+
+static bool up(void)
+{
+    return xhci_init(&c, &host, MMIO) && xhci_start(&c);
+}
+
+static void down(void)
+{
+    xhci_stop(&c);
+    CHECK(live_pages == held);
+    CHECK(live_allocs == 0);
+}
+
+/* A device on port 1 with its control endpoint and an interrupt endpoint (index 3). */
+static bool device(uint32_t *slot)
+{
+    struct xhci_device_info info = {0, 1, XHCI_SPEED_HIGH, 0, 0, 64};
+    struct xhci_endpoint_info in = {XHCI_EP_INTERRUPT_IN, 3, 0, 8};
+    return xhci_slot_enable(&c, slot) == XHCI_CC_SUCCESS &&
+           xhci_slot_address(&c, *slot, &info) == XHCI_CC_SUCCESS &&
+           xhci_endpoint_open(&c, *slot, 3, &in) == XHCI_CC_SUCCESS;
+}
+
+static void *buffer;
+static uint64_t buffer_bus;
+
+static bool get(uint32_t slot, uint16_t length, uint32_t id)
+{
+    uint8_t setup[8] = {0x80, 6, 0, 1, 0, 0, (uint8_t)length, (uint8_t)(length >> 8)};
+    struct xhci_range data = {buffer_bus, length};
+    return xhci_control(&c, slot, setup, length != 0 ? &data : NULL, true, (void *)(uintptr_t)id);
+}
+
+static bool listen(uint32_t slot, uint32_t id)
+{
+    struct xhci_range data = {buffer_bus + 256 + (id % 64) * 8, 8};
+    return xhci_transfer(&c, slot, 3, &data, 1, (void *)(uintptr_t)id);
+}
+
+static void test_init(void)
+{
+    fresh();
+    CHECK(!xhci_init(&c, &host, 0x20));
+    CHECK(!xhci_init(&c, &host, OP + 0x400));           /* the ports lie outside */
+    CHECK(!xhci_init(&c, &host, DOORBELL + 4 * SLOTS)); /* the last doorbell does */
+    m.no_page = true;
+    CHECK(!xhci_init(&c, &host, MMIO));
+    m.no_page = false;
+    m.scratchpads = 600;
+    CHECK(!xhci_init(&c, &host, MMIO));
+    m.scratchpads = 0;
+    m.gone = true;
+    CHECK(!xhci_init(&c, &host, MMIO));
+    m.gone = false;
+    m.loop_capabilities = true; /* a list that never ends is left */
+    CHECK(xhci_init(&c, &host, MMIO));
+    m.loop_capabilities = false;
+    CHECK(xhci_init(&c, &host, MMIO));
+    CHECK(c.max_slots == SLOTS && c.max_ports == PORTS && c.context_size == 32);
+    CHECK(xhci_port_protocol(&c, 1) == 2 && xhci_port_protocol(&c, 4) == 2);
+    CHECK(xhci_port_protocol(&c, 5) == 3 && xhci_port_protocol(&c, 8) == 3);
+    CHECK(xhci_port_protocol(&c, 0) == 0 && xhci_port_protocol(&c, 9) == 0);
+    down();
+}
+
+static void test_start(void)
+{
+    fresh();
+    m.scratchpads = 3;
+    CHECK(up());
+    CHECK((m.usbcmd & (XHCI_CMD_RUN | XHCI_CMD_INTE)) == (XHCI_CMD_RUN | XHCI_CMD_INTE));
+    CHECK(m.config == SLOTS && m.dcbaap == c.dcbaa_bus && m.event_size == XHCI_SEGMENT_TRBS);
+    uint64_t *table = mem(m.dcbaap, 8);
+    uint64_t *pads = table != NULL ? mem(table[0], 24) : NULL;
+    CHECK(pads != NULL && mem(pads[0], XHCI_PAGE) != NULL && mem(pads[2], XHCI_PAGE) != NULL);
+    CHECK(!xhci_start(&c)); /* not twice */
+    down();
+    down(); /* and stopping twice is safe */
+
+    /* A controller that never gets ready, one that never halts, memory it cannot address. */
+    fresh();
+    m.never_ready = true;
+    CHECK(!up() && xhci_failed(&c));
+    down();
+    fresh();
+    m.usbsts = 0;
+    m.never_halts = true;
+    CHECK(!up());
+    down();
+    fresh();
+    high_memory = true;
+    CHECK(up()); /* it says it takes 64-bit addresses */
+    down();
+    fresh();
+    CHECK(xhci_init(&c, &host, MMIO));
+    c.wide = false;
+    CHECK(!xhci_start(&c)); /* it does not, and all memory is high */
+    down();
+    high_memory = false;
+}
+
+static void test_ports(void)
+{
+    fresh();
+    CHECK(up());
+    m.portsc[2] = XHCI_PORT_CONNECTED | XHCI_PORT_POWER | XHCI_PORT_CONNECT_CHANGE |
+                  XHCI_PORT_ENABLE_CHANGE | 3u << 14;
+    CHECK(xhci_port_status(&c, 0) == 0 && xhci_port_status(&c, PORTS + 1) == 0);
+    xhci_port_acknowledge(&c, 2, XHCI_PORT_CONNECT_CHANGE);
+    /* Only the change that was named goes; power and the indicator stay. */
+    CHECK(xhci_port_status(&c, 2) ==
+          (XHCI_PORT_CONNECTED | XHCI_PORT_POWER | XHCI_PORT_ENABLE_CHANGE | 3u << 14));
+    xhci_port_reset(&c, 2);
+    xhci_poll(&c);
+    CHECK(port_events == 1 && last_port == 2);
+    CHECK((xhci_port_status(&c, 2) & XHCI_PORT_ENABLED) != 0);
+    xhci_port_power(&c, 2, false);
+    CHECK((xhci_port_status(&c, 2) & XHCI_PORT_POWER) == 0);
+    /* Port events for ports that are not there reach nobody. */
+    post(0, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_PORT_EVENT));
+    post(0xffu << 24, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_PORT_EVENT));
+    xhci_poll(&c);
+    CHECK(port_events == 1 && c.strays == 2);
+    /* A controller that has a new event each time one is taken: one call ends all the same. */
+    port_storm = true;
+    post(3u << 24, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_PORT_EVENT));
+    xhci_poll(&c);
+    CHECK(port_events == 1 + 4 * XHCI_SEGMENT_TRBS);
+    xhci_poll(&c);
+    CHECK(port_events == 1 + 8 * XHCI_SEGMENT_TRBS);
+    port_storm = false;
+    xhci_poll(&c);
+    CHECK(port_events == 2 + 8 * XHCI_SEGMENT_TRBS);
+    down();
+}
+
+static void test_control(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    CHECK(get(slot, 18, 1));
+    xhci_poll(&c);
+    CHECK(ended[1] == 1 && result_of[1] == XHCI_DONE && bytes_of[1] == 18);
+    CHECK(((uint8_t *)buffer)[17] == 0x5a);
+    m.short_by = 10;
+    CHECK(get(slot, 18, 2));
+    xhci_poll(&c);
+    CHECK(ended[2] == 1 && result_of[2] == XHCI_DONE && bytes_of[2] == 8);
+    /* A data stage that says it left more than was asked for moved nothing, not less than that. */
+    m.short_lie = 0xffffff;
+    CHECK(get(slot, 18, 8));
+    xhci_poll(&c);
+    CHECK(ended[8] == 1 && bytes_of[8] == 0);
+    m.short_lie = 0;
+    m.short_by = 0;
+    CHECK(get(slot, 0, 3));
+    xhci_poll(&c);
+    CHECK(ended[3] == 1 && bytes_of[3] == 0);
+    /* What does not fit is not taken: a length the setup does not name, data over 64 KiB of
+     * addresses. */
+    uint8_t setup[8] = {0x80, 6, 0, 1, 0, 0, 18, 0};
+    struct xhci_range wrong = {buffer_bus, 17}, across = {buffer_bus + 0xfff8, 18};
+    CHECK(!xhci_control(&c, slot, setup, &wrong, true, (void *)4));
+    CHECK(!xhci_control(&c, slot, setup, &across, true, (void *)4));
+    CHECK(!xhci_control(&c, slot + 1, setup, NULL, true, (void *)4));
+    CHECK(!xhci_control(&c, 0, setup, NULL, true, (void *)4));
+    CHECK(!xhci_control(&c, 255, setup, NULL, true, (void *)4));
+    /* A stall halts the endpoint; what was queued behind it goes on after the reset. */
+    m.stall_control = 1;
+    CHECK(get(slot, 18, 5) && get(slot, 18, 6));
+    xhci_poll(&c);
+    CHECK(ended[5] == 1 && result_of[5] == XHCI_STALLED && ended[6] == 0);
+    CHECK(!get(slot, 18, 7)); /* nothing is taken while it is halted */
+    CHECK(xhci_endpoint_reset(&c, slot, 1) == XHCI_CC_SUCCESS);
+    xhci_poll(&c);
+    CHECK(ended[6] == 1 && result_of[6] == XHCI_DONE && bytes_of[6] == 18);
+    CHECK(xhci_endpoint_reset(&c, slot, 1) == -1); /* it is not halted */
+    /* Enough transfers to go round the ring many times. */
+    for (uint32_t id = 100; id < 3100; id++) {
+        CHECK(get(slot, (uint16_t)(id % 3 == 0 ? 0 : 18), id));
+        xhci_poll(&c);
+        CHECK(ended[id] == 1 && result_of[id] == XHCI_DONE);
+    }
+    CHECK(c.strays == 0);
+    down();
+}
+
+static void test_interrupt(void)
+{
+    uint32_t slot = 0, id = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    /* Nothing moves until the device has a report; then they arrive in order, none lost. */
+    for (id = 0; id < 8; id++) {
+        CHECK(listen(slot, id));
+    }
+    xhci_poll(&c);
+    CHECK(completions == 0);
+    uint32_t next = 0;
+    for (uint32_t round = 0; round < 10000; round++) {
+        m.ep[slot][3].ready = 1 + round % 5;
+        uint32_t expect = m.ep[slot][3].ready;
+        run_endpoint(slot, 3);
+        xhci_poll(&c);
+        for (uint32_t i = 0; i < expect; i++, next++) {
+            uint32_t number = 0;
+            memcpy(&number, (uint8_t *)buffer + 256 + (next % 64) * 8, 4);
+            CHECK(ended[next] == 1 && bytes_of[next] == 4 && number == next);
+            CHECK(listen(slot, id++));
+        }
+    }
+    CHECK(next > 29000 && completions == next && c.strays == 0);
+    /* The ring takes only so many; the next one is refused and nothing is owed for it. */
+    uint32_t taken = 0;
+    while (listen(slot, id + taken)) {
+        taken++;
+    }
+    CHECK(taken == XHCI_MAX_TDS - 8);
+    /* Pieces that cross 64 KiB of addresses are split; an empty transfer is one block. */
+    struct xhci_range none = {0, 0};
+    CHECK(xhci_endpoint_abort(&c, slot, 3) == XHCI_CC_SUCCESS);
+    CHECK(completions == next + XHCI_MAX_TDS);
+    CHECK(xhci_transfer(&c, slot, 3, &none, 1, (void *)39000));
+    CHECK(xhci_transfer(&c, slot, 3, NULL, 0, (void *)39001));
+    CHECK(!xhci_transfer(&c, slot, 1, &none, 1, (void *)39002)); /* not the control endpoint */
+    CHECK(!xhci_transfer(&c, slot, 2, &none, 1, (void *)39002)); /* not open */
+    CHECK(!xhci_transfer(&c, slot, 40, &none, 1, (void *)39002));
+    struct xhci_range huge = {0x20000000, 0x1000000};
+    CHECK(!xhci_transfer(&c, slot, 3, &huge, 1, (void *)39002));
+    CHECK(xhci_endpoint_close(&c, slot, 3) == XHCI_CC_SUCCESS);
+    CHECK(ended[39000] == 1 && result_of[39000] == XHCI_ABORTED && ended[39001] == 1);
+    CHECK(!listen(slot, 39003));
+    down();
+}
+
+/* Transfers under way end once when their endpoint, their slot or the controller goes. */
+static void test_endings(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    CHECK(listen(slot, 1) && listen(slot, 2) && get(slot, 18, 3));
+    CHECK(xhci_slot_disable(&c, slot) == XHCI_CC_SUCCESS);
+    CHECK(ended[1] == 1 && ended[2] == 1 && result_of[1] == XHCI_ABORTED);
+    CHECK(ended[3] == 1); /* done before the slot went, or aborted with it; once */
+    CHECK(xhci_slot_disable(&c, slot) == -1 && !listen(slot, 4));
+    CHECK(device(&slot) && listen(slot, 5) && listen(slot, 6));
+    m.gone = true; /* pulled out of the machine */
+    xhci_poll(&c);
+    CHECK(xhci_failed(&c) && !listen(slot, 7) && completions == 3);
+    uint32_t other = 0;
+    CHECK(xhci_slot_enable(&c, &other) == -1 && xhci_endpoint_abort(&c, slot, 3) == -1);
+    down();
+    CHECK(ended[5] == 1 && ended[6] == 1 && result_of[5] == XHCI_LOST && completions == 5);
+}
+
+/* Commands that get no answer, and answers that fit no command. */
+static void test_commands(void)
+{
+    uint32_t slot = 0, other = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    m.hang = true; /* the controller lets go when told to */
+    CHECK(xhci_slot_enable(&c, &other) == XHCI_CC_COMMAND_ABORTED && !xhci_failed(&c));
+    CHECK(xhci_slot_enable(&c, &other) == XHCI_CC_SUCCESS && other != slot);
+    /* An answer at another address is not the answer: the command still waits, and is aborted. */
+    m.hang = true;
+    post(0x1230, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT) | 6u << 24);
+    uint32_t none = 0;
+    CHECK(xhci_slot_enable(&c, &none) == XHCI_CC_COMMAND_ABORTED && none == 0 && c.strays == 1);
+    m.give_slot = slot; /* a slot we have */
+    uint32_t third = 0;
+    CHECK(xhci_slot_enable(&c, &third) == -1 && xhci_failed(&c));
+    down();
+
+    fresh();
+    CHECK(up());
+    m.give_slot = 200; /* a slot that is not there */
+    CHECK(xhci_slot_enable(&c, &slot) == -1 && xhci_failed(&c));
+    down();
+
+    fresh();
+    CHECK(up());
+    m.deaf = true; /* neither answers nor lets go */
+    CHECK(xhci_slot_enable(&c, &slot) == -1 && xhci_failed(&c));
+    down();
+
+    fresh();
+    CHECK(up() && device(&slot));
+    m.command_code = XHCI_CC_TRB; /* every command is refused */
+    struct xhci_endpoint_info out = {XHCI_EP_INTERRUPT_OUT, 3, 0, 8};
+    CHECK(xhci_endpoint_open(&c, slot, 2, &out) == XHCI_CC_TRB);
+    CHECK(c.slots[slot].endpoint[2] == NULL);
+    CHECK(listen(slot, 1));
+    CHECK(xhci_endpoint_abort(&c, slot, 3) == XHCI_CC_TRB && ended[1] == 1);
+    CHECK(!listen(slot, 2)); /* the controller did not take it back into use */
+    m.command_code = 0;
+    /* Answers to nothing, and to a command at another address. */
+    post(0x1234, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT) | 3u << 24);
+    post((uint32_t)c.command.segment[0].bus, 0, 1u << 24, XHCI_TRB_TYPE(XHCI_TRB_COMMAND_EVENT));
+    xhci_poll(&c);
+    CHECK(c.strays == 2 && !xhci_failed(&c));
+    down();
+}
+
+/* Transfer events that name nothing the driver has under way. */
+static void test_hostile_events(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    CHECK(listen(slot, 1) && get(slot, 18, 2) == true);
+    xhci_poll(&c);
+    CHECK(ended[2] == 1 && completions == 1);
+    uint32_t type = XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT);
+    uint64_t ring = c.slots[slot].endpoint[3]->ring.segment[0].bus;
+    uint64_t serial =
+        c.slots[slot].endpoint[3]->ring.td[c.slots[slot].endpoint[3]->ring.td_head].serial;
+    uint64_t before = c.strays;
+    post(0, 0, 1u << 24, type | 3u << 16);                    /* slot 0 */
+    post(0, 0, 1u << 24, type | 3u << 16 | 255u << 24);       /* no such slot */
+    post(0, 0, 1u << 24, type | 3u << 16 | (slot + 1) << 24); /* not enabled */
+    post(0, 0, 1u << 24, type | 9u << 16 | slot << 24);       /* not open */
+    post(0, 0, 1u << 24, type | slot << 24);                  /* endpoint 0 */
+    post((uint32_t)serial + 1, 0, 1u << 24 | 4,
+         type | 4u | 3u << 16 | slot << 24); /* another serial */
+    post((uint32_t)serial, 1, 1u << 24 | 4, type | 4u | 3u << 16 | slot << 24);
+    post((uint32_t)serial, 0, 6u << 24, type | 4u | 3u << 16 | slot << 24); /* a stall with data */
+    post(0xdeadbee0, 0, 6u << 24, type | 3u << 16 | slot << 24); /* a block outside the ring */
+    post((uint32_t)ring + 16 * 200, 0, 6u << 24,
+         type | 3u << 16 | slot << 24);                                  /* not of this transfer */
+    post((uint32_t)ring + 8, 0, 6u << 24, type | 3u << 16 | slot << 24); /* between two blocks */
+    post((uint32_t)ring, 0, 1u << 24,
+         type | 3u << 16 | slot << 24); /* success without event data */
+    post((uint32_t)ring, 0, 13u << 24 | 3, type | 3u << 16 | slot << 24);
+    post(0, 0, 1u << 24, type | 1u << 16 | slot << 24); /* nothing under way there */
+    xhci_poll(&c);
+    CHECK(c.strays == before + 14 && completions == 1 && !xhci_failed(&c));
+    /* More bytes than were asked for count as what was asked for. */
+    post((uint32_t)serial, 0, 1u << 24 | 0xffffff, type | 4u | 3u << 16 | slot << 24);
+    xhci_poll(&c);
+    CHECK(ended[1] == 1 && bytes_of[1] == 8);
+    /* The same answer again is an answer to nothing. */
+    post((uint32_t)serial, 0, 1u << 24 | 4, type | 4u | 3u << 16 | slot << 24);
+    xhci_poll(&c);
+    CHECK(completions == 2 && c.strays == before + 15);
+    /* An error names its block; the endpoint is halted, and events for it wait for the reset. */
+    CHECK(listen(slot, 3) && listen(slot, 4));
+    uint64_t at =
+        c.slots[slot].endpoint[3]->ring.segment[0].bus +
+        16ull * c.slots[slot].endpoint[3]->ring.td[c.slots[slot].endpoint[3]->ring.td_head].first;
+    post((uint32_t)at, 0, 4u << 24, type | 3u << 16 | slot << 24);
+    post((uint32_t)at + 32, 0, 4u << 24, type | 3u << 16 | slot << 24);
+    xhci_poll(&c);
+    CHECK(ended[3] == 1 && result_of[3] == XHCI_FAILED && ended[4] == 0);
+    /* A flood of events ends: one call takes only so many. */
+    for (unsigned i = 0; i < 3; i++) {
+        for (unsigned n = 0; n < XHCI_SEGMENT_TRBS - 1; n++) {
+            post(0, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_WRAP_EVENT));
+        }
+        xhci_poll(&c);
+    }
+    CHECK(!xhci_failed(&c));
+    down();
+    CHECK(ended[4] == 1 && result_of[4] == XHCI_LOST);
+}
+
+/* A transfer's owner acts from the callback: it asks again, and it takes things away. */
+static uint32_t callback_slot, callback_mode, callback_results[4];
+
+static void act(uint32_t id)
+{
+    if (callback_mode == 1 && id < 20000) {
+        CHECK(listen(callback_slot, id + 1));
+    }
+    else if (callback_mode == 2 && id == 30001) {
+        /* During an abort: the endpoint and its slot cannot be taken away under it. */
+        callback_results[0] = (uint32_t)xhci_endpoint_close(&c, callback_slot, 3);
+        callback_results[1] = (uint32_t)xhci_slot_disable(&c, callback_slot);
+        callback_results[2] = (uint32_t)xhci_endpoint_abort(&c, callback_slot, 3);
+        callback_results[3] = listen(callback_slot, 30050);
+    }
+}
+
+static void test_callbacks(void)
+{
+    uint32_t slot = 0;
+    fresh();
+    CHECK(up() && device(&slot));
+    callback_slot = slot;
+    callback_mode = 1;
+    on_done = act;
+    CHECK(listen(slot, 0));
+    for (uint32_t round = 0; round < 5000; round++) {
+        m.ep[slot][3].ready = 4;
+        run_endpoint(slot, 3);
+        xhci_poll(&c);
+    }
+    CHECK(completions == 20000 && ended[19999] == 1 && ended[20000] == 0);
+    callback_mode = 2;
+    CHECK(xhci_endpoint_abort(&c, slot, 3) == XHCI_CC_SUCCESS); /* 20000 ends */
+    CHECK(listen(slot, 30001) && listen(slot, 30002));
+    CHECK(xhci_endpoint_abort(&c, slot, 3) == XHCI_CC_SUCCESS);
+    CHECK(callback_results[0] == (uint32_t)-1 && callback_results[1] == (uint32_t)-1 &&
+          callback_results[2] == (uint32_t)-1 && callback_results[3] == 0);
+    CHECK(ended[30001] == 1 && ended[30002] == 1 && ended[30050] == 0);
+    CHECK(listen(slot, 30003));
+    m.ep[slot][3].ready = 1;
+    run_endpoint(slot, 3);
+    xhci_poll(&c);
+    CHECK(ended[30003] == 1 && result_of[30003] == XHCI_DONE);
+    on_done = NULL;
+    down();
+}
+
+/* Events of any shape while transfers are under way. */
+static uint64_t seed = 0x243f6a8885a308d3ull;
+static uint32_t random32(void)
+{
+    seed ^= seed << 13;
+    seed ^= seed >> 7;
+    seed ^= seed << 17;
+    return (uint32_t)(seed >> 16);
+}
+
+static void test_fuzz(uint32_t context_size)
+{
+    uint32_t slot = 0, id = 0, taken = 0;
+    static const uint32_t types[] = {XHCI_TRB_TRANSFER_EVENT,
+                                     XHCI_TRB_TRANSFER_EVENT,
+                                     XHCI_TRB_COMMAND_EVENT,
+                                     XHCI_TRB_PORT_EVENT,
+                                     0,
+                                     63};
+    for (uint32_t round = 0; round < 300; round++) {
+        fresh();
+        m.context_size = context_size;
+        CHECK(up() && device(&slot));
+        id = 0;
+        taken = 0;
+        for (uint32_t step = 0; step < 400 && !xhci_failed(&c); step++) {
+            uint32_t what = random32() % 8;
+            if (what < 2) {
+                taken += listen(slot, id) ? 1 : 0;
+                id++;
+            }
+            else if (what == 2) {
+                taken += get(slot, (uint16_t)(random32() % 3 * 9), id) ? 1 : 0;
+                id++;
+            }
+            else if (what == 3) {
+                m.ep[slot][3].ready = random32() % 3;
+                run_endpoint(slot, 3);
+            }
+            else if (what == 4) {
+                uint32_t pick = random32();
+                uint32_t index = pick % 2 ? 3 : 1;
+                if (pick / 2 % 2) {
+                    xhci_endpoint_abort(&c, slot, index);
+                }
+                else {
+                    xhci_endpoint_reset(&c, slot, index);
+                }
+            }
+            else {
+                /* Near misses: real ring addresses and real serials, a little off. */
+                uint32_t r[12];
+                for (unsigned i = 0; i < 12; i++) {
+                    r[i] = random32();
+                }
+                struct xhci_ring *ring = &c.slots[slot].endpoint[r[0] % 2 ? 3 : 1]->ring;
+                uint32_t lo = r[1], hi = r[2] % 4 == 0 ? r[3] : 0;
+                if (r[4] % 2) {
+                    lo = (uint32_t)ring->segment[0].bus + (r[5] % 260) * (r[6] % 8 ? 16 : 1);
+                }
+                else if (r[4] % 4 == 0) {
+                    lo = (uint32_t)(c.serial - r[5] % 3);
+                }
+                uint32_t control = XHCI_TRB_TYPE(types[r[7] % 6]) | (r[8] % 2 ? 4u : 0) |
+                                   (r[9] % 4 ? (r[9] % 8 < 4 ? 3u : 1u) : r[9] / 8 % 32) << 16 |
+                                   (r[10] % 4 ? slot : r[10] / 4 % 256) << 24;
+                post(lo, hi, r[11] % 40 << 24 | ((r[11] / 64) & 0xffffff) >> (r[3] % 24), control);
+            }
+            xhci_poll(&c);
+        }
+        xhci_stop(&c);
+        CHECK(live_pages == held && live_allocs == 0);
+        unsigned long once = 0;
+        for (uint32_t i = 0; i < id; i++) {
+            once += ended[i];
+        }
+        CHECK(once == taken && completions == taken);
+    }
+}
+
+/* Every allocation fails in turn: nothing is left, nothing is owed, and what came up works. */
+static void test_allocations(void)
+{
+    unsigned long refused = 0;
+    for (unsigned long turn = 1;; turn++) {
+        uint32_t slot = 0;
+        fresh();
+        m.scratchpads = 2;
+        fail_at = turn;
+        bool whole = up() && device(&slot) && listen(slot, 1);
+        bool hit = allocations >= turn;
+        if (whole) {
+            m.ep[slot][3].ready = 1;
+            run_endpoint(slot, 3);
+            xhci_poll(&c);
+            CHECK(ended[1] == 1);
+        }
+        CHECK(whole == !hit);
+        xhci_stop(&c);
+        CHECK(live_pages == held && live_allocs == 0);
+        if (!hit) {
+            break;
+        }
+        refused++;
+    }
+    CHECK(refused >= 12);
+    printf("xhci: %lu allocations refused in turn\n", refused);
+}
+
+int main(void)
+{
+    test_init();
+    test_start();
+    buffer = page_alloc(NULL, &buffer_bus);
+    held = 1;
+    test_ports();
+    test_control();
+    test_interrupt();
+    test_endings();
+    test_commands();
+    test_hostile_events();
+    test_callbacks();
+    test_fuzz(32);
+    test_fuzz(64);
+    test_allocations();
+    page_free(NULL, buffer, buffer_bus);
+    printf("xhci: %lu checks, %lu failed\n", checks, failures);
+    return failures != 0;
+}

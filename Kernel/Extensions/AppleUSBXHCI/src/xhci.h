@@ -20,8 +20,8 @@
 #define XHCI_PAGE 4096u
 #define XHCI_SEGMENT_TRBS 256u /* a page; the last one of a producer's segment is its link */
 #define XHCI_MAX_SEGMENTS 4u
-#define XHCI_MAX_TDS 32u      /* transfers one endpoint has under way */
-#define XHCI_ENDPOINTS 32u    /* device context indices 1..31 */
+#define XHCI_MAX_TDS 32u   /* transfers one endpoint has under way */
+#define XHCI_ENDPOINTS 32u /* device context indices 1..31 */
 #define XHCI_MAX_TRB_BYTES 65536u
 
 /* Capability registers (5.3). */
@@ -165,12 +165,12 @@ enum {
 
 /* How a transfer ended, for its owner. */
 enum xhci_result {
-    XHCI_DONE,        /* all of it, or less where the device sent less */
-    XHCI_STALLED,     /* the endpoint is halted until xhci_endpoint_reset */
-    XHCI_BABBLED,     /* halted too: the device sent more than it may */
-    XHCI_FAILED,      /* halted too: three transactions in error */
-    XHCI_ABORTED,     /* taken back by xhci_endpoint_abort or with its slot */
-    XHCI_LOST,        /* the controller failed or is gone */
+    XHCI_DONE,    /* all of it, or less where the device sent less */
+    XHCI_STALLED, /* the endpoint is halted until xhci_endpoint_reset */
+    XHCI_BABBLED, /* halted too: the device sent more than it may */
+    XHCI_FAILED,  /* halted too: three transactions in error */
+    XHCI_ABORTED, /* taken back by xhci_endpoint_abort or with its slot */
+    XHCI_LOST,    /* the controller failed or is gone */
 };
 
 /* How the core reaches the machine. Every call is made with the caller's lock held. */
@@ -268,7 +268,7 @@ struct xhci_protocol {
 struct xhci_controller {
     struct xhci_host host;
     uint32_t mmio_size;
-    uint32_t op;       /* offsets of the register blocks */
+    uint32_t op; /* offsets of the register blocks */
     uint32_t runtime;
     uint32_t doorbell;
     uint32_t extended;
@@ -307,15 +307,15 @@ struct xhci_controller {
 
 /* What an endpoint context is made from. */
 struct xhci_endpoint_info {
-    uint8_t type;       /* XHCI_EP_... */
-    uint8_t interval;   /* the context's exponent: 125 us * 2^interval */
+    uint8_t type;     /* XHCI_EP_... */
+    uint8_t interval; /* the context's exponent: 125 us * 2^interval */
     uint8_t max_burst;
     uint16_t max_packet;
 };
 
 /* Where a device hangs, for its slot context. */
 struct xhci_device_info {
-    uint32_t route;      /* the route string through hubs (USB 3 8.9) */
+    uint32_t route; /* the route string through hubs (USB 3 8.9) */
     uint8_t root_port;
     uint8_t speed;       /* XHCI_SPEED_... */
     uint8_t hub_slot;    /* for a low or full speed device behind a high speed hub: */
@@ -363,7 +363,8 @@ uint32_t xhci_port_protocol(const struct xhci_controller *c, uint32_t port);
  */
 int xhci_slot_enable(struct xhci_controller *c, uint32_t *slot);
 /* Gives the device its address and opens endpoint 0. */
-int xhci_slot_address(struct xhci_controller *c, uint32_t slot, const struct xhci_device_info *info);
+int xhci_slot_address(struct xhci_controller *c, uint32_t slot,
+                      const struct xhci_device_info *info);
 /* Endpoint 0 of a full speed device may turn out to have another packet size. */
 int xhci_slot_set_max_packet(struct xhci_controller *c, uint32_t slot, uint16_t max_packet);
 /* Opens an endpoint: `index` is its device context index, 2 to 31. */

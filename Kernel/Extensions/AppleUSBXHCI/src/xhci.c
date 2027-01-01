@@ -6,6 +6,10 @@
 #define MAX_TD_BLOCKS 64u
 #define COMMAND_MS 5000u
 #define EVENTS_PER_POLL (4u * XHCI_SEGMENT_TRBS)
+/* A page of blocks is plenty for an endpoint; the host suite also runs rings of several. */
+#ifndef XHCI_ENDPOINT_SEGMENTS
+#define XHCI_ENDPOINT_SEGMENTS 1u
+#endif
 
 static uint32_t rd(struct xhci_controller *c, uint32_t offset)
 {
@@ -173,7 +177,8 @@ static struct xhci_td *ring_put(struct xhci_ring *r, const struct xhci_trb *bloc
         if (i == 0) {
             first_control = control;
             trb->control = control ^ XHCI_TRB_CYCLE;
-        } else {
+        }
+        else {
             trb->control = control;
         }
         uint32_t next = r->enqueue + 1;
@@ -401,7 +406,8 @@ void xhci_poll(struct xhci_controller *c)
             uint32_t port = event.parameter_lo >> 24;
             if (port >= 1 && port <= c->max_ports) {
                 c->host.port_changed(c->host.context, port);
-            } else {
+            }
+            else {
                 c->strays++;
             }
             break;
@@ -494,7 +500,7 @@ static struct xhci_endpoint *endpoint_make(struct xhci_controller *c)
     if (e == NULL) {
         return NULL;
     }
-    if (!ring_make(c, &e->ring, 1)) {
+    if (!ring_make(c, &e->ring, XHCI_ENDPOINT_SEGMENTS)) {
         c->host.free(c->host.context, e, sizeof(*e));
         return NULL;
     }
@@ -521,8 +527,8 @@ static void endpoint_context(struct xhci_controller *c, struct xhci_slot *s, uin
     words[2] = (uint32_t)bus | e->ring.cycle;
     words[3] = (uint32_t)(bus >> 32);
     /* Average block length, and for an interrupt endpoint what one interval carries. */
-    words[4] = info->type == XHCI_EP_CONTROL ? 8u
-                                             : info->max_packet | (uint32_t)info->max_packet << 16;
+    words[4] =
+        info->type == XHCI_EP_CONTROL ? 8u : info->max_packet | (uint32_t)info->max_packet << 16;
     e->max_packet = info->max_packet;
 }
 
@@ -788,20 +794,24 @@ bool xhci_control(struct xhci_controller *c, uint32_t slot, const uint8_t setup[
     }
     struct xhci_trb blocks[3];
     uint32_t count = 0;
-    blocks[count++] = (struct xhci_trb){
-        (uint32_t)setup[0] | (uint32_t)setup[1] << 8 | (uint32_t)setup[2] << 16 |
-            (uint32_t)setup[3] << 24,
-        (uint32_t)setup[4] | (uint32_t)setup[5] << 8 | (uint32_t)setup[6] << 16 |
-            (uint32_t)setup[7] << 24,
-        8, XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT | (length == 0 ? 0 : in ? 3u << 16 : 2u << 16)};
+    blocks[count++] = (struct xhci_trb){(uint32_t)setup[0] | (uint32_t)setup[1] << 8 |
+                                            (uint32_t)setup[2] << 16 | (uint32_t)setup[3] << 24,
+                                        (uint32_t)setup[4] | (uint32_t)setup[5] << 8 |
+                                            (uint32_t)setup[6] << 16 | (uint32_t)setup[7] << 24,
+                                        8,
+                                        XHCI_TRB_TYPE(XHCI_TRB_SETUP) | XHCI_TRB_IDT |
+                                            (length == 0 ? 0
+                                             : in        ? 3u << 16
+                                                         : 2u << 16)};
     if (length != 0) {
-        blocks[count++] = (struct xhci_trb){
-            (uint32_t)data->bus, (uint32_t)(data->bus >> 32), length,
-            XHCI_TRB_TYPE(XHCI_TRB_DATA) | XHCI_TRB_ISP | (in ? XHCI_TRB_IN : 0)};
+        blocks[count++] =
+            (struct xhci_trb){(uint32_t)data->bus, (uint32_t)(data->bus >> 32), length,
+                              XHCI_TRB_TYPE(XHCI_TRB_DATA) | XHCI_TRB_ISP | (in ? XHCI_TRB_IN : 0)};
     }
     /* The status stage goes the other way than the data, and in without data. */
-    blocks[count++] = (struct xhci_trb){
-        0, 0, 0, XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC | (length != 0 && in ? 0 : XHCI_TRB_IN)};
+    blocks[count++] = (struct xhci_trb){0, 0, 0,
+                                        XHCI_TRB_TYPE(XHCI_TRB_STATUS) | XHCI_TRB_IOC |
+                                            (length != 0 && in ? 0 : XHCI_TRB_IN)};
     return submit(c, slot, 1, e, blocks, count, length, true, 0, cookie);
 }
 
@@ -841,9 +851,9 @@ bool xhci_transfer(struct xhci_controller *c, uint32_t slot, uint32_t index,
             if (moved == (uint32_t)total) {
                 after = 0;
             }
-            blocks[used++] = (struct xhci_trb){
-                (uint32_t)bus, (uint32_t)(bus >> 32), piece | (after > 31 ? 31 : after) << 17,
-                XHCI_TRB_TYPE(XHCI_TRB_NORMAL) | XHCI_TRB_CHAIN};
+            blocks[used++] = (struct xhci_trb){(uint32_t)bus, (uint32_t)(bus >> 32),
+                                               piece | (after > 31 ? 31 : after) << 17,
+                                               XHCI_TRB_TYPE(XHCI_TRB_NORMAL) | XHCI_TRB_CHAIN};
             bus += piece;
             left -= piece;
         } while (left != 0);
@@ -928,7 +938,8 @@ bool xhci_init(struct xhci_controller *c, const struct xhci_host *host, uint32_t
         return false;
     }
     /* Which ports speak which protocol (7.2). */
-    for (uint32_t at = capability(c, 2, 0); at != 0 && c->protocols < 8; at = capability(c, 2, at)) {
+    for (uint32_t at = capability(c, 2, 0); at != 0 && c->protocols < 8;
+         at = capability(c, 2, at)) {
         if (at > mmio_size - 12) {
             break;
         }
@@ -949,7 +960,8 @@ bool xhci_start(struct xhci_controller *c)
     if (c->running || c->failed) {
         return false;
     }
-    /* The firmware gives the controller up when asked (7.1.1); one that does not loses it anyway. */
+    /* The firmware gives the controller up when asked (7.1.1); one that does not loses it anyway.
+     */
     uint32_t legacy = capability(c, 1, 0);
     if (legacy != 0) {
         wr(c, legacy, rd(c, legacy) | 1u << 24);
