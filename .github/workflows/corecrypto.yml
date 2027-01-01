@@ -15,8 +15,12 @@
 name: corecrypto
 
 on:
-  # A branch with a pull request is checked by that event alone: a second run per
-  # push only competes for the few macOS runners.
+  # A commit is tested once (ADR-870): the plan job leaves a pull request of a
+  # branch of this repository to the push run of the same commit, when there is
+  # one. The push trigger has a path filter, so there may be none (the push that
+  # brought the head changed none of these paths, while the pull request as a
+  # whole does); then the pull request run does the work. A second run per head
+  # only competes for the few macOS runners.
   push:
     branches: [main, 'wp/**']
     paths:
@@ -36,6 +40,7 @@ on:
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
       - "Tools/ci/run-host-suites.sh"
+      - "Tools/ci/run-plan.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
@@ -87,6 +92,7 @@ on:
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
       - "Tools/ci/run-host-suites.sh"
+      - "Tools/ci/run-plan.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
       - "Tests/host/apfs_crash/**"
@@ -133,8 +139,29 @@ permissions:
   actions: read
 
 jobs:
+  plan:
+    name: does this run test the commit
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tools/ci/run-plan.sh
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN_WORKFLOW: corecrypto.yml
+          PLAN_PUSH_FILTERED: "1"
+          PLAN_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PLAN_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PLAN_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: bash Tools/ci/run-plan.sh
+
   host:
     name: ${{ matrix.name }}
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -373,6 +400,8 @@ jobs:
 
   freestanding-gcc:
     name: linux-x86_64-gcc-freestanding
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

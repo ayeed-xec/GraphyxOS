@@ -83,7 +83,15 @@ DISPLAY_ARGS=(-display none -vga "${QEMU_VGA:-none}")
 if [[ -n "${QEMU_DEVICE:-}" ]]; then
 	DISPLAY_ARGS+=(-device "$QEMU_DEVICE")
 fi
+# A QEMU that is run from the tree it was built in looks for its ROMs (the
+# efi-virtio.rom of a virtio-net device, for one) where it would be installed, and
+# finds none. QEMU_DATA_DIR names the folder that holds them, as its -L does.
+QEMU_DATA=()
+if [[ -n "${QEMU_DATA_DIR:-}" ]]; then
+	QEMU_DATA=(-L "$QEMU_DATA_DIR")
+fi
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
+	${QEMU_DATA[@]+"${QEMU_DATA[@]}"} \
 	-machine "$MACHINE" \
 	-cpu cortex-a57 \
 	-m "$MEM" \
