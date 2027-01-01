@@ -500,12 +500,15 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
-# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
+# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655), one that types
+# (Tests/boot/smoke-input.sh, ADR-624) and one that runs a program under several signatures
+# (Tests/boot/smoke-codesign.sh, ADR-790). Sets test_cdhashes, and user_cdhash_args to the
+# --user-cdhash options for what an image trusts without making it part of the system.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver input; do
+    user_cdhash_args=()
+    for name in display windowserver input codesign; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
@@ -521,6 +524,9 @@ build_test_roots() {
         while read -r hash _; do
             test_cdhashes+=("$hash")
         done <"$root/cdhashes"
+        while read -r hash _; do
+            user_cdhash_args+=(--user-cdhash "$hash")
+        done <"$root/user-cdhashes"
         cp "$root/root.img" "$boot_out/$name.img"
     done
 }
@@ -568,6 +574,11 @@ build_objc_suite() {
         [ -z "${seen[$hash]:-}" ] || continue
         userland_cdhashes+=("$hash")
     done <"$suite/cdhashes"
+    # The tests themselves are not system code: the suite starts them with dyld
+    # variables, which a program of the system does not take (ADR-794).
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$suite/user-cdhashes"
     cp "$suite/root.img" "$boot_out/objc-suite.img"
 }
 
@@ -676,7 +687,7 @@ FACTS
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
@@ -802,7 +813,7 @@ FACTS
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
