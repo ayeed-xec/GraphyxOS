@@ -1363,6 +1363,16 @@ windows they open themselves, take no picture and ask for no permission.
   an idle machine on mains power; the times differ from run to run.
 - State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
+### R319 coregraphics/gradient: how gradients and shadings become pixels
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/gradient`
+- Asks: `steps` (how finely the place is divided), `stops` (out of order, twice at one place, beyond 0
+  to 1, alone), `ends` (the options, and ends between pixels), `alpha`, `space` and `colors` (what is
+  mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
+  clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
+- State: open
+
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
 Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline
