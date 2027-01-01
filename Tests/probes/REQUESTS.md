@@ -1077,3 +1077,99 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
+in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
+Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline
+coretext/line coretext/typesetter coretext/frame coretext/descriptor coretext/cascade
+coretext/manager coretext/speed`.
+
+### R330 coretext/library: what CoreText exports, loads and which class a `CTFont` has
+- Needed by: CoreText phase 1, AppKit (`NSFont`), ADR-930.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/library`
+- Asks: `version`, `type`, `class` (the Objective-C class and CF type of one object of each kind), `image`
+  (the font and text libraries that are loaded), `export` (every documented name, and the image that
+  has it), `constant` (values of the exported constants).
+- State: open
+
+### R331 coretext/font: the numbers, names and traits `CTFont` gives for a font whose tables are known
+- Needed by: CoreText phase 1 and ADR-934.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/font`
+- Asks: `metrics`, `bounding-box`, `matrix`, `name`, `name-key`, `traits` (weight and width classes to
+  trait values), `glyphs-for-characters`, `advance`, `bounding-rect`, `optical-bounds`,
+  `vertical-translation`, `ligature-carets`, `tables`, `character-set`, `features`,
+  `variation-axes`, `descriptor-from-data` (bytes that are no font), and copies of a font.
+- State: open
+
+### R332 coretext/outline: the shape of a glyph's path, and whether anything is fitted to the pixel grid
+- Needed by: CoreText phase 1 and ADR-934, CoreGraphics' glyph drawing.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/outline`
+- Asks: `path`, `path-bounds`, `element` (every path element of our own font's glyphs at three sizes),
+  `render` and `row` (one glyph drawn at quarter pixels with each text setting of the context).
+- State: open
+
+### R333 coretext/line: what `CTLine` measures, and how it maps positions to characters
+- Needed by: CoreText phase 2.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/line`
+- Asks: `line`, `line-run`, `bounds`, `image-bounds`, `offsets`, `hits`, `carets`, `flush`, `justified`,
+  `truncated`, each for 35 strings.
+- State: open
+
+### R334 coretext/typesetter: where lines break, what tabs do, and the order of bidirectional runs
+- Needed by: CoreText phase 3 and ADR-939.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/typesetter`
+- Asks: `whole`, `rest`, `break`, `break-offset`, `wrap`, `offsets`, `hits`.
+- State: open
+
+### R335 coretext/frame: where a frame puts its lines, for each paragraph setting and path
+- Needed by: CoreText phase 3.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/frame`
+- Asks: `frame`, `frame-line`, `style-value`, `suggest`, `delegate`, `attachment-line`, `vertical-line`.
+- State: open
+
+### R336 coretext/descriptor: how descriptors match, in which order, and what a missing font becomes
+- Needed by: CoreText phase 4 and ADR-937.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/descriptor`
+- Asks: `unmatched-attributes`, `attribute`, `localized`, `match-all`, `match-one`, `match-size`,
+  `descriptor-copy`, `create-with-descriptor`, `create-with-name`, `create-with-options`,
+  `font-copy-traits`, `font-copy-family`, `collection`, `collection-sorted`, `available-...`,
+  `system-name`, `ui-font`.
+- Note: registers nine fonts of ours in process scope only. Of Apple's fonts it prints names,
+  traits and paths.
+- State: open
+
+### R337 coretext/cascade: which font shows a character the chosen font lacks
+- Needed by: CoreText phase 4 and ADR-941.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/cascade`
+- Asks: `base`, `cascade-list`, `for-string`, `line-runs`, `for-string-language`, `line-language`,
+  `last-resort`.
+- Note: prints names of Apple's fonts only.
+- State: open
+
+### R338 coretext/manager: registration in process scope, its errors and its notification
+- Needed by: CoreText phase 4 and ADR-940.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/manager`
+- Asks: `constant`, `constant-string`, `supported`, `scope`, `descriptors-from-url`,
+  `descriptors-from-data`, `data-only`, `lists`, `register`, `unregister`, `lookup`, `held-font`,
+  `notification`, `register-graphics-font`, `register-urls`, `register-descriptors`,
+  `auto-activation`.
+- Note: process scope only; the Mac's own fonts and settings are not changed. Temporary files are
+  removed at the end.
+- State: open
+
+### R339 coretext/speed: how long the calls of our benchmark plan take on a Mac
+- Needed by: CoreText's benchmark floors, ADR-942.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/speed`
+- Asks: `speed` (one line a row of the plan, nanoseconds for one unit), `speed-frame`, `speed-breaks`.
+- Run: on a Mac that is otherwise idle; its rows under Rosetta settle nothing.
+- State: open
