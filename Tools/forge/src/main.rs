@@ -1328,10 +1328,26 @@ fn mirror_tree(
     // sorts before what is in it.
     let mut present: BTreeMap<std::path::PathBuf, bool> = BTreeMap::new();
     let mut pending = vec![root.to_path_buf()];
+    // The copy may lie below what it copies (a BUILD_DIR under `.scratch/` of the
+    // tree that is staged), and a link may lead back up. A directory is
+    // entered once, by its real path; the copy itself and every `.scratch` are
+    // not entered at all, or each run would copy the runs before it.
+    let real = |path: &std::path::Path| std::fs::canonicalize(path).ok();
+    let mut entered: std::collections::BTreeSet<std::path::PathBuf> =
+        std::collections::BTreeSet::new();
+    entered.extend(real(root));
+    entered.extend(real(to));
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(&dir).map_err(|e| failed(&dir, e))? {
             let path = entry.map_err(|e| failed(&dir, e))?.path();
             let is_dir = path.is_dir();
+            if is_dir {
+                let scratch = path.file_name().is_some_and(|name| name == ".scratch");
+                let again = real(&path).is_none_or(|real| !entered.insert(real));
+                if scratch || again {
+                    continue;
+                }
+            }
             let rel = path.strip_prefix(root).unwrap_or(&path).to_path_buf();
             present.insert(rel, is_dir);
             if is_dir {
@@ -1924,6 +1940,32 @@ mod tests {
         );
         assert_eq!(added, "new");
         assert!(removed, "removed directory stays");
+    }
+
+    /// A copy below its source is not copied into itself, `.scratch` is not
+    /// entered, and a link back to a directory above ends there.
+    #[test]
+    fn stage_of_a_directory_enters_no_scratch_no_loop_and_not_its_copy() {
+        let dir = std::env::temp_dir().join(format!("forge-stage-loop-{}", std::process::id()));
+        let from = dir.join("from");
+        let to = from.join("out/copy");
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::create_dir_all(from.join("a")).unwrap();
+        std::fs::create_dir_all(from.join(".scratch/run")).unwrap();
+        std::fs::write(from.join("a/t.0"), "one").unwrap();
+        std::fs::write(from.join(".scratch/run/big.0"), "big").unwrap();
+        std::os::unix::fs::symlink(&from, from.join("a/up")).unwrap();
+        stage(&from, &to).unwrap();
+        stage(&from, &to).unwrap();
+        let copied = std::fs::read_to_string(to.join("a/t.0")).unwrap();
+        let scratch = to.join(".scratch").exists();
+        let itself = to.join("out/copy").exists();
+        let looped = to.join("a/up").exists();
+        std::fs::remove_dir_all(&dir).ok();
+        assert_eq!(copied, "one");
+        assert!(!scratch, ".scratch was copied");
+        assert!(!itself, "the copy was copied into itself");
+        assert!(!looped, "a link to a directory above was entered");
     }
 
     /// A name that was a file and is a directory now, or the reverse, is

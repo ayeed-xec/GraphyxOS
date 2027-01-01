@@ -12,19 +12,63 @@
 #   docker run --rm -v "$PWD:/src" -w /src graphyx-gates \
 #       Tools/ci/gates.sh build/toolchain/<key> <range>
 #
-# usage: gates.sh <stage-1 LLVM directory> <commit-range>
+# usage: gates.sh <stage-1 LLVM directory> <commit-range> [part]
 #        (the range holds the commits whose messages are checked)
+#
+# Parts (ADR-871). Without a part, or with `all`, every step runs in the order
+# of this file, as before. CI gives each of its parallel jobs one part:
+#
+#   checks          lints, rule gates, loader units, cargo tests, forge's own commands
+#   tests:I/N       shard I of N of `forge test` (I from 0): the sorted test names
+#                   whose place in the list is I modulo N
+#   tree            the whole-tree build of both targets, the export lists, codesign
+#   kernel-x86_64   xnu, its kexts and the boot images for x86_64
+#   kernel-arm64    the same for arm64
+#
+# Every step stands in one `if part <names>; then` block that ends at `fi # part`,
+# and belongs to the parts the block names; `setup` blocks build what every part
+# needs and run in each. The bodies keep their indentation, so a change to a step
+# reads as that change alone. Tools/ci/check-ci-parts.sh holds this file and
+# .github/workflows/ci.yml to it: no step outside a block, and CI runs every part.
 
 set -euo pipefail
 step_name=start
 trap 'code=$?; echo "error: gates.sh line $LINENO exited $code in step $step_name: $BASH_COMMAND" >&2' ERR
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: $0 <stage-1 LLVM directory> <commit-range>" >&2
+usage() {
+    echo "usage: $0 <stage-1 LLVM directory> <commit-range> [all|checks|tests:I/N|tree|kernel-x86_64|kernel-arm64]" >&2
     exit 2
+}
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    usage
 fi
 LLVM=$1
 RANGE=$2
+PART=${3:-all}
+shard_index=0
+shard_count=1
+case $PART in
+    all | checks | tree | kernel-x86_64 | kernel-arm64) ;;
+    tests:*)
+        [[ ${PART#tests:} =~ ^([0-9]+)/([1-9][0-9]*)$ ]] || usage
+        shard_index=${BASH_REMATCH[1]}
+        shard_count=${BASH_REMATCH[2]}
+        [ "$shard_index" -lt "$shard_count" ] || usage
+        ;;
+    *) usage ;;
+esac
+part_name=${PART%%:*}
+# part NAME...: true when this run does the steps of one of the parts named.
+part() {
+    local name
+    [ "$part_name" != all ] || return 0
+    for name in "$@"; do
+        if [ "$name" = setup ] || [ "$name" = "$part_name" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
@@ -33,6 +77,7 @@ step() {
     printf '\n== %s\n' "$*"
 }
 
+if part setup; then
 step "stage-1 LLVM ($LLVM)"
 # stage1-llvm-bin.sh checks that every stage-1 tool is there and executable,
 # so with its bin first on PATH each one resolves to stage 1.
@@ -81,7 +126,9 @@ done
 step "stage-1 Apple linker (ld64)"
 Tools/toolchain/ld64.sh
 PATH="$PATH:$(Tools/toolchain/ld64.sh --print-bin)"
+fi # part
 
+if part checks; then
 step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
@@ -90,6 +137,11 @@ for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*
     bash -n "$f"
 done
 shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+
+step "the parts of this script and the boot groups are all run by CI (ADR-871)"
+Tools/ci/check-ci-parts.sh
+bash Tests/gates/check-ci-parts-test.sh
+bash Tests/gates/run-plan-test.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -156,18 +208,25 @@ Tests/boot/handoff-units.sh
 
 step "boot scripts: firmware folders come from the environment"
 Tests/boot/firmware-dir.sh
+fi # part
 
 # AGENTS.md: a run builds into a new directory and reuses none, so cargo
 # writes into one of its own under BUILD_DIR (or build/). forge has no such
-# option: S01 has it write build/<target>/build.ninja in the tree it builds,
-# so the forge builds below update build/<arch>-graphyx as ninja does, and the
-# checks read build.ninja there.
-out_base=${BUILD_DIR:-$ROOT/build}/gates
-
-step "boot loader: the qemu virt fdt becomes the virtboard apple device tree"
-BOOT_BUILD_DIR="$out_base" bash Tests/boot/fdt-adt.sh
+# option: S01 has it write <build>/<target>/build.ninja, where <build> is
+# BUILD_DIR or build/ in the tree it builds, so the forge builds below update
+# <build>/<arch>-graphyx as ninja does, and the checks read build.ninja there.
+build_root=${BUILD_DIR:-$ROOT/build}
+case $build_root in
+    /*) ;;
+    *) build_root=$ROOT/$build_root ;;
+esac
+out_base=$build_root/gates
 mkdir -p "$out_base"
 cargo_out=$(mktemp -d "$out_base/run.XXXXXX")
+
+if part checks; then
+step "boot loader: the qemu virt fdt becomes the virtboard apple device tree"
+BOOT_BUILD_DIR="$out_base" bash Tests/boot/fdt-adt.sh
 
 step "forge: tests, lints"
 cargo test --locked --manifest-path Tools/forge/Cargo.toml --target-dir "$cargo_out/forge"
@@ -176,7 +235,9 @@ cargo clippy --locked --manifest-path Tools/forge/Cargo.toml --target-dir "$carg
 step "kernelcache: tests, lints (ADR-84)"
 cargo test --locked --manifest-path Tools/kernelcache/Cargo.toml --target-dir "$cargo_out/kernelcache"
 cargo clippy --locked --manifest-path Tools/kernelcache/Cargo.toml --target-dir "$cargo_out/kernelcache" --all-targets -- -D warnings
+fi # part
 
+if part setup; then
 # S02: forge links statically against musl, so no glibc is linked into it
 # (GAP-08). Every gate below runs this binary, not a glibc build.
 step "forge is a static musl binary"
@@ -190,6 +251,10 @@ case "$kind" in
         exit 1
         ;;
 esac
+fi # part
+
+if part tests; then
+step "forge test: every test.toml but the qemu ones ($PART)"
 # Every test.toml but the qemu ones: the boot job runs the smokes, and a smoke
 # run here as well would boot the same kernel twice per push. forge test has no
 # kind filter, so the names are read from the manifests; a new test is picked
@@ -203,11 +268,29 @@ names=$(testspec_names qemu "${manifests[@]}")
 # boot-t0 is left out here by name: the xnu step runs Tests/boot/t0/run.sh
 # itself and keeps the x86_64 image in build/gates/xnu-boot/t0/ for the boot job.
 names=$(printf '%s\n' "$names" | grep -vx 'boot-t0' || true)
-mapfile -t tests <<<"$names"
 [ -n "$names" ] || {
     echo "error: no test.toml under Tests/ names a test to run" >&2
     exit 1
 }
+mapfile -t tests <<<"$names"
+# A shard takes every shard_count-th name of the sorted list, from its own
+# index on, so the shards together are the list and no two share a name. Each
+# test still builds into a directory of its own: a shard changes which job runs
+# a test, never how.
+if [ "$part_name" = tests ]; then
+    mapfile -t sorted < <(printf '%s\n' "${tests[@]}" | LC_ALL=C sort)
+    tests=()
+    for i in "${!sorted[@]}"; do
+        if [ $((i % shard_count)) -eq "$shard_index" ]; then
+            tests+=("${sorted[$i]}")
+        fi
+    done
+    echo "shard $shard_index of $shard_count: ${#tests[@]} of ${#sorted[@]} tests"
+    [ "${#tests[@]}" -gt 0 ] || {
+        echo "error: shard $PART has no test: more shards than tests" >&2
+        exit 1
+    }
+fi
 # clang takes its target from the name it is run by, so these links are the
 # cross compilers of the libcc_kext arm64 and riscv64 suites; there is no GCC.
 mkdir "$cargo_out/cross"
@@ -216,7 +299,9 @@ for triple in aarch64-linux-gnu riscv64-linux-gnu; do
 done
 PATH="$PATH:$cargo_out/cross" CC_AARCH64=aarch64-linux-gnu-clang CC_RISCV64=riscv64-linux-gnu-clang \
     "$FORGE" test "${tests[@]}"
+fi # part
 
+if part checks; then
 step "parity ratchet: our headers do not shrink against Docs/spec/parity"
 FORGE="$FORGE" Tools/ci/check-parity.sh
 
@@ -250,14 +335,15 @@ step "libcorecrypto_static links freestanding for arm64 and x86_64"
 # no libSystem behind it, so an undefined symbol there is a link failure CI cannot
 # see until the whole-tree build reaches it.
 Tools/ci/check-libcorecrypto-link.sh
+fi # part
 
-step "forge build of the whole tree, which runs the S02 Mach-O assertion after every link"
 # The programs run in the boot job (Tests/boot/smoke-userland.sh); the assertion
 # checks their format. xnu is built by Kernel/make.sh, not forge (ADR-69), so the whole-tree build has no
 # error. Each link output must pass the assertion, which forge prints as a
 # "mach-o ok" line. The outputs expected are the link edges forge wrote into
 # build.ninja, so a new component needs no change here.
-for arch in x86_64 arm64; do
+tree_build() {
+    local arch=$1 code out errors linked checked problems unchecked unlinked problem
     code=0
     out=$("$FORGE" build -t "$arch-graphyx" 2>&1) || code=$?
     printf '%s\n' "$out"
@@ -266,7 +352,7 @@ for arch in x86_64 arm64; do
         if [ "$word" = build ] && [[ $rule == link_* ]]; then
             printf '%s\n' "${path%:}"
         fi
-    done <"build/$arch-graphyx/build.ninja" | sort)
+    done <"$build_root/$arch-graphyx/build.ninja" | sort)
     checked=$(grep '^mach-o ok: ' <<<"$out" | while read -r _ _ path _; do
         printf '%s\n' "$path"
     done | sort)
@@ -284,22 +370,28 @@ for arch in x86_64 arm64; do
         done
         exit 1
     fi
+}
+
+if part tree; then
+step "forge build of the whole tree, which runs the S02 Mach-O assertion after every link"
+for arch in x86_64 arm64; do
+    tree_build "$arch"
 done
 
 step "CoreFoundation exports match Docs/spec/CoreFoundation-exports.md on both targets"
-Tools/ci/exports.sh --build-dir "$ROOT/build"
+Tools/ci/exports.sh --build-dir "$build_root"
 
 step "Foundation exports match Docs/spec/Foundation-exports.md and its link stub"
-Tools/ci/foundation-exports.sh --build-dir "$ROOT/build"
+Tools/ci/foundation-exports.sh --build-dir "$build_root"
 
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
-bash Tools/ci/libedit-exports.sh --build-dir "$ROOT/build"
+bash Tools/ci/libedit-exports.sh --build-dir "$build_root"
 
 step "libc++ and libc++abi export exactly the names of LLVM's ABI lists"
-bash Tools/ci/libcxx-exports.sh --build-dir "$ROOT/build"
+bash Tools/ci/libcxx-exports.sh --build-dir "$build_root"
 
 step "libobjc exports exactly the names of Docs/spec/libobjc-exports.md and of its link stub"
-bash Tools/ci/objc-exports.sh --build-dir "$ROOT/build"
+bash Tools/ci/objc-exports.sh --build-dir "$build_root"
 
 step "forge codesign embeds an ad-hoc signature and --verify recomputes its pages"
 # Sign a copy of what the whole-tree build just linked: a real link output, with
@@ -307,12 +399,12 @@ step "forge codesign embeds an ad-hoc signature and --verify recomputes its page
 # --verify fail, or its page check is a rubber stamp.
 macho=$(while read -r word path rule _; do
     if [ "$word" = build ] && [[ $rule == link_* ]]; then
-        printf '%s\n' "build/x86_64-graphyx/${path%:}"
+        printf '%s\n' "$build_root/x86_64-graphyx/${path%:}"
         break
     fi
-done <"build/x86_64-graphyx/build.ninja")
+done <"$build_root/x86_64-graphyx/build.ninja")
 [ -n "$macho" ] || {
-    echo "error: no link output under build/x86_64-graphyx to sign" >&2
+    echo "error: no link output under $build_root/x86_64-graphyx to sign" >&2
     exit 1
 }
 signed=$(mktemp -d)/$(basename "$macho")
@@ -324,13 +416,25 @@ if "$FORGE" codesign --verify "$signed" 2>/dev/null; then
     echo "error: forge codesign --verify accepted a tampered page" >&2
     exit 1
 fi
+fi # part
 
+# The kernelcache tool, built once in a run: its refusals are checked with it,
+# and the kernel parts pack the boot collections with it.
+KC=''
+build_kc() {
+    local kc_out
+    [ -z "$KC" ] || return 0
+    kc_out=$(mktemp -d "$out_base/kernelcache.XXXXXX")
+    cargo build --locked --manifest-path Tools/kernelcache/Cargo.toml --target-dir "$kc_out/cargo"
+    KC=$kc_out/cargo/debug/kernelcache
+}
+
+if part checks; then
 step "kernelcache refuses input it cannot put in a collection"
 # The boot smoke builds and boots a real collection; here only the refusals are
 # cheap enough for the gates: an ELF, and a missing output.
-kc_out=$(mktemp -d "$out_base/kernelcache.XXXXXX")
-cargo build --locked --manifest-path Tools/kernelcache/Cargo.toml --target-dir "$kc_out/cargo"
-KC=$kc_out/cargo/debug/kernelcache
+build_kc
+kc_out=$(dirname "$(dirname "$(dirname "$KC")")")
 if "$KC" -o "$kc_out/out" "$KC" 2>/dev/null; then
     echo "error: kernelcache accepted an ELF member" >&2
     exit 1
@@ -339,6 +443,7 @@ if "$KC" "$KC" 2>/dev/null; then
     echo "error: kernelcache wrote no-named output" >&2
     exit 1
 fi
+fi # part
 
 # The APFS root (ADR-186), in two steps like T0's above and below. The program has to
 # be signed before the trust cache that lists it is; the images hold the signed one.
@@ -549,7 +654,7 @@ build_objc_suite() {
     "$FORGE" sdk -t "$arch-graphyx"
     Tools/objctest/build.sh --out "$tc_run/objctest"
     "$tc_run/objctest" --arch "$arch" --tests Libraries/objc4/test \
-        --sdk "$PWD/build/$arch-graphyx/sysroot" \
+        --sdk "$build_root/$arch-graphyx/sysroot" \
         --known Tests/conformance/objc4/known-failures.txt \
         --include Tests/conformance/objc4/include \
         --out "$tc_run/objc-suite" --jobs "$(nproc)"
@@ -571,12 +676,19 @@ build_objc_suite() {
     cp "$suite/root.img" "$boot_out/objc-suite.img"
 }
 
+if part kernel-x86_64 kernel-arm64; then
 step "xnu compiles through its own Makefiles no worse than its floor (ADR-69)"
+build_kc
 # It writes the headers of the DriverKit classes the families have (ADR-201).
 iig=$(mktemp -d "$out_base/iig.XXXXXX")/iig
 bash Tools/iig/build.sh --out "$iig" >/dev/null
 while read -r arch floor; do
     case $arch in "" | "#"*) continue ;; esac
+    part "kernel-$arch" || continue
+    # The kernel's images hold what the whole-tree build links. A run of every
+    # part has built the tree above; a kernel part builds its own target here,
+    # under the same assertion, and the tree part is where that step is judged.
+    [ "$part_name" = all ] || tree_build "$arch"
     xnu_run=$(mktemp -d "$out_base/xnu.XXXXXX")
     out=$(FORGE="$FORGE" Kernel/make.sh "$arch" "$xnu_run")
     printf '%s\n' "$out"
@@ -846,22 +958,32 @@ FACTS
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh
 done <Tools/ci/xnu-compile-floor.txt
+fi # part
 
+# After the x86_64 kernel, whose step builds the x86_64 SDK this one compiles against.
+if part kernel-x86_64; then
 step "iig: the headers it writes are the checked-in ones, byte for byte"
-bash Tools/iig/build.sh --out build/host/bin/iig >/dev/null
-FORGE="$FORGE" bash Tests/iig/golden.sh
+bash Tools/iig/build.sh --out "$build_root/host/bin/iig" >/dev/null
+IIG="$build_root/host/bin/iig" FORGE="$FORGE" bash Tests/iig/golden.sh
+fi # part
 
+if part tree; then
 step "the read-only S01 commands answer for the built tree"
 # grep reads to the end (no -q), so forge never writes into a closed pipe.
 "$FORGE" graph libhello | grep -x 'libhello (foundation) -> libSystem' >/dev/null
 read -r deployment <Tools/forge/deployment-version
 "$FORGE" shell -t arm64-graphyx --print libhello | grep -- "--target=arm64-graphyx-macosx$deployment " >/dev/null
 "$FORGE" sdk -t x86_64-graphyx
-[ -f build/x86_64-graphyx/sysroot/usr/lib/libhello.dylib ]
+[ -f "$build_root/x86_64-graphyx/sysroot/usr/lib/libhello.dylib" ]
 "$FORGE" audit size -t x86_64-graphyx | grep 'total (x86_64-graphyx)' >/dev/null
 
 # The negative fixtures ran above as `forge test forge-negative`.
 step "license audit"
 "$FORGE" audit license
+fi # part
 
-printf '\nall gates passed\n'
+if [ "$part_name" = all ]; then
+    printf '\nall gates passed\n'
+else
+    printf '\ngates passed: part %s\n' "$PART"
+fi

@@ -343,6 +343,12 @@ fn walk(dir: &Path, found: &mut Vec<Found>) -> Result<(), String> {
     for entry in entries.flatten() {
         let path = entry.path();
         if path.is_dir() {
+            // Not through a link, which may lead back up and never end, and not
+            // into `.scratch`, where the runs of tests leave copies of tests.
+            let link = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink());
+            if link || path.file_name().is_some_and(|name| name == ".scratch") {
+                continue;
+            }
             walk(&path, found)?;
         } else if path.file_name().map(|n| n == "test.toml").unwrap_or(false) {
             let text = std::fs::read_to_string(&path)
@@ -375,6 +381,21 @@ mod tests {
         std::fs::create_dir_all(dir.join("Tests/demo")).unwrap();
         std::fs::write(dir.join("Tests/demo/test.toml"), body).unwrap();
         dir
+    }
+
+    #[test]
+    fn discovery_enters_no_link_and_no_scratch() {
+        let dir = tree("walk", "name = \"t\"\nkind = \"script\"\nrun = \"true\"\n");
+        let tests = dir.join("Tests");
+        std::fs::create_dir_all(tests.join(".scratch/run")).unwrap();
+        std::fs::copy(
+            tests.join("demo/test.toml"),
+            tests.join(".scratch/run/test.toml"),
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&tests, tests.join("demo/up")).unwrap();
+        let found = discover(&tests).unwrap();
+        assert_eq!(found.len(), 1, "a test was found twice, or in .scratch");
     }
 
     #[test]
