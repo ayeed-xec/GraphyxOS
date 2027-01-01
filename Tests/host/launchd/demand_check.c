@@ -284,7 +284,7 @@ void sockets_service_changed(struct runtime *r, struct service *svc)
     (void)svc;
 }
 
-int sockets_activate(struct runtime *r, pid_t pid, const char *name, uint32_t *ports, size_t *count)
+int sockets_activate(struct runtime *r, pid_t pid, const char *name, uint64_t *ports, size_t *count)
 {
     (void)r;
     (void)pid;
@@ -1276,6 +1276,38 @@ static void test_queue(void)
     fake_exit_child(&f, svc->pid, 0);
     settle();
     CHECK(domain_find(&rt.system, "j") == NULL);
+    close_world();
+}
+
+/*
+ * A watcher that answers at once. What it says while the job runs is of that time: the job
+ * empties its queue and ends, and only a look after that says whether there is more.
+ */
+static void test_queue_after_the_end(void)
+{
+    struct service *svc;
+
+    open_world();
+    svc = load("j", QUEUE("/q"));
+    say("/q", WATCH_NOT_EMPTY, true);
+    settle();
+    CHECK_INT(svc->runs, 1);
+    CHECK(svc->pid > 0 && svc->set_up);
+    /* Longer than its throttle, and every question so far has its answer. */
+    pass(20000);
+    answer_looks();
+    looks_wait = true;
+    fake_exit_child(&f, svc->pid, 0);
+    settle();
+    pass(20000);
+    CHECK_INT(svc->runs, 1);
+    CHECK_INT(svc->state, STATE_LOADED);
+    /* The look after the end finds it empty. */
+    say("/q", WATCH_NOT_EMPTY, false);
+    answer_looks();
+    pass(20000);
+    CHECK_INT(svc->runs, 1);
+    looks_wait = false;
     close_world();
 }
 
@@ -2437,6 +2469,7 @@ int main(int argc, char **argv)
     test_watch_paths();
     test_mounts();
     test_queue();
+    test_queue_after_the_end();
     test_waiting();
     test_ready();
     test_failed_start();

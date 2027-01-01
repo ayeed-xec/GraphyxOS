@@ -1454,7 +1454,9 @@ under the throttle, and a message that came while the job was disabled starts it
 when it is enabled.
 
 Other rules: `ThrottleInterval` defaults to 10 s; a negative or absurd value is
-ignored with a log and the default kept. `ExitTimeOut` defaults to 20 s (the
+ignored with a log and the default kept. A value below 1 s is taken as 1 s, with a
+log, in every domain: each start is work of process 1, and no job may have it more
+often (what macOS does with 0 is R107). `ExitTimeOut` defaults to 20 s (the
 published default); zero means no deadline. On `stop`, SIGTERM goes to the
 process (and group unless `AbandonProcessGroup`? No: SIGTERM to the process,
 its group for a stop request is sent to the group only if it was created for

@@ -47,7 +47,7 @@ __attribute__((format(printf, 3, 0))) static void emit(struct log *log, enum log
     length = (size_t)n < sizeof(line) - length ? length + (size_t)n : sizeof(line) - 1;
     /* Names and paths come from users: none may start a line of its own or drive a terminal. */
     for (size_t i = 0; i < length; i++) {
-        if ((unsigned char)line[i] < 0x20 || line[i] == 0x7f) {
+        if ((unsigned char)line[i] < 0x20 || (unsigned char)line[i] >= 0x7f) {
             line[i] = '?';
         }
     }

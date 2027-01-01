@@ -36,6 +36,7 @@
 #define MAX_PLIST_FILES 512
 #define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_THROTTLE_MS 10000u
+#define MIN_THROTTLE_MS 1000u /* what ThrottleInterval 0 gets */
 #define XPC_SERVICE_START_BURST 5u
 #define BUNDLE_PATH_MAX 1024
 #define CLIENT_GROUPS_MAX 16
@@ -264,7 +265,7 @@ struct spawn_request {
     char **envp; /* owned by the request */
     const char *program;
     bool for_user;           /* a job of a user's domain: xpcproxy finds the account of uid */
-    uint32_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
+    uint64_t bootstrap_port; /* a bootstrap_port_t: of the job's domain; 0 is the system's */
     const char *working_directory;
     const char *root_directory;
     bool umask_set;
@@ -506,7 +507,7 @@ struct domain {
     bool ended;                     /* the last service that is reaped frees it */
 
     /* DOMAIN_USER and DOMAIN_GUI only. */
-    uint32_t port; /* a bootstrap_port_t */
+    uint64_t port; /* a bootstrap_port_t */
     struct saved_set *saved;
     struct map_node by_uid; /* these two until it is freed */
     struct map_node by_scope;

@@ -94,10 +94,10 @@ static uint64_t test_clock(void *ctx)
 static struct platform pf;
 static struct endpoint_domain *dom;
 static struct log test_log;
-static uint32_t boot_token;
+static bootstrap_port_t boot_token;
 static int base_rights;
 
-static void wake(uint32_t token)
+static void wake(bootstrap_port_t token)
 {
     struct kevent ev;
     uint32_t woken = 0;
@@ -514,6 +514,33 @@ static void test_domain_port(void)
     stop_launchd();
 }
 
+/* A handle of a port that was released names no later port, however often its place is used. */
+static void test_old_handle_stays_dead(void)
+{
+    bootstrap_port_t old = 0;
+    bootstrap_port_t next = 0;
+    int wrong = 0;
+
+    start_launchd();
+    check_int(pf.domain_port_create(NULL, "domain.user.501", 80, &old), 0, "domain port");
+    pf.bootstrap_port_release(NULL, old);
+    /* More often than a handle of 32 bits had generations. */
+    for (int i = 0; i < 5000; i++) {
+        int error = pf.domain_port_create(NULL, "domain.user.501", 80, &next);
+
+        if (error != 0) {
+            check_int(error, 0, "a domain port once more");
+            check_int(i, -1, "which time");
+            wrong = -1;
+            break;
+        }
+        wrong += mach_domain_port_name(old) != MACH_PORT_NULL || next == old;
+        pf.bootstrap_port_release(NULL, next);
+    }
+    check_int(wrong, 0, "an old handle that names a later port");
+    stop_launchd();
+}
+
 /* ---- look_up_bundle (407) ---- */
 
 static mach_port_name_t look_up(const char *name, int *code);
@@ -880,7 +907,7 @@ static void test_alias_keeps_service_reachable(void)
         check_int(register_port("alias.a", port, 200), KERN_SUCCESS, "alias accepted");
         check_int(look_up("alias.a", &code), port, "alias names the service port");
         mk_client_destroy_receive(port);
-        wake((uint32_t)endpoint_find(dom, "svc.a")->notify_port);
+        wake(endpoint_find(dom, "svc.a")->notify_port);
         drain_events();
         endpoint_drop_child(dom, 200);
         check_true(endpoint_find(dom, "alias.a") == NULL, "alias goes with the job");
@@ -961,7 +988,7 @@ static void test_returned_port_is_watched_again(void)
     mk_client_destroy_receive(port);
     before = logs;
     mk_fail_watches(3);
-    wake((uint32_t)ep->notify_port);
+    wake(ep->notify_port);
     check_int(logs, before + 1, "the refusal is logged");
     drain_events();
     drain_events();
@@ -970,7 +997,7 @@ static void test_returned_port_is_watched_again(void)
     ping.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
     check_int(mk_client_send(client, 0, &ping, sizeof(ping)), 0, "client message");
     drain_events();
-    wake((uint32_t)ep->port);
+    wake(ep->port);
     drain_events();
     check_int(take_actions(acts, 4), 1, "the message starts the job");
     stop_launchd();
@@ -1103,7 +1130,7 @@ static void test_dead_name_reference_is_released(void)
     reg = endpoint_find(dom, "reg.d");
     check_true(reg != NULL, "registered endpoint exists");
     mk_client_destroy_receive(owned);
-    wake((uint32_t)reg->notify_port);
+    wake(reg->notify_port);
     drain_events();
     check_true(endpoint_find(dom, "reg.d") == NULL, "a dead port loses its name");
     check_int(mk_launchd_right_count(), base_rights, "no leaked dead reference");
@@ -1125,7 +1152,7 @@ static void test_failed_check_in_reply_keeps_child_alive(void)
     send_check_in(reply, "svc.d", 200);
     mk_client_destroy_receive(reply);
     wake(boot_token);
-    wake((uint32_t)endpoint_find(dom, "svc.d")->notify_port);
+    wake(endpoint_find(dom, "svc.d")->notify_port);
     drain_events();
     check_int(take_actions(acts, 4), 0, "no extra START after failed reply");
     check_int(mk_launchd_right_count(), base_rights, "rights reclaimed");
@@ -1182,7 +1209,7 @@ static void test_check_in_then_job_message(void)
         check_int(mk_client_send(ci->service.name, 0, &ping, sizeof(ping)), 0,
                   "job pings its own port");
     }
-    wake((uint32_t)endpoint_find(dom, "svc.e")->port);
+    wake(endpoint_find(dom, "svc.e")->port);
     check_int(take_actions(acts, 4), 0, "no start for a checked-in service");
     stop_launchd();
 }
@@ -1337,7 +1364,7 @@ static void test_fuzz_malformed_complex_messages(void)
 
 static void test_clock_changes(void)
 {
-    uint32_t token;
+    bootstrap_port_t token;
     int rights;
 
     start_launchd();
@@ -1567,6 +1594,7 @@ int main(void)
     test_look_up_bundle_complex();
     test_look_up_bundle_reply_failure();
     test_activate_reply();
+    test_old_handle_stays_dead();
     test_activate_reply_failure();
     test_registered_name_is_served();
     test_immovable_right_is_refused();

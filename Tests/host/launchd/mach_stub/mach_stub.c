@@ -35,7 +35,7 @@
 
 NDR_record_t NDR_record = {0};
 
-#define MK_MAX_PORTS 128
+#define MK_MAX_PORTS 8192 /* a port is not used again: enough for the longest test */
 #define MK_MAX_ENTRIES 1024
 #define MK_MAX_MSG_BYTES (4096u * 1024u)
 #define MK_MAX_DESCRIPTORS 64u
@@ -1175,7 +1175,7 @@ void mach_msg_destroy(mach_msg_header_t *msg)
     msg_destroy_rights(&fake);
 }
 
-static uint32_t last_watch;
+static uint64_t last_watch;
 static int host_port = -1;
 static int file_port = -1;
 static int nclock_asked;
@@ -1194,12 +1194,12 @@ int kevent(int kq, const struct kevent *changelist, int nchanges, struct kevent 
         return -1;
     }
     if (changelist->flags & EV_ADD) {
-        last_watch = (uint32_t)(uintptr_t)changelist->udata;
+        last_watch = (uint64_t)(uintptr_t)changelist->udata;
     }
     return 0;
 }
 
-uint32_t mk_last_watch(void)
+uint64_t mk_last_watch(void)
 {
     return last_watch;
 }

@@ -15,8 +15,12 @@ if [ "$(uname -s)" != Linux ]; then
 	echo "launchd_watch: SKIP: the suite runs on Linux only"
 	exit 77
 fi
-mkdir -p "$root/.scratch/launchd_watch"
-dir=$(mktemp -d "$root/.scratch/launchd_watch/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchd_watch"
+	dir=$(mktemp -d "$root/.scratch/launchd_watch/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 
 src="$root/Services/launchd/src"

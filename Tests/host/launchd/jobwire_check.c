@@ -941,12 +941,114 @@ static void test_largest(bool many)
     fake_platform_free(&f);
 }
 
+/* The place of a frame's bytes in a request: the frame that holds `text` and nothing else. */
+static unsigned char *frame_of(unsigned char *bytes, size_t length, const char *text)
+{
+    size_t size = strlen(text);
+
+    for (size_t at = 9; at + size <= length; at++) {
+        const unsigned char *n = bytes + at - 4;
+
+        if (memcmp(bytes + at, text, size) == 0 &&
+            ((uint32_t)n[0] | (uint32_t)n[1] << 8 | (uint32_t)n[2] << 16 | (uint32_t)n[3] << 24) ==
+                size) {
+            return bytes + at;
+        }
+    }
+    return NULL;
+}
+
+/* Each limit of the wire: what is at it passes, and one more does not. */
+static void test_at_the_limits(void)
+{
+    static const char *many[JOBWIRE_MAX_ARGS + 2];
+    static char text[JOBWIRE_MAX_STRING + 2];
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    unsigned char *more;
+    unsigned char *frame;
+    size_t length = 0;
+    size_t count;
+
+    /* Arguments. */
+    make_spec(&spec);
+    for (size_t i = 0; i < JOBWIRE_MAX_ARGS + 1; i++) {
+        many[i] = i == 0 ? "first-argument" : "a";
+    }
+    spec.argv = many;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), E2BIG);
+    many[JOBWIRE_MAX_ARGS] = NULL;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    CHECK_INT(jobwire_decode(&test_mem, bytes, length, &out), 0);
+    for (count = 0; out.argv != NULL && out.argv[count] != NULL; count++) {
+    }
+    CHECK_INT(count, JOBWIRE_MAX_ARGS);
+    jobwire_spec_free(&test_mem, &out);
+    /* One more than the encoder writes: the first argument's frame twice. */
+    frame = frame_of(bytes, length, "first-argument");
+    CHECK(frame != NULL);
+    if (frame != NULL) {
+        size_t size = 5 + strlen("first-argument");
+        size_t at = (size_t)(frame - bytes) - 5;
+
+        more = malloc(length + size);
+        memcpy(more, bytes, at + size);
+        memcpy(more + at + size, bytes + at, length - at);
+        CHECK(jobwire_decode(&test_mem, more, length + size, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+
+    /* A string. */
+    make_spec(&spec);
+    memset(text, 'w', JOBWIRE_MAX_STRING + 1);
+    text[0] = '/';
+    spec.working_directory = text;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), E2BIG);
+    text[JOBWIRE_MAX_STRING] = '\0';
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    CHECK_INT(jobwire_decode(&test_mem, bytes, length, &out), 0);
+    CHECK(out.working_directory != NULL && strlen(out.working_directory) == JOBWIRE_MAX_STRING);
+    jobwire_spec_free(&test_mem, &out);
+    frame = frame_of(bytes, length, text);
+    CHECK(frame != NULL);
+    if (frame != NULL) {
+        size_t at = (size_t)(frame - bytes);
+        uint32_t size = JOBWIRE_MAX_STRING + 1;
+
+        more = malloc(length + 1);
+        memcpy(more, bytes, at);
+        more[at] = 'w';
+        memcpy(more + at + 1, bytes + at, length - at);
+        more[at - 4] = (unsigned char)size;
+        more[at - 3] = (unsigned char)(size >> 8);
+        more[at - 2] = (unsigned char)(size >> 16);
+        more[at - 1] = (unsigned char)(size >> 24);
+        CHECK(jobwire_decode(&test_mem, more, length + 1, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+
+    /* A request cut anywhere, in a block of just its size: no byte after it is read. */
+    make_spec(&spec);
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    for (size_t cut = 0; cut < length; cut++) {
+        more = malloc(cut != 0 ? cut : 1);
+        memcpy(more, bytes, cut);
+        CHECK(jobwire_decode(&test_mem, more, cut, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+}
+
 void run_jobwire_tests(void)
 {
     test_largest(false);
     test_largest(true);
     test_roundtrip();
     test_rejections();
+    test_at_the_limits();
     test_bundle_roundtrip();
     test_bundle_encode_rejections();
     test_bundle_decode_rejections();

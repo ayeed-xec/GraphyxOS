@@ -253,7 +253,7 @@ static int nth_descriptor(size_t n)
 
 static int activate(pid_t pid, const char *name, size_t *count)
 {
-    uint32_t got[JOB_SOCKETS_MAX];
+    uint64_t got[JOB_SOCKETS_MAX];
     int error = sockets_activate(&rt, pid, name, got, count);
 
     for (size_t i = 0; i < *count; i++) {
@@ -1214,7 +1214,7 @@ static void test_activate(void)
 {
     struct service *svc;
     struct service *other;
-    uint32_t got[JOB_SOCKETS_MAX];
+    uint64_t got[JOB_SOCKETS_MAX];
     size_t count;
     pid_t pid;
 
