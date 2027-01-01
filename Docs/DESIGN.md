@@ -198,7 +198,7 @@ graphyx/
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers and
+│                                 (CoreFoundation-headers, Foundation-headers, Security-headers and
 │                                 IOKitUser-headers stage their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd

@@ -182,6 +182,7 @@ comp  Frameworks/CoreText
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
 comp  Frameworks/Security
+comp  Frameworks/Security-headers
 
 dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
