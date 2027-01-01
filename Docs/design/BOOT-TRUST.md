@@ -252,9 +252,15 @@ SHA-384 at 736 MiB/s with AVX2, 485 MiB/s scalar. A 40 MiB collection with a 128
 RAM disk costs about 0.25 s with AVX2. One Ed25519 verify is well under 1 ms.
 
 The loader prints `LOADER time read-us= hash-us= verify-us= total-us=` from the TSC or
-the arm64 counter. Boot time is measured before and after on the same image, on both
-architectures, and recorded in the ADR when the stage lands. Not verified: no boot
-was run for this document; there is no QEMU and no stage-1 toolchain in this session.
+the arm64 counter.
+
+Measured on 2027-01-01 with the x86_64 xnu kernel of this tree (17.9 MB, no RAM disk)
+under QEMU without hardware virtualisation, three boots: reading the file 70 to 73 ms,
+SHA-384 99 to 102 ms, the signature 8.6 to 8.9 ms. The loader before this design read
+the same file and did the other two not at all, so the chain adds about 110 ms in that
+emulator. The emulator runs the hash at about 170 MiB/s, against 736 MiB/s on the host
+itself, so on hardware the same kernel costs about 25 ms. Not verified: a measurement
+on hardware, on arm64, or with a RAM disk and a collection of kexts.
 
 ## 8. What the kernel is told
 

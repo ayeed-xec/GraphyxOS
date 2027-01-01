@@ -1507,7 +1507,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
 
     uint8_t *data = 0;
     uint64_t size = 0;
+    uint64_t read_began = ticks_now();
     int read_status = read_all(file, &data, &size);
+    ticks_read += ticks_now() - read_began;
     ((struct efi_file_protocol *)file)->close(file);
     if (read_status != 0) {
         boot_fail("read", EFI_LOAD_ERROR);
