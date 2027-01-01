@@ -701,7 +701,6 @@ kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t 
     int nport = -1;
 
     (void)task;
-    (void)sync;
     (void)notifyPoly;
     if (previous != NULL) {
         *previous = MACH_PORT_NULL;
@@ -764,6 +763,9 @@ kern_return_t mach_port_request_notification(mach_port_t task, mach_port_name_t 
             return KERN_SUCCESS;
         }
         if (e->dead > 0) {
+            if (!sync) {
+                return KERN_INVALID_ARGUMENT; /* as xnu: only said at once when asked so */
+            }
             e->dead++;
             deliver_dead_name(nport, e->name);
             p->dn_armed = 0;

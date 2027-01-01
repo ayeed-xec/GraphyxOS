@@ -30,11 +30,13 @@
 #include <sys/fileport.h>
 #include <unistd.h>
 
+#include "alloc.h"
 #include "bootstrap_protocol.h"
 #include "bootstrap_protocolServer.h"
 #include "control.h"
 #include "control_wire.h"
 #include "endpoint.h"
+#include "map.h"
 
 #define NO_SPECIAL_PORT (-1)
 #define MACH_TURN_MESSAGES 32
@@ -83,6 +85,8 @@ struct slot {
     bool armed_destroyed;
     bool armed_no_senders;
     bool armed_dead_name;
+    bool shared;             /* REGISTERED: in M.same, under its Mach name */
+    bool arm_due;            /* REGISTERED: the kernel's request has to be made again for it */
     uint32_t ev_due;         /* event kinds an allocation failure could not enqueue */
     bootstrap_port_t root;   /* owning root token for NOTIFY and SEND */
     bootstrap_port_t notify; /* notification token of a service port */
@@ -100,6 +104,8 @@ struct slot {
     enum kq_watch watch;
     enum kq_watch watch_due; /* what to watch for, while kqueue refuses it */
     int32_t next_free;
+    struct map_node
+        same; /* the registered ports with one Mach name: one port under several names */
     char sname[ENDPOINT_NAME_MAX];
 };
 
@@ -122,7 +128,14 @@ static struct {
     size_t capslots;
     int32_t free_head;
     struct event_ring events;
-    bool events_due;        /* a slot has an event in ev_due */
+    bool events_due; /* a slot has an event in ev_due */
+    bool arm_due;    /* a slot has arm_due */
+    /*
+     * The kernel keeps one dead-name request for a name, and a port that was registered under
+     * several names has one Mach name here. So the registrations with one Mach name are
+     * found here, and what the kernel says once is said to each of them.
+     */
+    struct map same;
     bool watch_due;         /* a slot has a watch kqueue refused */
     bootstrap_port_t clock; /* the port on which the kernel says that the wall clock changed */
     bool clock_told;        /* it will send one message there at the next change */
@@ -186,6 +199,48 @@ static struct slot *slot_get(bootstrap_port_t token)
     return &M.slots[idx];
 }
 
+static void *libc_alloc(void *ctx, size_t size)
+{
+    (void)ctx;
+    return malloc(size);
+}
+
+static void *libc_realloc(void *ctx, void *ptr, size_t size)
+{
+    (void)ctx;
+    return realloc(ptr, size);
+}
+
+static void libc_free(void *ctx, void *ptr)
+{
+    (void)ctx;
+    free(ptr);
+}
+
+static const struct alloc libc_mem = {NULL, libc_alloc, libc_realloc, libc_free};
+
+static void same_add(struct slot *s)
+{
+    if (!s->shared) {
+        map_insert(&M.same, &libc_mem, &s->same, s->name);
+        s->shared = true;
+    }
+}
+
+static void same_remove(struct slot *s)
+{
+    if (s->shared) {
+        map_remove(&M.same, &s->same);
+        s->shared = false;
+    }
+}
+
+/* Any registration with this Mach name, or NULL. */
+static struct slot *same_any(mach_port_name_t name)
+{
+    return MAP_ENTRY(map_first(&M.same, name), struct slot, same);
+}
+
 static int slots_reserve(size_t extra)
 {
     size_t need = M.nslots + extra;
@@ -215,6 +270,13 @@ static int slots_reserve(size_t extra)
     }
     M.slots = slots;
     M.capslots = cap;
+    /* The slots may have moved, and the map's nodes are in them. */
+    map_free(&M.same, &libc_mem);
+    for (size_t i = 0; i < M.nslots; i++) {
+        if (slots[i].live && slots[i].shared) {
+            map_insert(&M.same, &libc_mem, &slots[i].same, slots[i].name);
+        }
+    }
     return 0;
 }
 
@@ -256,6 +318,7 @@ static void slot_free(bootstrap_port_t token)
         return;
     }
     idx = token_index(token) - 1;
+    same_remove(s);
     s->live = false;
     s->kind = TK_FREE;
     s->next_free = M.free_head;
@@ -1143,6 +1206,63 @@ static void drain_bootstrap(bootstrap_port_t token)
 
 /* --- notifications ----------------------------------------------------- */
 
+/* The port of a registration is dead: its reference goes, and its owner hears of it. */
+static void registered_died(struct slot *s, bootstrap_port_t notify_token)
+{
+    same_remove(s);
+    if (s->name != MACH_PORT_NULL) {
+        if (s->name != MACH_PORT_DEAD) {
+            (void)mach_port_deallocate(mach_task_self(), s->name);
+        }
+        s->name = MACH_PORT_NULL;
+    }
+    s->armed_dead_name = false;
+    s->arm_due = false;
+    (void)event_push(BOOTSTRAP_EVENT_DEAD_NAME, notify_token, true);
+}
+
+/*
+ * The registration whose notify port had the kernel's request is gone, and another one has
+ * the same Mach name: the request is made for that one. The kernel swaps a request without
+ * allocating, and says at once when the name is dead already. What fails all the same is
+ * tried again in the next turn.
+ */
+static void same_arm_again(mach_port_name_t name)
+{
+    struct slot *s = same_any(name);
+    struct slot *n = s != NULL ? slot_get(s->notify) : NULL;
+
+    if (s == NULL) {
+        return;
+    }
+    if (n == NULL || n->kind != TK_NOTIFY || n->name == MACH_PORT_NULL ||
+        arm_notification(name, MACH_NOTIFY_DEAD_NAME, true, n->name) != 0) {
+        s->arm_due = true;
+        M.arm_due = true;
+        return;
+    }
+    n->armed_dead_name = true;
+    s->arm_due = false;
+}
+
+static void arm_retry(void)
+{
+    if (!M.arm_due) {
+        return;
+    }
+    M.arm_due = false;
+    for (size_t i = 0; i < M.nslots; i++) {
+        struct slot *s = &M.slots[i];
+
+        if (s->live && s->arm_due) {
+            s->arm_due = false;
+            if (s->shared) {
+                same_arm_again(s->name);
+            }
+        }
+    }
+}
+
 static void drain_notify(struct slot *ns, bootstrap_port_t notify_token)
 {
     for (unsigned turn = 0; turn < MACH_TURN_MESSAGES; turn++) {
@@ -1232,27 +1352,34 @@ static void drain_notify(struct slot *ns, bootstrap_port_t notify_token)
         else if (in->msgh_id == MACH_NOTIFY_DEAD_NAME) {
             struct slot *root = slot_get(ns->root);
             mach_dead_name_notification_t *dn = (mach_dead_name_notification_t *)(void *)in;
+            mach_port_name_t dead;
+            struct slot *other;
 
-            if ((in->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 || root == NULL ||
-                root->kind != TK_REGISTERED || in->msgh_size < (mach_msg_size_t)sizeof(*dn)) {
+            if ((in->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 ||
+                in->msgh_size < (mach_msg_size_t)sizeof(*dn)) {
                 destroy_received(in);
                 continue;
             }
-            if (root->name != MACH_PORT_NULL) {
-                if (root->name != MACH_PORT_DEAD) {
-                    (void)mach_port_deallocate(mach_task_self(), root->name);
-                }
-                root->name = MACH_PORT_NULL;
+            /*
+             * The name is what the kernel says, not what the slot has: the registration that
+             * the request was made for may be gone, and others have the same name.
+             */
+            dead = dn->not_port;
+            if (dead == MACH_PORT_NULL || dead == MACH_PORT_DEAD) {
+                continue;
+            }
+            if (root != NULL && root->kind == TK_REGISTERED && root->name == dead) {
+                registered_died(root, notify_token);
+            }
+            /* The kernel said it once: the other names of the same port hear it from here. */
+            while ((other = same_any(dead)) != NULL) {
+                registered_died(other, other->notify);
             }
             /*
-             * The kernel adds one reference to the dead name carried in the
-             * notification; releasing both leaves nothing behind.
+             * The kernel adds one reference to the dead name carried in the notification.
+             * It goes last: until then the name is no other port's.
              */
-            if (dn->not_port != MACH_PORT_NULL && dn->not_port != MACH_PORT_DEAD) {
-                (void)mach_port_deallocate(mach_task_self(), dn->not_port);
-            }
-            root->armed_dead_name = false;
-            (void)event_push(BOOTSTRAP_EVENT_DEAD_NAME, notify_token, true);
+            (void)mach_port_deallocate(mach_task_self(), dead);
         }
         else {
             destroy_received(in);
@@ -1355,6 +1482,7 @@ void mach_shutdown(void)
             mach_port_release(NULL, token_make(i, s->gen));
         }
     }
+    map_free(&M.same, &libc_mem);
     free(M.slots);
     free(M.events.items);
     memset(&M, 0, sizeof(M));
@@ -1726,7 +1854,13 @@ int mach_port_arm_dead_name(void *ctx, bootstrap_port_t send, bootstrap_port_t n
         return r;
     }
     n->root = send;
+    n->armed_dead_name = true; /* what is said to it is read before it goes */
     root->armed_dead_name = true;
+    if (root->kind == TK_REGISTERED) {
+        /* The kernel's request is now this one's, for all that have the same Mach name. */
+        root->notify = notify_port;
+        same_add(root);
+    }
     return 0;
 }
 
@@ -1866,11 +2000,18 @@ void mach_port_release(void *ctx, bootstrap_port_t port)
         return;
     }
     if (s->kind == TK_REGISTERED) {
-        if (s->name != MACH_PORT_NULL) {
-            (void)mach_port_deallocate(mach_task_self(), s->name);
-            s->name = MACH_PORT_NULL;
-        }
+        mach_port_name_t name = s->name;
+        bool shared = s->shared;
+
+        same_remove(s);
         slot_free(port);
+        if (shared) {
+            /* Before the reference goes: the kernel's request stays with the name. */
+            same_arm_again(name);
+        }
+        if (name != MACH_PORT_NULL) {
+            (void)mach_port_deallocate(mach_task_self(), name);
+        }
         return;
     }
 }
@@ -1882,6 +2023,13 @@ void mach_port_notify_release(void *ctx, bootstrap_port_t notify_port)
 
     if (n == NULL || n->kind != TK_NOTIFY) {
         return;
+    }
+    if (n->armed_dead_name) {
+        /*
+         * What the kernel has said and nobody has read: each carries a reference to a dead
+         * name, which would stay for ever, and other names of that port wait for it.
+         */
+        drain_notify(n, notify_port);
     }
     kq_unwatch(n);
     if (n->name != MACH_PORT_NULL) {
@@ -1940,5 +2088,6 @@ int mach_next_bootstrap_event(void *ctx, struct bootstrap_event *event)
         return 0;
     }
     kq_retry_watches();
+    arm_retry();
     return event_pop(event) ? 1 : 0;
 }
