@@ -250,7 +250,9 @@ static void work_make(struct workload *w)
         memset(target, 'a' + (int)rnd(26), sizeof(target));
         file.target = target;
     }
-    if (file.target_len > 1023u || is_long(name, len))
+    /* A name that is there is found in any spelling, also in one that is too long for a new
+       name: "e" and an accent are two units where the letter with the accent is one. */
+    if (file.target_len > 1023u || (is_long(name, len) && model_find(w->m, dir, name, len) < 0))
         want = APFS_ERR_NAMETOOLONG;
     REPEAT(w, rc, apfs_volume_make(&w->vol, w->m->node[dir].ino, name, len, &file, &ino));
     if (want == APFS_ERR_NAMETOOLONG && w->m->node[dir].kind != 4 && file.target_len <= 1023u)

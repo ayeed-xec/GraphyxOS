@@ -1663,6 +1663,10 @@ string in the superblock), `Statistics`.
 - **Long runs of combining marks:** L.2 tried runs of 2 to 6. Whether macOS takes a name with more
   than 32 of them in a row, and what hash it gives it, is not known. Our reader lists such a name
   and does not look it up or make one.
+- **A name that is there, spelled with more than 255 units:** L.4 and E tried long names that were
+  new. Where the composed form of 255 units exists, our lookup also finds it by its decomposed form
+  of 256 and above, and making that name gives `EEXIST`, not `ENAMETOOLONG`; nothing changes.
+  R27 in `Tests/probes/REQUESTS.md` asks a Mac.
 - **LZFSE blocks with the header `bvx1`:** no fixture has one, and Apple's published encoder writes
   `bvx2`. A file with one is not read (`ENOTSUP`).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the

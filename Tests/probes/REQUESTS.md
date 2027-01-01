@@ -1077,3 +1077,11 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R27 syscall/files: a name that is there, in a spelling that is too long for a new one
+- Needed by: APFS (`Docs/design/apfs/probes.md`, section P).
+- Spec: `Docs/spec/syscall/files.md`
+- Probe: `Tests/probes/syscall/files`, on APFS.
+- Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
+  `long-apart-unlink`.
+- State: open

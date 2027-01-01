@@ -1351,6 +1351,43 @@ static int list(const char *path, const char *to)
     return rc;
 }
 
+/* A name of 255 units, and the same one spelled with 256: it is the file that is there. A new name
+   of 256 units is too long. Neither call changes anything. */
+static void test_spellings(const char *path)
+{
+    struct disk d = disk_load(path);
+    struct workload w = {.disk = &d, .device = host_on(&d), .cache = 200};
+    const struct apfs_new_file file = {.mode = 0100644, .time = 1800000000000000000u};
+    const uint64_t root = 2;
+    const size_t size = (size_t)d.blocks * BLOCK;
+    uint8_t *before = malloc(size);
+    char composed[256] = "\xc3\xa9";
+    char apart[257] = "e\xcc\x81";
+    uint64_t ino = 0;
+    uint64_t other = 0;
+    int rc;
+
+    if (before == NULL)
+        exit(2);
+    memset(composed + 2, 'x', 254);
+    memset(apart + 3, 'x', 254);
+    w.time = file.time;
+    CHECK(work_open(&w) == APFS_ERR_OK);
+    if (w.c == NULL)
+        exit(1);
+    REPEAT(&w, rc, apfs_volume_make(&w.vol, root, composed, 256, &file, &ino));
+    CHECK(rc == APFS_ERR_OK && ino != 0 && commit(&w) == APFS_ERR_OK);
+    memcpy(before, d.image, size);
+    CHECK(apfs_volume_make(&w.vol, root, apart, 257, &file, &other) == APFS_ERR_EXIST);
+    apart[256] = 'y';
+    CHECK(apfs_volume_make(&w.vol, root, apart, 257, &file, &other) == APFS_ERR_NAMETOOLONG);
+    CHECK(other == 0 && commit(&w) == APFS_ERR_OK);
+    CHECK(memcmp(before, d.image, size) == 0);
+    CHECK(work_close(&w) == APFS_ERR_OK);
+    free(before);
+    disk_free(&d);
+}
+
 int main(int argc, char **argv)
 {
     const char *seed = getenv("FILES_SEED");
@@ -1364,6 +1401,10 @@ int main(int argc, char **argv)
     if (argc == 4 && strcmp(what, "compare") == 0)
         return listing_compare(argv[2], argv[3]);
     if (argc == 4 && strcmp(what, "model") == 0) {
+        const uint64_t operations = g_seed;
+
+        test_spellings(argv[2]);
+        g_seed = operations;
         run(argv[2], n, NULL);
     }
     else if (argc == 5 && strcmp(what, "save") == 0) {

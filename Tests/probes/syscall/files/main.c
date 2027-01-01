@@ -35,6 +35,27 @@ static void list_dir(const char *check, const char *path)
     probe_note(check, "entries=%d dot=%d dotdot=%d", entries, dot, dotdot);
 }
 
+// A name of 255 units that begins with a letter and its accent in one (U+00E9), and the same name
+// with the two apart, which has 256 units: too long for a new file, but this one is there.
+static void long_spellings(void)
+{
+    struct stat st;
+    char composed[257] = "\xc3\xa9";
+    char apart[258] = "e\xcc\x81";
+
+    memset(composed + 2, 'x', 254);
+    memset(apart + 3, 'x', 254);
+    errno = 0;
+    probe_ret("long-apart-absent", open(apart, O_CREAT | O_EXCL | O_WRONLY, 0644), errno);
+    touch(composed, "one");
+    CHECK("long-apart-stat", stat(apart, &st));
+    errno = 0;
+    probe_ret("long-apart-create", open(apart, O_CREAT | O_EXCL | O_WRONLY, 0644), errno);
+    CHECK("long-apart-mkdir", mkdir(apart, 0755));
+    CHECK("long-apart-unlink", unlink(apart));
+    (void)unlink(composed);
+}
+
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
@@ -91,5 +112,6 @@ int main(int argc, char **argv)
     CHECK("unlink", unlink("d/f"));
     CHECK("rmdir", rmdir("d"));
     CHECK("rmdir-dot", rmdir("e/."));
+    long_spellings();
     return 0;
 }
