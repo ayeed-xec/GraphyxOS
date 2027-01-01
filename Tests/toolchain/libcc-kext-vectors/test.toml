@@ -2,9 +2,9 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The kernel's crypto archive (Manifests/libcc_kext) for x86_64 and arm64: only the
-# files written with vector instructions have any.
+# files written with vector instructions have any, and the PRNG masks interrupts.
 name    = "libcc-kext-vectors"
 kind    = "script"
 run     = "bash run.sh"
-expect  = "libcc-kext-vectors: 6 checks passed, 0 failed"
+expect  = "libcc-kext-vectors: 8 checks passed, 0 failed"
 timeout = 600
