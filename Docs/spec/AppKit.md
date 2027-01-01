@@ -502,10 +502,10 @@ tables, the constraint solver) before their phases open.
    built. A probe may only compare (equal or not, and how many keys differ). A layout that
    CLDR lacks waits. CLDR `release-43` has the US layout, `keyboards/osx/en-t-k0-osx.xml`;
    the others are not checked yet.
-2. **Legal, asked of the owner: system font metrics.** The rule above takes line metrics and advance
-   widths of the system font as numbers so that text takes the same room. Whether advance
-   widths of a whole typeface may be equalled, or only ascent, descent, leading and the sizes
-   chosen for each control, is not decided. Until it is, only the second set is used.
+2. **System font widths: decided by the owner, 2027-01-01.** Our system font has the advance
+   widths of the Mac's, measured there with public calls; shapes, kerning, font files and
+   font names stay out. CoreText owns that work (ADR-936). AppKit takes text widths from
+   CoreText and keeps no width table of its own.
 3. The image of each class and the framework's version letter (R370).
 4. Every control's geometry (R371), colours (R372), window frame geometry (R373).
 5. Menus: who owns the bar, item metrics, tracking event order (R374, not written).

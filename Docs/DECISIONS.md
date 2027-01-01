@@ -10502,8 +10502,9 @@ the work on it until the coordinating session answers.
 *Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
 misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
 
-*Open.* Whether a typeface's advance widths are numbers in this sense is the owner's decision and
-is not made; until then they are not taken. Key layouts come from Unicode CLDR (ADR-996).
+The owner decided on 2027-01-01 that the system font's advance widths match the Mac's, measured with
+public calls; that is CoreText's work (ADR-936), and AppKit takes widths from CoreText alone. Key
+layouts come from Unicode CLDR (ADR-996).
 
 ### ADR-993 — One seam between AppKit and the window server
 
