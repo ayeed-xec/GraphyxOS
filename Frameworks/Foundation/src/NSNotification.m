@@ -3,6 +3,10 @@
 
 #include "FoundationPrivate.h"
 
+/* The abstract class raises from its initializers, and the concrete one has no state above
+   it to set up. */
+#pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+
 @interface NSConcreteNotification : NSNotification {
     NSString *_name;
     id _object;

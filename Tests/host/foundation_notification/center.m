@@ -5,7 +5,9 @@
    (R66), one per line. */
 
 #import <Foundation/Foundation.h>
+#include <objc/runtime.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <unistd.h>
 
 #ifdef OURS
@@ -55,6 +57,8 @@ static NSString *with_center(NSString * (^body)(void))
     return result;
 }
 
+static atomic_int listeners_alive;
+
 @interface Listener : NSObject {
     NSString *_label;
     void (^_action)(NSNotification *);
@@ -78,7 +82,12 @@ static NSString *with_center(NSString * (^body)(void))
     self = [super init];
     _label = [label copy];
     _action = [action copy];
+    atomic_fetch_add(&listeners_alive, 1);
     return self;
+}
+- (void)dealloc
+{
+    atomic_fetch_sub(&listeners_alive, 1);
 }
 - (void)got:(NSNotification *)notification
 {
@@ -91,6 +100,126 @@ static NSString *with_center(NSString * (^body)(void))
     event(_label);
 }
 @end
+
+/* Takes itself out of the center when it goes. */
+@interface Leaver : Listener
+@end
+@implementation Leaver
+- (void)dealloc
+{
+    [center removeObserver:self];
+}
+@end
+
+/* Counts what it hears; each is called by one thread at a time. */
+@interface Counter : NSObject {
+  @public
+    int _count;
+}
+- (void)count:(NSNotification *)notification;
+- (void)shared:(NSNotification *)notification;
+@end
+@implementation Counter
+- (void)count:(NSNotification *)notification
+{
+    (void)notification;
+    _count++;
+}
+- (void)shared:(NSNotification *)notification
+{
+    (void)notification;
+}
+@end
+
+/* Who is left of six registrations of one observer after a removal: the cases of the probe's
+   section "remove". */
+static NSString *left_after(void (^removal)(Listener *one, id object, id other))
+{
+    id const object = @"object";
+    id const other = @"other";
+    Listener *const one = [Listener named:@"one"];
+    NSMutableArray *const left = [NSMutableArray array];
+    NSString *const names[] = {@"N", @"N", @"N", @"M", nil, nil};
+    id const objects[] = {object, other, nil, object, object, nil};
+    static NSString *const labels[] = {@"N+object", @"N+other",    @"N+nil",
+                                       @"M+object", @"nil+object", @"nil+nil"};
+    for (int i = 0; i < 6; i++) {
+        center = [[NSNotificationCenter alloc] init];
+        [center addObserver:one selector:@selector(got:) name:names[i] object:objects[i]];
+        removal(one, object, other);
+        [center postNotificationName:names[i] != nil ? names[i] : @"N"
+                              object:objects[i] != nil ? objects[i] : object];
+        if (![taken() isEqualToString:@"none"])
+            [left addObject:labels[i]];
+    }
+    center = nil;
+    return [@"left=" stringByAppendingString:[left componentsJoinedByString:@","]];
+}
+
+static void *run_block(void *block)
+{
+    @autoreleasepool {
+        ((__bridge void (^)(void))block)();
+    }
+    return NULL;
+}
+
+/* Three threads register, post to themselves, remove and post again, a third of their
+   observers going without removal; two more post a shared name all the while. */
+static NSString *concurrent(void)
+{
+    enum { ROUNDS = 2000 };
+    NSNotificationCenter *const shared = [[NSNotificationCenter alloc] init];
+    __block atomic_int missed = 0, late = 0;
+    pthread_t threads[5];
+    void (^blocks[5])(void);
+
+    for (int i = 0; i < 3; i++) {
+        NSString *const name = [NSString stringWithFormat:@"Own%d", i];
+        blocks[i] = ^{
+          for (int round = 0; round < ROUNDS; round++) {
+              @autoreleasepool {
+                  Counter *const one = [Counter new];
+                  __block int by_block = 0;
+                  id token = nil;
+                  [shared addObserver:one selector:@selector(shared:) name:@"Shared" object:nil];
+                  if (round % 2 == 0)
+                      [shared addObserver:one selector:@selector(count:) name:name object:nil];
+                  else
+                      token = [shared addObserverForName:name
+                                                  object:nil
+                                                   queue:nil
+                                              usingBlock:^(NSNotification *notification) {
+                                                (void)notification;
+                                                by_block++;
+                                              }];
+                  [shared postNotificationName:name object:nil];
+                  if (one->_count + by_block != 1)
+                      missed++;
+                  if (token != nil)
+                      [shared removeObserver:token];
+                  [shared removeObserver:one name:name object:nil];
+                  [shared postNotificationName:name object:nil];
+                  if (one->_count + by_block != 1)
+                      late++;
+                  if (round % 3 != 0)
+                      [shared removeObserver:one];
+              }
+          }
+        };
+    }
+    for (int i = 3; i < 5; i++)
+        blocks[i] = ^{
+          for (int round = 0; round < ROUNDS; round++)
+              [shared postNotificationName:@"Shared" object:nil];
+        };
+    for (int i = 0; i < 5; i++)
+        pthread_create(&threads[i], NULL, run_block, (__bridge void *)blocks[i]);
+    for (int i = 0; i < 5; i++)
+        pthread_join(threads[i], NULL);
+    return [NSString stringWithFormat:@"survived own-post-missed=%d own-post-after-removal=%d",
+                                      (int)missed, (int)late];
+}
 
 static Listener *listen(NSString *label, NSString *name, id object)
 {
@@ -492,6 +621,42 @@ static void probe_queue(void)
         usleep(50000);
         q_run_mode(NSDefaultRunLoopMode);
         out("queue-lifetime", "enqueued-on-other-thread", taken());
+        /* What the thread that ended left behind is not posted by this thread later. */
+        q_queue_note(queue, @"B", nil, nil, NSPostASAP, 0, nil);
+        q_run_mode(NSDefaultRunLoopMode);
+        out("queue-lifetime", "after-other-thread-ended", taken());
+    }
+    {
+        /* A thread that runs its run loop posts what it enqueued, itself. */
+        __block BOOL on_enqueuer = NO;
+        __block BOOL posted = NO;
+        dispatch_semaphore_t const done = dispatch_semaphore_create(0);
+        id const watcher = [own addObserverForName:@"W"
+                                            object:nil
+                                             queue:nil
+                                        usingBlock:^(NSNotification *notification) {
+                                          (void)notification;
+                                          posted = YES;
+                                          on_enqueuer = ![NSThread isMainThread];
+                                        }];
+        [NSThread detachNewThreadWithBlock:^{
+          NSTimer *const keeps = [NSTimer timerWithTimeInterval:1000
+                                                        repeats:NO
+                                                          block:^(NSTimer *fired) {
+                                                            (void)fired;
+                                                          }];
+          [[NSRunLoop currentRunLoop] addTimer:keeps forMode:NSDefaultRunLoopMode];
+          q_queue_note(queue, @"W", nil, nil, NSPostASAP, 0, nil);
+          q_run_mode(NSDefaultRunLoopMode);
+          [keeps invalidate];
+          dispatch_semaphore_signal(done);
+        }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        q_run_mode(NSDefaultRunLoopMode);
+        [own removeObserver:watcher];
+        (void)taken();
+        out("queue-lifetime", "posted-by-enqueuing-thread",
+            [NSString stringWithFormat:@"posted=%d on-enqueuer=%d", posted, on_enqueuer]);
     }
     [keeps_mode invalidate];
     {
@@ -776,8 +941,9 @@ int main(void)
                   (void)one;
               }
               NSString *const first = taken();
+              int const left = atomic_load(&listeners_alive);
               [center postNotificationName:@"N" object:nil];
-              return [NSString stringWithFormat:@"%@ alive=0 after=%@", first, taken()];
+              return [NSString stringWithFormat:@"%@ alive=%d after=%@", first, left, taken()];
             }));
         out("lifetime", "freed-observer-post", with_center(^NSString * {
               Listener *const two = [Listener named:@"two"];
@@ -811,6 +977,122 @@ int main(void)
               return [NSString stringWithFormat:@"captured-alive=%d token=%d %@",
                                                 weakCaptured != nil, token != nil, taken()];
             }));
+        {
+            static const char *const names[] = {"observer",
+                                                "nil-nil",
+                                                "N-nil",
+                                                "nil-object",
+                                                "N-object",
+                                                "N-other",
+                                                "nil-observer-N-object"};
+            for (int which = 0; which < 7; which++)
+                out("remove", names[which], left_after(^(Listener *one, id object, id other) {
+                      switch (which) {
+                      case 0:
+                          [center removeObserver:one];
+                          break;
+                      case 1:
+                          [center removeObserver:one name:nil object:nil];
+                          break;
+                      case 2:
+                          [center removeObserver:one name:@"N" object:nil];
+                          break;
+                      case 3:
+                          [center removeObserver:one name:nil object:object];
+                          break;
+                      case 4:
+                          [center removeObserver:one name:@"N" object:object];
+                          break;
+                      case 5:
+                          [center removeObserver:one name:@"N" object:other];
+                          break;
+                      default:
+                          [center removeObserver:nil name:@"N" object:object];
+                          break;
+                      }
+                    }));
+        }
+        out("lifetime", "observer-retained-during-call", with_center(^NSString * {
+              __block Listener *one;
+              __block int during = -1;
+              int const before = atomic_load(&listeners_alive);
+              @autoreleasepool {
+                  one = [Listener named:@"one"
+                                 action:^(NSNotification *notification) {
+                                   (void)notification;
+                                   one = nil;
+                                   during = atomic_load(&listeners_alive) - before;
+                                 }];
+                  [center addObserver:one selector:@selector(got:) name:@"N" object:nil];
+              }
+              /* No pool around the post: the observer goes when the post returns. */
+              [center postNotificationName:@"N" object:nil];
+              (void)taken();
+              return [NSString stringWithFormat:@"during=%d after=%d", during,
+                                                atomic_load(&listeners_alive) - before];
+            }));
+        out("lifetime", "later-observer-freed-during-post", with_center(^NSString * {
+              __block Listener *two;
+              Listener *one;
+              int const before = atomic_load(&listeners_alive);
+              @autoreleasepool {
+                  one = [Listener
+                       named:@"one"
+                      action:^(NSNotification *notification) {
+                        (void)notification;
+                        two = nil;
+                        event([NSString
+                            stringWithFormat:@"alive=%d", atomic_load(&listeners_alive) - before]);
+                      }];
+                  [center addObserver:one selector:@selector(got:) name:@"N" object:nil];
+                  two = listen(@"two", @"N", nil);
+              }
+              [center postNotificationName:@"N" object:nil];
+              return [NSString
+                  stringWithFormat:@"%@ after=%d", taken(), atomic_load(&listeners_alive) - before];
+            }));
+        out("lifetime", "removes-itself-in-dealloc", with_center(^NSString * {
+              int const before = atomic_load(&listeners_alive);
+              for (int i = 0; i < 10000; i++) {
+                  @autoreleasepool {
+                      Leaver *const each = [Leaver named:@"leaver"];
+                      [center addObserver:each selector:@selector(got:) name:@"Rare" object:each];
+                  }
+              }
+              [center postNotificationName:@"Rare" object:nil];
+              return [NSString
+                  stringWithFormat:@"alive=%d %@", atomic_load(&listeners_alive) - before, taken()];
+            }));
+        out("lifetime", "center-freed", with_center(^NSString * {
+              __weak NSNotificationCenter *weak;
+              id token;
+              @autoreleasepool {
+                  NSNotificationCenter *const mine = [NSNotificationCenter new];
+                  weak = mine;
+                  center = mine;
+                  token = add_block(@"block", nil);
+                  center = nil;
+              }
+              BOOL const freed_with_block = weak == nil;
+              @autoreleasepool {
+                  [weak removeObserver:token];
+              }
+              return [NSString stringWithFormat:@"center-freed=%d after-removal=%d token=%@",
+                                                freed_with_block, weak == nil,
+                                                [NSStringFromClass([token class])
+                                                    stringByReplacingOccurrencesOfString:@"Our"
+                                                                              withString:@""]];
+            }));
+        out("lifetime", "token-removed-by-name", with_center(^NSString * {
+              id const token = add_block(@"block", nil);
+              [center removeObserver:token name:@"M" object:nil];
+              [center postNotificationName:@"N" object:nil];
+              event(@"then");
+              [center removeObserver:token name:@"N" object:nil];
+              [center postNotificationName:@"N" object:nil];
+              return taken();
+            }));
+        out("threads", "concurrent", concurrent());
         out("threads", "delivery-thread", with_center(^NSString * {
               __block pthread_t seen;
               [center addObserverForName:@"N"

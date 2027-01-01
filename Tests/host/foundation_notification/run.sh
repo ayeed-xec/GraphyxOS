@@ -28,11 +28,13 @@ common=(-arch "$(uname -m)" -O1 -w -fobjc-arc -fblocks -fobjc-exceptions -fexcep
 
 "$compiler" "${common[@]}" "$here/center.m" -o "$out/center_apple"
 "$compiler" "${common[@]}" -fno-objc-arc -Wno-objc-designated-initializers -fobjc-weak -D OURS -include "$here/ours.h" \
-    -I "$here" -c "$root/Frameworks/Foundation/src/NSNotificationCenter.m" -o "$out/center_ours.o"
+    -I "$here" -I "$root/Frameworks/Foundation/src" -c "$root/Frameworks/Foundation/src/NSNotificationCenter.m" -o "$out/center_ours.o"
 "$compiler" "${common[@]}" -fno-objc-arc -Wno-objc-designated-initializers -D OURS -include "$here/ours.h" \
     -I "$here" -c "$root/Frameworks/Foundation/src/NSNotificationQueue.m" -o "$out/queue_ours.o"
+"$compiler" -arch "$(uname -m)" -O1 -w -I "$root/Frameworks/Foundation/src" \
+    -c "$root/Frameworks/Foundation/src/NotificationTable.c" -o "$out/table_ours.o"
 "$compiler" "${common[@]}" -fobjc-weak -D OURS -I "$here" "$here/center.m" "$out/ours.o" \
-    "$out/center_ours.o" "$out/queue_ours.o" -o "$out/center_ours"
+    "$out/center_ours.o" "$out/queue_ours.o" "$out/table_ours.o" -o "$out/center_ours"
 
 "$out/apple" > "$out/apple.txt"
 "$out/ours" > "$out/ours.txt"
