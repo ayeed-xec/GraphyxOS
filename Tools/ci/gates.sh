@@ -117,6 +117,9 @@ bash Tests/gates/bench-compare-test.sh
 step "bench-floor: a median ratio under its stored floor must fail"
 bash Tests/gates/bench-floor-test.sh
 
+step "bench-baseline: a commit that was never judged is not compared with"
+bash Tests/gates/bench-baseline-test.sh
+
 step "check-bti: a global arm64 function without a landing pad must fail"
 bash Tests/gates/check-bti-test.sh
 
@@ -136,6 +139,9 @@ Tests/boot/pci-host.sh
 
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
+
+step "boot tests: a line the kernel cut on the console is read as one line"
+Tests/boot/serial-text-test.sh
 
 step "boot loader: ExitBootServices retries without boot services"
 Tests/boot/exit-boot.sh

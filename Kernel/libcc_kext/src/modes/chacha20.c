@@ -12,6 +12,7 @@
  */
 
 #include "../cpu/cc_cpu.h"
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/cchacha.h>
 #include <corecrypto/ccmem.h>
 
@@ -529,7 +530,7 @@ void ccchacha20_setup_state(uint32_t state[CCCHACHA20_STATE_WORDS], const void *
 int ccchacha20_init(struct ccchacha20_ctx *ctx, size_t key_len, const void *key)
 {
     if (ctx == NULL || key == NULL || key_len != CCCHACHA20_KEY_SIZE) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     memset(ctx, 0, sizeof(*ctx));
     ccchacha20_setup_state(ctx->state, key, 0, NULL);
@@ -539,8 +540,11 @@ int ccchacha20_init(struct ccchacha20_ctx *ctx, size_t key_len, const void *key)
 
 int ccchacha20_set_nonce(struct ccchacha20_ctx *ctx, const void *nonce)
 {
-    if (ctx == NULL || nonce == NULL || (ctx->flags & CCCHACHA20_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL || nonce == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     ctx->state[13] = load32((const unsigned char *)nonce);
     ctx->state[14] = load32((const unsigned char *)nonce + 4);
@@ -552,8 +556,11 @@ int ccchacha20_set_nonce(struct ccchacha20_ctx *ctx, const void *nonce)
 
 int ccchacha20_set_counter(struct ccchacha20_ctx *ctx, uint32_t counter)
 {
-    if (ctx == NULL || (ctx->flags & CCCHACHA20_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     ctx->state[12] = counter;
     ctx->blocks = 0;
@@ -572,11 +579,14 @@ int ccchacha20_crypt(struct ccchacha20_ctx *ctx, size_t nbytes, const void *in, 
     unsigned char *dst = (unsigned char *)out;
     size_t left = nbytes;
 
-    if (ctx == NULL || (ctx->flags & CCCHACHA20_KEY_SET) == 0) {
-        return -1;
+    if (ctx == NULL) {
+        return CCERR_PARAMETER;
+    }
+    if ((ctx->flags & CCCHACHA20_KEY_SET) == 0) {
+        return CCERR_CALL_SEQUENCE;
     }
     if (nbytes != 0 && (in == NULL || out == NULL)) {
-        return -1;
+        return CCERR_PARAMETER;
     }
 
 #ifdef CCCHACHA_SIMD
@@ -616,7 +626,7 @@ int ccchacha20_crypt(struct ccchacha20_ctx *ctx, size_t nbytes, const void *in, 
 
             /* The counter word must not wrap: refuse block 2^32 and beyond. */
             if ((uint64_t)start + (uint64_t)ctx->blocks > 0xffffffffULL) {
-                return -1;
+                return CCERR_PARAMETER;
             }
             ccchacha20_block(ctx->state, ctx->keystream);
             ctx->state[12] = ctx->state[12] + 1;
@@ -647,7 +657,7 @@ int ccchacha20(const void *key, const void *nonce, uint32_t counter, size_t nbyt
     if (key == NULL || nonce == NULL || (nbytes != 0 && (in == NULL || out == NULL)) ||
         nbytes / CCCHACHA20_BLOCK_SIZE + (nbytes % CCCHACHA20_BLOCK_SIZE != 0) >
             0x100000000ULL - counter) {
-        return -1;
+        return CCERR_PARAMETER;
     }
     status = ccchacha20_init(&ctx, CCCHACHA20_KEY_SIZE, key);
     status |= ccchacha20_set_nonce(&ctx, nonce);

@@ -317,12 +317,13 @@ static void one_string(enum kind kind, const struct text *text)
             NSString *part = [string substringWithRange:NSMakeRange(from, size)];
 
             parts = parts && holds(part, characters + from, size);
+            /* No string begins or ends with the empty one. */
             parts = parts && [string hasPrefix:part] ==
-                                 (memcmp(characters, characters + from, size * 2) == 0);
+                                 (size > 0 && memcmp(characters, characters + from, size * 2) == 0);
         }
         parts = parts && holds([string substringFromIndex:from], characters + from, length - from);
         parts = parts && holds([string substringToIndex:from], characters, from);
-        parts = parts && [string hasSuffix:[string substringFromIndex:from]];
+        parts = parts && [string hasSuffix:[string substringFromIndex:from]] == (from < length);
     }
     CHECK(parts);
 
@@ -749,8 +750,8 @@ static void making(void)
     CHECK([[[[NSString alloc] initWithBytes:"a\0b" length:3
                                    encoding:NSUTF8StringEncoding] autorelease] length] == 3);
 
-    /* Documented: a byte order mark says how UTF-16 is stored. Assumed: that it is no character of
-       the string, and that text without one has the order of the machine. */
+    /* Documented: a byte order mark says how UTF-16 is stored. Measured (macOS
+       26.3): that it is no character of the string, and that text without one is big-endian. */
     CHECK([[[[NSString alloc] initWithBytes:"\xff\xfe\x2d\x4e"
                                      length:4
                                    encoding:NSUnicodeStringEncoding] autorelease]
@@ -759,9 +760,13 @@ static void making(void)
                                      length:4
                                    encoding:NSUnicodeStringEncoding] autorelease]
         isEqualToString:@"中"]);
-    CHECK([[[[NSString alloc] initWithBytes:"\x2d\x4e" length:2
+    CHECK([[[[NSString alloc] initWithBytes:"\x4e\x2d" length:2
                                    encoding:NSUnicodeStringEncoding] autorelease]
         isEqualToString:@"中"]);
+    /* Assumed: half a character is no text, and no bytes are the empty string. */
+    CHECK([[NSString alloc] initWithBytes:"a" length:1 encoding:NSUnicodeStringEncoding] == nil);
+    CHECK([[[[NSString alloc] initWithBytes:"" length:0
+                                   encoding:NSUnicodeStringEncoding] autorelease] length] == 0);
 
     /* Documented: the current locale formats the numbers, as it does in CFString. */
     CFLocaleRef const locale = CFLocaleCopyCurrent();
@@ -862,8 +867,10 @@ static void searching(void)
               .location == 0);
     CHECK([text rangeOfString:@"resume" options:NSAnchoredSearch].location == NSNotFound);
     CHECK([text containsString:@"RESUME"] && ![text containsString:@"none"]);
-    /* Assumed. CFStringHasPrefix says no in the published source. */
-    CHECK([text hasPrefix:@""] && [text hasSuffix:@""]);
+    /* Measured for the prefix (macOS 26.3), assumed for the suffix; CFStringHasSuffix says no too.
+     */
+    CHECK(![text hasPrefix:@""] && ![text hasSuffix:@""]);
+    CHECK(![@"" hasPrefix:@""] && ![@"" hasSuffix:@""]);
     CHECK([@"file10" compare:@"file9" options:NSNumericSearch] == NSOrderedDescending);
     CHECK([@"file10" compare:@"file9"] == NSOrderedAscending);
     CHECK([@"ABC" caseInsensitiveCompare:@"abc"] == NSOrderedSame);

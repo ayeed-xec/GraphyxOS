@@ -363,10 +363,19 @@ static char *read_text(const struct screen *screen)
     return text;
 }
 
+static void print_text(const struct screen *screen, const char *text)
+{
+    const size_t columns = screen->width / FONT_WIDTH;
+
+    for (size_t at = 0; at < strlen(text); at += columns)
+        fprintf(stderr, "| %.*s\n", (int)columns, text + at);
+}
+
 static int texts(char **wanted, int count)
 {
     struct screen screen = {0};
     char *text = NULL;
+    size_t nearest = SIZE_MAX;
     bool drawn = false;
 
     for (; seconds() < deadline && !drawn; rest(100)) {
@@ -374,11 +383,21 @@ static int texts(char **wanted, int count)
             const struct look first = {
                 .picture = 1, .width = screen.width, .height = screen.height};
 
-            drawn = differences(&screen, &first) == 0;
+            const size_t wrong = differences(&screen, &first);
+
+            nearest = wrong < nearest ? wrong : nearest;
+            drawn = wrong == 0;
         }
     }
-    if (!drawn)
+    if (!drawn) {
+        /* What is there instead tells a machine that stands still from a wrong picture. */
+        if (screen.rgb) {
+            fprintf(stderr, "look: at best %zu of %u x %u pixels were wrong; now there is\n",
+                    nearest, screen.width, screen.height);
+            print_text(&screen, read_text(&screen));
+        }
         fail("no program had its picture on the screen");
+    }
     for (; seconds() < deadline; rest(500)) {
         int found = 0;
 
@@ -397,12 +416,8 @@ static int texts(char **wanted, int count)
         if (!text || !strstr(text, wanted[i]))
             fprintf(stderr, "look: not on the screen: %s\n", wanted[i]);
     }
-    if (text) {
-        const size_t columns = screen.width / FONT_WIDTH;
-
-        for (size_t at = 0; at < strlen(text); at += columns)
-            fprintf(stderr, "| %.*s\n", (int)columns, text + at);
-    }
+    if (text)
+        print_text(&screen, text);
     return 1;
 }
 

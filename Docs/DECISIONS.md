@@ -3857,7 +3857,10 @@ re-exports it.
 
 `libSystem.B.dylib` is built from `Libraries/libSystem` (`init.c`,
 `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356, with the `System` umbrella.
+current version 1356. It is the umbrella that its members name, and names none itself
+(corrected 2026-12-31): Apple's `Libsystem.xcconfig` passes no `-umbrella`, and ld64 refuses to
+link anything directly with a library that has one. ld64.lld does not check, so this showed only
+when CoreFoundation was linked with ld64 (ADR-327).
 
 - **Decision.** `forge` reads `requiredlibs` and `optionallibs` itself (a Rust
   port of xcodescripts/linker_arguments.sh) and generates the
@@ -3912,7 +3915,7 @@ identity are `pending-probe` (libxpc has no published source; R8 of
 
 `libSystem.B.dylib` is built from the pinned `Libraries/libSystem`
 (`init.c`, `CompatibilityHacks.c`), install name `/usr/lib/libSystem.B.dylib`,
-current version 1356.0.0, compatibility version 1.0.0, umbrella `System`
+current version 1356.0.0, compatibility version 1.0.0
 (ADR-157).
 
 - **Decision.** `forge` reads the component's `requiredlibs` and `optionallibs`
@@ -6717,14 +6720,13 @@ every other (ADR-290).
 under another name. A Mac binary binds each symbol to one image, so the classes would
 be missing where programs look for them.
 
-### ADR-314 — Bridged CoreFoundation classes take Foundation's public superclass at startup
+### ADR-314 — The concrete string and number classes are CoreFoundation's, the public ones Foundation's
 
-**Accepted, changed 2026-12-29.** CoreFoundation keeps the definitions of the concrete
-`__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
-`NSValue` and the other public cluster roots. On a process linked to Foundation,
-`__NSCFString` inherits `NSMutableString`, `__NSCFConstantString` inherits
-`__NSCFString`, `NSTaggedPointerString` inherits `NSString`, `__NSCFNumber` inherits
-`NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
+**Accepted, changed 2026-12-29 and 2026-12-31.** CoreFoundation keeps the definitions of the
+concrete `__NSCF*` classes, and Foundation keeps the definitions of `NSString`, `NSNumber`,
+`NSValue` and the other public cluster roots. `__NSCFString` inherits `NSMutableString`,
+`__NSCFConstantString` inherits `__NSCFString`, `NSTaggedPointerString` inherits `NSString`,
+`__NSCFNumber` inherits `NSNumber` and `__NSCFBoolean` inherits `__NSCFNumber`, so
 `[cfString isKindOfClass:[NSString class]]`, `[cfMutable isKindOfClass:[NSMutableString
 class]]` and `[cfNumber isKindOfClass:[NSNumber class]]` are true as on macOS. The
 macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
@@ -6732,60 +6734,21 @@ macOS probe result `cluster kind=nsmutablestring class=__NSCFString`
 `__NSCFString` sits under `NSMutableString` and not `NSString`: a mutable string is an
 `__NSCFString`, and `NSMutableString`'s `appendString:` and `setString:` call
 `replaceCharactersInRange:withString:`, which `__NSCFString` implements
-(`Manifests/CoreFoundation/src/NSObject.m`). Because `NSMutableString` inherits
-`NSString`, every `__NSCFString` is also an `NSString`. There is one copy of every
-class; no living object changes class, and no objc4 structure is written by hand.
+(`Manifests/CoreFoundation/src/NSObject.m`). There is one copy of every class; no living
+object changes class, and no objc4 structure is written by hand.
 
-The classes are compiled with `NSObject` (libobjc, ADR-292) as superclass, never a
-weak Foundation class. In `__CFInitializeObjC`, before `_SetCFRuntimeObjcClass` maps the
-type IDs to classes and before any CF object exists, CoreFoundation looks up
-`NSString`, `NSMutableString` and `NSNumber` with `objc_lookUpClass()`. If they are
-present it calls `class_setSuperclass()` on `__NSCFString` (`NSMutableString`, or
-`NSString` if no `NSMutableString` is present) and `NSTaggedPointerString` (`NSString`)
-and on `__NSCFNumber` (`NSNumber`), the same public runtime call `__CFInitializeBlocks()`
-already uses to put `NSBlock` above libclosure's block classes
-(`Manifests/CoreFoundation/src/NSBlock.m`). `__NSCFConstantString` inherits
-`__NSCFString` and `__NSCFBoolean` inherits `__NSCFNumber`, so both follow. No class
-symbol from Foundation is referenced: the `isKindOfClass:` tests in the bridged classes
-use `objc_lookUpClass("NSString")` and `objc_lookUpClass("NSNumber")`, and
-`Manifests/CoreFoundation` has no upward dependency on Foundation.
+**The way they are joined is superseded by ADR-327.** Until 2026-12-31 the classes were compiled
+under `NSObject`, and `__CFInitializeObjC` looked Foundation's up by name and called
+`class_setSuperclass()`. That design was made for a process with CoreFoundation and no
+Foundation, which macOS does not have.
 
-With Foundation linked, dyld maps Foundation's classes before initializers run, so
-`__CFInitializeObjC` finds `NSMutableString`, `NSString` and `NSNumber` and attaches them
-before user code runs; the resulting hierarchy is macOS's. With CoreFoundation alone, all lookups return
-`Nil`, no class is changed, and `__NSCFString`, `__NSCFConstantString`,
-`NSTaggedPointerString`, `__NSCFNumber` and `__NSCFBoolean` exist as `NSObject`
-subclasses that implement their own lifecycle, equality, hash and description methods;
-CoreFoundation's type table points at those classes and CF objects work through the
-Objective-C runtime without Foundation. The earlier weak-superclass design failed
-here because objc4's `missingWeakSuperclass()` ignores a class whose weak superclass is
-nil and calls `addRemappedClass(cls, nil)` (`Libraries/objc4/runtime/objc-runtime-new.mm`:
-3028), so the class disappeared while CoreFoundation's type table still named it.
+The direct superclass of `__NSCFBoolean` (`NSNumber` or `__NSCFNumber`) is not measured; R84
+asks. `NSString` and `NSNumber` themselves keep `NSObject` (libobjc) as superclass.
 
-Foundation must be linked at launch. Loading Foundation with `dlopen` after a
-CoreFoundation-only process has started does not change the superclass: no existing
-class is rewritten later. `Tests/images/userland/foundation` (linked to Foundation) and
-`Tests/images/userland/foundation-cf` (linked to CoreFoundation only) prove both cases
-on x86_64 and arm64.
-
-The exact direct superclass of `__NSCFBoolean` (directly `NSNumber` or through
-`__NSCFNumber`) is not in the 26.3 results. F1a uses `__NSCFNumber`; the
-`foundation/classes` probe now records `class_getSuperclass()` for each bridged class
-and F1b corrects the chain if 26.5 differs. `NSString` and `NSNumber` themselves keep
-`NSObject` (libobjc) as superclass.
-
-*Alternatives considered.* Weak-import superclass declarations with no upward link
-(the first ADR-314 text): fails in a CoreFoundation-only process because objc4 disables
-classes with a missing weak superclass, and even when Foundation is linked the weak
-resolution happens at load time before any startup hook. Creating the classes with
-`objc_allocateClassPair()` at startup: needs hidden template classes or manually
-installed IMPs, adds classes to the image that macOS does not have, and still cannot
-change a class when Foundation is loaded later. Owning `NSString` and `NSNumber` in
-CoreFoundation: contradicts the class images measured on macOS (ADR-290). Registering
-the `__NSCF*` classes in Foundation: CoreFoundation must create CF strings before
-Foundation exists. Changing the superclass after startup once objects exist: races
-with other threads and changes living objects. A hard upward link without a lookup:
-dyld would fail to launch a CoreFoundation-only program.
+*Alternatives considered.* Owning `NSString` and `NSNumber` in CoreFoundation: contradicts the
+class images measured on macOS (ADR-290). Registering the `__NSCF*` classes in Foundation:
+CoreFoundation must create CF strings before Foundation's initializers. Superclasses that are
+weak imports: objc4 disables a class whose weak superclass is missing.
 
 ### ADR-315 — Constant objects follow clang's constant-object ABI
 
@@ -7054,59 +7017,58 @@ alone. *Assumed:* the wording of the line; `Tests/probes/foundation/f1a` asks.
 `errorByAddingUserInfo:`, `errorWithUserInfo:`, `NSUnderflowException` and `NSMakeRangeZero` are
 not in Apple's public documentation and are gone, as is `NSMutableCopying` on `NSNull`.
 
-### ADR-327 — Foundation loaded after the program has started
+### ADR-327 — CoreFoundation links Foundation upward
 
-**Proposed (2026-12-29), not built.** The owner reviews this first.
+**Accepted (2026-12-31).** It replaces the proposal of 2026-12-29 to set the superclasses again
+when Foundation is loaded later, and the start-up code of ADR-314.
 
-*The problem.* ADR-314 puts `NSMutableString`, `NSString` and `NSNumber` above
-CoreFoundation's classes in `__CFInitializeObjC`, and only if Foundation is in the process by
-then. A program that links CoreFoundation and gets Foundation later, with `dlopen` or
-through a plug-in, keeps strings that are not `NSString` objects: `-hasPrefix:` on one of
-them is an unknown selector.
+*Measured* on macOS 26.3 (25D125), arm64 (`Tests/probes/results/20261231-25D125-typed.txt`).
+CoreFoundation links `Foundation` upward and re-exports `libobjc`. In a C program that links
+CoreFoundation alone, Foundation is loaded before `main`, a string is `__NSCFString
+NSMutableString NSString NSObject`, a number is `__NSCFNumber NSNumber NSValue NSObject`, and they
+answer `hasPrefix:` and `stringValue`. A later `dlopen` of Foundation changes nothing. So the
+case that the proposal was for does not exist: there is no process with CoreFoundation and
+without Foundation.
 
-*What stays.* `NSString`, `NSMutableString`, `NSNumber` and `NSValue` are Foundation's, as
-the Mac results say. CoreFoundation does not name them.
+*Decision.*
 
-*Proposal.*
+1. The manifest of CoreFoundation has `upward = ["Foundation"]` and `reexports = ["objc4"]`.
+   ld64 links it against Foundation's `.tbd` file (ADR-133).
+2. `__NSCFString`, `NSTaggedPointerString`, `__NSCFNumber` and `__NSCFError` name their
+   superclasses in the source. dyld binds them before any code runs, and libobjc realizes the
+   superclass, in whichever library it is, before the class. The lookups by name and
+   `class_setSuperclass()` are gone, and the class data that libobjc reads is never written.
+3. The other upward and weak links that the Mac shows (`CoreServicesInternal`, `liboah`,
+   `libfakelink`, `SoftLinking`) are private libraries that GRAPHYX does not have. Nothing
+   needs them, so there are no empty libraries with their names.
 
-1. The part of `__CFInitializeObjC` that sets the superclasses becomes a function of its
-   own, declared in `ForFoundationOnly.h`. It takes the classes from its caller and may be
-   called again: a class that has its superclass is skipped.
-2. `__CFInitializeObjC` calls it as now, for a program that has Foundation from the start.
-3. Foundation has one initializer, which calls it with its own classes. dyld runs the
-   initializers of CoreFoundation first, as Foundation depends on it, and those of Foundation
-   before `dlopen` returns.
+*Order of the initializers.* dyld follows an upward link last, so CoreFoundation's run before
+Foundation's; and in a program that links CoreFoundation alone, the program's own run before
+Foundation's too. An object may be made, and sent a message, in any of them. Foundation had one
+initializer, which told libobjc the class of an index path in a pointer; it is in
+`+[NSIndexPath initialize]` now, which libobjc runs before the first such path can exist.
+Foundation must not get an initializer that its classes depend on.
 
-*Why threads that use CF strings meanwhile are safe.*
+*Tests.* `Tests/images/userland/foundation-cf` links CoreFoundation alone, without libobjc, and
+checks the classes and messages in an initializer of its own and again in `main`. It used to
+check that Foundation was absent and that the superclass was `NSObject`: that expectation was
+our design and not macOS, and the measurement shows that it was wrong.
 
-- `class_setSuperclass` holds libobjc's runtime lock for the change of the class and its
-  metaclass, realizes the new superclass before, and flushes the method caches after
-  (`setSuperclass` in `objc-runtime-new.mm`). A method lookup that misses the cache needs the
-  same lock, so it sees the class before the change or after it. A cached miss from before
-  is among what is flushed.
-- `isKindOfClass:` reads the superclass without a lock. It is one aligned word, and the new
-  superclass is complete and ends at `NSObject` too. The answer is that of before or of after.
-- No object changes. The public classes add no instance variables to `NSObject`, so the
-  size and layout of an instance stay the same; the initializer checks this with
-  `class_getInstanceSize` and leaves the classes alone if it is not so.
-- The concrete classes have methods of their own for everything they answer without
-  Foundation, retain and release among them. A superclass adds selectors and replaces none
-  that a CF object used before.
-- A thread can know Foundation's classes only from the one that loaded it, after `dlopen`
-  returned and so after the change.
-- Two threads that load Foundation at once: dyld runs an initializer once and has the other
-  wait.
+*Cost.* Every program with CoreFoundation now loads Foundation too. `Tests/images/collections-speed`
+starts a program that makes one string, and counts the instructions from `posix_spawn` until it has
+ended, in the kernel and in user space (there is no shared cache here; macOS has both libraries in
+it):
 
-*What has to be shown before it is accepted.* The word is written with an ordinary store in
-objc4, so the argument about `isKindOfClass:` rests on the processors and not on the
-language. `class_setSuperclass` is also deprecated. A test has to load Foundation while
-other threads send messages to strings, numbers and booleans, on arm64 with more than one
-processor, and the time of `dlopen` has to be measured.
+| | arm64 before | arm64 now | x86_64 before | x86_64 now |
+|---|---|---|---|---|
+| Instructions | 72,014,291 | 74,586,714 (+3.6 %) | 82,663,413 | 85,691,869 (+3.7 %) |
+| Libraries | 36 | 37 | 36 | 37 |
+| Memory of the process (footprint), bytes | 2,113,856 | 2,130,240 | 1,040,384 | 1,064,960 |
+| Resident memory, bytes | 6,209,536 | 6,291,456 | 3,272,704 | 3,354,624 |
 
-*Not proposed.* The classes in CoreFoundation: rejected, see above. New classes for objects made
-after the load: two kinds of string in a process, and the old ones would still not be
-`NSString`. An upward link from CoreFoundation: every CoreFoundation program would load
-Foundation.
+*Alternatives considered.* The proposal of 2026-12-29 (an initializer in Foundation that sets the
+superclasses): right only while CoreFoundation has no link to Foundation, changes classes that
+other threads use, and rests on a deprecated function.
 
 ### ADR-328 — NSRect is CGRect
 
@@ -7146,7 +7108,7 @@ Which library holds each method, as against each class, is not measured. R40 ask
 moves changes no program, since a message does not name a library.
 
 *Alternatives considered.* All methods in a Foundation category: the CF functions send
-twenty of them, and a program without Foundation would crash in `CFDictionaryGetCount`. The
+twenty of them, also before Foundation's initializers have run. The
 classes in Foundation: contradicts the measurement, and a binary built for macOS binds
 `_OBJC_CLASS_$_NSArray` to CoreFoundation.
 
@@ -7326,6 +7288,9 @@ Register-held keystream words are not addressable from C without forcing them to
 the stack, which is what the array-based code did (and cost 40% of the speed);
 both kernels state this in a comment, and the register contents are exactly the
 bytes the call has just written to `out`.
+
+*Corrected (2026-12-31).* That was not so on x86_64: the XOR of CTR and of GCM used SSE2 without
+asking the probe, in the kernel too. ADR-680 closes that and has the tests.
 
 ### ADR-337 — Differential testing: the portable code is the oracle
 
@@ -8060,14 +8025,13 @@ Foundation reads them. A longer path holds its indexes in the object.
 ### ADR-500 — A CFError is an NSError
 
 **Accepted (2026-12-30), second change of F1b.** `__NSCFError`, the measured name in
-CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's, so
-`__CFInitializeObjC` gives `__NSCFError` its superclass in the same place and by the same call
-as strings and numbers (ADR-314), and ADR-327 will reach it there too. It implements `domain`,
+CoreFoundation, is the class of the type `CFError`. `NSError` is Foundation's and
+the superclass, as with strings and numbers (ADR-327). It implements `domain`,
 `code`, `userInfo`, the localized texts, `isEqual:`, `hash` and `copyWithZone:` on `CFError`'s
 own functions; the rest comes from `NSError`.
 
-*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: CoreFoundation cannot name the
-class, and a program without Foundation has no `NSError`.
+*Alternatives considered.* Making an `NSError` in `CFErrorCreate`: `__NSCFError` is a measured name,
+and CoreFoundation's functions read the fields of a `CFError`.
 
 ### ADR-501 — The text of a collection is the old property list form
 
@@ -9630,3 +9594,256 @@ Secure Compression among the algorithms that are not published, but its files ar
 `comcryption` and `comcryptPriv` have the APSL notice. `comDebug.h` has none and is covered by
 `OSX/APPLE_LICENSE`. `CryptKitDER` and `HmacSha1Legacy` include headers that are gone and do
 not compile by themselves.
+
+### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security's certificate, policy, trust and key files call corecrypto by names that no public header
+declares. The argument order, the units and the meaning of NULL can be seen only in the published callers.
+The old list in the spec had eight missing names; it did not look at the key files closely.
+
+*Decision.*
+
+1. A name is added when a file of S1 to S3 or S7 calls it, in the shape that file calls it. The
+   [table in the spec](spec/Security.md#cryptography) lists all of them.
+2. The suite `libcc_kext_security` compiles the published files, unedited, against our headers. A corecrypto
+   name that we lack or an argument that does not fit fails it. For every file it also names what else, not
+   corecrypto, still stops it.
+3. What has no public specification is absent and listed: the compact form of the RFC 6637 wrap.
+
+*Consequences.* A new Security release that calls a new name fails the test, not the image build.
+
+*Alternatives considered.* All of corecrypto's DER interface at once, because the keychain (S9) uses more of
+it: names without a caller cannot be checked against one.
+
+*Riskiest assumption first.* That a caller shows enough of a function. Where it does not, the Mac decides
+(R150 to R153).
+
+### ADR-641 — ccder: strict DER, and NULL carries an error through a chain of calls
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The callers nest encoders and hand the result of one decoder to the next without a test in
+between. `SecSignatureVerificationSupport.c` checks once, at the end.
+
+*Decision.*
+
+1. A decoder that gets NULL returns NULL. Encoders write backwards from `der_end`; one that gets NULL for
+   `der_end`, or has no room, returns NULL.
+2. The rules are those of X.690 section 10: shortest length, no indefinite length, shortest tag number,
+   shortest INTEGER. A length is compared with the bytes left before a pointer moves. A negative INTEGER is
+   not a number for these callers and is refused.
+3. A length may have as many bytes as a `size_t`. `cck_der`, the kernel's codec, keeps its limit of four.
+   Both read tag and length with the same code.
+4. `ccder_tag` stays an unsigned long, as `der_vm.h` needs it: class and constructed bit on top, number below.
+
+*Consequences.* The published repair of old ECDSA signatures works as its authors meant it: the strict
+reader refuses such a signature and their own lenient one takes over.
+
+*Alternatives considered.* A lenient reader, for old certificates: leniency belongs where it is decided,
+in Security, not in the crypto library.
+
+*Riskiest assumption first.* That no caller depends on a lenient length. The suite runs the published repair
+function on both kinds of signature.
+
+### ADR-642 — EC private keys as SEC 1 has them, and the two wrong curve identifiers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` reads RFC 5915 keys in two steps: which curve, then the key. It also accepts
+`06 04 2B 84 00 22` and `… 23` for P-384 and P-521. These bytes are wrong (`81 04` became `84`); an old
+libDER wrote them, and the published file says so.
+
+*Decision.*
+
+1. `ccec_der_import_priv_keytype` gives the identifier inside the caller's buffer, or NULL when the key has
+   none, and the length of the private number. It checks the whole structure.
+2. `ccec_der_import_priv` takes a key only when all its parts agree: version 1, a private number of exactly
+   the length of the curve's order and in range, an identifier (if there is one) of this curve, and a public
+   point (if there is one) that belongs to the number. Without a public point it computes it. Nothing may
+   follow, inside or after the SEQUENCE.
+3. The two wrong identifiers are accepted for their curves, here only. Nothing writes them.
+4. Curves by explicit parameters are refused, always.
+
+*Consequences.* A P-256 key labelled as secp256k1 is refused, although the published caller falls back to the
+length when it does not know the identifier.
+
+*Alternatives considered.* Numbers with their leading zeros cut off, which old programs wrote: SEC 1 C.4
+fixes the length. R152 asks what macOS does.
+
+*Riskiest assumption first.* That the strict length refuses no key that people have.
+
+### ADR-643 — Key wrapping for OpenPGP follows RFC 6637, without the compact form
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecECKey.m` wraps a session key for a P-256 or P-521 key. SOS, which is not planned, uses the
+same functions with the flag for "compact keys". No public text describes what that flag does to the format.
+
+*Decision.*
+
+1. The format of RFC 6637 section 8 and the key derivation of section 7, with SHA-256 and AES-128 or with
+   SHA-512 and AES-256. The plain text is padded to the next multiple of eight.
+2. Any flag gives the size 0 and an error. `CCEC_RFC6637_COMPACT_KEYS` is not declared.
+3. Unwrapping checks the length, the point, the integrity value of RFC 3394, the padding and the checksum
+   and gives one error for all of them. Nothing is written before the last check.
+
+*Consequences.* A message made here can be read by other OpenPGP programs and the reverse.
+
+*Alternatives considered.* Padding to 40 bytes, which section 8 allows: it hides the length of the key but
+is not required, and a reader accepts both. R151 shows what macOS writes.
+
+*Riskiest assumption first.* The amount of padding on macOS.
+
+### ADR-644 — RSA padding as separate steps
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecKeyAdaptors.m` pads, calls the raw operation of whatever key it has, and removes the padding.
+The raw operation may belong to a smart card. Our RSA did both in one call.
+
+*Decision.*
+
+1. The nine functions work on one block. Signature blocks are bytes; encryption blocks are limbs, because the
+   published caller hands them straight to the raw operation.
+2. There is one implementation: the existing calls `ccrsa_sign_*`, `ccrsa_verify_*`, `ccrsa_encrypt_*` and
+   `ccrsa_decrypt_*` are built from the same steps.
+3. Verifying builds the block that must be there and compares all of it. No parser means no Bleichenbacher
+   forgery with a small exponent.
+4. Removing the padding of an encryption looks at every byte and branches once, on the answer.
+5. An encoder takes a digest of another length than the hash's own, because macOS signs one (R75,
+   `sign-digest-too-short`, `sign-pss-digest-too-short`). The one-step calls keep refusing it.
+
+*Consequences.* SHA-1, SHA-2, SHA-3 and MD5 all go through the same code; the condition of ADR-525 is met.
+
+*Alternatives considered.* Patches in `SecKeyAdaptors.m` to call the one-step functions: a smart card key
+has no one-step function.
+
+*Riskiest assumption first.* The PSS block when the modulus has 8 k + 1 bits: the caller's buffer is as long
+as the modulus, so the block starts with a zero byte there. Tested with such keys.
+
+### ADR-645 — A PKCS #1 v1.5 ciphertext that is wrong decrypts to a wrong message, not to an error
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* An error that only bad padding causes is the oracle of Bleichenbacher's attack. The published
+caller asks for `ccrsa_eme_pkcs1v15_decode_safe` with the private key, "to generate random dummy responses".
+
+*Decision.* The function does what draft-irtf-cfrg-rsa-guidance describes and OpenSSL 3.2 and later do: a
+message computed from the private exponent and the ciphertext replaces the wrong one, the same each time, with a
+length that is also computed. It takes the same time as a good one. `ccrsa_eme_pkcs1v15_decode`, for keys that
+are not in memory, gives one error for every fault.
+
+*Consequences.* Whoever decrypts with PKCS #1 v1.5 must check the message by other means. That is what the
+caller's comment asks for.
+
+*Alternatives considered.* A new random message each time: decrypting twice shows that it is not real.
+
+*Riskiest assumption first.* That macOS computes the same message. It need not; R150 asks.
+
+### ADR-646 — RSA up to 8192 bits outside the kernel, and no fixed buffers
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* `SecRSAKey.c` allows 8192 bits. `libcc_kext` had 4096 and gave every key the stack of the longest.
+The kernel verifies signatures of up to `RSA_MAX_KEY_BITSIZE`, 4096 bits, on a small stack. Nothing in this
+library may call `malloc`.
+
+*Decision.*
+
+1. Every buffer of the RSA and `cczp` code is as long as the key it is for. The longest key no longer costs
+   the others anything, also in the kernel.
+2. The limit depends on the build: 8192 bits, and 4096 with `KERNEL` defined.
+3. `libcc_kext_stack` measures the stack that every RSA operation uses, for each size, and fails above a
+   listed bound. The bound for 8192 bits is 64 KB; the smallest thread macOS makes has 512 KB.
+4. The arithmetic stays the same: Montgomery products with constant-time windows.
+
+*Consequences.* The caller's context for 8192 bits is about 9 KB and belongs to the caller, as before.
+
+*Alternatives considered.* (a) `malloc` for large keys in user space: a second path to test and wipe, and a
+new way to fail. (b) 8192 bits in the kernel: nothing there has such a key.
+
+*Riskiest assumption first.* That variable-length buffers are bounded: every length is checked against the
+limit before the buffer exists.
+
+### ADR-647 — Error numbers that people can see are those of macOS
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* Security puts corecrypto's error number into the text of its errors. The Mac run shows five:
+-7 for a parameter or a malformed signature or point, -69 for a wrong GCM tag, -23 for a message too long
+for the key, -27 for a decryption with wrong padding, -1 for two keys of different curves.
+
+*Decision.* The constants get these values. Callers compare with names, never with numbers. A number that
+was not seen stays ours.
+
+*Consequences.* `CCERR_PARAMETER` moves from -1 to -7; every unit is compiled again, nothing stores one.
+
+*Alternatives considered.* Keep ours: the text of an error would differ for no reason.
+
+*Riskiest assumption first.* That nothing compares with a bare -1. One caller does: CommonCrypto's
+`CCCryptorGCMFinal` took -1 alone for an error, so -7 for a tag length above 16 became success without a tag.
+Patch 0013 keeps the error; R154 asks what macOS does. The kernel's callers and Security's files of S1 to S3
+and S7 have no such comparison.
+
+*Bare -1 in our own units.* It now reads as `CCERR_KEY_MISMATCH`. GCM, ChaCha20 and ChaCha20-Poly1305, whose
+numbers CommonCrypto turns into its own, name them: `CCERR_PARAMETER`, `CCERR_CALL_SEQUENCE`, `CCERR_INTEGRITY`.
+A GCM call before its IV is therefore `kCCUnspecifiedError`, no longer `kCCParamError`. The other units keep
+-1 where callers only ask whether a call failed. `ckg.c` is one of them: its interface is ours, and
+CommonCrypto's caller is not built.
+
+### ADR-648 — RSA key pairs from 512 bits, and with an odd length
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* The data protection path of macOS makes keys of 512 and 2047 bits (R75, `random-key`), and
+`SecRSAKey.c` allows 512 to 8192. FIPS 186-5 starts at 2048 and has even lengths only.
+
+*Decision.* `ccrsa_generate_fips186_key` makes any length from 512 to the limit. For an odd one the first
+prime is one bit longer. All other rules of FIPS 186-5 A.1.3 hold for every length: the bounds of the primes,
+their distance, the number of candidates and the size of the exponents.
+
+*Consequences.* A short key is as weak as it is short. Policy belongs to the caller, as on macOS.
+
+*Alternatives considered.* Refuse what FIPS does not know: programs that make such keys work on macOS.
+
+*Riskiest assumption first.* None.
+
+### ADR-680 — The kernel's crypto library uses no vector registers
+
+**Accepted (2026-12-31).**
+
+*What xnu does.* On x86_64 a system call or a page fault leaves the program's xmm, ymm and zmm
+registers in the CPU; `osfmk/i386/fpu.c` saves them when it switches to another thread. Only an
+interrupt is different: `hndl_allintrs` sets CR0.TS, so the first vector instruction traps and
+`fpnoextflt()` saves the registers. Before `init_fpu()` a vector instruction faults. xnu itself is
+compiled with `-msoft-float`; where Apple's published kernel code uses vectors on purpose
+(`bsd/dev/i386/cpu_copy_in_cksum.s`), it saves the registers on its stack and restores them. On
+arm64 the entry of every exception saves q0 to q31, and the return restores them.
+
+*What was wrong.* `libcc_kext` saves nothing. Its vector code asks `cc_cpu_has()`, which says no to
+everything in a kernel build, so the digests of signed pages were always computed by the scalar
+code. Two helpers did not ask, because every x86_64 CPU has SSE2: the XOR of CTR mode and that of
+GCM. A program that sent a datagram through IPsec with AES-GCM came back from `sendto` with other
+values in ymm0 and ymm1, left there by the kernel's encryption.
+
+*Decision.*
+
+- In a kernel build `cc_cpu_has()` keeps saying no, on both architectures, and all vector code of
+  the library asks it, SSE2 included. The scalar code is right at interrupt level, with interrupts
+  off, before `init_fpu()` and across preemption, because there is nothing to save.
+- `Tests/host/libcc_kext_kernel_vectors` builds the library with the kernel's flags and runs 17
+  algorithms between two looks at the registers. Before the change AES-CTR and both directions of
+  AES-GCM changed four of them.
+- `Tests/images/userland/vectors.c` holds known values in all vector registers across faults on
+  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. The
+  x86_64 boot has a CPU with AVX2 and the SHA extensions. In a kernel built without the mask, a
+  fault on a signed page changed ymm0 to ymm2, and `getentropy` changed all sixteen.
+
+*Alternatives considered.* Saving and restoring around the vector code, as Apple's checksum does: it
+needs a check that the FPU is up and that the CR0.TS trap is allowed where the caller is, and a save
+area of up to 2 KiB for each call. The mask cannot simply go: the kernel hashes before its allocator
+is up, with CR0.TS set, and the trap allocates the save area. That is work on speed, with its own
+measurements, and it can lift the mask one algorithm at a time. Lifting it on arm64 alone is safe by
+the above, and is speed too.
