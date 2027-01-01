@@ -194,7 +194,19 @@ static void read(const struct path *p, struct input *in)
     struct box all, tight, rect;
     bool any = path_control_box(p, &all);
     if (path_tight_box(p, &tight)) {
-        REQUIRE(any && tight.x0 <= tight.x1 && tight.y0 <= tight.y1);
+        // Without a number in any end point the minimum is infinite and the maximum its negative.
+        bool number = false;
+        for (size_t i = 0, k = 0; i < p->element_count; i++) {
+            k += path_element_points[p->elements[i]];
+            if (p->elements[i] != PATH_CLOSE)
+                number = number || !isnan(p->points[k - 1].x) || !isnan(p->points[k - 1].y);
+        }
+        REQUIRE(any);
+        if (number)
+            REQUIRE(tight.x0 <= tight.x1 && tight.y0 <= tight.y1);
+        else
+            REQUIRE(tight.x0 == INFINITY && tight.y0 == INFINITY && tight.x1 == -INFINITY &&
+                    tight.y1 == -INFINITY);
         REQUIRE(all.x0 <= tight.x0 && all.y0 <= tight.y0);
         REQUIRE(all.x1 >= tight.x1 && all.y1 >= tight.y1);
     }

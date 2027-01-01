@@ -42,6 +42,7 @@ static void context_finalize(CFTypeRef cf)
     }
     path_destroy(&context->path);
     raster_destroy(context->raster);
+    thin_destroy(context->thin);
     if (context->ops != NULL)
         context->ops->destroy(context);
 }
@@ -673,9 +674,10 @@ static bool raster_fill(CGContextRef c, const struct path *path, const struct af
            path_flatten(path, &rows, tolerance(c->state), &sink);
 }
 
-// Sends the stroke of the current path, mapped by `to` after the matrix, to `sink`.
+// Sends the stroke of the current path, mapped by `to` after the matrix, to `sink`: its outline
+// (path_stroke) or its middle (path_stroke_center).
 static bool stroke_current(CGContextRef c, const struct affine *to, double width,
-                           const struct path_sink *sink)
+                           const struct path_sink *sink, bool center)
 {
     const struct state *state = c->state;
     struct stroke_style style = {
@@ -693,7 +695,7 @@ static bool stroke_current(CGContextRef c, const struct affine *to, double width
 
     if (!path_in_user_space(c, &path))
         return false;
-    sent = path_stroke(&path, &style, &m, tolerance(state), sink);
+    sent = (center ? path_stroke_center : path_stroke)(&path, &style, &m, tolerance(state), sink);
     path_destroy(&path);
     return sent;
 }
@@ -708,10 +710,18 @@ static void paint_fill(CGContextRef c, const struct path *path, const struct aff
 static void paint_stroke(CGContextRef c, double width)
 {
     struct affine rows = to_rows(c);
+    struct affine m = affine_concat(&c->state->ctm, &rows);
     struct path_sink sink = raster_sink(c->raster);
 
+    if (thin_applies(&m, width) && (c->thin != NULL || (c->thin = thin_create()) != NULL)) {
+        sink = thin_sink(c->thin);
+        if (thin_begin(c->thin, &m, width, clip_box(c->state->clip), context_antialiases(c)) &&
+            stroke_current(c, &rows, width, &sink, true))
+            c->ops->paint_thin(c, &c->state->stroke);
+        return;
+    }
     if (raster_begin(c->raster, clip_box(c->state->clip), context_antialiases(c)) &&
-        stroke_current(c, &rows, width, &sink))
+        stroke_current(c, &rows, width, &sink, false))
         c->ops->paint_raster(c, FILL_WINDING, &c->state->stroke);
 }
 
@@ -752,7 +762,7 @@ void CGContextReplacePathWithStrokedPath(CGContextRef c)
         return;
     path_init(&outline);
     sink = path_sink_to(&outline);
-    if (stroke_current(c, NULL, c->state->line_width, &sink)) {
+    if (stroke_current(c, NULL, c->state->line_width, &sink, false)) {
         struct path old = c->path;
 
         c->path = outline;
@@ -782,7 +792,7 @@ bool CGContextPathContainsPoint(CGContextRef c, CGPoint point, CGPathDrawingMode
         return inside;
     path_init(&outline);
     sink = path_sink_to(&outline);
-    if (stroke_current(c, NULL, c->state->line_width, &sink))
+    if (stroke_current(c, NULL, c->state->line_width, &sink, false))
         inside = path_winding(&outline, NULL, device) != 0;
     path_destroy(&outline);
     return inside;

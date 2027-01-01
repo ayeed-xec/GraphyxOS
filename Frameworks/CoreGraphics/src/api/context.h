@@ -10,6 +10,7 @@
 
 #include "../raster/clip.h"
 #include "../raster/raster.h"
+#include "../raster/thin.h"
 #include "objects.h"
 
 // A colour as a state holds it: the space and its values, so that setting one from numbers
@@ -46,6 +47,8 @@ struct state {
 struct context_ops {
     // The shape that was given to context->raster, in `paint`.
     void (*paint_raster)(CGContextRef context, enum fill_rule rule, const struct paint *paint);
+    // The stroke that was given to context->thin.
+    void (*paint_thin)(CGContextRef context, const struct paint *paint);
     // A rectangle of device rows and columns; `clear`: to transparent black instead.
     void (*paint_box)(CGContextRef context, struct box box, const struct paint *paint, bool clear);
     void (*clear_raster)(CGContextRef context);
@@ -61,6 +64,7 @@ struct CGContext {
     struct path path;    // the current path, in device space (claim 59)
     bool has_empty_path; // there is a path although it has no elements
     struct raster *raster;
+    struct thin *thin;       // NULL until there is a thin stroke
     struct pixel_box bounds; // the whole context
     bool allows_antialiasing;
 };

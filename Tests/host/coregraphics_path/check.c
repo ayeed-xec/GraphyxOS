@@ -439,6 +439,68 @@ static struct point bezier(const struct point *p, int degree, double t)
         r * r * r * p[0].y + 3 * r * r * t * p[1].y + 3 * r * t * t * p[2].y + t * t * t * p[3].y};
 }
 
+struct seen_line {
+    int moves, lines, closes;
+    struct point last;
+};
+
+static bool seen_move(void *context, struct point p)
+{
+    struct seen_line *s = context;
+    s->moves++;
+    s->last = p;
+    return true;
+}
+
+static bool seen_line(void *context, struct point p)
+{
+    struct seen_line *s = context;
+    s->lines++;
+    s->last = p;
+    return true;
+}
+
+static bool seen_close(void *context)
+{
+    struct seen_line *s = context;
+    s->closes++;
+    return true;
+}
+
+static void test_center(void)
+{
+    struct path p;
+    struct seen_line seen = {0};
+    struct path_sink sink = {
+        .context = &seen, .move = seen_move, .line = seen_line, .close = seen_close};
+    struct affine twice = {2, 0, 0, 2, 1, 0};
+    struct stroke_style style = {.width = 1, .miter_limit = 10};
+    double dash[] = {2, 1};
+    path_init(&p);
+    CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 7, 0));
+    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+    CHECK(seen.moves == 1 && seen.lines == 1 && seen.closes == 0 && seen.last.x == 15);
+    // Dashes of 2 with gaps of 1 on a line of 7: 0-2, 3-5 and 6-7.
+    seen = (struct seen_line){0};
+    style.dash = dash;
+    style.dash_count = 2;
+    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+    CHECK(seen.moves == 3 && seen.lines == 3 && seen.last.x == 15);
+    style.dash_count = 0;
+    path_reset(&p);
+    seen = (struct seen_line){0};
+    CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 4, 0) && path_line(&p, NULL, 4, 4) &&
+          path_close(&p));
+    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+    CHECK(seen.moves == 1 && seen.closes == 1);
+    // A point has no line.
+    path_reset(&p);
+    seen = (struct seen_line){0};
+    CHECK(path_move(&p, NULL, 3, 3) && path_line(&p, NULL, 3, 3));
+    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink) && seen.moves == 0);
+    path_destroy(&p);
+}
+
 static void test_boxes(void)
 {
     struct path p;
@@ -466,6 +528,14 @@ static void test_boxes(void)
           path_cubic(&p, NULL, 1.7e308, 1.7e308, -1.7e308, 0, 1, 1));
     // y = 3 * 1.7e308 (1-t)^2 t, and at t = 1/3 that is 4/9 of 1.7e308.
     CHECK(path_tight_box(&p, &box) && near(box.y1, 4.0 / 9.0 * 1.7e308, 1e295));
+
+    // A point that a matrix makes no number leaves the box of nothing, as it is for a path that
+    // has no elements left (coregraphics/path:dash, line-0-0).
+    path_reset(&p);
+    CHECK(path_move(&p, NULL, 1e10, 1e10) &&
+          path_copy(&p, &p, &(struct affine){1e308, 1e308, -1e308, -1e308, 0, 0}));
+    CHECK(path_tight_box(&p, &box) && box.x0 == INFINITY && box.y0 == INFINITY &&
+          box.x1 == -INFINITY && box.y1 == -INFINITY);
 
     // Random curves: samples lie inside, and close to each side.
     bool holds = true, touches = true;
@@ -2263,6 +2333,7 @@ int main(void)
     test_copy_append_equal();
     test_not_finite();
     test_boxes();
+    test_center();
     test_is_rect();
     test_flatten();
     test_winding_edges();

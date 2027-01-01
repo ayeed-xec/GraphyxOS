@@ -148,6 +148,11 @@ struct stroke_style {
 // a dot for round caps, a square on its corner for square caps, nothing for butt caps.
 bool path_stroke(const struct path *path, const struct stroke_style *style, const struct affine *m,
                  double tolerance, const struct path_sink *sink);
+// Sends the line that the pen of such a stroke follows: its dashes, or the path, as path_flatten
+// cuts them with `tolerance`. Width, caps and joins have no part in it, and a subpath of one point
+// sends nothing.
+bool path_stroke_center(const struct path *path, const struct stroke_style *style,
+                        const struct affine *m, double tolerance, const struct path_sink *sink);
 // Appends the dashes of `path`, mapped by `m` (may be NULL), to `to`. They are open subpaths, and
 // parts of curves are curves. On a closed subpath the first dash starts at its start and the last
 // one ends there. False without memory, and then some of them may have been added.

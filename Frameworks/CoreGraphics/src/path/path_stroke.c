@@ -507,3 +507,58 @@ bool path_stroke(const struct path *path, const struct stroke_style *style, cons
         free(s.right);
     return sent;
 }
+
+// ---- the line the pen follows ----
+
+struct follower {
+    const struct affine *m;
+    const struct path_sink *sink;
+    double tolerance;
+    bool closed, stepped;
+};
+
+static bool follow_begin(void *context, bool closed)
+{
+    struct follower *f = context;
+    f->closed = closed;
+    f->stepped = false;
+    return true;
+}
+
+static bool follow_piece(void *context, const struct curve *piece)
+{
+    struct follower *f = context;
+    struct curve c = *piece;
+    for (int i = 0; i <= c.degree; i++)
+        c.p[i] = point_map(f->m, c.p[i]);
+    if (!f->stepped && !f->sink->move(f->sink->context, c.p[0]))
+        return false;
+    f->stepped = true;
+    if (c.degree == 1)
+        return f->sink->line(f->sink->context, c.p[1]);
+    return curve_lines(&c, f->tolerance, f->sink->line, f->sink->context);
+}
+
+static bool follow_end(void *context)
+{
+    struct follower *f = context;
+    return !f->closed || !f->stepped || f->sink->close(f->sink->context);
+}
+
+static bool follow_dot(void *context, struct point p)
+{
+    (void)context;
+    (void)p;
+    return true;
+}
+
+bool path_stroke_center(const struct path *path, const struct stroke_style *style,
+                        const struct affine *m, double tolerance, const struct path_sink *sink)
+{
+    struct follower f = {.m = m, .sink = sink, .tolerance = tolerance};
+    struct dash_pattern pattern;
+    enum dash_kind kind =
+        dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase);
+    struct path_pen pen = {&f, follow_begin, follow_piece, follow_end, follow_dot};
+    return kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
+}

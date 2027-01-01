@@ -160,6 +160,22 @@ static void bitmap_paint_raster(CGContextRef context, enum fill_rule rule,
     bitmap_sweep(context, rule, paint);
 }
 
+static void bitmap_paint_thin(CGContextRef context, const struct paint *paint)
+{
+    struct painting painting;
+    bool drawn;
+
+    if (!bitmap_make_writable(context->kind))
+        return;
+    painting = painting_start(context, paint);
+    if (clip_is_box(painting.clip))
+        drawn = thin_sweep(context->thin, blend_span, &painting.blend);
+    else
+        drawn = thin_sweep(context->thin, paint_clipped, &painting);
+    if (!drawn)
+        REPORT_MISUSE("no memory to draw the stroke");
+}
+
 static void bitmap_clear_raster(CGContextRef context)
 {
     bitmap_sweep(context, FILL_WINDING, NULL);
@@ -209,6 +225,7 @@ static CFStringRef bitmap_describe(CGContextRef context)
 
 static const struct context_ops bitmap_ops = {
     .paint_raster = bitmap_paint_raster,
+    .paint_thin = bitmap_paint_thin,
     .paint_box = bitmap_paint_box,
     .clear_raster = bitmap_clear_raster,
     .destroy = bitmap_context_destroy,
