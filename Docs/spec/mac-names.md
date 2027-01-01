@@ -7,7 +7,7 @@ What macOS answers when software asks which system, kext or library it has befor
 says that GRAPHYX answers the same; this file holds the values and where each is from. The
 kernel build (`Kernel/make.sh`), the kext property lists (`Kernel/Extensions/*/Info.plist`),
 the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
-`Tools/ci/check-mac-names.sh` compares them with the two lists named below.
+`Tools/ci/check-kext-ids.sh` and the host suite `manifest_versions` hold them to it.
 
 ## Sources
 
@@ -41,20 +41,25 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
    `kernel/kexts:loaded`.
 10. `CFBundleVersion` and `OSBundleCompatibleVersion` of each of these kexts:
     `pending-probe`, `kernel/kexts:kext`.
-11. Current and compatibility versions of the dynamic libraries: `Tools/ci/mac-dylib-versions.txt`
-    has one line per library with the release it was measured on (O1, O2). The lines with `?`
-    are `pending-probe`, `libsystem/dylib-ids:link`.
+11. Current and compatibility versions of the dynamic libraries: the `current=` and
+    `compatibility=` fields of the results (O1, O2). A library without a `kind=id` line is
+    `pending-probe`, `libsystem/dylib-ids:link`.
 12. CoreFoundation and Foundation are `4302.0.0` on 26.3 and `5026.6.7` on 26.6.2; libc++ is
     `2000.67.0` and `2100.43.0` (O1, O2). Their values on 26.5: `pending-probe`,
     `libsystem/dylib-ids:link`.
 
+13. Telling GRAPHYX from macOS: the builder in the version string (`kern.version`,
+    `uname -v`) is `GRAPHYX` where macOS has `root` (claim 2). There is no other key: a program
+    looks for `; GRAPHYX:` in that string. `Tests/images/userland/kernel-version.c` holds it.
+
 ## State and formats
 
-`Tools/ci/mac-dylib-versions.txt` and `Tools/ci/mac-kext-ids.txt`; each explains its fields.
+`Tools/ci/mac-kext-ids.txt` explains its fields.
 
 ## Tests
 
-`Tools/ci/check-mac-names.sh` (with its planted defects in `Tests/gates/planted.sh`),
+`Tools/ci/check-kext-ids.sh` (with its planted defects in `Tests/gates/planted.sh`),
+`Tests/host/manifest_versions`,
 `Tests/images/userland/kernel-version.c` in `Tests/boot/smoke-userland.sh`, and the version
 patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatform.sh`.
 

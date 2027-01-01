@@ -1,0 +1,40 @@
+SPDX-License-Identifier: BSD-2-Clause
+Copyright (c) 2026 The GRAPHYX Authors
+
+GRAPHYX
+
+GRAPHYX is an independent open-source project. It is not affiliated with,
+sponsored by or endorsed by Apple Inc.
+
+Apple, Mac, macOS, Darwin and other names of Apple are trademarks of Apple
+Inc. GRAPHYX uses such names only to say what it is compatible with. Where a
+file, a bundle identifier, a path, a library name or a version number in this
+tree is the same as in macOS, it is so that software written for macOS can
+find the interface it looks for (Docs/DECISIONS.md, ADR-840). It does not
+mean that Apple made that code. Every component that GRAPHYX wrote says so
+in its own description and copyright line. GRAPHYX is not macOS, is not
+signed by Apple, and contains no Apple signing identity or key.
+
+Licences
+
+* Code written for GRAPHYX is under the BSD 2-Clause licence in LICENSE.
+  Each such file begins with "SPDX-License-Identifier: BSD-2-Clause" and
+  "Copyright (c) 2026 The GRAPHYX Authors".
+
+* Code from other projects keeps its own licence, copyright lines and
+  notices. The file VENDORS at the root lists every such tree: its
+  directory, where it comes from, the exact version, and its licence.
+  Most of it is open-source code published by Apple under the Apple Public
+  Source License 2.0 (for example Kernel/xnu and many directories under
+  Libraries/, Frameworks/, Commands/ and Services/); the LLVM and Swift
+  projects are under Apache-2.0 with their exceptions; smaller trees are
+  under BSD, MIT, Zlib, bzip2, Unicode and public-domain terms. The licence
+  text of a tree is in that tree (APPLE_LICENSE, LICENSE, COPYING or the
+  file headers).
+
+* A file in such a tree that GRAPHYX changes is never edited in place. The
+  change is a patch under Manifests/<component>/patches, under the BSD
+  2-Clause licence, and says why it exists.
+
+A directory that VENDORS does not list holds GRAPHYX's own code, unless the
+header of a file in it says otherwise.
