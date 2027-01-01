@@ -879,12 +879,30 @@ static double now(void)
     return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
+/* The middle of some times, and how far apart the least and the most of them are. */
+#define TIMES 5
+
+static int in_order(const void *a, const void *b)
+{
+    const double x = *(const double *)a, y = *(const double *)b;
+
+    return (x > y) - (x < y);
+}
+
+static void report(const char *what, double times[TIMES], const char *after)
+{
+    qsort(times, TIMES, sizeof(times[0]), in_order);
+    printf("%s %.1f ms (%.1f to %.1f)%s", what, times[TIMES / 2] * 1e3, times[0] * 1e3,
+           times[TIMES - 1] * 1e3, after);
+}
+
 static void speed(void)
 {
     const size_t size = 32u << 20;
     char *memory = malloc(size);
     char *other = malloc(size);
-    double t[7];
+    double copied[TIMES], wrote[TIMES], read_[TIMES], stored[TIMES], back[TIMES];
+    double t[4];
     char name[32];
     char *map;
     int fd;
@@ -892,16 +910,24 @@ static void speed(void)
     CHECK(memory != NULL && other != NULL);
     memset(memory, 1, size);
     memset(other, 1, size);
+    for (int i = 0; i < TIMES; i++) {
+        t[0] = now();
+        memcpy(other, memory, size);
+        t[1] = now();
+        fd = open("speed", O_CREAT | O_RDWR, 0644);
+        CHECK(write(fd, memory, size) == (ssize_t)size);
+        t[2] = now();
+        CHECK(pread(fd, other, size, 0) == (ssize_t)size);
+        t[3] = now();
+        CHECK(memcmp(memory, other, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
+        copied[i] = t[1] - t[0];
+        wrote[i] = t[2] - t[1];
+        read_[i] = t[3] - t[2];
+    }
+    report("tmpfs: 32 MiB, the middle of 5 (least to most): copy", copied, ",");
+    report(" write", wrote, ",");
+    report(" read", read_, "\n");
     t[0] = now();
-    memcpy(other, memory, size);
-    t[1] = now();
-    fd = open("speed", O_CREAT | O_RDWR, 0644);
-    CHECK(write(fd, memory, size) == (ssize_t)size);
-    t[2] = now();
-    CHECK(pread(fd, other, size, 0) == (ssize_t)size);
-    t[3] = now();
-    CHECK(memcmp(memory, other, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
-    t[4] = now();
     for (int i = 0; i < 2000; i++) {
         snprintf(name, sizeof(name), "s%d", i);
         close(open(name, O_CREAT | O_WRONLY, 0644));
@@ -910,32 +936,35 @@ static void speed(void)
         snprintf(name, sizeof(name), "s%d", i);
         unlink(name);
     }
-    t[5] = now();
-    printf("tmpfs: 32 MiB: copy %.1f ms, write %.1f ms, read %.1f ms\n", (t[1] - t[0]) * 1e3,
-           (t[2] - t[1]) * 1e3, (t[3] - t[2]) * 1e3);
+    t[1] = now();
     for (int i = 0; i < 2000; i++)
         close(open("/bin/hello", O_RDONLY));
-    t[6] = now();
-    printf("tmpfs: a file made and removed in %.1f us, one of the root opened in %.1f us\n",
-           (t[5] - t[4]) * 1e6 / 2000, (t[6] - t[5]) * 1e6 / 2000);
-    /* Through a map, then out of the page cache and back into it. */
-    fd = open("speed", O_CREAT | O_RDWR, 0644);
-    CHECK(ftruncate(fd, (off_t)size) == 0);
-    map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    CHECK(map != MAP_FAILED);
-    t[0] = now();
-    memcpy(map, memory, size);
-    t[1] = now();
-    CHECK(msync(map, size, MS_SYNC | MS_INVALIDATE) == 0);
     t[2] = now();
-    memset(other, 0, size);
-    t[3] = now();
-    memcpy(other, map, size);
-    t[4] = now();
-    CHECK(memcmp(memory, other, size) == 0);
-    CHECK(munmap(map, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
-    printf("tmpfs: 32 MiB through a map: write %.1f ms, to the store %.1f ms, back %.1f ms\n",
-           (t[1] - t[0]) * 1e3, (t[2] - t[1]) * 1e3, (t[4] - t[3]) * 1e3);
+    printf("tmpfs: a file made and removed in %.1f us, one of the root opened in %.1f us\n",
+           (t[1] - t[0]) * 1e6 / 2000, (t[2] - t[1]) * 1e6 / 2000);
+    /* Through a map, then out of the page cache and back into it. */
+    for (int i = 0; i < TIMES; i++) {
+        fd = open("speed", O_CREAT | O_RDWR, 0644);
+        CHECK(ftruncate(fd, (off_t)size) == 0);
+        map = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        CHECK(map != MAP_FAILED);
+        t[0] = now();
+        memcpy(map, memory, size);
+        t[1] = now();
+        CHECK(msync(map, size, MS_SYNC | MS_INVALIDATE) == 0);
+        t[2] = now();
+        memset(other, 0, size);
+        t[3] = now();
+        memcpy(other, map, size);
+        back[i] = now() - t[3];
+        wrote[i] = t[1] - t[0];
+        stored[i] = t[2] - t[1];
+        CHECK(memcmp(memory, other, size) == 0);
+        CHECK(munmap(map, size) == 0 && close(fd) == 0 && unlink("speed") == 0);
+    }
+    report("tmpfs: 32 MiB through a map: write", wrote, ",");
+    report(" to the store", stored, ",");
+    report(" back", back, "\n");
     free(memory);
     free(other);
 }
