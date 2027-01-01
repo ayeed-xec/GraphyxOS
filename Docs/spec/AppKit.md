@@ -196,7 +196,7 @@ and the constant colours. Conversions are C and host-tested against the publishe
 ### The text system
 
 TextKit 1 is built first, TextKit 2 second, both over one storage and one CoreText
-typesetting core (ADR-997, proposed):
+typesetting core (ADR-997):
 
 - `NSTextStorage` (an `NSMutableAttributedString`), `NSLayoutManager`, `NSTextContainer`,
   `NSTypesetter`, `NSGlyphGenerator` are TextKit 1. String drawing, cells, the field editor
@@ -235,7 +235,7 @@ typesetting core (ADR-997, proposed):
   public pop-up menu level, drawn and tracked by AppKit in `NSEventTrackingRunLoopMode`. So
   custom item views, delegates that fill a menu when it opens, and validation work without
   crossing a process.
-- **The bar is drawn by the menu bar program** (ADR-998, proposed). The active program
+- **The bar is drawn by the menu bar program** (ADR-998). The active program
   publishes the titles of its main menu's top items and is told when one is pressed, with
   the place under it; the program then opens that menu as its own window. See "System
   programs" for the protocol. Who owns the bar's windows on macOS is not measured; R374 (not
@@ -379,6 +379,9 @@ Each is a program of its own and a later phase. None is part of AppKit or of the
      surface for its item; the bar gives its place and forwards presses.
   The bar shows the titles of the program the window server says is active. A program that
   hangs keeps its titles on the bar and does not stop the bar.
+  What a program sends is not trusted: the number of titles, the length of each and the
+  rate of messages are bounded, the bar never waits for a program, and a program that breaks
+  the protocol loses its connection.
 - It tells the window server the height it takes, which becomes part of every program's
   `-[NSScreen visibleFrame]`. That message does not exist in the server's protocol yet (see
   "Needs from others").

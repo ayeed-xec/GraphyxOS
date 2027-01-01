@@ -10556,7 +10556,7 @@ uses it is decided when `UCKeyTranslate` is first needed by a program.
 
 ### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
 
-**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+**Accepted (2027-01-01, by the owner).** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
 editor and every older program use them, and `NSTextView` must answer a program that asks for its
 `layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
 same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
@@ -10567,12 +10567,15 @@ round by that count.
 
 ### ADR-998 — Menus belong to the program, the bar to the menu bar program
 
-**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+**Accepted (2027-01-01, by the owner).** `NSMenu` and its items live in the program, and every opened menu is a window of that
 program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
 The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
 top-level items over a Mach service carried by libxpc; the bar tells the program which title was
 pressed and where, and the program opens the menu there. A program that hangs leaves its titles
 standing and cannot stop the bar.
+What a program sends is not trusted: the bar bounds the number of titles, the length of each and
+the rate of messages, never waits for a program, and drops the connection of one that breaks the
+protocol, so no program can block the bar or another program's menus.
 
 *Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
 a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
