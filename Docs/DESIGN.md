@@ -166,7 +166,7 @@ graphyx/
 │   │                             libSystem-headers, libsystem_trace-headers,
 │   │                             libsystem_coreservices-headers, libmacho-headers,
 │   │                             libxpc-headers, libunwind-headers,
-│   │                             libcommonCrypto-headers)
+│   │                             libcommonCrypto-headers, libDER-headers)
 │   │                             (objc4-trampolines is a second library from objc4's tree)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
@@ -178,6 +178,7 @@ graphyx/
 │   ├── bzip2/                    Apple's bzip2-49, libbz2.1.0.dylib
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
+│   ├── libDER/                   Apple's DER reader of 2018 and our patches, libDER.a (ADR-521)
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)
 │   ├── libremovefile/            Apple's removefile, vendored

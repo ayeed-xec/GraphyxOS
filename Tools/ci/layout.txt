@@ -91,6 +91,8 @@ comp  Libraries/libxo
 comp  Libraries/zlib
 comp  Libraries/bzip2
 comp  Libraries/xz
+comp  Libraries/libDER
+comp  Libraries/libDER-headers
 comp  Libraries/libcorecrypto
 comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem
