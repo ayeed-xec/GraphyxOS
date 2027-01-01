@@ -5,8 +5,9 @@
  * Draws on the display, as process 1 (Tests/boot/smoke-display.sh). The word after
  * "display=" in the boot-args says what: "single" with the firmware's framebuffer,
  * "modes" with a device that changes modes and swaps buffers, "speed" for the time
- * of a frame, "panic" to end the machine with a picture on the screen,
- * "change" to end it while the mode changes.
+ * of a frame, "text" for more lines than the kernel's console shows at once,
+ * "panic" to end the machine with a picture on the screen, "change" to end it while the mode
+ * changes.
  *
  * A line "display: look ..." tells the host what the screen must show from then
  * until the line "display: next". Nothing comes back from the host, so a picture
@@ -697,8 +698,13 @@ static void panic_under_a_picture(int changing)
     CHECK(pipe(ready) == 0);
     if (fork() == 0) {
         service = MACH_PORT_NULL;
-        if (find_display() && first_picture(&picture))
-            (void)!write(ready[1], &byte, 1);
+        CHECK(find_display());
+        if (failures || !first_picture(&picture)) {
+            (void)finish("display");
+            fflush(stdout);
+            _exit(1);
+        }
+        (void)!write(ready[1], &byte, 1);
         count = changing ? list_modes(list, infos) : 0;
         /* Large ones, for all of the report. */
         for (int i = 0; count != 0; i++) {
@@ -709,11 +715,27 @@ static void panic_under_a_picture(int changing)
         for (;;)
             pause();
     }
+    /* Ours is closed, so a child that ends without a picture ends the wait too. */
+    close(ready[1]);
     CHECK(read(ready[0], &byte, 1) == 1);
-    if (changing) {
+    if (failures) {
+        /* The report of the panic takes the place of what the child said. */
+        sleep(PICTURE_SECONDS);
+    }
+    else if (changing) {
         /* The host has seen the picture. Any moment will do now. */
         usleep(500000 + mach_absolute_time() % 500000);
     }
+}
+
+/* More lines than the screen has, for the kernel's console to scroll. */
+static void text(void)
+{
+    for (int line = 1; line <= 200; line++)
+        printf("display: line %d of 200\n", line);
+    fflush(stdout);
+    for (;;)
+        pause();
 }
 
 static int open_console(void)
@@ -743,6 +765,9 @@ int main(void)
         }
         else if (strncmp(plan, "speed", 5) == 0) {
             speed();
+        }
+        else if (strncmp(plan, "text", 4) == 0) {
+            text();
         }
         else if (strncmp(plan, "panic", 5) == 0) {
             panic_under_a_picture(0);
