@@ -401,7 +401,7 @@ those two may move forward if the AppKit session asks.
 
 ## Phase 2: gradients and shadings
 
-One pull request: the 22 functions that `Docs/spec/CoreGraphics-exports.md` has for phase 2. What
+One pull request: the 23 functions that `Docs/spec/CoreGraphics-exports.md` has for phase 2. What
 is marked R319 is decided by the lines of `coregraphics/gradient` and by nothing else; each such
 point is one function or one constant, so an answer changes that and its test.
 
@@ -448,8 +448,11 @@ against the formula, every clip box against the whole. `coregraphics_blend`: the
 against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics_bench` its two
 scenes, and the boot program a small picture with its checksum.
 
-**Order.** The blend source, the places and the objects with their limits do not wait for R319 and
-can be written side by side. The ramp and the lists of `coregraphics_measured` come after its lines.
+**Order.** The blend source, the places and the objects do not wait for R319 and are written. The
+ramp, the drawing calls and the lists of `coregraphics_measured` come after its lines. Places for
+1024 by 1024 pixels take 0.8 ms along a line, 1.5 ms in rings, 9 ms between two circles apart and
+13 ms around a point. The last two go one pixel at a time and need a SIMD form; the Mac's times for
+them are not measured.
 
 ## What the other sessions can rely on
 

@@ -75,6 +75,36 @@ struct CGColor {
 // The one object of a space, not retained. NULL without memory.
 CGColorSpaceRef color_space_shared(enum color_name which);
 
+// ---- gradients ----
+
+// How far above white the colours of a gradient or a shading go: 1 for none, 0 for not known.
+// Not measured: what macOS gives for one that was made without it, and which values it takes.
+#define DEFAULT_HEADROOM 1.0f
+bool headroom_is_valid(float headroom);
+
+struct CGGradient {
+    CFRuntimeBase base;
+    CGColorSpaceRef space;
+    float headroom;
+    size_t count, parts; // colours, and the numbers of each: its components and the alpha
+    CGFloat values[];    // `count` places, in the order they were given, and then the colours
+};
+
+struct CGShading {
+    CFRuntimeBase base;
+    CGColorSpaceRef space;
+    CGFunctionRef function;
+    float headroom;
+    bool radial, before, after;
+    struct point start, end;
+    double start_radius, end_radius;
+};
+
+bool function_maps(CGFunctionRef function, size_t inputs, size_t outputs);
+// Of a function with one input. `in` is limited to the domain and `out` to the range; what the
+// program's code does not write is 0.
+void function_evaluate(CGFunctionRef function, CGFloat in, CGFloat *out);
+
 // ---- pixels ----
 
 // A pixel format in the words of a description: "<alpha> | <byte order> | <packing>".

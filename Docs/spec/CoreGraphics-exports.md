@@ -12,8 +12,8 @@ Where the list comes from: Apple's public documentation of Core Graphics (D1 of
 which printed the 862 names that a header of the 26.5 SDK declares and macOS 26.3 exports. All of
 them are below. `CGImageCreateWithEDRHeadroom` is documented and was not among them.
 
-863 names of macOS: 272 in phase 1, 22 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 78 in
-phase 6, 55 in phase 7, 145 in phase 8, 9 in phase 10, 221 in phase 11 and 35 not placed yet.
+863 names of macOS: 272 in phase 1, 23 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 78 in
+phase 6, 55 in phase 7, 145 in phase 8, 9 in phase 10, 221 in phase 11 and 34 not placed yet.
 Functions that the headers define inline (`CGPointMake`, `CGSizeMake`, `CGVectorMake`,
 `CGRectMake`) are not exports and are not listed.
 
@@ -35,7 +35,7 @@ show, 258 are below.
 
 ## Measured names that are not placed yet
 
-The probe found these 35 names, which a header of the SDK declares and the documentation that was
+The probe found these 34 names, which a header of the SDK declares and the documentation that was
 read for the list does not show. Each moves to its header's section, with its declaration, in the
 phase that implements it; the host suite compares those sections with our headers.
 
@@ -43,7 +43,7 @@ Functions: `CGColorSpaceCopyBaseColorSpace`, `CGContextSynchronizeAttributes`,
 `CGEXRToneMappingGammaGetDefaultOptions`, `CGRenderingBufferLockBytePtr`,
 `CGRenderingBufferProviderCreate`, `CGRenderingBufferProviderCreateWithCFData`,
 `CGRenderingBufferProviderGetSize`, `CGRenderingBufferProviderGetTypeID`,
-`CGRenderingBufferUnlockBytePtr`, `CGShadingGetContentHeadroom`.
+`CGRenderingBufferUnlockBytePtr`.
 
 Data: `kCGAdaptiveMaximumBitDepth`, `kCGColorSpaceDisplayP3_PQ_EOTF`, `kCGColorSpaceExtendedRange`,
 `kCGColorSpaceITUR_2020_HLG`, `kCGColorSpaceITUR_2020_PQ`, `kCGColorSpaceITUR_2020_PQ_EOTF`,
@@ -341,7 +341,7 @@ Functions: `CGGradientGetTypeID`, `CGGradientRetain`, `CGGradientRelease` (K),
 
 Functions: `CGShadingGetTypeID`, `CGShadingRetain`, `CGShadingRelease`, `CGShadingCreateAxial`,
 `CGShadingCreateRadial`, `CGShadingCreateAxialWithContentHeadroom`,
-`CGShadingCreateRadialWithContentHeadroom`.
+`CGShadingCreateRadialWithContentHeadroom`, `CGShadingGetContentHeadroom`.
 
 
 ### `CGFunction.h` — phase 2

@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "api/objects.h"
 #include "cf_standin.h"
 #include "check.h"
 
@@ -234,6 +235,141 @@ static void threads(void)
     CGPathRelease(circle);
 }
 
+struct ramp {
+    unsigned calls, released;
+    CGFloat last;
+};
+
+static void ramp_evaluate(void *info, const CGFloat *in, CGFloat *out)
+{
+    struct ramp *ramp = info;
+
+    ramp->calls++;
+    ramp->last = in[0];
+    out[0] = 2 * in[0];
+    out[1] = -in[0];
+    out[2] = NAN;
+}
+
+static void ramp_release(void *info)
+{
+    ((struct ramp *)info)->released++;
+}
+
+static void functions(void)
+{
+    static const CGFloat domain[2] = {0.25, 0.75}, range[8] = {0, 1, 0, 1, 0.5, 1, 0, 1};
+    const CGFunctionCallbacks calls = {0, ramp_evaluate, ramp_release};
+    const CGFunctionCallbacks newer = {1, ramp_evaluate, ramp_release}, empty = {0, NULL, NULL};
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB(), gray = CGColorSpaceCreateDeviceGray();
+    const CGPoint a = {0, 0}, b = {8, 8};
+    struct ramp ramp = {0, 0, 0};
+    CGFloat out[4] = {9, 9, 9, 9};
+    CGFunctionRef function;
+    CGShadingRef shading;
+    void *volatile none = NULL;
+
+    CHECK(CGFunctionCreate(&ramp, 1, domain, 4, range, none) == NULL);
+    CHECK(CGFunctionCreate(&ramp, 1, domain, 4, range, &newer) == NULL);
+    CHECK(CGFunctionCreate(&ramp, 1, domain, 4, range, &empty) == NULL);
+    CHECK(CGFunctionCreate(&ramp, 0, domain, 4, range, &calls) == NULL);
+    CHECK(CGFunctionCreate(&ramp, 1, domain, 0, range, &calls) == NULL);
+    CHECK(CGFunctionCreate(&ramp, 1, domain, SIZE_MAX / 2, NULL, &calls) == NULL);
+    CHECK(ramp.released == 0);
+
+    function = CGFunctionCreate(&ramp, 1, domain, 4, range, &calls);
+    CHECK(function != NULL && CFGetTypeID(function) == CGFunctionGetTypeID());
+    function_evaluate(function, 0.5, out);
+    CHECK(ramp.last == 0.5 && out[0] == 1 && out[1] == 0 && out[2] == 0.5 && out[3] == 0);
+    function_evaluate(function, 7, out);
+    CHECK(ramp.last == 0.75 && out[0] == 1);
+    function_evaluate(function, NAN, out);
+    CHECK(ramp.last == 0.25 && out[0] == 0.5 && ramp.calls == 3);
+
+    CHECK(CGShadingCreateAxial(none, a, b, function, true, true) == NULL);
+    CHECK(CGShadingCreateAxial(rgb, a, b, none, true, true) == NULL);
+    CHECK(CGShadingCreateAxial(gray, a, b, function, true, true) == NULL); // 4 numbers, not 2
+    CHECK(CGShadingCreateAxialWithContentHeadroom(NAN, rgb, a, b, function, 0, 0) == NULL);
+    CHECK(CGShadingCreateAxialWithContentHeadroom(0.5f, rgb, a, b, function, 0, 0) == NULL);
+    shading = CGShadingCreateRadialWithContentHeadroom(4, rgb, a, 1, b, 2, function, true, false);
+    CHECK(shading != NULL && CFGetTypeID(shading) == CGShadingGetTypeID() &&
+          CGShadingGetContentHeadroom(shading) == 4 && ramp.calls == 3);
+    CHECK(CGShadingRetain(shading) == shading && CFGetRetainCount(shading) == 2);
+    CGShadingRelease(shading);
+
+    // The shading keeps the function, and the function its information, until the last is gone.
+    CGFunctionRelease(function);
+    CHECK(ramp.released == 0);
+    CGShadingRelease(shading);
+    CHECK(ramp.released == 1);
+    CGFunctionRelease(none);
+    CGShadingRelease(none);
+    CHECK(CGFunctionRetain(none) == NULL && CGShadingRetain(none) == NULL);
+    CGColorSpaceRelease(rgb);
+    CGColorSpaceRelease(gray);
+}
+
+static void gradients(void)
+{
+    static const CGFloat parts[12] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0.5};
+    static const CGFloat places[3] = {0, 0.25, 1};
+    CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorRef red = CGColorCreateSRGB(1, 0, 0, 0.5), gray;
+    const void *items[2] = {red, NULL};
+    CFArrayRef array;
+    CGGradientRef gradient;
+    void *volatile none = NULL;
+
+    CHECK(CGGradientCreateWithColorComponents(none, parts, places, 3) == NULL);
+    CHECK(CGGradientCreateWithColorComponents(srgb, none, places, 3) == NULL);
+    CHECK(CGGradientCreateWithColorComponents(srgb, parts, places, 0) == NULL);
+    CHECK(CGGradientCreateWithColorComponents(srgb, parts, NULL, SIZE_MAX / 40) == NULL);
+    CHECK(CGGradientCreateWithContentHeadroom(-1, srgb, parts, places, 3) == NULL);
+    CHECK(CGGradientCreateWithColors(srgb, none, places) == NULL);
+
+    gradient = CGGradientCreateWithColorComponents(srgb, parts, places, 3);
+    CHECK(gradient != NULL && CFGetTypeID(gradient) == CGGradientGetTypeID());
+    CHECK(gradient->count == 3 && gradient->parts == 4 && gradient->space == srgb);
+    CHECK(memcmp(gradient->values, places, sizeof(places)) == 0 &&
+          memcmp(gradient->values + 3, parts, sizeof(parts)) == 0);
+    CHECK(CGGradientRetain(gradient) == gradient && CFGetRetainCount(gradient) == 2);
+    CGGradientRelease(gradient);
+    CGGradientRelease(gradient);
+
+    gradient = CGGradientCreateWithContentHeadroom(2, srgb, parts, NULL, 3);
+    CHECK(gradient->values[0] == 0 && gradient->values[1] == 0.5 && gradient->values[2] == 1 &&
+          CGGradientGetContentHeadroom(gradient) == 2);
+    CGGradientRelease(gradient);
+    gradient = CGGradientCreateWithColorComponents(srgb, parts, NULL, 1);
+    CHECK(gradient->values[0] == 0 && gradient->values[1] == 1);
+    CGGradientRelease(gradient);
+
+    // Colours of other spaces are converted; without a space all are.
+    gray = CGColorCreateGenericGrayGamma2_2(1, 0.25);
+    items[1] = gray;
+    array = CFArrayCreate(NULL, items, 2, &kCFTypeArrayCallBacks);
+    gradient = CGGradientCreateWithColors(srgb, array, NULL);
+    CHECK(gradient->parts == 4 && gradient->values[2] == 1 && gradient->values[3] == 0 &&
+          gradient->values[5] == 0.5 && gradient->values[6] > 0.999 &&
+          gradient->values[7] > 0.999 && gradient->values[9] == 0.25);
+    CGGradientRelease(gradient);
+    gradient = CGGradientCreateWithColors(NULL, array, NULL);
+    CHECK(gradient->parts == 4 && gradient->values[5] == 0.5);
+    CGGradientRelease(gradient);
+    CFRelease(array);
+
+    // What is not a colour is refused.
+    items[1] = srgb;
+    array = CFArrayCreate(NULL, items, 2, &kCFTypeArrayCallBacks);
+    CHECK(CGGradientCreateWithColors(srgb, array, NULL) == NULL);
+    CFRelease(array);
+    CHECK(CGGradientRetain(none) == NULL && CGGradientGetContentHeadroom(none) == 0);
+    CGGradientRelease(none);
+    CGColorRelease(gray);
+    CGColorRelease(red);
+    CGColorSpaceRelease(srgb);
+}
+
 int main(void)
 {
     threads(); // first, so that the threads race for the first use
@@ -243,6 +379,8 @@ int main(void)
     deep_states();
     lifetimes();
     caller_memory();
+    functions();
+    gradients();
     // Colour spaces and the constant colours live as long as the process.
     CHECK(cf_live_objects(CGContextGetTypeID()) == 0);
     CHECK(cf_live_objects(CGPathGetTypeID()) == 0);
@@ -250,5 +388,8 @@ int main(void)
           cf_live_objects(CGDataProviderGetTypeID()) == 0);
     CHECK(cf_live_objects(CGColorGetTypeID()) == 1); // kCGColorWhite
     CHECK(cf_live_objects(CFDataGetTypeID()) == 0);
+    CHECK(cf_live_objects(CGGradientGetTypeID()) == 0 &&
+          cf_live_objects(CGShadingGetTypeID()) == 0 &&
+          cf_live_objects(CGFunctionGetTypeID()) == 0);
     return finish("coregraphics_api");
 }

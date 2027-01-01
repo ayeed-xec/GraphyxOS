@@ -34,6 +34,9 @@ CG_EXTERN CGShadingRef _Nullable CGShadingCreateRadialWithContentHeadroom(
     CGFloat endRadius, CGFunctionRef function, bool extendStart, bool extendEnd)
     API_AVAILABLE(macos(26.0));
 
+CG_EXTERN float CGShadingGetContentHeadroom(CGShadingRef _Nullable shading)
+    API_AVAILABLE(macos(26.0));
+
 CF_ASSUME_NONNULL_END
 CF_IMPLICIT_BRIDGING_DISABLED
 
