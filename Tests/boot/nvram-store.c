@@ -75,6 +75,73 @@ static uint32_t kernel_bank(const uint8_t h[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER
     return current;
 }
 
+// One record as xnu writes it; returns the offset behind it. A name_size of
+// 0 takes the name with its zero byte.
+static uint32_t record(uint8_t *bank, uint32_t at, uint8_t state, const char *name,
+                       uint32_t name_size, uint32_t data_size)
+{
+    const uint32_t real = (uint32_t)strlen(name) + 1;
+    uint8_t *r = bank + at;
+
+    if (name_size == 0)
+        name_size = real;
+    memset(r, 0, 36);
+    r[0] = 0xaa;
+    r[1] = 0x55;
+    r[2] = state;
+    put32(r + 8, name_size);
+    put32(r + 12, data_size);
+    memset(r + 16, 0x7c, 16);
+    if ((uint64_t)at + 36 + name_size + data_size <= NVRAM_BANK_SIZE) {
+        memset(r + 36, 'n', name_size);
+        memcpy(r + 36, name, real < name_size ? real : name_size);
+        memset(r + 36 + name_size, 0xd0, data_size);
+        return at + 36 + name_size + data_size;
+    }
+    return NVRAM_BANK_SIZE;
+}
+
+// A store with four variables, one of them deleted; returns where they end.
+static uint32_t sound(uint8_t *bank)
+{
+    uint32_t at = NVRAM_STORE_HEADER;
+
+    memset(bank, 0xff, NVRAM_BANK_SIZE);
+    header(bank, 3, NVRAM_BANK_SIZE, 0, NVRAM_BANK_SIZE);
+    at = record(bank, at, 0x7f, "boot-args", 0, 40);
+    at = record(bank, at, 0x7c, "gone", 0, 300);
+    at = record(bank, at, 0x7f, "a", 0, 0);
+    return record(bank, at, 0x7f, "csr-active-config", 0, 4);
+}
+
+// xnu's unserializeVariables as far as it touches memory: the walk, the step
+// over a header it does not take, and the name of a variable in use read as
+// a C string. 1 when every such name ends inside its record.
+static int kernel_reads_safely(const uint8_t *image)
+{
+    uint32_t at = NVRAM_STORE_HEADER;
+
+    while (at + 36 < NVRAM_BANK_SIZE) {
+        const uint8_t *r = image + at;
+        const uint64_t name = le32(r + 8);
+        const uint64_t length = 36 + name + le32(r + 12);
+        uint32_t i = 0;
+
+        while (i < 36 && (r[i] == 0 || r[i] == 0xff))
+            i++;
+        if (i == 36)
+            break;
+        if (r[0] != 0xaa || r[1] != 0x55 || length > NVRAM_BANK_SIZE - at) {
+            at += 36;
+            continue;
+        }
+        if (r[2] == 0x7f && memchr(r + 36, 0, (size_t)name) == NULL)
+            return 0;
+        at += (uint32_t)length;
+    }
+    return 1;
+}
+
 static uint32_t seed = 0x2545f491u;
 
 static uint32_t next(void)
@@ -170,14 +237,14 @@ int main(void)
     check(store.fresh == 1, "a damaged signature is not a store");
 
     // The copy.
-    for (uint32_t i = 0; i < NVRAM_BANK_SIZE; i++)
-        bank[i] = (uint8_t)next();
+    const uint32_t end = sound(bank);
     header(bank, 3, NVRAM_BANK_SIZE, 0x2000, 0x3e000);
     store.fresh = 0;
     store.current_bank = 1;
     memset(image, 0, NVRAM_BANK_SIZE);
-    nvram_image(&store, bank, image);
-    check(memcmp(image, bank, NVRAM_BANK_SIZE) == 0, "a sound store is copied byte for byte");
+    check(nvram_image(&store, bank, image) == NVRAM_BANK_SIZE &&
+              memcmp(image, bank, NVRAM_BANK_SIZE) == 0,
+          "a sound store is copied byte for byte");
 
     static const struct {
         uint32_t size, system, common;
@@ -206,6 +273,92 @@ int main(void)
     header(bank, 3, NVRAM_BANK_SIZE, 0, NVRAM_STORE_HEADER);
     nvram_image(&store, bank, image);
     check(memcmp(image, bank, NVRAM_BANK_SIZE) == 0, "the smallest common size is left alone");
+
+    // The records. Whatever the flash holds, the kernel must be able to read
+    // its copy, and what was sound before the damage is kept.
+    uint32_t cut;
+
+    (void)sound(bank);
+    record(bank, end, 0x7f, "last", 0, NVRAM_BANK_SIZE - end - 36 - 5);
+    check(nvram_image(&store, bank, image) == NVRAM_BANK_SIZE &&
+              memcmp(image, bank, NVRAM_BANK_SIZE) == 0,
+          "a record that ends with the bank is kept");
+
+    static const struct {
+        uint8_t state;
+        uint32_t name_size, data_size;
+        int kept;
+        const char *what;
+    } records[] = {
+        {0x7f, 3, 8, 0, "a name without its zero byte"},
+        {0x7f, 0xffffffffu, 0, 0, "a name size of 2^32-1"},
+        {0x7f, 0, 0xffffffffu, 0, "a value size of 2^32-1"},
+        {0x7f, 0xfffffff0u, 0x40, 0, "sizes whose sum wraps 32 bits"},
+        {0x7f, 0, NVRAM_BANK_SIZE, 0, "a value one bank long"},
+        {0x7c, 3, 8, 1, "a deleted record, whose name is not read"},
+    };
+    for (uint32_t i = 0; i < sizeof(records) / sizeof(records[0]); i++) {
+        char what[96];
+        uint32_t after;
+
+        (void)sound(bank);
+        after =
+            record(bank, end, records[i].state, "name", records[i].name_size, records[i].data_size);
+        if (records[i].name_size == 3 && records[i].state == 0x7f)
+            memset(bank + after, 0x41, 64); // nothing ends the name behind it either
+        cut = nvram_image(&store, bank, image);
+        snprintf(what, sizeof(what), "%s: %s", records[i].what,
+                 records[i].kept ? "kept" : "the copy ends before it");
+        check(kernel_reads_safely(image) && memcmp(image, bank, end) == 0 &&
+                  (records[i].kept
+                       ? cut == NVRAM_BANK_SIZE
+                       : cut == end && image[end] == 0xff && image[NVRAM_BANK_SIZE - 1] == 0xff),
+              what);
+    }
+    (void)sound(bank);
+    const uint32_t filled = record(bank, end, 0x7f, "fill", 0, NVRAM_BANK_SIZE - 42 - end - 41);
+    memset(bank + NVRAM_BANK_SIZE - 36 - 6, 'x', 36 + 6);
+    bank[NVRAM_BANK_SIZE - 42] = 0xaa;
+    bank[NVRAM_BANK_SIZE - 41] = 0x55;
+    bank[NVRAM_BANK_SIZE - 40] = 0x7f;
+    put32(bank + NVRAM_BANK_SIZE - 34, 6);
+    put32(bank + NVRAM_BANK_SIZE - 30, 0);
+    cut = nvram_image(&store, bank, image);
+    check(filled == NVRAM_BANK_SIZE - 42 && cut == filled && kernel_reads_safely(image) &&
+              !kernel_reads_safely(bank),
+          "an unterminated name at the very end of the bank does not reach the kernel");
+    (void)sound(bank);
+    bank[end + 1000] = 0;
+    check(nvram_image(&store, bank, image) == end && image[end + 1000] == 0xff,
+          "a stray byte in the erased part is not handed on");
+    (void)sound(bank);
+    memset(bank + end, 0, NVRAM_BANK_SIZE - end);
+    check(nvram_image(&store, bank, image) == end, "a zeroed tail is not handed on");
+    memset(bank + NVRAM_STORE_HEADER, 0xff, NVRAM_BANK_SIZE - NVRAM_STORE_HEADER);
+    check(nvram_image(&store, bank, image) == NVRAM_BANK_SIZE, "an empty store is whole");
+
+    int safe = 1, prefix = 1;
+    for (uint32_t round = 0; round < 3000; round++) {
+        const uint32_t hits = 1 + next() % 6;
+
+        (void)sound(bank);
+        if (round % 3 == 0)
+            for (uint32_t i = end; i < NVRAM_BANK_SIZE; i++)
+                bank[i] = (uint8_t)next();
+        for (uint32_t i = 0; i < hits; i++) {
+            const uint32_t at = NVRAM_STORE_HEADER + next() % (round % 2 ? end + 64 : 600);
+            bank[at] = (uint8_t)next();
+        }
+        cut = nvram_image(&store, bank, image);
+        safe &= kernel_reads_safely(image);
+        prefix &=
+            cut >= NVRAM_STORE_HEADER &&
+            (cut == NVRAM_BANK_SIZE || cut <= end + 64 || round % 3 == 0) &&
+            memcmp(image + NVRAM_STORE_HEADER, bank + NVRAM_STORE_HEADER,
+                   (cut == NVRAM_BANK_SIZE ? NVRAM_BANK_SIZE : cut) - NVRAM_STORE_HEADER) == 0;
+    }
+    check(safe, "3000 damaged stores: the kernel reads every copy safely");
+    check(prefix, "3000 damaged stores: what is handed on is the flash up to the cut");
 
     // Any two headers: the choice is the kernel's, and the kernel takes the image.
     int agree = 1, taken = 1;

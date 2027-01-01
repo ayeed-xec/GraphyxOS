@@ -91,14 +91,62 @@ void nvram_choose(const uint8_t headers[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER],
     store->fresh = !found;
 }
 
-void nvram_image(const struct nvram_store *store, const uint8_t *bank, uint8_t *image)
+// One variable in a store, as xnu's v3_var_header lays it out: a start mark,
+// a state, attributes, the sizes of the name and of the value, a GUID and a
+// CRC, then the name and the value.
+#define RECORD_HEADER 36u
+#define RECORD_START 0x55aau
+#define RECORD_ADDED 0x7fu
+#define AT_RECORD_STATE 2u
+#define AT_NAME_SIZE 8u
+#define AT_DATA_SIZE 12u
+
+static int erased(const uint8_t *p, uint32_t length)
+{
+    for (uint32_t i = 0; i < length; i++)
+        if (p[i] != 0xff)
+            return 0;
+    return 1;
+}
+
+// Where the records the kernel can read safely end: NVRAM_BANK_SIZE when the
+// image is records and then erased flash to its end, else the offset of the
+// first thing that is neither. xnu reads the name of a record in use as a C
+// string and trusts the two sizes as far as the end of the bank.
+static uint32_t sound_end(const uint8_t *image)
+{
+    uint32_t at = NVRAM_STORE_HEADER;
+
+    while (NVRAM_BANK_SIZE - at > RECORD_HEADER) {
+        const uint8_t *record = image + at;
+        const uint64_t name = le32(record + AT_NAME_SIZE);
+        const uint64_t length = RECORD_HEADER + name + le32(record + AT_DATA_SIZE);
+
+        if ((uint32_t)(record[0] | record[1] << 8) != RECORD_START)
+            break;
+        if (length > NVRAM_BANK_SIZE - at)
+            return at;
+        if (record[AT_RECORD_STATE] == RECORD_ADDED &&
+            (name == 0 || record[RECORD_HEADER + name - 1] != 0))
+            return at;
+        at += (uint32_t)length;
+    }
+    return erased(image + at, NVRAM_BANK_SIZE - at) ? NVRAM_BANK_SIZE : at;
+}
+
+uint32_t nvram_image(const struct nvram_store *store, const uint8_t *bank, uint8_t *image)
 {
     if (!store->fresh) {
+        uint32_t end;
+
         for (uint32_t i = 0; i < NVRAM_BANK_SIZE; i++)
             image[i] = bank[i];
         if (!sizes_hold(image))
             put_sizes(image);
-        return;
+        end = sound_end(image);
+        for (uint32_t i = end; i < NVRAM_BANK_SIZE; i++)
+            image[i] = 0xff;
+        return end;
     }
     // An erased bank with a header.
     for (uint32_t i = 0; i < NVRAM_BANK_SIZE; i++)
@@ -110,4 +158,5 @@ void nvram_image(const struct nvram_store *store, const uint8_t *bank, uint8_t *
     image[AT_VERSION] = NVRAM_STORE_VERSION;
     image[15] = 0;
     put_sizes(image);
+    return NVRAM_BANK_SIZE;
 }

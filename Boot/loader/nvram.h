@@ -56,7 +56,15 @@ void nvram_choose(const uint8_t headers[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER],
  * xnu trusts the three sizes in the header. When they are not a store's of
  * this board the copy gets this board's, the variables stay as they are, and
  * the kernel writes the mended header at its next reclaim.
+ *
+ * xnu also trusts each variable's record: its sizes up to the end of the
+ * bank, and that the name of a variable in use ends in a zero byte. The copy
+ * keeps the records up to the first one that is not sound, or the first
+ * bytes that are neither a record nor erased flash, and is erased flash from
+ * there. The kernel then finds more in the flash than in its copy and moves
+ * the variables it was given to the other bank. Returns NVRAM_BANK_SIZE, or
+ * the offset the copy was cut at.
  */
-void nvram_image(const struct nvram_store *store, const uint8_t *bank, uint8_t *image);
+uint32_t nvram_image(const struct nvram_store *store, const uint8_t *bank, uint8_t *image);
 
 #endif
