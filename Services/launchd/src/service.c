@@ -606,6 +606,11 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
         if (value < 0 || (uint64_t)value > MAX_SECONDS) {
             log_message(log, LOG_NOTE, "ThrottleInterval: value out of range; default kept");
         }
+        else if ((uint64_t)value * 1000u < MIN_THROTTLE_MS) {
+            /* Each start is work of process 1: no job may have it more often than this. */
+            log_message(log, LOG_NOTE, "ThrottleInterval: less than 1 second; 1 second taken");
+            def->throttle_ms = MIN_THROTTLE_MS;
+        }
         else {
             def->throttle_ms = (uint64_t)value * 1000u;
         }

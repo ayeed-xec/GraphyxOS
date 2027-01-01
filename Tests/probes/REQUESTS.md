@@ -463,7 +463,7 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
 - State: open.
 
-### R105 and R106 launchd: whose rights open a daemon's streams, and `ExitTimeOut` 0
+### R105 to R107 launchd: whose rights open a daemon's streams; `ExitTimeOut` and `ThrottleInterval` 0
 - Needed by: launchd L4 (`xpcproxy`, ADR-416) and L5 (shutdown).
 - Spec: `Docs/spec/launchd.md`, the order of the proxy's steps; "Shutdown".
 - Probe: not in `Tests/probes/launchd-probe.sh` yet: both need root on the Mac (a daemon in the
@@ -475,6 +475,8 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
     path does; the same for `WorkingDirectory` in a directory closed to the user.
   - R106: `ExitTimeOut` 0 on a job that ignores SIGTERM: `launchd.plist(5)` says that 0 is
     infinity and can stall shutdown; whether shutdown of macOS 26.5 still waits without end.
+  - R107: `ThrottleInterval` 0 and 1 with `KeepAlive` on a program that ends at once: the
+    number of starts in 30 seconds. This one needs no root and goes into the script.
 - State: open.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the

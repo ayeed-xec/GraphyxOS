@@ -1827,6 +1827,38 @@ static void test_never_starts(void)
     close_world();
 }
 
+/* A job that ends at once starts once a second at most, whatever its throttle says. */
+static void test_ends_at_once(void)
+{
+    const char *const targets[] = {"gui/501", "system"};
+
+    for (size_t t = 0; t < 2; t++) {
+        struct service *svc;
+
+        open_world();
+        svc = load(t == 0 ? make(targets[t]) : &rt.system,
+                   LABEL("e") "<key>KeepAlive</key><true/>"
+                              "<key>ThrottleInterval</key><integer>0</integer>");
+        CHECK_INT(svc->def.throttle_ms, 1000);
+        CHECK_INT(fake_log_count_with(&f, "ThrottleInterval: less than 1 second"), 1);
+        for (int i = 0; i < 100; i++) {
+            turn();
+            if (svc->pid > 0) {
+                fake_exit_child(&f, svc->pid, 0);
+            }
+        }
+        CHECK_INT(f.spawn_calls, 1);
+        CHECK_INT(svc->state, STATE_THROTTLED);
+        f.now_ms += 999;
+        turn();
+        CHECK_INT(f.spawn_calls, 1);
+        f.now_ms += 1;
+        turn();
+        CHECK_INT(f.spawn_calls, 2);
+        close_world();
+    }
+}
+
 /* Its arguments are sent once more as the program. */
 static void test_too_large_to_start(void)
 {
@@ -2014,6 +2046,7 @@ void run_manage_tests(void)
     test_after_exit();
     test_log_lines();
     test_never_starts();
+    test_ends_at_once();
     test_too_large_to_start();
     test_reader_does_not_start();
     test_message_while_waiting();

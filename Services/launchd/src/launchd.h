@@ -32,6 +32,7 @@
 #define MAX_PLIST_FILES 512
 #define DEFAULT_PATH "/usr/bin:/bin:/usr/sbin:/sbin"
 #define DEFAULT_THROTTLE_MS 10000u
+#define MIN_THROTTLE_MS 1000u /* what ThrottleInterval 0 gets */
 #define XPC_SERVICE_START_BURST 5u
 #define BUNDLE_PATH_MAX 1024
 #define CLIENT_GROUPS_MAX 16
