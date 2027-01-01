@@ -55,6 +55,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
 "/System/Library/LaunchAgents" = "launchd-job:gen/agents"
 "/private/etc/passwd" = "launchd-job:gen/etc/passwd"

@@ -143,7 +143,10 @@ for arch in "$@"; do
 		'^kernel-version: Darwin 25\.5\.0$' \
 		'^kernel-version: 9 checks, 0 failed$' \
 		'^init: kernel-version exited with 0$' \
-		'^init: 0 of 25 programs failed$' \
+		'^system-version: Version 26\.5 \(Build 25F71\)$' \
+		'^system-version: 8 checks, 0 failed$' \
+		'^init: system-version exited with 0$' \
+		'^init: 0 of 26 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"
