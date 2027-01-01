@@ -10039,3 +10039,55 @@ arm64. Not verified: the GRAPHYX build (not built here) and x86_64 (no trampolin
 rejected because the callee may change arguments in place and by-reference structs need a
 shared buffer. Letting libffi do the call: rejected because the project has no libffi and
 the signature already knows every placement.
+
+### ADR-718 — Foundation: NSProxy is a root class with forwarding defaults, and NSProtocolChecker is abstract with a private concrete class
+
+**Accepted (January 2027).**
+
+- `NSProxy` (`Frameworks/Foundation/include/Foundation/NSProxy.h`,
+  `Frameworks/Foundation/src/NSProxy.m`) is a root class (`isa` only) implementing the
+  `NSObject` protocol. `+alloc`/`+allocWithZone:` come from the root allocator; `+class`
+  returns the class; `hash`, `isEqual:`, `description`, `debugDescription`, `isProxy`,
+  `isFault`, `self`, `class`, `superclass`, `isSubclassOfClass:` and `instancesRespondToSelector:`
+  are direct; `isKindOfClass:`, `isMemberOfClass:`, `conformsToProtocol:`,
+  `respondsToSelector:` and `isAncestorOfObject:` forward through
+  `methodSignatureForSelector:` and `forwardInvocation:` as the class documents.
+  `retain`/`release`/`autorelease`/`retainCount`/`dealloc`/`finalize`/`zone` and the
+  weak-reference methods use the runtime's root helpers. Class-side `+init`, `+dealloc` and
+  `+finalize` raise `NSInvalidArgumentException` with macOS's wording; class-side
+  `isKindOfClass:` and `isMemberOfClass:` answer NO, `+retainCount` is `ULONG_MAX`, and
+  `+performSelector:` variants check a NULL selector and send the message. `copy` and
+  `mutableCopy` return self. The forwarding defaults raise `NSInvalidArgumentException`
+  with the measured `*** -[NSProxy ...] called!` / `*** +[%s %s]: unrecognized selector ...`
+  texts.
+- `NSProtocolChecker` (`include/Foundation/NSProtocolChecker.h`,
+  `src/NSProtocolChecker.m`) is abstract: `+alloc`/`+allocWithZone:` on the base class
+  return the private `NSConcreteProtocolChecker`; its `-initWithTarget:protocol:` retains
+  the target and `-dealloc` releases it; the base `-initWithTarget:protocol:` (and any
+  other subclass's) raises the measured "cannot be sent to an abstract object ... Create a
+  concrete instance!" message. `+protocolCheckerWithTarget:protocol:` returns an
+  autoreleased concrete instance. A selector is allowed when the protocol requires it, or
+  lists it optional and the target responds; `respondsToSelector:` is target responds and
+  allowed; `methodSignatureForSelector:` builds the signature from the protocol's method
+  description types; `forwardingTargetForSelector:` returns the target when allowed;
+  `forwardInvocation:` invokes the target when allowed and otherwise
+  `doesNotRecognizeSelector:` raises `*** NSProtocolChecker: target protocol does not
+  recognize selector: %s`. A nil target answers with zeros; a nil protocol refuses every
+  selector; `protocol` and `target` return nil on the base class.
+- `NSForwarding.m` fix: when `forwardingTargetForSelector:` returns another object, the
+  forward handler now replaces the receiver register before returning the target's
+  implementation, so the trampoline calls the method on the target instead of the original
+  receiver (without it a checker's `giveSelf` returned the checker and a non-conforming
+  NSObject target looped in forwarding).
+- Deliberate differences: the private `methodDescriptionForSelector:` is not provided; on
+  a checker `isKindOfClass:` and `isMemberOfClass:` abort by signal on macOS (the suite
+  reports `value=crash` on both) while ours raises `NSInvalidArgumentException` with the
+  protocol's refusal text.
+
+*Consequences.* `Tests/host/foundation_signature` now runs 587 cases against Apple's
+Foundation in one process, 0 failed on macOS 26.3 arm64. Not verified: the GRAPHYX build
+(not built here) and x86_64.
+
+*Alternatives considered.* Making `NSProtocolChecker` concrete and having `+alloc` return
+self: rejected because the probe measured a subclass's `-initWithTarget:protocol:` raising
+the abstract-object message and the base returning `NSConcreteProtocolChecker`.

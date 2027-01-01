@@ -1314,8 +1314,8 @@ lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter
 `NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
 type underneath); the queue is a plain Foundation class, not a toll-free bridge.
 `NSMethodSignature` is in `Frameworks/Foundation/src/NSMethodSignature.m`, compared against
-Apple in `Tests/host/foundation_signature` (451 cases over signatures, invocation and
-forwarding, 0 failed on macOS 26.3 arm64).
+Apple in `Tests/host/foundation_signature` (587 cases over signatures, invocation,
+forwarding, `NSProxy` and `NSProtocolChecker`, 0 failed on macOS 26.3 arm64).
 Measured and matched (R66 and the follow-up probe): `signatureWithObjCTypes:` returns nil
 for NULL and ""; the same type string returns the same instance; offsets between types
 (`16`, `+0`) are skipped and are not part of the stored type, so `v@:` equals `v16@0:8`
@@ -1391,6 +1391,35 @@ land at the ABI offsets (`takeStructs:` with eight aggregates). Differences from
 `NSInvalidArgumentException` with the `(null selector)` message instead of crashing, and
 `getReturnValue:` before `invoke` on an indirect struct return gives zeros instead of
 crashing (the suite skips that case on macOS and checks the nil selector under `OURS`).
-Open in F2: `NSProxy` and `NSProtocolChecker`, key-value coding, key-value observing with
-shared observers, `NSUndoManager`.
+`NSProxy` is in `Frameworks/Foundation/src/NSProxy.m` and `NSProtocolChecker` in
+`Frameworks/Foundation/src/NSProtocolChecker.m`, compared against Apple in
+`Tests/host/foundation_signature` (587 cases with the proxy and checker cases, 0 failed on
+macOS 26.3 arm64). Measured and matched: `NSProxy` is a root class; `+alloc` allocates and
+`+class` returns the class; a missing instance message goes to `methodSignatureForSelector:`
+and then `forwardInvocation:` after `forwardingTargetForSelector:`, and the class's defaults
+raise `NSInvalidArgumentException` with the measured `*** -[NSProxy ...] called!` texts;
+class-side `+init`, `+dealloc` and `+finalize` raise their measured messages, class-side
+`isKindOfClass:` and `isMemberOfClass:` are NO, `isSubclassOfClass:` walks superclasses,
+`+retainCount` is `ULONG_MAX`, `+release`/`+autorelease`/`+retain`/`+copy` return self, and
+`+performSelector:` variants check a NULL selector first and send the message.
+`isKindOfClass:`, `isMemberOfClass:`, `conformsToProtocol:` and `respondsToSelector:` forward
+through the signature and invocation when the subclass leaves them to `NSProxy`. `copy` and
+`mutableCopy` return self. `NSProtocolChecker` is abstract: `+alloc` on the base returns the
+private `NSConcreteProtocolChecker`, whose `-initWithTarget:protocol:` retains the target
+(released in `-dealloc`); the base `-initWithTarget:protocol:` and a subclass's raise
+`NSInvalidArgumentException` "abstract object ... Create a concrete instance!";
+`+protocolCheckerWithTarget:protocol:` returns an autoreleased concrete instance. A required
+protocol selector is always allowed, an optional one only when the target responds;
+`respondsToSelector:` is target responds and allowed; `methodSignatureForSelector:` takes the
+types from the protocol's method descriptions; `forwardingTargetForSelector:` returns the
+target when allowed; a refused selector raises `*** NSProtocolChecker: target protocol does
+not recognize selector: %s` (with the selector's trailing colon); a nil target answers with
+zeros, a nil protocol refuses every selector, and the base `protocol`/`target` return nil.
+Differences from macOS 26.3 (deliberate): `methodDescriptionForSelector:` is private and not
+provided; on a checker `isKindOfClass:` and `isMemberOfClass:` abort by signal on macOS
+(the suite reports `value=crash` on both) while ours raises `NSInvalidArgumentException`
+with the protocol's refusal text. When `forwardingTargetForSelector:` returns another
+object, the forward handler now places that object in the receiver register, so the
+trampoline calls the method on the target, not on the original receiver.
+Open in F2: key-value coding, key-value observing with shared observers, `NSUndoManager`.
 

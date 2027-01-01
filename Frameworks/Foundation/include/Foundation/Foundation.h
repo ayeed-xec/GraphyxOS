@@ -29,6 +29,8 @@
 #include <Foundation/NSObjCRuntime.h>
 #include <Foundation/NSObject.h>
 #include <Foundation/NSOrderedSet.h>
+#include <Foundation/NSProtocolChecker.h>
+#include <Foundation/NSProxy.h>
 #include <Foundation/NSRange.h>
 #include <Foundation/NSSet.h>
 #include <Foundation/NSString.h>

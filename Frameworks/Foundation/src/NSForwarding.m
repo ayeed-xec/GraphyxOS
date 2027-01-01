@@ -103,8 +103,12 @@ void *_NSFoundationForwardC(void *frame, void *stackArgs)
 
     if (receiver != nil) {
         target = [receiver forwardingTargetForSelector:selector];
-        if (target != nil && target != receiver)
+        if (target != nil && target != receiver) {
+            /* The handler reloads the argument registers from the frame before jumping to the
+               IMP, so the target takes the message in place of the receiver. */
+            *(id *)registers = target;
             return (void *)class_getMethodImplementation(object_getClass(target), selector);
+        }
     }
 
     signature = receiver != nil ? [receiver methodSignatureForSelector:selector] : nil;

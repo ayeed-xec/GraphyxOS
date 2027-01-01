@@ -8,6 +8,7 @@
 #define OBJC_OLD_DISPATCH_PROTOTYPES 1
 #import <Foundation/Foundation.h>
 #include <complex.h>
+#include <fcntl.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <signal.h>
@@ -164,6 +165,11 @@ static void inv_emit(NSString *text)
 
     line = [line stringByReplacingOccurrencesOfString:@"OurNSInvocation"
                                            withString:@"NSInvocation"];
+    line = [line stringByReplacingOccurrencesOfString:@"OurNSConcreteProtocolChecker"
+                                           withString:@"NSConcreteProtocolChecker"];
+    line = [line stringByReplacingOccurrencesOfString:@"OurNSProtocolChecker"
+                                           withString:@"NSProtocolChecker"];
+    line = [line stringByReplacingOccurrencesOfString:@"OurNSProxy" withString:@"NSProxy"];
     line = [line stringByReplacingOccurrencesOfString:@"OurNSMethodSignature"
                                            withString:@"NSMethodSignature"];
     printf("%s\n", [line UTF8String]);
@@ -1562,6 +1568,987 @@ static void inv_ours_checks(void)
 }
 #endif
 
+/* ---- NSProxy and NSProtocolChecker: probe foundation/proxy and the follow-up probes ---- */
+
+typedef struct {
+    long a, b, c;
+} PxThreeLongs;
+
+@protocol PxBase
+- (int)baseInt;
+@end
+
+@protocol PxWork <PxBase>
+- (int)addOne:(int)value;
+- (id)giveSelf;
+- (id)giveOther;
+- (void)doNothing;
+- (PxThreeLongs)giveThreeLongs;
+- (void)raise;
++ (int)classWork;
+@optional
+- (int)optionalPresent;
+- (int)optionalAbsent;
+@end
+
+static NSMutableArray *px_events;
+static int px_alive;
+static id const px_nothing = nil;
+
+@interface PxWorker : NSObject <PxWork>
+- (int)outside;
+@end
+@implementation PxWorker
+- (instancetype)init
+{
+    self = [super init];
+    px_alive++;
+    return self;
+}
+- (void)dealloc
+{
+    px_alive--;
+}
+- (int)baseInt
+{
+    return 1;
+}
+- (int)addOne:(int)value
+{
+    return value + 1;
+}
+- (id)giveSelf
+{
+    return self;
+}
+- (id)giveOther
+{
+    return @"other";
+}
+- (void)doNothing
+{
+    [px_events addObject:@"nothing-done"];
+}
+- (PxThreeLongs)giveThreeLongs
+{
+    PxThreeLongs value = {1, 2, 3};
+    return value;
+}
+- (void)raise
+{
+    [NSException raise:@"Planned" format:@"by the worker"];
+}
++ (int)classWork
+{
+    return 1;
+}
+- (int)optionalPresent
+{
+    return 4;
+}
+- (int)outside
+{
+    return 5;
+}
+- (NSString *)description
+{
+    return @"the-worker";
+}
+@end
+
+static void px_note(NSString *text)
+{
+    [px_events addObject:text];
+}
+
+static NSString *px_events_taken(void)
+{
+    NSString *const text =
+        [px_events count] != 0 ? [px_events componentsJoinedByString:@" "] : @"none";
+    [px_events removeAllObjects];
+    return text;
+}
+
+/* The signature of a PxWorker method, built through the NSMethodSignature under test, so our
+   NSInvocation is paired with our NSMethodSignature in the OURS build. */
+static NSMethodSignature *px_signature(Class cls, SEL selector)
+{
+    Method const method = selector != NULL ? class_getInstanceMethod(cls, selector) : NULL;
+
+    return method != NULL
+               ? [NSMethodSignature signatureWithObjCTypes:method_getTypeEncoding(method)]
+               : nil;
+}
+
+static NSString *px_shown(id object)
+{
+    return [NSString stringWithFormat:@"%s:%@", inv_kind(object), object];
+}
+
+static NSString *px_yes_no(BOOL value)
+{
+    return value ? @"yes" : @"no";
+}
+
+@interface PxRelay : NSProxy
+@property(strong) id inner;
++ (instancetype)relayTo:(id)inner;
+@end
+@implementation PxRelay
++ (instancetype)relayTo:(id)inner
+{
+    PxRelay *const relay = [self alloc];
+
+    relay.inner = inner;
+    return relay;
+}
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
+{
+    [px_events addObject:[NSString stringWithFormat:@"signature:%s", sel_getName(selector)]];
+    return px_signature([PxWorker class], selector);
+}
+- (void)forwardInvocation:(NSInvocation *)invocation
+{
+    [px_events
+        addObject:[NSString stringWithFormat:@"forward:%s", sel_getName([invocation selector])]];
+    [invocation invokeWithTarget:self.inner];
+}
+@end
+
+@interface PxBare : NSProxy
+@end
+@implementation PxBare
+@end
+
+@interface PxHalfBare : NSProxy
+@end
+@implementation PxHalfBare
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
+{
+    (void)selector;
+    return [NSMethodSignature signatureWithObjCTypes:"v@:"];
+}
+@end
+
+@interface PxNoSignature : NSProxy
+@end
+@implementation PxNoSignature
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)selector
+{
+    (void)selector;
+    return nil;
+}
+@end
+
+@interface PxSubChecker : NSProtocolChecker
+@end
+@implementation PxSubChecker
+@end
+
+@interface PxRedirect : NSProxy
+@end
+@implementation PxRedirect
+- (id)forwardingTargetForSelector:(SEL)selector
+{
+    [px_events addObject:[NSString stringWithFormat:@"target:%s", sel_getName(selector)]];
+    return [PxWorker new];
+}
+@end
+
+static void px_relay(const char *name, NSString * (^body)(id relay))
+{
+    inv_attempt("proxy-relay", name, ^NSString * {
+      id const proxy = [PxRelay relayTo:[PxWorker new]];
+      NSString *result;
+      [px_events removeAllObjects];
+      result = body(proxy);
+      return [NSString stringWithFormat:@"result=%@ events=%@", result, px_events_taken()];
+    });
+}
+
+static void px_bare(const char *name, NSString * (^body)(void))
+{
+    inv_attempt("proxy-bare", name, body);
+}
+
+static void px_class(const char *name, NSString * (^body)(void))
+{
+    inv_attempt("proxy-class", name, body);
+}
+
+static void px_checker(const char *name, NSString * (^body)(id checker, PxWorker *worker))
+{
+    inv_attempt("proxy-checker", name, ^NSString * {
+      PxWorker *const worker = [PxWorker new];
+      return body([NSProtocolChecker protocolCheckerWithTarget:worker protocol:@protocol(PxWork)],
+                  worker);
+    });
+}
+
+/* macOS aborts by signal on the checker's isKindOfClass: and isMemberOfClass: (its log names
+   __NSMessageBuilder); ours raises the protocol's exception. Both report value=crash. */
+#ifdef OURS
+static void px_checker_crash(const char *name, NSString * (^body)(id __unsafe_unretained checker))
+{
+    @autoreleasepool {
+        PxWorker *const worker = [PxWorker new];
+        id const proxy = [NSProtocolChecker protocolCheckerWithTarget:worker
+                                                             protocol:@protocol(PxWork)];
+        NSString *const expected = [NSString
+            stringWithFormat:
+                @"*** NSProtocolChecker: target protocol does not recognize selector: %s:", name];
+
+        @try {
+            (void)body(proxy);
+            inv_emit([NSString stringWithFormat:@"proxy-checker case=%s value=no-exception", name]);
+        }
+        @catch (NSException *exception) {
+            if ([[exception name] isEqualToString:NSInvalidArgumentException] &&
+                [[exception reason] isEqualToString:expected])
+                inv_emit([NSString stringWithFormat:@"proxy-checker case=%s value=crash", name]);
+            else
+                inv_emit([NSString stringWithFormat:@"proxy-checker case=%s ours=%@ reason=%@",
+                                                    name, [exception name], [exception reason]]);
+        }
+    }
+}
+#else
+static void px_checker_crash(const char *name, NSString * (^body)(id __unsafe_unretained checker))
+{
+    int status = 0;
+    pid_t pid;
+
+    fflush(NULL);
+    pid = fork();
+    if (pid == 0) {
+        int const devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, 2);
+            close(devnull);
+        }
+        @autoreleasepool {
+            PxWorker *const worker = [PxWorker new];
+            id const proxy = [NSProtocolChecker protocolCheckerWithTarget:worker
+                                                                 protocol:@protocol(PxWork)];
+            (void)body(proxy);
+            inv_emit([NSString stringWithFormat:@"proxy-checker case=%s value=returned", name]);
+        }
+        fflush(NULL);
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    if (WIFSIGNALED(status))
+        inv_emit([NSString stringWithFormat:@"proxy-checker case=%s value=crash", name]);
+    else if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        inv_emit([NSString
+            stringWithFormat:@"proxy-checker case=%s value=exit=%d", name, WEXITSTATUS(status)]);
+}
+#endif
+
+static void inv_proxy_relay(void)
+{
+    px_relay("addOne", ^(id proxy) {
+      return [NSString stringWithFormat:@"%d", [proxy addOne:4]];
+    });
+    px_relay("three-longs", ^(id proxy) {
+      return [NSString stringWithFormat:@"%ld", [proxy giveThreeLongs].c];
+    });
+    px_relay("giveSelf", ^(id proxy) {
+      return px_yes_no([proxy giveSelf] == proxy);
+    });
+    px_relay("raise", ^(id proxy) {
+      @try {
+          [proxy raise];
+      }
+      @catch (NSException *exception) {
+          return [exception name];
+      }
+      return @"no";
+    });
+    px_relay("class", ^(id proxy) {
+      return NSStringFromClass([proxy class]);
+    });
+    px_relay("superclass", ^(id proxy) {
+      return NSStringFromClass([proxy superclass]);
+    });
+    px_relay("self", ^(id proxy) {
+      return px_yes_no([proxy self] == proxy);
+    });
+    px_relay("isProxy", ^(id proxy) {
+      return px_yes_no([proxy isProxy]);
+    });
+    px_relay("hash", ^(id proxy) {
+      return px_yes_no([proxy hash] == (NSUInteger)(__bridge void *)proxy);
+    });
+    px_relay("isEqual-self", ^(id proxy) {
+      return px_yes_no([proxy isEqual:proxy]);
+    });
+    px_relay("isEqual-inner", ^(id proxy) {
+      return px_yes_no([proxy isEqual:[(PxRelay *)proxy inner]]);
+    });
+    px_relay("isKindOfClass", ^(id proxy) {
+      return
+          [NSString stringWithFormat:@"worker=%d proxy=%d", [proxy isKindOfClass:[PxWorker class]],
+                                     [proxy isKindOfClass:[NSProxy class]]];
+    });
+    px_relay("isMemberOfClass", ^(id proxy) {
+      return [NSString stringWithFormat:@"worker=%d relay=%d",
+                                        [proxy isMemberOfClass:[PxWorker class]],
+                                        [proxy isMemberOfClass:[PxRelay class]]];
+    });
+    px_relay("conformsToProtocol", ^(id proxy) {
+      return [NSString stringWithFormat:@"work=%d nsobject=%d",
+                                        [proxy conformsToProtocol:@protocol(PxWork)],
+                                        [proxy conformsToProtocol:@protocol(NSObject)]];
+    });
+    px_relay("respondsToSelector", ^(id proxy) {
+      return [NSString stringWithFormat:@"addOne=%d hash=%d missing=%d",
+                                        [proxy respondsToSelector:@selector(addOne:)],
+                                        [proxy respondsToSelector:@selector(hash)],
+                                        [proxy respondsToSelector:NSSelectorFromString(@"zz")]];
+    });
+    px_relay("performSelector", ^(id proxy) {
+      return [((id(*)(id, SEL, SEL))objc_msgSend)(proxy, @selector(performSelector:),
+                                                  @selector(giveOther)) description];
+    });
+    px_relay("performSelector-own", ^(id proxy) {
+      return px_yes_no(((id(*)(id, SEL, SEL))objc_msgSend)(proxy, @selector(performSelector:),
+                                                           @selector(self)) == proxy);
+    });
+    px_relay("performSelector-one", ^(id proxy) {
+      return px_yes_no(((BOOL(*)(id, SEL, SEL, id))objc_msgSend)(
+          proxy, @selector(performSelector:withObject:), @selector(isEqual:), proxy));
+    });
+    px_relay("description", ^(id proxy) {
+      return [proxy description];
+    });
+    px_relay("debugDescription", ^(id proxy) {
+      return [proxy debugDescription];
+    });
+    px_relay("format", ^(id proxy) {
+      return [NSString stringWithFormat:@"%@", proxy];
+    });
+    px_relay("valueForKey", ^(id proxy) {
+      return [[proxy valueForKey:@"outside"] description];
+    });
+    px_relay("copy", ^(id proxy) {
+      return px_shown([proxy copy]);
+    });
+    px_relay("missing", ^(id proxy) {
+      ((void (*)(id, SEL))objc_msgSend)(proxy, NSSelectorFromString(@"zz"));
+      return @"done";
+    });
+    px_relay("init", ^(id proxy) {
+      return px_yes_no(((id(*)(id, SEL))objc_msgSend)(proxy, @selector(init)) == proxy);
+    });
+    px_relay("in-array", ^(id proxy) {
+      NSArray *const array = @[ proxy ];
+      return [NSString stringWithFormat:@"index=%d", [array indexOfObject:proxy] == 0];
+    });
+    px_relay("in-set", ^(id proxy) {
+      NSSet *const set = [NSSet setWithObject:proxy];
+      return px_yes_no([set containsObject:proxy]);
+    });
+    px_relay("weak", ^(id proxy) {
+      __weak id weak = proxy;
+      BOOL const formed = weak != nil;
+      __weak id cleared;
+      @autoreleasepool {
+          id const other = [PxRelay relayTo:@"x"];
+          cleared = other;
+      }
+      return [NSString stringWithFormat:@"formed=%d cleared=%d", formed, cleared == nil];
+    });
+    px_relay("isKindOfClass-function", ^(id proxy) {
+      return [NSString stringWithFormat:@"class=%s", object_getClassName(proxy)];
+    });
+}
+
+static void inv_proxy_bare(void)
+{
+    px_bare("unknown-message", ^NSString * {
+      return [NSString stringWithFormat:@"%d", [(id)[PxBare alloc] addOne:1]];
+    });
+    px_bare("init", ^NSString * {
+      return px_shown(((id(*)(id, SEL))objc_msgSend)([PxBare alloc], @selector(init)));
+    });
+    px_bare("signature-only", ^NSString * {
+      [(id)[PxHalfBare alloc] doNothing];
+      return @"done";
+    });
+    px_bare("nil-signature", ^NSString * {
+      [(id)[PxNoSignature alloc] doNothing];
+      return @"done";
+    });
+    px_bare("respondsToSelector", ^NSString * {
+      return px_yes_no([[PxBare alloc] respondsToSelector:@selector(hash)]);
+    });
+    px_bare("isKindOfClass", ^NSString * {
+      return px_yes_no([[PxBare alloc] isKindOfClass:[NSProxy class]]);
+    });
+    px_bare("isMemberOfClass", ^NSString * {
+      return px_yes_no([[PxBare alloc] isMemberOfClass:[PxBare class]]);
+    });
+    px_bare("conformsToProtocol", ^NSString * {
+      return px_yes_no([[PxBare alloc] conformsToProtocol:@protocol(NSObject)]);
+    });
+    px_bare("methodSignature", ^NSString * {
+      return px_shown([[PxBare alloc] methodSignatureForSelector:@selector(hash)]);
+    });
+    px_bare("methodSignature-missing", ^NSString * {
+      return px_shown([[PxBare alloc] methodSignatureForSelector:@selector(giveOther)]);
+    });
+    px_bare("forwardInvocation", ^NSString * {
+      NSInvocation *const invocation = [NSInvocation
+          invocationWithMethodSignature:[NSMethodSignature signatureWithObjCTypes:"v@:"]];
+      [invocation setSelector:@selector(doNothing)];
+      [[PxBare alloc] forwardInvocation:invocation];
+      return @"done";
+    });
+    px_bare("forwardInvocation-nil", ^NSString * {
+      [[PxBare alloc] forwardInvocation:px_nothing];
+      return @"done";
+    });
+    px_bare("description", ^NSString * {
+      return [[PxBare alloc] description];
+    });
+    px_bare("debugDescription", ^NSString * {
+      return [[PxBare alloc] debugDescription];
+    });
+    px_bare("nsproxy-itself", ^NSString * {
+      return [NSString stringWithFormat:@"%@", [[NSProxy alloc] description]];
+    });
+    px_bare("redirect", ^NSString * {
+      id const proxy = [PxRedirect alloc];
+      int const result = [proxy addOne:4];
+      return [NSString stringWithFormat:@"%d %@", result, px_events_taken()];
+    });
+    px_bare("redirect-kind", ^NSString * {
+      id const proxy = [PxRedirect alloc];
+      BOOL const is_kind = [proxy isKindOfClass:[PxWorker class]];
+      return [NSString stringWithFormat:@"%d %@", is_kind, px_events_taken()];
+    });
+    px_bare("bare-isProxy", ^NSString * {
+      return px_yes_no([[PxBare alloc] isProxy]);
+    });
+    px_bare("bare-zone", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((void *(*)(id, SEL))objc_msgSend)(bare, sel_registerName("zone")) != NULL);
+    });
+    px_bare("bare-retain", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((id(*)(id, SEL))objc_msgSend)(bare, NSSelectorFromString(@"retain")) ==
+                       bare);
+    });
+    px_bare("bare-retainCount", ^NSString * {
+      id const bare = [PxBare alloc];
+      return
+          [NSString stringWithFormat:@"%lu", (unsigned long)((NSUInteger(*)(id, SEL))objc_msgSend)(
+                                                 bare, sel_registerName("retainCount"))];
+    });
+    px_bare("bare-allowsWeakReference", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(
+          ((BOOL(*)(id, SEL))objc_msgSend)(bare, sel_registerName("allowsWeakReference")));
+    });
+    px_bare("bare-retainWeakReference", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(
+          ((BOOL(*)(id, SEL))objc_msgSend)(bare, sel_registerName("retainWeakReference")));
+    });
+    px_bare("bare-performSelector-self", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((id(*)(id, SEL, SEL))objc_msgSend)(bare, @selector(performSelector:),
+                                                           @selector(self)) == bare);
+    });
+    px_bare("bare-performSelector-description", ^NSString * {
+      id const bare = [PxBare alloc];
+      return [((id(*)(id, SEL, SEL))objc_msgSend)(bare, @selector(performSelector:),
+                                                  @selector(description)) description];
+    });
+    px_bare("bare-performSelector-one", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((BOOL(*)(id, SEL, SEL, id))objc_msgSend)(
+          bare, @selector(performSelector:withObject:), @selector(isEqual:), bare));
+    });
+    px_bare("bare-performSelector-two", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((BOOL(*)(id, SEL, SEL, id, id))objc_msgSend)(
+          bare, @selector(performSelector:withObject:withObject:), @selector(isEqual:), bare,
+          bare));
+    });
+    px_bare("bare-performSelector-NULL", ^NSString * {
+      ((id(*)(id, SEL, SEL))objc_msgSend)([PxBare alloc], @selector(performSelector:), (SEL)NULL);
+      return @"done";
+    });
+    px_bare("bare-performSelector-withObject-NULL", ^NSString * {
+      ((id(*)(id, SEL, SEL, id))objc_msgSend)(
+          [PxBare alloc], @selector(performSelector:withObject:), (SEL)NULL, px_nothing);
+      return @"done";
+    });
+    px_bare("bare-methodForSelector", ^NSString * {
+      id const bare = [PxBare alloc];
+      return px_yes_no(((IMP(*)(id, SEL, SEL))objc_msgSend)(bare, @selector(methodForSelector:),
+                                                            @selector(hash)) != NULL);
+    });
+}
+
+static void inv_proxy_class(void)
+{
+    px_class("description", ^NSString * {
+      return [((id(*)(id, SEL))objc_msgSend)([NSProxy class], @selector(description)) description];
+    });
+    px_class("respondsToSelector", ^NSString * {
+      return [NSString stringWithFormat:@"alloc=%d hash=%d init=%d new=%d",
+                                        [NSProxy respondsToSelector:@selector(alloc)],
+                                        [NSProxy respondsToSelector:@selector(hash)],
+                                        [NSProxy respondsToSelector:@selector(init)],
+                                        [NSProxy respondsToSelector:@selector(new)]];
+    });
+    px_class("class-superclass", ^NSString * {
+      return [NSString stringWithFormat:@"%@ superclass=%s", NSStringFromClass([PxBare class]),
+                                        inv_kind(((id(*)(id, SEL))objc_msgSend)(
+                                            [NSProxy class], @selector(superclass)))];
+    });
+    px_class("hash-isEqual", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"hash-is-address=%d equal=%d",
+                                        [class hash] == (NSUInteger)(__bridge void *)class,
+                                        [class isEqual:class]];
+    });
+    px_class("isKindOfClass", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"%d", [class isKindOfClass:[NSProxy class]]];
+    });
+    px_class("conformsToProtocol", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"%d", [class conformsToProtocol:@protocol(NSObject)]];
+    });
+    px_class("instancesRespond", ^NSString * {
+      return px_yes_no(((BOOL(*)(id, SEL, SEL))objc_msgSend)(
+          [NSProxy class], @selector(instancesRespondToSelector:), @selector(hash)));
+    });
+    px_class("instanceMethodSignature", ^NSString * {
+      return px_shown(((id(*)(id, SEL, SEL))objc_msgSend)(
+          [NSProxy class], @selector(instanceMethodSignatureForSelector:), @selector(hash)));
+    });
+    px_class("new", ^NSString * {
+      return px_shown(((id(*)(id, SEL))objc_msgSend)([PxBare class], @selector(new)));
+    });
+    px_class("missing", ^NSString * {
+      return px_shown(((id(*)(id, SEL))objc_msgSend)([PxBare class], NSSelectorFromString(@"zz")));
+    });
+    px_class("isProxy", ^NSString * {
+      id const class = [NSProxy class];
+      return px_yes_no(((BOOL(*)(id, SEL))objc_msgSend)(class, @selector(isProxy)));
+    });
+    px_class("self-class", ^NSString * {
+      id const class = [NSProxy class];
+      id const self = ((id(*)(id, SEL))objc_msgSend)(class, @selector(self));
+      id const klass = ((id(*)(id, SEL))objc_msgSend)(class, @selector(class));
+      return [NSString stringWithFormat:@"self=%d class=%d", self == class, klass == class];
+    });
+    px_class("memory", ^NSString * {
+      id const class = [NSProxy class];
+      id const copy = ((id(*)(id, SEL))objc_msgSend)(class, @selector(copy));
+      id const mutable = ((id(*)(id, SEL))objc_msgSend)(class, @selector(mutableCopy));
+      id const retained = ((id(*)(id, SEL))objc_msgSend)(class, NSSelectorFromString(@"retain"));
+      id const autorel =
+          ((id(*)(id, SEL))objc_msgSend)(class, NSSelectorFromString(@"autorelease"));
+      void *const zone = ((void *(*)(id, SEL))objc_msgSend)(class, @selector(zone));
+      return [NSString stringWithFormat:@"copy=%d mutable=%d retain=%d autorelease=%d zone=%d",
+                                        copy == class, mutable == class, retained == class,
+                                        autorel == class, zone != NULL];
+    });
+    px_class("retainCount", ^NSString * {
+      return
+          [NSString stringWithFormat:@"%lu", (unsigned long)((NSUInteger(*)(id, SEL))objc_msgSend)(
+                                                 [NSProxy class], sel_registerName("retainCount"))];
+    });
+    px_class("isKindOfClass-both", ^NSString * {
+      id const class = [NSProxy class];
+      return
+          [NSString stringWithFormat:@"proxy=%d nsobject=%d", [class isKindOfClass:[NSProxy class]],
+                                     [class isKindOfClass:[NSObject class]]];
+    });
+    px_class("isMemberOfClass", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"%d", [class isMemberOfClass:[NSProxy class]]];
+    });
+    px_class("isSubclassOfClass", ^NSString * {
+      Class const cls = [PxBare class];
+      return [NSString stringWithFormat:@"proxy=%d nsobject=%d",
+                                        ((BOOL(*)(id, SEL, Class))objc_msgSend)(
+                                            cls, @selector(isSubclassOfClass:), [NSProxy class]),
+                                        ((BOOL(*)(id, SEL, Class))objc_msgSend)(
+                                            cls, @selector(isSubclassOfClass:), [NSObject class])];
+    });
+    px_class("conforms-coding", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"%d", [class conformsToProtocol:@protocol(NSCoding)]];
+    });
+    px_class("responds-extra", ^NSString * {
+      id const class = [PxBare class];
+      return [NSString
+          stringWithFormat:@"finalize=%d resolveInstance=%d resolveClass=%d debug=%d desc=%d",
+                           [class respondsToSelector:@selector(finalize)],
+                           [class respondsToSelector:@selector(resolveInstanceMethod:)],
+                           [class respondsToSelector:@selector(resolveClassMethod:)],
+                           [class respondsToSelector:@selector(debugDescription)],
+                           [class respondsToSelector:@selector(description)]];
+    });
+    px_class("instanceMethodForSelector", ^NSString * {
+      id const class = [PxBare class];
+      IMP const imp = ((IMP(*)(id, SEL, SEL))objc_msgSend)(
+          class, @selector(instanceMethodForSelector:), @selector(hash));
+      return px_yes_no(imp != NULL);
+    });
+    px_class("methodForSelector", ^NSString * {
+      id const class = [PxBare class];
+      IMP const imp = ((IMP(*)(id, SEL, SEL))objc_msgSend)(class, @selector(methodForSelector:),
+                                                           @selector(instanceMethodForSelector:));
+      return px_yes_no(imp != NULL);
+    });
+    px_class("doesNotRecognize", ^NSString * {
+      ((void (*)(id, SEL, SEL))objc_msgSend)([NSProxy class], @selector(doesNotRecognizeSelector:),
+                                             NSSelectorFromString(@"zz"));
+      return @"done";
+    });
+    px_class("methodSignature", ^NSString * {
+      return px_shown(((id(*)(id, SEL, SEL))objc_msgSend)(
+          [NSProxy class], @selector(methodSignatureForSelector:), @selector(new)));
+    });
+    px_class("performSelector-alloc", ^NSString * {
+      __unsafe_unretained id const created = ((id(*)(id, SEL, SEL))objc_msgSend)(
+          [NSProxy class], @selector(performSelector:), @selector(alloc));
+      return px_shown(created);
+    });
+    px_class("performSelector-init", ^NSString * {
+      ((id(*)(id, SEL, SEL))objc_msgSend)([NSProxy class], @selector(performSelector:),
+                                          @selector(init));
+      return @"done";
+    });
+    px_class("performSelector-description", ^NSString * {
+      return [((id(*)(id, SEL, SEL))objc_msgSend)([NSProxy class], @selector(performSelector:),
+                                                  @selector(description)) description];
+    });
+    px_class("performSelector-one", ^NSString * {
+      return px_yes_no(((BOOL(*)(id, SEL, SEL, id))objc_msgSend)(
+          [NSProxy class], @selector(performSelector:withObject:), @selector(isEqual:),
+          [NSProxy class]));
+    });
+    px_class("performSelector-two", ^NSString * {
+      return px_yes_no(((BOOL(*)(id, SEL, SEL, id, id))objc_msgSend)(
+          [NSProxy class], @selector(performSelector:withObject:withObject:), @selector(isEqual:),
+          [NSProxy class], [NSProxy class]));
+    });
+    px_class("performSelector-new", ^NSString * {
+      ((id(*)(id, SEL, SEL))objc_msgSend)([NSProxy class], @selector(performSelector:),
+                                          @selector(new));
+      return @"done";
+    });
+    px_class("init", ^NSString * {
+      ((id(*)(id, SEL))objc_msgSend)([NSProxy class], @selector(init));
+      return @"done";
+    });
+    px_class("dealloc", ^NSString * {
+      ((void (*)(id, SEL))objc_msgSend)([NSProxy class], NSSelectorFromString(@"dealloc"));
+      return @"done";
+    });
+    px_class("finalize", ^NSString * {
+      ((void (*)(id, SEL))objc_msgSend)([NSProxy class], @selector(finalize));
+      return @"done";
+    });
+    px_class("instancesRespond-extra", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString
+          stringWithFormat:@"alloc=%d init=%d new=%d hash=%d",
+                           ((BOOL(*)(id, SEL, SEL))objc_msgSend)(
+                               class, @selector(instancesRespondToSelector:), @selector(alloc)),
+                           ((BOOL(*)(id, SEL, SEL))objc_msgSend)(
+                               class, @selector(instancesRespondToSelector:), @selector(init)),
+                           ((BOOL(*)(id, SEL, SEL))objc_msgSend)(
+                               class, @selector(instancesRespondToSelector:), @selector(new)),
+                           [class instancesRespondToSelector:@selector(hash)]];
+    });
+    px_class("isAncestorOfObject", ^NSString * {
+      id const class = [NSProxy class];
+      BOOL const self =
+          ((BOOL(*)(id, SEL, id))objc_msgSend)(class, @selector(isAncestorOfObject:), class);
+      BOOL const nsobject = ((BOOL(*)(id, SEL, id))objc_msgSend)(
+          class, @selector(isAncestorOfObject:), [NSObject class]);
+      return [NSString stringWithFormat:@"self=%d nsobject=%d", self, nsobject];
+    });
+    px_class("class-retainWeak", ^NSString * {
+      id const class = [NSProxy class];
+      return [NSString stringWithFormat:@"retainWeak=%d allowsWeak=%d",
+                                        ((BOOL(*)(id, SEL))objc_msgSend)(
+                                            class, sel_registerName("retainWeakReference")),
+                                        ((BOOL(*)(id, SEL))objc_msgSend)(
+                                            class, sel_registerName("allowsWeakReference"))];
+    });
+}
+
+static void inv_proxy_checker(void)
+{
+    px_checker("allowed", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%d", [proxy addOne:4]];
+    });
+    px_checker("allowed-void", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      [proxy doNothing];
+      return px_events_taken();
+    });
+    px_checker("allowed-struct", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%ld", [proxy giveThreeLongs].c];
+    });
+    px_checker("inherited", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%d", [proxy baseInt]];
+    });
+    px_checker("optional-present", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%d", [proxy optionalPresent]];
+    });
+    px_checker("optional-absent", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%d", [proxy optionalAbsent]];
+    });
+    px_checker("denied", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"%d", [proxy outside]];
+    });
+    px_checker("denied-NSObject-method", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [[proxy valueForKey:@"outside"] description];
+    });
+    px_checker("missing-everywhere", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      ((void (*)(id, SEL))objc_msgSend)(proxy, NSSelectorFromString(@"zz"));
+      return @"done";
+    });
+    px_checker("target-raises", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      [proxy raise];
+      return @"done";
+    });
+    px_checker("return-self", ^NSString *(id proxy, PxWorker *worker) {
+      id const result = [proxy giveSelf];
+      return [NSString
+          stringWithFormat:@"is-checker=%d is-target=%d", result == proxy, result == worker];
+    });
+    px_checker("return-other", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [proxy giveOther];
+    });
+    px_checker("getters", ^NSString *(id proxy, PxWorker *worker) {
+      return [NSString
+          stringWithFormat:@"target=%d protocol=%@", [(NSProtocolChecker *)proxy target] == worker,
+                           NSStringFromProtocol([(NSProtocolChecker *)proxy protocol])];
+    });
+    px_checker("respondsToSelector", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString
+          stringWithFormat:@"addOne=%d baseInt=%d present=%d absent=%d outside=%d hash=%d "
+                           @"target=%d",
+                           [proxy respondsToSelector:@selector(addOne:)],
+                           [proxy respondsToSelector:@selector(baseInt)],
+                           [proxy respondsToSelector:@selector(optionalPresent)],
+                           [proxy respondsToSelector:@selector(optionalAbsent)],
+                           [proxy respondsToSelector:@selector(outside)],
+                           [proxy respondsToSelector:@selector(hash)],
+                           [proxy respondsToSelector:@selector(target)]];
+    });
+    px_checker("conformsToProtocol", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"work=%d base=%d nsobject=%d coding=%d",
+                                        [proxy conformsToProtocol:@protocol(PxWork)],
+                                        [proxy conformsToProtocol:@protocol(PxBase)],
+                                        [proxy conformsToProtocol:@protocol(NSObject)],
+                                        [proxy conformsToProtocol:@protocol(NSCoding)]];
+    });
+    px_checker("class", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString stringWithFormat:@"object=%s class=%@ superclass=%@ proxy=%d",
+                                        object_getClassName(proxy), [proxy class],
+                                        [proxy superclass], [proxy isProxy]];
+    });
+    px_checker("performSelector", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return px_shown(((id(*)(id, SEL, SEL))objc_msgSend)(proxy, @selector(performSelector:),
+                                                          @selector(giveOther)));
+    });
+    px_checker("forwarding-target", ^NSString *(id proxy, PxWorker *worker) {
+      return [NSString
+          stringWithFormat:@"allowed-is-target=%d present-is-target=%d absent-is-target=%d",
+                           [proxy forwardingTargetForSelector:@selector(addOne:)] == worker,
+                           [proxy forwardingTargetForSelector:@selector(optionalPresent)] == worker,
+                           [proxy forwardingTargetForSelector:@selector(optionalAbsent)] == worker];
+    });
+    px_checker("forwarding-target-denied", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return px_shown([proxy forwardingTargetForSelector:@selector(outside)]);
+    });
+    px_checker("forwardInvocation-return-self", ^NSString *(id proxy, PxWorker *worker) {
+      __unsafe_unretained id result = nil;
+      NSInvocation *const invocation = [NSInvocation
+          invocationWithMethodSignature:px_signature([PxWorker class], @selector(giveSelf))];
+      [invocation setSelector:@selector(giveSelf)];
+      [invocation setTarget:proxy];
+      [proxy forwardInvocation:invocation];
+      [invocation getReturnValue:&result];
+      return [NSString stringWithFormat:@"is-checker=%d is-target=%d invocation-target=%s",
+                                        result == proxy, result == worker,
+                                        inv_kind([invocation target])];
+    });
+    px_checker("forwardInvocation-denied", ^NSString *(id proxy, PxWorker *worker) {
+      NSInvocation *const invocation = [NSInvocation
+          invocationWithMethodSignature:px_signature([PxWorker class], @selector(outside))];
+      [invocation setSelector:@selector(outside)];
+      [proxy forwardInvocation:invocation];
+      return @"done";
+    });
+    px_checker("description", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [proxy description];
+    });
+    px_checker("debugDescription", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [proxy debugDescription];
+    });
+    px_checker("hash-and-equal", ^NSString *(id proxy, PxWorker *worker) {
+      id const other = [NSProtocolChecker protocolCheckerWithTarget:worker
+                                                           protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"own-hash=%d worker-hash=%d self=%d worker=%d other=%d",
+                                        [proxy hash] == (NSUInteger)(__bridge void *)proxy,
+                                        [proxy hash] == [worker hash], [proxy isEqual:proxy],
+                                        [proxy isEqual:worker], [proxy isEqual:other]];
+    });
+    px_checker("signatures", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return [NSString
+          stringWithFormat:@"addOne=%s absent=%s",
+                           inv_kind([proxy methodSignatureForSelector:@selector(addOne:)]),
+                           inv_kind([proxy methodSignatureForSelector:@selector(optionalAbsent)])];
+    });
+    px_checker("signature-denied", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      return px_shown([proxy methodSignatureForSelector:@selector(outside)]);
+    });
+    px_checker("forwardInvocation-optional-absent", ^NSString *(id proxy, PxWorker *worker) {
+      struct objc_method_description const description =
+          protocol_getMethodDescription(@protocol(PxWork), @selector(optionalAbsent), NO, YES);
+      NSInvocation *const invocation = [NSInvocation
+          invocationWithMethodSignature:[NSMethodSignature
+                                            signatureWithObjCTypes:description.types]];
+      (void)worker;
+      [invocation setSelector:@selector(optionalAbsent)];
+      [proxy forwardInvocation:invocation];
+      return @"done";
+    });
+    px_checker("doesNotRecognize-NULL", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      [proxy doesNotRecognizeSelector:(SEL)NULL];
+      return @"done";
+    });
+    px_checker("NULL-selectors", ^NSString *(id proxy, PxWorker *worker) {
+      (void)worker;
+      void *const signature = ((void *(*)(id, SEL, SEL))objc_msgSend)(
+          proxy, @selector(methodSignatureForSelector:), (SEL)NULL);
+      void *const target = ((void *(*)(id, SEL, SEL))objc_msgSend)(
+          proxy, @selector(forwardingTargetForSelector:), (SEL)NULL);
+      return [NSString stringWithFormat:@"conforms=%d responds=%d signature-nil=%d target-nil=%d",
+                                        [proxy conformsToProtocol:NULL],
+                                        ((BOOL(*)(id, SEL, SEL))objc_msgSend)(
+                                            proxy, @selector(respondsToSelector:), (SEL)NULL),
+                                        signature == NULL, target == NULL];
+    });
+    /* Sent through objc_msgSend and taken __unsafe_unretained: as a plain send clang uses the
+       non-throwing objc_opt_isKindOfClass, and an ARC block parameter is released only after
+       the send, so a raised exception would leave the checker retained. */
+    px_checker_crash("isKindOfClass", ^NSString *(id __unsafe_unretained proxy) {
+      BOOL result = ((BOOL(*)(id, SEL, Class))objc_msgSend)(proxy, @selector(isKindOfClass:),
+                                                            [PxWorker class]);
+      return [NSString stringWithFormat:@"%d", result];
+    });
+    px_checker_crash("isMemberOfClass", ^NSString *(id __unsafe_unretained proxy) {
+      BOOL result = ((BOOL(*)(id, SEL, Class))objc_msgSend)(proxy, @selector(isMemberOfClass:),
+                                                            [PxWorker class]);
+      return [NSString stringWithFormat:@"%d", result];
+    });
+    inv_attempt("proxy-checker", "retains-target", ^NSString * {
+      id proxy;
+      int during;
+      @autoreleasepool {
+          proxy = [NSProtocolChecker protocolCheckerWithTarget:[PxWorker new]
+                                                      protocol:@protocol(PxWork)];
+      }
+      during = proxy != nil ? px_alive : -1;
+      @autoreleasepool {
+          proxy = nil;
+      }
+      return [NSString stringWithFormat:@"during=%d after=%d", during, px_alive];
+    });
+    inv_attempt("proxy-checker", "nil-target", ^NSString * {
+      return px_shown([NSProtocolChecker protocolCheckerWithTarget:px_nothing
+                                                          protocol:@protocol(PxWork)]);
+    });
+    inv_attempt("proxy-checker", "nil-target-message", ^NSString * {
+      id const proxy = [NSProtocolChecker protocolCheckerWithTarget:px_nothing
+                                                           protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"%d", [proxy addOne:4]];
+    });
+    inv_attempt("proxy-checker", "nil-target-denied", ^NSString * {
+      id const proxy = [NSProtocolChecker protocolCheckerWithTarget:px_nothing
+                                                           protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"%d", [proxy outside]];
+    });
+    inv_attempt("proxy-checker", "nil-protocol", ^NSString * {
+      return px_shown([NSProtocolChecker protocolCheckerWithTarget:[PxWorker new]
+                                                          protocol:px_nothing]);
+    });
+    inv_attempt("proxy-checker", "nil-protocol-message", ^NSString * {
+      id const proxy = [NSProtocolChecker protocolCheckerWithTarget:[PxWorker new]
+                                                           protocol:px_nothing];
+      return [NSString stringWithFormat:@"%d", [proxy addOne:4]];
+    });
+    inv_attempt("proxy-checker", "target-not-conforming", ^NSString * {
+      id const proxy = [NSProtocolChecker protocolCheckerWithTarget:[NSObject new]
+                                                           protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"%d", [proxy addOne:4]];
+    });
+    inv_attempt("proxy-checker", "alloc-init", ^NSString * {
+      return px_shown(((id(*)(id, SEL))objc_msgSend)([NSProtocolChecker alloc], @selector(init)));
+    });
+    inv_attempt("proxy-checker", "init-with-target", ^NSString * {
+      NSProtocolChecker *const proxy = [[NSProtocolChecker alloc] initWithTarget:[PxWorker new]
+                                                                        protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"%d", [(id)proxy addOne:4]];
+    });
+    inv_attempt("proxy-checker", "subclass-alloc", ^NSString * {
+      NSProtocolChecker *const proxy = [[PxSubChecker alloc] initWithTarget:[PxWorker new]
+                                                                   protocol:@protocol(PxWork)];
+      return [NSString stringWithFormat:@"%@", NSStringFromClass([proxy class])];
+    });
+    inv_attempt("proxy-checker", "protocol-NSObject", ^NSString * {
+      id const proxy = [NSProtocolChecker protocolCheckerWithTarget:[PxWorker new]
+                                                           protocol:@protocol(NSObject)];
+      return [NSString stringWithFormat:@"%@ class=%@", [proxy description], [proxy class]];
+    });
+}
+
+static void inv_proxy(void)
+{
+    px_events = [NSMutableArray array];
+    px_alive = 0;
+    inv_proxy_relay();
+    inv_proxy_bare();
+    inv_proxy_class();
+    inv_proxy_checker();
+}
+
 static void inv_probe(void)
 {
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -1572,6 +2559,7 @@ static void inv_probe(void)
     inv_retaining();
     inv_invoking();
     inv_forwarding();
+    inv_proxy();
 #ifdef OURS
     inv_ours_checks();
 #endif
