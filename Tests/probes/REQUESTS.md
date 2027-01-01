@@ -1161,8 +1161,10 @@ coretext/manager coretext/speed`.
 - Asks: `constant`, `constant-string`, `supported`, `scope`, `descriptors-from-url`,
   `descriptors-from-data`, `data-only`, `lists`, `register`, `unregister`, `lookup`, `held-font`,
   `notification`, `register-graphics-font`, `register-urls`, `register-descriptors`,
-  `auto-activation`.
-- Note: process scope only; the Mac's own fonts and settings are not changed. Temporary files are
+  `auto-activation`, `group`, `stopped`.
+- Note: each group of questions runs in a process of its own, because the first run (macOS 26.3)
+  ended with signal 6 part of the way; `stopped` names the group, the signal and the call.
+  Process scope only; the Mac's own fonts and settings are not changed. Temporary files are
   removed at the end.
 - State: open
 
