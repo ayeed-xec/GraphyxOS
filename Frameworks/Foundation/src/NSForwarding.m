@@ -20,11 +20,13 @@
 
 /* Defined in NSInvocationTrampoline.c: the arm64 entry point the runtime calls for a message
    no class implements. */
-extern void NSFoundationForwardHandler(void);
+extern void NSFoundationForwardHandler(void) __attribute__((visibility("hidden")));
 
 /* Defined in NSInvocation.m. */
+#pragma GCC visibility push(hidden)
 extern NSInvocation *_NSInvocationCreateFromFrame(NSMethodSignature *signature, const void *frame);
 extern void _NSInvocationCopyReturnIntoCallerFrame(NSInvocation *invocation, void *callerFrame);
+#pragma GCC visibility pop
 
 @interface NSObject (NSFoundationForwarding)
 + (NSMethodSignature *)methodSignatureForSelector:(SEL)selector;
@@ -90,7 +92,7 @@ static NSMethodSignature *signature_from_method(Method method)
 /* Called by NSFoundationForwardHandler with the 224 register bytes of the frame and the stack
    arguments that follow them. Returns the IMP to continue with for a forwarding target, or NULL
    after forwardInvocation: has left the return value in the frame. */
-void *_NSFoundationForwardC(void *frame, void *stackArgs)
+__attribute__((visibility("hidden"))) void *NSFoundationForward(void *frame, void *stackArgs)
 {
     unsigned char *const registers = frame;
     id const receiver = *(id *)registers;

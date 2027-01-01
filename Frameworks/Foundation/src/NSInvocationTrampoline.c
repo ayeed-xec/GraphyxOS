@@ -6,7 +6,6 @@
    x0-x7 at 0..56, the indirect result pointer x8 at 64, q0-q7 at 80..192, stack arguments
    from 224. */
 
-#include <objc/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -15,10 +14,12 @@
 __asm__(".text\n"
         ".p2align 2\n"
 
-        /* void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retregs)
-           Copies the stack arguments to the real stack, loads the registers from the frame,
-           calls imp and stores the result registers at retregs (x0, x1, then q0-q3). */
+        /* __attribute__((visibility("hidden"))) void NSInvocationInvokeFrame(void *frame, void
+           (*imp)(void), size_t stackBytes, void *retregs) Copies the stack arguments to the real
+           stack, loads the registers from the frame, calls imp and stores the result registers at
+           retregs (x0, x1, then q0-q3). */
         ".globl _NSInvocationInvokeFrame\n"
+        ".private_extern _NSInvocationInvokeFrame\n"
         "_NSInvocationInvokeFrame:\n"
         "    .cfi_startproc\n"
         "    stp x29, x30, [sp, #-16]!\n"
@@ -69,10 +70,11 @@ __asm__(".text\n"
 
         /* void NSFoundationForwardHandler(void)
            Reached with the arguments of a message no class implements. Saves the argument
-           registers in a frame, calls NSFoundationForwardC(frame, stackArgs) and either jumps to
+           registers in a frame, calls NSFoundationForward(frame, stackArgs) and either jumps to
            the forwarding target's IMP it returns (arguments reloaded from the frame) or returns
            the result the forwardInvocation: call left in the frame. */
         ".globl _NSFoundationForwardHandler\n"
+        ".private_extern _NSFoundationForwardHandler\n"
         "_NSFoundationForwardHandler:\n"
         "    .cfi_startproc\n"
         "    stp x29, x30, [sp, #-16]!\n"
@@ -93,7 +95,7 @@ __asm__(".text\n"
         "    stp q6, q7, [sp, #176]\n"
         "    mov x0, sp\n"
         "    add x1, x29, #16\n"
-        "    bl __NSFoundationForwardC\n"
+        "    bl _NSFoundationForward\n"
         "    mov x9, x0\n"
         "    cbnz x9, 3f\n"
         "    ldp x0, x1, [sp, #0]\n"
@@ -122,7 +124,8 @@ __asm__(".text\n"
 
 /* The frame layout of other processors is not implemented; stop rather than call with wrong
    arguments. */
-void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retregs)
+__attribute__((visibility("hidden"))) void NSInvocationInvokeFrame(void *frame, void (*imp)(void),
+                                                                   size_t stackBytes, void *retregs)
 {
     (void)frame;
     (void)imp;
@@ -131,7 +134,7 @@ void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retr
     __builtin_trap();
 }
 
-void NSFoundationForwardHandler(void)
+__attribute__((visibility("hidden"))) void NSFoundationForwardHandler(void)
 {
     __builtin_trap();
 }

@@ -8,6 +8,8 @@
 #include <objc/runtime.h>
 
 /* Accessor-name helpers of NSKeyValueCoding.m, shared with the proxies. */
+#pragma GCC visibility push(hidden)
+
 char *kv_c_name(const char *prefix, const char *key, BOOL capitalize, const char *suffix);
 SEL kv_c_selector(const char *prefix, const char *key, BOOL capitalize, const char *suffix);
 Method kv_getter_method(id object, const char *key, SEL *outSelector);
@@ -20,5 +22,7 @@ id kv_collection_get_proxy(id object, NSString *key);
 id kv_mutable_array_proxy(id object, NSString *key);
 id kv_mutable_set_proxy(id object, NSString *key);
 id kv_mutable_ordered_set_proxy(id object, NSString *key);
+
+#pragma GCC visibility pop
 
 #endif

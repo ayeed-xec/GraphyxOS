@@ -9,6 +9,8 @@
 
 @class NSMethodSignature;
 
+#pragma GCC visibility push(hidden)
+
 /* Where a value sits in an NSInvocation frame. The frame has the layout macOS uses on arm64:
    argument registers x0-x7 at 0, 8, ..., 56; the indirect return pointer x8 at 64; vector
    registers q0-q7 at 80, 96, ..., 192; arguments passed on the stack from 224. */
@@ -46,5 +48,6 @@ struct ns_sig_arg {
 const struct ns_sig_arg *_NSMethodSignatureReturnInfo(NSMethodSignature *signature);
 const struct ns_sig_arg *_NSMethodSignatureArgumentInfo(NSMethodSignature *signature,
                                                         unsigned long index);
+#pragma GCC visibility pop
 
 #endif /* FOUNDATION_NSMETHODSIGNATUREPRIVATE_H */

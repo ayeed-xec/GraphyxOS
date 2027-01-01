@@ -15,7 +15,8 @@ extern void *_Block_copy(const void *block);
 extern void _Block_release(const void *block);
 
 /* Defined in NSInvocationTrampoline.c. */
-extern void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retregs);
+extern void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retregs)
+    __attribute__((visibility("hidden")));
 
 /* A buffer that holds only some argument may have its address passed here; the rest of the
    slot is zeroed. */
@@ -665,7 +666,8 @@ static void raise_null(const char *direction)
 @end
 
 /* Creates an invocation from the register and stack frame a forwarding handler captured. */
-NSInvocation *_NSInvocationCreateFromFrame(NSMethodSignature *signature, const void *frame)
+__attribute__((visibility("hidden"))) NSInvocation *
+_NSInvocationCreateFromFrame(NSMethodSignature *signature, const void *frame)
 {
     return [[[NSInvocation alloc] _initWithMethodSignature:signature frame:frame] autorelease];
 }
@@ -673,7 +675,8 @@ NSInvocation *_NSInvocationCreateFromFrame(NSMethodSignature *signature, const v
 /* Copies the return value of a forwarded invocation into the caller's frame registers (x0,
    x1 at 0, q0-q3 at 80) or, for an indirect return, into the buffer x8 points at in the
    caller's captured frame (at 64). */
-void _NSInvocationCopyReturnIntoCallerFrame(NSInvocation *invocation, void *callerFrame)
+__attribute__((visibility("hidden"))) void
+_NSInvocationCopyReturnIntoCallerFrame(NSInvocation *invocation, void *callerFrame)
 {
     NSMethodSignature *const signature = [invocation methodSignature];
     const struct ns_sig_arg *const ret = _NSMethodSignatureReturnInfo(signature);
