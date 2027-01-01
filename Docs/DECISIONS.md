@@ -9307,9 +9307,12 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
 - IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
   framebuffer before it changes the mode; one that does not keeps the old memory until its
   connection closes. It never sees memory that is used for something else.
-- One connection at a time, for a process with the right to be an administrator. When it closes
-  or its process dies, the console's buffer is shown again, and a call of it that comes later is
-  refused.
+- One connection at a time, for a process that was signed with `org.graphyx.iographics.swap` as
+  true (`kIOFBSwapEntitlement`). Root without it is refused, and any other value counts as none.
+  The window server runs as `_windowserver` and opens displays that come later, so it is no
+  administrator then; and what is on the screen is no more root's than a program's private windows.
+  When the connection closes or its process dies, the console's buffer is shown again, and a call of
+  it that comes later is refused.
 - A frame with more rectangles than the device's queue takes is sent as one around them all.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
   server connection instead.
@@ -10508,6 +10511,81 @@ so every order of events runs on a host.
 - **Side by side from the left, in the order they came, one point for one pixel.** Arrangements and
   points of more than one pixel come with the display functions of WS-25.
 - **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
+
+### ADR-658 — Window server: a launchd job, whose state is one small file
+
+**Accepted.** `Services/WindowServer` is `/usr/libexec/WindowServer`, the job
+`org.graphyx.windowserver`, run as `_windowserver` (88), as on macOS. launchd owns the port of the
+service, so what programs send while there is no server waits for the next one.
+
+- **The epoch file** is `/private/var/run/windowserver/epoch`: a magic number, a version, the epoch,
+  the key of ADR-590 and an HMAC-SHA-256 of all that under the key. It is written beside the old
+  one, synchronized, and put in its place at once, before the first program hears of the epoch. So a
+  crash at any moment leaves the old file or the new one, and no epoch is used twice.
+- **A file that is damaged, has another owner or a second name, or that others may read is not
+  believed.** The epochs then start again at 1 with a new key.
+- **An epoch that cannot be saved is served all the same**, under a key that is written nowhere: a
+  screen without restarts is better than none. The next server may take the same epoch, and nothing
+  that this one gave out is worth anything there. Programs then make their windows anew.
+- **When the numbers for windows run out the server ends**, with success, while one program may still
+  make as many windows as its limit allows (ADR-403). launchd starts the next one, which has all of
+  them, and the windows come back as after a crash. That is better than refusing every new window.
+- **launchd waits a second between two starts at the least** (`ThrottleInterval` 1, not the usual 10):
+  a server that dies at once every time must not take the machine, and a user must not look at a
+  dead screen for ten.
+- **Standard error is the console.** The server says there which epoch it has, which displays, and
+  why it ends. Never a key, and nothing about a program.
+
+*Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
+first-boot setup, with the user's entry in the directory service.
+
+### ADR-659 — Window server: a user has limits for windows and surfaces, below those for all
+
+**Accepted.** ADR-652 limits the connections of a user. What the connections have was limited for a
+program only, and surfaces for a connection only.
+
+- **Windows:** 4096 for a program as before, 12288 for a user, 16384 in all. Every one on screen
+  costs something in each frame, so this also bounds a frame.
+- **Surfaces:** 12288 for a program, now over all its connections, 24576 for a user, 32768 in all:
+  two for each window, which is what drawing into one while the other is shown takes.
+- **Lists:** an answer to LIST_WINDOWS that is not read yet is memory of the server. Together those
+  of a user hold at most 262144 windows, sixteen lists of all there may be.
+- **One user never reaches what is for all.** So root and a user who comes to the console after
+  another still get windows.
+- **A connection whose place a HELLO takes (ADR-401) ends in the transport as well.** `ws_server`
+  forgets it and says so with `replaced`.
+
+Bytes stay limited for a program (half of the memory) and not for a user. The memory is the
+programs' own, and the kernel counts it for them; the server only maps it. A limit for a user would
+have to be more than one program may have, so it would be all of the memory, which says nothing.
+
+Numbers for windows are not limited for a user either, only for a program (ADR-403). They come back
+with the next server, which starts in time (ADR-658) and gives every window back. A user's share
+would not come back, so a long session with many programs would one day get no window any more.
+
+### ADR-661 — Window server: the console's user may connect, and root
+
+**Accepted.** The name of the service is there for every process of the system, so the server has to
+decide by itself whose programs may use the screen.
+
+It lets in root, for the programs that the system shows itself, and the owner of `/dev/console`. That
+is how macOS says who is at the screen: login gives the device to the user, and logout back to root.
+The user is the effective one of the CONNECT's audit token. It is asked at each connection, and who
+is refused hears WS_ERR_NOT_OWNER and asks again later, so a program that starts a little before the
+login is over gets in.
+
+Who is let in may ask for the place, level and owner of every window (LIST_WINDOWS, QUERY_WINDOW),
+as any program of the session may on macOS through CGWindowListCopyWindowInfo: screenshot tools and
+window managers need it. The answer has no title and no pixels.
+
+Alternatives. (a) Mode or owner of something in the file system: there is no file to open. (b) A
+domain of launchd for the session, so that only its processes find the name. That is right as well,
+and comes with sessions (ADR-410); but a name can be handed on, so the server asks all the same.
+
+*Not yet.* No login program gives the device away in GRAPHYX, so until there is one, the programs of
+ordinary users get in only where something else does, as in the boot test. Connections that are open
+when the owner changes stay; ending them is for the session's end. Which programs may take the focus
+by themselves, and secure entry of passwords, are open points of `Docs/design/WINDOWSERVER.md`.
 
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 

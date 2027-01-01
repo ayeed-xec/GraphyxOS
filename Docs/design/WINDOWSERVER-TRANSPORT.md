@@ -22,7 +22,7 @@ includes system headers.
 | `ws_port_displays` | the other callbacks: which buffer a frame is drawn in, when it is sent, displays that come, change and go (ADR-656, ADR-657) |
 | `ws_port_device` | what `ws_port_displays` asks of one display, by IOKit's messages |
 
-The program (WS-24) joins them.
+The program, `Services/WindowServer` (ADR-658), joins them.
 
 ## A connection
 
@@ -41,7 +41,7 @@ The program (WS-24) joins them.
 - One protocol message is one Mach message, inline, with nothing between the Mach header and the
   bytes. ADD_SURFACE has one port descriptor before them, the right to the memory.
 - CONNECT and ACCEPT carry a version of the transport, and ACCEPT a status: a program past its
-  limits is told so and does not try again by itself.
+  limits, or of a user who has not the screen, is told so, and its client half asks again later.
 - **Until a message comes on C with the CONNECT's audit token, the server sends nothing to M but
   the ACCEPT.** A program can put somebody else's port in its CONNECT. It gets that port one message
   that nobody there understands, and no more: only who receives on M learns C.
@@ -117,10 +117,17 @@ and not by a timeout of the receive, which counts whole milliseconds.
 |---|---|---|
 | Connections: one program, one user, all | 8, 3072, 4096 | `ws_server_connect` |
 | Mapped bytes of one program, over all connections, whole pages | half of the memory of the machine, or what the configuration says | `ws_port_server` |
+| Windows: one program, one user, all | 4096, 12288, 16384 | `ws_server` |
+| Surfaces: one program over all connections, one user, all | 12288, 24576, 32768 | `ws_server` |
+| Windows in lists not yet all sent, one user | 262144 | `ws_server` |
 | Messages waiting to be read | 16 a connection | the kernel |
 
 A program is a pid with its pid version: a pid that is used again, and a process after `exec`, is
-another program. A connection that was not greeted yet counts.
+another program. A connection that was not greeted yet counts. One whose place a HELLO took counts no
+more, and the transport lets go of it at the end of that turn (`replaced`).
+
+Who may connect at all is the host's to say, by the user in the audit token (`admits`). The service
+lets in root and the owner of `/dev/console` (ADR-661).
 
 ## The memory of a surface
 

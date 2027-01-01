@@ -43,6 +43,7 @@ struct program {
     size_t events;
     size_t clicks;
     size_t restores;           // times it was READY again
+    uint32_t offline;          // times it had no window because the server was gone
     struct ws_display display; // the main one, of the last list that was asked for
 };
 
@@ -83,6 +84,9 @@ void server_check(const struct ws_cursor cursors[PROGRAMS]);
     } while (0)
 
 ws_window_id program_window(struct program *p);
+// The most `offline` of any program since the caller set this to 0. Each time takes a server that
+// ends, so it cannot be more than ended: a server that is never there must not pass.
+extern uint32_t programs_offline;
 struct program_surface *program_surface(struct program *p, uint32_t width, uint32_t height);
 void program_surface_end(struct program *p, struct program_surface *surface);
 void program_change(struct program *p, struct ws_op op);

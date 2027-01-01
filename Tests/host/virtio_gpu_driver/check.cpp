@@ -499,12 +499,40 @@ IOReturn IOUserClient::sendAsyncResult64(OSAsyncReference64, IOReturn result, io
     return kIOReturnSuccess;
 }
 
+/* Programs by what they were signed with. All of them are root. */
+static char trusted, untrusted, denied, confused;
+static OSBoolean yes, no;
+OSBoolean *const kOSBooleanTrue = &yes, *const kOSBooleanFalse = &no;
+
+OSObject *IOUserClient::copyClientEntitlement(task_t task, const char *key)
+{
+    OSObject *value = NULL;
+
+    if (strcmp(key, kIOFBSwapEntitlement) != 0 || task == &untrusted)
+        return NULL;
+    if (task == &confused) /* something else than a Boolean */
+        return new (std::nothrow) OSDictionary;
+    value = task == &trusted ? kOSBooleanTrue : kOSBooleanFalse;
+    value->retain();
+    return value;
+}
+
+static IOReturn refused(task_t task)
+{
+    IOUserClient *client = NULL;
+    const IOReturn result = display->newUserClient(task, NULL, kIOFBSwapConnectType, NULL, &client);
+
+    if (client)
+        client->stop(display);
+    return result;
+}
+
 /* A program with a connection: all it does goes through the connection. */
 static IOUserClient *connect(void)
 {
     IOUserClient *client = NULL;
 
-    return display->newUserClient(NULL, NULL, kIOFBSwapConnectType, NULL, &client) ==
+    return display->newUserClient(&trusted, NULL, kIOFBSwapConnectType, NULL, &client) ==
                    kIOReturnSuccess
                ? client
                : NULL;
@@ -805,10 +833,16 @@ static void check_late_client(void)
 {
     IOFBSwapInfo info;
     IOUserClient *client, *next;
+    int before;
 
     prepare();
     CHECK(start(), "it starts");
     fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
+    before = objects;
+    CHECK(refused(&untrusted) == kIOReturnNotPrivileged, "root without the entitlement");
+    CHECK(refused(&denied) == kIOReturnNotPrivileged, "one that is false");
+    CHECK(refused(&confused) == kIOReturnNotPrivileged, "one that is no Boolean");
+    CHECK(objects == before, "nothing is left of those that were refused");
     client = connect();
     CHECK(client && get_info(client, &info) == kIOReturnSuccess &&
               present(client, 1, info.generation, 0x200000) == kIOReturnSuccess,

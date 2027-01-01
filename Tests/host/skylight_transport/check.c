@@ -89,12 +89,20 @@ static void seal(void *context, const uint8_t *bytes, size_t length,
         out[i] = (uint8_t)(sum >> (i % 8 * 8));
 }
 
+static uint32_t kept_out; // a user
+
+static bool admits(uint32_t user)
+{
+    return user != kept_out;
+}
+
 static struct ws_port_server *server_make(void)
 {
     struct ws_port_server_config config = {
         .server = {.epoch = S.epoch, .background = 0xFF204060u, .seal = seal},
         .service = S.service,
         .mapped_max = S.mapped_max,
+        .admits = admits,
     };
     struct ws_port_server_host host = {&S, begin_frame, end_frame};
     return ws_port_server_create(&config, &host);
@@ -935,6 +943,39 @@ static void t_hostile_messages(void)
     world_stop();
 }
 
+// A program whose every connection takes the place of its last one, and that lets go of none: they
+// count against no limit any more, so the server may not keep them.
+static void t_hostile_former(void)
+{
+    static union ws_port_buffer m;
+    struct ws_message hello = {.type = WS_MSG_HELLO, .serial = 1};
+    hello.u.hello.version_min = WS_WIRE_VERSION;
+    hello.u.hello.version_max = WS_WIRE_VERSION;
+    world_start();
+    hostile_start();
+    for (int i = 0; i < 50; i++) {
+        uint8_t bytes[128];
+        struct ws_message welcome;
+        task_run(H.task);
+        CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &H.port) == 0);
+        hostile_connect();
+        size_t length = ws_wire_encode(&hello, bytes, sizeof bytes);
+        ws_port_write(&m, H.connection, bytes, length, MACH_PORT_NULL);
+        CHECK(hostile_send(&m) == 0);
+        quiet();
+        CHECK(hostile_receive() == WS_PORT_MESSAGE_ID);
+        const struct ws_port_content content = ws_port_read(&got.header);
+        CHECK(ws_wire_decode(content.bytes, content.length, &welcome) == WS_OK);
+        CHECK(welcome.type == WS_MSG_WELCOME);
+        hello.u.hello.former_epoch = welcome.u.welcome.epoch;
+        hello.u.hello.former_client = welcome.u.welcome.client;
+        memcpy(hello.u.hello.former_token, welcome.u.welcome.token, WS_WIRE_TOKEN_SIZE);
+        CHECK(counts().connections == 1);
+    }
+    hostile_stop();
+    world_stop();
+}
+
 // ---- memory ----
 
 static enum ws_status surface_try(struct program *p, mach_port_t right, uint32_t height,
@@ -1096,6 +1137,25 @@ static void t_ends(void)
     CHECK(!ws_port_server_add_source(S.server, 9999, WS_PORT_SOURCE_INPUT, completion_ready, NULL));
     CHECK(kernel_misuses > 0);
     kernel_misuses = 0;
+    world_stop();
+}
+
+// The server asks at every connection whether the user may have one.
+static void t_admitted(void)
+{
+    kept_out = 501;
+    world_start();
+    struct program *a = program_start(0);
+    frames(3);
+    CHECK(!ready(a) && counts().connections == 0 && counts().programs == 0);
+    CHECK(ws_port_client_status(a->client) == WS_ERR_NOT_OWNER);
+    CHECK(ws_port_client_wake_time(a->client) != 0);
+    kept_out = 502;
+    until_ready(a); // it asked again by itself
+    kept_out = 501;
+    frames(3);
+    CHECK(ready(a) && ws_port_client_status(a->client) == WS_OK);
+    kept_out = 0;
     world_stop();
 }
 
@@ -1526,12 +1586,11 @@ static void t_fuzz_client(void)
 int main(void)
 {
     static void (*const tests[])(void) = {
-        t_window,          t_full,           t_turns,
-        t_sources,         t_server_dies,    t_client_dies,
-        t_hostile_connect, t_hostile_victim, t_hostile_messages,
-        t_memory,          t_client,         t_failures,
-        t_fuzz_server,     t_fuzz_client,    t_ends,
-        t_other_version,
+        t_window,           t_full,           t_turns,           t_sources,
+        t_server_dies,      t_client_dies,    t_hostile_connect, t_hostile_victim,
+        t_hostile_messages, t_hostile_former, t_memory,          t_client,
+        t_failures,         t_fuzz_server,    t_fuzz_client,     t_ends,
+        t_other_version,    t_admitted,
     };
     const char *only = getenv("ONLY"); // a test's number, to look at it alone
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {

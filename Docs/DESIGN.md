@@ -203,7 +203,8 @@ graphyx/
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
-│   └── kernelmanagerd/           ours: tells the kernel that every driver personality is there
+│   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there
+│   └── WindowServer/             our own, with SkyLight's server half
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       launchctl/  mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/

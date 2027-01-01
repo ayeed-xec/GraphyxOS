@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Two programs with windows, and root that kills the window server they are in.
+name    = "test-windowserver-service"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "."
+private_headers = true # mach/mk_timer.h
+sources = [
+    "Tests/images/windowserver-service/main.c",
+    "Tests/images/windowserver/ports.c",
+    "Tests/images/windowserver/scene.c",
+    "Tests/images/windowserver/shared.c",
+    "Tests/host/skylight_joined/programs.c",
+    "Tests/host/skylight_joined/script.c",
+    "Tests/host/skylight_server/ops.c",
+    "PrivateFrameworks/SkyLight/src/client/*.c",
+    "PrivateFrameworks/SkyLight/src/shared/*.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_client.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_memory.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_message.c",
+]
+include_dirs = [
+    "Tests/images/windowserver",
+    "Tests/host/skylight_joined",
+    "Tests/host/skylight_server",
+    "PrivateFrameworks/SkyLight/src/client",
+    "PrivateFrameworks/SkyLight/src/server",
+    "PrivateFrameworks/SkyLight/src/shared",
+    "PrivateFrameworks/SkyLight/src/transport",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["plists"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/windowserver-service/plists", "$out"]
+
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/windowserver-service/etc", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libSystem",
+]

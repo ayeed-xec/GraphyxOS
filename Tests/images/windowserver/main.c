@@ -9,10 +9,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "programs.h"
 #include "roles.h"
 #include "ws_port_message.h"
 
@@ -34,6 +36,8 @@ static struct {
     uint32_t die_at;
     bool die_in_script; // at die_at, or when the script is over
     uint32_t servers;   // that were started
+    uint32_t deaths;    // of them
+    uint32_t *offline;  // the last programs' `programs_offline`, in memory that children share
 } L;
 
 // ---- ports ----
@@ -134,6 +138,7 @@ static void pump(uint32_t milliseconds)
     int status = 0;
     if (L.server != 0 && waitpid(L.server, &status, WNOHANG) == L.server) {
         L.server = 0;
+        L.deaths++;
         const bool killed = WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
         CHECK(killed ? L.kill_expected : WIFEXITED(status) && WEXITSTATUS(status) == 0);
         if (!killed && !WIFEXITED(status))
@@ -225,12 +230,32 @@ static void clean_check(const struct state *before)
         printf("windowserver: %u rights, and %u before\n", now.names, before->names);
 }
 
-static void play_check(void)
+static int play_main(void)
 {
-    int result = child_wait(child_start(programs_main), 120000);
+    const int status = programs_main();
+    *L.offline = programs_offline;
+    return status;
+}
+
+static pid_t play_start(void)
+{
+    *L.offline = 0;
+    L.deaths = 0;
+    return child_start(play_main);
+}
+
+static void play_wait(pid_t programs)
+{
+    int result = child_wait(programs, 120000);
     CHECK(result == 0);
+    CHECK(*L.offline <= L.deaths);
     if (result == CHILD_LATE)
         printf("windowserver: the programs did not end\n");
+}
+
+static void play_check(void)
+{
+    play_wait(play_start());
 }
 
 static uint32_t dice = 12345;
@@ -305,6 +330,9 @@ int main(void)
             pause();
     }
     L.server_part = server_main;
+    L.offline = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    if (L.offline == MAP_FAILED)
+        abort();
 
     start = ms();
     CHECK(child_wait(child_start(facts_main), 60000) == 0);
@@ -313,10 +341,10 @@ int main(void)
 
     // The programs come first, and wait for a server.
     start = ms();
-    pid_t early = child_start(programs_main);
+    pid_t early = play_start();
     pump_for(100);
     L.wanted = true;
-    CHECK(child_wait(early, 120000) == 0);
+    play_wait(early);
     struct state before = state_quiet();
     play_check();
     clean_check(&before);
@@ -363,7 +391,7 @@ int main(void)
     start = ms();
     for (int i = 0; i < KILLS; i++) {
         L.trouble = true;
-        pid_t programs = child_start(programs_main);
+        pid_t programs = play_start();
         uint32_t servers = 0;
         for (int k = 0; k < 3; k++) {
             pump_for(5 + roll(200));
@@ -374,7 +402,7 @@ int main(void)
         while (L.servers == servers)
             pump(1);
         L.trouble = false;
-        CHECK(child_wait(programs, 120000) == 0);
+        play_wait(programs);
     }
     said("the server is killed under load", start);
 
