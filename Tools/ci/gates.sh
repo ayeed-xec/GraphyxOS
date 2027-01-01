@@ -621,6 +621,28 @@ build_userland() {
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
+# Programs that forge did not sign, for the image of Tests/boot/smoke-codesign.sh: the
+# test's helper as the linker wrote it, once without a signature and once signed as
+# another signer would, over 4 KiB pages on either CPU. `forge image --keep` puts them
+# in with the bytes they have.
+kept_programs() {
+    local built=${BUILD_DIR:-build}/$arch-graphyx/test-cs-helper/test-cs-helper
+    local report
+    "$FORGE" build -t "$arch-graphyx" test-cs-helper >/dev/null
+    mkdir -p "$tc_run/kept/opt/kept"
+    cp "$built" "$tc_run/kept/opt/kept/unsigned"
+    cp "$built" "$tc_run/kept/opt/kept/signed"
+    report=$("$FORGE" codesign --pagesize 4096 --identifier org.example.kept "$tc_run/kept/opt/kept/signed")
+    printf '%s\n' "$report"
+    case $report in
+        *" of 4096 bytes"*) ;;
+        *)
+            echo "error: the kept program is not signed over 4 KiB pages" >&2
+            exit 1
+            ;;
+    esac
+}
+
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
@@ -631,9 +653,15 @@ build_userland() {
 # trusts without making it part of the system.
 build_test_roots() {
     local name report root hash _
+    local -a extra
     test_cdhashes=()
     for name in display iosurface windowserver windowserver-service input nvram codesign; do
-        report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
+        extra=()
+        if [ "$name" = codesign ]; then
+            kept_programs
+            extra=(--keep "$tc_run/kept")
+        fi
+        report=$("$FORGE" image -t "$arch-graphyx" "${extra[@]}" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
         }

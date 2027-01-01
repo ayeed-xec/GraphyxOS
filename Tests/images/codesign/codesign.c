@@ -41,6 +41,10 @@
 #define PLAIN "/bin/cs-plain"
 #define OTHER "/bin/cs-other"
 
+/* Not signed by forge: put in the image with the bytes they came with. */
+#define KEPT "/opt/kept/signed"
+#define KEPT_UNSIGNED "/opt/kept/unsigned"
+
 #define LIBRARY_PLATFORM "/usr/lib/cs/platform.dylib"
 #define LIBRARY_USER "/usr/lib/cs/user.dylib"
 #define LIBRARY_UNTRUSTED "/usr/lib/cs/untrusted.dylib"
@@ -503,6 +507,41 @@ static void exceptions(void)
 }
 
 /*
+ * A program another signer signed, over 4 KiB pages on either CPU, which the
+ * image keeps as it came and the trust cache names as a user's.
+ */
+static void kept(void)
+{
+    struct file file;
+    size_t table, signature;
+    char mask[16];
+    int result;
+    int usable = read_file(KEPT, &file) && layout(&file, &table, &signature);
+
+    CHECK(usable);
+    if (!usable) {
+        return;
+    }
+    CHECK(run(KEPT, "touch", "3", "") == CS_ALLOWED);
+    snprintf(mask, sizeof(mask), "%x", ACCEPTED_FLAGS);
+    CHECK(run(KEPT, "flags", mask, "") == CS_ALLOWED);
+    snprintf(mask, sizeof(mask), "%x", CS_PLATFORM_BINARY);
+    CHECK(run(KEPT, "flags", mask, "") == CS_REFUSED);
+
+    /* One byte of one page changed: it starts, and ends at that page. */
+    file.bytes[table + 3 * CS_TABLE_PAGE + 0x123] ^= 1;
+    CHECK(write_file("/tmp/kept-changed", &file));
+    CHECK(run("/tmp/kept-changed", "nothing", "", "") == CS_ALLOWED);
+    CHECK(run("/tmp/kept-changed", "touch", "2", "") == CS_ALLOWED);
+    CHECK(run("/tmp/kept-changed", "touch", "3", "") == KILLED);
+    free(file.bytes);
+
+    /* The same program without a signature is not executed. */
+    result = run(KEPT_UNSIGNED, "nothing", "", "");
+    CHECK(result == KILLED || result == 126);
+}
+
+/*
  * What an exec costs, and what reading the 32 pages of the table adds to it:
  * two lines for whoever compares builds, and no check.
  */
@@ -547,6 +586,7 @@ int main(void)
     validity();
     debugging();
     exceptions();
+    kept();
     measure();
     (void)finish("codesign");
     printf("codesign: done\n");
