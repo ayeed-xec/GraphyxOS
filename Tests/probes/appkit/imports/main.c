@@ -4,13 +4,17 @@
 // appkit/imports: which names the programs installed on this Mac import from AppKit, and
 // how many programs import each. It asks the Mac's own `nm` for the undefined symbols of
 // each program's executables and keeps the lines bound to AppKit. Only a program's own
-// list of imports is read: no code, and nothing of AppKit itself. The result names no
-// program and no path: symbols and counts only.
+// list of imports is read, never its code. The result names no program and no path:
+// symbols and counts only. It also lists the libraries AppKit itself links and which of
+// them it re-exports, from the load commands of the loaded image, by public dyld calls.
 
 #include "../../probe.h"
 
 #include <dirent.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <spawn.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -189,6 +193,67 @@ static void folder_of_bundles(const char *path, int depth)
     closedir(dir);
 }
 
+static bool ends_with(const char *text, const char *end)
+{
+    size_t a = strlen(text), b = strlen(end);
+    return a >= b && strcmp(text + a - b, end) == 0;
+}
+
+// The libraries AppKit links and which of them it hands on to its own clients, read from
+// the load commands of the image the loader has in memory: names and kinds only.
+static void appkit_links(void)
+{
+    // This program does not link AppKit itself; loading it changes nothing on the Mac.
+    void *handle = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_LAZY);
+    probe_note("appkit", "loaded=%s", handle != NULL ? "yes" : "no");
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        const struct mach_header *header = _dyld_get_image_header(i);
+        if (name == NULL || header == NULL ||
+            !ends_with(name, "/AppKit.framework/Versions/C/AppKit"))
+            continue;
+        if (header->magic != MH_MAGIC_64) {
+            probe_note("appkit", "magic=%#x not-read", header->magic);
+            return;
+        }
+        const struct mach_header_64 *image = (const struct mach_header_64 *)(uintptr_t)header;
+        const struct load_command *command = (const struct load_command *)(image + 1);
+        unsigned reexports = 0, links = 0;
+        for (uint32_t c = 0; c < image->ncmds; c++) {
+            const char *kind = NULL;
+            switch (command->cmd) {
+            case LC_REEXPORT_DYLIB:
+                kind = "reexport";
+                reexports++;
+                break;
+            case LC_LOAD_DYLIB:
+                kind = "load";
+                break;
+            case LC_LOAD_WEAK_DYLIB:
+                kind = "weak";
+                break;
+            case LC_LOAD_UPWARD_DYLIB:
+                kind = "upward";
+                break;
+            default:
+                break;
+            }
+            if (kind != NULL) {
+                const struct dylib_command *dylib = (const struct dylib_command *)command;
+                links++;
+                if (dylib->dylib.name.offset < command->cmdsize)
+                    probe_note("link", "kind=%s name=%s", kind,
+                               (const char *)command + dylib->dylib.name.offset);
+            }
+            command = (const struct load_command *)((const char *)command + command->cmdsize);
+        }
+        probe_note("link-count", "all=%u reexport=%u", links, reexports);
+        return;
+    }
+    probe_note("appkit", "image=not-found");
+}
+
 static int by_count(const void *a, const void *b)
 {
     const struct symbol *x = a, *y = b;
@@ -201,6 +266,8 @@ int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
     alarm(900); // hundreds of programs, each read by nm
+
+    appkit_links();
 
     struct stat info;
     probe_note("tool", "nm=%s", stat("/usr/bin/nm", &info) == 0 ? "present" : "absent");
