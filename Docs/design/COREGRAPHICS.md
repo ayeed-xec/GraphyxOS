@@ -128,7 +128,7 @@ made with `_CFRuntimeCreateInstance`. The class supplies `finalize`, `equal`, `h
 |---|---|---|
 | `CGColorSpace` | a `color_space` of the engine; named ones are made once and kept | no |
 | `CGColor` | a retained space, components and alpha inline, or a pattern | no |
-| `CGPath` | a `path`: element types, points, cached boxes | `CGMutablePath` only; an immutable copy of an immutable path is the same object retained (**ours**, `path:copy`) |
+| `CGPath` | a `path`: element types, points, cached boxes | `CGMutablePath` only; every copy is a new object (`path:copy`) |
 | `CGDataProvider`, `CGDataConsumer` | callbacks and info, or the wrapped object | no |
 | `CGImage` | the description of claim 72, a retained provider and space, and a decoded-pixels cache that can be dropped | no |
 | `CGContext` | the state stack, the current path, and a table of functions of its kind: bitmap, layer, PDF, display list, window | yes, one thread |
@@ -148,33 +148,35 @@ the common pattern.
 ## Paths
 
 `path` keeps one byte an element and the points as doubles in one array, grown by doubling.
-The two boxes of claim 35 are computed on first request and kept; an immutable path computes
-them at most once, with an atomic flag.
+The box of the control points is kept up to date while the path is built; the tight box is
+computed on first request, and an immutable path keeps it, with an atomic flag.
 
-- **Builders.** An arc becomes one cubic for each part of at most a quarter turn, with
-  control distance `4/3 tan(sweep/4)` times the radius (**ours**, `path:arc`). Rectangles,
-  ellipses and rounded rectangles start where and run as the probe shows (`path:build`);
-  until then: a rectangle starts at its minimum corner and runs to maximum x first; an ellipse
-  starts at its maximum x and runs towards maximum y; each is closed (**ours**).
-- **Flattening** turns a curve into `n` lines, `n` from the bound on the second difference of
-  the control points (Wang's formula), evaluated at equal parameter steps. No recursion, no
-  allocation: lines go straight to whoever asked (the rasteriser, the stroker, a new path).
-  The tolerance for drawing is 0.025 device pixel, and at most the state's flatness (**ours**,
-  `fill:circle`): coverage is then wrong by at most 6 of 255. At 0.1, the first choice, a circle
-  25 pixels in radius lost more than 3 pixels of its area.
+The points, their order and their number are macOS's wherever a probe measured them; each rule
+stands with its line in the code.
+
+- **Builders.** An arc is whole quarters and then the rest, with control distance
+  `4/3 tan(sweep/4)` times the radius; for a quarter it is 0.5522847498. A rectangle starts at its
+  minimum corner and runs to maximum x first; an ellipse starts at its maximum x; a rounded
+  rectangle starts in the middle of its side of maximum x. A move replaces a move before it.
+- **Flattening for drawing** halves a cubic until no coordinate of its control points' second
+  differences is above 0.0625 device pixel, or the state's flatness if that is larger. Its
+  depth is at most 10, without recursion or allocation: lines go straight to whoever asked.
+  **Flattening for a copy** is another rule: equal steps of the parameter, the least power of
+  two that Wang's bound asks for.
 - **Tight box** from the roots of each curve's derivative. **Hit test** by the winding number
-  of a ray to the right, curves solved exactly, a point on an edge by the probe's rule
-  (`path:contains`; until then as claim 21: minimum edges inside, **ours**).
-- **Stroker.** Works in user space on flattened input, with the tolerance divided by the
-  matrix's largest scale and by the line width's effect, so that the outline is within the
-  same tolerance. For each subpath it walks the left side forwards and the right side
-  backwards and emits one closed outline (two for a closed subpath), with joins and caps as
-  lines and arcs. An inner join passes through the corner point, so the outline's winding is
-  right everywhere. The outline goes to a sink: the rasteriser fills it with the winding rule,
-  `CGPathCreateCopyByStrokingPath` records it with arcs as cubics (ADR-897).
-- **Dasher.** Cuts flattened subpaths by arc length in user space into open subpaths; on a
-  closed subpath whose start is inside a dash, the last and first pieces are one piece (S1
-  8.4.3.6).
+  of a ray to the right, curves halved until they are decided; a point on an edge is inside.
+- **Stroker.** Works in user space and sends its outline through the matrix. For each subpath
+  it sends the left side forwards and keeps the right side, which it sends backwards at the
+  end: one closed outline, or two for a closed subpath. Each side of a curve is one cubic, with
+  its handles changed by what an arc of half the width over the same turn needs; the curve is
+  halved first where that is more than 1/16 of half the width off (**ours**: the rule by which
+  macOS halves is not known, and loops and cusps differ for it). Joins lead from one side to
+  the next without passing through the corner, as macOS's do, so the outline may overlap
+  itself: the rasteriser resolves that (ADR-894). `CGPathCreateCopyByStrokingPath` records the
+  same outline (ADR-897).
+- **Dasher.** Cuts subpaths by length in user space into open subpaths. Curves stay curves;
+  their length is that of lines at most half a unit away. The first and the last dash of a
+  closed subpath are not joined.
 - **Set operations** (phase 10): all curves flattened to the tolerance the caller's threshold
   implies, a sweep over the segments with exact predicates, output as lines. Designed in that
   phase.
@@ -232,7 +234,7 @@ nothing for each pixel.
 ## Compositing
 
 Pixels are premultiplied inside, and blending is done on the encoded values of the context's
-colour space (**ours**, `blend:space`). A drawing call becomes, for each span:
+colour space (`blend:space`). A drawing call becomes, for each span:
 
 ```
  source            solid colour | gradient | image sampler | pattern | layer
@@ -246,10 +248,13 @@ colour space (**ours**, `blend:space`). A drawing call becomes, for each span:
   is unpacked. 16-bit and float contexts, and the PDF modes that are not separable, run in
   32-bit float, premultiplied, a block of at most 256 pixels at a time in a buffer on the
   stack: load, blend, store.
-- **Arithmetic in 8 bits** (**ours**, `blend:over-gray`, `over-rgba`, `over-table`): a
-  product of two bytes is `(a * b + 128 + ((a * b + 128) >> 8)) >> 8`, the rounded quotient
-  by 255, exact for all inputs; source-over is `s' + mul(d, 255 - sa')` with
-  `s' = mul(s, coverage)`; a colour becomes bytes by `round(component * alpha * 255)`.
+- **Arithmetic in 8 bits** is macOS's (`blend:over-gray`, `over-rgba`, `over-table`,
+  `cover-alpha`, `copy-clear`, `fill:alpha`): each byte is one sum `s k + d (255 - a k)`, divided
+  by 255 once, with `k` the coverage. Only the rounding differs: to the nearest where the colour
+  is translucent, down where it is opaque or copied, and in one-byte formats the source's part
+  up and the destination's down. `src/blend/blend.h` has the formulas. Every sum fits 16 bits, so
+  the division is an addition and a shift. A colour becomes bytes by
+  `round(component * alpha * 255)`.
 - **Kernels.** The combinations that programs use all the time have their own loops: solid
   colour over, solid colour copy, mask over, image over and image copy at 1:1, each for 8888
   and for 8-bit single channel. Everything else goes through the general path of three
@@ -277,16 +282,17 @@ numbers of each named space of claim 43 come from S3, S4, S5 and S9, not from a 
   table of 4096 entries indexed by the rounded linear value; each table entry is the
   correctly rounded value of the double formula. Grey to grey is one table of 256. The same
   space on both sides, by identity or by equal numbers, is no conversion at all.
-- **Device spaces** are treated as sRGB and as grey with exponent 2.2 (**ours**,
-  `color:match`). Device CMYK converts by S1 10.3 (`r = 1 - min(1, c + k)`) until phase 6.
+- **Device spaces** are treated as sRGB and as grey with the curve of sRGB, which is also what
+  the space named for gamma 2.2 has (`color:match`, `color:ramp`). Device CMYK converts by S1 10.3 (`r = 1 - min(1, c + k)`) until phase 6.
 - **ICC** (phase 6): a reader for version 2 and 4 profiles (matrix and curves, `lut8`,
   `lut16`, `lutAtoB`, `lutBtoA`), bounded and fuzzed; a writer that makes the profile of a
   named space for `CGColorSpaceCopyICCData`. Rendering intents select the profile's table;
   for matrix profiles all four are the same conversion.
 
-How exact this is against macOS is only known when `color:match`, `ramp` and `draw8` and
-`image:colorspace` have run. The spec then states the largest difference found; the 8-bit
-tables are the part most likely to differ by one.
+Against macOS 26.3 every colour drawn into 8 bits has the same bytes (`color:draw8`, `blend:space`) but one:
+white of half alpha over black in Display P3, where macOS's red is 1 less. Converted
+components, which are floats, differ by less than 1e-6 (`color:match`, `color:ramp`).
+`image:colorspace` waits for image drawing.
 
 ## Images
 
