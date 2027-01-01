@@ -489,10 +489,7 @@ static void debugging(void)
     CHECK(stop(&target, SIGKILL) == KILLED);
 }
 
-/*
- * An exception port a program set on itself stays with what it starts; the
- * messages of another program reach it only where it could debug that one.
- */
+/* The exception messages of a program reach another only where that one could debug it. */
 static void exceptions(void)
 {
     CHECK(run(PLAIN, "catch", PLAIN, "") == CS_ALLOWED);

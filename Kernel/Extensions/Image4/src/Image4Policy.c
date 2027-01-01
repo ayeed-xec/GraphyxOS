@@ -467,10 +467,9 @@ static int check_set_cs_info(kauth_cred_t cred, struct proc *target, unsigned in
  * Exception messages (ADR-799). xnu keeps a label with every exception port
  * a task, thread or host has, filled from the process that set it, and asks
  * before it sends the message of a process there (osfmk/kern/exception.c,
- * security/mac_mach.c). An exception message carries the thread's state and,
- * by its behaviour, the task itself, and the ports a process set on itself
- * stay with what it execs: so they follow the rule of check_control, with
- * the process that set the port as the caller.
+ * security/mac_mach.c). Receiving them is a way of debugging, so they follow
+ * the rule of check_control, with the process that set the port as the
+ * caller.
  */
 static int label_slot;
 

@@ -10,6 +10,10 @@ compress   = true
 # program here names either.
 components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd_state", "launchctl", "objc4", "objc4-trampolines"]
 
+# A user's own program, which takes dyld's variables from its job (ADR-794): a
+# trust cache entry without the platform flag.
+user = ["/bin/launchd-agent"]
+
 [programs]
 "/sbin/launchd"    = "launchd"
 "/bin/launchd-job" = "launchd-job"
@@ -17,6 +21,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/usr/libexec/launchd_state" = "launchd_state"
 "/bin/launchctl" = "launchctl"
 "/bin/launchd-control" = "launchd-control"
+"/bin/launchd-agent" = "launchd-control"
 "/sbin/launchd-init" = "test-init"
 "/sbin/mount_tmpfs" = "mount_tmpfs"
 

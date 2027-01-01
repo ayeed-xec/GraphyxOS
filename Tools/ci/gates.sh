@@ -478,6 +478,12 @@ build_userland() {
     while read -r hash _; do
         userland_cdhashes+=("$hash")
     done <"$userland/cdhashes"
+    # What an image trusts without making it part of the system (ADR-790): this
+    # function starts the list, and the ones after it add to it.
+    user_cdhash_args=()
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$userland/user-cdhashes"
     cp "$userland/root.img" "$boot_out/userland.img"
 
     report=$("$FORGE" image -t "$arch-graphyx" launchd 2>&1) || {
@@ -496,18 +502,20 @@ build_userland() {
     while read -r hash _; do
         launchd_cdhashes+=("$hash")
     done <"$launchd_root/cdhashes"
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$launchd_root/user-cdhashes"
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655), one that types
 # (Tests/boot/smoke-input.sh, ADR-624) and one that runs a program under several signatures
-# (Tests/boot/smoke-codesign.sh, ADR-790). Sets test_cdhashes, and user_cdhash_args to the
-# --user-cdhash options for what an image trusts without making it part of the system.
+# (Tests/boot/smoke-codesign.sh, ADR-790). Sets test_cdhashes, and adds to user_cdhash_args
+# the --user-cdhash options for what an image trusts without making it part of the system.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    user_cdhash_args=()
     for name in display windowserver input codesign; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2

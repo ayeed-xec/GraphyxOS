@@ -137,8 +137,7 @@ A failing call gives no flags. dyld removes `DYLD_*` from the environment of a p
   this policy sets.
 - Exception messages (`mpo_exc_action_*`): xnu keeps a label with every exception port of a task,
   a thread or the host, filled from the process that set it, and asks before it sends the message
-  of a process there. A message carries the thread's state and, by its behaviour, the task; a port
-  a process set on itself stays with what it execs, and `posix_spawn` sets one on the child. The
+  of a process there. Receiving them is a way of debugging, so the same rule decides. The
   label is one word: the first bytes of the setter's cdhash, whether it may be debugged and
   whether it is a debugger. A message is sent when both processes run the same program, when the
   one it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger as above; otherwise
