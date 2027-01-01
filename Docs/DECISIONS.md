@@ -10465,9 +10465,12 @@ decision says what else is charged, where the contents are, and when the charge 
 - *Where the contents are.* A page that leaves the page cache goes to the chunk of its file, 64
   pages with one object of the VM system for their contents. The object is anonymous, pageable
   memory in no address space, made as `shm_open` makes its memory in `bsd/kern/posix_shm.c`
-  (`mach_make_memory_entry_64` without a map). The kernel maps the part that it copies, for as long
-  as the copy takes, so a volume holds no part of the kernel's map whatever its size and however
-  its files are laid out. A part is at most the pages of one chunk.
+  (`mach_make_memory_entry_64` without a map). A page that comes back to the page cache is copied
+  from the page of the object to the page of the cache, with the first held busy and nothing
+  mapped. A page that the system has compressed or swapped is not there to copy from, and a page
+  that is stored needs a place to be written to: for these the kernel maps the part that it
+  copies, for as long as the copy takes. So a volume holds no part of the kernel's map whatever
+  its size and however its files are laid out. A part is at most the pages of one chunk.
 - *What a chunk costs.* A chunk is charged `TMPFS_CHUNK_COST`, 1024 bytes, on top of its pages: the
   chunk, and the object, port and pager that the VM system keeps for it. A file of pages far apart
   pays for each chunk it starts, and a file in one piece pays a quarter of a page for every 64.
@@ -10484,7 +10487,8 @@ decision says what else is charged, where the contents are, and when the charge 
   page: the program gets SIGBUS, as on a full disk with no block left. xnu does not tell a file
   system when a page that was read is first written, so the time to charge is when the page
   arrives. Pageout stores a page that is charged, and asks the volume like any writer for one that
-  is not; it never passes the limit.
+  is not; it never passes the limit. What macOS's own tmpfs does here is not measured:
+  `Tests/probes/vfs/tmpfs-limit` asks it (R290), and this point is open until a Mac has answered.
 - *A hole is punched in the store and then in the cache, twice.* After the first step the pager
   sees a hole, and the second drops what the cache had. Until then the cache could still store
   pages of before: the third step takes that back, and the fourth drops the pages whose charge
@@ -10492,6 +10496,24 @@ decision says what else is charged, where the contents are, and when the charge 
 
 The write and read paths through the page cache do not touch the store, and are as before; a write
 takes its charge with one atomic step for the range where it took one for each page.
+
+Measured in the guest under QEMU without KVM, 32 MiB, the middle of five, before and after, in ms:
+
+| | x86_64 | arm64 |
+|---|---|---|
+| `write(2)` | 43.8, 44.4 | 36.2, 39.4 |
+| `read(2)` | 22.0, 22.7 | 16.2, 15.0 |
+| from a mapping to the store | 411.4, 449.9 | 118.3, 126.7 |
+| back from the store | 594.0, 489.8 | 124.8, 103.3 |
+| removed from the store | 15.0, 9.7 | 8.0, 5.5 |
+
+Storing is slower by a tenth and reading back faster by a sixth; the three together take 949 ms
+where they took 1020 on x86_64, and 235 where they took 251 on arm64. What storing gives up is
+the unmapping of a chunk once it is written: with the object left mapped until its file goes,
+storing took 414.7 ms on x86_64, the time of before, and that mapping is the part of the
+kernel's map that this decision does not let a volume keep. With a mapping for every copy back,
+as this decision first had it, reading back took 153.0 ms on arm64 against 131.5 before.
+
 `Tests/host/tmpfs_core` holds the store to this against a model, with a host that runs out of
 memory at each step: the charge equals what the chunks hold, no object has memory that is not
 charged, and nothing is mapped between two calls. `Tests/images/userland/tmpfs.c` checks on both
@@ -10505,10 +10527,15 @@ decline for a page it is busy with, so the charge could not follow the memory. O
 file cannot grow, and the compressor's table for it is sized for the whole file. A page of a hole
 could be lent without a charge to a file that no mapping may write to, and taken back when such a
 mapping is made: reading a hole would then never fail, but `VNOP_MMAP` runs with the address space
-of the caller locked and cannot wait for pages, and xnu does not pass its error on either. Linux
-charges at page-in as well.
+of the caller locked and cannot wait for pages, and xnu does not pass its error on either. A read
+of a hole cannot be served from one page of zeros that all holes share, and charged when it is
+written: a vnode pager answers a fault with a page of the file's own object or with an error, and
+once a page is in the object a write to it sets a bit in the page table and calls nobody, so
+there is no time between the read and pageout at which a charge could be taken or refused.
 
 *Open.* A write that fails part way for another reason than space (EFAULT) keeps the charge of the
 pages it had set aside below the end of the file; they read as zeros and are data for `SEEK_DATA`.
 A page that is wired stays in the cache when a hole is punched over it. It is charged again if it
-is ever stored, and pageout fails for it while the volume is full.
+is ever stored, and pageout fails for it while the volume is full. Storing a page for the first
+time maps its chunk and unmaps it, which is the tenth that storing lost: a way to put a page into
+an object without a mapping would take it back, and xnu exports none to an extension today.

@@ -1077,3 +1077,28 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
+- Needed by: tmpfs, ADR-860.
+- Spec: `Docs/spec/tmpfs.md`, Behavior 9.
+- Probe: `Tests/probes/vfs/tmpfs-limit`
+- Asks: `volume` (what `statfs` says of a 4 MiB volume), `hole-made` and `hole-made-space` (a hole
+  twice the volume), `hole-read-call`, `hole-read-map` and `hole-read-map-space` (what reading it
+  costs, and whether a read through a mapping is ever refused), `hole-write-map`,
+  `hole-write-map-space` and `hole-write-map-kept` (how a writer through a mapping is told that
+  there is no room, and which pages stay), `full-write`, `full-hole-read-map`,
+  `full-hole-write-map` (the same on a volume that `write(2)` filled), `end-space`.
+- Run: the probe runs as the normal user, and macOS mounts tmpfs for root only, so the volume is
+  made first and removed afterwards:
+
+  ```
+  mnt="$(mktemp -d)"
+  sudo mount_tmpfs -s 4m "$mnt"
+  sudo chmod 1777 "$mnt"
+  Tests/probes/run.sh --workdir "$mnt" vfs/tmpfs-limit
+  sudo umount "$mnt"
+  ```
+
+  In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
+  what it found, and asks nothing.
+- State: open
