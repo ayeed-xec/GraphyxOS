@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-#include "nvram_flash.h"
+#include "../include/nvram_flash.h"
 
 int nvram_flash_write(const struct cfi_flash *flash, uint64_t bank, uint64_t offset,
                       const void *buffer, size_t length)

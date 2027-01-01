@@ -413,11 +413,15 @@ static void full_store(void)
     kern_return_t kr = KERN_SUCCESS;
     int writes = 0;
 
-    large(bytes, 200);
-    while (writes < 400 && (kr = set_data(FILL, bytes, sizeof(bytes))) == KERN_SUCCESS)
-        writes++;
+    /* A new value each time: the firmware does not store one it already has. */
+    do {
+        large(bytes, (uint8_t)(200 + writes));
+        kr = set_data(FILL, bytes, sizeof(bytes));
+    } while (kr == KERN_SUCCESS && ++writes < 400);
     printf("nvram: the store took %d more writes of %d bytes\n", writes, LARGE_SIZE);
     CHECK(kr == NO_SPACE && writes > 0 && writes < 400);
+    /* The refused value was not stored: the one before it still is. */
+    large(bytes, (uint8_t)(200 + writes - 1));
     CHECK(is(FILL, bytes, sizeof(bytes)));
     CHECK(is(DATA, data_value, sizeof(data_value)));
     CHECK(set_string(DELETE_RESULT_KEY, FILL) == KERN_SUCCESS);
