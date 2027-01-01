@@ -4021,6 +4021,11 @@ and swap keys in a RELEASE kernel) went on with keys of zeros.
   seeded it. The instance `ccrng_seed()` seeds remains for code outside the kernel.
   The registration patch (ADR-75) draws once through `cc_rand_generate()` and panics
   if that gives nothing. The PRNG masks interrupts while it holds a spinning lock.
+  Until 2027-01-01 it did not do so on arm64: the assembler takes `;` for a comment
+  there, and the instruction after it was missing. A thread that lost the processor with
+  the lock stopped the boot when a more urgent one wanted it. `libcc-kext-vectors` now
+  looks for the instruction in the built archive. Nobody waits for a single generator:
+  its holder keeps interrupts on.
 - **Alternatives rejected.** Calling `ccrng_seed()` once at boot: a second generator that
   needs its own lock and is never fed again. Refreshing the entropy pool on each ccrng
   draw: that takes a mutex, and a caller may hold a spinlock. Calling
