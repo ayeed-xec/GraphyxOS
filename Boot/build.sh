@@ -29,6 +29,24 @@ if [[ ! -x "$BUILD/mkkernel" || "$ROOT/mkkernel/mkkernel.c" -nt "$BUILD/mkkernel
 	clang "${HOST_CFLAGS[@]}" -o "$BUILD/mkkernel" "$ROOT/mkkernel/mkkernel.c"
 fi
 
+# The boot chain (Docs/design/BOOT-TRUST.md): mkmanifest signs the manifests
+# of this build's images, with a key drawn for this build alone. Its seed stays
+# in this run's directory; the loaders below are built with its public half.
+BUILD_DIR="$BUILD" "$ROOT/mkmanifest/build.sh" >/dev/null
+"$BUILD/mkmanifest" keygen --seed "$BUILD/boot-key.seed" --public "$BUILD/boot-key.pub" \
+	--header "$BUILD/boot_build_key.h"
+
+# The loader's Ed25519 and SHA-2 are Kernel/libcc_kext's units, compiled here
+# from where they are (ADR-816), freestanding: no kernel and no C library.
+# They bring their own vector code and ask for it themselves, so they get
+# -mno-implicit-float where the loader's own units get no vector registers.
+CC_LIBRARY="$ROOT/../Kernel/libcc_kext"
+CC_UNITS=(ecc/ed25519 ecc/ed25519_field digest/sha2 digest/ccdigest digest/sha2_shani
+	misc/cc_misc cpu/probe glue/mem_primitives)
+CC_CFLAGS=(-ffreestanding -fno-builtin -fno-stack-protector -fno-stack-check -O2
+	-mno-implicit-float -DCCGLUE_FREESTANDING=1 -I"$CC_LIBRARY/include")
+TRUST_CFLAGS=(-DBOOT_HAVE_BUILD_KEY=1 -I"$BUILD" -I"$CC_LIBRARY/include")
+
 UEFI_TARGET=x86_64-pc-windows-gnu
 UEFI_CFLAGS=(
 	--target="$UEFI_TARGET"
@@ -48,8 +66,13 @@ UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf macho memmap util dtree acpi pci cmdline video placement runtime rng tsc; do
-	clang "${UEFI_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/loader-$src.obj"
+for src in main elf macho memmap util dtree acpi pci cmdline video placement runtime rng tsc \
+	manifest policy keys; do
+	clang "${UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/loader-$src.obj"
+done
+for unit in "${CC_UNITS[@]}"; do
+	clang --target="$UEFI_TARGET" -mno-red-zone "${CC_CFLAGS[@]}" \
+		-c "$CC_LIBRARY/src/$unit.c" -o "$BUILD/loader-cc-${unit##*/}.obj"
 done
 clang --target="$UEFI_TARGET" -c "$ROOT/loader/handoff.S" -o "$BUILD/loader-handoff.obj"
 
@@ -285,8 +308,13 @@ A64_UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf macho memmap util-arm64 dtree acpi pci cmdline video placement fdt adt-arm64 cpu-arm64 rng; do
-	clang "${A64_UEFI_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/a64-loader-$src.o"
+for src in main elf macho memmap util-arm64 dtree acpi pci cmdline video placement fdt adt-arm64 cpu-arm64 rng \
+	manifest policy keys; do
+	clang "${A64_UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/a64-loader-$src.o"
+done
+for unit in "${CC_UNITS[@]}" arch/arm64/sha256_ce arch/arm64/sha512_ce; do
+	clang --target="$A64_UEFI_TARGET" "${CC_CFLAGS[@]}" \
+		-c "$CC_LIBRARY/src/$unit.c" -o "$BUILD/a64-loader-cc-${unit##*/}.o"
 done
 clang --target="$A64_UEFI_TARGET" -c "$ROOT/loader/handoff-arm64.S" -o "$BUILD/a64-loader-handoff.o"
 clang --target="$A64_UEFI_TARGET" -c "$ROOT/loader/cpu-stub-arm64.S" -o "$BUILD/a64-loader-cpu-stub.o"
@@ -354,8 +382,12 @@ R64_UEFI_CFLAGS=(
 	-I"$ROOT/loader"
 )
 
-for src in main elf memmap util-riscv64 dtree acpi cmdline video placement; do
-	clang "${R64_UEFI_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/r64-loader-$src.o"
+for src in main elf memmap util-riscv64 dtree acpi cmdline video placement manifest policy keys; do
+	clang "${R64_UEFI_CFLAGS[@]}" "${TRUST_CFLAGS[@]}" -c "$ROOT/loader/$src.c" -o "$BUILD/r64-loader-$src.o"
+done
+for unit in "${CC_UNITS[@]}"; do
+	clang --target="$R64_TARGET" -fno-pic -mcmodel=medany -mno-relax -msmall-data-limit=0 \
+		"${CC_CFLAGS[@]}" -c "$CC_LIBRARY/src/$unit.c" -o "$BUILD/r64-loader-cc-${unit##*/}.o"
 done
 clang "${R64_UEFI_CFLAGS[@]}" -c "$ROOT/loader/macho.c" -o "$BUILD/r64-loader-macho.o"
 clang --target="$R64_TARGET" -c "$ROOT/loader/handoff-riscv64.S" -o "$BUILD/r64-loader-handoff.o"
@@ -366,7 +398,7 @@ for obj in "$BUILD"/r64-loader-*.o; do
 	[[ "$obj" -nt "$BUILD/BOOTRISCV64.EFI" ]] && r64_needs_link=1
 done
 if [[ "$r64_needs_link" == 1 ]]; then
-	ld.lld -T "$ROOT/loader/riscv64/efi-objlst.ld" -nostdlib -static \
+	ld.lld -T "$ROOT/loader/riscv64/efi-objlst.ld" -nostdlib -static --emit-relocs \
 		-e efi_main \
 		-o "$BUILD/r64-loader.elf" "$BUILD"/r64-loader-*.o
 	"$BUILD/elf2pe" "$BUILD/r64-loader.elf" "$BUILD/BOOTRISCV64.EFI"

@@ -10,9 +10,12 @@
 #include "dtree.h"
 #include "efi.h"
 #include "kernelimg.h"
+#include "keys.h"
+#include "manifest.h"
 #include "memmap.h"
 #include "pci.h"
 #include "placement.h"
+#include "policy.h"
 #include "rng.h"
 #include "runtime.h"
 #include "tsc.h"
@@ -29,6 +32,63 @@ static void boot_fail(const char *where, efi_status status)
     serial_puts(" ");
     serial_hex64((uint64_t)status);
     serial_puts("\n");
+}
+
+#if defined(__x86_64__)
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_X86_64
+#elif defined(__aarch64__)
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_ARM64
+#else
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_RISCV64
+#endif
+
+// A whole line for the serial port and, when the machine has a screen, for
+// the firmware's console on it. Without a screen that console is the serial
+// port itself, and the line would only be written there twice.
+static void announce(const char *line)
+{
+    serial_puts(line);
+    static struct video_mode screen;
+    if (gST->con_out == 0 || !video_find(gBS, &screen))
+        return;
+    efi_char16 wide[96];
+    efi_uintn n = 0;
+    for (efi_uintn i = 0; line[i] != 0 && n + 3 < sizeof(wide) / sizeof(wide[0]); i++) {
+        if (line[i] == '\n')
+            wide[n++] = '\r';
+        wide[n++] = (efi_char16)(uint8_t)line[i];
+    }
+    wide[n] = 0;
+    gST->con_out->output_string(gST->con_out, wide);
+}
+
+// A refusal of the boot chain (Docs/design/BOOT-TRUST.md, "Messages"). The
+// loader then returns to the firmware; it has no other way to load.
+static efi_status trust_fail(struct trust_verdict verdict)
+{
+    char line[64];
+    uint32_t n = 0;
+    const char *const parts[] = {"LOADER ERR trust ", trust_subject_text(verdict.subject), " ",
+                                 trust_reason_text(verdict.reason), "\n"};
+    for (uint32_t p = 0; p < sizeof(parts) / sizeof(parts[0]); p++) {
+        for (uint32_t i = 0; parts[p][i] != 0 && n + 1 < sizeof(line); i++)
+            line[n++] = parts[p][i];
+    }
+    line[n] = 0;
+    announce(line);
+    return EFI_SECURITY_VIOLATION;
+}
+
+static efi_status trust_refuse(enum trust_subject subject, enum trust_reason reason)
+{
+    struct trust_verdict verdict = {subject, reason};
+    return trust_fail(verdict);
+}
+
+static void serial_field(const char *key, uint64_t value)
+{
+    serial_puts(key);
+    serial_hex64(value);
 }
 
 #define MAX_PATH 128
@@ -111,7 +171,6 @@ static int read_all(void *file, uint8_t **data_out, uint64_t *size_out)
     return 0;
 }
 
-#if defined(__x86_64__) || defined(__aarch64__)
 // Size of a file open for reading, leaving it at offset 0.
 static int query_file_size(void *file, uint64_t *size_out)
 {
@@ -128,7 +187,6 @@ static int query_file_size(void *file, uint64_t *size_out)
     *size_out = end;
     return 0;
 }
-#endif
 
 // Reads a whole file into memory the caller already owns: no pool block the
 // firmware could place inside the range the arena is about to take.
@@ -170,12 +228,15 @@ static void place_trust_cache(void *dst, uint64_t size)
     copy_bytes((uint8_t *)dst + TRUST_CACHE_OFFSETS_BYTES, trust_cache_image, size);
 }
 
-static const char default_command_line[] = "bootline w1-harness debug=0x14e";
+// The manifest the boot chain was proved against; filled once, by
+// load_manifest, before anything else is read from the volume.
+static struct boot_manifest manifest;
 
-// The command line the kernel boots with: the firmware's LoadOptions when it
-// passed any, else the `boot-args` line of \boot.cfg on the boot volume, else
-// the built-in one (S04). W1 closed here: the line is the operator's, not a
-// constant.
+// The command line the kernel boots with: the line the manifest signed.
+// Only when its policy has the operator-arguments bit is the operator's text
+// added after it: the firmware's LoadOptions when it passed any, else the
+// `boot-args` line of \boot.cfg on the boot volume. There is no built-in
+// line (ADR-813).
 static char command_line[COMMAND_LINE_LENGTH];
 static char config_text[4096];
 static uint32_t config_len;
@@ -205,22 +266,110 @@ static int read_config(struct efi_simple_file_system_protocol *sfs)
     return -1;
 }
 
-static void set_command_line(const struct efi_loaded_image_protocol *loaded)
+static int set_command_line(struct efi_simple_file_system_protocol *sfs,
+                            const struct efi_loaded_image_protocol *loaded)
 {
-    int from_firmware =
-        cmdline_from_utf16((const uint16_t *)loaded->load_options, loaded->load_options_size,
-                           command_line, COMMAND_LINE_LENGTH, default_command_line);
-    if (!from_firmware && config_len != 0)
-        cmdline_from_config(config_text, config_len, command_line, COMMAND_LINE_LENGTH);
+    uint32_t n = manifest.command_line_length;
+    copy_bytes(command_line, manifest.command_line, n);
+    command_line[n] = 0;
+    if ((manifest.policy & POLICY_OPERATOR_ARGUMENTS) != 0) {
+        static char operator_text[COMMAND_LINE_LENGTH];
+        int have =
+            cmdline_from_utf16((const uint16_t *)loaded->load_options, loaded->load_options_size,
+                               operator_text, COMMAND_LINE_LENGTH, "");
+        if (!have && read_config(sfs) == 0)
+            have = cmdline_from_config(config_text, config_len, operator_text, COMMAND_LINE_LENGTH);
+        if (have) {
+            uint64_t extra = string_length(operator_text);
+            // A line that does not fit is refused, never cut.
+            if (n + 1 + extra >= COMMAND_LINE_LENGTH)
+                return -1;
+            if (n != 0)
+                command_line[n++] = ' ';
+            copy_bytes(command_line + n, operator_text, extra);
+            n += (uint32_t)extra;
+            command_line[n] = 0;
+        }
+        // The operator's words answer to the same policy as the signed ones.
+        if (policy_check(manifest.key_id, manifest.policy, command_line, n) != POLICY_OK)
+            return -1;
+    }
+    else if (loaded->load_options_size != 0) {
+        serial_puts("LOADER load options ignored\n");
+    }
     serial_puts("LOADER cmdline ");
     serial_puts(command_line);
     serial_puts("\n");
+    return 0;
 }
 
-static void serial_field(const char *key, uint64_t value)
+// Reads \system\boot.manifest whole and proves it. Nothing else has been
+// read from the volume yet.
+static efi_status load_manifest(struct efi_simple_file_system_protocol *sfs)
 {
-    serial_puts(key);
-    serial_hex64(value);
+    static uint8_t bytes[MANIFEST_MAX_BYTES];
+    void *file = 0;
+    if (open_file(sfs, "\\system\\boot.manifest", &file) != 0)
+        return trust_refuse(TRUST_MANIFEST, TRUST_MISSING);
+    uint64_t size = 0;
+    int bad = query_file_size(file, &size) != 0 || size > MANIFEST_MAX_BYTES;
+    if (!bad)
+        bad = read_into(file, bytes, size) != 0;
+    ((struct efi_file_protocol *)file)->close(file);
+    if (bad)
+        return trust_refuse(TRUST_MANIFEST, TRUST_SIZE);
+    struct trust_verdict verdict =
+        manifest_verify(bytes, size, boot_keys, BOOT_KEY_SLOTS, LOADER_ARCHITECTURE, &manifest);
+    if (verdict.reason != TRUST_OK)
+        return trust_fail(verdict);
+    serial_puts("LOADER trust manifest key=");
+    serial_hex16(manifest.key_id);
+    serial_field(" epoch=", manifest.epoch);
+    serial_field(" policy=", manifest.policy);
+    serial_puts("\n");
+    if ((manifest.policy & POLICY_DEVELOPER) != 0)
+        announce("LOADER developer-mode\n");
+    return EFI_SUCCESS;
+}
+
+// Opens the one file of an object the manifest names and compares its size
+// with the signed one before a byte of it is read.
+static efi_status open_object(struct efi_simple_file_system_protocol *sfs,
+                              enum manifest_object object, enum trust_subject subject,
+                              const char *path, void **file_out)
+{
+    if (open_file(sfs, path, file_out) != 0)
+        return trust_refuse(subject, TRUST_MISSING);
+    uint64_t size = 0;
+    if (query_file_size(*file_out, &size) != 0 || size != manifest.objects[object].size) {
+        ((struct efi_file_protocol *)*file_out)->close(*file_out);
+        *file_out = 0;
+        return trust_refuse(subject, TRUST_SIZE);
+    }
+    return EFI_SUCCESS;
+}
+
+// Compares an object, whole in memory, with its digest in the manifest.
+static efi_status prove_object(enum manifest_object object, const void *data, uint64_t size)
+{
+    struct trust_verdict verdict = manifest_object_check(&manifest, object, data, size);
+    if (verdict.reason != TRUST_OK)
+        return trust_fail(verdict);
+    serial_puts("LOADER trust ok ");
+    serial_puts(trust_subject_text(verdict.subject));
+    serial_puts("\n");
+    return EFI_SUCCESS;
+}
+
+// The RAM disk is proved where it was read, in the arena. Nothing has used
+// those bytes; a RAM disk that is refused is cleared before the loader
+// returns to the firmware.
+static efi_status prove_ramdisk(void *data, uint64_t size)
+{
+    efi_status status = prove_object(MANIFEST_RAMDISK, data, size);
+    if (status != EFI_SUCCESS)
+        fill_bytes(data, 0, size);
+    return status;
 }
 
 #define PAGE_MASK ((uint64_t)EFI_PAGE_SIZE - 1)
@@ -509,21 +658,6 @@ static const void *firmware_dtb(void)
     return 0;
 }
 
-static int boot_args_have(const char *word)
-{
-    uint64_t n = string_length(word);
-    for (uint64_t i = 0; command_line[i] != 0; i++) {
-        if (i != 0 && command_line[i - 1] != ' ')
-            continue;
-        uint64_t k = 0;
-        while (k < n && command_line[i + k] == word[k])
-            k++;
-        if (k == n)
-            return 1;
-    }
-    return 0;
-}
-
 /*
  * The VIRTBOARD Apple device tree (design-arm64-board.md 4.3) when the firmware
  * publishes QEMU virt's FDT (it does with -machine virt,acpi=off). Without
@@ -584,12 +718,13 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     }
     uint64_t cntfrq = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
-    int debug_enabled = boot_args_have("debug=");
-    // Strict unless the boot arguments say otherwise, like a Mac before
-    // `csrutil authenticated-root disable`.
-    int unsealed_root = boot_args_have("authenticated-root=0");
+    // Both come from the signed policy, never from the command line
+    // (ADR-813): strict unless the manifest says otherwise.
+    int debug_enabled = (manifest.policy & POLICY_KERNEL_DEBUG) != 0;
+    int unsealed_root = (manifest.policy & POLICY_UNSEALED_ROOT) != 0;
+    int have_mask = (manifest.policy & POLICY_INTEGRITY_MASK) != 0;
     if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
-                        debug_enabled, unsealed_root) != 0)
+                        debug_enabled, unsealed_root, have_mask, manifest.policy >> 32) != 0)
         return -1;
     tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
     const uint64_t kernel_page = 0x4000;
@@ -1113,6 +1248,16 @@ static void boot_args_begin(const struct boot_plan *plan, const struct video_mod
     ba->topOfKernelData = plan->arena.end;
 #else
     ba->efiMode = BOOT_ARGS_EFIMODE64;
+    // System integrity protection is fully on unless the signed policy
+    // relaxes it (bsd/kern/kern_csr.c reads csrActiveConfig only with the
+    // flag); nothing on the command line does (ADR-813).
+    if ((manifest.policy & (POLICY_UNSEALED_ROOT | POLICY_INTEGRITY_MASK)) != 0) {
+        ba->flags |= BOOT_ARGS_FLAG_CSR_ACTIVE_CONFIG;
+        if ((manifest.policy & POLICY_INTEGRITY_MASK) != 0)
+            ba->csrActiveConfig = (uint32_t)(manifest.policy >> 32);
+        if ((manifest.policy & POLICY_UNSEALED_ROOT) != 0)
+            ba->csrActiveConfig |= CSR_ALLOW_UNAUTHENTICATED_ROOT;
+    }
     // kaddr is the lowest segment's physical address and ksize reaches the end
     // of the arena, so XNU's first free page is the one after the loader's
     // last (BUG-25). kslide stays zero: the image is where it was linked.
@@ -1179,26 +1324,20 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("filesystem", EFI_NOT_FOUND);
         return EFI_LOAD_ERROR;
     }
-    read_config(sfs);
-    set_command_line(loaded);
+    efi_status trust = load_manifest(sfs);
+    if (trust != EFI_SUCCESS)
+        return trust;
+    if (set_command_line(sfs, loaded) != 0)
+        return trust_refuse(TRUST_COMMAND_LINE, TRUST_NOT_ALLOWED);
 
-    // Each list ends with an empty string, the loop's stop.
-    static const char paths[] = "\\system\\kernelcache\0\\system\\kernel\0"
-                                "\\system\\kernel.elf\0\\kernel.elf\0\\kernel\0";
+    // The kernel has one name, whatever its format.
+    static const char kernel_path[] = "\\system\\kernelcache";
     void *file = 0;
-    const char *opened = 0;
-    for (const char *p = paths; *p != 0; p += string_length(p) + 1) {
-        if (open_file(sfs, p, &file) == 0) {
-            opened = p;
-            break;
-        }
-    }
-    if (!file) {
-        boot_fail("kernel-not-found", EFI_NOT_FOUND);
-        return EFI_LOAD_ERROR;
-    }
+    trust = open_object(sfs, MANIFEST_KERNEL, TRUST_KERNEL, kernel_path, &file);
+    if (trust != EFI_SUCCESS)
+        return trust;
     serial_puts("LOADER kernel ");
-    serial_puts(opened);
+    serial_puts(kernel_path);
     serial_puts("\n");
 
     uint8_t *data = 0;
@@ -1209,62 +1348,64 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("read", EFI_LOAD_ERROR);
         return EFI_LOAD_ERROR;
     }
+    // Proved before it is parsed.
+    trust = prove_object(MANIFEST_KERNEL, data, size);
+    if (trust != EFI_SUCCESS) {
+        gBS->free_pool(data);
+        return trust;
+    }
 
-    // An optional RAM disk for the kernel to mount as root: read directly into
-    // its place in the arena once that exists, so no pool block can sit there.
+    // A RAM disk for the kernel to mount as root, when the manifest names
+    // one: read directly into its place in the arena once that exists, so no
+    // pool block can sit there, and proved there.
     void *ramdisk_file = 0;
     uint64_t ramdisk_size = 0;
-#if defined(__x86_64__) || defined(__aarch64__)
-    static const char ramdisk_paths[] = "\\system\\ramdisk.dmg\0\\ramdisk.dmg\0";
-    const char *ramdisk_opened = 0;
-    for (const char *p = ramdisk_paths; *p != 0; p += string_length(p) + 1) {
-        if (open_file(sfs, p, &ramdisk_file) == 0) {
-            ramdisk_opened = p;
-            break;
-        }
-    }
-    if (ramdisk_file) {
-        serial_puts("LOADER ramdisk ");
-        serial_puts(ramdisk_opened);
-        if (query_file_size(ramdisk_file, &ramdisk_size) != 0 || ramdisk_size > 0xffffffffull) {
-            serial_puts("\n");
-            ((struct efi_file_protocol *)ramdisk_file)->close(ramdisk_file);
-            boot_fail("ramdisk-size", EFI_BAD_BUFFER_SIZE);
-            return EFI_LOAD_ERROR;
-        }
-        serial_field(" size=", ramdisk_size);
-        serial_puts("\n");
-    }
-#endif
-
-    // An optional static trust cache (ADR-165): a signed TCHE image built
-    // with the kernel. The loader does not judge it; Image4 checks its
-    // signature when xnu's load_static_trust_cache() hands it over, and a
-    // refused one stops the boot there.
+    // The static trust cache (ADR-165), when the manifest names one: a TCHE
+    // image built with the kernel. The loader proves its bytes; Image4 checks
+    // its own signature when xnu's load_static_trust_cache() hands it over.
     uint64_t trust_cache_size = 0;
     int have_trust_cache = 0;
 #if defined(__x86_64__) || defined(__aarch64__)
-    void *trust_cache_file = 0;
-    static const char trust_cache_path[] = "\\system\\trustcache.img";
-    if (open_file(sfs, trust_cache_path, &trust_cache_file) == 0) {
-        if (query_file_size(trust_cache_file, &trust_cache_size) != 0 || trust_cache_size == 0 ||
-            trust_cache_size > TRUST_CACHE_MAX_BYTES) {
-            ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
-            boot_fail("trust-cache-size", EFI_BAD_BUFFER_SIZE);
-            return EFI_LOAD_ERROR;
-        }
+    if (manifest.objects[MANIFEST_RAMDISK].present) {
+        static const char ramdisk_path[] = "\\system\\ramdisk.dmg";
+        trust = open_object(sfs, MANIFEST_RAMDISK, TRUST_RAMDISK, ramdisk_path, &ramdisk_file);
+        if (trust != EFI_SUCCESS)
+            return trust;
+        ramdisk_size = manifest.objects[MANIFEST_RAMDISK].size;
+        serial_puts("LOADER ramdisk ");
+        serial_puts(ramdisk_path);
+        serial_field(" size=", ramdisk_size);
+        serial_puts("\n");
+    }
+    if (manifest.objects[MANIFEST_TRUST_CACHE].present) {
+        static const char trust_cache_path[] = "\\system\\trustcache.img";
+        void *trust_cache_file = 0;
+        trust = open_object(sfs, MANIFEST_TRUST_CACHE, TRUST_TRUST_CACHE, trust_cache_path,
+                            &trust_cache_file);
+        if (trust != EFI_SUCCESS)
+            return trust;
+        trust_cache_size = manifest.objects[MANIFEST_TRUST_CACHE].size;
         int tc_status = read_into(trust_cache_file, trust_cache_image, trust_cache_size);
         ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
         if (tc_status != 0) {
             boot_fail("trust-cache-read", EFI_LOAD_ERROR);
             return EFI_LOAD_ERROR;
         }
+        trust = prove_object(MANIFEST_TRUST_CACHE, trust_cache_image, trust_cache_size);
+        if (trust != EFI_SUCCESS)
+            return trust;
         have_trust_cache = 1;
         serial_puts("LOADER trust cache ");
         serial_puts(trust_cache_path);
         serial_field(" size=", trust_cache_size);
         serial_puts("\n");
     }
+#else
+    // This loader hands neither to its kernel, so it accepts neither.
+    if (manifest.objects[MANIFEST_RAMDISK].present)
+        return trust_refuse(TRUST_RAMDISK, TRUST_NOT_ALLOWED);
+    if (manifest.objects[MANIFEST_TRUST_CACHE].present)
+        return trust_refuse(TRUST_TRUST_CACHE, TRUST_NOT_ALLOWED);
 #endif
 
     static struct boot_plan plan;
@@ -1452,6 +1593,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("ramdisk-read", EFI_LOAD_ERROR);
                 return EFI_LOAD_ERROR;
             }
+            trust = prove_ramdisk(staged_address(&plan, plan.arena.ramdisk), ramdisk_size);
+            if (trust != EFI_SUCCESS)
+                return trust;
         }
         if (have_trust_cache)
             place_trust_cache(staged_address(&plan, plan.arena.trust_cache), trust_cache_size);
@@ -1491,6 +1635,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("ramdisk-read", EFI_LOAD_ERROR);
                 return EFI_LOAD_ERROR;
             }
+            trust = prove_ramdisk((void *)(uintptr_t)plan.arena.ramdisk, ramdisk_size);
+            if (trust != EFI_SUCCESS)
+                return trust;
         }
         if (have_trust_cache)
             place_trust_cache((void *)(uintptr_t)plan.arena.trust_cache, trust_cache_size);

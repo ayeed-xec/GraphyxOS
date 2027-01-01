@@ -33,15 +33,15 @@
 #                    good, in the middle of that range, and the loader
 #                    refuses the placement (Docs/BootArgs.md, "Placement").
 #
-# The kernel's command line is the `boot-args` line of \boot.cfg on the
-# boot volume, which this script writes. The default is the smoke line of the
+# The kernel's command line is the line the image's boot manifest signs
+# (--boot-args). The default is the smoke line of the
 # boot design: debug=0x4e (DB_PRT, DB_NMI, DB_KPRT and DB_ARP of
 # osfmk/kern/debug.h: panics and kprintf go to the serial port), serial=3
 # (serial console, output and input), -v (verbose boot), keepsyms=1 (symbol
 # names in backtraces). --boot-args replaces all of it.
 #
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
-#                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
+#                   [--boot-args LINE] [--policy WORD] [--cpu MODEL] [--mem SIZE] [--smp N]
 #                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
 #                   [--disk IMAGE]...
 #
@@ -72,12 +72,16 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
+# The policy word of the image's boot manifest (Docs/design/BOOT-TRUST.md):
+# developer mode with the kernel debugger, which the default line asks for.
+# A root that is not sealed needs 0x15.
+POLICY=0x5
 OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 
 usage() {
 	echo "usage: run-xnu.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTX64.EFI]" >&2
-	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--boot-args LINE] [--policy WORD] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--until TEXT] [--ovmf-dir DIR]" >&2
 	exit 2
@@ -94,6 +98,7 @@ while [[ $# -gt 0 ]]; do
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
+	--policy) POLICY="$2" ;;
 	--cpu) CPU="$2" ;;
 	--mem) MEM="$2" ;;
 	--smp) SMP="$2" ;;
@@ -182,7 +187,6 @@ fi
 	exit 1
 }
 
-printf 'boot-args=%s\n' "$BOOT_ARGS" >"$OUT/boot.cfg"
 # The volume holds the loader, the kernel and the configuration; sized in MiB
 # from the kernel, with room for the file system's own tables.
 kernel_bytes=$(wc -c <"$KERNEL")
@@ -200,7 +204,8 @@ bash "$ROOT/image.sh" \
 	--loader "$LOADER" \
 	--kernel "$KERNEL" \
 	"${ramdisk_opt[@]}" \
-	--config "$OUT/boot.cfg" \
+	--command-line "$BOOT_ARGS" \
+	--policy "$POLICY" \
 	--size "$image_mib" \
 	--ovmf-dir "$OVMF_DIR" \
 	--output "$OUT/esp.img" >/dev/null

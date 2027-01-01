@@ -47,6 +47,11 @@ printf 'firmware\n' > "$WORK/files/opensbi.bin"
 printf 'loader\n' > "$WORK/files/BOOTX64.EFI"
 printf 'loader64\n' > "$WORK/files/BOOTAA64.EFI"
 printf 'kernel\n' > "$WORK/files/kernel"
+# Every image carries a signed boot manifest (Docs/design/BOOT-TRUST.md), so
+# the stand-in loaders get what a build puts beside a real one: the signing
+# tool and a key of their own.
+BUILD_DIR="$WORK/files" bash "$ROOT/Boot/mkmanifest/build.sh" > /dev/null
+"$WORK/files/mkmanifest" keygen --seed "$WORK/files/boot-key.seed" --public "$WORK/files/boot-key.pub"
 : > "$QEMU_LOG"
 
 # run.sh: OVMF_DIR names the folder the firmware is read from.

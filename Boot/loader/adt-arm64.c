@@ -330,7 +330,7 @@ static int machine_timeouts(struct device_tree *dt, int root)
 
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled,
-                    int unsealed_root)
+                    int unsealed_root, int have_integrity_mask, uint64_t integrity_mask)
 {
     static const char compatible[] = "graphyx,virtboard";
     int bad = 0;
@@ -353,6 +353,9 @@ int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct a
     // root on a disk whose file system cannot vouch for it.
     int policy = dt_node(dt, chosen, "asmb");
     bad |= policy < 0 || dt_u32(dt, policy, "lp-sip1", unsealed_root != 0);
+    // lp-sip0 is the whole mask, read as 64 bits; absent, every bit is off.
+    if (have_integrity_mask)
+        bad |= policy < 0 || dt_u64(dt, policy, "lp-sip0", integrity_mask);
     // DEVELOPMENT kernels assert that iBoot said whether CTRR locks kernel
     // text (machine_routines.c ml_unsafe_kernel_text). VIRTBOARD has no CTRR,
     // but its text is mapped read-only and executable, so it is reported

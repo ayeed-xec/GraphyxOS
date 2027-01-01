@@ -46,12 +46,16 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
+# The policy word of the image's boot manifest (Docs/design/BOOT-TRUST.md):
+# developer mode with the kernel debugger, which the default line asks for.
+# A root that is not sealed needs 0x15.
+POLICY=0x5
 AAVMF_DIR=${AAVMF_DIR:-/usr/share/AAVMF}
 
 usage() {
 	echo "usage: run-xnu-arm64.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTAA64.EFI]" >&2
-	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--boot-args LINE] [--policy WORD] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
 	exit 2
@@ -68,6 +72,7 @@ while [[ $# -gt 0 ]]; do
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
+	--policy) POLICY="$2" ;;
 	--cpu) CPU="$2" ;;
 	--mem) MEM="$2" ;;
 	--smp) SMP="$2" ;;
@@ -171,7 +176,6 @@ fi
 	exit 1
 }
 
-printf 'boot-args=%s\n' "$BOOT_ARGS" >"$OUT/boot.cfg"
 # The volume holds the loader, the kernel and the configuration; sized in MiB
 # from the kernel, with room for the file system's own tables.
 kernel_bytes=$(wc -c <"$KERNEL")
@@ -189,7 +193,8 @@ bash "$ROOT/image.sh" \
 	--loader "$LOADER" \
 	--kernel "$KERNEL" \
 	"${ramdisk_opt[@]}" \
-	--config "$OUT/boot.cfg" \
+	--command-line "$BOOT_ARGS" \
+	--policy "$POLICY" \
 	--size "$image_mib" \
 	--boot-name BOOTAA64.EFI \
 	--aavmf-dir "$AAVMF_DIR" \

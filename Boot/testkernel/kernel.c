@@ -241,9 +241,12 @@ static const uint8_t *x86_64_tree(struct xnu_boot_args *ba, const uint8_t *tree)
     // loader must have placed it inside [kaddr, kaddr + ksize).
     const uint8_t *ramdisk = map != 0 ? dt_prop(map, "RAMDisk", &len) : 0;
     if (ramdisk != 0) {
-        uint64_t rd_addr = dt_word(ramdisk);
-        uint64_t rd_len = dt_word(ramdisk + 4);
-        if (len != 8 || rd_len == 0 || (rd_addr & 0xfff) != 0 || rd_addr < ba->kaddr ||
+        // Two 64-bit words, base and size, as xnu reads them
+        // (iokit/bsddev/IOKitBSDInit.cpp).
+        uint64_t rd_addr = len == 16 ? dt_word(ramdisk) | (uint64_t)dt_word(ramdisk + 4) << 32 : 0;
+        uint64_t rd_len =
+            len == 16 ? dt_word(ramdisk + 8) | (uint64_t)dt_word(ramdisk + 12) << 32 : 0;
+        if (len != 16 || rd_len == 0 || (rd_addr & 0xfff) != 0 || rd_addr < ba->kaddr ||
             rd_addr + rd_len > (uint64_t)ba->kaddr + ba->ksize)
             kernel_panic("dt-memory-map-ramdisk-bad", ba);
         serial_puts("TESTKERNEL ramdisk-ok addr=");

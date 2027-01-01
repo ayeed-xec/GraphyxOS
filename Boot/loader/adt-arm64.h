@@ -128,7 +128,7 @@ struct adt_arm64 {
  */
 int adt_arm64_build(struct device_tree *dt, int root, int chosen, const struct arm64_platform *p,
                     uint32_t cntfrq, const uint8_t seed[ADT_SEED_LENGTH], int debug_enabled,
-                    int unsealed_root);
+                    int unsealed_root, int have_integrity_mask, uint64_t integrity_mask);
 
 // What iBoot sets aside for the text of a panic (PE_init_panicheader's comment
 // in pexpert/arm/pe_init.c gives this size).

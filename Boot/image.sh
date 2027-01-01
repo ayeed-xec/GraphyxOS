@@ -22,6 +22,17 @@ RISCV_EFI_DIR=${RISCV_EFI_DIR:-/usr/share/qemu-efi-riscv64}
 BOOT_NAME=BOOTX64.EFI
 STARTUP=""
 CONFIG=""
+# The boot manifest (Docs/design/BOOT-TRUST.md). Every image carries one: the
+# loader starts nothing without it. The default is what the harness needs, a
+# developer image signed with this build's key: developer mode, operator
+# arguments (\boot.cfg) and the kernel debugger, policy 0x7.
+COMMAND_LINE=""
+POLICY=0x7
+EPOCH=0
+KEY_ID=2
+SEED=""
+MANIFEST=""
+NO_MANIFEST=0
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -77,6 +88,35 @@ while [[ $# -gt 0 ]]; do
 		CONFIG="$2"
 		shift 2
 		;;
+	--command-line)
+		COMMAND_LINE="$2"
+		shift 2
+		;;
+	--policy)
+		POLICY="$2"
+		shift 2
+		;;
+	--epoch)
+		EPOCH="$2"
+		shift 2
+		;;
+	--key-id)
+		KEY_ID="$2"
+		shift 2
+		;;
+	--seed)
+		SEED="$2"
+		shift 2
+		;;
+	--manifest)
+		# A manifest made elsewhere, as it is: for tests of refusals.
+		MANIFEST="$2"
+		shift 2
+		;;
+	--no-manifest)
+		NO_MANIFEST=1
+		shift
+		;;
 	*)
 		echo "image.sh: unknown option $1" >&2
 		exit 2
@@ -103,24 +143,17 @@ if [[ ! -x "$MKFAT" ]]; then
 	clang -O2 -Wall -o "$MKFAT" "$ROOT/mkfat/mkfat.c"
 fi
 
-KERNEL_FILE="$KERNEL"
-if [[ -z "$KERNEL_FILE" ]]; then
-	KERNEL_FILE="$TEST_KERNEL"
-fi
-[[ -z "$KERNEL_FILE" || -f "$KERNEL_FILE" ]]
+# The kernel has one name on the volume whatever its format: a collection,
+# a bare Mach-O or an ELF test kernel.
+KERNEL_FILE="$KERNELCACHE"
+[[ -n "$KERNEL_FILE" ]] || KERNEL_FILE="$KERNEL"
+[[ -n "$KERNEL_FILE" ]] || KERNEL_FILE="$TEST_KERNEL"
+[[ -f "$KERNEL_FILE" ]] || {
+	echo "image.sh: no kernel at $KERNEL_FILE" >&2
+	exit 2
+}
 
-ESP_FILES=("EFI/BOOT/$BOOT_NAME" "$LOADER")
-if [[ -n "$KERNEL_FILE" ]]; then
-	ESP_FILES+=("KERNEL.ELF" "$KERNEL_FILE")
-fi
-if [[ -n "$KERNELCACHE" ]]; then
-	# The loader opens \system\kernelcache before the plain kernel paths.
-	[[ -f "$KERNELCACHE" ]] || {
-		echo "image.sh: --kernelcache $KERNELCACHE is not a file" >&2
-		exit 2
-	}
-	ESP_FILES+=("SYSTEM/KERNELCACHE" "$KERNELCACHE")
-fi
+ESP_FILES=("EFI/BOOT/$BOOT_NAME" "$LOADER" "SYSTEM/KERNELCACHE" "$KERNEL_FILE")
 if [[ -n "$RAMDISK" ]]; then
 	[[ -f "$RAMDISK" ]] || {
 		echo "image.sh: no ramdisk at $RAMDISK" >&2
@@ -149,6 +182,28 @@ if [[ -n "$STARTUP" ]]; then
 	STARTUP_SCRIPT="$BUILD/startup.nsh"
 	printf '%s\r\n' "$STARTUP" >"$STARTUP_SCRIPT"
 	ESP_FILES+=("STARTUP.NSH" "$STARTUP_SCRIPT")
+fi
+if [[ "$NO_MANIFEST" == 0 ]]; then
+	if [[ -z "$MANIFEST" ]]; then
+		# The key and the tool of the build the loader came from.
+		LOADER_DIR=$(dirname "$LOADER")
+		[[ -n "$SEED" ]] || SEED="$LOADER_DIR/boot-key.seed"
+		MKMANIFEST="$LOADER_DIR/mkmanifest"
+		[[ -x "$MKMANIFEST" ]] || MKMANIFEST="$BUILD/mkmanifest"
+		case "$BOOT_NAME" in
+		BOOTAA64.EFI) MANIFEST_ARCH=arm64 ;;
+		BOOTRISCV64.EFI) MANIFEST_ARCH=riscv64 ;;
+		*) MANIFEST_ARCH=x86_64 ;;
+		esac
+		MANIFEST=$(mktemp "$(dirname "$OUTPUT")/boot.manifest.XXXXXX")
+		sign=("$MKMANIFEST" sign --arch "$MANIFEST_ARCH" --key-id "$KEY_ID" --seed "$SEED"
+			--epoch "$EPOCH" --policy "$POLICY" --command-line "$COMMAND_LINE"
+			--kernel "$KERNEL_FILE" --out "$MANIFEST")
+		[[ -z "$TRUSTCACHE" ]] || sign+=(--trust-cache "$TRUSTCACHE")
+		[[ -z "$RAMDISK" ]] || sign+=(--ramdisk "$RAMDISK")
+		"${sign[@]}"
+	fi
+	ESP_FILES+=("SYSTEM/BOOT.MANIFEST" "$MANIFEST")
 fi
 "$MKFAT" "$OUTPUT" "$SIZE" "${ESP_FILES[@]}"
 
