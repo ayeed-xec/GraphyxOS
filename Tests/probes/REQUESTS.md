@@ -1171,32 +1171,40 @@ windows they open themselves, take no picture and ask for no permission.
 - State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
   (25D125), arm64 and x86_64 under Rosetta.
 
-### R358 quartzcore/animation: when an overdamped spring rests
-- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 36, marked not measured).
-- Asks: `settlingDuration` for perceptual durations 0.2, 0.5, 1 and 2 with bounces from -0.1 to
-  -0.9, and the curve of each around that time.
-- State: open; the check is not written yet.
+### R358 quartzcore/rules: when an overdamped spring rests
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 36, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `spring-rest` (the settling time of springs made from 8 durations and 20 bounces from -0.9 to
+  0.9, and of 4 stiffnesses with 12 damping ratios, with overdamping allowed and not, some with a
+  velocity); `spring-curve` (the value at the 8 tenths of a second before that time and 2 after).
+- State: open.
 
-### R359 quartzcore/values, animation: angles and mirrors
+### R359 quartzcore/rules: angles and mirrors
 - Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 23 and 39, marked not measured).
-- Asks: `transform.rotation.x`, `y` and `z` of 30 turns beyond a quarter about two and three axes;
-  the middle of the identity and matrices mirrored in y, z and two axes.
-- State: open; the check is not written yet.
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `angles` (the three angles and scales read from turns by 18 angles about 9 axes, and from 6
+  turns about x, y and z); `mirrors` (the identity and 8 mirrored matrices mixed, also turned).
+- State: open.
 
-### R360 quartzcore/animation: limits of key frames
-- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 35, marked not measured).
-- Asks: paced values along single cubic pieces of eight sizes and bends, which shows when a piece is
-  halved; values 0.0004 to 0.0068 beside a key time.
-- State: open; the check is not written yet.
+### R360 quartzcore/rules: limits of key frames
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 35, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `path-length` (a paced walk that tells the length of a cubic of 4 sizes and 12 bends);
+  `path-steps` (65 places along one cubic); `key-time` (values at 16 distances around a key time,
+  for two durations and two sizes of value).
+- State: open.
 
-### R361 quartzcore/values: short axes and frames of turned layers
+### R361 quartzcore/rules: short axes and frames of turned layers
 - Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 18 and 19, marked not measured).
-- Asks: `MakeRotation` about axes of length 1e-8 to 0.5; `setFrame:` of layers turned by 30 and 90
-  degrees with the anchor points (0.25,0.75), (1,0) and the middle.
-- State: open; the check is not written yet.
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `short-axis` (`CATransform3DMakeRotation` about axes of length 1e-12 to 0.5); `turned-frame`
+  (`setFrame:` for 5 anchor points and 5 turns, also scaled).
+- State: open.
 
-### R362 quartzcore/animation: actions outside a window and of the tree
+### R362 quartzcore/rules: actions outside a window and of the tree
 - Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 28 and 30, marked not measured).
-- Asks: whether the delegate, `actions` and `+defaultActionForKey:` are asked for a layer that is in no
-  window; which events come with `addSublayer:`, `setSublayers:` and `setMask:`.
-- State: open; the check is not written yet.
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `asked` (which of the layer, its delegate and its class are asked for which event when a
+  property, the sublayers or the mask change, in a window and in none); `alone` (whether an
+  animation of a layer in no window begins, ends and runs its completion block).
+- State: open.
