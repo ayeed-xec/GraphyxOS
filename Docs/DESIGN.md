@@ -199,7 +199,8 @@ graphyx/
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers and
 │                                 IOKitUser-headers stage their framework headers)
-├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
+├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (FontServices: the font
+│                                 file parser; SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 │   └── kernelmanagerd/           ours: tells the kernel that every driver personality is there

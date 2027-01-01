@@ -65,6 +65,9 @@ on:
       - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "PrivateFrameworks/FontServices/**"
+      - "Tests/host/fontparser/**"
+      - "Tests/probes/coretext/testfont.h"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
@@ -116,6 +119,9 @@ on:
       - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "PrivateFrameworks/FontServices/**"
+      - "Tests/host/fontparser/**"
+      - "Tests/probes/coretext/testfont.h"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
@@ -156,10 +162,11 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            # The window server's suites build with gcc-14 beside clang by
-            # themselves, in the clang jobs. The kernel is built with clang alone.
+            # The font parser's and the window server's suites build with gcc-14 beside
+            # clang by themselves, in the clang jobs. The kernel is built with clang alone.
             skip: >-
               libcc_kext_kernel_vectors
+              fontparser
               skylight_client skylight_composite skylight_displays skylight_hid
               skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene

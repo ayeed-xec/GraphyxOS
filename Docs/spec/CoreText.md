@@ -181,15 +181,17 @@ A font file is hostile input. It reaches us from documents, web pages and mail.
 3. No allocation whose size a file chooses without a cap. Every cap is in one
    table in the source, with a test at the cap and one above it. First values:
    tables in a directory 512; faces in a collection 4096; glyphs 65535 (the
-   format's own limit); points in a glyph 65535; contours 32767; composite
-   depth 8 and composite components 4096 in all; CFF subroutine depth 10 (S2);
+   format's own limit); points in a glyph 65536; composite
+   depth 8 and composite components 4096 in all; deltas of one glyph
+   16 777 216; regions of a variation store 4096; stem hints 192; CFF subroutine depth 10 (S2);
    CFF stack 513 for CFF2 and 48 for CFF (S2, S1); charstring operators per
    glyph 1 000 000; variation axes 64; name records 4096; a file 512 MiB.
 4. No recursion that a file can deepen without a counter. Composite glyphs,
    CFF subroutines, `COLR` version 1 paint graphs (depth 64, and a visited set
    against cycles) and lookups all carry a depth.
-5. Work is bounded too: a glyph that would emit more than 1 000 000 path
-   elements fails. A file cannot make a call run for seconds.
+5. Work is bounded too, by the limits on points, components, deltas and
+   operators above. An outline is sent only when all of it is sound, so a
+   damaged glyph sends nothing.
 6. A table that fails a check is treated as absent. The face still loads when
    the tables every face needs are sound (`head`, `hhea`, `maxp`, `cmap`, and
    `hmtx`; an outline table is not required). A face that fails those is
@@ -220,6 +222,25 @@ A font file is hostile input. It reaches us from documents, web pages and mail.
 - Synthetic styles: a matrix on the font (`CTFontGetMatrix`) gives oblique.
   Whether macOS synthesises bold, and how wide, is not measured; we do not
   synthesise bold until it is.
+
+### What the parser does where the formats leave a choice
+
+None of these is measured on macOS, except where a probe is named.
+
+- A font with both `glyf` and `CFF ` uses the one its first tag stands for.
+- A charstring unit is a font unit, whatever scale `FontMatrix` has: fonts with
+  an em other than 1000 and the matrix 0.001 are common. The matrix' slant and
+  the scale of one font of a CID array against the first are kept.
+- A TrueType glyph stands where the left side bearing of `hmtx` puts it, not
+  where its coordinates do.
+- The glyph box is that of all points, control points too.
+- Ascent, descent and leading are those of `hhea`; those of `OS/2` only when
+  all three are 0 (`coretext/font:metrics`).
+- The stem width is `StdVW` for a CFF font and 0 for the others.
+- An advance that a variation makes negative is 0.
+- `avar` version 2, `VARC` and `.dfont` files are not read. A `cmap` with only
+  formats 2 or 8 is not either, and the font is refused.
+- A contour of one point draws nothing.
 
 ### Variable fonts
 

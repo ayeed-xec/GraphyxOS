@@ -182,6 +182,7 @@ comp  Frameworks/IOKitUser-headers
 comp  Frameworks/Security
 
 dir   PrivateFrameworks
+comp  PrivateFrameworks/FontServices
 comp  PrivateFrameworks/SkyLight
 dir   Services
 comp  Services/configd

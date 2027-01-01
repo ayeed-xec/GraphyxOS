@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# FontServices: the font file parser under CoreGraphics and CoreText (ADR-930 to ADR-934,
+# Docs/spec/CoreText.md), clean-room BSD-2-Clause C written from the OpenType
+# specification and Adobe Technical Notes 5176 and 5177.
+
+name    = "FontServices"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "incomplete"
+kind    = "dylib"
+
+source_root = "PrivateFrameworks/FontServices"
+sources = ["src/**.c", "src/**.h", "include/**.h"]
+
+deps.internal = ["libSystem"]
+
+# The Darwin rows land with CoreGraphics' and CoreText's: nothing here knows the target.
+targets = ["host"]
+
+[exports]
+headers = ["include/**.h"]
+libs    = ["FontServices.dylib"]
+
+# A product and a sum fused into one rounding would give arm64 other numbers than x86-64.
+[flags.host]
+cflags = ["-O2", "-ffp-contract=off", "-fvisibility=hidden"]

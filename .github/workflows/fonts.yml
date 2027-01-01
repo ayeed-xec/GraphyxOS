@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Font parser nightly fuzzing (ADR-932, ADR-539): three hours for each entry of
+# Tests/host/fontparser/fuzz.c. The corpus is kept from night to night, so the hours add up.
+# A run started by hand can take longer; the 24 hours before a merge are eight of them.
+name: fonts-nightly
+
+on:
+  schedule:
+    - cron: "47 2 * * *"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Seconds for each entry"
+        default: "10800"
+
+concurrency:
+  group: fonts-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: fonts-fuzz-${{ matrix.group }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - group: files
+            entries: "file cff cff2 cmap"
+          - group: glyphs
+            entries: "glyph gvar charstring charstring2"
+          - group: variations
+            entries: "fvar avar hvar mvar"
+          - group: tables
+            entries: "name post hmtx vmtx vorg"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: .scratch/fonts-fuzz/corpus
+          key: fonts-corpus-${{ matrix.group }}-${{ github.run_id }}
+          restore-keys: fonts-corpus-${{ matrix.group }}-
+
+      - name: Fuzz each entry (ASan and UBSan)
+        env:
+          SECONDS_EACH: ${{ inputs.seconds || '10800' }}
+          ENTRIES: ${{ matrix.entries }}
+        run: |
+          set -euo pipefail
+          FUZZ_DIR="$PWD/.scratch/fonts-fuzz" FUZZ_SECONDS="$SECONDS_EACH" \
+            FUZZ_JOBS=5 FUZZ_ENTRIES="$ENTRIES" bash Tests/host/fontparser/fuzz.sh
+
+      - name: Keep crashers
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fonts-crashers-${{ matrix.group }}-${{ github.run_id }}
+          path: |
+            .scratch/fonts-fuzz/found/**
+            .scratch/fonts-fuzz/*.log
+          if-no-files-found: ignore
