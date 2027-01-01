@@ -9092,6 +9092,10 @@ the display of the machines that run us now.
 
 - `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
   sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- The driver gives the console its first screen as: pause, release, the new screen, acquire.
+  xnu's console makes the buffers it scrolls with only when it acquires a screen, and counts
+  "no video" as one it has. With pause and go on alone, a full screen did not scroll, and each
+  line took the place of the last.
 - **Panic.** Before, a panic under a window server left the last picture on the screen and no
   text. Taking the screen allocates memory, which a panic must not. A patch of xnu lets it
   take the screen without the buffers for scrolling back. Each driver registers an
