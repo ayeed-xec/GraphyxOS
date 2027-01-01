@@ -393,6 +393,8 @@ jobs:
           path: |
             .scratch/bench/old/
             .scratch/bench/new/
+            .scratch/bench/kold/
+            .scratch/bench/knew/
           if-no-files-found: error
 
   freestanding-gcc:

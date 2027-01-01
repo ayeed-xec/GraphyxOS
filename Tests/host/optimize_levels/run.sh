@@ -57,14 +57,15 @@ fi
 # shipped <component> <arch> <level>: the flags forge compiles the component
 # with for that architecture, with the level in place of its own.
 shipped() {
-	local line word out=()
+	local line word words out=()
 	line=$(BUILD_DIR=$work/forge "$FORGE" --root "$root" flags -t "$2-graphyx" "$1" 2>"$work/forge.log" |
 		grep -F " * " | head -n 1)
 	[ -n "$line" ] || {
 		echo "optimize_levels: forge flags has nothing for $1 on $2" >&2
 		exit 1
 	}
-	for word in $(cut -d' ' -f4- <<<"$line"); do
+	read -r -a words <<<"$(cut -d' ' -f4- <<<"$line")"
+	for word in "${words[@]}"; do
 		case $word in
 		-O*) out+=("${level_flag[$3]}") ;;
 		*) out+=("$word") ;;
@@ -125,8 +126,7 @@ field() {
 
 # timed <program> <args...>: the median "ns" over $runs processes.
 timed() {
-	local i
-	for i in $(seq "$runs"); do "$@" | field '^ns ([0-9]+) '; done | median
+	for _ in $(seq "$runs"); do "$@" | field '^ns ([0-9]+) '; done | median
 }
 
 # counted <program> <args...>: the instructions qemu-aarch64 ran for the process.
