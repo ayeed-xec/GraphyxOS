@@ -1077,3 +1077,12 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R270 iokit/chosen-properties: the names and sizes of the properties under /chosen
+- Needed by: the verified boot chain, stage 4.
+- Spec: `Docs/design/BOOT-TRUST.md` section 8.
+- Probe: `Tests/probes/iokit/chosen-properties`
+- Asks: `chosen`, `asmb`, `boot-policy`, `manifest-properties` (for each node: whether it is there,
+  and for each property its name, type and length; no value is printed). Wanted from one Apple
+  silicon Mac and, if one is at hand, one Intel Mac.
+- State: open
