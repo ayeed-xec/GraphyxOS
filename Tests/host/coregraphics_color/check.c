@@ -101,17 +101,19 @@ static struct matrix derive(const real xy[4][2])
     return columns;
 }
 
-static struct matrix adapt_to_d50(const real white_xy[2])
+// The white of the connection space, ICC.1:2010, 7.2.16.
+static const real d50[3] = {0.9642L, 1.0L, 0.8249L};
+
+static struct matrix adapt(const real white_xy[2], const real to_white[3])
 {
     static const struct matrix bradford = {
         {{0.8951L, 0.2664L, -0.1614L}, {-0.7502L, 1.7135L, 0.0367L}, {0.0389L, -0.0685L, 1.0296L}}};
-    static const real d50[3] = {0.9642L, 1.0L, 0.8249L};
     struct matrix back = inverse(&bradford), scaled = bradford;
     real white[3], from[3], to[3];
 
     white_xyz(white_xy, white);
     apply(&bradford, white, from);
-    apply(&bradford, d50, to);
+    apply(&bradford, to_white, to);
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++)
             scaled.m[i][j] *= to[i] / from[i];
@@ -132,6 +134,26 @@ static bool matrix_near(const struct matrix *a, const double b[3][3], real toler
     return true;
 }
 
+// The matrix as a profile holds it, in multiples of 1 / 65536 (ICC.1:2010, 4.6), cut off or to the
+// nearest; then every row is scaled so that white is d50.
+static struct matrix as_profile(const struct matrix *a, bool cut_off)
+{
+    struct matrix r;
+
+    for (int i = 0; i < 3; i++) {
+        real sum = 0;
+
+        for (int j = 0; j < 3; j++) {
+            r.m[i][j] = a->m[i][j] * 65536;
+            r.m[i][j] = cut_off ? truncl(r.m[i][j]) : roundl(r.m[i][j]);
+            sum += r.m[i][j];
+        }
+        for (int j = 0; j < 3; j++)
+            r.m[i][j] *= d50[i] / sum;
+    }
+    return r;
+}
+
 static const struct color_space *space(int name)
 {
     return color_named((enum color_name)name);
@@ -142,16 +164,28 @@ static bool is_p3(int name)
     return name >= COLOR_DISPLAY_P3 && name <= COLOR_EXTENDED_LINEAR_DISPLAY_P3;
 }
 
+// Linear RGB to XYZ relative to D50, for the spaces of BT.709 or P3.
+static struct matrix to_connection(bool wide)
+{
+    static const real d50_xy[2] = {0.3457L, 0.3585L};
+    struct matrix own = derive(wide ? p3 : bt709), change, all;
+    real white[3];
+
+    white_xyz(d50_xy, white);
+    change = adapt(bt709[3], wide ? d50 : white);
+    all = multiply(&change, &own);
+    return as_profile(&all, !wide);
+}
+
 static void check_matrices(void)
 {
     // IEC 61966-2-1 prints the matrix of sRGB at D65 with four decimals.
     static const double printed[3][3] = {
         {0.4124, 0.3576, 0.1805}, {0.2126, 0.7152, 0.0722}, {0.0193, 0.1192, 0.9505}};
-    struct matrix srgb = derive(bt709), wide = derive(p3);
-    struct matrix adapt = adapt_to_d50(bt709[3]);
-    struct matrix adapted_srgb = multiply(&adapt, &srgb), adapted_wide = multiply(&adapt, &wide);
+    struct matrix srgb = derive(bt709);
+    struct matrix adapted_srgb = to_connection(false), adapted_wide = to_connection(true);
     struct matrix back_srgb = inverse(&adapted_srgb), back_wide = inverse(&adapted_wide);
-    struct matrix unadapt = inverse(&adapt);
+    struct matrix to_d50 = adapt(bt709[3], d50), to_d65 = inverse(&to_d50);
 
     CHECK(matrix_near(&srgb, printed, 0.00005L));
     for (int name = 0; name < COLOR_NAME_COUNT; name++) {
@@ -164,12 +198,13 @@ static void check_matrices(void)
         CHECK(matrix_near(is_p3(name) ? &back_wide : &back_srgb, s->from_xyz, 1e-14L));
         if (is_p3(name))
             continue;
-        // The stored primaries, taken back to D65, are the printed ones.
+        // The stored primaries, taken back to D65, are the printed ones but for the steps of a
+        // profile, which are 1.5e-5.
         for (int i = 0; i < 3; i++)
             for (int j = 0; j < 3; j++)
                 stored.m[i][j] = (real)s->to_xyz[i][j];
-        at_d65 = multiply(&unadapt, &stored);
-        CHECK(matrix_near(&at_d65, printed, 0.00005L));
+        at_d65 = multiply(&to_d65, &stored);
+        CHECK(matrix_near(&at_d65, printed, 0.0001L));
     }
 }
 
@@ -189,12 +224,12 @@ static void check_table(void)
         {COLOR_LINEAR_DISPLAY_P3, COLOR_RGB, false, false, 1},
         {COLOR_EXTENDED_DISPLAY_P3, COLOR_RGB, true, false, 0},
         {COLOR_EXTENDED_LINEAR_DISPLAY_P3, COLOR_RGB, true, false, 1},
-        {COLOR_GRAY_GAMMA_2_2, COLOR_GRAY, false, false, 2.2},
+        {COLOR_GRAY_GAMMA_2_2, COLOR_GRAY, false, false, 0},
         {COLOR_LINEAR_GRAY, COLOR_GRAY, false, false, 1},
-        {COLOR_EXTENDED_GRAY, COLOR_GRAY, true, false, 2.2},
+        {COLOR_EXTENDED_GRAY, COLOR_GRAY, true, false, 0},
         {COLOR_EXTENDED_LINEAR_GRAY, COLOR_GRAY, true, false, 1},
         {COLOR_DEVICE_RGB, COLOR_RGB, false, true, 0},
-        {COLOR_DEVICE_GRAY, COLOR_GRAY, false, true, 2.2},
+        {COLOR_DEVICE_GRAY, COLOR_GRAY, false, true, 0},
         {COLOR_DEVICE_CMYK, COLOR_CMYK, false, true, 1},
     };
 
@@ -258,14 +293,14 @@ static real reference_decode(const struct color_space *s, real x)
 {
     if (s->curve.g == 2.4)
         return srgb_to_linear(x);
-    return s->curve.g == 1 ? x : copysignl(powl(fabsl(x), 2.2L), x);
+    return x;
 }
 
 static real reference_encode(const struct color_space *s, real y)
 {
     if (s->curve.g == 2.4)
         return srgb_to_encoded(y);
-    return s->curve.g == 1 ? y : copysignl(powl(fabsl(y), 1 / 2.2L), y);
+    return y;
 }
 
 static void check_curves(void)
@@ -316,11 +351,10 @@ static void check_curves(void)
     }
 }
 
-// Values of an RGB space in another one by the formulas alone. Both whites are D65, so that the
-// way through D50 cancels out and is not needed here.
+// Values of an RGB space in another one by the formulas alone.
 static void reference_rgb(int from, const double in[3], int to, real out[3])
 {
-    struct matrix a = derive(is_p3(from) ? p3 : bt709), b = derive(is_p3(to) ? p3 : bt709);
+    struct matrix a = to_connection(is_p3(from)), b = to_connection(is_p3(to));
     struct matrix back = inverse(&b), all = multiply(&back, &a);
     real linear[3], result[3];
 
@@ -365,6 +399,66 @@ static void check_rgb(void)
         }
 }
 
+// What macOS 26.3 gives (coregraphics/color:match and ramp of Tests/probes). It works in single
+// precision with a power function of its own, which is off by up to 6e-7 after the curve; its two
+// processors differ by 1e-7.
+static void check_measured(void)
+{
+    static const struct {
+        int from, to;
+        double in[3], out[3];
+    } lines[] = {
+        {COLOR_SRGB,
+         COLOR_DISPLAY_P3,
+         {1, 0, 0},
+         {0.91746991872787476, 0.20036894083023071, 0.13852068781852722}},
+        {COLOR_SRGB,
+         COLOR_DISPLAY_P3,
+         {0, 1, 0},
+         {0.45842450857162476, 0.98526126146316528, 0.29824867844581604}},
+        {COLOR_SRGB, COLOR_DISPLAY_P3, {0, 0, 1}, {0.00021824103896506131, 0, 0.95960253477096558}},
+        {COLOR_SRGB,
+         COLOR_DISPLAY_P3,
+         {0.1, 0.2, 0.3},
+         {0.12380477041006088, 0.19751980900764465, 0.2918221652507782}},
+        {COLOR_SRGB,
+         COLOR_DISPLAY_P3,
+         {0.9, 0.6, 0.1},
+         {0.85654747486114502, 0.61316365003585815, 0.23646661639213562}},
+        {COLOR_DISPLAY_P3,
+         COLOR_EXTENDED_SRGB,
+         {1, 0, 0},
+         {1.0930908918380737, -0.22684034705162048, -0.15007957816123962}},
+        {COLOR_DISPLAY_P3,
+         COLOR_EXTENDED_SRGB,
+         {0, 0, 1},
+         {-0.00035185276647098362, 0.00027732315356843174, 1.0420056581497192}},
+        {COLOR_DISPLAY_P3,
+         COLOR_EXTENDED_SRGB,
+         {0.25, 0.5, 0.75},
+         {0.12397786229848862, 0.50735890865325928, 0.77111870050430298}},
+        {COLOR_SRGB, COLOR_DEVICE_GRAY, {1, 0, 0}, {0.50903069972991943}},
+        {COLOR_SRGB, COLOR_DEVICE_GRAY, {0, 1, 0}, {0.86338680982589722}},
+        {COLOR_SRGB, COLOR_DEVICE_GRAY, {0, 0, 1}, {0.27307906746864319}},
+        {COLOR_GRAY_GAMMA_2_2, COLOR_LINEAR_GRAY, {0.03125}, {0.0024187308736145496}},
+        {COLOR_GRAY_GAMMA_2_2, COLOR_LINEAR_GRAY, {0.0625}, {0.0051556671969592571}},
+        {COLOR_GRAY_GAMMA_2_2, COLOR_LINEAR_GRAY, {0.5}, {0.21404114365577698}},
+        {COLOR_GRAY_GAMMA_2_2, COLOR_LINEAR_GRAY, {0.9375}, {0.86366897821426392}},
+        {COLOR_LINEAR_SRGB,
+         COLOR_SRGB,
+         {0.1875, 0.1875, 0.65625},
+         {0.47021406888961792, 0.47021406888961792, 0.83017951250076294}},
+    };
+
+    for (size_t i = 0; i < sizeof lines / sizeof lines[0]; i++) {
+        double out[3];
+
+        color_convert(space(lines[i].from), lines[i].in, space(lines[i].to), out);
+        for (size_t c = 0; c < color_component_count(space(lines[i].to)); c++)
+            CHECK(near((real)out[c], (real)lines[i].out[c], 1e-6L));
+    }
+}
+
 static void check_neutral(void)
 {
     for (int from = 0; from < COLOR_NAME_COUNT; from++)
@@ -403,11 +497,8 @@ static void check_neutral(void)
 
 static void check_gray(void)
 {
-    struct matrix adapt = adapt_to_d50(bt709[3]);
-    struct matrix srgb = derive(bt709), wide = derive(p3);
+    struct matrix srgb = to_connection(false), wide = to_connection(true);
 
-    srgb = multiply(&adapt, &srgb);
-    wide = multiply(&adapt, &wide);
     for (int from = 0; from < COLOR_NAME_COUNT; from++)
         for (int to = 0; to < COLOR_NAME_COUNT; to++) {
             const double in[3] = {0.8, 0.3, 0.1};
@@ -602,6 +693,7 @@ int main(int argc, char **argv)
     check_same();
     check_curves();
     check_rgb();
+    check_measured();
     check_neutral();
     check_gray();
     check_cmyk();

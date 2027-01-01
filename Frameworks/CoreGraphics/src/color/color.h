@@ -51,6 +51,8 @@ const struct color_space *color_named(enum color_name name);
 size_t color_component_count(const struct color_space *space); // without alpha: 1, 3 or 4
 // True when values mean the same in both, so that no conversion is needed.
 bool color_space_same(const struct color_space *a, const struct color_space *b);
+// The same but for the range of values: color_convert then only limits.
+bool color_space_numbers_same(const struct color_space *a, const struct color_space *b);
 
 double color_decode(const struct color_space *space, double encoded);
 double color_encode(const struct color_space *space, double linear);

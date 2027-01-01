@@ -8,4 +8,4 @@
 name = "coregraphics_color"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_color: 2620 checks, 0 failed"
+expect = "coregraphics_color: 2654 checks, 0 failed"

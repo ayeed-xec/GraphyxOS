@@ -77,8 +77,7 @@ static bool curve_same(const struct color_curve *p, const struct color_curve *q)
            p->e == q->e && p->f == q->f;
 }
 
-// The same but for the range of values.
-static bool numbers_same(const struct color_space *a, const struct color_space *b)
+bool color_space_numbers_same(const struct color_space *a, const struct color_space *b)
 {
     if (a->model != b->model)
         return false;
@@ -97,7 +96,7 @@ static bool numbers_same(const struct color_space *a, const struct color_space *
 
 bool color_space_same(const struct color_space *a, const struct color_space *b)
 {
-    return a->extended == b->extended && numbers_same(a, b);
+    return a->extended == b->extended && color_space_numbers_same(a, b);
 }
 
 // row . rgb, written as sum(row) rgb[own] + the differences from rgb[own]. Every space here has
@@ -211,7 +210,7 @@ void color_convert(const struct color_space *from, const double *in, const struc
     for (size_t i = 0; i < count; i++)
         value[i] = limit_to_space(from, in[i]);
 
-    if (numbers_same(from, to)) {
+    if (color_space_numbers_same(from, to)) {
         for (size_t i = 0; i < count; i++)
             out[i] = limit_to_space(to, value[i]);
     }
