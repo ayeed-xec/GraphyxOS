@@ -13,8 +13,9 @@
 #
 # shipped_load <lane>: lane "user" is libcorecrypto, the library of every
 # program; "kernel" is libcc_kext, whose flags keep the compiler off the vector
-# registers. Returns 77 when nothing is shipped for the architecture, or when
-# the kernel lane is asked of a compiler that lacks its flags (gcc).
+# registers. Returns 77 when nothing is shipped for the architecture.
+# shipped_lane_builds: false when the compiler refuses a flag of the lane (gcc
+# and the kernel lane); the suite then says so and leaves the lane out.
 # shipped_commands <common flags...>: one line a unit, its path and flags.
 # shipped_compile <objects dir> <common flags...>: every unit to an object.
 
@@ -61,9 +62,29 @@ shipped_load() {
 	while IFS= read -r line; do shipped_units+=("$line"); done < <(find "$shipped_library/src" -name '*.c' | sort)
 }
 
-# Whether this compiler can build the lane at all.
+# Whether the compiler on PATH takes every flag of the lane that shipped_load
+# read. It is asked to compile nothing with them; its name and what it prints
+# for --version prove nothing (gcc run as clang answers with that name). A lane
+# it refuses is not built with other flags in their place: gcc has no
+# -mno-implicit-float, and -mgeneral-regs-only or -mno-sse make another library
+# than the one that ships. shipped_refusal holds the compiler's first words.
+# shellcheck disable=SC2034 # read by the suite that sources this
+shipped_refusal=
 shipped_lane_builds() {
-	[ "$1" = user ] || clang --version | grep -q clang
+	local flags out
+	for flags in "$shipped_default" "${shipped_own[@]}"; do
+		# shellcheck disable=SC2086 # the recorded flags are words
+		if ! out=$(clang $flags -x c -c -o /dev/null /dev/null 2>&1); then
+			# shellcheck disable=SC2034
+			shipped_refusal=$(head -n 1 <<<"$out")
+			return 1
+		fi
+	done
+}
+
+# The compiler the lanes are built by, for the line a suite prints.
+shipped_compiler() {
+	clang --version | head -n 1
 }
 
 shipped_commands() {

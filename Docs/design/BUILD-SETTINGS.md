@@ -117,6 +117,11 @@ optimize = "size"
   (`-mno-red-zone -mno-implicit-float`) with `CC_NO_ACCEL=1`, so the scalar code
   the kernel runs (ADR-680) is what is timed; it is compared with the last
   accepted commit and has no floors yet.
+- A lane is built with its flags or not at all. The suites ask the compiler
+  whether it takes them, by compiling nothing with them; its name proves
+  nothing, since gcc run under the name clang answers with that name. gcc has
+  no `-mno-implicit-float`, so under gcc the kernel lane is left out and the
+  suite says so. Other flags in its place would time another library.
 - Still different, and said so: the compiler (the distribution's, not stage 1),
   the container (ELF, not Mach-O) and the macros of the platform.
 

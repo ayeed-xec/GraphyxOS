@@ -11,7 +11,8 @@
 #     for libcorecrypto and libcc_kext today, no more and no less;
 #   - each suite, asked for its compile commands, compiles every unit of the
 #     library with those code-generation flags and no other, in both of its lanes;
-#   - a copy with another level is seen, so the comparison is not blind.
+#   - a copy with another level is seen, so the comparison is not blind;
+#   - a lane is left out, and said to be, for a compiler that refuses its flags.
 #
 # Each run works in a new directory (AGENTS.md).
 
@@ -117,6 +118,43 @@ done <"$record" >"$work/planted.txt"
 want=$(BUILD_DIR=$work/build "$FORGE" --root "$root" flags -t x86_64-graphyx libcorecrypto 2>>"$work/forge.log")
 out=$(suite_differs libcc_kext_bench "$work/planted.txt" x86_64 libcorecrypto "$want")
 check "a bench built with -O0 is not seen: $out" test "$(grep -c 'the suite has' <<<"$out")" -eq "$unit_count"
+
+# A compiler that does not take the flags of a lane must not be asked to build
+# it, whatever it calls itself: gcc run under the name clang answers --version
+# with that name. The stand-in below does the same and refuses the one flag gcc
+# lacks. The user lane, whose flags it takes, is still built.
+mkdir -p "$work/other/bin"
+cat >"$work/other/bin/clang" <<'EOF'
+#!/usr/bin/env bash
+for word in "$@"; do
+    case $word in
+    --version)
+        echo "clang (stand-in) 14.0"
+        exit 0
+        ;;
+    -mno-implicit-float)
+        echo "clang: error: unrecognized command-line option '$word'" >&2
+        exit 1
+        ;;
+    esac
+done
+exit 0
+EOF
+chmod +x "$work/other/bin/clang"
+# lane_builds <lane>: whether the suites would build it with that compiler.
+lane_builds() {
+    (
+        PATH=$work/other/bin:$PATH
+        export BENCH_ARCH=x86_64
+        # shellcheck source=Tests/host/libcc_kext_bench/shipped-flags.sh
+        . "$root/Tests/host/libcc_kext_bench/shipped-flags.sh"
+        shipped_load "$1" && shipped_lane_builds "$1"
+    ) >"$work/lane-$1.log" 2>&1
+}
+check "the kernel lane is built by a compiler that refuses its flags" \
+    test "$(lane_builds kernel && echo built)" = ""
+check "the user lane is not built by a compiler that takes its flags: $(cat "$work/lane-user.log" 2>/dev/null)" \
+    lane_builds user
 
 echo "shipped-flags: $pass checks passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -62,8 +62,10 @@ if [ "${1:-}" = --print-commands ]; then
 	exit 0
 fi
 
-if ! shipped_lane_builds "$lane"; then
-	echo "libcc_kext_bench: SKIP: the kernel lane needs clang (-mno-implicit-float)"
+if ! shipped_lane_builds; then
+	# The shipped flags or nothing: other flags in their place would time
+	# another library (shipped-flags.sh).
+	echo "libcc_kext_bench: SKIP: $(shipped_compiler) refuses the shipped flags of the $lane lane ($shipped_refusal)"
 	exit 77
 fi
 

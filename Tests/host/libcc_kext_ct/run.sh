@@ -39,14 +39,24 @@ mkdir -p "$dir"
 for lane in user kernel; do
 	status=0
 	shipped_load "$lane" || status=$?
-	if [ "$status" -eq 77 ] || ! shipped_lane_builds "$lane"; then
-		echo "libcc_kext_ct: $lane lane: SKIP: not built by this compiler or for this machine"
-		# Without the first lane nothing was measured at all.
-		[ "$lane" != user ] || exit 77
-		continue
+	if [ "$status" -eq 77 ]; then
+		echo "libcc_kext_ct: SKIP: the library is not shipped for this machine"
+		exit 77
 	fi
 	[ "$status" -eq 0 ] || exit "$status"
-	echo "libcc_kext_ct: $lane lane"
+	if ! shipped_lane_builds; then
+		# The shipped flags or nothing: other flags in their place would time
+		# another library (shipped-flags.sh).
+		reason="$(shipped_compiler) refuses the shipped flags ($shipped_refusal)"
+		if [ "$lane" = user ]; then
+			# Without the first lane nothing was measured at all.
+			echo "libcc_kext_ct: SKIP: $reason"
+			exit 77
+		fi
+		echo "libcc_kext_ct: PARTIAL SKIP $lane lane: $reason"
+		continue
+	fi
+	echo "libcc_kext_ct: $lane lane, the shipped flags, compiled by $(shipped_compiler)"
 	shipped_compile "$dir/$lane" "${common[@]}"
 	clang "${common[@]}" -O2 -o "$dir/ct-$lane" "$dir/$lane"/*.o "$root/Tests/host/libcc_kext_ct/ct.c" -lm
 	if [ "$lane" = kernel ]; then

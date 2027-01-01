@@ -15,6 +15,12 @@
 #       forge flags -t $t $c; done; done
 #
 # Tests/toolchain/shipped-flags fails while the rows are not forge's.
+#
+# Which runs measure the shipped build: a lane is built with its row and with
+# nothing in its place. The user lane's flags are taken by clang and gcc. The
+# kernel lane's are clang's (-mno-implicit-float has no gcc form), so under gcc
+# that lane is left out and the suite says so; it is measured by the clang jobs.
+# The compiler of these jobs is the distribution's, not stage 1.
 
 libcorecrypto x86_64-graphyx * -ffreestanding -fno-builtin -O2 -falign-functions=64
 libcorecrypto arm64-graphyx * -ffreestanding -fno-builtin -O2
