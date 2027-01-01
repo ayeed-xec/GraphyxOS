@@ -175,8 +175,20 @@ int apfs_vnop_lookup(struct vnop_lookup_args *ap)
             *ap->a_vpp = dvp;
         return error;
     }
-    if (cnp->cn_flags & ISDOTDOT)
-        return apfs_node_by_number(dir->mounted, parent_of(dir), ap->a_vpp);
+    if (cnp->cn_flags & ISDOTDOT) {
+        const uint64_t above = parent_of(dir);
+
+        /* What a damaged volume names as the parent is a directory, and another one. */
+        if (above == dir->ino && dir->ino != APFS_ROOT_INODE)
+            return EIO;
+        error = apfs_node_by_number(dir->mounted, above, ap->a_vpp);
+        if (error == 0 && !vnode_isdir(*ap->a_vpp)) {
+            vnode_put(*ap->a_vpp);
+            *ap->a_vpp = NULLVP;
+            error = EIO;
+        }
+        return error;
+    }
     error = cache_lookup(dvp, ap->a_vpp, cnp);
     if (error == -1)
         return 0;

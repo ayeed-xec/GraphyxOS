@@ -457,6 +457,18 @@ struct lookup_ctx {
     size_t stored_cap;
 };
 
+/* A name is a part of a path: with a '/' or a NUL in it, it would be read as another. */
+static int name_sound(const uint8_t *name, uint32_t len)
+{
+    uint32_t i;
+
+    for (i = 0; i < len; i++) {
+        if (name[i] == '/' || name[i] == 0)
+            return 0;
+    }
+    return 1;
+}
+
 /* Parses a directory record; the name comes back without its NUL. */
 static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec, uint32_t *nlh_out,
                       const uint8_t **name)
@@ -469,6 +481,8 @@ static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec,
     nlh = apfs_le32(e->key + 8);
     nlen = nlh & APFS_DREC_LEN_MASK;
     if (nlen < 2 || nlen > e->key_len - 12 || e->key[12 + nlen - 1] != 0)
+        return APFS_ERR_CORRUPT;
+    if (!name_sound(e->key + 12, nlen - 1))
         return APFS_ERR_CORRUPT;
     drec->file_id = apfs_le64(e->val + offsetof(struct apfs_drec_val, file_id));
     drec->date_added = apfs_le64(e->val + offsetof(struct apfs_drec_val, date_added));
@@ -1599,7 +1613,7 @@ int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name,
         rc = xfield_find(fd.e.val, fd.e.val_len, (uint32_t)sizeof(struct apfs_inode_val),
                          APFS_XF_TYPE_NAME, &data, &size);
     if (rc == APFS_ERR_OK) {
-        if (size < 2 || data[size - 1] != 0)
+        if (size < 2 || data[size - 1] != 0 || !name_sound(data, size - 1))
             rc = APFS_ERR_CORRUPT;
         else if (size - 1 > cap)
             rc = APFS_ERR_OVERFLOW;
