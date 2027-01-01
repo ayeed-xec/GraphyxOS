@@ -10460,6 +10460,113 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
 
+### ADR-870 — CI tests a commit once
+
+**Accepted.** A commit is tested by the run of its push. The workflows keep both triggers, `push`
+(`main`, `wp/**`) and `pull_request`, and the first job of a run, `plan`, says whether the run has
+to do its work (`Tools/ci/run-plan.sh`, held by `Tests/gates/run-plan-test.sh`):
+
+- A pull request whose head is a branch of this repository that a push also triggers does not run.
+  The push run of the same commit does, and its checks are on that commit, which is what a merge by
+  fast-forward brings to `main`. The jobs of the pull request run end as skipped.
+- A pull request from a fork, or from a branch that no push triggers, has no push run here and runs
+  in full, as before.
+- `corecrypto.yml` filters its push trigger by path, so a push run is not certain: the push that
+  brought the head may have changed none of the paths while the pull request as a whole does. There
+  the plan asks GitHub for a push run of the head commit and skips only when there is one.
+- A push to `main` of a commit that already has a successful push run of the same workflow from its
+  branch does not test it again. The commit is the same one: same tree, same workflow file, same
+  checks. `ci.yml` then only loads the two CI images, the one cache it fills for the branches. A
+  merge commit, a failed, cancelled or missing run, and a filtered workflow that did not run on the
+  branch head have no such run, and `main` runs in full.
+- `stage1-llvm.yml` keeps running on every push to `main` that changes an LLVM input: its run there
+  is what fills the cache every branch reads. Its pull request run is kept for the pull requests
+  whose own `ci` run does the work.
+
+Two things the pull request run did are now done by the push run, so nothing is lost: the commit
+subjects of a `wp/**` push are checked for every commit the branch has and `main` lacks (before,
+only for the commits of that push, and a run stopped for a newer push judged none), and the
+benchmark already compared a push with the last accepted commit.
+
+When GitHub gives no answer, the run does its work: more is run, never less.
+
+*Measured before.* Each head of a branch with a pull request ran `ci` twice, 4 to 5.3 hours each, and
+a third time on `main` after the merge.
+
+*Alternatives.* Dropping the `push` trigger for `wp/**`: a branch without a pull request would not be
+tested, and a pull request run reads another cache scope than the branch, so an LLVM entry built for
+the branch would be built again. Dropping `pull_request`: forks would not be tested. A path filter
+on `ci.yml`: a guess about what a change can reach, which can skip a needed test.
+
+*Open.* A branch of this repository outside `wp/**` is tested by its pull request run only, as
+before. A pull request run tests GitHub's merge of the head with `main`, a push run the head itself;
+the owner merges by fast-forward, so the head is what reaches `main`.
+
+### ADR-871 — The gates run as parallel parts
+
+**Accepted.** `Tools/ci/gates.sh` takes a part as its third argument, and `ci.yml` runs one job for
+each: `checks`, `tree`, `kernel-x86_64`, `kernel-arm64` and eight shards `tests:I/8` of `forge
+test`. Without a part the script runs every step in the order it always had, which is what a person
+with the image runs. Every step stands in one block that names its parts; `setup` blocks (the
+toolchain, the build tools, forge itself) run in each part.
+
+A shard is every eighth name of the sorted list of tests, from its own index on. The shards are the
+whole list by construction, and a new test lands in a shard without a change anywhere.
+
+Each test still builds into an empty directory of its own. That is what those directories prove: a
+component builds from nothing with only the dependencies its manifest names, and cannot pick up a
+header or a library that another component happened to leave in the sysroot. One shared directory
+would build libSystem's parts once instead of about 25 times, and would lose exactly that proof, so
+it was not done. The time is won by running the tests side by side.
+
+`Tools/ci/check-ci-parts.sh` is a gate in the `checks` part: it fails when a step of `gates.sh` is in
+no block, when a part or a shard has no job in `ci.yml`, or when a job names a part that is not
+there. `Tests/gates/check-ci-parts-test.sh` plants each of these.
+
+A part takes nothing from another job. The kernel parts build the tree for their own target before
+the kernel, under the same assertion as the `tree` part, because the boot images hold what the tree
+links. They upload the two kernel folders, the only artifacts a later job reads.
+
+*Measured before.* The gates job took 139 to 185 minutes: `forge test` 100 to 130 (of which the 31
+tests under `Tests/userland` about 85), the whole-tree build 13 to 19, the two kernels 18 to 27, all
+else about 8. It also kept more than 42 GB of test output in one job.
+
+*Alternatives.* A cache of kernels keyed by a hash of their inputs: the repository's cache is 10 GB
+and branch-scoped, and the gain is small once the parts run side by side. Splitting by path of the
+change: a guess.
+
+### ADR-872 — The boot tests run as parallel groups
+
+**Accepted.** `Tests/boot/ci-groups.txt` lists every boot test of CI with its group, one line a
+test, in the words the boot job ran it with before. `ci.yml` runs one job for each group (`devices`,
+`arm64-smp4`, `userland`, `smp`) with `Tools/ci/boot-group.sh`, after every part of the gates has
+passed. Each job takes both kernel artifacts. The macOS job follows all four and reads the volumes
+that `smoke-apfs-write.sh` leaves in the `devices` job, as before.
+
+`Tools/ci/check-ci-parts.sh` fails when a group has no job, a job has no group, or a
+`Tests/boot/smoke*.sh` is in no line, so a new boot test cannot be forgotten. The group `none` holds
+what no job runs, with the reason: today `smoke-macho-arm64.sh`, which the single boot job did not
+run either.
+
+When a test fails, `boot-group.sh` prints the end of each serial log the test wrote, unless the test
+shows its own. The logs are gone with the runner, and the last lines of the console are where a
+kernel says why it stopped.
+
+*Measured before.* The boot job took 103 to 134 minutes, one test after another: `smoke-xnu-smp`
+three times 35 to 39, `smoke-userland` 18 to 20, `smoke-launchd` and `smoke-objc` 14 to 17.
+
+### ADR-873 — forge does not copy or search its own runs
+
+**Accepted.** `forge stage` of a directory enters no `.scratch`, enters a directory once by its real
+path, and does not enter the copy it is writing. `forge test` does not look for tests through a
+link or in `.scratch`. A `BUILD_DIR` under `.scratch/` of the tree is what `AGENTS.md` asks for, and
+a stage of a directory above it copied each earlier run into the next.
+
+`Tools/ci/gates.sh` reads `build.ninja`, the sysroot and the host tools under `BUILD_DIR` when it is
+set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` said. The scripts in
+`Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
+find its ROMs (`efi-virtio.rom`) otherwise.
+
 ### ADR-710 — Foundation: ordered collection differences compute in C, trial moves only when unambiguous
 
 **Accepted (December 2026).**
