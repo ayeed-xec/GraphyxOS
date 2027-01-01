@@ -76,8 +76,10 @@ static uint32_t kprng_swap_acquire(uint32_t *word, uint32_t value)
 /*
  * A spinning lock's holder must not lose its CPU: a higher-priority thread or
  * an interrupt handler that wants the lock there would spin for ever. The
- * kernel build therefore masks interrupts while one is held; each section is a
- * few AES blocks long.
+ * kernel build therefore masks interrupts while one is held, the master's and
+ * a generator's alike. The master's sections are a few AES blocks long; a
+ * generator is held for one request of the DRBG at most, and never across a
+ * call of the entropy source, which may sleep.
  */
 #if defined(__x86_64__) && (defined(KERNEL) || defined(__KERNEL__))
 static uint64_t kprng_mask(void)
@@ -147,29 +149,31 @@ static int kprng_trylock(uint32_t *lock)
     return __atomic_load_n(lock, __ATOMIC_RELAXED) == 0 && kprng_swap_acquire(lock, 1u) == 0;
 }
 
-static struct kprng_gen *kprng_claim(struct cckprng_ctx *ctx, unsigned gen_idx)
+static void kprng_unlock(uint32_t *lock, uint64_t state)
+{
+    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
+    kprng_unmask(state);
+}
+
+/*
+ * A free generator, from gen_idx on, held with interrupts masked; *state is for
+ * kprng_unlock(). Nobody waits for one generator: the search moves on to the
+ * next, with interrupts as the caller had them. A holder cannot lose its CPU,
+ * so every generator is free again after one request, whatever the caller of
+ * this is: a thread, an interrupt handler, or the holder of a spinlock.
+ */
+static struct kprng_gen *kprng_claim(struct cckprng_ctx *ctx, unsigned gen_idx, uint64_t *state)
 {
     for (unsigned i = 0;; i++) {
         struct kprng_gen *gen = &ctx->gens[(gen_idx + i) % ctx->ngens];
 
+        *state = kprng_mask();
         if (kprng_trylock(&gen->lock)) {
             return gen;
         }
+        kprng_unmask(*state);
         kprng_pause();
     }
-}
-
-/* Releases what kprng_claim() took. Nobody waits for one claimed generator:
- * kprng_claim() moves on to the next, so its holder keeps interrupts on. */
-static void kprng_release(uint32_t *lock)
-{
-    __atomic_store_n(lock, 0u, __ATOMIC_RELEASE);
-}
-
-static void kprng_unlock(uint32_t *lock, uint64_t state)
-{
-    kprng_release(lock);
-    kprng_unmask(state);
 }
 
 static void kprng_check(const struct cckprng_ctx *ctx)
@@ -231,6 +235,42 @@ static void kprng_master_renew(struct cckprng_ctx *ctx)
     cc_clear(sizeof(entropy), entropy);
 }
 
+/* True when the generator cannot give bytes before it has a seed from the master. */
+static int kprng_gen_stale(struct cckprng_ctx *ctx, const struct kprng_gen *gen)
+{
+    return gen->ready == 0 || gen->epoch != __atomic_load_n(&ctx->epoch, __ATOMIC_ACQUIRE) ||
+           gen->drbg.reseed_counter >= CCCTRDRBG_MAX_RESEED_INTERVAL;
+}
+
+/* True when the master has given so many seeds that it wants entropy first. */
+static int kprng_master_worn(struct cckprng_ctx *ctx)
+{
+    const uint64_t state = kprng_lock(&ctx->lock);
+    const int worn = ctx->master.reseed_counter >= KPRNG_MASTER_RESEED_AT;
+
+    kprng_unlock(&ctx->lock, state);
+    return worn;
+}
+
+/*
+ * A generator to draw from, held with interrupts masked. When it needs a seed
+ * and the master is worn, the master is renewed first, and for that the
+ * generator is let go: the entropy source is not called with anything held.
+ * That happens once; a source that has nothing leaves the master as it is.
+ */
+static struct kprng_gen *kprng_take(struct cckprng_ctx *ctx, unsigned gen_idx, uint64_t *state)
+{
+    struct kprng_gen *gen = kprng_claim(ctx, gen_idx, state);
+
+    if (kprng_gen_stale(ctx, gen) && kprng_master_worn(ctx)) {
+        kprng_unlock(&gen->lock, *state);
+        kprng_master_renew(ctx);
+        gen = kprng_claim(ctx, gen_idx, state);
+    }
+    return gen;
+}
+
+/* A new seed from the master for a generator the caller holds. */
 static void kprng_gen_seed(struct cckprng_ctx *ctx, struct kprng_gen *gen)
 {
     unsigned char seed[KPRNG_SEED_NBYTES];
@@ -240,11 +280,6 @@ static void kprng_gen_seed(struct cckprng_ctx *ctx, struct kprng_gen *gen)
     int rc;
 
     state = kprng_lock(&ctx->lock);
-    if (ctx->master.reseed_counter >= KPRNG_MASTER_RESEED_AT) {
-        kprng_unlock(&ctx->lock, state);
-        kprng_master_renew(ctx);
-        state = kprng_lock(&ctx->lock);
-    }
     epoch = ctx->epoch;
     rc = ccctrdrbg_generate(&ctx->info, &ctx->master, sizeof(seed), seed, 0, NULL);
     kprng_unlock(&ctx->lock, state);
@@ -302,6 +337,9 @@ static void kprng_initgen(struct cckprng_ctx *ctx, unsigned gen_idx)
 
     kprng_check(ctx);
     gen = kprng_gen_at(ctx, gen_idx);
+    if (kprng_master_worn(ctx)) {
+        kprng_master_renew(ctx);
+    }
     state = kprng_lock(&gen->lock);
     if (gen->ready == 0) {
         kprng_gen_seed(ctx, gen);
@@ -349,28 +387,31 @@ static void kprng_refresh(struct cckprng_ctx *ctx)
 static void kprng_generate(struct cckprng_ctx *ctx, unsigned gen_idx, size_t out_nbytes, void *out)
 {
     unsigned char *p = out;
-    struct kprng_gen *gen;
 
     kprng_check(ctx);
     if (out_nbytes > CCKPRNG_GENERATE_MAX_NBYTES || (out_nbytes != 0 && out == NULL)) {
         kprng_fail();
     }
-    gen = kprng_claim(ctx, gen_idx % ctx->ngens);
+    gen_idx %= ctx->ngens;
+    /* One request of the DRBG for each time a generator is held; the next one
+       starts its search at the generator that served the last. */
     while (out_nbytes > 0) {
-        size_t n =
+        const size_t n =
             out_nbytes < CCCTRDRBG_MAX_REQUEST_BYTES ? out_nbytes : CCCTRDRBG_MAX_REQUEST_BYTES;
+        uint64_t state;
+        struct kprng_gen *gen = kprng_take(ctx, gen_idx, &state);
 
-        if (gen->ready == 0 || gen->epoch != __atomic_load_n(&ctx->epoch, __ATOMIC_ACQUIRE) ||
-            gen->drbg.reseed_counter >= CCCTRDRBG_MAX_RESEED_INTERVAL) {
+        if (kprng_gen_stale(ctx, gen)) {
             kprng_gen_seed(ctx, gen);
         }
         if (ccctrdrbg_generate(&ctx->info, &gen->drbg, n, p, 0, NULL) != 0) {
             kprng_fail();
         }
+        gen_idx = (unsigned)(gen - ctx->gens);
+        kprng_unlock(&gen->lock, state);
         p += n;
         out_nbytes -= n;
     }
-    kprng_release(&gen->lock);
 }
 
 static const struct cckprng_funcs kprng_funcs = {

@@ -29,9 +29,6 @@ static void check(int ok, const char *what)
     }
 }
 
-static const struct cckprng_funcs *funcs;
-static struct cckprng_ctx *ctx;
-
 static unsigned char seed[64];
 static const uint64_t nonce = 0x0123456789abcdefULL;
 
@@ -39,11 +36,22 @@ static int32_t source_samples;
 static unsigned char source_byte;
 static int source_calls;
 static size_t source_nbytes = 64;
+static int source_draws;
+
+static const struct cckprng_funcs *funcs;
+static struct cckprng_ctx *ctx;
 
 static int32_t source(size_t *nbytes, void *out, void *arg)
 {
     (void)arg;
     source_calls++;
+    /* An entropy source may sleep, and may itself want random bytes. */
+    if (source_draws) {
+        unsigned char drawn[8];
+
+        source_draws = 0;
+        funcs->generate(ctx, 0, sizeof(drawn), drawn);
+    }
     if (*nbytes < 64) {
         abort();
     }
@@ -454,6 +462,41 @@ static void test_master_renew(void)
     check(*master_counter() == near + 1, "no source leaves the master counter running");
 }
 
+static void drawing_source(void)
+{
+    unsigned char b[16];
+
+    boot(1, 0);
+    *master_counter() = CCCTRDRBG_MAX_RESEED_INTERVAL - 4096u;
+    source_draws = 1;
+    funcs->generate(ctx, 0, sizeof(b), b);
+}
+
+/* True when `fn` comes back, and does not wait for ever. */
+static int finishes(void (*fn)(void))
+{
+    const pid_t pid = fork();
+    int status = 0;
+
+    if (pid < 0) {
+        abort();
+    }
+    if (pid == 0) {
+        alarm(10);
+        fn();
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* With one generator, a source that is called while that one is held and
+   draws from it would wait for itself. */
+static void test_source_unheld(void)
+{
+    check(finishes(drawing_source), "the entropy source is called with no generator held");
+}
+
 #define THREADS 8
 #define ROUNDS 400
 #define CHUNK 48
@@ -577,6 +620,7 @@ int main(void)
     test_threads();
     test_health();
     test_master_renew();
+    test_source_unheld();
     test_bad_lengths();
 
     printf("libcc_kext_kprng: %d passed, %d failed\n", passed, failed);
