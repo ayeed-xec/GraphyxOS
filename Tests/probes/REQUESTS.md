@@ -1098,3 +1098,38 @@ windows they open themselves, take no picture and ask for no permission.
   whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
   `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
 - State: pending-probe. The key strings here are the names without the leading k.
+
+### R500 windowserver/settings: what a user who changed nothing has for keys and pointer
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Input": the settings of the user).
+- Spec: `Docs/spec/windowserver.md`, claim 47, and claims to write when the results come
+  (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/settings`. Needs a fresh user account.
+- Asks: for the global domain the value, or that there is none, of `KeyRepeat`, `InitialKeyRepeat`,
+  `ApplePressAndHoldEnabled`, `com.apple.mouse.scaling`, `com.apple.scrollwheel.scaling`,
+  `com.apple.trackpad.scaling`, `com.apple.swipescrolldirection` and
+  `com.apple.keyboard.fnState`; beside them `HIDParameters` of `IOHIDSystem` and what
+  `NSEvent.keyRepeatDelay`, `NSEvent.keyRepeatInterval` and `NSEvent.doubleClickInterval` say. Then the
+  same after each slider of the Keyboard and Mouse settings was moved to each of its ends, and whether
+  a program that runs already sees the change.
+- State: pending-probe. That the two repeat keys count in steps of 15 ms is an assumption.
+
+### R501 windowserver/settings: the curve of pointer acceleration
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Later": pointer acceleration).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/settings`. Needs a person with a wired mouse.
+- Asks: for each pointer event over the probe's own window the time, `deltaX` and `deltaY`, the place,
+  and the fields `kCGEventUnacceleratedPointerMovementX` and `Y` of its `CGEvent`: 30 s from very slow
+  to very fast, at the lowest, the default and the highest speed of the settings, and with pointer
+  acceleration switched off. Also the mouse's resolution and report rate in the registry
+  (`HIDPointerResolution`, `ReportInterval`).
+- State: pending-probe. GRAPHYX has one point for each count until then.
+
+### R502 windowserver/observe: a tablet and several displays
+- Needed by: WS-23 (ADR-665).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: `Tests/probes/windowserver/observe`, its `event` lines, in a virtual machine of QEMU with
+  `-device usb-tablet`, or with a graphics tablet and two displays.
+- Asks: the pointer's place when the tablet says each corner and the middle, which display that is on
+  when there are two, and whether `AbsoluteAxisBoundsRemovalPercentage` is in the registry above the
+  tablet's event driver.
+- State: pending-probe. GRAPHYX takes the main display.

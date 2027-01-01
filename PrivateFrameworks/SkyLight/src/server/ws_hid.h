@@ -73,7 +73,7 @@ uint64_t ws_keyboard_wake_time(const struct ws_keyboard *keyboard); // 0 when no
 // The virtual key code for a usage of page 7, or -1.
 int32_t ws_key_code(uint8_t usage);
 
-// The pointer, which all mice move.
+// The pointer, which all mice and tablets move.
 struct ws_mouse {
     double x; // global points
     double y;
@@ -91,6 +91,16 @@ struct ws_mouse {
 bool ws_mouse_move(struct ws_mouse *mouse, double delta_x, double delta_y, uint64_t time_ns,
                    uint32_t modifiers, const struct ws_rect *displays, size_t count,
                    struct ws_input *out);
+
+// A place from a tablet or a touch screen: 0 is the left or top edge of the first display, which is
+// the main one, and 1 the right or bottom edge. true: *out is the move to there, with the way from
+// where the pointer was as its deltas. false: it is there already, a number is not finite, or there
+// is no display.
+//   - On its way a place is rounded down to a 32767th, by the device and twice by the kernel. This
+//     makes it good, or a device that means one point of the display would get the one before.
+bool ws_mouse_place(struct ws_mouse *mouse, double place_x, double place_y, uint64_t time_ns,
+                    uint32_t modifiers, const struct ws_rect *displays, size_t count,
+                    struct ws_input *out);
 
 // The buttons that a device holds now, a bit each. Makes the input for the lowest that changed, one
 // a call. false: no more changed. A device that is gone holds none. Pressure is 1 for a down, else

@@ -65,11 +65,9 @@ static bool event_fetch(struct ws_hid_merge *merge, struct ws_hid_device *device
             continue;
         }
         const struct ws_hid_event *event = &device->event;
-        // An absolute place is a tablet's or a touch screen's, which have no meaning yet.
         const bool used = (event->type == WS_HID_EVENT_KEY && event->usage_page == PAGE_KEYS &&
                            event->usage < 256) ||
-                          (event->type == WS_HID_EVENT_POINTER && !event->absolute) ||
-                          event->type == WS_HID_EVENT_SCROLL;
+                          event->type == WS_HID_EVENT_POINTER || event->type == WS_HID_EVENT_SCROLL;
         merge->unused += !used;
         device->waits = used;
         device->begun = false;
@@ -90,8 +88,9 @@ static bool event_input(struct ws_hid_merge *merge, struct ws_hid_device *device
         return first && ws_keyboard_key(&merge->keyboard, &device->keyboard, (uint8_t)event->usage,
                                         event->down, time, &merge->kept);
     if (event->type == WS_HID_EVENT_POINTER)
-        return (first && ws_mouse_move(&merge->mouse, event->x, event->y, time, modifiers, displays,
-                                       count, &merge->kept)) ||
+        return (first && (event->absolute ? ws_mouse_place : ws_mouse_move)(
+                             &merge->mouse, event->x, event->y, time, modifiers, displays, count,
+                             &merge->kept)) ||
                ws_mouse_buttons(&merge->mouse, &device->mouse, event->buttons, time, modifiers,
                                 &merge->kept);
     if (!first || (event->x == 0 && event->y == 0))

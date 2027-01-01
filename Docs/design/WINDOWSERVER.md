@@ -188,6 +188,12 @@ events wait in that client's queue until it takes them.
   gives the oldest event of all queues first, keeps an input that the server had no memory for, and
   asks the kernel for the state of the keys after a queue may have been full (ADR-664). A device that
   is pulled out lets go of what it holds.
+- A tablet, and the pointer of a virtual machine, says a place, which is one of the main display
+  (ADR-665).
+- The user's settings are not read yet: they are in preferences, which this process cannot read before
+  it has CFPreferences. The keys are `InitialKeyRepeat` and `KeyRepeat` for the two times of the
+  repeat, and `com.apple.mouse.scaling` for the speed, all of the global domain. R500 asks for their
+  defaults and units, R501 for the curve of the acceleration.
 - The first press captures the pointer for its window until all buttons are up. That window
   comes from the hit test, not from hover, so a hung client whose ENTERED could not be queued
   is still activated and gets the press, its drag and its release.
@@ -416,6 +422,6 @@ times.
 | Screen capture | a request with a permission check; `WS_WINDOW_PRIVATE` holds | the permission service |
 | Input methods, key layouts | the client half | a probe; the layout files |
 | Accessibility, event taps | the router's input side | the permission service |
-| Pointer acceleration, gestures | `ws_hid` | a probe; a HID driver |
+| Pointer acceleration, gestures | `ws_hid` | a probe (R501); a HID driver |
 | Key release after an app switch | the router's key path | a probe: hold a key, switch apps, release |
 | Secure input | the router's key path | a probe of macOS, then a design |

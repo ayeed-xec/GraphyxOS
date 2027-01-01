@@ -10511,11 +10511,33 @@ when it was read may have lost some. When it is empty the kernel is asked what e
 device held, and each modifier; a key that it does not tell of is let go. Mouse buttons are left alone,
 for each pointer event names all that are down.
 
-*Limits.* The press of a key that is no modifier, and was lost, is not found. Absolute places, which
-tablets and touch screens send, are dropped and counted.
+*Limits.* The press of a key that is no modifier, and was lost, is not found.
 
 *Alternatives.* Letting go of everything after a loss would end a held key or a drag whenever the server
 was late, also when nothing was lost.
+
+### ADR-665 — Window server: a tablet points at a place of the main display
+
+**Accepted.** The kernel gives the place of a tablet, a touch screen or QEMU's tablet as two numbers from
+0 to 1. The whole of that is the whole of the first display, which is the main one. The pointer is one for
+all devices: a tablet puts it at its place also when a mouse has moved it since, so a click is where the
+tablet says.
+
+The device rounds its place down to a 32767th, and the kernel does so twice more. Without a correction a
+click on a point of the display lands on the one before it. So three 32767ths are added, which is less
+than a point up to 10,000 points.
+
+*Limits.* IOHIDFamily's driver takes 15 % off an absolute axis, half at each end, unless the device or a
+driver's personality has `AbsoluteAxisBoundsRemovalPercentage`. That is for the edges of a real tablet. A
+virtual machine's tablet needs 0, for its edges are those of the window; without it the pointer is not
+under the host's. The place for it is a personality of the driver, and not the window server, which
+cannot know which device it is. A pen that is lifted out of reach with the tip still down sends no
+release. Pressure and tilt are not passed on.
+
+*Assumes.* Which display macOS takes when there are several is not known (R502).
+
+*Alternatives.* All displays together as one area: one tablet would then point between displays, and a
+window of QEMU shows one display.
 
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 

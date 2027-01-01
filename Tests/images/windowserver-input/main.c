@@ -43,6 +43,16 @@ static const uint8_t mouse_descriptor[] = {
     0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x03, 0x81, 0x06, 0xc0, 0xc0,
 };
 
+// A mouse that says where it is, as QEMU's tablet does: two axes from 0 to 32767.
+static const uint8_t tablet_descriptor[] = {
+    0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00, 0x05, 0x09, 0x19, 0x01, 0x29, 0x03,
+    0x15, 0x00, 0x25, 0x01, 0x95, 0x03, 0x75, 0x01, 0x81, 0x02, 0x95, 0x01, 0x75, 0x05, 0x81, 0x01,
+    0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81,
+    0x02, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0,
+};
+// The driver cuts 15 % off such axes, half at each end, unless the device says otherwise.
+#define WHOLE_AXES "<key>AbsoluteAxisBoundsRemovalPercentage</key><integer>0</integer>"
+
 // ---- the window ----
 
 #define HEARD_MAX 1024 // the last ones are kept
@@ -197,15 +207,16 @@ static kern_return_t maker_call(mach_port_t maker, uint32_t selector, uint32_t s
                              0, &none);
 }
 
-static mach_port_t device_new(uint32_t product, const uint8_t *descriptor, size_t size)
+static mach_port_t device_new(uint32_t product, const uint8_t *descriptor, size_t size,
+                              const char *more)
 {
     char text[1024];
     mach_port_t maker = MACH_PORT_NULL;
     size_t at = (size_t)snprintf(text, sizeof text,
                                  "<dict><key>VendorID</key><integer>%u</integer>"
-                                 "<key>ProductID</key><integer>%u</integer>"
+                                 "<key>ProductID</key><integer>%u</integer>%s"
                                  "<key>ReportDescriptor</key><data format=\"hex\">",
-                                 VENDOR, product);
+                                 VENDOR, product, more);
     for (size_t i = 0; i < size; i++)
         at += (size_t)snprintf(text + at, sizeof text - at, "%02x", descriptor[i]);
     at += (size_t)snprintf(text + at, sizeof text - at, "</data></dict>");
@@ -326,7 +337,7 @@ static bool mouse_heard(size_t *from, enum ws_event_type type, double x, double 
 
 static mach_port_t mouse_test(void)
 {
-    const mach_port_t mouse = device_new(3, mouse_descriptor, sizeof mouse_descriptor);
+    const mach_port_t mouse = device_new(3, mouse_descriptor, sizeof mouse_descriptor, "");
     size_t before = W.heard;
     for (int i = 0; i < 300 && W.heard == before; i++) {
         mouse_say(mouse, 0, -100, -100, 0); // to the corner
@@ -349,6 +360,67 @@ static mach_port_t mouse_test(void)
     CHECK(scroll != NULL && scroll->type == WS_EVENT_SCROLL && scroll->delta_y == -2);
     CHECK(heard_next(&from) == NULL);
     return mouse;
+}
+
+// Points at a point of the display as QEMU does when its window shows all of it.
+static void tablet_say(mach_port_t tablet, uint8_t buttons, unsigned x, unsigned y, int8_t wheel)
+{
+    enum { WIDTH = 1280, HEIGHT = 800 }; // of QEMU's display
+    const unsigned to_x = x * 32767 / WIDTH, to_y = y * 32767 / HEIGHT;
+    const uint8_t report[6] = {buttons,       (uint8_t)to_x,        (uint8_t)(to_x >> 8),
+                               (uint8_t)to_y, (uint8_t)(to_y >> 8), (uint8_t)wheel};
+    CHECK(maker_call(tablet, REPORT, 1, report, sizeof report) == KERN_SUCCESS);
+}
+
+// Within the point that was meant, and not in the one before.
+static bool tablet_heard(size_t *from, enum ws_event_type type, unsigned x, unsigned y)
+{
+    const struct ws_event *event = heard_next(from);
+    if (event != NULL && event->type == type && (unsigned)event->x == x && (unsigned)event->y == y)
+        return true;
+    if (event != NULL)
+        printf("typist: heard event %u at %.3f, %.3f\n", event->type, event->x, event->y);
+    return false;
+}
+
+static void tablet_test(mach_port_t mouse)
+{
+    const mach_port_t tablet =
+        device_new(4, tablet_descriptor, sizeof tablet_descriptor, WHOLE_AXES);
+    size_t from = W.heard;
+    for (unsigned i = 0; i < 300 && W.heard == from; i++) {
+        tablet_say(tablet, 0, 10 + i % 2, 10, 0);
+        window_stay(100);
+    }
+    window_stay(300);
+    from = W.heard;
+    for (unsigned at = 1; at < 300; at += 13) {
+        tablet_say(tablet, 0, at + 99, at, 0);
+        window_stay(20);
+    }
+    for (unsigned at = 1; at < 300; at += 13)
+        CHECK(tablet_heard(&from, WS_EVENT_MOUSE_MOVED, at + 99, at));
+    // A click where it is, after the mouse has moved the pointer away.
+    tablet_say(tablet, 0, 200, 150, 0);
+    window_stay(200);
+    mouse_say(mouse, 0, 20, 30, 0);
+    window_stay(200);
+    tablet_say(tablet, 1, 200, 150, 0);
+    tablet_say(tablet, 1, 0, 0, 0);
+    tablet_say(tablet, 0, 0, 0, 0);
+    tablet_say(tablet, 0, 0, 0, 3);
+    window_stay(500);
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_MOVED, 200, 150));
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_MOVED, 220, 180));
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_MOVED, 200, 150));
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_DOWN, 200, 150));
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_DRAGGED, 0, 0));
+    CHECK(tablet_heard(&from, WS_EVENT_MOUSE_UP, 0, 0));
+    const struct ws_event *scroll = heard_next(&from);
+    CHECK(scroll != NULL && scroll->type == WS_EVENT_SCROLL && scroll->delta_y == 3);
+    CHECK(heard_next(&from) == NULL);
+    device_pull(tablet);
+    window_stay(300);
 }
 
 static void pull(mach_port_t keyboard, mach_port_t mouse)
@@ -465,14 +537,16 @@ int main(void)
     if (failures == 0) {
         W.logic = ws_port_client_logic(W.port);
         window_open();
-        const mach_port_t one = device_new(1, keyboard_descriptor, sizeof keyboard_descriptor);
+        const mach_port_t one = device_new(1, keyboard_descriptor, sizeof keyboard_descriptor, "");
         keyboard_wait(one);
         ten_thousand(one);
-        const mach_port_t other = device_new(2, keyboard_descriptor, sizeof keyboard_descriptor);
+        const mach_port_t other =
+            device_new(2, keyboard_descriptor, sizeof keyboard_descriptor, "");
         keyboard_wait(other);
         two_keyboards(one, other);
         repeat(one);
         const mach_port_t mouse = mouse_test();
+        tablet_test(mouse);
         pull(other, mouse);
         flood(one);
         server_dies(one);

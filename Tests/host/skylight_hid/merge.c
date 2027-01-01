@@ -6,6 +6,7 @@
 #include "kernel_queue.h"
 #include "ws_hid_merge.h"
 
+#include <math.h>
 #include <stdio.h>
 
 int merge_check(unsigned long *all); // how many failed
@@ -166,15 +167,80 @@ static void test_order(void)
     event_put(m, 0, 1, KEYBOARD, 7u | 0x104u << 16, 1, 0); // no usage of that page
     event_put(m, 0, 1, SCROLL, 0, 0, 0);
     event_put(m, 0, 1, POINTER, 0x80000000u, 0, 0);
-    uint32_t tablet[15] = {[6] = 1, [7] = 32, [8] = POINTER, [9] = 1, [11] = 32768, [12] = 32768};
-    put(m->devices[0].memory, tablet, sizeof tablet);
     put(m->devices[0].memory, "abcd", 4);
     run(m, 2000000);
-    CHECK(m->count == 9 && m->merge.unused == 4 && m->merge.malformed == 2);
+    CHECK(m->count == 9 && m->merge.unused == 3 && m->merge.malformed == 2);
     machine_free(m);
 }
 
 // An older event of another mouse, which comes when the first one's is half done.
+// What is left of value / 32767 after the driver, the event service and the event (IOHIDFamily).
+static uint32_t place_of(uint32_t value)
+{
+    const uint64_t calibrated = value * UINT64_C(65536) / 32767;
+    return (uint32_t)(((calibrated * 32767) >> 16 << 16) / 32767);
+}
+
+static bool tablet(struct machine *m, size_t device, uint64_t ticks, uint32_t x, uint32_t y,
+                   uint32_t buttons)
+{
+    const uint32_t entry[15] = {[0] = (uint32_t)ticks, [6] = 1,           [7] = 32,
+                                [8] = POINTER,         [9] = 1,           [11] = place_of(x),
+                                [12] = place_of(y),    [13] = 0x12345678, [14] = buttons};
+    return put(m->devices[device].memory, entry, sizeof entry);
+}
+
+static void test_tablet(void)
+{
+    struct machine *m = machine_new();
+    const struct ws_input *in = m->taken;
+    // It comes down in the middle, a mouse moves the pointer away, and it lifts where it was.
+    tablet(m, 0, 10, 16384, 16384, 1);
+    event_put(m, 1, 20, POINTER, fixed(-100), fixed(50), 0);
+    tablet(m, 0, 30, 16384, 16384, 0);
+    tablet(m, 0, 40, 16384, 16384, 0);
+    run(m, 1000000);
+    CHECK(m->count == 5 && m->merge.unused == 0);
+    CHECK(in[0].type == WS_INPUT_POINTER && (int)in[0].x == 500 && (int)in[0].y == 400);
+    CHECK(in[0].delta_x == in[0].x && in[0].delta_y == in[0].y);
+    CHECK(in[1].type == WS_INPUT_BUTTON && in[1].down);
+    CHECK(in[2].type == WS_INPUT_POINTER && in[2].x == in[0].x - 100 && in[2].y == in[0].y + 50);
+    CHECK(in[3].type == WS_INPUT_POINTER && in[3].x == in[0].x && in[3].delta_x == 100);
+    CHECK(in[4].type == WS_INPUT_BUTTON && !in[4].down);
+    // The corners are on the display.
+    tablet(m, 0, 50, 0, 0, 0);
+    tablet(m, 0, 60, 32767, 32767, 0);
+    run(m, 1000000);
+    CHECK(m->count == 7 && in[5].x >= 0 && in[5].x < 1 && in[5].y >= 0 && in[5].y < 1);
+    CHECK(in[6].x == 999 && in[6].y == 799);
+    machine_free(m);
+
+    // Each point of a display, as QEMU tells of it, is that point and no other.
+    static const int32_t widths[] = {1, 640, 1280, 1366, 1920, 2560, 3840, 5120, 7680};
+    for (size_t w = 0; w < sizeof widths / sizeof widths[0]; w++) {
+        const struct ws_rect displays[2] = {{-300, 70, widths[w], widths[w]}, {9000, 0, 800, 600}};
+        struct ws_mouse mouse = {.x = 9100, .y = 20};
+        unsigned long wrong = 0;
+        for (int32_t at = 0; at < widths[w]; at++) {
+            const double place = place_of((uint32_t)(at * INT64_C(32767) / widths[w])) / 65536.0;
+            struct ws_input out;
+            wrong += !ws_mouse_place(&mouse, place, place, 1, 0, displays, 2, &out) ||
+                     floor(mouse.x + 300) != at || floor(mouse.y - 70) != at || out.x != mouse.x;
+        }
+        CHECK(wrong == 0);
+    }
+
+    struct ws_mouse mouse = {.x = 5, .y = 6};
+    struct ws_input out;
+    CHECK(ws_mouse_place(&mouse, -1e300, 1e300, 1, 0, &screen, 1, &out));
+    CHECK(mouse.x == 0 && mouse.y == 799);
+    CHECK(!ws_mouse_place(&mouse, NAN, 0, 1, 0, &screen, 1, &out));
+    CHECK(!ws_mouse_place(&mouse, 0, INFINITY, 1, 0, &screen, 1, &out));
+    CHECK(!ws_mouse_place(&mouse, 0.5, 0.5, 1, 0, &screen, 0, &out));
+    CHECK(!ws_mouse_place(&mouse, 0.5, 0.5, 1, 0, &(struct ws_rect){0}, 1, &out));
+    CHECK(mouse.x == 0 && mouse.y == 799);
+}
+
 static void test_between(void)
 {
     struct machine *m = machine_new();
@@ -379,6 +445,7 @@ static void test_any(bool lossy)
 int merge_check(unsigned long *all)
 {
     test_order();
+    test_tablet();
     test_between();
     test_repeat();
     test_gone();

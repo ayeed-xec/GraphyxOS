@@ -458,6 +458,39 @@ bool ws_mouse_move(struct ws_mouse *mouse, double delta_x, double delta_y, uint6
     return true;
 }
 
+#define PLACE_LOST (3.0 / 32767.0) // at most, where it was rounded down
+
+// The point at `place` of an axis from `origin` to `origin + size`.
+static double place_to(double place, int32_t origin, int32_t size)
+{
+    const double high = (double)size - 1.0;
+    const double to = (place + PLACE_LOST) * (double)size;
+    return (double)origin + (to < 0 ? 0 : to > high ? high : to);
+}
+
+bool ws_mouse_place(struct ws_mouse *mouse, double place_x, double place_y, uint64_t time_ns,
+                    uint32_t modifiers, const struct ws_rect *displays, size_t count,
+                    struct ws_input *out)
+{
+    if (mouse == NULL || out == NULL || displays == NULL || count == 0 ||
+        ws_rect_empty(displays[0]) || !isfinite(place_x) || !isfinite(place_y))
+        return false;
+    const double x = place_to(place_x, displays[0].x, displays[0].width);
+    const double y = place_to(place_y, displays[0].y, displays[0].height);
+    if (x == mouse->x && y == mouse->y)
+        return false;
+    *out = (struct ws_input){.type = WS_INPUT_POINTER,
+                             .modifiers = modifiers,
+                             .time_ns = time_ns,
+                             .x = x,
+                             .y = y,
+                             .delta_x = x - mouse->x,
+                             .delta_y = y - mouse->y};
+    mouse->x = x;
+    mouse->y = y;
+    return true;
+}
+
 bool ws_mouse_buttons(struct ws_mouse *mouse, struct ws_mouse_device *device, uint32_t buttons,
                       uint64_t time_ns, uint32_t modifiers, struct ws_input *out)
 {

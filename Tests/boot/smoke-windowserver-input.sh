@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# What is typed reaches a program's window (ADR-663, ADR-664): keyboards and a mouse
-# of IOHIDResource, the kernel's HID drivers, the window server as launchd's job, and a
+# What is typed reaches a program's window (ADR-663, ADR-664): keyboards, a mouse and
+# a tablet of IOHIDResource, the kernel's HID drivers, the window server as launchd's job, and a
 # program with the key window (Tests/images/windowserver-input/main.c).
 #
 #   smoke-windowserver-input.sh [x86_64|arm64]...      (both without an argument)

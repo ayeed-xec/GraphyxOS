@@ -1343,9 +1343,8 @@ ADR-656, ADR-657). The service is a job of launchd, which brings the windows bac
 (WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
 the server draws from surfaces too. Keyboards and mice of IOHIDFamily reach the key window (WS-23,
-`Tests/boot/smoke-windowserver-input.sh`, ADR-663, ADR-664), with the default repeat; the user's
-settings for repeat and speed are not read yet, the pointer has no acceleration, and absolute
-devices such as tablets are left out. The old-tree seeds
+`Tests/boot/smoke-windowserver-input.sh`, ADR-663 to ADR-665), tablets too, with the default repeat;
+the user's settings for repeat and speed are not read yet, and the pointer has no acceleration. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
