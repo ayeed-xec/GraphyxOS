@@ -195,20 +195,29 @@ static void read(const struct path *p, struct input *in)
     bool any = path_control_box(p, &all);
     if (path_tight_box(p, &tight)) {
         // Without a number in any end point the minimum is infinite and the maximum its negative.
-        bool number = false;
+        // Without one in x alone, or y, that range is 0 to 0.
+        bool number_x = false, number_y = false;
         for (size_t i = 0, k = 0; i < p->element_count; i++) {
             k += path_element_points[p->elements[i]];
-            if (p->elements[i] != PATH_CLOSE)
-                number = number || !isnan(p->points[k - 1].x) || !isnan(p->points[k - 1].y);
+            if (p->elements[i] != PATH_CLOSE) {
+                number_x = number_x || !isnan(p->points[k - 1].x);
+                number_y = number_y || !isnan(p->points[k - 1].y);
+            }
         }
         REQUIRE(any);
-        if (number)
+        if (number_x || number_y)
             REQUIRE(tight.x0 <= tight.x1 && tight.y0 <= tight.y1);
         else
             REQUIRE(tight.x0 == INFINITY && tight.y0 == INFINITY && tight.x1 == -INFINITY &&
                     tight.y1 == -INFINITY);
-        REQUIRE(all.x0 <= tight.x0 && all.y0 <= tight.y0);
-        REQUIRE(all.x1 >= tight.x1 && all.y1 >= tight.y1);
+        if (number_x)
+            REQUIRE(all.x0 <= tight.x0 && all.x1 >= tight.x1);
+        else if (number_y)
+            REQUIRE(tight.x0 == 0 && tight.x1 == 0);
+        if (number_y)
+            REQUIRE(all.y0 <= tight.y0 && all.y1 >= tight.y1);
+        else if (number_x)
+            REQUIRE(tight.y0 == 0 && tight.y1 == 0);
     }
     if (path_is_rect(p, &rect))
         REQUIRE(!(rect.x0 > rect.x1) && !(rect.y0 > rect.y1));
@@ -230,7 +239,11 @@ static void read(const struct path *p, struct input *in)
 
     struct point at = {next_double(in), next_double(in)};
     int winding = path_winding(p, NULL, at);
-    if (any && finite && (at.x < all.x0 || at.x > all.x1 || at.y < all.y0 || at.y > all.y1))
+    // Outside the kept box is not enough: that of a rounded rectangle is the rectangle, and
+    // rounding puts points of one with sides near 1e289 far outside it.
+    bool outside = at.x < all.x0 || at.x > all.x1 || at.y < all.y0 || at.y > all.y1;
+    if (any && finite && outside &&
+        (at.x < seen.x0 || at.x > seen.x1 || at.y < seen.y0 || at.y > seen.y1))
         REQUIRE(winding == 0);
     if (points > 0)
         path_winding(p, NULL, p->points[next(in) % points]);
