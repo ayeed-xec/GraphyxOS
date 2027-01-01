@@ -35,6 +35,9 @@ on:
       - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
+      - "Tools/forge/optimize-levels"
+      - "Tools/forge/src/flags.rs"
+      - "Tests/toolchain/shipped-flags/**"
       - "Tools/ci/run-host-suites.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
@@ -81,6 +84,9 @@ on:
       - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
+      - "Tools/forge/optimize-levels"
+      - "Tools/forge/src/flags.rs"
+      - "Tests/toolchain/shipped-flags/**"
       - "Tools/ci/run-host-suites.sh"
       - "Kernel/libapfs/**"
       - "Tests/host/apfs_core/**"
@@ -337,6 +343,40 @@ jobs:
           done
           bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
             .scratch/bench/old-build/bench .scratch/bench/new-build/bench
+
+      # The same comparison for the library as the kernel has it: the flags of
+      # Manifests/libcc_kext and no vector code (ADR-680, ADR-762). A process
+      # of this lane takes half a minute, so it gets fewer rounds. A baseline
+      # from before the lanes has nothing to compare and is said so.
+      - name: Benchmark the kernel lane against the last accepted commit
+        if: matrix.bench == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! grep -q BENCH_LANE .scratch/bench/parent-src/Tests/host/libcc_kext_bench/run.sh; then
+            echo "the baseline has no kernel lane: nothing to compare"
+            exit 0
+          fi
+          build_bench() { # <source tree> <side>
+            BENCH_LANE=kernel \
+              BENCH_JSON="$PWD/.scratch/bench/k$2-build.json" \
+              BUILD_DIR="$PWD/.scratch/bench/k$2-build" \
+              bash "$1/Tests/host/libcc_kext_bench/run.sh"
+          }
+          build_bench .scratch/bench/parent-src old
+          build_bench . new
+          mkdir .scratch/bench/kold .scratch/bench/knew
+          for run in $(seq 11 19); do
+            order="old new"
+            [ $((run % 2)) -eq 0 ] || order="new old"
+            for side in $order; do
+              LIBCC_KEXT_BENCH_JSON="$PWD/.scratch/bench/k$side/$run.json" \
+                "$PWD/.scratch/bench/k$side-build/bench" >".scratch/bench/k$side-$run.log"
+            done
+          done
+          bash Tools/ci/bench-compare.sh .scratch/bench/kold .scratch/bench/knew \
+            .scratch/bench/kold-build/bench .scratch/bench/knew-build/bench
 
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'
