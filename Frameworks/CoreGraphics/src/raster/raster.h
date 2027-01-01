@@ -16,14 +16,23 @@
 #include "../path/path.h"
 
 enum {
-    RASTER_SUBPIXEL_BITS = 8, // ours until coregraphics/fill:sweep-fine is measured
+    RASTER_SUBPIXEL_BITS = 14, // of the grid that the ends of lines are put on
     RASTER_BAND_ROWS = 16,
     RASTER_MAX_SIZE = 1 << 20, // the largest |coordinate| of a clip box
     // Lines of one shape that are kept: those that touch the clip box's rows and are not to the
-    // right of it. 320 MB.
+    // right of it. 512 MB.
     RASTER_MAX_EDGES = 1 << 24,
 };
 
+// A pixel's coverage is the area of it that is inside under the rule, in 256ths, rounded down, and
+// 255 for a full pixel: what macOS stores (coregraphics/fill). A rectangle with sides along the
+// axes that is alone in its shape has its sides on a grid of 1/256 and 255ths of the area instead.
+// Without anti-aliasing a pixel is full when any of its area is inside.
+//
+// What is spent on one pixel has a limit. A pixel that more than 128 edges pass, or more than 1024
+// pairs of edges that lie at the same heights, is looked at in 16 by 64 places instead, so its
+// coverage is an estimate. Whether that is so, and the estimate, depend on the shape and the pixel
+// alone: a pixel has the same coverage under every clip box that holds it.
 enum fill_rule { FILL_WINDING, FILL_EVEN_ODD };
 
 // Pixels x .. x + length - 1 of row y. `mask` is NULL for one coverage for all of them, which
@@ -52,7 +61,7 @@ struct path_sink raster_sink(struct raster *raster);
 bool raster_sweep(struct raster *raster, enum fill_rule rule, span_function function,
                   void *context);
 
-// The same spans as a path of that rectangle gives, computed directly. Needs no object.
+// The same spans as a path of that rectangle alone gives, computed directly. Needs no object.
 // Corners in any order; not finite: no spans. Infinite sides reach the clip's edge.
 void raster_rect(struct box box, struct pixel_box clip, bool antialias, span_function function,
                  void *context);

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Host test for the rasteriser and the clip of CoreGraphics: exact areas, winding numbers,
+# Host test for the rasteriser and the clip of CoreGraphics: the bytes of macOS, exact areas,
 # a clip of one byte a pixel, shared edges, memory, under clang and gcc-14 with the address and
 # undefined sanitizers, then the fuzzer and the benchmark.
 set -euo pipefail

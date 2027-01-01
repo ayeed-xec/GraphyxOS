@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// The rasteriser (ADR-894). Lines become edges on a grid of 1/256 pixel. Each edge adds the
+// The rasteriser (ADR-894). Lines become edges on a grid of 1/16384 pixel. Each edge adds the
 // signed area it leaves to its right to the cells it passes, in integers, and a running sum
 // along the row turns that into the coverage of every pixel.
 //
@@ -10,6 +10,13 @@
 // d * (2 * ONE - s) of that cell and d * 2 * ONE of every cell after it. So it adds
 // d * (2 * ONE - s) to cell c and d * s to cell c + 1, and the plain running sum of the cells
 // is the covered area in units of 1 / FULL pixel.
+//
+// That sum is enough wherever only two neighbouring winding numbers, k and k + 1, occur inside a
+// pixel: it is then k plus the area that has k + 1, and the rule gives the covered area from it.
+// That is so when all edges in the pixel belong to one chain, a part of the path that runs one way
+// in x or one way in y, or to one convex loop: neither crosses itself, so it parts the pixel in
+// two. Each cell notes whose edges pass it. The other cells are conflicts, and what is inside them
+// is found from the edges in that cell alone, whatever else is in the row or outside the clip.
 
 #include "raster.h"
 
@@ -30,13 +37,18 @@
 enum {
     BITS = RASTER_SUBPIXEL_BITS,
     ONE = 1 << BITS,
-    HALF = ONE / 2,
     FULL_BITS = 2 * BITS + 1,
     FULL = 1 << FULL_BITS, // the running sum of a pixel that is covered once
+    BYTE_SHIFT = FULL_BITS - 8,
 
-    // Lines are cut to +-LIMIT pixels before they become integers. The differences of two
-    // such coordinates are at most 2^(23 + BITS), so their products fit in 64 bits.
+    RECT_BITS = 8, // the grid of a rectangle's sides
+    RECT_ONE = 1 << RECT_BITS,
+
+    // Lines are cut to +-LIMIT pixels before they become integers: below 2^(22 + BITS). A
+    // difference of two such numbers times ONE fits in 64 bits with room to spare.
     LIMIT = 1 << 22,
+
+    TURNS_MAX = 1 << 15, // the largest |coordinate| of a loop that is looked at: see turns_add
 
     GROUP_BITS = 2, // one touched bit for each group of 4 cells
     GROUP = 1 << GROUP_BITS,
@@ -45,28 +57,83 @@ enum {
     // touches a mask becomes part of the mask, which costs less than one more call.
     SOLID_MIN = 16,
 
-    // Up to this many edges in a row the running sum cannot leave 32 bits.
-    NARROW_EDGES = 1 << (31 - FULL_BITS),
-    WIDE_CHUNK = NARROW_EDGES / 2,
-
-    // Without anti-aliasing: does a centre that lies exactly on a horizontal edge belong to the
-    // shape on the side of larger y (1), which is below it here, or of smaller y (0)?
-    CENTRE_TIE_TO_LARGER_Y = 1,
+    // What may be spent on a cell to find the area inside: edges in it, pairs of them that lie at
+    // the same heights, and heights at which something changes. A cell with more is sampled at
+    // STRIPS heights and SAMPLES places at each.
+    CELL_EDGES = 128,
+    CELL_PAIRS = 1024,
+    CELL_HEIGHTS = 3 * CELL_EDGES + 2 + CELL_PAIRS,
+    FEW_EDGES = 8, // that are looked at without going down the heights
+    STRIPS = 16,
+    SAMPLE_BITS = 6,
+    SAMPLES = 1 << SAMPLE_BITS,
 };
 
-_Static_assert(BITS >= 1 && BITS <= 8, "the products of coordinates must fit in 64 bits");
+_Static_assert(BITS >= 6 && BITS <= 14, "the running sum of a pixel must fit in 31 bits");
 
-// From (x0, y0) to (x1, y1) with y0 < y1, on the subpixel grid. `sign` is -1 when the path ran
-// the other way. An edge is the same whichever way it was drawn, so two shapes that share one
-// get exact complements.
+// From (x0, y0) down to (x1, y0 + |height|), on the subpixel grid. The height is negative when
+// the path ran the other way. An edge is the same whichever way it was drawn, so two shapes that
+// share one get exact complements. A level one inside a row adds nothing and is kept because the
+// winding number changes across it; it goes from x0 to x1 as the path does. The chains that an
+// edge belongs to have numbers from 1 on. |x| is at most 2^36, and a number at most 2^25.
 struct edge {
-    int32_t x0, y0, x1, y1;
-    int32_t sign;
+    int64_t x0 : 38, x_chain : 26;
+    int64_t x1 : 38, y_chain : 26;
+    int64_t y0, height;
 };
 
 // What the edges kept so far span, on the subpixel grid, x inside the clip.
 struct extent {
-    int32_t x0, y0, x1, y1;
+    int64_t x0, y0, x1, y1;
+};
+
+// The turns of a subpath, from its points as they came. It is convex when it turns one way only
+// and goes down once and up once.
+struct turns {
+    double first_dx, first_dy, dx, dy; // the first and the last line that has a length
+    int32_t sense;                     // of the turns so far: 1, -1, or 0 for none
+    int32_t way, changes;              // down 1 or up -1, and how often that changed
+    int32_t doubtful;                  // turns too small to have a sense
+    bool failed;
+};
+
+// An edge on its way down the rows.
+struct walk {
+    const struct edge *edge;
+    int64_t x; // where the next row begins
+    // At the boundary above the next row, once it was reached: x is the exact quotient for the
+    // whole edge and `rest` its remainder, so it does not matter in which row the walk began.
+    int64_t rest, step, step_rest;
+    bool started, can_step;
+};
+
+// The part of an edge inside one row, y from the row's top.
+struct chord {
+    int64_t xa, xb;
+    int32_t ya, yb;
+};
+
+// The cells that a shape of several chains is added up in. The chains are those of the edges that
+// pass the cell: 0 for none yet, and MIXED for several.
+#define MIXED UINT32_MAX
+
+struct cell {
+    int64_t sum;
+    uint32_t x_chain, y_chain;
+};
+
+// A chord with what else has to be known of it.
+struct piece {
+    struct chord chord;
+    int32_t sign;
+    uint32_t edge; // its number
+};
+
+// A cell whose edges are of several chains.
+struct conflict {
+    int32_t column; // from the left side of the row
+    uint32_t edges;
+    int64_t sum;
 };
 
 struct raster {
@@ -81,24 +148,49 @@ struct raster {
     // The subpath being received and what to go back to when it turns out not to be finite.
     bool open, finite;
     struct point start, current;
-    int32_t current_x, current_y; // on the grid, when current_near
+    int64_t current_x, current_y; // on the grid, when current_near
     bool current_near;
     size_t subpath_edges;
     struct extent subpath_extent;
+    struct turns turns;
+    uint32_t chains;         // how many have a number
+    struct point corners[5]; // the first ends of its lines that have a length
+    size_t corner_count;     // of all of them
 
-    // Working memory of raster_sweep. `cells` and `touched` are all zero between calls.
+    // The whole shape: how many subpaths have lines, and what the first one is.
+    size_t subpaths;
+    bool convex, is_rect;
+    struct box rect;
+
+    // Working memory of raster_sweep. `sums`, `cells` and `touched` are all zero between calls.
     uint32_t *order, *active;
     size_t order_capacity, active_capacity;
-    size_t *band_first;
-    size_t band_capacity;
-    uint32_t *cells;
+    size_t *row_first;
+    size_t row_capacity;
+    uint32_t *ends;
+    size_t ends_capacity;
+    uint32_t *sums; // the cells of a shape that is one convex loop
+    size_t sum_capacity;
+    struct cell *cells;
     size_t cell_capacity;
     uint64_t *touched;
     size_t touched_capacity;
     uint8_t *mask;
     size_t mask_capacity;
-    int64_t *wide;
-    size_t wide_capacity;
+    struct walk *walks;
+    size_t walk_capacity;
+    struct piece *pieces;
+    size_t piece_capacity;
+    struct conflict *conflicts;
+    size_t conflict_capacity;
+    uint32_t *lists; // CELL_EDGES pieces for each conflict that is looked at
+    size_t list_capacity;
+    int32_t *sampled; // the columns of cells that are sampled
+    size_t sampled_capacity;
+    int32_t *samples;
+    size_t sample_capacity;
+    uint32_t *next; // of those, for each column
+    size_t next_capacity;
 };
 
 static int32_t min32(int32_t a, int32_t b)
@@ -107,6 +199,16 @@ static int32_t min32(int32_t a, int32_t b)
 }
 
 static int32_t max32(int32_t a, int32_t b)
+{
+    return a > b ? a : b;
+}
+
+static int64_t min64(int64_t a, int64_t b)
+{
+    return a < b ? a : b;
+}
+
+static int64_t max64(int64_t a, int64_t b)
 {
     return a > b ? a : b;
 }
@@ -125,11 +227,19 @@ void raster_destroy(struct raster *raster)
     free(raster->edges);
     free(raster->order);
     free(raster->active);
-    free(raster->band_first);
+    free(raster->row_first);
+    free(raster->ends);
+    free(raster->sums);
     free(raster->cells);
     free(raster->touched);
     free(raster->mask);
-    free(raster->wide);
+    free(raster->walks);
+    free(raster->pieces);
+    free(raster->conflicts);
+    free(raster->lists);
+    free(raster->samples);
+    free(raster->sampled);
+    free(raster->next);
     free(raster);
 }
 
@@ -171,10 +281,10 @@ static bool grow_edges(struct raster *r)
 // ---- from doubles to the grid ----
 
 // The nearest grid line, the larger one in a tie. |v| <= LIMIT.
-static int32_t to_grid(double v)
+static int64_t to_grid(double v)
 {
     const double scaled = v * ONE;
-    int32_t whole = (int32_t)scaled;
+    int64_t whole = (int64_t)scaled;
     whole -= (double)whole > scaled; // floor
     return whole + (scaled - (double)whole >= 0.5);
 }
@@ -184,37 +294,38 @@ static bool is_near(struct point p)
     return fabs(p.x) <= LIMIT && fabs(p.y) <= LIMIT;
 }
 
-// Keeps the part of a line on the grid that can change a pixel of the clip.
-static bool add_edge(struct raster *r, int32_t x0, int32_t y0, int32_t x1, int32_t y1)
+// Keeps a line on the grid when it can change a pixel of the clip. One that is left of the clip
+// stays where it is: what is done about edges that cross must not depend on the clip.
+static bool add_edge(struct raster *r, int64_t x0, int64_t y0, int64_t x1, int64_t y1)
 {
-    if (y0 == y1)
+    if (y0 == y1 && ((y0 & (ONE - 1)) == 0 || x0 == x1))
         return true;
-    struct edge e = {x0, y0, x1, y1, 1};
-    if (y0 > y1)
-        e = (struct edge){x1, y1, x0, y0, -1};
-    if (e.y1 <= r->clip.y0 * ONE || e.y0 >= r->clip.y1 * ONE)
+    const int64_t top = min64(y0, y1), bottom = max64(y0, y1);
+    if (bottom <= (int64_t)r->clip.y0 * ONE || top >= (int64_t)r->clip.y1 * ONE)
         return true;
 
-    const int32_t left = r->clip.x0 * ONE, right = r->clip.x1 * ONE;
-    int32_t low = min32(x0, x1), high = max32(x0, x1);
+    const int64_t left = (int64_t)r->clip.x0 * ONE, right = (int64_t)r->clip.x1 * ONE;
+    const int64_t low = min64(x0, x1), high = max64(x0, x1);
     if (low >= right) {
         // Nothing to its right is visible, but what lies to its left may be inside the shape.
         r->extent.x1 = right;
         return true;
     }
-    if (high <= left) {
-        e.x0 = e.x1 = left;
-        high = left;
-    }
     if (r->edge_count == r->edge_capacity && !grow_edges(r)) {
         r->failed = true;
         return false;
     }
-    r->edges[r->edge_count++] = e;
-    r->extent.x0 = min32(r->extent.x0, max32(low, left));
-    r->extent.x1 = max32(r->extent.x1, min32(high, right));
-    r->extent.y0 = min32(r->extent.y0, e.y0);
-    r->extent.y1 = max32(r->extent.y1, e.y1);
+    const bool up = y0 > y1;
+    r->edges[r->edge_count++] = (struct edge){
+        .x0 = up ? x1 : x0,
+        .x1 = up ? x0 : x1,
+        .y0 = top,
+        .height = y1 - y0,
+    };
+    r->extent.x0 = min64(r->extent.x0, max64(low, left));
+    r->extent.x1 = max64(r->extent.x1, max64(left, min64(high, right)));
+    r->extent.y0 = min64(r->extent.y0, top);
+    r->extent.y1 = max64(r->extent.y1, bottom);
     return true;
 }
 
@@ -270,8 +381,13 @@ static double y_on_line(const struct line *l, double x)
 static bool add_far_line(struct raster *r, struct point a, struct point b)
 {
     const bool swap = a.y > b.y;
-    if (a.y == b.y)
-        return true;
+    if (a.y == b.y) {
+        if (fabs(a.y) > LIMIT)
+            return true;
+        const int64_t y = to_grid(a.y);
+        return add_edge(r, to_grid(fmin(fmax(a.x, -LIMIT), LIMIT)), y,
+                        to_grid(fmin(fmax(b.x, -LIMIT), LIMIT)), y);
+    }
     if (swap) {
         const struct point t = a;
         a = b;
@@ -306,17 +422,80 @@ static bool add_far_line(struct raster *r, struct point a, struct point b)
     }
     points[count++] = last;
 
-    int32_t x[4], y[4];
+    int64_t x[4], y[4];
     for (int i = 0; i < count; i++) {
         x[i] = to_grid(fmin(fmax(points[i].x, -limit), limit) * 4);
         y[i] = to_grid(points[i].y * 4);
     }
-    for (int i = 0; i + 1 < count; i++) {
-        const int from = swap ? i + 1 : i, to = swap ? i : i + 1;
+    for (int i = 0; i + 1 < count; i++) { // as the path runs
+        const int from = swap ? count - 1 - i : i, to = swap ? from - 1 : i + 1;
         if (!add_edge(r, x[from], y[from], x[to], y[to]))
             return false;
     }
     return true;
+}
+
+// ---- what a subpath looks like ----
+
+// Curves that were transformed turn back by a few last digits where they are nearly straight.
+// 64 turns of 2^-36 over 2^16 pixels move a line by less than a grid step, so what such a loop
+// has of other winding numbers is thinner than the grid and changes no area by more than the
+// rounding of the ends does.
+static void turns_add(struct turns *t, double dx, double dy)
+{
+    if (dx == 0 && dy == 0)
+        return;
+    if (t->dx != 0 || t->dy != 0) {
+        const double cross = t->dx * dy - t->dy * dx;
+        const double size = (fabs(t->dx) + fabs(t->dy)) * (fabs(dx) + fabs(dy));
+        const int32_t sense = (cross > 0) - (cross < 0);
+        if (fabs(cross) <= size / 68719476736.0) {
+            t->doubtful += sense != 0;
+            t->failed = t->failed || t->doubtful > 64 || t->dx * dx + t->dy * dy < 0;
+        }
+        else if (t->sense == 0) {
+            t->sense = sense;
+        }
+        else {
+            t->failed = t->failed || t->sense != sense;
+        }
+    }
+    else {
+        t->first_dx = dx;
+        t->first_dy = dy;
+    }
+    t->dx = dx;
+    t->dy = dy;
+    if (dy != 0) {
+        const int32_t way = dy > 0 ? 1 : -1;
+        t->changes += t->way != 0 && way != t->way;
+        t->way = way;
+    }
+}
+
+// The subpath has come back to its start.
+static bool turns_are_convex(struct turns *t)
+{
+    turns_add(t, t->first_dx, t->first_dy);
+    return !t->failed && t->changes <= 2;
+}
+
+// True for a rectangle with sides along the axes, which has its four corners and ends where it
+// began.
+static bool corners_are_rect(const struct raster *r)
+{
+    const struct point *p = r->corners;
+    if (r->corner_count != 5 || p[4].x != p[0].x || p[4].y != p[0].y)
+        return false;
+    return (p[0].y == p[1].y && p[1].x == p[2].x && p[2].y == p[3].y && p[3].x == p[0].x) ||
+           (p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y);
+}
+
+static void add_corner(struct raster *r, struct point p)
+{
+    if (r->corner_count < 5)
+        r->corners[r->corner_count] = p;
+    r->corner_count++;
 }
 
 // ---- receiving lines ----
@@ -333,6 +512,9 @@ static void begin_subpath(struct raster *r, struct point p)
     }
     r->subpath_edges = r->edge_count;
     r->subpath_extent = r->extent;
+    r->turns = (struct turns){.failed = !(fabs(p.x) <= TURNS_MAX && fabs(p.y) <= TURNS_MAX)};
+    r->corner_count = 0;
+    add_corner(r, p);
 }
 
 static bool line_to(struct raster *r, struct point p)
@@ -345,16 +527,26 @@ static bool line_to(struct raster *r, struct point p)
         r->extent = r->subpath_extent;
         return true;
     }
+    if (p.x != r->current.x || p.y != r->current.y)
+        add_corner(r, p);
     const bool near = is_near(p);
     bool added;
     if (near) {
-        const int32_t x = to_grid(p.x), y = to_grid(p.y);
-        added = r->current_near ? add_edge(r, r->current_x, r->current_y, x, y)
-                                : add_far_line(r, r->current, p);
+        const int64_t x = to_grid(p.x), y = to_grid(p.y);
+        if (r->current_near) {
+            r->turns.failed =
+                r->turns.failed || !(fabs(p.x) <= TURNS_MAX && fabs(p.y) <= TURNS_MAX);
+            turns_add(&r->turns, p.x - r->current.x, p.y - r->current.y);
+            added = add_edge(r, r->current_x, r->current_y, x, y);
+        }
+        else {
+            added = add_far_line(r, r->current, p);
+        }
         r->current_x = x;
         r->current_y = y;
     }
     else {
+        r->turns.failed = true;
         added = add_far_line(r, r->current, p);
     }
     r->current = p;
@@ -362,10 +554,71 @@ static bool line_to(struct raster *r, struct point p)
     return added;
 }
 
+static int32_t sign_of(int64_t v)
+{
+    return (v > 0) - (v < 0);
+}
+
+// Gives the edges of the subpath the numbers of their chains. A chain ends where the path turns to
+// the other way, where an edge was left out, and where a line turns straight back, also one that is
+// level (or upright), so that no chain lies over itself.
+static void number_chains(struct raster *r)
+{
+    uint32_t x_chain = 0, y_chain = 0;
+    int32_t way_x = 0, way_y = 0;     // in which they run: 1, -1, or 0 for either
+    int32_t last_dx = 0, last_dy = 0; // of the edge before
+    int64_t end_x = INT64_MIN, end_y = INT64_MIN;
+    for (size_t i = r->subpath_edges; i < r->edge_count; i++) {
+        struct edge *e = &r->edges[i];
+        const bool up = e->height < 0;
+        const int64_t x0 = up ? e->x1 : e->x0, x1 = up ? e->x0 : e->x1;
+        const int64_t y0 = up ? e->y0 - e->height : e->y0, y1 = y0 + e->height;
+        const int32_t dx = sign_of(x1 - x0), dy = sign_of(e->height);
+        const bool apart = x0 != end_x || y0 != end_y;
+        if (apart || dx * way_x < 0 || (dx == 0 && last_dx == 0 && dy * last_dy < 0)) {
+            x_chain = ++r->chains;
+            way_x = 0;
+        }
+        if (apart || dy * way_y < 0 || (dy == 0 && last_dy == 0 && dx * last_dx < 0)) {
+            y_chain = ++r->chains;
+            way_y = 0;
+        }
+        e->x_chain = (int32_t)x_chain;
+        e->y_chain = (int32_t)y_chain;
+        way_x = dx != 0 ? dx : way_x;
+        way_y = dy != 0 ? dy : way_y;
+        last_dx = dx;
+        last_dy = dy;
+        end_x = x1;
+        end_y = y1;
+    }
+}
+
 static bool end_subpath(struct raster *r)
 {
-    const bool added = !r->open || line_to(r, r->start);
+    if (!r->open)
+        return true;
+    const bool added = line_to(r, r->start);
     r->open = false;
+    if (r->finite && r->corner_count > 1) {
+        const bool convex = turns_are_convex(&r->turns);
+        // Rounded to the grid a convex loop may bend in by a step, which changes no byte by more
+        // than the rounding does, but may paint one more pixel without anti-aliasing.
+        if (convex && r->antialias && r->edge_count > r->subpath_edges) {
+            r->chains++;
+            for (size_t i = r->subpath_edges; i < r->edge_count; i++)
+                r->edges[i].x_chain = r->edges[i].y_chain = (int32_t)r->chains;
+        }
+        else {
+            number_chains(r);
+        }
+        r->subpaths++;
+        r->convex = r->subpaths == 1 && convex;
+        r->is_rect = r->subpaths == 1 && corners_are_rect(r);
+        if (r->is_rect)
+            r->rect =
+                (struct box){r->corners[0].x, r->corners[0].y, r->corners[2].x, r->corners[2].y};
+    }
     return added;
 }
 
@@ -417,22 +670,40 @@ bool raster_begin(struct raster *raster, struct pixel_box clip, bool antialias)
     raster->antialias = antialias;
     raster->failed = false;
     raster->edge_count = 0;
-    raster->extent = (struct extent){INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+    raster->extent = (struct extent){INT64_MAX, INT64_MAX, INT64_MIN, INT64_MIN};
     raster->open = false;
     raster->finite = false;
+    raster->chains = 0;
+    raster->subpaths = 0;
+    raster->convex = false;
+    raster->is_rect = false;
     raster->start = (struct point){NAN, NAN}; // a line before any move draws nothing
     return allowed;
 }
 
-// ---- one band of cells ----
+// ---- an edge in one row ----
 
 struct band {
-    uint32_t *cells;   // `stride` a row
+    uint32_t *sums;    // `stride` a row
     uint64_t *touched; // `words` a row
     size_t stride, words;
     int32_t y0, y1; // rows
     int32_t x0, x1; // columns; cell 0 of a row is x0
 };
+
+// The cells of one row, `sums` for a shape that is one convex loop, else `cells`.
+struct row {
+    uint32_t *sums;
+    struct cell *cells;
+    uint64_t *touched;
+    int32_t x0, x1;
+};
+
+static struct row band_row(const struct band *b, int32_t y)
+{
+    const size_t at = (size_t)(y - b->y0);
+    return (struct row){b->sums + at * b->stride, NULL, b->touched + at * b->words, b->x0, b->x1};
+}
 
 // Marks cells first .. last of a row.
 static inline void touch(uint64_t *touched, uint32_t first, uint32_t last)
@@ -448,17 +719,50 @@ static inline void touch(uint64_t *touched, uint32_t first, uint32_t last)
     touched[w] |= bits & (~(uint64_t)0 >> (63 - g1 % 64));
 }
 
-// Adds a piece of signed height `d` in cell c; `s` is the sum of its ends' distances from the
-// cell's left side. The sums wrap, which is harmless: see NARROW_EDGES.
-static inline void add_piece(uint32_t *cells, uint32_t c, int32_t d, int32_t s)
+// What is added to the cells of a row: parts of an edge that has this sign and these chains.
+struct pen {
+    const struct row *row;
+    int32_t sign;
+    uint32_t x_chain, y_chain; // both 0 when the row has no cells but sums
+};
+
+// Adds a piece of height `d` in column c of the row; `s` is the sum of its ends' distances from
+// the column's left side. The edge passes the inside of the cell.
+static inline void add_piece(const struct pen *pen, uint32_t c, int32_t d, int32_t s)
 {
-    cells[c] += (uint32_t)(d * (2 * ONE - s));
-    cells[c + 1] += (uint32_t)(d * s);
+    d *= pen->sign;
+    if (pen->x_chain == 0) {
+        pen->row->sums[c] += (uint32_t)(d * (2 * ONE - s));
+        pen->row->sums[c + 1] += (uint32_t)(d * s);
+        return;
+    }
+    struct cell *cell = &pen->row->cells[c];
+    cell[0].sum += d * (2 * ONE - s);
+    cell[1].sum += d * s;
+    cell->x_chain = cell->x_chain == 0 || cell->x_chain == pen->x_chain ? pen->x_chain : MIXED;
+    cell->y_chain = cell->y_chain == 0 || cell->y_chain == pen->y_chain ? pen->y_chain : MIXED;
 }
 
+// Adds a height to the left side of column c and so to all that follow.
+static inline void add_side(const struct pen *pen, uint32_t c, int32_t d)
+{
+    d *= pen->sign * 2 * ONE;
+    if (pen->x_chain == 0)
+        pen->row->sums[c] += (uint32_t)d;
+    else
+        pen->row->cells[c].sum += d;
+}
+
+// Rounded down, d > 0. Division of doubles is faster than that of 64-bit integers, and its whole
+// part is exact when |n| < 2^53.
 static inline int64_t floor_div(int64_t n, int64_t d, int64_t *rest)
 {
-    int64_t q = n / d, r = n % d;
+    int64_t q;
+    if (llabs(n) < (int64_t)1 << 53)
+        q = (int64_t)((double)n / (double)d);
+    else
+        q = n / d;
+    int64_t r = n - q * d;
     if (r < 0) {
         q--;
         r += d;
@@ -467,54 +771,42 @@ static inline int64_t floor_div(int64_t n, int64_t d, int64_t *rest)
     return q;
 }
 
-// Steps along an edge. `value` and `rest` are always the exact quotient and remainder for the
-// whole edge, so that it does not matter where the steps began.
-struct stepper {
-    int64_t value, rest;
-    int64_t step, step_rest;
-};
-
-static inline void step_on(struct stepper *s, int64_t divisor)
-{
-    s->value += s->step;
-    s->rest += s->step_rest;
-    if (s->rest >= divisor) {
-        s->rest -= divisor;
-        s->value++;
-    }
-}
-
-// Where an edge crosses the sides of cells: y at each boundary between columns, to the nearest
+// Where a chord crosses the sides of cells: y at each boundary between columns, to the nearest
 // grid line.
 struct crossings {
-    const struct edge *edge;
-    int64_t width; // |x1 - x0|
-    int32_t at;    // the boundary that `y` belongs to
+    const struct chord *chord;
+    int64_t width; // |xb - xa|
+    int64_t at;    // the boundary that `y` belongs to
     bool ready, can_step;
-    struct stepper y;
+    // Always the exact quotient and remainder for the whole chord, so that it does not matter
+    // where the steps began.
+    int64_t y, rest, step, step_rest;
 };
 
-// `direction` is the way the edge runs, 1 or -1: the boundaries come in that order.
-static inline int32_t y_at_boundary(struct crossings *k, int32_t boundary, int32_t direction)
+// `direction` is the way the chord runs, 1 or -1: the boundaries come in that order.
+static inline int32_t y_at_boundary(struct crossings *k, int64_t boundary, int32_t direction)
 {
-    struct stepper *y = &k->y;
+    const struct chord *c = k->chord;
+    const int64_t height = c->yb - c->ya;
     if (k->ready && boundary == k->at + direction) {
         if (!k->can_step) {
-            const int64_t height = (int64_t)k->edge->y1 - k->edge->y0;
-            y->step = floor_div(height * ONE, k->width, &y->step_rest);
+            k->step = floor_div(height * ONE, k->width, &k->step_rest);
             k->can_step = true;
         }
-        step_on(y, k->width);
+        k->y += k->step;
+        k->rest += k->step_rest;
+        if (k->rest >= k->width) {
+            k->rest -= k->width;
+            k->y++;
+        }
     }
     else {
-        const struct edge *e = k->edge;
-        const int64_t height = (int64_t)e->y1 - e->y0;
-        const int64_t away = llabs((int64_t)boundary * ONE - e->x0);
-        y->value = e->y0 + floor_div(away * height + k->width / 2, k->width, &y->rest);
+        const int64_t away = llabs(boundary * ONE - c->xa) * height + k->width / 2;
+        k->y = c->ya + floor_div(away, k->width, &k->rest);
         k->ready = true;
     }
     k->at = boundary;
-    return (int32_t)y->value;
+    return (int32_t)k->y;
 }
 
 static inline int32_t clamp32(int32_t v, int32_t low, int32_t high)
@@ -522,222 +814,820 @@ static inline int32_t clamp32(int32_t v, int32_t low, int32_t high)
     return v < low ? low : v > high ? high : v;
 }
 
-// The part of an edge inside one row, from (xa, ya) down to (xb, yb), when it passes more than
-// one cell or may leave the band's columns.
-static void add_row(const struct band *b, uint32_t *cells, uint64_t *touched, struct crossings *k,
-                    int32_t xa, int32_t ya, int32_t xb, int32_t yb)
+// Adds a chord that passes more than one cell or may leave the columns.
+static void add_long_chord(const struct pen *pen, const struct chord *chord)
 {
-    const int32_t sign = k->edge->sign;
-    const int32_t left = b->x0 * ONE, right = b->x1 * ONE;
-    const int32_t low = min32(xa, xb), high = max32(xa, xb);
+    const struct row *b = pen->row;
+    const int64_t left = (int64_t)b->x0 * ONE, right = (int64_t)b->x1 * ONE;
+    const int64_t xa = chord->xa, xb = chord->xb;
+    const int32_t ya = chord->ya, yb = chord->yb;
+    const int64_t low = min64(xa, xb), high = max64(xa, xb);
+    struct crossings k = {.chord = chord, .width = llabs(xb - xa)};
 
     if (low >= right)
         return;
     if (high <= left) {
-        cells[0] += (uint32_t)((yb - ya) * sign * 2 * ONE);
-        touch(touched, 0, 0);
+        add_side(pen, 0, yb - ya);
+        touch(b->touched, 0, 0);
         return;
     }
-    // The last cell of a piece that ends on a boundary is the one before it; the cell after
+    // The last cell of a chord that ends on a boundary is the one before it; the cell after
     // the last one gets a share too.
-    touch(touched, (uint32_t)((max32(low, left) >> BITS) - b->x0),
-          (uint32_t)(((min32(high, right) - 1) >> BITS) - b->x0 + 1));
+    touch(b->touched, (uint32_t)((max64(low, left) >> BITS) - b->x0),
+          (uint32_t)(((min64(high, right) - 1) >> BITS) - b->x0 + 1));
 
     int32_t y = ya;
     if (xa <= xb) {
-        int32_t column = xa >> BITS, from = xa & (ONE - 1);
+        int64_t column = xa >> BITS;
+        int32_t from = (int32_t)(xa - column * ONE);
         if (xa < left) {
-            y = clamp32(y_at_boundary(k, b->x0, 1), ya, yb);
-            cells[0] += (uint32_t)((y - ya) * sign * 2 * ONE);
+            y = clamp32(y_at_boundary(&k, b->x0, 1), ya, yb);
+            add_side(pen, 0, y - ya);
             column = b->x0;
             from = 0;
         }
         while ((column + 1) * ONE < xb) {
-            const int32_t next = clamp32(y_at_boundary(k, column + 1, 1), y, yb);
-            add_piece(cells, (uint32_t)(column - b->x0), (next - y) * sign, from + ONE);
+            const int32_t next = clamp32(y_at_boundary(&k, column + 1, 1), y, yb);
+            add_piece(pen, (uint32_t)(column - b->x0), next - y, from + ONE);
             y = next;
             from = 0;
             if (++column >= b->x1)
                 return;
         }
-        add_piece(cells, (uint32_t)(column - b->x0), (yb - y) * sign, from + xb - column * ONE);
+        add_piece(pen, (uint32_t)(column - b->x0), yb - y, from + (int32_t)(xb - column * ONE));
     }
     else {
-        int32_t column = (xa - 1) >> BITS, from = xa - column * ONE;
+        int64_t column = (xa - 1) >> BITS;
+        int32_t from = (int32_t)(xa - column * ONE);
         if (xa > right) {
-            y = clamp32(y_at_boundary(k, b->x1, -1), ya, yb);
+            y = clamp32(y_at_boundary(&k, b->x1, -1), ya, yb);
             column = b->x1 - 1;
             from = ONE;
         }
         while (column * ONE > xb) {
-            const int32_t next = clamp32(y_at_boundary(k, column, -1), y, yb);
-            add_piece(cells, (uint32_t)(column - b->x0), (next - y) * sign, from);
+            const int32_t next = clamp32(y_at_boundary(&k, column, -1), y, yb);
+            add_piece(pen, (uint32_t)(column - b->x0), next - y, from);
             y = next;
             from = ONE;
             if (--column < b->x0) {
-                cells[0] += (uint32_t)((yb - y) * sign * 2 * ONE);
+                add_side(pen, 0, yb - y);
                 return;
             }
         }
-        add_piece(cells, (uint32_t)(column - b->x0), (yb - y) * sign, from + xb - column * ONE);
+        add_piece(pen, (uint32_t)(column - b->x0), yb - y, from + (int32_t)(xb - column * ONE));
     }
+}
+
+static inline void add_chord(const struct pen *pen, const struct chord *chord)
+{
+    const struct row *b = pen->row;
+    const int64_t xa = chord->xa, xb = chord->xb, column = xa >> BITS;
+    if (column == xb >> BITS && column >= b->x0 && column < b->x1) {
+        const uint32_t c = (uint32_t)(column - b->x0);
+        const int32_t s = (int32_t)(xa & (ONE - 1)) + (int32_t)(xb & (ONE - 1));
+        if (s != 0)
+            add_piece(pen, c, chord->yb - chord->ya, s);
+        else
+            add_side(pen, c, chord->yb - chord->ya);
+        touch(b->touched, c, c + (s != 0));
+    }
+    else {
+        add_long_chord(pen, chord);
+    }
+}
+
+// ---- down the rows ----
+
+static int64_t edge_bottom(const struct edge *e)
+{
+    return e->y0 + llabs(e->height);
+}
+
+// x1 - x0. Some compilers compute with a bit-field in its own width, so the two are widened first.
+static inline int64_t edge_width(const struct edge *e)
+{
+    const int64_t x0 = e->x0, x1 = e->x1;
+    return x1 - x0;
+}
+
+// Goes to the height y inside the edge: x0 + round((y - y0) * width / height), from the whole
+// edge, so neither the band nor the clip changes it.
+static void walk_to(struct walk *w, int64_t y)
+{
+    const struct edge *e = w->edge;
+    const int64_t width = edge_width(e), height = llabs(e->height), down = y - e->y0;
+    w->started = true;
+    if (width == 0) {
+        w->can_step = true;
+        w->rest = w->step = w->step_rest = 0;
+        return;
+    }
+    int64_t whole = 0, rest = 0;
+    if (llabs(width) < (int64_t)1 << 25) {
+        whole = floor_div(down * width, height, &rest);
+    }
+    else {
+        // The product does not fit: a long division, 13 bits at a time. down < 2^37.
+        for (int shift = 26; shift >= 0; shift -= 13) {
+            const int64_t digit = (down >> shift) & 0x1fff;
+            whole = whole * 0x2000 + floor_div(rest * 0x2000 + digit * width, height, &rest);
+        }
+    }
+    rest += height / 2;
+    if (rest >= height) {
+        rest -= height;
+        whole++;
+    }
+    const int64_t from = e->x0;
+    w->x = from + whole;
+    w->rest = rest;
+}
+
+// `top` is the top of the first row that is looked at.
+static void walk_begin(struct walk *w, const struct edge *e, int64_t top)
+{
+    w->edge = e;
+    w->x = e->x0;
+    w->started = w->can_step = false;
+    if (top > e->y0)
+        walk_to(w, top);
+}
+
+// The edge inside the row that begins at `top`, and on to the next row.
+static inline struct chord walk_row(struct walk *w, int64_t top)
+{
+    const struct edge *e = w->edge;
+    const int64_t height = llabs(e->height), bottom = e->y0 + height - top;
+    struct chord c = {w->x, e->x1, (int32_t)max64(e->y0 - top, 0), (int32_t)min64(bottom, ONE)};
+    if (bottom <= ONE)
+        return c;
+    if (!w->started) {
+        walk_to(w, top + ONE);
+    }
+    else {
+        if (!w->can_step) {
+            w->step = floor_div(edge_width(e) * ONE, height, &w->step_rest);
+            w->can_step = true;
+        }
+        w->x += w->step;
+        w->rest += w->step_rest;
+        if (w->rest >= height) {
+            w->rest -= height;
+            w->x++;
+        }
+    }
+    c.xb = w->x;
+    return c;
 }
 
 // Adds the part of an edge that lies in the band.
 static void add_to_band(const struct band *b, const struct edge *e)
 {
-    int32_t row = max32(b->y0, e->y0 >> BITS);
-    const int32_t end = min32(b->y1, (e->y1 + ONE - 1) >> BITS);
-    uint32_t *cells = b->cells + (size_t)(row - b->y0) * b->stride;
-    uint64_t *touched = b->touched + (size_t)(row - b->y0) * b->words;
-    int32_t y = max32(e->y0, row * ONE);
-    const int64_t width = (int64_t)e->x1 - e->x0, height = (int64_t)e->y1 - e->y0;
-
-    if (width == 0) {
-        // add_edge has put it inside the clip's columns; on the right side it is not stored.
-        const uint32_t c = (uint32_t)((e->x0 >> BITS) - b->x0);
-        const int32_t s = 2 * (e->x0 & (ONE - 1));
-        for (; row < end; row++) {
-            const int32_t next = min32(e->y1, (row + 1) * ONE);
-            add_piece(cells, c, (next - y) * e->sign, s);
-            touch(touched, c, c + (s != 0));
-            y = next;
-            cells += b->stride;
-            touched += b->words;
-        }
-        return;
-    }
-
-    // x at each boundary between rows: x0 + round((y - y0) * width / height), from the whole
-    // edge every time, so neither the band nor the clip changes it.
-    struct stepper x = {e->x0, 0, 0, 0};
-    const int32_t boundary = y > e->y0 ? y : (row + 1) * ONE;
-    if (boundary < e->y1) {
-        x.value =
-            e->x0 + floor_div((int64_t)(boundary - e->y0) * width + height / 2, height, &x.rest);
-        if (e->y1 - boundary > ONE)
-            x.step = floor_div(width * ONE, height, &x.step_rest);
-    }
-    int32_t xa = e->x0;
-    bool have_next = true;
-    if (y > e->y0) {
-        xa = (int32_t)x.value;
-        have_next = false;
-    }
-
-    struct crossings k = {.edge = e, .width = width < 0 ? -width : width};
-    const bool inside = min32(e->x0, e->x1) >= b->x0 * ONE && max32(e->x0, e->x1) < b->x1 * ONE;
-    for (;;) {
-        const int32_t next = min32(e->y1, (row + 1) * ONE);
-        int32_t xb = e->x1;
-        if (next < e->y1) {
-            if (!have_next)
-                step_on(&x, height);
-            have_next = false;
-            xb = (int32_t)x.value;
-        }
-        if (inside && (xa >> BITS) == (xb >> BITS)) {
-            const uint32_t c = (uint32_t)((xa >> BITS) - b->x0);
-            add_piece(cells, c, (next - y) * e->sign, (xa & (ONE - 1)) + (xb & (ONE - 1)));
-            touch(touched, c, c + 1);
-        }
-        else {
-            add_row(b, cells, touched, &k, xa, y, xb, next);
-        }
-        if (++row >= end)
-            break;
-        xa = xb;
-        y = next;
-        cells += b->stride;
-        touched += b->words;
+    const int32_t first = (int32_t)max64(b->y0, e->y0 >> BITS);
+    const int32_t end = (int32_t)min64(b->y1, (edge_bottom(e) + ONE - 1) >> BITS);
+    struct walk w;
+    walk_begin(&w, e, (int64_t)first * ONE);
+    for (int32_t y = first; y < end; y++) {
+        const struct row row = band_row(b, y);
+        const struct chord c = walk_row(&w, (int64_t)y * ONE);
+        add_chord(&(struct pen){&row, e->height < 0 ? -1 : 1, 0, 0}, &c);
     }
 }
 
-// The first row or column whose centre is at or after a position on the grid.
-static int32_t first_centre(int32_t v)
+// ---- cells with edges of several chains ----
+
+static inline int32_t height_of(const struct chord *c)
 {
-    return (v + ONE - 1 - HALF) >> BITS;
+    return c->yb - c->ya;
 }
 
-// The same for rows, where CENTRE_TIE_TO_LARGER_Y decides about a centre at the position.
-static int32_t first_centre_row(int32_t y)
+// A chord inside the cell that is looked at.
+struct local {
+    const struct chord *chord;
+    int32_t sign;
+    uint32_t edge;
+    int32_t top, bottom;     // its heights in the cell
+    int32_t x_top, x_bottom; // from the cell's left side
+    double slope;
+    int32_t looked_at; // twice a height, and about where the chord is there, from the left side
+    double x;
+    int64_t area;                  // that it adds to the cell
+    bool through;                  // from one side of the cell to another
+    int32_t side_top, side_bottom; // what it adds to the left side when it meets it at that end
+    int32_t flip, next_flip;       // 1 where the inside begins at it, -1 where it ends, else 0
+    int32_t from;                  // since which y
+};
+
+// Where the path comes in or leaves through the cell's left side, or ends there, the winding
+// number of that side changes.
+struct side_change {
+    int32_t y, by;
+};
+
+struct local_cell {
+    struct local locals[CELL_EDGES];
+    struct side_change changes[CELL_EDGES];
+    bool all_through;
+    int32_t heights[CELL_HEIGHTS];
+    size_t count, change_count, height_count;
+    int64_t left; // of the cell, on the grid
+    int64_t area; // signed, as the cells count it
+};
+
+// Looks at a chord at the height y / 2 of the row, which lies inside the chord.
+static inline void look_at(const struct local_cell *k, struct local *p, int32_t y)
 {
-    return first_centre(y + (CENTRE_TIE_TO_LARGER_Y ? 0 : 1));
+    p->looked_at = y;
+    p->x = (double)(p->chord->xa - k->left) + p->slope * (0.5 * y - p->chord->ya);
 }
 
-// Without anti-aliasing: every centre at or to the right of the edge counts it in full. The
-// crossing is rounded up to the grid; centres lie on the grid, so the comparison is exact.
-static void add_to_band_aliased(const struct band *b, const struct edge *e)
+// The same place exactly: the result and rest / (2 * height).
+static int64_t exactly_at(const struct local *p, int64_t *rest)
 {
-    int32_t row = max32(b->y0, first_centre_row(e->y0));
-    const int32_t end = min32(b->y1, first_centre_row(e->y1));
-    if (row >= end)
-        return;
-    const int64_t width = (int64_t)e->x1 - e->x0, height = (int64_t)e->y1 - e->y0;
-    // With a tie towards smaller y the row of a centre on the edge's top is not reached, and
-    // the one on its bottom is: both lie on the edge, so the formula holds for all of them.
-    struct stepper x;
-    x.step = floor_div(width * ONE, height, &x.step_rest);
-    x.value = e->x0 +
-              floor_div((int64_t)(row * ONE + HALF - e->y0) * width + height - 1, height, &x.rest);
-    for (; row < end; row++) {
-        const int32_t column = max32(b->x0, first_centre((int32_t)x.value));
-        if (column < b->x1) {
-            const size_t at = (size_t)(row - b->y0);
-            const uint32_t c = (uint32_t)(column - b->x0);
-            b->cells[at * b->stride + c] += (uint32_t)(e->sign * FULL);
-            touch(b->touched + at * b->words, c, c);
-        }
-        step_on(&x, height);
+    const struct chord *c = p->chord;
+    return c->xa + floor_div((c->xb - c->xa) * (p->looked_at - 2 * (int64_t)c->ya),
+                             2 * (int64_t)height_of(c), rest);
+}
+
+static int compare_exactly(const struct local *a, const struct local *b)
+{
+    int64_t a_rest, b_rest;
+    const int64_t a_at = exactly_at(a, &a_rest), b_at = exactly_at(b, &b_rest);
+    if (a_at != b_at)
+        return a_at < b_at ? -1 : 1;
+    const int64_t u = a_rest * height_of(b->chord), v = b_rest * height_of(a->chord);
+    return (u > v) - (u < v);
+}
+
+// Which one is left at the height looked at: below 0 for a, 0 when they meet. |x| is at most 2^38,
+// so what the doubles lose is far below the 1/16 of a grid step from which on they decide.
+static inline int compare_at(const struct local *a, const struct local *b)
+{
+    const double apart = a->x - b->x;
+    if (fabs(apart) > 1.0 / 16)
+        return apart < 0 ? -1 : 1;
+    return compare_exactly(a, b);
+}
+
+// The slopes, above 0 when a goes further to the right on the way down.
+static inline int compare_slopes(const struct local *a, const struct local *b)
+{
+    const int64_t u = (a->chord->xb - a->chord->xa) * height_of(b->chord);
+    const int64_t v = (b->chord->xb - b->chord->xa) * height_of(a->chord);
+    return (u > v) - (u < v);
+}
+
+// From left to right at the height looked at. Two that meet there are ordered as they are just
+// above it, and two that lie on one line by their numbers.
+static inline bool comes_before(const struct local *a, const struct local *b)
+{
+    const int order = compare_at(a, b);
+    if (order != 0)
+        return order < 0;
+    const int slopes = compare_slopes(a, b);
+    return slopes != 0 ? slopes > 0 : a->edge < b->edge;
+}
+
+static int is_inside(int32_t winding, enum fill_rule rule)
+{
+    return rule == FILL_EVEN_ODD ? winding & 1 : winding != 0;
+}
+
+// The height at which a chord passes x, as add_long_chord has it. x lies between its ends.
+static int32_t height_at(const struct chord *c, int64_t x)
+{
+    const int64_t width = llabs(c->xb - c->xa);
+    int64_t rest;
+    return c->ya + (int32_t)floor_div(llabs(x - c->xa) * height_of(c) + width / 2, width, &rest);
+}
+
+// Takes a chord that passes the cell.
+static void local_add(struct local_cell *k, const struct piece *piece)
+{
+    const struct chord *c = &piece->chord;
+    const int64_t left = k->left, right = left + ONE;
+    struct local *p = &k->locals[k->count];
+    p->chord = c;
+    p->sign = piece->sign;
+    p->edge = piece->edge;
+    p->slope = c->ya < c->yb ? (double)(c->xb - c->xa) / (c->yb - c->ya) : 0;
+    p->top = c->ya;
+    p->bottom = c->yb;
+    p->x_top = (int32_t)(min64(max64(c->xa, left), right) - left);
+    p->x_bottom = (int32_t)(min64(max64(c->xb, left), right) - left);
+    p->side_top = p->side_bottom = 0;
+    p->flip = p->next_flip = 0;
+    p->through = (p->x_top == 0 || p->x_top == ONE || p->top == 0) &&
+                 (p->x_bottom == 0 || p->x_bottom == ONE || p->bottom == ONE);
+    if (c->xa < left || c->xa > right)
+        p->top = height_at(c, c->xa < left ? left : right);
+    if (c->xb < left || c->xb > right)
+        p->bottom = height_at(c, c->xb < left ? left : right);
+    if (min64(c->xa, c->xb) <= left) {
+        const bool goes_right = c->xa < c->xb;
+        const int32_t y = goes_right ? p->top : p->bottom, by = goes_right ? -p->sign : p->sign;
+        *(goes_right ? &p->side_top : &p->side_bottom) = by * (ONE - y) * 2 * ONE;
+        k->changes[k->change_count++] = (struct side_change){y, by};
     }
+    p->area = (int64_t)p->side_top + p->side_bottom;
+    if (p->top < p->bottom) {
+        p->area += p->sign * (p->bottom - p->top) * (2 * ONE - p->x_top - p->x_bottom);
+    }
+    else {
+        k->all_through = false; // a level one
+    }
+    k->count++;
+    k->all_through = k->all_through && p->through && p->area != 0;
+    k->area += p->area;
+}
+
+// The height at which two chords that cross in the cell do so.
+static int32_t crossing_height(const struct local *a, const struct local *b)
+{
+    const int32_t from = max32(a->top, b->top), to = min32(a->bottom, b->bottom);
+    // From the chords alone, in one order, so that it is the same in every cell.
+    const struct chord *c = a->edge < b->edge ? a->chord : b->chord;
+    const struct chord *d = a->edge < b->edge ? b->chord : a->chord;
+    const double u = a->edge < b->edge ? a->slope : b->slope;
+    const double v = a->edge < b->edge ? b->slope : a->slope;
+    const double y = floor(((double)(d->xa - c->xa) - v * d->ya + u * c->ya) / (u - v) + 0.5);
+    return !(y > from) ? from : y > to ? to : (int32_t)y;
+}
+
+// The same, -1 when they do not cross.
+static int32_t crossing_of(const struct local_cell *k, struct local *a, struct local *b)
+{
+    const int32_t from = max32(a->top, b->top), to = min32(a->bottom, b->bottom);
+    if (from >= to || max32(a->x_top, a->x_bottom) < min32(b->x_top, b->x_bottom) ||
+        max32(b->x_top, b->x_bottom) < min32(a->x_top, a->x_bottom))
+        return -1;
+    look_at(k, a, 2 * from);
+    look_at(k, b, 2 * from);
+    const int above = compare_at(a, b);
+    if (above == 0)
+        return -1;
+    look_at(k, a, 2 * to);
+    look_at(k, b, 2 * to);
+    if (above * compare_at(a, b) >= 0)
+        return -1;
+    return crossing_height(a, b);
+}
+
+static int by_height(const void *a, const void *b)
+{
+    const int32_t u = *(const int32_t *)a, v = *(const int32_t *)b;
+    return (u > v) - (u < v);
+}
+
+// Puts the heights of all ends and crossings in order, each once. False when that is more than a
+// cell may cost. The chords are in the order of their tops.
+static bool find_heights(struct local_cell *k, struct local *const *order)
+{
+    int32_t *h = k->heights;
+    size_t count = 0, pairs = 0;
+    h[count++] = 0;
+    h[count++] = ONE;
+    for (size_t i = 0; i < k->change_count; i++)
+        h[count++] = k->changes[i].y;
+    for (size_t i = 0; i < k->count; i++) {
+        struct local *p = order[i];
+        h[count++] = p->top;
+        h[count++] = p->bottom;
+        for (size_t n = i + 1; n < k->count && order[n]->top < p->bottom; n++) {
+            if (++pairs > CELL_PAIRS)
+                return false;
+            const int32_t y = crossing_of(k, p, order[n]);
+            if (y >= 0)
+                h[count++] = y;
+        }
+    }
+    if (count > 32) {
+        qsort(h, count, sizeof *h, by_height);
+    }
+    else {
+        for (size_t i = 1; i < count; i++) {
+            const int32_t y = h[i];
+            size_t at = i;
+            for (; at > 0 && h[at - 1] > y; at--)
+                h[at] = h[at - 1];
+            h[at] = y;
+        }
+    }
+    size_t kept = 1;
+    for (size_t i = 1; i < count; i++)
+        if (h[i] != h[kept - 1])
+            h[kept++] = h[i];
+    k->height_count = kept;
+    return true;
+}
+
+// x at height y from the cell's left side, to the nearest grid line.
+static int32_t x_at(const struct local_cell *k, const struct local *p, int32_t y)
+{
+    const struct chord *c = p->chord;
+    int64_t rest;
+    if (y <= p->top)
+        return p->x_top;
+    if (y >= p->bottom)
+        return p->x_bottom;
+    const int32_t height = height_of(c);
+    const int64_t x =
+        c->xa + floor_div((c->xb - c->xa) * (y - c->ya) + height / 2, height, &rest) - k->left;
+    return (int32_t)min64(max64(x, 0), ONE);
+}
+
+// The signed area to the right of the part of a chord where the inside began or ended at it.
+static int64_t flip_area(const struct local_cell *k, const struct local *p, int32_t to)
+{
+    if (p->flip == 0)
+        return 0;
+    return (int64_t)p->flip * (to - p->from) * (2 * ONE - x_at(k, p, p->from) - x_at(k, p, to));
+}
+
+// The area inside. Between two heights next to each other no chords cross. A chord that goes on as
+// before is not cut: its part is added once, when that changes. Without anti-aliasing any area is
+// as good as all.
+static int64_t inside_area(const struct local_cell *k, struct local **order, int32_t winding,
+                           bool antialias, enum fill_rule rule)
+{
+    size_t passing = 0, begun = 0; // those that pass the strip come first, in order
+    int64_t area = 0;
+    for (size_t h = 0; h + 1 < k->height_count; h++) {
+        const int32_t from = k->heights[h], to = k->heights[h + 1];
+        int32_t here = winding;
+        for (size_t i = 0; i < k->change_count; i++)
+            here += k->changes[i].y <= from ? k->changes[i].by : 0;
+        if (is_inside(here, rule)) {
+            area += (int64_t)(to - from) * 2 * ONE;
+            if (!antialias)
+                return FULL;
+        }
+
+        size_t kept = 0;
+        for (size_t i = 0; i < passing; i++) {
+            if (order[i]->bottom <= from)
+                area += flip_area(k, order[i], from);
+            else
+                order[kept++] = order[i];
+        }
+        for (; begun < k->count && order[begun]->top <= from; begun++)
+            order[kept++] = order[begun];
+        passing = kept;
+        for (size_t i = 0; i < passing; i++) {
+            struct local *p = order[i];
+            look_at(k, p, from + to);
+            size_t at = i;
+            for (; at > 0 && comes_before(p, order[at - 1]); at--)
+                order[at] = order[at - 1];
+            order[at] = p;
+        }
+
+        struct local *last = NULL;
+        for (size_t i = 0; i < passing; i++) {
+            struct local *p = order[i];
+            const int was = is_inside(here, rule);
+            here += p->sign;
+            p->next_flip = is_inside(here, rule) - was;
+            if (p->next_flip == 0)
+                continue;
+            if (last != NULL && compare_at(last, p) == 0 && compare_slopes(last, p) == 0) {
+                last->next_flip = p->next_flip = 0; // nothing lies between the two
+                last = NULL;
+            }
+            else {
+                last = p;
+            }
+        }
+        for (size_t i = 0; i < passing; i++) {
+            struct local *p = order[i];
+            if (p->next_flip == p->flip)
+                continue;
+            if (!antialias)
+                return FULL;
+            area += flip_area(k, p, from);
+            p->flip = p->next_flip;
+            p->from = from;
+        }
+    }
+    for (size_t i = 0; i < passing; i++)
+        area += flip_area(k, order[i], order[i]->bottom);
+    return area;
+}
+
+// On which side of a chord's line a point of the cell lies: 1 right, -1 left, 0 when it is so close
+// that rounding matters.
+static inline int32_t side_of(const struct local_cell *k, const struct local *p, int32_t x,
+                              int32_t y)
+{
+    const struct chord *c = p->chord;
+    const int64_t height = height_of(c), width = c->xb - c->xa;
+    const int64_t v = (k->left + x - c->xa) * height - (y - c->ya) * width;
+    const int64_t near = 4 * (height + llabs(width));
+    return (v > near) - (v < -near);
+}
+
+// Where another chord crosses, and what that does to the winding number on the way down.
+struct crossings_of {
+    struct side_change list[FEW_EDGES];
+    size_t count;
+};
+
+static inline void note_crossing(struct crossings_of *c, int32_t y, int32_t by)
+{
+    size_t at = c->count++;
+    for (; at > 0 && c->list[at - 1].y > y; at--)
+        c->list[at] = c->list[at - 1];
+    c->list[at] = (struct side_change){y, by};
+}
+
+// The same area for a few chords that all go from one side of the cell to another. Each parts the
+// cell in two. Behind a chord, seen from the top left corner, the winding number is other by the
+// sign of the chord's own area. Along a chord the winding number in front of it changes only where
+// another one crosses. Gives -1 when two are too close to tell.
+static int64_t through_area(const struct local_cell *k, int32_t winding, enum fill_rule rule)
+{
+    struct crossings_of crossings[FEW_EDGES];
+    int32_t fronts[FEW_EDGES], own[FEW_EDGES];
+    int64_t area = is_inside(winding, rule) != 0 ? FULL : 0;
+    for (size_t i = 0; i < k->count; i++) {
+        const struct local *p = &k->locals[i];
+        fronts[i] = winding;
+        own[i] = p->area > 0 ? 1 : -1;
+        crossings[i].count = 0;
+        for (size_t n = 0; n < i; n++) {
+            const struct local *q = &k->locals[n];
+            const int32_t p_top = side_of(k, q, p->x_top, p->top);
+            const int32_t p_bottom = side_of(k, q, p->x_bottom, p->bottom);
+            const int32_t q_top = side_of(k, p, q->x_top, q->top);
+            const int32_t q_bottom = side_of(k, p, q->x_bottom, q->bottom);
+            const bool cross = p_top != p_bottom;
+            if (p_top * p_bottom * q_top * q_bottom == 0 || cross != (q_top != q_bottom))
+                return -1;
+            // The right side is behind a chord when its sign is that of its area.
+            fronts[i] += p_top == own[n] * q->sign ? own[n] : 0;
+            fronts[n] += q_top == own[i] * p->sign ? own[i] : 0;
+            if (cross) {
+                const int32_t y = crossing_height(p, q);
+                note_crossing(&crossings[i], y, p_bottom * q->sign);
+                note_crossing(&crossings[n], y, q_bottom * p->sign);
+            }
+        }
+    }
+    for (size_t i = 0; i < k->count; i++) {
+        const struct local *p = &k->locals[i];
+        int32_t from = p->top, front = fronts[i];
+        int32_t flip = is_inside(front + own[i], rule) - is_inside(front, rule);
+        int64_t sum = (int64_t)flip * p->side_top;
+        for (size_t n = 0; n < crossings[i].count;) {
+            const int32_t y = crossings[i].list[n].y;
+            for (; n < crossings[i].count && crossings[i].list[n].y == y; n++)
+                front += crossings[i].list[n].by;
+            const int32_t next = is_inside(front + own[i], rule) - is_inside(front, rule);
+            if (next == flip)
+                continue;
+            sum += (int64_t)(flip * p->sign) * (y - from) *
+                   (2 * ONE - x_at(k, p, from) - x_at(k, p, y));
+            flip = next;
+            from = y;
+        }
+        sum += (int64_t)(flip * p->sign) * (p->bottom - from) *
+               (2 * ONE - x_at(k, p, from) - p->x_bottom);
+        area += own[i] * (sum + (int64_t)flip * p->side_bottom);
+    }
+    return area;
+}
+
+// Whether the winding number is nowhere 0 in the cell. Seen from its top left corner, where the
+// number is `winding`, a part that runs one way in y, or a convex loop, changes it by nothing or by
+// the sign of the area it adds. One that runs one way in x may end in the cell and do both.
+static bool never_zero(const struct raster *r, const struct local_cell *k, int32_t winding)
+{
+    uint32_t chains[FEW_EDGES];
+    int64_t areas[FEW_EDGES];
+    size_t count = 0;
+    if (winding == 0 || k->count > FEW_EDGES)
+        return false;
+    for (size_t i = 0; i < k->count; i++) {
+        const uint32_t chain = (uint32_t)r->edges[k->locals[i].edge].y_chain;
+        size_t at = 0;
+        while (at < count && chains[at] != chain)
+            at++;
+        if (at == count) {
+            chains[count] = chain;
+            areas[count++] = 0;
+        }
+        areas[at] += k->locals[i].area;
+    }
+    int32_t closest = abs(winding);
+    for (size_t i = 0; i < count; i++)
+        closest -= winding > 0 ? areas[i] < 0 : areas[i] > 0;
+    return closest > 0;
+}
+
+// The byte of a conflict from the pieces in its list. False when it has to be sampled.
+static bool resolve_cell(const struct raster *r, const struct row *row, const struct conflict *c,
+                         const uint32_t *list, enum fill_rule rule, uint8_t *byte)
+{
+    struct local_cell k;
+    if (c->edges > CELL_EDGES)
+        return false;
+    // Two places in the cell differ by at most one for each edge, so a mean as large as that means
+    // that the winding number is nowhere 0.
+    if (rule == FILL_WINDING && llabs(c->sum) >= (int64_t)c->edges * FULL) {
+        *byte = 255;
+        return true;
+    }
+    k.count = k.change_count = k.height_count = 0;
+    k.all_through = r->antialias && c->edges <= FEW_EDGES;
+    k.left = ((int64_t)row->x0 + c->column) * ONE;
+    k.area = 0;
+    for (uint32_t i = 0; i < c->edges; i++)
+        local_add(&k, &r->pieces[list[i]]);
+    // What the edges in the cell do not account for is the winding number of the corner at its
+    // top left, in the whole cell.
+    const int32_t winding = (int32_t)((c->sum - k.area) >> FULL_BITS);
+    if (rule == FILL_WINDING && never_zero(r, &k, winding)) {
+        *byte = 255;
+        return true;
+    }
+    int64_t area = k.all_through ? through_area(&k, winding, rule) : -1;
+    if (area < 0) {
+        struct local *order[CELL_EDGES];
+        const size_t taken = k.count;
+        k.count = 0;
+        for (size_t i = 0; i < taken; i++) {
+            if (k.locals[i].top >= k.locals[i].bottom)
+                continue;
+            size_t at = k.count++;
+            for (; at > 0 && order[at - 1]->top > k.locals[i].top; at--)
+                order[at] = order[at - 1];
+            order[at] = &k.locals[i];
+        }
+        if (!find_heights(&k, order))
+            return false;
+        area = inside_area(&k, order, winding, r->antialias, rule);
+    }
+    *byte = (uint8_t)min64(r->antialias ? area >> BYTE_SHIFT : area, 255);
+    return true;
+}
+
+// Runs over the columns whose inside a chord passes. They are numbered from the row's left side.
+static inline bool chord_columns(const struct row *row, const struct chord *c, int32_t *first,
+                                 int32_t *last)
+{
+    const int64_t low = min64(c->xa, c->xb), high = max64(c->xa, c->xb);
+    const int64_t width = row->x1 - row->x0;
+    const int64_t from = max64((low >> BITS) - row->x0, 0);
+    const int64_t to = min64((high == low ? low >> BITS : (high - 1) >> BITS) - row->x0, width - 1);
+    if (from > to || (high == low && (low & (ONE - 1)) == 0))
+        return false;
+    *first = (int32_t)from;
+    *last = (int32_t)to;
+    return true;
+}
+
+// The cells that have too much in them: winding numbers at STRIPS by SAMPLES points in each. All
+// chords of the row count, also those beside the clip, so the clip changes nothing.
+static void sample_cells(struct raster *r, const struct row *row, size_t count,
+                         const int32_t *columns, size_t many, enum fill_rule rule)
+{
+    const int32_t low = columns[0], high = columns[many - 1];
+    const int32_t step = ONE / SAMPLES, apart = ONE / STRIPS;
+    // `before` has what changes left of a cell and right of the one before it, a strip after the
+    // other, and `samples` what changes at each point of a cell.
+    int32_t *const before = r->samples, *const samples = before + (many + 1) * STRIPS;
+    memset(before, 0, ((many + 1) * STRIPS + many * STRIPS * SAMPLES) * sizeof *before);
+    // For each column between them the first of the cells that is not left of it.
+    for (int32_t column = low, i = 0; column <= high; column++) {
+        i += columns[i] < column;
+        r->next[column] = (uint32_t)i;
+    }
+    for (size_t n = 0; n < count; n++) {
+        const struct chord *c = &r->pieces[n].chord;
+        const int32_t sign = r->pieces[n].sign;
+        for (int32_t strip = (c->ya + apart / 2 - 1) / apart; strip < STRIPS; strip++) {
+            const int32_t y = strip * apart + apart / 2;
+            int64_t rest;
+            if (y >= c->yb)
+                break;
+            const int64_t x = c->xa + floor_div((c->xb - c->xa) * (y - c->ya), height_of(c), &rest);
+            const int64_t column = (x >> BITS) - row->x0;
+            if (column > high)
+                continue;
+            size_t i = column < low ? 0 : r->next[column];
+            if (columns[i] == column) {
+                // The first point that is not left of it, or none.
+                const int32_t point = ((int32_t)(x & (ONE - 1)) + step / 2 - 1) / step;
+                if (point < SAMPLES)
+                    samples[(i * STRIPS + (size_t)strip) * SAMPLES + (size_t)point] += sign;
+                i++;
+            }
+            before[i * STRIPS + (size_t)strip] += sign;
+        }
+    }
+    int32_t left[STRIPS] = {0};
+    for (size_t i = 0; i < many; i++) {
+        uint32_t found = 0;
+        for (size_t strip = 0; strip < STRIPS; strip++) {
+            left[strip] += before[i * STRIPS + strip];
+            int32_t here = left[strip];
+            for (size_t k = 0; k < SAMPLES; k++) {
+                here += samples[(i * STRIPS + strip) * SAMPLES + k];
+                found += (uint32_t)is_inside(here, rule);
+            }
+        }
+        const uint32_t size = found * 256 / (STRIPS * SAMPLES);
+        r->mask[columns[i]] =
+            (uint8_t)(!r->antialias ? (found > 0 ? 255 : 0) : min32((int32_t)size, 255));
+    }
+}
+
+// As many conflicts are looked at together as there is room for. The room grows with the edges,
+// so that the time does not grow with edges times columns.
+static bool reserve_cells(struct raster *r, size_t stride, size_t most)
+{
+    const size_t together = 256 + most / 8, sampled = 16 + most / 64;
+    return RESERVE(r->cells, r->cell_capacity, stride) &&
+           RESERVE(r->walks, r->walk_capacity, most) &&
+           RESERVE(r->pieces, r->piece_capacity, most) &&
+           RESERVE(r->conflicts, r->conflict_capacity, stride) &&
+           RESERVE(r->lists, r->list_capacity, together * CELL_EDGES) &&
+           RESERVE(r->sampled, r->sampled_capacity, stride) &&
+           RESERVE(r->samples, r->sample_capacity,
+                   (sampled + 1) * STRIPS + sampled * STRIPS * SAMPLES) &&
+           RESERVE(r->next, r->next_capacity, stride);
+}
+
+// Puts the bytes of the row's conflicts into the mask. `count` is the number of its pieces. The
+// cells are zero, and lend their x_chain to the number of their conflict.
+static void resolve_row(struct raster *r, const struct row *row, size_t count, size_t conflicts,
+                        enum fill_rule rule)
+{
+    const size_t together = r->list_capacity / CELL_EDGES;
+    size_t sampled = 0;
+    for (size_t start = 0; start < conflicts; start += together) {
+        struct conflict *some = r->conflicts + start;
+        const size_t many = conflicts - start < together ? conflicts - start : together;
+        const int32_t low = some[0].column, high = some[many - 1].column;
+        for (size_t i = 0; i < many; i++)
+            row->cells[some[i].column].x_chain = (uint32_t)i + 1;
+        for (size_t n = 0; n < count; n++) {
+            int32_t first, last;
+            if (!chord_columns(row, &r->pieces[n].chord, &first, &last))
+                continue;
+            last = min32(last, high);
+            for (int32_t column = max32(first, low); column <= last; column++) {
+                const uint32_t at = row->cells[column].x_chain;
+                if (at == 0)
+                    continue;
+                struct conflict *c = &some[at - 1];
+                if (c->edges < CELL_EDGES)
+                    r->lists[(at - 1) * CELL_EDGES + c->edges] = (uint32_t)n;
+                c->edges += c->edges <= CELL_EDGES;
+            }
+        }
+        for (size_t i = 0; i < many; i++)
+            if (!resolve_cell(r, row, &some[i], r->lists + i * CELL_EDGES, rule,
+                              &r->mask[some[i].column]))
+                r->sampled[sampled++] = some[i].column;
+        for (size_t i = 0; i < many; i++)
+            row->cells[some[i].column].x_chain = 0;
+    }
+    const size_t room = (r->sample_capacity - STRIPS) / (STRIPS * (SAMPLES + 1));
+    for (size_t start = 0; start < sampled; start += room)
+        sample_cells(r, row, count, r->sampled + start,
+                     sampled - start < room ? sampled - start : room, rule);
 }
 
 // ---- from areas to bytes ----
 
-// 0 .. FULL to 0 .. 255, to the nearest; the one tie, exactly one half, goes up to 128.
-static inline uint8_t to_byte(uint32_t area)
+// The running sum to 0 .. 255: 256ths of the area, rounded down, and 255 for a full pixel.
+static inline uint8_t coverage_of(uint32_t sum)
 {
-    return (uint8_t)((area * 255 + FULL / 2) >> FULL_BITS);
-}
-
-static inline uint8_t coverage_of(uint32_t sum, enum fill_rule rule)
-{
-    if (rule == FILL_EVEN_ODD) {
-        // Folded to 0 .. FULL with period 2 * FULL.
-        const uint32_t rest = sum & (2 * FULL - 1);
-        return to_byte(rest > FULL ? 2 * FULL - rest : rest);
-    }
-    const uint32_t size = sum >> 31 != 0 ? 0u - sum : sum;
-    return to_byte(size > FULL ? FULL : size);
+    const uint32_t size = (sum >> 31 != 0 ? 0u - sum : sum) >> BYTE_SHIFT;
+    return (uint8_t)(size > 255 ? 255 : size);
 }
 
 // Adds up `groups` groups of cells from `*sum` on, writes the coverage of each and clears them.
 // This form is the definition; the others must give the same bytes.
-static void accumulate_scalar(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out,
-                              enum fill_rule rule)
+static void accumulate_scalar(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out)
 {
     uint32_t running = *sum;
     for (size_t i = 0; i < groups * GROUP; i++) {
         running += cells[i];
         cells[i] = 0;
-        out[i] = coverage_of(running, rule);
+        out[i] = coverage_of(running);
     }
     *sum = running;
 }
 
 #if defined(__SSE2__)
 
-static inline __m128i coverage_4(__m128i sums, __m128i fold)
+static inline __m128i coverage_4(__m128i sums)
 {
-    // Even-odd: the sum's low bits as a signed number have the folded area as their size.
-    sums = _mm_sra_epi32(_mm_sll_epi32(sums, fold), fold);
     const __m128i negative = _mm_srai_epi32(sums, 31);
     const __m128i size = _mm_sub_epi32(_mm_xor_si128(sums, negative), negative);
-    const __m128i full = _mm_set1_epi32(FULL);
-    const __m128i over = _mm_cmpgt_epi32(size, full);
-    const __m128i area = _mm_or_si128(_mm_and_si128(over, full), _mm_andnot_si128(over, size));
-    const __m128i product = _mm_sub_epi32(_mm_slli_epi32(area, 8), area);
-    return _mm_srli_epi32(_mm_add_epi32(product, _mm_set1_epi32(FULL / 2)), FULL_BITS);
+    return _mm_srli_epi32(size, BYTE_SHIFT);
 }
 
 static inline __m128i sum_4(uint32_t *cells, __m128i running)
@@ -749,16 +1639,15 @@ static inline __m128i sum_4(uint32_t *cells, __m128i running)
     return _mm_add_epi32(v, running);
 }
 
-static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out,
-                            enum fill_rule rule)
+// Both packs saturate, so a full pixel's 256 becomes 255.
+static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out)
 {
-    const __m128i fold = _mm_cvtsi32_si128(rule == FILL_EVEN_ODD ? 31 - FULL_BITS : 0);
     __m128i running = _mm_set1_epi32((int32_t)*sum);
     for (; groups >= 4; groups -= 4, cells += 16, out += 16) {
         __m128i c[4];
         for (int i = 0; i < 4; i++) {
             running = sum_4(cells + 4 * i, running);
-            c[i] = coverage_4(running, fold);
+            c[i] = coverage_4(running);
             running = _mm_shuffle_epi32(running, 0xff);
         }
         _mm_storeu_si128((__m128i *)(void *)out, _mm_packus_epi16(_mm_packs_epi32(c[0], c[1]),
@@ -766,7 +1655,7 @@ static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8
     }
     for (; groups > 0; groups--, cells += 4, out += 4) {
         running = sum_4(cells, running);
-        const __m128i words = _mm_packs_epi32(coverage_4(running, fold), _mm_setzero_si128());
+        const __m128i words = _mm_packs_epi32(coverage_4(running), _mm_setzero_si128());
         const int32_t bytes = _mm_cvtsi128_si32(_mm_packus_epi16(words, words));
         memcpy(out, &bytes, 4);
         running = _mm_shuffle_epi32(running, 0xff);
@@ -776,15 +1665,10 @@ static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8
 
 #elif HAVE_SIMD
 
-static inline uint16x4_t coverage_4(uint32x4_t sums, int32x4_t fold)
+static inline uint16x4_t coverage_4(uint32x4_t sums)
 {
-    // Even-odd: the sum's low bits as a signed number have the folded area as their size.
-    const int32x4_t folded =
-        vshlq_s32(vshlq_s32(vreinterpretq_s32_u32(sums), fold), vnegq_s32(fold));
-    const uint32x4_t size = vreinterpretq_u32_s32(vabsq_s32(folded));
-    const uint32x4_t area = vminq_u32(size, vdupq_n_u32(FULL));
-    const uint32x4_t product = vsubq_u32(vshlq_n_u32(area, 8), area);
-    return vmovn_u32(vrshrq_n_u32(product, FULL_BITS));
+    const uint32x4_t size = vreinterpretq_u32_s32(vabsq_s32(vreinterpretq_s32_u32(sums)));
+    return vmovn_u32(vshrq_n_u32(size, BYTE_SHIFT));
 }
 
 static inline uint32x4_t sum_4(uint32_t *cells, uint32x4_t running)
@@ -797,25 +1681,25 @@ static inline uint32x4_t sum_4(uint32_t *cells, uint32x4_t running)
     return vaddq_u32(v, running);
 }
 
-static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out,
-                            enum fill_rule rule)
+// The last step to bytes saturates, so a full pixel's 256 becomes 255.
+static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out)
 {
-    const int32x4_t fold = vdupq_n_s32(rule == FILL_EVEN_ODD ? 31 - FULL_BITS : 0);
     uint32x4_t running = vdupq_n_u32(*sum);
     for (; groups >= 4; groups -= 4, cells += 16, out += 16) {
         uint16x4_t c[4];
         for (int i = 0; i < 4; i++) {
             running = sum_4(cells + 4 * i, running);
-            c[i] = coverage_4(running, fold);
+            c[i] = coverage_4(running);
             running = vdupq_laneq_u32(running, 3);
         }
-        vst1q_u8(out, vcombine_u8(vmovn_u16(vcombine_u16(c[0], c[1])),
-                                  vmovn_u16(vcombine_u16(c[2], c[3]))));
+        vst1q_u8(out, vcombine_u8(vqmovn_u16(vcombine_u16(c[0], c[1])),
+                                  vqmovn_u16(vcombine_u16(c[2], c[3]))));
     }
     for (; groups > 0; groups--, cells += 4, out += 4) {
         running = sum_4(cells, running);
-        const uint16x4_t c = coverage_4(running, fold);
-        const uint32_t bytes = vget_lane_u32(vreinterpret_u32_u8(vmovn_u16(vcombine_u16(c, c))), 0);
+        const uint16x4_t c = coverage_4(running);
+        const uint32_t bytes =
+            vget_lane_u32(vreinterpret_u32_u8(vqmovn_u16(vcombine_u16(c, c))), 0);
         memcpy(out, &bytes, 4);
         running = vdupq_laneq_u32(running, 3);
     }
@@ -824,21 +1708,34 @@ static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8
 
 #else
 
-static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out,
-                            enum fill_rule rule)
+static void accumulate_simd(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out)
 {
-    accumulate_scalar(cells, groups, sum, out, rule);
+    accumulate_scalar(cells, groups, sum, out);
 }
 
 #endif
 
-static void accumulate(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out,
-                       enum fill_rule rule)
+static void accumulate(uint32_t *cells, size_t groups, uint32_t *sum, uint8_t *out)
 {
     if (HAVE_SIMD)
-        accumulate_simd(cells, groups, sum, out, rule);
+        accumulate_simd(cells, groups, sum, out);
     else
-        accumulate_scalar(cells, groups, sum, out, rule);
+        accumulate_scalar(cells, groups, sum, out);
+}
+
+// The byte of a cell that is no conflict, or of cells without edges. The sum is the winding number
+// k and the area with k + 1. Without anti-aliasing an edge in the cell means that there is area
+// with each of the two, and one of them is inside.
+static inline uint8_t byte_of(int64_t sum, bool has_edge, bool antialias, enum fill_rule rule)
+{
+    int64_t size = llabs(sum);
+    if (rule == FILL_EVEN_ODD) {
+        size &= 2 * (int64_t)FULL - 1;
+        size = size > FULL ? 2 * (int64_t)FULL - size : size;
+    }
+    if (!antialias)
+        return has_edge || size != 0 ? 255 : 0;
+    return (uint8_t)min64(size >> BYTE_SHIFT, 255);
 }
 
 // ---- spans ----
@@ -958,22 +1855,23 @@ static size_t find_group(const uint64_t *touched, size_t from, size_t end, bool 
     return found < end ? found : end;
 }
 
-static void sweep_row(struct joiner *j, uint32_t *cells, uint64_t *touched, size_t words,
-                      int32_t width, enum fill_rule rule)
+static void sweep_row(struct joiner *j, const struct row *row, size_t words)
 {
     const size_t end = words * 64;
+    const int32_t width = row->x1 - row->x0;
+    uint64_t *touched = row->touched;
     uint32_t sum = 0;
     size_t done = 0; // groups
     while ((int64_t)done * GROUP < width) {
         const size_t first = find_group(touched, done, end, true);
         if (first > done) {
             const int32_t to = (int64_t)first * GROUP < width ? (int32_t)first * GROUP : width;
-            join_run(j, (int32_t)done * GROUP, to, coverage_of(sum, rule));
+            join_run(j, (int32_t)done * GROUP, to, coverage_of(sum));
         }
         if (first == end)
             break;
         done = find_group(touched, first, end, false);
-        accumulate(cells + first * GROUP, done - first, &sum, j->mask + first * GROUP, rule);
+        accumulate(row->sums + first * GROUP, done - first, &sum, j->mask + first * GROUP);
         if ((int64_t)first * GROUP < width)
             join_mask(j, (int32_t)first * GROUP,
                       (int64_t)done * GROUP < width ? (int32_t)done * GROUP : width);
@@ -982,64 +1880,159 @@ static void sweep_row(struct joiner *j, uint32_t *cells, uint64_t *touched, size
     memset(touched, 0, words * sizeof *touched);
 }
 
-// ---- rows with more than NARROW_EDGES edges ----
-
-// Moves the cells of a band to 64-bit sums. The touched bits stay.
-static void widen(const struct band *b, int64_t *wide)
+// Adds up cells from .. to - 1 into the mask, clears them and lists the conflicts.
+static inline size_t add_up(struct raster *r, struct cell *cells, size_t from, size_t to,
+                            int64_t *sum, size_t conflicts, bool antialias, enum fill_rule rule)
 {
-    for (size_t row = 0; row < (size_t)(b->y1 - b->y0); row++) {
-        const uint64_t *touched = b->touched + row * b->words;
-        const size_t end = b->words * 64;
-        for (size_t g = find_group(touched, 0, end, true); g < end;
-             g = find_group(touched, g + 1, end, true))
-            for (size_t i = row * b->stride + g * GROUP, n = i + GROUP; i < n; i++) {
-                wide[i] += (int32_t)b->cells[i];
-                b->cells[i] = 0;
-            }
+    int64_t running = *sum;
+    for (size_t i = from; i < to; i++) {
+        const struct cell cell = cells[i];
+        running += cell.sum;
+        // The next place is overwritten until a conflict stays there.
+        r->conflicts[conflicts] = (struct conflict){(int32_t)i, 0, running};
+        conflicts += (cell.x_chain & cell.y_chain) == MIXED;
+        r->mask[i] = byte_of(running, cell.x_chain != 0, antialias, rule);
+        cells[i] = (struct cell){0};
     }
+    *sum = running;
+    return conflicts;
 }
 
-// Puts back cells whose running sum is that of the wide ones, limited to one full coverage
-// either way. That is all the winding rule asks for.
-static void narrow(const struct band *b, int64_t *wide)
+// The same for a row. A run without edges has its coverage in its first byte.
+static size_t add_up_row(struct raster *r, const struct row *row, size_t words, enum fill_rule rule)
 {
-    for (size_t row = 0; row < (size_t)(b->y1 - b->y0); row++) {
-        const uint64_t *touched = b->touched + row * b->words;
-        const size_t end = b->words * 64;
-        int64_t sum = 0, before = 0;
-        for (size_t g = find_group(touched, 0, end, true); g < end;
-             g = find_group(touched, g + 1, end, true))
-            for (size_t i = row * b->stride + g * GROUP, n = i + GROUP; i < n; i++) {
-                sum += wide[i];
-                wide[i] = 0;
-                const int64_t limited = sum > FULL ? FULL : sum < -FULL ? -FULL : sum;
-                b->cells[i] = (uint32_t)(int32_t)(limited - before);
-                before = limited;
-            }
+    const size_t end = words * 64, width = (size_t)(row->x1 - row->x0);
+    size_t done = 0, n = 0;
+    int64_t sum = 0;
+    while (done * GROUP < width) {
+        const size_t first = find_group(row->touched, done, end, true);
+        if (first > done)
+            r->mask[done * GROUP] = byte_of(sum, false, r->antialias, rule);
+        if (first == end)
+            break;
+        done = find_group(row->touched, first, end, false);
+        const size_t from = first * GROUP, to = done * GROUP;
+        if (!r->antialias)
+            n = add_up(r, row->cells, from, to, &sum, n, false, rule);
+        else if (rule == FILL_WINDING)
+            n = add_up(r, row->cells, from, to, &sum, n, true, FILL_WINDING);
+        else
+            n = add_up(r, row->cells, from, to, &sum, n, true, FILL_EVEN_ODD);
     }
+    return n;
+}
+
+// Sends the mask of add_up_row.
+static void send_row(struct joiner *j, const struct row *row, size_t words)
+{
+    const size_t end = words * 64;
+    const int64_t width = row->x1 - row->x0;
+    size_t done = 0;
+    while ((int64_t)done * GROUP < width) {
+        const size_t first = find_group(row->touched, done, end, true);
+        if (first > done)
+            join_run(j, (int32_t)done * GROUP, (int32_t)min64((int64_t)first * GROUP, width),
+                     j->mask[done * GROUP]);
+        if (first == end)
+            break;
+        done = find_group(row->touched, first, end, false);
+        if ((int64_t)first * GROUP < width)
+            join_mask(j, (int32_t)first * GROUP, (int32_t)min64((int64_t)done * GROUP, width));
+    }
+    flush(j);
+    memset(row->touched, 0, words * sizeof *row->touched);
 }
 
 // ---- the sweep ----
 
-// Puts the numbers of the edges into `order`, by the band they start in.
-static void sort_edges(struct raster *r, int32_t top, size_t bands)
+// Puts the numbers of the edges into `order`, by the row they start in, and gives the largest
+// number of edges that any row has.
+static size_t sort_edges(struct raster *r, int32_t top, size_t rows)
 {
-    const int32_t size = RASTER_BAND_ROWS * ONE;
-    size_t *first = r->band_first;
-    memset(first, 0, (bands + 1) * sizeof *first);
+    size_t *first = r->row_first;
+    uint32_t *ends = r->ends; // edges whose last row it is
+    memset(first, 0, (rows + 1) * sizeof *first);
+    memset(ends, 0, rows * sizeof *ends);
     for (size_t i = 0; i < r->edge_count; i++) {
-        const int32_t y = r->edges[i].y0 - top;
-        first[(y > 0 ? y / size : 0) + 1]++;
+        const int64_t last = ((edge_bottom(&r->edges[i]) - 1) >> BITS) - top;
+        first[(size_t)max64((r->edges[i].y0 >> BITS) - top, 0) + 1]++;
+        ends[(size_t)min64(last, (int64_t)rows - 1)]++;
     }
-    for (size_t i = 0; i < bands; i++)
+    size_t here = 0, most = 0;
+    for (size_t i = 0; i < rows; i++) {
+        here += first[i + 1];
+        most = here > most ? here : most;
+        here -= ends[i];
         first[i + 1] += first[i];
-    for (size_t i = 0; i < r->edge_count; i++) {
-        const int32_t y = r->edges[i].y0 - top;
-        r->order[first[y > 0 ? y / size : 0]++] = (uint32_t)i;
     }
-    // Each entry has moved on to the start of the next band.
-    memmove(first + 1, first, bands * sizeof *first);
+    for (size_t i = 0; i < r->edge_count; i++)
+        r->order[first[(size_t)max64((r->edges[i].y0 >> BITS) - top, 0)]++] = (uint32_t)i;
+    // Each entry has moved on to the start of the next row.
+    memmove(first + 1, first, rows * sizeof *first);
     first[0] = 0;
+    return most;
+}
+
+// One convex loop: every edge is added as it is, a band at a time.
+static void sweep_convex(struct raster *r, struct band band, size_t rows, struct joiner *joiner)
+{
+    const int32_t top = band.y0;
+    size_t active = 0;
+    for (size_t i = 0; i < rows; i += RASTER_BAND_ROWS) {
+        const size_t end = i + RASTER_BAND_ROWS < rows ? i + RASTER_BAND_ROWS : rows;
+        band.y0 = top + (int32_t)i;
+        band.y1 = top + (int32_t)end;
+        for (size_t n = r->row_first[i]; n < r->row_first[end]; n++)
+            r->active[active++] = r->order[n];
+        size_t kept = 0;
+        for (size_t n = 0; n < active; n++) {
+            const struct edge *e = &r->edges[r->active[n]];
+            if (e->height != 0)
+                add_to_band(&band, e);
+            if (edge_bottom(e) > (int64_t)band.y1 * ONE)
+                r->active[kept++] = r->active[n];
+        }
+        active = kept;
+        for (int32_t y = band.y0; y < band.y1; y++) {
+            const struct row row = band_row(&band, y);
+            joiner->y = y;
+            sweep_row(joiner, &row, band.words);
+        }
+    }
+}
+
+// Every other shape, a row at a time.
+static void sweep_cells(struct raster *r, const struct row *row, size_t words, size_t rows,
+                        int32_t top, enum fill_rule rule, struct joiner *joiner)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < rows; i++) {
+        const int32_t y = top + (int32_t)i;
+        for (size_t n = r->row_first[i]; n < r->row_first[i + 1]; n++)
+            walk_begin(&r->walks[count++], &r->edges[r->order[n]], (int64_t)y * ONE);
+        size_t kept = 0;
+        for (size_t n = 0; n < count; n++) {
+            struct walk *w = &r->walks[n];
+            const struct edge *e = w->edge;
+            struct piece *p = &r->pieces[n];
+            p->chord = walk_row(w, (int64_t)y * ONE);
+            p->sign = e->height < 0 ? -1 : 1;
+            p->edge = (uint32_t)(e - r->edges);
+            add_chord(&(struct pen){row, p->sign, (uint32_t)e->x_chain, (uint32_t)e->y_chain},
+                      &p->chord);
+            if (edge_bottom(e) > (int64_t)(y + 1) * ONE) {
+                if (kept != n)
+                    r->walks[kept] = *w;
+                kept++;
+            }
+        }
+        const size_t conflicts = add_up_row(r, row, words, rule);
+        if (conflicts > 0)
+            resolve_row(r, row, count, conflicts, rule);
+        count = kept;
+        joiner->y = y;
+        send_row(joiner, row, words);
+    }
 }
 
 bool raster_sweep(struct raster *raster, enum fill_rule rule, span_function function, void *context)
@@ -1047,69 +2040,48 @@ bool raster_sweep(struct raster *raster, enum fill_rule rule, span_function func
     struct raster *r = raster;
     if (!end_subpath(r) || r->failed)
         return false;
+    if (r->is_rect) {
+        raster_rect(r->rect, r->clip, r->antialias, function, context);
+        return true;
+    }
     if (r->edge_count == 0)
         return true;
 
-    struct pixel_box box = {r->extent.x0 >> BITS, r->extent.y0 >> BITS,
-                            (r->extent.x1 + ONE - 1) >> BITS, (r->extent.y1 + ONE - 1) >> BITS};
+    struct pixel_box box = {(int32_t)(r->extent.x0 >> BITS),
+                            (int32_t)max64(r->extent.y0 >> BITS, r->clip.y0),
+                            (int32_t)((r->extent.x1 + ONE - 1) >> BITS),
+                            (int32_t)min64((r->extent.y1 + ONE - 1) >> BITS, r->clip.y1)};
     box = pixel_box_intersect(box, r->clip);
     if (pixel_box_is_empty(box))
         return true;
 
     // All memory first, so that a failure reports nothing.
+    const bool plain = r->convex && r->antialias;
     const size_t width = (size_t)(box.x1 - box.x0), rows = (size_t)(box.y1 - box.y0);
-    const size_t bands = (rows + RASTER_BAND_ROWS - 1) / RASTER_BAND_ROWS;
     // An edge on the right side of the last column adds to the next two cells.
     const size_t words = (width + 2 + 64 * GROUP - 1) / (64 * GROUP);
     const size_t stride = (width + 2 + GROUP - 1) / GROUP * GROUP;
     const size_t band_rows = rows < RASTER_BAND_ROWS ? rows : RASTER_BAND_ROWS;
-    const bool wide = rule == FILL_WINDING && r->edge_count >= NARROW_EDGES;
     if (!RESERVE(r->order, r->order_capacity, r->edge_count) ||
-        !RESERVE(r->active, r->active_capacity, r->edge_count) ||
-        !RESERVE(r->band_first, r->band_capacity, bands + 1) ||
-        !RESERVE(r->cells, r->cell_capacity, stride * band_rows) ||
-        !RESERVE(r->touched, r->touched_capacity, words * band_rows) ||
-        !RESERVE(r->mask, r->mask_capacity, stride) ||
-        (wide && !RESERVE(r->wide, r->wide_capacity, stride * band_rows)))
+        !RESERVE(r->row_first, r->row_capacity, rows + 1) ||
+        !RESERVE(r->ends, r->ends_capacity, rows) ||
+        !RESERVE(r->touched, r->touched_capacity, words * (plain ? band_rows : 1)) ||
+        !RESERVE(r->mask, r->mask_capacity, stride))
+        return false;
+    const size_t most = sort_edges(r, box.y0, rows);
+    if (plain ? !RESERVE(r->active, r->active_capacity, r->edge_count) ||
+                    !RESERVE(r->sums, r->sum_capacity, stride * band_rows)
+              : !reserve_cells(r, stride, most))
         return false;
 
-    sort_edges(r, box.y0 * ONE, bands);
     struct joiner joiner = {
         .function = function, .context = context, .mask = r->mask, .x0 = box.x0};
-    struct band band = {r->cells, r->touched, stride, words, 0, 0, box.x0, box.x1};
-    size_t active = 0;
-    for (size_t i = 0; i < bands; i++) {
-        band.y0 = box.y0 + (int32_t)i * RASTER_BAND_ROWS;
-        band.y1 = min32(box.y1, band.y0 + RASTER_BAND_ROWS);
-        for (size_t n = r->band_first[i]; n < r->band_first[i + 1]; n++)
-            r->active[active++] = r->order[n];
-
-        const bool band_is_wide = wide && active >= NARROW_EDGES;
-        size_t kept = 0;
-        for (size_t n = 0; n < active; n++) {
-            const struct edge *e = &r->edges[r->active[n]];
-            if (r->antialias)
-                add_to_band(&band, e);
-            else
-                add_to_band_aliased(&band, e);
-            if (e->y1 > band.y1 * ONE)
-                r->active[kept++] = r->active[n];
-            if (band_is_wide && (n + 1) % WIDE_CHUNK == 0)
-                widen(&band, r->wide);
-        }
-        if (band_is_wide) {
-            widen(&band, r->wide);
-            narrow(&band, r->wide);
-        }
-        active = kept;
-
-        for (int32_t y = band.y0; y < band.y1; y++) {
-            const size_t row = (size_t)(y - band.y0);
-            joiner.y = y;
-            sweep_row(&joiner, band.cells + row * stride, band.touched + row * words, words,
-                      (int32_t)width, rule);
-        }
-    }
+    const struct band band = {r->sums, r->touched, stride, words, box.y0, box.y1, box.x0, box.x1};
+    if (plain)
+        sweep_convex(r, band, rows, &joiner);
+    else
+        sweep_cells(r, &(struct row){NULL, r->cells, r->touched, box.x0, box.x1}, words, rows,
+                    box.y0, rule, &joiner);
     return true;
 }
 
@@ -1167,11 +2139,14 @@ static void rect_row_send(struct rect_row *row, int32_t from, int32_t to, span_f
         }
 }
 
+// A side goes to the nearest 1/256 of a pixel, the larger one in a tie.
 static int32_t side_to_grid(double v)
 {
-    return to_grid(fmin(fmax(v, -LIMIT), LIMIT));
+    return (int32_t)floor(fmin(fmax(v, -LIMIT), LIMIT) * RECT_ONE + 0.5);
 }
 
+// A rectangle's bytes are 255ths of the area, rounded down, where every other shape has 256ths.
+// Without anti-aliasing every pixel that it reaches into is painted.
 void raster_rect(struct box box, struct pixel_box clip, bool antialias, span_function function,
                  void *context)
 {
@@ -1183,39 +2158,30 @@ void raster_rect(struct box box, struct pixel_box clip, bool antialias, span_fun
     const int32_t bottom = side_to_grid(fmax(box.y0, box.y1));
     const struct pixel_box allowed = {-RASTER_MAX_SIZE, -RASTER_MAX_SIZE, RASTER_MAX_SIZE,
                                       RASTER_MAX_SIZE};
-    clip = pixel_box_intersect(clip, allowed);
-
-    struct pixel_box b;
-    if (antialias)
-        b = (struct pixel_box){left >> BITS, top >> BITS, (right + ONE - 1) >> BITS,
-                               (bottom + ONE - 1) >> BITS};
-    else
-        b = (struct pixel_box){first_centre(left), first_centre_row(top), first_centre(right),
-                               first_centre_row(bottom)};
-    const struct pixel_box seen = pixel_box_intersect(b, clip);
+    const struct pixel_box b = {left >> RECT_BITS, top >> RECT_BITS,
+                                (right + RECT_ONE - 1) >> RECT_BITS,
+                                (bottom + RECT_ONE - 1) >> RECT_BITS};
+    const struct pixel_box seen = pixel_box_intersect(b, pixel_box_intersect(clip, allowed));
     if (left == right || top == bottom || pixel_box_is_empty(seen))
         return;
 
     int32_t y = seen.y0;
     while (y < seen.y1) {
         // The rows from y to `next` have the same height inside the rectangle.
-        int32_t next = seen.y1, height = ONE;
+        int32_t next = seen.y1, height = RECT_ONE;
         if (antialias) {
-            height = min32(bottom, (y + 1) * ONE) - max32(top, y * ONE);
-            if (height < ONE)
-                next = y + 1;
-            else
-                next = min32(seen.y1, bottom >> BITS);
+            height = min32(bottom, (y + 1) * RECT_ONE) - max32(top, y * RECT_ONE);
+            next = height < RECT_ONE ? y + 1 : min32(seen.y1, bottom >> RECT_BITS);
         }
         struct rect_row row = {.count = 0};
         int32_t x = seen.x0;
         while (x < seen.x1) {
-            int32_t end = seen.x1, width = ONE;
+            int32_t end = seen.x1, width = RECT_ONE;
             if (antialias) {
-                width = min32(right, (x + 1) * ONE) - max32(left, x * ONE);
-                end = width < ONE ? x + 1 : min32(seen.x1, right >> BITS);
+                width = min32(right, (x + 1) * RECT_ONE) - max32(left, x * RECT_ONE);
+                end = width < RECT_ONE ? x + 1 : min32(seen.x1, right >> RECT_BITS);
             }
-            rect_row_add(&row, x, end - x, to_byte((uint32_t)(2 * width * height)));
+            rect_row_add(&row, x, end - x, (uint8_t)(255 * width * height >> (2 * RECT_BITS)));
             x = end;
         }
         rect_row_finish(&row);

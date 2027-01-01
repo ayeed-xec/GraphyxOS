@@ -24,8 +24,7 @@ bool clip_is_box(const struct clip *clip);          // full coverage all over cl
 struct clip *clip_intersect_raster(const struct clip *clip, struct raster *raster,
                                    enum fill_rule rule);
 struct clip *clip_intersect_rect(const struct clip *clip, struct box box, bool antialias);
-// Times the union of rectangles: inside one pixel the coverages of several rectangles add, up
-// to 1.
+// Times the union of rectangles, filled as one path with the winding rule.
 struct clip *clip_intersect_rects(const struct clip *clip, const struct box *boxes, size_t count,
                                   bool antialias);
 

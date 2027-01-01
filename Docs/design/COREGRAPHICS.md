@@ -183,43 +183,36 @@ stands with its line in the code.
 
 ## Rasteriser
 
-It turns a path in device space and a fill rule into spans of coverage, a band of rows at a
-time (ADR-894).
+It turns a path in device space and a fill rule into spans of coverage (ADR-894). What it gives
+is macOS's rule (`fill:sweep-*`, `diagonal`, `rule`, `aliased`): the area of the pixel that is
+inside under the fill rule, in 256ths, rounded down, and 255 for a full pixel.
 
-1. **Edges.** The flattener's lines are clipped to the clip's box: a line above or below is
-   dropped; a part left of the box becomes a vertical line on the box's left side, so that
-   the winding to its right stays right; a part right of the box is dropped. Coordinates
-   become fixed point with 8 fractional bits (the number of bits is one constant; the probe
-   `fill:sweep-fine` decides it). NaN and infinite coordinates make the whole subpath empty;
-   anything beyond ±2^22 pixels is clipped in doubles first. Edges go into a list sorted by
-   the band they start in, from the context's arena.
-2. **Coverage.** For each band of 16 rows, every edge piece in it adds to two numbers of each
-   cell it crosses: `cover` (the signed height it spans in that cell's row) and `area` (the
-   signed area between it and the cell's left side). This is the exact-area method of the
-   FreeType and Blend2D family, in integers, so it has no drift and gives the same result on
-   every machine. A bit for each group of cells says which were touched.
-3. **Sweep.** For each row, a running sum of `cover` from the left gives each cell's winding
-   area; `area` corrects the cell where an edge passes. Non-zero: coverage is the absolute
-   value, limited to 1. Even-odd: the value is folded into 0 to 1 with period 2. The result
-   becomes 8 bits by rounding to nearest (**ours**, `fill:sweep-width`).
-4. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
+1. **Edges.** Lines are put on a grid of 1/16384 pixel. Those above, below and right of the clip
+   are dropped; those to its left are kept as they are, so that the clip changes no byte. A
+   subpath with a point that is not finite is empty; what lies beyond ±2^22 pixels is cut in
+   doubles first. Each edge gets the number of its chain: a part of the path that runs one way.
+2. **Coverage.** Each edge piece adds the signed area to its right to the cell that it passes and
+   to the next one, in integers: no drift, and the same result on every machine. A bit for each
+   group of four cells says which were touched. The running sum along the row is the winding
+   number and the area together.
+3. **Crossings.** Where all edges in a cell belong to one chain, or to one convex loop, only two
+   neighbouring winding numbers occur in it, and the sum gives the area directly. Most cells of
+   most shapes are like that, and a shape that is one convex loop takes a loop of its own, 16 rows
+   at a time. Every other cell is resolved from the edges inside it alone: where they cross, and
+   which part is inside. Both ways give the same bytes where both apply; the suite draws shapes
+   twice to prove it.
+4. **Limits.** A cell with more than 128 edges, or 1024 pairs of them at the same height, is
+   sampled at 16 by 64 points. That too depends on nothing outside the cell but the winding
+   number at its side, so a drawing in parts gives the bytes of a drawing in one.
+5. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
    skipped; touched cells become a mask span with a byte a pixel. The compositor gets
    `(y, x, length, coverage or mask)`.
 
-What this gives exactly: any shape whose edges do not overlap inside one pixel gets its true
-area, so a rectangle at a fractional position gets `w * h` to within 1/256 pixel of edge
-position. What it does not: where two edges of the same path lie in one pixel, the areas add
-instead of forming the union (`fill:overlap` measures what macOS does there). If macOS is
-exact there, cells that more than two edges touch are resolved by the winding at 16 by 16
-sample points instead; that path is specified then and not built on a guess.
+Without anti-aliasing a pixel is painted when any area of it is inside.
 
-Without anti-aliasing a pixel is painted when its centre is inside, found from the edge
-crossings of the row through the centres; a centre exactly on an edge is inside when the
-interior is to its right or below it on the screen (**ours**, `fill:aliased`).
-
-Rectangles that stay rectangles under the matrix do not go through edges: the four coverages
-of the sides are computed directly, by the same arithmetic, and a suite proves the two ways
-equal for every position of a 1/256 grid.
+A rectangle along the axes that is alone in its shape does not go through edges, and has another
+rule on macOS: its sides go to the nearest 1/256 pixel and the byte is the area in 255ths,
+rounded down.
 
 ### Clip
 

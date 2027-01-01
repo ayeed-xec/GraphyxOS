@@ -10966,27 +10966,32 @@ each run, no sanitizers, no fuzzing, and CI time that the project does not have.
 *Risk.* The stand-in differs from the real runtime. The boot program repeats the object tests
 against the real one.
 
-### ADR-894 — The rasteriser adds exact areas, in integers, a band at a time
+### ADR-894 — The rasteriser adds exact areas in integers, and resolves the cells where edges cross
 
-**Accepted (2027-01-01).** Coverage is the signed area that a path's edges leave in each pixel,
-accumulated in fixed point and summed along the row (the method of FreeType's smooth rasteriser
-and of Blend2D), in bands of 16 rows, with a bit for each group of cells that was touched.
+**Accepted (2027-01-01); changed the same day, when the probes had run.** Coverage is the signed
+area that a path's edges leave in each pixel, accumulated in fixed point and summed along the row
+(the method of FreeType's smooth rasteriser and of Blend2D). That is exact while the edges in a
+pixel do not cross. A pixel in which edges of different parts of the path meet is resolved from
+those edges alone.
 
 Options. (a) Sample points, 4 by 4 or 8 by 8 for each pixel. Rejected: 17 or 65 levels of
-coverage, where a rectangle at a fractional position has an exact answer. (b) Sub-scanlines with
-exact horizontal coverage. Rejected: exact one way only, and more work for each row. (c) Exact
-area. Chosen: exact for every shape whose edges do not overlap within a pixel, fastest of the
-three, and the running sum is one SIMD instruction for each four cells. (d) A polygon clipper that
-forms the true union first. Rejected as the general path: many times the cost for a difference
-in single pixels at self-intersections.
+coverage, where macOS has 256. (b) Sub-scanlines with exact horizontal coverage. Rejected: exact
+one way only, and more work for each row. (c) Exact area by the running sum alone, which was the
+first decision. Rejected by measurement: macOS gives the area of the union
+(`coregraphics/fill:overlap`, `rule`), and the sum adds the overlaps. (d) A polygon clipper that
+forms the union first. Rejected: many times the cost for every shape. (e) The sum, and a
+geometric answer only in the pixels that need it. Chosen.
 
-*Assumes.* That macOS does not resolve two edges in one pixel exactly. `coregraphics/fill:overlap`
-(R306) measures it. If it does, cells touched by more than two edges take their coverage from
-the winding at 16 by 16 points; the bands, spans and everything after them stay.
-
-*Integers.* Coordinates have 8 fractional bits, as one constant, which `fill:sweep-fine` may
-change. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
+*Integers.* Coordinates have 14 fractional bits: `fill:diagonal` has steps that 8 bits do not
+give. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
 machines unless every compiler option is held.
+
+*Cost.* Strokes and stars, which overlap themselves, take two to four times what the sum alone
+takes. A pixel has a limit of 128 edges and 1024 pairs, beyond which it is sampled; the limit is for
+each pixel, so that no clip changes a byte.
+
+*Known differences.* Single steps of 255 in a few pixels of the probes; the host suite
+`coregraphics_measured` lists every one.
 
 ### ADR-895 — Blending is premultiplied, in the context's encoding, and SIMD equals scalar
 
@@ -11000,7 +11005,9 @@ bytes for every input, and a test proves it. A faster form that rounds different
 *Why.* Two results for one drawing, by machine or by how a span was cut into SIMD and leftover
 pixels, would make every pixel test depend on the width of a rectangle.
 
-*Open.* The rounding of the 8-bit products and the blending space are ours until R308 runs.
+*Measured.* Values are blended as the space encodes them (`coregraphics/blend:space`). The rounding
+of 8-bit sums is macOS's: one division for each byte, rounded by format and by whether the colour
+is opaque (`over-gray`, `over-rgba`, `copy-clear`).
 
 ### ADR-896 — A clip is rows of runs
 
@@ -11013,9 +11020,10 @@ geometrically against each shape drawn: exact, and far too slow for a clip that 
 
 ### ADR-897 — A stroke is an outline, one side after the other
 
-**Accepted (2027-01-01).** The stroker flattens in user space and emits for each subpath one
-closed outline, left side forwards and right side backwards, with joins and caps between, into a
-sink that either rasterises it or records it as a path.
+**Accepted (2027-01-01).** The stroker emits for each subpath one closed outline, left side
+forwards and right side backwards, with joins and caps between, into a sink that either rasterises
+it or records it as a path. The sides of a curve are cubics, as in macOS's own stroked copies
+(`coregraphics/path:stroke`).
 
 *Why.* A quadrilateral for each segment with a patch for each join overlaps itself along every
 curve, and with summed coverage (ADR-894) each overlap shows as a darker pixel. One outline

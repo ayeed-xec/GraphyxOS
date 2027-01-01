@@ -390,8 +390,7 @@ static bool send_rect(const struct path_sink *sink, struct box b)
            sink->line(sink->context, (struct point){b.x0, b.y1}) && sink->close(sink->context);
 }
 
-// Rectangles that all run the same way: the winding rule adds their areas in each pixel and
-// stops at 1, which is the rule of clip_intersect_rects.
+// Rectangles that all run the same way: the winding rule gives their union.
 struct clip *clip_intersect_rects(const struct clip *clip, const struct box *boxes, size_t count,
                                   bool antialias)
 {
