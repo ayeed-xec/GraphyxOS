@@ -9,6 +9,7 @@
 #include <IOKit/nvram/IONVRAMController.h>
 
 #include "../include/cfi_flash.h"
+#include "../include/nvram_flash.h"
 
 /*
  * The board's variable store (Docs/design/platform-nvram.md, section 6): the

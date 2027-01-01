@@ -13,6 +13,8 @@
 #include <string.h>
 
 #include "cfi_flash.h"
+#include "nvram.h"
+#include "nvram_flash.h"
 
 static int checks;
 static int failures;
@@ -64,7 +66,24 @@ struct model {
     int unlock_ignored;
     int stuck_bit;
     int erase_leaves_zero;
+
+    /* The power: how many more words are programmed or pieces erased before
+     * it goes, or -1. After that nothing is written any more. */
+    long power;
+    int off;
+    uint32_t noise;
 };
+
+#define ERASE_PIECE 1024u /* bytes erased in one step of the power count */
+
+static int powered(struct model *m)
+{
+    if (m->power == 0)
+        m->off = 1;
+    else if (m->power > 0)
+        m->power--;
+    return !m->off;
+}
 
 static uint32_t lanes(const struct model *m, uint32_t value)
 {
@@ -104,6 +123,9 @@ static void model_write(void *context, uint64_t offset, uint32_t value)
     struct model *m = context;
     const uint32_t cmd = value & 0xFF;
     unsigned block;
+
+    if (m->off)
+        return;
 
     /* The two commands the probe sends to the start of the flash. */
     if (m->step == IDLE && offset < DEVICE_OFFSET && (offset & 3) == 0 &&
@@ -171,7 +193,19 @@ static void model_write(void *context, uint64_t offset, uint32_t value)
         else if (m->fail_erase)
             m->status |= 0x20;
         else {
-            memset(m->memory + block * BLOCK, 0xFF, BLOCK);
+            for (uint32_t at = 0; at < BLOCK; at += ERASE_PIECE) {
+                uint8_t *piece = m->memory + block * BLOCK + at;
+
+                if (!powered(m)) {
+                    /* The piece the power went in: some bits are up, some not. */
+                    for (uint32_t i = 0; i < ERASE_PIECE; i++) {
+                        m->noise = m->noise * 1664525u + 1013904223u;
+                        piece[i] |= (uint8_t)(m->noise >> 24);
+                    }
+                    break;
+                }
+                memset(piece, 0xFF, ERASE_PIECE);
+            }
             if (m->erase_leaves_zero)
                 m->memory[block * BLOCK + 0x1234] = 0xFE;
         }
@@ -228,7 +262,7 @@ static void model_write(void *context, uint64_t offset, uint32_t value)
             m->status |= 0x10;
             break;
         }
-        for (uint32_t i = 0; i < m->pending_count; i++) {
+        for (uint32_t i = 0; i < m->pending_count && powered(m); i++) {
             uint32_t now;
 
             memcpy(&now, m->memory + m->pending_at[i], 4);
@@ -262,6 +296,7 @@ static void model_init(struct model *m, unsigned lane, int top_boot)
     m->memory = malloc(REGION);
     memset(m->memory, 0, REGION);
     m->lane = lane;
+    m->power = -1;
     m->status = 0x80;
     m->table[0x10] = 'Q';
     m->table[0x11] = 'R';
@@ -559,12 +594,94 @@ static void erases(void)
     free(m.memory);
 }
 
+/*
+ * The kernel moves the store to the other bank (reclaim in
+ * IONVRAMV3Handler.cpp): erase it, then one write of the whole new store at
+ * offset 0. Whenever the power goes, what the loader then chooses must be
+ * all of the old store or all of the new one.
+ */
+
+static void store(uint8_t *bank, uint32_t generation, size_t length, uint32_t salt)
+{
+    const uint32_t words[3] = {NVRAM_STORE_SIGNATURE, NVRAM_BANK_SIZE, generation};
+    const uint32_t sizes[2] = {0, NVRAM_BANK_SIZE};
+
+    memset(bank, 0xFF, BLOCK);
+    memcpy(bank, words, sizeof(words));
+    bank[12] = 0xFE;
+    bank[13] = 0;
+    bank[14] = NVRAM_STORE_VERSION;
+    bank[15] = 0;
+    memcpy(bank + 16, sizes, sizeof(sizes));
+    for (size_t i = NVRAM_STORE_HEADER; i < length; i++)
+        bank[i] = (uint8_t)(i * 37u + (i >> 7) + salt);
+}
+
+static void power_cuts(void)
+{
+    enum { OLD = 6000, STALE = 5000, NEW = 7001 };
+    static uint8_t before[REGION], fresh[BLOCK];
+    struct model m;
+    struct cfi_flash flash;
+    int broken = 0, kept_old = 0, took_new = 0, finished = 0;
+    long steps;
+
+    _Static_assert(BLOCK == NVRAM_BANK_SIZE, "a bank is one erase block");
+    store(before, 5, OLD, 1);           /* bank 0: the store in use */
+    store(before + BLOCK, 4, STALE, 2); /* bank 1: what the move before it left */
+    store(fresh, 6, NEW, 3);
+    for (steps = 0; !finished && steps < 100000; steps++) {
+        uint8_t headers[NVRAM_BANK_COUNT][NVRAM_STORE_HEADER];
+        struct nvram_store chosen;
+        int error;
+
+        model_init(&m, 2, 0);
+        memcpy(m.memory, before, REGION);
+        m.noise = (uint32_t)steps;
+        if (probe(&m, &flash) != CFI_FLASH_OK) {
+            broken++;
+            free(m.memory);
+            break;
+        }
+        m.power = steps;
+        error = nvram_flash_erase(&flash, BLOCK, BLOCK);
+        if (error == CFI_FLASH_OK)
+            error = nvram_flash_write(&flash, BLOCK, 0, fresh, NEW);
+        finished = !m.off;
+        if (finished != (error == CFI_FLASH_OK))
+            broken++; /* a cut that was not noticed, or an error with the power on */
+
+        memcpy(headers[0], m.memory, NVRAM_STORE_HEADER);
+        memcpy(headers[1], m.memory + BLOCK, NVRAM_STORE_HEADER);
+        nvram_choose(headers, &chosen);
+        if (chosen.fresh)
+            broken++;
+        else if (chosen.current_bank == 0) {
+            kept_old++;
+            if (memcmp(m.memory, before, BLOCK) != 0 || finished)
+                broken++;
+        }
+        else {
+            took_new++;
+            if (memcmp(m.memory + BLOCK, fresh, BLOCK) != 0)
+                broken++;
+        }
+        free(m.memory);
+    }
+    check(finished && broken == 0,
+          "power cut: the loader finds all of the old store or all of the new");
+    check(kept_old > (int)(BLOCK / ERASE_PIECE) + NEW / 4 && took_new >= 1,
+          "power cut: the power went at every step of the erase and of the write");
+    check(took_new <= 2, "power cut: the new store counts only once its last word is in");
+}
+
 int main(void)
 {
     probes();
     reads();
     programs();
     erases();
+    power_cuts();
     printf("cfi-flash: %d passed, %d failed\n", checks - failures, failures);
     return failures != 0;
 }

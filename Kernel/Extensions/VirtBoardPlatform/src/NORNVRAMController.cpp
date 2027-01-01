@@ -124,9 +124,7 @@ IOReturn NORNVRAMController::eraseBank(void)
     int error = CFI_FLASH_OK;
 
     IOLockLock(_lock);
-    const uint64_t base = (uint64_t)_bank * _bankSize;
-    for (uint32_t at = 0; at < _bankSize && error == CFI_FLASH_OK; at += _flash.block_size)
-        error = cfi_flash_erase_block(&_flash, base + at);
+    error = nvram_flash_erase(&_flash, (uint64_t)_bank * _bankSize, _bankSize);
     IOLockUnlock(_lock);
     if (error != CFI_FLASH_OK)
         IOLog("NORNVRAMController: erasing bank %u failed (error %d)\n", _bank, error);
@@ -152,7 +150,7 @@ IOReturn NORNVRAMController::write(IOByteCount offset, UInt8 *buffer, IOByteCoun
     if (!buffer || offset > _bankSize || length > _bankSize - offset)
         return kIOReturnBadArgument;
     IOLockLock(_lock);
-    error = cfi_flash_program(&_flash, (uint64_t)_bank * _bankSize + offset, buffer, length);
+    error = nvram_flash_write(&_flash, (uint64_t)_bank * _bankSize, offset, buffer, length);
     IOLockUnlock(_lock);
     if (error != CFI_FLASH_OK)
         IOLog("NORNVRAMController: writing %llu bytes at %llu of bank %u failed (error %d)\n",
