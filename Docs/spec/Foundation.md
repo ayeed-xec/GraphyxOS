@@ -1544,5 +1544,9 @@ other way. `addObserverForName:object:queue:usingBlock:` with a queue raises unt
 a part in the `foundation` image program (`Tests/images/userland/foundation-*.m`), and
 `Tests/host/foundation_headers` compiles each public header alone.
 
+Open item: macOS's `NSSimpleCString` also answers `initWithCStringNoCopy:length:` (measured
+method list, probe `simple-string`); who then owns the bytes is not measured, so the class
+here has no such method yet.
+
 Open in F2: key-value observing with shared observers and notifying proxies.
 

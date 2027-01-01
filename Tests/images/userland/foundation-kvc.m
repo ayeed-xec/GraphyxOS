@@ -15,6 +15,7 @@
 
 #include <objc/message.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 
@@ -3108,6 +3109,63 @@ static id disposed_getter(id self, SEL _cmd)
     return @"first";
 }
 
+/* Many threads use a class for the first time at once, with keys found and keys not found.
+   Each class is new, so each round is a first use. */
+static Class first_use_class;
+static atomic_int first_use_wrong;
+static atomic_int first_use_ready, first_use_go;
+
+static void *first_use(void *argument)
+{
+    NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+    id const object = [[first_use_class alloc] init];
+
+    (void)argument;
+    /* All threads leave together, so that their first uses meet. */
+    atomic_fetch_add(&first_use_ready, 1);
+    while (!atomic_load(&first_use_go))
+        sched_yield();
+    for (int i = 0; i < 50; i++) {
+        NSString *const value = [NSString stringWithFormat:@"v%d", i];
+
+        [object setValue:value forKey:@"thing"];
+        if ([object valueForKey:@"thing"] != value)
+            atomic_fetch_add(&first_use_wrong, 1);
+        if (![[object valueForKey:@"fixed"] isEqual:@"first"])
+            atomic_fetch_add(&first_use_wrong, 1);
+    }
+    [object release];
+    [pool drain];
+    return NULL;
+}
+
+static void first_use_threads(void)
+{
+    enum { THREADS = 8 };
+
+    for (int round = 0; round < 40; round++) {
+        pthread_t threads[THREADS];
+        char name[40];
+
+        snprintf(name, sizeof(name), "KeyedFirstUse%d", round);
+        first_use_class = objc_allocateClassPair([NSObject class], name, 0);
+        class_addIvar(first_use_class, "thing", sizeof(id), 3, "@");
+        class_addMethod(first_use_class, sel_registerName("fixed"), (IMP)disposed_getter, "@@:");
+        objc_registerClassPair(first_use_class);
+        atomic_store(&first_use_ready, 0);
+        atomic_store(&first_use_go, 0);
+        for (int i = 0; i < THREADS; i++)
+            pthread_create(&threads[i], NULL, first_use, NULL);
+        while (atomic_load(&first_use_ready) < THREADS)
+            sched_yield();
+        atomic_store(&first_use_go, 1);
+        for (int i = 0; i < THREADS; i++)
+            pthread_join(threads[i], NULL);
+        objc_disposeClassPair(first_use_class);
+    }
+    CHECK(atomic_load(&first_use_wrong) == 0);
+}
+
 static void disposed_classes(void)
 {
     uintptr_t first_address = 0;
@@ -3184,6 +3242,7 @@ struct tally kvc_checks(void)
     measured_containers();
     own_string_keys();
     disposed_classes();
+    first_use_threads();
     [pool drain];
     return (struct tally){checks, failures};
 }

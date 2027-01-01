@@ -120,15 +120,19 @@ __attribute__((visibility("hidden")))
 }
 @end
 
+static char kv_watch_key;
+
 @implementation _NSKeyValueClassWatch
 - (void)dealloc
 {
-    kv_forget_class(_watched);
+    /* When the class is disposed of, the runtime has taken its associations away before it
+       releases them, so none is found here. When another thread attached its watch over this
+       one, that watch is found: the class lives, and its entries stay. */
+    if (objc_getAssociatedObject((id)_watched, &kv_watch_key) == nil)
+        kv_forget_class(_watched);
     [super dealloc];
 }
 @end
-
-static char kv_watch_key;
 
 static void kv_watch_class(Class cls)
 {
@@ -138,8 +142,8 @@ static void kv_watch_class(Class cls)
         return;
     watch = [[_NSKeyValueClassWatch alloc] init];
     watch->_watched = cls;
-    /* Two threads may both come here: the watch that is replaced forgets the entries made so
-       far, and they are found again by the search. */
+    /* Two threads may both come here: one watch replaces the other, which is released and
+       sees that the class still has a watch. */
     objc_setAssociatedObject((id)cls, &kv_watch_key, watch, OBJC_ASSOCIATION_RETAIN);
     [watch release];
 }
@@ -216,6 +220,9 @@ static struct kv_key *kv_key_intern(Class cls, NSString *key, NSUInteger hash)
     return entry;
 }
 
+/* Entries are never freed: one that a reader already holds stays whole, with its key and what
+   was found for it. A forgotten entry only stops being found, because no class is at the
+   address its class field then holds. */
 void kv_forget_class(Class cls)
 {
     struct kv_table *table;
