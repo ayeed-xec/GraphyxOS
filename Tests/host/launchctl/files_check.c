@@ -64,6 +64,9 @@ static void test_refusal(void)
 static void test_reading(void)
 {
     char *large = malloc(PLIST_FILE_MAX + 2);
+    /* Only root reads as the user; a user reads as who they are, and enters nobody. */
+    const char *as = fake.euid == 0 ? "enter 501;leave;" : "";
+    char want[512];
 
     make_directory("d");
     make_file("d/b.plist", "Label b");
@@ -77,18 +80,21 @@ static void test_reading(void)
      * and each file are opened with the user's rights.
      */
     CHECK(run("bootout", "gui/501", at("d"), NULL) == 0);
-    CHECK(asked("enter 501;leave;enter 501;leave;op=bootout target=gui/501/a;"
-                "enter 501;leave;op=bootout target=gui/501/b;"));
+    snprintf(want, sizeof(want), "%s%sop=bootout target=gui/501/a;%sop=bootout target=gui/501/b;",
+             as, as, as);
+    CHECK(asked(want));
     CHECK(run("bootstrap", "gui/501", at("d"), at("d/a.plist"), NULL) == 0);
-    CHECK(asked("enter 501;leave;enter 501;leave;op=bootstrap target=gui/501 plist;"
-                "enter 501;leave;op=bootstrap target=gui/501 plist;"
-                "enter 501;leave;op=bootstrap target=gui/501 plist;"));
+    snprintf(want, sizeof(want),
+             "%s%sop=bootstrap target=gui/501 plist;%sop=bootstrap target=gui/501 plist;"
+             "%sop=bootstrap target=gui/501 plist;",
+             as, as, as, as);
+    CHECK(asked(want));
     CHECK(strcmp(fake.plist, "Label a") == 0);
 
     /* One bad file is told of, and does not stop the others. */
     CHECK(run("bootout", "gui/501", at("absent.plist"), at("d/a.plist"), NULL) == 1);
-    CHECK(said("absent.plist: No such file") &&
-          asked("enter 501;leave;enter 501;leave;op=bootout target=gui/501/a;"));
+    snprintf(want, sizeof(want), "%s%sop=bootout target=gui/501/a;", as, as);
+    CHECK(said("absent.plist: No such file") && asked(want));
 
     make_file("nolabel.plist", "nothing");
     CHECK(run("unload", at("nolabel.plist"), NULL) == 1 && said("valid Label") &&
