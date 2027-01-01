@@ -6,7 +6,11 @@
 
 #include "FoundationPrivate.h"
 
+#include "NSMethodSignaturePrivate.h"
 #include <objc/runtime.h>
+
+#include <objc/message.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,18 +18,16 @@
 /* These replace the NSObject methods the runtime leaves to Foundation when there is one. */
 #pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
 
-/* Register part of a frame, as laid out by NSMethodSignature: x0-x7 at 0..56, x8 at 64, q0-q7
-   at 80..192. Stack arguments follow at 224. */
-#define FORWARD_REGISTER_BYTES 224
-
-/* Defined in NSInvocationTrampoline.c: the arm64 entry point the runtime calls for a message
-   no class implements. */
-extern void NSFoundationForwardHandler(void) __attribute__((visibility("hidden")));
-
-/* Defined in NSInvocation.m. */
 #pragma GCC visibility push(hidden)
-extern NSInvocation *_NSInvocationCreateFromFrame(NSMethodSignature *signature, const void *frame);
-extern void _NSInvocationCopyReturnIntoCallerFrame(NSInvocation *invocation, void *callerFrame);
+/* NSInvocationTrampoline.c: what the runtime calls for a message no class implements, and the
+   same for a message whose result is in memory where that is another function. */
+extern void NSFoundationForwardHandler(void);
+extern void NSFoundationForwardHandlerStret(void);
+void *NSFoundationForward(void *registers, void *stack, unsigned long stret);
+/* NSInvocation.m */
+NSInvocation *_NSInvocationCreateForwarded(NSMethodSignature *signature, const void *registers,
+                                           const void *stack);
+void _NSInvocationReturnForwarded(NSInvocation *invocation, void *registers, void *result);
 #pragma GCC visibility pop
 
 @interface NSObject (NSFoundationForwarding)
@@ -89,57 +91,75 @@ static NSMethodSignature *signature_from_method(Method method)
 
 @end
 
-/* Called by NSFoundationForwardHandler with the 224 register bytes of the frame and the stack
-   arguments that follow them. Returns the IMP to continue with for a forwarding target, or NULL
-   after forwardInvocation: has left the return value in the frame. */
-__attribute__((visibility("hidden"))) void *NSFoundationForward(void *frame, void *stackArgs)
+/* A root class of a program's own may have none of the methods forwarding asks for. */
+static bool responds(id receiver, SEL selector)
 {
-    unsigned char *const registers = frame;
-    id const receiver = *(id *)registers;
-    SEL const selector = *(SEL *)(registers + 8);
-    id target;
-    NSMethodSignature *signature;
+    return class_respondsToSelector(object_getClass(receiver), selector);
+}
+
+__attribute__((noreturn)) static void unrecognized(id receiver, SEL selector)
+{
+    if (responds(receiver, @selector(doesNotRecognizeSelector:)))
+        [receiver doesNotRecognizeSelector:selector];
+    _NSRaise(NSInvalidArgumentException, @"%c[%s %s]: unrecognized selector sent to %s %p",
+             class_isMetaClass(object_getClass(receiver)) ? '+' : '-',
+             object_getClassName(receiver), selector != NULL ? sel_getName(selector) : "(null)",
+             class_isMetaClass(object_getClass(receiver)) ? "class" : "instance", (void *)receiver);
+}
+
+/* Called by the handlers with the argument registers they saved, which are the first part of a
+   frame (MethodFrame.h), and the arguments on their caller's stack. Gives the method to go on
+   with when another object takes the message, having put that object in the receiver's register;
+   or NULL when -forwardInvocation: has run, with the result registers after the frame. */
+void *NSFoundationForward(void *registers, void *stack, unsigned long stret)
+{
+    const struct frame_rules *const rules = frame_rules_native();
+    /* With a result in memory the first register is its address where the standard says so. */
+    unsigned char *const slot =
+        (unsigned char *)registers + (stret && rules->result_address == 0 ? 8 : 0);
+    id receiver, target = nil;
+    SEL selector;
+    NSMethodSignature *signature = nil;
     NSInvocation *invocation;
-    size_t length;
-    unsigned char *arguments;
 
-    if (receiver != nil) {
+    memcpy(&receiver, slot, sizeof(receiver));
+    memcpy(&selector, slot + 8, sizeof(selector));
+    if (responds(receiver, @selector(forwardingTargetForSelector:)))
         target = [receiver forwardingTargetForSelector:selector];
-        if (target != nil && target != receiver) {
-            /* The handler reloads the argument registers from the frame before jumping to the
-               IMP, so the target takes the message in place of the receiver. */
-            *(id *)registers = target;
-            return (void *)class_getMethodImplementation(object_getClass(target), selector);
-        }
+    if (target != nil && target != receiver) {
+        Class const cls = object_getClass(target);
+
+        memcpy(slot, &target, sizeof(target));
+#if defined(__x86_64__)
+        if (stret)
+            return (void *)class_getMethodImplementation_stret(cls, selector);
+#endif
+        return (void *)class_getMethodImplementation(cls, selector);
     }
 
-    signature = receiver != nil ? [receiver methodSignatureForSelector:selector] : nil;
-    if (signature == nil) {
-        if (receiver != nil)
-            [receiver doesNotRecognizeSelector:selector];
-        __builtin_trap();
+    if (responds(receiver, @selector(methodSignatureForSelector:)))
+        signature = [receiver methodSignatureForSelector:selector];
+    if (signature == nil || !responds(receiver, @selector(forwardInvocation:)))
+        unrecognized(receiver, selector);
+    if (_NSMethodSignatureReturnInfo(signature)->place.indirect != (stret != 0) &&
+        rules->result_address == 0) {
+        /* The sender and the signature disagree about where the result is, so the registers
+           cannot be read as the signature's frame. */
+        _NSRaise(NSInvalidArgumentException,
+                 @"*** -[%s %s]: the method signature's return type '%s' does not agree with the "
+                 @"message that was sent",
+                 object_getClassName(receiver), sel_getName(selector),
+                 [signature methodReturnType]);
     }
-
-    length = [signature frameLength];
-    if (length < FORWARD_REGISTER_BYTES)
-        length = FORWARD_REGISTER_BYTES;
-    arguments = calloc(1, length);
-    if (arguments == NULL)
-        abort();
-    memcpy(arguments, registers, FORWARD_REGISTER_BYTES);
-    if (length > FORWARD_REGISTER_BYTES)
-        memcpy(arguments + FORWARD_REGISTER_BYTES, stackArgs, length - FORWARD_REGISTER_BYTES);
-
-    invocation = _NSInvocationCreateFromFrame(signature, arguments);
-    free(arguments);
-    if (invocation == nil)
-        abort();
+    invocation = _NSInvocationCreateForwarded(signature, registers, stack);
     [receiver forwardInvocation:invocation];
-    _NSInvocationCopyReturnIntoCallerFrame(invocation, frame);
+    _NSInvocationReturnForwarded(invocation, registers,
+                                 (unsigned char *)registers + rules->register_bytes);
     return NULL;
 }
 
 __attribute__((constructor)) static void install_forward_handler(void)
 {
-    objc_setForwardHandler((void *)NSFoundationForwardHandler, (void *)NSFoundationForwardHandler);
+    objc_setForwardHandler((void *)NSFoundationForwardHandler,
+                           (void *)NSFoundationForwardHandlerStret);
 }

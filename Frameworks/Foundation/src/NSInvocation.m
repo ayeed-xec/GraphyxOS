@@ -1,9 +1,17 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
+/*
+ * NSInvocation keeps a message as the frame MethodFrame.h describes: the argument registers and
+ * the stack arguments as the trampoline loads them, and after a call the result registers. An
+ * argument that the calling standard passes as the address of a copy has the copy in a buffer
+ * of the invocation's own, and so has a result that the method writes to memory.
+ */
+
 #include "FoundationPrivate.h"
 #include "NSMethodSignaturePrivate.h"
 
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -14,16 +22,14 @@
 extern void *_Block_copy(const void *block);
 extern void _Block_release(const void *block);
 
-/* Defined in NSInvocationTrampoline.c. */
-extern void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *retregs)
-    __attribute__((visibility("hidden")));
-
-/* A buffer that holds only some argument may have its address passed here; the rest of the
-   slot is zeroed. */
-#define INV_REGISTER_BYTES 208
-#define INV_STACK_BASE 224
-#define INV_RETURN_POINTER 64
-#define INV_RETURN_REGISTERS 80 /* x0, x1 then q0-q3 */
+#pragma GCC visibility push(hidden)
+/* NSInvocationTrampoline.c */
+extern void NSInvocationInvokeFrame(void *frame, IMP imp, size_t stackBytes, void *result,
+                                    unsigned long x87);
+NSInvocation *_NSInvocationCreateForwarded(NSMethodSignature *signature, const void *registers,
+                                           const void *stack);
+void _NSInvocationReturnForwarded(NSInvocation *invocation, void *registers, void *result);
+#pragma GCC visibility pop
 
 enum inv_owned_kind {
     INV_OWNED_OBJECT = 0,
@@ -36,13 +42,6 @@ struct inv_owned {
     unsigned char kind;
 };
 
-static bool is_block_object(id object)
-{
-    const char *const name = object_getClassName(object);
-
-    return name != NULL && strstr(name, "Block") != NULL;
-}
-
 static void raise_bounds(const char *direction, NSInteger index, NSInteger upper)
 {
     _NSRaise(NSInvalidArgumentException, @"-[NSInvocation %s]: index (%ld) out of bounds [-1, %ld]",
@@ -54,27 +53,94 @@ static void raise_null(const char *direction)
     _NSRaise(NSInvalidArgumentException, @"-[NSInvocation %s]: NULL address argument", direction);
 }
 
+static void *allocate(size_t size)
+{
+    void *const memory = calloc(1, size > 0 ? size : 1);
+
+    if (memory == NULL)
+        _NSRaise(NSMallocException, @"*** NSInvocation: out of memory for %lu bytes",
+                 (unsigned long)size);
+    return memory;
+}
+
+/* An integer narrower than a register is passed widened, by its own sign: the method may read
+   all of the register (both standards leave the widening to the caller on macOS). */
+static bool widened(const struct ns_sig_arg *info, const void *source, uint64_t *word)
+{
+    if (info->place.size < 8 || info->size >= 8)
+        return false;
+    switch (info->code) {
+    case 'c':
+        *word = (uint64_t)(int64_t) * (const signed char *)source;
+        return true;
+    case 's':
+        *word = (uint64_t)(int64_t) * (const short *)source;
+        return true;
+    case 'i':
+    case 'l':
+        *word = (uint64_t)(int64_t) * (const int *)source;
+        return true;
+    case 'C':
+    case 'B':
+        *word = *(const unsigned char *)source;
+        return true;
+    case 'S':
+        *word = *(const unsigned short *)source;
+        return true;
+    case 'I':
+    case 'L':
+        *word = *(const unsigned int *)source;
+        return true;
+    default:
+        return false;
+    }
+}
+
+/* Copies a value to or from its pieces in `block`, the frame or the result registers. A piece in
+   a vector register is written with the rest of the register cleared. */
+static void write_pieces(unsigned char *block, const struct frame_place *place, const void *source)
+{
+    for (unsigned i = 0; i < place->piece_count; i++) {
+        const struct frame_piece *const piece = &place->pieces[i];
+
+        if (place->slot == FRAME_SLOT_VECTOR && piece->size < 16 && (piece->offset & 15) == 0)
+            memset(block + piece->offset, 0, 16);
+        memcpy(block + piece->offset, (const unsigned char *)source + piece->value_offset,
+               piece->size);
+    }
+}
+
+static void read_pieces(const unsigned char *block, const struct frame_place *place,
+                        void *destination)
+{
+    for (unsigned i = 0; i < place->piece_count; i++) {
+        const struct frame_piece *const piece = &place->pieces[i];
+
+        memcpy((unsigned char *)destination + piece->value_offset, block + piece->offset,
+               piece->size);
+    }
+}
+
 @interface NSInvocation () {
+  @package
     NSMethodSignature *_signature;
+    const struct frame_rules *_rules;
+    /* The frame, and after it the result registers. */
     unsigned char *_frame;
-    unsigned char *_retregs;
-    unsigned char *_retdata;
-    size_t _frameLength;
-    size_t _retLength;
+    unsigned char *_result;
+    /* The result, if the method writes it to memory. */
+    unsigned char *_resultMemory;
+    /* For each argument passed as the address of a copy, the copy. */
+    void **_copies;
+    size_t _stackBytes;
+    NSInteger _count;
     BOOL _retained;
     BOOL _invoked;
-    void **_indirect;
     struct inv_owned *_owned;
     size_t _ownedCount;
     size_t _ownedCapacity;
 }
-- (instancetype)_initWithMethodSignature:(NSMethodSignature *)signature frame:(const void *)frame;
-- (const struct ns_sig_arg *)_argumentInfo:(NSInteger)index;
-- (void)_noteOwned:(void *)pointer kind:(unsigned char)kind;
-- (void)_retainCurrentArguments;
-- (void)_copyReturnValueInto:(void *)destination;
-- (void)_copyReturnRegistersInto:(void *)frame;
-- (void)_copyReturnValueInto:(unsigned char **)data length:(size_t *)length;
+- (instancetype)_initWithMethodSignature:(NSMethodSignature *)signature;
 @end
 
 @implementation NSInvocation
@@ -84,14 +150,16 @@ static void raise_null(const char *direction)
     return [self _invocationWithMethodSignature:signature frame:NULL];
 }
 
+/* The name macOS raises with; `frame` is not read. */
 + (NSInvocation *)_invocationWithMethodSignature:(NSMethodSignature *)signature
                                            frame:(const void *)frame
 {
+    (void)frame;
     if (signature == nil)
         _NSRaise(NSInvalidArgumentException,
                  @"+[NSInvocation _invocationWithMethodSignature:frame:]: method signature "
                  @"argument cannot be nil");
-    return [[[self alloc] _initWithMethodSignature:signature frame:frame] autorelease];
+    return [[[self alloc] _initWithMethodSignature:signature] autorelease];
 }
 
 - (instancetype)init
@@ -100,44 +168,37 @@ static void raise_null(const char *direction)
     return nil;
 }
 
-- (instancetype)_initWithMethodSignature:(NSMethodSignature *)signature frame:(const void *)frame
+- (instancetype)_initWithMethodSignature:(NSMethodSignature *)signature
 {
-    NSInteger const count = (NSInteger)[signature numberOfArguments];
-    const struct ns_sig_arg *ret;
-    size_t alloc;
+    const struct ns_sig_arg *result;
+    size_t length;
 
     self = [super init];
     if (self == nil)
         return nil;
     _signature = [signature retain];
-    _frameLength = [signature frameLength];
-    alloc = (_frameLength > INV_STACK_BASE ? _frameLength : INV_STACK_BASE) + INV_RETURN_REGISTERS;
-    _frame = calloc(1, alloc);
-    if (_frame == NULL)
-        abort();
-    _retregs = _frame + alloc - INV_RETURN_REGISTERS;
-    _retLength = [signature methodReturnLength];
-    ret = _NSMethodSignatureReturnInfo(signature);
-    if (ret->place.indirect && _retLength < ret->size)
-        _retLength = ret->size;
-    if (count > 0) {
-        _indirect = calloc((size_t)count, sizeof(*_indirect));
-        if (_indirect == NULL)
-            abort();
-    }
-    for (NSInteger i = 0; i < count; i++) {
+    _rules = frame_rules_native();
+    _count = (NSInteger)[signature numberOfArguments];
+    length = [signature frameLength];
+    if (length < _rules->stack_base)
+        length = _rules->stack_base;
+    /* The trampoline copies the stack in words of 16 bytes. */
+    _stackBytes = (length - _rules->stack_base + 15) & ~(size_t)15;
+    _frame = allocate(_rules->stack_base + _stackBytes + FRAME_RESULT_BYTES);
+    _result = _frame + _rules->stack_base + _stackBytes;
+    result = _NSMethodSignatureReturnInfo(signature);
+    if (result->place.indirect)
+        _resultMemory = allocate(result->size);
+    if (_count > 0)
+        _copies = allocate((size_t)_count * sizeof(*_copies));
+    for (NSInteger i = 0; i < _count; i++) {
         const struct ns_sig_arg *const info =
             _NSMethodSignatureArgumentInfo(signature, (unsigned long)i);
         if (info->place.indirect) {
-            void *const buffer = calloc(1, info->size);
-            if (buffer == NULL)
-                abort();
-            _indirect[i] = buffer;
-            *(void **)(_frame + info->place.offset) = buffer;
+            _copies[i] = allocate(info->size);
+            memcpy(_frame + info->place.offset, &_copies[i], sizeof(void *));
         }
     }
-    if (frame != NULL && _frameLength > 0)
-        memcpy(_frame, frame, _frameLength);
     return self;
 }
 
@@ -145,8 +206,6 @@ static void raise_null(const char *direction)
 {
     for (size_t i = 0; i < _ownedCount; i++) {
         void *const pointer = _owned[i].pointer;
-        if (pointer == NULL)
-            continue;
         if (_owned[i].kind == INV_OWNED_OBJECT)
             [(id)pointer release];
         else if (_owned[i].kind == INV_OWNED_BLOCK)
@@ -155,8 +214,10 @@ static void raise_null(const char *direction)
             free(pointer);
     }
     free(_owned);
-    free(_indirect);
-    free(_retdata);
+    for (NSInteger i = 0; _copies != NULL && i < _count; i++)
+        free(_copies[i]);
+    free(_copies);
+    free(_resultMemory);
     free(_frame);
     [_signature release];
     [super dealloc];
@@ -178,7 +239,7 @@ static void raise_null(const char *direction)
         size_t const capacity = _ownedCapacity == 0 ? 8 : _ownedCapacity * 2;
         struct inv_owned *const grown = realloc(_owned, capacity * sizeof(*grown));
         if (grown == NULL)
-            abort();
+            _NSRaise(NSMallocException, @"*** NSInvocation: out of memory");
         _owned = grown;
         _ownedCapacity = capacity;
     }
@@ -187,177 +248,137 @@ static void raise_null(const char *direction)
     _ownedCount++;
 }
 
-- (const struct ns_sig_arg *)_argumentInfo:(NSInteger)index
+- (void)_readArgument:(const struct ns_sig_arg *)info into:(void *)destination
 {
-    if (index < 0)
-        return _NSMethodSignatureReturnInfo(_signature);
-    return _NSMethodSignatureArgumentInfo(_signature, (unsigned long)index);
+    if (info->place.indirect) {
+        void *copy;
+        memcpy(&copy, _frame + info->place.offset, sizeof(copy));
+        memcpy(destination, copy, info->size);
+    }
+    else if (info->place.slot == FRAME_SLOT_STACK)
+        memcpy(destination, _frame + info->place.offset, info->size);
+    else
+        read_pieces(_frame, &info->place, destination);
 }
 
-- (void)_retainCurrentArguments
+- (void)_writeArgument:(const struct ns_sig_arg *)info from:(const void *)source
 {
-    NSInteger const count = (NSInteger)[_signature numberOfArguments];
+    uint64_t word;
 
-    for (NSInteger i = 0; i < count; i++) {
-        const struct ns_sig_arg *const info =
-            _NSMethodSignatureArgumentInfo(_signature, (unsigned long)i);
-        unsigned char *const slot = _frame + info->place.offset;
-        if (info->object) {
-            id const object = *(id *)slot;
-            if (object == nil)
-                continue;
-            if (info->block) {
-                void *const copy = _Block_copy(object);
-                [self _noteOwned:copy kind:INV_OWNED_BLOCK];
-                *(void **)slot = copy;
-            }
-            else {
-                [object retain];
-                [self _noteOwned:object kind:INV_OWNED_OBJECT];
-            }
-        }
-        else if (info->cstring) {
-            const char *const string = *(const char **)slot;
-            if (string == NULL)
-                continue;
-            char *const copy = strdup(string);
-            [self _noteOwned:copy kind:INV_OWNED_CSTRING];
-            *(char **)slot = copy;
-        }
+    if (info->place.indirect) {
+        void *copy;
+        memcpy(&copy, _frame + info->place.offset, sizeof(copy));
+        memcpy(copy, source, info->size);
+    }
+    else if (widened(info, source, &word))
+        memcpy(_frame + info->place.offset, &word, sizeof(word));
+    else if (info->place.slot == FRAME_SLOT_STACK)
+        memcpy(_frame + info->place.offset, source, info->size);
+    else
+        write_pieces(_frame, &info->place, source);
+}
+
+- (void)_readResult:(const struct ns_sig_arg *)info into:(void *)destination
+{
+    if (info->place.indirect)
+        memcpy(destination, _resultMemory, info->size);
+    else
+        read_pieces(_result, &info->place, destination);
+}
+
+- (void)_writeResult:(const struct ns_sig_arg *)info from:(const void *)source
+{
+    uint64_t word;
+
+    if (info->place.indirect)
+        memcpy(_resultMemory, source, info->size);
+    else if (widened(info, source, &word))
+        memcpy(_result, &word, sizeof(word));
+    else
+        write_pieces(_result, &info->place, source);
+}
+
+/* Takes a reference of its own to what the argument names, and gives what to store. */
+- (void *)_own:(void *)pointer for:(const struct ns_sig_arg *)info
+{
+    if (pointer == NULL)
+        return NULL;
+    if (info->block) {
+        void *const copy = _Block_copy(pointer);
+        [self _noteOwned:copy kind:INV_OWNED_BLOCK];
+        return copy;
+    }
+    if (info->object) {
+        [(id)pointer retain];
+        [self _noteOwned:pointer kind:INV_OWNED_OBJECT];
+        return pointer;
+    }
+    {
+        char *const copy = strdup(pointer);
+        if (copy == NULL)
+            _NSRaise(NSMallocException, @"*** NSInvocation: out of memory");
+        [self _noteOwned:copy kind:INV_OWNED_CSTRING];
+        return copy;
     }
 }
 
 - (void)retainArguments
 {
-    const struct ns_sig_arg *ret;
+    const struct ns_sig_arg *result;
 
     if (_retained)
         return;
     _retained = YES;
-    [self _retainCurrentArguments];
-    ret = _NSMethodSignatureReturnInfo(_signature);
-    if (_invoked && ret->object) {
-        id const result = *(id *)_retregs;
-        if (result != nil) {
-            [result retain];
-            [self _noteOwned:result kind:INV_OWNED_OBJECT];
+    for (NSInteger i = 0; i < _count; i++) {
+        const struct ns_sig_arg *const info =
+            _NSMethodSignatureArgumentInfo(_signature, (unsigned long)i);
+        void *pointer, *kept;
+
+        if (!info->object && !info->cstring)
+            continue;
+        [self _readArgument:info into:&pointer];
+        kept = [self _own:pointer for:info];
+        if (kept != pointer)
+            [self _writeArgument:info from:&kept];
+    }
+    result = _NSMethodSignatureReturnInfo(_signature);
+    if (_invoked && result->object) {
+        id object;
+        [self _readResult:result into:&object];
+        if (object != nil) {
+            [object retain];
+            [self _noteOwned:object kind:INV_OWNED_OBJECT];
         }
     }
 }
 
 - (id)target
 {
-    return *(id *)_frame;
+    id target = nil;
+
+    if (_count > 0)
+        [self _readArgument:_NSMethodSignatureArgumentInfo(_signature, 0) into:&target];
+    return target;
 }
 
 - (void)setTarget:(id)target
 {
-    [self setArgument:&target atIndex:0];
+    if (_count > 0)
+        [self setArgument:&target atIndex:0];
 }
 
 - (SEL)selector
 {
-    return *(SEL *)(_frame + 8);
+    SEL selector = NULL;
+
+    if (_count > 1)
+        [self _readArgument:_NSMethodSignatureArgumentInfo(_signature, 1) into:&selector];
+    return selector;
 }
 
 - (void)setSelector:(SEL)selector
 {
     [self setArgument:&selector atIndex:1];
-}
-
-/* Reads/writes the value a placement describes. */
-- (void)_readValue:(const struct ns_sig_arg *)info into:(void *)destination isReturn:(BOOL)isReturn
-{
-    if (isReturn) {
-        if (info->place.indirect) {
-            if (_retdata != NULL)
-                memcpy(destination, _retdata, info->size);
-            return;
-        }
-        if (info->place.slot == NS_SIG_SLOT_FPR) {
-            unsigned char *const base = _retregs + 16 + (info->place.offset - 80);
-            if (info->hfa) {
-                for (unsigned short u = 0; u < info->units; u++)
-                    memcpy((unsigned char *)destination + (size_t)u * info->unit_size,
-                           base + (size_t)u * 16, info->unit_size);
-            }
-            else {
-                memcpy(destination, base, info->size);
-            }
-            return;
-        }
-        memcpy(destination, _retregs + info->place.offset, info->size);
-        return;
-    }
-    if (info->place.indirect) {
-        const void *const buffer = *(void **)(_frame + info->place.offset);
-        memcpy(destination, buffer, info->size);
-        return;
-    }
-    if (info->hfa && info->place.slot == NS_SIG_SLOT_FPR) {
-        for (unsigned short u = 0; u < info->units; u++)
-            memcpy((unsigned char *)destination + (size_t)u * info->unit_size,
-                   _frame + info->place.offset + (size_t)u * 16, info->unit_size);
-        return;
-    }
-    memcpy(destination, _frame + info->place.offset, info->size);
-}
-
-- (void)_writeValue:(const struct ns_sig_arg *)info
-               from:(const void *)source
-           isReturn:(BOOL)isReturn
-{
-    if (isReturn) {
-        if (info->place.indirect) {
-            if (_retdata == NULL) {
-                _retdata = calloc(1, info->size);
-                if (_retdata == NULL)
-                    abort();
-            }
-            memcpy(_retdata, source, info->size);
-            return;
-        }
-        if (info->place.slot == NS_SIG_SLOT_FPR) {
-            unsigned char *const base = _retregs + 16 + (info->place.offset - 80);
-            if (info->hfa) {
-                for (unsigned short u = 0; u < info->units; u++) {
-                    memset(base + (size_t)u * 16, 0, 16);
-                    memcpy(base + (size_t)u * 16,
-                           (const unsigned char *)source + (size_t)u * info->unit_size,
-                           info->unit_size);
-                }
-            }
-            else {
-                memset(base, 0, 16);
-                memcpy(base, source, info->size);
-            }
-            return;
-        }
-        memset(_retregs + info->place.offset, 0, 16);
-        memcpy(_retregs + info->place.offset, source, info->size);
-        return;
-    }
-    if (info->place.indirect) {
-        void *const buffer = *(void **)(_frame + info->place.offset);
-        memcpy(buffer, source, info->size);
-        return;
-    }
-    if (info->hfa && info->place.slot == NS_SIG_SLOT_FPR) {
-        for (unsigned short u = 0; u < info->units; u++) {
-            unsigned char *const slot = _frame + info->place.offset + (size_t)u * 16;
-            memset(slot, 0, 16);
-            memcpy(slot, (const unsigned char *)source + (size_t)u * info->unit_size,
-                   info->unit_size);
-        }
-        return;
-    }
-    {
-        unsigned char *const slot = _frame + info->place.offset;
-        size_t const span =
-            (size_t)info->place.size > info->size ? (size_t)info->place.size : info->size;
-        memset(slot, 0, span);
-        memcpy(slot, source, info->size);
-    }
 }
 
 - (void)getReturnValue:(void *)retLoc
@@ -370,106 +391,78 @@ static void raise_null(const char *direction)
     [self setArgument:retLoc atIndex:-1];
 }
 
-- (void)getArgument:(void *)argumentLocation atIndex:(NSInteger)idx
+- (const struct ns_sig_arg *)_infoAtIndex:(NSInteger)idx
+                                 location:(const void *)location
+                                   method:(const char *)method
+                                     verb:(const char *)verb
 {
-    NSInteger const count = (NSInteger)[_signature numberOfArguments];
     const struct ns_sig_arg *info;
 
-    if (idx < -1 || idx >= count)
-        raise_bounds("getArgument:atIndex:", idx, count - 1);
-    if (argumentLocation == NULL)
-        raise_null("getArgument:atIndex:");
-    info = [self _argumentInfo:idx];
+    if (idx < -1 || idx >= _count)
+        raise_bounds(method, idx, _count - 1);
+    if (location == NULL)
+        raise_null(method);
+    info = idx < 0 ? _NSMethodSignatureReturnInfo(_signature)
+                   : _NSMethodSignatureArgumentInfo(_signature, (unsigned long)idx);
+    /* macOS stops the process here (measured, R66). */
     if (idx < 0 && info->code == 'v')
         __builtin_trap();
     if (info->unknown)
         _NSRaise(NSInvalidArgumentException,
-                 @"-[NSInvocation getArgument:atIndex:]: struct with unknown contents found "
-                 @"while getting argument at index %ld",
-                 (long)idx);
-    [self _readValue:info into:argumentLocation isReturn:idx < 0];
+                 @"-[NSInvocation %s]: struct with unknown contents found while %s argument at "
+                 @"index %ld",
+                 method, verb, (long)idx);
+    return info;
+}
+
+- (void)getArgument:(void *)argumentLocation atIndex:(NSInteger)idx
+{
+    const struct ns_sig_arg *const info = [self _infoAtIndex:idx
+                                                    location:argumentLocation
+                                                      method:"getArgument:atIndex:"
+                                                        verb:"getting"];
+    if (idx < 0)
+        [self _readResult:info into:argumentLocation];
+    else
+        [self _readArgument:info into:argumentLocation];
 }
 
 - (void)setArgument:(void *)argumentLocation atIndex:(NSInteger)idx
 {
-    NSInteger const count = (NSInteger)[_signature numberOfArguments];
-    const struct ns_sig_arg *info;
-
-    if (idx < -1 || idx >= count)
-        raise_bounds("setArgument:atIndex:", idx, count - 1);
-    if (argumentLocation == NULL)
-        raise_null("setArgument:atIndex:");
-    info = [self _argumentInfo:idx];
-    if (idx < 0 && info->code == 'v')
-        __builtin_trap();
-    if (info->unknown)
-        _NSRaise(NSInvalidArgumentException,
-                 @"-[NSInvocation setArgument:atIndex:]: struct with unknown contents found "
-                 @"while setting argument at index %ld",
-                 (long)idx);
-    if (idx >= 0 && _retained) {
-        if (info->object) {
-            id const object = *(id *)argumentLocation;
-            if (object != nil) {
-                if (info->block) {
-                    void *const copy = _Block_copy(object);
-                    [self _noteOwned:copy kind:INV_OWNED_BLOCK];
-                    [self _writeValue:info from:&copy isReturn:NO];
-                }
-                else {
-                    [object retain];
-                    [self _noteOwned:object kind:INV_OWNED_OBJECT];
-                    [self _writeValue:info from:&object isReturn:NO];
-                }
-            }
-            else {
-                [self _writeValue:info from:&object isReturn:NO];
-            }
-            return;
-        }
-        if (info->cstring) {
-            const char *const string = *(const char **)argumentLocation;
-            if (string != NULL) {
-                char *const copy = strdup(string);
-                [self _noteOwned:copy kind:INV_OWNED_CSTRING];
-                [self _writeValue:info from:&copy isReturn:NO];
-            }
-            else {
-                [self _writeValue:info from:&string isReturn:NO];
-            }
-            return;
-        }
+    const struct ns_sig_arg *const info = [self _infoAtIndex:idx
+                                                    location:argumentLocation
+                                                      method:"setArgument:atIndex:"
+                                                        verb:"setting"];
+    if (idx < 0) {
+        [self _writeResult:info from:argumentLocation];
+        return;
     }
-    [self _writeValue:info from:argumentLocation isReturn:idx < 0];
+    if (_retained && (info->object || info->cstring)) {
+        void *pointer;
+        memcpy(&pointer, argumentLocation, sizeof(pointer));
+        pointer = [self _own:pointer for:info];
+        [self _writeArgument:info from:&pointer];
+        return;
+    }
+    [self _writeArgument:info from:argumentLocation];
 }
 
 - (void)invokeUsingIMP:(IMP)imp
 {
-    const struct ns_sig_arg *const ret = _NSMethodSignatureReturnInfo(_signature);
-    size_t const stackBytes = _frameLength > INV_STACK_BASE ? _frameLength - INV_STACK_BASE : 0;
+    const struct ns_sig_arg *const result = _NSMethodSignatureReturnInfo(_signature);
 
-    if ([self target] == nil)
-        return;
-    if (imp == NULL) {
-        void (*const null_imp)(void) = NULL;
-        null_imp();
-        return;
-    }
-    if (ret->place.indirect) {
-        if (_retdata == NULL) {
-            _retdata = calloc(1, ret->size);
-            if (_retdata == NULL)
-                abort();
-        }
-        *(void **)(_frame + INV_RETURN_POINTER) = _retdata;
-    }
-    NSInvocationInvokeFrame(_frame, imp, stackBytes, _retregs);
+    if (result->place.indirect)
+        memcpy(_frame + _rules->result_address, &_resultMemory, sizeof(void *));
+    if (_rules->vector_count != SIZE_MAX)
+        _frame[_rules->vector_count] = (unsigned char)_NSMethodSignatureVectorCount(_signature);
+    NSInvocationInvokeFrame(_frame, imp, _stackBytes, _result, result->place.x87);
     _invoked = YES;
-    if (_retained && ret->object) {
-        id const result = *(id *)_retregs;
-        if (result != nil) {
-            [result retain];
-            [self _noteOwned:result kind:INV_OWNED_OBJECT];
+    if (_retained && result->object) {
+        id object;
+        [self _readResult:result into:&object];
+        if (object != nil) {
+            [object retain];
+            [self _noteOwned:object kind:INV_OWNED_OBJECT];
         }
     }
 }
@@ -477,23 +470,31 @@ static void raise_null(const char *direction)
 - (void)invoke
 {
     id const target = [self target];
-    SEL selector;
-    IMP imp;
+    SEL const selector = [self selector];
+    Class cls;
 
-    if (target == nil)
-        return;
-    if (is_block_object(target)) {
-        imp = *(IMP *)((unsigned char *)target + 16);
-        [self invokeUsingIMP:imp];
+    /* A message to nil does nothing, and answers zero. */
+    if (target == nil) {
+        const struct ns_sig_arg *const result = _NSMethodSignatureReturnInfo(_signature);
+        memset(_result, 0, FRAME_RESULT_BYTES);
+        if (_resultMemory != NULL)
+            memset(_resultMemory, 0, result->size);
         return;
     }
-    selector = [self selector];
     if (selector == NULL) {
         [target doesNotRecognizeSelector:selector];
         return;
     }
-    imp = class_getMethodImplementation(object_getClass(target), selector);
-    [self invokeUsingIMP:imp];
+    cls = object_getClass(target);
+#if defined(__x86_64__)
+    /* A method that nobody has leads to the forwarding handler, which has to be the one for
+       the kind of result. */
+    if (_NSMethodSignatureReturnInfo(_signature)->place.indirect) {
+        [self invokeUsingIMP:class_getMethodImplementation_stret(cls, selector)];
+        return;
+    }
+#endif
+    [self invokeUsingIMP:class_getMethodImplementation(cls, selector)];
 }
 
 - (void)invokeWithTarget:(id)target
@@ -502,199 +503,60 @@ static void raise_null(const char *direction)
     [self invoke];
 }
 
+/* macOS gives the invocation itself (measured, R66). */
 - (id)copyWithZone:(NSZone *)zone
 {
-    NSInvocation *const copy =
-        [[NSInvocation allocWithZone:zone] _initWithMethodSignature:_signature frame:NULL];
-    NSInteger const count = (NSInteger)[_signature numberOfArguments];
-
-    memcpy(copy->_frame, _frame, _frameLength);
-    for (NSInteger i = 0; i < count; i++) {
-        const struct ns_sig_arg *const info =
-            _NSMethodSignatureArgumentInfo(_signature, (unsigned long)i);
-        if (info->place.indirect) {
-            memcpy(copy->_indirect[i], _indirect[i], info->size);
-            *(void **)(copy->_frame + info->place.offset) = copy->_indirect[i];
-        }
-    }
-    memcpy(copy->_retregs, _retregs, INV_RETURN_REGISTERS);
-    if (_retdata != NULL) {
-        copy->_retdata = malloc(_retLength > 0 ? _retLength : 1);
-        if (copy->_retdata == NULL)
-            abort();
-        memcpy(copy->_retdata, _retdata, _retLength);
-    }
-    *(void **)(copy->_frame + INV_RETURN_POINTER) = NULL;
-    if (_retained) {
-        copy->_retained = YES;
-        [copy _retainCurrentArguments];
-    }
-    return copy;
-}
-
-- (void)_appendValue:(const struct ns_sig_arg *)info
-                  to:(NSMutableString *)text
-                from:(const unsigned char *)bytes
-{
-    char buffer[128];
-
-    switch (info->code) {
-    case 'v':
-        [text appendString:@"{v} void"];
-        break;
-    case '@':
-        snprintf(buffer, sizeof(buffer), "{@} %p", *(void *const *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case ':': {
-        SEL const selector = *(const SEL *)bytes;
-        [text appendFormat:@"{:} %s", selector == NULL ? "(null)" : sel_getName(selector)];
-        break;
-    }
-    case 'c':
-    case 's':
-    case 'i':
-    case 'l':
-    case 'q':
-        snprintf(buffer, sizeof(buffer), "{%c} %lld", info->code,
-                 info->size == 1   ? (long long)*(const signed char *)bytes
-                 : info->size == 2 ? (long long)*(const short *)bytes
-                 : info->size == 4 ? (long long)*(const int *)bytes
-                                   : (long long)*(const long long *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case 'C':
-    case 'S':
-    case 'I':
-    case 'L':
-    case 'Q':
-        snprintf(buffer, sizeof(buffer), "{%c} %llu", info->code,
-                 info->size == 1   ? (unsigned long long)*(const unsigned char *)bytes
-                 : info->size == 2 ? (unsigned long long)*(const unsigned short *)bytes
-                 : info->size == 4 ? (unsigned long long)*(const unsigned int *)bytes
-                                   : (unsigned long long)*(const unsigned long long *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case 'B':
-        [text appendFormat:@"{B} %s", *(const unsigned char *)bytes != 0 ? "YES" : "NO"];
-        break;
-    case 'f':
-        snprintf(buffer, sizeof(buffer), "{f} %g", (double)*(const float *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case 'd':
-        snprintf(buffer, sizeof(buffer), "{d} %g", *(const double *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case '*':
-        snprintf(buffer, sizeof(buffer), "{*} \"%s\"", *(char *const *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    case '^':
-        snprintf(buffer, sizeof(buffer), "{^} %p", *(void *const *)bytes);
-        [text appendFormat:@"%s", buffer];
-        break;
-    default:
-        snprintf(buffer, sizeof(buffer), "{%c} <%lu bytes>", info->code, (unsigned long)info->size);
-        [text appendFormat:@"%s", buffer];
-        break;
-    }
-}
-
-- (void)_appendReturnTo:(NSMutableString *)text
-{
-    unsigned char bytes[64];
-
-    [text appendString:@"return value: "];
-    if (_retLength <= sizeof(bytes)) {
-        const struct ns_sig_arg *const info = _NSMethodSignatureReturnInfo(_signature);
-        memset(bytes, 0, sizeof(bytes));
-        [self _readValue:info into:bytes isReturn:YES];
-        [self _appendValue:info to:text from:bytes];
-    }
-    else {
-        [text appendFormat:@"{%c} <%lu bytes>", _NSMethodSignatureReturnInfo(_signature)->code,
-                           (unsigned long)_retLength];
-    }
-    [text appendString:@"\n"];
-}
-
-- (NSString *)debugDescription
-{
-    NSMutableString *const text = [NSMutableString string];
-    NSInteger const count = (NSInteger)[_signature numberOfArguments];
-    unsigned char bytes[64];
-
-    [text appendFormat:@"<NSInvocation: %p>\n", (void *)self];
-    [self _appendReturnTo:text];
-    for (NSInteger i = 0; i < count; i++) {
-        const struct ns_sig_arg *const info =
-            _NSMethodSignatureArgumentInfo(_signature, (unsigned long)i);
-        if (i == 0)
-            [text appendString:@"target: "];
-        else if (i == 1)
-            [text appendString:@"selector: "];
-        else
-            [text appendFormat:@"argument %ld: ", (long)i];
-        if (info->size <= sizeof(bytes)) {
-            memset(bytes, 0, sizeof(bytes));
-            [self _readValue:info into:bytes isReturn:NO];
-            [self _appendValue:info to:text from:bytes];
-        }
-        else {
-            [text appendFormat:@"{%c} <%lu bytes>", info->code, (unsigned long)info->size];
-        }
-        [text appendString:@"\n"];
-    }
-    return text;
-}
-
-- (void)_copyReturnRegistersInto:(void *)frame
-{
-    memcpy(frame, _retregs, 16);
-    memcpy((unsigned char *)frame + 80, _retregs + 16, 64);
-}
-
-- (void)_copyReturnValueInto:(unsigned char **)data length:(size_t *)length
-{
-    if (_retdata != NULL) {
-        *data = _retdata;
-        *length = _retLength;
-    }
+    (void)zone;
+    return [self retain];
 }
 
 @end
 
-/* Creates an invocation from the register and stack frame a forwarding handler captured. */
-__attribute__((visibility("hidden"))) NSInvocation *
-_NSInvocationCreateFromFrame(NSMethodSignature *signature, const void *frame)
+/* The invocation of a message that nothing implements, from the registers the forwarding
+   handler saved and the arguments on its caller's stack. The invocation may be kept, so what the
+   caller passed by address is copied. */
+NSInvocation *_NSInvocationCreateForwarded(NSMethodSignature *signature, const void *registers,
+                                           const void *stack)
 {
-    return [[[NSInvocation alloc] _initWithMethodSignature:signature frame:frame] autorelease];
+    NSInvocation *const invocation = [[NSInvocation alloc] _initWithMethodSignature:signature];
+    size_t const length = [signature frameLength];
+
+    memcpy(invocation->_frame, registers, invocation->_rules->register_bytes);
+    if (length > invocation->_rules->stack_base)
+        memcpy(invocation->_frame + invocation->_rules->stack_base, stack,
+               length - invocation->_rules->stack_base);
+    for (NSInteger i = 0; i < invocation->_count; i++) {
+        const struct ns_sig_arg *const info =
+            _NSMethodSignatureArgumentInfo(signature, (unsigned long)i);
+        if (info->place.indirect) {
+            void *theirs;
+            memcpy(&theirs, invocation->_frame + info->place.offset, sizeof(theirs));
+            memcpy(invocation->_copies[i], theirs, info->size);
+            memcpy(invocation->_frame + info->place.offset, &invocation->_copies[i],
+                   sizeof(void *));
+        }
+    }
+    return [invocation autorelease];
 }
 
-/* Copies the return value of a forwarded invocation into the caller's frame registers (x0,
-   x1 at 0, q0-q3 at 80) or, for an indirect return, into the buffer x8 points at in the
-   caller's captured frame (at 64). */
-__attribute__((visibility("hidden"))) void
-_NSInvocationCopyReturnIntoCallerFrame(NSInvocation *invocation, void *callerFrame)
+/* Gives the result of a forwarded invocation to the handler: the result registers after its
+   frame, or the memory its caller named in `registers`. */
+void _NSInvocationReturnForwarded(NSInvocation *invocation, void *registers, void *result)
 {
-    NSMethodSignature *const signature = [invocation methodSignature];
-    const struct ns_sig_arg *const ret = _NSMethodSignatureReturnInfo(signature);
-    unsigned char *const frame = callerFrame;
+    const struct ns_sig_arg *const info = _NSMethodSignatureReturnInfo(invocation->_signature);
+    const struct frame_rules *const rules = invocation->_rules;
 
-    if (ret->place.indirect) {
-        void *const buffer = *(void **)(frame + INV_RETURN_POINTER);
-        if (buffer != NULL) {
-            unsigned char *data = NULL;
-            size_t length = 0;
-
-            [invocation _copyReturnValueInto:&data length:&length];
-            if (data != NULL)
-                memcpy(buffer, data, length);
-        }
-        return;
+    memcpy(result, invocation->_result, FRAME_RESULT_BYTES);
+    if (info->place.indirect) {
+        void *theirs;
+        memcpy(&theirs, (const unsigned char *)registers + rules->result_address, sizeof(theirs));
+        if (theirs != NULL)
+            memcpy(theirs, invocation->_resultMemory, info->size);
+        /* Where the address goes as an argument, the function gives it back. */
+        if (rules->result_address < rules->register_bytes && rules == &frame_rules_x86_64)
+            memcpy(result, &theirs, sizeof(theirs));
     }
-    memset(frame, 0, 16);
-    memset(frame + 80, 0, 64);
-    [invocation _copyReturnRegistersInto:frame];
+#if defined(__x86_64__)
+    ((unsigned char *)registers)[56] = info->place.x87;
+#endif
 }

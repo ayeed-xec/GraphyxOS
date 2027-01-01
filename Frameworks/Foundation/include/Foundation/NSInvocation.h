@@ -12,7 +12,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 /* A message in a frame of its own: target, selector, arguments and return value can be read
    and written one by one and sent to any target with -invoke. */
-@interface NSInvocation : NSObject <NSCopying>
+@interface NSInvocation : NSObject
 + (NSInvocation *)invocationWithMethodSignature:(NSMethodSignature *)signature;
 @property(readonly, retain) NSMethodSignature *methodSignature;
 - (void)retainArguments;
