@@ -184,6 +184,10 @@ events wait in that client's queue until it takes them.
 
 - Input is delivered when it comes, not at the refresh (claim 42), with the device's time.
 - Several keyboards act as one, and so do several mice (ADR-663).
+- `ws_port_input.h` opens each event service of IOHIDFamily and shares a queue with it. `ws_hid_merge.h`
+  gives the oldest event of all queues first, keeps an input that the server had no memory for, and
+  asks the kernel for the state of the keys after a queue may have been full (ADR-664). A device that
+  is pulled out lets go of what it holds.
 - The first press captures the pointer for its window until all buttons are up. That window
   comes from the hit test, not from hover, so a hung client whose ENTERED could not be queued
   is still activated and gets the press, its drag and its release.

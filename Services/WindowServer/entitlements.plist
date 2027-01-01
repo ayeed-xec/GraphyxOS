@@ -2,10 +2,13 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 The GRAPHYX Authors -->
 <!-- Entitlements of the window server: the swap connection of a framebuffer
-     (kIOFBSwapEntitlement, ADR-616). forge signs them into the signature. -->
+     (kIOFBSwapEntitlement, ADR-616), and the events of keyboards and mice
+     (kIOHIDSystemUserAccessServiceEntitlement). forge signs them into the signature. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>com.apple.hid.system.user-access-service</key>
+	<true/>
 	<key>org.graphyx.iographics.swap</key>
 	<true/>
 </dict>

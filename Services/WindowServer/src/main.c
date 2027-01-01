@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // The window server (Docs/design/WINDOWSERVER.md): SkyLight's server half with the machine's
-// displays. launchd holds the port of the service, so what programs send while there is no server
-// waits for the next one. All that survives of a server is its epoch file.
+// displays, keyboards and mice. launchd holds the port of the service, so what programs send while
+// there is no server waits for the next one. All that survives of a server is its epoch file.
 //
 //   WindowServer [directory of the epoch file]
 
@@ -15,6 +15,7 @@
 #include "epoch.h"
 #include "seal.h"
 #include "ws_port_displays.h"
+#include "ws_port_input.h"
 #include "ws_scene.h"
 
 #define SERVICE "org.graphyx.windowserver"
@@ -60,6 +61,18 @@ static void displays_say(const struct ws_port_displays *displays)
             epoch.number, on, swapped);
 }
 
+static void input_say(const struct ws_port_input *input)
+{
+    static struct ws_port_input_counts said;
+    const struct ws_port_input_counts now = ws_port_input_count(input);
+    if (now.devices != said.devices)
+        fprintf(stderr, "WindowServer: input devices: %zu\n", now.devices);
+    if (now.losses != said.losses || now.malformed != said.malformed)
+        fprintf(stderr, "WindowServer: input queues that were too full: %llu, malformed: %llu\n",
+                now.losses, now.malformed);
+    said = now;
+}
+
 int main(int count, char **arguments)
 {
     const char *directory = count > 1 ? arguments[1] : DIRECTORY;
@@ -82,14 +95,18 @@ int main(int count, char **arguments)
     };
     const struct ws_port_server_host host = ws_port_displays_host(displays);
     struct ws_port_server *server = ws_port_server_create(&config, &host);
-    if (server == NULL || !ws_port_displays_start(displays, server))
+    struct ws_port_input *input = ws_port_input_create(displays);
+    if (server == NULL || input == NULL || !ws_port_displays_start(displays, server) ||
+        !ws_port_input_start(input, server))
         give_up("no memory");
     // A server with too few numbers for new windows makes room for one that has them all.
     const struct ws_server *logic = ws_port_server_logic(server);
     while (ws_server_numbers_left(logic) >= WS_SERVER_CREATED_WINDOWS_MAX) {
         displays_say(displays);
+        input_say(input);
         ws_port_server_turn(server, true);
         ws_port_displays_settle(displays);
+        ws_port_input_settle(input);
     }
     fprintf(stderr, "WindowServer: no more numbers for windows in epoch %u\n", epoch.number);
     return EXIT_SUCCESS;

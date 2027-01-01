@@ -612,11 +612,12 @@ build_userland() {
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types (Tests/boot/smoke-input.sh,
 # ADR-624); and one with the window server as launchd's job
-# (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
+# (Tests/boot/smoke-windowserver-display.sh) and one that types into a window of it
+# (Tests/boot/smoke-windowserver-input.sh, ADR-664). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input; do
+    for name in display iosurface windowserver windowserver-service windowserver-input input; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
