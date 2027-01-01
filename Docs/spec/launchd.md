@@ -717,6 +717,11 @@ Who may bootstrap into a domain may run any program there anyway, so it adds not
 launchd to know the file. The checks of owner and mode that keep a user from handing a job
 to root are `launchctl`'s, as it acts for root.
 
+When root names a path for a domain of a user (`user/<uid>` or `gui/<uid>`), `launchctl` opens
+the directory and each file with that user's rights, as it does for the standard directories of
+the user. With root's rights, a name that the user put into a directory of theirs could show
+them a file that only root may read.
+
 `bootstrap user/<uid>` or `bootstrap gui/<uid>` without a path makes the domain. Then
 `launchctl` sends what is in `/System/Library/LaunchAgents`, `/Library/LaunchAgents` and
 `Library/LaunchAgents` in the account's home, one job at a time; launchd takes those that fit
