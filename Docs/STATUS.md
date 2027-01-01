@@ -1355,6 +1355,11 @@ listed, with a bound each, or wait for a later phase. Clips (R309) and strokes n
 an opaque full rectangle 0.14 ms, a half transparent one 0.20 ms, 2000 circles of radius 4 in
 4.0 ms, 2000 lines of width 1 in 7.1 ms and of width 5 in 24 ms. macOS's times are of an M3 Pro
 (R318), another processor, so the two are not compared.
+Known limit: 1000 nearly level lines in one shape over a million pixels take 5.3 s. Every pixel is
+passed by more than 32 lines and is sampled, and no row has the 2048 edges that make it crowded, so
+each line is looked at again in each pixel that it passes. Sampling a whole row at a time, with each
+line followed along the row once for each of the 16 heights, would end that; it is not part of
+phase 1.
 CoreText is designed and not coded
 (`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
 the font registry and the fonts we ship are set out there with their phases; its ten Mac probes

@@ -203,7 +203,12 @@ inside under the fill rule, in 256ths, rounded down, and 255 for a full pixel.
    twice to prove it.
 4. **Limits.** A cell with more than 32 edges, and every conflict in a row that more than 2048
    edges of the shape pass, is sampled at 16 by 32 points. Edges right of the clip are counted
-   for their rows, so that too depends on the shape and the row alone, and never on the clip.
+   for their rows, so that too depends on the shape and the row alone, and never on the clip. The limit of a
+   cell is where resolving it, which grows with the square of its edges, costs about what
+   sampling does: with 48 or 64 in place of 32 the dashed curves of the benchmark take 5 to 10 ms
+   more, for 3 of 255 in a few hundred pixels. The limit of a row is for shapes that no cell limit
+   holds, many edges in each of many pixels; the scenes of the benchmark have at most 1447 edges in
+   a row, so no ordinary drawing comes near it.
 5. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
    skipped; touched cells become a mask span with a byte a pixel. The compositor gets
    `(y, x, length, coverage or mask)`.
