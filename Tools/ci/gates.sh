@@ -134,6 +134,9 @@ step "boot loader: only a well-formed ACPI MCFG names the PCI window"
 Tests/boot/acpi-mcfg.sh
 Tests/boot/pci-host.sh
 
+step "boot loader: the arm64 board's NVRAM store is chosen as the kernel chooses it"
+Tests/boot/nvram-store.sh
+
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
 
@@ -505,8 +508,30 @@ build_display() {
     cp "$root/root.img" "$boot_out/display.img"
 }
 
-# tcsign refuses a list that names one cdhash twice, and the userland, launchd
-# and display images share dyld and the system libraries, so each hash both carry
+# The root of Tests/boot/smoke-nvram.sh: a program that stores variables (ADR-775).
+build_nvram() {
+    local report root hash _
+    report=$("$FORGE" image -t "$arch-graphyx" nvram 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    root=${report##* Mach-O files, }
+    root=${root%/root.img}
+    [ -f "$root/root.img" ] || {
+        echo "error: forge image wrote no nvram image for $arch" >&2
+        exit 1
+    }
+    nvram_cdhashes=()
+    while read -r hash _; do
+        nvram_cdhashes+=("$hash")
+    done <"$root/cdhashes"
+    cp "$root/root.img" "$boot_out/nvram.img"
+}
+
+# tcsign refuses a list that names one cdhash twice, and the userland, launchd,
+# display and nvram images share dyld and the system libraries, so each hash both carry
 # is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
 trustcache_args() {
     local hash
@@ -652,9 +677,11 @@ FACTS
         sign_disk
         build_userland
         build_display
+        build_nvram
         build_objc_suite
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}" \
+            "${nvram_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -775,9 +802,11 @@ FACTS
         sign_disk
         build_userland
         build_display
+        build_nvram
         build_objc_suite
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${display_cdhashes[@]}" \
+            "${nvram_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
