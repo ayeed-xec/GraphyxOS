@@ -218,8 +218,9 @@ The loader accepts a manifest when
 The static trust cache is in the manifest by digest, so an old cache can only come
 with its old manifest, and the epoch refuses that. This needs no change to the cache.
 
-The epoch has one source: a file in the tree with one number, read by the loader's
-build (the floor), by `mkmanifest`, by the trust cache signer and by the Image4 build.
+The epoch has one source: `Boot/include/boot_epoch.h`, a header with one number
+(`BOOT_EPOCH`), read by the loader's build (the floor), by `mkmanifest`, by the trust
+cache signer and by the Image4 build.
 
 For every cache, static or loaded later, the contract with the code signing work
 (`wp/codesign-enforcement`, which owns `Kernel/Extensions/Image4`) is:
@@ -343,7 +344,7 @@ Boot time is measured at stage 2 (cost of verifying) and stage 5 (cost of rebasi
 | CRYP-2 | section 6 |
 | BOOT-4 | section 5, operator text |
 | BOOT-5 | section 14, stage 2 |
-| BOOT-8 | section 14, stage 6 |
+| BOOT-8 | section 14, stages 2 and 6 |
 | BOOT-9 | section 14, stage 2 |
 | BOOT-10 | section 14, stage 5 |
 | PATCH-1 | ADR-819, separate from the chain |
@@ -362,6 +363,7 @@ These are not part of the chain, but the stages touch the same code.
 - **Collection tool bounds (BOOT-10), stage 5.** `Tools/kernelcache` refuses a member
   segment whose memory size exceeds its file size by more than a stated bound, and
   names the segment.
-- **riscv64 image (BOOT-8), stage 6.** The build fails when a riscv64 loader object
-  needs an absolute relocation, as it already does for x86_64, and `elf2pe` sets the
-  NX-compatible flag for every architecture. Nothing else is done for riscv64.
+- **riscv64 image (BOOT-8), stages 2 and 6.** The verifier's tables hold addresses, so
+  from stage 2 `elf2pe` writes a base relocation table for a riscv64 image and
+  refuses an absolute form the table cannot express. Stage 6 sets the NX-compatible
+  flag for every architecture. Nothing else is done for riscv64.
