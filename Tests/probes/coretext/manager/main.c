@@ -8,9 +8,17 @@
 // centre tells a program that the registered fonts changed; and the values of the error
 // constants.
 //
+// Every group of questions runs in a process of its own, started anew and not only forked,
+// because CoreFoundation may not be used in a forked copy. A group that a call stops ends with
+// "stopped group=... signal=... call=...", which is then the answer, and the others still
+// report.
+//
 // Every registration is for this process only (kCTFontManagerScopeProcess) and is undone
-// before the probe ends. The auto-activation setting is read and never set. The font
-// files are the test font, in a fresh directory under $TMPDIR that the probe removes.
+// before its group ends. The auto-activation setting is read and never set. The font
+// files are the test font, in a fresh directory under $TMPDIR that the first process makes
+// and removes, also when a group was stopped.
+
+#include <spawn.h>
 
 #include "../../probe.h"
 #include "../describe.h"
@@ -23,6 +31,11 @@
 
 #define PLAIN_NAME CFSTR("ProbeManager-Regular")
 #define PLAIN_FAMILY CFSTR("Probe Manager")
+
+extern char **environ;
+
+// The call a group is about to make, for the line that says where it was stopped.
+static const char *volatile asking = "none";
 
 // The files, and the URL of each.
 static struct {
@@ -61,40 +74,77 @@ static CFDataRef data_of(const void *bytes, size_t length)
     return CFDataCreate(NULL, bytes, (CFIndex)length);
 }
 
-static void make_files(struct scratch *scratch)
+static const char garbage[64] = "these bytes are not a font file of any kind";
+
+static unsigned char *plain_bytes(size_t *length)
 {
-    static const char garbage[64] = "these bytes are not a font file of any kind";
-    size_t length = 0, one_length = 0, two_length = 0, collection_length = 0;
-    unsigned char *bytes =
-        font_bytes("Probe Manager", "Regular", "ProbeManager-Regular", 400, &length);
+    return font_bytes("Probe Manager", "Regular", "ProbeManager-Regular", 400, length);
+}
+
+static unsigned char *collection_bytes(size_t *length)
+{
+    size_t one_length = 0, two_length = 0;
     unsigned char *const one =
         font_bytes("Probe Collection", "One", "ProbeCollection-One", 400, &one_length);
     unsigned char *const two =
         font_bytes("Probe Collection", "Two", "ProbeCollection-Two", 700, &two_length);
-    unsigned char *const collection =
-        ttc_wrap(one, one_length, two, two_length, &collection_length);
+    unsigned char *const collection = ttc_wrap(one, one_length, two, two_length, length);
 
     must(collection != NULL, "ttc_wrap");
-    files.plain = scratch_file(scratch, "probe-manager-plain.ttf", bytes, length);
-    plain_data = data_of(bytes, length);
-    bytes = font_bytes("Probe Manager", "Regular", "ProbeManager-Regular", 500, &length);
-    files.same_name = scratch_file(scratch, "probe-manager-same-name.ttf", bytes, length);
-    bytes = font_bytes("Probe Manager", "Never", "ProbeManager-Never", 400, &length);
-    files.never = scratch_file(scratch, "probe-manager-never.ttf", bytes, length);
-    files.collection =
-        scratch_file(scratch, "probe-manager-collection.ttc", collection, collection_length);
-    collection_data = data_of(collection, collection_length);
-    files.garbage = scratch_file(scratch, "probe-manager-garbage.ttf", garbage, sizeof(garbage));
-    garbage_data = data_of(garbage, sizeof(garbage));
-    files.missing = url_of(scratch_path(scratch, "probe-manager-missing.ttf"), false);
-    files.directory = scratch_directory(scratch, "probe-manager-directory");
-    bytes = font_bytes("Probe Listed", "Regular", "ProbeListed-Regular", 400, &length);
-    files.listed = scratch_file(scratch, "probe-manager-listed.ttf", bytes, length);
-    bytes = font_bytes("Probe Described", "Regular", "ProbeDescribed-Regular", 400, &length);
-    files.described = scratch_file(scratch, "probe-manager-described.ttf", bytes, length);
+    return collection;
 }
 
-static void constants(void)
+// make_files writes the files; the first process does it once for all groups.
+static void make_files(struct scratch *scratch)
+{
+    size_t length = 0;
+    unsigned char *bytes = plain_bytes(&length);
+
+    scratch_file(scratch, "probe-manager-plain.ttf", bytes, length);
+    bytes = font_bytes("Probe Manager", "Regular", "ProbeManager-Regular", 500, &length);
+    scratch_file(scratch, "probe-manager-same-name.ttf", bytes, length);
+    bytes = font_bytes("Probe Manager", "Never", "ProbeManager-Never", 400, &length);
+    scratch_file(scratch, "probe-manager-never.ttf", bytes, length);
+    bytes = collection_bytes(&length);
+    scratch_file(scratch, "probe-manager-collection.ttc", bytes, length);
+    scratch_file(scratch, "probe-manager-garbage.ttf", garbage, sizeof(garbage));
+    scratch_directory(scratch, "probe-manager-directory");
+    bytes = font_bytes("Probe Listed", "Regular", "ProbeListed-Regular", 400, &length);
+    scratch_file(scratch, "probe-manager-listed.ttf", bytes, length);
+    bytes = font_bytes("Probe Described", "Regular", "ProbeDescribed-Regular", 400, &length);
+    scratch_file(scratch, "probe-manager-described.ttf", bytes, length);
+}
+
+static CFURLRef file_in(const char *directory, const char *name, bool is_directory)
+{
+    char path[PATH_MAX];
+
+    must(snprintf(path, sizeof(path), "%s/%s", directory, name) < (int)sizeof(path), "path length");
+    return url_of(path, is_directory);
+}
+
+// find_files is the other half, in the process of a group.
+static void find_files(const char *directory)
+{
+    size_t length = 0;
+    unsigned char *bytes = plain_bytes(&length);
+
+    plain_data = data_of(bytes, length);
+    bytes = collection_bytes(&length);
+    collection_data = data_of(bytes, length);
+    garbage_data = data_of(garbage, sizeof(garbage));
+    files.plain = file_in(directory, "probe-manager-plain.ttf", false);
+    files.same_name = file_in(directory, "probe-manager-same-name.ttf", false);
+    files.never = file_in(directory, "probe-manager-never.ttf", false);
+    files.collection = file_in(directory, "probe-manager-collection.ttc", false);
+    files.garbage = file_in(directory, "probe-manager-garbage.ttf", false);
+    files.missing = file_in(directory, "probe-manager-missing.ttf", false);
+    files.directory = file_in(directory, "probe-manager-directory", true);
+    files.listed = file_in(directory, "probe-manager-listed.ttf", false);
+    files.described = file_in(directory, "probe-manager-described.ttf", false);
+}
+
+static void constants(int unused)
 {
 #define CONSTANT(name)                                                                             \
     {                                                                                              \
@@ -132,6 +182,7 @@ static void constants(void)
     };
 #undef CONSTANT
 
+    (void)unused;
     for (size_t i = 0; i < sizeof(values) / sizeof(values[0]); i++)
         probe_note("constant", "name=%s value=%ld", values[i].label, values[i].value);
     line_begin("constant-string");
@@ -169,6 +220,8 @@ static void outcome(const char *check, const char *name, bool ok, CFErrorRef err
 static void register_url(const char *name, CFURLRef url)
 {
     CFErrorRef error = NULL;
+
+    asking = name;
     bool const ok = CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &error);
 
     outcome("register", name, ok, error);
@@ -177,6 +230,8 @@ static void register_url(const char *name, CFURLRef url)
 static void unregister_url(const char *name, CFURLRef url)
 {
     CFErrorRef error = NULL;
+
+    asking = name;
     bool const ok = CTFontManagerUnregisterFontsForURL(url, kCTFontManagerScopeProcess, &error);
 
     outcome("unregister", name, ok, error);
@@ -244,12 +299,13 @@ static void put_tally(const char *phase, struct tally *tally)
 // the last call.
 static void listen_for(const char *phase)
 {
+    asking = "CFRunLoopRunInMode";
     CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, false);
     put_tally(phase, &local);
     put_tally(phase, &distributed);
 }
 
-static void supported(void)
+static void supported(int unused)
 {
     const struct {
         const char *label;
@@ -259,9 +315,12 @@ static void supported(void)
         {"missing", files.missing}, {"directory", files.directory},
     };
 
-    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++)
+    (void)unused;
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        asking = asked[i].label;
         probe_note("supported", "case=%s value=%s", asked[i].label,
                    CTFontManagerIsSupportedFont(asked[i].url) ? "true" : "false");
+    }
 }
 
 static void scopes(const char *when)
@@ -274,9 +333,11 @@ static void scopes(const char *when)
         {"collection", files.collection}, {"missing", files.missing},
     };
 
-    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++)
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        asking = asked[i].label;
         probe_note("scope", "when=%s case=%s value=%ld", when, asked[i].label,
                    (long)CTFontManagerGetScopeForURL(asked[i].url));
+    }
 }
 
 static void described(const char *check, const char *name, CFArrayRef descriptors)
@@ -287,38 +348,38 @@ static void described(const char *check, const char *name, CFArrayRef descriptor
     line_end();
 }
 
-// descriptions asks for the descriptors of a file and of its bytes, without registering
+// descriptions asks for the descriptors of one file and of its bytes, without registering
 // anything.
-static void descriptions(void)
+static void descriptions(int which)
 {
     const struct {
         const char *label;
         CFURLRef url;
         CFDataRef data;
     } asked[] = {
-        {"ttf", files.plain, plain_data},
-        {"ttc", files.collection, collection_data},
-        {"garbage", files.garbage, garbage_data},
+        {"ttf", files.plain, plain_data},         {"ttc", files.collection, collection_data},
+        {"garbage", files.garbage, garbage_data}, {"missing", files.missing, NULL},
+        {"directory", files.directory, NULL},
     };
 
-    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
-        described("descriptors-from-url", asked[i].label,
-                  CTFontManagerCreateFontDescriptorsFromURL(asked[i].url));
-        described("descriptors-from-data", asked[i].label,
-                  CTFontManagerCreateFontDescriptorsFromData(asked[i].data));
-        line_begin("descriptor-from-data");
-        put_word("case", asked[i].label);
-        put_descriptor(CTFontManagerCreateFontDescriptorFromData(asked[i].data));
-        line_end();
-    }
-    described("descriptors-from-url", "missing",
-              CTFontManagerCreateFontDescriptorsFromURL(files.missing));
-    described("descriptors-from-url", "directory",
-              CTFontManagerCreateFontDescriptorsFromURL(files.directory));
+    asking = "CTFontManagerCreateFontDescriptorsFromURL";
+    described("descriptors-from-url", asked[which].label,
+              CTFontManagerCreateFontDescriptorsFromURL(asked[which].url));
+    if (asked[which].data == NULL)
+        return;
+    asking = "CTFontManagerCreateFontDescriptorsFromData";
+    described("descriptors-from-data", asked[which].label,
+              CTFontManagerCreateFontDescriptorsFromData(asked[which].data));
+    asking = "CTFontManagerCreateFontDescriptorFromData";
+    line_begin("descriptor-from-data");
+    put_word("case", asked[which].label);
+    put_descriptor(CTFontManagerCreateFontDescriptorFromData(asked[which].data));
+    line_end();
 }
 
 static void lookup(const char *name, CFStringRef postscript_name)
 {
+    asking = "CTFontCreateWithName";
     line_begin("lookup");
     put_word("case", name);
     put_string("asked", postscript_name);
@@ -328,11 +389,14 @@ static void lookup(const char *name, CFStringRef postscript_name)
 
 // data_only asks whether a font that exists only as a descriptor made from data, and was
 // never registered, is found by name.
-static void data_only(void)
+static void data_only(int unused)
 {
     size_t length = 0;
     unsigned char *const bytes =
         font_bytes("Probe Data", "Regular", "ProbeData-Regular", 400, &length);
+
+    (void)unused;
+    asking = "CTFontManagerCreateFontDescriptorFromData";
     CTFontDescriptorRef const descriptor =
         CTFontManagerCreateFontDescriptorFromData(data_of(bytes, length));
 
@@ -372,8 +436,11 @@ static void put_count(const char *key, CFArrayRef array)
 // lists counts the manager's lists and says whether the plain font is in each.
 static void lists(const char *when)
 {
+    asking = "CTFontManagerCopyAvailableFontURLs";
     CFArrayRef const urls = CTFontManagerCopyAvailableFontURLs();
+    asking = "CTFontManagerCopyAvailablePostScriptNames";
     CFArrayRef const names = CTFontManagerCopyAvailablePostScriptNames();
+    asking = "CTFontManagerCopyAvailableFontFamilyNames";
     CFArrayRef const families = CTFontManagerCopyAvailableFontFamilyNames();
 
     line_begin("lists");
@@ -392,6 +459,8 @@ static void held(CTFontRef font)
 {
     UniChar const character = 'a';
     CGGlyph glyph = 0;
+
+    asking = "CTFontGetGlyphsForCharacters";
     bool const found = CTFontGetGlyphsForCharacters(font, &character, &glyph, 1);
 
     line_begin("held-font");
@@ -403,10 +472,15 @@ static void held(CTFontRef font)
     line_end();
 }
 
-static void files_by_url(void)
+static void files_by_url(int unused)
 {
     CTFontRef font;
 
+    (void)unused;
+    observe();
+    listen_for("before");
+    scopes("before");
+    lists("before");
     register_url("first", files.plain);
     listen_for("register");
     register_url("same-url-again", files.plain);
@@ -436,9 +510,10 @@ static void files_by_url(void)
     lists("unregistered");
     held(font);
     lookup("unregistered", PLAIN_NAME);
+    stop_observing();
 }
 
-static void graphics_font(void)
+static void graphics_font(int unused)
 {
     size_t length = 0;
     unsigned char *const bytes =
@@ -448,25 +523,32 @@ static void graphics_font(void)
     CFErrorRef error = NULL;
     bool ok;
 
+    (void)unused;
+    observe();
     if (font == NULL) {
         probe_note("register-graphics-font", "case=first font=null");
         return;
     }
+    asking = "CTFontManagerRegisterGraphicsFont";
     ok = CTFontManagerRegisterGraphicsFont(font, &error);
     outcome("register-graphics-font", "first", ok, error);
     listen_for("register-graphics-font");
     error = NULL;
+    asking = "CTFontManagerRegisterGraphicsFont";
     ok = CTFontManagerRegisterGraphicsFont(font, &error);
     outcome("register-graphics-font", "again", ok, error);
     lookup("graphics-font-registered", CFSTR("ProbeGraphics-Regular"));
     error = NULL;
+    asking = "CTFontManagerUnregisterGraphicsFont";
     ok = CTFontManagerUnregisterGraphicsFont(font, &error);
     outcome("unregister-graphics-font", "registered", ok, error);
     listen_for("unregister-graphics-font");
     error = NULL;
+    asking = "CTFontManagerUnregisterGraphicsFont";
     ok = CTFontManagerUnregisterGraphicsFont(font, &error);
     outcome("unregister-graphics-font", "twice", ok, error);
     lookup("graphics-font-unregistered", CFSTR("ProbeGraphics-Regular"));
+    stop_observing();
 }
 
 // What the handler of a call that takes a list was told: how often it ran, how often
@@ -510,46 +592,62 @@ static void reported(const char *check, const char *name)
     memset(&progress, 0, sizeof(progress));
 }
 
-static void files_by_list(void)
+static void files_by_list(int unused)
 {
     CFArrayRef const good = array_of((const void *[]){files.listed}, 1);
     CFArrayRef const mixed = array_of((const void *[]){files.listed, files.missing}, 2);
 
+    (void)unused;
+    observe();
+    asking = "CTFontManagerRegisterFontURLs";
     CTFontManagerRegisterFontURLs(good, kCTFontManagerScopeProcess, true, watch);
     reported("register-urls", "one-good");
     lookup("urls-registered", CFSTR("ProbeListed-Regular"));
+    asking = "CTFontManagerRegisterFontURLs";
     CTFontManagerRegisterFontURLs(mixed, kCTFontManagerScopeProcess, true, watch);
     reported("register-urls", "registered-and-missing");
+    asking = "CTFontManagerUnregisterFontURLs";
     CTFontManagerUnregisterFontURLs(mixed, kCTFontManagerScopeProcess, watch);
     reported("unregister-urls", "registered-and-missing");
+    asking = "CTFontManagerUnregisterFontURLs";
     CTFontManagerUnregisterFontURLs(good, kCTFontManagerScopeProcess, watch);
     reported("unregister-urls", "not-registered");
     lookup("urls-unregistered", CFSTR("ProbeListed-Regular"));
+    stop_observing();
 }
 
-static void files_by_descriptor(void)
+// Unregistering the same descriptors a second time stops the process on macOS 26.3, so that
+// question is asked only when `twice` is set, in a group of its own.
+static void files_by_descriptor(int twice)
 {
     CFArrayRef const descriptors = CTFontManagerCreateFontDescriptorsFromURL(files.described);
 
+    observe();
     if (descriptors == NULL) {
         probe_note("register-descriptors", "case=from-url descriptors=null");
         return;
     }
+    asking = "CTFontManagerRegisterFontDescriptors";
     CTFontManagerRegisterFontDescriptors(descriptors, kCTFontManagerScopeProcess, true, watch);
     reported("register-descriptors", "from-url");
     lookup("descriptors-registered", CFSTR("ProbeDescribed-Regular"));
     probe_note("scope", "when=descriptors-registered case=described value=%ld",
                (long)CTFontManagerGetScopeForURL(files.described));
+    asking = "CTFontManagerUnregisterFontDescriptors";
     CTFontManagerUnregisterFontDescriptors(descriptors, kCTFontManagerScopeProcess, watch);
     reported("unregister-descriptors", "registered");
-    CTFontManagerUnregisterFontDescriptors(descriptors, kCTFontManagerScopeProcess, watch);
-    reported("unregister-descriptors", "twice");
+    if (twice) {
+        asking = "CTFontManagerUnregisterFontDescriptors";
+        CTFontManagerUnregisterFontDescriptors(descriptors, kCTFontManagerScopeProcess, watch);
+        reported("unregister-descriptors", "twice");
+    }
     lookup("descriptors-unregistered", CFSTR("ProbeDescribed-Regular"));
+    stop_observing();
 }
 
 // auto_activation reads the setting. The probe is a bare program, so it may have no
 // bundle identifier of its own; the line says which identifier was asked.
-static void auto_activation(void)
+static void auto_activation(int which)
 {
     CFStringRef const identifiers[] = {
         NULL,
@@ -559,38 +657,114 @@ static void auto_activation(void)
     };
     static const char *const labels[] = {"null", "font-manager", "main-bundle", "unknown"};
 
-    for (size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); i++) {
-        line_begin("auto-activation");
-        put_word("case", labels[i]);
-        put_string("identifier", identifiers[i]);
-        put_long("value", (long)CTFontManagerGetAutoActivationSetting(identifiers[i]));
-        line_end();
+    line_begin("auto-activation");
+    put_word("case", labels[which]);
+    put_string("identifier", identifiers[which]);
+    asking = "CTFontManagerGetAutoActivationSetting";
+    put_long("value", (long)CTFontManagerGetAutoActivationSetting(identifiers[which]));
+    line_end();
+}
+
+static const struct group {
+    const char *name;
+    void (*ask)(int which);
+    int which;
+} groups[] = {
+    {"constants", constants, 0},
+    {"supported", supported, 0},
+    {"describe-ttf", descriptions, 0},
+    {"describe-ttc", descriptions, 1},
+    {"describe-garbage", descriptions, 2},
+    {"describe-missing", descriptions, 3},
+    {"describe-directory", descriptions, 4},
+    {"data-only", data_only, 0},
+    {"files-by-url", files_by_url, 0},
+    {"graphics-font", graphics_font, 0},
+    {"files-by-list", files_by_list, 0},
+    {"files-by-descriptor", files_by_descriptor, 0},
+    {"files-by-descriptor-twice", files_by_descriptor, 1},
+    {"auto-activation-null", auto_activation, 0},
+    {"auto-activation-font-manager", auto_activation, 1},
+    {"auto-activation-main-bundle", auto_activation, 2},
+    {"auto-activation-unknown", auto_activation, 3},
+};
+
+static const char *volatile current_group;
+
+static void say(const char *text)
+{
+    (void)write(STDOUT_FILENO, text, strlen(text));
+}
+
+// stopped writes the last line of a group that a signal ends. The line it cut short, if
+// there is one, is already out, because a group does not buffer its output.
+static void stopped(int number)
+{
+    char digits[] = {(char)('0' + number / 10), (char)('0' + number % 10), '\0'};
+
+    say("\nstopped group=");
+    say(current_group);
+    say(" signal=");
+    say(digits);
+    say(" call=");
+    say(asking);
+    say("\n");
+    _exit(100 + number);
+}
+
+static int ask_group(const char *directory, const char *name)
+{
+    static int const signals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL,
+                                  SIGTRAP, SIGFPE, SIGSYS,  SIGALRM};
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        if (strcmp(groups[i].name, name) != 0)
+            continue;
+        current_group = groups[i].name;
+        for (size_t n = 0; n < sizeof(signals) / sizeof(signals[0]); n++)
+            signal(signals[n], stopped);
+        alarm(30);
+        find_files(directory);
+        groups[i].ask(groups[i].which);
+        return 0;
     }
+    return 2;
 }
 
 int main(int argc, char **argv)
 {
     static struct scratch scratch;
+    char self[PATH_MAX];
+    int failed = 0;
 
+    if (argc == 4 && strcmp(argv[1], "group") == 0)
+        return ask_group(argv[2], argv[3]);
+
+    must(realpath(argv[0], self) != NULL, "realpath");
     probe_enter(argc, argv);
-    constants();
+    alarm(0); // each group has an alarm of its own
     scratch_open(&scratch);
     make_files(&scratch);
 
-    supported();
-    scopes("before");
-    descriptions();
-    data_only();
-    observe();
-    listen_for("before");
-    lists("before");
-    files_by_url();
-    graphics_font();
-    files_by_list();
-    files_by_descriptor();
-    auto_activation();
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        char *const arguments[] = {self, "group", scratch.directory, (char *)groups[i].name, NULL};
+        pid_t child = 0;
+        int status = 0;
 
-    stop_observing();
+        fflush(stdout);
+        errno = posix_spawn(&child, self, NULL, NULL, arguments, environ);
+        if (errno != 0 || waitpid(child, &status, 0) != child) {
+            probe_note("group", "name=%s not-run errno=%d", groups[i].name, errno);
+            failed = 1;
+            continue;
+        }
+        probe_note("group", "name=%s signal=%d", groups[i].name, signal_of(status));
+        // A group that ended by itself but not with 0 could not ask its questions.
+        if (signal_of(status) == 0 && status != 0)
+            failed = 1;
+    }
+
     scratch_close(&scratch);
-    return 0;
+    return failed;
 }
