@@ -875,6 +875,7 @@ static uint32_t record_spawn(struct service *svc, pid_t pid, uint64_t now_ms, bo
     count_start(svc, now_ms);
     svc->pid = pid;
     svc->pgid = pid;
+    svc->group_ended = false;
     svc->starts++;
     svc->set_up = false;
     svc->started = true;

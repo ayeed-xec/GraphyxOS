@@ -313,10 +313,11 @@ static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event 
     uint32_t actions = service_event(svc, event, arg, &rt->log);
 
     if ((actions & ACT_KILL_GROUP) != 0) {
-        if (svc->dead_pgid > 0 && rt->platform->kill_group != NULL) {
+        if (svc->dead_pgid > 0 && !svc->group_ended && rt->platform->kill_group != NULL) {
             (void)rt->platform->kill_group(rt->platform->ctx, svc->dead_pgid, SIGKILL);
         }
         svc->dead_pgid = 0;
+        svc->group_ended = false;
     }
     if ((actions & ACT_SIGTERM) != 0) {
         ask_to_end(rt, svc);
@@ -420,9 +421,24 @@ static void reap_children(struct runtime *rt, uint64_t now_ms)
     for (guard = 0; guard < 4096; guard++) {
         pid_t pid = 0;
         int status = 0;
-        int r = rt->platform->reap(rt->platform->ctx, &pid, &status);
+        int r;
         struct service *svc;
         struct event_arg a;
+
+        if (rt->platform->ended != NULL && rt->platform->ended(rt->platform->ctx, &pid) > 0) {
+            /*
+             * The leader is gone and its number is still taken: what is left of its group is
+             * ended now. After the reap the kernel may give the number to another group.
+             */
+            svc = find_pid(rt, pid);
+            if (svc != NULL && svc->pgid > 0 && !svc->def.abandon_process_group &&
+                rt->platform->kill_group != NULL) {
+                (void)rt->platform->kill_group(rt->platform->ctx, svc->pgid, SIGKILL);
+                svc->group_ended = true;
+            }
+            pid = 0;
+        }
+        r = rt->platform->reap(rt->platform->ctx, &pid, &status);
 
         if (r == 0) {
             return;

@@ -344,6 +344,8 @@ static void test_domain_load(void)
         CHECK_INT(a->crashes, 0);
         CHECK_INT(a->pid, 0);
         CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
+        /* While the number was still the job's: once reaped, it can be another's group. */
+        CHECK_INT(f.late_group_kills, 0);
     }
 
     /* Remove a loaded job: d exits cleanly first, then is removed. */

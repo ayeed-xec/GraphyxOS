@@ -810,6 +810,11 @@ static int fake_kill_group(void *ctx, pid_t pgid, int sig)
 {
     struct fake_platform *f = ctx;
 
+    for (size_t i = 0; i < f->nchildren; i++) {
+        if (f->children[i].pid == pgid && f->children[i].reaped) {
+            f->late_group_kills++;
+        }
+    }
     if (f->nkills < FAKE_MAX_KILLS) {
         f->kills[f->nkills].group = true;
         f->kills[f->nkills].id = pgid;
@@ -847,10 +852,30 @@ static int fake_reap(void *ctx, pid_t *pid, int *status)
     for (i = 0; i < f->nchildren; i++) {
         struct fake_child *c = &f->children[i];
 
-        if (c->exited && !c->reaped) {
+        if (c->exited && !c->reaped && (f->found_ended == 0 || f->found_ended == c->pid)) {
+            f->found_ended = 0;
             c->reaped = true;
             *pid = c->pid;
             *status = c->status;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int fake_ended(void *ctx, pid_t *pid)
+{
+    struct fake_platform *f = ctx;
+
+    if (f->sigchld_ignored) {
+        return 0;
+    }
+    for (size_t i = 0; i < f->nchildren; i++) {
+        const struct fake_child *c = &f->children[i];
+
+        if (c->exited && !c->reaped && (f->found_ended == 0 || f->found_ended == c->pid)) {
+            f->found_ended = c->pid;
+            *pid = c->pid;
             return 1;
         }
     }
@@ -1708,6 +1733,7 @@ void fake_platform_init(struct fake_platform *f)
     f->p.state_cancel = fake_state_cancel;
     f->p.limit_get = fake_limit_get;
     f->p.kill_group = fake_kill_group;
+    f->p.ended = fake_ended;
     f->p.reap = fake_reap;
     f->p.set_pgid = fake_set_pgid;
     f->p.sysctl_initproc_spawned = fake_sysctl_initproc;

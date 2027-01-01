@@ -1430,7 +1430,10 @@ Rules in the `exit` cell, in order:
 1. Record exit time, exit status/signal, last exit reason and crash count; if
    launchd had asked for the end, it is no crash ("What is kept of an exit").
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
-   do not outlive it. `AbandonProcessGroup` skips this.
+   do not outlive it. `AbandonProcessGroup` skips this. The signal goes out while the
+   ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
+   until the reap its pid is still the number of its group, and afterwards the kernel may
+   give that number to another.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a

@@ -231,6 +231,9 @@ struct fake_platform {
 
     struct fake_kill kills[FAKE_MAX_KILLS];
     size_t nkills;
+    /* Signals to the group of a child that was reaped: that number is nobody's any more. */
+    size_t late_group_kills;
+    pid_t found_ended; /* the child that ended() gave and reap gives next */
 
     struct fake_log logs[FAKE_MAX_LOGS];
     size_t nlogs;

@@ -84,7 +84,8 @@ struct posix_state {
     int signals[SIG_QUEUE_MAX];
     size_t nsigs;
     struct log *log;
-    pid_t ended; /* the child that posix_reap gave last, and why it ended */
+    pid_t ended;       /* the child that posix_reap gave last, and why it ended */
+    pid_t found_ended; /* the child that posix_ended gave and posix_reap takes next */
     struct exit_reason ended_reason;
 };
 
@@ -1402,6 +1403,23 @@ static void read_exit_reason(pid_t pid)
     }
 }
 
+/* A child that has ended, which stays a process entry until posix_reap takes it. */
+static int posix_ended(void *ctx, pid_t *pid)
+{
+    siginfo_t info;
+
+    (void)ctx;
+    if (state.found_ended == 0) {
+        memset(&info, 0, sizeof(info));
+        if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == 0) {
+            return 0;
+        }
+        state.found_ended = info.si_pid;
+    }
+    *pid = state.found_ended;
+    return 1;
+}
+
 /*
  * The reason goes with the process entry, so the child is found first and reaped after it was
  * asked for. It stays the same one: nothing else in launchd waits for children, and the kernel
@@ -1415,7 +1433,11 @@ static int posix_reap(void *ctx, pid_t *pid, int *status)
     (void)ctx;
     do {
         memset(&info, 0, sizeof(info));
-        if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
+        if (state.found_ended != 0) {
+            info.si_pid = state.found_ended;
+            state.found_ended = 0;
+        }
+        else if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
             return errno == ECHILD ? 0 : -1;
         }
         if (info.si_pid == 0) {
@@ -1632,6 +1654,7 @@ static struct platform platform = {
     .limit_get = posix_limit_get,
     .kill_pid = posix_kill_pid,
     .kill_group = posix_kill_group,
+    .ended = posix_ended,
     .reap = posix_reap,
     .set_pgid = posix_set_pgid,
     .process_end = posix_process_end,

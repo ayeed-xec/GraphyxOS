@@ -394,6 +394,7 @@ struct service {
     enum event ignore_event;
     enum state ignore_state;
     bool ignore_logged;
+    bool group_ended; /* its group got SIGKILL before its process was reaped */
 };
 
 struct event_arg {

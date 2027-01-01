@@ -151,6 +151,12 @@ struct platform {
     int (*next_set_up)(void *ctx, pid_t *pid);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
+    /*
+     * A child that has ended and is not reaped (1, its pid set), or none (0). Until reap, which
+     * gives this child next, the pid and the group of that number are still its own, so this
+     * is when what is left of its group is ended. NULL: nothing is known before reap.
+     */
+    int (*ended)(void *ctx, pid_t *pid);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */
     int (*reap)(void *ctx, pid_t *pid, int *status);
     int (*set_pgid)(void *ctx, pid_t pid, pid_t pgid);
