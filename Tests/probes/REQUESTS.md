@@ -1097,7 +1097,9 @@ windows they open themselves, take no picture and ask for no permission.
   insets, baselines of 11 button styles, checkbox, radio, label, text, secure, search and combo
   fields, date picker, colour well, level indicator, stepper, switch, sliders, pop-up and
   pull-down buttons, a segmented control, progress indicators), `fit`, `cell` (drawing, title
-  and image rectangles), `font` (point size and line metrics of the fonts the system chooses;
+  and image rectangles), `width` (five titles of different length: the text's width beside the
+  widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
+  `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
 - State: open
 
@@ -1105,7 +1107,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
 - Spec: `Docs/spec/AppKit.md`
 - Probe: `Tests/probes/appkit/colors`
-- Asks: `setting` (which accent is chosen on the Mac that ran it), `system` (sRGB components of
+- Asks: `setting` (which accent is chosen on the Mac that ran it; `accent-set`, whether one is
+  set at all, was added after the first run), `system` (sRGB components of
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
@@ -1121,6 +1124,35 @@ windows they open themselves, take no picture and ask for no permission.
   `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
   safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
 - State: open
+
+### R374 appkit/menus: the geometry of menus, from the sizes they ask for
+- Needed by: S25 AppKit, phase A5 (`Docs/spec/AppKit.md`, "Menus"; ADR-998, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/menus`
+- Asks: `height` (the size of a menu with no item, with one to eight equal items, with one and
+  two separators, a separator alone, a section header: item and separator heights and the
+  padding follow by difference), `width` (titles of four lengths beside the text's own width;
+  what a key equivalent with one and with all modifiers, a submenu, a state mark, no state
+  column, three indentation levels, images of 16 and 32 points and a minimum width add),
+  `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
+  button's menu for each control size). No menu is opened.
+- State: open
+
+### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports
+- Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";
+  `Docs/spec/census/appkit-demand.md`; ADR-991, ADR-997, ADR-1005).
+- Spec: `Docs/spec/census/appkit-demand.md`, `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/imports`
+- Asks: `appkit`, `link` and `link-count` (the libraries AppKit's loaded image links, and which
+  it re-exports, from its load commands by public dyld calls), `tool` (whether the Mac has
+  `nm`), `scanned` (how many programs under `/Applications` and `/System/Applications` were
+  read and how many import from AppKit), `class` and `symbol` (each imported name with the
+  number of programs that import it, most used first), `total`. It reads each program's own
+  list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
+  for some minutes.
+- Run: `Tests/probes/run.sh appkit/imports`
+- State: open
+
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
 - Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
   list of the framework's stub, and the class table.
