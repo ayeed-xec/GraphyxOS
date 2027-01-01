@@ -65,6 +65,8 @@ on:
       - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "Frameworks/CFNetwork/**"
+      - "Tests/host/cfnetwork_*/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
@@ -116,6 +118,8 @@ on:
       - "Tests/host/launchd_state/**"
       - "Frameworks/Foundation/src/Decimal.*"
       - "Tests/host/foundation_decimal/**"
+      - "Frameworks/CFNetwork/**"
+      - "Tests/host/cfnetwork_*/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
       - "Tests/probes/keymgr/**"
@@ -203,6 +207,7 @@ jobs:
               libcc_kext_pqc_diff libcc_kext_rsa_diff libcc_kext_sha3_diff
               apfs_codec apfs_core apfs_crash apfs_files apfs_tools mkapfs
               libkeymgr_behaviour foundation_decimal
+              cfnetwork_http1 cfnetwork_http1_diff cfnetwork_url
             bench: "0"
             gates: "0"
     steps:
@@ -280,6 +285,15 @@ jobs:
             echo "error: libFuzzer runtime is missing; the standalone fallback ran" >&2
             exit 1
           fi
+
+      # The parsers of CFNetwork (ADR-539), 60 s each, beside each other. fuzz.sh has no
+      # fallback: it fails without the fuzzer's runtime. The long run is cfnetwork.yml.
+      - name: CFNetwork fuzz smoke (60 s, ASan and UBSan)
+        if: matrix.name == 'linux-x86_64-clang'
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/.scratch/cfnetwork-fuzz-${GITHUB_SHA}" FUZZ_SECONDS=60 \
+            bash Tests/host/cfnetwork_fuzz/fuzz.sh
 
       - name: Freestanding kernel archive link
         if: matrix.gates == '1'

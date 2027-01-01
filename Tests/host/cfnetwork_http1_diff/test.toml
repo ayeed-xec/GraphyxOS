@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+name = "cfnetwork_http1_diff"
+kind = "script"
+run = "bash run.sh"
+expect = "cfnetwork_http1_diff: 200000 messages, 0 of 4 runs failed"
