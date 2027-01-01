@@ -160,6 +160,13 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
                                              range:(NSRange)searchRange;
 - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 
+@property(readonly) double doubleValue;
+@property(readonly) float floatValue;
+@property(readonly) int intValue;
+@property(readonly) NSInteger integerValue;
+@property(readonly) long long longLongValue;
+@property(readonly) BOOL boolValue;
+
 @property(readonly, copy) NSString *description;
 - (id)copyWithZone:(nullable NSZone *)zone;
 - (id)mutableCopyWithZone:(nullable NSZone *)zone;

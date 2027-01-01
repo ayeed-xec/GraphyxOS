@@ -1269,3 +1269,18 @@ windows they open themselves, take no picture and ask for no permission.
   NSInvalidArgumentException when the slot is not one pointer in a general register, a struct
   without a name is called only when no floating type is among its characters, and the
   entries key-value coding keeps for a class go when the class is disposed of.
+
+### R250 foundation/string-number: the numbers NSString reads from its start
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`): key-value coding asks a string for
+  `intValue` and the like (R68, type-set-string).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/string-number`
+- Asks: `values` (for each text, given as its UTF-16 units: `intValue`, `integerValue`,
+  `longLongValue`, `floatValue`, `doubleValue` and `boolValue`; the texts cover which
+  characters are skipped as white space, signs, digits that are not ASCII, hexadecimal, `inf`
+  and `nan`, the ends of each width, underflow, and what `boolValue` takes for yes).
+  `Tests/probes/run.sh foundation/string-number`.
+- State: open. Until then the documented behaviour is implemented: the white space set is
+  skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
+  exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
+  0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.

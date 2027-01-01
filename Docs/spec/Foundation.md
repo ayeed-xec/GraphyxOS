@@ -1261,6 +1261,17 @@ target's, R201) that holds one content access for as long as it lives and passes
 message on; it is nil when the access is refused, and nil for any other object (R201 `plain
 class=(nil)`).
 
+### The numbers a string starts with
+
+`intValue`, `integerValue`, `longLongValue`, `floatValue`, `doubleValue` and `boolValue` are
+methods of `NSString`, so every kind of string has them; key-value coding asks a string for them
+when it sets a number (measured, R68). The reader is plain C (`src/NSStringNumber.c`, host suite
+`foundation_string_number`) and does what the documentation says: it skips the white space set,
+takes one sign and ASCII digits, a full stop and an exponent for the real numbers, gives the end
+of the width beyond it, HUGE_VAL on overflow and 0 on underflow, and never reads for the user's
+locale. What the documentation leaves open (line breaks, other digits, `inf`, `nan`,
+hexadecimal, a sign before `Y`) waits for R250.
+
 ### NSSimpleCString
 
 `NSSimpleCString` and its subclass `NSConstantString` have the public layout of `NSString.h`:
