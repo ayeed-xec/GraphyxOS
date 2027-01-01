@@ -10132,7 +10132,7 @@ decides nothing that they can decide.
 streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
 memory, and an endpoint that has 32 transfers waiting answers the next with "no resources".
 
-*Who may open a device.* Any program, as on macOS: the family asks for no right, and a driver that
+*Who may open a device.* Any program: the published family asks for no right, and a driver that
 holds an interface keeps others from it.
 
 *Apple's code needed more patches* (0005 to 0013). Three functions are declared and were not
@@ -10159,8 +10159,8 @@ left out, `pv_list` of x86_64: the pmap's own store of entries grows by one for 
 reserve is exactly full, with any program that maps a page a second time.
 
 *Time.* From the interrupt of the controller, which gives an event its time, to the program, half
-of 20,000 events took 0.9 ms on arm64 and 0.8 ms on x86_64, and 99 of 100 at most 1.6 ms and
-1.8 ms. That is QEMU without hardware help on a shared server with four processors: it says that
+of 20,000 events took at most 0.7 ms on both architectures, and 99 of 100 at most 1.3 ms. Other
+runs took up to 0.9 and 1.8 ms. That is QEMU without hardware help on a shared server with four processors: it says that
 nothing waits, not how fast a Mac would be.
 
 *Alternatives considered.* A family of our own with the newer class names of macOS
