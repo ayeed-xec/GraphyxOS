@@ -1103,8 +1103,10 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Input": the settings of the user).
 - Spec: `Docs/spec/windowserver.md`, claim 47, and claims to write when the results come
   (`pending-probe`).
-- Probe: `Tests/probes/windowserver/settings`, in a fresh user account: once as it is, and once by
-  a person with `WS_INTERACTIVE=1`.
+- Probe: `Tests/probes/windowserver/settings`, which changes nothing. One run with
+  `WS_INTERACTIVE=1` answers this and R501 for the settings as they are; the defaults need a user
+  account that is new. What changes when a slider moves needs `WS_INTERACTIVE=change`, where the
+  person moves it: only in an account made for this.
 - Asks (`setting`): for the global domain the value, or that there is none, of `KeyRepeat`,
   `InitialKeyRepeat`, `ApplePressAndHoldEnabled`, `com.apple.mouse.scaling`,
   `com.apple.scrollwheel.scaling`, `com.apple.trackpad.scaling`, `com.apple.swipescrolldirection`
@@ -1119,7 +1121,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Later": pointer acceleration).
 - Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
 - Probe: `Tests/probes/windowserver/settings`, by a person with a wired mouse and
-  `WS_INTERACTIVE=1`.
+  `WS_INTERACTIVE=1` for the speed that is set, or `WS_INTERACTIVE=change` for all speeds.
 - Asks (`moved`, `pointer`): for each pointer event over the probe's own window the time, `deltaX`
   and `deltaY`, the place, and the fields `kCGEventUnacceleratedPointerMovementX` and `Y` of its
   `CGEvent`: 30 s from very slow to very fast, at the lowest, the default and the highest speed of

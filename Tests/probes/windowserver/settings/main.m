@@ -2,11 +2,15 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // windowserver/settings: what the user's settings for keys and pointer are called and hold (R500),
-// and how far the pointer goes for a movement of the mouse (R501). Without a person it prints the
-// settings once. With WS_INTERACTIVE=1 it asks for some changes in System Settings, prints each one
-// that it sees, and prints the pointer events over its own window. Only the settings named here are
-// read. No device is opened, and nothing asks for a permission. A mouse is known by its resolution
-// and its report interval alone.
+// and how far the pointer goes for a movement of the mouse (R501). It changes no setting. Only the
+// settings named here are read, no device is opened, and nothing asks for a permission. A mouse is
+// known by its resolution and its report interval alone.
+//   - Without a person it prints the settings once.
+//   - WS_INTERACTIVE=1 asks a person to move the mouse for 30 seconds, and prints the pointer
+//     events over its own window.
+//   - WS_INTERACTIVE=change asks the person to change settings in System Settings too, and prints
+//     what it sees. Only for an account that was made for this and is deleted after it: what was
+//     changed stays so when the run is stopped. At the end it waits until all is as it was.
 
 #include "../ws.h"
 #include <IOKit/IOKitLib.h>
@@ -151,36 +155,40 @@ static void ask(const char *step, NSString *text, double seconds)
     }
 }
 
-static void person_steps(void)
+static NSString *const moving =
+    @"Move the mouse inside this window for 30 seconds: first as slowly as you can, then faster "
+    @"and faster, to the left, right, up and down.";
+
+static void change_steps(void)
 {
-    NSString *move =
-        @"Move the mouse inside this window for 30 seconds: first as slowly as you can, "
-        @"then faster and faster, to the left, right, up and down.";
+    NSDictionary<NSString *, NSString *> *before = seen;
     ask("keys",
         @"Open System Settings, Keyboard. Move \"Key repeat rate\" to each end, and then \"Delay "
         @"until repeat\" to each end. Put both back. You have 90 seconds.",
         90);
-    ask("move-as-set", [@"The mouse as it is set. " stringByAppendingString:move], 30);
     ask("to-slowest", @"Open Mouse in System Settings. Set \"Tracking speed\" to the slowest.", 25);
-    ask("move-slowest", move, 30);
+    ask("move-slowest", moving, 30);
     ask("to-fastest", @"Set \"Tracking speed\" to the fastest.", 25);
-    ask("move-fastest", move, 30);
+    ask("move-fastest", moving, 30);
     ask("to-linear", @"Under Advanced, switch \"Pointer acceleration\" off.", 25);
-    ask("move-linear", move, 30);
-    ask("back", @"Put the speed and the acceleration back as they were.", 30);
+    ask("move-linear", moving, 30);
+    for (int i = 0; i < 24 && ![seen isEqual:before]; i++)
+        ask("back", @"Put the speed and the acceleration back as they were.", 5);
+    probe_note("back", "all=%d", [seen isEqual:before]);
 }
 
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
     const char *person = getenv("WS_INTERACTIVE");
-    const BOOL interactive = person != NULL && strcmp(person, "1") == 0;
+    const BOOL change = person != NULL && strcmp(person, "change") == 0;
+    const BOOL interactive = change || (person != NULL && strcmp(person, "1") == 0);
     alarm(interactive ? 600 : 60);
     @autoreleasepool {
         zero = ws_now();
         ws_app(interactive ? NSApplicationActivationPolicyRegular
                            : NSApplicationActivationPolicyAccessory);
-        probe_note("part", "interactive=%d", interactive);
+        probe_note("part", "interactive=%d change=%d", interactive, change);
         settings_step();
         mice_step();
         if (interactive) {
@@ -192,7 +200,9 @@ int main(int argc, char **argv)
             [window makeFirstResponder:view];
             [window makeKeyAndOrderFront:nil];
             [NSApp activate];
-            person_steps();
+            ask("move-as-set", moving, 30);
+            if (change)
+                change_steps();
             [window close];
         }
     }
