@@ -220,7 +220,7 @@ static void check_count(void)
     for (int y = 0; y < 1024; y++) {
         place_row(&p, y, 0, 1024, row);
         for (int x = 0; x < 1024; x++)
-            painted += !isnan(row[x]);
+            painted += isnan(row[x]) ? 0 : 1;
     }
     CHECK(painted == 823592);
 }
