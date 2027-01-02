@@ -18,14 +18,15 @@ dir=$(cd "$dir" && pwd)
 # shellcheck source=Tests/host/mdns_platform/library.sh
 . "$root/Tests/host/mdns_platform/library.sh" >"$dir/patches.log"
 
-# lane <name> <compiler and flags>: all three programs.
+# lane <name> <compiler and flags>: all four programs.
 lane() {
 	local out="$dir/$1" part
 	shift
 	objects "$out" "$@"
-	for part in loop settings network; do
+	for part in loop settings hosts network; do
 		platform_program "$out" "${part}_check" "$@"
-		"$out/${part}_check" >"$out/$part.result"
+		mkdir "$out/$part.files"
+		"$out/${part}_check" "$out/$part.files" >"$out/$part.result"
 		cat "$out/$part.result"
 	done
 }

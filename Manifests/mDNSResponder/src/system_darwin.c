@@ -8,6 +8,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <ifaddrs.h>
+#include <launch.h>
+#include <libgen.h>
+#include <limits.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/route.h>
@@ -187,6 +190,56 @@ int system_routes(void)
     return fd;
 }
 
+/* ---- a file ---- */
+
+/* The file and its folder, each in a queue of its own that the loop can wait for. */
+static int file = -1, folder = -1;
+
+static bool watch_path(int queue, int *fd, const char *path, unsigned events)
+{
+    struct kevent change;
+
+    if (*fd >= 0)
+        close(*fd); /* which ends the watch on it */
+    *fd = open(path, O_EVTONLY | O_CLOEXEC);
+    if (*fd < 0)
+        return false;
+    EV_SET(&change, (uintptr_t)*fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, events, 0, NULL);
+    return kevent(queue, &change, 1, NULL, 0, NULL) == 0;
+}
+
+static void watch_file(int queue, const char *path)
+{
+    watch_path(queue, &file, path,
+               NOTE_WRITE | NOTE_EXTEND | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_REVOKE);
+}
+
+int system_file(const char *path)
+{
+    const int queue = kqueue();
+    char name[PATH_MAX];
+
+    if (queue < 0)
+        return -1;
+    /* An entry that comes or goes is a write to the folder. */
+    if (dirname_r(path, name) == NULL || !watch_path(queue, &folder, name, NOTE_WRITE)) {
+        close(queue);
+        return -1;
+    }
+    watch_file(queue, path);
+    return queue;
+}
+
+void system_file_again(int queue, const char *path)
+{
+    const struct timespec now = {0, 0};
+    struct kevent events[4];
+
+    while (kevent(queue, NULL, 0, events, 4, &now) > 0)
+        ;
+    watch_file(queue, path);
+}
+
 /* ---- packets ---- */
 
 static bool set_number(int fd, int level, int option, int number)
@@ -291,6 +344,45 @@ bool system_multicast_on(int fd, int family, uint32_t index)
 {
     return family == AF_INET6 ? set_number(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, (int)index)
                               : set_number(fd, IPPROTO_IP, IP_MULTICAST_IFINDEX, (int)index);
+}
+
+/* ---- what surrounds the program ---- */
+
+const int system_state_signal = SIGINFO;
+
+const char *system_hosts(void)
+{
+    return "/etc/hosts";
+}
+
+bool system_listeners(int **sockets, size_t *count)
+{
+    return launch_activate_socket("Listeners", sockets, count) == 0;
+}
+
+/*
+ * Nothing in the system publishes DNS settings yet (pull request 111). Step 5 of
+ * Docs/spec/name-lookup.md connects these four to dnsinfo.h.
+ */
+int system_settings(void)
+{
+    return -1;
+}
+
+dns_config_t *system_settings_read(int fd)
+{
+    (void)fd;
+    return NULL;
+}
+
+void system_settings_used(dns_config_t *config)
+{
+    (void)config;
+}
+
+void system_settings_free(dns_config_t *config)
+{
+    (void)config;
 }
 
 /* ---- the rest ---- */

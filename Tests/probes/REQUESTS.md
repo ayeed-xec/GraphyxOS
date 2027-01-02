@@ -2120,3 +2120,81 @@ The next requests are for the names and versions that software looks up (ADR-840
   skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
   exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
   0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.
+
+### R520 libsystem/name-lookup: the loaded job of mDNSResponder
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1176 and ADR-1177.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`
+- Asks: `job`: what `launchctl print` says of its program, user, group, socket and state.
+- State: open
+
+### R521 libsystem/name-lookup: a name that does not exist
+- Needed by: `Docs/spec/name-lookup.md`, claim 5.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`, once with a network and once without one.
+- Asks: `lookup`, `lookup-again`: the error of `getaddrinfo` and the time it takes. A server
+  that is silent needs settings that only an administrator can make; that part is open.
+- State: open
+
+### R522 libsystem/name-lookup: order and flags of the answers
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1185.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`
+- Asks: `answer`, `answers`: for each name the flags, interface, error, address family and
+  lifetime of every answer of `DNSServiceGetAddrInfo`, with and without intermediate ones.
+- State: open
+
+### R523 libsystem/name-lookup: names that never leave the machine
+- Needed by: `Docs/spec/name-lookup.md`, claims 1 to 4.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`, without a network.
+- Asks: `lookup`: `localhost`, `x.localhost`, a name under `invalid`, a single label, and
+  addresses in text form.
+- State: open
+
+### R524 libsystem/name-lookup: when search domains are used
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1180.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: to write. It needs search domains that an administrator sets, and a DNS server that
+  writes down what it is asked.
+- Asks: for which names search domains are used, and in which order.
+- State: open
+
+### R525 libsystem/name-lookup: a client whose daemon ends
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1177.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: to write. Only an administrator can end the daemon.
+- Asks: the error and the callback of a request that is open, and whether `getaddrinfo` in the
+  same process works after it.
+- State: open
+
+### R526 libsystem/name-lookup: how many connections one user gets
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1179.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`
+- Asks: `connections`: how many of 3,000 are made, and the error after the last.
+- State: open
+
+### R527 libsystem/name-lookup: changes of /etc/hosts
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1185.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: to write. Only an administrator can change the file.
+- Asks: after which time a change counts, which lines are malformed, how many names have room,
+  and what a line with an interface (`fe80::1%lo0 localhost`) gives.
+- State: open
+
+### R528 libsystem/name-lookup: the version, and the errors of what is left out
+- Needed by: `Docs/spec/name-lookup.md`, ADR-1174.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`
+- Asks: `version`: the number that `DNSServiceGetProperty` gives; `interface`: the error for
+  each of the special interface numbers 0 to -6.
+- State: open
+
+### R529 libsystem/name-lookup: the time a known name takes
+- Needed by: `Docs/spec/name-lookup.md`, the benchmark.
+- Spec: `Docs/spec/name-lookup.md`
+- Probe: `Tests/probes/libsystem/name-lookup`
+- Asks: `speed`: the median and the 95th percentile of 200 lookups of `localhost`, through the
+  client library and through `getaddrinfo`.
+- State: open

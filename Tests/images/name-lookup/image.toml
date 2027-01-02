@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-name-lookup.sh: launchd as process 1, and a job that
+# loads mDNSResponder's job and finds names.
+volume     = "NameLookup"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
+# no program here names either.
+components = ["dyld", "launchd", "xpcproxy", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "mDNSResponder", "test-name-lookup", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "launchd"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+"/bin/launchctl" = "launchctl"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/usr/libexec/launchd_state" = "launchd_state"
+"/usr/libexec/launchd_watch" = "launchd_watch"
+"/usr/libexec/launchd_sockets" = "launchd_sockets"
+"/usr/libexec/launchd_unmount" = "launchd_unmount"
+"/usr/sbin/mDNSResponder" = "mDNSResponder"
+"/bin/names" = "test-name-lookup"
+
+[directories]
+"/dev" = "755"
+"/private/etc" = "755"
+"/private/tmp" = "1777"
+"/private/var/run" = "755"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+
+[files]
+"/System/Library/LaunchDaemons" = "test-name-lookup:gen/plists"
+# Not where launchd looks at boot: /var/run is not there yet.
+"/private/etc/names/com.apple.mDNSResponder.plist" = "mDNSResponder:gen/com.apple.mDNSResponder.plist"
+"/private/etc/passwd" = "test-name-lookup:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-name-lookup:gen/etc/master.passwd"
+"/private/etc/group" = "test-name-lookup:gen/etc/group"
+"/private/etc/hosts" = "test-name-lookup:gen/etc/hosts"

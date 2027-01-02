@@ -180,3 +180,11 @@ mStatus mDNSPlatformGetPrimaryInterface(mDNSAddr *v4, mDNSAddr *v6, mDNSAddr *ro
     *v4 = *v6 = *router = zeroAddr;
     return mStatus_UnsupportedErr;
 }
+
+dns_config_t *settings_close(void)
+{
+    dns_config_t *last = current;
+
+    current = NULL;
+    return last;
+}

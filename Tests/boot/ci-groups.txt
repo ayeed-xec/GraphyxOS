@@ -44,6 +44,7 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-codesign.sh arm64
+arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-name-lookup.sh arm64
 arm64-smp4 Tests/boot/smoke-xnu-arm64-cpus.sh
 arm64-smp4 Tests/boot/smoke-arm64.sh
 # No job ran this one before ADR-874.
@@ -53,6 +54,7 @@ arm64-smp4 Tests/boot/smoke-riscv64.sh
 
 userland Tests/boot/smoke-userland.sh
 userland Tests/boot/smoke-launchd.sh
+userland Tests/boot/smoke-name-lookup.sh
 userland Tests/boot/smoke-objc.sh
 
 # One job an architecture (ADR-874). Without an argument the script does the

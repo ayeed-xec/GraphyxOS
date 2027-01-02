@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The whole mDNSResponder as a process, asked through Apple's client library: names from
+# two DNS servers of the test (good, late, silent, hostile, over TCP), new settings while
+# programs wait, /etc/hosts, a service on this machine, the limit of a user, the signals,
+# a new start after a kill, and the speed of a request. With ASan and
+# UBSan, optimised, and with gcc.
+name   = "mdns_daemon"
+kind   = "script"
+run    = "bash run.sh"
+expect = "mdns_daemon: 0 failed in every lane"

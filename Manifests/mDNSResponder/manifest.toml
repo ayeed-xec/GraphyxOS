@@ -1,9 +1,162 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# /usr/sbin/mDNSResponder: finds servers by name (Docs/spec/name-lookup.md). Apple's core and
+# client server from the pinned tree, with the patches that VENDORS names, over our platform
+# layer in src (ADR-1172).
 name    = "mDNSResponder"
 layer   = "server"
 license = "Apache-2.0"
-state   = "incomplete"
+state   = "experimental"
 kind    = "executable"
-sources = []
+
+source_root = "Services/mDNSResponder"
+
+sources = [
+    "mDNSCore/mDNS.c",
+    "mDNSCore/uDNS.c",
+    "mDNSCore/DNSCommon.c",
+    "mDNSCore/DNSDigest.c",
+    "mDNSShared/uds_daemon.c",
+    "mDNSShared/ClientRequests.c",
+    "mDNSShared/dnssd_ipc.c",
+    "mDNSShared/GenLinkedList.c",
+    "mDNSShared/mDNSDebug.c",
+]
+
+include_dirs = [
+    "mDNSCore",
+    "mDNSShared",
+    "mDNSShared/utilities",
+]
+
+# launch.h, and what xnu-headers has for the system itself.
+private_headers = true
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libplatform-headers",
+    "libmalloc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libsystem_m-headers",
+    "libsystem_trace-headers",
+    "CarbonHeaders-headers",
+    "liblaunch-headers",
+    "libSystem",
+]
+
+# The flags of ADR-1174. What is from Apple is built without our warnings.
+[flags.x86_64-graphyx]
+cflags = [
+    "-Os", "-fwrapv", "-D__OPEN_SOURCE__", "-DMDNS_NO_STRICT=1",
+    "-DMDNSRESPONDER_SUPPORTS_COMMON_SPS_CLIENT=0", "-D_PLATFORM_HAS_STRONG_PRNG_=1",
+    "-DNO_PID_FILE", "-Wno-unused-function", "-Wno-format",
+]
+
+[flags.arm64-graphyx]
+cflags = [
+    "-Os", "-fwrapv", "-D__OPEN_SOURCE__", "-DMDNS_NO_STRICT=1",
+    "-DMDNSRESPONDER_SUPPORTS_COMMON_SPS_CLIENT=0", "-D_PLATFORM_HAS_STRONG_PRNG_=1",
+    "-DNO_PID_FILE", "-Wno-unused-function", "-Wno-format",
+]
+
+[[generate]]
+outputs = ["dnsinfo.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/configd/dnsinfo/dnsinfo.h", "$out"]
+
+# libsystem_info has the function; the SDK does not have the header yet.
+[[generate]]
+outputs = ["ifaddrs.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_info/gen.subproj/ifaddrs.h", "$out"]
+
+[[generate]]
+outputs = ["com.apple.mDNSResponder.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/com.apple.mDNSResponder.plist", "$out"]
+
+# The platform layer.
+[[generate]]
+outputs = ["system.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/system.h", "$out"]
+
+[[generate]]
+outputs = ["loop.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/loop.h", "$out"]
+
+[[generate]]
+outputs = ["platform.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/platform.h", "$out"]
+
+[[generate]]
+outputs = ["hosts.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/hosts.h", "$out"]
+
+[[generate]]
+outputs = ["settings.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/settings.h", "$out"]
+
+[[generate]]
+outputs = ["main.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/main.c", "$out"]
+
+[[generate]]
+outputs = ["loop.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/loop.c", "$out"]
+
+[[generate]]
+outputs = ["platform.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/platform.c", "$out"]
+
+[[generate]]
+outputs = ["udp.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/udp.c", "$out"]
+
+[[generate]]
+outputs = ["tcp.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/tcp.c", "$out"]
+
+[[generate]]
+outputs = ["interfaces.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/interfaces.c", "$out"]
+
+[[generate]]
+outputs = ["settings.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/settings.c", "$out"]
+
+[[generate]]
+outputs = ["hosts.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/hosts.c", "$out"]
+
+[[generate]]
+outputs = ["clients.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/clients.c", "$out"]
+
+[[generate]]
+outputs = ["system_darwin.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/mDNSResponder/src/system_darwin.c", "$out"]

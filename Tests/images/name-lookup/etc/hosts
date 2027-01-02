@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+##
+# Host Database: what Tests/images/name-lookup asks for.
+##
+127.0.0.1	localhost
+255.255.255.255	broadcasthost
+::1	localhost
+198.51.100.1	file.example.com also.example.com	# two names
+2001:db8::1	file.example.com
+198.51.100.2	one.example.com

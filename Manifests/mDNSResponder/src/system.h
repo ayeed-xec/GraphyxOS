@@ -10,6 +10,7 @@
 #ifndef SYSTEM_H
 #define SYSTEM_H
 
+#include <dnsinfo.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -64,6 +65,13 @@ bool system_addresses(struct system_address **list, size_t *count);
 /* A descriptor that never waits and brings the messages of route(4), or -1. */
 int system_routes(void);
 
+/* ---- a file ---- */
+
+/* A descriptor that has something to read when the file changes, goes or comes, or -1. */
+int system_file(const char *path);
+/* Takes that, and looks at the file that now has this name. */
+void system_file_again(int fd, const char *path);
+
 /* ---- packets ---- */
 
 /* Room for what goes with one packet, aligned for a struct cmsghdr. */
@@ -80,6 +88,25 @@ bool system_bind_interface(int fd, int family, uint32_t index);
 bool system_join(int fd, int family, const uint8_t group[16], uint32_t index);
 bool system_leave(int fd, int family, const uint8_t group[16], uint32_t index);
 bool system_multicast_on(int fd, int family, uint32_t index);
+
+/* ---- what surrounds the program ---- */
+
+/* The sockets that programs connect to, as launchd made them; the caller frees the list. */
+bool system_listeners(int **sockets, size_t *count);
+
+/* The file with names of this machine, and the signal that asks for the state. */
+const char *system_hosts(void);
+extern const int system_state_signal;
+
+/*
+ * The DNS settings of the machine: a descriptor that has something to read when they change,
+ * or -1 when nobody publishes any; the settings of now, or NULL; and their end, after
+ * system_settings_used() has told configd that the core took them.
+ */
+int system_settings(void);
+dns_config_t *system_settings_read(int fd);
+void system_settings_used(dns_config_t *config);
+void system_settings_free(dns_config_t *config);
 
 /* ---- the rest ---- */
 
