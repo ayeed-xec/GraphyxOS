@@ -9,4 +9,4 @@ name    = "compiler-rt"
 kind    = "script"
 run     = "bash run.sh"
 timeout = 1800
-expect  = "compiler-rt: 10 passed, 0 failed"
+expect  = "compiler-rt: 12 passed, 0 failed"

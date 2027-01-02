@@ -18,6 +18,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/kernel-version" = "test-kernel-version"
 "/bin/version-file" = "test-version-file"
 "/bin/threads"   = "test-threads"
+"/bin/stack-probe" = "test-stack-probe"
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
 "/bin/processes" = "test-processes"

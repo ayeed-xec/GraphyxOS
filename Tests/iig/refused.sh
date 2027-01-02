@@ -25,7 +25,10 @@ flags=(--target=x86_64-graphyx-macosx
        -I "$tree/Kernel/xnu/EXTERNAL_HEADERS" -isysroot "$sdk" -xc++ -std=gnu++2b
        -D__IIG=1 -DDRIVERKIT_PRIVATE=1)
 
-base=${BUILD_DIR:-${TMPDIR:-/tmp}}
+# BUILD_DIR is also where forge looks for the SDK, so it must name the build, not this test.
+base=${BUILD_DIR:-build}
+[[ $base = /* ]] || base=$tree/$base
+base=$base/host/iig-refused
 mkdir -p "$base"
 scratch=$(mktemp -d "$base/iig-refused.XXXXXX")
 failed=0

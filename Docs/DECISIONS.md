@@ -12608,6 +12608,64 @@ expected values from being copies of our own output.
 *Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
 licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.
 
+### ADR-1090 — What a program built elsewhere needs is read from the program
+
+**Accepted.** Until now every program that ran here was built here, so what the system
+owed a program was what our own headers and link steps said. A program built by Apple's
+toolchain says it itself, in its load commands: the install name and versions of every
+library, each symbol and the library it binds to, the fixup format, the build version,
+the signature and the entitlements. `forge census` reads that from a thin or universal
+Mach-O file (x86_64, arm64, arm64e) and compares it with a built root: is a file there
+under that exact install name, and does its export trie, through re-exports as dyld
+follows them, hold the symbol. It prints a table per image and the missing libraries and
+symbols of the whole set, ranked by how many images need them. Libraries a package
+brings along are found through `@rpath`, `@loader_path` and `--map`, and examined too.
+
+A program is followed in dyld's own load order: each image once, `@rpath` through the
+`LC_RPATH`s of the whole chain that led to it, `@executable_path` from the executable. A
+library read without its program is marked as not checked where only the program could
+answer. All images of a process take slices from one list. Ours is that of a dyld built
+for plain arm64: an arm64 program takes `arm64` and an arm64e one `arm64e`, never the
+other. Apple's arm64e dyld also gives an arm64 program `arm64e` libraries.
+
+The reader runs nothing and maps nothing. Every offset is checked, and a file that is cut
+or lies about its size is refused with the reason. A system call is reported only when
+the code loads a constant right before the trap instruction; any other trap is counted
+and not named. Without a built root the manifests answer for install names and versions,
+and symbols are then marked as not checked, never as present.
+
+The subjects are open-source programs fetched by digest and never committed. Apple's own
+binaries are not read with this tool.
+
+*Alternatives considered.* `llvm-objdump` and `llvm-nm` print the same facts in several
+formats that a script would have to join, and cannot follow a re-export into another
+file. Reading Apple's `.tbd` files would bring SDK files into the tree.
+
+### ADR-1091 — Programs that others built are tested from a directory the caller names
+
+**Accepted.** `Tests/boot/smoke-programs.sh` runs programs that Homebrew built, each with a
+known input, and compares all they write and their exit status with what follows from the
+input and the program's source, never with what they once wrote here.
+
+The programs are not in the tree and no CI job fetches them. Who runs the test downloads the
+bottles. `Tests/programs/install.py` takes a file only if its SHA-256 is one that
+`Tests/programs/packages.toml` pins, and a pinned one that is not there is an error. It is run
+by hand, since no build step runs Python, and writes the directory that `REAL_PROGRAMS` names
+for the gates and the test. Without it the test is a SKIP, exit 77, never a pass.
+
+`install.py` does to a program what an installation by Homebrew does: it puts the prefix in the
+place of the placeholders in the load commands and brings the ad hoc signature up to date.
+The signature keeps its 4 KiB pages, which xnu takes on arm64 beside its own 16 KiB ones, so
+`forge codesign --cdhash` takes them as well; `--verify` holds our own files to 16 KiB.
+The programs run on no host, only in the guest. They are on a volume of their own and their
+hashes are in the trust cache that a gates run with `REAL_PROGRAMS` makes, in no other. So the
+test shows that the programs load, bind and compute, and not that the system admits a program
+by its own signature; that comes with the rule for programs that others signed.
+
+*Alternatives considered.* The bottles in the tree: other people's binaries under many licences.
+Their download in CI: a test that fails with another's server. Programs rebuilt here: what this
+test is about, the output of Apple's toolchain, would be missing.
+
 ### ADR-1110 — CoreServices is an umbrella without code over one library for each part
 
 **Accepted (2027-01-01).** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.

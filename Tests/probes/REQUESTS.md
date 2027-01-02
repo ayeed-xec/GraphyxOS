@@ -1816,6 +1816,16 @@ The next requests are for the names and versions that software looks up (ADR-840
   `long-apart-unlink`.
 - State: open
 
+### R460 libsystem/stack-probe: which library holds the stack probe clang calls
+- Needed by: programs built by Apple's clang, whose large frames call it (ADR-1090).
+- Spec: `Docs/spec/real-binaries.md`, "The stack probe".
+- Probe: `Tests/probes/libsystem/stack-probe`
+- Asks: `___chkstk_darwin`, `____chkstk_darwin` and `_thread_chkstk_darwin`: the image that
+  holds each, and the nearest symbol there.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1: all three are in
+  `libsystem_pthread.dylib`, at one address.
+
 ### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
 - Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
 - Spec: `Docs/design/apfs/xnu-integration.md`
