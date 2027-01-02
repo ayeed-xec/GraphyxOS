@@ -112,10 +112,10 @@ for arch in "$@"; do
 	fi
 	# On arm64 `vectors` runs among the others.
 	vectors=()
-	programs=30
+	programs=31
 	if [[ $arch = arm64 ]]; then
 		vectors=('^vectors: 22 checks, 0 failed$' '^init: vectors exited with 0$')
-		programs=31
+		programs=32
 	fi
 	boot "$arch" all \
 		'^BSD root: md0,' \

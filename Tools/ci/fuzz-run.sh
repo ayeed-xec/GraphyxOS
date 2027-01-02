@@ -246,7 +246,9 @@ for entry in "${entry_list[@]}"; do
 	sum_executions=0
 	runs=0
 	while IFS=$'\t' read -r row_hash row_entry _ _ row_cpu row_executions _; do
-		[ "$row_hash" = "$hash" ] && [ "$row_entry" = "$entry" ] || continue
+		if [ "$row_hash" != "$hash" ] || [ "$row_entry" != "$entry" ]; then
+			continue
+		fi
 		sum_cpu=$((sum_cpu + row_cpu))
 		sum_executions=$((sum_executions + row_executions))
 		runs=$((runs + 1))
