@@ -1502,7 +1502,11 @@ or returning an unsupported type is ignored. A setter is the first three-argumen
 named `set<Key>:`, `_set<Key>:` or `setIs<Key>:`, its return type is ignored. Without an
 accessor, the direct instance variables `_key`, `_is<Key>`, `key` and `is<Key>` are searched
 in that order, only when `+accessInstanceVariablesDirectly` is YES, and an ivar of an
-unsupported type is skipped. Boxing follows the measured table: `c` → `numberWithChar:`,
+unsupported type is skipped. Who owns the object in such a variable is the runtime's answer
+(`_class_getIvarMemoryManagement`, the rule of `object_setIvarWithStrongDefault`): strong or
+weak as the class's layouts record, unretained only in a class compiled with ARC, and strong
+where nothing is recorded, which is every class compiled without ARC and every class made at
+run time; a set retains the new object and releases the old one there. Boxing follows the measured table: `c` → `numberWithChar:`,
 `C` and `s` → `numberWithShort:`, `S` and `i` → `numberWithInt:`, `I`, `l` and `q` →
 `numberWithLongLong:`, `L` and `Q` → `numberWithUnsignedLongLong:`, `f` → `numberWithFloat:`,
 `d` → `numberWithDouble:`, `B` → `numberWithBool:`, `@`/`#` pass through, `{` → `NSValue`
