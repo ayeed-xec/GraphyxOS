@@ -9,4 +9,4 @@ name   = "xnu-setup"
 kind   = "script"
 run    = "bash run.sh"
 # The count is run.sh's number of checks: update it with every check added.
-expect = "xnu-setup: 230 checks passed, 0 failed"
+expect = "xnu-setup: 236 checks passed, 0 failed"

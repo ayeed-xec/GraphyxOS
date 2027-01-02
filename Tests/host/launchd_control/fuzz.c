@@ -34,6 +34,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     memcpy(copy, data + 1, size - 1);
     sample_world(&w);
     w.when = (data[0] & 0x10) != 0 ? WAIT_LATER : WAIT_NOW;
+    w.unready = (data[0] & 0x10) != 0;
     (void)world_send(&w, copy, size - 1, uids[data[0] & 3], (data[0] >> 2) & 3);
     world_end(&w);
     free(copy);

@@ -457,6 +457,20 @@ accept "newvers with the machine's facts" env -i TZ=UTC SRCROOT=/nowhere OBJROOT
     "$bin/newvers" "$tree/facts"
 date_after=$(LC_ALL=C TZ=UTC date)
 is "newvers: builder" "$(head -n 1 "$tree/facts")" "B=$(id -un)"
+
+# KERNEL_BUILDER replaces the user's name; empty or 0 does not, as for the
+# script's own two overrides.
+builder_case() {
+    local file=$tree/$1 name=$2 want=$3
+    shift 3
+    printf 'B=###KERNEL_BUILDER###\n' >"$file"
+    accept "newvers with $name" env -i SRCROOT=/nowhere OBJROOT="$tree/obj" "$@" \
+        "$bin/newvers" "$file"
+    is "newvers: $name" "$(cat "$file")" "B=$want"
+}
+builder_case builder.set "KERNEL_BUILDER" GRAPHYX KERNEL_BUILDER=GRAPHYX
+builder_case builder.empty "an empty KERNEL_BUILDER" "$(id -un)" KERNEL_BUILDER=
+builder_case builder.zero "KERNEL_BUILDER=0" "$(id -un)" KERNEL_BUILDER=0
 stamped=$(tail -n 1 "$tree/facts")
 if [ "$stamped" = "D=$date_before" ] || [ "$stamped" = "D=$date_after" ]; then ok; else
     bad "newvers: date '$stamped' is neither '$date_before' nor '$date_after'"

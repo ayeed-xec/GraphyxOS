@@ -10,6 +10,7 @@
  */
 
 #include <corecrypto/cc.h>
+#include <corecrypto/cc_priv.h>
 #include <corecrypto/ccchacha20poly1305.h>
 #include <corecrypto/ccchacha_compat.h>
 #include <corecrypto/cchacha.h>
@@ -349,6 +350,7 @@ static void test_aead_one_shot(void)
         unsigned char cipher[MAXBYTES];
 
         unhex(aead_cipher, cipher);
+        unhex(aead_tag, tag2);
         expect_true("one-shot decrypt",
                     ccchacha20poly1305_one_shot(ccchacha20poly1305_decrypt_mode(), key, 32, nonce,
                                                 aad, 12, cipher, 114, back, tag2, 16) == 0);
@@ -393,7 +395,18 @@ static void test_aead_streaming(void)
     expect("§2.8.2 ciphertext, in place", aead_cipher, got, 114);
 }
 
-/* A modified ciphertext or tag must not reproduce the tag. */
+static int is_zero(const unsigned char *p, size_t len)
+{
+    unsigned char any = 0;
+
+    for (size_t i = 0; i < len; i++) {
+        any |= p[i];
+    }
+    return any == 0;
+}
+
+/* A modified ciphertext or tag is refused by the mode itself, through either
+   entry, and no plaintext is left for it. */
 static void test_aead_rejection(void)
 {
     const struct ccmode_chacha20poly1305 *dec = ccchacha20poly1305_decrypt_mode();
@@ -405,19 +418,45 @@ static void test_aead_rejection(void)
     unhex(aead_aad, aad);
     unhex(aead_cipher, cipher);
 
+    unhex(aead_tag, tag);
     cipher[0] ^= 0x01;
-    ccchacha20poly1305_one_shot(dec, key, 32, nonce, aad, 12, cipher, 114, out, tag, 16);
+    memset(out, 0x5a, 114);
+    expect_true("flipped ciphertext is refused",
+                ccchacha20poly1305_one_shot(dec, key, 32, nonce, aad, 12, cipher, 114, out, tag,
+                                            16) == CCERR_INTEGRITY);
+    expect_true("and leaves no plaintext", is_zero(out, 114));
     {
         unsigned char want[16];
 
         unhex(aead_tag, want);
-        expect_true("flipped ciphertext changes the tag", memcmp(tag, want, 16) != 0);
+        expect_true("the caller's tag is only read", memcmp(tag, want, 16) == 0);
     }
     cipher[0] ^= 0x01;
 
-    memset(wrong, 0, sizeof(wrong));
-    ccchacha20poly1305_one_shot(dec, key, 32, nonce, aad, 12, cipher, 114, out, tag, 16);
-    expect_true("good ciphertext matches the tag", memcmp(tag, wrong, 16) != 0);
+    memcpy(wrong, tag, sizeof(wrong));
+    wrong[15] ^= 0x80;
+    memset(out, 0x5a, 114);
+    expect_true("flipped tag is refused",
+                ccchacha20poly1305_one_shot(dec, key, 32, nonce, aad, 12, cipher, 114, out, wrong,
+                                            16) == CCERR_INTEGRITY);
+    expect_true("and leaves no plaintext either", is_zero(out, 114));
+    expect_true(
+        "good ciphertext and tag are accepted",
+        ccchacha20poly1305_one_shot(dec, key, 32, nonce, aad, 12, cipher, 114, out, tag, 16) == 0);
+    {
+        ccchacha20poly1305_ctx_decl(dec, ctx);
+        unsigned char computed[16];
+
+        /* The stream: the received tag goes in, the computed one comes out. */
+        memcpy(computed, wrong, sizeof(computed));
+        expect_true("the stream refuses a flipped tag",
+                    ccchacha20poly1305_init(dec, ctx, 32, key) == 0 &&
+                        ccchacha20poly1305_set_iv(dec, ctx, nonce) == 0 &&
+                        ccchacha20poly1305_aad(dec, ctx, 12, aad) == 0 &&
+                        ccchacha20poly1305_update(dec, ctx, 114, cipher, out) == 0 &&
+                        ccchacha20poly1305_finalize(dec, ctx, 16, computed) == CCERR_INTEGRITY);
+        expect_true("and gives the computed tag", memcmp(computed, tag, 16) == 0);
+    }
 }
 
 /* The counter is 32 bits: a stream starting at 2^32-1 gives one block. */

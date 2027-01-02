@@ -417,14 +417,32 @@ int apfs_vnop_listxattr(struct vnop_listxattr_args *ap)
 }
 
 /* The resource fork can be of any size, and it is written in parts, from any position. */
-static int fork_write(struct apfs_node *node, uio_t uio, int options)
+/* One part of the resource fork, in a change of its own. */
+static int fork_part(struct apfs_node *node, uint64_t offset, const uint8_t *buffer, size_t part)
 {
     struct apfs_mounted *m = node->mounted;
-    uint64_t size = 0;
-    uint8_t *buffer;
-    unsigned round;
+    unsigned round = 0;
     int error;
     int rc;
+
+    do {
+        error = apfs_change_begin(m);
+        if (error != 0)
+            break;
+        do
+            rc = apfs_volume_write_fork(&m->volume, node->ino, offset, buffer, part, apfs_now());
+        while (apfs_change_again(m, &rc));
+        apfs_node_stale(node);
+        error = apfs_change_end(m, rc);
+    } while (apfs_room_make(m, error, &round));
+    return error;
+}
+
+static int fork_write(struct apfs_node *node, uio_t uio, int options)
+{
+    uint64_t size = 0;
+    uint8_t *buffer;
+    int error;
 
     error = attribute_size(node, XATTR_RESOURCEFORK_NAME, &size);
     if (error == 0 && (options & XATTR_CREATE))
@@ -443,26 +461,25 @@ static int fork_write(struct apfs_node *node, uio_t uio, int options)
     buffer = IOMallocZeroData(ATTRIBUTE_BUFFER);
     if (buffer == NULL)
         return ENOMEM;
-    error = 0;
+    /*
+     * A fork has no holes. What lies between its end and the first byte is written as zeros, a
+     * buffer at a time, so that no change is longer for it than any other and the others get
+     * their turn in between.
+     */
+    for (error = 0; error == 0 && size < (uint64_t)uio_offset(uio);) {
+        const size_t part =
+            (size_t)MIN((uint64_t)uio_offset(uio) - size, (uint64_t)ATTRIBUTE_BUFFER);
+
+        error = fork_part(node, size, buffer, part);
+        size += part;
+    }
     while (error == 0 && uio_resid(uio) > 0) {
         const uint64_t offset = (uint64_t)uio_offset(uio);
         const size_t part = (size_t)MIN((uint64_t)uio_resid(uio), (uint64_t)ATTRIBUTE_BUFFER);
 
         error = uiomove((char *)buffer, (int)part, uio);
-        if (error != 0)
-            break;
-        round = 0;
-        do {
-            error = apfs_change_begin(m);
-            if (error != 0)
-                break;
-            do
-                rc =
-                    apfs_volume_write_fork(&m->volume, node->ino, offset, buffer, part, apfs_now());
-            while (apfs_change_again(m, &rc));
-            apfs_node_stale(node);
-            error = apfs_change_end(m, rc);
-        } while (apfs_room_make(m, error, &round));
+        if (error == 0)
+            error = fork_part(node, offset, buffer, part);
     }
     IOFreeData(buffer, ATTRIBUTE_BUFFER);
     return error;

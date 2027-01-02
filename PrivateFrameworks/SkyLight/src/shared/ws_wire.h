@@ -76,10 +76,12 @@ enum ws_message_type {
 //     is asked. Surface 0 takes a window's contents away and is always known. WS_ERR_LIMIT
 //     while the client has WS_PRESENTED_MAX commits whose PRESENTED has not come.
 //   QUERY_WINDOW: WS_ERR_NOT_FOUND.
-//   LIST_WINDOWS, LIST_DISPLAYS: WS_ERR_LIMIT while an earlier list is not yet all sent.
+//   LIST_WINDOWS, LIST_DISPLAYS: WS_ERR_LIMIT while an earlier list is not yet all sent, or too
+//   much
+//     of the lists of the user's other clients.
 //   ADD_SURFACE: WS_ERR_INVALID for a bad size or row length, a number that is in use, or was
 //     removed and is still shown, or memory that the host refuses; WS_ERR_LIMIT past
-//     WS_SURFACES_MAX.
+//     WS_SURFACES_MAX, or what the server has for the user or for all.
 //   REMOVE_SURFACE: WS_ERR_NOT_FOUND. A surface still shown stays until its window drops it.
 //     No SURFACE_RELEASED comes for a removed number.
 //   SET_KEY_WINDOW: WS_ERR_NOT_FOUND, WS_ERR_NOT_OWNER.
@@ -98,7 +100,7 @@ struct ws_surface_info {
 };
 #define WS_SURFACE_SIDE_MAX 16384u
 #define WS_ROW_BYTES_MAX 131072u // wider than macOS's 32768 (claim 32); ours
-#define WS_SURFACES_MAX 12288u   // for one client: three for each of 4096 windows
+#define WS_SURFACES_MAX 12288u   // for one program: three for each of 4096 windows
 
 enum ws_cursor_shape {
     WS_CURSOR_ARROW = 0, // drawn by the server; also before any SET_CURSOR

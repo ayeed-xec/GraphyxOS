@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The patch series the pinned libDER takes, applied in order.
+0001-current-headers.patch
+0002-one-form-of-a-length.patch
+0003-functions-of-the-current-headers.patch
+0004-identifiers-of-the-current-headers.patch
+0005-certicom-arc-takes-two-bytes.patch

@@ -13,4 +13,5 @@ starts a small static program. No dynamically linked program, shell or desktop r
 - [Contributing](Docs/CONTRIBUTING.md)
 
 Our own code is under the BSD 2-Clause licence in [LICENSE](LICENSE). Third-party code
-keeps its own licence and notices. GRAPHYX is not affiliated with or endorsed by Apple.
+keeps its own licence and notices. GRAPHYX is not affiliated with or endorsed by Apple;
+[NOTICE](NOTICE) says how Apple's names are used and which licence applies where.
