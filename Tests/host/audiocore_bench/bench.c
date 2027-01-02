@@ -169,7 +169,7 @@ int main(void)
                 const double took = now() - start;
                 best = took < best ? took : best;
             }
-            printf("%10.0f", (double)SAMPLES * TIMES * 1e3 / best);
+            printf("%10.0f", (double)(SAMPLES * TIMES) * 1e3 / best);
         }
         printf("\n");
     }
