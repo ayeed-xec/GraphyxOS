@@ -12198,3 +12198,202 @@ and never waits for it.
 **Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
 has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
 window server says which application is in front; LaunchServices says which are running.
+
+### ADR-1230 — Sound: Apple's driver family, and everything above it written by us
+
+**Accepted (2027-01-02).** Of sound, Apple publishes IOAudioFamily and nothing else (`Docs/spec/audio.md`). The family is
+vendored whole at `IOAudioFamily-740.1`, the tag `macos-265` names, except `PCMBlitterLib`: five files
+under terms of their own that our licence policy does not know and that nothing in the family refers
+to. CoreAudio, AudioToolbox, `coreaudiod` and the driver are new, BSD-2-Clause, from Apple's public
+documentation, public standards and our probes.
+
+*Alternatives.* A driver interface of our own: drivers written for macOS would not load. Keeping
+`PCMBlitterLib`: a licence question for code that our kernel would not call.
+
+### ADR-1231 — What decides is plain C that gets its clock as an argument
+
+**Accepted (2027-01-02).** Formats, filters, rings, the service's schedule, the messages and the card's data are C11 files
+without Mach, CoreFoundation or kernel headers. Time, memory and the outside are passed in. They run on
+Linux under sanitizers, fuzzers and a clock that the test turns, so an hour of sound with a program that
+hangs at a given frame is one short test with one right answer.
+
+*Alternative.* Testing by listening to a booted system: slow, never twice the same, and blind to a gap
+of one frame.
+
+### ADR-1232 — The shared code is one static library
+
+**Accepted (2027-01-02).** `Libraries/libaudiocore` is linked into CoreAudio, AudioToolbox and `coreaudiod`, with hidden names.
+DESIGN.md 3.1 asks for a library where frameworks share code.
+
+*Alternatives.* A dynamic library: one more install name that macOS does not have, and programs could
+come to depend on it. CoreAudio exporting it privately: the service would link a framework that talks
+to the service.
+
+*Cost.* The code is in memory three times, about 100 KiB each.
+
+### ADR-1233 — Samples are 32-bit floats between a program and the service
+
+**Accepted (2027-01-02).** That is the canonical format of CoreAudio. It holds 24-bit samples exactly, and the sum of many
+programs without overflow. The service alone turns it into the card's format. It limits; it does not
+compress, for that would change what one program plays because of another.
+
+### ADR-1234 — Nobody waits: programs and service follow one clock
+
+**Accepted (2027-01-02).** Each program and the service compute from the device's clock when to wake, and meet only in
+memory: a ring for each program, addressed by absolute sample time. The service reads what is there at
+its time. A program that hangs is silent, and delays nobody.
+
+*Alternatives.* (a) The service wakes each program and waits until a deadline: two switches of thread
+for each program and cycle, and each hanging program costs all others the full wait. (b) The programs
+mix into shared memory of the card themselves, without a service: the least delay, and every program
+could hear and destroy the sound of the others.
+
+*Cost.* The service's own margin, about 1.7 ms, is added to the delay.
+
+*Riskiest assumption first.* That threads with the time-constraint policy wake within that margin.
+Phase 4 measures it before anything is built on it.
+
+### ADR-1235 — The service wakes where programs' cycles end, on a grid of 32 frames
+
+**Accepted (2027-01-02).** A fixed period would be too slow for a program with 64 frames or too costly for one with 512. The
+grid bounds the wakes at 1,500 a second at 48 kHz, whatever sizes programs choose, and the margin that
+programs keep is the same for all, so the delay they are told is constant.
+
+### ADR-1236 — The clock is a filtered line through pairs of position and time
+
+**Accepted (2027-01-02).** The driver reads position and host time together, so a late interrupt does no harm. A second-order
+loop smooths them and gives the rate. It starts from the first pair and narrows within a second. A pair
+far off the line is left out; three in a row start the line anew, and programs are told that time jumped.
+
+*Alternative.* The time of the interrupt as the time of the ring's start: its jitter would go straight
+into every program's schedule.
+
+### ADR-1237 — Shared memory with a program holds numbers, never addresses
+
+**Accepted (2027-01-02).** The service makes the memory and knows its size. What the program can write is read once, atomically,
+and limited before use. The clock page is mapped for reading only, and no program gets memory of another.
+Lengths and places are computed by the service from what it was asked for, not read from the ring.
+
+### ADR-1238 — Messages have a fixed layout that one C file reads
+
+**Accepted (2027-01-02).** As ADR-650 for the window server, and for its reasons: the same bytes can be fuzzed on Linux, and
+the service never waits for a program to take an answer. Property values cross as typed values from a
+table of selectors, not as property lists.
+
+*Alternatives.* MIG: its generated checks know sizes and not meanings, and it cannot be fuzzed on the
+host. libxpc: dictionaries and allocation for each value, for two ends that we both write.
+
+### ADR-1239 — Rates are converted in the program, never in the service
+
+**Accepted (2027-01-02).** The card has one rate. Output units and queues convert before the ring. The cost falls on the program
+that needs it, its quality is its own choice, and the service's time for a program does not depend on it.
+
+### ADR-1240 — The resampler is a polyphase FIR, and its quality is written down
+
+**Accepted (2027-01-02).** Pass band, stop band and ripple of each quality are in `Docs/spec/audio.md`, and a test measures
+them. Linear phase, Kaiser window, exact phases for rates with a small ratio.
+
+*Alternatives.* Linear or cubic interpolation: audible images. Transforms: cheaper for long filters, but
+with a delay that output units cannot afford. An existing library: those with a fitting licence do not
+reach the stop band, or have no vector code for both processors.
+
+*Open.* That the numbers equal Apple's for each quality waits for R548.
+
+### ADR-1241 — Vector code gives the scalar result, filters included
+
+**Accepted (2027-01-02).** As ADR-895. A sum is defined as sixteen partial sums added in a fixed order, without fused
+multiply-add, so that SSE2, AVX2 and NEON agree to the last bit and one set of expected values serves
+every machine.
+
+*Cost.* Fused operations would be faster on both processors. The benchmark of phase 1 says by how much;
+over a quarter reopens this decision.
+
+### ADR-1242 — Our own readers for sound files, FLAC included
+
+**Accepted (2027-01-02).** WAV, AIFF, CAF and FLAC are small formats with public specifications. One bounded reader, written
+limits, a fuzzer for each. The FLAC decoder is written from RFC 9639.
+
+*Alternative.* libFLAC (BSD-3-Clause): proved for twenty years, but in a repository with programs under
+GPL and LGPL that would have to be pruned, with a second style of error handling, and larger than what
+we need of it.
+
+### ADR-1243 — A codec that somebody may own waits for the owner's word
+
+**Accepted (2027-01-02).** MP3, AAC and Apple Lossless are not added before the owner has read a report on licences and
+patents. Until then opening such a file fails with `kAudioFileUnsupportedDataFormatError` or the
+converter's `kAudioConverterErr_FormatNotSupported`.
+
+### ADR-1244 — Who is heard: the user at the console, root and system accounts
+
+**Accepted (2027-01-02).** As ADR-661. Another user's program runs in silence and its time goes on, so it does not hang, and it
+is heard when the console becomes its user's. The user comes from the audit token.
+
+*Alternative.* Everybody is heard: with two users logged in, one would hear the other.
+
+### ADR-1245 — Recording is refused, as a whole and in one place
+
+**Accepted (2027-01-02), by the owner.** No input stream is started until the user can allow it for each program. The service has neither
+the code path nor the entitlement. Starting input returns an error, until probe R547 shows what a Mac
+answers after a refusal.
+
+*Alternative.* Zeros instead of an error: a program would show a working microphone in a silent room.
+If a Mac does that, we follow it, because programs are written for it.
+
+### ADR-1246 — Only the service opens a card
+
+**Accepted (2027-01-02).** The engine's user client and the controls of our driver require the entitlement
+`org.graphyx.audio.engine`, asked of the kernel before and after the connection opens (ADR-381).
+`coreaudiod` has it and nothing else does. Output and input are two values of it, and the service is
+given output.
+
+### ADR-1247 — The service writes into the card's ring; the kernel does no arithmetic on samples
+
+**Accepted (2027-01-02).** IOAudioFamily's own way is a call for each cycle, in which the kernel adds and converts floats. Our
+engine gives the service its ring instead. That saves the call and the copy, keeps vector registers out
+of the kernel (ADR-680), and puts the conversion where it can be tested. The family still keeps the
+state, the formats, the controls and the erasing behind the card, which makes a dead service silent.
+
+*Alternative.* The family's call as it is: work on floats in the kernel for every program and cycle.
+
+*Consequence.* A program that opens an engine by itself, as some did before CoreAudio had a service,
+does not work. ADR-1246 refuses it in any case.
+
+### ADR-1248 — The driver knows the card by its specification, and believes nothing it says
+
+**Accepted (2027-01-02).** As ADR-773 and the drivers of ADR-201 and ADR-380: `hda.c` without kernel headers, a model of a faulty
+card, a fuzzer in its place. Paths through a codec are found from its own description. Lists of faults of
+single machines in other projects are not read.
+
+*Cost.* On some laptops the description is wrong and a speaker stays silent, until somebody has one and
+measures it.
+
+### ADR-1249 — Our driver is HDAudio, with an identifier of ours
+
+**Accepted (2027-01-02).** macOS drives these cards with AppleHDA. Nothing we know of links against it or matches its name, so by
+ADR-840 ours is `org.graphyx.driver.HDAudio`, listed as open in `Tools/ci/mac-kext-ids.txt` until R280
+answers. IOAudioFamily keeps `com.apple.iokit.IOAudioFamily`: drivers link against it.
+
+### ADR-1250 — A device that stands still is started again three times, then it is gone
+
+**Accepted (2027-01-02).** A card whose position does not move for 200 ms is reset by the driver. More than three times in ten
+seconds, the device leaves the list, and programs move to the next one. Without an end, a broken card
+would hold the sound of the whole system.
+
+### ADR-1251 — The framework outlives the service
+
+**Accepted (2027-01-02).** When the service dies, launchd starts it and the framework connects again with the same streams and
+callbacks. Programs see `kAudioHardwarePropertyServiceRestarted`, as documented. The numbers of objects
+may be new, and a program that kept them gets `kAudioHardwareBadObjectError`.
+
+### ADR-1252 — All headers first, and what is missing is refused by name
+
+**Accepted (2027-01-02).** As ADR-900. Aggregate devices, taps, plug-ins and encoded output are declared. Their functions are not
+exported until they work, and their properties do not exist. No function returns success for nothing.
+
+### ADR-1253 — The sound file of QEMU is the judge
+
+**Accepted (2027-01-02).** QEMU writes what its card plays into a WAV file. The boot test compares it with what the program
+played: every frame, the pitch and the level. So "it plays" is a comparison of numbers on both
+architectures, not a line in a log.
+
+*Limit.* QEMU's card keeps time as its host lets it. Delay on real hardware is not proven by it.
