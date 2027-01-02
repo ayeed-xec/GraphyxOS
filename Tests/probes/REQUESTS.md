@@ -1569,7 +1569,8 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Asks: `id`, `link` and `link-count` (CoreServices and every part inside it); `export`, `reexport` and
   `export-total` (their export lists); `home` (the image of each name that measured programs bind);
   `service` and `mach-service` (the jobs of macOS that belong to it).
-- State: open
+- State: done; observed in `results/20270102T051747Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2,
+  arm64 and x86_64
 
 ### R481 coreservices/events: what FSEventStream reports, and what a slow client gets
 - Needed by: CoreServices C1 and C2 (ADR-1111).
@@ -1579,7 +1580,8 @@ The next requests are for the names and versions that software looks up (ADR-840
   three path forms; a missing path; `WatchRoot`; past and future ids; `IgnoreSelf`, `MarkSelf`, an
   excluded folder); `current-id`, `latest-id`, `device-uuid`; `delivery-time`; `burst` (10,000 files,
   also with a callback that stands still); `hidden` (counts only, no path).
-- State: open
+- State: done; observed in `results/20270102T051747Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2,
+  arm64 and x86_64
 
 ### R482 coreservices/files: what an FSRef follows, and the errors of the File Manager calls
 - Needed by: CoreServices C3 (ADR-1112).

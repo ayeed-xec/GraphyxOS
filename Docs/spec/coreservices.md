@@ -9,8 +9,8 @@ order, and how the two services behind them work (`fseventsd` for file events, `
 and types). Apple does not publish the framework. Everything here is our own design from public
 documents, xnu's published source and measurements.
 
-**Status: design, nothing built.** The decisions are ADR-1110 to ADR-1117, all proposed. The phases are
-C1 to C10.
+**Status: C1 is built** (the umbrella, FSEvents with live events, `fseventsd`); the rest is design. The decisions are
+ADR-1110 to ADR-1117, all accepted. The phases are C1 to C10.
 
 ## Sources
 
@@ -23,7 +23,7 @@ C1 to C10.
 | D2 | Apple's public documentation, Core Services: File Manager, Text Encoding Conversion Manager, Unicode Utilities, Launch Services, Uniform Type Identifiers, Apple Events |
 | C1 | `Docs/spec/census`: Keynote, Gemini, and the Firefox seed |
 | C2 | the census of Homebrew programs (ADR-1090, branch `wp/real-binaries`): arm64 for macOS 26, x86_64 for macOS 14 |
-| P | probes R480 to R485 below; written, **not run yet** |
+| P | probes R480 to R485 below, `Tests/probes/results/20270102T051747Z-Mac16,12-25G83-disk.txt`: **macOS 26.6.2 (25G83)**, programs built with the 26.5 SDK, arm64 and x86_64. It counts until a run on 26.5 says otherwise |
 
 A statement marked `pending-probe` is not known. Nothing may be built on a guess of it: the phase that
 needs it waits, or takes the behaviour named here as ours.
@@ -33,25 +33,21 @@ needs it waits, or takes the behaviour named here as ours.
 ### The umbrella
 
 1. Install name `/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices`, current
-   version 1226.0.0, compatibility 1.0.0 (R).
+   version 1226.0.0, compatibility 1.0.0 (R, P).
 2. It has 12 links. 11 are re-exports, in this order: CFNetwork, FSEvents, CarbonCore, Metadata,
    OSServices, SearchKit, CoreFoundation, AE, LaunchServices, DictionaryServices, SharedFileList (R).
-   The twelfth is not named in the results: pending-probe `coreservices/library:link`.
-3. LaunchServices is inside the umbrella, at
-   `CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/LaunchServices`
-   (`image-protocol name=NSDiscardableContent`, file `20261230T173430Z`). CarbonCore is beside it: the
-   published CoreFoundation opens it by that path (T `CFUtilities.c`, `__CFLookupCarbonCoreFunction`).
-   CFNetwork and CoreFoundation are frameworks of their own. The full paths of the other seven, and the
-   version numbers of all nine, are pending-probe `coreservices/library:id`.
+   The twelfth is an ordinary link to `libSystem.B.dylib` (P). Its own exports are the two version variables and
+   20 mathematics functions of libSystem, re-exported by name (P).
+3. FSEvents, CarbonCore, LaunchServices, AE, Metadata, OSServices, SearchKit, DictionaryServices and
+   SharedFileList are inside the umbrella, each at
+   `CoreServices.framework/Versions/A/Frameworks/<Name>.framework/Versions/A/<Name>` (P). CFNetwork and CoreFoundation
+   are frameworks of their own.
 4. Who links it: Security (weak and upward), CFNetwork (upward), CoreGraphics, AppKit and SkyLight (R and
    file `20261229T174502Z`, which is macOS 25G83).
 
-All of this is macOS 26.3 or another build, not the 26.5 target, and is measured again with R480.
-
-The Mac runs macOS 27.3.1 (26C91) since 2027-01-01. What a probe finds there is not yet true for 26.5. Names,
-flags and constants are checked against the 26.5 SDK or published source. Every list of built-in types or encodings
-says for each row on which release it was seen, and a type that the 26.5 SDK's `UTCoreTypes` does not know
-stays out.
+The umbrella is the same on 26.3 and 26.6.2. The versions of the parts are taken from the 26.5 SDK (probe R283);
+until that is in, our FSEvents has the placeholder 1.0.0. Every list of built-in types or encodings says for each
+row on which release it was seen, and a type that the 26.5 SDK's `UTCoreTypes` does not know stays out.
 
 ### Who owns which part
 
@@ -67,15 +63,13 @@ stays out.
 | OSServices, SearchKit, DictionaryServices, SharedFileList | | here, C10, by census |
 | `UniformTypeIdentifiers.framework` | class `UTType`; a framework of its own, not a part | here, C5, so that C functions and class have one owner |
 
-`NSUserActivity` is in Foundation on macOS 26.3 (file `20261230T173430Z`, `image-class`), but Gemini binds
-the class from CoreServices (C1). So some part re-exports a class of Foundation: which one is
-pending-probe `coreservices/library:reexport`. Foundation builds the class (its phase F8); we add the
-re-export.
+`NSUserActivity` is in Foundation, but Gemini binds the class from CoreServices (C1). LaunchServices re-exports it
+by name from Foundation (P). Foundation builds the class (its phase F8); we add the re-export.
 
 ## Census
 
-What programs bind, all under the install name of the umbrella. The image that macOS takes each from is
-pending-probe `coreservices/library:home`.
+What programs bind, all under the install name of the umbrella. Each name lives in the part that
+[the table above](#who-owns-which-part) gives for it (P, lines `home`).
 
 | Group | Names | Program (C1) |
 |---|---|---|
@@ -191,8 +185,9 @@ only for the system's own volumes, under `/private/var/db`, in our own format. W
 `.fseventsd` of a disk that came from a Mac, as its format is not published; for such a disk
 `FSEventsCopyUUIDForDevice` returns NULL, the documented answer for "no history".
 
-**Who sees what.** A program gets an event only if its user may look up names in the file's directory. What macOS
-does is pending-probe `coreservices/events:hidden`; until then this strict rule holds.
+**Who sees what.** A program gets an event only if its user may look up names in the file's directory. The Mac showed
+nothing that speaks against it: in ten seconds of the system's own work below `/private/var`, no event came from a folder that
+the user may not enter (P, `hidden`).
 
 - *When.* Just before a batch is sent, not when the event arrives. So a right that was taken away while
   events waited counts. Replayed history is checked at the same point.
@@ -202,6 +197,8 @@ does is pending-probe `coreservices/events:hidden`; until then this strict rule 
   the kernel decides, access lists included. The kernel does not know the client's further groups on such a
   thread (T: `Tests/boot/smoke-fsevents.sh`), so a directory that only such a group may look into is hidden.
 - *Cache.* An answer is used for other events of the same directory in the same batch, and then forgotten.
+- *Names of files.* A stream with `FileEvents` gets the name of a file only if its user may also list the
+  directory, or named that path itself. Otherwise it gets `MustScanSubDirs` for the directory.
 - *Rename.* The old and the new path are two events, each judged by its own directory. One may be
   sent without the other.
 - *Directory is gone.* Nobody can be asked any more. The event is sent if the kernel's record says that the removed
@@ -228,9 +225,25 @@ path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsyn
   says so (no senders), and the library sends its request again. launchd starts the daemon for it. No thread of the
   program waits: the answer comes to the same port.
 - *Paths* are made absolute and free of symbolic links when the stream is created, because the kernel reports them so.
-  The part that does not exist yet stays as it is. What macOS does is pending-probe `coreservices/events`.
-- *Never half a promise.* `WatchRoot`, `FileEvents`, `MarkSelf` and `FullHistory` are not built; a stream that asks for
-  one of them does not start.
+  The part that does not exist yet stays as it is, and its events come once it exists, as on the Mac (P, `missing-path`).
+  The path of a directory ends with a slash when it is told, unless the stream is one with `FileEvents` (P).
+- *Never half a promise.* `FullHistory` is not built; a stream that asks for it does not start.
+
+**What a stream with `FileEvents` hears** (P, `slow-files`): the kind of the change and what the thing is. A change of
+mode is `ItemChangeOwner`; both names of a rename have `ItemRenamed`; a directory whose files get another link has
+`ItemInodeMetaMod`; both files of a clone have `ItemCloned`, which also a stream without `FileEvents` hears. Events for one path
+within the latency are one event with all their flags.
+
+Two differences, both on purpose:
+
+- The Mac repeats flags of changes that it told before: a file that is written a second time comes again with `ItemCreated`.
+  Ours has only what is new since the last callback. A program must expect flags together in any case; it gets no wrong one.
+- `OwnEvent` is on an event only if all changes that were joined in it are the program's own, as programs leave such events
+  out.
+
+**`WatchRoot`** (P, `watch-root`). When the watched path or a directory above it is made, removed or renamed, the stream
+hears `RootChanged` at once, whatever its latency, with the event number 0. The daemon finds these streams in its
+tree of paths, and holds no file of a client open. One user may have 4096 such paths.
 
 ### Files and text (ADR-1112, C3 and C4)
 
@@ -366,9 +379,10 @@ four events above, sent by `lsd`, and events of a program to itself are delivere
 
 ### Service names
 
-`com.apple.FSEvents` and the names of LaunchServices are used if the probe shows them
-(`coreservices/library:service`, from `launchctl print system`), as sandbox profiles of third-party programs
-list services by name. Otherwise they are `org.graphyx.…`, as `CONTRIBUTING.md` asks.
+A service has Apple's name only if software from outside the system looks it up by name.
+`com.apple.FSEvents` is such a name (P, line `mach-service`): sandbox profiles of third-party programs allow it, so a
+program in such a sandbox finds only that one. The job itself is `org.graphyx.fseventsd`. The names of LaunchServices are
+settled the same way in C6.
 
 ## Phases
 
@@ -408,7 +422,7 @@ setting.
 
 ## Numbers to reach
 
-Targets, **not measurements**. R481 gives the Mac's values for the first two, and C1 and C6 record ours.
+Targets. C1 measured the first three; C6 records the others.
 
 | What | Target |
 |---|---|
@@ -417,6 +431,17 @@ Targets, **not measurements**. R481 gives the Mac's values for the first two, an
 | One stopped client | no change in the delivery time of the others |
 | `UTTypeConformsTo` for system types | no message and no allocation |
 | First LS query of a process | one file read, no message; time and memory recorded for three sizes |
+
+Measured for C1. Ours is an emulated x86_64 machine (QEMU without hardware support, `Tests/boot/smoke-fsevents.sh`), so its
+times say nothing about a real one yet; the counts do. The Mac's are P.
+
+| What | Here | Mac, macOS 26.6.2 |
+|---|---|---|
+| A change to its message or callback, latency 0, median; 10 ms of it the kernel holds the event | 15.0 ms, without the library | 11.3 ms |
+| 10,000 files in a loop, callback that does nothing | 10,000 events, nothing dropped (2 processors) | 9,362 events and `UserDropped` |
+| 100,000 files in a loop, the same | 100,000 events, nothing dropped; made in 33.1 s (4 processors) | not measured |
+| A client that stopped | 2 batches; another stream got all its events meanwhile | |
+| To find the streams of one event, 1 or 10,000 of them | 0.17 µs for both (build host) | |
 
 ## Riskiest assumptions, first to be tried
 
@@ -441,7 +466,7 @@ kernel was the one CI built from main at `5cdb5846`, with the test key of its tr
 - Only the program with the entitlement got the file in `.Spotlight-V100`. A ninth watcher gets `ENOSPC`;
   `open` as user 501 gets `EPERM`.
 
-Not tried yet, and due with C1: tmpfs, and arm64 with 4 processors. Not tried: `clonefile` (our APFS answers `ENOTSUP`), exchange, unmounting, and how many events a second it delivers.
+Not tried: `clonefile` (our APFS answers `ENOTSUP`), exchange, unmounting, and how many events a second it delivers.
 
 ## Decisions of the owner
 
@@ -459,7 +484,6 @@ All three were accepted on 2027-01-01.
 - `FSMoveObjectToTrashSync` and `AESendMessage` (trash) are not probed: the first would put a file into the
   user's Trash, the second needs another program to answer.
 - The two additions to launchd for the end of an application.
-- All measured values are from 26.3. R480 will run on macOS 27, see [The umbrella](#the-umbrella).
 - Hard links on APFS (`APFSIOC_NEXT_LINK`), a known gap of C1. An event for a file with several names gives one of
   them, and every name has the same link id, the inode's. A program that watches the folder of another name is
   not told. The call needs an id for each link; which ids macOS gives, and in what order, probe R28

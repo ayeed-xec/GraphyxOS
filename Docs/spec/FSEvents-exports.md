@@ -4,8 +4,8 @@
 # FSEvents exports
 
 Parity target for the FSEvents part of `CoreServices.framework` on x86_64 and arm64. The names are
-those that Apple's public documentation ("File System Events") gives for macOS. Enumerators, types
-and macros are not exports and are left out. Which names the 26.5 binary exports is not measured: probe R480.
+those that Apple's public documentation ("File System Events") gives for macOS, and the same 22 that the library of
+macOS 26.6.2 exports (probe R480). Enumerators, types and macros are not exports and are left out.
 
 Total: 22; built 19; gap-icu 0; gap-objc4 0; gap-daemon 0; gap-other 3
 
