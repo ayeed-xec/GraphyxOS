@@ -42,6 +42,6 @@ enum {
 };
 
 /* The flags for one destination. route may not be NULL. */
-uint32_t reach_flags(const struct reach_route *route);
+__attribute__((visibility("hidden"))) uint32_t reach_flags(const struct reach_route *route);
 
 #endif

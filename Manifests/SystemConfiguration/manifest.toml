@@ -18,31 +18,10 @@ current_version       = "1405.120.5"
 compatibility_version = "1.0.0"
 private_headers       = true
 
-sources = [
-    "SystemConfiguration.fproj/config.defs",
-    "SystemConfiguration.fproj/SCD.c",
-    "SystemConfiguration.fproj/SCDAdd.c",
-    "SystemConfiguration.fproj/SCDCache.c",
-    "SystemConfiguration.fproj/SCDGet.c",
-    "SystemConfiguration.fproj/SCDKeys.c",
-    "SystemConfiguration.fproj/SCDList.c",
-    "SystemConfiguration.fproj/SCDNotifierAdd.c",
-    "SystemConfiguration.fproj/SCDNotifierCancel.c",
-    "SystemConfiguration.fproj/SCDNotifierGetChanges.c",
-    "SystemConfiguration.fproj/SCDNotifierInformViaCallback.c",
-    "SystemConfiguration.fproj/SCDNotifierInformViaFD.c",
-    "SystemConfiguration.fproj/SCDNotifierRemove.c",
-    "SystemConfiguration.fproj/SCDNotifierSetKeys.c",
-    "SystemConfiguration.fproj/SCDNotifierWait.c",
-    "SystemConfiguration.fproj/SCDNotify.c",
-    "SystemConfiguration.fproj/SCDOpen.c",
-    "SystemConfiguration.fproj/SCDPrivate.c",
-    "SystemConfiguration.fproj/SCDRemove.c",
-    "SystemConfiguration.fproj/SCDSet.c",
-    "SystemConfiguration.fproj/SCDSnapshot.c",
-    "SystemConfiguration.fproj/SCSchemaDefinitions.c",
-    "SystemConfiguration.fproj/SCValidation.c",
-]
+# Apple's files of the dynamic store and the preferences include
+# SystemConfiguration/SCPreferences.h, which includes Security/Security.h.
+# They join this list when Security's headers are staged.
+sources = []
 
 include_dirs = [
     "SystemConfiguration.fproj",
@@ -84,3 +63,29 @@ internal = [
     "CarbonHeaders-headers",
     "xnu-headers",
 ]
+
+# Reachability, written here from the public header (ADR-1148).
+[[generate]]
+outputs = ["reachability_core.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_core.h", "$out"]
+
+[[generate]]
+outputs = ["reachability_core.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_core.c", "$out"]
+
+[[generate]]
+outputs = ["reachability_route.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_route.h", "$out"]
+
+[[generate]]
+outputs = ["reachability_route.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_route.c", "$out"]
+
+[[generate]]
+outputs = ["SCNetworkReachability.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/SCNetworkReachability.c", "$out"]

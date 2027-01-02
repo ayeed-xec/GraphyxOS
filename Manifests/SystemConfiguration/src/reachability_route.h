@@ -34,7 +34,8 @@ struct reach_answer {
  * 0 and *answer filled when message is a whole, well-formed RTM_GET message; -1 otherwise, with
  * *answer untouched. Nothing outside message[0..length) is read.
  */
-int reach_answer_read(const uint8_t *message, size_t length, struct reach_answer *answer);
+__attribute__((visibility("hidden"))) int reach_answer_read(const uint8_t *message, size_t length,
+                                                            struct reach_answer *answer);
 
 /*
  * The request for the route to one address. address is a sockaddr_in (16 bytes, family 2) or a
@@ -44,7 +45,9 @@ int reach_answer_read(const uint8_t *message, size_t length, struct reach_answer
  */
 enum { REACH_REQUEST_MAX = REACH_MESSAGE_HEADER + 28 };
 
-size_t reach_request_write(uint8_t *out, size_t room, const uint8_t *address, size_t address_length,
-                           int32_t sequence);
+__attribute__((visibility("hidden"))) size_t reach_request_write(uint8_t *out, size_t room,
+                                                                 const uint8_t *address,
+                                                                 size_t address_length,
+                                                                 int32_t sequence);
 
 #endif
