@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/PowerManagement.git
+* Tag: PowerManagement-1846.120.8.0.1
+* Commit: dc081c6cca8184bd1f49987ac70a800f2b19b0de
+* Upstream URL: https://github.com/apple-oss-distributions/PowerManagement
+* Files vendored: the complete tree at the tag, into Services/PowerManagement
+* License: APSL-2.0 (the notice of most source files, and APPLE_LICENSE at the tree
+  root, which covers the files without a notice)
+* Local patches: Manifests/PowerManagement/patches

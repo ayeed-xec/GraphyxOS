@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patches for Services/PowerManagement, in the order they apply.
+0001-assertions-without-closed-libraries.patch
+0002-batteries-without-health.patch
+0003-displays-without-a-window-server-client.patch
+0004-service-without-closed-libraries.patch
+0005-pmset-without-closed-libraries.patch
+0006-messages-of-a-known-form.patch
+0007-requests-answered-in-every-state.patch
+0008-connections-released-by-their-owner.patch

@@ -1,0 +1,184 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the judgement of a battery's health needs key names and closed code for Apple's
+# batteries. Charge, time remaining and the sources that programs add are kept. The
+# array of batteries is used and nowhere declared in the published file.
+# fate: health comes back with a source for it that is not Apple hardware. (ADR-1276)
+
+--- a/pmconfigd/BatteryTimeRemaining.m
++++ b/pmconfigd/BatteryTimeRemaining.m
+@@ -39,22 +39,17 @@
+ #include <CoreFoundation/CFXPCBridge.h>
+ #include <servers/bootstrap.h>
+ #include <asl.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include <sys/time.h>
+ #include <IOKit/ps/IOPowerSourcesPrivate.h>
+ #include <Foundation/Foundation.h>
+-#import "AppleSmartBatteryKeys.h"
+-#include <os/feature_private.h>
+ #include <TargetConditionals.h>
+ #include "PowerManagementSignposts.h"
+ 
+ 
+ #if TARGET_OS_IPHONE || POWERD_IOS_XCTEST || TARGET_OS_OSX
+-#include <MobileKeyBag/MobileKeyBag.h>
+-#include <CoreFoundation/CFPreferences_Private.h>
+ #endif
+ #if !TARGET_OS_OSX
+-#include <battery/battery.h>
+ #endif
+ 
+ #if BHUI_XCTEST || POWERD_IOS_XCTEST
+@@ -71,10 +66,8 @@
+ #include "IOUPSPrivate.h"
+ #include "BatteryData.h"
+ #include "BatteryCapacityCalibration.h"
+-#include "AppleSmartBatteryKeysPrivate.h"
+ 
+ #if __has_include(<DataMigration/DMMessaging.h>)
+-#import <DataMigration/DMMessaging.h>
+ #endif
+ 
+ #define QUOTIENT_OF_5(soc) (soc/5)
+@@ -287,7 +280,7 @@
+ static PowerSources _getPowerSourceSync(void);
+ static void BatteryTimeRemaining_finishSync(void);
+ static void btr_recordFDREvent(int eventType, bool checkStandbyStatus);
+-#if TARGET_OS_IOS || POWERD_IOS_XCTEST || TARGET_OS_WATCH || TARGET_OS_OSX
++#if HAVE_BATTERY_HEALTH
+ STATIC CFMutableDictionaryRef copyBatteryHealthData(void);
+ #endif // TARGET_OS_IOS || POWERD_IOS_XCTEST || TARGET_OS_WATCH || TARGET_OS_OSX
+ 
+@@ -298,7 +291,7 @@
+                              IOPSBatteryHealthServiceState currentSvcState, IOPSBatteryHealthServiceFlags currentSvcFlags);
+ #endif // TARGET_OS_IOS || POWERD_IOS_XCTEST || TARGET_OS_WATCH
+ 
+-#if TARGET_OS_OSX
++#if TARGET_OS_OSX && HAVE_BATTERY_HEALTH
+ #define NVRAM_BATTERY_HEALTH_VER_MAJOR  1
+ #define NVRAM_BATTERY_HEALTH_VER_MINOR  0
+ #define kUnMitigatedNominalCapacityAvg "nccAvgAlt"
+@@ -488,7 +481,7 @@
+ {
+     IOReturn                    ret         = kIOReturnError;
+ 
+-#if !TARGET_OS_IPHONE && !(TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if HAVE_BATTERY_HEALTH && !TARGET_OS_IPHONE && !(TARGET_OS_OSX && TARGET_CPU_ARM64)
+     CFNumberRef                 num         = NULL;
+     CFDictionaryRef             dict        = NULL;
+ 
+@@ -562,8 +555,12 @@
+     b->isCharging = (kCFBooleanTrue == boo);
+ 
+ #if TARGET_OS_IPHONE || (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#ifdef kIOPMPSRawExternalConnectedKey
+     boo = CFDictionaryGetValue(prop, CFSTR(kIOPMPSRawExternalConnectedKey));
+     b->rawExternalConnected = (kCFBooleanTrue == boo);
++#else
++    b->rawExternalConnected = b->externalConnected;
++#endif
+ 
+     boo = CFDictionaryGetValue(prop, CFSTR(kIOPMFullyChargedKey));
+     b->fullyCharged = (kCFBooleanTrue == boo);
+@@ -911,7 +908,9 @@
+     if (newPS != oldPS) {
+         evalTcpkaForPSChange(newPS);
+ #if !(TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if HAVE_PROXIMITY_WAKE
+         evalProxForPSChange();
++#endif
+ // only evaluate clamshell sleep state when power source changes
+ #else
+         INFO_LOG("EvaluateClamshellSleepState on power source change");
+@@ -938,6 +937,8 @@
+     ioregBatteryProcess(changed_batt, batt);
+ }
+ 
++static IOPMBattery **physicalBatteriesArray = NULL;
++
+ __private_extern__ IOPMBattery **_batteries(void)
+ {
+     _internal_dispatch_assert_queue(batteryTimeRemainingQ);
+@@ -1683,7 +1684,6 @@
+             rawExternalConnected = b->rawExternalConnected;
+             showChargingUI = b->showChargingUI;
+             playChargingChime = b->playChargingChime;
+-            adapterUnsupported = b->adapterUnsupported;
+     }
+     else {
+         int mcap = 0, ccap = 0;
+@@ -1822,6 +1822,7 @@
+ 
+ 
+ 
++#if HAVE_BATTERY_HEALTH
+ #if TARGET_OS_IOS || POWERD_IOS_XCTEST || TARGET_OS_WATCH || TARGET_OS_OSX
+ //
+ // updateBatteryServiceState - Updates Battery Health service state data in 'bhData' with new state based on
+@@ -4394,6 +4395,7 @@
+     return ret;
+ }
+ #endif // TARGET_OS_OSX
++#endif // HAVE_BATTERY_HEALTH
+ 
+ #undef   LOG_STREAM
+ #define  LOG_STREAM   battery_log
+@@ -4580,8 +4582,10 @@
+ 
+ #if TARGET_OS_OSX
+     // Set health & confidence
++#if HAVE_BATTERY_HEALTH
+     _setBatteryHealthData(mDict, b);
+ #endif
++#endif
+ 
+     // Set name
+     if(b->name) {
+@@ -4631,7 +4635,7 @@
+     });
+ }
+ 
+-#if TARGET_OS_OSX
++#if TARGET_OS_OSX && HAVE_BATTERY_HEALTH
+ __private_extern__ void getBatteryHealthPersistentData(xpc_object_t remoteConnection, xpc_object_t msg)
+ {
+     if (!remoteConnection || !msg) {
+@@ -5084,7 +5088,7 @@
+         return;
+     }
+ 
+-#if   TARGET_OS_OSX
++#if TARGET_OS_OSX && HAVE_BATTERY_HEALTH
+     struct keys {
+         CFStringRef keyStr;
+         int keyVal;
+@@ -5124,6 +5128,7 @@
+ 
+ static void envelopeBatteryInformation(NSMutableDictionary *batteryData)
+ {
++#if HAVE_IMPRECISE_POWER_DATA
+     _internal_dispatch_assert_queue(batteryTimeRemainingQ);
+     int capacity = 0;
+ 
+@@ -5139,6 +5144,7 @@
+     capacity = MAX(1, capacity);
+     capacity = MIN(100, capacity);
+     batteryData[@kIOPSCurrentCapacityKey] = [NSNumber numberWithInt:capacity];
++#endif
+ }
+ 
+ static NSArray *copy_powersources_info(audit_token_t token, int type, bool preciseInfo)
+--- a/pmconfigd/BatteryTimeRemaining.h
++++ b/pmconfigd/BatteryTimeRemaining.h
+@@ -193,9 +193,5 @@
+ void xctSetCapacity(uint32_t capacity);
+ #endif
+ 
+-/**
+- * Don't do anything for non-iOS systems, the UI doesn't support a long lived recalibrating state on such systems.
+- */
+-static inline void updateBatteryServiceStateInCalibration(CFMutableDictionaryRef bhData, IOPSBatteryHealthServiceState *svcState) { return; }
+ 
+ #endif //_BatteryTimeRemaining_h_

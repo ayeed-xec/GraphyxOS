@@ -226,6 +226,8 @@ started by `exec` in the same pid can speak for it.
 `xpc_connection_get_pid`, `get_euid` and `get_egid` return what the last accepted
 message's token says. Before any message, and for something that is not a connection,
 they return pid 0 and `(uid_t)-1`, `(gid_t)-1`: an unknown remote is never root.
+`xpc_connection_get_audit_token` copies the whole token, and `INVALID_AUDIT_TOKEN_VALUE`
+in those two cases. Services read a client's entitlements with it.
 `xpc_connection_get_name` returns a Mach service's name, and NULL for anonymous connections.
 
 ### Mach services

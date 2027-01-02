@@ -26,6 +26,7 @@ devices Tests/boot/smoke-network.sh
 devices Tests/boot/smoke-display.sh
 devices Tests/boot/smoke-iosurface.sh
 devices Tests/boot/smoke-iokit.sh
+devices Tests/boot/smoke-power.sh
 devices Tests/boot/smoke-windowserver.sh
 devices Tests/boot/smoke-windowserver-display.sh
 devices Tests/boot/smoke-input.sh

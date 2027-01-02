@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The functions of macOS that Linux has too, and the names of those in system.c.
+unlink model_unlink
+mkdir model_mkdir
+lchmod model_lchmod
+getpwuid model_getpwuid
+getgrnam model_getgrnam
+getgrouplist model_getgrouplist
+getenv model_getenv
+setutxent model_setutxent
+getutxent model_getutxent
+endutxent model_endutxent
+posix_spawn model_posix_spawn
+posix_spawn_file_actions_init model_posix_spawn_file_actions_init
+posix_spawn_file_actions_destroy model_posix_spawn_file_actions_destroy
+posix_spawn_file_actions_addopen model_posix_spawn_file_actions_addopen
+getpid model_getpid
+time model_time
+clock_gettime model_clock_gettime
+sysctlbyname model_sysctlbyname
+dlopen model_dlopen
+dlsym model_dlsym
+_open model_open
+_close model_close
+_kill model_kill
+_fcntl model_fcntl
+_fchmod model_fchmod
+_waitpid model_waitpid
+_usleep model_usleep
+_stat$INODE64 model_stat
+_lstat$INODE64 model_lstat
+_fstat$INODE64 model_fstat
+_statfs$INODE64 model_statfs
+main powerd_main
+strlcpy model_strlcpy
+strlcat model_strlcat

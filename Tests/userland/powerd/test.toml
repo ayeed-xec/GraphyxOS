@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# powerd's handling of messages, its own sources on this machine (ADR-1290). It builds powerd and
+# what that links from nothing.
+name    = "powerd"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 3600
+expect  = "powerd: all checks passed"

@@ -1,0 +1,375 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: powerd answers a request also when there is nothing to report yet, when a file
+# with defaults is not there, and when a name is empty or no text. A reply is made from
+# the request it answers. An assertion that is refused leaves nothing behind, and a
+# process that has ended takes all that belongs to it along: its connections, its
+# registrations and the record of the process. A time that is before zero or beyond 68
+# years is brought into that range. A repeating event has a minute of the day and days
+# of the week.
+# fate: stays. (ADR-1290)
+
+--- a/pmconfigd/PMAssertions.c
++++ b/pmconfigd/PMAssertions.c
+@@ -495,8 +495,8 @@
+     if (!pinfo) {
+         pinfo = processInfoCreate(callerPID);
+     }
+-    _asyncAssertionLogging(pinfo, msg);
+     if (pinfo) {
++        _asyncAssertionLogging(pinfo, msg);
+         processInfoRelease(callerPID);
+      }
+  }
+@@ -514,6 +514,9 @@
+         if (pinfo->remoteConnection)
+             xpc_release(pinfo->remoteConnection);
+         pinfo->remoteConnection = xpc_retain(peer);
++        if (pinfo->connected)
++            processInfoRelease(callerPID);
++        pinfo->connected = 1;
+     } else {
+         ERROR_LOG("Process lookup failed for %d", callerPID);
+     }
+@@ -2804,6 +2807,8 @@
+     proc->name = CFStringCreateWithCString(0, name, kCFStringEncodingUTF8);
+     if (!isA_CFString(proc->name)) {
+         ERROR_LOG("Failed to create cfstring for pid %d name: %s\n", p, name);
++        // The name is a key in dictionaries
++        proc->name = CFStringCreateWithFormat(0, NULL, CFSTR("pid %d"), p);
+     }
+     proc->pid = p;
+     proc->retain_cnt++;
+@@ -4526,7 +4531,7 @@
+ 
+     if (timeRemaining) {
+         // Absolute time at which assertion expires
+-        assertion->timeout = (uint64_t)timeRemaining + currTime;
++        assertion->timeout = whole_seconds(timeRemaining) + currTime;
+         insertTimedAssertion(assertion, assertType, true, false);
+     }
+     else {
+@@ -4724,7 +4729,12 @@
+     }
+     if (gAnyChange) notify_post( kIOPMAssertionsAnyChangedNotifyString );
+ 
+-
++    // The assertions may have held the last references
++    pinfo = processInfoGet(deadPID);
++    if (pinfo && pinfo->connected) {
++        pinfo->connected = 0;
++        processInfoRelease(deadPID);
++    }
+ }
+ 
+ void handleAssertionSuspend(pid_t pid)
+@@ -4858,7 +4868,7 @@
+         }
+ 
+         if (timeout) {
+-            assertion->timeout = (uint64_t)timeout + getMonotonicTime(); // Absolute time at which assertion expires
++            assertion->timeout = whole_seconds(timeout) + getMonotonicTime(); // Absolute time at which assertion expires
+         }
+         else  {
+             assertion->timeout = 0;
+@@ -5845,7 +5855,8 @@
+         isA_CFDate(start_date)) {
+         CFTimeInterval delta = CFAbsoluteTimeGetCurrent() - CFDateGetAbsoluteTime(start_date);
+         if (delta > 0) {
+-            assertion->createTime = currTime - (uint64_t)delta;
++            uint64_t age = whole_seconds(delta);
++            assertion->createTime = age < currTime ? currTime - age : 0;
+         }
+     }
+     if (!assertion->createTime) {
+@@ -5927,7 +5938,7 @@
+             timeout = assertType->autoTimeout;
+     }
+     if (timeout) {
+-        assertion->timeout = (uint64_t)timeout+assertion->createTime; // Absolute time at which assertion expires
++        assertion->timeout = whole_seconds(timeout)+assertion->createTime; // Absolute time at which assertion expires
+         insertTimedAssertion(assertion, assertType, true, true);
+     }
+     else {
+@@ -5996,6 +6007,8 @@
+     // Suspended pids are not allowed to manipulate assertions
+     if (pinfo->isSuspended) {
+         ERROR_LOG("doCreate: PID %d is suspended", pid);
++        processInfoRelease(pid);
++        if (procInfo) *procInfo = NULL;
+         return kIOReturnInternalError;
+     }
+ 
+@@ -6007,12 +6020,14 @@
+     }
+     if (CFDictionaryGetValueIfPresent(gAssertionsArray, (const void *)(uintptr_t)i, (const void **)&tmp_a) == true) {
+         processInfoRelease(pid);
++        if (procInfo) *procInfo = NULL;
+         return kIOReturnNoMemory;
+     }
+ 
+     assertion = calloc(1, sizeof(assertion_t));
+     if (assertion == NULL) {
+         processInfoRelease(pid);
++        if (procInfo) *procInfo = NULL;
+         return kIOReturnNoMemory;
+     }
+     assertion->props = newProperties;
+@@ -6039,6 +6054,7 @@
+ 
+     if (result != kIOReturnSuccess) {
+         processInfoRelease(pid);
++        if (procInfo) *procInfo = NULL;
+         CFDictionaryRemoveValue(gAssertionsArray, (const void *)(uintptr_t)i);
+         CFRelease(assertion->props);
+         free(assertion);
+@@ -7321,7 +7337,8 @@
+         }
+         else if (CFDictionaryGetValueIfPresent(assertion->props, kIOPMAssertionCategoryKey, (const void **)&assertion_category)) {
+             assertion_category_str = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@"), assertion_category);
+-            if(CFDictionaryGetValueIfPresent(gAssertionCategoriesDict, assertion_category_str, (const void **)&category)) {
++            if(gAssertionCategoriesDict
++                && CFDictionaryGetValueIfPresent(gAssertionCategoriesDict, assertion_category_str, (const void **)&category)) {
+                 allow = true;
+             }
+         }
+@@ -7528,7 +7545,8 @@
+             CFStringRef processName = pinfo->name;
+ 
+             INFO_LOG("fetchAssertionCategories %@", gAssertionCategoriesDict);
+-            if (CFDictionaryContainsKey(gAssertionCategoriesDict, processName)) {
++            if (gAssertionCategoriesDict && processName
++                && CFDictionaryContainsKey(gAssertionCategoriesDict, processName)) {
+                 // policies exist for process
+                 CFDictionaryRef policies = CFDictionaryGetValue(gAssertionCategoriesDict, processName);
+                 data = _CFXPCCreateXPCObjectFromCFObject(policies);
+--- a/pmconfigd/PMAssertions.h
++++ b/pmconfigd/PMAssertions.h
+@@ -241,6 +241,7 @@
+     uint32_t            disableAS_pend:1;   // Disable AppSleep notification need to be sent
+     uint32_t            enableAS_pend:1;    // Enable AppSleep notification need to be sent
+     uint32_t            proc_exited:1;      // True if PROC_EXIT notification is received
++    uint32_t    connected:1;        // Holds a reference for its first XPC connection, until it exits
+     uint32_t            aggactivity:1;      // Contributed to gActivityAggCnt. Subscribed to AssertionActivityAggregate
+     uint32_t            isSuspended:1;      // Process assertions are suspended
+     uint64_t            activeAsyncAssertion; // Active async assertion id
+--- a/pmconfigd/PMAssertionLog.c
++++ b/pmconfigd/PMAssertionLog.c
+@@ -29,6 +29,7 @@
+ #include <CoreFoundation/CFXPCBridge.h>
+ #import <sys/kdebug_private.h>
+ 
++#include "MessageShape.h"
+ #include "PMAssertions.h"
+ #include "PrivateLib.h"
+ #include "BatteryTimeRemaining.h"
+@@ -564,7 +565,7 @@
+         if ((foundDate = CFDictionaryGetValue(assertionDictionary, kIOPMAssertionCreateDateKey)))
+         {
+             CFAbsoluteTime createdCFTime    = CFDateGetAbsoluteTime(foundDate);
+-            int createdSince                = (int)(CFAbsoluteTimeGetCurrent() - createdCFTime);
++            int createdSince                = (int)whole_seconds(CFAbsoluteTimeGetCurrent() - createdCFTime);
+             int hours                       = createdSince / 3600;
+             int minutes                     = (createdSince / 60) % 60;
+             int seconds                     = createdSince % 60;
+@@ -929,6 +930,9 @@
+ 
+     updates = _getAssertionActivityUpdates(refCnt, overflow, firstcall);
+ 
++    if (!updates)
++        goto exit;
++
+     serializedLog = CFPropertyListCreateData(0, updates,
+                                              kCFPropertyListBinaryFormat_v1_0, 0, NULL);            
+ 
+@@ -1059,7 +1063,7 @@
+     }
+ 
+     if (rc != kIOReturnSuccess) {
+-        xpc_object_t reply = xpc_dictionary_create_reply(remote);
++        xpc_object_t reply = msg ? xpc_dictionary_create_reply(msg) : NULL;
+         if (reply) {
+             xpc_dictionary_set_uint64(reply, kMsgReturnCode, rc);
+             xpc_connection_send_message(remote, reply);
+@@ -1139,7 +1143,7 @@
+     }
+ 
+     if (rc != kIOReturnSuccess) {
+-        xpc_object_t reply = xpc_dictionary_create_reply(remote);
++        xpc_object_t reply = msg ? xpc_dictionary_create_reply(msg) : NULL;
+         if (reply) {
+             xpc_dictionary_set_uint64(reply, kMsgReturnCode, rc);
+             xpc_connection_send_message(remote, reply);
+--- a/pmconfigd/AutoWakeScheduler.c
++++ b/pmconfigd/AutoWakeScheduler.c
+@@ -1162,6 +1162,7 @@
+         }
+         /* updateToDisk throws error if 'behaviours[i]->array=NULL' is passed as a parameter. */
+         /* Resetting the array to NULL post updatToDisk */
++        CFRelease(behaviors[i]->array);
+         behaviors[i]->array=NULL;
+         /* Schedule the power event */
+         if (CFEqual(behaviors[i]->title, CFSTR(kIOPMAutoWakeOrPowerOn))) {
+--- a/pmconfigd/RepeatingAutoWake.c
++++ b/pmconfigd/RepeatingAutoWake.c
+@@ -69,6 +69,7 @@
+ {
+     CFNumberRef         tmp_num;
+     CFStringRef         tmp_str;
++    int                 val = 0;
+ 
+     if(NULL == event) return true;
+ 
+@@ -76,9 +77,13 @@
+     
+     tmp_num = (CFNumberRef)CFDictionaryGetValue(event, CFSTR(kIOPMPowerEventTimeKey));
+     if(!isA_CFNumber(tmp_num)) return false;
++    // The time is a minute of the day
++    if(!CFNumberGetValue(tmp_num, kCFNumberIntType, &val) || val < 0 || val >= 24 * 60) return false;
+ 
+     tmp_num = (CFNumberRef)CFDictionaryGetValue(event, CFSTR(kIOPMDaysOfWeekKey));
+     if(!isA_CFNumber(tmp_num)) return false;
++    // One bit for each day of the week (kIOPMMonday to kIOPMSunday)
++    if(!CFNumberGetValue(tmp_num, kCFNumberIntType, &val) || (val & ~0x7f)) return false;
+ 
+     tmp_str = (CFStringRef)CFDictionaryGetValue(event, CFSTR(kIOPMPowerEventTypeKey));
+     if(!isA_CFString(tmp_str)) return false;    
+@@ -222,11 +227,11 @@
+     if (repeatingPowerOn) CFRelease(repeatingPowerOn);
+ 
+     tmp = (CFDictionaryRef)SCPreferencesGetValue(prefs, CFSTR(kIOPMRepeatingPowerOffKey));
+-    if (tmp && isA_CFDictionary(tmp))
++    if (tmp && is_valid_repeating_dictionary(tmp))
+         repeatingPowerOff = CFDictionaryCreateMutableCopy(0,0,tmp);
+ 
+     tmp = (CFDictionaryRef)SCPreferencesGetValue(prefs, CFSTR(kIOPMRepeatingPowerOnKey));
+-    if (tmp && isA_CFDictionary(tmp))
++    if (tmp && is_valid_repeating_dictionary(tmp))
+         repeatingPowerOn = CFDictionaryCreateMutableCopy(0,0,tmp);
+ 
+     CFRelease(prefs);
+--- a/pmconfigd/PMConnection.m
++++ b/pmconfigd/PMConnection.m
+@@ -547,9 +547,33 @@
+     if (name && strlen(name)) {
+         newConnection->callerName = CFStringCreateWithCString(0, name, kCFStringEncodingUTF8);
+     }
++    // What logs the name takes it for a string
++    if (!newConnection->callerName) {
++        newConnection->callerName = CFRetain(CFSTR("(no name)"));
++    }
+ 
+     newConnection->interestsBits = interests;
+     *connection_id = newConnection->uniqueID;
++
++    // The connection goes with its process, whether or not it ever asks for notifications
++    uint32_t          uniqueID = newConnection->uniqueID;
++    dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, newConnection->callerPID,
++                                        DISPATCH_PROC_EXIT, _getPMMainQueue());
++    if (src != NULL) {
++        dispatch_source_set_event_handler(src, ^{
++                PMConnectionHandleDeadName(uniqueID);
++                });
++        dispatch_source_set_cancel_handler(src, ^{dispatch_release(src);});
++        dispatch_resume(src);
++
++        // Create dispatch source in local variable 'src' to force the cancel handler
++        // block to make a copy of the address
++        newConnection->procExit = src;
++    }
++    else {
++        ERROR_LOG("Failed to create dispatch src to cleanup connection %d from pid %d\n",
++                uniqueID, newConnection->callerPID);
++    }
+     *return_code = kIOReturnSuccess;
+ 
+ exit:
+@@ -595,27 +619,7 @@
+     connection->notifyEnable = (disable == 0);
+ 
+     if (!disable && (MACH_PORT_NULL == connection->notifyPort)) {
+-        dispatch_source_t src;
+         connection->notifyPort = notify_port_in;
+-
+-        src = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, callerPID,
+-                                            DISPATCH_PROC_EXIT, _getPMMainQueue());
+-        if (src != NULL) {
+-            dispatch_source_set_event_handler(src, ^{
+-                    PMConnectionHandleDeadName(connection_id);
+-                    });
+-            dispatch_source_set_cancel_handler(src, ^{dispatch_release(src);});
+-            dispatch_resume(src);
+-
+-            // Create dispatch source in local variable 'src' to force the cancel handler
+-            // block to make a copy of the address
+-            connection->procExit = src;
+-        }
+-        else {
+-            ERROR_LOG("Failed to create dispatch src to cleanup connection %d from pid %d\n", connection_id, callerPID);
+-        }
+-    
+-
+     } else {
+         mach_port_deallocate(mach_task_self(), notify_port_in);
+     }
+@@ -2889,7 +2893,7 @@
+          *
+          * callCount is incremented by 1 to make sure messageToken is  not NULL
+          */
+-        messageToken = (responseWrangler->generationCount << 16)
++        messageToken = ((uint32_t)responseWrangler->generationCount << 16)
+                             | ((calloutCount+1) & 0xFFFF);
+ 
+         // Mark this connection with the responseWrangler that's awaiting its responses
+--- a/pmconfigd/PrivateLib.m
++++ b/pmconfigd/PrivateLib.m
+@@ -624,6 +624,11 @@
+     id = xpc_dictionary_get_string(claim, "identity");
+     reason = xpc_dictionary_get_string(claim, "reason");
+ 
++    if (!id || !reason) {
++        ERROR_LOG("PID %d sent a wake reason without its text\n", pid);
++        goto exit;
++    }
++
+     logASLAppWakeReason(id, reason);
+     INFO_LOG("Wake reason: \"%s\"  identity: \"%s\" \n", reason, id);
+ 
+--- a/pmconfigd/SystemLoad.c
++++ b/pmconfigd/SystemLoad.c
+@@ -1301,6 +1301,9 @@
+         return;
+     }
+ 
++    // A connection is one client, however often it registers
++    deRegisterUserActivityClient(connection);
++
+     clientInfo_t *client = calloc(1, sizeof(clientInfo_t));
+     if (!client) {
+         ERROR_LOG("Failed allocate memory\n");
+--- a/pmconfigd/HIDEventWatcher.c
++++ b/pmconfigd/HIDEventWatcher.c
+@@ -205,6 +205,10 @@
+     *array_data = 0;
+     *array_dataLen = 0;
+ 
++    if (!gHIDEventHistory) {
++        *return_val = kIOReturnNotFound;
++        goto exit;
++    }
+     sendData = CFPropertyListCreateData(0, gHIDEventHistory, kCFPropertyListXMLFormat_v1_0, 0, NULL);
+     if (!sendData) {
+         *return_val = kIOReturnError;
+--- a/pmconfigd/BatteryTimeRemaining.m
++++ b/pmconfigd/BatteryTimeRemaining.m
+@@ -4631,6 +4631,10 @@
+ 
+         xpc_dictionary_set_value(respMsg, kPSAdapterDetails, respData);
+         xpc_connection_send_message(remoteConnection, respMsg);
++        xpc_release(respMsg);
++        if (respData) {
++            xpc_release(respData);
++        }
+ 
+         DEBUG_LOG("Returned adapter details dictionary %{public}@\n", adapterDetails);
+     });

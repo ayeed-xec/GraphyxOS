@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+name = "cf_xpc_bridge"
+kind = "script"
+run = "bash run.sh"
+timeout = 600
+expect = "cf_xpc_bridge: all checks passed"

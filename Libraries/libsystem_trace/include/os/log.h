@@ -21,12 +21,9 @@
 
 __BEGIN_DECLS
 
-/* 2: an os object where <os/object.h> declares them, else an opaque pointer. */
-#ifdef OS_OBJECT_DECL
-OS_OBJECT_DECL(os_log);
-#else
+/* 2: an opaque pointer in Objective-C too. The library's log objects have no class, so ARC must
+ * not retain them as it does the os objects of macOS. */
 typedef struct os_log_s *os_log_t;
-#endif
 
 /* 1 */
 typedef uint8_t os_log_type_t;
@@ -41,11 +38,7 @@ enum {
 /* 3 */
 extern struct os_log_s _os_log_default;
 #define OS_LOG_DISABLED ((os_log_t)0)
-#ifdef OS_OBJECT_GLOBAL_OBJECT
-#define OS_LOG_DEFAULT OS_OBJECT_GLOBAL_OBJECT(os_log_t, _os_log_default)
-#else
 #define OS_LOG_DEFAULT ((os_log_t) & _os_log_default)
-#endif
 
 /* 4 */
 os_log_t os_log_create(const char *subsystem, const char *category);

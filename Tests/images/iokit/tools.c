@@ -4,6 +4,7 @@
 // The command-line tools over IOKit, run as a person would: what they print has to agree with what
 // the library says (Docs/spec/IOKit.md, step 2).
 
+#include "run.h"
 #include "test.h"
 
 #include <IOKit/storage/IOMedia.h>
@@ -15,77 +16,6 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-extern char **environ;
-
-struct ran {
-    char *out; // ends with a zero
-    size_t length;
-    int status; // exit status, or -1 if a signal ended it
-};
-
-static pid_t start(const char *const argv[], int *from)
-{
-    posix_spawn_file_actions_t actions;
-    int ends[2];
-    pid_t child = -1;
-
-    if (pipe(ends) != 0)
-        return -1;
-    posix_spawn_file_actions_init(&actions);
-    posix_spawn_file_actions_adddup2(&actions, ends[1], STDOUT_FILENO);
-    posix_spawn_file_actions_adddup2(&actions, ends[1], STDERR_FILENO);
-    posix_spawn_file_actions_addclose(&actions, ends[0]);
-    posix_spawn_file_actions_addclose(&actions, ends[1]);
-    if (posix_spawn(&child, argv[0], &actions, NULL, (char *const *)argv, environ) != 0)
-        child = -1;
-    posix_spawn_file_actions_destroy(&actions);
-    close(ends[1]);
-    *from = ends[0];
-    return child;
-}
-
-static struct ran finish(pid_t child, int from)
-{
-    struct ran ran = {calloc(1, 1), 0, -1};
-    char some[4096];
-    ssize_t count;
-    int status;
-
-    while ((count = read(from, some, sizeof(some))) > 0) {
-        ran.out = reallocf(ran.out, ran.length + (size_t)count + 1);
-        if (ran.out == NULL)
-            abort();
-        memcpy(ran.out + ran.length, some, (size_t)count);
-        ran.length += (size_t)count;
-        ran.out[ran.length] = 0;
-    }
-    close(from);
-    if (waitpid(child, &status, 0) == child && WIFEXITED(status))
-        ran.status = WEXITSTATUS(status);
-    return ran;
-}
-
-#define RUN(...) run((const char *const[]){__VA_ARGS__, NULL})
-static struct ran run(const char *const argv[])
-{
-    int from = -1;
-    pid_t child = start(argv, &from);
-
-    CHECK(child > 0);
-    if (child <= 0)
-        return (struct ran){calloc(1, 1), 0, -1};
-    return finish(child, from);
-}
-
-static int occurrences(const char *in, const char *of)
-{
-    int count = 0;
-
-    for (const char *at = in; (at = strstr(at, of)) != NULL; at += strlen(of))
-        count++;
-    return count;
-}
 
 static size_t longest_line(const char *text)
 {

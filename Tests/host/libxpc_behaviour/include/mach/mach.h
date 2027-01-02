@@ -109,6 +109,13 @@ typedef struct {
 typedef struct {
     uint32_t val[8];
 } audit_token_t;
+#define INVALID_AUDIT_TOKEN_VALUE                                                                  \
+    {                                                                                              \
+        {                                                                                          \
+            UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX, UINT32_MAX,    \
+                UINT32_MAX                                                                         \
+        }                                                                                          \
+    }
 
 typedef struct {
     uint32_t msgh_trailer_type;

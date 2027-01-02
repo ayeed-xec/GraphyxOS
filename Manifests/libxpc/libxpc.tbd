@@ -51,6 +51,7 @@ exports:
                        _xpc_connection_activate, _xpc_connection_cancel,
                        _xpc_connection_copy_invalidation_reason, _xpc_connection_create,
                        _xpc_connection_create_from_endpoint, _xpc_connection_create_mach_service,
+                       _xpc_connection_get_audit_token,
                        _xpc_connection_get_context, _xpc_connection_get_egid,
                        _xpc_connection_get_euid, _xpc_connection_get_name, _xpc_connection_get_pid,
                        _xpc_connection_resume, _xpc_connection_send_barrier,

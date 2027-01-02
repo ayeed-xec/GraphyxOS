@@ -1,0 +1,441 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Apple does not publish IOReport, energy tracing, RunningBoard,
+# CrashReporterSupport and the state handlers of os_log. What asks them is left out, or
+# stands under a HAVE_ name that nothing defines (Manifests/PowerManagement/sources.md).
+# App Nap is asked for by notification, which is what powerd does when RunningBoard has
+# no answer.
+# fate: the parts come back with the libraries. (ADR-1276)
+
+--- a/pmconfigd/PMAssertions.c
++++ b/pmconfigd/PMAssertions.c
+@@ -32,23 +32,15 @@
+ #include <mach/mach_error.h>
+ #include <servers/bootstrap.h>
+ #include <dispatch/dispatch.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include <libproc.h>
+-#include <IOReport.h>
+-#include <IOKit/IOReportTypes.h>
+-#include <Security/SecTask.h>
++#include "OptionalSecurity.h"
+ #if !TARGET_OS_SIMULATOR
+-#include <energytrace.h>
+ #endif
+ #include <xpc/private.h>
+ #include <xpc/xpc.h>
+-#include <os/state_private.h>
+-#include <RunningBoardServices/RBSAssertionAdapter_Private.h>
+-#include <os/feature_private.h>
+ #if !TARGET_OS_OSX
+-#include <CrashReporterSupport/CrashReporterSupport.h>
+ #else
+-#include <CrashReporterSupport/CrashReporterSupportPrivate.h>
+ #endif
+ 
+ 
+@@ -224,7 +216,7 @@
+ CFDictionaryRef                     gAssertionCategoriesDict = NULL;
+ 
+ bool                                gAssertionOptimizationEnabled = false;
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_OS_SIGNPOST
+ // store previous wake time
+ static CFAbsoluteTime previousWakeTime = 0.0;
+ #endif
+@@ -1057,6 +1049,7 @@
+     if ((disableAppSleep) && (app_pinfo->disableAS_pend == true)) {
+         *disableAppSleep = 1;
+         app_pinfo->disableAS_pend = false;
++#if HAVE_RUNNINGBOARD
+         if (rbs_appnap_enabled_for_pid(app_pid, RBSAppNapSubFeatureIOPM)) {
+             DEBUG_LOG("updateAppSleepStates: Setting app nap state to true for %d because of power assertion\n", app_pid);
+             rbs_set_iopm_appnap_state(app_pid, "App is holding power assertion", true);
+@@ -1064,10 +1057,12 @@
+         } else {
+             DEBUG_LOG("updateAppSleepStates: rbs_appnap_enabled_for_pid returned false for PID: %d on disableAppSleep attempt.\n", app_pid);
+         }
++#endif
+     }
+     if ((enableAppSleep) && (app_pinfo->enableAS_pend == true)) {
+         *enableAppSleep = 1;
+         app_pinfo->enableAS_pend = false;
++#if HAVE_RUNNINGBOARD
+         if (rbs_appnap_enabled_for_pid(app_pid, RBSAppNapSubFeatureIOPM)) {
+             DEBUG_LOG("updateAppSleepStates: Setting app nap state to false for %d because all assertions are released\n", app_pid);
+             rbs_set_iopm_appnap_state(app_pid, "App has released its last power assertion", false);
+@@ -1075,6 +1070,7 @@
+         } else {
+             DEBUG_LOG("updateAppSleepStates: rbs_appnap_enabled_for_pid returned false for PID: %d on enableAppSleep attempt.\n", app_pid);
+         }
++#endif
+     }
+ }
+ 
+@@ -1498,7 +1494,7 @@
+     return;
+ }
+ 
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_OS_SIGNPOST
+ 
+ /*
+  When the user wakes the display using user input, the machine may reach dark wake before
+@@ -1601,7 +1597,9 @@
+     if (isDisplayAsleep() || inFlightDimRequest()) {
+         INFO_LOG("Display is asleep on activity tickle. Lets turn it on\n");
+         // DisplayPerformance Signpost: decision to turn on the display happens here in response to a hid assertion
++#if HAVE_OS_SIGNPOST
+         emit_wakePerfLog();
++#endif
+         unblankDisplay();
+     } else {
+         DEBUG_LOG("Display is not asleep. Not turning it on\n");
+@@ -2580,7 +2578,11 @@
+ #if (TARGET_OS_OSX && TARGET_CPU_ARM64)
+     value = CFDictionaryGetValue(newAssertionProperties, kIOPMAssertionProcessingHotPlug);
+     if (isA_CFBoolean(value) && (value == kCFBooleanTrue)) {
++#if HAVE_SKYLIGHT
+         caller_is_allowed = auditTokenHasEntitlement(token, kIOPMDisplayServiceEntitlement);
++#else
++        caller_is_allowed = false; // the window server alone has it
++#endif
+ 
+         if (!caller_is_allowed) {
+             ERROR_LOG("Pid %d is not privileged to set property %@\n", callerPID, kIOPMAssertionProcessingHotPlug);
+@@ -2591,6 +2593,7 @@
+     return caller_is_allowed;
+ }
+ 
++#if HAVE_IOREPORT
+ static void checkProcAggregates(void)
+ {
+     CFDictionaryRef update = NULL;
+@@ -2663,6 +2666,7 @@
+     }
+ 
+ }
++#endif
+ 
+ static void setProcessAssertionLimits(ProcessInfo *pinfo)
+ {
+@@ -3176,10 +3180,13 @@
+         return;
+ 
+     pinfo->disableAS_pend = false;
++#if HAVE_RUNNINGBOARD
+     if (rbs_appnap_enabled_for_pid(pinfo->pid, RBSAppNapSubFeatureIOPM)) {
+         DEBUG_LOG("disableAppSleep: Setting app nap state to true for %d\n", pinfo->pid);
+         rbs_set_iopm_appnap_state(pinfo->pid, "App is holding power assertion", true);
+-    } else {
++    } else
++#endif
++    {
+         DEBUG_LOG("disableAppSleep: rbs_appnap_enabled_for_pid returned false for PID: %d.\n", pinfo->pid);
+         snprintf(notify_str, sizeof(notify_str), "%s.%d",
+                  kIOPMDisableAppSleepPrefix,pinfo->pid);
+@@ -3196,10 +3203,13 @@
+         return;
+ 
+     pinfo->enableAS_pend = false;
++#if HAVE_RUNNINGBOARD
+     if (rbs_appnap_enabled_for_pid(pinfo->pid, RBSAppNapSubFeatureIOPM)) {
+         DEBUG_LOG("enableAppSleep: Setting app nap state to false for %d\n", pinfo->pid);
+         rbs_set_iopm_appnap_state(pinfo->pid, "App has released its last power assertion", false);
+-    } else {
++    } else
++#endif
++    {
+         DEBUG_LOG("enableAppSleep: rbs_appnap_enabled_for_pid returned false for PID: %d.\n", pinfo->pid);
+         snprintf(notify_str, sizeof(notify_str), "%s.%d",
+                  kIOPMEnableAppSleepPrefix, pinfo->pid);
+@@ -4076,7 +4086,9 @@
+         if (gProcAggregateMonitor == NULL) {
+             gProcAggregateMonitor = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _getPMMainQueue());
+ 
++#if HAVE_IOREPORT
+             dispatch_source_set_event_handler(gProcAggregateMonitor, ^{ checkProcAggregates(); });
++#endif
+ 
+             dispatch_source_set_cancel_handler(gProcAggregateMonitor, ^{
+                     dispatch_release(gProcAggregateMonitor);
+@@ -4280,8 +4292,6 @@
+         stopProcTimer(assertion);
+         updateSystemQualifiers(assertion, kAssertionOpRelease);
+ #if !TARGET_OS_SIMULATOR
+-        entr_act_end(kEnTrCompSysPower, kEnTrActSPPMAssertion,
+-                     assertion->assertionId, kEnTrQualTimedOut, kEnTrValNone);
+ #endif
+ 
+         if ((dateNow = CFDateCreate(0, CFAbsoluteTimeGetCurrent()))) {
+@@ -4691,8 +4701,6 @@
+         while (assertion != NULL)
+         {
+ #if !TARGET_OS_SIMULATOR
+-            entr_act_end(kEnTrCompSysPower, kEnTrActSPPMAssertion,
+-                                    assertion->assertionId, kEnTrQualNone, kEnTrValNone);
+ #endif
+             LIST_REMOVE(assertion, link);
+             nextAssertion = LIST_FIRST(&list);
+@@ -6587,7 +6595,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeNeedsCPU, idxRef);
+         assertType->handler = modifySettings;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kHighPerfEffect;
+         break;
+ 
+@@ -6596,7 +6603,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypePreventUserIdleSystemSleep, idxRef);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeNoIdleSleep, idxRef);
+         assertType->handler = modifySettings;
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake;
+ 
+         newEffect = kPrevIdleSlpEffect;
+         assertType->flags |= kAssertionTypePreventAppSleep;
+@@ -6606,7 +6612,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeDisableInflow, idxRef);
+         assertType->handler = handleBatteryAssertions;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kDisableInflowEffect;
+         break;
+ 
+@@ -6614,7 +6619,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeInhibitCharging, idxRef);
+         assertType->handler = handleBatteryAssertions;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kInhibitChargeEffect;
+         break;
+ 
+@@ -6622,7 +6626,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeDisableLowBatteryWarnings, idxRef);
+         assertType->handler = handleBatteryAssertions;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kDisableWarningsEffect;
+         break;
+ 
+@@ -6631,7 +6634,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypePreventUserIdleDisplaySleep, idxRef);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeNoDisplaySleep, idxRef);
+         assertType->handler = setKernelAssertions;
+-        assertType->enTrQuality = kEnTrQualSPKeepDisplayAwake;
+ 
+         assertType->flags |= kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+         newEffect = kPrevDisplaySlpEffect;
+@@ -6641,7 +6643,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeEnableIdleSleep, idxRef);
+         assertType->handler = enableIdleHandler;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kEnableIdleEffect;
+         break;
+ 
+@@ -6652,7 +6653,6 @@
+         assertType->flags |= kAssertionTypeNotValidOnBatt | kAssertionTypePreventAppSleep 
+             | kAssertionTypeLogOnCreate;
+         assertType->handler = setKernelAssertions;
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake | kEnTrQualSPPreventSleepSystem;
+ 
+         newEffect = kPrevDemandSlpEffect;
+ 
+@@ -6664,7 +6664,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertMaintenanceActivity, idxRef);
+         assertType->flags |= kAssertionTypeNotValidOnBatt | kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+         assertType->handler = setKernelAssertions;
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake | kEnTrQualSPPreventSleepSystem;
+ 
+ 
+         newEffect = kPrevDemandSlpEffect;
+@@ -6674,7 +6673,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertPreventDiskIdle, idxRef);
+         assertType->handler = modifySettings;
+-        assertType->enTrQuality = kEnTrQualNone;
+         newEffect = kPreventDiskSleepEffect;
+         break;
+ 
+@@ -6683,7 +6681,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, _kIOPMAssertionTypeExternalMedia, idxRef);
+         CFDictionarySetValue(gUserAssertionTypesDict, _kIOPMAssertionTypePreventStandby, idxRef);
+         assertType->handler = setKernelAssertions;
+-        assertType->enTrQuality = kEnTrQualNone;
+         assertType->flags |= kAssertionTypeLogOnCreate;
+         newEffect = kExternalMediaEffect;
+         break;
+@@ -6692,7 +6689,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionUserIsActive, idxRef);
+         assertType->handler = setKernelAssertions;
+-        assertType->enTrQuality = kEnTrQualSPKeepDisplayAwake | kEnTrQualSPWakeDisplay;
+ 
+         assertType->flags |= kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+         newEffect = kPrevDisplaySlpEffect;
+@@ -6702,7 +6698,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertionTypeSystemIsActive, idxRef);
+         assertType->handler = modifySettings;
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake;
+ 
+         newEffect = kPrevIdleSlpEffect;
+         assertType->flags |= kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+@@ -6724,7 +6719,6 @@
+         assertType->flags |= kAssertionTypeGloballyTimed | kAssertionTypePreventAppSleep;
+         assertType->handler = setKernelAssertions;
+ 
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake;
+ 
+         break;
+ 
+@@ -6760,7 +6754,6 @@
+                     assertType->disableCnt--;
+             }
+         }
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake;
+ 
+         break;
+ 
+@@ -6771,7 +6764,6 @@
+         assertType->flags |= kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+         newEffect = kTicklessDisplayWakeEffect;
+         assertType->entitlement = kIOPMDarkWakeControlEntitlement;
+-        assertType->enTrQuality = kEnTrQualNone;
+         break;
+ 
+     case kIntPreventDisplaySleepType:
+@@ -6780,7 +6772,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertRequiresDisplayAudio, idxRef);
+         assertType->handler = setKernelAssertions;
+         assertType->flags |= kAssertionTypeLogOnCreate;
+-        assertType->enTrQuality = kEnTrQualSPKeepDisplayAwake;
+ 
+         newEffect = kPrevDisplaySlpEffect;
+         break;
+@@ -6789,7 +6780,6 @@
+         idxRef = CFNumberCreate(0, kCFNumberIntType, &idx);
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertNetworkClientActive, idxRef);
+         assertType->flags |= kAssertionTypePreventAppSleep | kAssertionTypeLogOnCreate;
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake | kEnTrQualSPPreventSleepSystem;
+ 
+         if (kACPowered == _getPowerSource()) {
+             assertType->handler = setKernelAssertions;
+@@ -6834,7 +6824,6 @@
+         CFDictionarySetValue(gUserAssertionTypesDict, kIOPMAssertInteractivePushServiceTask, idxRef);
+         assertType->entitlement = kIOPMInteractivePushEntitlement;
+ 
+-        assertType->enTrQuality = kEnTrQualSPKeepSystemAwake;
+ 
+ 
+         break;
+@@ -6847,7 +6836,6 @@
+         assertType->handler = modifySettings;
+         newEffect = kPrevIdleSlpEffect;
+         assertType->entitlement = kIOPMReservePwrCtrlEntitlement;
+-        assertType->enTrQuality = kEnTrQualSPPreventSleepSystem;
+ 
+         break;
+ 
+@@ -7372,11 +7360,13 @@
+ 
+                 handleAssertionDrop(assertion);
+ 
++#if HAVE_CRASH_REPORTER_SUPPORT
+                 dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^ {
+                     if (!SimulateCrash(pid, 0xBAD2510, description)) {
+                         ERROR_LOG("Failed to generate simulated crash for %d\n", pid);
+                     }
+                 });
++#endif
+             }
+         }
+     });
+@@ -7565,6 +7555,7 @@
+ 
+ 
+ 
++#if HAVE_PRIVATE_MESSAGES
+ void updateSystemAssertionTimeout(xpc_object_t peer, xpc_object_t msg)
+ {
+     if (!peer || !msg) {
+@@ -7579,6 +7570,7 @@
+     }
+ }
+ 
++#endif
+ __private_extern__ void PMAssertions_prime(void)
+ {
+ 
+@@ -7638,8 +7630,10 @@
+                              _getPMMainQueue(),
+                              ^(int t) { /*Dummy registration to keep the key/value valid with notifyd */ });
+ 
++#if HAVE_OS_STATE
+     os_state_add_handler(_getPMMainQueue(), ^os_state_data_t(os_state_hints_t hints) {
+             logASLAllAssertions(); return NULL; });
++#endif
+ 
+     INFO_LOG("System Assertion Timer: feature disabled");
+ 
+--- a/pmconfigd/PMAssertions.h
++++ b/pmconfigd/PMAssertions.h
+@@ -46,7 +46,6 @@
+ 
+ 
+ #include <IOKit/IOReportMacros.h>
+-#include <IOKit/IOReportTypes.h>
+ #include <xpc/xpc.h>
+ 
+ /* ExternalMedia assertion
+--- a/pmconfigd/PMAssertionLog.c
++++ b/pmconfigd/PMAssertionLog.c
+@@ -21,6 +21,7 @@
+  * @APPLE_LICENSE_HEADER_END@
+  */
+ 
++#include <syslog.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <asl.h>
+ #include <mach/mach.h>
+@@ -33,7 +34,6 @@
+ #include "BatteryTimeRemaining.h"
+ #include "PowerManagementSignposts.h"
+ 
+-#include <IOReport.h>
+ 
+ #define DISPLAY_ON_ASSERTION_LOG_DELAY         (60LL)
+ #define DISPLAY_OFF_ASSERTION_LOG_DELAY        (10LL)
+@@ -1160,6 +1160,7 @@
+ 
+ 
+ }
++#if HAVE_IOREPORT
+ struct aggregateStats {
+     CFMutableDataRef    reportBufs;    /* IOReporter's simple array buffers for each process */
+     uint32_t            bufSize;       /* Memory size allocated for reportBufs */
+@@ -1242,7 +1243,9 @@
+     SIMPLEARRAY_UPDATEPREP(pinfo->reportBuf, ptr2cpy, size2cpy);
+     CFDataAppendBytes(aggStats->reportBufs, ptr2cpy, size2cpy);
+ }
++#endif
+ 
++#if HAVE_IOREPORT
+ int qcompare(const void *p1, const void*p2)
+ {
+             const ProcessInfo *proc1 = *((ProcessInfo **)p1);
+@@ -1309,6 +1312,13 @@
+     return rc;
+ 
+ }
++#else
++IOReturn copyAssertionActivityAggregate(CFDictionaryRef *data)
++{
++    *data = NULL;
++    return kIOReturnUnsupported;
++}
++#endif
+ 
+ /*
+  * This MIG call will return

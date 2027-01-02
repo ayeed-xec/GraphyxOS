@@ -179,12 +179,15 @@ static void answer(xpc_object_t event)
 {
     xpc_object_t reply = xpc_dictionary_create_reply(event);
     xpc_connection_t from = xpc_dictionary_get_remote_connection(event);
+    audit_token_t token;
     size_t length = 0;
 
     if (reply == NULL) {
         return;
     }
     (void)xpc_dictionary_get_data(event, "data", &length);
+    xpc_connection_get_audit_token(from, &token);
+    xpc_dictionary_set_data(reply, "token", &token, sizeof(token));
     xpc_dictionary_set_int64(reply, "n", xpc_dictionary_get_int64(event, "n"));
     xpc_dictionary_set_int64(reply, "pid", xpc_connection_get_pid(from));
     xpc_dictionary_set_int64(reply, "euid", xpc_connection_get_euid(from));
@@ -325,6 +328,10 @@ static void test_identity(void)
 {
     struct service *service = service_start(true);
     struct box *events = box_create();
+    const audit_token_t nobody = INVALID_AUDIT_TOKEN_VALUE;
+    const audit_token_t *from_client;
+    audit_token_t token;
+    size_t length = 0;
     int task = task_create(501, 1501, 20);
     xpc_connection_t client = client_start(service, task, events);
     xpc_object_t request = dict_with("n", 1);
@@ -334,11 +341,19 @@ static void test_identity(void)
               xpc_connection_get_egid(client) == (gid_t)-1 && xpc_connection_get_pid(client) == 0,
           "an unheard remote is nobody, not root and not the caller");
     check(xpc_connection_get_euid(NULL) == (uid_t)-1, "no connection is not root");
+    xpc_connection_get_audit_token(client, &token);
+    check(memcmp(&token, &nobody, sizeof(token)) == 0, "an unheard remote has nobody's token");
+    memset(&token, 0, sizeof(token));
+    xpc_connection_get_audit_token(NULL, &token);
+    check(memcmp(&token, &nobody, sizeof(token)) == 0, "nor has no connection the kernel's");
     reply = xpc_connection_send_message_with_reply_sync(client, request);
     check(xpc_dictionary_get_int64(reply, "pid") == 501 &&
               (uid_t)xpc_dictionary_get_int64(reply, "euid") == 1501 &&
               xpc_dictionary_get_int64(reply, "egid") == 20,
           "the service sees the client's kernel identity");
+    from_client = xpc_dictionary_get_data(reply, "token", &length);
+    check(length == sizeof(token) && from_client->val[1] == 1501 && from_client->val[5] == 501,
+          "and its whole token");
     check(xpc_connection_get_pid(client) == 100 && xpc_connection_get_euid(client) == 0,
           "the client sees the service's");
     xpc_release(reply);

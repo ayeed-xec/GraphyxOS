@@ -1,0 +1,1018 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the same for the rest of the service: SMC, systemstats, HID event system,
+# DiskArbitration, low power mode, lockdown mode, boot policies, signposts, smart power
+# nap, the alert windows and distributed notifications that CoreFoundation does not have
+# yet, and the messages whose names stand in no published header. SystemConfiguration
+# and Security are opened when they are there (ADR-1288), the sender of a message is
+# read with a function of ours instead of libbsm, and an entitlement is read each time
+# instead of kept in an NSCache. Messages with objects go through CoreFoundation,
+# because the log has C conversions alone.
+# fate: each part comes back with its library. (ADR-1276, ADR-1288)
+
+--- a/pmconfigd/pmconfigd.m
++++ b/pmconfigd/pmconfigd.m
+@@ -26,25 +26,27 @@
+ #include "pmconfigd.h"
+ 
+ #if   (TARGET_OS_OSX)
++#if HAVE_LOW_POWER_MODE
+ #import "PMPowerModeHandler.h"
+ #endif
++#endif
+ 
+ 
+ 
+ #if (TARGET_OS_IOS && !TARGET_OS_XR) || TARGET_OS_OSX
++#if HAVE_SMART_POWER_NAP
+ #import "PMCoreSmartPowerNapService.h"
+-#import <LowPowerMode/_PMCoreSmartPowerNap.h>
+ #endif
+-#import <LowPowerMode/PMExtendedBattery.h>
++#endif
+ #if WATCH_POWER_RANGER
+-#include <SoftLinking/WeakLinking.h>
+ WEAK_IMPORT_OBJC_CLASS(PMExtendedBattery);
+ #endif // WATCH_POWER_RANGER
++#if HAVE_EXTENDED_BATTERY
+ #import "PMExtendedBatteryService.h"
++#endif
+ #include "prefs.h"
+ 
+ #if (TARGET_OS_OSX && TARGET_CPU_ARM64)
+-#include <LockdownMode/LockdownMode.h>
+ #include <reboot2.h>
+ 
+ #ifndef kIOPMMessageRequestSystemShutdown
+@@ -84,7 +86,7 @@
+ static bool                     gSMCSupportsWakeupTimer             = true;
+ static int                      _darkWakeThermalEventCount          = 0;
+ static bool                     gEvaluateDWThermalEmergency = false;
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_LOCKDOWN_MODE
+ static bool                     gLockdownModeEnabled = false;
+ #endif
+ 
+@@ -100,7 +102,7 @@
+ static void initializeRootDomainInterestNotifications(void);
+ static void initializeUserNotifications(void);
+ static void enableSleepWakeWdog(void);
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_LOCKDOWN_MODE
+ static void initializeLockdownMode(void);
+ #endif
+ #if !(TARGET_OS_OSX && TARGET_CPU_ARM64)
+@@ -128,12 +130,14 @@
+                                         dispatch_mach_msg_t msg,
+                                         mach_error_t error);
+ 
++#ifdef HAVE_DISTRIBUTED_NOTIFICATIONS
+ static void timeZoneChangedCallBack(
+                                     CFNotificationCenterRef center,
+                                     void *observer,
+                                     CFStringRef notificationName,
+                                     const void *object,
+                                     CFDictionaryRef userInfo);
++#endif
+ 
+ static void incoming_XPC_connection(xpc_connection_t);
+ static void xpc_register(void);
+@@ -141,8 +145,10 @@
+ static dispatch_mach_t gListener;
+ 
+ #if   (TARGET_OS_OSX)
++#if HAVE_LOW_POWER_MODE
+ static PMPowerModeHandler *_gPowerModeHandler = nil;
+ #endif
++#endif
+ 
+ #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+ 
+@@ -172,7 +178,7 @@
+ 
+     xpc_register();
+ 
+-    if (BOOTSTRAP_SUCCESS != kern_result) {
++    if (KERN_SUCCESS != kern_result) {
+         syslog(LOG_ERR, "PM configd: bootstrap_register \"%s\" error = %d\n",
+                                 kIOPMServerBootstrapName, kern_result);
+     }
+@@ -197,7 +203,9 @@
+     initializeCalendarResyncNotification();
+     initializeShutdownNotifications();
+     initializeRootDomainInterestNotifications();
++#if HAVE_BATTERY_HEALTH
+     initializeBatteryAuth();
++#endif
+ 
+     initializeUserNotifications();
+     _oneOffHacksSetup();
+@@ -217,7 +225,9 @@
+ 
+     UPSLowPower_prime();
+     TTYKeepAwake_prime();
++#if HAVE_DISK_ARBITRATION
+     ExternalMedia_prime();
++#endif
+ 
+     createOnBootAssertions();
+     enableSleepWakeWdog();
+@@ -231,8 +241,10 @@
+     BatteryTimeRemaining_finish();
+ 
+ #if   (TARGET_OS_OSX)
++#if HAVE_LOW_POWER_MODE
+     _gPowerModeHandler = [PMPowerModeHandler sharedInstance];
+ #endif
++#endif
+ 
+ }
+ 
+@@ -468,8 +480,10 @@
+     UPSLowPowerPrefsHaveChanged();
+     TTYKeepAwakePrefsHaveChanged();
+ #if !(TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if HAVE_PROXIMITY_WAKE
+     evalProximityPrefsChange();
+ #endif
++#endif
+     SystemLoadPrefsHaveChanged();
+ 
+     return;
+@@ -479,6 +493,7 @@
+  *
+  * When our timezone offset changes, tell interested drivers.
+  */
++#ifdef HAVE_DISTRIBUTED_NOTIFICATIONS
+ static void
+ timeZoneChangedCallBack(
+     CFNotificationCenterRef center,
+@@ -492,6 +507,7 @@
+         broadcastGMTOffset();
+     }
+ }
++#endif
+ 
+ 
+ /* broadcastGMTOffset
+@@ -815,6 +831,7 @@
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kPSAdapterDetails, xpc_connection_get_pid(peer));
+                          sendAdapterDetails(peer, event);
+                      }
++#if HAVE_PRIVATE_MESSAGES
+ #if TARGET_OS_OSX
+                      else if (xpc_dictionary_get_value(event, kReadPersistentBHData)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kReadPersistentBHData, xpc_connection_get_pid(peer));
+@@ -834,10 +851,12 @@
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kResetCustomBatteryProps, xpc_connection_get_pid(peer));
+                          resetCustomBatteryProps(peer, event);
+                      }
++#endif
+                      else if (xpc_dictionary_get_value(event, kAssertionSetStateMsg)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kAssertionSetStateMsg, xpc_connection_get_pid(peer));
+                          processSetAssertionState(peer, event);
+                      }
++#if HAVE_PRIVATE_MESSAGES
+                      else if (xpc_dictionary_get_value(event, kIOPMPowerEventDataKey)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kIOPMPowerEventDataKey, xpc_connection_get_pid(peer));
+                         getScheduledWake(peer, event);
+@@ -852,23 +871,25 @@
+                          bdcCopyDefaults(peer, event);
+                      }
+ #endif // TARGET_OS_IOS || TARGET_OS_WATCH || TARGET_OS_OSX
++#endif
+                      else if (xpc_dictionary_get_value(event, kInactivityWindowKey)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kInactivityWindowKey, xpc_connection_get_pid(peer));
+                          setInactivityWindow(peer, event);
+                      }
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_SKYLIGHT
+                      else if ((inEvent = xpc_dictionary_get_value(event, kSkylightCheckInKey))) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kSkylightCheckInKey, xpc_connection_get_pid(peer));
+                          skylightCheckIn(peer, event);
+                      }
+ #endif
+-#if TARGET_OS_OSX
++#if HAVE_SKYLIGHT
+                      else if ((inEvent = xpc_dictionary_get_value(event, kDesktopModeKey))) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kDesktopModeKey, xpc_connection_get_pid(peer));
+                          updateDesktopMode(peer, event);
+                      }
+ #endif
+ 
++#if HAVE_PRIVATE_MESSAGES
+                      else if (xpc_dictionary_get_value(event, kDominoState)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kDominoState, xpc_connection_get_pid(peer));
+                          updateDominoState(peer, event);
+@@ -877,6 +898,7 @@
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kOnenessState, xpc_connection_get_pid(peer));
+                          updateOnenessState(peer, event);
+                      }
++#endif
+                      else if (xpc_dictionary_get_value(event, kAssertionUpdateCategoryPolicyMsg)) {
+                          os_log_debug(OS_LOG_DEFAULT, "XPC %s from PID %u\n", kAssertionUpdateCategoryPolicyMsg, xpc_connection_get_pid(peer));
+                          fetchAssertionCategories(peer, event);
+@@ -1151,6 +1173,7 @@
+ static void
+ initializeTimezoneChangeNotifications(void)
+ {
++#ifdef HAVE_DISTRIBUTED_NOTIFICATIONS
+     CFNotificationCenterRef         distNoteCenter = NULL;
+ 
+     gTZNotificationNameString = CFStringCreateWithCString(
+@@ -1169,6 +1192,7 @@
+                        NULL,
+                        CFNotificationSuspensionBehaviorDeliverImmediately);
+     }
++#endif
+ 
+     // Boot time - tell clients what our timezone offset is
+     broadcastGMTOffset();
+@@ -1434,6 +1458,15 @@
+ }
+ 
+ 
++static bool isA_ProximityWake(void)
++{
++#if HAVE_PROXIMITY_WAKE
++    return checkForAppWakeReason(CFSTR(kProximityWakeReason));
++#else
++    return false;
++#endif
++}
++
+ static void handleDWThermalMsg(CFStringRef wakeType)
+ {
+     CFMutableDictionaryRef options = NULL;
+@@ -1442,11 +1475,13 @@
+         getPlatformWakeReason(NULL, &wakeType);
+ 
+     INFO_LOG("DarkWake Thermal Emergency message is received. BTWake: %d ssWake:%d ProxWake:%d NotificationWake:%d\n",
+-            isA_BTMtnceWake(), isA_SleepSrvcWake(), checkForAppWakeReason(CFSTR(kProximityWakeReason)), isA_NotificationDisplayWake());
++            isA_BTMtnceWake(), isA_SleepSrvcWake(), isA_ProximityWake(), isA_NotificationDisplayWake());
+     bool should_sleep = true;
+ #if !(TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if HAVE_PROXIMITY_WAKE
+     gateProximityDarkWakeState(kPMAllowSleep);
+-    should_sleep = ( (isA_BTMtnceWake() || isA_SleepSrvcWake() || checkForAppWakeReason(CFSTR(kProximityWakeReason))) &&
++#endif
++    should_sleep = ( (isA_BTMtnceWake() || isA_SleepSrvcWake() || isA_ProximityWake()) &&
+                     (!isA_NotificationDisplayWake()) && (CFEqual(wakeType, kIOPMRootDomainWakeTypeMaintenance) ||
+                                 CFEqual(wakeType, kIOPMRootDomainWakeTypeSleepService))
+                     && !((getTCPKeepAliveState(NULL, 0, false) == kActive) && checkForActivesByType(kInteractivePushServiceType)) );
+@@ -1604,7 +1639,7 @@
+     {
+         INFO_LOG("Received system shutdown request\n");
+               dispatch_async(_getPMMainQueue(), ^{
+-                  int ret = reboot3(RB_HALT);
++                  int ret = reboot3(RB_HALT) != NULL;
+                   if (ret) {
+                       INFO_LOG("Failed to shutdown system: %d (%s)", errno, strerror(errno));
+                   }
+@@ -1716,7 +1751,7 @@
+     }
+ }
+ 
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_LOCKDOWN_MODE
+ static void initializeLockdownMode(void)
+ {
+     LockdownModeManager *ldm = [LockdownModeManager shared];
+--- a/pmconfigd/pmconfigd.h
++++ b/pmconfigd/pmconfigd.h
+@@ -37,19 +37,15 @@
+ #include <asl.h>
+ #include <uuid/uuid.h>
+ #include <pthread.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include <sys/sysctl.h>
+ #include <xpc/private.h>
+ #include <IOKit/platform/IOPlatformSupportPrivate.h>
+ #include <AssertMacros.h>
+ #include <spawn.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+-#include <IOKit/hid/IOHIDKeys.h>
+-#include <IOKit/hid/AppleHIDUsageTables.h>
+-#include <IOKit/hid/IOHIDUsageTables.h>
+-#include <IOKit/hid/IOHIDEventSystemPrivate.h>
+ 
+-#include <Security/SecTask.h>
++#include "OptionalSecurity.h"
+ #include <os/log.h>
+ 
+ #include <sys/kdebug.h>
+@@ -76,7 +72,6 @@
+ #include "StandbyTimer.h"
+ #include "PrivateLib.h"
+ #include "BatteryDataCollectionManager.h"
+-#include "PMSmartPowerNapPredictor.h"
+ #if TARGET_OS_OSX
+ #include "PMDisplay.h"
+ #endif
+--- a/pmconfigd/PMConnection.m
++++ b/pmconfigd/PMConnection.m
+@@ -35,14 +35,11 @@
+ #include <mach/mach.h>
+ #include <mach/message.h>
+ #include <notify.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include <IOKit/pwr_mgt/IOPM.h>
+ #include <libproc.h>
+ #include <sys/syscall.h>
+-#include <Kernel/kern/debug.h>
+ #include <mach/mach_time.h>
+-#include <thermal/smcSensorExchange.h>
+-#include <libspindump_priv.h>
+ #include <CoreFoundation/CFXPCBridge.h>
+ #if __has_include (<CoreAnalytics/CoreAnalytics.h>)
+ #include <CoreAnalytics/CoreAnalytics.h>
+@@ -52,7 +49,6 @@
+ #endif
+ 
+ #if (TARGET_OS_OSX && TARGET_CPU_ARM64)
+-#include <bootpolicy/bootpolicy.h>
+ #endif
+ 
+ #include "PrivateLib.h"
+@@ -71,8 +67,10 @@
+ #include "pmconfigd.h"
+ 
+ #if (TARGET_OS_OSX)
++#if HAVE_LOW_POWER_MODE
+ #import "PMPowerModeHandler.h"
+ #endif
++#endif
+ 
+ /************************************************************************************/
+ 
+@@ -369,7 +367,9 @@
+ bool                            gMachineStateRevertible = true;
+ 
+ uint32_t                        gCurrentPerfState = kPerfUnrestricted;
++#if HAVE_SMC
+ union SMCSensorEx_Jumbo         perfStateSMCSensorExData;
++#endif
+ 
+ /************************************************************************************/
+ /************************************************************************************/
+@@ -419,11 +419,13 @@
+     sleepwake_log = os_log_create(PM_LOG_SYSTEM, SLEEPWAKE_LOG);
+     bzero(&gSleepService, sizeof(gSleepService));
+     
++#if HAVE_SMC
+     // Initialize the SMCSensorEx_Jumbo headers
+     perfStateSMCSensorExData.SENSORS.header.uchVersion = SMC_SENSOR_EXCHANGE_POWERD_VER1_VERSION;
+     perfStateSMCSensorExData.SENSORS.header.uchNumSensors = SMC_SENSOR_EXCHANGE_POWERD_VER1_NUMSENSORS;
+     perfStateSMCSensorExData.SENSORS.header.uchRollingSequenceNumber = 0;
+     perfStateSMCSensorExData.SENSORS.header.uchRsvd = 0;
++#endif
+ 
+     gConnections = CFArrayCreateMutable(kCFAllocatorDefault, 100, &_CFArrayConnectionCallBacks);
+                                         
+@@ -575,8 +577,6 @@
+         goto exit;
+     }
+     
+-    __MACH_PORT_DEBUG(true, "_io_pm_connection_schedule_notification notify_port", notify_port_in);
+-    
+     *return_code = kIOReturnError;
+     
+     audit_token_to_au32(token, NULL, NULL, NULL, NULL, NULL, &callerPID, NULL, NULL);
+@@ -1109,7 +1109,6 @@
+     {
+         // Release the send right on reap->notifyPort that we obtained 
+         // when we received it as an argument to _io_pm_connection_schedule_notification.
+-        __MACH_PORT_DEBUG(true, "IOPMConnection cleanupConnection drop notifyPort", reap->notifyPort);
+         mach_port_deallocate(mach_task_self(), reap->notifyPort);
+         reap->notifyPort = MACH_PORT_NULL;
+     }
+@@ -2346,7 +2345,7 @@
+         setSystemSleepStateTracking(0);
+         notify_post(kIOPMSystemPowerStateNotify);
+ 
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_BOOTPOLICY
+         // <rdar://problem/70694092> [GGC] powerd changes to support hibernating after the boot policy file has changed
+         // on Apple Silicon, we need to inform the BootPolicy library that we're hibernating so that it can
+         // update the SEP state needed to generate the hibernation encryption key
+@@ -2479,7 +2478,9 @@
+         // Send a notification with no expectation for response
+         gCurrentCapabilityBits = deliverCapabilityBits;
+         sendNoRespNotification(deliverCapabilityBits);
++#if HAVE_SKYLIGHT
+ 		SPNotifyLeavingFullWake();
++#endif
+ 
+     } else if (SYSTEM_DID_WAKE(capArgs))
+     {
+@@ -2733,6 +2734,7 @@
+ 
+ 
+ #if TARGET_OS_OSX
++#if HAVE_LOW_POWER_MODE
+         if (getLastSleepType() == kIOPMSleepTypeHibernate) {
+             PMPowerModeHandler *pmh = [PMPowerModeHandler sharedInstance];
+             if (pmh != nil) {
+@@ -2740,6 +2742,7 @@
+             }
+         }
+ #endif
++#endif
+ 
+         updateEarlyWakeResourceHint(false);
+         return;
+@@ -3343,6 +3346,7 @@
+         }
+         reqCnt++;
+     }
++#if HAVE_PROXIMITY_WAKE
+     if ((proxSupportWakeTime = getNextWakeForProximitySupport())) {
+         if (proxSupportWakeTime < ts_nextPowerNap) {
+             proxSupportWakeTime = ts_nextPowerNap;
+@@ -3360,6 +3364,7 @@
+         }
+         reqCnt++;
+     }
++#endif
+ 
+ 
+ #endif
+@@ -3538,12 +3543,14 @@
+         } else {
+             CFDictionarySetValue(gPendingScheduledWakeLog, CFSTR(kIOPMPowerEventTypeKey), CFSTR(kIOPMAutoWake));
+         }
++#if HAVE_PRIVATE_MESSAGES
+         //info
+         chosen_cf_info = CFStringCreateWithCString(0, chosen_info, kCFStringEncodingUTF8);
+         if (chosen_cf_info) {
+             CFDictionarySetValue(gPendingScheduledWakeLog, CFSTR(kIOPMPowerEventInfoKey), chosen_cf_info);
+             CFRelease(chosen_cf_info);
+         }
++#endif
+ 
+         if (cf_time) {
+             CFRelease(cf_time);
+@@ -3859,6 +3866,7 @@
+ 
+ IOReturn _smcWritePerfStateSensorExData(bool restrictPerf)
+ {
++#if HAVE_SMC
+     IOReturn ret = kIOReturnSuccess;
+     
+     perfStateSMCSensorExData.SENSORS.sensorArray[SMC_SENSOR_EXCHANGE_POWERD_VER1_IDX_SDDS].FLOATS.rValue = (float)restrictPerf;
+@@ -3869,6 +3877,9 @@
+ #endif
+     perfStateSMCSensorExData.SENSORS.header.uchRollingSequenceNumber++;
+     return ret;
++#else
++    return kIOReturnUnsupported;
++#endif
+ }
+ 
+ __private_extern__ bool isInPerfRestrictedMode(void)
+@@ -4109,6 +4120,7 @@
+     return currentCap;
+ }
+ 
++#if HAVE_PRIVATE_MESSAGES
+ __private_extern__ void getScheduledWake(xpc_object_t remote, xpc_object_t msg) {
+     if (!remote || !msg) {
+         ERROR_LOG("Invalid parameters. remote: %@ msg: %@", remote, msg);
+@@ -4139,6 +4151,7 @@
+         xpc_release(reply_msg);
+     }
+ }
++#endif
+ 
+ /*
+  * Indicate whether a transition to S0_Sleep is in progress.
+--- a/pmconfigd/PrivateLib.m
++++ b/pmconfigd/PrivateLib.m
+@@ -25,12 +25,10 @@
+ #import <Foundation/Foundation.h>
+ #include <CoreFoundation/CFXPCBridge.h>
+ #include <IOKit/IOHibernatePrivate.h>
+-#include <IOKit/hidsystem/IOHIDLib.h>
+-#include <IOKit/graphics/IOGraphicsTypes.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+ #include <IOKit/IOHibernatePrivate.h>
+ #include <IOKit/platform/IOPlatformSupportPrivate.h>
+-#include <Security/SecTask.h>
++#include "OptionalSecurity.h"
+ #include <mach/mach.h>
+ #include <mach/mach_time.h>
+ #include <grp.h>
+@@ -70,8 +68,6 @@
+ #undef   LOG_STREAM
+ #define  LOG_STREAM   sleepwake_log
+ 
+-#include <IOKit/smc/SMCUserClient.h>
+-#include <systemstats/systemstats.h>
+ 
+ 
+ #ifndef kIOHIDIdleTimeKy
+@@ -295,64 +291,9 @@
+     sleepCntSinceFailure++;
+ }
+ 
+-@interface SecTaskWrap : NSObject {
+-    SecTaskRef _secTask;
+-}
+-- (id)initWithSecTaskRef:(nonnull SecTaskRef) task;
+-@end
+-
+-@implementation SecTaskWrap
+-- (id)initWithSecTaskRef:(nonnull SecTaskRef) task
+-{
+-    self = [self init];
+-    if (!self) {
+-        return nil;
+-    }
+-
+-    CFRetain(task);
+-    _secTask = task;
+-
+-    return self;
+-}
+-
+-- (void)dealloc
+-{
+-    CFRelease(_secTask);
+-}
+-
+-- (SecTaskRef)secTask
+-{
+-    CFRetain(_secTask);
+-    return _secTask;
+-}
+-@end
+-
+ static SecTaskRef copySecTaskForAuditToken(audit_token_t token)
+ {
+-    static NSCache *entitlementCache = nil;
+-    static dispatch_once_t onceToken;
+-
+-    dispatch_once(&onceToken, ^{
+-        entitlementCache = [[NSCache alloc] init];
+-
+-        // Limit max entries in the cache to control memory footprint
+-        entitlementCache.countLimit = 50;
+-    });
+-
+-    NSData *tokenObj = [NSData dataWithBytes:&token length:sizeof(token)];
+-    SecTaskWrap *secTaskObj = [entitlementCache objectForKey:tokenObj];
+-    if (!secTaskObj) {
+-        SecTaskRef secTask = SecTaskCreateWithAuditToken(kCFAllocatorDefault, token);
+-        if (!secTask) {
+-            return nil;
+-        }
+-
+-        secTaskObj = [[SecTaskWrap alloc] initWithSecTaskRef:secTask];
+-        CFRelease(secTask);
+-        [entitlementCache setObject:secTaskObj forKey:tokenObj];
+-    }
+-
+-    return secTaskObj.secTask;
++    return SecTaskCreateWithAuditToken(kCFAllocatorDefault, token);
+ }
+ 
+ __private_extern__ bool auditTokenHasEntitlement(
+@@ -823,6 +764,7 @@
+ 
+ static void sendNotification(int command)
+ {
++#ifdef HAVE_DISTRIBUTED_NOTIFICATIONS
+     CFMutableDictionaryRef   dict = NULL;
+     int numberOfSeconds = 600;
+ 
+@@ -844,6 +786,10 @@
+     CFRelease(dict);
+     CFRelease(secondsValue);
+     CFRelease(commandValue);
++#else
++    // The login window is asked with a distributed notification.
++    ERROR_LOG("Nobody can be asked for the scheduled action %d: no distributed notifications\n", command);
++#endif
+ }
+ 
+ 
+@@ -894,6 +840,7 @@
+ 
+ }
+ 
++#if HAVE_PRIVATE_MESSAGES
+ __private_extern__ void resetCustomBatteryProps(xpc_object_t remoteConnection, xpc_object_t msg)
+ {
+ 
+@@ -964,6 +911,7 @@
+         CFRelease(batteryProps);
+     }
+ }
++#endif
+ 
+ 
+ #if HAVE_CF_USER_NOTIFICATION
+@@ -1485,56 +1433,6 @@
+ }
+ 
+ 
+-__private_extern__ void logASLInactivityWindow(inactivityWindowType type, CFDateRef start, CFDateRef end)
+-{
+-
+-    aslmsg m;
+-    char buf[128];
+-    char startCStr[32], endCStr[32];
+-    CFStringRef startStr, endStr;
+-
+-    startCStr[0] = endCStr[0] = 0;
+-    startStr = endStr = NULL;
+-    CFDateFormatterRef date_format = CFDateFormatterCreate (NULL, NULL, kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
+-    if (date_format) {
+-        CFDateFormatterSetFormat(date_format, CFSTR("yyyy-MM-dd HH:mm:ss ZZZ"));
+-        startStr = CFDateFormatterCreateStringWithDate(kCFAllocatorDefault, date_format, start);
+-        if (startStr) {
+-            CFStringGetCString(startStr, startCStr, sizeof(startCStr), kCFStringEncodingMacRoman);
+-        }
+-        endStr = CFDateFormatterCreateStringWithDate(kCFAllocatorDefault, date_format, end);
+-        if (endStr) {
+-            CFStringGetCString(endStr, endCStr, sizeof(endCStr), kCFStringEncodingMacRoman);
+-        }
+-        CFRelease(date_format);
+-    }
+-
+-    m = new_msg_pmset_log();
+-    asl_set(m, kPMASLDomainKey, kPMASLDomainAppNotify);
+-
+-    // UUID
+-    if (_getUUIDString(buf, sizeof(buf))) {
+-        asl_set(m, kPMASLUUIDKey, buf);
+-    }
+-
+-
+-    snprintf(buf, sizeof(buf), "Next %s inactivity window start:\'%s\' end:\'%s\'\n",
+-             (type == kImmediateInactivityWindow) ? "immediate" : "largest", startCStr, endCStr);
+-
+-    INFO_LOG("%{public}s\n", buf);
+-    asl_set(m, ASL_KEY_MSG, buf);
+-    asl_send(NULL, m);
+-    asl_release(m);
+-
+-    if (startStr) {
+-        CFRelease(startStr);
+-    }
+-    if (endStr) {
+-        CFRelease(endStr);
+-    }
+-}
+-
+-
+ __private_extern__ void logASLPerforamceState(int perfState)
+ {
+     aslmsg m;
+@@ -2790,6 +2688,7 @@
+ void recordFDREvent(int eventType, bool checkStandbyStatus)
+ {
+ 
++#if HAVE_SYSTEMSTATS
+     struct systemstats_sleep_s s;
+     struct systemstats_wake_s w;
+     struct systemstats_power_state_change_s __block psc;
+@@ -2894,7 +2793,7 @@
+         default:
+             return;
+     }
+-
++#endif
+ }
+ 
+ #pragma mark SMC and Hardware
+--- a/pmconfigd/PrivateLib.h
++++ b/pmconfigd/PrivateLib.h
+@@ -29,20 +29,11 @@
+ 
+ #include <TargetConditionals.h>
+ #include <CoreFoundation/CoreFoundation.h>
+-#include <SystemConfiguration/SCDynamicStorePrivate.h>
+-#include <SystemConfiguration/SCValidation.h>
+-#include <SystemConfiguration/SCDPlugin.h>
+-#include <SystemConfiguration/SCDynamicStoreKey.h>
++#include "OptionalSystemConfiguration.h"
+ 
+ 
+ 
+-#include <SystemConfiguration/SystemConfiguration.h>
+-#include <SystemConfiguration/SCPreferencesPrivate.h>
+-#include <SystemConfiguration/SCDynamicStorePrivate.h>
+-#include <SystemConfiguration/SCPreferences.h>
+-#include <SystemConfiguration/SCDynamicStoreCopySpecificPrivate.h>
+ 
+-#include <SystemConfiguration/SCPrivate.h>
+ 
+ #include <IOKit/pwr_mgt/IOPM.h>
+ #include <IOKit/pwr_mgt/IOPMPrivate.h>
+@@ -61,11 +52,12 @@
+ 
+ 
+ #include <dispatch/dispatch.h>
++#include <dispatch/private.h>
+ #include "PMAssertions.h"
+ #include "CommonLib.h"
+ #include "adaptiveDisplay.h"
++#include "ObjectLog.h"
+ 
+-  #define HAVE_CF_USER_NOTIFICATION     1
+   #define HAVE_SMART_BATTERY            1
+ 
+ 
+@@ -128,21 +120,21 @@
+ 
+ #define INFO_LOG(fmt, args...) \
+ { \
+-    os_log(LOG_STREAM, fmt, ##args); \
++    log_with_objects(LOG_STREAM, OS_LOG_TYPE_DEFAULT, fmt, ##args); \
+ }
+ #define DEBUG_LOG(fmt, args...) \
+ { \
+-    os_log_debug(LOG_STREAM, fmt, ##args); \
++    log_with_objects(LOG_STREAM, OS_LOG_TYPE_DEBUG, fmt, ##args); \
+ }
+ 
+ #define ERROR_LOG(fmt, args...) \
+ {  \
+-    os_log_error(LOG_STREAM, fmt, ##args); \
++    log_with_objects(LOG_STREAM, OS_LOG_TYPE_ERROR, fmt, ##args); \
+ }
+ 
+ #define FAULT_LOG(fmt, args...) \
+ {  \
+-    os_log_fault(LOG_STREAM, fmt, ##args); \
++    log_with_objects(LOG_STREAM, OS_LOG_TYPE_FAULT, fmt, ##args); \
+ }
+ 
+ #define CFDictionaryGetIntValue(dict, key, val) { \
+@@ -262,6 +254,7 @@
+     uint32_t                     markedDeclining:1;
+     uint32_t                     isTimeRemainingUnknown:1;
+     uint32_t                     isCritical:1;
++    uint32_t                     fullyCharged:1;
+     uint32_t                pfStatus;
+     int                     currentCap;
+     int                     maxCap;
+@@ -488,7 +481,6 @@
+ __private_extern__ void                 logASLMessageExecutedWakeupEvent(CFStringRef requestedMaintenancesString);
+ 
+ __private_extern__ void                 logASLMessageIgnoredDWTEmergency(void);
+-__private_extern__ void                 logASLInactivityWindow(inactivityWindowType type, CFDateRef start, CFDateRef end);
+ 
+ 
+ __private_extern__ void logASLMessageSleepCanceledAtLastCall( bool tcpka_active,
+@@ -517,7 +509,9 @@
+ 
+ __private_extern__ void                 _removeBattery(io_registry_entry_t);
+ 
++#if HAVE_CF_USER_NOTIFICATION
+ __private_extern__ CFUserNotificationRef _copyUPSWarning(void);
++#endif
+ __private_extern__ IOReturn              _smcWakeTimerPrimer(void);
+ __private_extern__ IOReturn              _smcWakeTimerGetResults(double *mSec);
+ __private_extern__ bool                  smcSilentRunningSupport(void);
+--- a/pmconfigd/PMStore.c
++++ b/pmconfigd/PMStore.c
+@@ -7,9 +7,7 @@
+  *
+  */
+ 
+-#include <SystemConfiguration/SystemConfiguration.h>
+-#include <SystemConfiguration/SCValidation.h>
+-#include <SystemConfiguration/SCDynamicStorePrivate.h>
++#include "OptionalSystemConfiguration.h"
+ #include <CoreFoundation/CoreFoundation.h>
+ #include "PMStore.h"
+ #include "PrivateLib.h"
+--- a/pmconfigd/PMSettings.m
++++ b/pmconfigd/PMSettings.m
+@@ -37,13 +37,11 @@
+ #include <dlfcn.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+ #include <IOKit/platform/IOPlatformSupportPrivate.h>
+-#import <LowPowerMode/_PMLowPowerMode.h>
+ #include <CoreFoundation/CFXPCBridge.h>
+ #include <IOKit/IOHibernatePrivate.h>
+ #include <pthread.h>
+ #include <notify.h>
+ #if (TARGET_OS_OSX && TARGET_CPU_ARM64)
+-#include <LockdownMode/LockdownMode.h>
+ #endif
+ 
+ #include "PMSettings.h"
+@@ -706,7 +704,7 @@
+ 	}
+ 
+     if (modeNum) {
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_LOCKDOWN_MODE
+         if (modeValue != (kIOHibernateModeOn | kIOHibernateModeSleep)) {
+             LockdownModeManager *ldm = [LockdownModeManager shared];
+             bool ldmStatus = [ldm enabled];
+--- a/pmconfigd/SystemLoad.c
++++ b/pmconfigd/SystemLoad.c
+@@ -24,9 +24,6 @@
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
+ #include <notify.h>
+-#include <IOKit/hidsystem/IOHIDLib.h>
+-#include <IOKit/hid/IOHIDEventSystem.h>
+-#include <IOKit/hid/IOHIDEventSystemKeys.h>
+ #include <libkern/OSThermalNotification.h>
+ 
+ #include "PrivateLib.h"
+@@ -675,6 +672,7 @@
+ 
+ }
+ 
++#if HAVE_HID_EVENT_SYSTEM
+ CFDictionaryRef __nonReceivingEventMatching(void)
+ {
+ 
+@@ -774,6 +772,7 @@
+         hidPropertyCallback(NULL, NULL, NULL, NULL);
+     });
+ }
++#endif
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ __private_extern__ void SystemLoad_prime(void)
+@@ -826,7 +825,9 @@
+     gUserActive.lastAssertion_ts = 0;
+     gUserActive.assertionActivityValid = false;
+ 
++#if HAVE_HID_EVENT_SYSTEM
+     registerForHidActivity();
++#endif
+     displayIsOff = isDisplayAsleep();
+ 
+ 
+@@ -893,6 +894,7 @@
+     InternalEvaluateProcTimerOnDisplayStateChange(!gDominoIsOn);
+ }
+ 
++#if HAVE_PRIVATE_MESSAGES
+ __private_extern__ void updateDominoState(xpc_object_t connection, xpc_object_t msg)
+ {
+     if (!connection || !msg) {
+@@ -909,6 +911,7 @@
+     INFO_LOG("Domino set to %d on main display %d", domino_state, main_display);
+     SystemLoadDominoStateHasChanged(domino_state);
+ }
++#endif
+ 
+ __private_extern__ void SystemLoadOnenessStateHasChanged(bool _onenessState)
+ {
+@@ -922,6 +925,7 @@
+     evaluateHidIdleNotification();
+ }
+ 
++#if HAVE_PRIVATE_MESSAGES
+ __private_extern__ void updateOnenessState(xpc_object_t connection, xpc_object_t msg)
+ {
+     if (!connection || !msg) {
+@@ -937,6 +941,7 @@
+     INFO_LOG("Oneness mode set to %d", oneness_state);
+     SystemLoadOnenessStateHasChanged(oneness_state);
+ }
++#endif
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
+ /* @function SystemLoadPrefsHaveChanged
+@@ -1255,9 +1260,11 @@
+         gUserActive.idleTimeout = client->idleTimeout;
+ 
+         DEBUG_LOG("Changing idle activity timeout notification to %d secs\n", gUserActive.idleTimeout);
++#if HAVE_HID_EVENT_SYSTEM
+         dispatch_async(sysloadQ, ^{
+             __IOHIDEventSystemClientSetIntegerProperty (CFSTR(kIOHIDIdleNotificationTimeKey), gUserActive.idleTimeout);
+         });
++#endif
+         setAssertionIdleNotificationTimer();
+     }
+ 
+--- a/pmconfigd/SystemLoad.h
++++ b/pmconfigd/SystemLoad.h
+@@ -32,7 +32,9 @@
+ #endif
+ 
+ #include <xpc/xpc.h>
++#if HAVE_HID_EVENT_SYSTEM
+ #include <IOKit/hid/IOHIDEventSystemClient.h>
++#endif
+ 
+ #include "BatteryTimeRemaining.h"
+ 
+@@ -106,7 +108,9 @@
+ 
+     LIST_HEAD(, clientInfo) clientList;
+ 
++#if HAVE_HID_EVENT_SYSTEM
+     IOHIDEventSystemClientRef hidClient;
++#endif
+ 
+     /*!
+      * Time stamp of last user activity assertion creation. This is updated for
+--- a/pmconfigd/StandbyTimer.c
++++ b/pmconfigd/StandbyTimer.c
+@@ -23,10 +23,9 @@
+ 
+ 
+ #include <mach/mach_time.h>
+-#include <msgtracer_client.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+ #include <IOKit/pwr_mgt/powermanagement_mig.h>
+-#include <Security/SecTask.h>
++#include "OptionalSecurity.h"
+ #include <xpc/private.h>
+ 
+ #include "SystemLoad.h"
+@@ -40,4 +39,5 @@
+ __private_extern__ void setInactivityWindow(xpc_object_t remoteConnection, xpc_object_t msg) {}
+ __private_extern__ void refreshStandbyInactivityPrediction(void) {}
+ __private_extern__ void resetDeltaToStandby(void) {}
+-
++/* Without adaptive standby the machine never comes to standby. */
++__private_extern__ int64_t getDeltaToStandby(void) { return INT64_MAX; }
+--- a/pmconfigd/PMSystemEvents.c
++++ b/pmconfigd/PMSystemEvents.c
+@@ -33,6 +33,7 @@
+ #ifndef _PMSystemEvents_h_
+ #define _PMSystemEvents_h_
+ 
++#include <sys/stat.h>
+ #include <notify.h>
+ 
+ #define THERMAL_NOTIFICATION_DIR  "/private/var/run/thermal"
+--- a/pmconfigd/AutoWakeScheduler.c
++++ b/pmconfigd/AutoWakeScheduler.c
+@@ -29,9 +29,10 @@
+  *
+  */
+ 
++#include <mach/mach.h>
+ #include <syslog.h>
+ #include <notify.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include "PrivateLib.h"
+ #include "AutoWakeScheduler.h"
+ #include "RepeatingAutoWake.h"
+--- a/pmconfigd/RepeatingAutoWake.c
++++ b/pmconfigd/RepeatingAutoWake.c
+@@ -21,8 +21,9 @@
+  * @APPLE_LICENSE_HEADER_END@
+  */
+ 
++#include <mach/mach.h>
+ #include <syslog.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include "RepeatingAutoWake.h"
+ #include "PrivateLib.h"
+ #include "AutoWakeScheduler.h"
+--- a/pmconfigd/HIDEventWatcher.c
++++ b/pmconfigd/HIDEventWatcher.c
+@@ -25,7 +25,7 @@
+ #include <asl.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+ #include <libproc.h>
+-#include <bsm/libbsm.h>
++#include "audit_token.h"
+ #include "HIDEventWatcher.h"
+ 
+ static CFMutableArrayRef   gHIDEventHistory = NULL;
+--- a/common/CommonLib.c
++++ b/common/CommonLib.c
+@@ -24,12 +24,10 @@
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <IOKit/IOHibernatePrivate.h>
+-#include <IOKit/hidsystem/IOHIDLib.h>
+-#include <IOKit/graphics/IOGraphicsTypes.h>
+ #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
+ #include <IOKit/IOHibernatePrivate.h>
+ #include <IOKit/platform/IOPlatformSupportPrivate.h>
+-#include <Security/SecTask.h>
++#include "OptionalSecurity.h"
+ #include <mach/mach.h>
+ #include <mach/mach_time.h>
+ #include <grp.h>
+--- a/ioupsd/IOUPSPrivate.c
++++ b/ioupsd/IOUPSPrivate.c
+@@ -68,7 +68,7 @@
+                         kIOUPSPlugInServerName, 
+                         &active);
+ 
+-    if (BOOTSTRAP_SUCCESS == kern_result) {
++    if (KERN_SUCCESS == kern_result) {
+         return true;
+     } else {
+         // For any result other than SUCCESS, we presume the server is

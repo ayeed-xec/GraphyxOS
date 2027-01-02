@@ -240,8 +240,19 @@ for the wire to be right.
 
 | Part of `pmconfigd` | Use |
 |---|---|
-| `pmconfigd.c`, `PMAssertions.c`, `PMConnection.c`, `PMSettings.c`, `PMStore.c`, `SystemLoad.c`, `PrivateLib.c`, `AutoWakeScheduler.c`, `RepeatingAutoWake.c`, `TTYKeepAwake.c`, `BatteryTimeRemaining.c`, `UPSLowPower.c`, `ExternalMedia.c` | yes, without calls to closed frameworks |
-| `PMExtendedBattery*`, `PMPowerMode*`, charge control, statistics, hang reports | no: closed frameworks and hardware of Apple |
+| `pmconfigd.m`, `PMAssertions.c`, `PMAssertionLog.c`, `PMConnection.m`, `PMSettings.m`, `PMStore.c`, `PMSystemEvents.c`, `PMDisplay.m`, `SystemLoad.c`, `PrivateLib.m`, `AutoWakeScheduler.c`, `RepeatingAutoWake.c`, `TTYKeepAwake.c`, `BatteryTimeRemaining.m`, `UPSLowPower.c`, `StandbyTimer.c`, `HIDEventWatcher.c`, `Platform.c` | yes, without calls to closed frameworks |
+| `PMExtendedBattery*`, `PMPowerMode*`, smart power nap, charge control, battery health, statistics, hang reports, `ExternalMedia.c` | no: closed frameworks and hardware of Apple; the last one waits for DiskArbitration |
+
+`Manifests/PowerManagement/sources.md` has the whole list.
+
+What `powerd` does less well until another service is there:
+
+| Missing | Effect |
+|---|---|
+| `notifyd` | programs are not told of a change of power source, and `powerd` is not told of new settings before it starts again |
+| `configd` | `pmset -g` has no settings in use to print, and the times to wake are not kept |
+| Security.framework | every request that needs an entitlement is refused |
+| a platform driver that sleeps | assertions are kept and reported, and there is no sleep for them to prevent |
 
 Who may ask what:
 
@@ -250,6 +261,10 @@ Who may ask what:
 - Releasing or changing an assertion needs the process that made it. The process is the one of the audit
   token.
 - Assertions of a process end when it ends; `powerd` watches it. The number for each process has a limit.
+- The sources that power the machine come from root. Any program may tell of an accessory (ADR-1289).
+- A connection for sleep notifications is released by the process that created it (ADR-1291).
+
+The types of the values in a request are checked where it comes in (ADR-1288).
 
 `powerd` is started by launchd on demand of its Mach service and at boot. Preferences are written in the
 format of `com.apple.PowerManagement.plist`, through CFPreferences, as the client side does.

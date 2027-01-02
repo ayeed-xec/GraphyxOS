@@ -25,9 +25,11 @@ first user is libsyscall (`os/os_log_coprocessor.c` through xnu's
 1. `os_log_type_t` is an 8-bit enumeration with `OS_LOG_TYPE_DEFAULT` 0x00,
    `OS_LOG_TYPE_INFO` 0x01, `OS_LOG_TYPE_DEBUG` 0x02, `OS_LOG_TYPE_ERROR` 0x10 and
    `OS_LOG_TYPE_FAULT` 0x11. (O1)
-2. `os_log_t` is an os object: declared with `OS_OBJECT_DECL(os_log)` when
-   `<os/object.h>` is available, so it is an Objective-C object type where os objects
-   are, and otherwise a pointer to the incomplete `struct os_log_s`. (O1, O3)
+2. `os_log_t` is an os object on macOS: declared with `OS_OBJECT_DECL(os_log)`, so it is
+   an Objective-C object type where os objects are, and otherwise a pointer to the
+   incomplete `struct os_log_s`. (O1, O3) Here it is that pointer in every language,
+   because the log objects of our `libsystem_trace` have no class: ARC would send
+   `retain` to one. It becomes an os object again with a class `OS_os_log`.
 3. `OS_LOG_DISABLED` is a null log object; `OS_LOG_DEFAULT` is the address of the
    global `_os_log_default`, cast to `os_log_t`. (O1)
 4. `os_log_create(subsystem, category)` returns a log object;

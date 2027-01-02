@@ -199,6 +199,7 @@ comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify
 comp  Services/mDNSResponder
+comp  Services/PowerManagement
 comp  Services/WindowServer
 dir   Commands
 comp  Commands/adv_cmds

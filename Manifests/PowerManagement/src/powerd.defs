@@ -1,0 +1,12 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The requests of IOKit.framework as powerd takes them. The messages are those
+ * of the library. powerd is also told who asks for the release of a connection,
+ * as it is for the other requests about connections.
+ */
+#define io_pm_connection_release(arguments) \
+    io_pm_connection_release(arguments; ServerAuditToken token : audit_token_t)
+
+#include <pwr_mgt.subproj/powermanagement.defs>
