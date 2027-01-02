@@ -4,6 +4,7 @@
 #include <bootstrap_priv.h>
 #include <mach/notify.h>
 #include <unistd.h>
+#include <xpc/private.h>
 
 #include "bundles.h"
 #include "internal.h"
@@ -1237,6 +1238,23 @@ gid_t xpc_connection_get_egid(xpc_connection_t connection)
     egid = state->egid;
     pthread_mutex_unlock(&state->lock);
     return egid;
+}
+
+void xpc_connection_get_audit_token(xpc_connection_t connection, audit_token_t *token)
+{
+    /* Not a token of zeros, which is the kernel's. */
+    static const audit_token_t nobody = INVALID_AUDIT_TOKEN_VALUE;
+    struct xpc_connection_state *state = connection_state(connection);
+
+    *token = nobody;
+    if (state == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&state->lock);
+    if (state->has_token) {
+        *token = state->token;
+    }
+    pthread_mutex_unlock(&state->lock);
 }
 
 void xpc_connection_set_event_handler(xpc_connection_t connection, xpc_handler_t handler)

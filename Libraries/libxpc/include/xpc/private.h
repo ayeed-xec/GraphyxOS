@@ -40,6 +40,9 @@ XPC_EXPORT int xpc_pipe_routine(xpc_pipe_t pipe, xpc_object_t message, xpc_objec
 /* Every later routine on the pipe returns EPIPE. */
 XPC_EXPORT void xpc_pipe_invalidate(xpc_pipe_t pipe);
 
+/* The audit token of the last accepted message; INVALID_AUDIT_TOKEN_VALUE before any. */
+XPC_EXPORT void xpc_connection_get_audit_token(xpc_connection_t connection, audit_token_t *token);
+
 /* Whether the process is signed to run in the App Sandbox. */
 XPC_EXPORT bool _xpc_runtime_is_app_sandboxed(void);
 
