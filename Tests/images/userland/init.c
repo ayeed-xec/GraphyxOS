@@ -30,7 +30,7 @@ static const char *const programs[] = {
     "en0-denied",     "collections",
     "security",       "system-version",
     "signposts",      "kernel-version",
-    "quartzcore",
+    "quartzcore",     "version-file",
 };
 
 /* One of these words in the boot-args asks for that program instead of all of them: "stress" in
@@ -92,11 +92,43 @@ static int run(const char *path, const char *name, char *const argv[])
     return status != 0;
 }
 
+/* As launchd does: the version is the one that the image's SystemVersion.plist states (ADR-841). */
+static int set_product_version(void)
+{
+    static const char path[] = "/System/Library/CoreServices/SystemVersion.plist";
+    static const char key[] = "<key>ProductVersion</key>";
+    static const char open_tag[] = "<string>";
+    char text[2048];
+    char *value = NULL;
+    char *end = NULL;
+    size_t length = 0;
+    FILE *const file = fopen(path, "r");
+
+    if (file != NULL) {
+        length = fread(text, 1, sizeof(text) - 1, file);
+        fclose(file);
+    }
+    text[length] = '\0';
+    if ((value = strstr(text, key)) != NULL && (value = strstr(value, open_tag)) != NULL) {
+        value += strlen(open_tag);
+        end = strstr(value, "</string>");
+    }
+    if (end == NULL) {
+        printf("init: %s has no ProductVersion\n", path);
+        return 1;
+    }
+    *end = '\0';
+    if (sysctlbyname("kern.osproductversion", NULL, NULL, value, strlen(value) + 1) != 0) {
+        printf("init: kern.osproductversion: %s\n", strerror(errno));
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     static char *const mount_arguments[] = {"mount_tmpfs", "/private/tmp", NULL};
     static char *const run_arguments[] = {"mount_tmpfs", "/private/var/run", NULL};
-    static char version[] = "26.5";
     static char *const sh_arguments[] = {"sh", "-c", "echo sh-ok", NULL};
     int failed = 0;
     const char *const only = only_program();
@@ -117,10 +149,7 @@ int main(void)
         /* What the system's launchd does. In the launchd image this program is an ordinary job:
          * the kernel takes the version from process 1 only, and /var/run is launchd's. */
         if (getpid() == 1) {
-            if (sysctlbyname("kern.osproductversion", NULL, NULL, version, sizeof(version)) != 0) {
-                printf("init: kern.osproductversion: %s\n", strerror(errno));
-                failed++;
-            }
+            failed += set_product_version();
             failed += run("/sbin/mount_tmpfs", "mount_tmpfs", run_arguments);
         }
         failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
