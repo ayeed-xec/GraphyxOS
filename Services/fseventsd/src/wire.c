@@ -55,7 +55,11 @@ void batch_begin(struct batch *batch)
 {
     batch->used = sizeof(struct wire_batch);
     batch->count = 0;
-    batch->lost = false;
+}
+
+bool batch_fits(const struct batch *batch, size_t length)
+{
+    return WIRE_BATCH_MAX - batch->used >= sizeof(struct wire_event) + padded(length + 1);
 }
 
 void batch_add(struct batch *batch, const struct wire_event *event, const char *path, size_t length)
@@ -63,15 +67,6 @@ void batch_add(struct batch *batch, const struct wire_event *event, const char *
     const size_t size = padded(length + 1);
     struct wire_event head = *event;
 
-    batch->last_id = event->id;
-    if (batch->lost) {
-        return;
-    }
-    if (WIRE_BATCH_MAX - batch->used < sizeof(head) + size) {
-        batch_begin(batch);
-        batch->lost = true;
-        return;
-    }
     head.path_bytes = (uint32_t)length + 1;
     memcpy(batch->bytes + batch->used, &head, sizeof(head));
     batch->used += sizeof(head);

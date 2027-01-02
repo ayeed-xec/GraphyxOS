@@ -18,7 +18,7 @@
 #define WIRE_VERSION 1
 #define WIRE_PATHS_MAX 1024     /* of one stream */
 #define WIRE_REQUEST_MAX 131072 /* bytes */
-#define WIRE_BATCH_MAX 65536    /* bytes; what one stream holds while its client does not answer */
+#define WIRE_BATCH_MAX 65536    /* bytes */
 #define WIRE_PATH_BYTES 1024    /* MAXPATHLEN, with the 0 */
 
 /* ---- the request ---- */
@@ -59,20 +59,17 @@ struct wire_event {
 };
 _Static_assert(sizeof(struct wire_event) == 24, "wire format");
 
-/*
- * A batch that is being made, in the form it is sent in. It never grows: an event that does
- * not fit empties it and sets lost, and from then on it takes nothing until it is begun again.
- */
+/* A batch that is being made, in the form it is sent in. */
 struct batch {
-    unsigned char *bytes; /* WIRE_BATCH_MAX of them, where a uint64_t may begin */
+    unsigned char *bytes; /* WIRE_BATCH_MAX of them */
     size_t used;
     uint32_t count;
-    uint64_t last_id; /* of the latest event, also of one that is lost */
-    bool lost;
 };
 
 void batch_begin(struct batch *batch);
-/* The path ends with 0 and is shorter than MAXPATHLEN; length is without the 0. */
+/* length: of the path without the 0, less than MAXPATHLEN. An empty batch has room for any. */
+bool batch_fits(const struct batch *batch, size_t length);
+/* Only what fits. */
 void batch_add(struct batch *batch, const struct wire_event *event, const char *path,
                size_t length);
 /* Writes the head. The bytes [0, used) are the message. */

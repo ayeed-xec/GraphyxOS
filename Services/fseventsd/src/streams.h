@@ -1,0 +1,106 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* Copyright (c) 2026 The GRAPHYX Authors */
+
+/*
+ * The streams of all clients: which event goes to whom, and when. Kernel-free and for one thread;
+ * time is in microseconds and comes from the caller.
+ *
+ * A stream has one batch on its way at most, and the next one leaves after the client's answer.
+ * What happens until then is joined by directory in a store of fixed size. When that is full, the
+ * store is emptied and the client is told to scan its paths, so a client that does not answer
+ * costs the others nothing.
+ */
+
+#ifndef FSEVENTSD_STREAMS_H
+#define FSEVENTSD_STREAMS_H
+
+#include "ids.h"
+#include "routes.h"
+#include "wire.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* From Apple's documentation of FSEventStreamCreateFlags and FSEventStreamEventFlags. */
+#define CREATE_NO_DEFER 0x2U
+#define CREATE_WATCH_ROOT 0x4U
+#define CREATE_IGNORE_SELF 0x8U
+#define CREATE_FILE_EVENTS 0x10U
+#define CREATE_FULL_HISTORY 0x80U
+#define EVENT_MUST_SCAN 0x1U
+#define EVENT_USER_DROPPED 0x2U
+#define EVENT_KERNEL_DROPPED 0x4U
+#define EVENT_HISTORY_DONE 0x10U
+
+#define SINCE_NOW UINT64_MAX
+
+#define STREAMS_MAX 4096
+#define STREAMS_USER_MAX 512
+#define STORE_EVENTS 1024 /* of one stream; a power of 2 */
+#define STORE_TEXT 49152
+#define RETRY_TIME 1000000 /* until a client whose port was full is tried again */
+
+struct alloc;
+struct device_event;
+struct stream;
+struct store;
+
+/* Who a client is, from the audit token of its latest message. */
+struct client {
+    int32_t pid;
+    uint32_t uid;
+    uint32_t gid;
+};
+
+enum sight {
+    SIGHT_YES, /* the client may look up names in the directory */
+    SIGHT_NO,
+    SIGHT_GONE, /* there is no such directory */
+};
+
+struct stream_ops {
+    void *context;
+    enum sight (*look)(void *context, const struct client *client, const char *directory);
+    /* Never waits. False: the message was not taken. */
+    bool (*send)(void *context, void *port, const void *batch, size_t length);
+    /* Everything from before the flush is in the batches up to this number. */
+    void (*flushed)(void *context, void *port, uint64_t sequence);
+};
+
+struct streams {
+    const struct alloc *mem;
+    const struct stream_ops *ops;
+    struct ids *ids;
+    struct routes routes;
+    struct stream *all;
+    struct stream *active; /* those with something to send */
+    size_t count;
+    unsigned char *out; /* WIRE_BATCH_MAX bytes: the batch that is being sent */
+};
+
+/* ids is started. Returns 0 or ENOMEM. */
+int streams_init(struct streams *all, const struct alloc *mem, const struct stream_ops *ops,
+                 struct ids *ids);
+
+/*
+ * head and paths are from wire_read_request. port is the caller's. Returns 0, ENOTSUP for
+ * what is not built, EAGAIN over a limit, EINVAL for a path that cannot be watched, or ENOMEM.
+ */
+int stream_add(struct streams *all, const struct client *client, const struct wire_request *head,
+               const char *paths, void *port, uint64_t now, struct stream **stream);
+void stream_remove(struct streams *all, struct stream *stream);
+
+/* The client has dealt with a batch. False for a number that is not the one on its way. */
+bool stream_answer(struct stream *stream, const struct client *client, uint64_t sequence);
+/* Sends what there is without the latency, and then calls flushed, once for several calls. */
+void stream_flush(struct streams *all, struct stream *stream, const struct client *client);
+
+void streams_event(struct streams *all, const struct device_event *event, uint64_t now);
+/* Events were lost before they came here. */
+void streams_dropped(struct streams *all);
+
+/* Sends what is due. Returns when to call it again, UINT64_MAX for never. */
+uint64_t streams_run(struct streams *all, uint64_t now);
+
+#endif

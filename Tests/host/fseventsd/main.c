@@ -11,6 +11,7 @@
 #include "device.h"
 #include "ids.h"
 #include "routes.h"
+#include "streams.h"
 #include "wire.h"
 
 #include <errno.h>
@@ -583,19 +584,14 @@ static void test_batches(void)
     }
     CHECK_INT(wrong, 0);
 
-    /* A client that does not answer: the batch stays as it is in size, and says that it lost. */
-    while (!batch.lost) {
+    while (batch_fits(&batch, 7)) {
         batch_add(&batch, &(struct wire_event){.id = id++}, "/a/file", 7);
-        CHECK(batch.used <= WIRE_BATCH_MAX);
     }
-    CHECK_INT(batch.count, 0);
-    batch_add(&batch, &(struct wire_event){.id = id}, "/b", 2);
-    CHECK_INT(batch.count, 0);
-    CHECK_INT(batch.last_id, id);
+    CHECK(batch.used <= WIRE_BATCH_MAX && batch.used > WIRE_BATCH_MAX - 32);
+    batch_finish(&batch, 10);
+    CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
     batch_begin(&batch);
-    batch_add(&batch, &(struct wire_event){.id = id + 1}, "/b", 2);
-    CHECK_INT(batch.count, 1);
-    CHECK(!batch.lost);
+    CHECK(batch_fits(&batch, WIRE_PATH_BYTES - 1));
 }
 
 static void fuzz_messages(unsigned ms)
@@ -666,6 +662,453 @@ static void fuzz_messages(unsigned ms)
     printf("fseventsd: fuzzer: %lu messages, %lu accepted\n", runs, good);
 }
 
+/* ---- streams ---- */
+
+#define CLIENTS 8
+
+/* A client: what it was told, and how it behaves. */
+struct peer {
+    struct stream *stream;
+    bool full;     /* its port takes nothing */
+    uint64_t last; /* batch that it has not answered */
+    unsigned batches, events, flushes;
+    uint32_t flags; /* all of them */
+    uint64_t last_id;
+    bool stale[16]; /* the model: directory n changed and the client was not told */
+    char path[WIRE_PATH_BYTES];
+    bool disorder;
+};
+
+static struct {
+    struct streams all;
+    struct ids ids;
+    char hidden[64], gone[64];
+    uint64_t now;
+} D;
+
+static bool under(const char *prefix, const char *path)
+{
+    const size_t n = strlen(prefix);
+
+    return n > 0 && strncmp(prefix, path, n) == 0 && (path[n] == 0 || path[n] == '/');
+}
+
+static enum sight host_look(void *context, const struct client *client, const char *directory)
+{
+    (void)context;
+    if (under(D.gone, directory)) {
+        return SIGHT_GONE;
+    }
+    return client->uid != 0 && under(D.hidden, directory) ? SIGHT_NO : SIGHT_YES;
+}
+
+static bool host_send(void *context, void *port, const void *bytes, size_t length)
+{
+    struct peer *const peer = port;
+    struct batch_reader reader;
+    struct wire_batch head;
+    struct wire_event event;
+    const char *path;
+
+    (void)context;
+    if (peer->full) {
+        return false;
+    }
+    CHECK(batch_open(&reader, bytes, length, &head));
+    CHECK_INT(peer->last, 0);
+    peer->last = head.sequence;
+    peer->batches++;
+    while (batch_next(&reader, &event, &path)) {
+        peer->events++;
+        peer->flags |= event.flags;
+        peer->disorder |= event.id < peer->last_id;
+        peer->last_id = event.id;
+        snprintf(peer->path, sizeof(peer->path), "%s", path);
+        if ((event.flags & EVENT_MUST_SCAN) != 0) {
+            memset(peer->stale, 0, sizeof(peer->stale));
+        }
+        else if (strncmp(path, "/w/d", 4) == 0) {
+            peer->stale[strtoul(path + 4, NULL, 10) % 16] = false;
+        }
+    }
+    return true;
+}
+
+static void host_flushed(void *context, void *port, uint64_t sequence)
+{
+    (void)context;
+    (void)sequence;
+    ((struct peer *)port)->flushes++;
+}
+
+static const struct stream_ops host_ops = {
+    .look = host_look, .send = host_send, .flushed = host_flushed};
+
+static const struct client user = {.pid = 50, .uid = 501, .gid = 20};
+
+static void streams_begin(void)
+{
+    memset(&D, 0, sizeof(D));
+    ids_start(&D.ids, 0, 1000);
+    ids_reserved(&D.ids, ids_wanted(&D.ids));
+    CHECK_INT(streams_init(&D.all, &memory, &host_ops, &D.ids), 0);
+    D.now = 1000;
+}
+
+static void streams_end(void)
+{
+    while (D.all.all != NULL) {
+        stream_remove(&D.all, D.all.all);
+    }
+    CHECK_INT(D.all.count, 0);
+    CHECK(D.all.active == NULL && D.all.routes.root == NULL);
+    free(D.all.out);
+}
+
+static int watch(struct peer *peer, const char *paths, size_t bytes, uint32_t n, uint32_t flags,
+                 uint64_t latency, uint64_t since)
+{
+    const struct wire_request head = {.version = WIRE_VERSION,
+                                      .create_flags = flags,
+                                      .since = since,
+                                      .latency = latency,
+                                      .path_count = n,
+                                      .path_bytes = (uint32_t)bytes};
+
+    memset(peer, 0, sizeof(*peer));
+    return stream_add(&D.all, &user, &head, paths, peer, D.now, &peer->stream);
+}
+
+static void change(const char *path, int32_t pid, uint32_t uid)
+{
+    const struct device_event event = {
+        .pid = pid, .files = 1, .file[0] = {path, strlen(path), true, 1, 1, 0, uid}};
+
+    streams_event(&D.all, &event, D.now);
+}
+
+static void answer(struct peer *peer)
+{
+    CHECK(stream_answer(peer->stream, &user, peer->last));
+    peer->last = 0;
+}
+
+static void test_streams(void)
+{
+    struct peer a, b;
+    uint64_t next;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, 0, 100, SINCE_NOW), 0);
+    CHECK_INT(watch(&b, "/w/x\0/w", 8, 2, CREATE_NO_DEFER | CREATE_IGNORE_SELF, 100, SINCE_NOW), 0);
+    CHECK(streams_run(&D.all, D.now) == UINT64_MAX);
+
+    /* Latency, and joining by directory. */
+    change("/other/f", 1, 501);
+    change("/w/x/1", 1, 501);
+    change("/w/x/2", 1, 501);
+    next = streams_run(&D.all, D.now);
+    CHECK_INT(next, D.now + 100);
+    CHECK_INT(a.batches, 0);
+    CHECK_INT(b.batches, 1); /* NoDefer after a quiet time */
+    CHECK_INT(b.events, 1);
+    CHECK(strcmp(b.path, "/w/x") == 0);
+    CHECK_INT(b.flags, 0);
+    D.now = next;
+    CHECK(streams_run(&D.all, D.now) == UINT64_MAX);
+    CHECK_INT(a.events, 1);
+    CHECK_INT(a.last_id, D.ids.next - 1);
+
+    /* One batch on its way at most; a wrong answer is none. */
+    change("/w/y/1", 1, 501);
+    D.now += 1000;
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.batches, 1);
+    CHECK(!stream_answer(a.stream, &user, a.last + 1));
+    answer(&a);
+    CHECK(!stream_answer(a.stream, &user, 1));
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.batches, 2);
+    CHECK(strcmp(a.path, "/w/y") == 0);
+    answer(&a);
+    answer(&b);
+    streams_run(&D.all, D.now);
+    answer(&b);
+
+    /* Its own changes, and a change of the watched directory itself. */
+    change("/w/z/1", 50, 501);
+    change("/w", 1, 501);
+    D.now += 1000;
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.events, 4);
+    CHECK_INT(b.events, 3);
+    CHECK(strcmp(b.path, "/w") == 0);
+    answer(&a);
+    answer(&b);
+
+    /* Flush: before the latency, and again when there is nothing. */
+    change("/w/z/1", 1, 501);
+    stream_flush(&D.all, a.stream, &user);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.events, 5);
+    CHECK_INT(a.flushes, 1);
+    stream_flush(&D.all, a.stream, &user);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.flushes, 1); /* waits for the answer */
+    answer(&a);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.flushes, 2);
+    change("/w/z/1", 1, 501);
+    D.now += 1000;
+    streams_run(&D.all, D.now);
+    answer(&a);
+    CHECK_INT(a.flushes, 2);
+
+    /* Lost in the kernel: every stream hears it for each of its paths. */
+    a.events = b.events = 0;
+    D.now += 1000;
+    streams_run(&D.all, D.now);
+    answer(&b);
+    b.events = 0;
+    streams_dropped(&D.all);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.events, 1);
+    CHECK_INT(b.events, 2);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_KERNEL_DROPPED);
+    CHECK(!a.disorder && !b.disorder);
+    streams_end();
+}
+
+static void test_rights(void)
+{
+    struct peer a;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    snprintf(D.hidden, sizeof(D.hidden), "/w/secret");
+    change("/w/secret/f", 1, 0);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.batches, 0);
+
+    /* Gone: who owned the file hears the name, and anybody else where to look. */
+    snprintf(D.gone, sizeof(D.gone), "/w/p/q");
+    change("/w/p/q/r/f", 1, 501);
+    streams_run(&D.all, D.now);
+    CHECK(strcmp(a.path, "/w/p/q/r") == 0);
+    CHECK_INT(a.flags, 0);
+    answer(&a);
+    change("/w/p/q/r/f", 1, 0);
+    streams_run(&D.all, D.now);
+    CHECK(strcmp(a.path, "/w/p") == 0);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN);
+    answer(&a);
+    snprintf(D.gone, sizeof(D.gone), "/w/secret/q");
+    change("/w/secret/q/f", 1, 0);
+    streams_run(&D.all, D.now);
+    CHECK(strcmp(a.path, "/w") == 0);
+    answer(&a);
+    /* Two owners in one directory are nobody in particular. */
+    change("/w/secret/q/f", 1, 501);
+    change("/w/secret/q/g", 1, 0);
+    streams_run(&D.all, D.now);
+    CHECK(strcmp(a.path, "/w") == 0);
+    answer(&a);
+    change("/w/secret/q/g", 1, 0);
+    change("/w/secret/q/f", 1, 501);
+    streams_run(&D.all, D.now);
+    CHECK(strcmp(a.path, "/w") == 0);
+    streams_end();
+}
+
+static void test_overflow(void)
+{
+    static struct peer many[STREAMS_USER_MAX + 1];
+    static char paths[WIRE_REQUEST_MAX];
+    struct peer a, b;
+    char path[1100];
+    size_t bytes = 0;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    CHECK_INT(watch(&b, "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    change("/w/first/f", 1, 501);
+    streams_run(&D.all, D.now);
+    answer(&b);
+    for (int i = 0; i < 5000; i++) {
+        snprintf(path, sizeof(path), "/w/%d/f", i);
+        change(path, 1, 501);
+        streams_run(&D.all, D.now);
+        answer(&b);
+    }
+    CHECK_INT(b.events, 5001);
+    CHECK_INT(b.flags, 0);
+    CHECK_INT(a.batches, 1);
+    answer(&a);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.events, 2);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_USER_DROPPED);
+    CHECK_INT(a.last_id, D.ids.next - 1);
+    answer(&a);
+
+    /* More than one batch: every directory arrives once, in order. */
+    a.events = 0;
+    memset(path, 'n', sizeof(path));
+    for (int i = 0; i < 1000; i++) {
+        path[snprintf(path, sizeof(path), "/w/%04d", i)] = 'n';
+        memcpy(path + 45, "/f", 3);
+        change(path, 1, 501);
+    }
+    for (int i = 0; i < 2; i++) {
+        streams_run(&D.all, D.now);
+        answer(&a);
+    }
+    CHECK_INT(a.events, 1000);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_USER_DROPPED);
+    CHECK(!a.disorder);
+
+    /* A port that takes nothing is tried later, and a flush is not forgotten. */
+    a.full = true;
+    a.flags = 0;
+    change("/w/x/f", 1, 501);
+    stream_flush(&D.all, a.stream, &user);
+    CHECK_INT(streams_run(&D.all, D.now), D.now + RETRY_TIME);
+    CHECK_INT(a.flushes, 0);
+    a.full = false;
+    D.now += RETRY_TIME;
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_USER_DROPPED);
+    CHECK_INT(a.flushes, 1);
+    streams_end();
+
+    /* A scan of more paths than a batch holds, and the end of the history once. */
+    streams_begin();
+    for (int i = 0; i < 1000; i++) {
+        bytes += (size_t)snprintf(paths + bytes, sizeof(paths) - bytes, "/%0100d", i) + 1;
+    }
+    CHECK_INT(watch(&a, paths, bytes, 1000, 0, 0, 5), 0);
+    for (int i = 0; i < 2; i++) {
+        CHECK((a.flags & EVENT_HISTORY_DONE) == 0);
+        streams_run(&D.all, D.now);
+        answer(&a);
+    }
+    CHECK_INT(a.events, 1001);
+    CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_HISTORY_DONE);
+    /* Events are lost again in the middle of a scan: it begins anew. */
+    streams_dropped(&D.all);
+    streams_run(&D.all, D.now);
+    answer(&a);
+    streams_dropped(&D.all);
+    a.events = 0;
+    for (int i = 0; i < 2; i++) {
+        streams_run(&D.all, D.now);
+        answer(&a);
+    }
+    CHECK_INT(a.events, 1000);
+    CHECK_INT(watch(&b, "/w", 3, 1, 0, 0, D.ids.next - 1), 0);
+    streams_run(&D.all, D.now);
+    CHECK_INT(b.events, 1);
+    CHECK_INT(b.flags, EVENT_HISTORY_DONE);
+    streams_end();
+
+    /* Limits. */
+    streams_begin();
+    for (int i = 0; i < STREAMS_USER_MAX; i++) {
+        CHECK_INT(watch(&many[i], "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    }
+    CHECK_INT(watch(&many[STREAMS_USER_MAX], "/w", 3, 1, 0, 0, SINCE_NOW), EAGAIN);
+    stream_remove(&D.all, many[7].stream);
+    CHECK_INT(watch(&many[7], "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    stream_remove(&D.all, many[7].stream);
+    CHECK_INT(watch(&a, "/w\0/w/../x", 11, 2, 0, 0, SINCE_NOW), EINVAL);
+    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), ENOTSUP);
+    streams_end();
+}
+
+/*
+ * Clients that answer, do not answer, flush, come and go. Whatever happens, when all is quiet
+ * each of them was told of every directory that changed, by its name or by a scan.
+ */
+static void fuzz_streams(unsigned ms)
+{
+    const double until = now_ms() + ms;
+    static struct peer peers[CLIENTS];
+    unsigned long steps = 0, untold = 0, disorder = 0, scans = 0;
+
+    while (now_ms() < until) {
+        streams_begin();
+        memset(peers, 0, sizeof(peers));
+        for (int step = 0; step < 3000; step++, steps++) {
+            struct peer *const peer = &peers[random_below(CLIENTS)];
+            const uint32_t what = random_below(100);
+
+            if (what < 50) {
+                const uint32_t n = random_below(16);
+                char path[64];
+
+                /* Some directories have many others in them, to fill the store. */
+                snprintf(path, sizeof(path), "/w/d%u%s%u/f", n, n < 8 ? "/" : "/x",
+                         random_below(4000));
+                until_failure = random_below(50) == 0 ? 0 : -1;
+                change(path, 1, 501);
+                until_failure = -1;
+                for (int i = 0; i < CLIENTS; i++) {
+                    peers[i].stale[n] |= peers[i].stream != NULL;
+                }
+            }
+            else if (peer->stream == NULL) {
+                CHECK_INT(watch(peer, "/w\0/w/d3", 9, 2, random_below(2) * CREATE_NO_DEFER,
+                                random_below(3) * 500, random_below(3) == 0 ? 7 : SINCE_NOW),
+                          0);
+            }
+            else if (what < 70 && peer->last != 0) {
+                answer(peer);
+            }
+            else if (what < 73) {
+                stream_flush(&D.all, peer->stream, &user);
+            }
+            else if (what < 75) {
+                peer->full = !peer->full;
+            }
+            else if (what < 76) {
+                stream_remove(&D.all, peer->stream);
+                scans += (peer->flags & EVENT_USER_DROPPED) != 0;
+                memset(peer, 0, sizeof(*peer));
+            }
+            else if (what == 77 && random_below(20) == 0) {
+                streams_dropped(&D.all);
+            }
+            else {
+                D.now += random_below(400);
+                streams_run(&D.all, D.now);
+            }
+        }
+        for (int i = 0; i < CLIENTS; i++) {
+            peers[i].full = false;
+        }
+        for (int turn = 0; turn < 20; turn++) {
+            D.now += RETRY_TIME;
+            for (int i = 0; i < CLIENTS; i++) {
+                if (peers[i].last != 0) {
+                    answer(&peers[i]);
+                }
+            }
+            streams_run(&D.all, D.now);
+        }
+        CHECK(D.all.active == NULL);
+        for (int i = 0; i < CLIENTS; i++) {
+            disorder += peers[i].disorder;
+            for (int n = 0; n < 16; n++) {
+                untold += peers[i].stale[n];
+            }
+        }
+        streams_end();
+    }
+    CHECK_INT(untold, 0);
+    CHECK_INT(disorder, 0);
+    CHECK(scans > 0);
+    printf("fseventsd: streams: %lu random steps\n", steps);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 3) {
@@ -681,8 +1124,12 @@ int main(int argc, char **argv)
     measure_routes();
     test_requests();
     test_batches();
+    test_streams();
+    test_rights();
+    test_overflow();
     fuzz_records((unsigned)strtoul(argv[1], NULL, 10));
     fuzz_messages((unsigned)strtoul(argv[1], NULL, 10));
+    fuzz_streams((unsigned)strtoul(argv[1], NULL, 10));
     printf("fseventsd: %d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
