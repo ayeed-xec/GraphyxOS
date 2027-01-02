@@ -21,3 +21,6 @@ components = ["dyld", "libedit", "zlib", "libcxx", "objc4"]
 "/etc" = "private/etc"
 "/tmp" = "private/tmp"
 "/var" = "private/var"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
