@@ -16,7 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TRACE_EXPORT __attribute__((visibility("default")))
+#include "trace.h"
 
 /* The exported private sink of libsystem_platform (log_simple_private_impl.h). */
 extern void _os_log_simple_shim(uint8_t type, const char *subsystem, const char *message);
@@ -87,7 +87,7 @@ static char *trace_format(char *buf, size_t bufsize, const char *fmt, va_list ap
     return out;
 }
 
-static void trace_send(os_log_t log, os_log_type_t type, const char *message)
+void trace_send(os_log_t log, os_log_type_t type, const char *message)
 {
     if (log == OS_LOG_DISABLED || message == NULL) {
         return;

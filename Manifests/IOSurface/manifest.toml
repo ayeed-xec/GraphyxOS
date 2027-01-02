@@ -50,10 +50,10 @@ tool    = "forge"
 argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
+cflags = ["-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
+cflags = ["-fblocks", "-fexceptions", "-DIOKIT=1", "-Wall", "-Wextra", "-Werror", "-Wno-bridge-cast"]
 
 [deps]
 internal = [

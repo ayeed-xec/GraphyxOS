@@ -20,10 +20,10 @@ exported_symbols      = ["Manifests/FSEvents/exports.txt"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [deps]
 internal = [

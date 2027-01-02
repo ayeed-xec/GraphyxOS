@@ -19,6 +19,7 @@
 
 // The scene and region objects are compiled here so the benchmark can read the
 // collected damage count as the review did.
+#include "ws_book.c"
 #include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"

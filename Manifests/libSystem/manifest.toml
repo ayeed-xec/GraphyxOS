@@ -42,14 +42,14 @@ argv    = ["stage", "$tree/Libraries/Libc/os/variant_private.h", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
     "-DHAVE_SYSTEM_CORESERVICES=1",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
     "-DHAVE_SYSTEM_CORESERVICES=1",
 ]

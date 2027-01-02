@@ -971,7 +971,8 @@ static inline unsigned char *testfont_build(const struct testfont_options *optio
     return file.data;
 }
 
-#if defined(__APPLE__)
+/* TESTFONT_BYTES_ONLY: for a program that wants the bytes and links no framework. */
+#if defined(__APPLE__) && !defined(TESTFONT_BYTES_ONLY)
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>

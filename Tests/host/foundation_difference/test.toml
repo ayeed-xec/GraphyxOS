@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The ordered collection difference search. On any host: 200000 random arrays against what a
+# difference is, with the trace and in linear space. On a Mac as well: a million arrays beside
+# Apple's Foundation, then the linear-space search on 50000 more.
+name   = "foundation_difference"
+kind   = "script"
+run    = "bash run.sh"
+timeout = 600
+expect = "foundation_difference: 200000 rounds, 0 failed"

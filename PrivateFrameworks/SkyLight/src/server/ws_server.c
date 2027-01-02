@@ -21,6 +21,7 @@
 #include <string.h>
 
 #include "../shared/ws_table.h"
+#include "ws_book.h"
 #include "ws_scene.h"
 #include "ws_screen.h"
 
@@ -1821,6 +1822,18 @@ static void arrow_draw(uint32_t *pixels)
     }
 }
 
+_Static_assert(WS_BOOK_PLACES >= WS_SERVER_WINDOWS_MAX, "the book has room for all windows");
+
+static bool book_open(struct ws_server *s)
+{
+    static const uint8_t kind = 3;
+    uint8_t round[WS_WIRE_TOKEN_SIZE];
+    if (s->config.book == NULL)
+        return true;
+    s->config.seal(s->host.context, &kind, sizeof kind, round);
+    return ws_scene_keep_order(s->scene, ws_book_open(s->config.book, round)) == WS_OK;
+}
+
 struct ws_server *ws_server_create(const struct ws_server_config *config,
                                    const struct ws_server_host *host)
 {
@@ -1836,7 +1849,7 @@ struct ws_server *ws_server_create(const struct ws_server_config *config,
     s->host = *host;
     s->scene = ws_scene_create(config->epoch);
     s->router = ws_router_create(&config->router);
-    if (s->scene == NULL || s->router == NULL) {
+    if (s->scene == NULL || s->router == NULL || !book_open(s)) {
         ws_server_destroy(s);
         return NULL;
     }

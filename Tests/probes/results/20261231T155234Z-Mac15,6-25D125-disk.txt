@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-31T15:52:35Z
+commit: a5c7230cee6440c637b6578f83c6e2aa555f93cd
+probes-modified-locally: yes
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe foundation/purgeable arch=arm64 translated=0
+class found=1 super=NSMutableData size=32
+protocol name=NSDiscardableContent conforms=1
+method protocol=NSDiscardableContent instance=1 required=yes name=isContentDiscarded types=B16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=discardContentIfPossible types=v16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=endContentAccess types=v16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=beginContentAccess types=B16@0:8
+protocol conformed=NSDiscardableContent
+create class-dataWithLength class=NSPurgeableData length=5
+create initWithLength class=NSPurgeableData length=4 kind-mutable=1
+create initWithCapacity class=NSPurgeableData length=0
+create init class=NSPurgeableData length=0
+create initWithBytes class=NSPurgeableData length=3 contents=3:616263
+responds selector=beginContentAccess=1
+responds selector=endContentAccess=1
+responds selector=discardContentIfPossible=1
+responds selector=isContentDiscarded=1
+responds selector=length=1
+responds selector=bytes=1
+responds selector=mutableBytes=1
+responds selector=setLength:=1
+responds selector=appendBytes:length:=1
+responds selector=appendData:=1
+responds selector=setData:=1
+responds selector=resetBytesInRange:=1
+responds selector=replaceBytesInRange:withBytes:=1
+responds selector=copy=1
+responds selector=mutableCopy=1
+responds selector=autoContentAccessingProxy=1
+responds selector=subdataWithRange:=1
+counts discard-again(discarded=0,len=4) 
+counts sequence=new(discarded=0,len=4) begin1=1 begin2=1 still(discarded=0,len=4) after-end1(discarded=0,len=4) after-end2(discarded=0,len=4) after-discard(discarded=0,len=4) begin-after-discard=1 is-after=0 discard-after-begin(discarded=0,len=4) end(discarded=0,len=4)
+counts held-then-end(before-end discarded=0,len=4)
+counts after-last-end(discarded=0,len=4)
+counts fresh-then-discard(begin=1)
+counts held(discarded=0,len=4)
+counts released(discarded=0,len=4)
+discard fresh(discarded=0 len=4 bytes-null=0)
+discard copy class=_NSInlineData len=4 mutableCopy class=NSConcreteMutableData len=4
+discard begin-after-discard=1 discarded=0
+discard bytes-after-discard=4:00000000
+discard append-after-discard len=7 contents=7:0000000078797a
+discard after-append-and-end discarded=0 len=7
+mutate len=8 contents=8:4100000042000000 discarded=0
+mutate after-end len=8 discarded=0 contents=8:4100000042000000
+mutate without-begin replace=3:005a00
+mutate discarded=0
+proxy class=NSPurgeableData
+proxy class=NSAutoContentAccessingProxy isProxy=1 isKind=1
+proxy length=2
+proxy after-discard data-len=2
+proxy proxy-begin data-len=2 discarded=0
+proxy proxy-end data-len=2
+proxy plain class=(nil) is-self=0
+big size=4096 after-discard discarded=0 len=4096 zeroed=0
+big size=16384 after-discard discarded=0 len=16384 zeroed=0
+big size=65536 after-discard discarded=0 len=65536 zeroed=0
+big size=1048576 after-discard discarded=0 len=1048576 zeroed=0
+big size=16777216 after-discard discarded=0 len=16777216 zeroed=0
+big held-then-relief before discarded=0 len=1048576
+big after-relief discarded=0 len=1048576
+big after-relief bytes-null=0 first=90 last=90
+big idle-then-discard-then-relief discarded=0 len=1048576
+== exit 0
+== probe foundation/purgeable arch=x86_64 translated=1
+class found=1 super=NSMutableData size=32
+protocol name=NSDiscardableContent conforms=1
+method protocol=NSDiscardableContent instance=1 required=yes name=beginContentAccess types=c16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=discardContentIfPossible types=v16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=endContentAccess types=v16@0:8
+method protocol=NSDiscardableContent instance=1 required=yes name=isContentDiscarded types=c16@0:8
+protocol conformed=NSDiscardableContent
+create class-dataWithLength class=NSPurgeableData length=5
+create initWithLength class=NSPurgeableData length=4 kind-mutable=1
+create initWithCapacity class=NSPurgeableData length=0
+create init class=NSPurgeableData length=0
+create initWithBytes class=NSPurgeableData length=3 contents=3:616263
+responds selector=beginContentAccess=1
+responds selector=endContentAccess=1
+responds selector=discardContentIfPossible=1
+responds selector=isContentDiscarded=1
+responds selector=length=1
+responds selector=bytes=1
+responds selector=mutableBytes=1
+responds selector=setLength:=1
+responds selector=appendBytes:length:=1
+responds selector=appendData:=1
+responds selector=setData:=1
+responds selector=resetBytesInRange:=1
+responds selector=replaceBytesInRange:withBytes:=1
+responds selector=copy=1
+responds selector=mutableCopy=1
+responds selector=autoContentAccessingProxy=1
+responds selector=subdataWithRange:=1
+counts discard-again(discarded=0,len=4) 
+counts sequence=new(discarded=0,len=4) begin1=1 begin2=1 still(discarded=0,len=4) after-end1(discarded=0,len=4) after-end2(discarded=0,len=4) after-discard(discarded=0,len=4) begin-after-discard=1 is-after=0 discard-after-begin(discarded=0,len=4) end(discarded=0,len=4)
+counts held-then-end(before-end discarded=0,len=4)
+counts after-last-end(discarded=0,len=4)
+counts fresh-then-discard(begin=1)
+counts held(discarded=0,len=4)
+counts released(discarded=0,len=4)
+discard fresh(discarded=0 len=4 bytes-null=0)
+discard copy class=_NSInlineData len=4 mutableCopy class=NSConcreteMutableData len=4
+discard begin-after-discard=1 discarded=0
+discard bytes-after-discard=4:00000000
+discard append-after-discard len=7 contents=7:0000000078797a
+discard after-append-and-end discarded=0 len=7
+mutate len=8 contents=8:4100000042000000 discarded=0
+mutate after-end len=8 discarded=0 contents=8:4100000042000000
+mutate without-begin replace=3:005a00
+mutate discarded=0
+proxy class=NSPurgeableData
+proxy class=NSAutoContentAccessingProxy isProxy=1 isKind=1
+proxy length=2
+proxy after-discard data-len=2
+proxy proxy-begin data-len=2 discarded=0
+proxy proxy-end data-len=2
+proxy plain class=(nil) is-self=0
+big size=4096 after-discard discarded=0 len=4096 zeroed=0
+big size=16384 after-discard discarded=0 len=16384 zeroed=0
+big size=65536 after-discard discarded=0 len=65536 zeroed=0
+big size=1048576 after-discard discarded=0 len=1048576 zeroed=0
+big size=16777216 after-discard discarded=0 len=16777216 zeroed=0
+big held-then-relief before discarded=0 len=1048576
+big after-relief discarded=0 len=1048576
+big after-relief bytes-null=0 first=90 last=90
+big idle-then-discard-then-relief discarded=0 len=1048576
+== exit 0

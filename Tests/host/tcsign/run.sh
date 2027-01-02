@@ -79,6 +79,21 @@ expect_fail "a seed that is not the production key's is refused" "$tcsign" build
 expect_contains "the refusal says so" "not the production key"
 expect_fail "build needs one key source" "$tcsign" build --out "$work/tc7.img" --cdhash "$a"
 
+# An entry is system code (--cdhash, flag 1 in byte 21) or a trusted program that
+# is not (--user-cdhash, flag 0); the entries start at byte 64, 32 bytes each.
+mkdir -p "$work/key8" "$work/key9"
+expect_ok "build with both kinds of entry" "$tcsign" build --out "$work/tc8.img" \
+	--key-header "$work/key8/tc_build_key.h" --cdhash "$a" --user-cdhash "$b"
+expect_ok "verify both kinds" "$tcsign" verify "$work/tc8.img" --key-header "$work/key8/tc_build_key.h"
+if [ "$(od -An -tu1 -j85 -N1 "$work/tc8.img" | tr -d ' ')" = 1 ] &&
+	[ "$(od -An -tu1 -j117 -N1 "$work/tc8.img" | tr -d ' ')" = 0 ]; then
+	ok
+else
+	bad "the entries' flags are not 1 (system) and 0 (user)"
+fi
+expect_fail "one cdhash as both kinds is refused" "$tcsign" build --out "$work/tc9.img" \
+	--key-header "$work/key9/tc_build_key.h" --cdhash "$a" --user-cdhash "$a"
+
 # The signer leaves nothing of the key on its stack, at the tool's own
 # optimisation level and without any: see wipe.c.
 kext=$root/Kernel/Extensions/Image4

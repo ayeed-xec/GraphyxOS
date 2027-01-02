@@ -18,10 +18,10 @@ install_name          = "/System/Library/Frameworks/CoreServices.framework/Versi
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [deps]
 internal = ["FSEvents", "CoreFoundation", "libSystem"]

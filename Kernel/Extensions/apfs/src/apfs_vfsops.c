@@ -132,6 +132,8 @@ static bool is_damage(int rc)
            rc == APFS_ERR_CORRUPT || rc == APFS_ERR_KEYORDER || rc == APFS_ERR_MAGIC;
 }
 
+#define DEVICE_SHORT 1 /* beside the errors of the core */
+
 /*
  * Opens the volume with every node of its tree read, as macOS does (ADR-215). A disk that wrote
  * its superblock before the blocks of the same checkpoint shows here, and then the checkpoint
@@ -154,7 +156,7 @@ static int volume_open(struct apfs_mounted *m, bool writing)
         if (m->block_count > m->device_bytes / m->block_size) {
             printf("apfs: the container has %llu blocks and its device ends before them\n",
                    m->block_count);
-            rc = APFS_ERR_IO;
+            rc = DEVICE_SHORT;
         }
         if (rc == APFS_ERR_OK && m->fs_oid == 0)
             rc = volume_choose(m, nx, &m->fs_oid);
@@ -400,7 +402,7 @@ static int apfs_vfs_mount(mount_t mp, vnode_t device, user_addr_t data, vfs_cont
                        "mounted read-only\n");
             else if (rc != APFS_ERR_MAGIC && rc != APFS_ERR_CKSUM)
                 printf("apfs: the volume does not open (%d)\n", rc);
-            error = apfs_errno(rc);
+            error = rc == DEVICE_SHORT ? EILSEQ : apfs_errno(rc);
         }
     }
     if (error != 0) {
