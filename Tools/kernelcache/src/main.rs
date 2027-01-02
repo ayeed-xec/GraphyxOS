@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
+mod chain;
 mod check;
 mod collection;
 mod macho;

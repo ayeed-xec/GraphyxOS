@@ -6,15 +6,20 @@
 Expected symbol list for `libcompiler_rt.dylib` from the pinned tree `Libraries/compiler-rt`.
 The list was recorded from the built dylib with `llvm-nm -gUj` and is the
 contract the component test enforces; Mach-O names carry a leading
-underscore. The built dylib has **158** exports on `x86_64-graphyx` and **145** on
+underscore. The built dylib has **159** exports on `x86_64-graphyx` and **146** on
 `arm64-graphyx` (measured with `llvm-nm -gUj`). Both export every
 symbol below except the documented per-target differences.
+
+`___chkstk_darwin` has no code here: it is a re-export of `____chkstk_darwin` from
+`libsystem_pthread` (`Manifests/compiler-rt/libcompiler_rt.aliases`, and
+`Docs/spec/real-binaries.md`, "The stack probe").
 
 ## Exports
 
 Both targets: `___absvdi2`, `___absvsi2`, `___absvti2`, `___adddf3`, `___addsf3`,
   `___addvdi3`, `___addvsi3`, `___addvti3`, `___ashldi3`, `___ashlti3`,
-  `___ashrdi3`, `___ashrti3`, `___bswapdi2`, `___bswapsi2`, `___clear_cache`,
+  `___ashrdi3`, `___ashrti3`, `___bswapdi2`, `___bswapsi2`, `___chkstk_darwin`,
+  `___clear_cache`,
   `___clzdi2`, `___clzsi2`, `___clzti2`, `___cmpdi2`, `___cmpti2`,
   `___ctzdi2`, `___ctzsi2`, `___ctzti2`, `___divdc3`, `___divdf3`,
   `___divdi3`, `___divmoddi4`, `___divmodsi4`, `___divmodti4`, `___divsc3`,

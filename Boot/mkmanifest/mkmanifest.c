@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+//
+// mkmanifest: writes and signs a boot manifest (Docs/design/BOOT-TRUST.md).
+//
+//   mkmanifest keygen --seed <file> --public <file> [--header <file>]
+//                     [--name <macro>]
+//       Draws a new Ed25519 seed from the system, writes it (mode 0600, never
+//       over an existing file), its public key as 32 bytes, and optionally a
+//       C header `#define <macro> {...}` (default BOOT_BUILD_PUBLIC_KEY) for
+//       the loader's build.
+//
+//   mkmanifest sign --arch x86_64|arm64|riscv64 --seed <file> --kernel <file>
+//                   --out <file> [--key-id 1|2] [--epoch <n>] [--policy <n>]
+//                   [--command-line <text>] [--trust-cache <file>]
+//                   [--ramdisk <file>] [--build-id <32 hex digits>]
+//       Hashes the files, and signs. It judges the result with the loader's
+//       own verifier (Boot/loader/manifest.c, policy.c) before it writes it,
+//       so it never signs what the loader would refuse.
+//
+// No key is built in. Key id 1 is the production key's place; no production
+// key exists, and a manifest signed here with key id 1 is a test manifest.
+#include "boot_epoch.h"
+#include "manifest.h"
+#include "policy.h"
+
+#include <corecrypto/cc.h>
+#include <corecrypto/ccdigest.h>
+#include <corecrypto/cced25519.h>
+#include <corecrypto/ccsha2.h>
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void die(const char *what, const char *detail)
+{
+    fprintf(stderr, "mkmanifest: %s%s%s\n", what, detail ? ": " : "", detail ? detail : "");
+    exit(1);
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void put64(uint8_t *p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void write_file(const char *path, const void *data, size_t size, int flags, mode_t mode)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | flags, mode);
+    if (fd < 0)
+        die(path, strerror(errno));
+    const uint8_t *p = data;
+    while (size != 0) {
+        ssize_t n = write(fd, p, size);
+        if (n <= 0)
+            die(path, strerror(errno));
+        p += n;
+        size -= (size_t)n;
+    }
+    if (close(fd) != 0)
+        die(path, strerror(errno));
+}
+
+// SHA-384 and size of a file, read in pieces.
+static uint64_t digest_file(const char *path, uint8_t digest[CCSHA384_OUTPUT_SIZE])
+{
+    FILE *f = fopen(path, "rb");
+    if (f == NULL)
+        die(path, strerror(errno));
+    const struct ccdigest_info *di = ccsha384_di();
+    ccdigest_di_decl(di, ctx);
+    ccdigest_init(di, ctx);
+    static uint8_t block[1 << 16];
+    uint64_t total = 0;
+    size_t n;
+    while ((n = fread(block, 1, sizeof(block), f)) != 0) {
+        ccdigest_update(di, ctx, n, block);
+        total += n;
+    }
+    if (ferror(f))
+        die(path, "read error");
+    fclose(f);
+    ccdigest_final(di, ctx, digest);
+    ccdigest_di_clear(di, ctx);
+    return total;
+}
+
+static uint64_t number(const char *text, const char *name)
+{
+    char *end = 0;
+    errno = 0;
+    unsigned long long v = strtoull(text, &end, 0);
+    if (errno != 0 || end == text || *end != 0 || text[0] == '-')
+        die(name, "not a number");
+    return v;
+}
+
+static const char *value(int argc, char **argv, int *i)
+{
+    if (*i + 1 >= argc)
+        die(argv[*i], "needs a value");
+    return argv[++*i];
+}
+
+static int keygen(int argc, char **argv)
+{
+    const char *seed_path = 0, *public_path = 0, *header_path = 0;
+    const char *name = "BOOT_BUILD_PUBLIC_KEY";
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--seed") == 0)
+            seed_path = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--public") == 0)
+            public_path = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--header") == 0)
+            header_path = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--name") == 0)
+            name = value(argc, argv, &i);
+        else
+            die("unknown option", argv[i]);
+    }
+    if (seed_path == 0 || public_path == 0)
+        die("keygen needs --seed and --public", 0);
+    for (const char *c = name; *c != 0; c++) {
+        if (!((*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9' && c != name) || *c == '_'))
+            die("--name is not a macro name", name);
+    }
+    uint8_t seed[CCED25519_SEED_SIZE], public_key[CCED25519_PUBLIC_KEY_SIZE];
+    if (getentropy(seed, sizeof(seed)) != 0)
+        die("getentropy", strerror(errno));
+    cced25519_public_key(public_key, seed);
+    write_file(seed_path, seed, sizeof(seed), O_EXCL, 0600);
+    cc_clear(sizeof(seed), seed);
+    write_file(public_path, public_key, sizeof(public_key), O_TRUNC, 0644);
+    if (header_path != 0) {
+        char text[512];
+        int n = snprintf(text, sizeof(text),
+                         "/* Generated by mkmanifest keygen: a key for one build. */\n#define %s {",
+                         name);
+        for (size_t i = 0; i < sizeof(public_key); i++)
+            n += snprintf(text + n, sizeof(text) - (size_t)n, "%s0x%02x", i ? ", " : "",
+                          public_key[i]);
+        n += snprintf(text + n, sizeof(text) - (size_t)n, "}\n");
+        write_file(header_path, text, (size_t)n, O_TRUNC, 0644);
+    }
+    return 0;
+}
+
+static int sign(int argc, char **argv)
+{
+    const char *paths[MANIFEST_OBJECTS] = {0, 0, 0};
+    const char *seed_path = 0, *out_path = 0, *line = "", *arch = 0, *build_id = 0;
+    uint64_t key_id = POLICY_KEY_BUILD, epoch = BOOT_EPOCH, policy = 0;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--kernel") == 0)
+            paths[MANIFEST_KERNEL] = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--trust-cache") == 0)
+            paths[MANIFEST_TRUST_CACHE] = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--ramdisk") == 0)
+            paths[MANIFEST_RAMDISK] = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--seed") == 0)
+            seed_path = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--out") == 0)
+            out_path = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--command-line") == 0)
+            line = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--arch") == 0)
+            arch = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--build-id") == 0)
+            build_id = value(argc, argv, &i);
+        else if (strcmp(argv[i], "--key-id") == 0)
+            key_id = number(value(argc, argv, &i), "--key-id");
+        else if (strcmp(argv[i], "--epoch") == 0)
+            epoch = number(value(argc, argv, &i), "--epoch");
+        else if (strcmp(argv[i], "--policy") == 0)
+            policy = number(value(argc, argv, &i), "--policy");
+        else
+            die("unknown option", argv[i]);
+    }
+    if (arch == 0 || seed_path == 0 || out_path == 0 || paths[MANIFEST_KERNEL] == 0)
+        die("sign needs --arch, --seed, --kernel and --out", 0);
+    uint32_t architecture = strcmp(arch, "x86_64") == 0    ? MANIFEST_ARCH_X86_64
+                            : strcmp(arch, "arm64") == 0   ? MANIFEST_ARCH_ARM64
+                            : strcmp(arch, "riscv64") == 0 ? MANIFEST_ARCH_RISCV64
+                                                           : 0;
+    if (architecture == 0)
+        die("--arch must be x86_64, arm64 or riscv64, not", arch);
+    if (key_id != POLICY_KEY_PRODUCTION && key_id != POLICY_KEY_BUILD)
+        die("--key-id must be 1 or 2", 0);
+    size_t line_length = strlen(line);
+    if (line_length > MANIFEST_COMMAND_LINE_MAX)
+        die("the command line is longer than 1023 bytes", 0);
+
+    static uint8_t file[MANIFEST_MAX_BYTES];
+    uint32_t count = 0;
+    uint8_t kernel_digest[CCSHA384_OUTPUT_SIZE] = {0};
+    static const char tags[MANIFEST_OBJECTS][5] = {"krnl", "trst", "rdsk"};
+    for (int k = 0; k < MANIFEST_OBJECTS; k++) {
+        if (paths[k] == 0)
+            continue;
+        uint8_t *entry = file + MANIFEST_HEADER_BYTES + count * MANIFEST_OBJECT_BYTES;
+        memcpy(entry, tags[k], 4);
+        put64(entry + 8, digest_file(paths[k], entry + 16));
+        if (k == MANIFEST_KERNEL)
+            memcpy(kernel_digest, entry + 16, sizeof(kernel_digest));
+        count++;
+    }
+    size_t body = MANIFEST_HEADER_BYTES + count * MANIFEST_OBJECT_BYTES + line_length;
+    memcpy(file, "BOOTMNFT", 8);
+    put32(file + 8, MANIFEST_VERSION);
+    put32(file + 12, (uint32_t)(body + MANIFEST_SIGNATURE_BYTES));
+    put32(file + 16, (uint32_t)key_id);
+    put32(file + 20, architecture);
+    put64(file + 24, epoch);
+    put64(file + 32, policy);
+    if (build_id != 0) {
+        if (strlen(build_id) != 2 * MANIFEST_BUILD_ID_BYTES)
+            die("--build-id must be 32 hex digits", 0);
+        for (size_t i = 0; i < MANIFEST_BUILD_ID_BYTES; i++) {
+            unsigned byte;
+            char pair[3] = {build_id[2 * i], build_id[2 * i + 1], 0};
+            char *end;
+            byte = (unsigned)strtoul(pair, &end, 16);
+            if (*end != 0)
+                die("--build-id must be 32 hex digits", 0);
+            file[40 + i] = (uint8_t)byte;
+        }
+    }
+    else {
+        // The start of the kernel's digest names the build.
+        memcpy(file + 40, kernel_digest, MANIFEST_BUILD_ID_BYTES);
+    }
+    put32(file + 56, count);
+    put32(file + 60, (uint32_t)line_length);
+    memcpy(file + MANIFEST_HEADER_BYTES + count * MANIFEST_OBJECT_BYTES, line, line_length);
+
+    uint8_t seed[CCED25519_SEED_SIZE + 1], public_key[CCED25519_PUBLIC_KEY_SIZE];
+    FILE *f = fopen(seed_path, "rb");
+    if (f == NULL)
+        die(seed_path, strerror(errno));
+    if (fread(seed, 1, sizeof(seed), f) != CCED25519_SEED_SIZE)
+        die(seed_path, "a seed is 32 bytes");
+    fclose(f);
+    cced25519_public_key(public_key, seed);
+    cced25519_sign(file + body, file, body, seed);
+    cc_clear(sizeof(seed), seed);
+
+    // The loader's own judgement, before anything is written.
+    const struct manifest_key ring[] = {{(uint32_t)key_id, public_key}};
+    static struct boot_manifest parsed;
+    struct trust_verdict v =
+        manifest_verify(file, body + MANIFEST_SIGNATURE_BYTES, ring, 1, architecture, &parsed);
+    if (v.reason != TRUST_OK) {
+        fprintf(stderr, "mkmanifest: the loader would refuse this manifest: %s %s\n",
+                trust_subject_text(v.subject), trust_reason_text(v.reason));
+        return 1;
+    }
+    write_file(out_path, file, body + MANIFEST_SIGNATURE_BYTES, O_TRUNC, 0644);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc >= 2 && strcmp(argv[1], "keygen") == 0)
+        return keygen(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "sign") == 0)
+        return sign(argc, argv);
+    fprintf(stderr, "usage: mkmanifest keygen|sign ... (see Boot/mkmanifest/mkmanifest.c)\n");
+    return 2;
+}

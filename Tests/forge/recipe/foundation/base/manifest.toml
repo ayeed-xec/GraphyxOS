@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "base"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+sources = []
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+headers = ["include/base/*.h"]

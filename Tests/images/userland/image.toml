@@ -18,6 +18,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/kernel-version" = "test-kernel-version"
 "/bin/version-file" = "test-version-file"
 "/bin/threads"   = "test-threads"
+"/bin/stack-probe" = "test-stack-probe"
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
 "/bin/processes" = "test-processes"
@@ -68,6 +69,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/foundation" = "test-foundation"
 "/bin/quartzcore" = "test-quartzcore"
 "/bin/collections" = "test-collections"
+"/bin/fontservices" = "test-fontservices"
 "/bin/system-version" = "test-system-version"
 "/bin/signposts" = "test-signposts"
 "/bin/stress"     = "test-stress"
@@ -104,6 +106,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/System/Library/Frameworks/Security.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
+"/System/Library/PrivateFrameworks/FontServices.framework/FontServices" = "Versions/Current/FontServices"
+"/System/Library/PrivateFrameworks/FontServices.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/QuartzCore.framework/QuartzCore" = "Versions/Current/QuartzCore"
 "/System/Library/Frameworks/QuartzCore.framework/Versions/Current" = "A"
 
@@ -122,6 +126,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 # (ADR-193); en_US.UTF-8 has all six categories (ADR-195).
 "/usr/share/locale/C.UTF-8/LC_CTYPE" = "Libc:gen/locale/C.UTF-8/LC_CTYPE"
 "/usr/share/locale/en_US.UTF-8"      = "Libc:gen/locale/en_US.UTF-8"
+# Unicode's conformance data for the normal forms, read by /bin/foundation.
+"/usr/share/unicode/NormalizationTest.txt" = "test-foundation:gen/NormalizationTest.txt"
 # What ICU knows of every language, script and time zone (ADR-197).
 "/usr/share/icu/icudt78l.dat" = "ICU:gen/icudt78l.dat"
 # The bundle of Security.framework: the texts of its errors and of certificates.

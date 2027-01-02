@@ -16,184 +16,17 @@ name: corecrypto
 
 on:
   # A commit is tested once (ADR-870): the plan job leaves a pull request of a
-  # branch of this repository to the push run of the same commit, when there is
-  # one. The push trigger has a path filter, so there may be none (the push that
-  # brought the head changed none of these paths, while the pull request as a
-  # whole does); then the pull request run does the work. A second run per head
-  # only competes for the few macOS runners.
+  # branch of this repository to the push run of the same commit.
+  #
+  # Neither trigger has a path filter (ADR-883): a filter looks at one push
+  # alone, so a push that changed none of the paths started nothing, also when
+  # the run that owed the suites had been cancelled. Every push starts the plan
+  # job, and Tools/ci/changed-jobs.sh decides there, by the paths of
+  # Tools/ci/host-suite-paths.txt, whether the host suites and the Mac probes
+  # run. A run that owes neither is the plan job alone.
   push:
     branches: [main, 'wp/**']
-    paths:
-      - "Kernel/libcc_kext/**"
-      - "Manifests/libcorecrypto/**"
-      - "Manifests/libcc_kext/**"
-      - "Tests/host/libcc_kext*/**"
-      - "Manifests/libcommonCrypto/**"
-      - "Tests/host/libcommonCrypto/**"
-      - "Libraries/libcommonCrypto/**"
-      - "Frameworks/Security/**"
-      - "Manifests/Security/**"
-      - "Libraries/libDER/**"
-      - "Manifests/libDER/**"
-      - "Tests/host/Security/**"
-      - "Tests/host/libDER/**"
-      - "Tools/ci/check-freestanding-link.sh"
-      - "Tools/ci/check-corecrypto-contract.sh"
-      - "Tools/ci/check-libcorecrypto-link.sh"
-      - "Tools/ci/libcorecrypto-symbols.txt"
-      - "Tools/ci/xnu-corecrypto-symbols.txt"
-      - "Tools/ci/bench-baseline.sh"
-      - "Tools/ci/bench-compare.sh"
-      - "Tools/ci/bench-floor.sh"
-      - "Tools/forge/optimize-levels"
-      - "Tools/forge/src/flags.rs"
-      - "Tests/toolchain/shipped-flags/**"
-      - "Tools/ci/run-host-suites.sh"
-      - "Tools/ci/run-plan.sh"
-      - "Kernel/libapfs/**"
-      - "Tests/host/apfs_core/**"
-      - "Tests/host/apfs_crash/**"
-      - "Tests/host/apfs_files/**"
-      - "Commands/apfs_cmds/**"
-      - "Tests/host/apfs_tools/**"
-      - "Tests/host/apfs_read/**"
-      - "Tests/host/apfs_codec/**"
-      - "Boot/mkapfs/**"
-      - "Tests/host/mkapfs/**"
-      - "Tests/fixtures/apfs/**"
-      - "Tools/apfs/**"
-      - ".github/workflows/apfs.yml"
-      - "Tools/ci/freestanding/**"
-      - "Libraries/libkeymgr/**"
-      - "Tests/host/libkeymgr_behaviour/**"
-      - "Libraries/libxpc/**"
-      - "Tests/host/libxpc_activity/**"
-      - "Tests/host/libxpc_behaviour/**"
-      - "Tests/host/libxpc_plist/**"
-      - "Tests/host/libxpc_transaction/**"
-      - "Services/launchd/**"
-      - "Commands/launchctl/**"
-      - "Tests/host/launchctl/**"
-      - "Tests/host/launchd/**"
-      - "Tests/host/launchd_bundle/**"
-      - "Tests/host/launchd_calendar/**"
-      - "Tests/host/launchd_control/**"
-      - "Tests/host/launchd_exits/**"
-      - "Tests/host/launchd_rules/**"
-      - "Tests/host/launchd_shutdown/**"
-      - "Tests/host/launchd_state/**"
-      - "Tests/host/launchd_transaction/**"
-      - "Tests/host/launchd_sockets/**"
-      - "Tests/host/launchd_watch/**"
-      - "Frameworks/Foundation/src/Decimal.*"
-      - "Tests/host/foundation_decimal/**"
-      - "PrivateFrameworks/SkyLight/**"
-      - "Tests/host/skylight_*/**"
-      - "Frameworks/CoreGraphics/**"
-      - "Docs/spec/CoreGraphics-exports.md"
-      - "Tests/host/corefoundation/**"
-      - "Tests/host/corefoundation_standin/**"
-      - "Tests/host/coregraphics_*/**"
-      - "Tests/images/userland/coregraphics.c"
-      - "Tests/probes/coregraphics/speed/**"
-      - "Frameworks/AppKit/src/core/**"
-      - "Frameworks/AppKit/src/server/**"
-      - "Frameworks/AppKit/tools/**"
-      - "Tests/host/appkit_*/**"
-      - "Frameworks/QuartzCore/src/**"
-      - "Tests/host/quartzcore_*/**"
-      - "Tests/probes/keymgr/**"
-      # The Mac probes are compiled here (ADR-875). Tools/ci/changed-jobs.sh, in
-      # the plan job, keeps a change to probes alone from running the suites.
-      - "Tests/probes/**"
-      - "Tools/ci/changed-jobs.sh"
-      - ".github/workflows/corecrypto.yml"
   pull_request:
-    paths:
-      - "Kernel/libcc_kext/**"
-      - "Manifests/libcorecrypto/**"
-      - "Manifests/libcc_kext/**"
-      - "Tests/host/libcc_kext*/**"
-      - "Manifests/libcommonCrypto/**"
-      - "Tests/host/libcommonCrypto/**"
-      - "Libraries/libcommonCrypto/**"
-      - "Frameworks/Security/**"
-      - "Manifests/Security/**"
-      - "Libraries/libDER/**"
-      - "Manifests/libDER/**"
-      - "Tests/host/Security/**"
-      - "Tests/host/libDER/**"
-      - "Tools/ci/check-freestanding-link.sh"
-      - "Tools/ci/check-corecrypto-contract.sh"
-      - "Tools/ci/check-libcorecrypto-link.sh"
-      - "Tools/ci/libcorecrypto-symbols.txt"
-      - "Tools/ci/xnu-corecrypto-symbols.txt"
-      - "Tools/ci/bench-baseline.sh"
-      - "Tools/ci/bench-compare.sh"
-      - "Tools/ci/bench-floor.sh"
-      - "Tools/forge/optimize-levels"
-      - "Tools/forge/src/flags.rs"
-      - "Tests/toolchain/shipped-flags/**"
-      - "Tools/ci/run-host-suites.sh"
-      - "Tools/ci/run-plan.sh"
-      - "Kernel/libapfs/**"
-      - "Tests/host/apfs_core/**"
-      - "Tests/host/apfs_crash/**"
-      - "Tests/host/apfs_files/**"
-      - "Commands/apfs_cmds/**"
-      - "Tests/host/apfs_tools/**"
-      - "Tests/host/apfs_read/**"
-      - "Tests/host/apfs_codec/**"
-      - "Boot/mkapfs/**"
-      - "Tests/host/mkapfs/**"
-      - "Tests/fixtures/apfs/**"
-      - "Tools/apfs/**"
-      - ".github/workflows/apfs.yml"
-      - "Tools/ci/freestanding/**"
-      - "Libraries/libkeymgr/**"
-      - "Tests/host/libkeymgr_behaviour/**"
-      - "Libraries/libxpc/**"
-      - "Tests/host/libxpc_activity/**"
-      - "Tests/host/libxpc_behaviour/**"
-      - "Tests/host/libxpc_plist/**"
-      - "Tests/host/libxpc_transaction/**"
-      - "Services/launchd/**"
-      - "Commands/launchctl/**"
-      - "Tests/host/launchctl/**"
-      - "Tests/host/launchd/**"
-      - "Tests/host/launchd_bundle/**"
-      - "Tests/host/launchd_calendar/**"
-      - "Tests/host/launchd_control/**"
-      - "Tests/host/launchd_exits/**"
-      - "Tests/host/launchd_rules/**"
-      - "Tests/host/launchd_shutdown/**"
-      - "Tests/host/launchd_state/**"
-      - "Tests/host/launchd_transaction/**"
-      - "Tests/host/launchd_sockets/**"
-      - "Tests/host/launchd_watch/**"
-      - "Frameworks/Foundation/src/Decimal.*"
-      - "Tests/host/foundation_decimal/**"
-      - "PrivateFrameworks/SkyLight/**"
-      - "Tests/host/skylight_*/**"
-      - "Frameworks/CoreGraphics/**"
-      - "Docs/spec/CoreGraphics-exports.md"
-      - "Tests/host/corefoundation/**"
-      - "Tests/host/corefoundation_standin/**"
-      - "Tests/host/coregraphics_*/**"
-      - "Tests/images/userland/coregraphics.c"
-      - "Tests/probes/coregraphics/speed/**"
-      - "Frameworks/AppKit/src/core/**"
-      - "Frameworks/AppKit/src/server/**"
-      - "Frameworks/AppKit/tools/**"
-      - "Tests/host/appkit_*/**"
-      - "Frameworks/QuartzCore/src/**"
-      - "Tests/host/quartzcore_*/**"
-      - "Tests/probes/keymgr/**"
-      # The Mac probes are compiled here (ADR-875). Tools/ci/changed-jobs.sh, in
-      # the plan job, keeps a change to probes alone from running the suites.
-      - "Tests/probes/**"
-      - "Tools/ci/changed-jobs.sh"
-      - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
 
 concurrency:
@@ -224,7 +57,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PLAN_WORKFLOW: corecrypto.yml
-          PLAN_PUSH_FILTERED: "1"
           PLAN_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
           PLAN_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PLAN_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -234,6 +66,7 @@ jobs:
       - name: Tools/ci/changed-jobs.sh
         id: changed
         env:
+          GH_TOKEN: ${{ github.token }}
           CHANGED_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CHANGED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash Tools/ci/changed-jobs.sh
@@ -263,14 +96,15 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            # The suites of the window server, CoreGraphics and QuartzCore build with
-            # gcc-14 beside clang by themselves, in the clang jobs. The kernel is built
-            # with clang alone, and so is CoreFoundation, which has Blocks, under
+            # The suites of the font parser, the window server, CoreGraphics and QuartzCore
+            # build with gcc-14 beside clang by themselves, in the clang jobs. The kernel is
+            # built with clang alone, and so is CoreFoundation, which has Blocks, under
             # Security's certificates.
             skip: >-
               Security
               iosurface_driver iosurface_layout iosurface_state
               libcc_kext_kernel_vectors
+              fontparser
               skylight_client skylight_composite skylight_displays skylight_hid
               skylight_joined
               skylight_pacer skylight_region skylight_router skylight_scene

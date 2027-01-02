@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::chain;
 use crate::macho::*;
 use crate::plist::Plist;
 use crate::sha256::sha256;
@@ -32,6 +33,25 @@ pub struct BuildOutput {
 
 fn fail(what: &str) -> String {
     format!("error: E-KERNELCACHE: {what}")
+}
+
+/// The most memory a member's segment may have beyond its bytes in the file.
+/// The collection holds every segment's memory as file bytes, so this bounds
+/// what one member can make the tool write. xnu's own segments stay under
+/// 2 MiB of it.
+pub(crate) const SEGMENT_FILL_LIMIT: u64 = 64 << 20;
+
+/// Refuses a segment that asks for more memory beyond its file bytes than
+/// `SEGMENT_FILL_LIMIT`, and names it.
+pub(crate) fn check_segment_fill(who: &str, segment: &Segment) -> Result<(), String> {
+    if segment.vmsize > segment.filesize && segment.vmsize - segment.filesize > SEGMENT_FILL_LIMIT {
+        return Err(fail(&format!(
+            "{who}: segment {} has 0x{:x} bytes more memory than its file, above the limit 0x{SEGMENT_FILL_LIMIT:x}",
+            segment.name,
+            segment.vmsize - segment.filesize
+        )));
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -86,6 +106,8 @@ struct Kext {
     new_base: u64,
     delta: u64,
     placement_index: usize,
+    /// Final addresses of the 8-byte places that hold an address of the collection.
+    fixup_sites: Vec<u64>,
     final_bytes: Vec<u8>,
     final_segments: Vec<Segment>,
     symtab_blob: Vec<u8>,
@@ -674,6 +696,7 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
     }
     // Every sum of an address or an offset and a size that follows is below this.
     for segment in &mach.segments {
+        check_segment_fill(&format!("kext {id}"), segment)?;
         let ends = [
             segment.vmaddr.checked_add(segment.vmsize),
             segment.fileoff.checked_add(segment.filesize),
@@ -771,6 +794,7 @@ fn load_kext(path: &Path, expected_cpu: u32) -> Result<Kext, String> {
         new_base: 0,
         delta: 0,
         placement_index: 0,
+        fixup_sites: Vec::new(),
         final_bytes: Vec::new(),
         final_segments: Vec::new(),
         symtab_blob: Vec::new(),
@@ -985,6 +1009,7 @@ fn validate_kernel(
         return Err(fail("kernel is stripped (no symbol table)"));
     }
     for segment in &kernel.segments {
+        check_segment_fill("kernel", segment)?;
         if segment.vmaddr < base {
             return Err(fail(&format!(
                 "kernel segment {} lies below the x86_64 kernel base",
@@ -1403,6 +1428,7 @@ fn relocate_kext(
                     )));
                 }
                 put_u64(&mut working, fileoff, value as u64);
+                kext.fixup_sites.push(site_va + kext.delta);
                 log.lines.push(format!(
                     "  bind  0x{:016x} {:<48} = 0x{:016x}",
                     site_va + kext.delta,
@@ -1449,6 +1475,7 @@ fn relocate_kext(
                 )));
             }
             put_u64(&mut working, fileoff, moved as u64);
+            kext.fixup_sites.push(site_va + kext.delta);
             log.lines.push(format!(
                 "  rebase 0x{:016x} -> 0x{:016x}",
                 site_va + kext.delta,
@@ -1458,9 +1485,13 @@ fn relocate_kext(
     }
     let kmod_final = kext.old_kmod_va + kext.delta;
     let _ = base;
+    // kmod_info.address is the one address in a kext that is not chained:
+    // xnu adds the slide to it by hand when it reads the kext's entry in the
+    // prelink info (OSKext::initWithPrelinkedInfoDict), so a chained one
+    // would be moved twice.
     put_u64(&mut working, kext.old_kmod_fileoff + 156, kext.new_base);
+    kext.fixup_sites.retain(|site| *site != kmod_final + 156);
     put_u64(&mut working, kext.old_kmod_fileoff + 164, kext.mapped_size);
-    let _ = kmod_final;
     Ok((working, log))
 }
 
@@ -1676,6 +1707,12 @@ struct HeaderParams<'a> {
     linkedit_region: u64,
     members: &'a [(String, u64)],
     omit_linkedit: bool,
+    /// The kernel's lowest segment: listed so that the collection's lowest
+    /// top-level address, which xnu counts chained addresses from, is the
+    /// start of the kernel. None when its name is one of the collection's own.
+    low: Option<&'a Segment>,
+    /// File offset and size of the chain data, when the collection has chains.
+    chain: Option<(u64, usize)>,
 }
 
 fn build_header(params: &HeaderParams) -> Result<Vec<u8>, String> {
@@ -1732,6 +1769,34 @@ fn build_header(params: &HeaderParams) -> Result<Vec<u8>, String> {
             &[],
         );
     }
+    let mut command_count = 0u32;
+    if let Some(low) = params.low {
+        append_top_segment(
+            &mut commands,
+            &low.name,
+            low.vmaddr,
+            low.vmsize,
+            low.vmaddr - params.base,
+            low.filesize,
+            low.maxprot,
+            low.initprot,
+            &[],
+        );
+        command_count += 1;
+    }
+    if let Some((dataoff, datasize)) = params.chain {
+        let mut command = vec![0u8; 16];
+        put_u32(&mut command, 0, LC_DYLD_CHAINED_FIXUPS);
+        put_u32(&mut command, 4, 16);
+        put_u32(
+            &mut command,
+            8,
+            u32::try_from(dataoff).map_err(|_| fail("chain data lies past 4 GiB"))?,
+        );
+        put_u32(&mut command, 12, datasize as u32);
+        commands.extend_from_slice(&command);
+        command_count += 1;
+    }
     for (id, vmaddr) in params.members {
         append_fileset_entry(&mut commands, id, *vmaddr, *vmaddr - params.base);
     }
@@ -1750,7 +1815,10 @@ fn build_header(params: &HeaderParams) -> Result<Vec<u8>, String> {
     put_u32(&mut region, 4, params.cputype);
     put_u32(&mut region, 8, params.cpusubtype);
     put_u32(&mut region, 12, MH_FILESET);
-    let ncmds = (if params.omit_linkedit { 3u32 } else { 4u32 }) + params.members.len() as u32 + 1;
+    let ncmds = (if params.omit_linkedit { 3u32 } else { 4u32 })
+        + command_count
+        + params.members.len() as u32
+        + 1;
     put_u32(&mut region, 16, ncmds);
     put_u32(&mut region, 20, commands.len() as u32);
     put_u32(&mut region, 24, 0);
@@ -1855,7 +1923,9 @@ pub fn build_inner(
     let kernel_rewrite = rewrite_kernel(&mut kernel, base)?;
     let hdr_va = align_up_u64(kernel_rewrite.kernel_end_va, PAGE_SIZE as u64);
     let top_segment_commands = if unsafe_omit_linkedit { 3usize } else { 4usize };
-    let mut cmds_estimate = top_segment_commands * 72 + 80 + 24;
+    // The four segments of the collection, the kernel's lowest segment, the
+    // chain command and the UUID.
+    let mut cmds_estimate = (top_segment_commands + 1) * 72 + 80 + 16 + 24;
     let kernel_entry_size = round_up(32 + "com.apple.kernel".len() + 1, 8);
     cmds_estimate += kernel_entry_size;
     for index in &order {
@@ -1916,6 +1986,49 @@ pub fn build_inner(
         kext.blob_slice_off = slice_off;
         kext.blob_slice_va = linkedit_va + slice_off as u64;
         linkedit_cursor = slice_off + round_up(kext.blob_len.max(1), PAGE_SIZE);
+    }
+    // Every kext is in __PRELINK_TEXT, the third top-level segment, and its
+    // places are chained there; the kernel proper keeps its own relocation
+    // records, which the loader applies (BOOT-TRUST.md section 10).
+    // xnu counts a chained address from the collection's lowest top-level
+    // segment. The header lies above the kernel (ADR-86), so the kernel's
+    // lowest segment, __HIB in xnu, is listed beside the collection's own
+    // four. A kernel whose lowest segment has one of their names cannot be
+    // listed: xnu finds the collection's __TEXT and __LINKEDIT by name. Its
+    // kexts can then hold no address below the header, and a kext that does
+    // is refused where its chain is written.
+    let low = kernel
+        .segments
+        .iter()
+        .filter(|segment| segment.vmsize != 0)
+        .min_by_key(|segment| segment.vmaddr)
+        .filter(|segment| {
+            !["__TEXT", "__PRELINK_INFO", "__PRELINK_TEXT", "__LINKEDIT"]
+                .contains(&segment.name.as_str())
+        })
+        .cloned();
+    let chain_base = low.as_ref().map_or(hdr_va, |segment| segment.vmaddr);
+    let chain_segments = top_segment_commands + usize::from(low.is_some());
+    let chain_regions = [chain::Region {
+        index: 2,
+        vmaddr: ptext_va,
+        vmsize: ptext_region,
+    }];
+    let chain_size = chain::blob_size(
+        &chain::Frame {
+            header_va: hdr_va,
+            file_va: base,
+            target_base: chain_base,
+            end_va: 0,
+            page_size: PAGE_SIZE as u64,
+            format: chain::PTR_X86_64_KERNEL_CACHE,
+            segment_count: chain_segments,
+        },
+        &chain_regions,
+    )?;
+    let chain_slice_off = round_up(linkedit_cursor, PAGE_SIZE);
+    if !unsafe_omit_linkedit {
+        linkedit_cursor = chain_slice_off + round_up(chain_size, PAGE_SIZE);
     }
     let linkedit_region = if unsafe_omit_linkedit {
         0u64
@@ -1984,6 +2097,9 @@ pub fn build_inner(
         linkedit_region,
         members: &members,
         omit_linkedit: unsafe_omit_linkedit,
+        low: low.as_ref(),
+        chain: (!unsafe_omit_linkedit)
+            .then_some((linkedit_va - base + chain_slice_off as u64, chain_size)),
     };
     let header_bytes = build_header(&header_params)?;
     let mut file = vec![0u8; file_size];
@@ -2064,6 +2180,28 @@ pub fn build_inner(
             }
             let _ = end;
         }
+    }
+    if !unsafe_omit_linkedit {
+        let sites: Vec<u64> = order
+            .iter()
+            .flat_map(|index| kexts[*index].fixup_sites.iter().copied())
+            .collect();
+        let blob = chain::write(
+            &mut file,
+            &chain::Frame {
+                header_va: hdr_va,
+                file_va: base,
+                target_base: chain_base,
+                end_va: total_end_va,
+                page_size: PAGE_SIZE as u64,
+                format: chain::PTR_X86_64_KERNEL_CACHE,
+                segment_count: chain_segments,
+            },
+            &chain_regions,
+            &sites,
+        )?;
+        let dest = usize::try_from(linkedit_va - base).unwrap() + chain_slice_off;
+        file[dest..dest + blob.len()].copy_from_slice(&blob);
     }
     let digest = sha256(&file);
     let mut kcid = [0u8; 16];
@@ -2233,15 +2371,29 @@ mod tests {
     }
 
     fn kernel_fixture_with_xml(xml: &str, symbols: &[(&str, u64)]) -> Vec<u8> {
+        kernel_fixture_shaped(xml, symbols, true)
+    }
+
+    /// `low`: as in xnu, a segment below the one that holds the header.
+    fn kernel_fixture_shaped(xml: &str, symbols: &[(&str, u64)], low: bool) -> Vec<u8> {
         let body = vec![0x90u8; 32];
-        let mut spec = FixtureSpec::new(MH_EXECUTE)
-            .segment(
-                SegmentSpec::new("__TEXT", KERNEL_TEXT_VA, 5, 5, &body).section(
-                    "__text",
-                    0,
-                    body.len(),
-                ),
-            )
+        let mut spec = FixtureSpec::new(MH_EXECUTE).segment(
+            SegmentSpec::new("__TEXT", KERNEL_TEXT_VA, 5, 5, &body).section(
+                "__text",
+                0,
+                body.len(),
+            ),
+        );
+        if low {
+            spec = spec.segment(SegmentSpec::new(
+                "__HIB",
+                X86_KERNEL_BASE + 0xf_0000,
+                5,
+                5,
+                &[0x90u8; 16],
+            ));
+        }
+        let mut spec = spec
             .segment(
                 SegmentSpec::new(
                     "__LINKINFO",
@@ -2454,18 +2606,28 @@ mod tests {
         assert_eq!(text.vmaddr, new_base);
 
         let read_at = |va: u64| (va - X86_KERNEL_BASE) as usize;
-        let kmod = &out.bytes[read_at(new_base + 0x1000)..read_at(new_base + 0x1000) + 196];
+        // The file holds the kext's two addresses chained, and kmod_info's
+        // address plain, because xnu moves that one by hand; xnu's walk at slide 0
+        // gives the addresses themselves, and changes nothing else.
+        let walked = crate::check::resolve_chains(&out.bytes).unwrap();
+        let mut differing = Vec::new();
+        for at in (0..out.bytes.len()).step_by(8) {
+            if out.bytes[at..at + 8] != walked[at..at + 8] {
+                differing.push(at);
+            }
+        }
+        assert_eq!(
+            differing,
+            [read_at(new_base + 0x1100), read_at(new_base + 0x1108)]
+        );
+        assert_eq!(top.linkedit_data.len(), 1);
+        assert_eq!(top.linkedit_data[0].cmd, LC_DYLD_CHAINED_FIXUPS);
+        let kmod = &walked[read_at(new_base + 0x1000)..read_at(new_base + 0x1000) + 196];
         assert_eq!(rd_i32(kmod, 8), 1);
         assert_eq!(rd64(kmod, 156), new_base);
         assert_eq!(rd64(kmod, 164), 0x2000);
-        assert_eq!(
-            rd64(&out.bytes, read_at(new_base + 0x1100)),
-            new_base + 0x1108
-        );
-        assert_eq!(
-            rd64(&out.bytes, read_at(new_base + 0x1108)),
-            KERNEL_PRINT_VA
-        );
+        assert_eq!(rd64(&walked, read_at(new_base + 0x1100)), new_base + 0x1108);
+        assert_eq!(rd64(&walked, read_at(new_base + 0x1108)), KERNEL_PRINT_VA);
         let branch = rd_i32(&out.bytes, read_at(new_base + 0x1110)) as i64;
         let expected = KERNEL_PRINT_VA as i64 - (new_base as i64 + 0x1110 + 4);
         assert_eq!(branch, expected);
@@ -2710,6 +2872,90 @@ mod tests {
         assert!(err.contains("overlaps"), "{err}");
         let err = build("wrap.kext", u64::MAX - 0xfff).unwrap_err();
         assert!(err.contains("ends past 4 GiB"), "{err}");
+    }
+
+    #[test]
+    fn the_chain_base_is_the_kernels_lowest_segment() {
+        let dir = TestDir::new("chain-base");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let kext = |name: &str| {
+            write_kext(
+                &dir,
+                name,
+                KEXT_ID,
+                "testkext",
+                &kext_fixture("_tk_print"),
+                &[(KPI_ID, "1.0")],
+            )
+        };
+        let xml = symbol_sets_xml(KPI_ID, "1.0", "1.0", &["_tk_print"]);
+        let symbols = [("_tk_print", KERNEL_PRINT_VA)];
+
+        // The collection lists the kernel's lowest segment, and xnu counts
+        // from the lowest segment listed.
+        let out = build_collection(
+            kernel_fixture_shaped(&xml, &symbols, true),
+            Some(&pseudo),
+            vec![kext("listed.kext")],
+        )
+        .unwrap();
+        let top =
+            MachFile::parse_at("collection", out.bytes.clone(), find_header(&out.bytes)).unwrap();
+        let lowest = top.segments.iter().map(|segment| segment.vmaddr).min();
+        assert_eq!(lowest, Some(X86_KERNEL_BASE + 0xf_0000));
+        assert_eq!(
+            top.segments.iter().filter(|s| s.name == "__TEXT").count(),
+            1
+        );
+
+        // A kernel that starts with its __TEXT cannot be listed under that
+        // name, and a kext that holds an address of it cannot be chained.
+        let err = build_collection(
+            kernel_fixture_shaped(&xml, &symbols, false),
+            Some(&pseudo),
+            vec![kext("below.kext")],
+        )
+        .err()
+        .unwrap();
+        assert!(err.contains("the address xnu counts from"), "{err}");
+    }
+
+    #[test]
+    fn a_segment_with_far_more_memory_than_file_is_refused() {
+        let dir = TestDir::new("zerofill");
+        let pseudo = write_pseudo(&dir, KPI_ID, "1.0", "1.0");
+        let build = |bundle: &str, memory: u64| {
+            let mut data = vec![0u8; 0x120];
+            put_i32(&mut data, 8, 1);
+            put_u64(&mut data, 172, 196);
+            let binary = FixtureSpec::new(MH_KEXT_BUNDLE)
+                .segment(
+                    SegmentSpec::new("__TEXT", 0, 5, 5, &[0x90u8; 32]).section("__text", 0, 32),
+                )
+                .segment(
+                    SegmentSpec::new("__DATA", 0x1000, 3, 3, &data).section("__data", 0, 0x120),
+                )
+                .segment(
+                    SegmentSpec::new("__BIG", 0x2000, 3, 3, &[1u8; 8])
+                        .vmsize(memory)
+                        .section("__x", 0, 8),
+                )
+                .segment(SegmentSpec::new("__LINKEDIT", 0x2000 + memory, 1, 1, &[]))
+                .symbol("_kmod_info", N_SECT | N_EXT, 2, 0, 0x1000)
+                .uuid(fixture_uuid())
+                .build();
+            let kext = write_kext(&dir, bundle, KEXT_ID, "f", &binary, &[(KPI_ID, "1.0")]);
+            build_collection(kernel_fixture(), Some(&pseudo), vec![kext])
+        };
+
+        build("fits.kext", 0x4000).unwrap();
+        let err = build("huge.kext", 0x1000 + SEGMENT_FILL_LIMIT + 0x1000)
+            .err()
+            .unwrap();
+        assert!(
+            err.contains("segment __BIG") && err.contains("more memory than its file"),
+            "{err}"
+        );
     }
 
     #[test]

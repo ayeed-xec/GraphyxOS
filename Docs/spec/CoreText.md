@@ -9,9 +9,15 @@ This document is phase 0: design only. It adds no framework code. Phase 1 waits
 for the owner's review of this document. The boundary with CoreGraphics in
 "Boundaries" below was agreed in writing on 2027-01-01 (ADR-930, ADR-931).
 
-Nothing here has been measured on a Mac yet. Every claim about what macOS does
-at run time is marked `pending-probe` with the check that settles it, or says
-"not measured". Claims about file formats cite the public standard.
+R330 to R339 ran on a Mac with macOS 26.3 (25D125), arm64 and x86_64, on
+2027-01-01; the answers are in
+`Tests/probes/results/20270101T190506Z-Mac15,6-25D125-disk.txt`, and the
+two architectures differ only in the last bits of sums. The parity target is
+26.5, so a difference between the two releases would not show here. A claim
+marked `measured` names the check that settled it. One marked `pending-probe`
+has its answer in that file too, but the rule is not derived from it yet: each
+phase does that for its own part. "Not measured" means that no probe asked.
+Claims about file formats cite the public standard.
 
 ## What Apple documents
 
@@ -23,14 +29,28 @@ manager (`CTFontManager...`) is a set of functions without an object. Text comes
 in as `CFAttributedString`; drawing goes out through a `CGContext`.
 
 `CTFont` is documented as toll-free bridged with `NSFont`, and
-`CTFontDescriptor` with `NSFontDescriptor` (D1). Which Objective-C class a
-`CTFont` object has, and which library owns that class, is `pending-probe`
-(`coretext/library:class`); AppKit's design needs the answer before `NSFont` is
-written.
+`CTFontDescriptor` with `NSFontDescriptor` (D1). In a program without AppKit
+both are plain CF objects, `__NSCFType`, as are all others but two:
+`CTFontCollection` is an `NSCTFontCollection` and `CTRubyAnnotation` an
+`NSCTRubyAnnotation` (measured, `coretext/library:class`). What they are once
+AppKit is loaded is not measured. `NSFont` and the other text classes are in
+`UIFoundation`'s image on macOS 26.3 (measured by the AppKit work), so that
+framework needs the answer (`appkit/fontbridge`, R376, has not run).
 
-Which libraries CoreText loads is `pending-probe` (`coretext/library:image`).
-The design below does not depend on the answer, except for the install path of
-the parser library (ADR-930).
+Agreed with the AppKit work on 2027-01-01: CoreText owns the CF types, creates
+every object, registers no Objective-C class and works without `UIFoundation`.
+`UIFoundation` registers its classes for the two type IDs when it loads, keeps
+no font data or widths of its own, and a cast in either direction is the same
+pointer. Open until R376 answers: if `NSFont` objects turn out to be of a class
+that CoreText did not create, CoreText sends such an object a short, fixed list
+of messages, declared here and implemented there, as ADR-311 does.
+
+A program that uses CoreText has these font libraries loaded (measured,
+`coretext/library:image`): `FontServices.framework` and, in its directory,
+`libFontParser.dylib` and `libXTFontStaticRegistryData.dylib`; and
+`libFontRegistry.dylib` inside `ATS.framework`. Our parser is the
+`FontServices` binary itself. No program in the census names any of them
+(ADR-930).
 
 ## Sources
 
@@ -48,8 +68,8 @@ the parser library (ADR-930).
 | C2 | `Docs/spec/census/com-google-geminimacos-demand.md`: names Gemini imports from CoreText (88) |
 | M1 | Measured here: HarfBuzz 12.3.0 built and timed on Linux, see "Shaping" |
 
-No probe has run. The probes are `Tests/probes/coretext/*` and the requests are
-R330 to R339 in `Tests/probes/REQUESTS.md`.
+The probes are `Tests/probes/coretext/*` and the requests are R330 to R340 in
+`Tests/probes/REQUESTS.md`. R330 to R339 have run; R340 has not.
 
 The probes do not depend on Apple's fonts for numbers. `Tests/probes/coretext/testfont.h`
 builds a small TrueType font in memory; the probe gives those bytes to macOS and
@@ -61,8 +81,8 @@ set of metrics of an Apple font.
 ## Census
 
 - `Docs/spec/CoreText-exports.md` lists the 327 functions and constants that the
-  public documentation (D1) gives for macOS. Whether each exists in the 26.5
-  binary is `pending-probe` (`coretext/library:export`).
+  public documentation (D1) gives for macOS. Every name the probe asked for
+  exists on 26.3 (measured, 343 names, `coretext/library:export`).
 - `Docs/spec/census/coretext-demand.md` lists what two real programs import:
   171 distinct names, 69 in both (C1, C2).
 
@@ -86,7 +106,7 @@ coordinating session.
 | CoreText | Glyph lookup policy, shaping, bidi, breaking, layout, every `CT...` object, descriptors and matching, the font registry, the cascade, shaping and layout caches, colour glyph composition, the fonts we ship and the name map |
 | CoreFoundation | `CFAttributedString`, `CFString`, `CFCharacterSet`, run loop and notification centres |
 | libicucore | Unicode properties, bidi (`ubidi`), break iterators (`ubrk`), script codes (`uscript`), locale matching |
-| AppKit | `NSFont`, `NSFontDescriptor`, `NSAttributedString` drawing, `NSLayoutManager`, TextKit |
+| UIFoundation (the AppKit work) | `NSFont`, `NSFontDescriptor`, `NSParagraphStyle`, `NSAttributedString` drawing, `NSLayoutManager`, TextKit |
 
 Rules of the boundary:
 
@@ -154,7 +174,7 @@ is our phase 1 and holds nothing that waits for CoreGraphics.
 |---|---|---|
 | `head`, `hhea`, `maxp`, `OS/2`, `post`, `name` | metrics, names, traits, glyph names | 1 |
 | `cmap` formats 0, 4, 6, 10, 12, 13, 14 | characters to glyphs, variation selectors | 1 |
-| `hmtx`, `vhea`, `vmtx`, `VORG` | advances, vertical origin | 1 |
+| `hmtx`, `vhea`, `vmtx`, `VORG` | advances, vertical origin; `VORG` only with `CFF ` and `CFF2`, as OpenType says | 1 |
 | `loca`, `glyf` (simple and composite) | outlines | 1 |
 | `CFF `, `CFF2` (Type 2 charstrings, subroutines, `seac` not in CFF2) | outlines | 1 |
 | `fvar`, `avar`, `gvar`, `HVAR`, `VVAR`, `MVAR`, `STAT`, item variation stores | variable fonts | 1 (axes, instances, advances, outlines) |
@@ -181,27 +201,38 @@ A font file is hostile input. It reaches us from documents, web pages and mail.
 3. No allocation whose size a file chooses without a cap. Every cap is in one
    table in the source, with a test at the cap and one above it. First values:
    tables in a directory 512; faces in a collection 4096; glyphs 65535 (the
-   format's own limit); points in a glyph 65535; contours 32767; composite
-   depth 8 and composite components 4096 in all; CFF subroutine depth 10 (S2);
+   format's own limit); points in a glyph 65536; composite
+   depth 8 and composite components 4096 in all; deltas of one glyph
+   16 777 216; regions of a variation store 4096; stem hints 192; a CFF DICT
+   16 KiB (the largest of 1893 real faces has 193 bytes; CFF2 blends need a few
+   thousand); the name of a glyph 255 bytes; CFF subroutine depth 10 (S2);
    CFF stack 513 for CFF2 and 48 for CFF (S2, S1); charstring operators per
    glyph 1 000 000; variation axes 64; name records 4096; a file 512 MiB.
 4. No recursion that a file can deepen without a counter. Composite glyphs,
    CFF subroutines, `COLR` version 1 paint graphs (depth 64, and a visited set
    against cycles) and lookups all carry a depth.
-5. Work is bounded too: a glyph that would emit more than 1 000 000 path
-   elements fails. A file cannot make a call run for seconds.
+5. Work is bounded too, by the limits on points, components, deltas and
+   operators above. What a glyph asks for does not depend on how large a list
+   in the file is: how much each region of a variation store counts is worked
+   out once for a place, and glyph names are found through an index made at
+   the first question. An outline is sent only when all of it is sound, so a
+   damaged glyph sends nothing.
 6. A table that fails a check is treated as absent. The face still loads when
    the tables every face needs are sound (`head`, `hhea`, `maxp`, `cmap`, and
    `hmtx`; an outline table is not required). A face that fails those is
-   refused whole. What macOS refuses is `pending-probe`
-   (`coretext/manager:register`, `coretext/font:descriptor-from-data`).
+   refused whole. macOS refuses the same of the files that were asked
+   (measured, `coretext/font:descriptor-from-data`): no bytes, 64 bytes of
+   anything, a font cut in half or after its header, an unknown version tag. A
+   wrong table checksum is accepted by both.
 7. Table bytes are never modified and never trusted twice: a value used for a
    bound is read once and kept.
 8. Fuzzing: one fuzz target per entry (open a file, each table reader, glyph
    outline, charstring interpreter, variation instancing, `COLR` walk), with
    ASan and UBSan, 24 hours each without a finding before the merge, 60 seconds
    on each push and every night, as ADR-539 sets for parsers. The corpus starts
-   from the test font's variants and the structure-aware mutator of the builder.
+   from the test font's variants and the structure-aware mutator of the builder. The
+   hours run and are counted by `fuzz.yml` (ADR-881), nine targets named `font_*`
+   of two entries each.
 9. The vendored shaper has its own checks for `GSUB`, `GPOS`, `GDEF`, `morx`,
    `kerx`; it is fuzzed here as well, through our entry, under the same rule.
 
@@ -210,16 +241,63 @@ A font file is hostile input. It reaches us from documents, web pages and mail.
 - Outlines leave the parser through a sink of five calls: move, line, quadratic,
   cubic, close. Coordinates are in font units as doubles, or scaled by the
   caller's matrix. TrueType quadratics stay quadratic; CFF cubics stay cubic.
-  Whether `CTFontCreatePathForGlyph` gives quadratic elements for a TrueType
-  glyph is `pending-probe` (`coretext/outline:element`).
+  `CTFontCreatePathForGlyph` gives the same: quadratic elements for a TrueType
+  glyph, and no path for an empty glyph or one that does not exist (measured,
+  `coretext/outline:element`, `coretext/outline:path`).
 - No hinting. TrueType instructions are never run and CFF hints are parsed and
   dropped. Advances scale linearly: `advance * size / unitsPerEm`, not rounded.
-  Apple's documentation does not state this; it is `pending-probe`
-  (`coretext/outline:element`, `coretext/font:advance`, `coretext/outline:render`).
-  ADR-934 records the decision and what changes if the probe disagrees.
+  On macOS paths and advances of the test font scale linearly at fractional
+  sizes too (measured, `coretext/outline:element`, `coretext/font:advance`).
+  The test font holds no instructions, so whether macOS runs those of a font
+  that has them is not measured (ADR-934).
 - Synthetic styles: a matrix on the font (`CTFontGetMatrix`) gives oblique.
   Whether macOS synthesises bold, and how wide, is not measured; we do not
   synthesise bold until it is.
+
+### What the parser does where the formats leave a choice
+
+None of these is measured on macOS, except where a probe is named. The parser's
+answers for the test font were compared with the Mac's, glyph by glyph, at 1000
+and 2048 units per em, with and without `vmtx`, and five sizes: every path
+element and glyph box is equal, every horizontal advance too. Vertical layout
+differs in the two ways given under "What `CTFont` adds".
+
+- A font with both `glyf` and `CFF ` uses the one its first tag stands for.
+- A charstring unit is a font unit, whatever scale `FontMatrix` has: fonts with
+  an em other than 1000 and the matrix 0.001 are common. The matrix' slant and
+  the scale of one font of a CID array against the first are kept.
+- A TrueType glyph stands where the left side bearing of `hmtx` puts it, not
+  where its coordinates do.
+- The glyph box is that of all points, control points too.
+- Ascent, descent and leading are those of `hhea`; those of `OS/2` only when
+  all three are 0 (`coretext/font:metrics`).
+- The stem width is `StdVW` for a CFF font and 0 for the others.
+- An advance that a variation makes negative is 0.
+- `avar` version 2, `VARC` and `.dfont` files are not read. A `cmap` with only
+  formats 2 or 8 is not either, and the font is refused.
+- A contour of one point draws nothing.
+
+### What `CTFont` adds to the parser's numbers
+
+All measured (`coretext/font`), and work for phase 1b, above the parser:
+
+- Ascent, descent, leading and the y of the font's box are first rounded to
+  1/65536 of an em: 800 of 1000 units at size 1000 is 800.0030517578125. The
+  underline, cap height, x-height and the x of the box are not.
+- Of several character maps the one used is, best first, 3.10, 0.4 and 0.6, 3.1,
+  0.3 to 0.0, 3.0, 1.0. That a symbol map (3.0) comes after the Unicode ones is
+  `pending-probe` (`coretext/encodings:map`); HarfBuzz takes it first.
+- The vertical origin stands over half the advance in whole font units, rounded
+  towards 0: 614 for an advance of 1229.
+- The space has its horizontal advance as its vertical one, and no vertical
+  translation, with or without `vmtx`. Whether that goes by the character or by
+  the empty outline is not measured.
+- A font without glyph names gives `gid5` for glyph 5 and `.notdef` for glyph 0;
+  asking such a font for a glyph by any name gives 0.
+- Tab, line feed and return have the glyph of the space.
+- A weight class from 100 to 900 in steps of 100 is a weight trait of -0.6, -0.4,
+  -0.23, 0, 0.2, 0.3, 0.4, 0.6 and 0.8; the other classes asked lie between
+  (`coretext/font:traits`). A width class is 0.1 a step from 5.
 
 ### Variable fonts
 
@@ -364,8 +442,9 @@ measured rule replaces the first guess without touching callers.
 
 A `CTFontDescriptor` is a dictionary of attributes. Matching it against the
 registry gives a normalised descriptor that names one face. `CTFontCreateWith...`
-always returns a font; when nothing matches it returns a default. Which default
-is `pending-probe` (`coretext/descriptor:create-with-name`).
+always returns a font; when nothing matches it returns Helvetica (measured,
+`coretext/descriptor:create-with-name`). A PostScript, full or family name all
+find a font; size 0 means 12.
 
 Design: the registry holds one record per face with the attributes matching
 needs (PostScript name, family, style, display name, symbolic traits, weight,
@@ -385,9 +464,16 @@ probe uses a family of nine faces that we build, so the answer is exact.
   each file with the parser in its own process, and publishes one read-only
   index that every process maps. A process never parses a font to learn that
   it exists.
-- `kCTFontManagerRegisteredFontsChangedNotification`: which centre delivers it
-  is `pending-probe` (`coretext/manager:notification`).
-- Error codes and what is refused: `pending-probe` (`coretext/manager:register`).
+- `kCTFontManagerRegisteredFontsChangedNotification` comes from the local
+  centre; the distributed one delivered nothing for process scope (measured,
+  `coretext/manager:notification`).
+- Errors are in the domain `com.apple.CoreText.CTFontManagerErrorDomain`
+  (measured, `coretext/manager:register`, `:unregister`): 101 for a file that
+  is not there, 103 for one that is no font, 105 for a URL registered already,
+  201 for unregistering a URL that is not registered.
+- **A difference on purpose.** On macOS 26.3 a program that unregisters the same
+  font descriptors twice is ended by an exception inside CoreText. Ours reports
+  error 201, as both systems do for URLs.
 - The probes register in process scope only; user and session scope are not
   measured, because measuring them would change the owner's Mac.
 
@@ -406,14 +492,17 @@ Our table then names our font for each of Apple's, by the map below.
 
 ## The fonts we ship (ADR-936, ADR-937)
 
-We never ship, download or copy Apple's fonts, and we never copy their metrics
-into a font of ours. ADR-16 already admits fonts under the SIL Open Font
+We never ship, download or copy Apple's fonts. One metric of one font is taken
+from a Mac: the advance widths of our system font equal those of Apple's system
+font, by the user's decision of 2027-01-01 (ADR-936). They are measured with
+public calls (R340), never read from a font file. No other metric of an Apple
+font goes into a font of ours. ADR-16 already admits fonts under the SIL Open Font
 License. The first set, all OFL 1.1 or Apache 2.0, each to be checked at its
 pinned release before it is vendored:
 
 | Programs ask for | We give | Why this one |
 |---|---|---|
-| The system font (`CTFontCreateUIFontForLanguage`, `.AppleSystemUIFont`, SF Pro names) | Inter | A variable neo-grotesque made for screens, with optical size and weight axes |
+| The system font (`CTFontCreateUIFontForLanguage`, `.AppleSystemUIFont`, SF Pro names) | A build of Inter with the measured widths, under a name of its own (ADR-946) | A variable neo-grotesque made for screens, with optical size and weight axes |
 | SF Mono, Menlo, Monaco, Courier | a monospace of our choice among JetBrains Mono, Source Code Pro; Liberation Mono for Courier | |
 | New York, Times, Times New Roman, Georgia | a serif among Source Serif, STIX Two Text; Liberation Serif for Times | |
 | Helvetica, Helvetica Neue, Arial | Liberation Sans | Its advance widths were made to match Arial's |
@@ -434,12 +523,15 @@ names the font a Mac expects. `CTFontCopyName` on name-table keys that have no
 mapped value, `CTFontCopyTable` and the font's URL tell the truth about the
 file (ADR-937).
 
-**What differs from macOS, plainly.** Our fonts are different designs. Advance
-widths, ascent, descent, line gap, kerning and ligatures are not Apple's. So:
+**What differs from macOS, plainly.** Our fonts are different designs. Ascent,
+descent, line gap, kerning and ligatures are not Apple's, and neither are the
+advance widths of any font but the system font. So:
 
 - Line breaks, line counts and truncation can differ from a Mac for the same
-  text, in any program.
-- A label that just fits on a Mac can be cut here, or leave space.
+  text. In the system font they differ only where kerning or a character
+  outside the measured set does it.
+- A label that just fits on a Mac can be cut here, or leave space: seldom in the
+  system font, easily in others.
 - Pixel output of text never matches a Mac.
 - Text set in a font that the document or program brings with it (embedded or
   registered fonts) is not affected: same bytes, same layout. That is what the
@@ -470,10 +562,23 @@ A user who owns a Mac's fonts may install them; they then win over the map.
 
 ## Performance
 
-Apple's numbers are not known. Request R339 (`coretext/speed`) times public
-calls on the owner's Mac with the test font. Until it has run, the floors are
-our own first measurements, and the only reference is HarfBuzz alone (M1), for
-shaping.
+R339 (`coretext/speed`) timed public calls on the owner's Mac (arm64, macOS
+26.3) with the test font; the fastest of five rounds:
+
+| Row | Apple's |
+|---|---|
+| `open-face`, from data to a `CTFont` | 10 005 ns |
+| `cmap-bmp` | 4.4 ns a character |
+| `advances` | 1.7 ns a glyph |
+| `outline-glyf` | 126 ns a glyph |
+| `line-latin-cold`, 71 characters, once | 77.6 us a character |
+| `line-latin-warm` | 73.5 ns a character |
+| `frame-book`, 73 174 characters | 51 ns a character |
+| `typesetter-breaks` | 41 ns a character |
+
+These are the numbers to reach on the same machine. Ours are not measured
+there, so nothing is claimed yet; the floors in CI are our own first
+measurements.
 
 Design:
 
@@ -524,6 +629,9 @@ Benchmarks (`Tests/host/coretext_bench`, rows in the bench gates of
 - **Fuzzers** as in "Rules for untrusted bytes".
 - **Shaping**: HarfBuzz's own shaping tests for the vendored tag run through our
   interface; the Unicode text rendering tests if their licence is accepted then.
+- **Boot test of the parser**: `/bin/fontservices` of the userland image links
+  `FontServices`, maps the test font from a file, and folds every answer for the
+  host suite's sample fonts into the number that the host suite expects.
 - **Boot test**: a program in the userland image that links `CoreText`, opens
   the test font from bytes, and prints metrics, glyphs, advances and one
   outline; the boot script compares the lines with the host suite's.
@@ -540,7 +648,7 @@ One pull request per phase, each merged before the next starts.
 
 | Phase | Pull request contains |
 |---|---|
-| 0 | This document, ADR-930 to ADR-945, the census, the probes and requests R330 to R339. No framework code |
+| 0 | This document, ADR-930 to ADR-946, the census, the probes and requests R330 to R339. No framework code |
 | 1 | FontParser alone, because `CGFont` waits for it: containers, the phase 1 tables, everything `CGFont` needs (rule 3 above), outlines for `glyf`, `CFF `, `CFF2`, variation instancing, the limits table, fuzz targets in CI, host suites with exact values on both architectures, a boot test that opens the test font in the userland image |
 | 1b | CoreText headers for every type (ADR-310 rule). `CTFont` and `CTFontDescriptor` basics over a face from data or URL: metrics, names, traits, glyph lookup, advances, bounding boxes, tables, `CTFontCreatePathForGlyph`, `CTFontCopyGraphicsFont`, `CTFontCreateWithGraphicsFont`; `CTFontManagerCreateFontDescriptor(s)FromData`. Host suites, the boot test through `CTFont` |
 | 2 | HarfBuzz vendored (VENDORS, provenance, licence gates). The shaping interface and cache. Itemisation: bidi, scripts. `CTLine` and `CTRun` from a typesetter for one line, without fallback. HarfBuzz's tests through our entry. Shaping benchmarks |
@@ -558,8 +666,9 @@ marks here and the suites gain the Mac's values.
    directory is declared in `Tools/ci/layout.txt` and DESIGN 3.2 by the pull
    request that creates it (phase 1). Phase 1 holds nothing that waits for
    CoreGraphics.
-2. The Objective-C class of a `CTFont` and who owns it (`coretext/library:class`).
-3. Everything marked `pending-probe` above: R330 to R339 have not run.
+2. The Objective-C class of a `CTFont` in a program that has loaded AppKit.
+3. Everything marked `pending-probe` above: the answers are in the results file
+   and become rules with their phase. R340 (`coretext/widths`) has not run.
 4. Whether macOS 26.5 still reads Type 1, bitmap and `.dfont` fonts: not
    measured; a later request if a program in the census needs them.
 5. Synthetic bold: not measured.
@@ -569,4 +678,5 @@ marks here and the suites gain the Mac's values.
    that nothing is downloadable. How Keynote reacts is not tested.
 7. `kCTAdaptiveImageProviderAttributeName` (C1) is a recent addition; its
    behaviour is not specified here yet.
-8. Apple's speed for the benchmark rows: not measured.
+8. Our speed for the benchmark rows on the machine that gave Apple's: not
+   measured.

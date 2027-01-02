@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The fuzz targets that .github/workflows/fuzz.yml runs (ADR-881): every night
+# for what main has, and by hand for a branch (with the branch as the ref, a
+# filter of targets and the seconds). A branch that brings a reader adds a
+# line here, not a workflow.
+#
+#   <target> <entries> <sources> <command>
+#
+#   target    the name of one job: a-z, 0-9, _ and -.
+#   entries   the fuzz programs of the target, with commas. Four processes run
+#             at once: one entry gets all four, two get two each, four or more
+#             one each, four at a time.
+#   sources   with commas: the files and folders the hours hold for, the
+#             reader and the fuzz target. The hours of a target add up only
+#             while none of them changes, so name all that the entries
+#             compile, and no more.
+#   command   builds the entries and nothing else. It is run from the root
+#             with FUZZ_OUT set to a new folder, and leaves there for each
+#             entry the libFuzzer program <entry> (ASan and UBSan, built with
+#             the runner's clang), and as wanted the folder <entry>.seeds and
+#             the file <entry>.flags with one line of further libFuzzer flags
+#             and the file <entry>.env with lines NAME=VALUE for its environment.
+#
+# Tools/ci/fuzz-run.sh runs the programs, keeps the corpus, counts the hours
+# and keeps what a program prints out of the log. Tools/ci/fuzz-plan.sh checks
+# this file. Try a line with: FUZZ_SECONDS=30 Tools/ci/fuzz-run.sh <target>
+
+libder    libder    Libraries/libDER,Manifests/libDER,Tests/host/libDER,Kernel/xnu/EXTERNAL_HEADERS/libDER    BUILD_DIR="$FUZZ_OUT/libder.build" bash Tests/host/libDER/fuzz.sh
+security  security  Frameworks/Security,Manifests/Security,Tests/host/Security,Libraries/libDER,Manifests/libDER,Tests/host/libDER,Tests/host/libcommonCrypto,Kernel/libcc_kext,Frameworks/CoreFoundation  BUILD_DIR="$FUZZ_OUT/security.build" bash Tests/host/Security/fuzz.sh
+apfs      apfs_core,apfs_patch  Kernel/libapfs,Tests/host/apfs_core,Tests/fixtures/apfs  BUILD_DIR="$FUZZ_OUT/apfs.build" bash Tests/host/apfs_core/fuzz.sh
+
+font_files  file,cmap  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_files.build" FUZZ_ENTRIES="file cmap" bash Tests/host/fontparser/fuzz.sh
+font_cff  cff,cff2  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_cff.build" FUZZ_ENTRIES="cff cff2" bash Tests/host/fontparser/fuzz.sh
+font_charstrings  charstring,charstring2  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_charstrings.build" FUZZ_ENTRIES="charstring charstring2" bash Tests/host/fontparser/fuzz.sh
+font_glyphs  glyph,gvar  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_glyphs.build" FUZZ_ENTRIES="glyph gvar" bash Tests/host/fontparser/fuzz.sh
+font_names  name,post  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_names.build" FUZZ_ENTRIES="name post" bash Tests/host/fontparser/fuzz.sh
+font_metrics  hmtx,vmtx  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_metrics.build" FUZZ_ENTRIES="hmtx vmtx" bash Tests/host/fontparser/fuzz.sh
+font_axes  fvar,avar  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_axes.build" FUZZ_ENTRIES="fvar avar" bash Tests/host/fontparser/fuzz.sh
+font_deltas  hvar,vvar  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_deltas.build" FUZZ_ENTRIES="hvar vvar" bash Tests/host/fontparser/fuzz.sh
+font_origins  mvar,vorg  PrivateFrameworks/FontServices/include,PrivateFrameworks/FontServices/src,Tests/host/fontparser/fuzz.c,Tests/host/fontparser/entry.c,Tests/host/fontparser/exercise.h,Tests/host/fontparser/fonts.h,Tests/host/fontparser/fuzz.sh,Tests/probes/coretext/testfont.h  FUZZ_DIR="$FUZZ_OUT/font_origins.build" FUZZ_ENTRIES="mvar vorg" bash Tests/host/fontparser/fuzz.sh
+
+# Not a reader: a program that fails on purpose, to try on the runner that a
+# finding reaches neither the log nor an artifact and comes back in a replay.
+# It runs only when it is named in full.
+selftest-finding  selftest  Tests/gates/fuzz-selftest.c  clang -g -O1 -fsanitize=fuzzer,address,undefined -o "$FUZZ_OUT/selftest" Tests/gates/fuzz-selftest.c

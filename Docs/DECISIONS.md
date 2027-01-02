@@ -9175,6 +9175,37 @@ library is then staged, signed, put in the trust cache and found by its install 
 a library forge linked itself. The recipe's inputs are declared, so the build graph knows
 when to run it again.
 
+The kind is `upstream`: upstream's build system builds it. `Tools/forge/src/recipe.rs` has
+the contract. In short:
+
+| Key | Meaning |
+|---|---|
+| `recipe` | the script, relative to the tree |
+| `recipe_inputs` | files and directories of the tree that it reads |
+| `recipe_vendors` | entries of `VENDORS` that it reads |
+| `libraries` | dylibs it installs: the path from the volume's root is the install name |
+| `installs` | other files it installs; `$arch` is the architecture |
+
+- The script runs in a copy of its declared inputs, with a small fixed environment, so an
+  undeclared file is absent. A link that leads out of the copy is refused. This is no
+  sandbox: an absolute path or the network is still open, and review covers that.
+- Its SDK has the headers that its dependencies stage, and for each of their dylibs a text
+  stub that `llvm-readtapi` writes from the built library. The dylibs are not there. So a
+  change in the code of a dependency builds nothing again; a change of its interface does.
+  `libswiftCore` for arm64, linked against such stubs, has the same bytes as the one linked
+  against the libraries. The link needs `-syslibroot` with the SDK, or the linker does not
+  find the libraries that a stub re-exports. A name that no dependency exports fails there.
+- forge hashes the target, the copied inputs and the SDK, and gives the script this key;
+  ninja's edge has the same inputs. The script keeps its result in `build/toolchain` under a
+  key made from this one and its host tools.
+- With `FORGE_RECIPE_MODE=restore-only` the script must find its result there and may not
+  build it. With `FORGE_RECIPE_MODE=verify`, `forge recipe -t <target> <component>` has it
+  build again and compare.
+- Each run has a new directory and prints its size. `forge build` without names leaves these
+  components out and says so, as it does for the stage-1 tools (ADR-36).
+
+`Tests/forge/recipe` covers each point on both architectures or on arm64.
+
 *Alternatives considered.* Building Swift outside forge and adding the files to an image
 with `--add`: the image would not know which component a program's library comes from, and
 the link check would not see it. Teaching forge to compile the standard library itself:
@@ -11625,6 +11656,70 @@ not change. The two guard patches are deleted, as their `fate:` lines say.
 the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
 the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.
 
+### ADR-820 — The x86_64 slide: 255 places of 2 MiB, chosen by the loader, applied from the kernel's own records
+
+**Proposed (2027-01-02).** Carries out ADR-817 for x86_64. Amends ADR-85 and ADR-86.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes the kexts' addresses of an x86_64 collection as chained fixups
+   (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`), and lists the kernel's
+   lowest segment, `__HIB`, among the collection's top-level segments, because xnu counts a
+   chained address from the lowest of them. The kernel proper keeps its relocation records.
+   `kmod_info.address` stays a plain address: xnu moves it by hand.
+2. The loader chooses a slide of 1 to 255 steps of 2 MiB among the places where the kernel, its
+   arena and xnu's first page tables are memory the kernel may have and end inside the first
+   1000 MiB (`NKPT` page tables of 4 KiB pages). Each such place is as likely as any other.
+   The random bits are drawn for this alone, from the sources of the random seed; without a
+   source there is no boot.
+3. The loader adds the slide to every address the kernel proper holds, from the kernel's local
+   relocation records, after checking every record: 8 bytes for a virtual address, 4 bytes for
+   a physical one in the entry code. xnu does the same for the kexts from the chains.
+4. Slide 0 is used only with policy bit 3, and a kernel that cannot be moved starts only with
+   it. The bound of 1000 MiB holds at slide 0 as well.
+5. Without developer mode the loader prints no address of a kernel it has moved.
+
+*Why these numbers.* xnu maps its text with the page tables its link address was laid out for,
+so a slide is a whole number of 2 MiB pages; and xnu fills its first page tables for everything
+below its first free page, with 500 tables, so nothing the loader hands over may end above
+1000 MiB. 255 steps keep a kernel of today's size (about 22 MiB with its kexts) and a RAM disk
+of several hundred MiB inside that bound at every step.
+
+*Cost.* 3.5 to 3.9 ms a boot under QEMU TCG for the 66118 records of today's kernel
+(`Docs/design/BOOT-TRUST.md` section 10). arm64 is ADR-821.
+
+*Alternative considered:* chains for the kernel proper too, applied by the loader. xnu's x86_64
+code expects the booter to have moved the kernel from its records and hides them afterwards;
+following that keeps the kernel unpatched.
+
+### ADR-821 — The arm64 slide: the loader chooses `virtBase`, xnu moves the collection from its chains
+
+**Proposed (2027-01-02).** Carries out ADR-817 for arm64. Amends ADR-85.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes every address of an arm64 collection, the kernel's and the
+   kexts', as chained fixups (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_64_KERNEL_CACHE`),
+   counted from the collection's header. `kmod_info.address` stays a plain address, as on
+   x86_64. The checker walks the chains as xnu does before it checks the collection.
+2. The loader loads the collection at the physical address it always had and sets `virtBase`
+   to the linked address plus 1 to 255 steps of 32 MiB, each as likely as any other, from a
+   random draw of its own. xnu finds the slide from its own header and moves every address
+   (`arm_slide_rebase_and_sign_image`).
+3. The linked address is used only with policy bit 3, and a collection without chains starts
+   only with it.
+
+*Why these numbers.* xnu's first mapping is made of 32 MiB blocks (16 KiB pages), and a
+virtual address must keep its offset inside a block. 255 steps are just under 8 GiB: the
+kernel stays inside the first 64 GiB of the kernel's address space, which one first-level
+entry of the bootstrap tables covers.
+
+*Why xnu moves it and not the loader.* That is what xnu's arm64 code does, and it leaves the
+kernel unpatched; on x86_64 xnu's code expects the opposite for the kernel proper (ADR-820).
+
+*Cost.* One random draw in the loader. Not measured: xnu's walk of the chains against
+reading plain addresses.
+
 ### ADR-860 — tmpfs: the limit of a volume is a limit of kernel memory
 
 **Accepted (2027-01-01).** The byte limit of a tmpfs volume (`-s`, by default half of the memory of
@@ -12531,8 +12626,8 @@ untrusted bytes would be two places to be wrong.
 
 *Decision.* One C library, `libFontParser`, reads font files. It knows no CF type and no CG type:
 bytes in, plain structures out, outlines through a sink of callbacks. Its proposed home is
-`PrivateFrameworks/FontServices`. Its install path on macOS is asked by probe R330; until that
-answers, ours is a private path that no program names. A face is immutable, reference counted, safe
+`PrivateFrameworks/FontServices`, and it is the binary of that framework. macOS has a framework of
+this name too, with a `libFontParser.dylib` beside it (R330); no program in the census names either. A face is immutable, reference counted, safe
 on any thread, and has a 64-bit identity for cache keys. The CoreText work owns the library.
 
 *Alternatives.* The parser inside CoreGraphics: then shaping tables and the registry's scan live in
@@ -12573,7 +12668,7 @@ with a font that shows the need.
 
 ### ADR-933 — Shaping is HarfBuzz, vendored, behind our own interface
 
-**Proposed (2027-01-01).**
+**Accepted (2027-01-01)** by the user.
 
 *Context.* Shaping needs an engine for `GSUB` and `GPOS`, rules for each complex script, and an AAT
 engine for `morx` and `kerx`. The choice is to write them or to take HarfBuzz.
@@ -12612,12 +12707,16 @@ probe result. 0.6 to 1.2 MB of code. C++ in a C framework.
 CFF hints are dropped. An outline is the font's points scaled by size over units per em. Advances
 are not rounded. Device tables (`hdmx`, `LTSH`, `VDMX`, `gasp`) are not read.
 
-*Why.* We take macOS to do the same (not measured, see below), and it removes an interpreter of
+*Why.* We take macOS to do the same (see below), and it removes an interpreter of
 untrusted programs from every process that shows text.
 
 *Riskiest assumption first.* That macOS 26.5 does the same for every outline font. Probe R332 draws
 the test font at quarter-pixel offsets and prints paths at fractional sizes; R331 prints advances
 at fractional sizes. If they show grid fitting, this ADR is replaced before phase 1 draws anything.
+
+*Measured (2027-01-01, macOS 26.3).* Paths and advances of the test font scale linearly at every size
+asked, and nothing is fitted to pixels. The test font has no instructions, so what macOS does with a
+font that has them is still not measured.
 
 ### ADR-935 — Unicode data: ICU for text structure, HarfBuzz's own tables for shaping
 
@@ -12631,24 +12730,32 @@ they differ.
 *Why.* HarfBuzz's script rules are tested against its own tables. CoreFoundation already uses ICU
 for the same strings, so breaks agree between `CFString` and CoreText.
 
-### ADR-936 — The fonts we ship are openly licensed, and their metrics are their own
+### ADR-936 — The fonts we ship are openly licensed; only the system font takes its widths from a Mac
 
-**Proposed (2027-01-01).** Applies ADR-16.
+**Accepted (2027-01-01)** by the user, the widths rule too. Applies ADR-16.
 
 *Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
-VENDORS entry and its licence file, unmodified. Candidates: Inter for the system font, Liberation
+VENDORS entry and its licence file, unmodified but for the system font (ADR-946). Candidates: Inter for the system font, Liberation
 for the Helvetica, Times and Courier names, a monospace and a serif to be chosen, STIX Two for
 mathematics, Noto for every other script, Noto Color Emoji in its `COLR` build, and Unicode's Last
 Resort Font. The set is fixed in phase 4 with a measured table. No Apple font is shipped, fetched
-or read, and no metric of an Apple font is copied into ours.
+or read.
 
-*What it means.* For text in our fonts, line breaks, truncation and pixels differ from a Mac. For
-text in a font the program or document supplies, the bytes are the same and results must match.
-Parity is claimed and tested for the second case only. `Docs/spec/CoreText.md` says so in plain words.
+*Widths.* Asked whether our system font may have the character widths of Apple's, measured on
+their Mac, the user decided on 2027-01-01: "Match Apple widths". The advance widths of our system
+font therefore equal those that public CoreText calls give for the system font on a Mac (R340).
+This covers nothing else: no outline, instruction, kerning or other table, no vertical metric, no
+font file of Apple's, and no name of an Apple font as the name of ours. It covers no other font
+than the system font. Each of these would need a new decision.
+
+*What it means.* An interface laid out for a Mac's system font fits here. Kerning, line height and
+pixels still differ, and so does all text in our other fonts. For text in a font the program or
+document supplies, the bytes are the same and results must match; parity is claimed and tested for
+that case. `Docs/spec/CoreText.md` says so in plain words.
 
 ### ADR-937 — A font reached by an Apple name answers to that name
 
-**Proposed (2027-01-01).**
+**Accepted (2027-01-01)** by the user.
 
 *Decision.* A property list maps the PostScript, family and display names that programs ask for to
 faces of ours. A font found through it reports the asked name from the name calls and descriptor
@@ -12695,6 +12802,11 @@ asked by R334.
 process, and publishes one read-only index: names, traits, coverage summary, path and scope of each
 face. Processes map it. Session and user registrations go to the daemon; process registrations
 stay in the library. The registered-fonts notification follows what R338 measures.
+
+The library is `FontServices`: reading the index, the list of fonts the process registered, and
+the lookup from a PostScript or full name to a file and a face in it. CoreText's font manager and
+`CGFontCreateWithFontName` both call it, because CoreGraphics may not link CoreText. Matching by
+traits, the name map's policy and every `CT` object stay in CoreText.
 
 *Why.* Starting a program must not parse hundreds of fonts, and a bad font file should fail in one
 small process.
@@ -12765,6 +12877,91 @@ expected values from being copies of our own output.
 
 *Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
 licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.
+
+### ADR-946 — The system font is a modified build that carries the measured widths itself
+
+**Proposed (2027-01-01).** Follows from the widths rule of ADR-936. Waits for R340 and for
+reading the base font's licence at its pinned release.
+
+*Decision.* A tool of ours reads the pinned, unmodified sources of the base font and a table of
+measured widths, and writes the font we ship. For each glyph in the table it sets the advance, and
+scales the outline sideways where the change is too large for the side bearings to take. The table
+is a text file of our own beside the tool: character, weight, size, width, and the request that
+measured it. The font gets a neutral name of its own in every name record, keeps its licence and
+copyright notices, and says in them that it was changed. The result is compared with the table, and
+a width that differs by more than half a font unit fails the build.
+
+*Why not a table beside an unmodified font.* Widths would then have two truths. Every reader of the
+file's own `hmtx` (a PDF, a web view, a program with its own shaper) would place the glyphs
+differently from `CTFont`, and glyphs would stand off-centre in advances they were not drawn for.
+
+*Sizes.* A variable font can follow size only through its optical size axis, in straight lines
+between masters. If R340 shows that widths also follow the size in another way, the difference is a
+tracking value for each size that `CTFont` adds, kept in the same text file. The probe asks sizes
+close enough to tell the two apart.
+
+*Trade-off.* A modified font is ours to maintain: each new release of the base font is built and
+compared again. The licence allows changed versions under the same licence; whether the pinned
+release reserves a font name is read from its licence file when it is vendored, and our name avoids
+the base font's either way.
+
+### ADR-1090 — What a program built elsewhere needs is read from the program
+
+**Accepted.** Until now every program that ran here was built here, so what the system
+owed a program was what our own headers and link steps said. A program built by Apple's
+toolchain says it itself, in its load commands: the install name and versions of every
+library, each symbol and the library it binds to, the fixup format, the build version,
+the signature and the entitlements. `forge census` reads that from a thin or universal
+Mach-O file (x86_64, arm64, arm64e) and compares it with a built root: is a file there
+under that exact install name, and does its export trie, through re-exports as dyld
+follows them, hold the symbol. It prints a table per image and the missing libraries and
+symbols of the whole set, ranked by how many images need them. Libraries a package
+brings along are found through `@rpath`, `@loader_path` and `--map`, and examined too.
+
+A program is followed in dyld's own load order: each image once, `@rpath` through the
+`LC_RPATH`s of the whole chain that led to it, `@executable_path` from the executable. A
+library read without its program is marked as not checked where only the program could
+answer. All images of a process take slices from one list. Ours is that of a dyld built
+for plain arm64: an arm64 program takes `arm64` and an arm64e one `arm64e`, never the
+other. Apple's arm64e dyld also gives an arm64 program `arm64e` libraries.
+
+The reader runs nothing and maps nothing. Every offset is checked, and a file that is cut
+or lies about its size is refused with the reason. A system call is reported only when
+the code loads a constant right before the trap instruction; any other trap is counted
+and not named. Without a built root the manifests answer for install names and versions,
+and symbols are then marked as not checked, never as present.
+
+The subjects are open-source programs fetched by digest and never committed. Apple's own
+binaries are not read with this tool.
+
+*Alternatives considered.* `llvm-objdump` and `llvm-nm` print the same facts in several
+formats that a script would have to join, and cannot follow a re-export into another
+file. Reading Apple's `.tbd` files would bring SDK files into the tree.
+
+### ADR-1091 — Programs that others built are tested from a directory the caller names
+
+**Accepted.** `Tests/boot/smoke-programs.sh` runs programs that Homebrew built, each with a
+known input, and compares all they write and their exit status with what follows from the
+input and the program's source, never with what they once wrote here.
+
+The programs are not in the tree and no CI job fetches them. Who runs the test downloads the
+bottles. `Tests/programs/install.py` takes a file only if its SHA-256 is one that
+`Tests/programs/packages.toml` pins, and a pinned one that is not there is an error. It is run
+by hand, since no build step runs Python, and writes the directory that `REAL_PROGRAMS` names
+for the gates and the test. Without it the test is a SKIP, exit 77, never a pass.
+
+`install.py` does to a program what an installation by Homebrew does: it puts the prefix in the
+place of the placeholders in the load commands and brings the ad hoc signature up to date.
+The signature keeps its 4 KiB pages, which xnu takes on arm64 beside its own 16 KiB ones, so
+`forge codesign --cdhash` takes them as well; `--verify` holds our own files to 16 KiB.
+The programs run on no host, only in the guest. They are on a volume of their own and their
+hashes are in the trust cache that a gates run with `REAL_PROGRAMS` makes, in no other. So the
+test shows that the programs load, bind and compute, and not that the system admits a program
+by its own signature; that comes with the rule for programs that others signed.
+
+*Alternatives considered.* The bottles in the tree: other people's binaries under many licences.
+Their download in CI: a test that fails with another's server. Programs rebuilt here: what this
+test is about, the output of Apple's toolchain, would be missing.
 
 ### ADR-1110 — CoreServices is an umbrella without code over one library for each part
 
@@ -14350,3 +14547,97 @@ are written in our CoreFoundation in phase 3, as a change of its own.
 
 **Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
 `ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).
+
+### ADR-881 — One fuzz workflow, a list of targets, and hours that are counted
+
+*Why.* A reader is merged after 24 process-hours of fuzzing. Each reader had its own workflow or
+none, a session's container gives one to three hours a round, and nobody could say how many hours
+a target had.
+
+*Decided.* `Tests/host/fuzz-targets.txt` names the targets: name, entries, the sources the hours
+hold for, and a command that only builds the libFuzzer programs into `FUZZ_OUT`. A branch adds a
+line, not a workflow. `.github/workflows/fuzz.yml` runs one job for each target, four processes in
+it, at most ten jobs at once: every night what main has, an hour a process, and by hand a ref with
+a filter of targets and the seconds. `Tools/ci/fuzz-plan.sh` checks the list and makes the matrix;
+`Tools/ci/fuzz-run.sh` builds, runs, keeps and counts.
+
+*Hours.* Processor time, user and system, of the fuzzing processes, measured for each process.
+They are kept in `hours.tsv` beside the corpus, in a cache of the branch, a row for each entry and
+run with a hash of the target's line and of its sources as the commit has them. A run prints, and
+writes to its summary, the hours and executions of the run and the sums over the rows with its own
+hash. A changed source starts the sum anew and keeps the corpus. The report says how much
+processor time a process got for a second, and whether the processes shared processors.
+
+*Findings.* The repository is public. What a fuzz program prints goes to files, never to the log.
+A failing input is written outside the corpus and kept in a cache of its own; no artifact holds
+it. The job fails and says that the target needs a look, nothing more. A run with `replay` gives
+the kept inputs to the programs of its ref and counts those that still fail, so a repair can be
+checked without the input being seen. When `Tools/ci/fuzz-findings.pem` exists, the finding is
+also encrypted to that certificate and uploaded, readable by the holder of its key alone; no such
+file is there now. `fonts.yml`, which uploaded its findings, is now only the way to start
+`fuzz.yml` by hand while main does not have that file.
+
+*Limits.* A cache of main can be restored by a pull request's run, also one from a fork once its
+run is allowed; a cache of another branch cannot. So the kept inputs of the nightly run on main are
+less closed than those of a branch. A cache that is not read for seven days is removed, and all
+caches share ten gigabytes with the toolchain's. Two runs started at the same time have ten jobs
+each. `apfs.yml` is not moved yet and still prints and uploads what its fuzzer finds.
+
+*Checked by.* `Tests/gates/fuzz-run-test.sh`, with stand-ins for the fuzz programs.
+
+### ADR-882 — The host jobs of a branch are chosen by its difference from main
+
+*Found.* On the head of the third combined branch the host suites did not run: the push that made
+the head changed probes only, `Tools/ci/changed-jobs.sh` compared it with the head before, and the
+run of the push before it, which owed the suites, had been cancelled. The run was green with the
+plan and the probes job alone.
+
+*Decided.* For the push of a branch other than main the changed files are the branch's whole
+difference from main, as GitHub's comparison names them: each run owes what the branch owes,
+whatever became of the runs before it. No answer, or 300 files and more, runs both. A push to main
+is compared with the commit before it, a pull request with its base, as before.
+
+*Not changed.* The workflow's own path filter still looks at one push alone: a push that touches
+none of the listed paths starts no run at all.
+
+*Checked by.* `Tests/gates/changed-jobs-test.sh`.
+
+### ADR-883 — The host workflow has no path filter; its plan job decides alone
+
+*Why.* ADR-882 repaired the choice inside a run, but a run has to start first: the path filter of
+`corecrypto.yml` looked at one push alone, so a push that touched none of its paths started
+nothing, also when the run that owed the suites had been cancelled.
+
+*Decided.* Neither trigger of `corecrypto.yml` has a path filter. Every push to main or a `wp/`
+branch starts the plan job, and `Tools/ci/changed-jobs.sh` decides by
+`Tools/ci/host-suite-paths.txt`, which holds the 74 former filter paths as patterns: the host
+suites run when a file that differs meets one, the probes job when a probe differs, and a run that
+owes neither is the plan job alone. The plan's last line says what the run does and what it leaves
+out. A suite that is added names its sources in that list, not in the workflow.
+
+*Found on the way.* `Tests/gates/changed-jobs-test.sh` now holds every suite that
+`Tools/ci/run-host-suites.sh` runs against the list. `Tests/host/shutdown_cmds` was in no path of
+the filter; it and its sources are in the list now.
+
+*Cost.* A push that owes nothing starts one short job where it started none.
+
+### ADR-884 — Fuzz: what did not build, the APFS night, a target to try the workflow
+
+*Did not build.* A target whose command fails, or leaves a program out, ends with "fuzz target T
+did not build" and exit status 3, and shows what the command printed; a finding ends with "needs a
+look" and status 1. One is not taken for the other.
+
+*APFS.* `apfs.yml` printed what its fuzzer found and uploaded the inputs. Its fuzz job now runs
+the target `apfs` of the list through `Tools/ci/fuzz-run.sh`: four jobs of three hours with two
+processes for each of the two programs, about 48 process-hours a night, as the eight jobs with two
+processes gave before. Each of the four keeps its own corpus and hours. A program may need a
+setting at run time (the patching one needs its image): the build command writes `<entry>.env`.
+The nightly run of `fuzz.yml` leaves `apfs` out, so it is not fuzzed twice a night.
+
+*A target to try the workflow.* `selftest-finding` is `Tests/gates/fuzz-selftest.c`, an example
+that fails on purpose and no reader. It runs only when it is named in full
+(`FUZZ_EXCEPT` in `Tools/ci/fuzz-plan.sh`), to show on the runner that a finding reaches neither
+the log nor an artifact and comes back in a replay.
+
+*Shard weights.* `Tools/ci/test-weights.txt` is measured anew in run 53285232320, for all 274
+tests; two shards had taken 35 and 31 minutes against 18 to 22 for the others.
