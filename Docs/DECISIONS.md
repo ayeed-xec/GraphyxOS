@@ -12218,14 +12218,18 @@ framework of that name under `PrivateFrameworks/`, which AppKit links and re-exp
 that archives or looks up a class by name, or checks a class's image, so finds what it finds on
 macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
 
-*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
-re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+Who hands the classes on, from the macOS 26.5 SDK's stubs (`sdk/tbd` in
+`Tests/probes/results/20270102T053538Z-Mac16,12-25G83-disk.txt`): AppKit re-exports `UIFoundation` and
+`CollectionViewCore` whole, beside Foundation and ApplicationServices. It does not list
+`NSLayoutConstraint`, `NSLayoutAnchor` or `NSLayoutDimension`: Foundation does, among its own exports,
+and `CoreAutoLayout` is not one of the libraries Foundation re-exports. So programs bind these three
+from Foundation. `NSLayoutGuide` is AppKit's own.
 
-*Open.* A run on macOS 27.3.1 (a lead, not our target;
-`Tests/probes/results/20270101T203131Z-Mac15,6-26C91-disk.txt`, `appkit/imports:link`) shows AppKit
-handing on `UIFoundation` and `CollectionViewCore` but only loading `CoreAutoLayout`, and no program
-importing the constraint classes from AppKit. Which image hands `CoreAutoLayout` on is asked by
-`appkit/imports:handed-on`; the answer on macOS 26 decides who re-exports it here.
+*Open.* How our Foundation hands out the three, to be agreed with Foundation before either side builds
+it. Proposed: `CoreAutoLayout` defines them and links Foundation upward, as CoreFoundation does
+(ADR-327), and Foundation re-exports these symbols alone. `ld64.lld` 18 cannot do that: it takes
+`-reexported_symbols_list` with a warning only and leaves the symbols out, so that link needs Apple's
+`ld64`, and a check of Foundation's exports.
 
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.

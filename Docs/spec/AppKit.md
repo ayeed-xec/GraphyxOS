@@ -45,7 +45,8 @@ superclasses and images, never method bodies.
      `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextContentStorage`,
      `NSTextAttachment`, `NSShadow`, `NSStringDrawingContext`, `NSDataAsset`, `NSTextList`,
      `NSTextTab`, `NSTextBlock`;
-   - `CoreAutoLayout`: `NSLayoutConstraint`, `NSLayoutAnchor`;
+   - `CoreAutoLayout`: `NSLayoutConstraint`, `NSLayoutAnchor`, `NSLayoutDimension`, which
+     programs bind from Foundation and not from AppKit (ADR-1005);
    - `CollectionViewCore`: `NSDiffableDataSourceSnapshot`;
    - AppKit itself: `NSColor`, `NSImage`, `NSCursor`, `NSPasteboard`, `NSWorkspace`,
      `NSRunningApplication`, `NSOpenPanel`, `NSSavePanel`, `NSPrintInfo`, `NSSpellChecker`,

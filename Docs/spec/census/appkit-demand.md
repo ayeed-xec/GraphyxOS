@@ -113,8 +113,8 @@ What the lead says against the judged rank below:
   have 41 each.
 - No program imports `NSLayoutConstraint` or `NSLayoutAnchor` from AppKit, and AppKit's load
   commands there hand on `UIFoundation`, `CollectionViewCore`, `ApplicationServices` and
-  `Foundation`, but only load `CoreAutoLayout`. Which image programs bind the constraint
-  classes through is asked by the probe's new `handed-on` lines.
+  `Foundation`, but only load `CoreAutoLayout`. The 26.5 SDK agrees:
+  programs bind the constraint classes from Foundation (ADR-1005).
 
 ## Rank used until R377 answers
 
