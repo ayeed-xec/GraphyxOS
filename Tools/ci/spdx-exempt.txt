@@ -140,6 +140,8 @@ Tests/images/launchd/plists/org.graphyx.rootexec.plist
 Tests/images/launchd/plists/org.graphyx.rootmissing.plist
 Tests/images/launchd/plists/org.graphyx.session.plist
 Tests/images/launchd/plists/org.graphyx.stdio.plist
+Tests/images/launchd/plists/org.graphyx.stopped-peer.plist
+Tests/images/launchd/plists/org.graphyx.stopped.plist
 Tests/images/launchd/plists/org.graphyx.stopper.plist
 Tests/images/launchd/plists/org.graphyx.stubborn.plist
 Tests/images/launchd/plists/org.graphyx.workmissing.plist
