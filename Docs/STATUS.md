@@ -1351,6 +1351,17 @@ ADR-656, ADR-657). The service is a job of launchd, which brings the windows bac
 (WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
 the server draws from surfaces too.
+The displays are Apple's IOGraphicsFamily with two drivers of ours, for the firmware's framebuffer
+and for virtio-gpu (ADR-610 to ADR-616, `Tests/boot/smoke-display.sh`). Not yet: more than one
+display of a device, a virtio-gpu behind an IOMMU (ADR-614; it waits for a kernel of ours that
+turns one on), and a driver for the graphics chip of a real PC.
+
+**Known gap: a machine that stood still** — the limits of `IONVMeFamily` (30 seconds for a request)
+and `IO82574L` (1 second for a transmit) are taken from the clock, which goes on while a virtual
+machine stands still. After a longer stop the driver may reset a device that had no time to
+answer. The NVMe driver then sends its requests again and fails one only at the fourth try; the
+network driver drops the packets that were on their way, which the protocols above it send again.
+`VirtIOGPU` counts only the time in which it could look (ADR-614).
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
 QuartzCore (Core Animation) is designed and

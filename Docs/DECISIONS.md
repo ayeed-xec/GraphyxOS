@@ -9223,6 +9223,9 @@ the display of the machines that run us now.
 - **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
   the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
 - Every command has a deadline. A device that disappears answers with ones and is let go.
+- A deadline counts the time in which the driver could look. When the whole machine stood still,
+  the clock jumps, and such a step counts for 0.2 seconds at most. The device stood still
+  too, and the display must not be lost for it.
 - One command buffer belongs to the device until its answer is there, also when the driver has
   given up on it: memory is only used again after a reset.
 - The modes are the display's preferred size, then the usual sizes that fit in it or in
