@@ -10,6 +10,9 @@
 #   FUZZ_DIR       where the program, the corpus, the logs and the crashers go; a new
 #                  directory when not set. A corpus that is there already is used.
 #
+# With FUZZ_OUT set it only builds into that folder, for Tools/ci/fuzz-run.sh: for each of
+# FUZZ_ENTRIES the program <entry>, its seeds and its flags.
+#
 # Fails when an entry has a finding, and when the compiler has no libFuzzer.
 set -euo pipefail
 
@@ -24,16 +27,28 @@ mkdir -p "$dir"
 
 flags=(-std=gnu11 -g -O1 -ffp-contract=off -fno-sanitize-recover=all
        -I "$parser/include" -I "$root/Tests/probes/coretext")
-clang "${flags[@]}" -fsanitize=fuzzer,address,undefined -o "$dir/fuzz" "$here/fuzz.c" \
-	"$parser"/src/*.c -lm
 clang "${flags[@]}" -fsanitize=address,undefined -DFUZZ_STANDALONE -o "$dir/seeds" \
 	"$here/fuzz.c" "$parser"/src/*.c -lm
+
+limits=(-max_len=65536 -timeout=10 -rss_limit_mb=2048)
+if [ -n "${FUZZ_OUT:-}" ]; then
+	for entry in $entries; do
+		mkdir "$FUZZ_OUT/$entry.seeds"
+		"$dir/seeds" seeds "$FUZZ_OUT/$entry.seeds" "$entry"
+		clang "${flags[@]}" -fsanitize=fuzzer,address,undefined -DENTRY="$entry" \
+			-o "$FUZZ_OUT/$entry" "$here/entry.c" "$here/fuzz.c" "$parser"/src/*.c -lm
+		echo "${limits[*]}" >"$FUZZ_OUT/$entry.flags"
+	done
+	exit 0
+fi
+clang "${flags[@]}" -fsanitize=fuzzer,address,undefined -o "$dir/fuzz" "$here/fuzz.c" \
+	"$parser"/src/*.c -lm
 
 fuzz_entry() {
 	mkdir -p "$dir/corpus/$1" "$dir/found/$1"
 	"$dir/seeds" seeds "$dir/corpus/$1" "$1"
-	if FONTPARSER_ENTRY="$1" "$dir/fuzz" -max_total_time="$seconds" -max_len=65536 \
-		-timeout=10 -rss_limit_mb=2048 -print_final_stats=1 \
+	if FONTPARSER_ENTRY="$1" "$dir/fuzz" -max_total_time="$seconds" $limits \
+		-print_final_stats=1 \
 		-artifact_prefix="$dir/found/$1/" "$dir/corpus/$1" >"$dir/$1.log" 2>&1; then
 		echo "$1: no finding, $(grep number_of_executed_units "$dir/$1.log" | tr -dc 0-9) inputs"
 	else
@@ -43,6 +58,7 @@ fuzz_entry() {
 	fi
 }
 export -f fuzz_entry
-export dir seconds
+limits="${limits[*]}"
+export dir seconds limits
 
 printf '%s\n' $entries | xargs -P "$jobs" -I{} bash -euc 'fuzz_entry {}'
