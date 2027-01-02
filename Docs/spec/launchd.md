@@ -1454,6 +1454,17 @@ Rules in the `exit` cell, in order:
    ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
    until the reap its pid is still the number of its group, and afterwards the kernel may
    give that number to another.
+   A job that a signal stopped has not ended, and nothing of this happens to it. The kernel
+   is built without `__DARWIN_UNIX03`, where `WSTOPPED` is 0177 (`bsd/sys/wait.h`), so its
+   `waitid` tells of a stopped child whatever options it was given, and with `WNOWAIT` of
+   the same one each time, with the ended ones behind it. launchd takes a child for ended
+   only when `si_code` is `CLD_EXITED`, `CLD_KILLED` or `CLD_DUMPED`. When `waitid(P_ALL)`
+   names another, it asks for each of its children alone (`proc_listpids` with
+   `PROC_PPID_ONLY`, then `waitid(P_PID)`), with one list for a run of ended children. A
+   list that is kept is dropped when `waitid(P_ALL)` answers by itself, and at its end a new
+   one is gone through before the answer is none. It
+   never calls `waitpid(-1)`, which would reap a leader before its group is ended.
+   Whether macOS tells the same is probe R112.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a
