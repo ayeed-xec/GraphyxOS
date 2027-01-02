@@ -18,6 +18,7 @@ struct stored {
     uint64_t id;
     uint32_t owner;
     uint32_t hash;
+    uint32_t flags;
     uint32_t text; /* where its path begins; ends with 0 */
     uint32_t length;
 };
@@ -228,7 +229,7 @@ static uint32_t hash_path(const char *path, size_t length)
 
 /* False when there is no room or no memory. */
 static bool store_event(struct streams *all, struct stream *stream, const char *path, size_t length,
-                        uint32_t owner, uint64_t id)
+                        uint32_t owner, uint32_t flags, uint64_t id)
 {
     const uint32_t hash = hash_path(path, length);
     struct store *store = stream->store;
@@ -250,6 +251,7 @@ static bool store_event(struct streams *all, struct stream *stream, const char *
         if (event->hash == hash && event->length == length &&
             memcmp(store->text + event->text, path, length) == 0) {
             event->id = id;
+            event->flags |= flags;
             event->owner = event->owner == owner ? owner : NO_OWNER;
             return true;
         }
@@ -258,8 +260,12 @@ static bool store_event(struct streams *all, struct stream *stream, const char *
         return false;
     }
     event = &store->events[store->count++];
-    *event = (struct stored){
-        .id = id, .owner = owner, .hash = hash, .text = store->used, .length = (uint32_t)length};
+    *event = (struct stored){.id = id,
+                             .owner = owner,
+                             .hash = hash,
+                             .flags = flags,
+                             .text = store->used,
+                             .length = (uint32_t)length};
     memcpy(store->text + store->used, path, length);
     store->text[store->used + length] = 0;
     store->used += (uint32_t)length + 1;
@@ -272,6 +278,7 @@ struct finding {
     const struct device_file *file;
     size_t parent; /* length of the path of its directory */
     int32_t pid;
+    uint32_t flags;
     uint64_t id;
     uint64_t now;
 };
@@ -303,7 +310,7 @@ static void found(void *context, struct route *route)
         }
     }
     if (!store_event(f->all, stream, f->file->path, length,
-                     f->file->known ? f->file->uid : NO_OWNER, f->id)) {
+                     f->file->known ? f->file->uid : NO_OWNER, f->flags, f->id)) {
         need_scan(f->all, stream, EVENT_USER_DROPPED, f->now);
         return;
     }
@@ -314,7 +321,17 @@ void streams_event(struct streams *all, const struct device_event *event, uint64
 {
     for (unsigned i = 0; i < event->files; i++) {
         const struct device_file *const file = &event->file[i];
-        struct finding f = {all, file, file->length, event->pid, ids_take(all->ids), now};
+        struct finding f = {.all = all,
+                            .file = file,
+                            .parent = file->length,
+                            .pid = event->pid,
+                            .id = ids_take(all->ids),
+                            .now = now};
+
+        /* The change is somewhere below the directory, and that is all that is known. */
+        if ((event->flags & DEVICE_DROPPED_BELOW) != 0 || (file->mode & DEVICE_TRUNCATED) != 0) {
+            f.flags = EVENT_MUST_SCAN;
+        }
 
         while (f.parent > 1 && file->path[f.parent - 1] != '/') {
             f.parent--;
@@ -391,7 +408,7 @@ static bool put_store(const struct streams *all, const struct stream *stream, st
     qsort(store->events, store->count, sizeof(store->events[0]), by_id);
     for (done = 0; done < store->count; done++) {
         const struct stored *const from = &store->events[done];
-        struct wire_event event = {.id = from->id};
+        struct wire_event event = {.id = from->id, .flags = from->flags};
         char *const path = store->text + from->text;
         size_t length = from->length;
         enum sight sight;

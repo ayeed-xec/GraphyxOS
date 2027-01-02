@@ -615,13 +615,13 @@ build_userland() {
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
-# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
-# window server as launchd's job
-# (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
+# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one with the
+# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh) and one with the
+# clients of fseventsd (Tests/boot/smoke-fsevents.sh, ADR-1111). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input nvram; do
+    for name in display iosurface windowserver windowserver-service input nvram fsevents; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

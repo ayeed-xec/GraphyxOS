@@ -16,6 +16,13 @@
 /* MAXPATHLEN, with the 0 at the end. */
 #define DEVICE_PATH_MAX 1024
 
+/* From <sys/fsevents.h>, which the host does not have. */
+enum {
+    DEVICE_DROPPED = 999,       /* type: FSE_EVENTS_DROPPED */
+    DEVICE_DROPPED_BELOW = 0x2, /* flag: FSE_CONTAINS_DROPPED_EVENTS */
+};
+#define DEVICE_TRUNCATED 0x10000000U /* in mode: FSE_TRUNCATED_PATH */
+
 /* The kernel gives no information of a place that a rename takes for the first time. */
 struct device_file {
     const char *path; /* in the buffer that was parsed; ends with 0 and begins with / */

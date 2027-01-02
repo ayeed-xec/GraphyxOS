@@ -206,6 +206,7 @@ graphyx/
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
+│   ├── fseventsd/                ours: gives each program the file events of its directories
 │   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there
 │   └── WindowServer/             our own, with SkyLight's server half
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec

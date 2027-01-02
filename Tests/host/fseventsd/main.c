@@ -11,6 +11,7 @@
 #include "device.h"
 #include "ids.h"
 #include "routes.h"
+#include "saved.h"
 #include "streams.h"
 #include "wire.h"
 
@@ -473,6 +474,20 @@ static void measure_routes(void)
         route_remove(&table, &routes[--made]);
     }
     CHECK_INT(alive, 0);
+}
+
+static void test_saved(void)
+{
+    unsigned char bytes[SAVED_BYTES];
+
+    saved_make(bytes, 1234567890123);
+    CHECK_INT(saved_parse(bytes, sizeof(bytes)), 1234567890123);
+    CHECK_INT(saved_parse(bytes, sizeof(bytes) - 1), 0);
+    for (size_t i = 0; i < sizeof(bytes); i++) {
+        bytes[i] ^= 0x10;
+        CHECK_INT(saved_parse(bytes, sizeof(bytes)), 0);
+        bytes[i] ^= 0x10;
+    }
 }
 
 /* ---- messages ---- */
@@ -961,10 +976,26 @@ static void test_overflow(void)
     for (int i = 0; i < 2; i++) {
         streams_run(&D.all, D.now);
         answer(&a);
+        answer(&b);
     }
     CHECK_INT(a.events, 1000);
     CHECK_INT(a.flags, EVENT_MUST_SCAN | EVENT_USER_DROPPED);
     CHECK(!a.disorder);
+
+    /* Events that the kernel lost below one directory are that directory's. */
+    b.events = 0;
+    streams_event(&D.all,
+                  &(struct device_event){.flags = DEVICE_DROPPED_BELOW,
+                                         .files = 1,
+                                         .file[0] = {.path = "/w/deep/dir", .length = 11}},
+                  D.now);
+    change("/w/deep/f", 1, 501);
+    streams_run(&D.all, D.now);
+    CHECK_INT(b.events, 1);
+    CHECK_INT(b.flags, EVENT_MUST_SCAN);
+    CHECK(strcmp(b.path, "/w/deep") == 0);
+    answer(&b);
+    answer(&a);
 
     /* A port that takes nothing is tried later, and a flush is not forgotten. */
     a.full = true;
@@ -1122,6 +1153,7 @@ int main(int argc, char **argv)
     test_routes();
     model_routes();
     measure_routes();
+    test_saved();
     test_requests();
     test_batches();
     test_streams();

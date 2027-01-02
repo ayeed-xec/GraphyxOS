@@ -190,6 +190,7 @@ dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
 dir   Services
 comp  Services/configd
+comp  Services/fseventsd
 comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify

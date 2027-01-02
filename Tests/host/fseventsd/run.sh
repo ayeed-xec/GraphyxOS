@@ -20,7 +20,7 @@ launchd="$root/Services/launchd/src"
 flags=(-std=gnu11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wshadow -I"$src" -I"$launchd")
 sanitizers=(-O1 -g "-fsanitize=address,undefined" -fno-sanitize-recover=undefined
 	-fno-omit-frame-pointer)
-files=("$src/device.c" "$src/ids.c" "$src/routes.c" "$src/wire.c" "$src/streams.c"
+files=("$src/device.c" "$src/ids.c" "$src/saved_form.c" "$src/routes.c" "$src/wire.c" "$src/streams.c"
 	"$launchd/map.c" "$launchd/hash.c" "$here/main.c")
 
 "$cc" "${flags[@]}" "${sanitizers[@]}" -o "$dir/check-asan" "${files[@]}"

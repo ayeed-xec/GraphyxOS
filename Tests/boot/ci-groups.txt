@@ -28,6 +28,7 @@ devices Tests/boot/smoke-iosurface.sh
 devices Tests/boot/smoke-windowserver.sh
 devices Tests/boot/smoke-windowserver-display.sh
 devices Tests/boot/smoke-input.sh
+devices Tests/boot/smoke-fsevents.sh
 devices Tests/boot/smoke-nvram.sh x86_64
 devices BOOT_CPUS=2 Tests/boot/smoke-nvram.sh x86_64
 
@@ -40,6 +41,7 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-launchd.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-iosurface.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
+arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-fsevents.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64
 arm64-smp4 Tests/boot/smoke-xnu-arm64-cpus.sh
 arm64-smp4 Tests/boot/smoke-arm64.sh
