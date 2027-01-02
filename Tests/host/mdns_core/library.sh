@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Sourced by run.sh and fuzz.sh with $root and $dir set: the core and the client server of
-# the pinned mDNSResponder with its patch series, as forge makes them, and the flags that
-# the daemon is built with.
+# Sourced by run.sh and fuzz.sh, and by the suites that build on this one, with $root and
+# $dir set: the core and the client server of the pinned mDNSResponder with its patch
+# series, as forge makes them, and the flags that the daemon is built with.
 # shellcheck disable=SC2034,SC2154
 suite=$root/Tests/host/mdns_core
 pinned=${MDNSRESPONDER_DIR:-$root/Services/mDNSResponder}
@@ -36,6 +36,8 @@ sanitizers=(-fsanitize=address -fsanitize=undefined -fno-sanitize=object-size
 memory=(-fsanitize=memory -fno-omit-frame-pointer -fno-sanitize-recover=all)
 clang_sanitizers=("${sanitizers[@]}" "-fsanitize-ignorelist=$suite/sanitizers.txt")
 
+# The files of a suite itself; another one sets its own.
+mine=("$suite"/*.c)
 # objects <folder> <compiler and flags>: each file by itself, side by side.
 objects() {
 	local out=$1 file one failed=0
@@ -46,7 +48,7 @@ objects() {
 		"$@" "${flags[@]}" -w -c -o "$out/$(basename "$file" .c).apple.o" "$file" &
 		running+=($!)
 	done
-	for file in "$suite"/*.c; do
+	for file in "${mine[@]}"; do
 		"$@" "${flags[@]}" "${ours[@]}" -c -o "$out/$(basename "$file" .c).o" "$file" &
 		running+=($!)
 	done
@@ -60,5 +62,5 @@ objects() {
 program() {
 	local out=$1 name=$2
 	shift 2
-	"$@" -o "$out/$name" "$out/$name.o" "$out"/{world,dns,client}.o "$out"/*.apple.o
+	"$@" -o "$out/$name" "$out/$name.o" "$out"/{world,release,dns,client}.o "$out"/*.apple.o
 }

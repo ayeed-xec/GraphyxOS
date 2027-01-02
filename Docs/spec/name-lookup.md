@@ -135,7 +135,7 @@ design.
    is accepted, never from a message (ADR-1178).
 10. A client sees and ends only its own requests: a request lives with its connection, and
     ends with it (S1).
-11. Each user can hold 1,024 connections, of the 10,240 descriptors the daemon asks for. The
+11. Each user can hold 1,024 of the 4,096 connections that the daemon takes. The
     system's own accounts share a reserve that no other user can take (ADR-1179).
 12. A client that does not read its answers is cut off after the limit in the published
     source (S1, `udsserver_idle`). The daemon never waits for a client.
@@ -157,7 +157,8 @@ design.
 
 18. The machine answers for `<local host name>.local` with its addresses. The name comes
     from the dynamic store in step 5. Until then it is the first label of
-    `gethostname`, and the machine answers for no name when that is empty or `localhost`
+    `gethostname`. When that is empty or `localhost`, it is what the machine is and its
+    first hardware address, as `Mac-0A1B2C3D4E5F`, because a service needs a target (S2)
     (ADR-1186).
 
 ## The platform layer
@@ -168,8 +169,7 @@ In `Manifests/mDNSResponder/src`, in C, BSD-2-Clause. One job for each file:
 |---|---|
 | `main.c` | takes the socket from launchd, starts core and client server, runs the loop, ends |
 | `loop.c` | one kqueue: descriptors, signals, the next deadline |
-| `platform.c` | the core's small calls: memory, strings, clock, random numbers, lock, what the machine does not have |
-| `log.c` | the core's messages to `os_log` |
+| `platform.c` | the core's small calls: memory, strings, clock, random numbers, lock, log, what the machine does not have |
 | `udp.c`, `tcp.c` | sockets for questions and answers |
 | `interfaces.c` | the list of interfaces, and what changed in it |
 | `settings.c` | DNS servers and search domains from a `dns_config_t` |
@@ -184,10 +184,13 @@ converts. The parser of routing messages is outside it, in `interfaces.c`.
 
 ### Sockets
 
-- One socket for multicast for each interface and address family, bound to port 5353 with
-  the interface fixed, and hop limit 255 (RFC 6762, section 11).
+- One socket for each address family on port 5353, a member of the multicast group on every
+  interface that has one, with hop limit 255 (RFC 6762, section 11). The interface is chosen
+  for each packet (ADR-1198).
 - One socket for each unicast question, on a port the kernel picks at random, closed with
-  the question. Port, message id and server address must all match (RFC 5452).
+  the question. It is connected to the server, so the kernel drops what comes from any other
+  address, and the core compares port and message id (RFC 5452). Another server gets another
+  port.
 - TCP never blocks: connect, read and write are driven by the loop.
 - A packet carries the address and interface it was sent to; without them it is
   dropped.
@@ -197,7 +200,13 @@ converts. The parser of routing messages is outside it, in `interfaces.c`.
 A change is found through the routing socket. The new list is compared with the old one, and
 only what differs is removed from or given to the core, so a service on `en0` is not
 announced again because `en1` changed. Changes that arrive together are handled once, 100
-ms after the last and at most one second after the first.
+ms after the last and at most one second after the first. An IPv6 address that the kernel
+still checks for a duplicate is looked at again each second.
+
+An interface is known to the core by its index. The loopback interface is given to the core
+only when no other interface can multicast in the same address family; otherwise a request
+for it means "only on this machine". Interfaces between two points take part in unicast
+only.
 
 ### DNS settings
 
@@ -268,8 +277,10 @@ socket are read from root and the kernel, and parsed with the same care.
 
 | What | Limit |
 |---|---|
-| Connections of one user | 1,024 |
-| Connections in all | 10,240 descriptors, less 256 that the daemon keeps for its own sockets |
+| Descriptors of the daemon | 10,240 |
+| Connections in all | 4,096. Each can have a second descriptor, the socket for its error |
+| Connections of one user | 1,024; all users with an id above 500 together 3,072 |
+| Sockets for questions to DNS servers, UDP and TCP | 1,536; a question over the limit is tried again later |
 | One message of a client | 70,000 bytes (S1) |
 | Records in the cache | 65,536; then the core reuses the oldest it can (S1) |
 | DNS servers | 128 (S1) |
