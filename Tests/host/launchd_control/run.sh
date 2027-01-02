@@ -11,6 +11,7 @@
 # LAUNCHD_SRC names another source directory for the two files. BLOCKS_CC names the
 # compiler of `agree`: libxpc's interface is made of Blocks, which GCC has not.
 # FUZZ_SECONDS above 0 also runs fuzz.c and fuzz_plist.c with libFuzzer, each for that long.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -59,23 +60,39 @@ build() {
 	fi
 }
 
-build asan "${sanitize[@]}"
-build opt -O2
-
-if [ "${FUZZ_SECONDS:-0}" -gt 0 ]; then
-	mkdir "$dir/corpus"
+# build_fuzz: both fuzzers and what they start from.
+build_fuzz() {
+	mkdir "$dir/corpus" "$dir/corpus-plist"
 	"$blocks_cc" "${warnings[@]}" -O1 -g -fsanitize=fuzzer,address,undefined \
 		-fno-sanitize-recover=undefined -I"$src" -I"$here" -I"$launchd" -o "$dir/fuzz" \
 		"${core[@]}" "$here/fuzz.c"
 	"$dir/check-opt" --seeds "$dir/corpus"
-	(cd "$dir" && ./fuzz -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1 corpus)
-	mkdir "$dir/corpus-plist"
 	for file in "$root"/Tests/images/launchd/plists/*.plist; do
 		{ printf ' ' && cat "$file"; } >"$dir/corpus-plist/${file##*/}"
 	done
 	"$blocks_cc" "${warnings[@]}" -O1 -g -fsanitize=fuzzer,address,undefined \
 		-fno-sanitize-recover=undefined -I"$src" -o "$dir/fuzz-plist" \
 		"$tested/control_wire.c" "$src/plist.c" "$src/hash.c" "$here/fuzz_plist.c"
+}
+
+if [ -n "${FUZZ_OUT:-}" ]; then
+	"$blocks_cc" "${warnings[@]}" -O2 -I"$src" -I"$here" -I"$launchd" -o "$dir/check-opt" "${check[@]}"
+	build_fuzz
+	mv "$dir/fuzz" "$FUZZ_OUT/requests"
+	mv "$dir/corpus" "$FUZZ_OUT/requests.seeds"
+	mv "$dir/fuzz-plist" "$FUZZ_OUT/plist"
+	mv "$dir/corpus-plist" "$FUZZ_OUT/plist.seeds"
+	echo "-max_len=4096" >"$FUZZ_OUT/requests.flags"
+	echo "-max_len=4096" >"$FUZZ_OUT/plist.flags"
+	exit 0
+fi
+
+build asan "${sanitize[@]}"
+build opt -O2
+
+if [ "${FUZZ_SECONDS:-0}" -gt 0 ]; then
+	build_fuzz
+	(cd "$dir" && ./fuzz -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1 corpus)
 	(cd "$dir" && ./fuzz-plist -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1 \
 		corpus-plist)
 fi

@@ -28,3 +28,15 @@
 
 libder    libder    Libraries/libDER,Manifests/libDER,Tests/host/libDER,Kernel/xnu/EXTERNAL_HEADERS/libDER    BUILD_DIR="$FUZZ_OUT/libder.build" bash Tests/host/libDER/fuzz.sh
 security  security  Frameworks/Security,Manifests/Security,Tests/host/Security,Libraries/libDER,Manifests/libDER,Tests/host/libDER,Tests/host/libcommonCrypto,Kernel/libcc_kext,Frameworks/CoreFoundation  BUILD_DIR="$FUZZ_OUT/security.build" bash Tests/host/Security/fuzz.sh
+
+launchd_control  requests,plist  Services/launchd,Tests/host/launchd_control,Tests/host/launchd/fake_platform.c,Tests/images/launchd/plists  BUILD_DIR="$FUZZ_OUT/launchd_control.build" bash Tests/host/launchd_control/run.sh
+launchd_events  events  Services/launchd,Tests/host/launchd,Tests/host/launchd_control  BUILD_DIR="$FUZZ_OUT/launchd_events.build" bash Tests/host/launchd/run.sh
+iokit_serialize  serialize  Frameworks/IOKitUser,Manifests/IOKitUser/patches,Tests/host/iokit_serialize  command -v byacc >/dev/null || sudo apt-get install -y -qq byacc >/dev/null; BUILD_DIR="$FUZZ_OUT/iokit_serialize.build" bash Tests/host/iokit_serialize/run.sh
+iokit_messages  messages,queue  Frameworks/IOKitUser,Manifests/IOKitUser/patches,Tests/host/iokit_messages  BUILD_DIR="$FUZZ_OUT/iokit_messages.build" bash Tests/host/iokit_messages/run.sh
+iokit_circular  circular  Frameworks/IOKitUser/IOCircularDataQueue.c,Kernel/xnu/iokit/IOKit/IOCircularDataQueueImplementation.h,Manifests/xnu/patches/circular-queue-answers,Tests/host/iokit_circular  BUILD_DIR="$FUZZ_OUT/iokit_circular.build" bash Tests/host/iokit_circular/run.sh
+audiofile  audiofile  Libraries/libaudiofile,Libraries/libaudiocore,Tests/host/audiofile_fuzz  BUILD_DIR="$FUZZ_OUT/audiofile.build" bash Tests/host/audiofile_fuzz/run.sh
+aac  aac  Libraries/libaac,Libraries/libaudiocore,Tests/host/aac_fuzz  BUILD_DIR="$FUZZ_OUT/aac.build" bash Tests/host/aac_fuzz/run.sh
+alac  alac  Libraries/libalac,Libraries/libaudiocore,Tests/host/alac_fuzz  BUILD_DIR="$FUZZ_OUT/alac.build" bash Tests/host/alac_fuzz/run.sh
+mp3  mp3  Libraries/libmp3,Libraries/minimp3,Libraries/libaudiofile,Libraries/libaudiocore,Tests/host/mp3_fuzz  BUILD_DIR="$FUZZ_OUT/mp3.build" bash Tests/host/mp3_fuzz/run.sh
+usb_descriptors  descriptors  Kernel/Extensions/IOUSBFamily,Manifests/IOUSBFamily/patches,Tests/host/usb_descriptors  BUILD_DIR="$FUZZ_OUT/usb_descriptors.build" bash Tests/host/usb_descriptors/run.sh
+xhci  xhci1,xhci3  Kernel/Extensions/AppleUSBXHCI,Tests/host/xhci  BUILD_DIR="$FUZZ_OUT/xhci.build" bash Tests/host/xhci/run.sh

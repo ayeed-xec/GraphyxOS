@@ -5,6 +5,7 @@
 # libFuzzer over the decoder of MP3, under the address and undefined behaviour
 # sanitizers. FUZZ_SECONDS sets the time (default 10), FUZZ_CORPUS a directory that keeps what
 # was found.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -22,6 +23,12 @@ build=(clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow
 "${build[@]}" -DSEEDS -o "$dir/seed"
 "$dir/seed" "$dir/seeds"
 "${build[@]}" -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -o "$dir/fuzz"
+if [ -n "${FUZZ_OUT:-}" ]; then
+	mv "$dir/fuzz" "$FUZZ_OUT/mp3"
+	mv "$dir/seeds" "$FUZZ_OUT/mp3.seeds"
+	echo "-max_len=4096 -timeout=10" >"$FUZZ_OUT/mp3.flags"
+	exit 0
+fi
 "$dir/fuzz" -max_total_time="${FUZZ_SECONDS:-10}" -max_len=4096 -timeout=10 \
 	-print_final_stats=1 -artifact_prefix="$dir/" "$corpus" "$dir/seeds" >"$dir/log.txt" 2>&1 || {
 	grep -v REDUCE "$dir/log.txt" | tail -n 40

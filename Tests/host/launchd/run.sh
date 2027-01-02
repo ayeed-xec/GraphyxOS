@@ -10,6 +10,7 @@
 #
 # FUZZ_SECONDS above 0 also runs events_fuzz.c with libFuzzer, for that long. FUZZ_CC names
 # the compiler for it: GCC has no libFuzzer.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -36,6 +37,20 @@ tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/process_check.c" "$here/manage_check.c" "$here/model_check.c"
 	"$here/whole_check.c" "$here/activity_check.c" "$here/control_plain_check.c"
 	"$here/events_check.c" "$here/../launchd_control/message.c")
+
+# build_fuzz <output>
+build_fuzz() {
+	"${FUZZ_CC:-clang}" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow \
+		-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
+		-I"$src" -I"$here" -I"$here/../launchd_control" -o "$1" "${core[@]}" \
+		"$here/fake_platform.c" "$here/events_check.c" "$here/../launchd_control/message.c" \
+		"$here/events_fuzz.c"
+}
+if [ -n "${FUZZ_OUT:-}" ]; then
+	build_fuzz "$FUZZ_OUT/events"
+	echo "-max_len=4096" >"$FUZZ_OUT/events.flags"
+	exit 0
+fi
 
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \
@@ -92,11 +107,7 @@ echo "launchd: optimised build passed"
 
 if [ "${FUZZ_SECONDS:-0}" -gt 0 ]; then
 	mkdir "$dir/corpus-events"
-	"${FUZZ_CC:-clang}" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow \
-		-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-		-I"$src" -I"$here" -I"$here/../launchd_control" -o "$dir/fuzz-events" "${core[@]}" \
-		"$here/fake_platform.c" "$here/events_check.c" "$here/../launchd_control/message.c" \
-		"$here/events_fuzz.c"
+	build_fuzz "$dir/fuzz-events"
 	(cd "$dir" && ./fuzz-events -max_total_time="$FUZZ_SECONDS" -max_len=4096 \
 		-print_final_stats=1 corpus-events)
 fi

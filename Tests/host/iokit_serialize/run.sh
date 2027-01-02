@@ -6,6 +6,7 @@
 # patch series (ADR-1275): clang with the address and undefined sanitizers, and a
 # fuzzer. FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzer run longer, on more cores
 # and from a corpus that is kept.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -77,6 +78,16 @@ fuzz() {
         return 1
     }
 }
+
+if [ -n "${FUZZ_OUT:-}" ]; then
+    mkdir "$FUZZ_OUT/serialize.seeds"
+    build "$out/seed" "$here/check.c"
+    "$out/seed" "$FUZZ_OUT/serialize.seeds" >"$out/seed.log" 2>&1
+    build "$out/fuzz" "$here/fuzz.c" -fsanitize=fuzzer
+    mv "$out/fuzz" "$FUZZ_OUT/serialize"
+    echo "-max_len=2048 -timeout=10 -close_fd_mask=3 -dict=$here/fuzz.dict" >"$FUZZ_OUT/serialize.flags"
+    exit 0
+fi
 
 parts=()
 part() { # <name> <command...>

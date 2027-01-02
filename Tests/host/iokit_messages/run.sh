@@ -7,6 +7,7 @@
 # IODataQueueClient.c. clang with the address and undefined sanitizers, and a fuzzer for each.
 # FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzers run longer, on more cores and from
 # corpora that are kept.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -80,6 +81,16 @@ fuzz() { # <name> <Apple's file> <our source...>
         return 1
     }
 }
+
+if [ -n "${FUZZ_OUT:-}" ]; then
+    build "$out/fuzz_messages" "$out/notifications.c" fuzzer "$here/fuzz_messages.c" "$here/deliver.c"
+    build "$out/fuzz_queue" "$out/src/IODataQueueClient.c" fuzzer "$here/fuzz_queue.c"
+    for name in messages queue; do
+        mv "$out/fuzz_$name" "$FUZZ_OUT/$name"
+        echo "-max_len=512 -timeout=10" >"$FUZZ_OUT/$name.flags"
+    done
+    exit 0
+fi
 
 parts=()
 part() { # <name> <command...>

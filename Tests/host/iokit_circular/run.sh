@@ -7,6 +7,7 @@
 # the address and undefined sanitizers, and a fuzzer. Apple has the queue on arm64 only, so the
 # file is built here as if this were one. FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzer
 # run longer, on more cores and from a corpus that is kept.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +38,12 @@ build() { # <output> <flag> <our source>
         "$root/Frameworks/IOKitUser/IOCircularDataQueue.c"
     clang "${san[@]}" "$2" "${warn[@]}" "${inc[@]}" -o "$1" "$3" "$here/memory.c" "$1.o" -latomic
 }
+if [ -n "${FUZZ_OUT:-}" ]; then
+    build "$out/fuzz" -fsanitize=fuzzer "$here/fuzz.c"
+    mv "$out/fuzz" "$FUZZ_OUT/circular"
+    echo "-max_len=512 -timeout=10" >"$FUZZ_OUT/circular.flags"
+    exit 0
+fi
 build "$out/check" -fno-omit-frame-pointer "$here/check.c"
 "$out/check"
 if printf 'int LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n);\nint LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n){return n == 0 ? 0 : (int)*d;}\n' | clang -x c -fsanitize=fuzzer -o "$out/fuzz-probe" - >/dev/null 2>&1; then
