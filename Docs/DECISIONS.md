@@ -6047,6 +6047,20 @@ vnode that is marked for reclaim.
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
 
+### ADR-277 — the x86 pmap takes spare entries from the mark on
+
+**Accepted (2027-01-02).**
+
+*Decision.* On x86_64 the pmap has an entry for each further mapping of a page (zone `pv_list`), a
+free list of them, and a reserve for the kernel's own mappings. `PV_HASHED_ALLOC` takes an entry
+from the free list when the reserve is at its low water mark or above it. The thread that fills the
+reserve, and `PV_HASHED_KERN_ALLOC`, which wakes it, count a reserve at its mark as full; the three
+now agree. The change is `Manifests/xnu/patches/x86-spare-mapping-entries`, and
+`Tests/images/userland/memory.c` tests it. arm64 has a pmap of its own, without this rule.
+
+*Alternatives considered.* Filling the reserve to above the mark moves the meaning of the mark in
+three places instead of one.
+
 ### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
 
 **Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
