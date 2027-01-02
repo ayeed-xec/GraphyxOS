@@ -38,9 +38,23 @@ clang "${warn[@]}" "${san[@]}" -DFUZZ_STANDALONE "${inc[@]}" -o "$out/fuzz" "$he
 	"$parser"/src/*.c -lm
 "$out/fuzz" run 5
 
-clang "${warn[@]}" -fsanitize=thread -pthread "${inc[@]}" -o "$out/check-threads" \
-	"$here/check.c" "$parser"/src/*.c -lm
-"$out/check-threads" threads
+# The clang of some images comes without the thread sanitizer's runtime.
+threads=1
+if ! printf 'int main(void) { return 0; }\n' |
+	clang -x c -fsanitize=thread -o "$out/tsan-probe" - >/dev/null 2>&1; then
+	if [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
+		echo "fontparser: clang must link a ThreadSanitizer runtime here" >&2
+		exit 1
+	fi
+	echo "fontparser: PARTIAL SKIP tsan: clang links no ThreadSanitizer runtime here"
+	threads=0
+fi
+
+if [ "$threads" -eq 1 ]; then
+	clang "${warn[@]}" -fsanitize=thread -pthread "${inc[@]}" -o "$out/check-threads" \
+		"$here/check.c" "$parser"/src/*.c -lm
+	"$out/check-threads" threads
+fi
 
 "$out/check-clang"
 if [ "$have_gcc14" -eq 1 ]; then
