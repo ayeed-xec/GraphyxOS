@@ -59,13 +59,17 @@ superclasses and images, never method bodies.
    the window's contents are a tree of layers (D1, "layer-backed"); O1 claim 34 saw the
    implicit transaction commit in a run-loop observer of order 2,000,000.
 
-## Measured on macOS 26.3
+## Measured on macOS 26
 
-All numbers here are from `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, arm64; the x86_64 run under
-translation gave the same lines for metrics, colours and frames. The Mac ran 26.3 (25D125)
-and the target is 26.5: every number is checked again when a 26.5 run exists, and control
-metrics and colours are what a point release is most likely to change. The theme's tables
-(ADR-1001) are made from the file's lines, not from this summary.
+Two runs stand behind this section: macOS 26.3 and macOS 26.6.2
+(`Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`, both architectures with the same lines for
+metrics, colours and menus). The target, 26.5, lies between them. Where they agree the number is taken.
+Where they differ the tables use 26.6.2 and the difference is named. Window frames (O5) were
+measured on 26.3 only.
+
+The first run is `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`. The theme's
+tables (ADR-1001) are made from the files' lines, not from this summary. Between the runs the
+colours are the same; of the metrics only the sliders and the combo box changed.
 
 ### Controls (O3)
 
@@ -73,12 +77,19 @@ Intrinsic size (-1 is "no intrinsic size on that axis"), and first baseline from
 last baseline from the bottom, for the title "Button" in the system font of the size.
 Alignment rectangle insets are 0 on all sides but where noted.
 
-A lead on where these widths come from (worked through for the push button and the checkbox
-only, by the CoreText session): the title's own width is the same on 26.3 and 27.3.1
-(29.2104, 34.8638 and 40.2886 points for the three font sizes); 26.3 rounds it up to a whole
-point before the margins are added, 27.3.1 to a half point. If the `width` lines of a macOS
-26 run agree, the button's width is that rule and the table below keeps only the margins.
-Not measured yet.
+**Widths follow a rule** (26.6.2, `width`; every line with a title, 160 values on both
+architectures): the title's own width, rounded up to a whole point, and a margin. A label rounds up to a
+half point and adds nothing. So the theme holds margins, and CoreText gives the width.
+
+| Margin | mini | small | regular | large |
+|---|---|---|---|---|
+| push button | 16 | 20 | 24 | 28 |
+| checkbox | 16 | 18 | 22 | 24 |
+| pop-up button | 32 | 40 | 48 | 56 |
+| one segment | 14 | 18 | 20 | 24 |
+
+An empty title does not follow it: push button 26, 30, 34, 38; checkbox 12, 14, 16, 18; pop-up button 35,
+44, 52, 60; segment 16, 20, 24, 28.
 
 | Control | mini | small | regular | large |
 |---|---|---|---|---|
@@ -89,7 +100,9 @@ Not measured yet.
 | search field | -1x16, 11/4 | -1x20, 14/6 | -1x24, 17/7 | -1x28, 19/5 |
 | pop-up button | 62x16, 11.5/4.5 | 75x20, 13.5/6 | 89x24, 16.5/7 | 97x28, 19/9 |
 | segmented, 3 segments | 134x16, 12/4 | 161x20, 14/6 | 185x24, 17/7 | 197x28, 19/9 |
-| horizontal slider | -1x16 | -1x16 | -1x16 | -1x16 |
+| horizontal slider | -1x12 | -1x14 | -1x16 | -1x20 |
+| vertical slider | 12x-1 | 14x-1 | 16x-1 | 20x-1 |
+| combo box | -1x16, 10/2 | -1x20, 11/3 | -1x24, 13/3 | -1x28, 13/3 |
 | stepper | 13x20 | 17x22 | 20x26 | 23x30 |
 | switch | 54x24 | 54x24 | 54x24 | 54x24 |
 | progress bar | -1x12 | -1x12 | -1x20 | -1x20 |
@@ -104,8 +117,31 @@ Not measured yet.
   10 (`font`, `text-style`, `font-size`).
 - Scroller width: 17 for regular and large in both styles; 13 for small and mini in the
   legacy style, 15 in the overlay style (`scroller`).
-- Not measured: how a width grows with the title (one title was used), controls in a
+- On 26.3 every horizontal slider was 16 high and every vertical one 30 wide, and the combo
+  box had the same sizes with other baselines (10/4, 12/6, 14/7, 17.5/9).
+- **Drawn shapes** (26.6.2, `appkit/render`, aqua): a text field's corner radius is 5.6, a switch
+  54x24 holds a knob 32x20 with radius 10 that is 2 from the edge, a slider's knob is 20x16 with
+  radius 8, a progress bar is 8 high with radius 3.75. A push button, a segment and a box have no
+  opaque edge outside a window, so the probe gives no edge or radius for them: not measured.
+- **Accent colours** by setting number: 4 blue (0, 0.478, 1), 0 red (0.878, 0.220, 0.243), 1 orange
+  (0.969, 0.510, 0.106), 2 yellow (1, 0.780, 0.149), 3 green (0.384, 0.729, 0.275), 5 purple (0.584, 0.239,
+  0.588), 6 pink (0.969, 0.310, 0.620). Graphite (-1) is not
+  measured: the probe gave the value as an argument, and one that begins with a dash was probably
+  read as a name, so its process had the default blue.
+- Not measured: controls in a
   window, pressed and focused states, table and outline rows, tab views, boxes, toolbars.
+
+### Menus (26.6.2, `appkit/menus`)
+
+- An item is 24 high, a separator 11, a section header 24; the menu adds 5 above and 5 below.
+  An item with an image of 32 points is 38 high.
+- A menu is as wide as its widest title, rounded up, and 32. A key equivalent "n" with command adds
+  46, with shift 60, with all modifiers 87; a submenu 31; a state mark 8; each
+  indentation level 12; an image of 16 points 22, of 32 points 38.
+- The menu font is 13 points. `menuBarHeight` is 0 for any menu but the main menu; for the main menu
+  it was 39 on a screen whose safe area is 38 at the top, and the screen's visible frame leaves the
+  same 39 (33 and 32 on the other Mac). So the bar there is the safe area and one point. A screen
+  without a camera housing is not measured.
 
 ### Window frames and screens (O5)
 
@@ -224,14 +260,15 @@ Rules that hold for every part:
 - **Modal sessions, sheets and tracking loops** are inner loops on the same queue in
   `NSModalPanelRunLoopMode` and `NSEventTrackingRunLoopMode`. Their event order is
   `pending-probe` (no probe written yet).
-- **Exceptions from program code** (ADR-1006). No exception crosses a `CFRunLoop` callback
-  of AppKit: CoreFoundation does not call an observer again whose callback did not return.
-  Every callback of AppKit that runs program code (the connection's source and timer, the
-  commit observer with layout and display, timers for periodic events and tracking) has one
-  guard at its top, and `-run` has one around each event. The guard gives the exception to
-  `-reportException:` and the loop goes on. What a Mac does in each case (whether it reports,
-  goes on, or ends the program; `NSApplicationCrashOnExceptions`) is `pending-probe` R378,
-  and the guard follows the result.
+- **Exceptions from program code** (ADR-1006; measured on 26.6.2, `appkit/exceptions`). One raised in
+  `sendEvent:`, a timer, a delayed perform or a run loop observer comes out of the loop's turn: `-run`
+  catches it, calls `-reportException:` and goes on. The timer or observer that raised
+  is not called again, a repeating timer neither. `sendAction:to:from:` lets an exception through to its
+  caller. One raised in a view's `layout`, or in a block on the main queue, ends the program.
+  `NSApplicationCrashOnExceptions` given as an argument changed nothing. AppKit's own callbacks
+  (the connection's source and timer, the commit observer) must not die with a program's
+  exception, so each has a guard at its top: it reports what came from an event and ends the
+  program for what came from layout or display.
 - **Termination**: `terminate:` asks the delegate and documents, posts
   `NSApplicationWillTerminateNotification`, and calls `exit`.
 
@@ -577,20 +614,20 @@ runtime's phase asks (`Docs/SWIFTUI-FEASIBILITY.md`).
 
 Accepted as the plan by the coordinating session on 2027-01-02: where this table and the one
 above differ, this one holds. It keeps the owner's decisions (TextKit 1 first, the menu bar a
-program of its own). It comes from the counts of `Docs/spec/census/appkit-demand.md`, which are a
-lead from macOS 27.3.1 (78 programs), and is checked again when the probe has run on macOS 26.
+program of its own). It comes from the counts of `Docs/spec/census/appkit-demand.md`, measured on
+macOS 26.6.2 (74 programs).
 
 What moves, and why it can:
 
-| Step | Contains | Moved from | Needs | Count (of 78) |
+| Step | Contains | Moved from | Needs | Count (of 74) |
 |---|---|---|---|---|
-| A1 | as above, and `NSApplicationMain` for a program without a main nib, `NSBeep` as a call that is there (sound comes with the audio work) | A6 | as A1 | `NSApplicationMain` 41, `NSBeep` 30 |
+| A1 | as above, and `NSApplicationMain` for a program without a main nib, `NSBeep` as a call that is there (sound comes with the audio work) | A6 | as A1 | `NSApplicationMain` 44, `NSBeep` 34 |
 | A2, A3, A4 | unchanged | | | |
-| A4b alerts | `NSPanel`, modal sessions, sheets, `NSAlert` with its standard layout, `NSHelpManager`'s entry points | A10 | A4 only: an alert is buttons, labels and an image in a panel | `NSAlert` 49, `NSPanel` 30 |
-| A3w workspace | `NSWorkspace`: open a URL or file, open an application with `NSWorkspaceOpenConfiguration`, the running applications and `NSRunningApplication` of others, its notification centre, icons for files, file kinds; `NSApplication`'s check-in | A10 and S2 | A2 for icons; CoreServices' phases C5 to C7 (types, open, running list); the server's word on who is in front. Starts when those are on `main`, and waits for no AppKit phase after A3 | `NSWorkspace` 55, `NSRunningApplication` 24 |
+| A4b alerts | `NSPanel`, modal sessions, sheets, `NSAlert` with its standard layout, `NSHelpManager`'s entry points | A10 | A4 only: an alert is buttons, labels and an image in a panel | `NSAlert` 52, `NSPanel` 32 |
+| A3w workspace | `NSWorkspace`: open a URL or file, open an application with `NSWorkspaceOpenConfiguration`, the running applications and `NSRunningApplication` of others, its notification centre, icons for files, file kinds; `NSApplication`'s check-in | A10 and S2 | A2 for icons; CoreServices' phases C5 to C7 (types, open, running list); the server's word on who is in front. Starts when those are on `main`, and waits for no AppKit phase after A3 | `NSWorkspace` 56, `NSRunningApplication` 23 |
 | A5, S1, A6, A7, A8, A9 | unchanged | | | |
-| A10a open and save | `NSOpenPanel`, `NSSavePanel` and the service that runs them | A10 | A7 to A9 (the file list is an outline view with a text field and scrolling); F 4, F 11 | 38, 34 |
-| A10b documents and the other panels | `NSDocument`, `NSDocumentController`, `NSColorPanel`, `NSFontPanel`, printing panels' entry points | A10 | A10a; F 7 | `NSDocument` 14, `NSColorPanel` 11 |
+| A10a open and save | `NSOpenPanel`, `NSSavePanel` and the service that runs them | A10 | A7 to A9 (the file list is an outline view with a text field and scrolling); F 4, F 11 | 38, 36 |
+| A10b documents and the other panels | `NSDocument`, `NSDocumentController`, `NSColorPanel`, `NSFontPanel`, printing panels' entry points | A10 | A10a; F 7 | `NSDocument` 15, `NSColorPanel` 11 |
 | A11 to A13, S2, S3 | unchanged; S2 now needs A3w, not A10 | | | |
 
 The open and save panels cannot come before A9 without a second, smaller file list that
@@ -644,9 +681,10 @@ tables, the constraint solver) before their phases open.
 - **Image tests**, `Tests/images/appkit/`: Objective-C programs run in GRAPHYX by
   `Tests/boot/smoke-appkit.sh`; they print `appkit: <n> checks, 0 failed`, and the display
   variant compares the screen as `smoke-windowserver-display.sh` does.
-- The image test of phase A1 raises an exception from an event handler, from a timer and
-  from a view's layout, and checks after each that the loop still takes events, that the
-  commit observer still runs, and that `-reportException:` saw it.
+- The image test of phase A1 raises an exception from an event handler and from a
+  timer, and checks after each that the loop still takes events, that the commit observer still
+  runs, and that `-reportException:` saw it; and one from a view's layout in a child process
+  (from phase A3), which must end as on a Mac.
 - **Conformance**, `Tests/conformance/AppKit/`: the same test source built on a Mac and on
   GRAPHYX, with the Mac's output recorded as the expected lines.
 - **Probes**, `Tests/probes/appkit/`: record what macOS does, as numbers.

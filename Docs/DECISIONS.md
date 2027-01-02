@@ -12241,14 +12241,22 @@ been tried.
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
 
-### ADR-1006 — No exception crosses a run loop callback
+### ADR-1006 — A program's exception does not stop AppKit's own callbacks
 
-**Accepted.** Each run loop callback of AppKit that can reach program code catches Objective-C
-exceptions at its top and hands them to `-[NSApplication reportException:]`; `-run` does the same
-around one event. CoreFoundation keeps an observer marked as firing when its callback does not
-return, and never calls it again, so one exception from a program's layout code would otherwise
-stop every later commit. The guard is one function in one file, used by all callbacks. Where a Mac
-ends the program instead of going on is taken from probe R378 when it has run.
+**Accepted (changed on 2027-01-02, after the measurement).** macOS 26.6.2 does three things
+(`Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`, `appkit/exceptions`). An exception from an
+event, a timer, a delayed perform or an observer reaches `-run`, which calls `reportException:` and
+goes on; the timer or observer that raised is not called again. One from a view's `layout` or from a
+block on the main queue ends the program. `sendAction:to:from:` lets it through. We do the same.
+
+CoreFoundation keeps an observer marked as firing when its callback does not return. For a program's
+observer that is what macOS shows; for AppKit's own it would stop every later commit. So each run
+loop callback of AppKit that can reach program code has one guard, a function in one file: an
+exception from event handling is reported and the callback returns; one from layout or display ends the
+program.
+
+*Open.* The layout case ended by a trap and without a report line. That the exception is the cause is
+likely and not proved: the probe now has the same case without the exception beside it.
 
 *Alternatives.* Replacing the observer after an exception, as QuartzCore does for its own: right
 for a library that must let the exception go on to its caller; AppKit is the caller that macOS
