@@ -344,6 +344,9 @@ IOReturn AppleUSBXHCI::UIMFinalize(void)
 
 void AppleUSBXHCI::releaseAll(void)
 {
+    /* Also of a controller that was never started here, and that the firmware left running. */
+    if (_map)
+        reachMemory(this, false);
     if (_workLoop) {
         if (_interrupt)
             _workLoop->removeEventSource(_interrupt);
@@ -555,7 +558,7 @@ IOReturn AppleUSBXHCI::frameGated(UInt64 *now)
 /* Programs ask for it from outside of the gate. */
 UInt64 AppleUSBXHCI::GetFrameNumber(void)
 {
-    UInt64 now = 0;
+    UInt64 now = _frame;
 
     _commandGate->runAction(
         OSMemberFunctionCast(IOCommandGate::Action, this, &AppleUSBXHCI::frameGated), &now);

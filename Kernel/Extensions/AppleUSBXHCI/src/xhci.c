@@ -1165,7 +1165,7 @@ bool xhci_init(struct xhci_controller *c, const struct xhci_host *host, uint32_t
         p->major = (uint8_t)(rd(c, at) >> 24);
         p->first = (uint8_t)ports;
         p->count = (uint8_t)(ports >> 8);
-        if (p->first != 0 && (uint32_t)p->first + p->count - 1 <= c->max_ports) {
+        if (p->first != 0 && p->count != 0 && (uint32_t)p->first + p->count - 1 <= c->max_ports) {
             c->protocols++;
         }
     }
@@ -1185,6 +1185,11 @@ bool xhci_start(struct xhci_controller *c)
     if (legacy != 0) {
         wr(c, legacy, rd(c, legacy) | 1u << 24);
         settle(c, legacy, 1u << 16, 0, 1000);
+        /* Nor does the controller call it any more: the enables go, and 1 clears what it was to be
+         * called for (7.1.2). */
+        if (legacy <= c->mmio_size - 8) {
+            wr(c, legacy + 4, (rd(c, legacy + 4) & ~0xe011u) | 7u << 29);
+        }
     }
     /* Before it is ready no register of this block may be written (5.4.2). */
     if (!settle(c, c->op + XHCI_USBSTS, XHCI_STS_CNR, 0, 1000)) {

@@ -77,13 +77,10 @@ IOReturn USBStop::setProperties(OSObject *properties)
     else if (what && what->isEqualTo("start") && _controller) {
         // The PCI family resets a device that a driver has left when it is matched again. This one
         // has no such reset, which ends the first try and not the next.
-        for (int i = 0; i < 20 && !_controller->getChildEntry(gIOServicePlane); i++) {
+        for (int i = 0; i < 2 && !_controller->getChildEntry(gIOServicePlane); i++)
             _controller->registerService(kIOServiceSynchronous);
-            if (!_controller->getChildEntry(gIOServicePlane))
-                IOSleep(100);
-        }
+        result = _controller->getChildEntry(gIOServicePlane) ? kIOReturnSuccess : kIOReturnNoDevice;
         OSSafeReleaseNULL(_controller);
-        result = kIOReturnSuccess;
     }
     IOLockUnlock(_lock);
     return result;

@@ -425,7 +425,12 @@ fn prune_failures(tree_root: &Path, v: &Vendor) -> Vec<String> {
 
 /// Whether `name`, as it stands, is that of a folder right under `tree`.
 pub fn is_folder_at_the_top(tree: &Path, name: &str) -> bool {
-    !matches!(name, "" | "." | "..") && !name.contains('/') && tree.join(name).is_dir()
+    // The entry itself is compared: a file system may take names that differ in case for one.
+    std::fs::read_dir(tree).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name() == name && entry.path().is_dir())
+    })
 }
 
 /// A name in `unused` is a folder right under the entry's `path`; one that is

@@ -140,7 +140,8 @@ static struct model {
     uint32_t news;     /* events posted since the driver said how far it read */
     /* How it lies. */
     bool gone, hang, deaf, never_ready, never_halts, loop_capabilities, no_page, wild_links;
-    bool no_protocols;
+    bool no_protocols, no_ports;
+    uint32_t firmware;   /* what it is to be called for */
     uint32_t goes_after; /* so many reads, when it is not 0 */
     bool refuse_address, may_disable, late, never_lets_go;
     bool slow, owed;     /* it answers a command only once time has passed */
@@ -514,7 +515,8 @@ static void run_endpoint(uint32_t slot, uint32_t index)
     }
 }
 
-static bool open_at_reset; /* whether it could reach memory when it was last reset */
+static bool firmware_called; /* whether the controller may still call the firmware */
+static bool open_at_reset;   /* whether it could reach memory when it was last reset */
 
 static uint32_t model_read(void *context, uint32_t offset)
 {
@@ -569,11 +571,19 @@ static uint32_t model_read(void *context, uint32_t offset)
             return 0;
         }
         return 2u | 4u << 8 | 2u << 24;
+    case EXTENDED + 4:
+        return m.firmware;
     case EXTENDED + 24:
+        if (m.no_ports) {
+            return 1;
+        }
         return 1u | 4u << 8;
     case EXTENDED + 32:
         return 2u | (m.loop_capabilities ? 0xf8u : 0u) << 8 | 3u << 24;
     case EXTENDED + 40:
+        if (m.no_ports) {
+            return 5;
+        }
         return 5u | 4u << 8;
     default:
         return 0;
@@ -715,6 +725,12 @@ static void model_write(void *context, uint32_t offset, uint32_t value)
         break;
     case RUNTIME + XHCI_ERDP + 4:
         m.erdp |= (uint64_t)value << 32;
+        break;
+    case EXTENDED + 4:
+        /* What is reserved stays as it was, and the causes go when 1 is written. */
+        CHECK((value & 0x1fff1feeu) == (m.firmware & 0x1fff1feeu));
+        m.firmware = (value & 0x1fffffffu) | (m.firmware & ~value & 0xe0000000u);
+        firmware_called = (m.firmware & 0xe000e011u) != 0;
         break;
     default:
         break;
@@ -881,6 +897,9 @@ static void test_init(void)
     m.no_protocols = true; /* then it has no ports that can be used */
     CHECK(!xhci_init(&c, &host, MMIO));
     m.no_protocols = false;
+    m.no_ports = true; /* it has them, and they name none */
+    CHECK(!xhci_init(&c, &host, MMIO));
+    m.no_ports = false;
     m.loop_capabilities = true; /* a list that never ends is left */
     CHECK(xhci_init(&c, &host, MMIO));
     m.loop_capabilities = false;
@@ -910,7 +929,9 @@ static void test_start(void)
     CHECK(xhci_init(&c, &host, MMIO));
     m.not_ready = 5; /* nothing is written to it before */
     m.reach = true;  /* as the firmware may leave it */
-    CHECK(xhci_start(&c) && m.reach && !open_at_reset);
+    m.firmware = 0xe0000000u | 0xe011u | 0x100000u;
+    firmware_called = true;
+    CHECK(xhci_start(&c) && m.reach && !open_at_reset && !firmware_called);
     down();
     CHECK(!m.reach);
 

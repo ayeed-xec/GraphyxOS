@@ -233,58 +233,83 @@ static uint32_t zones(uint64_t *used, mach_zone_name_t *names)
     return info_count;
 }
 
-/* What grew with each of `times` rounds since `before`: something that is never given back. */
-static uint64_t used_before[kZones];
+/* What is never given back shows as growth. A count is taken after every few rounds, and where the
+   least of the last third is more than the most of the first third, the zone has grown. Much is
+   freed a little later by another thread, so each of these is itself the least of a few looks. */
 static mach_zone_name_t zone_names[kZones];
-static uint32_t known;
-
+static uint64_t early[kZones], late[kZones], late_before[kZones];
 static uint8_t grew[kZones]; /* times in turn */
-static uint32_t counted;
+static uint32_t known, taken, wanted, sets;
 
-static void remember(void)
+static void begin_set(uint32_t counts)
 {
-    known = zones(used_before, zone_names);
+    taken = 0;
+    wanted = counts;
+    memset(early, 0, sizeof(early));
+    memset(late, 0xff, sizeof(late));
 }
 
-static void start_count(void)
+static void begin_count(uint32_t counts)
 {
-    remember();
+    static uint64_t used[kZones];
+
+    known = zones(used, zone_names);
+    sets = 0;
     memset(grew, 0, sizeof(grew));
-    counted = 0;
+    memset(late_before, 0, sizeof(late_before));
+    begin_set(counts);
 }
 
-/* Each processor keeps some freed elements to itself, which looks like growth, now in one zone and
-   then in another. What is lost with the rounds grows each time. So this counts anew from here, and
-   returns how many zones have grown every time since start_count(). A caller that gets a number
-   does as many rounds again: one that grows kMore times in turn has a leak. Four and not
-   fewer, since with four processors one zone was seen to grow up to three times in turn and then
-   stop. */
-static uint32_t compare(const char *what, uint32_t rounds)
+static void take_count(void)
 {
-    static uint64_t after[kZones];
+    static uint64_t least[kZones], used[kZones];
+    const uint32_t third = (wanted + 2) / 3;
+
+    memset(least, 0xff, sizeof(least));
+    for (int look = 0; look < 8; look++) {
+        if (look != 0)
+            usleep(20000);
+        CHECK(known != 0 && zones(used, zone_names) == known);
+        for (uint32_t i = 0; i < known; i++)
+            least[i] = used[i] < least[i] ? used[i] : least[i];
+    }
+    for (uint32_t i = 0; i < known; i++) {
+        if (taken < third && least[i] > early[i])
+            early[i] = least[i];
+        if (taken >= wanted - third && least[i] < late[i])
+            late[i] = least[i];
+    }
+    taken++;
+}
+
+/* How many zones have grown in every set of counts up to now, and ended each higher than the one
+   before. Something may also come to stay once, or come and go with the sets, so a caller that gets
+   a number takes another set: what grows kMore times in turn has a leak. */
+static uint32_t grown(const char *what)
+{
     uint32_t leaks = 0;
 
-    known = zones(after, zone_names) == known ? known : 0;
-    CHECK(known != 0);
-    counted++;
+    CHECK(taken == wanted);
+    sets++;
     for (uint32_t i = 0; i < known; i++) {
+        const bool higher = late[i] > early[i] && late[i] > late_before[i];
+
+        late_before[i] = late[i];
         /* The pmap of x86_64 keeps entries that it had for a mapping, and when its reserve for the
-           kernel is exactly full it takes a new one from this zone for the next all the same. */
-        if (strcmp(zone_names[i].mzn_name, "pv_list") == 0)
-            continue;
-        /* A zone goes up and down by a few for other reasons. Every second plug is in a hub,
-           and every fourth is that of the hub, so what is lost there alone is a quarter as many. */
-        if (after[i] > used_before[i] + rounds / 6) {
-            printf("usb: %s: zone %.80s: %llu in use, %llu more\n", what, zone_names[i].mzn_name,
-                   (unsigned long long)after[i], (unsigned long long)(after[i] - used_before[i]));
-            if (++grew[i] == counted)
-                leaks++;
-        }
-        else
+           kernel is exactly full it takes a new one from this zone for the next all the same. The
+           magazines hold what each processor keeps of the other zones: the allocator alone has
+           them, and takes more while processors compete for a zone. */
+        if (!higher || strcmp(zone_names[i].mzn_name, "pv_list") == 0 ||
+            strcmp(zone_names[i].mzn_name, "zcc_magazine_zone") == 0) {
             grew[i] = 0;
+            continue;
+        }
+        printf("usb: %s: zone %.80s: from %llu to %llu\n", what, zone_names[i].mzn_name,
+               (unsigned long long)early[i], (unsigned long long)late[i]);
+        if (++grew[i] == sets)
+            leaks++;
     }
-    if (leaks != 0)
-        remember();
+    begin_set(wanted);
     return leaks;
 }
 
@@ -293,37 +318,41 @@ static void open_again(uint32_t use, uint32_t rounds)
 {
     struct device device;
 
-    uint32_t done = 0, leaks;
+    uint32_t leaks;
 
-    for (; done < kWarm && open_use(&device, use); done++)
+    for (uint32_t i = 0; i < kWarm && open_use(&device, use); i++)
         close_use(&device);
-    start_count();
-    done = 0;
+    begin_count(rounds / 3);
     do {
-        for (uint32_t i = 0; i < rounds && open_use(&device, use); i++, done++)
+        for (uint32_t i = 1; i <= rounds && open_use(&device, use); i++) {
             close_use(&device);
-        leaks = compare("opened", rounds);
-    } while (leaks != 0 && failures == 0 && done < kMore * rounds);
+            if (i % 3 == 0)
+                take_count();
+        }
+        leaks = failures == 0 ? grown("opened") : 0;
+    } while (leaks != 0 && sets < kMore);
     CHECK(leaks == 0);
 }
 
-/* Reads what is left of a device until the system has it no more. */
-static void gone(struct device *device, uint32_t use)
+/* Reads what is left of a device until the system has it no more, and says how many events. */
+static uint32_t gone(struct device *device, uint32_t use)
 {
     uint8_t event[512];
+    uint32_t events = 0;
     int tries = 1000;
 
     for (;;) {
         mach_port_t left;
 
         while (next(device, event, sizeof(event), 10) != 0)
-            ;
+            events++;
         left = find_use(use, 1);
         if (left == MACH_PORT_NULL || --tries == 0)
             break;
         mach_port_deallocate(mach_task_self(), left);
     }
     CHECK(tries > 0);
+    return events;
 }
 
 /* The plug of the keyboard is pulled while it types, and put back. The mouse moves before and after
@@ -337,9 +366,9 @@ static void pull_plugs(struct device *keyboard, struct device *mouse, uint32_t p
         int32_t at[2] = {0};
 
         if (i == kWarm)
-            start_count();
+            begin_count((plugs - kWarm) / 4);
         say("pull plug", i);
-        gone(keyboard, kKeyboardUse);
+        (void)gone(keyboard, kKeyboardUse);
         follow(mouse, at, 48, -32, 10000);
         CHECK(at[0] == 48 && at[1] == -32);
         close_use(keyboard);
@@ -349,8 +378,11 @@ static void pull_plugs(struct device *keyboard, struct device *mouse, uint32_t p
         say("plugged in", i);
         for (uint32_t key = 0; key < kAcknowledged; key++)
             CHECK(read_key(keyboard, key));
+        /* The same devices are there after each four, one of which was the hub. */
+        if (i >= kWarm && i % 4 == 3)
+            take_count();
         if (i + 1 == until && until > kWarm) {
-            leaks = compare("plugged in", plugs - kWarm);
+            leaks = grown("plugged in");
             if (leaks != 0 && until < most)
                 until += plugs - kWarm;
         }
@@ -366,7 +398,7 @@ static void stop_driver(struct device *keyboard, struct device *mouse, uint32_t 
 {
     const mach_port_t stop = find_class("USBStop");
     const uint32_t warm = stops / 3, most = warm + kMore * (stops - warm);
-    uint32_t until = stops, leaks = 0;
+    uint32_t until = stops, leaks = 0, cut = 0;
 
     CHECK(stop != MACH_PORT_NULL);
     for (uint32_t i = 0; i < until && failures == 0; i++) {
@@ -374,13 +406,14 @@ static void stop_driver(struct device *keyboard, struct device *mouse, uint32_t 
         uint32_t size;
 
         if (i == warm)
-            start_count();
+            begin_count(stops - warm);
         say("stop the driver", i);
-        /* Each time a little later, to find it at something else. */
+        /* The first of eight key events is here, and each time a little later the driver stops. */
+        CHECK(next(keyboard, event, sizeof(event), 10000) != 0);
         usleep(i % 16 * 500);
         CHECK(set(stop, 0, "<string>stop</string>") == KERN_SUCCESS);
-        gone(keyboard, kKeyboardUse);
-        gone(mouse, kMouseUse);
+        cut += 1 + gone(keyboard, kKeyboardUse) < kAcknowledged;
+        (void)gone(mouse, kMouseUse);
         close_use(keyboard);
         close_use(mouse);
         CHECK(set(stop, 0, "<string>start</string>") == KERN_SUCCESS);
@@ -396,14 +429,21 @@ static void stop_driver(struct device *keyboard, struct device *mouse, uint32_t 
         CHECK(next(mouse, event, sizeof(event), 10000) != 0);
         while (next(mouse, event, sizeof(event), 200) != 0)
             ;
+        if (i >= warm && stops >= kWarm)
+            take_count();
         if (i + 1 == until && stops >= kWarm) {
-            leaks = compare("stopped", stops - warm);
+            leaks = grown("stopped");
             if (leaks != 0 && until < most)
                 until += stops - warm;
         }
     }
     CHECK(leaks == 0);
-    printf("usb: the driver stopped and started %u times\n", until);
+    /* Most of the time it was in the middle of the keys: the later ones never came. */
+    CHECK(cut >= until / 2);
+    printf("usb: the driver stopped and started %u times, %u of them while a key was typed\n",
+           until, cut);
+    if (stops > 0 && stops < kWarm)
+        printf("usb: with %u stops the memory was not counted\n", stops);
 }
 
 void usb(uint32_t events, uint32_t plugs)
