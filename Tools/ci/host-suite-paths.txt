@@ -63,6 +63,8 @@ Tests/host/libxpc_behaviour/*
 Tests/host/libxpc_plist/*
 Tests/host/libxpc_transaction/*
 Services/launchd/*
+Services/fseventsd/*
+Tests/host/fseventsd/*
 Commands/launchctl/*
 Tests/host/launchctl/*
 Tests/host/launchd/*

@@ -471,6 +471,10 @@ times say nothing about a real one yet; the counts do. The Mac's are P.
 | One event for 512 streams of one user at `/`, kept for each | 32 µs (build host) | |
 | To find the streams of one event, 1 or 10,000 of them | 0.17 µs for both (build host) | |
 
+The reader of a client's request, with the stream that is made of it, ran under libFuzzer with ASan and UBSan for 24.2
+process-hours (2027-01-02, `Tests/host/fseventsd/fuzz.sh request`): four rounds of four processes, each on the corpus of the
+one before, 7.28 billion inputs, no finding. CI runs all three readers for 20 s each.
+
 ## Riskiest assumptions, first to be tried
 
 1. Tried, and it holds: `/dev/fsevents` in our kernel delivers events and accepts our signed

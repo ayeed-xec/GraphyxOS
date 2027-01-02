@@ -237,6 +237,14 @@ jobs:
             exit 1
           fi
 
+      # The parsers of fseventsd (Tests/host/fseventsd/fuzz.sh), which fails
+      # without libFuzzer. A merge that changes one needs the long run (ADR-539).
+      - name: fseventsd fuzz smoke (3 parsers, 20 s each, ASan and UBSan)
+        if: matrix.name == 'linux-x86_64-clang'
+        env:
+          CC: ${{ matrix.compiler }}
+        run: bash Tests/host/fseventsd/fuzz.sh
+
       - name: Freestanding kernel archive link
         if: matrix.gates == '1'
         env:
