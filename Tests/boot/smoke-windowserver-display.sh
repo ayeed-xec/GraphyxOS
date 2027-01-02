@@ -81,6 +81,7 @@ boot() {
 	for file in "$collection" "$from/$image" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
 	done
+	# The machine outlives look's time limit, so that look can ask a hung one for its state.
 	QEMU_ARGS="-device $device -qmp unix:$socket,server=on,wait=off" \
 		bash "$ROOT/Boot/$run" \
 		--kernel "$collection" \
@@ -88,7 +89,7 @@ boot() {
 		--trustcache "$from/trustcache.img" \
 		--boot-args "$args display=$plan" \
 		--out "$BUILD/$name" \
-		--timeout "$timeout" \
+		--timeout "$((timeout + 60))" \
 		"${machine[@]}" >"$BUILD/$name.txt" 2>&1 &
 	runner=$!
 	"$LOOK" pictures "$socket" "$BUILD/$name/serial.log" "$BUILD/$name.ppm" "$timeout" &

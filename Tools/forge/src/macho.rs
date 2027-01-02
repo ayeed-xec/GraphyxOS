@@ -66,7 +66,39 @@ pub fn loads(path: &Path) -> Result<Vec<Load>, String> {
     loads_of(&data).map_err(|e| format!("error: E-FORMAT: {}: {e}", path.display()))
 }
 
+/// The install name of a dylib.
+pub fn install_name(path: &Path) -> Result<String, String> {
+    let data = std::fs::read(path).map_err(|e| format!("error: read {}: {e}", path.display()))?;
+    names_of(&data, |command| command == LC_ID_DYLIB)
+        .and_then(|found| {
+            let (_, name) = found.into_iter().next().ok_or("has no install name")?;
+            Ok(name)
+        })
+        .map_err(|e| format!("error: E-FORMAT: {}: {e}", path.display()))
+}
+
 fn loads_of(data: &[u8]) -> Result<Vec<Load>, String> {
+    let asks = |command| {
+        matches!(
+            command,
+            LC_LOAD_DYLIB
+                | LC_LOAD_DYLINKER
+                | LC_LOAD_WEAK_DYLIB
+                | LC_REEXPORT_DYLIB
+                | LC_LOAD_UPWARD_DYLIB
+        )
+    };
+    Ok(names_of(data, asks)?
+        .into_iter()
+        .map(|(command, name)| Load {
+            name,
+            weak: command == LC_LOAD_WEAK_DYLIB,
+        })
+        .collect())
+}
+
+/// The load commands that `wanted` chooses, each of which has a name as its first field.
+fn names_of(data: &[u8], wanted: impl Fn(u32) -> bool) -> Result<Vec<(u32, String)>, String> {
     const HEADER: usize = 32;
     let word = |at: usize| -> Option<u32> {
         let bytes = data.get(at..at.checked_add(4)?)?;
@@ -88,15 +120,8 @@ fn loads_of(data: &[u8]) -> Result<Vec<Load>, String> {
             return Err(String::from("a load command has a bad cmdsize"));
         }
         let command = word(at).unwrap_or(0);
-        if matches!(
-            command,
-            LC_LOAD_DYLIB
-                | LC_LOAD_DYLINKER
-                | LC_LOAD_WEAK_DYLIB
-                | LC_REEXPORT_DYLIB
-                | LC_LOAD_UPWARD_DYLIB
-        ) {
-            // The name's offset is the first field of either command.
+        if wanted(command) {
+            // The name's offset is the first field of each command.
             let start = word(at + 8).unwrap_or(0) as usize;
             let name = data[at..at + size]
                 .get(start..)
@@ -105,10 +130,7 @@ fn loads_of(data: &[u8]) -> Result<Vec<Load>, String> {
                 .and_then(|text| std::str::from_utf8(text).ok())
                 .filter(|text| !text.is_empty())
                 .ok_or("a load command has no name")?;
-            found.push(Load {
-                name: name.to_string(),
-                weak: command == LC_LOAD_WEAK_DYLIB,
-            });
+            found.push((command, name.to_string()));
         }
         at += size;
     }

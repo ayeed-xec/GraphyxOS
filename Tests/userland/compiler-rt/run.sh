@@ -6,11 +6,12 @@
 # that libcompiler_rt.dylib:
 #
 #   1. has Apple's identity: LC_ID_DYLIB /usr/lib/system/libcompiler_rt.dylib,
-#      current version 21.1.6, compatibility version 1.0.0, and LC_SUB_FRAMEWORK
+#      current version 103.3.0, compatibility version 1.0.0, and LC_SUB_FRAMEWORK
 #      naming its umbrella, System;
 #   2. links libsystem_platform;
 #   3. exports the compiler builtins for integer arithmetic, floating point,
-#      complex arithmetic and bit counting (ADR-105).
+#      complex arithmetic and bit counting (ADR-105);
+#   4. hands out ___chkstk_darwin from libsystem_pthread, without code of its own.
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
 # directory under tests/ in BUILD_DIR and deletes nothing (AGENTS.md).
@@ -41,7 +42,7 @@ identity() {
     local headers
     headers=$(llvm-objdump --macho --private-headers "$1")
     grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'name /usr/lib/system/libcompiler_rt.dylib ' &&
-        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 21.1.6' &&
+        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 103.3.0' &&
         grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'compatibility version 1.0.0' &&
         grep -A3 'cmd LC_SUB_FRAMEWORK' <<<"$headers" | grep -q 'umbrella System '
 }
@@ -111,11 +112,16 @@ export_list() {
     diff -u <(expected_exports "$1" "$2") <(llvm-nm -gUj "$3" | sort -u)
 }
 
+stack_probe() {
+    llvm-objdump --macho --exports-trie "$1" |
+        grep -qxF '[re-export] ___chkstk_darwin (____chkstk_darwin from libsystem_pthread)'
+}
+
 for arch in x86_64 arm64; do
     if ! BUILD_DIR=$out "$FORGE" --root "$root" build -t "$arch-graphyx" compiler-rt >"$out/$arch.log" 2>&1; then
         tail -n 20 "$out/$arch.log" >&2
         echo "compiler-rt: forge build -t $arch-graphyx failed" >&2
-        failed=$((failed + 5))
+        failed=$((failed + 6))
         continue
     fi
     dylib=$out/$arch-graphyx/compiler-rt/libcompiler_rt.dylib
@@ -125,6 +131,7 @@ for arch in x86_64 arm64; do
         check-links -t "$arch-graphyx" compiler-rt
     check "$arch: export list matches Docs/spec/libcompiler_rt-exports.md" \
         export_list "$root/Docs/spec/libcompiler_rt-exports.md" "$arch" "$dylib"
+    check "$arch: the stack probe is a re-export" stack_probe "$dylib"
     extra=()
     if [ "$arch" = x86_64 ]; then
         extra=(___floatundixf ___fixxfdi ___powixf2)

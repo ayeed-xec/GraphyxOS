@@ -30,6 +30,7 @@ struct ca_thread {
     bool waiting; // changes were there when the outermost explicit one began
     bool flush;   // asked for inside an explicit one
     bool committing;
+    uint32_t outer; // during a commit: how many transactions are left when it ends
 };
 
 // Ends every transaction, without a commit.
@@ -43,6 +44,9 @@ enum ca_status ca_commit(struct ca_thread *thread, double now);
 // Sends all changes and ends the implicit transaction. Inside an explicit one that is put off to
 // the end of the outermost.
 void ca_flush(struct ca_thread *thread, double now);
+// After a layout or display that did not return to ca_commit or ca_flush: ends the transaction
+// and those begun inside it. What was not sent goes with the next commit.
+void ca_abandon(struct ca_thread *thread);
 
 // The settings of the innermost transaction; without one the implicit one begins.
 enum ca_status ca_set_duration(struct ca_thread *thread, double duration);

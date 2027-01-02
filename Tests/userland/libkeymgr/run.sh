@@ -32,7 +32,7 @@ identity() {
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     dylib_id=$(grep -A5 'cmd LC_ID_DYLIB' <<<"$headers") &&
         grep -q 'name /usr/lib/system/libkeymgr.dylib ' <<<"$dylib_id" &&
-        grep -q 'current version 1.0.0' <<<"$dylib_id" &&
+        grep -q 'current version 31.0.0' <<<"$dylib_id" &&
         grep -q 'compatibility version 1.0.0' <<<"$dylib_id" &&
         umbrella=$(grep -A5 'cmd LC_SUB_FRAMEWORK' <<<"$headers") &&
         grep -q 'umbrella System ' <<<"$umbrella"

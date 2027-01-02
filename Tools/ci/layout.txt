@@ -81,6 +81,7 @@ part  Boot/loader
 part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
+part  Boot/mkmanifest
 part  Boot/testkernel
 
 group Libraries
@@ -92,6 +93,7 @@ comp  Libraries/libxo
 comp  Libraries/zlib
 comp  Libraries/bzip2
 comp  Libraries/xz
+comp  Libraries/libaudiocore
 comp  Libraries/libDER
 comp  Libraries/libDER-headers
 comp  Libraries/libcorecrypto
@@ -136,6 +138,7 @@ comp  Libraries/architecture
 comp  Libraries/CarbonHeaders
 comp  Libraries/CarbonHeaders-headers
 comp  Libraries/TargetConditionals
+comp  Libraries/SystemVersion
 comp  Libraries/libsystem_trace
 comp  Libraries/libsystem_trace-headers
 comp  Libraries/libcache
@@ -177,6 +180,8 @@ comp  Frameworks/AppKit
 comp  Frameworks/CoreFoundation
 comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
+comp  Frameworks/CoreGraphics-headers
+comp  Frameworks/CoreGraphics-raster
 comp  Frameworks/Foundation
 comp  Frameworks/Foundation-headers
 comp  Frameworks/IOSurface
@@ -252,6 +257,7 @@ part  Tests/iig
 part  Tests/images
 part  Tests/kexts
 part  Tests/probes
+part  Tests/programs
 part  Tests/forge
 part  Tests/toolchain
 part  Tests/tools

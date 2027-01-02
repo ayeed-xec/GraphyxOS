@@ -169,9 +169,10 @@ sources = [
 
 stub                  = "libcompiler_rt.tbd"
 install_name          = "/usr/lib/system/libcompiler_rt.dylib"
-current_version       = "21.1.6"
+current_version       = "103.3.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
+alias_lists           = ["Manifests/compiler-rt/libcompiler_rt.aliases"]
 
 private_headers = true
 

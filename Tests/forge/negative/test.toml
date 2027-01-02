@@ -7,4 +7,4 @@
 name   = "forge-negative"
 kind   = "script"
 run    = "bash run.sh"
-expect = "forge negative tests: 17 passed, 0 failed"
+expect = "forge negative tests: 18 passed, 0 failed"

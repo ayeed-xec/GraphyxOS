@@ -17,6 +17,11 @@
  *
  * In each case it ends the machine. The screenshot is written again for every look; the last one
  * stays. That of a picture that was never seen stays beside it, with ".wrong.ppm" after its name.
+ *
+ * When something is wrong, it first asks the machine, as long as there is one, for what the serial
+ * log may not have, and writes it beside the log: serial-registers.txt, the registers of every
+ * processor at two moments, and serial-messages.txt, what the kernel said, out of its memory. That
+ * changes neither what look said before nor its exit status.
  */
 
 #include <errno.h>
@@ -69,17 +74,31 @@ static void end_machine(void)
         continue;
 }
 
+static void save_state(void);
+
+static bool saving;
+
 static _Noreturn void fail(const char *what)
 {
-    fprintf(stderr, "look: %s\n", what);
+    fprintf(stderr, "look: %s%s\n", what, saving ? ", and the rest of its state is not saved" : "");
+    if (!saving)
+        save_state();
     exit(1);
 }
 
 /* QMP: a line of JSON each way, and events in between. */
 
+static char answer[65536]; /* the last answer */
+
+static _Noreturn void ended(void)
+{
+    close(monitor);
+    monitor = -1;
+    fail("the machine ended");
+}
+
 static bool reply(void)
 {
-    static char line[65536];
     size_t length = 0;
 
     for (;;) {
@@ -89,17 +108,17 @@ static bool reply(void)
         if (got < 0 && errno == EINTR)
             continue;
         if (got <= 0)
-            fail("the machine ended");
+            ended();
         if (c != '\n') {
-            if (length < sizeof(line) - 1)
-                line[length++] = c;
+            if (length < sizeof(answer) - 1)
+                answer[length++] = c;
             continue;
         }
-        line[length] = 0;
+        answer[length] = 0;
         length = 0;
-        if (strstr(line, "\"return\""))
+        if (strstr(answer, "\"return\""))
             return true;
-        if (strstr(line, "\"error\""))
+        if (strstr(answer, "\"error\""))
             return false;
     }
 }
@@ -109,7 +128,7 @@ static bool ask(const char *command)
     const size_t length = strlen(command);
 
     if (write(monitor, command, length) != (ssize_t)length)
-        fail("the machine ended");
+        ended();
     return reply();
 }
 
@@ -128,8 +147,176 @@ static void open_monitor(void)
             return;
         }
         close(monitor);
+        monitor = -1;
     }
     fail("no machine");
+}
+
+/* What the machine can still say about itself. */
+
+/* A file beside the serial log. It is a new one, as the log is. */
+static FILE *beside_log(const char *name)
+{
+    const char *slash = strrchr(log_path, '/');
+    char path[1200];
+    FILE *file;
+
+    snprintf(path, sizeof(path), "%.*s%s", slash ? (int)(slash + 1 - log_path) : 0, log_path, name);
+    file = fopen(path, "wx");
+    if (!file)
+        fprintf(stderr, "look: %s: %s\n", path, strerror(errno));
+    else
+        fprintf(stderr, "look: saved in %s\n", path);
+    return file;
+}
+
+/* The string that the last answer returned. */
+static void write_answer(FILE *file)
+{
+    const char *at = strstr(answer, "\"return\": \"");
+
+    for (at = at ? at + strlen("\"return\": \"") : ""; *at && *at != '"'; at++) {
+        if (*at == '\\' && at[1]) {
+            at++;
+            if (*at == 'r')
+                continue;
+            fputc(*at == 'n' ? '\n' : *at == 't' ? '\t' : *at, file);
+        }
+        else {
+            fputc(*at, file);
+        }
+    }
+}
+
+/* Two moments tell a processor that stands still from one that works. */
+static void save_registers(void)
+{
+    FILE *file = beside_log("serial-registers.txt");
+
+    if (!file)
+        return;
+    for (int i = 0; i < 2; i++) {
+        if (i != 0)
+            rest(500);
+        fprintf(file, "%sregisters, %s\n", i ? "\n" : "", i ? "half a second later" : "at the end");
+        if (ask("{\"execute\":\"human-monitor-command\","
+                "\"arguments\":{\"command-line\":\"info registers -a\"}}\n"))
+            write_answer(file);
+        fflush(file);
+    }
+    fclose(file);
+}
+
+/* A piece of the machine's memory, by way of a file; command is pmemsave or memsave. */
+static bool read_memory(const char *command, int64_t at, size_t size, int processor, uint8_t *to)
+{
+    char path[1100], text[1400], where[32] = "";
+    size_t got = 0;
+    FILE *file;
+
+    snprintf(path, sizeof(path), "%s.memory", shot_path);
+    if (processor >= 0)
+        snprintf(where, sizeof(where), ",\"cpu-index\":%d", processor);
+    snprintf(text, sizeof(text),
+             "{\"execute\":\"%s\",\"arguments\":"
+             "{\"val\":%lld,\"size\":%zu,\"filename\":\"%s\"%s}}\n",
+             command, (long long)at, size, path, where);
+    if (ask(text) && (file = fopen(path, "rb"))) {
+        got = fread(to, 1, size, file);
+        fclose(file);
+    }
+    unlink(path);
+    return got == size;
+}
+
+/* struct msgbuf of bsd/sys/msgbuf.h, which the kernel's text goes to whatever console it has. */
+struct message_buffer {
+    uint32_t magic;
+    int32_t size, next, unread;
+    uint64_t text;
+};
+
+#define MESSAGE_MAGIC 0x063061u
+#define MOST_MESSAGES (1 << 20)
+#define PIECE ((size_t)64 << 20)
+#define MOST_PROCESSORS 64
+
+/* Its text is a ring. The address is the kernel's: a processor that runs a program cannot always
+ * translate it, and another one or a later moment can. */
+static bool write_messages(const struct message_buffer *buffer)
+{
+    const size_t size = (size_t)buffer->size;
+    uint8_t *text = malloc(size);
+    bool got = false;
+    FILE *file;
+
+    for (int i = 0; text && i < 20 && !got; i++) {
+        if (i != 0)
+            rest(50);
+        for (int processor = 0; processor < MOST_PROCESSORS && !got; processor++) {
+            got = read_memory("memsave", (int64_t)buffer->text, size, processor, text);
+            if (!got && strstr(answer, "cpu-index")) /* there are no more */
+                break;
+        }
+    }
+    if (got && (file = beside_log("serial-messages.txt"))) {
+        for (size_t i = 0; i < size; i++) {
+            const uint8_t c = text[((size_t)buffer->next + i) % size];
+
+            if (c != 0 && c != '\r')
+                fputc(c, file);
+        }
+        fclose(file);
+    }
+    free(text);
+    return got;
+}
+
+static void save_messages(void)
+{
+    const size_t overlap = sizeof(struct message_buffer);
+    unsigned long long size = 0, first;
+    const char *number;
+    uint8_t *piece;
+
+    if (!ask("{\"execute\":\"query-target\"}\n"))
+        return;
+    first = strstr(answer, "aarch64") ? 0x40000000ull : 0;
+    if (!ask("{\"execute\":\"query-memory-size-summary\"}\n") ||
+        !(number = strstr(answer, "\"base-memory\": ")) ||
+        sscanf(number, "\"base-memory\": %llu", &size) != 1)
+        return;
+    piece = malloc(PIECE);
+    for (unsigned long long at = 0; piece && at + overlap < size; at += PIECE - overlap) {
+        const size_t length = size - at < PIECE ? (size_t)(size - at) : PIECE;
+
+        if (!read_memory("pmemsave", (int64_t)(first + at), length, -1, piece))
+            break;
+        for (size_t i = 0; i + overlap <= length; i += 8) {
+            struct message_buffer buffer;
+
+            memcpy(&buffer, piece + i, sizeof(buffer));
+            if (buffer.magic == MESSAGE_MAGIC && buffer.size > 0 && buffer.size <= MOST_MESSAGES &&
+                buffer.next >= 0 && buffer.next < buffer.size && buffer.unread >= 0 &&
+                buffer.unread < buffer.size && (buffer.next | buffer.unread) != 0 &&
+                buffer.text >> 48 == 0xffff && write_messages(&buffer)) {
+                free(piece);
+                return;
+            }
+        }
+    }
+    free(piece);
+    fprintf(stderr, "look: the kernel's messages are not in the machine's memory\n");
+}
+
+static void save_state(void)
+{
+    saving = true;
+    if (monitor < 0)
+        return;
+    fflush(stdout);
+    save_registers();
+    save_messages();
 }
 
 /* The screen, as 0x00RRGGBB. */
@@ -483,10 +670,8 @@ static int texts(char **wanted, int count, bool after_picture)
     return 1;
 }
 
-int main(int argc, char **argv)
+static int look(int argc, char **argv)
 {
-    if (argc < 6)
-        fail("usage: look pictures|text|panic SOCKET LOG SCREENSHOT SECONDS [TEXT...]");
     socket_path = argv[2];
     log_path = argv[3];
     shot_path = argv[4];
@@ -503,4 +688,19 @@ int main(int argc, char **argv)
     if (strcmp(argv[1], "panic") == 0 && argc > 6)
         return texts(argv + 6, argc - 6, true);
     fail("pictures, text or panic");
+}
+
+int main(int argc, char **argv)
+{
+    int status;
+
+    if (argc < 6) {
+        fprintf(stderr,
+                "usage: look pictures|text|panic SOCKET LOG SCREENSHOT SECONDS [TEXT...]\n");
+        return 1;
+    }
+    status = look(argc, argv);
+    if (status != 0)
+        save_state();
+    return status;
 }

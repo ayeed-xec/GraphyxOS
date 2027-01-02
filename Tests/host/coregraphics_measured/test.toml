@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Every line that macOS printed for the coregraphics probes, compared with ours.
+name = "coregraphics_measured"
+kind = "script"
+run = "bash run.sh"
+expect = "coregraphics_measured: 14 probes as on the Mac but for the differences listed"

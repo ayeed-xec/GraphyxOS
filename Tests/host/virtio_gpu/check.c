@@ -750,6 +750,104 @@ static void check_restless(void)
     }
 }
 
+/* All that the driver waits for, once. */
+static int life(struct machine *m)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+    struct vgpu_events events;
+    int result = begin(m);
+
+    if (result == VGPU_OK)
+        result = virtio_gpu_read_display(&m->gpu);
+    if (result == VGPU_OK)
+        result = virtio_gpu_present(&m->gpu, m->id[1], &all, 1, 7);
+    if (result == VGPU_OK)
+        result = virtio_gpu_finish(&m->gpu, &events);
+    if (result == VGPU_OK)
+        result = virtio_gpu_start(&m->gpu);
+    return result;
+}
+
+/* The whole machine stands still for a minute, in each of the driver's waits: the clock
+ * went on, but the device had no time to answer. */
+static void check_machine_stopped(void)
+{
+    static const struct vgpu_rect all = {0, 0, W, H};
+    struct machine m;
+    struct vgpu_events events;
+    uint32_t at = 0, lost = 0;
+    bool more = true;
+
+    while (more) {
+        prepare(&m);
+        m.model.lazy = 2;
+        m.model.slow_reset = 3;
+        m.model.stop_at = ++at;
+        m.model.stop_time = 60000000;
+        lost += life(&m) != VGPU_OK || !screen_is(&m, 1);
+        more = m.model.pauses >= at;
+        finish(&m, "a machine that stood still");
+    }
+    CHECK(at > 20, "only %u waits", at);
+    CHECK(lost == 0, "%u of %u displays are lost", lost, at);
+
+    /* The same while the timer looks for a frame. */
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    CHECK(virtio_gpu_present(&m.gpu, m.id[1], &all, 1, 8) == VGPU_OK, "a frame");
+    m.model.now += 60000000;
+    CHECK(virtio_gpu_poll(&m.gpu, &events) == VGPU_OK && !events.frame, "it may still come");
+    CHECK(complete(&m, &events) == VGPU_OK && events.cookie == 8 && screen_is(&m, 1), "it does");
+    finish(&m, "a frame of a machine that stood still");
+}
+
+/* A device that is dead while the driver runs is let go after the time it has. */
+static void check_dead(void)
+{
+    struct machine m;
+    uint64_t before;
+    uint32_t pauses;
+
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    m.model.paused = true;
+    before = m.model.now;
+    CHECK(virtio_gpu_show(&m.gpu, m.id[1]) == VGPU_FAILED, "no answer");
+    before = m.model.now - before;
+    CHECK(before >= 2000000 && before < 2300000, "after %llu us", (unsigned long long)before);
+
+    /* What it does late goes to memory that is still its own, and changes nothing. */
+    m.model.paused = false;
+    for (int i = 0; i < 10; i++)
+        model_work(&m.model, 1);
+    CHECK(virtio_gpu_show(&m.gpu, m.id[1]) == VGPU_FAILED, "a late answer mends nothing");
+    CHECK(virtio_gpu_destroy(&m.gpu, m.id[2]) == VGPU_FAILED, "its memory is the device's");
+    CHECK(virtio_gpu_start(&m.gpu) == VGPU_OK && screen_is(&m, 0), "a reset does");
+    CHECK(!model_resource(&m.model, m.id[2]), "and the buffer was not made again");
+
+    m.model.stuck_reset = true;
+    before = m.model.now;
+    CHECK(virtio_gpu_start(&m.gpu) == VGPU_FAILED, "a reset that never ends");
+    before = m.model.now - before;
+    CHECK(before >= 1000000 && before < 1200000, "after %llu us", (unsigned long long)before);
+    finish(&m, "a dead device");
+
+    /* Every wait is a long one: the driver gives up all the same. */
+    prepare(&m);
+    CHECK(begin(&m) == VGPU_OK, "begins");
+    CHECK(virtio_gpu_present(&m.gpu, m.id[1], &(struct vgpu_rect){0, 0, W, H}, 1, 1) == VGPU_OK,
+          "a frame");
+    for (pauses = 0; pauses < 1000; pauses++) {
+        struct vgpu_events events;
+
+        m.model.now += 5000000;
+        if (virtio_gpu_poll(&m.gpu, &events) != VGPU_OK)
+            break;
+    }
+    CHECK(pauses >= 5 && pauses <= 20, "after %u looks", pauses);
+    finish(&m, "a dead device on a slow machine");
+}
+
 /* The panic path: another instance, on its own memory, over a stuck one. */
 static void check_takeover(void)
 {
@@ -880,6 +978,8 @@ int main(void)
     check_other_output();
     check_reset_buffers();
     check_restless();
+    check_machine_stopped();
+    check_dead();
     check_takeover();
     check_pointer(false);
     check_pointer(true);

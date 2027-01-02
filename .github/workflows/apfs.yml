@@ -3,8 +3,9 @@
 #
 # APFS nightly fuzzing (Docs/design/apfs/test-plan.md, fuzzing section): the
 # libFuzzer harness over Kernel/libapfs with ASan and UBSan, in chunks of
-# three hours across eight runners, so one nightly schedule gives 24
-# runner-hours. Crashers are kept as artifacts, never hidden. The short
+# three hours across four runners with four processes each, so one nightly
+# schedule gives about 48 process-hours. The repository is public: what the
+# fuzzer finds is neither printed nor uploaded (ADR-881). The short
 # 60-second run on every push lives in the linux-x86_64-clang lane of
 # corecrypto.yml, beside the host suite run. A second job repeats the power
 # cuts of Tests/host/apfs_crash and all of Tests/host/apfs_files with new workloads.
@@ -23,59 +24,61 @@ permissions:
   contents: read
 
 jobs:
+  # Tools/ci/fuzz-run.sh runs the target `apfs` of Tests/host/fuzz-targets.txt
+  # (ADR-881): both programs, two processes each, so a job gives about twelve
+  # process-hours, and four jobs the 48 of a night that eight jobs with two
+  # processes gave before. What the programs print stays out of the log; an
+  # input that fails is kept in a cache and uploaded nowhere, and the job says
+  # only that the target needs a look. Each chunk keeps its own corpus and
+  # counts its own hours: the target's hours are the sum of the four lines.
   fuzz:
     name: apfs-fuzz-chunk-${{ matrix.chunk }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        chunk: [0, 1, 2, 3, 4, 5, 6, 7]
+        chunk: [0, 1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check the compilers
+      - name: Restore the corpus and the hours
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz/apfs/save
+          key: fuzz-corpus-apfs-chunk${{ matrix.chunk }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-apfs-chunk${{ matrix.chunk }}-
+
+      - name: Restore the inputs that failed before
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz-found/apfs
+          key: fuzz-found-apfs-chunk${{ matrix.chunk }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-found-apfs-chunk${{ matrix.chunk }}-
+
+      - name: Fuzz for three hours (ASan and UBSan)
+        id: fuzz
+        env:
+          FUZZ_SECONDS: "10800"
+          FUZZ_PROCESSES: "4"
         run: |
           set -euo pipefail
           clang --version
+          Tools/ci/fuzz-run.sh apfs
 
-      - name: Prepare a seed from the corpus fixtures
-        run: |
-          set -euo pipefail
-          dir="$PWD/.scratch/apfs-fuzz/chunk-${{ matrix.chunk }}"
-          mkdir -p "$dir/seed"
-          echo "FUZZ_DIR=$dir" >> "$GITHUB_ENV"
-          for gz in Tests/fixtures/apfs/*.raw.gz; do
-            [ -f "$gz" ] || continue
-            gzip -dc "$gz" > "$dir/seed/seed.raw"
-            echo "APFS_IMAGE=$dir/seed/seed.raw" >> "$GITHUB_ENV"
-            break
-          done
-
-      - name: Fuzz for three hours (ASan and UBSan)
-        run: |
-          set -euo pipefail
-          BUILD_DIR="$FUZZ_DIR" FUZZ_SECONDS=10800 APFS_IMAGE="${APFS_IMAGE:-}" \
-            bash Tests/host/apfs_core/fuzz.sh
-          # The long run counts only when libFuzzer guided it; fuzz.sh falls
-          # back to a single replay of the seeds without the fuzzer runtime.
-          if [ ! -x "$FUZZ_DIR/fuzz" ]; then
-            echo "error: libFuzzer runtime is missing; the standalone fallback ran" >&2
-            exit 1
-          fi
-
-      - name: Keep crashers
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Keep the corpus and the hours
+        if: ${{ always() && hashFiles('build/fuzz/apfs/save/hours.tsv') != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: apfs-crashers-chunk-${{ matrix.chunk }}-${{ github.run_id }}
-          path: |
-            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/crash-*
-            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/leak-*
-            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/timeout-*
-            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/oom-*
-            .scratch/apfs-fuzz/chunk-${{ matrix.chunk }}/slow-unit-*
-          if-no-files-found: ignore
+          path: build/fuzz/apfs/save
+          key: fuzz-corpus-apfs-chunk${{ matrix.chunk }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Keep the inputs that failed, out of sight
+        if: ${{ always() && steps.fuzz.outputs.found == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz-found/apfs
+          key: fuzz-found-apfs-chunk${{ matrix.chunk }}-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Power cuts with other workloads every night: the seeds of a run follow those of the run
   # before. The log names the seed of a failure.

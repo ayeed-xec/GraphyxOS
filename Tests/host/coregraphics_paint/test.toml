@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreGraphics's gradients: where a pixel lies along a line, between two circles
+# and around a point, against the same geometry done in long double, the number
+# of pixels that macOS paints, parts of rows against whole ones, and wrong
+# arguments.
+name = "coregraphics_paint"
+kind = "script"
+run = "bash run.sh"
+expect = "coregraphics_paint: 17169 checks, 0 failed"

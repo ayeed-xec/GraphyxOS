@@ -768,6 +768,38 @@ static void check_still(void)
     finish("still", 0);
 }
 
+/* The machine stands still for a minute while a frame is on its way, or none is. */
+static void check_machine_stopped(void)
+{
+    const uint32_t last = WIDTH * HEIGHT - 1;
+    uint32_t resets, in_flight = 0;
+
+    prepare();
+    CHECK(start(), "it starts");
+    live(1000);
+    resets = model.resets;
+    for (uint32_t wait = 0; wait < 40; wait++) {
+        const uint32_t flushes = model.flushes;
+
+        framebuffer()[last] = wait + 1;
+        model.paused = true;
+        for (uint32_t i = 0; i < wait * 4; i++) {
+            model.now += 1000;
+            if (timer->due != 0 && timer->due <= mach_absolute_time())
+                timer->fire();
+        }
+        in_flight += model.queue[0].rung;
+        model.now += 60000000;
+        timer->fire();
+        model.paused = false;
+        live(150);
+        CHECK(model.screen[last] == wait + 1 && model.flushes > flushes, "after %u ms", wait * 4);
+    }
+    CHECK(model.resets == resets, "%u resets", model.resets - resets);
+    CHECK(in_flight > 5, "%u frames were on their way", in_flight);
+    finish("a machine that stood still", 0);
+}
+
 /* A picture that ends inside what is compared at once, and a program that draws in the
  * rest of the last page. */
 static void check_odd_size(void)
@@ -1133,6 +1165,7 @@ int main(void)
     check_eager();
     check_console();
     check_still();
+    check_machine_stopped();
     check_odd_size();
     check_refused();
     check_late_client();

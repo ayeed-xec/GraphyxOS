@@ -3,6 +3,7 @@
 
 #include "ws_hid.h"
 
+#include <math.h>
 #include <string.h>
 
 #define WS_HID_REPORT_SIZE 8u
@@ -10,6 +11,8 @@
 #define WS_HID_DEFAULT_REPEAT_NS UINT64_C(84000000)
 #define WS_HID_CAPS_LOCK_USAGE 0x39u
 #define WS_HID_TOO_MANY_KEYS 1u
+#define WS_HID_FIRST_MODIFIER 0xE0u
+#define WS_HID_LAST_MODIFIER 0xE7u
 
 static uint64_t sat_add(uint64_t a, uint64_t b)
 {
@@ -18,43 +21,9 @@ static uint64_t sat_add(uint64_t a, uint64_t b)
     return a + b;
 }
 
-static uint32_t modifiers_from(uint8_t byte, bool caps_lock)
+static bool is_modifier(uint8_t usage)
 {
-    uint32_t modifiers = 0;
-
-    if ((byte & 0x11u) != 0)
-        modifiers |= WS_MOD_CONTROL;
-    if ((byte & 0x22u) != 0)
-        modifiers |= WS_MOD_SHIFT;
-    if ((byte & 0x44u) != 0)
-        modifiers |= WS_MOD_OPTION;
-    if ((byte & 0x88u) != 0)
-        modifiers |= WS_MOD_COMMAND;
-    if (caps_lock)
-        modifiers |= WS_MOD_CAPS_LOCK;
-    return modifiers;
-}
-
-static uint16_t modifier_key_code(unsigned bit)
-{
-    switch (bit) {
-    case 0:
-        return 0x3B; // left control
-    case 1:
-        return 0x38; // left shift
-    case 2:
-        return 0x3A; // left option
-    case 3:
-        return 0x37; // left command
-    case 4:
-        return 0x3E; // right control
-    case 5:
-        return 0x3C; // right shift
-    case 6:
-        return 0x3D; // right option
-    default:
-        return 0x36; // right command
-    }
+    return usage >= WS_HID_FIRST_MODIFIER && usage <= WS_HID_LAST_MODIFIER;
 }
 
 static uint32_t key_extra_modifiers(uint8_t usage)
@@ -69,22 +38,9 @@ static uint32_t key_extra_modifiers(uint8_t usage)
     return 0;
 }
 
-static uint8_t usage_for_key_code(uint16_t key_code)
+static bool device_holds(const struct ws_keyboard_device *device, uint8_t usage)
 {
-    for (unsigned usage = 0x04u; usage <= 0xE7u; usage++) {
-        if (ws_key_code((uint8_t)usage) == (int32_t)key_code)
-            return (uint8_t)usage;
-    }
-    return 0;
-}
-
-static bool held_contains(const uint8_t held[6], uint8_t usage)
-{
-    for (size_t i = 0; i < 6; i++) {
-        if (held[i] == usage)
-            return true;
-    }
-    return false;
+    return (device->held[usage / 64u] >> (usage % 64u) & 1u) != 0;
 }
 
 void ws_keyboard_init(struct ws_keyboard *keyboard, uint64_t repeat_delay_ns, uint64_t repeat_ns)
@@ -96,111 +52,88 @@ void ws_keyboard_init(struct ws_keyboard *keyboard, uint64_t repeat_delay_ns, ui
     keyboard->repeat_ns = repeat_ns != 0 ? repeat_ns : WS_HID_DEFAULT_REPEAT_NS;
 }
 
-size_t ws_keyboard_report(struct ws_keyboard *keyboard, const uint8_t *report, size_t length,
-                          uint64_t time_ns, struct ws_input out[WS_HID_INPUTS_MAX])
+bool ws_keyboard_key(struct ws_keyboard *keyboard, struct ws_keyboard_device *device, uint8_t usage,
+                     bool down, uint64_t time_ns, struct ws_input *out)
 {
-    if (keyboard == NULL || report == NULL || out == NULL || length < WS_HID_REPORT_SIZE)
-        return 0;
+    if (keyboard == NULL || device == NULL || out == NULL)
+        return false;
+    const int32_t code = ws_key_code(usage);
+    uint16_t *holders = &keyboard->holders[usage];
+    if (code < 0 || device_holds(device, usage) == down || (down && *holders == UINT16_MAX))
+        return false;
+    device->held[usage / 64u] ^= UINT64_C(1) << (usage % 64u);
+    *holders = (uint16_t)(down ? *holders + 1 : *holders - 1);
+    if (*holders != (down ? 1 : 0))
+        return false;
 
-    for (size_t i = 0; i < 6; i++) {
-        if (report[2 + i] == WS_HID_TOO_MANY_KEYS)
-            return 0;
-    }
-
-    uint8_t next[6] = {0};
-    size_t next_count = 0;
-    for (size_t i = 0; i < 6; i++) {
-        uint8_t usage = report[2 + i];
-        if (usage == 0 || usage == 2 || usage == 3)
-            continue;
-        if (usage >= 0xE0 && usage <= 0xE7)
-            continue;
-        if (ws_key_code(usage) < 0)
-            continue;
-        bool duplicate = false;
-        for (size_t j = 0; j < next_count; j++) {
-            if (next[j] == usage)
-                duplicate = true;
-        }
-        if (!duplicate && next_count < 6)
-            next[next_count++] = usage;
-    }
-
-    uint8_t old_modifiers = keyboard->modifier_keys;
-    uint8_t new_modifiers = report[0];
-    uint32_t state = modifiers_from(old_modifiers, keyboard->caps_lock);
-    size_t n = 0;
-
-    // Keys that went up come first, while the modifiers are still the old ones.
-    for (size_t i = 0; i < 6; i++) {
-        uint8_t usage = keyboard->held[i];
-        if (usage == 0 || usage == WS_HID_CAPS_LOCK_USAGE)
-            continue;
-        if (held_contains(next, usage))
-            continue;
-        int32_t code = ws_key_code(usage);
-        struct ws_input *in = &out[n++];
-        memset(in, 0, sizeof *in);
-        in->type = WS_INPUT_KEY;
-        in->key_code = (uint16_t)code;
-        in->down = 0;
-        in->modifiers = state | key_extra_modifiers(usage);
-        in->time_ns = time_ns;
-        if (keyboard->repeating && (uint16_t)code == keyboard->repeat_key) {
-            keyboard->repeating = false;
-            keyboard->repeat_key = 0;
-        }
-    }
-
-    uint8_t running = old_modifiers;
-    uint8_t changed = (uint8_t)(old_modifiers ^ new_modifiers);
-    for (unsigned bit = 0; bit < 8; bit++) {
-        uint8_t mask = (uint8_t)(1u << bit);
-        if ((changed & mask) == 0)
-            continue;
-        running = (uint8_t)((running & (uint8_t)~mask) | (new_modifiers & mask));
-        struct ws_input *in = &out[n++];
-        memset(in, 0, sizeof *in);
-        in->type = WS_INPUT_MODIFIERS;
-        in->key_code = modifier_key_code(bit);
-        in->down = (uint8_t)((new_modifiers & mask) != 0 ? 1 : 0);
-        in->modifiers = modifiers_from(running, keyboard->caps_lock);
-        in->time_ns = time_ns;
-    }
-
-    bool caps_before = held_contains(keyboard->held, WS_HID_CAPS_LOCK_USAGE);
-    bool caps_after = held_contains(next, WS_HID_CAPS_LOCK_USAGE);
-    if (caps_after && !caps_before) {
+    const bool caps_lock = usage == WS_HID_CAPS_LOCK_USAGE;
+    if (caps_lock && !down)
+        return false;
+    if (caps_lock)
         keyboard->caps_lock = !keyboard->caps_lock;
-        struct ws_input *in = &out[n++];
-        memset(in, 0, sizeof *in);
-        in->type = WS_INPUT_MODIFIERS;
-        in->key_code = WS_HID_CAPS_LOCK_USAGE;
-        in->down = 1;
-        in->modifiers = modifiers_from(new_modifiers, keyboard->caps_lock);
-        in->time_ns = time_ns;
-    }
-
-    uint32_t after = modifiers_from(new_modifiers, keyboard->caps_lock);
-    for (size_t i = 0; i < next_count; i++) {
-        uint8_t usage = next[i];
-        if (usage == WS_HID_CAPS_LOCK_USAGE || held_contains(keyboard->held, usage))
-            continue;
-        int32_t code = ws_key_code(usage);
-        struct ws_input *in = &out[n++];
-        memset(in, 0, sizeof *in);
-        in->type = WS_INPUT_KEY;
-        in->key_code = (uint16_t)code;
-        in->down = 1;
-        in->modifiers = after | key_extra_modifiers(usage);
-        in->time_ns = time_ns;
-        keyboard->repeat_key = (uint16_t)code;
+    memset(out, 0, sizeof *out);
+    out->type = caps_lock || is_modifier(usage) ? WS_INPUT_MODIFIERS : WS_INPUT_KEY;
+    out->key_code = (uint16_t)code;
+    out->down = down;
+    out->modifiers = ws_keyboard_modifiers(keyboard) | key_extra_modifiers(usage);
+    out->time_ns = time_ns;
+    if (out->type == WS_INPUT_MODIFIERS)
+        return true;
+    if (down) {
+        keyboard->repeat_usage = usage;
         keyboard->repeating = true;
         keyboard->repeat_at = sat_add(time_ns, keyboard->repeat_delay_ns);
     }
+    else if (usage == keyboard->repeat_usage) {
+        keyboard->repeating = false;
+    }
+    return true;
+}
 
-    memcpy(keyboard->held, next, sizeof next);
-    keyboard->modifier_keys = new_modifiers;
+bool ws_keyboard_release(struct ws_keyboard *keyboard, struct ws_keyboard_device *device,
+                         uint64_t time_ns, struct ws_input *out)
+{
+    if (keyboard == NULL || device == NULL || out == NULL)
+        return false;
+    for (unsigned usage = 0; usage < 256; usage++) { // the modifiers are the last
+        if (ws_keyboard_key(keyboard, device, (uint8_t)usage, false, time_ns, out))
+            return true;
+    }
+    return false;
+}
+
+size_t ws_keyboard_report(struct ws_keyboard *keyboard, struct ws_keyboard_device *device,
+                          const uint8_t *report, size_t length, uint64_t time_ns,
+                          struct ws_input out[WS_HID_INPUTS_MAX])
+{
+    if (keyboard == NULL || device == NULL || report == NULL || out == NULL ||
+        length < WS_HID_REPORT_SIZE)
+        return 0;
+
+    struct ws_keyboard_device next = {0};
+    for (size_t i = 2; i < WS_HID_REPORT_SIZE; i++) {
+        const uint8_t usage = report[i];
+        if (usage == WS_HID_TOO_MANY_KEYS)
+            return 0;
+        if (!is_modifier(usage) && ws_key_code(usage) >= 0)
+            next.held[usage / 64u] |= UINT64_C(1) << (usage % 64u);
+    }
+
+    // Keys that went up come first, while the modifiers are still the old ones.
+    size_t n = 0;
+    for (unsigned usage = 0; usage < WS_HID_FIRST_MODIFIER; usage++) {
+        if (!device_holds(&next, (uint8_t)usage))
+            n += ws_keyboard_key(keyboard, device, (uint8_t)usage, false, time_ns, &out[n]);
+    }
+    for (unsigned bit = 0; bit < 8; bit++)
+        n += ws_keyboard_key(keyboard, device, (uint8_t)(WS_HID_FIRST_MODIFIER + bit),
+                             (report[0] >> bit & 1u) != 0, time_ns, &out[n]);
+    if (device_holds(&next, WS_HID_CAPS_LOCK_USAGE))
+        n += ws_keyboard_key(keyboard, device, WS_HID_CAPS_LOCK_USAGE, true, time_ns, &out[n]);
+    for (size_t i = 2; i < WS_HID_REPORT_SIZE; i++) {
+        if (device_holds(&next, report[i]))
+            n += ws_keyboard_key(keyboard, device, report[i], true, time_ns, &out[n]);
+    }
     return n;
 }
 
@@ -208,10 +141,10 @@ bool ws_keyboard_repeat(struct ws_keyboard *keyboard, uint64_t now, struct ws_in
 {
     if (keyboard == NULL || out == NULL || !keyboard->repeating || now < keyboard->repeat_at)
         return false;
-    uint8_t usage = usage_for_key_code(keyboard->repeat_key);
+    const uint8_t usage = keyboard->repeat_usage;
     memset(out, 0, sizeof *out);
     out->type = WS_INPUT_KEY;
-    out->key_code = keyboard->repeat_key;
+    out->key_code = (uint16_t)ws_key_code(usage);
     out->down = 1;
     out->repeat = 1;
     out->modifiers = ws_keyboard_modifiers(keyboard) | key_extra_modifiers(usage);
@@ -479,94 +412,128 @@ static bool point_in_displays(const struct ws_rect *displays, size_t count, doub
     return false;
 }
 
-static double clamp_to(double value, int32_t origin, int32_t size)
+// Where a move along one axis ends that would leave `origin` to `origin + size`.
+static double clamp_to(double value, double from, int32_t origin, int32_t size)
 {
-    double low = (double)origin;
-    double high = (double)origin + (double)size - 1.0;
+    const double low = (double)origin;
+    const double high = (double)origin + (double)size - 1.0;
     if (value < low)
         return low;
-    if (value > high)
-        return high;
-    return value;
+    if (value <= high)
+        return value;
+    return from > high && from < high + 1.0 ? from : high; // not back to the point's start
 }
 
-size_t ws_mouse_report(struct ws_mouse *mouse, const uint8_t *report, size_t length,
-                       uint64_t time_ns, uint32_t modifiers, const struct ws_rect *displays,
-                       size_t count, struct ws_input out[WS_HID_INPUTS_MAX])
+bool ws_mouse_move(struct ws_mouse *mouse, double delta_x, double delta_y, uint64_t time_ns,
+                   uint32_t modifiers, const struct ws_rect *displays, size_t count,
+                   struct ws_input *out)
 {
-    if (mouse == NULL || report == NULL || out == NULL || length < 3)
-        return 0;
-
-    size_t n = 0;
-    int32_t dx = (int8_t)report[1];
-    int32_t dy = (int8_t)report[2];
-
-    if ((dx != 0 || dy != 0) && count > 0 && displays != NULL) {
-        double x = mouse->x;
-        double y = mouse->y;
-        size_t current = 0;
-        bool can_move = false;
-
-        if (point_in_displays(displays, count, x, y, &current)) {
-            can_move = true;
-        }
-        else if (!ws_rect_empty(displays[0])) {
-            current = 0;
-            x = clamp_to(x, displays[0].x, displays[0].width);
-            y = clamp_to(y, displays[0].y, displays[0].height);
-            can_move = true;
-        }
-
-        if (can_move) {
-            double target_x = x + (double)dx;
-            double target_y = y + (double)dy;
-            if (!point_in_displays(displays, count, target_x, target_y, NULL)) {
-                const struct ws_rect *home = &displays[current];
-                target_x = clamp_to(target_x, home->x, home->width);
-                target_y = clamp_to(target_y, home->y, home->height);
-            }
-            struct ws_input *in = &out[n++];
-            memset(in, 0, sizeof *in);
-            in->type = WS_INPUT_POINTER;
-            in->modifiers = modifiers;
-            in->time_ns = time_ns;
-            in->x = target_x;
-            in->y = target_y;
-            in->delta_x = (double)dx;
-            in->delta_y = (double)dy;
-            mouse->x = target_x;
-            mouse->y = target_y;
-        }
+    if (mouse == NULL || out == NULL || displays == NULL || count == 0 || !isfinite(delta_x) ||
+        !isfinite(delta_y) || (delta_x == 0 && delta_y == 0))
+        return false;
+    double x = mouse->x;
+    double y = mouse->y;
+    size_t current = 0;
+    if (!point_in_displays(displays, count, x, y, &current)) {
+        if (ws_rect_empty(displays[0]))
+            return false;
+        x = clamp_to(x, x, displays[0].x, displays[0].width);
+        y = clamp_to(y, y, displays[0].y, displays[0].height);
     }
+    double to_x = x + delta_x;
+    double to_y = y + delta_y;
+    if (!point_in_displays(displays, count, to_x, to_y, NULL)) {
+        to_x = clamp_to(to_x, x, displays[current].x, displays[current].width);
+        to_y = clamp_to(to_y, y, displays[current].y, displays[current].height);
+    }
+    mouse->x = to_x;
+    mouse->y = to_y;
+    *out = (struct ws_input){.type = WS_INPUT_POINTER,
+                             .modifiers = modifiers,
+                             .time_ns = time_ns,
+                             .x = to_x,
+                             .y = to_y,
+                             .delta_x = delta_x,
+                             .delta_y = delta_y};
+    return true;
+}
 
-    uint8_t old_buttons = (uint8_t)(mouse->buttons & 0x07u);
-    uint8_t new_buttons = (uint8_t)(report[0] & 0x07u);
-    for (unsigned b = 0; b < 3; b++) {
-        uint8_t mask = (uint8_t)(1u << b);
-        if (((old_buttons ^ new_buttons) & mask) == 0)
+#define PLACE_LOST (3.0 / 32767.0) // at most, where it was rounded down
+
+// The point at `place` of an axis from `origin` to `origin + size`.
+static double place_to(double place, int32_t origin, int32_t size)
+{
+    const double high = (double)size - 1.0;
+    const double to = (place + PLACE_LOST) * (double)size;
+    return (double)origin + (to < 0 ? 0 : to > high ? high : to);
+}
+
+bool ws_mouse_place(struct ws_mouse *mouse, double place_x, double place_y, uint64_t time_ns,
+                    uint32_t modifiers, const struct ws_rect *displays, size_t count,
+                    struct ws_input *out)
+{
+    if (mouse == NULL || out == NULL || displays == NULL || count == 0 ||
+        ws_rect_empty(displays[0]) || !isfinite(place_x) || !isfinite(place_y))
+        return false;
+    const double x = place_to(place_x, displays[0].x, displays[0].width);
+    const double y = place_to(place_y, displays[0].y, displays[0].height);
+    if (x == mouse->x && y == mouse->y)
+        return false;
+    *out = (struct ws_input){.type = WS_INPUT_POINTER,
+                             .modifiers = modifiers,
+                             .time_ns = time_ns,
+                             .x = x,
+                             .y = y,
+                             .delta_x = x - mouse->x,
+                             .delta_y = y - mouse->y};
+    mouse->x = x;
+    mouse->y = y;
+    return true;
+}
+
+bool ws_mouse_buttons(struct ws_mouse *mouse, struct ws_mouse_device *device, uint32_t buttons,
+                      uint64_t time_ns, uint32_t modifiers, struct ws_input *out)
+{
+    if (mouse == NULL || device == NULL || out == NULL)
+        return false;
+    for (unsigned b = 0; b < 32; b++) {
+        const uint32_t bit = UINT32_C(1) << b;
+        const bool down = (buttons & bit) != 0;
+        uint16_t *holders = &mouse->holders[b];
+        if (((device->buttons ^ buttons) & bit) == 0 || (down && *holders == UINT16_MAX))
             continue;
-        struct ws_input *in = &out[n++];
-        memset(in, 0, sizeof *in);
-        in->type = WS_INPUT_BUTTON;
-        in->button = (uint16_t)b;
-        in->down = (uint8_t)((new_buttons & mask) != 0 ? 1 : 0);
-        in->modifiers = modifiers;
-        in->time_ns = time_ns;
-        in->pressure = in->down != 0 ? 1.0f : 0.0f;
+        device->buttons ^= bit;
+        *holders = (uint16_t)(down ? *holders + 1 : *holders - 1);
+        if (*holders != (down ? 1 : 0))
+            continue;
+        mouse->buttons ^= bit;
+        *out = (struct ws_input){.type = WS_INPUT_BUTTON,
+                                 .button = (uint16_t)b,
+                                 .down = down,
+                                 .modifiers = modifiers,
+                                 .time_ns = time_ns,
+                                 .pressure = down ? 1.0f : 0.0f};
+        return true;
     }
-    mouse->buttons = new_buttons;
+    return false;
+}
 
-    if (length >= 4) {
-        int32_t wheel = (int8_t)report[3];
-        if (wheel != 0) {
-            struct ws_input *in = &out[n++];
-            memset(in, 0, sizeof *in);
-            in->type = WS_INPUT_SCROLL;
-            in->modifiers = modifiers;
-            in->time_ns = time_ns;
-            in->delta_y = (double)wheel;
-        }
-    }
+size_t ws_mouse_report(struct ws_mouse *mouse, struct ws_mouse_device *device,
+                       const uint8_t *report, size_t length, uint64_t time_ns, uint32_t modifiers,
+                       const struct ws_rect *displays, size_t count,
+                       struct ws_input out[WS_HID_INPUTS_MAX])
+{
+    if (mouse == NULL || device == NULL || report == NULL || out == NULL || length < 3)
+        return 0;
+    size_t n = ws_mouse_move(mouse, (int8_t)report[1], (int8_t)report[2], time_ns, modifiers,
+                             displays, count, out);
+    while (ws_mouse_buttons(mouse, device, report[0] & 0x07u, time_ns, modifiers, &out[n]))
+        n++;
+    if (length >= 4 && report[3] != 0)
+        out[n++] = (struct ws_input){.type = WS_INPUT_SCROLL,
+                                     .modifiers = modifiers,
+                                     .time_ns = time_ns,
+                                     .delta_y = (int8_t)report[3]};
     return n;
 }
 
@@ -574,5 +541,11 @@ uint32_t ws_keyboard_modifiers(const struct ws_keyboard *keyboard)
 {
     if (keyboard == NULL)
         return 0;
-    return modifiers_from(keyboard->modifier_keys, keyboard->caps_lock);
+    static const uint32_t flags[4] = {WS_MOD_CONTROL, WS_MOD_SHIFT, WS_MOD_OPTION, WS_MOD_COMMAND};
+    uint32_t modifiers = keyboard->caps_lock ? WS_MOD_CAPS_LOCK : 0;
+    for (unsigned i = 0; i < 8; i++) { // four on the left, and the same on the right
+        if (keyboard->holders[WS_HID_FIRST_MODIFIER + i] != 0)
+            modifiers |= flags[i % 4];
+    }
+    return modifiers;
 }

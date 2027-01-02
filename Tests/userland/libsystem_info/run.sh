@@ -6,7 +6,7 @@
 # checks that libsystem_info.dylib:
 #
 #   1. has our identity: LC_ID_DYLIB /usr/lib/system/libsystem_info.dylib,
-#      current version 600.0.0, compatibility version 1.0.0, umbrella System;
+#      current version 1.0.0, compatibility version 1.0.0, umbrella System;
 #   2. links the libSystem libraries it calls;
 #   3. passes forge check-links with every import resolved;
 #   4. exports exactly the symbols in Docs/spec/libsystem_info-exports.md;
@@ -42,7 +42,7 @@ identity() {
     local headers
     headers=$(llvm-objdump --macho --private-headers "$1")
     grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'name /usr/lib/system/libsystem_info.dylib ' &&
-        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 600.0.0' &&
+        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 1.0.0' &&
         grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'compatibility version 1.0.0' &&
         grep -A3 'cmd LC_SUB_FRAMEWORK' <<<"$headers" | grep -q 'umbrella System '
 }

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-windowserver-input.sh: launchd as process 1, the
+# window server as the job it is, and a job with a window, keyboards and a mouse.
+volume     = "WindowServerInput"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
+# no program here names either.
+components = ["dyld", "launchd", "xpcproxy", "WindowServer", "kernelmanagerd", "test-windowserver-input", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "launchd"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/usr/libexec/WindowServer" = "WindowServer"
+"/usr/libexec/kernelmanagerd" = "kernelmanagerd"
+"/bin/typist" = "test-windowserver-input"
+
+[entitlements]
+"/usr/libexec/WindowServer" = "Services/WindowServer/entitlements.plist"
+"/usr/libexec/kernelmanagerd" = "Services/kernelmanagerd/entitlements.plist"
+"/bin/typist" = "Tests/images/windowserver-input/typist.plist"
+
+[directories]
+"/dev" = "755"
+"/private/etc" = "755"
+"/private/var/run" = "755"
+
+[links]
+"/etc" = "private/etc"
+"/var" = "private/var"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
+"/System/Library/LaunchDaemons/org.graphyx.windowserver.plist" = "WindowServer:gen/org.graphyx.windowserver.plist"
+"/System/Library/LaunchDaemons/org.graphyx.typist.plist" = "test-windowserver-input:gen/plists/org.graphyx.typist.plist"
+"/private/etc/passwd" = "test-windowserver-input:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-windowserver-input:gen/etc/master.passwd"
+"/private/etc/group" = "test-windowserver-input:gen/etc/group"

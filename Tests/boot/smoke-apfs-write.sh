@@ -111,7 +111,8 @@ boot() {
 		--kernel "$collection" \
 		--trustcache "$from/trustcache.img" \
 		"${disk[@]+"${disk[@]}"}" \
-		--boot-args "debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20 rd=disk0s1 authenticated-root=0" \
+		--boot-args "debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20 rd=disk0s1" \
+		--policy 0x15 \
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \

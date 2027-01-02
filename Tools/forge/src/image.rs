@@ -17,6 +17,7 @@ use crate::flags::Target;
 use crate::macho;
 use crate::manifest::Manifest;
 use crate::ninja;
+use crate::recipe;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
@@ -258,6 +259,19 @@ fn providers(
     target: &Target,
     build_dir: &Path,
 ) -> BTreeMap<String, Source> {
+    let recipes = order
+        .iter()
+        .map(|name| &manifests[name])
+        .filter(|m| m.kind == recipe::KIND)
+        .flat_map(|m| {
+            recipe::libraries(m, target).into_iter().map(|library| {
+                let source = Source {
+                    component: m.name.clone(),
+                    file: build_dir.join(recipe::output(m, &library)),
+                };
+                (format!("/{library}"), source)
+            })
+        });
     order
         .iter()
         .map(|name| &manifests[name])
@@ -270,6 +284,7 @@ fn providers(
             };
             Some((m.install_name.clone(), source))
         })
+        .chain(recipes)
         .collect()
 }
 
@@ -791,6 +806,33 @@ mod tests {
         std::fs::write(dir.join("private/file"), "").unwrap();
         assert!(directory(&dir, "/private/file").is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_image_of_the_tree_says_which_system_it_is() {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut seen = 0;
+        for base in ["Tests/images", "Images"] {
+            let Ok(entries) = std::fs::read_dir(tree.join(base)) else {
+                continue;
+            };
+            for entry in entries {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                if !tree.join(base).join(&name).join("image.toml").is_file() {
+                    continue;
+                }
+                let spec = load(&tree, &name).expect("parses");
+                assert_eq!(
+                    spec.files
+                        .get("/System/Library/CoreServices/SystemVersion.plist")
+                        .map(String::as_str),
+                    Some("SystemVersion:gen/SystemVersion.plist"),
+                    "{base}/{name}/image.toml"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "no image in the tree");
     }
 
     #[test]

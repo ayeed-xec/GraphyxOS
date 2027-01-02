@@ -3,4 +3,4 @@
 name = "quartzcore_model"
 kind = "script"
 run = "bash run.sh"
-expect = "quartzcore_model: 61244 checks, 0 failed"
+expect = "quartzcore_model: 61264 checks, 0 failed"

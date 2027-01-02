@@ -3,6 +3,8 @@
 mod audit;
 mod availability;
 mod bootstrap;
+mod census;
+mod census_read;
 mod codesign;
 mod ctype;
 mod entitlements;
@@ -23,9 +25,11 @@ mod manifest;
 mod ninja;
 mod parity;
 mod patch;
+mod recipe;
 mod scan;
 mod sdkfw;
 mod syscalls;
+mod system_version;
 mod testrun;
 mod tic;
 mod vendors;
@@ -51,6 +55,7 @@ enum Cmd {
     Image,
     Codesign,
     Symbolicate,
+    Recipe,
 }
 
 /// One text for `forge help` and a usage error, so the two cannot drift.
@@ -70,9 +75,12 @@ usage: forge image [-t <target>] [--add <directory>] <name>
 usage: forge vendors check | import <name> --tag <tag>
 usage: forge audit [license|size] [-t <target>]
 usage: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] [--runtime] [--library-validation] <mach-o>...
+usage: forge census [--sysroot <dir>] [--map <prefix>=<dir>]... [--imports all|missing] [--json] <mach-o>...
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
+usage: forge recipe [-t <target>] <component>   (internal: run by the ninja edge of an upstream component)
+usage: forge interface <dylib> <out.tbd>   (internal: run by ninja's interface edges)
 usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)
 usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)
 usage: forge locale <out dir> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: the same)
@@ -250,6 +258,20 @@ fn main() {
         return;
     }
 
+    // ninja's `interface` edges run this: the text stub of a built dylib, for the SDK
+    // of a recipe (Tools/forge/src/recipe.rs, ADR-565).
+    if cmd_arg == "interface" {
+        match args.as_slice() {
+            [from, to] => report(recipe::write_interface(
+                std::path::Path::new(from),
+                std::path::Path::new(to),
+                stage,
+            )),
+            _ => usage(),
+        }
+        return;
+    }
+
     // ninja's `strip` edges run this: a header without the blocks its install
     // list's `strip` line names (Tools/forge/src/install.rs).
     if cmd_arg == "strip" {
@@ -319,6 +341,15 @@ fn main() {
         return;
     }
 
+    // And SystemVersion.plist of the images (Tools/forge/src/system_version.rs, ADR-841).
+    if cmd_arg == "system-version" {
+        match args.as_slice() {
+            [out] => report(system_version::run(out)),
+            _ => usage(),
+        }
+        return;
+    }
+
     // And the texts of Security.framework's errors, from the comments of its
     // headers (Tools/forge/src/error_strings.rs).
     if cmd_arg == "error-strings" {
@@ -337,6 +368,13 @@ fn main() {
     // release table (Tools/forge/src/availability.rs).
     if cmd_arg == "availability" {
         report(availability::run(&args));
+        return;
+    }
+
+    // What Mach-O programs built elsewhere need, against what this tree
+    // provides (Tools/forge/src/census.rs, ADR-1090).
+    if cmd_arg == "census" {
+        report(census::run(&tree, &args));
         return;
     }
 
@@ -486,6 +524,14 @@ fn main() {
             }
             Cmd::Image
         }
+        "recipe" => match args.as_slice() {
+            [flag, on, name] if flag == "-t" => {
+                target = on.clone();
+                names = vec![name.clone()];
+                Cmd::Recipe
+            }
+            _ => usage(),
+        },
         "codesign" => Cmd::Codesign,
         "symbolicate" => Cmd::Symbolicate,
         _ => usage(),
@@ -588,6 +634,7 @@ fn run(
             None => sdk(tree, &manifests, target),
             Some(_) => xcrun::sdk_front_end(tree, target, names),
         },
+        Cmd::Recipe => run_recipe(tree, &manifests, target, &names[0]),
         Cmd::HostInfo => hostinfo::run(tree, names),
         Cmd::Test => {
             let build_host = |name: &str| {
@@ -705,7 +752,7 @@ fn select_for_target(
             .collect();
         if !recipes.is_empty() {
             eprintln!(
-                "forge: not running the stage-1 recipes of {}; name them or use forge bootstrap",
+                "forge: not running the recipes of {}; name them or use forge bootstrap",
                 recipes.join(", ")
             );
         }
@@ -790,9 +837,10 @@ fn build(
     audit::license(tree, manifests)?;
     let order = select_for_target(manifests, deps, names, target)?;
     scan::check(tree, manifests, &order)?;
-    let (recipes, order): (Vec<String>, Vec<String>) = order
-        .into_iter()
-        .partition(|name| !manifests[name].recipe.is_empty());
+    let (recipes, order): (Vec<String>, Vec<String>) = order.into_iter().partition(|name| {
+        let m = &manifests[name];
+        !m.recipe.is_empty() && m.kind != recipe::KIND
+    });
     host::recipe_build(tree, recipes.iter().map(|name| &manifests[name]))?;
     let (cargo, order): (Vec<String>, Vec<String>) = order
         .into_iter()
@@ -1474,7 +1522,7 @@ fn sdk_in(
     let mut merged: BTreeMap<String, &str> = BTreeMap::new();
     for root in SDK_ROOTS {
         let fresh = sysroot.join(format!(".{root}-merge-{run}"));
-        merge_parts(&sysroot, root, &fresh, manifests, &mut merged)?;
+        merge_parts(&sysroot, root, &fresh, manifests, &|_| false, &mut merged)?;
     }
     for root in SDK_ROOTS {
         let (fresh, whole) = (
@@ -1524,13 +1572,56 @@ fn sdk_in(
     Ok(())
 }
 
-/// Copies the `root` directory of every component's part to `fresh`. `merged`
-/// says which component each file came from.
+/// The run that an `upstream` component's ninja edge asks for (ADR-565). Its SDK has the parts
+/// of the component's dependencies only, so an undeclared one is missing and not found by luck.
+fn run_recipe(
+    tree: &std::path::Path,
+    manifests: &BTreeMap<String, manifest::Manifest>,
+    target: &str,
+    name: &str,
+) -> Result<(), String> {
+    let m = manifests
+        .get(name)
+        .filter(|m| m.kind == recipe::KIND)
+        .ok_or_else(|| {
+            format!(
+                "error: E-USAGE: no component '{name}' of kind '{}'",
+                recipe::KIND
+            )
+        })?;
+    let table = flags::target(target)
+        .ok_or_else(|| format!("error: E-SCHEMA: unknown target '{target}' (S01 target table)"))?;
+    let tree = &std::fs::canonicalize(tree)
+        .map_err(|e| format!("error: E-ROOT: {}: {e}", tree.display()))?;
+    let parts: BTreeMap<String, manifest::Manifest> = recipe::closure(m, manifests)
+        .into_iter()
+        .map(|name| (name.to_string(), manifests[name].clone()))
+        .collect();
+    let build = build_root(tree).join(target);
+    let staged = build.join(flags::SYSROOT);
+    let headers = |whole: &std::path::Path, leave: recipe::Leave| {
+        let mut merged = BTreeMap::new();
+        for root in SDK_ROOTS {
+            merge_parts(&staged, root, &whole.join(root), &parts, leave, &mut merged)?;
+        }
+        sdkfw::write_sdk_settings(whole)
+    };
+    let hooks = recipe::Hooks {
+        headers: &headers,
+        keep: &stage,
+        vendors: &|names| vendors::only(tree, names),
+    };
+    recipe::run(tree, &build, m, manifests, table, &hooks)
+}
+
+/// Copies the `root` directory of every component's part to `fresh`, without the files
+/// that `leave` is true for. `merged` says which component each file came from.
 fn merge_parts<'a>(
     sysroot: &std::path::Path,
     root: &str,
     fresh: &std::path::Path,
     manifests: &'a BTreeMap<String, manifest::Manifest>,
+    leave: recipe::Leave,
     merged: &mut BTreeMap<String, &'a str>,
 ) -> Result<(), String> {
     std::fs::create_dir_all(fresh)
@@ -1546,6 +1637,9 @@ fn merge_parts<'a>(
         collect_files(&part, &part, &mut files)?;
         for rel in files {
             let src = part.join(&rel);
+            if leave(&src) {
+                continue;
+            }
             if std::fs::symlink_metadata(&src).is_ok_and(|m| m.file_type().is_symlink()) {
                 let target = std::fs::read_link(&src)
                     .map_err(|e| format!("error: read link {}: {e}", src.display()))?;

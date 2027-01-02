@@ -12,7 +12,9 @@
 # Tests/host/launchd_shutdown/, Tests/host/launchd_sockets/, Tests/host/launchd_state/,
 # Tests/host/launchd_transaction/, Tests/host/launchd_watch/,
 # Tests/host/launchctl/, Tests/host/shutdown_cmds/, Tests/host/foundation_decimal/,
-# Tests/host/skylight_*/, Tests/host/appkit_*/ and Tests/host/quartzcore_*/ run.sh suites,
+# Tests/host/boot_manifest/,
+# Tests/host/skylight_*/, Tests/host/appkit_*/, Tests/host/quartzcore_*/,
+# Tests/host/corefoundation_standin/ and Tests/host/coregraphics_*/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
 # a passing suite printed is repeated here. Used by the corecrypto CI matrix.
 #
@@ -106,9 +108,11 @@ suites=("$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
 	"$root"/Tests/host/launchd_state/ "$root"/Tests/host/launchd_transaction/ \
 	"$root"/Tests/host/launchd_watch/ \
 	"$root"/Tests/host/launchctl/ "$root"/Tests/host/shutdown_cmds/ \
+	"$root"/Tests/host/boot_manifest/ \
 	"$root"/Tests/host/foundation_decimal/ \
 	"$root"/Tests/host/skylight_*/ "$root"/Tests/host/quartzcore_*/ \
-	"$root"/Tests/host/appkit_*/)
+	"$root"/Tests/host/appkit_*/ \
+	"$root"/Tests/host/corefoundation_standin/ "$root"/Tests/host/coregraphics_*/)
 
 # wanted NAME SUITE: the suite is there and neither SUITE_ONLY nor SUITE_SKIP leaves it out.
 wanted()

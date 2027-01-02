@@ -190,6 +190,8 @@ _Static_assert(MAX_QUEUE / PER_SLOT == VGPU_SLOTS && MIN_QUEUE / PER_SLOT == VGP
 
 #define RESET_LIMIT_US 1000000u
 #define COMMAND_LIMIT_US 2000000u
+/* Above the 100 ms after which the driver looks at a screen nobody draws on. */
+#define STEP_LIMIT_US 200000u
 
 /* --- Finding the registers (4.1.4) --- */
 
@@ -260,6 +262,31 @@ static bool is_gone(struct vgpu *gpu)
     return gpu->gone;
 }
 
+/*
+ * The time that the limits count. A virtual machine can stand still, and the device
+ * with it, while the clock goes on: the host slept, or had no processor for it. What
+ * passed between two looks at the clock counts for STEP_LIMIT_US at most, so a jump
+ * is one step, and the device is looked at again before it is given up. A device that
+ * is dead while the driver runs has the limits above, as the steps are short then.
+ */
+static uint64_t waited(struct vgpu *gpu)
+{
+    const uint64_t now = gpu->host.microseconds(gpu->host.context);
+    const uint64_t step = now - gpu->clock;
+
+    gpu->clock = now;
+    gpu->waited += step < STEP_LIMIT_US ? step : STEP_LIMIT_US;
+    return gpu->waited;
+}
+
+/*
+ * From here on the device gets nothing more. A command it did not answer in time stays
+ * in its slot: the device may still read what it names and write the answer, and
+ * both are in memory of ours that is used for nothing else until virtio_gpu_start() has
+ * seen the reset end. Nobody reads an answer that comes that late. When the reset does
+ * not end either, the caller takes the bus away from the device (VGPU_FAILED of
+ * virtio_gpu_stop()).
+ */
 static int fail(struct vgpu *gpu)
 {
     gpu->failed = true;
@@ -296,7 +323,7 @@ int virtio_gpu_stop(struct vgpu *gpu)
         return VGPU_GONE;
     set_common(gpu, DEVICE_STATUS, 1, 0);
     /* The reset is done when the status reads 0 (4.1.4.3.2). */
-    limit = gpu->host.microseconds(gpu->host.context) + RESET_LIMIT_US;
+    limit = waited(gpu) + RESET_LIMIT_US;
     for (;;) {
         uint32_t status = common(gpu, DEVICE_STATUS, 1);
 
@@ -306,7 +333,7 @@ int virtio_gpu_stop(struct vgpu *gpu)
             gpu->gone = true;
             return VGPU_GONE;
         }
-        if (gpu->host.microseconds(gpu->host.context) > limit) {
+        if (waited(gpu) > limit) {
             gpu->failed = true;
             return VGPU_FAILED;
         }
@@ -492,7 +519,7 @@ static int submit(struct vgpu *gpu, struct vgpu_queue *queue, union request *req
     slots[i].answer_at = answer.at;
     slots[i].answer_size = answer.size;
     slots[i].fence = gpu->fence;
-    slots[i].deadline = gpu->host.microseconds(gpu->host.context) + COMMAND_LIMIT_US;
+    slots[i].deadline = waited(gpu) + COMMAND_LIMIT_US;
 
     at = i * PER_SLOT;
     desc[at] = (struct descriptor){gpu->memory.bus + command, request_size, DESC_NEXT,
@@ -609,7 +636,7 @@ static int command(struct vgpu *gpu, union request *request, uint32_t size, stru
             return error;
         if (answered)
             return result;
-        if (gpu->host.microseconds(gpu->host.context) > gpu->slots[slot].deadline)
+        if (waited(gpu) > gpu->slots[slot].deadline)
             return fail(gpu);
         gpu->host.pause(gpu->host.context);
     }
@@ -1001,7 +1028,7 @@ int virtio_gpu_poll(struct vgpu *gpu, struct vgpu_events *events)
     result = drain(gpu, -1, &answered, &ignored);
     if (result != VGPU_OK)
         return result;
-    now = gpu->host.microseconds(gpu->host.context);
+    now = waited(gpu);
     for (uint32_t i = 0; i < gpu->control.slots; i++) {
         if (gpu->slots[i].busy && now > gpu->slots[i].deadline)
             return fail(gpu);
