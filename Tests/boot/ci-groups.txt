@@ -59,3 +59,8 @@ userland Tests/boot/smoke-objc.sh
 # two one after the other, and nothing in it spans both.
 smp-x86_64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh x86_64
 smp-arm64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh arm64
+
+# They build a kernel of their own (Kernel/make.sh with a test patch), which no
+# boot job has the toolchain or the time for; it is for the nightly run.
+none Tests/boot/smoke-xnu-commpage.sh
+none Tests/boot/smoke-xnu-cpu-first.sh
