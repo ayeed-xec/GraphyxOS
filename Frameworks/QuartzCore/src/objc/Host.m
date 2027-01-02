@@ -163,6 +163,15 @@ enum ca_status commit_layers(struct ca_thread *thread, bool flush)
     return status;
 }
 
+static void drop_observer(struct thread_state *state)
+{
+    if (state->observer == NULL)
+        return;
+    CFRunLoopObserverInvalidate(state->observer);
+    CFRelease(state->observer);
+    state->observer = NULL;
+}
+
 static void commit_turn(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
     struct thread_state *state = info;
@@ -170,8 +179,16 @@ static void commit_turn(CFRunLoopObserverRef observer, CFRunLoopActivity activit
 
     (void)observer;
     (void)activity;
-    if (state->core.implicit)
-        commit_layers(&state->core, true);
+    @try {
+        if (state->core.implicit)
+            commit_layers(&state->core, true);
+    }
+    @catch (...) {
+        /* The run loop never calls an observer again that did not return. */
+        drop_observer(state);
+        quartz_host.arm(NULL, &state->core);
+        @throw;
+    }
     end_turn();
     [pool drain];
 }
@@ -208,10 +225,7 @@ static void end_thread(void *value)
     ca_thread_destroy(&state->core);
     unlock_layers();
     pthread_setspecific(thread_key, NULL);
-    if (state->observer != NULL) {
-        CFRunLoopObserverInvalidate(state->observer);
-        CFRelease(state->observer);
-    }
+    drop_observer(state);
     free(state);
     [pool release];
 }

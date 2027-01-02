@@ -654,7 +654,7 @@ static void check_exceptions(void)
     BusyLayer *layer = [BusyLayer layer];
     ProbeLayer *other = [ProbeLayer layer];
 
-    for (int way = 0; way < 3; way++) {
+    for (int way = 0; way < 4; way++) {
         BOOL caught = NO;
 
         [CATransaction flush];
@@ -670,8 +670,10 @@ static void check_exceptions(void)
                 [CATransaction commit];
             else if (way == 1)
                 [CATransaction flush];
-            else
+            else if (way == 2)
                 [layer layoutIfNeeded];
+            else
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
         }
         @catch (NSException *exception) {
             caught = [[exception name] isEqualToString:@"Probe"];
@@ -686,6 +688,10 @@ static void check_exceptions(void)
         [layer setNeedsLayout];
         [CATransaction flush];
         CHECK(calls_made == 2 && calls_waited_for == 1);
+        /* And so does the one that the run loop makes by itself. */
+        [layer setNeedsLayout];
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        CHECK(calls_made == 3 && calls_waited_for == 2);
     }
 }
 
