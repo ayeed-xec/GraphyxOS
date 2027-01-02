@@ -10802,6 +10802,50 @@ start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
 **Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
 uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.
 
+### ADR-434 — launchd tells the kernel the version of the system, once, before the first job
+
+**Accepted.** The kernel takes its product version, release type, iOS version and compat version from
+process 1 only and each only once, and every program reads them there. launchd reads them from
+`SystemVersion.plist` and `SystemVersionCompat.plist` at its start. A value that the kernel would not keep
+whole is not sent at all, because a wrong one would stay until the next start. A missing file or key is
+left out and stops nothing (Docs/spec/launchd.md, "The version of the system").
+
+*Alternatives.* A job that sets them cannot: the kernel refuses every process but the first. Values built
+into launchd would have to be changed with every release of the system, in a second place.
+
+### ADR-435 — Event streams go through launchd, and a stream has one publisher
+
+**Accepted.** A job says in its property list which stream it publishes (`PublishesEvents`) and which
+events start it (`LaunchEvents`). launchd keeps the subscriptions, so that a subscriber is found while
+it does not run and a publisher starts nobody itself. Only a job of the system domain publishes, only
+its running process speaks for the stream, and launchd knows that process by the audit token
+(Docs/spec/launchd.md, "Event streams").
+
+*Alternatives.* Publishers that read the property lists of all jobs would each need the rights and the
+rules of launchd. A daemon of its own for events would be one more process that every start on an event
+waits for, and it would have to ask launchd to start the subscriber all the same.
+
+### ADR-436 — Events are asked for, never sent: requests of the control protocol, answered once
+
+**Accepted.** A publisher asks for the next changes of its stream, a subscriber for its next event, and
+launchd answers through the send-once right when there is one, as it does for activities (ADR-426).
+Process 1 so never sends to a port that may be full, keeps no connection, and a client that stops
+asking costs it one kept request.
+
+*Alternatives.* A port for each publisher and subscriber, to which launchd sends, is how a connection
+works: launchd would need a queue for each, a way to learn that a port has room again, and a rule for a
+client that never reads.
+
+### ADR-437 — An event is delivered at least once, and a full queue is the publisher's to know
+
+**Accepted.** An event that was handed out is kept until the subscriber asks for the next one, and is
+handed to the next run of the job when the process ends before that. A subscriber's queue has a limit;
+over it the publisher is told so with `ENOBUFS` and the event is not kept, because only the publisher
+knows whether a later event replaces it. A token of a subscription is never given twice.
+
+*Alternatives.* At most once loses the event that started a job which then crashed at its start.
+Keeping events without a limit lets a publisher that loops fill process 1.
+
 ### ADR-770 — x86_64 NVRAM is the firmware's variable store, through an `IODTNVRAM` subclass
 
 **Accepted (2027-01-01).** Follows ADR-P6. Design: `Docs/design/platform-nvram.md`.
