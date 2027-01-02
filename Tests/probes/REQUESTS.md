@@ -2040,7 +2040,9 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/libsystem/signposts`
 - Asks: `owner` (the library of each of the five functions), `version` (the result and numbers of
   `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
-  the identifier functions give for a created, the default and a disabled log).
+  the identifier functions give for a created, the default and a disabled log), `privacy` and
+  `privacy-count` (how the log shows a text and a number that are unmarked, `{public}` and
+  `{private}`, in a signpost and in a message, read back by the process that wrote them).
 - State: open
 
 ### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
