@@ -53,13 +53,13 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 # the headers they are building the library itself.
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++23", "-fno-exceptions", "-fno-rtti",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++23", "-fno-exceptions", "-fno-rtti",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
 ]
 

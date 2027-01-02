@@ -11374,6 +11374,105 @@ set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` s
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
 
+### ADR-760 — The optimisation level is a setting of the component
+
+**Accepted (2027-01-01).**
+
+*The fault.* A component could change its level only with a second `-O` flag after the `-Os` that
+forge gives every compile (ADR-273). Forty-four manifests repeated `-Os`, none said anything else,
+and nothing told a reader which of two flags counts.
+
+*Decision.* A manifest has `optimize`: `size` (`-Os`, the default, as ADR-273 chose), `speed`
+(`-O2`) or `fastest` (`-O3`). A `[[file_flags]]` entry may have it for its files, as Xcode has
+`GCC_OPTIMIZATION_LEVEL` for a target and compiler flags for a file. `Tools/forge/optimize-levels`
+is the table. Each compile names the flag once. A `-O` flag among a manifest's flags is refused.
+The setting is for Darwin targets; the loader, the test kernels and host tools get no level from
+forge, as before.
+
+*Alternatives considered.* Leaving `-O2` in `cflags`: it works, and is how the fault stayed unseen.
+A table of hot components inside forge: the manifest is where a component says how it is built.
+Numbers as in Xcode (`s`, `2`, `3`): the words say why a component has the level.
+
+### ADR-761 — The crypto library is built for speed
+
+**Accepted (2027-01-01).**
+
+*The fault.* `libcc_kext` and `libcorecrypto` were compiled with `-Os`. Their speed gate compiled
+the same sources with `-O2`. With the shipped flags AES-256-GCM ran at 36% of the speed the gate
+reported, P-256 at 52 to 60%, P-384 at 64 to 70% (`Docs/design/BUILD-SETTINGS.md`).
+
+*Decision.* Both have `optimize = "speed"`. xnu, which `libcc_kext` is linked into, is built with
+`-O2` by its own Makefiles. On x86_64 both also have `-falign-functions=64`: the link order alone
+moved single rows by up to 7%, and the gate may not be built with a flag the library lacks.
+`libcorecrypto_static`, inside dyld, stays at `size`.
+
+*Alternatives considered.* `-O3` for all of it: faster in some rows and slower in others. `-O2`
+only for the files that are slow: the list would be most of the library.
+
+### ADR-762 — The speed gate is built with the flags that ship
+
+**Accepted (2027-01-01).**
+
+*The fault.* The bench had its own flags. Besides the level it lacked `-ffreestanding
+-fno-builtin`, which alone moves some rows by 12 to 19%.
+
+*Decision.* `forge flags` prints the code-generation flags of a component: all that forge gives
+clang except the words for the target, the sysroot, header directories and macros.
+`Tests/host/libcc_kext_bench/shipped-flags.txt` is the copy the bench compiles with, because the
+bench runs where forge is not built. `Tests/toolchain/shipped-flags` fails when forge and the copy
+differ, or when the bench names a flag that is not in the copy. The bench has a second lane with
+the kernel's flags and the vector code off.
+
+*Alternatives considered.* Building forge in every bench job: a Rust toolchain on each runner for
+one line of text. The bench inside the booted system: the right end, and it needs a quiet machine
+that CI does not have; QEMU counts instructions, not time.
+
+### ADR-763 — Which other components are built for speed
+
+**Accepted (2027-01-01).**
+
+*The question.* With the level a setting (ADR-760), which components besides the crypto library
+should have `speed`. Candidates by reputation: the string routines of libplatform, the message
+path of libobjc, the collections of CoreFoundation, the APFS core, zlib, the compositor.
+
+*Decision.* A component changes level only with a measurement of its speed and size at both
+levels on x86_64 and arm64. `Tests/host/optimize_levels/run.sh` makes it, with forge's flags. By
+that rule (`Docs/design/BUILD-SETTINGS.md`, "The other candidates"): `libapfs` and
+`libapfs_static` get `speed` (random reads in 44% of the time, a second read of a compressed file
+in 20%, for 43 to 66 KiB). zlib and libplatform stay at `size`: the gain is one-sided or in three
+routines, and for libplatform the right work is vector routines, as Apple has. The compositor has
+no shipped target yet. objc4, CoreFoundation, libmalloc and libdispatch are not measured, because
+their benches need the booted system, and stay as they are.
+
+*Alternatives considered.* `speed` for everything: a quarter to three quarters more code
+everywhere for a gain that is measured in two places. The level by the name of the component
+("it is a hot library"): what this ADR is there to end.
+
+### ADR-764 — LTO, dead-stripping and order files are not switched on across the tree
+
+**Accepted (2027-01-01).**
+
+*The question.* What link-time optimisation, dead-stripping and an order file would give, and
+which to build now.
+
+*Measured* (`Docs/design/BUILD-SETTINGS.md`, on the crypto bench program). LTO: the same speed in
+the mean (-0.2%, single rows -9% to +15%), text 646 to 287 KiB. Dead-stripping alone: 246 KiB.
+Order file: 78 to 56 pages touched for one workload.
+
+*Decision.* None of the three becomes a default now.
+- LTO: no. It gives this code no speed, its size gain is dead-stripping's, and the linker of stage 1 is built
+  without libLTO (`Tools/toolchain/ld64/build.sh`), so it would first need that.
+  It comes back when a component shows a gain that nothing else gives.
+- Dead-stripping: stays a link flag in the manifest of the component that wants it, as Apple sets
+  `DEAD_CODE_STRIPPING` project by project. Turning it on for a program is a change with its own
+  boot test, and is listed as follow-up work for the kernel, dyld and the APFS tools.
+- Order files: forge has `order_files`; a component uses the order file its upstream project
+  ships (libdispatch does). An order file of our own needs a trace of the booted system and is
+  made when there is one.
+
+*Alternatives considered.* Turning all three on for the crypto library alone, as a trial: it is a
+static archive and a dylib whose exports keep every function, so none of the three changes what
+ships there.
 ### ADR-990 — AppKit is written by us in Objective-C, from documentation and measurement
 
 **Accepted.** `Frameworks/AppKit` is Objective-C with ARC in every file, against the objc4 runtime,

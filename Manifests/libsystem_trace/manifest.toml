@@ -48,12 +48,12 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
 ]

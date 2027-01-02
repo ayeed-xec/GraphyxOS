@@ -82,7 +82,7 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=gnu11", "-Os",
+    "-std=gnu11",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-int-conversion",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
@@ -94,7 +94,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=gnu11", "-Os",
+    "-std=gnu11",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-int-conversion",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",

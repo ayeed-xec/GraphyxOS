@@ -31,6 +31,10 @@ Tools/kernelcache/Cargo.lock
 # with `read -r`.
 Tools/forge/deployment-version
 
+# The optimisation levels, one "level flag" a line: read by forge with
+# include_str!.
+Tools/forge/optimize-levels
+
 # The owner's commit identity, one line read by check-commit-subjects.sh.
 Tools/ci/commit-owner
 
