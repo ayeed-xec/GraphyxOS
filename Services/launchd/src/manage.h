@@ -33,8 +33,10 @@ struct service_waiter {
         SERVICE_RUNS,  /* its program runs, or could not be started; a domain takes services */
         SERVICE_GONE,  /* removed and reaped */
         SERVICE_READY, /* what starts it is looked at, and its sockets are there or failed */
+        SERVICE_ENDS,  /* a process that ran its program ended */
     } condition;
     uint64_t after; /* set by manage.c; SERVICE_RUNS: a process later than this many */
+    const struct exit_record *exit; /* SERVICE_ENDS without an error: valid within done */
     void (*done)(struct service_waiter *waiter, int error, pid_t pid);
 };
 
@@ -74,6 +76,11 @@ int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *
  */
 bool manage_ready(const struct service *svc);
 void manage_wait_ready(struct runtime *rt, struct service *svc, struct service_waiter *waiter);
+/*
+ * Takes the waiter until the next process of the service ends, for as long as that takes:
+ * the one that runs, or else one that is still to come.
+ */
+void manage_wait_exit(struct runtime *rt, struct service *svc, struct service_waiter *waiter);
 /* Another part of it is. */
 void manage_service_ready(struct runtime *rt, struct service *svc);
 /* These take the waiter when they return 0, and then call it even within the call. */
@@ -108,6 +115,8 @@ void manage_saved_set_loaded(struct runtime *rt, struct saved_set *set);
 /* After each event of a service: with its error, and pid and starts from before it. */
 void manage_service_changed(struct runtime *rt, struct service *service, enum event event,
                             int error, pid_t pid, uint64_t starts);
+/* Its process ended and the record of that is kept: before the service can be freed. */
+void manage_service_ended(struct runtime *rt, struct service *service);
 /* launchd's own end: who waits for the service hears ECANCELED. */
 void manage_cancel_waiters(struct runtime *rt, struct service *service);
 /* The service is about to be freed. */

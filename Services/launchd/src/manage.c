@@ -19,6 +19,7 @@
 #include <errno.h>
 #include <string.h>
 
+#define WAIT_FOR_EVER 0u
 #define WAIT_START_MS 30000u
 #define WAIT_BEYOND_EXIT_MS 5000u
 #define WAIT_EXIT_MAX_MS 600000u
@@ -52,7 +53,9 @@ static void wait_for(struct runtime *rt, struct service_waiter **list,
     *list = waiter;
     memset(&waiter->timer, 0, sizeof(waiter->timer));
     waiter->timer.event = TIMER_WAITER;
-    timer_arm(&rt->timers, &waiter->timer, now(rt) + timeout_ms);
+    if (timeout_ms != WAIT_FOR_EVER) {
+        timer_arm(&rt->timers, &waiter->timer, now(rt) + timeout_ms);
+    }
 }
 
 static void finish(struct runtime *rt, struct service_waiter *waiter, int error, pid_t pid)
@@ -106,8 +109,28 @@ void manage_service_changed(struct runtime *rt, struct service *svc, enum event 
     }
 }
 
+void manage_wait_exit(struct runtime *rt, struct service *svc, struct service_waiter *waiter)
+{
+    waiter->after = 0;
+    waiter->exit = NULL;
+    wait_for(rt, &svc->waiters, waiter, SERVICE_ENDS, WAIT_FOR_EVER);
+}
+
+void manage_service_ended(struct runtime *rt, struct service *svc)
+{
+    const struct exit_record *record = exits_get(&svc->exits, 0);
+
+    for (struct service_waiter *w = svc->waiters; w != NULL; w = w->next) {
+        if (w->condition == SERVICE_ENDS) {
+            w->exit = record;
+        }
+    }
+    finish_all(rt, svc->waiters, SERVICE_ENDS, ALL, 0, record != NULL ? record->pid : 0);
+}
+
 void manage_service_gone(struct runtime *rt, struct service *svc)
 {
+    finish_all(rt, svc->waiters, SERVICE_ENDS, ALL, MANAGE_NO_SERVICE, 0);
     finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, MANAGE_NO_SERVICE, 0);
     finish_all(rt, svc->waiters, SERVICE_READY, ALL, MANAGE_NO_SERVICE, 0);
     finish_all(rt, svc->waiters, SERVICE_GONE, ALL, 0, 0);
@@ -118,6 +141,7 @@ void manage_cancel_waiters(struct runtime *rt, struct service *svc)
     finish_all(rt, svc->waiters, SERVICE_RUNS, ALL, ECANCELED, 0);
     finish_all(rt, svc->waiters, SERVICE_GONE, ALL, ECANCELED, 0);
     finish_all(rt, svc->waiters, SERVICE_READY, ALL, ECANCELED, 0);
+    finish_all(rt, svc->waiters, SERVICE_ENDS, ALL, ECANCELED, 0);
 }
 
 bool manage_ready(const struct service *svc)

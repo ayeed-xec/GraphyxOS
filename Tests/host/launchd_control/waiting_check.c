@@ -94,6 +94,47 @@ static void test_answers(void)
     }
 }
 
+/* The end of a job is told once, with all that is known of it, and is no short wait. */
+static void test_exit(void)
+{
+    control_reply_t right;
+
+    for (int later = 0; later < 2; later++) {
+        sample_world(&w);
+        w.when = later ? WAIT_LATER : WAIT_NOW;
+        w.wait_error = 0;
+        right = ask(0, "wait-exit", "system/a");
+        CHECK_INT(w.answered[right], !later);
+        if (later) {
+            world_answer(&w, 0, 88);
+        }
+        CHECK_INT(w.answered[right], 1);
+        check_last(__LINE__, "{version:1u error:0 pid:88 status:-1 signal:9 reason_space:1u "
+                             "reason_code:9u ran_ms:1234u by_launchd:true timed_out:false}");
+        world_end(&w);
+    }
+    sample_world(&w);
+    w.when = WAIT_NOW;
+    w.wait_error = MANAGE_NO_SERVICE;
+    (void)ask(0, "wait-exit", "system/a");
+    check_last(__LINE__, "{version:1u error:113}");
+    world_end(&w);
+
+    /* Many of them leave room for the others of the same user. */
+    sample_world(&w);
+    w.when = WAIT_LATER;
+    w.wait_error = 0;
+    for (int i = 0; i < 20; i++) {
+        right = ask(501, "wait-exit", "user/501/u");
+        CHECK_INT(w.answered[right], 0);
+    }
+    right = ask(501, "kickstart", "user/501/u");
+    CHECK_INT(w.answered[right], 0);
+    world_answer(&w, 0, 88);
+    CHECK_INT(w.answered[right], 1);
+    world_end(&w);
+}
+
 /* control_destroy drops the replies; the records go when their waiters are called. */
 static void test_destroy(void)
 {
@@ -263,6 +304,7 @@ static void test_next(void)
     static const char due[] = "{version:1u error:0 identifier:\"due\" state:2u}";
     control_reply_t right;
     size_t waits = 0;
+    long live;
 
     sample_world(&w);
     CHECK_INT(w.answered[ask_next(501)], 1);
@@ -279,12 +321,46 @@ static void test_next(void)
     check_last(__LINE__, "{version:1u error:12}");
     w.f.fail_at = 0;
 
-    /* They take no place from the others, and leave some to root. */
+    /* The record that counts them for a user needs memory, too. */
     w.when = WAIT_LATER;
+    (void)ask_next(504);
+    world_answer(&w, 0, 1);
+    w.when = WAIT_NOW;
+    live = w.f.live;
+    w.f.fail_at = w.f.alloc_calls + 2;
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:12}");
+    w.f.fail_at = 0;
+    CHECK_INT(w.f.live, live);
+
+    /* One user has a share of them and no more, whoever else has how many. */
+    w.when = WAIT_LATER;
+    for (waits = 0; waits < 512; waits++) {
+        (void)ask_next(503);
+    }
+    CHECK_INT(w.nnexts, 512);
+    CHECK_INT(w.answered[ask_next(503)], 1);
+    check_last(
+        __LINE__,
+        "{version:1u error:11 reason:\"too many requests of this user wait for an answer\"}");
+    CHECK_INT(w.nnexts, 512);
+    right = ask_next(504);
+    CHECK_INT(w.answered[right], 0);
+    /* One that is answered is none that waits. */
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.answered[right], 1);
+    CHECK_INT(w.nnexts, 0);
+    CHECK_INT(w.f.live, live);
+    right = ask_next(503);
+    CHECK_INT(w.answered[right], 0);
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.f.live, live);
+
+    /* They take no place from the others, and leave some to root. */
     right = ask_next(501);
     CHECK_INT(w.answered[right], 0);
     for (waits = 1; waits < 3072; waits++) {
-        (void)ask_next(502);
+        (void)ask_next(600 + (uid_t)(waits / 512));
     }
     CHECK_INT(w.nnexts, waits);
     CHECK_INT(w.answered[ask_next(501)], 1);
@@ -315,6 +391,7 @@ void run_waiting_tests(void)
 {
     message_init(&m);
     test_answers();
+    test_exit();
     test_destroy();
     test_ready();
     test_limits();

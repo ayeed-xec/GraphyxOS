@@ -96,7 +96,7 @@ UNEXPECTED(mach_domain_port_create, int, void *ctx, const char *name, uint64_t s
            bootstrap_port_t *port)
 UNEXPECTED(mach_control_attach, void, void *ctx,
            void (*handle)(void *handler, const struct control_request *request), void *handler)
-UNEXPECTED(mach_control_reply, void, void *ctx, uint64_t reply, const unsigned char *bytes,
+UNEXPECTED(mach_control_reply, int, void *ctx, uint64_t reply, const unsigned char *bytes,
            size_t length)
 UNEXPECTED(mach_port_notify_create, int, void *ctx, uint64_t guard, bootstrap_port_t *notify_port)
 UNEXPECTED(mach_port_arm_check_in, int, void *ctx, bootstrap_port_t port, bool no_senders)

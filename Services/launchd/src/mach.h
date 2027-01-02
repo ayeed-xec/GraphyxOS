@@ -37,7 +37,7 @@ uint32_t mach_domain_port_name(bootstrap_port_t port);
 void mach_control_attach(void *ctx,
                          void (*handle)(void *handler, const struct control_request *request),
                          void *handler);
-void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
+int mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
 int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port);
 int mach_port_arm_check_in(void *ctx, bootstrap_port_t port, bool no_senders);
 int mach_port_arm_dead_name(void *ctx, bootstrap_port_t send, bootstrap_port_t notify_port);

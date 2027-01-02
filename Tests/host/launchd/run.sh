@@ -25,13 +25,14 @@ core=("$src/map.c" "$src/hash.c" "$src/timer.c" "$src/plist.c" "$src/log.c" "$sr
 	"$src/target.c" "$src/access.c" "$src/environment.c" "$src/overrides.c" "$src/manage.c"
 	"$src/store.c" "$src/control.c" "$src/control_wire.c" "$src/demand.c" "$src/calendar.c"
 	"$src/watch.c" "$src/sockets.c" "$src/sockets_wire.c"
-	"$src/activity.c" "$src/shutdown.c" "$src/transaction.c" "$src/coalition.c" "$src/exits.c")
+	"$src/activity.c" "$src/events.c" "$src/shutdown.c" "$src/transaction.c" "$src/coalition.c" "$src/exits.c")
 tests=("$here/check.c" "$here/definition.c" "$here/state.c"
 	"$here/runtime_check.c" "$here/fake_platform.c"
 	"$here/jobwire_check.c" "$here/endpoint_check.c" "$here/map_check.c"
 	"$here/hash_check.c" "$here/log_check.c" "$here/console_check.c"
 	"$here/process_check.c" "$here/manage_check.c" "$here/model_check.c"
-	"$here/whole_check.c" "$here/activity_check.c" "$here/../launchd_control/message.c")
+	"$here/whole_check.c" "$here/activity_check.c" "$here/control_plain_check.c"
+	"$here/events_check.c" "$here/../launchd_control/message.c")
 
 "$cc" -std=gnu11 -O1 -g -fno-inline -Wall -Wextra -Werror -Wshadow \
 	-fsanitize=address,undefined -fno-sanitize-recover=undefined \

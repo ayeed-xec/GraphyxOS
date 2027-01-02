@@ -44,5 +44,7 @@ void run_manage_tests(void);
 void run_model_tests(void);
 void run_whole_tests(void);
 void run_activity_tests(void);
+void run_control_plain_tests(void);
+void run_events_tests(void);
 
 #endif

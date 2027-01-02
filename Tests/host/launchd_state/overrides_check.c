@@ -2,8 +2,8 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * overrides.c: what it takes from a file, its limits, who hears of which write, and
- * random changes against a plain table. Every allocation fails in turn.
+ * overrides.c: what it takes from a file or from its previous copy, its limits, who hears
+ * of which write, and random changes against a plain table. Every allocation fails in turn.
  */
 
 #include "check.h"
@@ -101,12 +101,28 @@ static void lines_init(struct lines *lines)
 
 /* ---- help ---- */
 
+/* The file, and for one that cannot be used the answer that it has no previous copy. */
+static void loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
+                   size_t length, int error)
+{
+    bool was_read = overrides_were_read(set);
+
+    overrides_loaded(set, log, bytes, length, error);
+    if (overrides_want_previous(set)) {
+        /* Nothing counts, and nothing is said, before the answer is there. */
+        CHECK(!was_read && !overrides_were_read(set));
+        overrides_previous_loaded(set, log, NULL, 0, ENOENT);
+        CHECK(overrides_were_read(set));
+    }
+    CHECK(!overrides_want_previous(set));
+}
+
 static int load(struct overrides *set, const char *text)
 {
     struct lines lines;
 
     lines_init(&lines);
-    overrides_loaded(set, &lines.log, (const unsigned char *)text, strlen(text), 0);
+    loaded(set, &lines.log, (const unsigned char *)text, strlen(text), 0);
     CHECK(!lines.unprintable);
     return lines.count;
 }
@@ -116,7 +132,7 @@ static void load_error(struct overrides *set, int error)
     struct lines lines;
 
     lines_init(&lines);
-    overrides_loaded(set, &lines.log, NULL, 0, error);
+    loaded(set, &lines.log, NULL, 0, error);
     CHECK_INT(lines.count, error != ENOENT);
     CHECK_INT(lines.errors, lines.count);
 }
@@ -257,8 +273,8 @@ static void test_problems(void)
 
         lines_init(&lines);
         check_problem(set, NULL, 0);
-        overrides_loaded(set, &lines.log, (const unsigned char *)text,
-                         text != NULL ? strlen(text) : 0, error);
+        loaded(set, &lines.log, (const unsigned char *)text, text != NULL ? strlen(text) : 0,
+               error);
         check_problem(set, part, unread);
         CHECK_INT(lines.count, part != NULL);
         CHECK_INT(lines.errors, part != NULL);
@@ -353,7 +369,7 @@ static void test_load(void)
 
     set = overrides_create(&mem, true, 0);
     lines_init(&lines);
-    overrides_loaded(set, &lines.log, binary, sizeof(binary), 0);
+    loaded(set, &lines.log, binary, sizeof(binary), 0);
     CHECK_INT(lines.count, 0);
     CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
     overrides_destroy(set);
@@ -462,6 +478,345 @@ static void test_not_read(void)
         overrides_destroy(set);
     }
     CHECK(unread > 3);
+    CHECK_INT(memory.live, 0);
+}
+
+/* ---- the previous copy ---- */
+
+#define GOOD_COPY HEAD "<dict><key>a</key><true/><key>b</key><false/></dict>" TAIL
+
+/* A file that cannot be used, in the i-th way, until there are no more. */
+static bool load_unusable(struct overrides *set, struct log *log, size_t i)
+{
+    static const char *const texts[] = {"", "rubbish", HEAD "<array/>" TAIL,
+                                        HEAD "<dict><key>a</key><true/>"};
+    static const int errors[] = {EPERM, EFBIG};
+    const size_t ntexts = sizeof(texts) / sizeof(texts[0]);
+
+    if (i < ntexts) {
+        overrides_loaded(set, log, (const unsigned char *)texts[i], strlen(texts[i]), 0);
+    }
+    else if (i < ntexts + sizeof(errors) / sizeof(errors[0])) {
+        overrides_loaded(set, log, NULL, 0, errors[i - ntexts]);
+    }
+    else {
+        return false;
+    }
+    return true;
+}
+
+static void previous_loaded(struct overrides *set, struct log *log, const char *text, int error)
+{
+    overrides_previous_loaded(set, log, (const unsigned char *)text,
+                              text != NULL ? strlen(text) : 0, error);
+}
+
+/* A good previous copy is the set, and the file that was not good is set aside. */
+static void test_previous_used(void)
+{
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0;; i++) {
+        struct overrides *set = overrides_create(&mem, i % 2 == 0, 501);
+        struct ear early;
+        struct ear late;
+        struct lines lines;
+        char start[128];
+        char name[64];
+        char *text;
+
+        lines_init(&lines);
+        overrides_file_name(set, name);
+        /* A change from before the file was read waits, and is newer than the copy. */
+        CHECK_INT(overrides_set(set, "b", false, listen(&early)), 0);
+        if (!load_unusable(set, &lines.log, i)) {
+            overrides_destroy(set);
+            CHECK(i > 4);
+            break;
+        }
+        CHECK(overrides_want_previous(set) && !overrides_were_read(set));
+        CHECK_INT(lines.count, 0);
+        CHECK_INT(early.called, 0);
+        no_write(set);
+        previous_loaded(set, &lines.log, GOOD_COPY, 0);
+        CHECK(overrides_were_read(set) && !overrides_want_previous(set));
+        CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
+        CHECK_INT(overrides_get(set, "b"), OVERRIDE_DISABLED);
+        CHECK_INT(count_labels(set), 2);
+
+        /* One line: which file, that the copy is used, what may be missing. */
+        CHECK_INT(lines.count, 1);
+        CHECK_INT(lines.errors, 1);
+        CHECK(!lines.unprintable);
+        snprintf(start, sizeof(start), "launchd: %s: cannot be used: ", name);
+        CHECK(strncmp(lines.last, start, strlen(start)) == 0);
+        snprintf(start, sizeof(start), "%s.previous is used", name);
+        CHECK(strstr(lines.last, start) != NULL);
+        CHECK(strstr(lines.last, "the last change may be missing") != NULL);
+        snprintf(start, sizeof(start), "as %s.damaged", name);
+        CHECK(strstr(lines.last, start) != NULL);
+        CHECK(strstr(lines.last, "is not disabled") == NULL);
+        check_problem(set, "the copy from before its last change is used", 0);
+
+        /* A second answer, or the file once more, changes nothing. */
+        previous_loaded(set, &lines.log, NULL, ENOENT);
+        previous_loaded(set, &lines.log, HEAD "<dict><key>z</key><true/></dict>" TAIL, 0);
+        overrides_loaded(set, &lines.log, NULL, 0, EPERM);
+        CHECK(overrides_were_read(set) && !overrides_want_previous(set));
+        CHECK_INT(lines.count, 1);
+        CHECK_INT(count_labels(set), 2);
+
+        /* The write keeps the file that was not good, until one has worked. */
+        CHECK(overrides_wait(set));
+        text = write_start(set, &mem, true);
+        CHECK(strstr(text, "<key>a</key>\n    <true/>") != NULL);
+        CHECK(strstr(text, "<key>b</key>\n    <true/>") != NULL);
+        free(text);
+        overrides_written(set, EIO);
+        CHECK(early.called == 1 && early.error == EIO);
+        CHECK_INT(overrides_set(set, "c", true, listen(&late)), 0);
+        write_once(set, &mem, true, 0);
+        CHECK(late.called == 1 && late.error == 0);
+        CHECK_INT(overrides_set(set, "d", true, listen(&late)), 0);
+        write_once(set, &mem, false, 0);
+        CHECK(late.called == 1 && late.error == 0);
+        CHECK_INT(early.called, 1);
+        check_problem(set, "the copy from before its last change is used", 0);
+        overrides_destroy(set);
+    }
+    CHECK_INT(memory.live, 0);
+}
+
+/* No previous copy, or one that is no set either: as it was without one. */
+static void test_previous_of_no_use(void)
+{
+    static const struct {
+        int error;
+        const char *text;
+    } copies[] = {
+        {ENOENT, NULL},
+        {EPERM, NULL},
+        {EFBIG, NULL},
+        {0, ""},
+        {0, "rubbish"},
+        {0, HEAD "<array/>" TAIL},
+        {0, HEAD "<true/>" TAIL},
+        {0, HEAD "<dict><key>a</key><true/>"},
+    };
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0; i < 6 * sizeof(copies) / sizeof(copies[0]); i++) {
+        struct overrides *set = overrides_create(&mem, false, 501);
+        struct overrides *plain = overrides_create(&mem, false, 501);
+        struct lines lines;
+        struct lines plain_lines;
+        struct ear ear;
+        const char *problem;
+        int error = -1;
+
+        lines_init(&lines);
+        lines_init(&plain_lines);
+        CHECK_INT(overrides_set(set, "early", true, listen(&ear)), 0);
+        CHECK(load_unusable(set, &lines.log, i % 6));
+        CHECK(overrides_want_previous(set));
+        /* The reason and the line are those of the file, with the file's name. */
+        problem = overrides_problem(set, &error);
+        CHECK(problem != NULL && error == 0);
+        previous_loaded(set, &lines.log, copies[i / 6].text, copies[i / 6].error);
+        CHECK(overrides_were_read(set) && !overrides_want_previous(set));
+        CHECK(overrides_problem(set, &error) == problem && error == 0);
+        CHECK(load_unusable(plain, &plain_lines.log, i % 6));
+        previous_loaded(plain, &plain_lines.log, NULL, ENOENT);
+        CHECK_INT(lines.count, 1);
+        CHECK_INT(lines.errors, 1);
+        CHECK(strcmp(lines.last, plain_lines.last) == 0);
+        CHECK(strncmp(lines.last, "launchd: disabled.501.plist: cannot be used: ", 45) == 0);
+        CHECK(strstr(lines.last, "what it disables is not disabled") != NULL);
+        CHECK(strstr(lines.last, "keeps it as disabled.501.plist.damaged") != NULL);
+        CHECK(strstr(lines.last, "previous") == NULL);
+        /* Nothing of either file counts, and the file is set aside. */
+        CHECK_INT(count_labels(set), 1);
+        CHECK_INT(overrides_get(set, "a"), OVERRIDE_NONE);
+        CHECK_INT(ear.called, 0);
+        write_once(set, &mem, true, 0);
+        CHECK(ear.called == 1 && ear.error == 0);
+        CHECK_INT(overrides_set(set, "later", true, NULL), 0);
+        write_once(set, &mem, false, 0);
+        overrides_destroy(set);
+        overrides_destroy(plain);
+    }
+    CHECK_INT(memory.live, 0);
+}
+
+/* An error that says nothing about the copy: no write, and the next change reads both again. */
+static void test_previous_not_read(void)
+{
+    static const int errors[] = {EIO, ETIMEDOUT, ENOMEM, EMFILE, EAGAIN, ELOOP};
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        struct overrides *set = overrides_create(&mem, true, 0);
+        struct lines lines;
+        struct ear first;
+        struct ear second;
+        char part[64];
+        char *text;
+
+        lines_init(&lines);
+        CHECK_INT(overrides_set(set, "one", true, listen(&first)), 0);
+        CHECK(load_unusable(set, &lines.log, i));
+        CHECK_INT(first.called, 0);
+        previous_loaded(set, &lines.log, NULL, errors[i]);
+        CHECK(!overrides_were_read(set) && !overrides_want_previous(set));
+        CHECK(first.called == 1 && first.error == errors[i]);
+        CHECK(!overrides_wait(set));
+        no_write(set);
+        CHECK_INT(lines.count, 1);
+        CHECK_INT(lines.errors, 1);
+        snprintf(part, sizeof(part), "launchd: disabled.plist.previous: cannot be read: error %d;",
+                 errors[i]);
+        CHECK(strncmp(lines.last, part, strlen(part)) == 0);
+        CHECK(strstr(lines.last, "damaged") == NULL);
+        check_problem(set, "could not be read", errors[i]);
+
+        /* The next change asks for the file, and then for the copy, once more. */
+        CHECK_INT(overrides_set(set, "two", true, listen(&second)), 0);
+        CHECK(overrides_wait(set) && !overrides_want_previous(set));
+        no_write(set);
+        CHECK(load_unusable(set, &lines.log, i));
+        CHECK(overrides_want_previous(set) && !overrides_were_read(set));
+        CHECK_INT(second.called, 0);
+        CHECK_INT(lines.count, 1);
+        previous_loaded(set, &lines.log, GOOD_COPY, 0);
+        CHECK(overrides_were_read(set));
+        CHECK_INT(lines.count, 2);
+        check_problem(set, "the copy from before its last change is used", 0);
+        text = write_start(set, &mem, true);
+        CHECK(strstr(text, "<key>a</key>") != NULL && strstr(text, "<key>b</key>") != NULL);
+        CHECK(strstr(text, "<key>one</key>") != NULL && strstr(text, "<key>two</key>") != NULL);
+        free(text);
+        overrides_written(set, 0);
+        CHECK(second.called == 1 && second.error == 0);
+        CHECK_INT(first.called, 1);
+        overrides_destroy(set);
+    }
+    CHECK_INT(memory.live, 0);
+
+    /* A set that ends while the copy is asked for tells who waits. */
+    {
+        struct overrides *set = overrides_create(&mem, true, 0);
+        struct lines lines;
+        struct ear ear;
+
+        lines_init(&lines);
+        CHECK_INT(overrides_set(set, "one", true, listen(&ear)), 0);
+        CHECK(load_unusable(set, &lines.log, 0));
+        overrides_destroy(set);
+        CHECK(ear.called == 1 && ear.error == ECANCELED);
+    }
+    CHECK_INT(memory.live, 0);
+}
+
+/* No memory to take a good copy is no damage: all of it or nothing, and it is read again. */
+static void test_previous_no_memory(void)
+{
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+    int unread = 0;
+
+    for (long at = 1;; at++) {
+        struct overrides *set;
+        struct lines lines;
+        struct ear ear;
+        long calls;
+
+        memory.fail_at = 0;
+        set = overrides_create(&mem, false, 501);
+        lines_init(&lines);
+        CHECK_INT(overrides_set(set, "early", true, listen(&ear)), 0);
+        overrides_loaded(set, &lines.log, NULL, 0, EFBIG);
+        calls = memory.calls;
+        memory.fail_at = calls + at;
+        previous_loaded(set, &lines.log, GOOD_COPY, 0);
+        CHECK(!overrides_want_previous(set));
+        CHECK(!overrides_were_read(set) || count_labels(set) == 3);
+        if (memory.calls < memory.fail_at) {
+            CHECK(overrides_were_read(set));
+            CHECK_INT(ear.called, 0);
+            overrides_destroy(set);
+            break;
+        }
+        memory.fail_at = 0;
+        if (!overrides_were_read(set)) {
+            unread++;
+            /* As it was: the change is there, the labels of the copy are not. */
+            CHECK_INT(count_labels(set), 1);
+            CHECK_INT(overrides_get(set, "early"), OVERRIDE_ENABLED);
+            CHECK(ear.called == 1 && ear.error == ENOMEM);
+            check_problem(set, "could not be read", ENOMEM);
+            no_write(set);
+            CHECK_INT(overrides_set(set, "b", true, NULL), 0);
+            overrides_loaded(set, &lines.log, NULL, 0, EFBIG);
+            previous_loaded(set, &lines.log, GOOD_COPY, 0);
+            CHECK(overrides_were_read(set));
+            CHECK_INT(overrides_get(set, "a"), OVERRIDE_DISABLED);
+            CHECK_INT(overrides_get(set, "b"), OVERRIDE_ENABLED);
+            write_once(set, &mem, true, 0);
+        }
+        overrides_destroy(set);
+    }
+    CHECK(unread > 3);
+    CHECK_INT(memory.live, 0);
+}
+
+/* A file that is missing, or good, or not read, asks for no copy. */
+static void test_previous_not_wanted(void)
+{
+    static const int errors[] = {ENOENT, EIO, ETIMEDOUT, ENOMEM};
+    struct memory memory = {0};
+    struct alloc mem = memory_hooks(&memory);
+
+    for (size_t i = 0; i <= sizeof(errors) / sizeof(errors[0]); i++) {
+        struct overrides *set = overrides_create(&mem, true, 0);
+        struct lines lines;
+        bool good = i == sizeof(errors) / sizeof(errors[0]);
+
+        lines_init(&lines);
+        CHECK(!overrides_want_previous(set));
+        /* An answer that nobody asked for is not taken. */
+        previous_loaded(set, &lines.log, GOOD_COPY, 0);
+        CHECK(!overrides_were_read(set));
+        CHECK_INT(count_labels(set), 0);
+        if (good) {
+            overrides_loaded(set, &lines.log, (const unsigned char *)GOOD_COPY, strlen(GOOD_COPY),
+                             0);
+        }
+        else {
+            overrides_loaded(set, &lines.log, NULL, 0, errors[i]);
+        }
+        CHECK(!overrides_want_previous(set));
+        CHECK_INT(overrides_were_read(set), good || errors[i] == ENOENT);
+        previous_loaded(set, &lines.log, HEAD "<dict><key>z</key><true/></dict>" TAIL, 0);
+        CHECK_INT(overrides_get(set, "z"), OVERRIDE_NONE);
+        CHECK_INT(lines.count, !good && errors[i] != ENOENT);
+        overrides_destroy(set);
+    }
+    /* A file with entries of no use is a set, and needs no copy. */
+    {
+        static const char text[] =
+            HEAD "<dict><key>a</key><integer>1</integer><key>b</key><true/></dict>" TAIL;
+        struct overrides *set = overrides_create(&mem, true, 0);
+        struct lines lines;
+
+        lines_init(&lines);
+        overrides_loaded(set, &lines.log, (const unsigned char *)text, strlen(text), 0);
+        CHECK(overrides_were_read(set) && !overrides_want_previous(set));
+        CHECK_INT(overrides_get(set, "b"), OVERRIDE_DISABLED);
+        overrides_destroy(set);
+    }
     CHECK_INT(memory.live, 0);
 }
 
@@ -963,6 +1318,7 @@ void overrides_round_trip(const unsigned char *bytes, size_t length)
     struct alloc mem = memory_hooks(&memory);
     struct overrides *set = overrides_create(&mem, true, 0);
     struct overrides *again = overrides_create(&mem, true, 0);
+    struct overrides *other = overrides_create(&mem, true, 0);
     struct copy copy = {.other = again};
     unsigned char *out = NULL;
     size_t out_length = 0;
@@ -970,8 +1326,15 @@ void overrides_round_trip(const unsigned char *bytes, size_t length)
     struct lines lines;
 
     lines_init(&lines);
-    overrides_loaded(set, &lines.log, bytes, length, 0);
+    loaded(set, &lines.log, bytes, length, 0);
     CHECK(!lines.unprintable);
+    /* The same bytes as the previous copy of a file that cannot be used. */
+    overrides_loaded(other, &lines.log, NULL, 0, EPERM);
+    CHECK(overrides_want_previous(other));
+    overrides_previous_loaded(other, &lines.log, bytes, length, 0);
+    CHECK(!lines.unprintable);
+    CHECK(overrides_were_read(other) && !overrides_want_previous(other));
+    CHECK_INT(count_labels(other), count_labels(set));
     CHECK_INT(
         overrides_set(set, "one more", overrides_get(set, "one more") != OVERRIDE_ENABLED, NULL),
         0);
@@ -983,6 +1346,7 @@ void overrides_round_trip(const unsigned char *bytes, size_t length)
     mem.free(mem.ctx, out);
     overrides_destroy(set);
     overrides_destroy(again);
+    overrides_destroy(other);
     CHECK_INT(memory.live, 0);
 }
 
@@ -1025,6 +1389,11 @@ void run_overrides_tests(void)
     test_load();
     test_damaged();
     test_not_read();
+    test_previous_used();
+    test_previous_of_no_use();
+    test_previous_not_read();
+    test_previous_no_memory();
+    test_previous_not_wanted();
     test_early();
     test_limits();
     test_no_room();
