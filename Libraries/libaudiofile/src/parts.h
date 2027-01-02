@@ -14,6 +14,8 @@ struct audio_kind {
     enum audio_file_error (*open)(struct audio_file *file);
     enum audio_file_error (*create)(struct audio_file *file);
     enum audio_file_error (*finish)(struct audio_file *file);
+    // Notes in the file that samples of it were written again, or NULL.
+    enum audio_file_error (*touch)(struct audio_file *file);
     // The chunk whose header is at `place`, with the size that the file says. Samples that were cut
     // short, or whose size nobody wrote, go on to the end of the file.
     bool (*chunk_at)(const struct audio_file *file, uint64_t place, struct audio_chunk *chunk);
@@ -31,6 +33,7 @@ const struct audio_kind *audio_kind_of(uint32_t type);
 extern const struct audio_kind audio_kind_wave;
 extern const struct audio_kind audio_kind_wave64; // RF64 and BW64
 extern const struct audio_kind audio_kind_aiff;
+extern const struct audio_kind audio_kind_caf;
 
 // Exactly `count` bytes, or false.
 bool audio_get(const struct audio_file *file, uint64_t place, void *bytes, size_t count);
