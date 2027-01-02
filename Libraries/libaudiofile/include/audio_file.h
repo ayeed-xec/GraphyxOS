@@ -25,6 +25,7 @@ enum {
     AUDIO_FILE_BW64 = AUDIO_CODE('B', 'W', '6', '4'),
     AUDIO_FILE_AIFF = AUDIO_CODE('A', 'I', 'F', 'F'),
     AUDIO_FILE_AIFC = AUDIO_CODE('A', 'I', 'F', 'C'),
+    AUDIO_FILE_CAF = AUDIO_CODE('c', 'a', 'f', 'f'),
 };
 
 enum audio_file_error {
@@ -71,6 +72,8 @@ struct audio_file {
     uint64_t end;              // behind the last chunk
     uint64_t frame_count_at;   // where the count of frames is written, or 0
     bool changed;              // the sizes in the file are not yet those here
+    bool fresh;                // made by audio_file_create
+    bool touched;              // samples were written
 };
 
 // Finds out what a file of `size` bytes is, and where its samples are.

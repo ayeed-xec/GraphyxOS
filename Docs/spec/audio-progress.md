@@ -34,10 +34,12 @@ break. It is updated in the same commit as the work.
   `Tests/host/audiofile_wav`, and `audiofile_fuzz` for every type of file.
 - **Phase 2, step 2**: AIFF and AIFF-C; `Tests/host/audiofile_aiff`. Only mono and stereo layouts are
   written: how macOS stores another one in these files is not published (R550).
+- **Phase 2, step 3**: CAF with linear, mu-law and A-law samples; `Tests/host/audiofile_caf`. Packets of
+  compressed formats are refused until there is a decoder for one.
 
 ## Next
 
-- **Phase 2**: CAF; names and markers in files; FLAC; then 24 process-hours of the fuzzer over
+- **Phase 2**: names and markers in files; FLAC; then 24 process-hours of the fuzzer over
   all of them, before the first of these pull requests is merged.
 
 ## Rules to remember

@@ -18,6 +18,7 @@ int main(int count, char **words)
         {"wave6", AUDIO_FILE_WAVE, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 121u << 16 | 6},
         {"aiff", AUDIO_FILE_AIFF, BIG, 101u << 16 | 2},
         {"aifc", AUDIO_FILE_AIFC, BIG, 147u << 16 | 3},
+        {"caf", AUDIO_FILE_CAF, BIG, 101u << 16 | 2},
         {"rf64", AUDIO_FILE_RF64, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 101u << 16 | 2},
     };
     if (count != 2) {
