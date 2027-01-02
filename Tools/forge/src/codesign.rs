@@ -11,7 +11,9 @@
 //!
 //! The hashed page is the target's: 4 KiB for x86_64 and 16 KiB otherwise, as
 //! xnu accepts only its own `PAGE_SHIFT` or 4 KiB (`bsd/kern/ubc_subr.c`,
-//! `cs_validate_codedirectory`), and x86_64's `PAGE_SHIFT` is 12.
+//! `cs_validate_codedirectory`), and x86_64's `PAGE_SHIFT` is 12. `--verify`
+//! holds our own files to that page; `--cdhash` also names an arm64 file that
+//! another signer hashed in 4 KiB pages, as codesign(1) does (ADR-1091).
 //!
 //! Only thin, little-endian 64-bit Mach-O images are signed: nothing in the tree
 //! produces a universal file, and a big-endian image is not a target output.
@@ -147,11 +149,29 @@ pub fn sign_and_hash_with(
     cdhash_of(path)
 }
 
-/// The hash of the code directory of a file whose pages match it.
+/// The hash of the code directory of a file whose pages match it, in any page
+/// size the kernel of its CPU takes.
 fn cdhash_of(path: &Path) -> Result<String, String> {
-    verify_file(path)?;
     let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-    Ok(hex(&read_signature(&data)?.cdhash))
+    let sig = read_signature(&data)?;
+    if !kernel_takes(sig.page_shift, page_shift(&data)) {
+        return Err(wrong_pages(&sig, &data));
+    }
+    check_contents(&data, &sig)?;
+    Ok(hex(&sig.cdhash))
+}
+
+/// Whether xnu takes code pages of `shift` where its own are `native`.
+fn kernel_takes(shift: u8, native: u8) -> bool {
+    shift == 12 || shift == native
+}
+
+fn wrong_pages(sig: &Signature, data: &[u8]) -> String {
+    fail(&format!(
+        "the CodeDirectory hashes {}-byte pages, not this CPU's {}",
+        1usize << sig.page_shift,
+        1usize << page_shift(data)
+    ))
 }
 
 /// The code page of the image's CPU, as a shift (see the module comment).
@@ -688,21 +708,14 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
     })
 }
 
-fn verify_file(path: &Path) -> Result<String, String> {
-    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
-    let sig = read_signature(&data)?;
+/// An ad hoc signature whose page hashes, slot count and entitlements are those
+/// of the file.
+fn check_contents(data: &[u8], sig: &Signature) -> Result<(), String> {
     if sig.flags & CS_ADHOC == 0 {
         return Err(fail("the CodeDirectory is not ad-hoc"));
     }
     if sig.code_limit > data.len() {
         return Err(fail("the signed range runs past the end of the file"));
-    }
-    if sig.page_shift != page_shift(&data) {
-        return Err(fail(&format!(
-            "the CodeDirectory hashes {}-byte pages, not this CPU's {}",
-            1usize << sig.page_shift,
-            1usize << page_shift(&data)
-        )));
     }
     if sig.n_code_slots != pages(sig.code_limit, sig.page_shift) {
         return Err(fail("the slot count does not match the signed range"));
@@ -737,6 +750,16 @@ fn verify_file(path: &Path) -> Result<String, String> {
         }
         (None, None) => {}
     }
+    Ok(())
+}
+
+fn verify_file(path: &Path) -> Result<String, String> {
+    let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
+    let sig = read_signature(&data)?;
+    if sig.page_shift != page_shift(&data) {
+        return Err(wrong_pages(&sig, &data));
+    }
+    check_contents(&data, &sig)?;
     Ok(format!(
         "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}{}{}{}",
         sig.ident,
@@ -864,5 +887,13 @@ mod tests {
         assert_eq!(page_shift(&header), 12);
         header[4..8].copy_from_slice(&0x0100_000cu32.to_le_bytes());
         assert_eq!(page_shift(&header), 14);
+    }
+
+    #[test]
+    fn the_kernel_takes_its_own_pages_and_4k_ones() {
+        assert!(kernel_takes(12, 12));
+        assert!(kernel_takes(14, 14));
+        assert!(kernel_takes(12, 14));
+        assert!(!kernel_takes(14, 12));
     }
 }

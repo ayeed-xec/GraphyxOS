@@ -12655,6 +12655,8 @@ for the gates and the test. Without it the test is a SKIP, exit 77, never a pass
 
 `install.py` does to a program what an installation by Homebrew does: it puts the prefix in the
 place of the placeholders in the load commands and brings the ad hoc signature up to date.
+The signature keeps its 4 KiB pages, which xnu takes on arm64 beside its own 16 KiB ones, so
+`forge codesign --cdhash` takes them as well; `--verify` holds our own files to 16 KiB.
 The programs run on no host, only in the guest. They are on a volume of their own and their
 hashes are in the trust cache that a gates run with `REAL_PROGRAMS` makes, in no other. So the
 test shows that the programs load, bind and compute, and not that the system admits a program

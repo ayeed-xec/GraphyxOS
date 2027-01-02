@@ -183,6 +183,27 @@ if [ "$(cd_field "$dir/both" 8 8)" = "0002050000012002" ]; then ok; else bad "bo
 expect_fail "--verify with --runtime is refused" "$FORGE" codesign --verify --runtime "$dir/lv"
 expect_fail "--cdhash with --library-validation is refused" "$FORGE" codesign --cdhash --library-validation "$dir/lv"
 
+# codesign(1) hashes 4 KiB pages for arm64 too, and xnu takes them there, so --cdhash names
+# such a file; --verify holds our own files to the 16 KiB page. The fixture is an x86_64 file
+# made arm64, with the hash of its first page renewed. x86_64 does not take 16 KiB pages.
+poke() {
+	printf '%b' "$3" | dd of="$1" bs=1 seek="$2" conv=notrunc status=none
+}
+expect_ok "fixture for 4 KiB pages on arm64" "$mkmacho" "$dir/arm4k" 0x3000
+expect_ok "sign it in 4 KiB pages" "$FORGE" codesign --identifier org.graphyx.arm4k "$dir/arm4k"
+poke "$dir/arm4k" 4 '\x0c'
+expect_fail "cdhash refuses it with the old page hash" "$FORGE" codesign --cdhash "$dir/arm4k"
+expect_contains "the refusal names the page" "page 0 does not match"
+cd_at=$(LC_ALL=C grep -obUaP '\xfa\xde\x0c\x02' "$dir/arm4k" | head -n 1 | cut -d: -f1)
+page_hash=$(head -c 4096 "$dir/arm4k" | sha256sum | cut -c1-64 | sed 's/../\\x&/g')
+poke "$dir/arm4k" "$((cd_at + 0x$(cd_field "$dir/arm4k" 16 4)))" "$page_hash"
+expect_ok "cdhash takes 4 KiB pages on arm64" "$FORGE" codesign --cdhash "$dir/arm4k"
+expect_fail "verify refuses 4 KiB pages on arm64" "$FORGE" codesign --verify "$dir/arm4k"
+expect_contains "verify names both sizes" "hashes 4096-byte pages, not this CPU's 16384"
+poke "$dir/noruntime" "$(($(LC_ALL=C grep -obUaP '\xfa\xde\x0c\x02' "$dir/noruntime" | head -n 1 | cut -d: -f1) + 39))" '\x0e'
+expect_fail "cdhash refuses 16 KiB pages on x86_64" "$FORGE" codesign --cdhash "$dir/noruntime"
+expect_contains "cdhash names both sizes" "hashes 16384-byte pages, not this CPU's 4096"
+
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"
 [ "$failed" -eq 0 ]
