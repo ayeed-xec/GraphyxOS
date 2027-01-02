@@ -6,10 +6,12 @@
 #include <mach/mach_vm.h>
 #include <mach/mig.h>
 #include <mach/mig_errors.h>
+#include <mach/notify.h>
 #include <pthread.h>
 #include <servers/bootstrap.h>
 #include <string.h>
 
+#include "client.h"
 #include "listeners.h"
 #include "system.h"
 #include "transport/port.h"
@@ -17,7 +19,9 @@
 #define NOTICES 16u // that wait in the kernel; after that the service says that some were lost
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static mach_port_t connection; // stays when the service is gone: then it is a dead name
+// When the service goes, its name stays a dead one and is never given back: some thread may just be
+// about to send to it, and the same name must not be another port then.
+static mach_port_t connection;
 static mach_port_t notices;
 
 // Sends what is in the buffer and waits for the answer in it. False when none came.
@@ -40,7 +44,18 @@ static bool talk(union audio_port_buffer *buffer)
     return true;
 }
 
-// The service says something without being asked.
+static void hear_end(mach_port_name_t name)
+{
+    pthread_mutex_lock(&lock);
+    const bool ours = name == connection;
+    connection = ours ? MACH_PORT_NULL : connection;
+    pthread_mutex_unlock(&lock);
+    if (ours) {
+        client_lost();
+    }
+}
+
+// The service says something without being asked, or the kernel says that it has gone.
 static void hear(void *nothing)
 {
     (void)nothing;
@@ -55,6 +70,10 @@ static void hear(void *nothing)
             (buffer.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
             notices_take(buffer.bytes + sizeof buffer.header,
                          buffer.header.msgh_size - sizeof buffer.header);
+        }
+        else if (buffer.header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
+                 buffer.header.msgh_size >= offsetof(mach_dead_name_notification_t, trailer)) {
+            hear_end(((const mach_dead_name_notification_t *)&buffer)->not_port);
         }
         mach_msg_destroy(&buffer.header);
     }
@@ -103,6 +122,13 @@ static mach_port_t connect(void)
         mach_msg_destroy(&buffer.header);
     }
     audio_port_release(service);
+    mach_port_t before = MACH_PORT_NULL;
+    if (MACH_PORT_VALID(right) &&
+        mach_port_request_notification(mach_task_self(), right, MACH_NOTIFY_DEAD_NAME, 1, notices,
+                                       MACH_MSG_TYPE_MAKE_SEND_ONCE, &before) != KERN_SUCCESS) {
+        audio_port_release(right);
+        return MACH_PORT_NULL;
+    }
     return right;
 }
 

@@ -221,7 +221,7 @@ its time is told as `kAudioDeviceProcessorOverload`, and the next one begins whe
 of input are in the lists of a callback without data, like those that it does not use.
 
 When the service restarts, the framework connects again, makes the program's streams anew, goes on
-calling the callbacks, and tells listeners of `kAudioHardwarePropertyServiceRestarted`.
+calling the callbacks, and tells listeners of `kAudioHardwarePropertyServiceRestarted` (ADR-1261).
 
 Phase 3 comes before the service, so the framework is built against the service's core in the same
 process, with a device that exists only in the test. Phase 4 puts messages between the two.

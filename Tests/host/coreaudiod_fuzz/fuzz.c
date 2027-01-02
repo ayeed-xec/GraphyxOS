@@ -84,7 +84,9 @@ static size_t good_message(const uint8_t **bytes, size_t *size, uint64_t *to)
                                  .room = take(bytes, size) * 8u,
                                  .qualifier_size = choice & 0x80 ? take(bytes, size) % 64 : 0,
                                  .value_size = take(bytes, size) % 64};
-    head.address.object = 1 + take(bytes, size) % 48;
+    // 1 is the system; then come the numbers of the devices, and one behind them.
+    const uint8_t object = take(bytes, size) % 48;
+    head.address.object = object == 0 ? 1 : world.hub.devices[object / 12].id + object % 12;
     head.address.selector = words[take(bytes, size) % 32];
     head.address.scope = scopes[take(bytes, size) % 4];
     head.address.element = take(bytes, size) / 128;

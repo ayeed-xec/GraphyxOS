@@ -15,6 +15,8 @@ bool notices_begin(void);
 
 // A message of the service that answers no question. It is copied. Any thread may call it.
 void notices_take(const void *message, size_t size);
+// The service was restarted, and everything may be another now.
+void notices_restarted(void);
 // A callback needed too long. The thread of the sound calls it, so it neither waits nor takes
 // memory.
 void notices_wake(void);

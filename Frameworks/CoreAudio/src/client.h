@@ -21,4 +21,11 @@ OSStatus client_ask(enum audio_message_kind kind, AudioObjectID object,
 OSStatus client_get(AudioObjectID object, AudioObjectPropertySelector selector,
                     AudioObjectPropertyScope scope, UInt32 *size, void *value);
 
+// Which connection to the service this is, counted from 1, or 0 when there is none. What was opened
+// in an earlier one is gone. Connects when that is needed.
+uint32_t client_life(void);
+// The service has gone. Goes on with the next one: the streams of this program are made again, and
+// the listeners are told (ADR-1261). service.c calls it, in a thread that may wait.
+void client_lost(void);
+
 #endif
