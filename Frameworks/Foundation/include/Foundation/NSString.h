@@ -160,6 +160,13 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
                                              range:(NSRange)searchRange;
 - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 
+@property(readonly) double doubleValue;
+@property(readonly) float floatValue;
+@property(readonly) int intValue;
+@property(readonly) NSInteger integerValue;
+@property(readonly) long long longLongValue;
+@property(readonly) BOOL boolValue;
+
 @property(readonly, copy) NSString *description;
 - (id)copyWithZone:(nullable NSZone *)zone;
 - (id)mutableCopyWithZone:(nullable NSZone *)zone;
@@ -180,6 +187,22 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
                               withString:(NSString *)replacement
                                  options:(NSStringCompareOptions)options
                                    range:(NSRange)searchRange;
+@end
+
+/* The string of 8-bit characters that a compiler once made for a literal, and the class it
+   names with -fconstant-string-class=NSConstantString. Nothing in Foundation makes one; the
+   layout is the one a compiler writes. */
+@interface NSSimpleCString : NSString {
+  @package
+    char *bytes;
+    int numBytes;
+#if __LP64__
+    int _unused;
+#endif
+}
+@end
+
+@interface NSConstantString : NSSimpleCString
 @end
 
 NS_ASSUME_NONNULL_END

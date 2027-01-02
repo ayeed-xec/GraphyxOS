@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Builds libsystem_darwin for x86_64 and arm64 and, for each, checks that
+# Runs version.c, the host test of our system_version.c, then builds
+# libsystem_darwin for x86_64 and arm64 and, for each, checks that
 # libsystem_darwin.dylib:
 #
 #   1. has our identity: LC_ID_DYLIB /usr/lib/system/libsystem_darwin.dylib,
@@ -11,7 +12,8 @@
 #      libunwind);
 #   3. passes forge check-links;
 #   4. exports exactly the symbols in Docs/spec/libsystem_darwin-exports.md;
-#   5. exports the variant predicates, boot-argument parsers and *_np helpers.
+#   5. exports the variant predicates, boot-argument parsers, *_np helpers and
+#      the system version.
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
 # directory under tests/ in BUILD_DIR and deletes nothing (AGENTS.md).
@@ -116,6 +118,14 @@ export_list() {
     diff -u <(expected_exports "$1" "$2") <(llvm-nm -gUj "$3" | sort -u)
 }
 
+version_on_host() {
+    clang -std=gnu11 -O1 -Wall -Wextra -Werror -I "$here/include" -o "$out/version" \
+        "$here/version.c" "$root/Manifests/libsystem_darwin/src/system_version.c" &&
+        "$out/version"
+}
+
+check "system_version.c on the build host" version_on_host
+
 for arch in x86_64 arm64; do
     if ! BUILD_DIR=$out "$FORGE" --root "$root" build -t "$arch-graphyx" libsystem_darwin >"$out/$arch.log" 2>&1; then
         tail -n 20 "$out/$arch.log" >&2
@@ -134,7 +144,8 @@ for arch in x86_64 arm64; do
         _os_variant_has_internal_diagnostics _os_variant_is_basesystem \
         _os_variant_allows_internal_security_policies _os_variant_copy_description \
         _os_parse_boot_arg_int _os_parse_boot_arg_string \
-        _os_enumerate_boot_args _dirstat_np _err_np _memdup_np _os_assert_mach
+        _os_enumerate_boot_args _dirstat_np _err_np _memdup_np _os_assert_mach \
+        _os_system_version_get_current_version
 done
 
 echo "libsystem_darwin: $passed passed, $failed failed"

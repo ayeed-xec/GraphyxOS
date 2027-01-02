@@ -94,7 +94,7 @@ files  = ["libdyld/ThreadLocalVariables.cpp"]
 cflags = ["-fblocks"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-DDYLD_VERSION=1378", "-DBUILDING_DYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include", "TargetConditionals.h"]
+cflags = ["-DDYLD_VERSION=1378", "-DBUILDING_DYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include", "TargetConditionals.h"]
 ldflags = [
     "-exported_symbol", "__dyld_start",
     "-exported_symbol", "_lldb_image_notifier",
@@ -105,7 +105,7 @@ ldflags = [
 # dyld.xcconfig arm64 OTHER_CFLAGS: -Xclang -target-feature -Xclang +mte.
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-Xclang", "-target-feature", "-Xclang", "+mte",
+    "-Xclang", "-target-feature", "-Xclang", "+mte",
     "-DDYLD_VERSION=1378", "-DBUILDING_DYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1",
     "-include", "TargetConditionals.h",
 ]

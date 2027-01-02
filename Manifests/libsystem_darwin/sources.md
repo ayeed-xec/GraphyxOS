@@ -26,6 +26,9 @@ and ADR-152; ADR-143). The manifest compiles twelve translation units:
   `allows_internal_security_policies`, `copy_description`, …), boot-argument
   enumeration and parsing.
 
+`src/system_version.c` is ours (BSD-2-Clause, ADR-557):
+`_os_system_version_get_current_version`, staged by a `[[generate]]` rule.
+
 One local patch to the pinned tree, in `Manifests/Libc/patches` (ADR-143):
 `0008-libdarwin-drop-apfs-dirstat.patch` drops the `<apfs/apfs_fsctl.h>`
 include (and `HAS_APFS`) that no published source defines, the same gap as

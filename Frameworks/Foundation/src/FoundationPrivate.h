@@ -40,4 +40,10 @@ extern BOOL _NSGetDecimalSeparator(id locale, CFTypeRef *separator);
 
 #pragma GCC visibility pop
 
+/* The number that a text is, as key-value coding's @sum and @avg read a member that is a
+   string. Not in the public headers, as on macOS. */
+@interface NSString (NSDecimalNumberExtensions)
+- (NSDecimal)decimalValue;
+@end
+
 #endif /* FOUNDATION_PRIVATE_H */

@@ -41,3 +41,4 @@ x86-lockdown-after-processors
 panic-text-on-the-screen
 lldbmacros-without-arm-register-text
 x86-spare-mapping-entries
+x86-commpage-written-before-published

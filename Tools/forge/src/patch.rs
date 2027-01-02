@@ -108,6 +108,9 @@ fn copy_with(
             .arg("-p1")
             .arg(patch)
             .current_dir(&work)
+            // What patchseries says is progress: `forge flags` prints its
+            // answer on stdout, and nothing else may be there.
+            .stdout(std::io::stderr())
             .status()
             .map_err(|e| format!("error: E-PATCH: cannot run patchseries: {e}"))?;
         if !status.success() {

@@ -6,6 +6,7 @@
 
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
+#include <os/availability.h>
 #include <stdarg.h>
 
 @class NSString;
@@ -171,5 +172,14 @@ typedef struct _NSZone NSZone;
 
 FOUNDATION_EXPORT void NSLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 FOUNDATION_EXPORT void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION(1, 0);
+
+/* The names of the runtime's selectors, classes and protocols as strings, and back. A nil or
+   NULL argument gives nil or NULL. */
+FOUNDATION_EXPORT NSString *NSStringFromSelector(SEL aSelector);
+FOUNDATION_EXPORT SEL NSSelectorFromString(NSString *aSelectorName);
+FOUNDATION_EXPORT NSString *NSStringFromClass(Class aClass);
+FOUNDATION_EXPORT Class NSClassFromString(NSString *aClassName);
+FOUNDATION_EXPORT NSString *NSStringFromProtocol(Protocol *proto);
+FOUNDATION_EXPORT Protocol *NSProtocolFromString(NSString *namestr);
 
 #endif

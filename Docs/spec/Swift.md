@@ -117,23 +117,24 @@ This is the largest risk, so it was measured first.
 
 ### From libSystem, libobjc and libc++
 
-Of 179 names from libSystem, **5 are missing**. All 55 from libobjc are there. All 21 from
-libc++, and the two more that our headers add, are in LLVM's own list of libc++'s names
+Of 179 names from libSystem, 5 were missing; the table says where each is now (ADR-557).
+All 55 from libobjc are there. All 21 from libc++, and the two more that our headers add, are in LLVM's own list of libc++'s names
 for both architectures (`Libraries/libcxx/lib/abi`), which `Tools/ci/libcxx-exports.sh`
 holds our libc++ to. No library uses ICU. Built with our headers the runtime uses 16 more
 names, and all are there.
 
-| Missing | Used for | Owner | Needed in |
+| Was missing | Used for | Now in | Needed in |
 |---|---|---|---|
-| `os_system_version_get_current_version` | the system version for old programs | `libsystem_c` or `libsystem_kernel`, to be settled by where macOS has it | step 1 |
+| `os_system_version_get_current_version` | the system version for old programs | `libsystem_darwin`, until R441 says where macOS has it | step 1 |
 | `os_signpost_enabled`, `os_signpost_id_generate`, `_os_signpost_emit_with_name_impl` | tracing of the runtime | `libsystem_trace` | step 1 |
 | `os_signpost_id_make_with_pointer` | tracing of tasks and actors | `libsystem_trace` | step 2 |
 
 `os_system_version_get_current_version` is imported weakly, but
 `stdlib/public/stubs/Availability.mm` calls it without a check, in
 `_swift_stdlib_operatingSystemVersion`. Upstream keeps that entry for programs that inlined
-an older `#available`; without the function such a program jumps to address zero. In 6.3.2
-`#available` itself takes another way: `__isPlatformVersionAtLeast` of compiler-rt, which
+an older `#available`; without the function such a program would jump to
+address zero. The call does not look at the result, so a failure leaves the zeros it passed
+in. In 6.3.2 `#available` itself takes another way: `__isPlatformVersionAtLeast` of compiler-rt, which
 asks `_availability_version_check`. Our libdyld exports that. (S1)
 
 A name that exists may still behave wrongly. The tests of step 1 cover what the runtime
@@ -149,7 +150,7 @@ toolchain's clang (`-fsyntax-only`, arm64) against the GRAPHYX headers staged by
 
 | Cause | Files | Answer |
 |---|---:|---|
-| `<os/signpost.h>` does not exist | 4 | add it with the functions above |
+| `<os/signpost.h>` did not exist | 4 | added with the functions above ([os-signpost.md](os-signpost.md)) |
 | `ImageInspectionMachO.cpp` uses `LLVM_ATTRIBUTE_WEAK` without its header when the private dyld headers are present | 1 | patch: include the header |
 | `Actor.cpp` jumps over a variable when priority escalation is on | 1 | patch (ADR-558) |
 | `NSCoder` is not declared | 2 | Foundation |
@@ -290,9 +291,9 @@ first build" and are replaced by the first CI run's.
 | | Contains | Needs | Cost |
 |---|---|---|---|
 | A | This plan, ADR-564 to ADR-566, corrections to this spec | nothing | none |
-| B | `<os/signpost.h>` and its four functions in `libsystem_trace`, with the socket test of ADR-557; `os_system_version_get_current_version`; the `Darwin` module map in the SDK | A | the normal run |
+| B | `<os/signpost.h>` and its four functions in `libsystem_trace`, with the socket test of ADR-557; `os_system_version_get_current_version` | A | the normal run |
 | C | The pins in `VENDORS` (swift, swift-experimental-string-processing) and of CMake; `Tools/toolchain/swift` (fetch, key, build); `Manifests/swift` with the patch series; forge's target recipe (ADR-565); `stage1-swift.yml` (ADR-566). Builds Core, SwiftOnoneSupport, `_Builtin_float` and ObjectiveC for both architectures | B; the two Foundation declarations below | about 15 minutes for each architecture when the key changes (trial: 7 for Core alone), a restore otherwise; under 100 MB of cache for each architecture |
-| D | The export comparison in `Tools/ci`; a Swift hello and the `values` program in the userland image on both architectures; the tests of `#available` and of the system version | C | two more programs in the userland boot test |
+| D | The export comparison in `Tools/ci`; a Swift hello and the `values` program in the userland image on both architectures; the tests of `#available` and of the system version; a program that weakly loads an absent library | C | two more programs in the userland boot test |
 | E | The 192 names (ADR-555) | D | a longer Swift compile; measured there |
 | F | The tests of upstream's suites that can run in the image, each one left out with its reason; the start cost of ADR-563 and the tracing cost of ADR-557, measured | D | a boot test of its own group; measured there |
 
@@ -305,9 +306,29 @@ Foundation's; its branch adds them, or C does if that branch says so.
 One pull request for each library, in the order of "Libraries": Darwin, `_Concurrency`,
 `_RegexParser` with `_StringProcessing` and `RegexBuilder`, Synchronization, Observation,
 Dispatch, CoreFoundation. Each has its tests, and its names compared with the probe's
-export count. `_Concurrency` also has the tests of ADR-558 on 1, 2, 4 and 8 processors.
+export count. The first one brings the `Darwin` module map into the SDK: no source of step 1
+imports it. `_Concurrency` also has the tests of ADR-558 on 1, 2, 4 and 8 processors.
 The step is eight libraries and was one row in the first design; it is split so that
 each part can be reviewed and its CI cost seen alone.
+
+### Step 3: the Swift part of Foundation
+
+Two real programs, `xcbeautify` and `dockutil` (Homebrew's builds), bind 78 Swift names in
+`Foundation.framework` itself and 49 in `libswiftFoundation.dylib`, by their bind tables;
+neither was run. The step comes after `_Concurrency` and `_StringProcessing`. This work has the
+Swift sources and their build, which gives one static library for each architecture. The
+Foundation work has the framework, its manifest and its exports, and links that library in;
+`libswiftFoundation.dylib` re-exports the framework (ADR-560). Each side is one pull request,
+this one first.
+
+These points are settled before any code:
+
+| Point | Known now | Open |
+|---|---|---|
+| Sources and licences | `swift-foundation` at the commit in "Build" (`LICENSE.md`: Apache-2.0). For the bridges, `stdlib/public/Darwin/Foundation` of Swift 5.2.5 (Apache-2.0 with the runtime library exception, read from `URL.swift`) | The licence line of each file used, and `swift-collections` 1.1.6, which 25 files import |
+| Which source has which name | nothing measured | A table of the 127 bindings by exact mangled name: its source, and the Objective-C classes it needs. What no public source has is written from the public documentation |
+| One ICU, not two | `swift-foundation` calls 156 ICU functions, and our `libicucore`, built for arm64, exports all of them. The module it imports them from is `FoundationICU`; a module map of that name over our headers takes the place of `swift-foundation-icu` | Whether each behaves as that package's version does |
+| Size and start time | nothing measured; the sources are about 108,000 lines, and every program that loads Foundation pays for them | Both, before and after, with the limit we accept |
 
 ### The proof on a Mac
 
@@ -321,11 +342,11 @@ it cannot show that Apple's own code generation binds to our library.
 
 | Point | Answer | Affects |
 |---|---|---|
-| The Combine import | Only `Schedulers+DispatchQueue.swift` of the Dispatch overlay imports Combine. Combine has no public source, so that file is not built, and the names it would export are listed as missing with this reason. No source of step 1 imports it | Dispatch, step 2 |
+| The Combine import | Only `Schedulers+DispatchQueue.swift` of the Dispatch overlay imports Combine. Combine has no public source, so that file is not built, and the names it would export are listed as missing with this reason. Real programs load Combine weakly (one of the two in step 3 binds 6 names); it stays absent, and D of step 1 tests that a weakly loaded library that is absent gives null names, as on macOS. No source of step 1 imports it | Dispatch, step 2 |
 | Bridging needs more of Foundation than F1b | The table "Objective-C, CoreFoundation and Foundation" lists each class and message. Until all are there, the bridging tests are listed as not passing with the missing name as the reason (ADR-556); no test is removed and Swift gets no replacement | F of step 1, and Foundation |
 | The size of step 2 | One pull request for each library, above | step 2 |
 | Public sources that are missing | "Overlays" names them. Darwin and CoreFoundation get a pin of the last public source. The small re-exporting libraries and `System`, `XPC`, `IOKit`, `os` get a design before they are built, and until then they are absent, which a weak link tolerates (claim 8) | step 2 |
-| Private Apple modules the standard library's build expects | Core imports `SwiftShims` only, its own C headers, and builds without any system module (T2). `_Concurrency`, Synchronization and Observation import `Darwin`; they get the module map of B and our Darwin overlay. The C++ side uses private headers that are in our tree; the files they did not accept are in "Headers" | B, and step 2 |
+| Private Apple modules the standard library's build expects | Core imports `SwiftShims` only, its own C headers, and builds without any system module (T2). `_Concurrency`, Synchronization and Observation import `Darwin`; they get the module map and our Darwin overlay, both from the first pull request of step 2. The C++ side uses private headers that are in our tree; the files they did not accept are in "Headers" | step 2 |
 
 ## Tests
 
@@ -352,7 +373,7 @@ it cannot show that Apple's own code generation binds to our library.
   `libswiftCore` for arm64 ("The first build"); the link, x86_64 and a run are C of step 1.
 - Time and disk of the build in CI. The trial's numbers are in "The first build"; the first
   CI run replaces them.
-- The arguments of `_os_signpost_emit_with_name_impl`. They must come from a published
-  open-source caller, not from the SDK's header (ADR-13).
+- Which library has `os_system_version_get_current_version` on macOS and what it returns:
+  `libsystem/signposts:owner` and `libsystem/signposts:version` (R441).
 - What a program without Foundation gets when it casts a `String` or an `Array` to
   `AnyObject`, on macOS and on GRAPHYX. No probe asks it yet.

@@ -6,13 +6,13 @@
 The parity target is macOS 26.5's `QuartzCore.framework` (Core Animation) on x86_64 and
 arm64: the same public classes, functions, constants and behavior, so that a program's layers
 look and move as on a Mac. This document is the census, the behavior as far as it is known,
-the design, the performance plan and the phases. It is phase 0: it adds no framework code.
+the design, the performance plan and the phases.
 Why each choice was made is in ADR-960 to ADR-967.
 
 Three words are used with one meaning each. **Measured**: a probe on a Mac printed it, and the
 line is cited. **Documented**: Apple's public documentation or a public header says it.
-**Not measured**: neither; the claim is marked `pending-probe` with the check that settles it,
-and code written from it is a choice of ours until then.
+**Not measured**: neither; code written from it is a choice of ours, and a request in "Probes" asks
+for it.
 
 ## Sources
 
@@ -22,14 +22,16 @@ and code written from it is a choice of ours until then.
 | D2 | Apple, Core Animation API reference, `developer.apple.com/documentation/quartzcore`, one page for each class, protocol, function and constant |
 | D3 | Names, types and constant values of the public macOS 26.5 SDK headers of QuartzCore, as the reference pages of D2 give them. No header text is copied (ADR-310) |
 | O1 | probes `Tests/probes/windowserver/*`, macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`; a number after it is a line of that file |
+| O2 | probes `Tests/probes/quartzcore/*`, macOS 26.3 (25D125), SDK 26.5, Mac15,6, arm64 and x86_64 under Rosetta, `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`; the lines are named by their first word and `case` |
 | W1 | `Docs/spec/windowserver.md`; "claim n" is its claim n |
 | S1 | W3C, "CSS Easing Functions Level 1": the cubic Bézier easing function with the input on the x axis |
 | S2 | W3C, "CSS Transforms Module Level 2", sections on decomposing and interpolating a 4x4 matrix |
 | S3 | D. Kochanek and R. Bartels, "Interpolating splines with local tension, continuity, and bias control", SIGGRAPH 1984 |
 | S4 | The Chromium project's own source (BSD-3-Clause), `ui/base/cocoa/remote_layer_api.h`: which private QuartzCore names that program declares and uses. Read only for the names it imports |
 
-O1 is from macOS 26.6.2 on one arm64 Mac, as all of W1. Every measured claim is therefore
-still pending for 26.5 and for x86_64; the same checks settle it.
+O1 is from macOS 26.6.2 on one arm64 Mac, as all of W1, and O2 from macOS 26.3 on another. No
+Mac with 26.5 and none with an x86_64 processor has run the checks; until one does, its values
+are taken to be those of O1 and O2.
 
 ## Census
 
@@ -37,7 +39,14 @@ still pending for 26.5 and for x86_64; the same checks settle it.
 
 The install name is `/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore`
 (D3). QuartzCore links 28 libraries on the Mac studied (O1, the `link` lines; study row 1.7).
-How many names it exports, and which image owns each class, is **not measured**: R350.
+It exports 1,963 names and has 145 classes, its current version is 1194.10.15 and its
+compatibility version 1.2.0. It exports CoreImage, CoreVideo and libobjc again as its own; ours
+does once the first two exist (O2 `link`, `export`, `class`, R350).
+
+An object of `CALayer` has 32 bytes there, of `CAAnimation` 24, of `CATransaction` 8 (O2
+`public-class`); ours has 16 for `CALayer`. `class_getInstanceSize` shows this to a program.
+Nothing else depends on it: the variables of a subclass are found through offsets that the
+runtime sets when it loads the class. So ours is not padded.
 
 ### Public classes
 
@@ -88,8 +97,8 @@ Protocols: `CAMediaTiming`, `CAAction`, `CALayerDelegate`, `CAAnimationDelegate`
 - The string constants: fill modes, timing function names, value function names, gravity,
   filters, corner curves, transition types and subtypes, keyframe calculation and rotation
   modes, `kCAOnOrderIn`, `kCAOnOrderOut`, `kCATransition`, the `kCATransaction...` keys, and
-  those of the later layer classes. Their names are in D2. The value of each string is
-  **not measured** where D2 does not print it: R350 prints every one.
+  those of the later layer classes. Their names are in D2, their values in O2 `constant`. The 62 of
+  phase 1 are the same in ours.
 
 ### Private names that real programs import
 
@@ -106,32 +115,34 @@ census of one program goes under `Docs/spec/census`.
 
 ## Behavior
 
-Each claim has its source. `pending-probe` names the check, as `quartzcore/<probe>:<check>`.
+Each claim has its source.
 
 ### Time
 
 1. `CACurrentMediaTime()` is the host's absolute time in seconds: `mach_absolute_time`
    converted (D2).
-2. Every layer and animation has `beginTime` 0, `duration` 0, `speed` 1, `timeOffset` 0,
+2. Every layer and animation has `beginTime` 0, `duration` 0 (a layer: infinity, O2 `default`), `speed` 1, `timeOffset` 0,
    `repeatCount` 0, `repeatDuration` 0, `autoreverses` NO and `fillMode` removed (D2).
 3. Time goes down a tree: from the parent's time `tp`, the local time is
    `t = (tp - beginTime) * speed + timeOffset` (D1, "Customizing the Timing of an
    Animation"; D2 `CAMediaTiming`).
-4. An animation whose `duration` is 0 takes the duration of the transaction it is added in,
-   0.25 s unless set (D2). `pending-probe` `quartzcore/animation:default-duration`.
+4. An animation whose `duration` is 0 or negative takes the duration of the transaction it is added in,
+   0.25 s unless set (D2), at once when it is added (O2 `default-duration`).
 5. An animation whose `beginTime` is 0 begins at the layer's time at which its transaction
-   commits (D1). What `animationForKey:` then reads back, and whether the time is that of the
-   commit or of the first frame after it, is `pending-probe`
-   `quartzcore/animation:begin-time`.
+   commits (D1): `animationForKey:` reads 0 until then, and afterwards a time 0.011 ms before the
+   program saw the commit end. The first frame does not change it (O2 `begin-time`).
 6. One run of an animation lasts `duration`; with `autoreverses` it is followed by the same
    run backwards. `repeatCount` repeats that unit, also by a fraction; `repeatDuration`
    instead gives the whole length. Setting both is undefined (D2).
 7. Before its begin an animation shows its first value with fill mode backwards or both, and
    nothing otherwise. After its end it shows its last value with forwards or both. With
    `removedOnCompletion` YES, the default, it is then removed (D2).
-8. How `timeOffset`, a `speed` of 0 and a negative `speed` act on an animation, and what a
-   fraction in `repeatCount` shows with `autoreverses`, is `pending-probe`
-   `quartzcore/animation:timing` (a paused layer makes each value exact, see "Probes").
+   The time does not go quite to the end: it is held 1e-6 s before it. The end itself still shows
+   the last value, whatever the fill mode. The progress passes through a 32-bit float, so a ramp
+   from 0 to 1 ends at 0.99999898672 (O2 `timing`).
+8. `timeOffset` moves the place inside the run, which wraps around; `speed` 0 stands at it. A
+   negative speed plays from the end backwards, for `duration / |speed|`. With `autoreverses` a
+   `repeatCount` of 1.5 shows forth, back and forth (O2 `timing`).
 9. A layer with `speed` 0 stands still at `timeOffset`; this is how programs pause and scrub
    (D1, "Pausing and Resuming Animations").
 
@@ -141,12 +152,12 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     the input is the x of the curve and the output its y (D2; S1 gives the mathematics).
 11. The named functions have these control points (D2): linear (0,0) (1,1); ease-in (0.42,0)
     (1,1); ease-out (0,0) (0.58,1); ease-in-ease-out (0.42,0) (0.58,1); default (0.25,0.1)
-    (0.25,1). `pending-probe` `quartzcore/values:timing-function` reads them back with
-    `getControlPointAtIndex:values:`.
+    (0.25,1). They are floats, and asking twice for a name gives the same object (O2
+    `timing-function`).
 12. A `CAAnimation` without a timing function is linear (D2).
-13. How exact Apple's solution of the curve is, and what control points outside 0 to 1 do, is
-    `pending-probe` `quartzcore/animation:timing-function-values` (17 inputs for each named
-    function, through a paused layer).
+13. The curve is solved by Newton steps from s = x, at most 8, until x is hit to 1e-5; only then by
+    bisection. The y is held in 0 to 1, so control points outside do not overshoot. This gives
+    all 12 curves of O2 `timing-function-values` to within 1e-6.
 
 ### Transforms
 
@@ -155,23 +166,28 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     (D2, D3).
 15. `CATransform3DConcat(a, b)` is `a * b`: `a` acts first. `Translate(t, ...)`,
     `Scale(t, ...)` and `Rotate(t, ...)` are the new matrix times `t` (D2).
-16. `MakeRotation` with a vector of length 0 gives the identity. `Invert` of a matrix without
+16. `MakeRotation` with a vector of length 0 gives the identity; the page of `Rotate` calls
+    the same case undefined, and ours leaves the matrix as it is. `Invert` of a matrix without
     an inverse gives the matrix itself (D2).
 17. `IsAffine` is true when the matrix can be a `CGAffineTransform` exactly; then
     `GetAffineTransform` gives `a=m11 b=m12 c=m21 d=m22 tx=m41 ty=m42`; otherwise its result
     is undefined (D2).
-18. The bits of each result (the order of the multiplications, what `MakeRotation` does with a
-    vector that is not a unit, how small a determinant counts as none, what `IsIdentity`
-    and `IsAffine` say to values a rounding away) are `pending-probe`
-    `quartzcore/values:transform`, which prints every entry as a hexadecimal double.
+18. The entries of our results are those of O2 `transform` to 1e-15, products and inverses to
+    1e-14. Right angles and whole turns are exact: 2π gives the identity, although 7 radians are
+    not brought into one turn. An axis of length 1e-9 counts as none and one of length 1 does not;
+    where the limit lies is **not measured** (ours: 1e-8). `IsIdentity` and `IsAffine` ask for
+    exact entries.
 
 ### Layers
 
 19. A layer's geometry is `bounds`, `position`, `anchorPoint` (unit), `anchorPointZ`,
     `zPosition`, `transform` and, for its sublayers, `sublayerTransform`. `frame` is derived:
     the bounds carried into the superlayer by the transform about the anchor point; setting it
-    sets `position` and the size of `bounds` (D1, "Layer Geometry").
-20. Default values (D2). `pending-probe` `quartzcore/values:default` prints every one:
+    sets `position` and the size of `bounds` (D1, "Layer Geometry"). The position becomes
+    `origin + anchorPoint * size` of the rectangle also when the layer is turned: turned a quarter
+    about its corner and given (0,0,30,80), a layer then has the frame (-30,0,30,80) (O2 `frame`).
+    Measured with the anchor points (0,0) and the middle only.
+20. Default values (D2; O2 `default`):
 
     | Property | Default | Property | Default |
     |---|---|---|---|
@@ -182,7 +198,7 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     | `opacity` | 1 | `opaque` | NO |
     | `contents` | nil | `contentsRect` | (0, 0, 1, 1) |
     | `contentsGravity` | `resize` | `contentsScale` | 1 |
-    | `contentsCenter` | (0, 0, 1, 1) | `contentsFormat` | `RGBA8Uint` |
+    | `contentsCenter` | (0, 0, 1, 1) | `contentsFormat` | `RGBA8` |
     | `minificationFilter`, `magnificationFilter` | `linear` | `minificationFilterBias` | 0 |
     | `backgroundColor` | nil | `cornerRadius` | 0 |
     | `maskedCorners` | all four | `cornerCurve` | `circular` |
@@ -192,15 +208,18 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     | `shadowPath`, `mask` | nil | `edgeAntialiasingMask` | all four edges |
     | `shouldRasterize` | NO | `rasterizationScale` | 1 |
     | `needsDisplayOnBoundsChange` | NO | `drawsAsynchronously` | NO |
-    | `allowsEdgeAntialiasing`, `allowsGroupOpacity` | `pending-probe` | `autoresizingMask` | 0 |
+    | `allowsEdgeAntialiasing`, `allowsGroupOpacity` | YES, YES, unless the program's Info.plist says otherwise (`UIViewEdgeAntialiasing`, `UIViewGroupOpacity`) | `autoresizingMask` | 0 |
     | `filters`, `backgroundFilters`, `compositingFilter` | nil | `actions`, `style`, `name`, `delegate`, `layoutManager` | nil |
 
 21. A layer is a container for any key: `setValue:forKey:` of an unknown key keeps the value,
     and a subclass may declare a `@dynamic` property, for which the accessors are made at
     run time. `+defaultValueForKey:` gives the value of a key never set (D1, "Key-Value
-    Coding Extensions").
-22. Key paths reach into structures (D1, the same appendix). `pending-probe`
-    `quartzcore/values:key-path` reads and writes each:
+    Coding Extensions"): nil where that is 0 or the identity, but NO for the switches, and
+    integers where the property itself is a float or a double (O2 `default`). A subclass's
+    `initWithLayer:` gets a layer without the values, which are set after it (O2 `key-path`
+    `case=init-with-layer`).
+22. Key paths reach into structures (D1, the same appendix; O2 `key-path`). Others raise
+    `NSUnknownKeyException`:
 
     | Type | Fields |
     |---|---|
@@ -209,22 +228,28 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     | `CGRect` | `origin`, `origin.x`, `origin.y`, `size`, `size.width`, `size.height` |
     | `CATransform3D` | `rotation.x`, `rotation.y`, `rotation.z`, `rotation` (the z), `scale.x`, `scale.y`, `scale.z`, `scale` (the mean of the three), `translation.x`, `translation.y`, `translation.z`, `translation` (a size: x and y) |
 
-23. What a transform key path reads from a matrix that is rotated about two axes, sheared or
-    mirrored, and what is left of the other parts after one is set, is `pending-probe`
-    `quartzcore/values:key-path-transform`.
+23. A transform is taken apart into a translation, a shear, three scales and a turn about x, then
+    y, then z. The scales are those of upright axes. A mirrored matrix has all three scales
+    negative and is turned half about x. Setting one part puts the others together again (O2
+    `key-path-transform`, 166 values to 1e-14). Of the two sets of angles that give a turn, ours
+    takes the one with the smaller angles; that macOS always does is **not measured**, only for
+    100° about y.
 24. The model tree keeps what the program set. A layer reads back a new value at once, also
     while an animation shows another (O1 8948; claim 68). `presentationLayer` gives a copy with
     the values on screen now; `modelLayer` leads back (D2).
-25. What `presentationLayer` gives for a layer that is in no window, before the first commit,
-    and whether two calls in one turn give the same object, is `pending-probe`
-    `quartzcore/animation:presentation`.
+25. `presentationLayer` is nil for a layer in no window and before the commit that brings it there.
+    Two calls in one turn give the same object, the next turn another one (O2 `presentation`).
+    The superlayer, sublayers and mask of a presentation layer are presentation layers too (D2).
+    In the core a tree is *hosted* when something shows it, and a commit marks its layers as
+    shown.
 26. Sublayers are drawn in the order of `zPosition`, and in array order where that is equal
     (D1). A plain layer flattens its sublayers into its own plane; only `CATransformLayer`
     keeps depth (D2).
-27. `hitTest:` takes a point in the superlayer's coordinates and gives the farthest
-    descendant that contains it; `containsPoint:` takes one in the layer's own (D2). Whether
-    hidden layers, layers of opacity 0, `zPosition`, `masksToBounds` and a mask count is
-    `pending-probe` `quartzcore/values:hit-test`.
+27. `hitTest:` takes a point in the superlayer's coordinates and gives the farthest descendant
+    that contains it; `containsPoint:` takes one in the layer's own (D2). Sublayers are hit
+    outside the layer's bounds too, unless it has `masksToBounds`, and the one with the greater
+    `zPosition` first. Hidden layers and those of opacity 0 are not hit, nor what the mask does
+    not cover (O2 `hit-test`).
 
 ### Actions and implicit animation
 
@@ -232,21 +257,32 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     `kCAOnOrderOut`) and when sublayers are replaced (`kCATransition`), the layer asks
     `actionForKey:` and sends the answer `runActionForKey:object:arguments:`, unless the
     transaction has `disableActions` (D2).
-29. `actionForKey:` searches in this order and stops at the first answer; `NSNull` anywhere
-    ends the search with no action: the delegate's `actionForLayer:forKey:`; the layer's
+29. `actionForKey:` searches in this order and stops at the first answer. `NSNull` becomes nil
+    "before continuing" (D2) and ends the search with no action (O2 `implicit`
+    `case=delegate-null`, `actions-null`): the delegate's `actionForLayer:forKey:`; the layer's
     `actions`; the `actions` dictionary in `style`; `+defaultActionForKey:`; the implicit
     action of Core Animation for that key, if it has one (D2).
 30. The implicit action is an animation from the old value to the new, with the transaction's
-    duration and timing function (D1). Its class, key path, `fromValue`, fill mode and timing
-    function for each property, which properties have none, and whether a layer outside any
-    window gets one, are `pending-probe` `quartzcore/animation:implicit`.
+    duration and timing function (D1). D1 (its table B-1) names a basic animation for
+    `anchorPoint`, `backgroundColor`, `borderColor`, `borderWidth`, `bounds`, `contents`,
+    `contentsRect`, `cornerRadius`, `filters`, `hidden`, `mask`, `masksToBounds`, `opacity`,
+    `position`, the five `shadow` properties, `sublayers`, `sublayerTransform`, `transform`
+    and `zPosition`, a fade for `backgroundFilters` and `compositingFilter`, and none for
+    `doubleSided`. D2 says of `shadowPath` that it has no implicit animation; ours follows D2
+    there. Measured (O2 `implicit`): only a layer that is shown gets one. It is a
+    `CABasicAnimation` with the value on screen as `fromValue`, no `toValue`, fill mode backwards,
+    the function `default` and the duration 0, which `addAnimation:forKey:` fills in; or a
+    `CATransition` of type `fade` for `hidden`, `masksToBounds`, `mask`, `sublayers` and the three
+    filter properties. A `backgroundColor` that was nil gets none, nor do `contentsGravity`,
+    `doubleSided`, `shadowPath`, `shouldRasterize`, `rasterizationScale`, `name` and the timing.
 31. `addAnimation:forKey:` copies the animation; a second one under the same key replaces the
-    first; a nil key adds without replacing (D2). `animationKeys` order: `pending-probe`
-    `quartzcore/animation:keys`.
+    first; a nil key adds without replacing (D2). `animationKeys` gives the order in which they
+    are applied (D2); a replaced one goes to the end. The layer's copy cannot be changed: a
+    setter raises `CAAnimationImmutable` (O2 `keys`).
 32. The delegate of an animation is held strongly. It gets `animationDidStart:` and
     `animationDidStop:finished:`; `finished` is NO when the animation was removed first (D2).
-    On which thread and how long after the commit: `pending-probe`
-    `quartzcore/animation:delegate`.
+    Both come on the main thread, the first 0.1 ms after the commit, the second 1.3 ms after the
+    end of an animation of 0.2 s (O2 `delegate`).
 
 ### Animation values
 
@@ -255,27 +291,42 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
     other; `fromValue` alone, from it to the layer's value; `toValue` alone, from the layer's
     value to it; `byValue` alone, from the layer's value to their sum; none, from the previous
     value to the current one.
-34. `additive` adds the animation's value to the layer's; `cumulative` adds the end value of
+34. `additive` adds the animation's value to the layer's, and concatenates transforms (D2); `cumulative` adds the end value of
     each earlier repeat (D2).
 35. `CAKeyframeAnimation` (D2): `values`, or `path` for a point; `keyTimes` from 0 to 1;
-    a timing function for each segment; calculation mode linear, discrete, paced, cubic or
-    cubic paced, the paced ones ignoring `keyTimes`; the cubic ones are Catmull-Rom splines
+    a timing function for each segment, which acts after the animation's own; calculation mode
+    linear, discrete, paced, cubic or cubic paced, the paced ones ignoring `keyTimes` and
+    `timingFunctions`; the first key time is 0 and the last 1, discrete ones are one more than
+    the values, and a list that breaks a rule is ignored; the ends of a path's pieces are its
+    key frames; the cubic ones are Catmull-Rom splines
     unless tension, continuity and bias are given (S3); `rotationMode` turns the layer along
-    a path.
+    a path. Measured (O2 `keyframe`): one value does nothing; the key times need not reach 0 and
+    1, the ends then hold; a discrete list may have as many times as values or one more; on a
+    discrete path each piece stands for its beginning; a cubic spline goes on at its ends with the
+    last difference; cubic paced is paced by straight distances. Within 0.001 of a key time the
+    key's value is shown: the limit on a Mac is between 0.0004 and 0.0068. The length of a cubic
+    piece is the mean of chord and control polygon, halved until they differ by 2%, which gives
+    the Mac's length of the probe's path; whether its limit is relative is **not measured**.
 36. `CASpringAnimation` (D2): `mass` 1, `stiffness` 100, `damping` 10, `initialVelocity` 0 by
     default; the value follows a damped spring from `fromValue` to `toValue`;
-    `settlingDuration` is the time it needs to come to rest; since macOS 14 it can also be
-    made from a perceptual duration and a bounce. The curve at given times, the rule for
-    `settlingDuration`, and how duration and bounce become stiffness and damping, are
-    `pending-probe` `quartzcore/animation:spring`.
+    `settlingDuration` is the time it needs to come to rest. Measured (O2 `spring`): with the
+    decay `d = damping / (2 mass)`, the swinging frequency `w` and `b = (d - velocity) / w`, a
+    swinging spring rests after `ln(1000 (1 + |b|)) / d`; a critical one and a slow one after the
+    first multiple of 0.1 s at which less than 0.001 is left; one without damping never. Since
+    macOS 14 it can also be made from a perceptual duration and a bounce: stiffness
+    (2π / duration)², damping 4π(1 - bounce) / duration, or 4π / (duration (1 + bounce)) for a
+    negative bounce. **Known difference:** for 0.5 s and a bounce of -0.3 a Mac gives a settling
+    time of 1.1 s and ours 1.4 s. It is the only overdamped spring of that kind in O2, so its
+    rule is not known; `quartzcore_measured` prints the difference on each run.
 37. `CAAnimationGroup` runs its animations in its own time and cuts them at its duration (D2).
 38. A `CAValueFunction` turns the animated number, or three numbers for `scale` and
     `translate`, into a transform (D2).
-39. How each type is interpolated is **not measured** beyond "numbers linearly":
-    `pending-probe` `quartzcore/animation:interpolate` prints the middle of two colors of
-    different alpha, of two transforms a quarter turn apart and of two a three-quarter turn
-    apart, of two paths, of `contents`, and of values that cannot be mixed. S2 is what we
-    implement for transforms until the probe says otherwise.
+39. Numbers, points, sizes, rectangles and the components of a color are mixed one by one, a color
+    without regard to its alpha; switches are on as soon as the number is not 0; strings and
+    `contents` change at the half (O2 `interpolate`). Transforms are mixed as in S2, with these
+    differences: the scales are the lengths of the rows, the shears are mixed in the rows of
+    length 1, a mirrored matrix flips x alone, and a half turn goes the negative way around. How
+    mirrored y and z are mixed is **not measured**.
 
 ### Transactions
 
@@ -291,13 +342,15 @@ Each claim has its source. `pending-probe` names the check, as `quartzcore/<prob
 44. A completion block of a transaction without animations runs after `commit` has returned
     and before the run loop's observers of that turn (O1 8945). With a 0.25 s animation it ran
     251 ms after the commit (O1 8948). It runs when every animation added in its transaction
-    has ended or was removed (D2). On which thread, and for nested transactions in which
-    order: `pending-probe` `quartzcore/animation:completion`.
+    has ended or was removed, on the main thread; a block that is replaced is called when what
+    was added before is over (D2). The block of a nested transaction runs before that of the one
+    around it (O2 `completion`).
 45. `animationDuration` 0.25, `disableActions` NO, no timing function and no completion block
-    are the defaults; a nested transaction starts with the values of the one around it;
-    `setValue:forKey:` keeps any key for the length of the transaction (D2). What a nested
-    transaction reads for a key it did not set: `pending-probe`
-    `quartzcore/animation:transaction-values`.
+    are the defaults; a key is looked up in the innermost transaction first, then in those
+    around it;
+    `setValue:forKey:` keeps any key for the length of the transaction (D2). The commit of the
+    outermost gives the defaults back, and so does a flush for the implicit one (O2
+    `transaction-values`).
 46. `+lock` and `+unlock` take a recursive lock that Core Animation itself holds while it
     reads or changes layers (D2).
 
@@ -514,8 +567,16 @@ it to compose a full display (W1 design, "Budgets"). What QuartzCore may take, a
 | The same with one layer rotated and sampled bilinearly | 8 ms | 4 ms |
 | A frame that nothing changed | no work | no work |
 
-None of these is measured, and how long macOS takes for the first six is **not measured**
-either: R357 times the ones a program can time on a Mac (set, commit, presentation values).
+Measured of ours, model core alone without the classes on top (`quartzcore_model`, clang 18
+-O2, Intel Xeon at 2.30 GHz, Linux, 2027-01-01, median of 100 runs): set `position` 19 ns, set
+`cornerRadius` 23 ns, presentation values of 1,000 layers with one animation each 0.21 ms with
+the copy of the layer, a layer of default style 216 bytes. The rest is not measured.
+
+Measured of macOS 26.3 (O2 `speed`, arm64, median of 30 runs): make a layer 314 ns, set `position`
+without actions 226 ns, set `opacity` with its implicit animation 1,589 ns, read `opacity` 10 ns,
+add a basic animation 456 ns, `presentationLayer` 146 ns, commit 1,000 changed layers 0.29 ms and
+1,000 new ones 2.1 ms. These go through the Objective-C classes on another processor, so they
+cannot be compared with the numbers above; ours are timed the same way once the classes run.
 A goal is replaced by the Mac's number when that is lower.
 
 **Benchmark plan.** Each suite has a `bench.c`, built with `-O2` and no sanitizer, which prints
@@ -533,7 +594,7 @@ One pull request for each phase to `wp/quartzcore`, each with its suites.
 | Phase | Contains | Needs |
 |---|---|---|
 | 0 | this document, ADR-960 to ADR-967, requests R350 to R357 and their probes | nothing |
-| 1 | `CATransform3D`; timing functions; media timing; value functions; interpolation; basic, keyframe, spring and group animation values; key paths; the model core with layers, tree, actions and transactions; hit testing; the Objective-C classes of these without pixels. Geometry types from a small internal header until CoreGraphics' first pull request is in `main` | objc4, Foundation F1 |
+| 1 | `CATransform3D`; timing functions; media timing; value functions; interpolation; basic, keyframe, spring and group animation values; key paths; the model core with layers, tree, actions and transactions; hit testing; the Objective-C classes of these without pixels. The public headers take the geometry types of `CoreFoundation/CFCGTypes.h`; the functions with `CGAffineTransform` wait for CoreGraphics' first pull request | objc4, Foundation F1 |
 | 2 | the commit format, encoder and decoder with a fuzzer; the render tree; animation at frame time; `presentationLayer`; the walk, damage and draw list | phase 1 |
 | 3 | the software backend; `display`, `drawInContext:` and contents from a `CGImage`; `renderInContext:`; `CARenderer` | CoreGraphics' bitmap context |
 | 4 | the local context on a window: surfaces, the client half, commit with the window's changes; `CADisplayLink`; a boot test with a moving layer on QEMU's screen | IOSurface, SkyLight's exported functions, the run loop |
@@ -548,13 +609,32 @@ Phase 1 needs nothing of Foundation that is not in `main`: no key-value observin
 value for each thread come from pthread; completion timers and archiving come with the
 phases that follow Foundation's.
 
+### What phase 1 leaves out
+
+The classes compile for both targets and have **not run** anywhere yet: this needs a Mac or a
+booted GRAPHYX. `Tests/images/userland/quartzcore.m` is their first run, in the boot job. The C
+core under them is what the host suites prove. In phase 1:
+
+- `CGColor` and `CGPath` are kept and given back. Their numbers are not read before CoreGraphics
+  has them, so an animation of a color or along a path times and ends, and shows no steps.
+- An animation of a key that is no property of `CALayer` is kept and timed; its values do not
+  reach `presentationLayer`.
+- `display` calls the delegate's `displayLayer:` and makes no bitmap for `drawInContext:`.
+- Key paths through other objects (`sublayers.name`) need Foundation's key-value coding.
+- Missing: archiving, the functions with `CGAffineTransform`, `cornerCurveExpansionFactor`,
+  scrolling, and the Info.plist keys of claim 20. Commits go nowhere before phase 2.
+- Nothing shows a layer yet: a tree counts as shown after the private `setHosted:`, which the
+  window of phase 4 and `CARenderer` will call. Until then no layer of a program has a
+  presentation layer or an implicit animation, as on a Mac without a window.
+
 ## Tests
 
 | What | Suite | Expected values from |
 |---|---|---|
-| Transforms | `Tests/host/quartzcore_transform` | the definitions of claims 14 to 17 computed a second, simple way in the test; the probe's bits once measured |
-| Timing functions, media timing | `quartzcore_timing` | S1 solved by bisection to the last bit in the test; claims 3, 6, 7; the probe |
-| Interpolation, animations, springs, key frames | `quartzcore_animation` | claims 33 to 38; the closed form of the spring; the probe |
+| Transforms | `Tests/host/quartzcore_transform` | the definitions of claims 14 to 17 computed a second, simple way in the test |
+| Timing functions, media timing | `quartzcore_timing` | S1 solved by bisection to the last bit in the test; claims 3, 6, 7, 8 and 13 |
+| Interpolation, animations, springs, key frames | `quartzcore_animation` | claims 33 to 38; the closed form of the spring |
+| All of these against a Mac | `quartzcore_measured` | 456 cases of O2, each set up as its probe does; known differences are printed by name |
 | Model: tree, key paths, actions, transactions, hit testing | `quartzcore_model` | claims 19 to 31 and 40 to 46; a simple model in the test for random sequences |
 | Commit format | `quartzcore_commit`, with `fuzz.c` | bytes written by hand from the table in the source; what decodes encodes to the same bytes |
 | Render tree and draw list | `quartzcore_render`, with `fuzz.c` | a slow walk in the test |
@@ -588,11 +668,20 @@ become expected values of the host suites.
 | R356 | `quartzcore/animation` (`presentation`, `delegate`, `completion`, `transaction-values`) | 25, 32, 44, 45 |
 | R357 | `quartzcore/speed` | the first six rows of "Performance", on a Mac |
 
+R350 to R357 are answered by O2. Open:
+
+| Request | Asks | Claims |
+|---|---|---|
+| R358 | the settling time of overdamped springs made from a duration and a bounce | 36 |
+| R359 | the angles read from turns beyond a quarter; mixing of matrices mirrored in y and z | 23, 39 |
+| R360 | the limit at which a path's piece is halved, and the one around a key time | 35 |
+| R361 | the shortest axis of `MakeRotation`; the frame of a turned layer with other anchor points | 18, 19 |
+| R362 | the delegate and `actions` of a layer that is not shown; `sublayers` after `addSublayer:` | 28, 30 |
+
 ## Open points
 
-1. Every `pending-probe` above. Phase 1 is written from the documented behavior and S1 to S3;
-   a results file then replaces choices by measurements, and each difference is a change with
-   its test.
+1. What is marked **not measured** above, as R358 to R362 ask it. A results file
+   replaces a choice by a measurement, and each difference is a change with its test.
 2. One path rasterizer for CoreGraphics and the render side, through an SPI header of
    CoreGraphics. To be agreed with the CoreGraphics work before phase 5.
 3. The window server's part of phase 6: a window whose contents are a context, drawn by the

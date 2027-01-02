@@ -8,7 +8,7 @@
 	<string>org.graphyx.agent.loud</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/bin/launchd-control</string>
+		<string>/bin/launchd-agent</string>
 		<string>report</string>
 		<string>loud</string>
 	</array>
