@@ -13,18 +13,11 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "check.h"
 #include "test_device.h"
 
-extern int checks, failures;
-void check(bool good, const char *file, int line, const char *text);
-void check_is(uint64_t is, uint64_t wanted, const char *file, int line, const char *text);
-#define CHECK(...) check((__VA_ARGS__), __FILE_NAME__, __LINE__, #__VA_ARGS__)
-#define CHECK_IS(is, wanted)                                                                       \
-    check_is((uint64_t)(is), (uint64_t)(wanted), __FILE_NAME__, __LINE__, #is " == " #wanted)
-
-io_service_t device(void);               // the test driver, one reference for all
-io_connect_t connect_to(uint32_t type);  // IO_OBJECT_NULL if that fails
-bool eventually(bool (^happened)(void)); // within ten seconds, with the run loop running
+io_service_t device(void);              // the test driver, one reference for all
+io_connect_t connect_to(uint32_t type); // IO_OBJECT_NULL if that fails
 int64_t number_of(io_registry_entry_t entry, CFStringRef key);
 
 void registry(void);

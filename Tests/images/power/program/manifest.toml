@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Asks powerd for things, by the library and by pmset and caffeinate (Docs/spec/IOKit.md, step 3).
+name    = "test-power"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests"
+sources = ["images/power/*.c", "images/iokit/check.c", "images/iokit/run.c"]
+include_dirs = ["images/iokit"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["plists"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/power/plists", "$out"]
+
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/power/etc", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+
+[deps]
+internal = [
+    "AppleFeatures",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "libSystem-headers",
+    "CarbonHeaders-headers",
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "IOKitUser-headers",
+    "IOKit",
+    "libxpc-headers",
+    "liblaunch-headers",
+    "libSystem",
+]

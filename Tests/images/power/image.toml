@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-power.sh: launchd as process 1, powerd as the job it is, and a
+# job that asks it for things, as root and as an ordinary user. notifyd, configd and a window server
+# are not here (Docs/spec/IOKit.md, step 3).
+volume     = "Power"
+compress   = true
+components = ["dyld", "launchd", "xpcproxy", "powerd", "pmset", "caffeinate", "test-power", "Foundation", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "launchd"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/System/Library/CoreServices/powerd.bundle/powerd" = "powerd"
+"/usr/bin/pmset" = "pmset"
+"/usr/bin/caffeinate" = "caffeinate"
+"/bin/power" = "test-power"
+
+[entitlements]
+"/System/Library/CoreServices/powerd.bundle/powerd" = "Services/PowerManagement/pmconfigd/entitlements.plist"
+"/usr/bin/pmset" = "Services/PowerManagement/pmset/pmset.entitlements"
+
+[directories]
+"/dev" = "755"
+"/private/etc" = "755"
+"/private/tmp" = "1777"
+"/private/var/run" = "755"
+"/private/var/log" = "755"
+"/Library/Preferences" = "755"
+
+[links]
+"/etc" = "private/etc"
+"/tmp" = "private/tmp"
+"/var" = "private/var"
+
+[files]
+"/System/Library/CoreServices/powerd.bundle/Info.plist" = "powerd:gen/Info.plist"
+"/System/Library/CoreServices/powerd.bundle/com.apple.powerd.assertiontimeouts.plist" = "powerd:gen/com.apple.powerd.assertiontimeouts.plist"
+"/System/Library/CoreServices/powerd.bundle/com.apple.powerd.assertioncategories.plist" = "powerd:gen/com.apple.powerd.assertioncategories.plist"
+"/System/Library/LaunchDaemons/com.apple.powerd.plist" = "powerd:gen/com.apple.powerd.plist"
+"/System/Library/LaunchDaemons/org.graphyx.power.plist" = "test-power:gen/plists/org.graphyx.power.plist"
+# pmset and powerd write dates in the words of a language.
+"/usr/share/icu/icudt78l.dat" = "ICU:gen/icudt78l.dat"
+"/private/etc/passwd" = "test-power:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-power:gen/etc/master.passwd"
+"/private/etc/group" = "test-power:gen/etc/group"
