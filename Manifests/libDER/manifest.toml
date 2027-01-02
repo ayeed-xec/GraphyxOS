@@ -23,10 +23,10 @@ sources = [
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+cflags = ["-fblocks", "-Wall", "-Wextra", "-Werror"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+cflags = ["-fblocks", "-Wall", "-Wextra", "-Werror"]
 
 [exports]
 libs = ["libDER.a"]
