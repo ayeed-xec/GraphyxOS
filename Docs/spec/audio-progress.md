@@ -66,11 +66,20 @@ break. It is updated in the same commit as the work.
 - **Phase 2, step 10**: the texts of ID3 tags, versions 1 and 2.2 to 2.4, in MP3 and ADTS files; part of
   `Tests/host/audiofile_streams`. They are given as the file has them, with how their letters are stored.
   Not read: tags in chunks of WAV and AIFF files, tags of APE, and genres that are numbers.
+- **Phase 2, step 11**: `Libraries/libaac`, AAC of the "low complexity" kind (ADR-1256); `Tests/host/aac`,
+  `aac_fuzz`. Besides, outside the repository, 16 files of VisualOn's encoder (8 to 48 kHz, one and two
+  channels) and 1,800 packets drawn by lot were decoded by PacketVideo's decoder too: the two differ by
+  less than one step of 16 bits on average. 44.1 kHz stereo at 128 kbit/s decodes at about 1,000 times
+  the speed of the sound on a shared x86_64 machine. Files of more than two channels were only compared
+  with the suite's own formulas. Channels that are added to others (coupling) are read and not used.
 
 ## Next
 
-- **Phase 2**: AAC in a pull request of its own; then 24 process-hours of the fuzzers over all of them,
-  before the first of these pull requests is merged.
+- **Phase 2**: the second octave of HE-AAC (SBR) and its two channels out of one (PS): such files play now,
+  with half the rate and in one channel. It comes after phase 5, as nothing else waits for it.
+- **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
+  requests is merged.
+- **Phase 3**: CoreAudio.framework.
 
 ## Rules to remember
 
