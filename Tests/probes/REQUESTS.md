@@ -1407,6 +1407,17 @@ windows they open themselves, take no picture and ask for no permission.
   clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
 - State: open
 
+### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/dashes`
+- Asks: `stroke` with 10^5, 10^6 and 10^7 dashes: `fine` (each far below a pixel), `fine-round` (the
+  same with round caps), `folded` (dashes of a pixel, all in the picture), `long` (a line that leaves
+  the picture); `copy` (how many dashes a dashed copy has). Each case has its own process and 20
+  seconds, and prints `out-of-time` when that is not enough; the whole probe takes at most 5
+  minutes for each processor. Run it on an idle machine.
+- State: open
+
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
 Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline

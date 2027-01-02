@@ -700,7 +700,8 @@ phase.
 - **Displays, windows, events** (D1): the claims of `Docs/spec/windowserver.md` (R18 to R25,
   R90 to R94) already cover much of what the window server does. Planned: R327
   `coregraphics/display`, R328 `coregraphics/event`.
-- R329 is kept free.
+- **Very many dashes in one stroke**: what is painted and how long it takes. Pending-probe: R329
+  `coregraphics/dashes`.
 
 ## Tests
 
