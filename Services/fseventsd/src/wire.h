@@ -29,10 +29,11 @@ struct wire_request {
     uint32_t create_flags; /* kFSEventStreamCreateFlag... */
     uint64_t since;        /* kFSEventStreamEventIdSinceNow is all ones */
     uint64_t latency;      /* microseconds */
+    uint64_t session;      /* the client's number for it; each batch says it */
     uint32_t path_count;
     uint32_t path_bytes;
 };
-_Static_assert(sizeof(struct wire_request) == 32, "wire format");
+_Static_assert(sizeof(struct wire_request) == 40, "wire format");
 
 /*
  * Checks a request and copies its head. *paths is the first path, in the message. Each path begins
@@ -47,8 +48,9 @@ struct wire_batch {
     uint32_t version;
     uint32_t count;
     uint64_t sequence; /* the client's answer names it */
+    uint64_t session;  /* of the request */
 };
-_Static_assert(sizeof(struct wire_batch) == 16, "wire format");
+_Static_assert(sizeof(struct wire_batch) == 24, "wire format");
 
 /* An event in a batch; its path follows, with its 0, and zeros up to a multiple of 8. */
 struct wire_event {
@@ -73,7 +75,7 @@ bool batch_fits(const struct batch *batch, size_t length);
 void batch_add(struct batch *batch, const struct wire_event *event, const char *path,
                size_t length);
 /* Writes the head. The bytes [0, used) are the message. */
-void batch_finish(struct batch *batch, uint64_t sequence);
+void batch_finish(struct batch *batch, uint64_t session, uint64_t sequence);
 
 struct batch_reader {
     const unsigned char *bytes;

@@ -46,6 +46,7 @@ struct stream {
     void *port;
     uint32_t create_flags;
     uint64_t latency;
+    uint64_t session;
     uint64_t due;
     uint64_t sent_at;
     uint64_t sequence;
@@ -124,8 +125,8 @@ int stream_add(struct streams *all, const struct client *client, const struct wi
     char *text;
     int error = 0;
 
-    if ((head->create_flags & (CREATE_WATCH_ROOT | CREATE_FILE_EVENTS | CREATE_FULL_HISTORY)) !=
-        0) {
+    if ((head->create_flags &
+         (CREATE_WATCH_ROOT | CREATE_FILE_EVENTS | CREATE_MARK_SELF | CREATE_FULL_HISTORY)) != 0) {
         return ENOTSUP;
     }
     for (const struct stream *s = all->all; s != NULL; s = s->next) {
@@ -146,6 +147,7 @@ int stream_add(struct streams *all, const struct client *client, const struct wi
     stream->port = port;
     stream->create_flags = head->create_flags;
     stream->latency = head->latency < LATENCY_MAX ? head->latency : LATENCY_MAX;
+    stream->session = head->session;
     stream->count = head->path_count;
     for (uint32_t i = 0; i < head->path_count && error == 0; i++) {
         struct watch *const watch = &stream->watches[i];
@@ -213,6 +215,11 @@ void stream_flush(struct streams *all, struct stream *stream, const struct clien
     stream->client = *client;
     stream->flush = true;
     activate(all, stream);
+}
+
+uint64_t stream_latest(const struct stream *stream)
+{
+    return stream->last_seen > stream->scan_id ? stream->last_seen : stream->scan_id;
 }
 
 /* ---- the store ---- */
@@ -492,7 +499,7 @@ static bool send_batch(struct streams *all, struct stream *stream, uint64_t now)
     if (batch.count == 0) {
         return all_of_it;
     }
-    batch_finish(&batch, stream->sequence + 1);
+    batch_finish(&batch, stream->session, stream->sequence + 1);
     if (!all->ops->send(all->ops->context, stream->port, batch.bytes, batch.used)) {
         need_scan(all, stream, EVENT_USER_DROPPED, now);
         stream->due = now + RETRY_TIME;

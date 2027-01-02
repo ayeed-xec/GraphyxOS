@@ -77,9 +77,9 @@ void batch_add(struct batch *batch, const struct wire_event *event, const char *
     batch->count++;
 }
 
-void batch_finish(struct batch *batch, uint64_t sequence)
+void batch_finish(struct batch *batch, uint64_t session, uint64_t sequence)
 {
-    const struct wire_batch head = {WIRE_VERSION, batch->count, sequence};
+    const struct wire_batch head = {WIRE_VERSION, batch->count, sequence, session};
 
     memcpy(batch->bytes, &head, sizeof(head));
 }

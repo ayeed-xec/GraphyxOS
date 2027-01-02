@@ -518,7 +518,7 @@ static void test_requests(void)
 {
     static const char two[] = "/a\0/b/c";
     static char many[WIRE_REQUEST_MAX];
-    unsigned char message[64];
+    unsigned char message[72];
     struct wire_request head;
     const char *first;
     const size_t length = make_request(message, two, sizeof(two), 2);
@@ -570,7 +570,7 @@ static void test_batches(void)
 
     memset(batch_bytes, 0xee, sizeof(batch_bytes));
     batch_begin(&batch);
-    batch_finish(&batch, 1);
+    batch_finish(&batch, 77, 1);
     CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
     CHECK(!batch_next(&reader, &event, &path));
 
@@ -582,12 +582,13 @@ static void test_batches(void)
         batch_add(&batch, &(struct wire_event){.id = id++, .ino = 7, .flags = 0x100}, name,
                   (size_t)n);
     }
-    batch_finish(&batch, 9);
+    batch_finish(&batch, 77, 9);
     CHECK_INT(batch.used % 8, 0);
     CHECK(memchr(batch_bytes + sizeof(head), 0xee, batch.used - sizeof(head)) == NULL);
     CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
     CHECK_INT(head.count, 40);
     CHECK_INT(head.sequence, 9);
+    CHECK_INT(head.session, 77);
     for (int n = 1; n <= 40; n++) {
         wrong += !batch_next(&reader, &event, &path) || event.id != (uint64_t)(99 + n) ||
                  event.flags != 0x100 || event.ino != 7 || strlen(path) != (size_t)n;
@@ -603,7 +604,7 @@ static void test_batches(void)
         batch_add(&batch, &(struct wire_event){.id = id++}, "/a/file", 7);
     }
     CHECK(batch.used <= WIRE_BATCH_MAX && batch.used > WIRE_BATCH_MAX - 32);
-    batch_finish(&batch, 10);
+    batch_finish(&batch, 77, 10);
     CHECK(batch_open(&reader, batch_bytes, batch.used, &head));
     batch_begin(&batch);
     CHECK(batch_fits(&batch, WIRE_PATH_BYTES - 1));
@@ -630,7 +631,7 @@ static void fuzz_messages(unsigned ms)
                 batch_begin(&batch);
                 batch_add(&batch, &(struct wire_event){.id = 1}, "/a", 2);
                 batch_add(&batch, &(struct wire_event){.id = 2}, "/b/cdefgh", 9);
-                batch_finish(&batch, 3);
+                batch_finish(&batch, 77, 3);
                 length = batch.used;
                 memcpy(message, batch_bytes, length);
             }

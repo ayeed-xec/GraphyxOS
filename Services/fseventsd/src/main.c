@@ -42,6 +42,8 @@ struct connection {
     uint64_t flush_time;                         /* of the last of those events */
     uint64_t flush_by;
     struct client flush_client;
+    mach_port_name_t flush_replies[FLUSH_WAITERS]; /* a ring */
+    unsigned flush_next;
 };
 
 static struct {
@@ -192,19 +194,30 @@ static bool send_batch(void *context, void *port, const void *bytes, size_t leng
     return send_now(&message.head);
 }
 
-static void send_flushed(void *context, void *port, uint64_t sequence)
+static void send_number(mach_port_name_t reply, mach_msg_id_t what, uint64_t number)
 {
-    const struct connection *const connection = port;
     struct number_message message = {
-        .head = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
+        .head = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0),
                  .msgh_size = sizeof(message),
-                 .msgh_remote_port = connection->events,
-                 .msgh_id = MESSAGE_FLUSHED},
-        .sequence = sequence,
+                 .msgh_remote_port = reply,
+                 .msgh_id = what},
+        .number = number,
     };
 
+    if (reply != MACH_PORT_NULL) {
+        (void)send_now(&message.head);
+    }
+}
+
+static void send_flushed(void *context, void *port, uint64_t sequence)
+{
+    struct connection *const connection = port;
+
     (void)context;
-    (void)send_now(&message.head);
+    for (unsigned i = 0; i < FLUSH_WAITERS; i++) {
+        send_number(connection->flush_replies[i], MESSAGE_FLUSHED, sequence);
+        connection->flush_replies[i] = MACH_PORT_NULL;
+    }
 }
 
 static const struct stream_ops operations = {
@@ -249,9 +262,15 @@ static void end_flush(struct connection *connection)
  * The kernel keeps an event for some milliseconds before the reader gets it (EVENT_DELAY_IN_MS),
  * and a flush is to be for everything that happened before it.
  */
-static void begin_flush(struct connection *connection, const struct client *client)
+static void begin_flush(struct connection *connection, const struct client *client,
+                        mach_port_name_t reply)
 {
     end_flush(connection);
+    if (reply != MACH_PORT_NULL) {
+        drop_send(connection->flush_replies[connection->flush_next]);
+        connection->flush_replies[connection->flush_next] = reply;
+        connection->flush_next = (connection->flush_next + 1) % FLUSH_WAITERS;
+    }
     connection->flush_client = *client;
     connection->flush_time = reader_latest();
     connection->flush_by = now_us() + FLUSH_MAX;
@@ -289,6 +308,9 @@ static void connection_end(struct connection *connection)
     map_remove(&D.connections, &connection->node);
     stream_remove(&D.streams, connection->stream);
     drop_send(connection->events);
+    for (unsigned i = 0; i < FLUSH_WAITERS; i++) {
+        drop_send(connection->flush_replies[i]);
+    }
     (void)mach_port_destruct(mach_task_self(), connection->control, 0,
                              (mach_port_context_t)connection);
     free(connection);
@@ -306,7 +328,7 @@ static bool ask_for_end(mach_port_name_t control)
 
 /* On success the right in message->events is the connection's. */
 static int connect_client(const struct client *client, const struct open_message *message,
-                          struct connection **out)
+                          struct connection **out, uint64_t *session)
 {
     struct wire_request head;
     const char *paths;
@@ -316,6 +338,7 @@ static int connect_client(const struct client *client, const struct open_message
     if (!wire_read_request(message->request.address, message->request.size, &head, &paths)) {
         return EINVAL;
     }
+    *session = head.session;
     connection = malloc(sizeof(*connection));
     if (connection == NULL) {
         return ENOMEM;
@@ -355,10 +378,14 @@ static void handle_open(struct open_message *message, const struct client *clien
 
     /* What the reader has is older than the stream. */
     drain(READER_BUFFERS);
-    reply.error = connect_client(client, message, &connection);
+    reply.error = connect_client(client, message, &connection, &reply.session);
     reply.latest = D.ids.next - 1;
     reply.head.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
     message->head.msgh_remote_port = MACH_PORT_NULL;
+    if (reply.head.msgh_remote_port == MACH_PORT_NULL) {
+        reply.head.msgh_remote_port = message->events.name;
+        reply.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) | MACH_MSGH_BITS_COMPLEX;
+    }
     if (connection != NULL) {
         message->events.name = MACH_PORT_NULL;
         reply.stream.name = connection->control;
@@ -386,18 +413,24 @@ static bool is_open(const struct open_message *message)
            (message->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
            message->body.msgh_descriptor_count == 2 &&
            /* Only a send-once right: a send right may name an object of the kernel (ADR-418). */
-           MACH_MSGH_BITS_REMOTE(message->head.msgh_bits) == MACH_MSG_TYPE_MOVE_SEND_ONCE &&
+           (message->head.msgh_remote_port == MACH_PORT_NULL ||
+            MACH_MSGH_BITS_REMOTE(message->head.msgh_bits) == MACH_MSG_TYPE_MOVE_SEND_ONCE) &&
            message->events.type == MACH_MSG_PORT_DESCRIPTOR &&
            message->events.disposition == MACH_MSG_TYPE_MOVE_SEND &&
            MACH_PORT_VALID(message->events.name) &&
            message->request.type == MACH_MSG_OOL_DESCRIPTOR;
 }
 
+/* Only ANSWER never asks for a reply; whoever does gives a send-once right. */
 static bool is_number(const struct number_message *message)
 {
+    const mach_port_name_t reply = message->head.msgh_remote_port;
+
     return message->head.msgh_size == sizeof(*message) &&
            (message->head.msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0 &&
-           message->head.msgh_remote_port == MACH_PORT_NULL;
+           (reply == MACH_PORT_NULL ||
+            (message->head.msgh_id != MESSAGE_ANSWER && reply != MACH_PORT_DEAD &&
+             MACH_MSGH_BITS_REMOTE(message->head.msgh_bits) == MACH_MSG_TYPE_MOVE_SEND_ONCE));
 }
 
 static void handle(union inbox *in)
@@ -419,6 +452,11 @@ static void handle(union inbox *in)
         if (in->head.msgh_id == MESSAGE_OPEN && is_open(&in->open)) {
             handle_open(&in->open, &client);
         }
+        else if (in->head.msgh_id == MESSAGE_CURRENT && is_number(&in->number)) {
+            drain(READER_BUFFERS);
+            send_number(in->head.msgh_remote_port, MESSAGE_CURRENT, D.ids.next - 1);
+            in->head.msgh_remote_port = MACH_PORT_NULL;
+        }
     }
     else if ((connection = connection_of(in->head.msgh_local_port)) != NULL) {
         /* A client may say itself that it is gone; that ends its own stream only. */
@@ -426,10 +464,18 @@ static void handle(union inbox *in)
             connection_end(connection);
         }
         else if (in->head.msgh_id == MESSAGE_ANSWER && is_number(&in->number)) {
-            (void)stream_answer(connection->stream, &client, in->number.sequence);
+            (void)stream_answer(connection->stream, &client, in->number.number);
         }
         else if (in->head.msgh_id == MESSAGE_FLUSH && is_number(&in->number)) {
-            begin_flush(connection, &client);
+            begin_flush(connection, &client, in->head.msgh_remote_port);
+            in->head.msgh_remote_port = MACH_PORT_NULL;
+        }
+        else if (in->head.msgh_id == MESSAGE_PUSH && is_number(&in->number)) {
+            drain(READER_BUFFERS);
+            send_number(in->head.msgh_remote_port, MESSAGE_PUSHED,
+                        stream_latest(connection->stream));
+            in->head.msgh_remote_port = MACH_PORT_NULL;
+            begin_flush(connection, &client, MACH_PORT_NULL);
         }
     }
     mach_msg_destroy(&in->head);

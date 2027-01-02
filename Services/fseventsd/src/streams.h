@@ -27,6 +27,7 @@
 #define CREATE_WATCH_ROOT 0x4U
 #define CREATE_IGNORE_SELF 0x8U
 #define CREATE_FILE_EVENTS 0x10U
+#define CREATE_MARK_SELF 0x20U
 #define CREATE_FULL_HISTORY 0x80U
 #define EVENT_MUST_SCAN 0x1U
 #define EVENT_USER_DROPPED 0x2U
@@ -95,6 +96,9 @@ void stream_remove(struct streams *all, struct stream *stream);
 bool stream_answer(struct stream *stream, const struct client *client, uint64_t sequence);
 /* Sends what there is without the latency, and then calls flushed, once for several calls. */
 void stream_flush(struct streams *all, struct stream *stream, const struct client *client);
+
+/* The number of the latest event that was put into it, 0 for none. */
+uint64_t stream_latest(const struct stream *stream);
 
 void streams_event(struct streams *all, const struct device_event *event, uint64_t now);
 /* Events were lost before they came here. */
