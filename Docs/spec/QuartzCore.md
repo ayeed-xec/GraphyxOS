@@ -352,7 +352,10 @@ Each claim has its source.
     outermost gives the defaults back, and so does a flush for the implicit one (O2
     `transaction-values`).
 46. `+lock` and `+unlock` take a recursive lock that Core Animation itself holds while it
-    reads or changes layers (D2).
+    reads or changes layers (D2). Whether it holds it during `layoutSublayers` and `display`,
+    and what becomes of a commit that an exception from there ends, is not measured (R363).
+    On 26.6.2 an exception from the layout of an AppKit view ended the program by a trap; that
+    check had no run without the exception to compare with, so it is likely and not proved.
 
 ### Contents and the window server
 
@@ -447,7 +450,15 @@ the model, as `CGFloat` is, and `float` in the draw list.
 - Completion blocks: a transaction counts the animations added in it; the block is called when
   the count reaches zero, at once after the commit if it never rose (claim 44).
 - `+lock` is one recursive lock for the model of the process. The encoder holds it for the
-  walk and not while bytes are sent or pixels drawn.
+  walk and not while bytes are sent or pixels drawn. No code of the program runs under it:
+  `layoutSublayers`, `display`, actions and the making of a presentation layer are called
+  without it, and what the core lets go of is released after it. So that code may wait for
+  another thread that uses layers. A layer that its last owner has let go of on another thread
+  is passed over.
+- An exception from layout or display goes on to whoever asked for the commit. The transaction
+  ends, and what was not sent goes with the next commit. **Open:** a Mac probably ends the
+  program here (claim 46). Nothing in the commit holds the exception back, so what follows
+  is decided by who calls; the rule is set when R363 is answered.
 
 ### The commit, and where the render tree lives
 
@@ -677,10 +688,11 @@ R350 to R357 are answered by O2. Open:
 | R360 | the limit at which a path's piece is halved, and the one around a key time | 35 |
 | R361 | the shortest axis of `MakeRotation`; the frame of a turned layer with other anchor points | 18, 19 |
 | R362 | the delegate and `actions` of a layer that is not shown; `sublayers` after `addSublayer:` | 28, 30 |
+| R363 | other threads during layout and display; an exception from layout | 46 |
 
 ## Open points
 
-1. What is marked **not measured** above, as R358 to R362 ask it. A results file
+1. What is marked **not measured** above, as R358 to R363 ask it. A results file
    replaces a choice by a measurement, and each difference is a change with its test.
 2. One path rasterizer for CoreGraphics and the render side, through an SPI header of
    CoreGraphics. To be agreed with the CoreGraphics work before phase 5.

@@ -413,6 +413,17 @@ bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t displ
     return true;
 }
 
+size_t ws_port_displays_bounds(const struct ws_port_displays *displays,
+                               struct ws_rect out[WS_DISPLAYS_MAX])
+{
+    size_t on = 0;
+    for (size_t i = 0; i < displays->count; i++) {
+        if (displays->screens[i]->picture.count != 0)
+            out[on++] = bounds_of(displays, displays->screens[i]);
+    }
+    return on;
+}
+
 size_t ws_port_displays_count(const struct ws_port_displays *displays)
 {
     size_t on = 0;

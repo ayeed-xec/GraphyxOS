@@ -92,6 +92,7 @@ comp  Libraries/libxo
 comp  Libraries/zlib
 comp  Libraries/bzip2
 comp  Libraries/xz
+comp  Libraries/libaudiocore
 comp  Libraries/libDER
 comp  Libraries/libDER-headers
 comp  Libraries/libcorecrypto
@@ -178,6 +179,8 @@ comp  Frameworks/AppKit
 comp  Frameworks/CoreFoundation
 comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
+comp  Frameworks/CoreGraphics-headers
+comp  Frameworks/CoreGraphics-raster
 comp  Frameworks/Foundation
 comp  Frameworks/Foundation-headers
 comp  Frameworks/IOSurface

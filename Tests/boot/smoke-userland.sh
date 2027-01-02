@@ -112,10 +112,10 @@ for arch in "$@"; do
 	fi
 	# On arm64 `vectors` runs among the others.
 	vectors=()
-	programs=30
+	programs=31
 	if [[ $arch = arm64 ]]; then
 		vectors=('^vectors: 22 checks, 0 failed$' '^init: vectors exited with 0$')
-		programs=31
+		programs=32
 	fi
 	boot "$arch" all \
 		'^BSD root: md0,' \
@@ -180,6 +180,8 @@ for arch in "$@"; do
 		'^init: kernel-version exited with 0$' \
 		'^quartzcore: [0-9]+ checks, 0 failed$' \
 		'^init: quartzcore exited with 0$' \
+		'^coregraphics: [0-9]+ checks, 0 failed$' \
+		'^init: coregraphics exited with 0$' \
 		'^version-file: Version 26\.5 \(Build 25F71\)$' \
 		'^version-file: 11 checks, 0 failed$' \
 		'^init: version-file exited with 0$' \

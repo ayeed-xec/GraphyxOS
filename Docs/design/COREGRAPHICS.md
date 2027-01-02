@@ -5,7 +5,7 @@
 
 How GRAPHYX builds `CoreGraphics.framework` (S22 to S25, GAP-28). What macOS does is in
 [the spec](../spec/CoreGraphics.md), cited here as "claim n"; the decisions are ADR-890 to
-ADR-905. This is phase 0: no code exists yet. A rule marked **ours** is one that the
+ADR-906. Phase 1 is built. A rule marked **ours** is one that the
 documentation leaves open and no probe has measured; it is what the code does until a
 results file says otherwise.
 
@@ -13,7 +13,9 @@ results file says otherwise.
 
 | Part | State |
 |---|---|
-| `Frameworks/CoreGraphics` | four files of the C prototype of the UI runtime (DESIGN.md 2). They are not CoreGraphics's interface: `CGAffineTransformIdentity` is a function there and `CGImageCreate` takes two numbers. PR 1 moves them to `Docs/design/archive/c-prototype/` beside the rest of that prototype (ADR-890) |
+| `Frameworks/CoreGraphics` | phase 1: the public headers of phases 1 to 9, the engine and `api/`. The four files of the C prototype that were here are in `Docs/design/archive/c-prototype/` (ADR-890) |
+| `CoreGraphics/private/CGRasterPrivate.h` | the rasteriser for QuartzCore (ADR-906) |
+| `Tests/host/corefoundation` | the stand-in for the Core Foundation runtime, for the host tests of every framework (ADR-893) |
 | `CoreFoundation/CFCGTypes.h` | `CGFloat`, `CGPoint`, `CGSize`, `CGRect` (ADR-328) |
 | SkyLight | the window server and its client half, in memory formats of 32 bits a pixel, `0xAARRGGBB` in a little-endian word, premultiplied (`ws_composite.h`) |
 | Probes | `Tests/probes/coregraphics`, R300 to R312 and R318, not yet run |
@@ -110,11 +112,11 @@ beside macOS's own CoreGraphics (ADR-893).
 `api/` makes the engine's structs into Core Foundation objects and is the only place that
 knows `CFRuntimeClass`, `CFData`, `CFString`, `CFURL` and the collections. It is built for the
 two GRAPHYX targets by forge. For the host, a small stand-in for the Core Foundation runtime
-(`Tests/host/coregraphics_api/cf`: retain counts, type registration, `CFData`, constant
-strings) lets the whole public interface of phases 1 to 5 run under sanitizers too. The
-stand-in is test equipment, never shipped, and a function that needs more of Core Foundation
-than it has (dictionaries, URLs) is tested on GRAPHYX instead. CoreText, QuartzCore and AppKit
-have the same need; the coordinating session decides whether one stand-in serves all.
+(`Tests/host/corefoundation`: retain counts, type registration, strings, data, numbers, arrays,
+dictionaries, URLs, on the tree's own Core Foundation headers) lets the whole public interface
+of phases 1 to 5 run under sanitizers too. It is test equipment, never shipped. It is stricter
+than the real runtime: a wrong release, type or index ends the test. Each of its source files
+begins with what differs. CoreText, QuartzCore and AppKit use the same one.
 
 ## Objects
 
@@ -126,7 +128,7 @@ made with `_CFRuntimeCreateInstance`. The class supplies `finalize`, `equal`, `h
 |---|---|---|
 | `CGColorSpace` | a `color_space` of the engine; named ones are made once and kept | no |
 | `CGColor` | a retained space, components and alpha inline, or a pattern | no |
-| `CGPath` | a `path`: element types, points, cached boxes | `CGMutablePath` only; an immutable copy of an immutable path is the same object retained (**ours**, `path:copy`) |
+| `CGPath` | a `path`: element types, points, cached boxes | `CGMutablePath` only; every copy is a new object (`path:copy`) |
 | `CGDataProvider`, `CGDataConsumer` | callbacks and info, or the wrapped object | no |
 | `CGImage` | the description of claim 72, a retained provider and space, and a decoded-pixels cache that can be dropped | no |
 | `CGContext` | the state stack, the current path, and a table of functions of its kind: bitmap, layer, PDF, display list, window | yes, one thread |
@@ -146,82 +148,95 @@ the common pattern.
 ## Paths
 
 `path` keeps one byte an element and the points as doubles in one array, grown by doubling.
-The two boxes of claim 35 are computed on first request and kept; an immutable path computes
-them at most once, with an atomic flag.
+The box of the control points is kept up to date while the path is built; the tight box is
+computed on first request, and an immutable path keeps it, with an atomic flag.
 
-- **Builders.** An arc becomes one cubic for each part of at most a quarter turn, with
-  control distance `4/3 tan(sweep/4)` times the radius (**ours**, `path:arc`). Rectangles,
-  ellipses and rounded rectangles start where and run as the probe shows (`path:build`);
-  until then: a rectangle starts at its minimum corner and runs to maximum x first; an ellipse
-  starts at its maximum x and runs towards maximum y; each is closed (**ours**).
-- **Flattening** turns a curve into `n` lines, `n` from the bound on the second difference of
-  the control points (Wang's formula), evaluated at equal parameter steps. No recursion, no
-  allocation: lines go straight to whoever asked (the rasteriser, the stroker, a new path).
-  The tolerance for drawing is 0.1 device pixel, and at most the state's flatness (**ours**,
-  `fill:circle`).
+The points, their order and their number are macOS's wherever a probe measured them; each rule
+stands with its line in the code.
+
+- **Builders.** An arc is whole quarters and then the rest, with control distance
+  `4/3 tan(sweep/4)` times the radius; for a quarter it is 0.5522847498. A rectangle starts at its
+  minimum corner and runs to maximum x first; an ellipse starts at its maximum x; a rounded
+  rectangle starts in the middle of its side of maximum x. A move replaces a move before it.
+- **Flattening for drawing** halves a cubic until no coordinate of its control points' second
+  differences is above 0.0625 device pixel, or the state's flatness if that is larger. Its
+  depth is at most 10, without recursion or allocation: lines go straight to whoever asked.
+  A part whose control points are all beyond 2^20 pixels on one side is one line: no clip box
+  reaches there, and the rule does not depend on the clip.
+  **Flattening for a copy** is another rule: equal steps of the parameter, the least power of
+  two that Wang's bound asks for.
 - **Tight box** from the roots of each curve's derivative. **Hit test** by the winding number
-  of a ray to the right, curves solved exactly, a point on an edge by the probe's rule
-  (`path:contains`; until then as claim 21: minimum edges inside, **ours**).
-- **Stroker.** Works in user space on flattened input, with the tolerance divided by the
-  matrix's largest scale and by the line width's effect, so that the outline is within 0.1
-  device pixel. For each subpath it walks the left side forwards and the right side
-  backwards and emits one closed outline (two for a closed subpath), with joins and caps as
-  lines and arcs. An inner join passes through the corner point, so the outline's winding is
-  right everywhere. The outline goes to a sink: the rasteriser fills it with the winding rule,
-  `CGPathCreateCopyByStrokingPath` records it with arcs as cubics (ADR-897).
-- **Dasher.** Cuts flattened subpaths by arc length in user space into open subpaths; on a
-  closed subpath whose start is inside a dash, the last and first pieces are one piece (S1
-  8.4.3.6).
+  of a ray to the right, curves halved until they are decided; a point on an edge is inside.
+- **Stroker.** Works in user space and sends its outline through the matrix. For each subpath
+  it sends the left side forwards and keeps the right side, which it sends backwards at the
+  end: one closed outline, or two for a closed subpath. Each side of a curve is one cubic, with
+  its handles changed by what an arc of half the width over the same turn needs; the curve is
+  halved first where that is more than 1/16 of half the width off (**ours**: the rule by which
+  macOS halves is not known, and loops and cusps differ for it). Joins lead from one side to
+  the next without passing through the corner, as macOS's do, so the outline may overlap
+  itself: the rasteriser resolves that (ADR-894). `CGPathCreateCopyByStrokingPath` records the
+  same outline (ADR-897).
+- **Dasher.** Cuts subpaths by length in user space into open subpaths. Curves stay curves;
+  their length is that of lines at most half a unit away. The first and the last dash of a
+  closed subpath are not joined.
 - **Set operations** (phase 10): all curves flattened to the tolerance the caller's threshold
   implies, a sweep over the segments with exact predicates, output as lines. Designed in that
   phase.
 
 ## Rasteriser
 
-It turns a path in device space and a fill rule into spans of coverage, a band of rows at a
-time (ADR-894).
+It turns a path in device space and a fill rule into spans of coverage (ADR-894). What it gives
+is macOS's rule (`fill:sweep-*`, `diagonal`, `rule`, `aliased`): the area of the pixel that is
+inside under the fill rule, in 256ths, rounded down, and 255 for a full pixel.
 
-1. **Edges.** The flattener's lines are clipped to the clip's box: a line above or below is
-   dropped; a part left of the box becomes a vertical line on the box's left side, so that
-   the winding to its right stays right; a part right of the box is dropped. Coordinates
-   become fixed point with 8 fractional bits (the number of bits is one constant; the probe
-   `fill:sweep-fine` decides it). NaN and infinite coordinates make the whole subpath empty;
-   anything beyond ±2^22 pixels is clipped in doubles first. Edges go into a list sorted by
-   the band they start in, from the context's arena.
-2. **Coverage.** For each band of 16 rows, every edge piece in it adds to two numbers of each
-   cell it crosses: `cover` (the signed height it spans in that cell's row) and `area` (the
-   signed area between it and the cell's left side). This is the exact-area method of the
-   FreeType and Blend2D family, in integers, so it has no drift and gives the same result on
-   every machine. A bit for each group of cells says which were touched.
-3. **Sweep.** For each row, a running sum of `cover` from the left gives each cell's winding
-   area; `area` corrects the cell where an edge passes. Non-zero: coverage is the absolute
-   value, limited to 1. Even-odd: the value is folded into 0 to 1 with period 2. The result
-   becomes 8 bits by rounding to nearest (**ours**, `fill:sweep-width`).
-4. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
+1. **Edges.** Lines are put on a grid of 1/16384 pixel. Those above, below and right of the clip
+   are dropped; those to its left are kept as they are, so that the clip changes no byte. A
+   subpath with a point that is not finite is empty; what lies beyond ±2^22 pixels is cut in
+   doubles first. Each edge gets the number of its chain: a part of the path that runs one way.
+2. **Coverage.** Each edge piece adds the signed area to its right to the cell that it passes and
+   to the next one, in integers: no drift, and the same result on every machine. A bit for each
+   group of four cells says which were touched. The running sum along the row is the winding
+   number and the area together.
+3. **Crossings.** Where all edges in a cell belong to one chain, or to one convex loop, only two
+   neighbouring winding numbers occur in it, and the sum gives the area directly. Most cells of
+   most shapes are like that, and a shape that is one convex loop takes a loop of its own, 16 rows
+   at a time. Every other cell is resolved from the edges inside it alone: where they cross, and
+   which part is inside. Both ways give the same bytes where both apply; the suite draws shapes
+   twice to prove it.
+4. **Limits.** A cell with more than 32 edges, and every conflict in a row that more than 2048
+   edges of the shape pass, is sampled at 16 by 32 points. Edges right of the clip are counted
+   for their rows, so that too depends on the shape and the row alone, and never on the clip. The limit of a
+   cell is where resolving it, which grows with the square of its edges, costs about what
+   sampling does: with 48 or 64 in place of 32 the dashed curves of the benchmark take 5 to 10 ms
+   more, for 3 of 255 in a few hundred pixels. The limit of a row is for shapes that no cell limit
+   holds, many edges in each of many pixels; the scenes of the benchmark have at most 1447 edges in
+   a row, so no ordinary drawing comes near it.
+5. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
    skipped; touched cells become a mask span with a byte a pixel. The compositor gets
    `(y, x, length, coverage or mask)`.
 
-What this gives exactly: any shape whose edges do not overlap inside one pixel gets its true
-area, so a rectangle at a fractional position gets `w * h` to within 1/256 pixel of edge
-position. What it does not: where two edges of the same path lie in one pixel, the areas add
-instead of forming the union (`fill:overlap` measures what macOS does there). If macOS is
-exact there, cells that more than two edges touch are resolved by the winding at 16 by 16
-sample points instead; that path is specified then and not built on a guess.
+Without anti-aliasing a pixel is painted when any area of it is inside.
 
-Without anti-aliasing a pixel is painted when its centre is inside, found from the edge
-crossings of the row through the centres; a centre exactly on an edge is inside when the
-interior is to its right or above (**ours**, `fill:aliased`).
+A rectangle along the axes that is alone in its shape does not go through edges, and has another
+rule on macOS: its sides go to the nearest 1/256 pixel and the byte is the area in 255ths,
+rounded down.
 
-Rectangles that stay rectangles under the matrix do not go through edges: the four coverages
-of the sides are computed directly, by the same arithmetic, and a suite proves the two ways
-equal for every position of a 1/256 grid.
+### Thin strokes
+
+A stroke at most one pixel wide, which most lines of an interface are, goes another way
+(`src/raster/thin.c`): each line is a parallelogram one pixel wide, evaluated a column or a row at
+a time, without the stroker. That is macOS's own rule as far as it is measured (claim 65 of the
+spec), and it says too how lines go over each other, so one buffer of bytes is enough. Sixteen pieces are computed together in loops that the compiler vectorises. Each line is cut
+once for a band of 64 rows, whose buffer has a margin that takes what a line writes beyond it, so
+no single pixel needs a bounds test.
 
 ### Clip
 
 A clip is a box and, when it is more than a box on pixel edges, a list of rows, each a list
 of runs `(length, coverage)`; equal rows following each other are stored once (ADR-896). It
 is never changed once made, so saving a state is a retain. Intersecting with a path walks the
-rasteriser's spans and the clip's runs together and multiplies (**ours**, `clip:product`). A
+rasteriser's spans and the clip's runs together and multiplies. Rectangles cut each other in
+doubles before any coverage is made, and so does a rectangle that is filled (`clip:product`). A
 rounded rectangle of any size costs a few runs for each corner row and one row for the
 middle. Filling through a clip walks the same two lists; a run of full clip coverage costs
 nothing for each pixel.
@@ -229,7 +244,7 @@ nothing for each pixel.
 ## Compositing
 
 Pixels are premultiplied inside, and blending is done on the encoded values of the context's
-colour space (**ours**, `blend:space`). A drawing call becomes, for each span:
+colour space (`blend:space`). A drawing call becomes, for each span:
 
 ```
  source            solid colour | gradient | image sampler | pattern | layer
@@ -243,10 +258,13 @@ colour space (**ours**, `blend:space`). A drawing call becomes, for each span:
   is unpacked. 16-bit and float contexts, and the PDF modes that are not separable, run in
   32-bit float, premultiplied, a block of at most 256 pixels at a time in a buffer on the
   stack: load, blend, store.
-- **Arithmetic in 8 bits** (**ours**, `blend:over-gray`, `over-rgba`, `over-table`): a
-  product of two bytes is `(a * b + 128 + ((a * b + 128) >> 8)) >> 8`, the rounded quotient
-  by 255, exact for all inputs; source-over is `s' + mul(d, 255 - sa')` with
-  `s' = mul(s, coverage)`; a colour becomes bytes by `round(component * alpha * 255)`.
+- **Arithmetic in 8 bits** is macOS's (`blend:over-gray`, `over-rgba`, `over-table`,
+  `cover-alpha`, `copy-clear`, `fill:alpha`): each byte is one sum `s k + d (255 - a k)`, divided
+  by 255 once, with `k` the coverage. Only the rounding differs: to the nearest where the colour
+  is translucent, down where it is opaque or copied, and in one-byte formats the source's part
+  up and the destination's down. `src/blend/blend.h` has the formulas. Every sum fits 16 bits, so
+  the division is an addition and a shift. A colour becomes bytes by
+  `round(component * alpha * 255)`.
 - **Kernels.** The combinations that programs use all the time have their own loops: solid
   colour over, solid colour copy, mask over, image over and image copy at 1:1, each for 8888
   and for 8-bit single channel. Everything else goes through the general path of three
@@ -274,16 +292,17 @@ numbers of each named space of claim 43 come from S3, S4, S5 and S9, not from a 
   table of 4096 entries indexed by the rounded linear value; each table entry is the
   correctly rounded value of the double formula. Grey to grey is one table of 256. The same
   space on both sides, by identity or by equal numbers, is no conversion at all.
-- **Device spaces** are treated as sRGB and as grey with exponent 2.2 (**ours**,
-  `color:match`). Device CMYK converts by S1 10.3 (`r = 1 - min(1, c + k)`) until phase 6.
+- **Device spaces** are treated as sRGB and as grey with the curve of sRGB, which is also what
+  the space named for gamma 2.2 has (`color:match`, `color:ramp`). Device CMYK converts by S1 10.3 (`r = 1 - min(1, c + k)`) until phase 6.
 - **ICC** (phase 6): a reader for version 2 and 4 profiles (matrix and curves, `lut8`,
   `lut16`, `lutAtoB`, `lutBtoA`), bounded and fuzzed; a writer that makes the profile of a
   named space for `CGColorSpaceCopyICCData`. Rendering intents select the profile's table;
   for matrix profiles all four are the same conversion.
 
-How exact this is against macOS is only known when `color:match`, `ramp` and `draw8` and
-`image:colorspace` have run. The spec then states the largest difference found; the 8-bit
-tables are the part most likely to differ by one.
+Against macOS 26.3 every colour drawn into 8 bits has the same bytes (`color:draw8`, `blend:space`) but one:
+white of half alpha over black in Display P3, where macOS's red is 1 less. Converted
+components, which are floats, differ by less than 1e-6 (`color:match`, `color:ramp`).
+`image:colorspace` waits for image drawing.
 
 ## Images
 
@@ -330,22 +349,27 @@ STATUS.md with the machine they were measured on.
 
 ## Tests
 
-- **Engine suites** (`Tests/host/coregraphics_geometry`, `_path`, `_raster`, `_blend`,
-  `_color`, `_image`): expected values from the documentation's rules and from the standards
+- **Engine suites** (`Tests/host/coregraphics_path`, `_raster`, `_blend`, `_color`): expected values from the documentation's rules and from the standards
   (a transfer function's value from S3's formula, a blend from S1's), never from the code
   under test.
+- **Against macOS** (`Tests/host/coregraphics_measured`): the Mac probes built with our sources,
+  and every line compared with what the Mac printed on the same kind of processor, byte for byte. `differences.txt` names each
+  line that differs, with its bound and the reason; a difference that grows, and one that is gone,
+  fail the suite.
 - **Reference comparison.** `Tests/host/coregraphics_raster` holds a second rasteriser that
   is slow and obviously right: for each pixel it clips the polygon to the pixel's square and
   takes the area, in doubles, and for overlapping edges it counts winding on a 64 by 64 grid.
   Random paths, rectangles at every 1/256 position, circles and stars must agree with it to
-  the last bit where the method is exact and within 1/255 elsewhere. The blend suite does the
+  the last bit where that reference is exact and within 1/255 elsewhere. The blend suite does the
   same against the formulas in doubles.
-- **API suite** (`Tests/host/coregraphics_api`): the public functions against the claims of
-  the spec, one check for each claim, on the host with the stand-in.
+- **Headers** (`Tests/host/coregraphics_headers`): each header alone and all together as C, C++ and
+  Objective-C, layouts, and the declared names against the list of exports.
+- **API suite** (`Tests/host/coregraphics_api`): the program of the boot image against the claims
+  of the spec, wrong calls, threads and a fuzzer, on the host with the stand-in.
 - **Fuzzers** in the suites of every module that reads bytes or takes geometry from outside:
   path building from random calls, the rasteriser with random and extreme coordinates, ICC,
-  and in their phases fonts, PDF and the image files. Each has a seed corpus under
-  `Tests/fixtures/coregraphics`.
+  and in their phases fonts, PDF and the image files. Those that read a file format
+  get a seed corpus under `Tests/fixtures/coregraphics` with their phase.
 - **The built framework** (`Tests/userland/CoreGraphics`): install name, versions, links,
   that every import is satisfied, and that the exports are exactly the list of
   `Docs/spec/CoreGraphics-exports.md` for the phase.
@@ -377,6 +401,126 @@ Each phase is one pull request on `wp/coregraphics`, merged before the next begi
 Phases 2 to 5 follow the order the work was given in. AppKit can draw rectangles, paths and
 strokes from phase 1; it needs images (5) and glyphs (7) before a window looks like one, so
 those two may move forward if the AppKit session asks.
+
+## Phase 2: gradients and shadings
+
+One pull request: the 23 functions that `Docs/spec/CoreGraphics-exports.md` has for phase 2. What
+macOS does is decided by the lines of `coregraphics/gradient` (R319) and by nothing else; each such
+point is one function or one constant.
+
+```
+ CGGradient ─┐   ramp: place -> colour     place: pixel -> t          blend: row of pixels
+ CGShading  ─┴─> in the context's space -> linear, radial, conic ->   x clip x alpha -> memory
+ (CGFunction)    src/paint/ramp.c          src/paint/place.c          src/blend
+```
+
+- **Objects** (`src/api/CGGradient.c`, `CGShading.c`, `CGFunction.c`). None changes after it is made.
+  A gradient keeps its space, its stops in order, and its headroom. A function keeps the callbacks,
+  and calls `releaseInfo` once, when the last reference goes. Which wrong arguments give NULL: R319
+  `stops`, `function`, `wrong`.
+- **Ramp.** From a place between 0 and 1 to a colour of the surface. Made for one drawing call, and
+  complete before the first pixel is painted, because a `CGFunction` is the program's code and may
+  draw into the same context. It is a table as long as the gradient is in pixels (spec, "Gradients
+  and shadings"), mixed in the gradient's space, with the alpha not multiplied in. The object keeps its
+  longest table in a `ramp_store`; no lock is held while a function runs, and a table that
+  another thread replaces lives until its last user is done. The colours converted for the
+  surface have 16 bits a channel and live for one call.
+- **Dithering** (`src/paint/dither.c`, ADR-907). The bytes are made row by row with 16 thresholds.
+- **Place.** For each row the clip's spans are walked, and the place of each pixel's middle is
+  computed through the inverse of the matrix, in doubles. A matrix without an inverse paints
+  nothing.
+  - Linear: a sum that is linear in x; for each pixel it is computed from x and never by adding up,
+    so that a clip or a band does not change a byte.
+  - Radial: the circles of S1 8.7.4.5.4. The place is the larger root of the quadratic whose radius
+    is not negative and that is inside the ends or extended; no such root is no colour.
+  - Conic: the angle around the centre as a part of a turn.
+- **Compositing.** `src/blend` gets a second kind of source, a row of premultiplied pixels, for
+  normal, copy and clear, with coverage and the state's alpha. Phase 4's layers and phase 5's images
+  need the same kernel. Scalar first, which is the definition, then SSE2, AVX2 and NEON with the same
+  bytes (ADR-895).
+- **Front end.** `context_ops` gets one entry, `paint_shading`, that takes the place and
+  what gives a colour for a place.
+  The current path stays as it is. The painted region is the clip; edges inside it are not smoothed.
+- **Untrusted input.** Places, components, points and radii can be anything, also not finite. The
+  memory of a ramp does not depend on them, and the time of a call is bounded by the pixels of the
+  clip and the number of stops. The fuzzer of the API suite gets the new calls.
+
+**Speed.** The Mac takes 2.0 ms for the linear and 2.2 ms for the radial gradient of
+`coregraphics/speed`. Scenes without overlaps take 1.1 to 1.35 times the Mac's time on the machine
+that the benchmark has run on, so the targets there are 2.7 ms and 3.0 ms. That is no claim against
+the Mac.
+
+**Tests.** `Tests/host/coregraphics_paint`: places against a slow reference in `long double`, ramps
+against the formula, every clip box against the whole. `coregraphics_blend`: the new source, SIMD
+against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics_bench` its two
+scenes, and the boot program a small picture with its checksum.
+
+**State.** All of it is written and follows the lines of R319. Places for 1024 by 1024 pixels take
+0.4 ms along a line, 0.9 ms in rings, 4.3 ms between two circles apart and 3.5 ms around a point (Xeon
+at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused operations, so the compiler's
+vectors give the scalar bytes; x86_64 has a second copy of them for AVX2, and of the loops that take
+the colours and dither. The angle is a polynomial of our own,
+because the C library's `atan2` has other last digits on other systems. The Mac's times for the last
+two are not measured. The drawn scenes take 2.1 ms (linear) and 2.6 ms (radial) on that machine, both
+inside the targets.
+
+## Phase 3: patterns
+
+One pull request: the 10 names of phase 3. The rules that wait for the lines of
+`coregraphics/pattern` (R320) are listed in `Docs/spec/CoreGraphics.md`; all that concern places are
+in `src/paint/tiling.c`.
+
+- **Objects** (`src/api/CGPattern.c`). `CGPattern` keeps its bounds, matrix, steps, tiling, whether
+  it is coloured, and the callbacks; `releaseInfo` is called once. A pattern colour space keeps its
+  base space, NULL for coloured patterns. A `CGColor` of such a space holds the pattern and the
+  components of the base colour, and two are equal when both are.
+- **State.** `struct paint` has a pattern, which it retains; the phase is in the state. The matrix of
+  a pattern goes to the context's `pattern_space` and not to the user space of the moment (S1
+  8.7.3.1), so that tiles of two shapes meet. In a cell that is the space of the cell.
+- **Places** (`src/paint/tiling.c`). From the matrix, the bounds, the steps and the tiling: where the
+  first cell lies, how far the others are from it, and which of them can touch a box. Cells along the
+  rows and columns are whole pixels apart.
+- **Pixels** (`src/api/tiles.c`, ADR-908). A bitmap context of our own, the canvas, has the
+  destination's format with an alpha, or coverage alone for a stencil. It is made in one of three ways:
+
+  | Cells | Canvas | Calls of the code |
+  |---|---|---|
+  | along the rows, the same distance apart | one step, which repeats | 1 |
+  | along the rows, distances that differ | the box of the shape; a picture of the cell at each place | 1 |
+  | turned, or much larger than the shape | the box of the shape | 1 for each cell in it |
+
+- **Painting.** The colour of a stencil and the alpha go into the canvas once; then each span takes a
+  row of pixels and gives it to `blend_row`, as a gradient does. Fills, strokes, rectangles and thin
+  strokes get patterns that way, through `paint_shape` in `CGBitmapContext.c`.
+- **The program's code** may draw into the context that is being painted. So the shape is measured
+  first, the context gets other rasters while the code runs, and clip, alpha and blend mode are those
+  of the call. After each cell the canvas's states are made new.
+- **Untrusted input.** Nothing is painted for a step of 0, for numbers that are not finite or beyond
+  10^12 pixels, and for a matrix without an inverse. A canvas never has more
+  pixels than four times the shape's box and 65536. Steps below a pixel become one pixel, or of turned cells every n-th is drawn n
+  times as large, and more than four cells for each pixel are refused. A pattern whose code
+  paints with that pattern stops there, and patterns in cells of patterns stop at the eighth.
+- **Speed.** A million pixels (`coregraphics/speed:pattern` and `pattern-turned`, cells of 16 by 16)
+  take 1.0 ms with cells along the rows and 55 ms with turned ones, where the program's code runs 4000
+  times, on the machine of the phase 2 numbers. macOS's times are not measured yet.
+
+## Clipping to a mask
+
+`CGContextClipToMask` is listed in phase 5, but its clip does not wait for image drawing.
+
+- **Result.** The clip times the mask, as `clip_intersect_raster` does for a shape: a new `struct
+  clip`, coverages multiplied to the nearest 1/255. An image mask gives `1 - sample` and a grey image
+  the sample itself; an image with alpha gives its alpha, all measured on macOS 27 (claim 68).
+- **Structure.** `clip_intersect_rows(clip, box, function, context)` in `src/raster/clip.c` asks
+  `function` for the coverage of a row of the box, one row at a time, and makes the runs. It knows no
+  images. The front end gives it a sampler that goes from the pixel's middle through the inverse of
+  the matrix and the rectangle to the mask. Rows that are equal share their runs, as now.
+- **Memory.** Runs suit shapes; a soft mask changes at every pixel and would need four bytes for
+  each. A row whose runs need more room than its bytes is kept as bytes, and `clip_span` passes them
+  on as a mask span, which the kernels already take.
+- **Samples.** At 1:1 the samples are the coverage. How a mask is scaled is the sampler of phase 5,
+  and its measured rules (R311) hold for both; until they are there `CGContextClipToMask` is not
+  exported, because a wrong picture would be worse than a missing name.
 
 ## What the other sessions can rely on
 

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // quartzcore/rules: the rules behind results that quartzcore/values and
-// quartzcore/animation gave at one point only (R358 to R362). When an overdamped spring
+// quartzcore/animation gave at one point only (R358 to R363). When an overdamped spring
 // rests, which angles are read from a turn, how mirrored matrices are mixed, where a
 // path's piece is halved and a key frame's value held, how short an axis may be, where
 // setFrame: puts a turned layer, and which layers are asked for an action. Opens one small
@@ -427,6 +427,95 @@ static void actions(void)
                qc_describe(alone.animationKeys).UTF8String, ended >= 0, ended * 1000);
 }
 
+// R363.
+
+// Whether another thread can change a layer now, or waits until this one is done.
+static NSString *other_thread(void)
+{
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [NSThread detachNewThreadWithBlock:^{
+      CALayer *layer = [CALayer layer];
+      layer.position = CGPointMake(1, 1);
+      dispatch_semaphore_signal(done);
+    }];
+    long late = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2));
+    return late ? @"waits" : @"goes-on";
+}
+
+@interface ProbeBusyLayer : CALayer
+@property BOOL throws;
+@property int laidOut;
+@end
+
+@implementation ProbeBusyLayer
+
+@dynamic throws, laidOut;
+
+- (void)layoutSublayers
+{
+    self.laidOut++;
+    if (self.throws) {
+        self.throws = NO;
+        [NSException raise:@"Probe" format:@"from layout"];
+    }
+    [asked addObject:[@"layout:" stringByAppendingString:other_thread()]];
+}
+
+- (void)display
+{
+    [asked addObject:[@"display:" stringByAppendingString:other_thread()]];
+}
+
+@end
+
+static void busy(void)
+{
+    asked = [NSMutableArray array];
+    ProbeBusyLayer *layer = [ProbeBusyLayer layer];
+    ProbeBusyLayer *other = [ProbeBusyLayer layer];
+    [root addSublayer:layer];
+    [root addSublayer:other];
+    [CATransaction flush];
+    [asked removeAllObjects];
+    [layer setNeedsLayout];
+    [layer setNeedsDisplay];
+    [CATransaction flush];
+    tell("in-window", "flush", layer);
+    [layer setNeedsLayout];
+    [layer layoutIfNeeded];
+    tell("in-window", "layout-if-needed", layer);
+    // Last, because a Mac may end the program here: then a case has its first line only. The flush
+    // above is the same without an exception.
+    for (int commit = 0; commit < 2; commit++) {
+        const char *caught = "nothing";
+        int before = other.laidOut;
+        layer.throws = YES;
+        probe_note("layout-throws", "case=%s begins", commit ? "commit" : "commit-and-flush");
+        @try {
+            [CATransaction begin];
+            [layer setNeedsLayout];
+            [other setNeedsLayout];
+            [CATransaction commit];
+            if (!commit)
+                [CATransaction flush];
+        }
+        @catch (NSException *e) {
+            caught = e.name.UTF8String;
+        }
+        int at_once = other.laidOut - before;
+        NSString *thread = other_thread();
+        ws_spin(0.1);
+        probe_note("layout-throws",
+                   "case=%s caught=%s another-thread=%s other-laid-out=%d after-a-turn=%d",
+                   commit ? "commit" : "commit-and-flush", caught, thread.UTF8String, at_once,
+                   other.laidOut - before);
+        [asked removeAllObjects];
+        [layer setNeedsLayout];
+        [CATransaction flush];
+        tell("in-window", "flush-after-an-exception", layer);
+    }
+}
+
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
@@ -449,6 +538,7 @@ int main(int argc, char **argv)
         short_axes();
         turned_frames();
         actions();
+        busy();
         [w close];
     }
     return 0;

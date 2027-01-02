@@ -421,7 +421,8 @@ static uint32_t common_read(struct model *model, uint32_t offset)
     case 18:
         return model->queues;
     case 20:
-        return model->status;
+        /* While it is reset it does not read 0 (4.1.4.3.2). */
+        return model->resetting ? model->status | 1 : model->status;
     case 24:
         return none ? 0 : model->queue[q].size;
     case 26:
@@ -497,7 +498,9 @@ static void host_write(void *context, int region, uint32_t offset, uint32_t size
         break;
     case 20:
         if (value == 0) {
-            if (!model->stuck_reset)
+            if (model->slow_reset && !model->resetting)
+                model->resetting = model->slow_reset;
+            else if (!model->stuck_reset && !model->slow_reset)
                 reset(model);
             break;
         }
@@ -552,6 +555,13 @@ static void host_pause(void *context)
     struct model *model = context;
 
     model->now += 1000;
+    /* The device stands still with the rest of the machine; only the clock goes on. */
+    if (++model->pauses == model->stop_at) {
+        model->now += model->stop_time;
+        return;
+    }
+    if (model->resetting && --model->resetting == 0)
+        reset(model);
     if (!model->paused && (model->lazy == 0 || ++model->waits % model->lazy == 0))
         model_work(model, 1);
 }

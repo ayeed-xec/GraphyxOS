@@ -28,7 +28,8 @@ static const char *const programs[] = {
     "foundation-cf",  "foundation",   "en0",
     "en0-denied",     "collections",  "security",
     "system-version", "signposts",    "kernel-version",
-    "quartzcore",     "version-file", "reachability",
+    "quartzcore",     "coregraphics", "version-file",
+    "reachability",
 };
 
 /* One of these words in the boot-args asks for that program instead of all of them: "stress" in

@@ -1,0 +1,315 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The lines in which our CoreGraphics is not as macOS: <probe> <check> <lines> <kind>
+# <pattern>, as compare.c explains. An entry without a comment of its own has the one above it.
+
+# ---- geometry ----
+
+# Strings in the place of numbers end a program on the Mac; ours returns false. Claim 25.
+geometry dictionary 8 other case=*-strings*
+# The sign of a zero, on the Mac's x86_64 only: its arm64 lines have ours.
+geometry@x86_64 rect-get 1 digits:0 case=neg-zero *
+geometry@x86_64 rect-integral 1 digits:0 case=neg-zero *
+geometry@x86_64 rect-standardize 1 digits:0 case=neg-zero *
+# Last digits. Both come from sines and cosines of the C library.
+geometry@x86_64 transform-decompose 7 digits:1e-14 *
+geometry@arm64 transform-decompose 2 digits:1e-14 *
+geometry@x86_64 transform-make 2 digits:1e-15 *1e20*
+
+# ---- color ----
+
+# Spaces of phase 6.
+color color 5 later case=generic-*
+color space-made 23 later *
+color space 23 later *
+color space-flags 23 later *
+# ICC data, phase 6.
+color space-icc 35 later *
+color match 26 later *-ITUR_*
+color match 13 later *-ROMMRGB-*
+color match 13 later *-AdobeRGB1998-*
+color match 14 later *-DeviceCMYK-*
+color match 18 later *DeviceCMYK-*
+color match 14 later *-GenericCMYK-*
+color match 13 later case=GenericRGB-*
+color match 13 later *-GenericXYZ-*
+color match 13 later *-GenericLab-*
+# macOS converts in single precision and ours in double, from the published numbers.
+color@x86_64 match 146 digits:1e-6 *
+color@arm64 match 142 digits:1e-6 *
+color@x86_64 ramp 108 digits:1e-6 *
+color@arm64 ramp 114 digits:1e-6 *
+
+# ---- bitmap ----
+
+# 16-bit and float contexts, and 16 bits a pixel: phase 5.
+bitmap format 84 later *
+bitmap format-count 8 later *
+bitmap pixel-formats 14 later *
+bitmap row 172 later *
+bitmap row-given 4 later case=rgba16-*
+# The text matrix, phase 7.
+bitmap defaults 1 later case=text-matrix *
+# A side of 2^30: ours ends at 2^20, which the rasteriser reaches. Claim 53.
+bitmap size 2 other case=w1-h2to30 *
+
+# ---- blend ----
+
+# One step under Rosetta; the arm64 lines are ours. Claim 71.
+blend@x86_64 copy-clear 8 bytes:1 case=normal-*
+# The Mac's conversion from grey to Display P3 rounds red down here.
+blend space 1 bytes:1 case=display-p3-8-white50-over-black *
+blend space 10 later case=*-float-*
+# Float and 16-bit contexts, phase 5.
+blend deep 149 later *
+# The other 26 blend modes, phase 4.
+blend mode 799 later *
+blend mode-gray 46 later *
+
+# ---- data ----
+
+# Ours copies a mutable CFData when the provider is made. Claim 77.
+data cfdata 1 other case=mutable-earlier-copy-after-byte-change *
+# PDF contexts, phase 8.
+data consumer 6 later case=pdf*
+# Drawing an image, phase 5.
+data@x86_64 direct 55 later case=*-image *
+data@arm64 direct 12 later case=*-image *
+# There macOS ends a program that draws an image of a provider without a byte pointer.
+data@arm64 direct 1 other case=position-only signal=11
+data sequential 5 later case=image *
+data with-data 2 later case=image *
+
+# ---- image ----
+
+# Drawing an image, phase 5.
+image alpha 24 later *
+image colorspace 10 later *
+image copy 2 later *
+image crop 16 later *
+image decode 5 later *
+image draw-exact 22 later *
+image edge 10 later *
+image mask 9 later *
+image rotate 20 later *
+image scale-down 37 later *
+image subpixel 35 later *
+image tiled 24 later *
+
+# ---- clip ----
+
+# One step, as in fills.
+clip product 2 bytes:1 case=slanted-*
+clip path 4 bytes:1 case=circle-r5-*
+clip nest 2 bytes:1 *
+# Last digits.
+clip box 3 digits:1e-14 case=16x16-rotate-*
+# The mask of CGContextClipToMask needs the scaling of images.
+clip mask 32 later case=*-rect-*
+clip mask-alpha 16 later *
+# The arm64 library of macOS 26.6.2 ends the program here (signal 11). Its x86_64 library and both
+# of macOS 27.3.1 answer, and ours answers as they do: the clip stays as it was.
+clip@arm64 empty 5 other case=clip-no-path *
+clip@arm64 empty 5 other case=eo-clip-no-path *
+clip@arm64 empty 5 other case=clip-to-rects-null-count-0 *
+clip@arm64 mask 5 other *
+
+# ---- dashes ----
+
+# A line of 100,000 dashes that folds back on itself row by row: after thousands of additions the
+# place of a change differs in its last digits, and with it which of two pixels gets a byte.
+dashes stroke 1 other case=folded-100000 *
+dashes stroke 1 other case=folded-1000000 *
+# More than 1,000,000 dashes in one subpath: the rest is solid here.
+dashes stroke 1 other case=folded-10000000 *
+# One dash more on the Mac, of no length, at the very end of the line: last digits again.
+dashes copy 1 other case=copy-100000 *
+
+# ---- gradient ----
+
+# The numbers a function is given: the last digits of single precision.
+gradient@x86_64 function 34 digits:2e-7 case=* when=*
+gradient@arm64 function 6 digits:2e-7 case=* when=*
+# The thresholds of dithering are our own (ADR-907): one step in a byte.
+# A start that is exactly on a border between two pixels' parts.
+gradient steps 1 bytes:255 case=rise-in-1/65536 *hex=*
+gradient steps 1 digits:0.02 case=rise-in-1/65536 *
+# Two stops at 0: on the Mac there is nothing before the start, here the first stop's colour.
+gradient stops 2 other case=0-0-1-1-options3 *
+# Pixels exactly at an end, where single precision decides on the Mac.
+gradient ends 115 bytes:255 case=slanted-* *hex=*
+gradient ends 5 digits:0.01 case=slanted-* *
+gradient matrix 11 bytes:255 case=linear-rotated *hex=*
+gradient matrix 1 digits:0.02 case=linear-rotated *
+# The smaller circle touches the larger one from inside: no circle leaves the larger one, and the
+# Mac, in single precision, has some of its pixels painted outside and some inside missing.
+gradient circles 40 bytes:255 case=inside-touching-* *hex=*
+gradient circles 2 digits:0.05 case=inside-touching-* *
+# Without a space the colours are mixed in one that is not sRGB: generic spaces, phase 6.
+gradient colors 8 bytes:7 case=*-no-space *hex=*
+gradient colors 8 digits:0.01 case=*-no-space *
+# Around a point the Mac's colours are up to five steps off and its opaque pixels have alpha 254.
+gradient conic 16 bytes:255 case=centre7.5,8.5-* *hex=*
+gradient conic 128 bytes:5 case=* *hex=*
+gradient conic 9 digits:0.005 case=* pixels=*
+gradient matrix 72 bytes:6 case=conic-* *hex=*
+gradient matrix 3 digits:0.005 case=conic-* *
+# The edge of a round clip, in eight pixels of the first and last row.
+gradient state 36 bytes:6 case=*-clipped* *hex=*
+# One step, and the sums of such bytes.
+gradient alpha 8 bytes:1 *hex=*
+gradient alpha 8 digits:2e-3 *pixels=*
+gradient circles 382 bytes:1 *hex=*
+gradient circles 20 digits:2e-3 *pixels=*
+gradient colors 8 bytes:1 *hex=*
+gradient colors 7 digits:2e-3 *pixels=*
+gradient ends 431 bytes:1 *hex=*
+gradient ends 20 digits:2e-3 *pixels=*
+gradient function 26 bytes:1 *hex=*
+gradient function 10 digits:2e-3 *pixels=*
+gradient matrix 66 bytes:1 *hex=*
+gradient matrix 5 digits:2e-3 *pixels=*
+gradient space 17 bytes:1 *hex=*
+gradient space 17 digits:2e-3 *pixels=*
+gradient state 72 bytes:1 *hex=*
+gradient state 5 digits:2e-3 *pixels=*
+gradient steps 184 bytes:1 *hex=*
+gradient steps 23 digits:2e-3 *pixels=*
+gradient stops 12 bytes:1 *hex=*
+gradient stops 12 digits:2e-3 *pixels=*
+gradient wrong 20 bytes:1 *hex=*
+gradient wrong 1 digits:2e-3 *pixels=*
+
+# ---- fill ----
+
+# One step in 62 bytes: the exact place where macOS cuts curves and rounds sloped edges is not
+# known. ADR-894.
+fill circle 4 bytes:1 *
+fill diagonal 4 bytes:1 case=fractional-*
+fill rule 25 bytes:1 case=star-*
+fill ctm 1 bytes:1 case=unit-rect-centre-6,6-rotate-pi/4 *
+fill aliased 3 bytes:1 case=circle-r3.5-allows-true-should-true *
+
+# ---- stroke ----
+
+# One step, as in fills.
+stroke cap 4 bytes:1 case=diagonal-6,6-to-16,14-w4-*
+stroke closed 1 bytes:1 case=triangle-w3-bevel *
+stroke curve 6 bytes:1 case=quad-w3-*
+stroke dash 4 bytes:1 case=*-phase0-round *
+stroke degenerate 1 bytes:1 case=12x12-zero-line-inside-w3-miter *
+stroke join 32 bytes:1 case=polyline-w4-*
+stroke line 14 bytes:1 case=diagonal-2,2-to-20,14-w*
+stroke replace 1 bytes:1 case=crossing-w6-round-*
+stroke scale 3 bytes:1 case=circle-r3-w2-scale-3,1 *
+stroke segments 14 bytes:1 *
+# The same in sums of about 150 pixels.
+stroke join 15 digits:2e-4 case=*-deg* pixels=*
+# Two bytes inside a corner.
+stroke closed 1 bytes:5 case=triangle-w3-round *
+# Where macOS cuts a curve to stroke it is not known; a loop and a cusp show it. R313 asks.
+stroke curve 42 bytes:4 case=cubic-loop-w3-*
+stroke curve 39 bytes:17 case=cubic-cusp-w3-*
+# A circle of width 1: below, in hairline.
+stroke curve 13 bytes:23 case=stroke-ellipse-r8-centre-12,12-w1 *
+# A slope below a width of 1: 44 pixels and 23 where the Mac has 47 and 25. One step, in hairline.
+stroke replace 1 other case=diagonal-w0.5 *
+
+# ---- gstate ----
+
+gstate ctm 3 digits:1e-14 *
+gstate path 4 digits:1e-14 case=add-arc-4,4-r2-0-to-pi/2-clockwise-1 *
+# One step in the pixels of the default polyline, and the sums of such strokes.
+gstate colors 3 bytes:1 case=default-stroke-polyline-*
+gstate colors 3 digits:4e-4 case=default-miter-*
+gstate save 1 digits:0.02 case=line-dash-by-stroke-sum *
+gstate save 3 digits:5e-4 case=line-*-by-stroke-sum *
+gstate save 1 digits:5e-4 case=miter-limit-by-stroke-sum *
+gstate save 1 digits:6e-3 case=stroke-colour-by-stroke-sum *
+# The circle of width 1 above.
+gstate save 1 digits:0.06 case=flatness-by-circle-stroke-sum *
+# CMYK and the generic spaces, phase 6.
+gstate colors 6 later *
+# Clip masks, phase 5; shadows, phase 4; the text matrix and position, phase 7.
+gstate path 6 later case=after-clip-to-mask *
+gstate save 1 later case=shadow-*
+gstate save 3 later case=text-*
+
+# ---- hairline ----
+
+# Where a curve turns more tightly than half the pen, macOS cuts the outline by a rule that is not
+# known. Ours has more pieces there, and the pixels differ inside the bend.
+hairline cusp 952 other * i=*
+hairline cusp 19 other * elements=*
+hairline cusp 19 digits:0.04 * pixels=*
+hairline cusp 252 other *
+# A dash of 1/100 pixel that macOS leaves out.
+hairline dash 1 other case=0.01-0.01-butt-w1 row=4 *
+# A line of 45 degrees to the last digit: macOS takes it as flat and ours as steep.
+hairline parts 1 digits:0.07 case=bend20-70-from2.37,3.21-in1 pixels=*
+hairline parts 5 bytes:121 case=bend20-70-from2.37,3.21-in1 *
+# In some first pieces of a line macOS multiplies a pixel by the covered part of its column twice.
+# We hold that for a fault and do not follow it.
+hairline join 1 digits:0.02 case=at10.343,9.657-in50-out40 pixels=*
+hairline join 6 bytes:40 case=at10.343,9.657-in50-out40 *
+hairline join 1 digits:0.009 case=at10.343,9.657-in44-out46 pixels=*
+hairline join 9 bytes:31 case=at10.343,9.657-in44-out46 *
+hairline join 1 digits:0.005 case=at9.9,10.2-in44-out46 pixels=*
+hairline join 9 bytes:19 case=at9.9,10.2-in44-out46 *
+hairline turn 41 digits:0.1 case=flat4[04]-steep* pixels=*
+hairline turn 131 bytes:44 case=flat4[04]-steep* *
+# A line that crosses its own start after a sharp turn. The rule is not known.
+hairline meet 3 digits:0.02 case=cross-one-subpath-* pixels=*
+hairline meet 39 bytes:86 case=cross-one-subpath-* *
+# The pen of 1.01 is filled as an outline. One pixel of it that ours reaches into by less.
+hairline aliased 1 digits:0.06 *-w1.01 pixels=*
+hairline aliased 1 bytes:255 *-w1.01 *
+# Lines shorter than 3/4 pixel: the extra weight is a fit to the measured ones, not macOS's rule.
+# Curves are such lines.
+hairline ends 6 digits:0.007 * pixels=*
+hairline ends 21 bytes:11 *
+hairline dash 6 digits:0.05 * pixels=*
+hairline dash 49 bytes:20 *
+hairline parts 12 digits:0.009 * pixels=*
+hairline parts 50 bytes:13 *
+hairline arc 10 digits:0.06 * pixels=*
+hairline arc 34 bytes:41 *
+hairline curve 12 digits:0.02 * pixels=*
+hairline curve 110 bytes:41 *
+# A pen of 1.01 is filled as an outline: macOS has 24 more pixels of one step beside it. Sums.
+hairline matrix 5 digits:0.3 * pixels=*
+# One step or two: the jitter in macOS's pieces is not explained.
+hairline width 10 digits:0.004 * pixels=*
+hairline width 39 bytes:1 *
+hairline slope 10 digits:0.008 * pixels=*
+hairline slope 86 bytes:2 *
+hairline offset 114 bytes:1 *
+hairline join 18 digits:0.009 * pixels=*
+hairline join 154 bytes:3 *
+hairline meet 55 digits:0.01 * pixels=*
+hairline meet 285 bytes:3 *
+hairline matrix 58 bytes:1 *
+hairline turn 56 digits:0.003 * pixels=*
+hairline turn 211 bytes:2 *
+
+# ---- path ----
+
+# Last digits.
+path@x86_64 build 4 digits:1e-14 case=*rounded-half *
+path@arm64 build 7 digits:1e-14 case=*rounded-*
+path@x86_64 arc 8 digits:1e-14 case=[!n]*
+path@arm64 arc 6 digits:1e-14 case=[!n]*
+path current 1 digits:1e-14 *
+path dash 3 digits:1e-14 case=* i=* type=*
+path dash 1 digits:1e-14 case=quad-4-2 count=*
+path stroke 9 digits:1e-14 *
+# The box of an arc whose radius is not a number: NaN on the Mac, none here.
+path arc 1 other case=nan-radius *
+# The last dash of a curve ends up to 0.19 from the Mac's.
+path dash 1 other case=cubic-1-1 count=*
+# A threshold of 0 gives 2^17 lines on the Mac and at most 1024 here. Claim 41.
+path flatten 19 other case=*/0 *
+# Last digits again.
+path@x86_64 flatten 9 digits:1e-13 *
+path@arm64 flatten 8 digits:1e-13 *

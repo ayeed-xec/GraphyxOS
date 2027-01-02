@@ -32,14 +32,14 @@ $cc -std=c11 -O1 -g -Wall -Wextra -Werror -nostdinc -isystem "$resource/include"
     -I"$root/Manifests/libSystem/include" \
     -I"$root/Manifests/CoreFoundation/include" \
     -I"$root/Docs/design/archive/c-prototype/Foundation-include" \
-    -I"$root/Frameworks/CoreGraphics/include" \
+    -I"$root/Docs/design/archive/c-prototype/CoreGraphics-include" \
     -c "$root/Manifests/CoreFoundation/src/CFString.c" -o "$run/CFString.o"
 
 $cc -std=c11 -O1 -g -Wall -Wextra -Werror -nostdinc -isystem "$resource/include" \
     -I"$root/Manifests/libSystem/include" \
     -I"$root/Manifests/CoreFoundation/include" \
     -I"$root/Docs/design/archive/c-prototype/Foundation-include" \
-    -I"$root/Frameworks/CoreGraphics/include" \
+    -I"$root/Docs/design/archive/c-prototype/CoreGraphics-include" \
     -c "$root/Docs/design/archive/c-prototype/Foundation-src/NSString.c" -o "$run/NSString.o"
 
 # Objective-C, no headers, no message sends: no objc_msgSend needed. The macOS

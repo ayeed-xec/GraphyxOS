@@ -89,12 +89,24 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/src/server/**"
       - "Frameworks/AppKit/tools/**"
       - "Tests/host/appkit_*/**"
       - "Frameworks/QuartzCore/src/**"
       - "Tests/host/quartzcore_*/**"
       - "Tests/probes/keymgr/**"
+      # The Mac probes are compiled here (ADR-875). Tools/ci/changed-jobs.sh, in
+      # the plan job, keeps a change to probes alone from running the suites.
+      - "Tests/probes/**"
+      - "Tools/ci/changed-jobs.sh"
       - ".github/workflows/corecrypto.yml"
   pull_request:
     paths:
@@ -163,12 +175,24 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/src/server/**"
       - "Frameworks/AppKit/tools/**"
       - "Tests/host/appkit_*/**"
       - "Frameworks/QuartzCore/src/**"
       - "Tests/host/quartzcore_*/**"
       - "Tests/probes/keymgr/**"
+      # The Mac probes are compiled here (ADR-875). Tools/ci/changed-jobs.sh, in
+      # the plan job, keeps a change to probes alone from running the suites.
+      - "Tests/probes/**"
+      - "Tools/ci/changed-jobs.sh"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:
 
@@ -188,8 +212,12 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       run: ${{ steps.plan.outputs.run }}
+      suites: ${{ steps.changed.outputs.suites }}
+      probes: ${{ steps.changed.outputs.probes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Tools/ci/run-plan.sh
         id: plan
@@ -202,10 +230,18 @@ jobs:
           PLAN_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: bash Tools/ci/run-plan.sh
 
+      # Which of the host suites and the Mac probes the changed files call for.
+      - name: Tools/ci/changed-jobs.sh
+        id: changed
+        env:
+          CHANGED_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          CHANGED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash Tools/ci/changed-jobs.sh
+
   host:
     name: ${{ matrix.name }}
     needs: plan
-    if: ${{ needs.plan.outputs.run == 'true' }}
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.suites == 'true' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     strategy:
@@ -227,9 +263,9 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            # The suites of the window server and QuartzCore build with gcc-14
-            # beside clang by themselves, in the clang jobs. The kernel is built with
-            # clang alone, and so is CoreFoundation, which has Blocks, under
+            # The suites of the window server, CoreGraphics and QuartzCore build with
+            # gcc-14 beside clang by themselves, in the clang jobs. The kernel is built
+            # with clang alone, and so is CoreFoundation, which has Blocks, under
             # Security's certificates.
             skip: >-
               Security
@@ -240,6 +276,10 @@ jobs:
               skylight_pacer skylight_region skylight_router skylight_scene
               skylight_server skylight_shadow skylight_swap skylight_transport
               skylight_wire
+              corefoundation_standin coregraphics_api coregraphics_bench
+              coregraphics_blend coregraphics_color coregraphics_headers
+              coregraphics_measured coregraphics_paint coregraphics_path
+              coregraphics_raster coregraphics_thin
               quartzcore_animation quartzcore_measured quartzcore_model
               quartzcore_timing quartzcore_transform
             bench: "0"
@@ -313,6 +353,9 @@ jobs:
         env:
           SUITE_SKIP: ${{ matrix.skip }}
           SUITE_ONLY: ${{ matrix.only }}
+          # The suites that only build and compute run three at a time on
+          # Linux (ADR-878); the macOS lane's bash runs one at a time.
+          SUITE_JOBS: ${{ runner.os == 'Linux' && '3' || '1' }}
           LIBCC_REQUIRE_TOOLCHAIN: ${{ matrix.require_tools }}
           CC_RISCV64: riscv64-linux-gnu-gcc-14
           BLOCKS_CC: ${{ matrix.blocks_cc }}
@@ -491,7 +534,7 @@ jobs:
   freestanding-gcc:
     name: linux-x86_64-gcc-freestanding
     needs: plan
-    if: ${{ needs.plan.outputs.run == 'true' }}
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.suites == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -512,3 +555,21 @@ jobs:
         env:
           CC: gcc-14
         run: bash Tools/ci/check-corecrypto-contract.sh
+
+  # The probes of Tests/probes are written on Linux and observe macOS. Here they
+  # are compiled, not run, with the lines Tests/probes/run.sh builds them with
+  # for a person's Mac, for arm64 and x86_64, so a compile error shows in minutes
+  # and not on that Mac. The step says which SDK the runner has; a probe that
+  # names a newer one (`probe-sdk:`) is listed as skipped in the job summary,
+  # never failed and never passed (ADR-875).
+  probes-macos:
+    name: macOS compiles the probes
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.probes == 'true' }}
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Compile every probe for arm64 and x86_64
+        run: bash Tests/probes/run.sh --compile-only --out "$PWD/.scratch/probes-compile/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"

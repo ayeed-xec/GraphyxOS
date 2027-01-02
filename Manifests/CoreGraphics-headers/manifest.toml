@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreGraphics.framework's headers, installed into its Headers directory as Apple's SDK does, and
+# the private ones that other frameworks of GRAPHYX use. Headers only (ADR-96).
+name    = "CoreGraphics-headers"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root  = "Frameworks/CoreGraphics"
+install_list = "Manifests/CoreGraphics-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "TargetConditionals", "AvailabilityVersions"]

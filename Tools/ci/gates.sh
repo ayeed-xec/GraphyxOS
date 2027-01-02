@@ -138,12 +138,19 @@ for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*
 done
 shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
+step "say whether this clang has the libFuzzer runtime"
+Tools/ci/fuzzer-runtime.sh
+
 step "the parts of this script and the boot groups are all run by CI (ADR-871)"
 Tools/ci/check-ci-parts.sh
 bash Tests/gates/check-ci-parts-test.sh
 bash Tests/gates/run-plan-test.sh
+bash Tests/gates/changed-jobs-test.sh
+bash Tests/gates/probes-compile-test.sh
 bash Tests/gates/test-shards-test.sh
 bash Tests/gates/boot-group-test.sh
+Tools/ci/check-doc-readers.sh
+bash Tests/gates/run-mode-test.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -633,14 +640,15 @@ build_userland() {
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
 # ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one with the
-# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh) and one that runs
-# a program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790). Sets
-# test_cdhashes, and adds to user_cdhash_args the --user-cdhash options for what an image
-# trusts without making it part of the system.
+# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh), one that types into
+# a window of it (Tests/boot/smoke-windowserver-input.sh, ADR-664) and one that runs a program
+# under several signatures (Tests/boot/smoke-codesign.sh, ADR-790). Sets test_cdhashes, and adds
+# to user_cdhash_args the --user-cdhash options for what an image trusts without making it part
+# of the system.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input nvram codesign; do
+    for name in display iosurface windowserver windowserver-service windowserver-input input nvram codesign; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

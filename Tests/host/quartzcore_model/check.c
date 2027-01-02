@@ -4,6 +4,7 @@
 // The layer tree, its geometry and its transactions, with a host that counts memory and
 // references and writes down every call, so that a leak or a call too many is a failure.
 
+#include <setjmp.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,6 +16,7 @@ struct object {
     int count;
     char name;
     bool is_layer;
+    bool leaving; // its last owner has let it go
     struct ca_layer layer;
     struct ca_animation animation;
     void (*on_layout)(struct object *self);
@@ -91,6 +93,27 @@ static void drop(void *context, const void *object)
     objects--;
 }
 
+// What is kept goes at the end of each part.
+static struct object *pool[1 << 16];
+static size_t pool_count;
+
+static bool host_keep(void *context, const void *owner)
+{
+    if (((const struct object *)owner)->leaving)
+        return false;
+    if (pool_count == sizeof(pool) / sizeof(pool[0]))
+        abort();
+    keep(context, owner);
+    pool[pool_count++] = (struct object *)(uintptr_t)owner;
+    return true;
+}
+
+static void empty_pool(void)
+{
+    while (pool_count > 0)
+        drop(NULL, pool[--pool_count]);
+}
+
 static void host_arm(void *context, struct ca_thread *thread)
 {
     (void)context;
@@ -146,6 +169,7 @@ static const struct ca_host host = {
     .resize = host_resize,
     .retain = keep,
     .release = drop,
+    .keep = host_keep,
     .arm = host_arm,
     .layout = host_layout,
     .display = host_display,
@@ -189,6 +213,7 @@ static void let_go(struct object *o)
 // Nothing is left, and the next part starts anew.
 static void clean(void)
 {
+    empty_pool();
     ca_thread_destroy(&main_thread);
     CHECK(memory == 0);
     CHECK(objects == 0);
@@ -987,6 +1012,78 @@ static void shown_trees(void)
     clean();
 }
 
+static jmp_buf out;
+static struct object *cut;
+
+static void leave_for_good(struct object *self)
+{
+    self->on_layout = NULL;
+    ca_begin(&main_thread);
+    longjmp(out, 1);
+}
+
+static void cut_off(struct object *self)
+{
+    (void)self;
+    ca_layer_remove(&cut->layer);
+}
+
+// Layers that go away, and calls that do not come back, while others are laid out.
+static void interrupted(void)
+{
+    struct object *a = make_layer('a'), *b = make_layer('b'), *c = make_layer('c');
+    ca_layer_insert(&a->layer, &b->layer, 0);
+    ca_layer_insert(&b->layer, &c->layer, 0);
+    a->leaving = true;
+    ca_set_needs_layout(&main_thread, &a->layer);
+    ca_set_needs_display(&main_thread, &a->layer);
+    ca_set_needs_layout(&main_thread, &c->layer);
+    ca_layout_if_needed(&c->layer);
+    CHECK(noted("A-Lc"));
+    ca_set_needs_layout(&main_thread, &a->layer);
+    ca_set_needs_layout(&main_thread, &c->layer);
+    ca_flush(&main_thread, 0);
+    CHECK(noted("LcSaSc"));
+    a->leaving = false;
+
+    // Out of a commit, a flush, and a layout that was asked for.
+    for (int way = 0; way < 3; way++) {
+        c->on_layout = leave_for_good;
+        if (way == 0)
+            ca_begin(&main_thread);
+        ca_set_needs_layout(&main_thread, &c->layer);
+        change(b, way == 0 ? 0.5 : 1.0 / (way + 2));
+        if (setjmp(out) == 0) {
+            if (way == 0)
+                ca_commit(&main_thread, 0);
+            else if (way == 1)
+                ca_flush(&main_thread, 0);
+            else
+                ca_layout_if_needed(&c->layer);
+            CHECK(false);
+        }
+        ca_abandon(&main_thread);
+        if (way == 2)
+            ca_commit(&main_thread, 0);
+        CHECK(!main_thread.committing && main_thread.implicit && main_thread.depth == 1);
+        CHECK(noted(way == 0 ? "LcA-" : "A-Lc"));
+        ca_flush(&main_thread, 0);
+        CHECK(noted("ScSb") && main_thread.depth == 0);
+    }
+
+    // The whole path to the layer goes while it is laid out.
+    cut = b;
+    c->on_layout = cut_off;
+    let_go(b);
+    ca_set_needs_layout(&main_thread, &c->layer);
+    let_go(c);
+    ca_layout_if_needed(&a->layer);
+    CHECK(noted("A-Lc"));
+    CHECK(a->layer.child_count == 0);
+    let_go(a);
+    clean();
+}
+
 int main(void)
 {
     main_thread.host = &host;
@@ -999,6 +1096,7 @@ int main(void)
     copies();
     animations();
     no_memory();
+    interrupted();
     random_commits();
     random_trees();
     return finish("quartzcore_model");

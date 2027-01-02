@@ -9,14 +9,31 @@ break. It is updated in the same commit as the work.
 ## Finished
 
 - **Phase 0, design**: `audio.md`, ADR-1230 to ADR-1253.
+- **Phase 1, step 1**: formats and the conversion of samples, with SSE2, AVX2 and NEON forms;
+  `Tests/host/audiocore_convert`, `audiocore_bench`. 24-bit samples stay scalar with SSE2 alone, for
+  want of a byte shuffle. Putting channels beside each other and apart is left to the compiler's own
+  vectors: loops written by hand were not faster.
+- **Phase 1, step 2**: mixing, volume, tails and dither; `Tests/host/audiocore_mix`. No loops by hand:
+  the compiler's vectors add 7,000 million samples a second.
+- **Phase 1, step 3**: channel layouts and matrices; `Tests/host/audiocore_layout`. Tags 100 to 146 have
+  the numbers of Apple's published Core Audio Format Specification. Later ones have published names and
+  orders but no published numbers, so they are refused until R540 has printed them.
+- **Phase 1, step 4**: rates; `Tests/host/audiocore_rate`, and more rows in `audiocore_bench`. Worst
+  values of seven pairs of rates, and the speed of 44.1 to 48 kHz stereo with AVX2 on a shared x86_64
+  machine, in times as fast as the sound:
+
+  | Quality | Ripple | Distortion and noise | Leak from above | Speed |
+  |---|---|---|---|---|
+  | low | 0.0007 dB | -93 dB | -85 dB | 2,170 |
+  | medium | 0.0001 dB | -115 dB | -104 dB | 1,100 |
+  | high | 0.00001 dB | -137 dB | -125 dB | 960 |
+  | max | 0.000001 dB | -144 dB | -144 dB | 330 |
+
+  Rates without a small ratio run at about a third of that: 360 at medium.
 
 ## Next
 
-- **Phase 1, sound core**: `Libraries/libaudiocore` in steps, each a pull request:
-  1. formats, conversion of samples, and their vector code;
-  2. mixing, volume and dither;
-  3. channel layouts and matrices;
-  4. rates, with the measurements of quality and speed.
+- **Phase 2**: files.
 
 ## Rules to remember
 
@@ -29,8 +46,12 @@ break. It is updated in the same commit as the work.
 
 ## Not verified
 
-- Every claim of `audio.md` about run time, delay and cost: nothing is built.
+- Every claim of `audio.md` about run time, delay and cost of the service and the driver: neither is built.
+- How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
+- The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
+  document that was found (R540).
 - Every claim about macOS marked `pending-probe`. No probe of R540 to R555 is written or has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.
 - Real sound hardware: none is available to this work.
+- libaudiocore on arm64 ran under qemu only, not on a processor.

@@ -1356,18 +1356,44 @@ QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-window
 ADR-656, ADR-657). The service is a job of launchd, which brings the windows back after a kill
 (WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
-the server draws from surfaces too.
+the server draws from surfaces too. Keyboards and mice of IOHIDFamily reach the key window (WS-23,
+`Tests/boot/smoke-windowserver-input.sh`, ADR-663 to ADR-665), tablets too, with the default repeat;
+the user's settings for repeat and speed are not read yet, and the pointer has no acceleration.
+The displays are Apple's IOGraphicsFamily with two drivers of ours, for the firmware's framebuffer
+and for virtio-gpu (ADR-610 to ADR-616, `Tests/boot/smoke-display.sh`). Not yet: more than one
+display of a device, a virtio-gpu behind an IOMMU (ADR-614; it waits for a kernel of ours that
+turns one on), and a driver for the graphics chip of a real PC.
+
+**Known gap: a machine that stood still** — the limits of `IONVMeFamily` (30 seconds for a request)
+and `IO82574L` (1 second for a transmit) are taken from the clock, which goes on while a virtual
+machine stands still. After a longer stop the driver may reset a device that had no time to
+answer. The NVMe driver then sends its requests again and fails one only at the fourth try; the
+network driver drops the packets that were on their way, which the protocols above it send again.
+`VirtIOGPU` counts only the time in which it could look (ADR-614).
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
 QuartzCore (Core Animation) has its model: layers, transactions and animation values in C, proved
 by five host suites and compared with a Mac (R350 to R357), and the classes over it, which run in
 GRAPHYX (`quartzcore` in `Tests/boot/smoke-userland.sh`). It draws nothing: the commit, the render
 tree and pixels are its next phases (`Docs/spec/QuartzCore.md`, ADR-960 to ADR-967).
-CoreGraphics is designed and not
-written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
-phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
-have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
-`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890).
+CoreGraphics has phases 1 to 3 of 12 (`Docs/spec/CoreGraphics.md`, `Docs/design/COREGRAPHICS.md`,
+ADR-890 to ADR-908): the public headers of phases 1 to 9, geometry, colours, paths, data providers,
+images in memory, bitmap contexts with fills, strokes, clips and the state stack, gradients,
+shadings and patterns, 309 exported names of 863. Host suites: `Tests/host/coregraphics_*`, with a
+stand-in for the Core Foundation runtime (`Tests/host/corefoundation`). `coregraphics_measured`
+compares the lines that macOS printed for 14 probes, arm64 and x86_64 each with its own: what is not
+the same is listed, with a bound each, or waits for a later phase. Patterns (R320) are not measured
+yet, and R314 to R317 ask what the other probes left open. Speeds (`Tests/host/coregraphics_bench`,
+1024 by 1024 BGRA, Xeon at 2.30 GHz, a shared virtual machine): an opaque full rectangle 0.13 ms, a
+half transparent one 0.21 ms, 2000 circles of radius 4 in 4.4 ms, 2000 lines of width 1 in 3.6 ms
+and of width 5 in 25 ms, a linear gradient 2.1 ms, a radial one 2.6 ms, a pattern 0.9 ms and a
+turned one 55 ms. macOS's times are of an M3 Pro (R318), another processor, so the two are not
+compared.
+Known limit: 1000 nearly level lines in one shape over a million pixels take 5.3 s. Every pixel is
+passed by more than 32 lines and is sampled, and no row has the 2048 edges that make it crowded, so
+each line is looked at again in each pixel that it passes. Sampling a whole row at a time, with each
+line followed along the row once for each of the 16 heights, would end that; it is not
+written.
 CoreText is designed and not coded
 (`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
 the font registry and the fonts we ship are set out there with their phases; its ten Mac probes

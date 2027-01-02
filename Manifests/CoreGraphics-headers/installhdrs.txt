@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# <CoreGraphics/CGPath.h> and <CoreGraphics/private/CGRasterPrivate.h> resolve through the
+# framework directory, and through include/ for the framework's own sources.
+#
+# flags  owner  to  from
+* - System/Library/Frameworks/CoreGraphics.framework/Headers include/CoreGraphics/*.h
+* - System/Library/Frameworks/CoreGraphics.framework/PrivateHeaders/private include/CoreGraphics/private/*.h

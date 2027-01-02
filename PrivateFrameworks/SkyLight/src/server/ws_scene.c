@@ -520,7 +520,8 @@ static void ring_return(const struct ring *ring, struct ws_scene *scene, size_t 
     struct scene_client *owner = scene->windows[at].owner;
     const ws_window_id id = scene->windows[at].window.id;
     const size_t top = find_index(scene, owner->top);
-    const bool follows = top != SIZE_MAX && scene->windows[top].window.on_screen;
+    const bool follows = top != SIZE_MAX && scene->windows[top].owner == owner &&
+                         scene->windows[top].window.on_screen;
     owner->top = id;
     if (ring->links[at].id == 0) { // it has no place
         ring_insert_above(ring, at, id, ring->links[ring->end].below);
