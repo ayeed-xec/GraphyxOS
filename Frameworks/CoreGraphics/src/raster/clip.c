@@ -401,7 +401,7 @@ struct clip *clip_intersect_rects(const struct clip *clip, const struct box *box
         return NULL;
     bool sent = raster_begin(raster, clip->box, antialias);
     const struct path_sink sink = raster_sink(raster);
-    const double far = 2.0 * RASTER_MAX_SIZE; // beyond every clip, in place of infinity
+    const double far = 2 * (double)RASTER_MAX_SIZE; // beyond every clip, in place of infinity
     for (size_t i = 0; i < count && sent; i++) {
         const struct box b = boxes[i];
         if (isnan(b.x0) || isnan(b.y0) || isnan(b.x1) || isnan(b.y1))

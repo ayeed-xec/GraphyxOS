@@ -179,7 +179,7 @@ static void sweep_resolved(const struct canvas *c, struct pixel_box box, enum fi
             return;
     memcpy(kept, raster->edges, raster->edge_count * sizeof *kept);
     for (size_t i = 0; i < raster->edge_count; i++)
-        raster->edges[i].x_chain = raster->edges[i].y_chain = (int32_t)i + 1;
+        raster->edges[i].x_chain = raster->edges[i].y_chain = (uint32_t)i + 1;
     const bool convex = raster->convex;
     raster->convex = false;
     canvas_init(&resolved, box);
@@ -633,7 +633,7 @@ static void test_rects(void)
     // Ends at every position around the boundary between two bands.
     for (int i = -300; i <= 300; i++) {
         const struct pixel_box tall = {0, 0, 20, 40};
-        const double y = RASTER_BAND_ROWS + i / 256.0;
+        const double y = (double)RASTER_BAND_ROWS + i / 256.0;
         CHECK(rect_is_same(tall, true, (struct box){2.25, 0.5, 7.5, y}) &&
               rect_is_same(tall, true, (struct box){2.25, y, 7.5, 2 * RASTER_BAND_ROWS + 0.5}));
     }
@@ -1409,7 +1409,7 @@ static void test_hostile_time(void)
         for (size_t i = 0; i < raster->edge_count; i++)
             raster->edges[i].x_chain = raster->edges[i].y_chain = 1;
         const double plain = sweep_seconds();
-        CHECK(hostile < MOST * plain);
+        CHECK(hostile < (double)MOST * plain);
         if (getenv("RASTER_TIMES") != NULL)
             printf("hostile shape %d: %.1f ms, added up only %.1f ms\n", which, hostile * 1e3,
                    plain * 1e3);

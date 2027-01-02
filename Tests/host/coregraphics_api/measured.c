@@ -422,9 +422,11 @@ static void contexts(void)
         uint8_t bytes[4];
     } formats[] = {
         {kCGImageAlphaNoneSkipLast, {0x80, 0x40, 0x20, 0x80}},
-        {kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Little, {0x80, 0x20, 0x40, 0x80}},
+        {(uint32_t)kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Little,
+         {0x80, 0x20, 0x40, 0x80}},
         {kCGImageAlphaNoneSkipFirst, {0x80, 0x80, 0x40, 0x20}},
-        {kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, {0x20, 0x40, 0x80, 0x80}},
+        {(uint32_t)kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little,
+         {0x20, 0x40, 0x80, 0x80}},
     };
     CGContextRef c;
     CGImageRef image;

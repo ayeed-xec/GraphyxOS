@@ -124,7 +124,7 @@ int main(void)
     }
     ns = median(times);
     printf("bench path: build 100000 lines     %8.1f us  %6.2f ns a line  (sum %g)\n", ns / 1000,
-           ns / LINES, flat.sum + t.sum);
+           ns / (double)LINES, flat.sum + t.sum);
     path_destroy(&curves);
     path_destroy(&lines);
     return 0;
