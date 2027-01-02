@@ -241,9 +241,12 @@ static const uint8_t *x86_64_tree(struct xnu_boot_args *ba, const uint8_t *tree)
     // loader must have placed it inside [kaddr, kaddr + ksize).
     const uint8_t *ramdisk = map != 0 ? dt_prop(map, "RAMDisk", &len) : 0;
     if (ramdisk != 0) {
-        uint64_t rd_addr = dt_word(ramdisk);
-        uint64_t rd_len = dt_word(ramdisk + 4);
-        if (len != 8 || rd_len == 0 || (rd_addr & 0xfff) != 0 || rd_addr < ba->kaddr ||
+        // Two 64-bit words, base and size, as xnu reads them
+        // (iokit/bsddev/IOKitBSDInit.cpp).
+        uint64_t rd_addr = len == 16 ? dt_word(ramdisk) | (uint64_t)dt_word(ramdisk + 4) << 32 : 0;
+        uint64_t rd_len =
+            len == 16 ? dt_word(ramdisk + 8) | (uint64_t)dt_word(ramdisk + 12) << 32 : 0;
+        if (len != 16 || rd_len == 0 || (rd_addr & 0xfff) != 0 || rd_addr < ba->kaddr ||
             rd_addr + rd_len > (uint64_t)ba->kaddr + ba->ksize)
             kernel_panic("dt-memory-map-ramdisk-bad", ba);
         serial_puts("TESTKERNEL ramdisk-ok addr=");
@@ -460,6 +463,104 @@ static uint64_t kc_find(const uint8_t *p, uint64_t len, uint64_t from, const cha
     return ~(uint64_t)0;
 }
 
+// The collection's chained fixups, walked as xnu walks them
+// (osfmk/mach/dyld_kernel_fixups.h, kernel_collection_slide): a place that
+// holds an address of the collection holds, in the file, an offset of 30 bits
+// from the collection's lowest top-level segment and the distance to the next
+// place on its page. A kext's pointers are no addresses before this walk.
+// Returns the number of places, or -1 for chains xnu would not walk.
+static int64_t kc_walk_chains(uint64_t hdr)
+{
+    const uint8_t *h = (const uint8_t *)(uintptr_t)hdr;
+    uint32_t ncmds = kc_le32(h, 16);
+    uint32_t sizeofcmds = kc_le32(h, 20);
+    uint64_t text = 0, linkedit = 0, linkedit_off = 0, lowest = ~(uint64_t)0;
+    uint64_t data_off = 0, data_size = 0;
+    uint64_t cmd = hdr + 32;
+    uint64_t end = cmd + sizeofcmds;
+    for (uint32_t i = 0; i < ncmds && cmd + 8 <= end; i++) {
+        const uint8_t *c = (const uint8_t *)(uintptr_t)cmd;
+        uint32_t type = kc_le32(c, 0);
+        uint32_t size = kc_le32(c, 4);
+        if (size < 8 || cmd + size > end)
+            return -1;
+        if (type == 0x19u && size >= 72) {
+            uint64_t vmaddr = kc_le64(c, 24);
+            if (vmaddr < lowest)
+                lowest = vmaddr;
+            if (kc_starts(c, size, 8, "__TEXT") && c[8 + 6] == 0)
+                text = vmaddr;
+            if (kc_starts(c, size, 8, "__LINKEDIT")) {
+                linkedit = vmaddr;
+                linkedit_off = kc_le64(c, 40);
+            }
+        }
+        if (type == 0x80000034u && size >= 16) {
+            data_off = kc_le32(c, 8);
+            data_size = kc_le32(c, 12);
+        }
+        cmd += size;
+    }
+    if (data_size == 0)
+        return 0;
+    if (text == 0 || linkedit == 0 || data_off < linkedit_off || data_size < 36)
+        return -1;
+    // The header is read at its physical address; the addresses in it are
+    // high-half ones, which start-macho.S maps as well.
+    uint64_t slide = KERNEL_VBASE + hdr - text;
+    const uint8_t *fixups =
+        (const uint8_t *)(uintptr_t)(linkedit + slide + (data_off - linkedit_off));
+    uint32_t starts_offset = kc_le32(fixups, 4);
+    if (starts_offset + 4 > data_size)
+        return -1;
+    const uint8_t *starts = fixups + starts_offset;
+    uint32_t seg_count = kc_le32(starts, 0);
+    if (seg_count > 64 || starts_offset + 4 + 4 * (uint64_t)seg_count > data_size)
+        return -1;
+    int64_t places = 0;
+    for (uint32_t seg = 0; seg < seg_count; seg++) {
+        uint32_t info_offset = kc_le32(starts, 4 + 4 * (uint64_t)seg);
+        if (info_offset == 0)
+            continue;
+        if (starts_offset + (uint64_t)info_offset + 22 > data_size)
+            return -1;
+        const uint8_t *info = starts + info_offset;
+        uint32_t page_size = (uint32_t)info[4] | ((uint32_t)info[5] << 8);
+        uint32_t format = (uint32_t)info[6] | ((uint32_t)info[7] << 8);
+        uint64_t segment_offset = kc_le64(info, 8);
+        uint32_t page_count = (uint32_t)info[20] | ((uint32_t)info[21] << 8);
+        // DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE
+        if (format != 11 || page_size == 0)
+            return -1;
+        if (starts_offset + (uint64_t)info_offset + 22 + 2 * (uint64_t)page_count > data_size)
+            return -1;
+        for (uint32_t page = 0; page < page_count; page++) {
+            uint32_t start = (uint32_t)info[22 + 2 * page] | ((uint32_t)info[23 + 2 * page] << 8);
+            if (start == 0xffffu)
+                continue;
+            if (start >= page_size)
+                return -1;
+            uint8_t *place = (uint8_t *)(uintptr_t)(KERNEL_VBASE + hdr + segment_offset +
+                                                    (uint64_t)page * page_size + start);
+            for (;;) {
+                uint64_t raw = kc_le64(place, 0);
+                // cacheLevel 0, no authentication.
+                if ((raw >> 63) != 0 || ((raw >> 30) & 0x3) != 0)
+                    return -1;
+                uint64_t value = lowest + slide + (raw & 0x3fffffffu);
+                for (int b = 0; b < 8; b++)
+                    place[b] = (uint8_t)(value >> (8 * b));
+                places++;
+                uint64_t next = (raw >> 51) & 0xfffu;
+                if (next == 0)
+                    break;
+                place += next;
+            }
+        }
+    }
+    return places;
+}
+
 // L1 (design-kernel-collection.md 10.1): follow the collection header, read
 // _PrelinkKmodInfo for org.graphyx.testkext from __PRELINK_INFO,__info, and
 // call its kmod_info.start from the kext's mapped code. The section, the
@@ -554,6 +655,14 @@ static void x86_64_fields(struct xnu_boot_args *ba)
         uint64_t kend = (uint64_t)ba->kaddr + ba->ksize;
         if ((hdr & 0xfff) != 0 || hdr < (uint64_t)ba->kaddr || hdr + 0x1000 > kend)
             kernel_panic("bootargs-kc-hdrs-set", ba);
+        if (kc_le32((const uint8_t *)(uintptr_t)hdr, 0) != 0xfeedfacfu)
+            kernel_panic("bootargs-kc-hdrs-set", ba);
+        int64_t places = kc_walk_chains(hdr);
+        if (places < 0)
+            kernel_panic("kc-chains-not-walked", ba);
+        serial_puts("KCHAIN places=");
+        serial_hex64((uint64_t)places);
+        serial_puts("\n");
         if (kc_start_testkext(ba, hdr) != 0)
             kernel_panic("kc-testkext-start-failed", ba);
 #else
@@ -1021,6 +1130,36 @@ static void dt_check(struct xnu_boot_args *ba)
     const uint8_t *args = chosen != 0 ? dt_prop(chosen, "boot-args", &len) : 0;
     if (args == 0 || !strings_equal((const char *)args, ba->CommandLine))
         kernel_panic("dt-chosen-boot-args-bad", ba);
+    // What the loader says about the chain it proved (BOOT-TRUST.md section
+    // 8): names and sizes are checked here, and the values are printed for the
+    // boot tests to compare with the manifest they signed.
+    const uint8_t *hash = dt_prop(chosen, "boot-manifest-hash", &len);
+    if (hash == 0 || len != 48)
+        kernel_panic("dt-boot-manifest-hash-bad", ba);
+    const uint8_t *trust = dt_child(chosen, "boot-policy");
+    if (trust == 0)
+        kernel_panic("dt-boot-policy-missing", ba);
+    static const struct {
+        char name[12]; // in place: this kernel may hold no absolute address
+        uint32_t length;
+    } trust_fields[] = {{"epoch", 8},     {"policy", 8},    {"key-id", 4},     {"build-id", 16},
+                        {"developer", 4}, {"test-keys", 4}, {"secure-boot", 4}};
+    serial_puts("DTREE boot-policy");
+    for (uint32_t i = 0; i < sizeof(trust_fields) / sizeof(trust_fields[0]); i++) {
+        const uint8_t *value = dt_prop(trust, trust_fields[i].name, &len);
+        if (value == 0 || len != trust_fields[i].length)
+            kernel_panic("dt-boot-policy-field-bad", ba);
+        if (len == 16)
+            continue;
+        uint64_t number = 0;
+        for (uint32_t b = 0; b < len; b++)
+            number |= (uint64_t)value[b] << (8 * b);
+        serial_puts(" ");
+        serial_puts(trust_fields[i].name);
+        serial_puts("=");
+        serial_hex64(number);
+    }
+    serial_puts("\n");
 #if defined(__x86_64__)
     if (dt_child(tree, "cpus") != 0)
         kernel_panic("dt-cpus-unexpected", ba);

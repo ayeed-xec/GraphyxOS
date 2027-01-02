@@ -358,6 +358,26 @@ pub fn paths(tree_root: &Path) -> Result<Vec<String>, String> {
     Ok(parsed.vendor.into_iter().map(|v| v.path).collect())
 }
 
+/// The text of `VENDORS` with the entries of these names and nothing else, so that a change to
+/// another entry is no change for who reads it.
+pub fn only(tree_root: &Path, names: &[String]) -> Result<String, String> {
+    let text = std::fs::read_to_string(tree_root.join("VENDORS"))
+        .map_err(|e| format!("error: cannot read VENDORS: {e}"))?;
+    let mut kept = String::new();
+    for name in names {
+        let entry = text
+            .split("[[vendor]]\n")
+            .skip(1)
+            .find(|entry| {
+                parse(&format!("[[vendor]]\n{entry}"))
+                    .is_ok_and(|v| v.vendor.iter().any(|v| v.name == *name))
+            })
+            .ok_or_else(|| format!("error: E-VENDOR: VENDORS has no entry named '{name}'"))?;
+        kept.push_str(&format!("[[vendor]]\n{}\n\n", entry.trim_end()));
+    }
+    Ok(kept)
+}
+
 /// A committed vendored tree and the patch series applied to its build copy.
 pub struct Pin {
     pub path: String,

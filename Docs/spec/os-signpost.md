@@ -86,5 +86,7 @@ signpost event tick id=0xeeeeb0b5b2b2eeee
 - `pending-probe`: the library that has each function (`libsystem/signposts:owner`), and what
   identifiers macOS gives (`libsystem/signposts:identifiers`). Behaviours 4 and 5 promise only
   what the documentation does.
+- `pending-probe`: how macOS shows an argument that has no mark
+  (`libsystem/signposts:privacy`). Ours writes `<private>` only for what the compiler marked.
 - The cost of tracing in each Swift program is measured in part F of step 1 (ADR-557).
 - The animated intervals and the functions that take a Mach port or a time are not provided.

@@ -111,6 +111,16 @@ struct kernel_image {
     uint64_t base_paddr;
     uint64_t base_vaddr;
     uint64_t end_paddr;
+    // The kernel's own relocation records (LC_DYSYMTAB's local ones), by
+    // which the loader moves it (slide.h): where they are in the file, how
+    // many, and the address their places count from. can_slide says that the
+    // whole image can run at another address, and slide where it has been
+    // moved to: base_vaddr stays the address the image was linked for.
+    uint64_t records_offset;
+    uint32_t records_count;
+    uint64_t records_base;
+    int can_slide;
+    uint64_t slide;
     uint32_t segment_count;
     struct image_segment segments[MAX_SEGMENTS];
 };

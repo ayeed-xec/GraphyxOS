@@ -151,8 +151,11 @@ seed_staged=$(grep -a '^DTREE random-seed fold=' "$STAGED") || fail "no random s
 echo "smoke-xnu-handoff: staged boot validated ($placed)"
 
 # ---- 3. the XNU platform of Boot/run-xnu.sh ---------------------------------
+# The test kernel cannot be moved, so its manifests fix the address: run-xnu.sh's
+# policy with bit 3 (BOOT-TRUST.md section 10).
 bash "$BOOT/run-xnu.sh" \
 	--kernel "$KDIR/testkernel-macho" \
+	--policy 0xd \
 	--loader "$KDIR/BOOTX64.EFI" \
 	--out "$BUILD/xnu-platform" \
 	--timeout 90 \
@@ -173,6 +176,7 @@ seed_platform=$(grep -a '^DTREE random-seed fold=' "$PLATFORM") || fail "no rand
 # ---- 3b. -smp 4: XNU's early MADT read counts all four processors ------------
 bash "$BOOT/run-xnu.sh" \
 	--kernel "$KDIR/testkernel-macho" \
+	--policy 0xd \
 	--loader "$KDIR/BOOTX64.EFI" \
 	--out "$BUILD/xnu-smp4" \
 	--smp 4 \
@@ -187,6 +191,7 @@ grep -a -q '^CHECK madt-cpus=0x0000000000000004' "$SMP4" ||
 # ---- 4. a processor without a generator: the firmware's is the only source --
 bash "$BOOT/run-xnu.sh" \
 	--kernel "$KDIR/testkernel-macho" \
+	--policy 0xd \
 	--loader "$KDIR/BOOTX64.EFI" \
 	--out "$BUILD/xnu-penryn" \
 	--cpu Penryn \

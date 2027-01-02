@@ -17,8 +17,10 @@
 
 #include <bootstrap_priv.h>
 #include <errno.h>
+#include <libproc.h>
 #include <mach/mach.h>
 #include <mach/semaphore.h>
+#include <mach/thread_info.h>
 #include <poll.h>
 #include <sched.h>
 #include <servers/bootstrap.h>
@@ -304,6 +306,22 @@ static const struct process *process_of(const struct process *all, size_t count,
     return NULL;
 }
 
+/*
+ * Whether the only thread of a stopped process does nothing more. A suspended thread is parked
+ * in a wait that a signal can end. An exec has one such wait, before it has done anything, and
+ * fails when a signal ends it. Everywhere else it runs, or is in a wait that no signal ends.
+ */
+static bool halted(pid_t pid)
+{
+    struct proc_threadinfo thread;
+    uint64_t handle = 0;
+
+    return proc_pidinfo(pid, PROC_PIDLISTTHREADS, 0, &handle, sizeof(handle)) == sizeof(handle) &&
+           proc_pidinfo(pid, PROC_PIDTHREADINFO, handle, &thread, sizeof(thread)) ==
+               sizeof(thread) &&
+           thread.pth_run_state == TH_STATE_WAITING;
+}
+
 /* Whether the program that was started through a pipe has said all that it says. */
 static bool has_ended(int from)
 {
@@ -336,7 +354,9 @@ static bool kill_set_up(bool late)
     pid_t held[PROXIES];
     size_t nheld = 0;
     size_t nbefore = processes(before, PROXIES, true);
-    pid_t target = 0;
+    pid_t target = 0; /* the process of this job, once it has been sent the stop */
+    pid_t named;
+    uint64_t limit = now_us() + (uint64_t)WAIT_SECONDS * 1000000;
     bool caught = false;
     int from = -1;
     int status;
@@ -351,6 +371,9 @@ static bool kill_set_up(bool late)
     while (target == 0 && !has_ended(from)) {
         size_t count = processes(now, PROXIES, true);
 
+        check(now_us() < limit,
+              "kickstart does not end and launchd names no process: %zu of xpcproxy, %zu before",
+              count, nbefore);
         for (size_t i = 0; i < count && nheld < PROXIES; i++) {
             if (process_of(before, nbefore, now[i].pid) == NULL && !now[i].stopped) {
                 /* Gone already is as good as not seen. */
@@ -363,14 +386,14 @@ static bool kill_set_up(bool late)
             sched_yield();
             continue;
         }
-        target = job_process();
+        named = job_process();
         for (size_t i = 0; i < nheld; i++) {
-            if (held[i] != target) {
-                /* The proxy of another job: it goes on, and is not looked at again. */
+            if (held[i] == named) {
+                target = named;
+            }
+            else {
+                /* Of another job, or launchd has not noted it yet: it is looked at again. */
                 (void)kill(held[i], SIGCONT);
-                if (nbefore < PROXIES) {
-                    before[nbefore++].pid = held[i];
-                }
             }
         }
         nheld = 0;
@@ -378,17 +401,32 @@ static bool kill_set_up(bool late)
     if (target != 0) {
         const struct process *found = NULL;
 
-        /* Stopped for good before it is asked what it runs: the answer cannot change then. */
-        for (int tries = 0; tries < WAIT_SECONDS * 1000; tries++) {
+        /*
+         * A process is marked as stopped while its thread may still be in the kernel, in the
+         * middle of an exec. Only when the thread has halted can the answer not change. An exec
+         * that ends after the stop goes on without it: that process is not stopped, and runs
+         * the program.
+         */
+        for (;;) {
+            /* In this order: what is asked after it has halted stays true. */
+            bool still = halted(target);
+
             found = process_of(now, processes(now, 1024, false), target);
-            if (found == NULL || found->stopped) {
+            if (found == NULL || !found->stopped || still) {
                 break;
             }
+            check(now_us() < limit, "process %d is stopped and does not halt, it runs %s",
+                  (int)target, found->proxy ? "xpcproxy" : "the program");
             usleep(1000);
         }
-        check(found == NULL || found->stopped, "process %d does not stop", (int)target);
-        caught = found != NULL && found->proxy;
-        (void)kill(target, SIGKILL);
+        caught = found != NULL && found->stopped && found->proxy;
+        if (caught) {
+            (void)kill(target, SIGKILL);
+        }
+        else {
+            /* The start is a true one: kickstart says so, and the program is ended below. */
+            (void)kill(target, SIGCONT);
+        }
     }
     status = read_and_reap(pid, from, text, sizeof(text));
     if (caught) {
@@ -399,11 +437,9 @@ static bool kill_set_up(bool late)
     /* The program ran: the start succeeded, and what runs is ended before the next try. */
     check(WIFEXITED(status) && WEXITSTATUS(status) == 0,
           "kickstart of a job whose program ran: %#x [%.400s]", (unsigned)status, text);
-    if (target == 0) {
-        target = (pid_t)strtol(text, NULL, 10);
-        check(target > 1, "kickstart: no pid in [%.200s]", text);
-        (void)kill(target, SIGKILL);
-    }
+    target = (pid_t)strtol(text, NULL, 10);
+    check(target > 1, "kickstart: no pid in [%.200s]", text);
+    (void)kill(target, SIGKILL);
     for (int tries = 0; tries < WAIT_SECONDS * 100 && job_process() != 0; tries++) {
         usleep(10000);
     }

@@ -129,7 +129,7 @@ graphyx/
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
-├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, testkernel, include
+├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, mkmanifest, testkernel, include
 ├── Libraries/                    → /usr/lib
 │   ├── libSystem/  objc4/  libcorecrypto/  libhello/
 │   ├── dyld/  Libc/  libclosure/  compiler-rt/  libmalloc/  libplatform/  libpthread/
@@ -241,7 +241,7 @@ graphyx/
 ├── Tests/
 │   ├── conformance/<Framework>/  behavior tests run on macOS and on GRAPHYX
 │   ├── apps/                     the app corpus with launch scripts
-│   └── gates, host, kexts, forge, tools, boot, iig, probes, fixtures, images, toolchain, userland
+│   └── gates, host, kexts, forge, tools, boot, iig, probes, programs, fixtures, images, toolchain, userland
 └── Images/                       not created yet: assembled OS images
 ```
 

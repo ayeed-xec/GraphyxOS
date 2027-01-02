@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 //
-// Host-side tests for cmdline_from_utf16(): the boot firmware hands the
-// loader its arguments as UTF-16 in LoadOptions, and boot_args.CommandLine is a
-// fixed ASCII buffer, so the conversion is proven here rather than only inside a
-// QEMU smoke, where OVMF boots the image with no LoadOptions at all.
+// Host-side tests for the operator's part of the command line: the firmware
+// hands the loader its arguments as UTF-16 in LoadOptions, and the loader takes
+// them only when they are plain text that fits. Proven here rather than only
+// inside a QEMU smoke, where OVMF boots the image with no LoadOptions at all.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -24,81 +24,100 @@ static void check(int ok, const char *what)
     }
 }
 
-int main(void)
+static int checks;
+
+#define UTF16(name, ...) static const uint16_t name[] = {__VA_ARGS__}
+
+static void utf16_case(const uint16_t *opts, uint64_t bytes, uint32_t cap, int want,
+                       const char *text, const char *what)
 {
     char out[32];
-    static const char fallback[] = "bootline debug=0x14e";
-    static const uint16_t args[] = {'b', 'o', 'o', 't', '=', '1', 0};
-    static const uint16_t spaced[] = {' ', ' ', 'a', '=', 'b', 0};
-    static const uint16_t odd[] = {'a', 0x00e9, 'b', 0};
-    static const uint16_t no_nul[] = {'x', 'y', 'z', 'w'};
-    static const uint16_t empty[] = {0};
+    memset(out, 'Z', sizeof(out));
+    int got = cmdline_from_utf16(opts, bytes, out, cap);
+    checks++;
+    check(got == want && strcmp(out, text) == 0, what);
+}
 
-    check(cmdline_from_utf16(0, 0, out, sizeof(out), fallback) == 0,
-          "no LoadOptions uses the fallback");
-    check(strcmp(out, fallback) == 0, "the fallback is the built-in line");
-    check(cmdline_from_utf16(args, sizeof(args), out, sizeof(out), fallback) == 1,
-          "arguments in LoadOptions are used");
-    check(strcmp(out, "boot=1") == 0, "the arguments are copied as ASCII");
-    check(cmdline_from_utf16(spaced, sizeof(spaced), out, sizeof(out), fallback) == 1,
-          "leading spaces are dropped");
-    check(strcmp(out, "a=b") == 0, "the line starts at the first argument");
-    check(cmdline_from_utf16(odd, sizeof(odd), out, sizeof(out), fallback) == 1,
-          "a non-ASCII character is not fatal");
-    check(strcmp(out, "a b") == 0, "a non-ASCII character becomes a space");
-    check(cmdline_from_utf16(empty, sizeof(empty), out, sizeof(out), fallback) == 0,
-          "a NUL-only LoadOptions uses the fallback");
-    check(strcmp(out, fallback) == 0, "a NUL-only LoadOptions keeps the built-in line");
-    check(cmdline_from_utf16(no_nul, sizeof(no_nul), out, 3, fallback) == 1,
-          "a line with no NUL still converts");
-    check(strcmp(out, "xy") == 0, "the buffer is capped and stays terminated");
-    check(cmdline_from_utf16(args, sizeof(args), out, 6, fallback) == 1,
-          "a short buffer is filled");
-    check(strcmp(out, "boot=") == 0, "a short buffer keeps cap - 1 characters");
+static void config_case(const char *config, uint32_t cap, int want, const char *text,
+                        const char *what)
+{
+    char out[32];
+    memset(out, 'Z', sizeof(out));
+    int got = cmdline_from_config(config, (uint32_t)strlen(config), out, cap);
+    checks++;
+    check(got == want && strcmp(out, text) == 0, what);
+}
 
-    // The boot configuration file on the ESP: the arguments an operator sets
-    // without a firmware that passes any.
-    static const char config[] = "# GRAPHYX boot\n\nboot-args = bootline debug=0x800  \n";
-    check(cmdline_from_config(config, sizeof(config) - 1, out, sizeof(out)) == 1,
-          "a boot-args line is found");
-    check(strcmp(out, "bootline debug=0x800") == 0, "the value is trimmed of spaces around =");
+int main(void)
+{
+    UTF16(args, 'b', 'o', 'o', 't', '=', '1', 0);
+    UTF16(spaced, ' ', ' ', 'a', '=', 'b', ' ', 0);
+    UTF16(accent, 'a', 0x00e9, 'b', 0);
+    UTF16(control, 'a', 0x0009, 'b', 0);
+    UTF16(high, 'a', 0x4100, 'b', 0);
+    UTF16(no_nul, 'x', 'y', 'z', 'w');
+    UTF16(empty, 0);
+    UTF16(blank, ' ', ' ', 0);
+    UTF16(after_nul, 'a', 0, 0x0001, 0xffff);
+    UTF16(shell, 'B', 'O', 'O', 'T', 'X', '6', '4', '.', 'E', 'F', 'I', ' ', '-', 'v', 0);
+    UTF16(shell_alone, 'f', 's', '0', ':', '\\', 'a', '.', 'e', 'f', 'i', 0);
+    UTF16(not_image, 'x', '.', 'e', 'f', 'i', 'x', ' ', '-', 'v', 0);
+    UTF16(later_image, '-', 'v', ' ', 'a', '.', 'e', 'f', 'i', 0);
 
-    static const char crlf[] = "boot-args=bootprobe\r\n";
-    check(cmdline_from_config(crlf, sizeof(crlf) - 1, out, sizeof(out)) == 1,
-          "a CRLF line is a line");
-    check(strcmp(out, "bootprobe") == 0, "the carriage return is trimmed");
+    utf16_case(0, 0, 32, CMDLINE_NONE, "", "no LoadOptions is no arguments");
+    utf16_case(args, 0, 32, CMDLINE_NONE, "", "LoadOptions of size zero is no arguments");
+    utf16_case(args, sizeof(args), 32, CMDLINE_TEXT, "boot=1", "plain text is taken as it is");
+    utf16_case(spaced, sizeof(spaced), 32, CMDLINE_TEXT, "a=b", "spaces at either end go");
+    utf16_case(accent, sizeof(accent), 32, CMDLINE_NOT_TEXT, "",
+               "a character outside ASCII is not a command line");
+    utf16_case(control, sizeof(control), 32, CMDLINE_NOT_TEXT, "",
+               "a control character is not a command line");
+    utf16_case(high, sizeof(high), 32, CMDLINE_NOT_TEXT, "",
+               "a unit whose low byte alone is ASCII is not a command line");
+    utf16_case(args, sizeof(args) - 1, 32, CMDLINE_NOT_TEXT, "",
+               "an odd size is not a command line");
+    utf16_case(no_nul, sizeof(no_nul), 32, CMDLINE_TEXT, "xyzw", "the end stands in for a NUL");
+    utf16_case(empty, sizeof(empty), 32, CMDLINE_NONE, "", "a NUL alone is no arguments");
+    utf16_case(blank, sizeof(blank), 32, CMDLINE_NONE, "", "spaces alone are no arguments");
+    utf16_case(after_nul, sizeof(after_nul), 32, CMDLINE_TEXT, "a",
+               "what follows the NUL is not read");
+    utf16_case(shell, sizeof(shell), 32, CMDLINE_TEXT, "-v", "the shell's image name is left out");
+    utf16_case(shell_alone, sizeof(shell_alone), 32, CMDLINE_NONE, "",
+               "an image name alone is no arguments");
+    utf16_case(not_image, sizeof(not_image), 32, CMDLINE_TEXT, "x.efix -v",
+               "a first word that only holds .efi stays");
+    utf16_case(later_image, sizeof(later_image), 32, CMDLINE_TEXT, "-v a.efi",
+               "a later word that ends in .efi stays");
+    utf16_case(args, sizeof(args), 7, CMDLINE_TEXT, "boot=1", "a line that just fits is taken");
+    utf16_case(args, sizeof(args), 6, CMDLINE_TOO_LONG, "", "a line that does not fit is not cut");
+    utf16_case(no_nul, sizeof(no_nul), 3, CMDLINE_TOO_LONG, "",
+               "a line without a NUL that does not fit is not cut");
 
-    static const char commented[] = "#boot-args=nope\nother=1\n";
-    check(cmdline_from_config(commented, sizeof(commented) - 1, out, sizeof(out)) == 0,
-          "a commented boot-args line does not count");
-
-    static const char other_key[] = "boot-args-x=1\n";
-    check(cmdline_from_config(other_key, sizeof(other_key) - 1, out, sizeof(out)) == 0,
-          "a key that only starts with boot-args does not count");
-
-    static const char empty_value[] = "boot-args=\n";
-    check(cmdline_from_config(empty_value, sizeof(empty_value) - 1, out, sizeof(out)) == 0,
-          "an empty value leaves the fallback");
-
-    strcpy(out, fallback);
-    check(cmdline_from_config(other_key, sizeof(other_key) - 1, out, sizeof(out)) == 0,
-          "no boot-args line reports nothing found");
-    check(strcmp(out, fallback) == 0, "a config without boot-args leaves the line alone");
-
-    static const char long_line[] = "boot-args=abcdefgh\n";
-    check(cmdline_from_config(long_line, sizeof(long_line) - 1, out, 5) == 1,
-          "a short buffer is filled from the configuration");
-    check(strcmp(out, "abcd") == 0, "the configuration value is capped and terminated");
-
-    static const char control[] = "boot-args=a\001b\n";
-    check(cmdline_from_config(control, sizeof(control) - 1, out, sizeof(out)) == 1,
-          "a control character is not fatal");
-    check(strcmp(out, "a b") == 0, "a control character becomes a space");
+    config_case("# comment\n\n  boot-args  =  bootline debug=0x800  \nother=1\n", 32, CMDLINE_TEXT,
+                "bootline debug=0x800", "the value is trimmed of spaces around =");
+    config_case("boot-args=bootprobe\r\n", 32, CMDLINE_TEXT, "bootprobe",
+                "the carriage return is trimmed");
+    config_case("# boot-args=hidden\n", 32, CMDLINE_NONE, "", "a commented line is skipped");
+    config_case("boot-argsx=1\nargs=2\n", 32, CMDLINE_NONE, "", "another key is not boot-args");
+    config_case("boot-args=\n", 32, CMDLINE_NONE, "", "an empty value is no arguments");
+    config_case("boot-args=abcd\n", 5, CMDLINE_TEXT, "abcd", "a value that just fits is taken");
+    config_case("boot-args=abcde\n", 5, CMDLINE_TOO_LONG, "",
+                "a value that does not fit is not cut");
+    config_case("boot-args=a\001b\n", 32, CMDLINE_NOT_TEXT, "",
+                "a control character is not a command line");
+    config_case("boot-args=a\tb\n", 32, CMDLINE_NOT_TEXT, "", "a tab inside is not a command line");
+    config_case("boot-args=one\nboot-args=two\n", 32, CMDLINE_TEXT, "one", "the first line counts");
+    checks++;
+    {
+        char out[4] = "ZZZ";
+        check(cmdline_from_config(0, 0, out, sizeof(out)) == CMDLINE_NONE && out[0] == 0,
+              "no file is no arguments");
+    }
 
     if (failures) {
         printf("cmdline tests: %d failed\n", failures);
         return 1;
     }
-    printf("cmdline tests: 26 passed, 0 failed\n");
+    printf("cmdline tests: %d passed, 0 failed\n", checks);
     return 0;
 }

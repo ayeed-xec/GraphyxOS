@@ -29,8 +29,10 @@ gets no `SetVirtualAddressMap`: that path exists for the loader's own smokes.
 
 XNU for x86_64 is linked to run at `0xffffff8000200000` with `__HIB` at
 `0xffffff8000100000`, and its physical address is the virtual one minus
-`0xffffff8000000000`. The loader places every segment at exactly that physical
-address and sets `kslide` to zero.
+`0xffffff8000000000`. The kernel runs at those addresses plus a slide, physical and
+virtual together, and the loader chooses the slide (see "The slide" below). With
+policy bit 3 (fixed address) in the boot manifest the slide is zero and every segment
+lies at exactly the address it was linked for.
 
 1. The range the kernel needs is `[kaddr, kaddr + ksize)` plus the pages XNU takes
    straight above it for its first page tables before it reads the memory map
@@ -46,7 +48,8 @@ address and sets `kslide` to zero.
    runtime code and data, MMIO, unusable, persistent, or a hole) blocks the placement.
 4. A blocked placement is refused, before and again after `ExitBootServices`, with
    `LOADER ERR placement blocked start=<range> end=<range> at=<page> type=<type>`.
-   The loader never moves the kernel and never overwrites a page the firmware keeps.
+   That is the case for a fixed address only: a slide is chosen among the places that
+   are not blocked. The loader never overwrites a page the firmware keeps.
 5. Otherwise the loader builds the kernel and its arena in a staging area elsewhere
    below 4 GiB, allocates the free pages of the destination so the firmware cannot
    hand them out, calls `ExitBootServices`, and only then copies the staging area to
@@ -59,10 +62,54 @@ offers ACPI S3, OVMF also keeps `0x800000`-`0x8fffff` as ACPI NVS for good, and 
 kernel whose range reaches 8 MiB is refused; the XNU platform therefore runs with
 `-global ICH9-LPC.disable_s3=1` (`Boot/run-xnu.sh`, `Boot/run.sh --s3 off`).
 
-A slide is the way to boot on a machine whose firmware keeps memory in the range.
-XNU supports one (`kslide`, a multiple of 2 MiB the booter applies to every address),
-but only for a kernel the booter has rebased, which needs the image's relocation
-information; the loader does not implement it and says so by refusing.
+### The slide
+
+`Boot/loader/slide.c`, `Docs/design/BOOT-TRUST.md` section 10, ADR-820.
+
+1. A slide is 1 to 255 steps of 2 MiB. A step is a choice when the range of point 1
+   above, moved by it, is free or reclaimable and ends inside XNU's early map: XNU's
+   first page tables describe everything below the first page it takes for itself, and
+   there are 500 of them, for the first 1000 MiB (`Idle_PTs_init`, `NKPT`). The same
+   bound holds at the fixed address (`LOADER ERR early-map`). The loader draws 64 random bits from the sources of the random
+   seed, in a draw of their own, and takes one of the choices, each as likely as any
+   other. No random source, or no choice: no boot (`LOADER ERR slide no-place`).
+2. The loader then moves every address it keeps for the image, lays the arena out
+   again above the moved image, and, once the image is in the staging area, adds the
+   slide to every address the kernel proper holds. The kernel's own relocation records
+   say where those are (`LC_DYSYMTAB`, local records, counted from the first writable
+   segment): 8 bytes for an address the kernel runs at, 4 bytes for a physical one in
+   the code that runs before paging is on. Before anything is moved every record is
+   checked: a plain local address, in bytes the file provides, holding an address of
+   the image itself.
+3. `kslide` is the slide and `kaddr` the moved base; XNU compares the two
+   (`i386_vm_init.c`). XNU moves the kexts' addresses itself, from the collection's
+   chained fixups (`i386_slide_and_rebase_image`).
+4. A kernel that cannot be moved (no records, not position independent, or kexts
+   without chains) is started only with policy bit 3; otherwise
+   `LOADER ERR slide fixed-kernel`. The loader's own test kernels are of that kind.
+5. Serial: `LOADER slide choices=<n>` or `LOADER slide fixed`. Without developer mode
+   the lines that would tell where the kernel lies (`LOADER arena`, `LOADER placement`,
+   the addresses of `LOADER ebs-ok` and of the trust cache range) are not printed.
+
+A slide is also the way to boot on a machine whose firmware keeps memory in the
+kernel's linked range: only the fixed address is refused there.
+
+What counts against the 1000 MiB is everything the loader hands over in one piece
+from the kernel's first byte: the kernel collection, the arena above it (device tree,
+memory map, runtime area, RAM disk, trust cache) and the pages XNU takes above that
+for its first page tables. The RAM disk counts. Today that ends near 30 MiB (a
+collection of 22 MiB, a RAM disk of one page). A boot that does not fit is refused by
+name, with the sizes: `LOADER ERR early-map: ... end at mib=<n>, and xnu maps the
+first mib=0x3e8 ...`. The bound is XNU's, not the loader's: it holds for a root on a
+RAM disk, not for a root on a disk.
+
+**arm64** (ADR-821). The kernel is loaded at one physical address and runs at the
+virtual address `virtBase` gives it. The loader draws 1 to 255 steps of 32 MiB, adds
+them to the address the collection was linked for, and XNU moves every address of the
+collection itself, from the collection's chained fixups
+(`arm_slide_rebase_and_sign_image`). Nothing the loader places moves, and the loader
+prints no virtual address. Policy bit 3 gives the linked address; a collection without
+chains starts only with it.
 
 ### The arena
 
@@ -88,8 +135,8 @@ memory map and the runtime window and name each in `/chosen/memory-map`
 |---|---|---|
 | `Revision`, `Version` | 1, 2 | Revision 1 is `kBootArgsRevision1` ("added KC_hdrs_addr", `pexpert/pexpert/i386/boot.h`): `i386_init.c` reads `KC_hdrs_vaddr` only when `Revision` is at least 1, so a later kernel-collection boot is honoured. Version 2 (`kBootArgsVersion`) is the layout XNU 12377 reads |
 | `efiMode` | 64 | `kBootArgsEfiMode64`: 64-bit firmware, so XNU uses the 64-bit runtime tables |
-| `debugMode`, `flags` | 0 | no boot debugger; none of the `kBootArgsFlag*` bits applies: no reboot-on-panic request, no HiDPI or black-background display hint, no login, install or recovery boot, and no CSR bit (see `csrActiveConfig`) |
-| `CommandLine` | the first of: the firmware's LoadOptions for the loader image; the `boot-args` line of `\boot.cfg` on the boot volume; the built-in `bootline w1-harness debug=0x14e` | `set_command_line` in `Boot/loader/main.c` tries them in that order |
+| `debugMode`, `flags` | `debugMode` 0; `flags` is `kBootArgsFlagCSRActiveConfig` | no boot debugger; no reboot-on-panic request, no HiDPI or black-background display hint, no login, install or recovery boot. The CSR bit is always set, so the kernel reads `csrActiveConfig` and not a default |
+| `CommandLine` | the command line of the signed boot manifest; when the manifest's policy has the operator arguments bit, the firmware's LoadOptions for the loader image, or else the `boot-args` line of `\boot.cfg`, is added after it | `set_command_line` in `Boot/loader/main.c`. Without the bit both are ignored and the loader says so. The joined line must pass the same policy check as the signed one, and a line that does not fit is refused, not cut |
 | `MemoryMap`, `MemoryMapSize`, `MemoryMapDescriptorSize`, `MemoryMapDescriptorVersion` | the map `ExitBootServices` accepted, in the arena | the loader never calls `GetMemoryMap` after `ExitBootServices`; runtime descriptors carry the `VirtualStart` given to `SetVirtualAddressMap` |
 | `VideoV1`, `Video` | the firmware's GOP mode, both layouts | XNU reads `Video` and falls back to `VideoV1` (`pexpert/i386/pe_init.c`); both are zero when there is no GOP or the framebuffer is above 4 GiB |
 | `deviceTreeP`, `deviceTreeLength` | physical address and byte length of the flattened tree | length is the tree's, not the pages reserved |
@@ -98,38 +145,59 @@ memory map and the runtime window and name each in `/chosen/memory-map`
 | `efiRuntimeServicesPageStart`, `PageCount` | the runtime window: first physical page and page count | see "EFI runtime services" |
 | `efiRuntimeServicesVirtualPageStart` | the window's first virtual page (`0xffffff8000000000 + physical`, in pages) | |
 | `efiSystemTable` | low 32 bits of the system table's virtual address after `SetVirtualAddressMap` | `efi_init` reads the table at `ml_static_ptovirt(efiSystemTable)` |
-| `kslide` | 0 | see "Placement" |
+| `kslide` | the slide, 0 with policy bit 3 | see "The slide" |
 | `performanceDataStart`, `performanceDataSize` | 0 | the loader records no boot performance data |
 | `keyStoreDataStart`, `keyStoreDataSize` | 0 | no FileVault key store exists before the kernel |
 | `bootMemStart`, `bootMemSize` | the arena | the memory the booter allocated beyond the kernel image |
 | `PhysicalMemorySize` | sum of the map's RAM descriptors, including ACPI and firmware-reserved RAM types | installed memory, not the top address |
 | `FSBFrequency` | the local APIC timer's input clock in Hz, as measured | see "Frequencies" |
 | `pciConfigSpaceBaseAddress`, `StartBusNumber`, `EndBusNumber` | the ECAM window of the ACPI MCFG table | zero when the firmware has no MCFG |
-| `csrActiveConfig`, `csrCapabilities` | 0 | `bsd/kern/kern_csr.c` reads `csrActiveConfig` only when `flags` has `kBootArgsFlagCSRActiveConfig`; the loader sets neither, so system integrity protection is fully on. The loader has no authenticated place to read a relaxed configuration from, and a constant in the booter would be a back door |
+| `csrActiveConfig`, `csrCapabilities` | `csrActiveConfig` from the manifest's policy: 0, plus `CSR_ALLOW_UNAUTHENTICATED_ROOT` with the unsealed root bit, plus bits 32-63 of the policy word with the integrity mask bit; `csrCapabilities` 0 | `bsd/kern/kern_csr.c` reads `csrActiveConfig` because `flags` has `kBootArgsFlagCSRActiveConfig`. The policy word is signed, so a relaxed configuration is read from an authenticated place only; a manifest under the production key may set no policy bit |
 | `boot_SMC_plimit` | 0 | no SMC |
 | `bootProgressMeterStart`, `bootProgressMeterEnd` | 0 | the loader draws no progress meter |
 | `apfsDataStart`, `apfsDataSize` | 0 | no APFS volume keys are handed over |
 | `KC_hdrs_vaddr` | 0 | a plain kernel has no collection header. A file-set collection is entered at its kernel's `LC_UNIXTHREAD` and this field must then hold the collection header's linked address; the collection stage sets it when XNU itself is linked into one |
 | `arv*`, `bsARV*` | 0 | no authenticated root volume |
 
-### What is not authenticated today
+### What the loader proves
 
-The statement above that the loader has no authenticated place to read a relaxed
-configuration from holds for `csrActiveConfig` on x86_64 only. The rest of the hand-off
-does not meet it yet:
+`Docs/design/BOOT-TRUST.md` is the design. The loader reads `\system\boot.manifest`,
+checks its Ed25519 signature against a key compiled into the loader, and then uses the
+kernel collection, the trust cache and the RAM disk only after the size and SHA-384
+digest of each match the manifest. A file the manifest does not name is never opened.
+A refusal is one line, `LOADER ERR trust <what> <why>`, and the loader returns
+`EFI_SECURITY_VIOLATION`.
 
-- The kernel file, the trust cache, the RAM disk and the command line are used as they
-  are found on the boot volume; the loader checks none of them. Image4 checks the trust
-  cache's signature later, in the kernel.
-- The built-in command line carries `debug=0x14e`.
-- On arm64 the command line decides two properties of the device tree: `debug=` sets
-  `/chosen/debug-enabled`, and `authenticated-root=0` sets `/chosen/asmb` `lp-sip1`
-  (`CSR_ALLOW_UNAUTHENTICATED_ROOT`). So on arm64 a relaxed configuration is read from
-  a place that is not authenticated.
+The manifest's policy word, not the command line, decides what is relaxed:
 
-`Docs/design/BOOT-TRUST.md` is the design that replaces this: a signed manifest names
-every file and the command line, and its policy word, not the command line, decides
-these properties.
+| Policy bit | x86_64 | arm64 |
+|---|---|---|
+| kernel debug (bit 2) | `debug=` is allowed on the command line | the same, and `/chosen/debug-enabled` is 1 |
+| unsealed root (bit 4) | `CSR_ALLOW_UNAUTHENTICATED_ROOT` in `csrActiveConfig` | `/chosen/asmb` `lp-sip1` |
+| integrity mask (bit 5) | bits 32-63 of the word go into `csrActiveConfig` | the same bits are `/chosen/asmb` `lp-sip0` |
+
+`authenticated-root=0` on the command line sets nothing. No built-in command line
+exists: an image with no manifest does not boot.
+
+The epoch of the manifest must not be below the loader's own floor
+(`Boot/include/boot_epoch.h`) nor below the epoch stored on the machine, a firmware
+variable that only boot services can reach. Only a chain under the production key
+writes that variable, after every file is proved and before `ExitBootServices`.
+
+The loader tells the kernel what it proved:
+
+| Node | Property | Value |
+|---|---|---|
+| `/chosen` | `boot-manifest-hash` | SHA-384 of the manifest, 48 bytes (xnu's `IOGetBootManifestHash`) |
+| `/chosen/boot-policy` | `epoch`, `policy` | the manifest's, 8 bytes each |
+| | `key-id` | 4 bytes: 1 the production key, 2 the key of one build |
+| | `build-id` | the manifest's 16 bytes |
+| | `developer` | 4 bytes: 1 when the policy has the developer bit |
+| | `test-keys` | 4 bytes: 1 when the key is a test key. No production key exists, so it is 1 today |
+| | `secure-boot` | 4 bytes: 1 when the firmware reports Secure Boot on |
+
+Not done yet: a loader image the firmware itself verifies (stage 6 of the design),
+and address randomisation (stage 5).
 
 ### Device tree
 

@@ -160,6 +160,11 @@ typedef NS_OPTIONS(NSUInteger, NSStringEncodingConversionOptions) {
                                              range:(NSRange)searchRange;
 - (NSString *)stringByReplacingCharactersInRange:(NSRange)range withString:(NSString *)replacement;
 
+@property(readonly, copy) NSString *decomposedStringWithCanonicalMapping;
+@property(readonly, copy) NSString *precomposedStringWithCanonicalMapping;
+@property(readonly, copy) NSString *decomposedStringWithCompatibilityMapping;
+@property(readonly, copy) NSString *precomposedStringWithCompatibilityMapping;
+
 @property(readonly) double doubleValue;
 @property(readonly) float floatValue;
 @property(readonly) int intValue;
