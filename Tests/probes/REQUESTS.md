@@ -1201,9 +1201,11 @@ windows they open themselves, take no picture and ask for no permission.
   padding follow by difference), `width` (titles of four lengths beside the text's own width;
   what a key equivalent with one and with all modifiers, a submenu, a state mark, no state
   column, three indentation levels, images of 16 and 32 points and a minimum width add),
-  `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
-  button's menu for each control size). No menu is opened.
-- State: open
+  `font`, `bar` (the menu bar's height asked of a loose menu, of the same menu as this
+  program's main menu, and as what the main screen keeps free at its top; the status bar's
+  thickness), `pop-up` (a pop-up button's menu for each control size). No menu is opened.
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only; its `bar` line asked a loose menu and read 0, so the question was changed after it.
 
 ### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1243,13 +1245,35 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/census/appkit-demand.md`, `Docs/spec/AppKit.md`
 - Probe: `Tests/probes/appkit/imports`
 - Asks: `appkit`, `link` and `link-count` (the libraries AppKit's loaded image links, and which
-  it re-exports, from its load commands by public dyld calls), `tool` (whether the Mac has
+  it re-exports, from its load commands by public dyld calls), `handed-on` (which loaded
+  image re-exports `UIFoundation`, `CoreAutoLayout` and `CollectionViewCore`; added after the
+  first run), `tool` (whether the Mac has
   `nm`), `scanned` (how many programs under `/Applications` and `/System/Applications` were
   read and how many import from AppKit), `class` and `symbol` (each imported name with the
   number of programs that import it, most used first), `total`. It reads each program's own
   list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
   for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only, written as such into the census; a run on macOS 26 is needed.
+
+### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
+- Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
+  ADR-1006), and QuartzCore's commit observer.
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/exceptions`
+- Asks: for an exception raised from `sendEvent:`, a timer, a repeating timer, a delayed
+  perform, an action, a view's `layout`, a block on the main queue and a run loop observer,
+  each in a process of its own, once as the Mac is set and once with
+  `NSApplicationCrashOnExceptions` as YES in the child's own arguments (nothing is written to
+  any defaults file): `start` (the `NSApplicationCrashOnExceptions` setting),
+  `report` (whether `reportException:` was called), `case` (whether the loop went on, and
+  whether the raising timer, layout or observer was called again), `child` (exit status and
+  signal). The layout case orders in one borderless, fully transparent window of 120 by 80
+  points for a second; nothing else is shown and no setting is changed. It needs a session
+  with a window server and takes about half a minute; a child ends by itself after eight
+  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  the very most.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
