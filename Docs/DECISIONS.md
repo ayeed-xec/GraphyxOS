@@ -12783,6 +12783,138 @@ console; the scripts that start QEMU write nothing of the environment of the job
 *Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
 long logs.
 
+### ADR-877 — A branch that changes only documents gets a light run
+
+*Seen.* With 40 jobs running at once and 143 waiting, three branches that changed nothing but
+documents each started a full run of about 380 machine minutes in `ci.yml`.
+
+*Decided.* `Tools/ci/run-mode.sh`, in the `plan` job after `run-plan.sh`, answers `full` or
+`documents`. A documents run does the checks part of the gates alone (about 11 minutes): the other
+nine gates parts are left out of the matrix, no boot test runs, and the job "light run: the checks
+part alone" runs so that the commit's checks say which kind of run it had
+(`Tools/ci/run-kind.sh <commit>` prints `full`, `light` or `none`). The answer is `documents` only
+when the run is the push of a `wp/**` branch, the commit has all of main, and every file in its
+difference from main is added or changed, is markdown in `Docs/`, and is read by no build and no
+test. The difference is the whole branch against main, as GitHub compares them, never the last
+push. Whatever is unsure is full.
+
+What a build or a test reads is found, not listed by hand: `Tools/ci/doc-readers.sh` searches every
+tracked file that is not markdown and not in `Docs/` for paths into it. A part that a variable, a
+format or a glob fills stands for anything, and a path stands for all that begins with it. So
+`Docs/spec/$lib-exports.md` covers every exports file, also one added later, and a folder a script
+names covers its files. Comment lines are left out; a comment behind code counts. On this tree the
+search finds 40 patterns: the 30 exports files, `Docs/spec/parity`, `Docs/DESIGN.md`, the archive's
+prototype sources and a few single files.
+
+`Tools/ci/doc-exempt.txt` names the files that are not searched, each with what it does read:
+scripts that only the checks part runs, texts that nothing runs, and tests that build a made-up
+tree. `Tools/ci/check-doc-readers.sh`, in the checks part, fails when a script there without
+patterns is run outside the checks part, when a file names `Docs` alone in quotes (a path put
+together where the search cannot see it), and when a pattern covers the whole folder, which would
+switch the light run off without a word.
+
+*Main.* After a fast-forward, main's own run is skipped when the branch run passed (ADR-870), also
+when that run was light. Such a main differs from a fully tested one by documents alone.
+
+*Limit.* The search sees paths that are written down. A program that walks the whole repository
+without naming the folder is not seen; the ones known today (licence headers, layout, format) are in
+the checks part, which the light run runs.
+
+*Checked by.* `Tests/gates/run-mode-test.sh`, run by the gates, in a made-up repository with a
+reader of each kind.
+
+### ADR-878 — The host suites that only compute run three at a time
+
+*Measured.* The three Linux jobs of `corecrypto.yml` take 55, 54 and 38 machine minutes. They are
+no copies of the gates' tests: the gates build the host suites with the stage-1 clang, these jobs
+with Ubuntu's clang 18 (with libFuzzer and UBSan), with gcc 14 and on arm64. So none is dropped.
+In the clang job the 150 suites take 39 of the 55 minutes, one after the other on a runner with
+four processors; the `libcc_kext` suites alone take 24.
+
+*Decided.* `Tools/ci/run-host-suites.sh` starts the suites of `SUITE_TOGETHER` first, `SUITE_JOBS`
+at a time, each in its own build directory as before, and then runs every other suite alone. The
+ones that run together are those that build and compute only: `libcc_kext*` without its benchmark,
+`libcommonCrypto`, the APFS codec, core, read and tools suites, `mkapfs`, `libkeymgr_behaviour` and
+`foundation_decimal`. Suites that measure time, bind a port, act as another user or start every
+processor themselves (launchd, launchctl, libxpc, the window server, the APFS power-cut suites)
+stay alone; so does every suite added later until it is named. The report comes in the order of
+the list, and each suite is judged by the same rules, so the count line and `summary.tsv` are the
+same as before. The Linux jobs set `SUITE_JOBS` to 3; the macOS job, whose bash has no `wait -n`,
+runs one at a time.
+
+*Expected.* About 20 minutes less for each of the three jobs. *Not verified* before the first run.
+
+### ADR-879 — Small things a failed or a partial run must show
+
+*The wrong screen.* A display test leaves the picture of a screen that never became right as
+`<shot>.wrong.ppm`. `Tools/ci/boot-group.sh` copies the newest four of them, none above 16 MiB,
+into the folder of kept logs of a failed group; they are not printed.
+
+*The kept logs.* The folder is `build/boot-logs/<run>-<attempt>`, a path without a dot, so the
+upload does not depend on how the upload action judges hidden files. (It did upload from
+`.scratch/` in run 53228295299; the path without a dot needs no such knowledge.) A boot group that
+fails and keeps no log now gives a warning on the run.
+
+*The fuzzer runtime.* The stage-1 LLVM is built without libFuzzer
+(`COMPILER_RT_BUILD_LIBFUZZER=OFF` in `Tools/toolchain/llvm/build.sh`), so in the gates the host
+suites that use libFuzzer where it is there run their fixed loop instead, or skip that part.
+`Tools/ci/fuzzer-runtime.sh`, in the checks part, says so in the log and as a notice on the run,
+with the number of suites. It judges nothing.
+
+*Open.* Turning the runtime on moves the stage-1 LLVM key, which costs one build and one verify of
+hours. It is to go with the next change that moves the key anyway; before that, whether the pruned
+LLVM tree still holds what libFuzzer builds from (its own libc++) must be checked.
+
+### ADR-875 — CI compiles the Mac probes
+
+**Accepted.** The programs under `Tests/probes` observe macOS. They are written on Linux and were
+first compiled on a person's Mac, where one failed on an error the compiler names at once.
+`Tests/probes/run.sh --compile-only` builds every probe for arm64 and x86_64 with the same compiler
+lines as the run for results (one function makes the line for both), as many at once as the machine
+has processors, reports them in the order of the list, runs none and writes no results file. The
+job `probes-macos` of `corecrypto.yml` runs it on the macOS runner when a file under `Tests/probes`
+changed.
+
+*The SDK.* The step prints the runner's macOS, Xcode, SDK and compiler versions first. A probe that
+uses an API newer than some SDK says so in its source, `probe-sdk: 26.4`. In compile-only mode a
+probe whose SDK is newer than the runner's is listed as skipped with both versions, in the log and
+in the job summary: it is neither failed nor passed, and a probe CI has never compiled is known
+before it goes to a person. A probe without the line must build; when it fails, either the error is
+real or the line is missing. The job fails when it could compile no probe at all. The run for
+results does not read the line: on a person's Mac every probe is built, and a build failure is a
+result to send back.
+
+*The other jobs.* `Tests/probes/**` starts the workflow now, so `Tools/ci/changed-jobs.sh` divides
+the run by the changed files: the host suites run unless every changed file is a probe outside
+`Tests/probes/keymgr` (which started them before), the probes are compiled when a probe changed, and
+when the files are not known both run. `Tests/gates/changed-jobs-test.sh` and
+`Tests/gates/probes-compile-test.sh` (with stand-ins for the Mac's tools) hold the rules on Linux.
+
+*Alternatives.* A step in the suites' macOS job: a job's condition cannot see its matrix entry, so a
+probe-only change would have needed a condition on each step of that job. A job of its own costs a
+macOS runner for the minutes it compiles, only when a probe changed. Beside `apfs-macos` in `ci.yml`:
+that job starts after the gates and the boot tests, about 90 minutes in.
+
+*Open.* The mode is not run on bash 3.2 or a real SDK until its first CI run.
+
+### ADR-880 — Probes that a suite reads are no probes alone
+
+*Found.* The search for readers of ADR-877, turned on `Tests/probes`, shows that the folder is not
+only for a Mac: `Tests/host/libcommonCrypto` compiles two probe sources, `Tests/host/iohid_events`
+compares with a stored result, and the key manager's probes belong to a host suite. ADR-875 as
+first written let a change to any probe outside `keymgr` skip the host suites of `corecrypto.yml`;
+for the two commonCrypto probes that would have skipped the suite that compiles them.
+
+*Decided.* `Tools/ci/doc-readers.sh` searches for either folder (`doc_use`), with the same rules
+and the same list of exempt files. `Tools/ci/changed-jobs.sh` runs the host suites for a changed
+probe that a pattern covers. `Tools/ci/run-mode.sh` has a third answer, `probes`: the whole
+difference from main is documents and probes that nothing reads. `ci.yml` then does the checks
+part alone, as for documents, and `corecrypto.yml` compiles the probes on the Mac. The job that
+marks such a run is named "light run: the checks part alone" for both kinds.
+`Tools/ci/check-doc-readers.sh` holds the list for both folders.
+
+*Checked by.* `Tests/gates/run-mode-test.sh` and `Tests/gates/changed-jobs-test.sh`.
+
 ### ADR-1005 — Classes with an AppKit header are built in the image macOS has them in
 
 **Accepted.** On macOS 26.3 the font and text classes (`NSFont`, `NSFontDescriptor`, `NSLayoutManager`,
@@ -14057,3 +14189,57 @@ are written in our CoreFoundation in phase 3, as a change of its own.
 
 **Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
 `ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).
+
+### ADR-881 — One fuzz workflow, a list of targets, and hours that are counted
+
+*Why.* A reader is merged after 24 process-hours of fuzzing. Each reader had its own workflow or
+none, a session's container gives one to three hours a round, and nobody could say how many hours
+a target had.
+
+*Decided.* `Tests/host/fuzz-targets.txt` names the targets: name, entries, the sources the hours
+hold for, and a command that only builds the libFuzzer programs into `FUZZ_OUT`. A branch adds a
+line, not a workflow. `.github/workflows/fuzz.yml` runs one job for each target, four processes in
+it, at most ten jobs at once: every night what main has, an hour a process, and by hand a ref with
+a filter of targets and the seconds. `Tools/ci/fuzz-plan.sh` checks the list and makes the matrix;
+`Tools/ci/fuzz-run.sh` builds, runs, keeps and counts.
+
+*Hours.* Processor time, user and system, of the fuzzing processes, measured for each process.
+They are kept in `hours.tsv` beside the corpus, in a cache of the branch, a row for each entry and
+run with a hash of the target's line and of its sources as the commit has them. A run prints, and
+writes to its summary, the hours and executions of the run and the sums over the rows with its own
+hash. A changed source starts the sum anew and keeps the corpus. The report says how much
+processor time a process got for a second, and whether the processes shared processors.
+
+*Findings.* The repository is public. What a fuzz program prints goes to files, never to the log.
+A failing input is written outside the corpus and kept in a cache of its own; no artifact holds
+it. The job fails and says that the target needs a look, nothing more. A run with `replay` gives
+the kept inputs to the programs of its ref and counts those that still fail, so a repair can be
+checked without the input being seen. When `Tools/ci/fuzz-findings.pem` exists, the finding is
+also encrypted to that certificate and uploaded, readable by the holder of its key alone; no such
+file is there now. `fonts.yml`, which uploaded its findings, is now only the way to start
+`fuzz.yml` by hand while main does not have that file.
+
+*Limits.* A cache of main can be restored by a pull request's run, also one from a fork once its
+run is allowed; a cache of another branch cannot. So the kept inputs of the nightly run on main are
+less closed than those of a branch. A cache that is not read for seven days is removed, and all
+caches share ten gigabytes with the toolchain's. Two runs started at the same time have ten jobs
+each. `apfs.yml` is not moved yet and still prints and uploads what its fuzzer finds.
+
+*Checked by.* `Tests/gates/fuzz-run-test.sh`, with stand-ins for the fuzz programs.
+
+### ADR-882 — The host jobs of a branch are chosen by its difference from main
+
+*Found.* On the head of the third combined branch the host suites did not run: the push that made
+the head changed probes only, `Tools/ci/changed-jobs.sh` compared it with the head before, and the
+run of the push before it, which owed the suites, had been cancelled. The run was green with the
+plan and the probes job alone.
+
+*Decided.* For the push of a branch other than main the changed files are the branch's whole
+difference from main, as GitHub's comparison names them: each run owes what the branch owes,
+whatever became of the runs before it. No answer, or 300 files and more, runs both. A push to main
+is compared with the commit before it, a pull request with its base, as before.
+
+*Not changed.* The workflow's own path filter still looks at one push alone: a push that touches
+none of the listed paths starts no run at all.
+
+*Checked by.* `Tests/gates/changed-jobs-test.sh`.

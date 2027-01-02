@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
+// probe-sdk: 26.0 (NSURLSessionConfiguration.enablesEarlyData is declared from there)
+
 #include "../cfnetwork.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -691,6 +693,13 @@ static void caches(void)
 
 static void configuration(NSString *name, NSURLSessionConfiguration *of, BOOL stores)
 {
+    // Each of the two is printed as its number where the system has it, as before.
+    id classic_mode = @"unavailable";
+    id early_data = @"unavailable";
+    if (@available(macOS 15.4, *))
+        classic_mode = @(of.usesClassicLoadingMode);
+    if (@available(macOS 26.0, *))
+        early_data = @(of.enablesEarlyData);
     NSDictionary *values = @{
         @"identifier" : show(of.identifier),
         @"requestCachePolicy" : @(of.requestCachePolicy),
@@ -717,8 +726,8 @@ static void configuration(NSString *name, NSURLSessionConfiguration *of, BOOL st
         @"HTTPMaximumConnectionsPerHost" : @(of.HTTPMaximumConnectionsPerHost),
         @"shouldUseExtendedBackgroundIdleMode" : @(of.shouldUseExtendedBackgroundIdleMode),
         @"protocolClasses" : show([of.protocolClasses valueForKey:@"description"]),
-        @"usesClassicLoadingMode" : @(of.usesClassicLoadingMode),
-        @"enablesEarlyData" : @(of.enablesEarlyData),
+        @"usesClassicLoadingMode" : classic_mode,
+        @"enablesEarlyData" : early_data,
     };
     for (NSString *key in [values.allKeys sortedArrayUsingSelector:@selector(compare:)])
         say("configuration", @"of=%@ %@=%@", name, key, values[key]);

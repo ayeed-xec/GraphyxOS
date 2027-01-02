@@ -481,7 +481,9 @@ static inline NSURLSessionConfiguration *settings(void)
 {
     NSURLSessionConfiguration *result = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     result.connectionProxyDictionary = @{};
-    result.usesClassicLoadingMode = classic;
+    // The setting is of macOS 15.4; before it there is only the one loader.
+    if (@available(macOS 15.4, *))
+        result.usesClassicLoadingMode = classic;
     return result;
 }
 
