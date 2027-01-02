@@ -7,6 +7,6 @@
 * Files vendored: the complete tree at the tag, into Commands/system_cmds, without
   the pruned paths listed under `prune` in VENDORS
 * License: APSL-2.0 (APPLE_LICENSE names the Apple Public Source License 2.0)
-* Local patches: none
+* Local patches: Manifests/system_cmds/patches
 * Pruned (ADR-161): gcore/gcore-internal.1, a manual page marked for Apple
   internal use only

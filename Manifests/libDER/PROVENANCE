@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/Security, release tag
+  Security-58286.41.2, directory OSX/libsecurity_keychain/libDER/libDER only (ADR-521)
+* Tag: Security-58286.41.2
+* Commit: 2dec6616ea2306b8f9d6bbd4c371060a4390d235
+* Upstream URL: https://github.com/apple-oss-distributions/Security
+* Files vendored: the complete directory at the tag, into
+  Libraries/libDER/OSX/libsecurity_keychain/libDER/libDER. Its git tree
+  id is 303039683c7c4ca57bcfa490839984bf137af225, the id VENDORS pins. The Tests
+  folder beside it, with certificates of other companies, is not taken.
+* License: APSL-2.0 (the header of every source file)
+* Local patches: Manifests/libDER/patches
+
+This is the last release of Security that has libDER. Later ones use it and do not
+publish it. Frameworks/Security is a newer release and a tree of its own.

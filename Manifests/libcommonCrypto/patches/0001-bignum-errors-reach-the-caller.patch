@@ -7,6 +7,9 @@
 # string free the number they give up, and CCBigNumCreateRandom() returns an
 # error where it never ended: without randomness, and for more significant bits
 # than the number has.
+#
+# One of them is no error on macOS (probe R50): a division by zero succeeds and
+# gives 0, as the published code says of the success.
 --- a/lib/CommonBigNum.c
 +++ b/lib/CommonBigNum.c
 @@ -47,6 +47,8 @@
@@ -18,7 +21,7 @@
      memcpy(r, p, oldsize);
      cc_clear(oldsize, p);
      free(p);
-@@ -60,6 +62,29 @@
+@@ -60,6 +62,43 @@
  	.ccz_free = cc_free
  };
  
@@ -35,6 +38,20 @@
 +    }
 +}
 +
++/* What a division by `divisor` gave. By zero is no error on macOS: the results are 0. */
++static CCStatus
++divided(int error, const ccz *divisor, ccz *quotient, ccz *remainder)
++{
++    if (error == CCERR_PARAMETER && ccz_is_zero(divisor)) {
++        if (quotient)
++            ccz_zero(quotient);
++        if (remainder)
++            ccz_zero(remainder);
++        return kCCSuccess;
++    }
++    return translate_corecrypto_error_code(error);
++}
++
 +/* Gives up a number whose value could not be made. */
 +static CCBigNumRef
 +fail(CCStatus *status, CCStatus error, ccz *r)
@@ -48,7 +65,7 @@
  CCBigNumRef
  CCCreateBigNum(CCStatus *status)
  {
-@@ -96,8 +121,8 @@
+@@ -96,8 +135,8 @@
      CC_DEBUG_LOG("Entering\n");
      const ccz *s = (ccz *)bn;
      ccz *r = (ccz *)CCCreateBigNum(status);
@@ -59,7 +76,7 @@
      return (CCBigNumRef)r;
  }
  
-@@ -130,8 +155,8 @@
+@@ -130,8 +169,8 @@
  {
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)CCCreateBigNum(status);
@@ -70,7 +87,7 @@
      }
      return (CCBigNumRef)r;
  }
-@@ -152,14 +177,9 @@
+@@ -152,14 +191,9 @@
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)CCCreateBigNum(status);
      if (r) {
@@ -88,7 +105,7 @@
      }
      return (CCBigNumRef)r;
  }
-@@ -181,8 +201,9 @@
+@@ -181,8 +215,9 @@
          return NULL;
      }
  
@@ -100,7 +117,7 @@
          free(to);
          return NULL;
      }
-@@ -197,14 +218,9 @@
+@@ -197,14 +232,9 @@
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)CCCreateBigNum(status);
      if (r) {
@@ -118,7 +135,7 @@
      }
      return (CCBigNumRef)r;
  }
-@@ -226,8 +242,9 @@
+@@ -226,8 +256,9 @@
          return NULL;
      }
  
@@ -130,7 +147,7 @@
          free(to);
          return NULL;
      }
-@@ -268,8 +285,7 @@
+@@ -268,8 +299,7 @@
  {
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)bn;
@@ -140,7 +157,7 @@
  }
  
  uint32_t
-@@ -301,8 +317,13 @@
+@@ -301,8 +331,13 @@
      struct ccrng_state *rng = ccDRBGGetRngState();
      ccz *r = (ccz *)CCCreateBigNum(status);
      if (r && top > 0) {
@@ -155,7 +172,7 @@
          } while(ccz_bitlen(r) - ccz_trailing_zeros(r) < (unsigned long) bottom);
      }
      return (CCBigNumRef)r;
-@@ -315,8 +336,7 @@
+@@ -315,8 +350,7 @@
      ccz *r = (ccz *)res;
      ccz *s = (ccz *)a;
      ccz *t = (ccz *)b;
@@ -165,7 +182,7 @@
  }
  
  CCStatus
-@@ -325,8 +345,7 @@
+@@ -325,8 +359,7 @@
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)res;
      ccz *s = (ccz *)a;
@@ -175,7 +192,7 @@
  }
  
  CCStatus
-@@ -336,8 +355,7 @@
+@@ -336,8 +369,7 @@
      ccz *r = (ccz *)res;
      ccz *s = (ccz *)a;
      ccz *t = (ccz *)b;
@@ -185,7 +202,7 @@
  }
  
  CCStatus
-@@ -346,40 +364,35 @@
+@@ -346,40 +378,37 @@
      CC_DEBUG_LOG("Entering\n");
      ccz *r = (ccz *)res;
      ccz *s = (ccz *)a;
@@ -218,7 +235,8 @@
      CC_DEBUG_LOG("Entering\n");
 -    ccz_divmod((ccz *)quotient, (ccz *)remainder, (ccz *)a, (ccz *)b);
 -    return kCCSuccess;
-+    return translate_corecrypto_error_code(ccz_divmod((ccz *)quotient, (ccz *)remainder, (ccz *)a, (ccz *)b));
++    int error = ccz_divmod((ccz *)quotient, (ccz *)remainder, (ccz *)a, (ccz *)b);
++    return divided(error, (ccz *)b, (ccz *)quotient, (ccz *)remainder);
  }
  
  CCStatus
@@ -227,11 +245,12 @@
      CC_DEBUG_LOG("Entering\n");
 -    ccz_mod((ccz *)res, (ccz *)dividend, (ccz *)modulus);
 -    return kCCSuccess;
-+    return translate_corecrypto_error_code(ccz_mod((ccz *)res, (ccz *)dividend, (ccz *)modulus));
++    int error = ccz_mod((ccz *)res, (ccz *)dividend, (ccz *)modulus);
++    return divided(error, (ccz *)modulus, NULL, (ccz *)res);
  }
  
  CCStatus
-@@ -393,7 +406,8 @@
+@@ -393,7 +422,8 @@
      mod = CCCreateBigNum(&status);
      if(!mod) goto err;
      status = CCBigNumSetI(mod, modulus);
@@ -241,17 +260,18 @@
  
      *res = CCBigNumGetI(&status, r);
  err:
-@@ -406,8 +420,7 @@
+@@ -406,8 +436,8 @@
  CCBigNumMulMod(CCBigNumRef res, const CCBigNumRef a, const CCBigNumRef b, const CCBigNumRef modulus)
  {
      CC_DEBUG_LOG("Entering\n");
 -	ccz_mulmod((ccz *)res, (ccz *)a, (ccz *)b, (ccz *)modulus);
 -    return kCCSuccess;
-+    return translate_corecrypto_error_code(ccz_mulmod((ccz *)res, (ccz *)a, (ccz *)b, (ccz *)modulus));
++    int error = ccz_mulmod((ccz *)res, (ccz *)a, (ccz *)b, (ccz *)modulus);
++    return divided(error, (ccz *)modulus, NULL, (ccz *)res);
  }
  
  CCStatus
-@@ -415,27 +428,21 @@
+@@ -415,27 +445,21 @@
  {
      CC_DEBUG_LOG("Entering\n");
  

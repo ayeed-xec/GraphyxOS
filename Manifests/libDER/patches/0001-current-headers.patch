@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers of the pinned xnu are newer than this source of 2018. They declare
+# the identifiers of oidsPriv.h in oids.h, and DERBool, DERInt and DERLong where
+# the source has bool, uint32_t and uint64_t.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
+@@ -88,7 +88,7 @@ DERReturn DERDecodeItem(
+ DERReturn DERDecodeItemPartialBuffer(
+ 	const DERItem	*der,			/* data to decode */
+ 	DERDecodedInfo	*decoded,		/* RETURNED */
+-    bool allowPartialBuffer)
++    DERBool allowPartialBuffer)
+ {
+     DERByte tag1;                        /* first tag byte */
+     DERByte len1;                        /* first length byte */
+@@ -307,7 +307,7 @@ DERReturn DERParseBitString(
+  */
+ DERReturn DERParseBoolean(
+ 	const DERItem	*contents,
+-	bool			*value) {	/* RETURNED */
++	DERBool			*value) {	/* RETURNED */
+     if (contents->length != 1 ||
+         (contents->data[0] != 0 && contents->data[0] != 0xFF))
+         return DR_DecodeError;
+@@ -322,8 +322,8 @@ DERReturn DERParseBoolean(
+  */
+ DERReturn DERParseBooleanWithDefault(
+     const DERItem	*contents,
+-    bool			defaultValue,
+-    bool			*value) {	/* RETURNED */
++    DERBool			defaultValue,
++    DERBool			*value) {	/* RETURNED */
+     if (contents->length == 0) {
+         *value = defaultValue;
+         return DR_Success;
+@@ -334,7 +334,7 @@ DERReturn DERParseBooleanWithDefault(
+ 
+ DERReturn DERParseInteger(
+                           const DERItem        *contents,
+-                          uint32_t        *result) {        /* RETURNED */
++                          DERInt        *result) {        /* RETURNED */
+     uint64_t value;
+     DERReturn drtn = DERParseInteger64(contents, &value);
+     if (drtn == DR_Success) {
+@@ -348,7 +348,7 @@ DERReturn DERParseInteger(
+ 
+ DERReturn DERParseInteger64(
+                             const DERItem        *contents,
+-                            uint64_t        *result) {        /* RETURNED */
++                            DERLong        *result) {        /* RETURNED */
+     DERSize ix, length = contents->length;
+     if (length == 0)
+         return DR_DecodeError;
+--- a/OSX/libsecurity_keychain/libDER/libDER/oids.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/oids.c
+@@ -28,7 +28,7 @@
+  */
+ 
+ #include <libDER/libDER.h>
+-#include <libDER/oidsPriv.h>
++#include <libDER/oids.h>
+ 
+ #define OID_ISO_CCITT_DIR_SERVICE 			85
+ #define OID_DS              				OID_ISO_CCITT_DIR_SERVICE
+@@ -838,7 +838,7 @@ __unused const DERItem
+ 
+ 
+ 
+-bool DEROidCompare(const DERItem *oid1, const DERItem *oid2) {
++DERBool DEROidCompare(const DERItem *oid1, const DERItem *oid2) {
+ 	if ((oid1 == NULL) || (oid2 == NULL)) {
+ 		return false;
+ 	}

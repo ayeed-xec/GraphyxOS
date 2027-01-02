@@ -607,7 +607,7 @@ static void image_tests(const char *path)
     CHECK(nx.max_fs >= 1);
     CHECK(nx.fs_oid[0] != 0);
     CHECK(nx.omap_oid != 0);
-    CHECK(apfs_omap_open(&host, nx.block_size, nx.omap_oid, &comap) == APFS_ERR_OK);
+    CHECK(apfs_omap_open(&host, nx.block_size, nx.block_count, nx.omap_oid, &comap) == APFS_ERR_OK);
     rc = apfs_omap_lookup(&comap, nx.fs_oid[0], nx.xid, &oval);
     CHECK(rc == APFS_ERR_OK);
     CHECK(oval.ov_size == 4096);

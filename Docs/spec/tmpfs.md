@@ -30,6 +30,14 @@ A file system that keeps its files in memory, and the command that mounts it.
 7. The resource fork alone is read and written at positions; any other attribute with a
    position other than 0 gives EINVAL. (D2)
 
+8. The size of `-s` limits what the volume takes from the kernel: the pages of its files, 1024
+   bytes for every 64 pages of a file that have a page, and its names, attributes and nodes. A
+   call that finds no room fails with ENOSPC and changes nothing. (ADR-860)
+9. A page of a hole is charged when a mapping pages it in, for reading too, and a full volume
+   answers with SIGBUS. (ADR-860; macOS documents none of this: pending-probe
+   `vfs/tmpfs-limit:hole-read-map`, `hole-read-map-space`, `hole-write-map`,
+   `hole-write-map-kept`, `full-hole-read-map`, `full-hole-write-map`)
+
 ## State and formats
 
 `mount(2)` takes `struct tmpfs_mount_args` of `<tmpfs/tmpfs_mount.h>`. It is ours, and its

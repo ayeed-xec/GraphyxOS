@@ -14,6 +14,10 @@ with its headers and the harness that drove it;
 [its manifest](../../Manifests/AppKit/manifest.toml) lists no sources and exports nothing until the
 rewrite, so `forge build` produces no AppKit product.
 
+The design, the phases and what each needs are in
+[Docs/spec/AppKit.md](../../Docs/spec/AppKit.md) (ADR-990 to ADR-1004); phase A0 is that
+document and adds no code.
+
 What Wave 2 must hold: one seam to the window server, the drawing primitives
 CoreGraphics already provides, and no hand-written surface without resolved
 behaviour (DESIGN.md 2). The first windowed application lands in

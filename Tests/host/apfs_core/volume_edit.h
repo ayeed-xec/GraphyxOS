@@ -93,15 +93,17 @@ static int open_volume(struct apfs_host *host, struct apfs_writer *w,
     if (rc == APFS_ERR_OK)
         rc = apfs_obj_verify(v->sb, BLOCK);
     if (rc == APFS_ERR_OK)
-        rc = apfs_omap_open(host, BLOCK, apfs_le64(v->sb + VOLUME(apfs_omap_oid)), &v->omap);
+        rc = apfs_omap_open(host, BLOCK, UINT64_MAX, apfs_le64(v->sb + VOLUME(apfs_omap_oid)),
+                            &v->omap);
     if (rc == APFS_ERR_OK)
         rc = apfs_txn_virtual_init(store, t, &v->omap);
     if (rc == APFS_ERR_OK)
         rc = apfs_omap_lookup(&v->omap, apfs_le64(v->sb + VOLUME(apfs_root_tree_oid)), UINT64_MAX,
                               &val);
     if (rc == APFS_ERR_OK)
-        rc = apfs_btree_open_at(host, BLOCK, apfs_le64(v->sb + VOLUME(apfs_root_tree_oid)),
-                                val.ov_paddr, APFS_TYPE_FSTREE, &v->tree);
+        rc = apfs_btree_open_at(host, BLOCK, UINT64_MAX,
+                                apfs_le64(v->sb + VOLUME(apfs_root_tree_oid)), val.ov_paddr,
+                                APFS_TYPE_FSTREE, &v->tree);
     v->tree.resolve = apfs_txn_virtual_resolve;
     v->tree.resolve_ctx = store;
     return rc;

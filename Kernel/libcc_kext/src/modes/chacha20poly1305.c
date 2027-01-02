@@ -223,8 +223,8 @@ static int decrypt_crypt(const struct ccmode_chacha20poly1305 *mode, void *ctx, 
     return crypt_common(ctx, nbytes, in, out, 0);
 }
 
-static int finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size_t tag_size,
-                    void *tag)
+static int encrypt_finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size_t tag_size,
+                            void *tag)
 {
     struct ccchacha20poly1305_ctx *ctx = (struct ccchacha20poly1305_ctx *)vctx;
     unsigned char lens[16];
@@ -265,6 +265,26 @@ static int finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size
     return 0;
 }
 
+/* The received tag comes in `tag` and the computed one goes out in its place,
+   as with GCM: the mode compares, so that a caller who reads the result alone
+   never takes a changed message for a genuine one. */
+static int decrypt_finalize(const struct ccmode_chacha20poly1305 *mode, void *vctx, size_t tag_size,
+                            void *tag)
+{
+    unsigned char computed[CCCHACHA20POLY1305_TAG_SIZE];
+    int differ;
+    int status = encrypt_finalize(mode, vctx, tag_size, computed);
+
+    if (status != 0 || tag == NULL) {
+        cc_clear(sizeof(computed), computed);
+        return status != 0 ? status : CCERR_PARAMETER;
+    }
+    differ = cc_cmp_safe(sizeof(computed), computed, tag);
+    memcpy(tag, computed, sizeof(computed));
+    cc_clear(sizeof(computed), computed);
+    return differ != 0 ? CCERR_INTEGRITY : CCERR_OK;
+}
+
 static const struct ccmode_chacha20poly1305 encrypt_mode = {
     sizeof(struct ccchacha20poly1305_ctx),
     CCCHACHA20_BLOCK_SIZE,
@@ -274,7 +294,7 @@ static const struct ccmode_chacha20poly1305 encrypt_mode = {
     set_iv,
     aad,
     encrypt_crypt,
-    finalize,
+    encrypt_finalize,
 };
 
 static const struct ccmode_chacha20poly1305 decrypt_mode = {
@@ -286,7 +306,7 @@ static const struct ccmode_chacha20poly1305 decrypt_mode = {
     set_iv,
     aad,
     decrypt_crypt,
-    finalize,
+    decrypt_finalize,
 };
 
 const struct ccmode_chacha20poly1305 *ccchacha20poly1305_encrypt_mode(void)
@@ -304,11 +324,20 @@ int ccchacha20poly1305_one_shot_impl(const struct ccmode_chacha20poly1305 *mode,
                                      size_t aad_len, const void *in, size_t nbytes, void *out,
                                      void *tag, size_t tag_len)
 {
+    const int decrypt = mode == &decrypt_mode;
+    unsigned char received[CCCHACHA20POLY1305_TAG_SIZE] = {0};
     struct ccchacha20poly1305_ctx ctx;
     int rc;
 
     if (mode == NULL) {
         return CCERR_PARAMETER;
+    }
+    /* The caller's tag is only read, so `finalize` gets a copy to replace. */
+    if (decrypt) {
+        if (tag == NULL || tag_len != sizeof(received)) {
+            return CCERR_PARAMETER;
+        }
+        memcpy(received, tag, sizeof(received));
     }
     rc = mode->setkey(mode, &ctx, key_len, key);
     if (rc == 0) {
@@ -321,8 +350,12 @@ int ccchacha20poly1305_one_shot_impl(const struct ccmode_chacha20poly1305 *mode,
         rc = mode->crypt(mode, &ctx, nbytes, in, out);
     }
     if (rc == 0) {
-        rc = mode->finalize(mode, &ctx, tag_len, tag);
+        rc = mode->finalize(mode, &ctx, tag_len, decrypt ? received : tag);
+        if (decrypt && rc != 0 && nbytes != 0) {
+            cc_clear(nbytes, out);
+        }
     }
     cc_clear(sizeof(ctx), &ctx);
+    cc_clear(sizeof(received), received);
     return rc;
 }

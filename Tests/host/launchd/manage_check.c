@@ -85,7 +85,7 @@ static void open_world(void)
     CHECK_INT(runtime_init(&rt, &f.p, NULL, 0), 0);
     CHECK_INT(runtime_load(&rt), 0);
     ports = fake_live_ports(&f);
-    live = f.live;
+    live = fake_live(&f, &rt);
 }
 
 static void close_world(void)
@@ -387,7 +387,7 @@ static void test_end(void)
     CHECK_INT(ended.calls, 1);
     CHECK_INT(ended.error, 0);
     CHECK_INT(fake_live_ports(&f), ports);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(rt.services_by_id.count, 0);
 
     /* One that ends before it is ready: who made it hears so. */
@@ -398,7 +398,7 @@ static void test_end(void)
     CHECK_INT(ended.calls, 1);
     turn();
     CHECK(!f.state_running); /* nobody needs the file */
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -426,7 +426,7 @@ static void test_end_while_reading(void)
     CHECK_INT(manage_end_domain(&rt, domain("user/501"), ask(&b)), 0);
     fake_state_end(&f, ENOENT, NULL);
     turn();
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -814,8 +814,9 @@ static void test_start_fails(void)
     svc = load(&rt.system, LABEL("p") "<key>LaunchOnlyOnce</key><true/>"
                                       "<key>RunAtLoad</key><true/>");
     turn();
-    CHECK_INT(manage_start(&rt, svc, true, ask(&a)), EALREADY);
-    CHECK_INT(a.calls, 0);
+    /* Its own waiter: were the start taken, a waiter asked with twice would never end. */
+    CHECK_INT(manage_start(&rt, svc, true, ask(&second)), EALREADY);
+    CHECK_INT(second.calls, 0);
     CHECK_INT(svc->state, STATE_RUNNING);
     CHECK(!fake_child_of(&f, svc->pid)->terminated);
     CHECK_INT(manage_start(&rt, svc, false, ask(&a)), 0);
@@ -882,7 +883,7 @@ static void test_remove(void)
     CHECK_INT(c.calls, 1);
     CHECK_INT(c.error, MANAGE_NO_SERVICE);
     CHECK(service("system/j") == NULL);
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(fake_live_ports(&f), ports);
     CHECK(rt.timers.first == NULL);
     close_world();
@@ -1239,6 +1240,42 @@ static void test_too_large(void)
     close_world();
 }
 
+/* A job without a limit that does not end keeps its domain, and can still be reached. */
+static void test_job_without_limit(void)
+{
+    struct target target = target_of("gui/501/deaf");
+    struct answer ended;
+    struct answer again;
+    struct service *job;
+    struct domain *gui;
+    pid_t pid;
+
+    open_world();
+    gui = make("gui/501");
+    job = load(gui, LABEL("deaf") "<key>RunAtLoad</key><true/>"
+                                  "<key>ExitTimeOut</key><integer>0</integer>");
+    CHECK(job != NULL && job->pid > 0);
+    pid = job->pid;
+    CHECK_INT(manage_end_domain(&rt, gui, ask(&ended)), 0);
+    CHECK(fake_child_of(&f, pid)->terminated);
+    for (int minute = 0; minute < 120; minute++) {
+        f.now_ms += 60000;
+        turn();
+    }
+    CHECK(!fake_child_of(&f, pid)->killed);
+    CHECK_INT(create("gui/501", &again), EBUSY);
+    /* For every request but these two the domain is gone. */
+    CHECK(manage_find_service(&rt, &target) == NULL);
+    CHECK(manage_find_leaving(&rt, &target) == job);
+    CHECK_INT(manage_signal(&rt, job, SIGKILL), 0);
+    CHECK(fake_child_of(&f, pid)->killed);
+    fake_exit_child(&f, pid, SIGKILL);
+    turn();
+    CHECK(manage_find_leaving(&rt, &target) == NULL);
+    CHECK_INT(create("gui/501", &again), 0);
+    close_world();
+}
+
 static void test_shutdown(void)
 {
     struct domain *gui;
@@ -1311,7 +1348,7 @@ static void test_client_domain(void)
     fake_client_exit(&f, req.pid);
     fake_exit_child(&f, f.last_pid, 0);
     turn();
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     close_world();
 }
 
@@ -1387,11 +1424,11 @@ static void test_no_memory(void)
         visit(true);
         failed = f.failed_allocs != 0;
         f.fail_at = 0;
-        CHECK_INT(f.live, live);
+        CHECK_INT(fake_live(&f, &rt), live);
         CHECK_INT(fake_live_ports(&f), ports);
         CHECK_INT(rt.services_by_id.count + rt.services_by_pid.count + rt.domains_by_uid.count, 0);
         visit(false);
-        CHECK_INT(f.live, live);
+        CHECK_INT(fake_live(&f, &rt), live);
         close_world();
     }
 }
@@ -1402,7 +1439,7 @@ static void test_many_visits(void)
     for (int i = 0; i < 10000; i++) {
         visit(false);
     }
-    CHECK_INT(f.live, live);
+    CHECK_INT(fake_live(&f, &rt), live);
     CHECK_INT(fake_live_ports(&f), ports);
     CHECK_INT(f.spawn_calls, 10000);
     CHECK(rt.timers.first == NULL);
@@ -1826,6 +1863,38 @@ static void test_never_starts(void)
     close_world();
 }
 
+/* A job that ends at once starts once a second at most, whatever its throttle says. */
+static void test_ends_at_once(void)
+{
+    const char *const targets[] = {"gui/501", "system"};
+
+    for (size_t t = 0; t < 2; t++) {
+        struct service *svc;
+
+        open_world();
+        svc = load(t == 0 ? make(targets[t]) : &rt.system,
+                   LABEL("e") "<key>KeepAlive</key><true/>"
+                              "<key>ThrottleInterval</key><integer>0</integer>");
+        CHECK_INT(svc->def.throttle_ms, 1000);
+        CHECK_INT(fake_log_count_with(&f, "ThrottleInterval: less than 1 second"), 1);
+        for (int i = 0; i < 100; i++) {
+            turn();
+            if (svc->pid > 0) {
+                fake_exit_child(&f, svc->pid, 0);
+            }
+        }
+        CHECK_INT(f.spawn_calls, 1);
+        CHECK_INT(svc->state, STATE_THROTTLED);
+        f.now_ms += 999;
+        turn();
+        CHECK_INT(f.spawn_calls, 1);
+        f.now_ms += 1;
+        turn();
+        CHECK_INT(f.spawn_calls, 2);
+        close_world();
+    }
+}
+
 /* Its arguments are sent once more as the program. */
 static void test_too_large_to_start(void)
 {
@@ -2000,6 +2069,7 @@ void run_manage_tests(void)
     test_slow_disk();
     test_log_of_users();
     test_too_large();
+    test_job_without_limit();
     test_shutdown();
     test_client_domain();
     test_no_memory();
@@ -2013,6 +2083,7 @@ void run_manage_tests(void)
     test_after_exit();
     test_log_lines();
     test_never_starts();
+    test_ends_at_once();
     test_too_large_to_start();
     test_reader_does_not_start();
     test_message_while_waiting();

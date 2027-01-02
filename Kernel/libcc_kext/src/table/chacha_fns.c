@@ -120,11 +120,9 @@ static int chacha_verify(const struct ccchacha20poly1305_info *info, ccchacha20p
     if (ctx == NULL || tag == NULL) {
         return CCERR_PARAMETER;
     }
+    memcpy(expected, tag, sizeof(expected));
     rc = ccchacha20poly1305_decrypt_mode()->finalize(ccchacha20poly1305_decrypt_mode(), ctx,
                                                      sizeof(expected), expected);
-    if (rc == 0) {
-        rc = (cc_cmp_safe(sizeof(expected), expected, tag) == 0) ? CCERR_OK : CCERR_INTEGRITY;
-    }
     cc_clear(sizeof(expected), expected);
     return rc;
 }

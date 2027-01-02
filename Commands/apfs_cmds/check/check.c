@@ -344,6 +344,13 @@ static int check_node(struct check *c, struct check_tree *t, uint64_t oid, int l
         uint32_t val_len;
 
         (void)node_entry(t, &n, i, &key, &key_len, &val, &val_len);
+        /* No key of any tree is near this long, and the last one is kept to compare with. */
+        if (key_len > sizeof(t->last)) {
+            check_error(c, "(oid 0x%llx) %s: btn: invalid key of entry %u", (unsigned long long)oid,
+                        t->what, i);
+            ok = 0;
+            continue;
+        }
         if (i == 0 && least != NULL && t->compare(key, key_len, least, least_len) < 0) {
             check_error(c, "(oid 0x%llx) %s: btn: its first key is below that of its parent",
                         (unsigned long long)oid, t->what);
@@ -370,7 +377,7 @@ static int check_node(struct check *c, struct check_tree *t, uint64_t oid, int l
                         (unsigned long long)oid, t->what, i);
             ok = 0;
         }
-        memcpy(t->last, key, key_len < sizeof(t->last) ? key_len : sizeof(t->last));
+        memcpy(t->last, key, key_len);
         t->last_len = key_len;
         t->records++;
         if (key_len > t->longest_key)
@@ -615,6 +622,15 @@ static void check_queue(struct check *c, const uint8_t *q, int pool)
 }
 
 /* Reads the space manager and the queues. The chunks come last, when every use is known. */
+/* Whether a table of `bytes`, whose offset the space manager has at `at`, lies in it behind its
+ * head. */
+static int within(const uint8_t *sm, size_t at, uint64_t bytes, uint64_t size)
+{
+    const uint64_t offset = apfs_le32(sm + at);
+
+    return offset >= SPACEMAN_HEAD && offset <= size && bytes <= size - offset;
+}
+
 static uint8_t *check_spaceman(struct check *c, uint32_t *size)
 {
     struct ephemeral *e = find_ephemeral(c, apfs_le64(c->nx + NX(nx_spaceman_oid)));
@@ -653,9 +669,9 @@ static uint8_t *check_spaceman(struct check *c, uint32_t *size)
     if (c->pool_blocks < g->pool_blocks || apfs_le32(sm + 160) == 0 ||
         c->pool_blocks > (uint64_t)apfs_le32(sm + 160) * c->bs * 8u ||
         apfs_le32(sm + 160) > e->size / 10u ||
-        apfs_le32(sm + 324) + 8u * apfs_le32(sm + 160) > e->size ||
-        apfs_le32(sm + 328) + 2u * apfs_le32(sm + 160) > e->size ||
-        apfs_le32(sm + 80) + 8ull * (g->cabs != 0 ? g->cabs : g->cibs) > e->size) {
+        !within(sm, 324, 8u * (uint64_t)apfs_le32(sm + 160), e->size) ||
+        !within(sm, 328, 2u * (uint64_t)apfs_le32(sm + 160), e->size) ||
+        !within(sm, 80, 8u * (uint64_t)(g->cabs != 0 ? g->cabs : g->cibs), e->size)) {
         check_error(c, "sm: invalid internal pool");
         free(sm);
         return NULL;

@@ -89,8 +89,9 @@ int ccchacha20poly1305_one_shot_impl(const struct ccmode_chacha20poly1305 *mode,
 
 /*
  * setkey, set_iv, aad, crypt and finalize against a context on the stack.
- * With the decrypt mode `in` is ciphertext and `out` is plaintext; the tag is
- * still written to `tag`, so the caller decides whether it matches.
+ * With the decrypt mode `in` is ciphertext, `out` is plaintext and `tag` is the
+ * received tag, which is only read: the result is CCERR_INTEGRITY and `out` is
+ * cleared when it is not the tag of the message.
  */
 #define ccchacha20poly1305_one_shot(mode, key, key_len, nonce, aad, aad_len, in, nbytes, out, tag, \
                                     tag_len)                                                       \

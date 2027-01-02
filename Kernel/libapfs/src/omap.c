@@ -23,8 +23,8 @@ static int omap_open_tree(struct apfs_omap *omap)
         return APFS_ERR_UNSUPPORTED;
     if (omap->tree_oid == 0)
         return APFS_ERR_CORRUPT;
-    err =
-        apfs_btree_open(omap->host, omap->block_size, omap->tree_oid, APFS_TYPE_OMAP, &omap->tree);
+    err = apfs_btree_open(omap->host, omap->block_size, omap->blocks, omap->tree_oid,
+                          APFS_TYPE_OMAP, &omap->tree);
     if (err != APFS_ERR_OK)
         return err;
     if (!omap->tree.fixed || omap->tree.key_size != 16 || omap->tree.val_size != 16)
@@ -33,7 +33,7 @@ static int omap_open_tree(struct apfs_omap *omap)
     return APFS_ERR_OK;
 }
 
-int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t oid,
+int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t blocks, uint64_t oid,
                    struct apfs_omap *omap)
 {
     uint8_t *buf;
@@ -87,6 +87,7 @@ int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t oid,
     }
     omap->host = host;
     omap->block_size = block_size;
+    omap->blocks = blocks;
     omap->oid = oid;
     omap->xid = apfs_le64(buf + 16);
     omap->tree_oid = tree_oid;

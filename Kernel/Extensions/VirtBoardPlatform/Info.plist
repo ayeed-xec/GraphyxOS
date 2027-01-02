@@ -70,6 +70,17 @@
 			<key>IONameMatch</key>
 			<string>arm,psci-1.0</string>
 		</dict>
+		<key>NORNVRAMController</key>
+		<dict>
+			<key>CFBundleIdentifier</key>
+			<string>org.graphyx.driver.VirtBoardPlatform</string>
+			<key>IOClass</key>
+			<string>NORNVRAMController</string>
+			<key>IOProviderClass</key>
+			<string>IOPlatformDevice</string>
+			<key>IONameMatch</key>
+			<string>nvram,cfi-flash</string>
+		</dict>
 		<key>PL031RTC</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
