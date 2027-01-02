@@ -36,8 +36,8 @@ struct CGDataProvider {
         CFDataRef data;
         char *path;
         struct {
-            CGDataProviderRef parent;
-            size_t offset;
+            CGDataProviderRef parent; // never a part itself
+            size_t offset, limit;     // at most `limit` bytes from there on
         } part;
         CGDataProviderSequentialCallbacks sequential;
         CGDataProviderDirectCallbacks direct;
@@ -204,11 +204,23 @@ CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef url)
     return CGDataProviderCreateWithFilename((const char *)path);
 }
 
+// A part of a part is one of the whole, so that parts of parts never become a chain.
 CGDataProviderRef provider_create_part(CGDataProviderRef parent, size_t offset, size_t size)
 {
     CGDataProviderRef provider = provider_create(PROVIDER_PART, NULL, size);
+    size_t limit = size;
 
+    if (parent->kind == PROVIDER_PART) {
+        size_t most = parent->part.limit;
+
+        // Nothing beyond the end of the part between them.
+        offset = offset < most ? offset : most;
+        limit = limit < most - offset ? limit : most - offset;
+        offset += parent->part.offset;
+        parent = parent->part.parent;
+    }
     if (provider != NULL) {
+        provider->part.limit = limit;
         provider->part.parent = CGDataProviderRetain(parent);
         provider->part.offset = offset;
     }
@@ -363,8 +375,8 @@ bool provider_bytes_get(CGDataProviderRef provider, struct provider_bytes *bytes
         }
         bytes->bytes += provider->part.offset;
         bytes->size -= provider->part.offset;
-        if (bytes->size > provider->size)
-            bytes->size = provider->size;
+        if (bytes->size > provider->part.limit)
+            bytes->size = provider->part.limit;
         return true;
     case PROVIDER_FILE:
         bytes->copy = file_read(provider->path);
