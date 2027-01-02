@@ -534,8 +534,8 @@ int apfs_node_settle(struct apfs_node *node)
             break;
         rc = apfs_volume_setattr(&m->volume, node->ino, &change);
         lck_mtx_lock(node->leaf);
-        if (rc == APFS_ERR_AGAIN) {
-            /* Others may change it before the next try, so this waits below what they do. */
+        if (rc != APFS_ERR_OK) {
+            /* It waits for the next try, below what others have changed since. */
             merge(&change, &node->pending);
             node->pending = change;
         }
@@ -592,17 +592,20 @@ void apfs_node_reclaim(vnode_t vp)
         return;
     m = node->mounted;
     apfs_node_inactive(vp);
-    /* Whoever looks for the inode next reads it from the tree. */
-    if (!vnode_isdir(vp) && !node->gone) {
-        const int error = apfs_node_settle(node);
-
-        if (error != 0)
-            apfs_write_failed(m, error);
-    }
-    if (node->data != NULL) {
+    if (node->data != NULL)
         apfs_write_wait(node);
-        apfs_file_unreserve(node, 0, UINT64_MAX);
+    /* Whoever looks for the inode next reads it from the tree. Nobody can ask the file any more
+     * for what it could not write, so whoever asks the volume next hears of it. */
+    if (!vnode_isdir(vp) && !node->gone) {
+        int error = apfs_node_settle(node);
+
+        if (error == 0)
+            error = atomic_load(&node->write_error);
+        if (error != 0)
+            apfs_write_lost(m, error);
     }
+    if (node->data != NULL)
+        apfs_file_unreserve(node, 0, UINT64_MAX);
     vnode_removefsref(vp);
     lck_mtx_lock(m->node_lock);
     LIST_REMOVE(node, link);

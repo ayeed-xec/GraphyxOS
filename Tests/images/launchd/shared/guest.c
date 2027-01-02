@@ -11,8 +11,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define MARKER_DIR "/private/tmp"
-
 /* Opens a file for a marker; until /private/tmp is mounted the root is read-only. */
 static int marker_open(const char *path)
 {

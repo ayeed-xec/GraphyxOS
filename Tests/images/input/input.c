@@ -137,7 +137,8 @@ static mach_port_t find(const char *matching, int tries)
                                                 &result, &service) == KERN_SUCCESS &&
             result == KERN_SUCCESS && service != MACH_PORT_NULL)
             return service;
-        usleep(50000);
+        if (tries > 0)
+            usleep(50000);
     }
     return MACH_PORT_NULL;
 }
@@ -721,6 +722,111 @@ static int run(const char *program, uid_t user)
     return WEXITSTATUS(status);
 }
 
+/* A program without entitlements that `user` runs beside this one. */
+struct helper {
+    pid_t pid;
+    int go, ready;
+};
+
+static void start(struct helper *helper, const char *mode, uid_t user)
+{
+    int go[2] = {-1, -1}, ready[2] = {-1, -1};
+
+    helper->pid = -1;
+    CHECK(pipe(go) == 0 && pipe(ready) == 0);
+    fflush(stdout);
+    helper->pid = fork();
+    if (helper->pid == 0) {
+        char in[12], out[12];
+        char *const arguments[] = {(char *)(uintptr_t) "/bin/denied", (char *)(uintptr_t)mode, in,
+                                   out, NULL};
+        char *const environment[] = {NULL};
+
+        close(go[1]);
+        close(ready[0]);
+        snprintf(in, sizeof(in), "%d", go[0]);
+        snprintf(out, sizeof(out), "%d", ready[1]);
+        if (setuid(user) == 0)
+            execve(arguments[0], arguments, environment);
+        _exit(127);
+    }
+    close(go[0]);
+    close(ready[1]);
+    helper->go = go[1];
+    helper->ready = ready[0];
+    CHECK(helper->pid > 0);
+}
+
+/* It has come as far as it says with a byte. */
+static int heard(const struct helper *helper)
+{
+    char byte;
+
+    return read(helper->ready, &byte, 1) == 1;
+}
+
+static int tell(const struct helper *helper)
+{
+    return write(helper->go, "g", 1) == 1;
+}
+
+/* Its exit status, or -1. */
+static int ended(const struct helper *helper)
+{
+    int status = -1;
+
+    close(helper->go);
+    close(helper->ready);
+    if (waitpid(helper->pid, &status, 0) != helper->pid || !WIFEXITED(status))
+        return -1;
+    return WEXITSTATUS(status);
+}
+
+/* A program that may not listen to the keyboard gets none of its keys, whatever it calls; the
+   same calls at a device that it may open get the report. */
+static void listener(struct device *keyboard, struct device *vendor)
+{
+    static const uint8_t seven = 7;
+    struct helper helper;
+
+    start(&helper, "listen", 501);
+    CHECK(heard(&helper));
+    CHECK(report(vendor, &seven, 1) == KERN_SUCCESS);
+    type_keys(keyboard);
+    CHECK(tell(&helper));
+    CHECK(ended(&helper) == 0);
+}
+
+/* Keyboards that a program tries to open from the moment each is in the registry. */
+static void early_keyboards(mach_port_t resource)
+{
+    const int before = failures;
+    struct helper helper;
+    uint32_t made = 0;
+
+    start(&helper, "early", 501);
+    CHECK(heard(&helper));
+    for (; made < kEarlyRounds && failures == before; made++) {
+        struct device device = {0};
+
+        CHECK(open_connection(resource, 0, &device.maker) == KERN_SUCCESS);
+        /* It looks for the next keyboard from now on. The last one is gone before that, so
+           that every device it finds is the new one. */
+        CHECK(tell(&helper));
+        CHECK(create(&device, kEarlyProduct + made, keyboard_descriptor,
+                     sizeof(keyboard_descriptor)) == KERN_SUCCESS);
+        CHECK(heard(&helper));
+        CHECK(io_service_close(device.maker) == KERN_SUCCESS);
+        CHECK(mach_port_deallocate(mach_task_self(), device.maker) == KERN_SUCCESS);
+        for (int tries = 1200;
+             find_part("IOHIDDevice", kEarlyProduct + made, 1) != MACH_PORT_NULL && tries > 0;
+             tries--)
+            usleep(50000);
+    }
+    CHECK(ended(&helper) == 0);
+    printf("input: %u keyboards, and none was opened before it had started\n", made);
+}
+
 /* A keyboard's driver starts when kernelmanagerd has checked in, and not before. */
 static void check_in(void)
 {
@@ -744,6 +850,12 @@ int main(int argc, char **argv)
 
     if (argc < 1 || host_get_io_main(mach_host_self(), &io_main) != KERN_SUCCESS)
         return 1;
+    if (strcmp(argv[0], "/bin/denied") == 0 && argc == 4) {
+        const int go = atoi(argv[2]), ready = atoi(argv[3]);
+
+        return strcmp(argv[1], "listen") == 0 ? refused_listener(go, ready)
+                                              : early_opener(go, ready);
+    }
     if (strcmp(argv[0], "/bin/denied") == 0)
         return getuid() == 0 ? denied() : console_user();
     if (!open_console())
@@ -773,6 +885,8 @@ int main(int argc, char **argv)
         CHECK(run("/bin/denied", 0) == 0);
         log_in();
         CHECK(run("/bin/denied", 501) == 0);
+        listener(&keyboard, &vendor);
+        early_keyboards(resource);
         type_keys(&keyboard);
         hold_keys(&keyboard);
         move_mouse(&mouse);

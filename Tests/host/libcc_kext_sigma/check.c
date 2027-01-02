@@ -19,7 +19,7 @@
 
 #include <corecrypto/ccsigma.h>
 
-#define EXPECTED_CHECKS 43
+#define EXPECTED_CHECKS 44
 
 static int failed;
 static int passed;
@@ -122,8 +122,17 @@ int main(void)
     expect(ccsigma_seal(&a, aad, sizeof(aad) - 1, sizeof(plain) - 1, plain, sealed, tag1) == 0,
            "the initiator seals a third message");
     tag1[0] ^= 1;
+    memset(opened, 0x5a, sizeof(opened));
     expect(ccsigma_open(&b, aad, sizeof(aad) - 1, sizeof(plain) - 1, sealed, tag1, opened) != 0,
            "an altered tag is refused");
+    {
+        unsigned char any = 0;
+
+        for (size_t i = 0; i < sizeof(plain) - 1; i++) {
+            any |= opened[i];
+        }
+        expect(any == 0, "and no plaintext is left for it");
+    }
     tag1[0] ^= 1;
     expect(ccsigma_open(&b, aad, sizeof(aad) - 1, sizeof(plain) - 1, sealed, tag1, opened) == 0,
            "the restored tag opens");

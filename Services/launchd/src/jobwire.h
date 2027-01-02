@@ -103,6 +103,10 @@ struct jobwire_spec {
     struct jobwire_limit limits[JOBWIRE_LIMIT_COUNT];
     bool nice_set;
     int32_t nice_value;
+    bool low_priority_io;
+    bool low_priority_background_io;
+    uint32_t track_flags; /* PROC_DIRTY_*; 0: not tracked, and idle_s means nothing */
+    uint32_t idle_s;      /* 0: it does not end for being idle */
 };
 
 /* The step reported in a failure record, in setup order. */
@@ -120,6 +124,7 @@ enum jobwire_step {
     JOBWIRE_STEP_USER,
     JOBWIRE_STEP_BUNDLE,  /* the bundle was refused */
     JOBWIRE_STEP_SESSION, /* the audit session */
+    JOBWIRE_STEP_IO,      /* the priority of its reads and writes */
     JOBWIRE_STEP_EXEC,
 };
 

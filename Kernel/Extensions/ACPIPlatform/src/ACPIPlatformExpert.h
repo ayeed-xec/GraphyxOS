@@ -50,6 +50,7 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     virtual void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) override;
     virtual void setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs) override;
     virtual int haltRestart(unsigned int type) override;
+    virtual bool getMachineName(char *name, int maxLength) override;
 
     void cpuRegistered(ACPICPU *cpu);
     void startPhase2(void);

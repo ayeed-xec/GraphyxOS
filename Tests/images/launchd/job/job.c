@@ -13,7 +13,9 @@
  *   stubborn         ignores SIGTERM until ExitTimeOut's SIGKILL
  *   stopper          waits for every marker, or for one that says a check of the
  *                    XPC services failed, checks kill(1, SIGTERM) is EPERM,
- *                    then calls reboot(RB_HALT); the kernel signals process 1 */
+ *                    then becomes shutdown -h now. With launchd-restarts=1 in the
+ *                    boot arguments it restarts the machine a moment after the start,
+ *                    whatever the other jobs do by then */
 
 #include "../shared/guest.h"
 
@@ -26,16 +28,15 @@
 #include <mach/mig_errors.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/reboot.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
-
-#define MARKER_DIR "/private/tmp"
 
 /* Counts the starts of a job that launchd restarts, up to three: <tag>-1 to <tag>-3. */
 static void mark_start(const char *tag)
@@ -202,32 +203,72 @@ static void run_orphan(const char *tag)
     _exit(0);
 }
 
+static void restart_soon(void)
+{
+    static const char *const words[][4] = {{"/sbin/shutdown", "shutdown", "-r", "now"},
+                                           {"/sbin/reboot", "reboot", NULL, NULL},
+                                           {"/bin/launchctl", "launchctl", "reboot", NULL}};
+    const char *const *w = words[arc4random_uniform(3)];
+    unsigned wait_ms = arc4random_uniform(4000);
+
+    printf("job: stopper running %s in %u ms\n", w[0], wait_ms);
+    fflush(stdout);
+    usleep(wait_ms * 1000);
+    execl(w[0], w[1], w[2], w[3], NULL);
+    printf("job: stopper has no %s: %d\n", w[0], errno);
+    fflush(stdout);
+}
+
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
-        "keys",       "reader",       "abandon-true",  "crash-3",    "fail-3",
-        "mach-start", "mach-lookups", "mach-echo-2",   "mach-queue", "mach-wrong",
-        "mach-bad",   "mach-die-2",   "mach-register", "xpc-many",   "control",
+        "keys",          "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
+        "mach-lookups",  "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
+        "mach-register", "xpc-many",    "control",      "demand",     "leave",
     };
-    int tries, i;
-    int missing = 1;
+    char boot_arguments[1024] = "";
+    size_t size = sizeof(boot_arguments) - 1;
+    const int count = (int)(sizeof(wait_for) / sizeof(wait_for[0]));
+    struct timespec last = {0, 0};
+    int missing = count;
+    int quiet = 0;
+    int i;
 
-    /* The clients of the XPC services take most of this time in the emulator. */
-    for (tries = 0; tries < 9000 && !marker_exists("xpc-failed"); tries++) {
+    if (sysctlbyname("kern.bootargs", boot_arguments, &size, NULL, 0) == 0 &&
+        strstr(boot_arguments, "launchd-restarts=1") != NULL) {
+        restart_soon();
+        return;
+    }
+
+    /* A slow machine may take long for the whole. But when nobody has made a marker for ten
+     * minutes, the test stands still: say which parts are missing, and end the machine all the
+     * same. */
+    while (missing != 0 && quiet < 6000 && !marker_exists("xpc-failed")) {
+        struct stat st;
+        bool made = stat(MARKER_DIR, &st) == 0 && (st.st_mtimespec.tv_sec != last.tv_sec ||
+                                                   st.st_mtimespec.tv_nsec != last.tv_nsec);
+
+        if (made) {
+            last = st.st_mtimespec;
+        }
         missing = 0;
-        for (i = 0; i < (int)(sizeof(wait_for) / sizeof(wait_for[0])); i++) {
+        for (i = 0; i < count; i++) {
+            missing += marker_exists(wait_for[i]) ? 0 : 1;
+        }
+        quiet = made ? 0 : quiet + 1;
+        if (missing != 0) {
+            usleep(100000);
+        }
+    }
+    if (missing != 0 && !marker_exists("xpc-failed")) {
+        for (i = 0; i < count; i++) {
             if (!marker_exists(wait_for[i])) {
-                missing = 1;
+                printf("job: stopper still waits for %s\n", wait_for[i]);
             }
         }
-        if (!missing) {
-            break;
-        }
-        usleep(100000);
-    }
-    if (missing && !marker_exists("xpc-failed")) {
-        printf("job: stopper timeout\n");
         fflush(stdout);
+        execl("/sbin/shutdown", "shutdown", "-h", "now", NULL);
+        printf("job: stopper has no shutdown: %d\n", errno);
     }
     else {
         sleep(3);
@@ -237,11 +278,10 @@ static void run_stopper(void)
         }
         else {
             printf("job: stopper kill(1, SIGTERM) failed with EPERM\n");
-            printf("job: stopper calling reboot(RB_HALT)\n");
+            printf("job: stopper running shutdown -h now\n");
             fflush(stdout);
-            if (reboot(RB_HALT) != 0) {
-                printf("job: stopper reboot failed: %d\n", errno);
-            }
+            execl("/sbin/shutdown", "shutdown", "-h", "now", NULL);
+            printf("job: stopper has no shutdown: %d\n", errno);
         }
     }
     fflush(stdout);

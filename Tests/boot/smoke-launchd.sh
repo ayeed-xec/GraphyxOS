@@ -21,8 +21,9 @@
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
 #   org.graphyx.rootexec     RootDirectory without the program: setup failed at exec
 #   org.graphyx.workmissing  WorkingDirectory missing: setup failed at working
+#   org.graphyx.loglink      output behind a link into a directory of root: failed at stdout
 #   org.graphyx.stubborn     ignores SIGTERM; ExitTimeOut ends in SIGKILL
-#   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then reboot(RB_HALT)
+#   org.graphyx.stopper      checks kill(1, SIGTERM) is EPERM, then runs shutdown -h now
 #   org.graphyx.xpc-*        clients of the XPC services in BundleClient.app
 #                            (Tests/images/launchd/client/client.c); they start
 #                            once mach-bad has measured launchd
@@ -31,10 +32,19 @@
 #                            of a user's domain, and hostile control clients
 #                            (Tests/images/launchd/control/control.c); xpc-many
 #                            starts it with launchctl kickstart
+#   org.graphyx.demand       makes jobs and what starts them: sockets, paths, queues, times,
+#                            mounts, other jobs, and a thousand at once
+#                            (Tests/images/launchd/demand/demand.c)
+#   org.graphyx.leave        jobs that are idle, clean and busy when they are ended
+#                            (Tests/images/launchd/leave/leave.c)
+#
+# Then the same image starts again and restarts itself LAUNCHD_RESTARTS times, each time after
+# up to four seconds, while its jobs run.
 #
 #   smoke-launchd.sh [x86_64|arm64]...      (both without an argument)
 #
-# BOOT_CPUS (1 without it) is the number of processors.
+# BOOT_CPUS (1 without it) is the number of processors, LAUNCHD_RESTARTS (3 without it) how often
+# the machine restarts; 0 leaves that part out.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -46,6 +56,12 @@ else
 	BUILD=$(mktemp -d "$ROOT/build/boot-smoke-launchd.XXXXXX")
 fi
 export BOOT_BUILD_DIR=$BUILD
+RESTARTS=${LAUNCHD_RESTARTS:-3}
+# Those of Boot/run-xnu.sh and run-xnu-arm64.sh, for one word more.
+declare -A boot_args=(
+	[x86_64]='debug=0x4e serial=3 -v keepsyms=1'
+	[arm64]='debug=0x14e serial=3 -v keepsyms=1 -noprogress ml-timeout-global-scale=20'
+)
 
 fail() {
 	echo "smoke-launchd: $*" >&2
@@ -154,9 +170,12 @@ boot() {
 		--out "$out" \
 		--timeout "$timeout" \
 		"${machine[@]}" \
-		--until 'signal 15: stopping jobs'
+		--until 'CPU halted'
 	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$out/serial.txt"
 	local log=$out/serial.txt
+
+	# The stopper ends a test that stands still, and names what never ended.
+	expect_absent "$log" '^job: stopper still waits for '
 
 	# Boot, the old init job and the simple argument job. The old init's userland
 	# programs are not in this image, however many it lists, so each exec fails
@@ -230,6 +249,9 @@ boot() {
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootmissing: setup failed at root: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.workmissing: setup failed at working: 2$'
 	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.rootexec: setup failed at exec: 2$'
+	# A job with a user is that user before its output is opened: a name in /private/tmp
+	# for a file in a directory of root gets it nothing.
+	expect_in_order "$log" '^\[E\] launchd: org\.graphyx\.loglink: setup failed at stdout: 13$'
 
 	# Orphans: killed with the process group, or left alone.
 	expect_in_order "$log" \
@@ -370,7 +392,7 @@ boot() {
 		'^xpc-many: launchd after 200 clients: ports [0-9]+ -> [0-9]+, memory [0-9]+ -> [0-9]+$' \
 		"^xpc-many: launchd's ports and memory are back\$" \
 		'^xpc-many: times: look-up [0-9]+ us, first message with start [0-9]+ us, round trip [0-9]+ us$' \
-		'^job: stopper calling reboot\(RB_HALT\)$'
+		'^job: stopper running shutdown -h now$'
 	expect_at_least "$log" \
 		'^\[N\] launchd: org\.graphyx\.bundle\.echo: exited on signal 15$' 200
 	echo "smoke-launchd: $arch: $(grep -aE '^xpc-many: times: ' "$log")"
@@ -392,27 +414,94 @@ boot() {
 		'^control: a right that cannot be sent on is refused$' \
 		'^control: times: launchctl print system [0-9]+ us$' \
 		'^control: a domain ends with its agents$' \
-		'^job: stopper calling reboot\(RB_HALT\)$'
+		'^job: stopper running shutdown -h now$'
 	expect_absent "$log" '^control: .*FAIL'
 	echo "smoke-launchd: $arch: $(grep -aE '^control: launchd after ' "$log")"
 	echo "smoke-launchd: $arch: $(grep -aE '^control: times: ' "$log")"
 
-	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so the stopper
-	# checks EPERM and calls reboot(RB_HALT); the kernel itself sends SIGTERM to
-	# process 1 and kills the jobs. The stubborn job's SIGKILL after ExitTimeOut
-	# and launchd's own shutdown complete line stay host tests until L3. The
-	# kernel's "Killing all processes " has no newline, so launchd's line follows it.
+	# What starts a job. A check that finds something wrong prints a line with FAIL.
+	expect_in_order "$log" \
+		'^control: a domain ends with its agents$' \
+		'^demand: a socket waits for its job, outlives it, and starts it again: pids [0-9]+ [0-9]+$' \
+		'^demand: a watched path starts its job when it is made, written, replaced and moved away$' \
+		'^demand: a queue runs its job until it is empty: 3 runs for 3 files$' \
+		'^demand: StartInterval 2: the fourth start came [0-9]+ ms after the first$' \
+		'^demand: an XPC activity starts its job when it is due, once, and runs in a process that is none$' \
+		'^demand: StartCalendarInterval: at its time, once after a jump of the clock, and again after one back$' \
+		'^demand: KeepAlive: Crashed, PathState and OtherJobEnabled hold and end; a mount starts a job$' \
+		'^demand: launchd after 1000 jobs, twice: ports [0-9]+ -> [0-9]+, memory [0-9]+ -> [0-9]+$' \
+		'^job: stopper running shutdown -h now$'
+	expect_absent "$log" '^demand: .*FAIL'
+	grep -aE '^demand: (times|launchd after)' "$log" | while read -r want; do
+		echo "smoke-launchd: $arch: $want"
+	done
+
+	# How jobs end. A check that finds something wrong prints a line with FAIL.
+	expect_in_order "$log" \
+		'^demand: launchd after 1000 jobs, twice: ' \
+		'^leave: an idle job ends after TimeOut, and the next message starts it: pids [0-9]+ [0-9]+, ' \
+		'^leave: a clean job is ended at once: pids [0-9]+ [0-9]+$' \
+		'^leave: a busy job finishes its work first: pids [0-9]+ [0-9]+$' \
+		'^leave: an ordinary user ends the machine with none of 4 programs$' \
+		'^job: stopper running shutdown -h now$'
+	expect_absent "$log" '^leave: .*FAIL'
+	expect_count "$log" '^leave: busy: [0-9]+ has finished its work after SIGTERM$' 2
+
+	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so shutdown(8) asks launchd. The job
+	# that ignores SIGTERM is killed after its ExitTimeOut, the busy one finishes its work, and
+	# no job starts any more. The kernel writes its last line when launchd has let it.
 	expect_in_order "$log" \
 		'^job: stopper kill\(1, SIGTERM\) failed with EPERM$' \
-		'^job: stopper calling reboot\(RB_HALT\)$' \
-		'\[N\] launchd: signal 15: stopping jobs$'
-	expect_absent "$log" \
+		'^job: stopper running shutdown -h now$' \
+		'^\[N\] launchd: shutdown: users$' \
+		'^\[N\] launchd: shutdown: services$' \
+		'^\[N\] launchd: org\.graphyx\.stubborn: did not exit on SIGTERM; sending SIGKILL$' \
+		'^\[N\] launchd: org\.graphyx\.stubborn: exited on signal 9$' \
+		'^\[N\] launchd: shutdown: rest$' \
+		'^\[N\] launchd: shutdown: disks$' \
+		'^\[N\] launchd: shutdown: kernel$' \
+		'CPU halted$'
+	expect_absent "$log" "${shutdown_faults[@]}" \
 		'job: stopper kill\(1, SIGTERM\) did not fail with EPERM' \
-		'job: stopper reboot failed' \
-		'job: stopper timeout' \
-		'initproc exited'
+		'job: stopper has no '
+	local down last
+	down=$(grep -an 'launchd: shutdown: services$' "$log" | cut -d: -f1)
+	last=$(grep -anE 'launchd: .*: started pid [0-9]+$' "$log" | tail -n 1 | cut -d: -f1)
+	[[ "$last" -lt "$down" ]] || fail "a job was started during the shutdown"
+	echo "smoke-launchd: $arch: launchd ran the daemons and the XPC services, and halted"
+	[[ "$RESTARTS" -eq 0 ]] || restarts "$arch" "$run" "$from" "$collection" "${machine[@]}"
+}
 
-	echo "smoke-launchd: $arch: launchd ran the L1 daemons and the XPC services"
+# What no shutdown may leave in the log.
+shutdown_faults=(
+	'initproc exited'
+	'^panic\('
+	'launchd: shutdown: .*(hangs|nonsense|stays mounted|not all|no time|cannot|refused|do not end|data may be lost)'
+	'launchd: shutdown: over'
+)
+
+# restarts ARCH RUN FROM COLLECTION MACHINE...: the machine starts, restarts in the middle of
+# things, and starts again.
+restarts() {
+	local arch=$1 run=$2 from=$3 collection=$4 out=$BUILD/launchd-$1-restarts log state
+	shift 4
+	bash "$ROOT/Boot/$run" \
+		--kernel "$collection" \
+		--ramdisk "$from/launchd.img" \
+		--trustcache "$from/launchd-trustcache.img" \
+		--boot-args "${boot_args[$arch]} launchd-restarts=1" \
+		--out "$out" \
+		--timeout $((300 + RESTARTS * 240)) \
+		"$@" \
+		--until 'BSD root: md0,' --restarts "$RESTARTS"
+	log=$out/serial.txt
+	bash "$ROOT/Tests/boot/serial-text.sh" "$out/serial.log" >"$log"
+	for state in users services rest disks kernel; do
+		expect_count "$log" "launchd: shutdown: $state\$" "$RESTARTS"
+	done
+	expect_count "$log" 'MACH Reboot$' "$RESTARTS"
+	expect_absent "$log" "${shutdown_faults[@]}" 'job: stopper has no '
+	echo "smoke-launchd: $arch: the machine restarted $RESTARTS times"
 }
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64

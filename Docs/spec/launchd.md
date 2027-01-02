@@ -9,10 +9,9 @@ namespace, and it starts, watches, stops and reaps every service.
 
 ## Status and sources
 
-- Sources of behaviour: Apple's published `launchd` source, tag
-  `launchd-842.92.1` (Apache-2.0, reference only, no code copied), its manual
-  pages `launchd(8)`, `launchd.plist(5)`, `launchctl(1)`, the public XPC and
-  `launch(3)`/`vproc(3)` documentation, and observed behaviour on a Mac.
+- Sources of behaviour: the manual pages `launchd(8)`, `launchd.plist(5)` and
+  `launchctl(1)`, the public XPC and `launch(3)`/`vproc(3)` documentation, and
+  observed behaviour on a Mac.
 - Anything about macOS runtime behaviour that the published sources and manual
   pages do not answer is `pending-probe` and names a check of
   `Tests/probes/launchd-probe.sh` (results come back from the user's Mac; see
@@ -134,6 +133,7 @@ Files in `Services/launchd/src`, one job each:
 | `control.c` | the control interface behind `launchctl` (L3) |
 | `shutdown.c` | ordered shutdown and restart (L5) |
 | `log.c` | rate-limited logging to the console, no secrets, no env dump |
+| `console.c` | the lines kept while the console takes no more; process 1 never waits for it |
 
 Platform interface (`platform.h`, implemented in `posix.c` and `mach.c` and
 faked in `Tests/host/launchd`):
@@ -202,19 +202,26 @@ side, when kqueue reports `EVFILT_WRITE`, so a slow xpcproxy never blocks
 process 1.
 
 xpcproxy applies steps in this order, each failure reported at that step:
-request read/decode, RootDirectory (`chroot` then `chdir("/")`),
-WorkingDirectory, limits (HardResourceLimits first, then SoftResourceLimits,
-each via `getrlimit`/`setrlimit`), Nice, Umask, standard streams (opened as
-root: stdin, stdout and stderr each use their plist path or `/dev/null`, paths
-with `O_CREAT|O_APPEND`, mode 0644, every open with `O_NOCTTY` so a session
-leader job cannot take the console as its controlling terminal; each source
-is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
-0/1/2 replaces a different descriptor and clears close-on-exec), groups
-(`setgid`, then
+request read/decode, RootDirectory (`chroot` then `chdir("/")`), limits
+(HardResourceLimits first, then SoftResourceLimits, each via
+`getrlimit`/`setrlimit`), Nice, Umask, groups (`setgid`, then
 `initgroups` for a named user, else the job's own group and no other; an empty list
-would make xnu set the effective gid to 0), user (`setuid`), exec
+would make xnu set the effective gid to 0), user (`setuid`, and a check that there is
+no way back), WorkingDirectory, standard streams (stdin, stdout and stderr each use
+their plist path or `/dev/null`, paths with `O_CREAT|O_APPEND`, mode 0644 under the
+job's Umask, every open with `O_NOCTTY` so a session leader job cannot take the
+console as its controlling terminal, and with `O_NONBLOCK`, which is cleared again, so
+a pipe with nobody at its other end fails the step and does not hold the proxy; each
+source is first moved above descriptor 2 with `F_DUPFD_CLOEXEC` so the `dup2` onto
+0/1/2 replaces a different descriptor and clears close-on-exec), exec
 (`posix_spawnattr_setflags(POSIX_SPAWN_SETEXEC)` then `posix_spawn`). A job of the
-system's domain needs root first and drops it last. A job of a user's domain takes on its
+system's domain does first what needs root, which is the root directory, the limits
+and the priority, and is its user before its directory is entered and before a stream
+is opened (ADR-416): the kernel checks those paths for the job's user, as it checks
+every path the job opens itself. So a job with `UserName` cannot have its output in a
+directory that only root may write; the file, or its directory, has to be the user's.
+Whether macOS follows a link at such a path for the user is R105; until that is
+answered a link is followed with the user's rights. A job of a user's domain takes on its
 account right after the hard limits, before any path is opened (ADR-416): groups, the login name
 of its session (`setlogin`), user, and then its soft limits, which the kernel holds to what the user
 may have. The job's own code never runs as root. User
@@ -261,9 +268,23 @@ and switches to it once it opens. A job that opens `/dev/console` without
 writes then fail; launchd reopens `/dev/console` onto fds 1 and 2 and retries
 the line.
 
+Process 1 never waits for the console. Descriptors 1 and 2 are for the jobs that inherit
+them, and a write there waits, as a job expects. What launchd itself says goes through a
+second open file of the console with `O_NONBLOCK` (the flag belongs to the open file, so the
+jobs' descriptors do not have it). A line goes out at once when the console has room. When
+it has none, the line is kept whole in a store of 64 KiB (`console.c`), and launchd asks
+kqueue (`EVFILT_WRITE`) to say when there is room again; if kqueue refuses that, it looks in
+every turn of the loop, at the latest after 50 ms. Lines leave in the order in which they
+came. When the store is full as well, the line is lost and counted, and the count is said
+as soon as there is room for it: `[E] launchd: console: <n> lines lost`. The same store
+holds the lines while there is no console at all.
+Before launchd asks the kernel to end the machine, the console gets 500 ms to take what is
+kept (L5): the last lines of a shutdown are the ones somebody wants to read. A console that
+takes nothing in that time does not hold the end up.
+
 launchd log lines: one line per event on the console, `[<level>] launchd: `
 with level `I`, `N` or `E` (info, note, error), truncated to
-`LOG_LINE_MAX` bytes. A write to the console can block, so the lines of one second are limited. The
+`LOG_LINE_MAX` bytes. A console takes only so much in a second, so the lines of one second are limited. The
 system has 100 of each level, which nobody can take from it. What a user's job or request is
 about counts for that user, who has 5 lines and shares 60 more with all other users; from the eighth
 user in one second on they count as one. The number that was lost is said with the first line after
@@ -437,6 +458,12 @@ inserted).
   `MachServices` is `SERVICE_ACTIVE`.
   A right that may not be sent on (of a connection, notification or reply
   port) is `KERN_INVALID_RIGHT` (ADR-419): handing it out would end launchd.
+  One port may be registered under several names, by one job or by several. launchd then has
+  one Mach name for it, and the kernel keeps one dead-name request for a name. So launchd
+  finds the registrations by that Mach name: when the port dies, every one of its names goes,
+  and when the registration goes that the kernel's request was made for, the request is made
+  again for one that is left. What the kernel has said to a notify port is read before that
+  port is given up, so no reference to a dead name stays in launchd.
 - A request with a reply right that is no send-once right is destroyed
   unanswered (ADR-418).
 - Per-process look-up by target (flags `BOOTSTRAP_PER_PID_SERVICE` or a
@@ -700,7 +727,11 @@ belonged to.
 Ending a domain ends its children first, then its services like `bootout` of each. The
 domain is refused to new requests from the start of its end; its name is free again when
 its last service has been reaped, and until then making it is `EBUSY`. `system` does not end
-(`ENOTSUP`).
+(`ENOTSUP`). A job with `ExitTimeOut` 0 that
+does not end on SIGTERM is never killed by launchd, as `launchd.plist(5)` says, so its domain stays in
+that state. `print` and `kill` still reach the jobs of such a domain, for root and its owner:
+`launchctl kill SIGKILL gui/501/<label>` ends it. Every other request says that there is no such
+domain. At shutdown such a job has the deadline of its state like any other.
 
 ### Which jobs a domain takes (ADR-411)
 
@@ -716,6 +747,11 @@ of who runs it, and sends its bytes; launchd parses them within the limits of `p
 Who may bootstrap into a domain may run any program there anyway, so it adds nothing for
 launchd to know the file. The checks of owner and mode that keep a user from handing a job
 to root are `launchctl`'s, as it acts for root.
+
+When root names a path for a domain of a user (`user/<uid>` or `gui/<uid>`), `launchctl` opens
+the directory and each file with that user's rights, as it does for the standard directories of
+the user. With root's rights, a name that the user put into a directory of theirs could show
+them a file that only root may read.
 
 `bootstrap user/<uid>` or `bootstrap gui/<uid>` without a path makes the domain. Then
 `launchctl` sends what is in `/System/Library/LaunchAgents`, `/Library/LaunchAgents` and
@@ -781,7 +817,7 @@ answer: its reply right is destroyed.
 
 `print` describes the state in one turn of the loop, so it is one consistent picture. A
 service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `crashes`,
-`last_exit_status`, `last_exit_signal`, `because`, `throttle_ms`, `exit_timeout_ms`,
+`last_exit_status`, `last_exit_signal`, `last_exit` (in words), `because`, `throttle_ms`, `exit_timeout_ms`,
 `disabled`, `endpoints` and `environment`; a domain `target`, `type`, `parent`, `services`
 (label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
 makes the text.
@@ -897,6 +933,11 @@ file to the same name, and the damaged one is lost.
 
 ### Answers that wait
 
+`bootstrap` and `submit` answer when the job is ready: each of its paths was looked at once, so no
+later change is missed, and its sockets are there or have failed. After 5 s the answer comes anyway,
+since a path can hang for ever; it says that the job is loaded, which is true, and no more. The same
+holds without room for one more waiting request.
+
 `bootout` and `remove` answer when the process has been reaped, `kickstart` when the program
 runs or could not be started, `enable` and `disable` when the state is written. Such a request
 is a record on the service it waits for, with the reply right and a deadline: the service's
@@ -949,6 +990,419 @@ its `EnvironmentVariables`. Those of a parent domain are not passed on: `launchc
 that `setenv` is for the caller's context. One variable has at most 65536 bytes with its name, and all
 of a domain 256 KB; more is `E2BIG`.
 
+## Starting on demand (L4)
+
+This section is the design of L4 (ADR-420 to ADR-427). What `launchd.plist(5)`,
+`launch_activate_socket(3)` and the public documentation of XPC activities do not settle is
+marked `pending-probe`.
+
+### One engine for all conditions (ADR-420)
+
+`demand.c` knows for each service which conditions its property list names, and turns what
+happens outside into the events of the state table. It never starts anything itself, so
+`ThrottleInterval`, `Disabled`, the limits of a user and the shutdown hold for every kind of start.
+
+| Key | Kind | Event | While the job runs |
+| --- | --- | --- | --- |
+| `StartInterval` | moment | `timer` | missed, as the man page says |
+| `StartCalendarInterval` | moment | `timer` | one more start after the exit (pending-probe R100) |
+| `WatchPaths` | moment | `path` | one more start after the exit |
+| `StartOnMount` | moment | `path` | one more start after the exit |
+| an XPC activity | moment | `timer` | the running process is told |
+| `Sockets` | level | `socket` | nobody looks until the process has ended |
+| `QueueDirectories` | level | `keepalive` | looked at after the exit |
+| `KeepAlive`: `PathState`, `OtherJobEnabled` | level | `keepalive` | looked at after the exit |
+| `KeepAlive`: `SuccessfulExit`, `Crashed` | exit | rule 5 of the exit | none |
+
+A moment is remembered once, however often it comes: any number of them before the start are one
+start. A level is looked at whenever the job could start: when it becomes true, after an exit, when
+the job is enabled. It stops being a reason as soon as it is false, also while the job waits for
+its throttle. Nothing stops a job because its condition went away.
+
+A moment whose start failed is tried again under the throttle, and still named as the reason.
+
+The watcher is another process, so what launchd knows of a path is what the watcher saw some time
+ago. A job that empties its queue and ends would be started once more for a directory that is
+empty by then. So a level of paths (`QueueDirectories`, `PathState`) is known only until the job
+ends: at the exit it stops being a reason, launchd sends `look` for each such path, and the level
+counts again with `looked`, the watcher's answer from a look that began after the request came.
+What the watcher says in between is kept, and counts with that answer. The wait is one exchange
+with a process that has nothing else to do; a watcher that ended answers with its first word after
+the next start. Other reasons start the job meanwhile as they always do.
+
+The conditions of `KeepAlive` and `QueueDirectories` are OR-ed. `Crashed` true means an exit by
+`SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV` or `SIGSYS`, and false every other
+exit. A `SIGKILL` or `SIGTERM` that launchd sent is no crash. `AfterInitialDemand` keeps all
+conditions but `PathState` from counting until the job was started for another reason.
+`OtherJobEnabled` asks whether the label is loaded and not disabled in the same domain; labels that
+somebody waits for are in a map, so a load or a disable looks at those that name it and at nothing
+else.
+
+`NetworkState` "is no longer implemented" on macOS either: it is logged as unsupported, and the job
+is loaded without it. So are `LaunchEvents` with other streams than activities, `Bonjour`,
+`MulticastGroup`, `SecureSocketWithKey` and `inetdCompatibility`. `EnablePressuredExit` lets the
+kernel kill a job that has no open transaction. Without transactions every job would look idle in
+the middle of its work, so the key is logged as unsupported until L5 brings them.
+
+### Clocks (ADR-421)
+
+| Clock | Counts in sleep | Used for |
+| --- | --- | --- |
+| uptime (`CLOCK_UPTIME_RAW`) | no | `ThrottleInterval`, `ExitTimeOut`, every deadline of launchd itself |
+| continuous (`CLOCK_MONOTONIC_RAW`) | yes | `StartInterval`, intervals of activities |
+| wall (`CLOCK_REALTIME`) | set by people | `StartCalendarInterval` |
+
+A deadline of a job has to be on the uptime clock: with one that goes on in sleep, a job that got
+SIGTERM just before the machine slept would be killed when it wakes, without the time it was given.
+
+`StartInterval` is a fixed grid from the load: load + n * N seconds, so a slow start does not move
+the later ones. A firing whose time was in sleep is missed. The heap of timers runs on the uptime
+clock; `asleep = continuous - uptime` grows with each sleep, and when it has grown, all interval
+and calendar timers are computed again.
+
+A calendar time is turned into a deadline of at most one hour, and then looked at again, so that a
+clock that is slewed does not make it late. When somebody sets the clock the kernel says so
+(`HOST_NOTIFY_CALENDAR_CHANGE`, which also comes at every wake) and all of them are computed again:
+
+- The clock goes forwards over due times, or the machine slept through them: one start, however many.
+- The clock goes back: the next start is the next matching time after the new now. A time that is
+  passed again runs again, when the clock was set back by more than an hour; within an hour, what
+  was started stays done, so that a small correction starts nothing twice.
+
+### Calendar (ADR-422)
+
+`calendar.c` is kernel-free. An entry has `Minute`, `Hour`, `Day`, `Weekday` (0 and 7 are Sunday)
+and `Month`; a key that is missing matches everything, and when `Day` and `Weekday` are both there
+either is enough. A value out of range or a key of a wrong type refuses that entry with a log line:
+ignoring only the key would start the job more often than its author wrote. An entry without a key
+is every minute. A key that launchd does not know is logged and ignored. At most 512 entries; the
+rest is logged and ignored.
+
+Times are local. The rules of the zone come from the TZif file (RFC 9636) behind
+`/etc/localtime`, whose bytes the watcher of root delivers and sends again when they change;
+without a file, or with a damaged one, the zone is UTC and the log says so. launchd calls no
+`localtime`, which reads files.
+
+- An hour that does not exist (clock forwards): an entry with `Hour` that falls into it is due at
+  the first moment after the gap. One without `Hour` has nothing to do there. The same goes for a
+  whole day that a zone leaves out (Samoa, 30 December 2011).
+- An hour that comes twice: an entry with `Hour` is due the first time only. One without `Hour`
+  runs in both, as it means every hour.
+- Two entries that are due at one moment are one start.
+- 29 February comes when there is one. A date that never comes, such as 31 April, is
+  logged at load and never due.
+
+The next time is computed field by field, month, day, hour, minute, and never by counting minutes;
+nine years without a match (2096 to 2104 has eight) mean never. The test compares it with a model that does go minute by minute.
+
+### The watcher (ADR-423)
+
+Opening a path can wait for a disk or a network that is gone, and says something about files that
+the owner of the job may not see. So launchd opens none. `/usr/libexec/launchd_watch` does, one
+process for each uid with watched paths, which takes on that uid with its groups before it reads its
+first request. A path that hangs holds up the paths of that user alone.
+
+It has one socketpair with launchd. Messages have a length of 4 bytes, a type and an id:
+
+| To the watcher | From the watcher |
+| --- | --- |
+| `watch` id, kind, path | `state` id, stamp (16 bytes); `content` id, stamp, bytes |
+| `forget` id | `forgotten` id |
+| `look` id | `looked` id, stamp |
+| | `note` id, code: something for the log |
+
+`stamp` is a digest of what the path is now: for `change` device, inode, generation, size, mtime
+and ctime of the last component's target, and of the names in it for a directory (the first 16384);
+for `exists` and `not-empty` one bit. Zeros say that nothing is there. The watcher always arms the kernel first and looks afterwards, and says `state`
+only when the stamp is a new one. So what happens between looking and watching is seen, and a
+message that says the same twice starts nothing. launchd keeps the last stamp. When a watcher dies,
+launchd starts another after 1 s, then 2, up to 60 s, and sends all requests again: a stamp that
+differs from the one it kept is a change that happened meanwhile. The first stamp after the load
+is the start of the comparison and no change. The answer to `bootstrap` waits for it.
+
+`look` is for `exists` and `not-empty` only. The watcher drops what a look found before the request,
+looks at once, and answers `looked` with the stamp even when it is the one it said last, without
+waiting for the path to be left alone. launchd sends one `look` at a time for a path: a second
+request before the answer is sent when that answer comes, and only the answer to the last one is
+called fresh. A `looked` that nobody asked for ends the watcher like any other wrong message.
+
+The kernel event is `EVFILT_VNODE` on a descriptor from `O_EVTONLY`, one for the target and one for
+each directory on the way to it, links included, but never more than 64 for one path:
+
+- A path that does not exist: the deepest directory that does is watched, until the next one appears.
+- A file replaced by `rename`: the directory says so, and the new file is opened.
+- A link: the directory of the link and that of its target are both watched.
+
+A descriptor is good for one event; the next look opens the path again. Pipes, sockets and devices
+are never opened, as `O_EVTONLY` counts as a reader for them: their stamp is their identity.
+
+Changes within 100 ms are one look at the path. News wait for a look during which nothing happened,
+so a file that is swapped is one change and never gone in between, but for 1 s at most: a file that
+never stops changing is reported once a second. Where the file system keeps times in coarse steps (FAT,
+HFS+), a second look is needed after the step, and that can take 3 s. No event comes from a network file
+system, without the right to open, or for more than 64 descriptors for a path: there it looks
+every 5 s. A watcher that sends far more than its paths can explain is ended and started again.
+
+Mounts need no path: launchd asks for `EVFILT_FS` itself, while a job with `StartOnMount` is
+loaded, and starts them for `VQ_MOUNT`.
+
+### Sockets (ADR-424)
+
+Names of hosts need a resolver and `SockPathName` a disk. `/usr/libexec/launchd_sockets` makes the
+sockets of one job: launchd starts it for the load, it takes on the uid of the domain (root for
+`system`), reads the definitions from its socketpair, and answers with the descriptors in
+`SCM_RIGHTS` messages and an error for each that failed. One runs for a uid at a time, at most 8 at
+all, for 30 s at most; one of the 8 is for root. For a disabled job no socket is made until it is
+enabled. One that is open when the job is disabled stays open until the job is unloaded.
+
+The job does not start before the answer: its start waits like one without a free process.
+What failed is tried again after 1 s, then 2, up to 60 s, and after each mount, and the job starts
+without it when something else asks for the job; `launch_activate_socket` then says `ENOENT`.
+
+- `SockType` `stream` (default), `dgram`, `seqpacket`; `SockProtocol` `TCP`, `UDP`; `SockFamily`
+  `IPv4`, `IPv6`, `IPv4v6`, `Unix`. Without a family there is one descriptor for each that
+  the machine has, IPv6 with `IPV6_V6ONLY`. A value may be an array of dictionaries: all their
+  descriptors come under the one name.
+- `SockPassive` false connects, else `bind` and `listen` (backlog 128, `SO_REUSEADDR`).
+- `SockPathName`: a path of at most 103 bytes. What is there is removed only when it is a socket
+  that nobody has open and that belongs to the uid or to root's job; anything else is `EADDRINUSE`
+  and stays. The socket is made under a random name beside the path, with a umask from `SockPathMode`
+  (default: 0666 without the umask, pending-probe R101), listens, and is then renamed to the path without
+  replacing anything: `bind` would follow a link there, and a mode set later by name could reach another
+  file. So nobody connects before the rights are right, and `getsockname` shows the random name.
+  `SockPathOwner` and `SockPathGroup` are for the system domain; then the socket is made in a private
+  directory of mode 0700 beside the path, which is removed again. No other directory is ever made.
+- When the job is unloaded, the path is removed if it still is the same socket. The helper does it
+  just after the answer to `bootout`; sockets that are loaded meanwhile are made after that.
+- Limits: 64 descriptors for a job, 256 for a user, 4096 in all.
+
+launchd keeps every descriptor until the job is unloaded, so nothing is lost when a process ends. It
+watches them with `EVFILT_READ` as long as the job has no process, one-shot, and stops at the
+start: a service that does not accept costs one start for each throttle and no loop. A connected
+socket (`SockPassive` false) is watched until the job took it: its end would start the job for ever.
+
+`launch_activate_socket` is a new routine of the bootstrap protocol, 409: the name in, up to 64
+ports out, which are fileports of the descriptors (`fileport_makeport` in launchd,
+`fileport_makefd` in libxpc). A send right cannot be guessed or inherited by mistake, and spawning
+stays without descriptors. Who asks is known from the audit token: only the present process of the
+job gets them, each name once in its life.
+
+| Case | Error |
+| --- | --- |
+| the caller is no process of a job | `ESRCH` |
+| the job has no such name, or it failed | `ENOENT` |
+| this process had it | `EALREADY` |
+| no memory, descriptor or port | `ENOMEM`; may be asked again, unless only the process itself had no room for the descriptors: then it had them |
+
+### XPC activities (ADR-426)
+
+launchd keeps the time and libxpc the handlers. The requests are operations of the control
+protocol: `activity-set` (`identifier`, and `check_in` or `delay`, `grace_period`, `interval` in
+seconds, `repeating`, `unsupported`), `activity-unset` (`identifier`), `activity-state`
+(`identifier`, and `state` or none to ask) and `activity-next`, which waits and is answered with the identifier and
+the new state when there is something to do. A process has at most one of these waiting. So launchd
+never sends to a port that a client chose, and one that does not read holds up nothing.
+
+An activity belongs to a job when a process of the job registered it: it stays when the process
+ends, and starts the job when it is due. One of another process goes with that process. After the
+start of the job, `XPC_ACTIVITY_CHECK_IN` as criteria finds the activity again. All four operations
+act on the caller alone, known by its audit token, so there is no target and no right to check. A
+process is told only of activities that it registered or checked in itself. When the job was started
+for one that it never claims, the activity is put off as with `DEFER` once the process ends.
+
+A process that is no job's is watched until it ends. Its private domain (L2b) needs the same watch,
+so both go together, when the process ends or runs another program (`process_gone`).
+
+- `Delay`, `GracePeriod`, `Interval`, `Repeating` are obeyed: due after the delay, and for a
+  repeating one once in each interval, which goes on in sleep. With a grace period the start may be
+  later by up to that; launchd uses it to put several activities on one wake.
+- States: `WAIT`, `RUN`, then `DEFER` (due again after a tenth of the interval, 60 s at least),
+  `CONTINUE` or `DONE`. A process that ends in `RUN` or `CONTINUE` leaves the activity due again under
+  the throttle of its job. Until libxpc has confirmed `RUN`, another state is a late word about an
+  earlier run and is refused.
+- `Priority`, and conditions of hardware that launchd cannot see (battery, screen, disk), are logged as
+  unsupported the first time a job names one, and do not hold the activity back.
+- `xpc_activity_should_defer` is true while launchd shuts down.
+- Limits: 64 activities for a job or process, 256 for a user but root, identifiers of 127 bytes,
+  4096 waiting `activity-next` in all, of which 1024 are for root.
+- They are not kept over a restart of the machine: a job registers them again when it runs.
+
+### Descriptors (ADR-427)
+
+launchd's own soft limit of descriptors is 256, too few for the sockets of all jobs. It raises it at
+its start to 10240, or to what the kernel allows. The limits it had before are what `launchctl limit`
+shows and what every job gets, so no job sees a difference.
+
+### What one user can take, continued
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| watched paths | 1024 | `ENOSPC` |
+| descriptors of sockets | 256 | the socket fails with `EMFILE` |
+| activities | 256 | the call fails |
+| watcher | 1 process, 1 MB of queued requests | it is started again |
+
+The text of the paths and sockets counts with the definition. Timers live in the service and
+need no memory of their own. One turn of the loop takes at most 64 messages of watchers and 64
+sockets.
+
+### Files of L4
+
+| File | Holds |
+| --- | --- |
+| `demand.h`, `demand.c` | the engine: intervals, calendar deadlines, conditions of `KeepAlive` |
+| `calendar.h`, `calendar.c` | calendar entries, zones, the next time |
+| `watch.h`, `watch.c` | the watched paths of all services and their watchers; the messages |
+| `launchd_watch.c`, `watch_paths.h`, `watch_paths.c` | the program that watches, and its logic |
+| `sockets.h`, `sockets.c` | the sockets of a service, from the definition to the hand-over; the messages |
+| `launchd_sockets.c` | the program that makes sockets |
+| `helper.h`, `helper.c` | how launchd starts such a program and talks to it without waiting |
+| `activity.h`, `activity.c` | activities |
+
+### Pending probes on the Mac (R100 to R104)
+
+| Statement | Request |
+| --- | --- |
+| a calendar time while the job runs starts it once more afterwards; a `StartInterval` does not | R100 |
+| the mode and owner of a UNIX socket without `SockPathMode`; what an old file at the path does | R101 |
+| `launch_activate_socket`: the number and families of descriptors without `SockFamily`; the second call; a name that failed | R102 |
+| `Crashed` for each signal, and whether it implies `RunAtLoad`; `AfterInitialDemand` with `RunAtLoad` | R103 |
+| `WatchPaths`: a missing path, a rename over it, a link, a changed file inside a directory; `QueueDirectories` that stays full | R104 |
+
+What sleep does, and a changed clock, cannot be asked without disturbing the Mac: these follow the
+man page.
+
+## Clean exit and shutdown (L5)
+
+Process 1 stays one loop that never waits. All that can hang (writing, unmounting) is done by a
+program or, as the very last step, by the kernel. The numbers below are ours.
+
+### Shutdown (ADR-430)
+
+`shutdown.c` is a state machine without kernel calls. It begins with the request `reboot` of the
+control protocol (`launchctl reboot`, and `reboot3` for `shutdown`, `reboot` and `halt`), which only root
+may send. From then on nothing is started, loaded or enabled: `ESHUTDOWN`.
+
+| State | What happens | It ends when | At its deadline |
+| --- | --- | --- | --- |
+| `users` | the jobs of all domains but `system` are asked to end | none has a process | SIGKILL to those left, 25 s |
+| `services` | the same for `system` | none has a process | SIGKILL to those left, 35 s |
+| `rest` | SIGTERM to every process that is no job's, after 3 s SIGKILL | none is left | goes on, 7 s |
+| `disks` | `launchd_unmount` writes and unmounts | it exits | it is killed, the disks count as hanging, 20 s |
+| `kernel` | `reboot(2)` | never, when it works | tried again after 1 s; the third time without writing ("The disks") |
+| `stayed` | only the log: the kernel refused | never | none |
+
+- All states together have 90 s. A state gets what is left of them when that is less than its own
+  deadline. A state whose condition holds at its start takes no time.
+- SIGKILL is not the end of a process that hangs in the kernel. So each state goes on after its
+  deadline and logs by name what is left.
+- `ExitTimeOut` of a job holds as ever, but never longer than until 2 s before the end of its state, so
+  that the end of one that was killed is still seen. One without a limit (`ExitTimeOut` 0) gets that.
+- Every job is asked at once, not one after the other: there is no order between services in a
+  property list, and a wait for each would add up. `users` comes before `services`, so that a user's
+  jobs can still save through a system service.
+- A message or a connection to a service that has ended starts nothing. Its ports stay, so a client
+  waits or gives up, and is asked to end itself.
+- A second request changes nothing and is answered `EALREADY`. Losing power is quicker for one who cannot
+  wait.
+- The answer to the request is sent when it has begun, before any job is asked. Who asked is ended with
+  the rest.
+- SIGTERM and SIGINT to process 1 stop the jobs in the same way, but end after `services` and call
+  nothing: xnu sends SIGTERM to process 1 when some process has called `reboot(2)` itself. A request that
+  comes before that end goes on as a whole shutdown, so the machine never stays without jobs.
+- `userspace`, `logout` and `apps` of `launchctl reboot` are `ENOTSUP`.
+
+### The disks (ADR-431)
+
+`/usr/libexec/launchd_unmount` runs as root and has descriptor 3 to launchd, like the other helpers. It
+calls `sync(2)`, then unmounts the newest first, twice when the first pass left something (one mount can
+hold another), and then once with `MNT_FORCE`. What is still there after that, `/` among it, is made
+read-only. Only unmounting and that make sure that all is written: `sync(2)` of xnu does not wait.
+
+- `/` and `devfs` are never unmounted. A volume on the same disk as `/` is never forced: force takes the
+  mapped pages from process 1, which may have a library there, and the kernel panics when it dies.
+- A mount that still holds another is not forced either: xnu takes the inner ones along without a
+  look at whether the system needs them.
+- `EBUSY` for a forced one says that the kernel keeps it (`MNTK_SYSTEM`). It is made read-only, and that is
+  no failure: `reboot(2)` unmounts it.
+- `MNT_NOBLOCK` and `MNT_NOWAIT` keep a file server that is gone from looking like a disk that hangs.
+- Before each call that may never come back, it says where it is. So the log can name the path.
+
+When it does not come back, a disk hangs, and `reboot(2)` would hang in the same place. Then the
+kernel is called with `RB_QUICK|RB_NOSYNC`, and the log says that data may be lost. With less than 5 s left
+of the 90, the program is not started and the kernel does its work.
+
+`EBUSY` from `reboot(2)` says that somebody else has called it. That one writes the disks, so launchd waits up
+to 60 s for it before a try without writing.
+
+Open: a DriverKit driver that serves a disk must live until the disks are unmounted; the kernel does not
+say which process is one. A process that serves a file system in user space is in the same place. The
+system has neither yet.
+
+### Transactions (ADR-432)
+
+A job with `EnableTransactions` or `EnablePressuredExit` says when it is busy. The kernel keeps that for each
+process (`proc_track_dirty`, `proc_set_dirty`), so it costs no message, holds for a process that crashes,
+and cannot be claimed for somebody else.
+
+- The kernel makes a new entry for the process at the exec and forgets that it was tracked. So `libxpc`
+  turns the tracking on when it is initialised, which is before any code of the program. xpcproxy tells it
+  in the environment: `XPC_TRANSACTIONS=<pid>:<PROC_DIRTY flags>:<idle seconds>`. That is ours, not
+  Apple's. `libxpc` believes it only for its own pid and in no set-uid program, and removes it. A process
+  that has not got so far is ended by SIGTERM, like a job without the keys.
+- The property lists of Apple's notifyd and configd have these keys, and their published sources never say
+  that they are busy. They look clean and can be killed at any time. L6 decides this for each of them.
+- `xpc_transaction_begin` and `_end`, `os_transaction_create` and the messages that `libxpc` has given to a
+  handler and that are not answered count in one number in the process. The kernel hears of the first and
+  of the last.
+- launchd ends such a job with `proc_terminate`: SIGKILL when it is clean, else SIGTERM. The kernel looks and
+  sends in one step. A job that says for ever that it is busy gets SIGKILL after `ExitTimeOut`, like any.
+- After SIGTERM the kernel kills a busy one as soon as it is clean. A job that has more to do then has
+  to hold a transaction for it.
+- `EnablePressuredExit` lets the kernel end a clean one when memory is short. That is no crash, and for
+  `KeepAlive` a successful exit, as is the SIGKILL of a clean job that launchd ended. The next demand
+  starts the job.
+- `TimeOut` with one of the two keys: `libxpc` ends the process after that many seconds without a
+  transaction. The time begins with the first end of a transaction or when the service first listens, so
+  a slow start is not cut off. A job that `libxpc` brings no messages (sockets, MIG) has to hold
+  transactions for its work, or it looks clean. The process does it itself, as only it can look and leave in one step; launchd has every
+  port, so nothing sent meanwhile is lost. Without `TimeOut` nothing ends for being idle (pending-probe
+  R105).
+- Without the two keys nothing changes: SIGTERM, then `ExitTimeOut`.
+
+### Coalitions (ADR-433)
+
+Each run of a job gets a resource coalition of its own. It is made before the spawn, and xpcproxy and all
+its children are in it. After the job's process has ended, launchd closes the coalition; when the last
+process has left it, launchd gives it back. The children of a job that are left are killed by process group as
+before (`AbandonProcessGroup` keeps them), so the coalition of such a job can stay for long. launchd looks
+at the ones that are left after 1 s, then 2, up to 60 s, 16 at a time.
+
+Without support or memory the job shares one coalition with others, and the log says so once. No job
+runs in launchd's own: that one is privileged, and every process in it, of any user, may end the
+coalitions of others.
+
+### What is kept of an exit (ADR-433)
+
+The last 4 exits of a job: pid, status or signal, the kernel's reason (`OS_REASON_*` and its code), how
+long it ran, whether launchd had asked for it and whether `ExitTimeOut` was over. A crash is a signal that a
+fault raises (`SIGILL`, `SIGTRAP`, `SIGABRT`, `SIGFPE`, `SIGBUS`, `SIGSEGV`, `SIGSYS`) and that launchd did not
+ask for. The reason is read before the process is reaped. `print` shows the last one and the number of runs and
+crashes; `blame` stays the reason of the start.
+
+`LowPriorityIO` sets `IOPOL_TYPE_DISK` to `IOPOL_THROTTLE` for the process in xpcproxy;
+`LowPriorityBackgroundIO` only for the background.
+
+### Files of L5
+
+| File | Holds |
+| --- | --- |
+| `shutdown.h`, `shutdown.c` | the states |
+| `launchd_unmount.c`, `unmount_plan.h`, `unmount_plan.c` | the program that writes and unmounts, and its decisions |
+| `transaction.h`, `transaction.c` | the keys, and how such a job is ended |
+| `coalition.h`, `coalition.c` | coalitions, also the ones that wait for their last process |
+| `exits.h`, `exits.c` | the last exits of a job |
+
 ## Service state machine
 
 States:
@@ -982,9 +1436,9 @@ here so L1 implements the same table and later phases fill only actions.
 | `check_in(port)` (L2) | ignore | ignore | ignore | running (hand port, arm idle) | ignore | ignore | ignore | ignore |
 | `message` (L2) | waiting if never started or past `ThrottleInterval`, else throttled; ignore after `LaunchOnlyOnce` has run | waiting (coalesce) | waiting (pending) | running (pending) | pending | throttled (pending) | remember the demand | ignore |
 | `socket` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
-| `timer` (L4) | as `message` | waiting | pending | pending | pending | pending | ignore | ignore |
+| `timer` (L4) | as `message` | waiting | pending | pending; ignored for `StartInterval` | pending | pending | ignore | ignore |
 | `path` (L4) | as `message` | waiting | pending | pending | pending | pending | remember the demand | ignore |
-| `keepalive` (L4) | as `message` if true else loaded | waiting if true else loaded | ignore | running | ignore | throttled if wanted else loaded | ignore | ignore |
+| `keepalive` (L4) | as `message` if true else ignore | waiting; loaded if nothing wants it | ignore | ignore | ignore | throttled if wanted else loaded | ignore | ignore |
 | `enable` | loaded | waiting | clear flag | clear flag | clear flag | clear flag | waiting if `RunAtLoad`, `KeepAlive` or a remembered demand wants it (under the throttle), else loaded | ignore |
 | `disable` | disabled | disabled (drop pending) | setting flag; state on exit | setting flag; stays running | setting flag; disabled after exit | disabled (cancel timer) | disabled | ignore |
 | `remove` | removed | removed | removed after spawn result (kill if spawned) | exiting (remove flag, SIGTERM) | exiting (remove flag) | removed | removed | ignore |
@@ -994,10 +1448,12 @@ here so L1 implements the same table and later phases fill only actions.
 Rules in the `exit` cell, in order:
 
 1. Record exit time, exit status/signal, last exit reason and crash count; if
-   the process was killed by SIGKILL after `ExitTimeOut`, it counts as killed
-   by us, not as a crash.
+   launchd had asked for the end, it is no crash ("What is kept of an exit").
 2. If `!AbandonProcessGroup`, `kill(-pgid, SIGKILL)` so children the job left
-   do not outlive it. `AbandonProcessGroup` skips this.
+   do not outlive it. `AbandonProcessGroup` skips this. The signal goes out while the
+   ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
+   until the reap its pid is still the number of its group, and afterwards the kernel may
+   give that number to another.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a
@@ -1018,7 +1474,9 @@ under the throttle, and a message that came while the job was disabled starts it
 when it is enabled.
 
 Other rules: `ThrottleInterval` defaults to 10 s; a negative or absurd value is
-ignored with a log and the default kept. `ExitTimeOut` defaults to 20 s (the
+ignored with a log and the default kept. A value below 1 s is taken as 1 s, with a
+log, in every domain: each start is work of process 1, and no job may have it more
+often (what macOS does with 0 is R107). `ExitTimeOut` defaults to 20 s (the
 published default); zero means no deadline. On `stop`, SIGTERM goes to the
 process (and group unless `AbandonProcessGroup`? No: SIGTERM to the process,
 its group for a stop request is sent to the group only if it was created for
@@ -1028,8 +1486,8 @@ core clock, never by wall-clock sleeps, so tests can advance a fake clock.
 
 ## Property list keys
 
-Every `launchd.plist(5)` key (from the manual page of launchd-842.92.1 plus
-macOS 26 additions in public documentation) is listed. "L1" means implemented
+Every `launchd.plist(5)` key (from the manual page plus macOS 26 additions in
+public documentation) is listed. "L1" means implemented
 in phase L1 with its tests; a later phase names when it ships; "no" states why
 not.
 
@@ -1061,7 +1519,7 @@ not.
 | `LaunchOnlyOnce` | boolean | L1 | never respawn after the first run |
 | `TimeOut` | integer seconds | L5 | idle timeout passed to the job at check-in (transactions) |
 | `EnableTransactions` | boolean | L5 | idle exit waits for transactions; SIGKILL only when clean |
-| `EnablePressuredExit` | boolean | L4 | idle exit with `xpc_activity` / pressured exit |
+| `EnablePressuredExit` | boolean | L5 | needs transactions: without them every job looks idle; logged as unsupported until then |
 | `LowPriorityIO` | boolean | L5 | `setiopolicy_np(IOPOL_THROTTLE)`; needs libsyscall support |
 | `LegacyTimers` | boolean | L4 | timer coalescing opt-out; no coalescing yet in L1 |
 | `MachServices` | dict of booleans or dicts | L2a | keys `ResetAtClose`, `HideUntilCheckIn`; first message starts job; first check-in takes the right; `true` or an empty dict means defaults |
@@ -1168,7 +1626,8 @@ each allocation.
 
 ## Deliberate differences from macOS
 
-- The implementation is ours (ADR-250), not Apple's launchd-842.
+- The implementation is ours (ADR-250); Apple's old launchd source, launchd-842, is
+  not used and not read.
 - Private Apple subsystems (systemstats, sandbox, quarantine, responsibility,
   launch events, inetd compatibility, Bonjour sockets) are not present; keys
   for them are listed above with their reason.

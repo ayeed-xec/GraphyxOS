@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /sbin/reboot from apple-oss-distributions/system_cmds-1042.120.1, and /sbin/halt, which
+# is a link to it: the program looks at its name. launchd does the work (reboot3), and
+# only -q calls the kernel.
+name    = "reboot"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Commands/system_cmds"
+sources = ["reboot/reboot.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libSystem-headers", "liblaunch-headers", "libSystem"]
