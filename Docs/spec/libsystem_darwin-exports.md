@@ -5,8 +5,9 @@
 
 Expected symbol list for `libsystem_darwin.dylib`, built by forge from the
 pinned Libc `libdarwin` sources (`Libraries/Libc/libdarwin`, APSL-2.0;
-ADR-143). Measured with `llvm-nm -gUj` on the built dylib for each target;
-both targets export the same **75** names, and `private_headers = true` keeps
+ADR-143) and our `Manifests/libsystem_darwin/src/system_version.c`, which adds
+`_os_system_version_get_current_version` (ADR-557). Measured with `llvm-nm -gUj` on the built dylib for each target;
+both targets export the same **76** names, and `private_headers = true` keeps
 the internal helpers the tree itself declares exported, as on macOS.
 
 ## Exports
@@ -29,6 +30,7 @@ Both targets: `___libdarwin_init`, `___os_temporary_resource_shortage`,
    `_os_parse_boot_arg_string`, `_os_simple_hash`, `_os_simple_hash_string`,
    `_os_simple_hash_string_with_seed`, `_os_simple_hash_with_seed`,
    `_os_subcommand_fprintf`, `_os_subcommand_main`, `_os_subcommand_vfprintf`,
+   `_os_system_version_get_current_version`,
    `_os_variant_allows_internal_security_policies`,
    `_os_variant_allows_security_research`, `_os_variant_check`,
    `_os_variant_copy_description`, `_os_variant_has_factory_content`,

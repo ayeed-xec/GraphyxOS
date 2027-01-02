@@ -10,6 +10,10 @@
  *   orphan <tag>     forks a child that writes after two seconds; launchd
  *                    kills it with its process group unless AbandonProcessGroup
  *   crash            kills itself with SIGSEGV so the throttle can be observed
+ *   stopped          stops itself with SIGSTOP: launchd leaves it alone, and it goes on
+ *                    when it is continued
+ *   stopped-peer     while that job is stopped: an orphan that ends is reaped, and so is
+ *                    this job; then it continues the stopped one
  *   stubborn         ignores SIGTERM until ExitTimeOut's SIGKILL
  *   stopper          waits for every marker, or for one that says a check of the
  *                    XPC services failed, checks kill(1, SIGTERM) is EPERM,
@@ -36,6 +40,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 /* Counts the starts of a job that launchd restarts, up to three: <tag>-1 to <tag>-3. */
@@ -181,6 +186,121 @@ static void run_reader(void)
     mark_done("reader");
 }
 
+static void run_stopped(void)
+{
+    printf("stopped: begin pid=%d\n", (int)getpid());
+    fflush(stdout);
+    raise(SIGSTOP);
+    printf("stopped: went on pid=%d\n", (int)getpid());
+    fflush(stdout);
+    mark_done("stopped");
+}
+
+/* The child of launchd that a signal has stopped, or 0. */
+static pid_t stopped_child_of_launchd(void)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0};
+    struct kinfo_proc *all;
+    size_t size = 0;
+    pid_t found = 0;
+
+    if (sysctl(mib, 4, NULL, &size, NULL, 0) != 0) {
+        return 0;
+    }
+    size += 64 * sizeof(*all);
+    all = malloc(size);
+    if (all == NULL) {
+        return 0;
+    }
+    if (sysctl(mib, 4, all, &size, NULL, 0) == 0) {
+        for (size_t i = 0; i < size / sizeof(*all); i++) {
+            if (all[i].kp_eproc.e_ppid == 1 && all[i].kp_proc.p_stat == SSTOP) {
+                found = all[i].kp_proc.p_pid;
+                break;
+            }
+        }
+    }
+    free(all);
+    return found;
+}
+
+/* Waits until its parent has reaped the process: an ended one that waits for that still is. */
+static bool reaped(pid_t pid)
+{
+    for (int i = 0; i < 6000; i++) {
+        if (kill(pid, 0) != 0 && errno == ESRCH) {
+            return true;
+        }
+        usleep(10000);
+    }
+    return false;
+}
+
+static void run_stopped_peer(void)
+{
+    const pid_t self = getpid();
+    pid_t stopped = 0;
+    pid_t orphan = 0;
+    pid_t child;
+    int fds[2];
+    int status;
+
+    for (int i = 0; i < 6000 && stopped == 0; i++) {
+        stopped = stopped_child_of_launchd();
+        if (stopped == 0) {
+            usleep(10000);
+        }
+    }
+    if (stopped == 0 || pipe(fds) != 0) {
+        printf("stopped-peer: FAIL no stopped job\n");
+        fflush(stdout);
+        return;
+    }
+    /* An orphan that ends: its parent is gone first, so launchd is the one that reaps it. */
+    child = fork();
+    if (child == 0) {
+        const pid_t parent = getpid();
+        pid_t grandchild = fork();
+
+        if (grandchild == 0) {
+            while (getppid() == parent) {
+                usleep(1000);
+            }
+            _exit(0);
+        }
+        (void)write(fds[1], &grandchild, sizeof(grandchild));
+        _exit(0);
+    }
+    if (child < 0 || read(fds[0], &orphan, sizeof(orphan)) != (ssize_t)sizeof(orphan) ||
+        orphan <= 0 || waitpid(child, &status, 0) != child) {
+        printf("stopped-peer: FAIL no orphan\n");
+        fflush(stdout);
+        return;
+    }
+    if (!reaped(orphan) || stopped_child_of_launchd() != stopped) {
+        printf("stopped-peer: FAIL orphan=%d not reaped, or pid=%d not stopped\n", (int)orphan,
+               (int)stopped);
+        fflush(stdout);
+        return;
+    }
+    printf("stopped-peer: orphan reaped while pid=%d is stopped\n", (int)stopped);
+    fflush(stdout);
+    /* This job ends now. What it leaves behind sees it reaped, and continues the other. */
+    child = fork();
+    if (child == 0) {
+        (void)setsid();
+        if (!reaped(self) || stopped_child_of_launchd() != stopped) {
+            printf("stopped-peer: FAIL job not reaped, or pid=%d not stopped\n", (int)stopped);
+            fflush(stdout);
+            _exit(1);
+        }
+        printf("stopped-peer: job reaped while pid=%d is stopped\n", (int)stopped);
+        fflush(stdout);
+        (void)kill(stopped, SIGCONT);
+        _exit(0);
+    }
+}
+
 static void run_orphan(const char *tag)
 {
     pid_t parent = getpid();
@@ -224,7 +344,7 @@ static void run_stopper(void)
     static const char *const wait_for[] = {
         "keys",          "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
         "mach-lookups",  "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
-        "mach-register", "xpc-many",    "control",      "demand",     "leave",
+        "mach-register", "xpc-many",    "control",      "demand",     "leave",    "stopped",
     };
     char boot_arguments[1024] = "";
     size_t size = sizeof(boot_arguments) - 1;
@@ -786,6 +906,14 @@ int main(int argc, char **argv)
     }
     if (strcmp(tag, "orphan") == 0) {
         run_orphan(argc > 2 ? argv[2] : "none");
+        return 0;
+    }
+    if (strcmp(tag, "stopped") == 0) {
+        run_stopped();
+        return 0;
+    }
+    if (strcmp(tag, "stopped-peer") == 0) {
+        run_stopped_peer();
         return 0;
     }
     if (strcmp(tag, "crash") == 0) {

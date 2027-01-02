@@ -32,11 +32,18 @@ struct ws_window {
     uint32_t surface_height;
 };
 
+struct ws_book;  // ws_book.h
 struct ws_scene; // opaque
 
 // epoch is 1..WS_EPOCH_MAX. NULL when there is no memory or the epoch is wrong.
 struct ws_scene *ws_scene_create(uint32_t epoch);
 void ws_scene_destroy(struct ws_scene *scene);
+
+// From now on `book` has the order of the windows on screen, whatever changes it, and what it has
+// now is the last server's: its windows have their places until they are back (ws_scene_apply). A
+// window that its client destroys or orders out, or that is on screen when its client goes, loses
+// it. Before the first window, and once: else WS_ERR_INVALID. The book must outlive the scene.
+enum ws_status ws_scene_keep_order(struct ws_scene *scene, struct ws_book *book);
 
 // How many more windows this epoch has numbers for.
 uint32_t ws_scene_numbers_left(const struct ws_scene *scene);
@@ -75,6 +82,10 @@ enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id clie
 //     client's own and is gone or off the screen, ORDER acts as with 0, since the client
 //     could not know. The window itself, an unknown place, or OUT with a relative is
 //     WS_ERR_INVALID. OUT of a window that is off the screen does nothing;
+//   - the first ORDER of a restored window, when it is ABOVE 0, gives it back the place among the
+//     others that it had with the last server, if that is known: a client restores its windows so,
+//     from back to front, and other clients do the same at the same time. Where its own order says
+//     otherwise, that holds: the window is not behind one it ordered so before;
 //   - alpha is limited to 0..1; a NaN or an infinity is WS_ERR_INVALID, as on the wire;
 //   - surface numbers belong to their client, so the same number of two clients is two
 //     surfaces. Whether a surface exists is for the caller to check first;

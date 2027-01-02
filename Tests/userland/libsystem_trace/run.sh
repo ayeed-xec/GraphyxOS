@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Runs the host behaviour harness over Libraries/libsystem_trace/src/trace.c,
+# Runs the host behaviour harness over Libraries/libsystem_trace/src,
 # then builds the libsystem_trace component for x86_64 and arm64 and, for
 # each, checks that libsystem_trace.dylib:
 #
@@ -11,7 +11,7 @@
 #   2. links the libSystem libraries it calls (libsystem_platform, Libc);
 #   3. passes forge check-links (ADR-110);
 #   4. exports exactly the symbols in Docs/spec/libsystem_trace-exports.md;
-#   5. exports the os/log.h and os/log_private.h entry points.
+#   5. exports the os/log.h, os/log_private.h and os/signpost.h entry points.
 #
 # forge test sets FORGE to the forge that runs this script. Each run builds into a new
 # directory under tests/ in BUILD_DIR and deletes nothing (AGENTS.md).
@@ -45,7 +45,9 @@ host_harness() {
         -I "$root/Libraries/libsystem_trace/include" -I "$out/hostinc" \
         "-D__osloglike(a,b)=" \
         -o "$out/harness" \
-        "$here/harness.c" "$root/Libraries/libsystem_trace/src/trace.c" &&
+        "$here/harness.c" "$here/signposts.c" \
+        "$root/Libraries/libsystem_trace/src/trace.c" \
+        "$root/Libraries/libsystem_trace/src/signpost.c" &&
         "$out/harness"
 }
 
@@ -143,7 +145,9 @@ for arch in x86_64 arm64; do
     check "$arch: logging entry points" exports "$dylib" \
         __os_log_default _os_log_create _os_log_type_enabled __os_log_internal \
         _os_log_send_and_compose _os_log_pack_send_and_compose \
-        _os_log_shim_enabled _os_log_with_args_4syslog
+        _os_log_shim_enabled _os_log_with_args_4syslog \
+        _os_signpost_enabled _os_signpost_id_generate _os_signpost_id_make_with_pointer \
+        __os_signpost_emit_with_name_impl
 done
 
 echo "libsystem_trace: $passed passed, $failed failed"

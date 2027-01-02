@@ -36,20 +36,33 @@ struct overrides *overrides_create(const struct alloc *mem, bool system, uid_t o
 void overrides_destroy(struct overrides *set);
 
 /*
- * The bytes of the file, or error (ENOENT: there is none). A damaged one is empty and is to be
- * set aside by the next write, as is one with entries that are of no use: EPERM and EFBIG say
- * that it is one. All that keeps a label of the file from counting is logged as an error.
- * After any other error the file is still to be read: until then there is no write, and
- * the waiters hear the error. A label set before this counts more than the file.
+ * The bytes of the file, or error (ENOENT: there is none). A damaged one, which EPERM and
+ * EFBIG also say that it is, is not the set: overrides_want_previous is true until the answer
+ * about its previous copy is there, and until then the set is not read. One with entries that
+ * are of no use is the set, and is to be set aside by the next write. All that keeps a label of
+ * the file from counting is logged as an error. After any other error the file is still to
+ * be read: until then there is no write, and the waiters hear the error. A label set before
+ * this counts more than the file.
  */
 void overrides_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
                       size_t length, int error);
+/* The file is there and no set: its previous copy is to be asked for, once. */
+bool overrides_want_previous(const struct overrides *set);
+/*
+ * The bytes of "<name>.previous", or error, for a set that wants them. A good copy is the
+ * set, and the log says that the last change may be missing. Without one (ENOENT), or
+ * with one that is damaged, the set is empty. Either way the next write sets the file
+ * aside. After any other error nothing is known: the waiters hear it, there is no write,
+ * and the file is to be read again, and then its copy.
+ */
+void overrides_previous_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
+                               size_t length, int error);
 bool overrides_were_read(const struct overrides *set);
 /*
  * Why labels of the file do not count, a static text such as "it is too large", or NULL
  * when all of them do. *error is the errno value when it could not be read, else 0. A file
  * that was read in the end is no problem any more; a damaged one is until launchd ends, as
- * nothing brings its labels back.
+ * nothing brings its labels back, or its last change where the previous copy is used.
  */
 const char *overrides_problem(const struct overrides *set, int *error);
 /* Whether a change waits to be written. */

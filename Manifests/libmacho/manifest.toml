@@ -42,10 +42,10 @@ tool    = "forge"
 argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/mach-o/reloc.h", "$out"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability", "-Wno-unused-parameter"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability", "-Wno-unused-parameter"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability", "-Wno-unused-parameter"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability", "-Wno-unused-parameter"]
 
 [deps]
 internal = [

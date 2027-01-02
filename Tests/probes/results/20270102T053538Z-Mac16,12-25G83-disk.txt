@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2027-01-02T05:35:39Z
+commit: 40180e0dfd1536e9ab1c2dc5b7d2531093faef74
+macos.product: macOS
+macos.version: 26.6.2
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25G83
+uname: Darwin 25.6.0 Darwin Kernel Version 25.6.0: Fri Jul 31 19:11:03 PDT 2026; root:xnu-12377.161.14~5/RELEASE_ARM64_T8132 arm64
+hw.model: Mac16,12
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M4
+hw.ncpu: 10
+hw.memsize: 17179869184
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe sdk/tbd arch=arm64 translated=0
+sdk version=26.5 build=25F70 wanted=26.5 match=yes
+reexport library=/usr/lib/libobjc.A.dylib of=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation targets=x86_64-macos,x86_64-maccatalyst,x86_64h-macos,x86_64h-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation file=own current=5026.5.4 compatibility=150
+reexport library=/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation of=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/libobjc.A.dylib of=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation file=own current=5026.5.4 compatibility=300
+reexport library=/usr/lib/system/libcache.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libcommonCrypto.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libcompiler_rt.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libcopyfile.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libcorecrypto.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libdispatch.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libdyld.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libkeymgr.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libmacho.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libquarantine.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libremovefile.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_asl.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_blocks.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_c.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_collections.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_configuration.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_containermanager.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_coreservices.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_darwin.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_darwindirectory.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_dnssd.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_eligibility.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_featureflags.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_info.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_kernel.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_m.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_malloc.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_networkextension.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_notify.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_platform.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_pthread.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_sandbox.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_sanitizers.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_secinit.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_symptoms.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_trace.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libsystem_trial.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libunwind.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/usr/lib/system/libxpc.dylib of=/usr/lib/libSystem.B.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/usr/lib/libSystem.B.dylib file=own current=1356 compatibility=unstated
+library name=/usr/lib/libbz2.1.0.dylib file=own current=1.0.8 compatibility=unstated
+library name=/usr/lib/libc++.1.dylib file=own current=2100.43 compatibility=unstated
+library name=/usr/lib/libc++abi.dylib file=own current=2100.43 compatibility=unstated
+library name=/usr/lib/libedit.3.dylib file=own current=3 compatibility=2
+library name=/usr/lib/libicucore.A.dylib file=own current=78.1 compatibility=unstated
+library name=/usr/lib/liblzma.5.dylib file=own current=6.3 compatibility=6
+library name=/usr/lib/libncurses.5.4.dylib file=own current=5.4 compatibility=5.4
+library name=/usr/lib/libobjc-trampolines.dylib file=own current=228 compatibility=unstated
+library name=/usr/lib/libobjc.A.dylib file=own current=228 compatibility=unstated
+library name=/usr/lib/libutil.dylib file=own current=unstated compatibility=unstated
+library name=/usr/lib/libxo.dylib file=own current=unstated compatibility=unstated
+library name=/usr/lib/libz.1.dylib file=own current=1.2.12 compatibility=unstated
+library name=/usr/lib/system/libcache.dylib file=own current=95 compatibility=unstated
+library name=/usr/lib/system/libcommonCrypto.dylib file=own current=65535 compatibility=unstated
+library name=/usr/lib/system/libcompiler_rt.dylib file=own current=103.3 compatibility=unstated
+library name=/usr/lib/system/libcopyfile.dylib file=own current=unstated compatibility=unstated
+library name=/usr/lib/system/libcorecrypto.dylib file=own current=1922.121.1 compatibility=unstated
+library name=/usr/lib/system/libdispatch.dylib file=own current=1542.100.32 compatibility=unstated
+library name=/usr/lib/system/libdyld.dylib file=own current=0 compatibility=0
+library name=/usr/lib/system/libkeymgr.dylib file=own current=31 compatibility=unstated
+library name=/usr/lib/system/libmacho.dylib file=own current=1040 compatibility=unstated
+library name=/usr/lib/system/libremovefile.dylib file=own current=85.100.6 compatibility=unstated
+library name=/usr/lib/system/libsystem_asl.dylib file=own current=406 compatibility=unstated
+library name=/usr/lib/system/libsystem_blocks.dylib file=own current=96 compatibility=unstated
+library name=/usr/lib/system/libsystem_c.dylib file=own current=1752.120.2 compatibility=unstated
+library name=/usr/lib/system/libsystem_collections.dylib file=own current=1752.120.2 compatibility=unstated
+library name=/usr/lib/system/libsystem_configuration.dylib file=own current=1405.120.5 compatibility=unstated
+library name=/usr/lib/system/libsystem_coreservices.dylib file=own current=129 compatibility=unstated
+library name=/usr/lib/system/libsystem_darwin.dylib file=own current=unstated compatibility=unstated
+library name=/usr/lib/system/libsystem_dnssd.dylib file=own current=2881.120.11 compatibility=unstated
+library name=/usr/lib/system/libsystem_info.dylib file=own current=unstated compatibility=unstated
+library name=/usr/lib/system/libsystem_kernel.dylib file=own current=12377.121.6 compatibility=unstated
+library name=/usr/lib/system/libsystem_m.dylib file=own current=3312.100.1 compatibility=unstated
+library name=/usr/lib/system/libsystem_malloc.dylib file=own current=812.100.31 compatibility=unstated
+library name=/usr/lib/system/libsystem_notify.dylib file=own current=348.120.4 compatibility=unstated
+library name=/usr/lib/system/libsystem_platform.dylib file=own current=375.120.2 compatibility=unstated
+library name=/usr/lib/system/libsystem_pthread.dylib file=own current=539.100.4 compatibility=unstated
+library name=/usr/lib/system/libsystem_sandbox.dylib file=own current=2680.120.12 compatibility=unstated
+library name=/usr/lib/system/libsystem_trace.dylib file=own current=1861.120.4 compatibility=unstated
+library name=/usr/lib/system/libunwind.dylib file=own current=2100.2 compatibility=unstated
+library name=/usr/lib/system/libxpc.dylib file=own current=3102.120.13 compatibility=unstated
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices of=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation of=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore of=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation of=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit file=own current=2685.60.104 compatibility=45
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/ATS of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ColorSyncLegacy.framework/Versions/A/ColorSyncLegacy of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/PrintCore of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/QD.framework/Versions/A/QD of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/SpeechSynthesis of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ColorSync.framework/Versions/A/ColorSync of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+reexport library=/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO of=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices file=own current=66 compatibility=unstated
+library name=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout file=own current=34 compatibility=unstated
+library name=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore file=own current=unstated compatibility=unstated
+library name=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation file=own current=1019 compatibility=unstated
+library name=/usr/lib/libcharset.1.dylib file=own current=unstated compatibility=unstated
+reexport library=/usr/lib/libcharset.1.dylib of=/usr/lib/libiconv.2.dylib targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+library name=/usr/lib/libiconv.2.dylib file=own current=7 compatibility=7
+library name=/usr/lib/libresolv.9.dylib file=own current=unstated compatibility=unstated
+symbol name=___chkstk_darwin asked=/usr/lib/libSystem.B.dylib listed=yes in=/usr/lib/system/libcompiler_rt.dylib section=exports kind=symbols targets=x86_64-macos,arm64-macos,arm64e-macos
+symbol name=____chkstk_darwin asked=/usr/lib/libSystem.B.dylib listed=yes in=/usr/lib/system/libsystem_pthread.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64-macos,arm64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_thread_chkstk_darwin asked=/usr/lib/libSystem.B.dylib listed=yes in=/usr/lib/system/libsystem_pthread.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64-macos,arm64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutConstraint asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=no
+symbol name=_OBJC_CLASS_$_NSLayoutConstraint asked=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation listed=yes in=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutConstraint asked=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout listed=yes in=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutAnchor asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=no
+symbol name=_OBJC_CLASS_$_NSLayoutAnchor asked=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation listed=yes in=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutAnchor asked=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout listed=yes in=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutDimension asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=no
+symbol name=_OBJC_CLASS_$_NSLayoutDimension asked=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation listed=yes in=/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutDimension asked=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout listed=yes in=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutGuide asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit section=exports kind=objc-classes targets=x86_64-macos,arm64e-macos
+symbol name=_OBJC_CLASS_$_NSLayoutGuide asked=/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout listed=no
+symbol name=_OBJC_CLASS_$_NSFont asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSFont asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSFontDescriptor asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSFontDescriptor asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutManager asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSLayoutManager asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextStorage asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextStorage asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextContainer asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextContainer asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSParagraphStyle asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSParagraphStyle asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSMutableParagraphStyle asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSMutableParagraphStyle asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextAttachment asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSTextAttachment asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSShadow asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSShadow asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSFontAttributeName asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSFontAttributeName asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSForegroundColorAttributeName asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSForegroundColorAttributeName asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSParagraphStyleAttributeName asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_NSParagraphStyleAttributeName asked=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation listed=yes in=/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSDiffableDataSourceSnapshot asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSDiffableDataSourceSnapshot asked=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore listed=yes in=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSCollectionLayoutSection asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSCollectionLayoutSection asked=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore listed=yes in=/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore section=exports kind=objc-classes targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_OBJC_CLASS_$_NSView asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit section=exports kind=objc-classes targets=x86_64-macos,arm64e-macos
+symbol name=_OBJC_CLASS_$_NSWorkspace asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit section=exports kind=objc-classes targets=x86_64-macos,arm64e-macos
+symbol name=_NSApp asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit section=exports kind=symbols targets=x86_64-macos,arm64e-macos
+symbol name=_NSApplicationMain asked=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit listed=yes in=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit section=exports kind=symbols targets=x86_64-macos,arm64e-macos
+symbol name=_iconv asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_iconv_open asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_iconv_close asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_iconvctl asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_iconv_open_into asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_libiconv_open asked=/usr/lib/libiconv.2.dylib listed=no
+symbol name=__libiconv_version asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=__citrus_db_open asked=/usr/lib/libiconv.2.dylib listed=yes in=/usr/lib/libiconv.2.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_locale_charset asked=/usr/lib/libiconv.2.dylib listed=no
+symbol name=_locale_charset asked=/usr/lib/libcharset.1.dylib listed=yes in=/usr/lib/libcharset.1.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+symbol name=_libcharset_set_relocation_prefix asked=/usr/lib/libcharset.1.dylib listed=yes in=/usr/lib/libcharset.1.dylib section=exports kind=symbols targets=x86_64-macos,x86_64-maccatalyst,arm64e-macos,arm64e-maccatalyst
+== exit 0
+== probe system/version arch=arm64 translated=0
+file file=SystemVersion.plist key=BuildID value=<present>
+file file=SystemVersion.plist key=ProductBuildVersion value=25G83
+file file=SystemVersion.plist key=ProductCopyright value=<present>
+file file=SystemVersion.plist key=ProductName value=macOS
+file file=SystemVersion.plist key=ProductUserVisibleVersion value=26.6.2
+file file=SystemVersion.plist key=ProductVersion value=26.6.2
+file file=SystemVersion.plist key=iOSSupportVersion value=26.6
+sysctl name=kern.osproductversion value="26.6.2"
+sysctl name=kern.osproductversioncompat value=""
+sysctl name=kern.osversion value="25G83"
+sysctl name=kern.osreleasetype value="User"
+sysctl name=kern.iossupportversion value="26.6"
+sysctl name=kern.osrelease value="25.6.0"
+file file=SystemVersionCompat.plist present=no
+compat-file file=SystemVersion.plist key=BuildID value=<present>
+compat-file file=SystemVersion.plist key=ProductBuildVersion value=25G83
+compat-file file=SystemVersion.plist key=ProductCopyright value=<present>
+compat-file file=SystemVersion.plist key=ProductName value=macOS
+compat-file file=SystemVersion.plist key=ProductUserVisibleVersion value=26.6.2
+compat-file file=SystemVersion.plist key=ProductVersion value=26.6.2
+compat-file file=SystemVersion.plist key=iOSSupportVersion value=26.6
+compat-sysctl name=kern.osproductversion value="26.6.2"
+compat-sysctl name=kern.osproductversioncompat value=""
+compat-sysctl name=kern.osversion value="25G83"
+compat-sysctl name=kern.osreleasetype value="User"
+compat-sysctl name=kern.iossupportversion value="26.6"
+compat-sysctl name=kern.osrelease value="25.6.0"
+== exit 0

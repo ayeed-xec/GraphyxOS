@@ -1,48 +1,37 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 /*
- * amfi_check_dyld_policy_self() for GRAPHYX, which has no AMFI policy
- * service. A restricted process (setuid or setgid, __RESTRICT segment, or
- * CS_RESTRICT code-signing flag) gets no ALLOW flags: dyld then prunes
- * DYLD_* from the environment, ignores load-path and insertion variables,
- * disables interposing, the custom shared cache, embedded load commands,
- * development variables and libSystem overrides, and uses restricted
- * fallback paths. Any failing query fails closed. Docs/spec/libamfi.md.
+ * amfi_check_dyld_policy_self() for GRAPHYX. What dyld may do in a process
+ * depends on things only the kernel knows for certain: whether the program's
+ * signature is still valid, whether it is part of the system, its
+ * entitlements. So the code signing policy decides
+ * (Kernel/Extensions/Image4, dyld_policy.h) and this function only asks it,
+ * through __mac_syscall. Any failing query fails closed: no flag is allowed,
+ * and dyld then prunes DYLD_* from the environment. Docs/spec/libamfi.md.
  */
 #include <libamfi.h>
-#include <sys/codesign.h>
-#include <sys/types.h>
-#include <unistd.h>
 
-/*
- * dyld prunes DYLD_* only when PRINT_VARS, PATH_VARS and CUSTOM_SHARED_CACHE
- * are all clear (DyldProcessConfig.cpp:950-955), and classic fallback paths
- * include writable locations, so a restricted process gets zero flags.
- */
-#define AMFI_ALLOW_RESTRICTED 0
+/* Kernel/Extensions/Image4/include/dyld_policy.h; the host suite compares. */
+#define AMFI_POLICY_NAME "Image4"
+#define AMFI_POLICY_CALL 1
 
-#define AMFI_ALLOW_ALL                                                                             \
-    (AMFI_DYLD_OUTPUT_ALLOW_AT_PATH | AMFI_DYLD_OUTPUT_ALLOW_PATH_VARS |                           \
-     AMFI_DYLD_OUTPUT_ALLOW_CUSTOM_SHARED_CACHE | AMFI_DYLD_OUTPUT_ALLOW_FALLBACK_PATHS |          \
-     AMFI_DYLD_OUTPUT_ALLOW_PRINT_VARS | AMFI_DYLD_OUTPUT_ALLOW_FAILED_LIBRARY_INSERTION |         \
-     AMFI_DYLD_OUTPUT_ALLOW_LIBRARY_INTERPOSING | AMFI_DYLD_OUTPUT_ALLOW_EMBEDDED_VARS |           \
-     AMFI_DYLD_OUTPUT_ALLOW_DEVELOPMENT_VARS | AMFI_DYLD_OUTPUT_ALLOW_LIBSYSTEM_OVERRIDE)
+struct amfi_policy_call {
+    uint64_t input_flags;
+    uint64_t output_flags;
+};
+
+extern int __mac_syscall(const char *policy, int call, void *arg);
 
 int amfi_check_dyld_policy_self(uint64_t input_flags, uint64_t *output_flags)
 {
-    uint32_t csflags = 0;
-    int restricted;
+    struct amfi_policy_call call = {.input_flags = input_flags, .output_flags = 0};
+    int result = __mac_syscall(AMFI_POLICY_NAME, AMFI_POLICY_CALL, &call);
 
-    if (csops(getpid(), CS_OPS_STATUS, &csflags, sizeof(csflags)) != 0) {
-        if (output_flags != 0)
-            *output_flags = 0;
-        return -1;
+    if (result != 0) {
+        call.output_flags = 0;
+        result = -1;
     }
-
-    restricted = (input_flags & AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG) != 0 || issetugid() != 0 ||
-                 (csflags & CS_RESTRICT) != 0;
-
     if (output_flags != 0)
-        *output_flags = restricted ? AMFI_ALLOW_RESTRICTED : AMFI_ALLOW_ALL;
-    return 0;
+        *output_flags = call.output_flags;
+    return result;
 }
