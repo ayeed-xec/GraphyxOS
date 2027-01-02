@@ -79,7 +79,8 @@ int display_server_main(void)
         return 1;
     const struct ws_port_server_config config = {
         .server = {.epoch = role.epoch, .background = BACKGROUND, .seal = seal_plain},
-        .service = role.service};
+        .service = role.service,
+        .admits = admits_all};
     const struct ws_port_server_host host = ws_port_displays_host(S.displays);
     struct ws_port_server *port = ws_port_server_create(&config, &host);
     CHECK(port != NULL);

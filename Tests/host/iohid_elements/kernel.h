@@ -95,6 +95,14 @@ void give(void *memory, size_t size);
 #define IONewData(type, count) ((type *)may_take(sizeof(type) * (size_t)(count)))
 #define IONewZeroData(type, count) IONewData(type, count)
 #define IODeleteData(memory, type, count) give(memory, sizeof(type) * (size_t)(count))
+#define IONewZero(type, count) ((type *)may_take(sizeof(type) * (size_t)(count)))
+#define IOSafeDeleteNULL(memory, type, count)                                                      \
+    do {                                                                                           \
+        if (memory) {                                                                              \
+            give(memory, sizeof(type) * (size_t)(count));                                          \
+            (memory) = NULL;                                                                       \
+        }                                                                                          \
+    } while (0)
 
 #define OSDeclareDefaultStructors(name)                                                            \
   public:                                                                                          \

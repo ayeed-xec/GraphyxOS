@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-iosurface.sh: one program, as process 1 and as the processes
+# that it shares surfaces with.
+volume     = "IOSurface"
+compress   = true
+components = ["dyld", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "test-iosurface"
+
+[directories]
+"/dev" = "755"

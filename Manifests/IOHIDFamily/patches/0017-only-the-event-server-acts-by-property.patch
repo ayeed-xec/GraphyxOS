@@ -116,17 +116,20 @@
          if (userIdleState) {
 --- a/IOHIDSystem/IOHIDUserClient.cpp
 +++ b/IOHIDSystem/IOHIDUserClient.cpp
-@@ -299,9 +299,10 @@
+@@ -299,9 +299,13 @@
  
  IOReturn IOHIDParamUserClient::externalMethod(uint32_t selector, IOExternalMethodArgumentsOpaque * arguments)
  {
 -    // To post an event (3), move the pointer (4) or set a lock key (6) is to act for the
 -    // user. Nobody here can ask whether this program may.
 -    if ((selector == 3 || selector == 4 || selector == 6) &&
-+    // To post an event (3), move the pointer (4), set a lock key (6) or change the screens
-+    // that hold the pointer (7 to 9, 11) is to act for the user. Nobody here can ask whether
-+    // this program may. To read a lock key (5) or the activity (10) is not.
-+    if (selector != 5 && selector != 10 &&
++    // The table of methods below has numbers and no names. These are the two that only read.
++    enum { kReadLockKeyState = 5, kReadUserActivityState = 10 };
++
++    // To post an event, move the pointer, set a lock key or change the screens that hold the
++    // pointer is to act for the user. Nobody here can ask whether this program may. To read a
++    // lock key or the activity is not.
++    if (selector != kReadLockKeyState && selector != kReadUserActivityState &&
          clientHasPrivilege(current_task(), kIOClientPrivilegeAdministrator) != kIOReturnSuccess) {
          return kIOReturnNotPermitted;
      }

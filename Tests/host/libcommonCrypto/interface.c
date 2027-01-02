@@ -331,6 +331,33 @@ static void test_ec_keys(size_t bits, struct ec_pair pair)
     secret = NULL;
 }
 
+/* A P-256 key whose numbers are short: they come without zeros in front, as on macOS. */
+static void test_ec_short_numbers(void)
+{
+    static const uint8_t file[] = {
+        4,    0x00, 0x20, 0x62, 0x4f, 0x7d,        0xb2,       0x94, 0x82, 0x0c, 0x31, 0xa2,
+        0x1b, 0x10, 0xa2, 0x6e, 0x8e, 0x19,        0x05,       0x3d, 0x81, 0x47, 0x47, 0xa6,
+        0xf7, 0xa0, 0xe8, 0x91, 0x6b, 0xe2,        0x29,       0x99, 0xb5, 0x00, 0xea, 0x27,
+        0xf2, 0xf8, 0xfa, 0x21, 0x11, 0xd9,        0xdb,       0x73, 0x8f, 0xcd, 0x9c, 0xe7,
+        0xe9, 0x27, 0xba, 0x51, 0x2f, 0x20,        0xfe,       0x9f, 0x0c, 0x5a, 0xa4, 0x09,
+        0x9c, 0x1b, 0xd8, 0x50, 0x02, [95] = 0xc0, [96] = 0xc6};
+    uint8_t x[32], y[32], d[32];
+    size_t bits, nx = 31, ny = 31, nd = 2;
+    CCECCryptorRef key = NULL;
+
+    CHECK(CCECCryptorImportKey(kCCImportKeyBinary, file, sizeof(file), ccECKeyPrivate, &key) ==
+          kCCSuccess);
+    CHECK(CCECCryptorGetKeyComponents(key, &bits, x, &nx, y, &ny, d, &nd) == kCCSuccess &&
+          bits == 256);
+    CHECK(nx == 31 && memcmp(x, file + 2, nx) == 0);
+    CHECK(ny == 31 && memcmp(y, file + 34, ny) == 0);
+    CHECK(nd == 2 && memcmp(d, file + 95, nd) == 0);
+    nx = 30;
+    CHECK(CCECCryptorGetKeyComponents(key, &bits, x, &nx, y, &ny, d, &nd) != kCCSuccess &&
+          nx == 31);
+    CCECCryptorRelease(key);
+}
+
 static void test_ec_agreement(size_t bits, struct ec_pair a, struct ec_pair b, struct ec_pair wrong)
 {
     uint8_t one[66], two[66];
@@ -657,6 +684,22 @@ static void test_rsa_files(CCRSACryptorRef pub, CCRSACryptorRef priv)
     CHECK(CCRSACryptorImport(NULL, size, &key) == kCCParamError);
 }
 
+/*
+ * A prime of 1024 bits whose first 127 bytes are a prime too. About one prime in 700
+ * is like that, and on such a key Apple's CommonRSA.c still expects its "bad prime",
+ * the prime and the prime without its last byte, to be refused.
+ */
+static const uint8_t prime_in_prime[] = {
+    0xc0, 0xe5, 0x2c, 0xef, 0x77, 0xbb, 0xaf, 0xdb, 0x83, 0xcd, 0x92, 0x7b, 0x33, 0x56, 0x65, 0x9d,
+    0x01, 0xa1, 0x10, 0xf7, 0xa4, 0x08, 0x34, 0x3f, 0xa9, 0xd3, 0x5f, 0xc9, 0xc7, 0x44, 0x79, 0x11,
+    0x33, 0x6a, 0x5b, 0x62, 0x65, 0x35, 0x89, 0xe7, 0x86, 0x98, 0x8d, 0x69, 0x3e, 0x3b, 0xfa, 0x26,
+    0x68, 0x7a, 0xfa, 0xbc, 0xb6, 0x15, 0x0c, 0xd3, 0x5f, 0xd7, 0x34, 0x30, 0x6f, 0x66, 0x22, 0xc2,
+    0xe7, 0xc9, 0x3a, 0x5c, 0x5b, 0xeb, 0xde, 0x33, 0x00, 0x26, 0xff, 0x70, 0x1a, 0x7c, 0xfb, 0x85,
+    0x34, 0x90, 0x93, 0xb6, 0xb3, 0x1e, 0x0d, 0x7c, 0x4e, 0x79, 0x2e, 0x20, 0x57, 0x73, 0x26, 0x3f,
+    0x91, 0xbe, 0xe8, 0xb2, 0xf4, 0x2a, 0x30, 0xd8, 0x5f, 0x92, 0x2e, 0xb7, 0x9c, 0x9f, 0xe7, 0x38,
+    0x8f, 0x17, 0xcf, 0x1e, 0xec, 0x1f, 0x69, 0x6b, 0x21, 0x44, 0xce, 0xfe, 0x85, 0x71, 0xc3, 0xd9,
+};
+
 /* The product of two primes of 256 bits. */
 static const uint8_t two_factors[] = {
     0xdc, 0x41, 0x27, 0x3f, 0x91, 0x8e, 0xff, 0x64, 0x1f, 0xb8, 0x7c, 0xbe, 0x47, 0x02, 0x74, 0x91,
@@ -674,12 +717,29 @@ static bool is_prime(const uint8_t *number, size_t size)
     return prime && status == kCCSuccess;
 }
 
+/* Whether a private key gives a result; releases it. One that gives none has to leave
+   the output alone. */
+static bool rsa_works(CCRSACryptorRef key)
+{
+    uint8_t in[RSA_BYTES] = {0, 2, 3}, out[RSA_BYTES] = {0};
+    static const uint8_t zeros[RSA_BYTES];
+    const size_t bytes = ((size_t)CCRSAGetKeySize(key) + 7) / 8;
+    size_t size = sizeof(out);
+    const bool works = CCRSACryptorCrypt(key, in, bytes, out, &size) == kCCSuccess;
+
+    CHECK(bytes <= RSA_BYTES);
+    CHECK(works || memcmp(out, zeros, sizeof(out)) == 0);
+    CCRSACryptorRelease(key);
+    return works;
+}
+
 static void test_rsa_components(CCRSACryptorRef pub, CCRSACryptorRef priv)
 {
     static const uint8_t e[] = {1, 0, 1}, even[] = {1, 0, 0}, one[] = {1};
     uint8_t m[RSA_BYTES], d[RSA_BYTES], p[RSA_BYTES], q[RSA_BYTES], small[4];
     size_t nm = sizeof(m), nd = sizeof(d), np = sizeof(p), nq = sizeof(q), ns = sizeof(small);
     size_t dp, dq, qinv;
+    uint8_t small_q[RSA_BYTES];
     CCRSACryptorRef key = NULL;
 
     CHECK(CCRSAGetKeyComponents(priv, m, &nm, d, &nd, p, &np, q, &nq) == kCCSuccess);
@@ -702,14 +762,24 @@ static void test_rsa_components(CCRSACryptorRef pub, CCRSACryptorRef priv)
     CHECK(FROM_PRIMES(even, p, np, q, nq) != kCCSuccess);
     CHECK(FROM_PRIMES(one, p, np, q, nq) != kCCSuccess);
     CHECK(FROM_PRIMES(e, p, np, p, np) != kCCSuccess);
-    CHECK(FROM_PRIMES(e, two_factors, sizeof(two_factors), q, nq) != kCCSuccess);
-    CHECK(FROM_PRIMES(e, p, np, two_factors, sizeof(two_factors)) != kCCSuccess);
-    /* A changed bit may make another prime, and only then is it a key. */
+    /* As on macOS, numbers that are not prime are taken. Such a key gives nothing, so
+       it cannot tell a factor either. */
+    CHECK(FROM_PRIMES(e, two_factors, sizeof(two_factors), q, nq) == kCCSuccess && !rsa_works(key));
+    CHECK(FROM_PRIMES(e, p, np, two_factors, sizeof(two_factors)) == kCCSuccess && !rsa_works(key));
+    /* Of a shorter one, a byte is what makes the difference. */
+    p[np - 2] |= 1;
+    CHECK(FROM_PRIMES(e, p, np - 1, q, nq) != kCCSuccess);
+    CHECK(FROM_PRIMES(e, q, nq, p, np - 1) != kCCSuccess);
+    CHECK(FROM_PRIMES(e, prime_in_prime, sizeof(prime_in_prime), prime_in_prime,
+                      sizeof(prime_in_prime) - 1) != kCCSuccess);
+    np = sizeof(p);
+    ns = sizeof(small_q);
+    CHECK(CCRSAGetKeyComponents(priv, m, &nm, d, &nd, p, &np, small_q, &ns) == kCCSuccess);
+    /* A changed bit may make another prime. */
     for (size_t i = 0; i < np; i += 3) {
         p[i] ^= 2;
         if (FROM_PRIMES(e, p, np, q, nq) == kCCSuccess) {
-            CCRSACryptorRelease(key);
-            EACH(is_prime(p, np));
+            EACH(rsa_works(key) == is_prime(p, np));
         }
         p[i] ^= 2;
     }
@@ -871,15 +941,24 @@ static void test_numbers(void)
     CCBigNumRef m = number("ffffffffffffffffffffffffffffff61");
     CCBigNumRef zero = CCCreateBigNum(&status);
     CCBigNumRef r = CCCreateBigNum(&status);
+    uint32_t small = 5;
     char *text;
 
     CHECK(a != NULL && b != NULL && m != NULL && zero != NULL && r != NULL);
     STARVE(arithmetic(a, b, m), (void)0);
-    CHECK(CCBigNumDiv(r, r, a, zero) == kCCParamError);
-    CHECK(CCBigNumMod(r, a, zero) == kCCParamError);
-    CHECK(CCBigNumMulMod(r, a, b, zero) == kCCParamError);
+    /* By zero is 0 and no error, as on macOS; a power has to have an odd modulus. */
+    CHECK(CCBigNumSetI(r, 5) == kCCSuccess && CCBigNumDiv(r, NULL, a, zero) == kCCSuccess &&
+          CCBigNumIsZero(&status, r));
+    CHECK(CCBigNumSetI(r, 5) == kCCSuccess && CCBigNumDiv(NULL, r, a, zero) == kCCSuccess &&
+          CCBigNumIsZero(&status, r));
+    CHECK(CCBigNumSetI(r, 5) == kCCSuccess && CCBigNumMod(r, a, zero) == kCCSuccess &&
+          CCBigNumIsZero(&status, r));
+    CHECK(CCBigNumSetI(r, 5) == kCCSuccess && CCBigNumMulMod(r, a, b, zero) == kCCSuccess &&
+          CCBigNumIsZero(&status, r));
+    CHECK(CCBigNumModI(&small, a, 0) == kCCSuccess && small == 0);
     CHECK(CCBigNumModExp(r, a, b, zero) == kCCParamError);
-    CHECK(CCBigNumModI(&(uint32_t){0}, a, 0) == kCCParamError);
+    CHECK(CCBigNumModExp(r, b, b, a) == kCCParamError);
+    CHECK(CCBigNumSetI(r, 1) == kCCSuccess && CCBigNumModExp(r, a, b, r) == kCCParamError);
     (void)CCBigNumGetI(&status, a);
     CHECK(status == kCCOverflow);
 
@@ -897,7 +976,7 @@ static void test_numbers(void)
         CHECK(blocks == before);
     }
     text = CCBigNumToHexString(&status, b);
-    CHECK(text != NULL && strcmp(text, "fedcba9876543210ffffffffffffffff") == 0);
+    CHECK(text != NULL && strcmp(text, "FEDCBA9876543210FFFFFFFFFFFFFFFF") == 0);
     free(text);
     CHECK(CCBigNumIsPrime(&status, m) && !CCBigNumIsPrime(&status, b));
     CHECK(CCBigNumSetI(r, 65537) == kCCSuccess && CCBigNumIsPrime(&status, r));
@@ -1285,6 +1364,7 @@ int main(void)
     test_numbers();
     test_dh();
     test_ec();
+    test_ec_short_numbers();
     test_rsa();
     CHECK(blocks == before);
     printf("interface: %lu passed, %lu failed\n", passed, failed);

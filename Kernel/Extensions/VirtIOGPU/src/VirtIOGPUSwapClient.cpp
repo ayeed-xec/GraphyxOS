@@ -14,7 +14,7 @@ OSDefineMetaClassAndStructors(VirtIOGPUSwapClient, IOUserClient2022)
 {
     if (!super::initWithTask(task, security, type, properties))
         return false;
-    /* newUserClient() of the framebuffer asks for an administrator. */
+    /* newUserClient() of the framebuffer has asked for it, and says kIOReturnNotPrivileged. */
     setProperty(kIOUserClientEntitlementsKey, kOSBooleanFalse);
     setProperty(kIOUserClientDefaultLockingKey, kOSBooleanTrue);
     setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanTrue);

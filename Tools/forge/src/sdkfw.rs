@@ -8,9 +8,9 @@
 //! they never move what `usr/` holds, so a sysroot consumer and a framework
 //! consumer read the same bytes.
 //!
-//! The generation string is a claim about API surface, not identity: the
-//! SDKSettings' CanonicalName is ours (ADR-45) and must never read `macosx`,
-//! or a compiler would believe it is looking at Apple's headers.
+//! SDKSettings.json names the macOS platform (ADR-02, ADR-840): `PlatformName`
+//! and `CanonicalName` are what compilers and build systems look up, so they
+//! read as a macOS SDK's do. `DisplayName` says who made the SDK, so it is ours.
 
 use crate::manifest::Manifest;
 use std::collections::BTreeMap;
@@ -24,10 +24,10 @@ pub fn write_sdk_settings(sysroot: &Path) -> Result<(), String> {
     let body = format!(
         concat!(
             "{{\n",
-            "  \"CanonicalName\": \"graphyx-{gen}\",\n",
+            "  \"CanonicalName\": \"macosx{gen}\",\n",
             "  \"Version\": \"{gen}\",\n",
             "  \"DisplayName\": \"GRAPHYX {gen}\",\n",
-            "  \"PlatformName\": \"graphyx\",\n",
+            "  \"PlatformName\": \"macosx\",\n",
             "  \"DefaultDeploymentTarget\": \"{gen}\",\n",
             "  \"MaximumDeploymentTarget\": \"{gen}.99\",\n",
             "  \"MinimalDisplayName\": \"GRAPHYX {gen}\"\n",
@@ -303,11 +303,15 @@ mod tests {
 
         write_sdk_settings(&sysroot).unwrap();
         let settings = std::fs::read_to_string(sysroot.join("SDKSettings.json")).unwrap();
-        assert!(
-            settings.contains("\"CanonicalName\": \"graphyx-26.5\""),
-            "{settings}"
-        );
-        assert!(!settings.contains("macosx"), "{settings}");
+        for line in [
+            "\"CanonicalName\": \"macosx26.5\"",
+            "\"PlatformName\": \"macosx\"",
+            "\"DisplayName\": \"GRAPHYX 26.5\"",
+            "\"MinimalDisplayName\": \"GRAPHYX 26.5\"",
+        ] {
+            assert!(settings.contains(line), "{line} is not in {settings}");
+        }
+        assert!(!settings.contains("graphyx"), "{settings}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

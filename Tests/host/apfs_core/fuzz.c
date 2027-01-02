@@ -184,7 +184,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     rc = apfs_nx_open(&host, &nx);
     if (rc == APFS_ERR_OK) {
         if (nx.omap_oid != 0 && nx.block_count > 0 &&
-            apfs_omap_open(&host, nx.block_size, nx.omap_oid, &omap) == APFS_ERR_OK) {
+            apfs_omap_open(&host, nx.block_size, nx.block_count, nx.omap_oid, &omap) ==
+                APFS_ERR_OK) {
             uint32_t i;
             for (i = 0; i < nx.max_fs && i < APFS_NX_MAX_FILE_SYSTEMS; i++) {
                 if (nx.fs_oid[i] != 0) {
@@ -200,7 +201,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     seed = size >= 8 ? load_le64(data) : 0;
     pa = seed % blocks;
     memset(&tree, 0, sizeof(tree));
-    if (apfs_btree_open(&host, FUZZ_BLOCK, pa, (uint32_t)((seed >> 40) & 0x1fu), &tree) ==
+    if (apfs_btree_open(&host, FUZZ_BLOCK, blocks, pa, (uint32_t)((seed >> 40) & 0x1fu), &tree) ==
         APFS_ERR_OK) {
         memset(&walk, 0, sizeof(walk));
         apfs_btree_walk(&tree, fuzz_tree_cb, &walk);

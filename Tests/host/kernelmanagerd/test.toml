@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# kernelmanagerd's check-in: the request it sends, and what it makes of each answer.
+name   = "kernelmanagerd"
+kind   = "script"
+run    = "bash run.sh"
+expect = "kernelmanagerd: all checks passed"

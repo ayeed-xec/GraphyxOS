@@ -515,9 +515,40 @@ static void test_requests(void)
           asked("op=limit target=system name=maxfiles soft=10u hard=10u;"));
     CHECK(run("limit", "maxfiles", "10", "unlimited", NULL) == 0 &&
           asked("op=limit target=system name=maxfiles soft=10u hard=9223372036854775807u;"));
-    CHECK(run("reboot", NULL) == 0 && asked("op=reboot target=system mode=system;"));
-    CHECK(run("reboot", "userspace", NULL) == 0 &&
-          asked("op=reboot target=system mode=userspace;"));
+}
+
+static void test_reboot(void)
+{
+    static const struct {
+        const char *name;
+        const char *asked;
+    } modes[] = {
+        {NULL, "op=reboot target=system mode=restart;"},
+        {"system", "op=reboot target=system mode=restart;"},
+        {"halt", "op=reboot target=system mode=halt;"},
+        {"userspace", "op=reboot target=system mode=userspace;"},
+        {"logout", "op=reboot target=system mode=logout;"},
+        {"apps", "op=reboot target=system mode=apps;"},
+    };
+    static const int64_t refusals[] = {EPERM, EINVAL, ENOTSUP, EALREADY, ENOMEM, -1, 100000};
+
+    for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+        fake.answer = answer_bare;
+        CHECK(run("reboot", modes[i].name, NULL) == 0 && asked(modes[i].asked));
+        CHECK(fake.out[0] == '\0' && fake.err[0] == '\0');
+        fake.answer = answer_error;
+        for (size_t j = 0; j < sizeof(refusals) / sizeof(refusals[0]); j++) {
+            error_number = refusals[j];
+            CHECK(run("reboot", modes[i].name, NULL) ==
+                      (refusals[j] > 0 && refusals[j] < 256 ? refusals[j] : 1) &&
+                  asked(modes[i].asked));
+            CHECK(said(modes[i].name != NULL ? modes[i].name : "system") && said("reason: ") &&
+                  fake.out[0] == '\0');
+        }
+    }
+    fake.send_error = EPIPE;
+    CHECK(run("reboot", NULL) == 1 && said("no answer from launchd"));
+    fake.send_error = 0;
 }
 
 static void test_printing(void)
@@ -1063,6 +1094,7 @@ int main(int argc, char **argv)
     test_output();
     test_values();
     test_requests();
+    test_reboot();
     test_printing();
     test_errors();
     test_bad_replies();

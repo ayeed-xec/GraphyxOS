@@ -3,10 +3,11 @@
 /*
  * Fuzzing behind the checksums. The input is a list of patches to a sound image, which APFS_IMAGE
  * names; every patched object gets a good checksum again, so that the values themselves reach the
- * code. The reader walks the first volume, then a writer opens the container, changes it, commits
+ * code. The reader walks the first volume and reads what a mount would: names, inodes, attributes
+ * and contents. Then a writer opens the container, changes it, commits
  * and opens it again. Then the volume is opened for writing and its files are changed. Whatever the
  * patches say, nothing may crash, hang or leak, and a container that takes a commit has to open
- * afterwards.
+ * afterwards, and the library holds no more memory than a few times the image.
  *
  * A patch is 8 bytes: object (2), offset (2), length less one (1, up to 4 values), 3 bytes used
  * as the value, repeated.
@@ -25,8 +26,17 @@
 #define PATCHES 32u
 #define LEAVES 4096
 
+#define ROOM 4u /* the memory the library may hold, in images */
+
 int LLVMFuzzerInitialize(int *argc, char ***argv);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+/* Inputs that found something once; every run begins with them. */
+static const uint8_t g_known[][16] = {
+    /* on aged.raw: a block count in the superblock far beyond the image */
+    {0x11, 0x99, 0x9a, 0x00, 0x2e, 0x0d, 0x0d, 0x0d, 0x01, 0x38, 0x20, 0x00, 0x05, 0x26, 0x12,
+     0x00},
+};
 
 static uint8_t *g_base;
 static uint64_t g_blocks;
@@ -39,6 +49,8 @@ static uint32_t *g_changed;
 static uint32_t g_ncopies;
 static uint32_t g_copies_cap;
 static long g_live;
+static size_t g_held; /* the bytes the library holds */
+static size_t g_room;
 
 static uint8_t *change(uint64_t block)
 {
@@ -91,18 +103,29 @@ static int patched_barrier(void *dev)
     return 0;
 }
 
+/* No count in the image is a reason to hold more memory than a few times the image itself. */
 static void *heap_alloc(size_t n)
 {
-    void *p = malloc(n);
+    void *p;
 
-    g_live += p != NULL;
+    if (n > g_room - g_held) {
+        fprintf(stderr, "fuzz_patch: %zu bytes asked for while %zu are held\n", n, g_held);
+        abort();
+    }
+    p = malloc(n);
+    if (p != NULL) {
+        g_live++;
+        g_held += n;
+    }
     return p;
 }
 
 static void heap_free(void *p, size_t n)
 {
-    (void)n;
-    g_live -= p != NULL;
+    if (p != NULL) {
+        g_live--;
+        g_held -= n;
+    }
     free(p);
 }
 
@@ -112,6 +135,82 @@ static int count_cb(const struct apfs_volume_entry *e, void *arg)
 
     (void)e;
     return --*left <= 0;
+}
+
+/* ---- what a mount reads ---- */
+
+#define LOOKS 192 /* entries and attributes looked at in one run */
+#define DIRS 16u
+
+struct look {
+    const struct apfs_volume *vol;
+    uint64_t dir; /* the one that is read */
+    uint64_t ino; /* the one whose attributes are listed */
+    uint64_t dirs[DIRS];
+    uint32_t ndirs;
+    int left;
+};
+
+static int look_attribute(const char *name, uint32_t len, void *arg)
+{
+    static uint8_t value[2 * BLOCK];
+    struct look *l = arg;
+    uint64_t size = 0;
+    size_t got = 0;
+
+    if (l->left-- <= 0)
+        return 1;
+    (void)apfs_volume_getxattr(l->vol, l->ino, name, len, value, sizeof(value), &got);
+    (void)apfs_volume_readxattr(l->vol, l->ino, name, len, 1000, value, sizeof(value), &got, &size);
+    return 0;
+}
+
+/* Everything a lookup, a stat, a listing and a read take from an entry: names, inodes, attributes
+ * (a link's target and the header of a compressed file are two of them) and contents. */
+static int look_entry(const uint8_t *name, uint32_t len, const struct apfs_drec *d, void *arg)
+{
+    static uint8_t data[3 * BLOCK];
+    static uint8_t stored[APFS_NAME_BYTES];
+    struct look *l = arg;
+    struct apfs_file_info info;
+    struct apfs_extent x;
+    struct apfs_drec again;
+    size_t got = 0;
+
+    if (l->left-- <= 0)
+        return 1;
+    (void)apfs_volume_lookup_name(l->vol, l->dir, name, len, &again, stored, sizeof(stored));
+    (void)apfs_volume_name(l->vol, d->file_id, stored, sizeof(stored), &got);
+    if (apfs_volume_stat(l->vol, d->file_id, &info) != APFS_ERR_OK)
+        return 0;
+    l->ino = d->file_id;
+    (void)apfs_volume_listxattr(l->vol, d->file_id, look_attribute, l);
+    (void)apfs_volume_read(l->vol, d->file_id, 0, data, sizeof(data), &got);
+    if (info.size > sizeof(data))
+        (void)apfs_volume_read(l->vol, d->file_id, info.size - BLOCK - 1u, data, sizeof(data),
+                               &got);
+    (void)apfs_volume_extent(l->vol, info.private_id, 0, &x);
+    if ((info.mode & 0170000u) == 0040000u && l->ndirs < DIRS)
+        l->dirs[l->ndirs++] = d->file_id;
+    return 0;
+}
+
+static void look_around(const struct apfs_volume *vol)
+{
+    struct look l = {.vol = vol, .dirs = {2}, .ndirs = 1, .left = LOOKS};
+    uint32_t i;
+
+    for (i = 0; i < l.ndirs && l.left > 0; i++) {
+        uint64_t position = 0;
+        uint64_t before;
+
+        l.dir = l.dirs[i];
+        do {
+            before = position;
+            if (apfs_volume_readdir(vol, l.dir, &position, look_entry, &l) != APFS_ERR_OK)
+                break;
+        } while (position != before && l.left > 0);
+    }
 }
 
 static void read_volume(struct apfs_host *host)
@@ -127,6 +226,7 @@ static void read_volume(struct apfs_host *host)
     if (apfs_volume_open(host, &nx, nx.fs_oid[0], &vol) != APFS_ERR_OK)
         return;
     (void)apfs_volume_walk(&vol, count_cb, &left);
+    look_around(&vol);
     apfs_volume_close(&vol);
 }
 
@@ -257,6 +357,8 @@ static void change_files(struct apfs_container *c, struct apfs_volume *vol, uint
             break;
         case 14:
             rc = apfs_volume_write_fork(vol, target, at, data, 5000, 10);
+            if (rc == APFS_ERR_RANGE)
+                rc = apfs_volume_write_fork(vol, target, 0, data, 5000, 10);
             break;
         default:
             rc = apfs_volume_expand(vol, target, &state, 11);
@@ -314,6 +416,9 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     }
     if (g_nobjects == 0)
         exit(2);
+    g_room = (size_t)g_blocks * BLOCK * ROOM;
+    for (i = 0; i < sizeof(g_known) / sizeof(g_known[0]); i++)
+        LLVMFuzzerTestOneInput(g_known[i], sizeof(g_known[i]));
     return 0;
 }
 

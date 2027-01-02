@@ -237,19 +237,20 @@ int ccsigma_open(struct ccsigma_ctx *ctx, const void *aad, size_t aad_len, size_
                  const void *in, const unsigned char tag[CCSIGMA_AEAD_TAG_NBYTES], void *out)
 {
     unsigned char nonce[CCSIGMA_NONCE_NBYTES];
-    unsigned char check[CCSIGMA_AEAD_TAG_NBYTES];
+    unsigned char received[CCSIGMA_AEAD_TAG_NBYTES];
+    int rc;
 
     if (ctx->have_keys == 0) {
         return -1;
     }
     sigma_nonce(ctx->recv_seq, nonce);
-    if (ccchacha20poly1305_one_shot(ccchacha20poly1305_decrypt_mode(), ctx->k_recv,
-                                    CCSIGMA_KEY_NBYTES, nonce, aad, aad_len, in, nbytes, out, check,
-                                    CCSIGMA_AEAD_TAG_NBYTES) != 0) {
-        return -1;
-    }
-    if (sigma_constant_time_eq(check, tag, CCSIGMA_AEAD_TAG_NBYTES) != 0) {
-        cc_clear(sizeof(check), check);
+    /* The mode compares the tag and gives out no plaintext for a wrong one. */
+    memcpy(received, tag, sizeof(received));
+    rc = ccchacha20poly1305_one_shot(ccchacha20poly1305_decrypt_mode(), ctx->k_recv,
+                                     CCSIGMA_KEY_NBYTES, nonce, aad, aad_len, in, nbytes, out,
+                                     received, CCSIGMA_AEAD_TAG_NBYTES);
+    cc_clear(sizeof(received), received);
+    if (rc != 0) {
         return -1;
     }
     ctx->recv_seq++;

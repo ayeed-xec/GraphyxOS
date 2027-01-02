@@ -312,14 +312,22 @@ unsigned integer_refusals(struct ccrng_state *rng)
     bad += ccz_mod(&r, &one, &minus) != CCERR_PARAMETER;
     bad += ccz_mulmod(&r, &one, &one, &zero) != CCERR_PARAMETER;
     bad += ccz_expmod(&r, &one, &one, &zero) != CCERR_PARAMETER;
-    bad += ccz_expmod(&r, &one, &minus, &two) != CCERR_PARAMETER;
+    bad += ccz_expmod(&r, &one, &minus, &prime) != CCERR_PARAMETER;
+    bad += ccz_expmod(&r, &one, &one, &two) != CCERR_PARAMETER;
+    bad += ccz_expmod(&r, &one, &one, &one) != CCERR_PARAMETER;
     bad += ccz_random_bits(&r, 200, &broken) == CCERR_OK;
     bad += ccz_read_radix(&r, 1, "1", 1) != CCERR_PARAMETER;
     bad += ccz_read_radix(&r, 1, "1", 37) != CCERR_PARAMETER;
     bad += ccz_read_radix(&r, 1, "-", 10) != CCERR_PARAMETER;
+    bad += ccz_read_radix(&r, 1, "+", 10) != CCERR_PARAMETER;
+    bad += ccz_read_radix(&r, 0, "", 10) != CCERR_PARAMETER;
+    bad += ccz_read_radix(&r, 2, "+-1", 10) != CCERR_PARAMETER;
     bad += ccz_read_radix(&r, 3, "1 2", 10) != CCERR_PARAMETER;
     bad += ccz_write_radix_size(&r, 1) != 0;
     bad += ccz_cmpi(&r, 9) != 0;
+    bad += ccz_read_radix(&r, 2, "+9", 10) != CCERR_OK || ccz_cmpi(&r, 9) != 0;
+    bad += ccz_read_radix(&r, 2, "-0", 10) != CCERR_OK || !ccz_is_zero(&r) || ccz_is_negative(&r);
+    bad += ccz_seti(&r, 9) != CCERR_OK;
 
     /* 2^64 - 59 is the largest prime below 2^64. */
     bad += !ccz_is_prime(&prime, 16) || !ccz_is_prime(&two, 16);

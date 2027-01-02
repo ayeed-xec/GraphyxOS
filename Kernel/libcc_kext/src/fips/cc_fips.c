@@ -849,21 +849,16 @@ int ccfips_post_chacha20poly1305(void)
     if (!matches_hex(back, pt_hex)) {
         return fail("chacha20poly1305");
     }
+    /* The mode compares the tag: a changed ciphertext is refused and leaves
+     * no plaintext. */
     out[0] ^= 1;
     if (ccchacha20poly1305_one_shot(ccchacha20poly1305_decrypt_mode(), key, sizeof(key), nonce, aad,
-                                    sizeof(aad), out, sizeof(out), back, tag, sizeof(tag)) != 0) {
+                                    sizeof(aad), out, sizeof(out), back, tag,
+                                    sizeof(tag)) != CCERR_INTEGRITY) {
         return fail("chacha20poly1305");
     }
-    /* The header's contract is that finalize writes the tag in both directions
-     * and the caller compares it, so the tamper check is the comparison: a
-     * changed ciphertext must not reproduce the expected tag. */
-    {
-        uint8_t want_tag[16];
-
-        if (decode_hex(want_tag_hex, want_tag, sizeof(want_tag)) != 0) {
-            return fail("chacha20poly1305");
-        }
-        if (cc_cmp_safe(sizeof(want_tag), tag, want_tag) == 0) {
+    for (size_t i = 0; i < sizeof(back); i++) {
+        if (back[i] != 0) {
             return fail("chacha20poly1305");
         }
     }
