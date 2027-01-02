@@ -1519,6 +1519,14 @@ windows they open themselves, take no picture and ask for no permission.
   property, the sublayers or the mask change, in a window and in none); `alone` (whether an
   animation of a layer in no window begins, ends and runs its completion block).
 - State: open.
+
+### R363 quartzcore/rules: other threads and exceptions during layout
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 46, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `asked` (whether another thread can change a layer while `layoutSublayers` or `display`
+  runs); `layout-throws` (who gets an exception from `layoutSublayers`, and what is laid out after
+  it).
+- State: open.
 ### R300 coregraphics/library: what CoreGraphics links and exports, which headers it has and which image owns a function
 - Needed by: CoreGraphics, all phases; the export list (`Docs/spec/CoreGraphics-exports.md`) and ADR-891.
 - Spec: `Docs/spec/CoreGraphics.md`
