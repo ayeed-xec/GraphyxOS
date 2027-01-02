@@ -9,14 +9,18 @@ break. It is updated in the same commit as the work.
 ## Finished
 
 - **Phase 0, design**: `audio.md`, ADR-1230 to ADR-1253.
+- **Phase 1, step 1**: formats and the conversion of samples, with SSE2, AVX2 and NEON forms;
+  `Tests/host/audiocore_convert`, `audiocore_bench`. 24-bit samples stay scalar with SSE2 alone, for
+  want of a byte shuffle. Putting channels beside each other and apart is left to the compiler's own
+  vectors: loops written by hand were not faster.
 
 ## Next
 
-- **Phase 1, sound core**: `Libraries/libaudiocore` in steps, each a pull request:
-  1. formats, conversion of samples, and their vector code;
+- **Phase 1**, each a pull request on the one before:
   2. mixing, volume and dither;
   3. channel layouts and matrices;
   4. rates, with the measurements of quality and speed.
+- **Phase 2**: files.
 
 ## Rules to remember
 
@@ -29,8 +33,9 @@ break. It is updated in the same commit as the work.
 
 ## Not verified
 
-- Every claim of `audio.md` about run time, delay and cost: nothing is built.
+- Every claim of `audio.md` about run time, delay and cost of the service and the driver: neither is built.
 - Every claim about macOS marked `pending-probe`. No probe of R540 to R555 is written or has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.
 - Real sound hardware: none is available to this work.
+- libaudiocore on arm64 ran under qemu only, not on a processor.

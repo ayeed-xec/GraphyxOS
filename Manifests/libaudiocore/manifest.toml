@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libaudiocore.a: samples, their formats and the arithmetic on them, for CoreAudio,
+# AudioToolbox and coreaudiod (ADR-1232). Its names stay inside what links it.
+name    = "libaudiocore"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root  = "Libraries/libaudiocore"
+sources      = ["src/*.c"]
+include_dirs = ["include", "src"]
+targets      = ["x86_64-graphyx", "arm64-graphyx"]
+
+# -O2: these loops are what the processor does while sound plays. Without contraction every
+# processor gives the same bits (ADR-1241).
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+
+[exports]
+libs = ["libaudiocore.a"]
+
+[deps]
+internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "libsystem_m-headers", "xnu-headers", "libpthread-headers", "libsyscall-headers", "libSystem-headers", "libplatform-headers"]
