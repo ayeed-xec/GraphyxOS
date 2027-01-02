@@ -41,10 +41,20 @@ library() {
     done
 }
 
-echo "$name: building with clang, -Werror, ASan+UBSan and TSan"
+threads=1
+if ! printf 'int main(void) { return 0; }\n' |
+    clang -x c -fsanitize=thread -o "$out/thread-probe" - >/dev/null 2>&1; then
+    if [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
+        echo "$name: clang must link a ThreadSanitizer runtime here" >&2
+        exit 1
+    fi
+    echo "$name: PARTIAL SKIP tsan: clang links no ThreadSanitizer runtime here"
+    threads=0
+fi
+
+echo "$name: building with clang, -Werror and the sanitizers"
 memory=("-fsanitize=address,undefined" -fno-sanitize-recover=all)
 library memory "${memory[@]}"
-library thread -fsanitize=thread
 clang "${warn[@]}" "${memory[@]}" "$root/Tests/images/userland/coregraphics.c" "$out"/memory/*.o \
     -lm -lpthread -o "$out/program"
 clang "${warn[@]}" "${memory[@]}" "$here/check.c" "$out"/memory/*.o -lm -lpthread -o "$out/check"
@@ -60,15 +70,20 @@ for object in "$out"/memory/*.o; do
 done
 clang "${warn[@]}" "${memory[@]}" -DAFFINE_FUSED "$here/measured.c" \
     "$framework/src/api/CGAffineTransform.c" "${fused[@]}" -lm -lpthread -o "$out/measured-fused"
-clang "${warn[@]}" -fsanitize=thread "$here/check.c" "$out"/thread/*.o -lm -lpthread \
-    -o "$out/check-thread"
+if [ "$threads" = 1 ]; then
+    library thread -fsanitize=thread
+    clang "${warn[@]}" -fsanitize=thread "$here/check.c" "$out"/thread/*.o -lm -lpthread \
+        -o "$out/check-thread"
+fi
 
 "$out/program"
 "$out/measured" "$out"
 echo "$name: with the affine functions of arm64"
 "$out/measured-fused" "$out"
-echo "$name: under the thread sanitizer"
-"$out/check-thread"
+if [ "$threads" = 1 ]; then
+    echo "$name: under the thread sanitizer"
+    "$out/check-thread"
+fi
 
 if clang "${warn[@]}" "-fsanitize=fuzzer,address,undefined" -fno-sanitize-recover=all \
     "$here/fuzz.c" "$out"/memory/*.o -lm -lpthread -o "$out/fuzz-libfuzzer" >/dev/null 2>&1; then
