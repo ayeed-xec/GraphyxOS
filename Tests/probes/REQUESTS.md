@@ -1640,6 +1640,16 @@ The next requests are for the names and versions that software looks up (ADR-840
   `long-apart-unlink`.
 - State: open
 
+### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
+- Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
+- Spec: `Docs/design/apfs/xnu-integration.md`
+- Probe: `Tests/probes/syscall/links`, on APFS. `Tools/apfs/probe-tools.sh` runs it in CI too.
+- Asks: `single`, `single-next`, `first`, `second`, `third`, `first-again`, `path-first`,
+  `path-second`, `path-third`, `path-file`, `next-from-first`, `next-from-second`,
+  `next-from-third`, `next-from-file`, `path-removed`, `next-from-removed`, `path-file-after`,
+  `second-after`, `last`, `next-from-last`.
+- State: open
+
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.
 - Spec: `Docs/spec/coreservices.md`
