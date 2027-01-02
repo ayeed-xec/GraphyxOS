@@ -9,6 +9,9 @@
 #
 # A filter is a target's name or a pattern such as `iokit_*`; several may be
 # given, also in one word with commas. Without a filter every target is taken.
+# FUZZ_EXCEPT names targets, or patterns, that are taken only when a filter
+# names them in full: a target with a nightly run of its own, or one that is
+# there to try the workflow.
 # The list is checked first, whatever the filter: a name twice, a name or an
 # entry with other characters than a-z, 0-9, _ and -, a line without sources
 # or without a command, or a source the tree lacks is an error, and so is a
@@ -58,7 +61,21 @@ while IFS= read -r line || [ -n "$line" ]; do
 	for path in "${source_list[@]}"; do
 		[ -e "$tree/$path" ] || die "$where: the tree has no '$path'"
 	done
-	if [ "${#filters[@]}" -ne 0 ]; then
+	excepted=no
+	for pattern in ${FUZZ_EXCEPT:-}; do
+		# shellcheck disable=SC2254 # a pattern is meant
+		case $name in $pattern) excepted=yes ;; esac
+	done
+	if [ "$excepted" = yes ]; then
+		take=no
+		for index in "${!filters[@]}"; do
+			if [ "${filters[$index]}" = "$name" ]; then
+				take=yes
+				matched+="$index "
+			fi
+		done
+		[ "$take" = yes ] || continue
+	elif [ "${#filters[@]}" -ne 0 ]; then
 		take=no
 		for index in "${!filters[@]}"; do
 			# shellcheck disable=SC2254 # a pattern is meant

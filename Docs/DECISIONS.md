@@ -14207,3 +14207,43 @@ is compared with the commit before it, a pull request with its base, as before.
 none of the listed paths starts no run at all.
 
 *Checked by.* `Tests/gates/changed-jobs-test.sh`.
+
+### ADR-883 — The host workflow has no path filter; its plan job decides alone
+
+*Why.* ADR-882 repaired the choice inside a run, but a run has to start first: the path filter of
+`corecrypto.yml` looked at one push alone, so a push that touched none of its paths started
+nothing, also when the run that owed the suites had been cancelled.
+
+*Decided.* Neither trigger of `corecrypto.yml` has a path filter. Every push to main or a `wp/`
+branch starts the plan job, and `Tools/ci/changed-jobs.sh` decides by
+`Tools/ci/host-suite-paths.txt`, which holds the 74 former filter paths as patterns: the host
+suites run when a file that differs meets one, the probes job when a probe differs, and a run that
+owes neither is the plan job alone. The plan's last line says what the run does and what it leaves
+out. A suite that is added names its sources in that list, not in the workflow.
+
+*Found on the way.* `Tests/gates/changed-jobs-test.sh` now holds every suite that
+`Tools/ci/run-host-suites.sh` runs against the list. `Tests/host/shutdown_cmds` was in no path of
+the filter; it and its sources are in the list now.
+
+*Cost.* A push that owes nothing starts one short job where it started none.
+
+### ADR-884 — Fuzz: what did not build, the APFS night, a target to try the workflow
+
+*Did not build.* A target whose command fails, or leaves a program out, ends with "fuzz target T
+did not build" and exit status 3, and shows what the command printed; a finding ends with "needs a
+look" and status 1. One is not taken for the other.
+
+*APFS.* `apfs.yml` printed what its fuzzer found and uploaded the inputs. Its fuzz job now runs
+the target `apfs` of the list through `Tools/ci/fuzz-run.sh`: four jobs of three hours with two
+processes for each of the two programs, about 48 process-hours a night, as the eight jobs with two
+processes gave before. Each of the four keeps its own corpus and hours. A program may need a
+setting at run time (the patching one needs its image): the build command writes `<entry>.env`.
+The nightly run of `fuzz.yml` leaves `apfs` out, so it is not fuzzed twice a night.
+
+*A target to try the workflow.* `selftest-finding` is `Tests/gates/fuzz-selftest.c`, an example
+that fails on purpose and no reader. It runs only when it is named in full
+(`FUZZ_EXCEPT` in `Tools/ci/fuzz-plan.sh`), to show on the runner that a finding reaches neither
+the log nor an artifact and comes back in a replay.
+
+*Shard weights.* `Tools/ci/test-weights.txt` is measured anew in run 53285232320, for all 274
+tests; two shards had taken 35 and 31 minutes against 18 to 22 for the others.
