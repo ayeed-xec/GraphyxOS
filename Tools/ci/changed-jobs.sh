@@ -15,6 +15,12 @@
 #           stored result), and Tests/probes/keymgr/ started the suites before
 #           the probes were compiled here and still does.
 #
+# For the push of a branch other than main the changed files are the branch's
+# whole difference from main, as GitHub compares them, and not what the last
+# push brought: a run of an earlier push may have been cancelled, and then this
+# run owes what that one owed. A push to main and a pull request are compared
+# with their own base.
+#
 # The workflow's own path filter has already decided that the run starts; this
 # only divides it. When the changed files are not known (a run by hand, a new
 # branch, a commit that is not there, an empty list) both are owed: more is
@@ -23,8 +29,11 @@
 # Environment: GITHUB_EVENT_NAME, GITHUB_OUTPUT, and
 #   CHANGED_BASE, CHANGED_HEAD  the commits: for a push the head before and after,
 #                               for a pull request its base and its head
+#   GITHUB_REF, GITHUB_REPOSITORY, GH_TOKEN   for the comparison with main
 #   CHANGED_FILES               for tests: a file with the changed paths, one a
 #                               line, in place of asking git
+#   CHANGED_COMPARE             for tests: a file with GitHub's answer for the
+#                               branch, one path a line, in place of asking it
 #   CHANGED_ROOT                for tests: the tree to search for readers
 set -euo pipefail
 
@@ -52,6 +61,23 @@ esac
 if [ -n "${CHANGED_FILES:-}" ]; then
 	[ -r "$CHANGED_FILES" ] || answer true true "the list of changed files cannot be read"
 	files=$(<"$CHANGED_FILES")
+elif [ "$event" = push ] && [ "${GITHUB_REF:-}" != refs/heads/main ]; then
+	head=${CHANGED_HEAD:-}
+	if [ -n "${CHANGED_COMPARE:-}" ]; then
+		[ -r "$CHANGED_COMPARE" ] || answer true true "GitHub did not say how the branch differs from main"
+		files=$(<"$CHANGED_COMPARE")
+	else
+		command -v gh >/dev/null 2>&1 || answer true true "gh is missing, so the difference from main is unknown"
+		files=$(gh api -X GET "repos/${GITHUB_REPOSITORY:-}/compare/main...$head" \
+			--jq '.files[].filename' 2>/dev/null) ||
+			answer true true "GitHub did not say how ${head:-the head} differs from main"
+	fi
+	# GitHub names at most 300 files in one answer; with so many, some may be missing.
+	count=0
+	while IFS= read -r path; do
+		[ -z "$path" ] || count=$((count + 1))
+	done <<<"$files"
+	[ "$count" -lt 300 ] || answer true true "$count files differ from main, GitHub's limit for one answer"
 else
 	base=${CHANGED_BASE:-}
 	head=${CHANGED_HEAD:-}

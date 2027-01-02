@@ -218,6 +218,7 @@ jobs:
       - name: Tools/ci/changed-jobs.sh
         id: changed
         env:
+          GH_TOKEN: ${{ github.token }}
           CHANGED_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           CHANGED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bash Tools/ci/changed-jobs.sh

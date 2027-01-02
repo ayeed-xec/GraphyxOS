@@ -59,9 +59,44 @@ expect true true "no changed file known runs both" push ''
 expect true true "a run by hand runs both" workflow_dispatch Tests/probes/run.sh
 expect true true "a scheduled run runs both" schedule Kernel/libcc_kext/src/aes.c
 
+# branch <suites> <probes> <label> <what GitHub says differs from main>...
+# The push of a branch other than main: its own commits are not asked.
+# A path "-" stands for no answer from GitHub.
+branch() {
+	local suites=$1 probes=$2 label=$3 got answer
+	shift 3
+	cases=$((cases + 1))
+	answer=$work/compare.$cases
+	if [ "${1:-}" = - ]; then answer=$work/none.$cases; else printf '%s\n' "$@" >"$answer"; fi
+	: >"$work/output.$cases"
+	env -i PATH="$PATH" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/wp/x CHANGED_COMPARE="$answer" \
+		CHANGED_BASE=0123 CHANGED_HEAD=4567 \
+		GITHUB_OUTPUT="$work/output.$cases" bash "$script" >"$work/out.$cases" 2>&1
+	got=$(tr '\n' ' ' <"$work/output.$cases")
+	if [ "$got" = "suites=$suites probes=$probes " ]; then
+		passed=$((passed + 1))
+		echo "ok: $label"
+	else
+		failed=$((failed + 1))
+		echo "FAIL: $label (got '$got', wanted suites=$suites probes=$probes)" >&2
+		cat "$work/out.$cases" >&2
+	fi
+}
+branch true true "a branch whose earlier push changed a suite owes the suites after a probes push" \
+	Tests/probes/coregraphics/clip/main.c Kernel/libcc_kext/src/aes.c
+branch false true "a branch that differs from main in probes only owes the probes only" \
+	Tests/probes/coregraphics/clip/main.c Tests/probes/new/thing/main.c
+branch true false "a branch that differs in suites only owes the suites only" Kernel/libcc_kext/src/aes.c
+branch true true "no answer from GitHub runs both" -
+many=()
+for ((i = 0; i < 300; i++)); do many+=("Tests/probes/new/p$i/main.c"); done
+branch true true "300 files, GitHub's limit, run both" "${many[@]}"
+branch false true "299 probes are still probes only" "${many[@]:1}"
+
+# A push to main is compared with the commit before it, by git.
 cases=$((cases + 1))
 : >"$work/output.$cases"
-env -i PATH="$PATH" GITHUB_EVENT_NAME=push CHANGED_BASE=0000000000000000000000000000000000000000 \
+env -i PATH="$PATH" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main CHANGED_BASE=0000000000000000000000000000000000000000 \
 	CHANGED_HEAD=HEAD GITHUB_OUTPUT="$work/output.$cases" bash "$script" >/dev/null 2>&1
 if [ "$(tr '\n' ' ' <"$work/output.$cases")" = "suites=true probes=true " ]; then
 	passed=$((passed + 1))
@@ -72,7 +107,7 @@ else
 fi
 cases=$((cases + 1))
 : >"$work/output.$cases"
-(cd "$root" && env -i PATH="$PATH" GITHUB_EVENT_NAME=push CHANGED_BASE=1111111111111111111111111111111111111111 \
+(cd "$root" && env -i PATH="$PATH" GITHUB_EVENT_NAME=push GITHUB_REF=refs/heads/main CHANGED_BASE=1111111111111111111111111111111111111111 \
 	CHANGED_HEAD=HEAD GITHUB_OUTPUT="$work/output.$cases" bash "$script" >/dev/null 2>&1)
 if [ "$(tr '\n' ' ' <"$work/output.$cases")" = "suites=true probes=true " ]; then
 	passed=$((passed + 1))

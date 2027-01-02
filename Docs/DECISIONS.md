@@ -14190,3 +14190,20 @@ caches share ten gigabytes with the toolchain's. Two runs started at the same ti
 each. `apfs.yml` is not moved yet and still prints and uploads what its fuzzer finds.
 
 *Checked by.* `Tests/gates/fuzz-run-test.sh`, with stand-ins for the fuzz programs.
+
+### ADR-882 — The host jobs of a branch are chosen by its difference from main
+
+*Found.* On the head of the third combined branch the host suites did not run: the push that made
+the head changed probes only, `Tools/ci/changed-jobs.sh` compared it with the head before, and the
+run of the push before it, which owed the suites, had been cancelled. The run was green with the
+plan and the probes job alone.
+
+*Decided.* For the push of a branch other than main the changed files are the branch's whole
+difference from main, as GitHub's comparison names them: each run owes what the branch owes,
+whatever became of the runs before it. No answer, or 300 files and more, runs both. A push to main
+is compared with the commit before it, a pull request with its base, as before.
+
+*Not changed.* The workflow's own path filter still looks at one push alone: a push that touches
+none of the listed paths starts no run at all.
+
+*Checked by.* `Tests/gates/changed-jobs-test.sh`.
