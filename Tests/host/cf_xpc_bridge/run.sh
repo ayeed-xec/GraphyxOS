@@ -8,6 +8,7 @@
 # launchd are the model of Tests/host/libxpc_behaviour, CoreFoundation is the strict stand-in
 # beside this script. FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzer
 # run longer, on more cores and from a corpus that is kept.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 if [ "$(uname -s)" != Linux ]; then
@@ -108,6 +109,16 @@ fuzz() {
         return 1
     }
 }
+
+if [ -n "${FUZZ_OUT:-}" ]; then
+    mkdir "$FUZZ_OUT/bridge.seeds"
+    build "$out/seed" "$here/check.c"
+    "$out/seed" "$FUZZ_OUT/bridge.seeds" >"$out/seed.log" 2>&1
+    build "$out/fuzz" "$here/fuzz.c" -fsanitize=fuzzer
+    mv "$out/fuzz" "$FUZZ_OUT/bridge"
+    echo "-max_len=2048 -timeout=10 -close_fd_mask=3 -dict=$here/fuzz.dict" >"$FUZZ_OUT/bridge.flags"
+    exit 0
+fi
 
 checks
 if printf 'int LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n);\nint LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n){return n == 0 ? 0 : (int)*d;}\n' |
