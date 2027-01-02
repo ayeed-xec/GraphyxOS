@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: lieff/minimp3.git
+* Upstream URL: https://github.com/lieff/minimp3
+* Tag: master
+* Commit: e73087afd1ffbdb66ae22598d419fee8ec667163
+* Files vendored: minimp3.h and the licence; the reader of files, the player, the
+  tests and their recordings, and the fuzzers are pruned
+* License: CC0-1.0 (LICENSE)
+* Local patches: none
+* Why upstream: the decoder of MP3 that libmp3 compiles into itself (ADR-1255).
+  The project has no tags, so the pin is the tip of its branch on 2027-01-02

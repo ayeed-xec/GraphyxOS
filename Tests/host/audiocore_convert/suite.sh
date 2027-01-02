@@ -22,6 +22,7 @@ audiocore_suite() {
 	for more in "$@"; do
 		sources+=("$root/$more"/src/*.c)
 		flags+=(-I"$root/$more/include" -I"$root/$more/src")
+		[ "$more" != Libraries/libmp3 ] || flags+=(-isystem "$root/Libraries/minimp3")
 	done
 
 	clang "${flags[@]}" -O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all \
