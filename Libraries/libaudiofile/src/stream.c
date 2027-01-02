@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "audio_packets.h"
+#include "id3.h"
 #include "parts.h"
 
 enum {
@@ -165,14 +166,10 @@ static uint32_t find_free_bytes(const struct audio_file *file, const uint8_t *he
 // Behind the ID3v2 tags at the beginning.
 static uint64_t skip_tags(const struct audio_file *file)
 {
-    uint64_t place = 0;
-    uint8_t h[10];
-    for (int i = 0; i < TAGS && audio_get(file, place, h, sizeof h) && memcmp(h, "ID3", 3) == 0 &&
-                    h[3] != 0xff && h[4] != 0xff && ((h[6] | h[7] | h[8] | h[9]) & 0x80) == 0;
-         i++) {
-        const uint64_t bytes =
-            (uint32_t)h[6] << 21 | (uint32_t)h[7] << 14 | (uint32_t)h[8] << 7 | h[9];
-        place += sizeof h + bytes + ((h[5] & 0x10) != 0 ? sizeof h : 0);
+    uint64_t place = 0, size = 1;
+    for (int i = 0; i < TAGS && size != 0; i++) {
+        size = audio_id3_size(file, place);
+        place += size;
     }
     return place < file->size ? place : file->size;
 }
@@ -223,6 +220,7 @@ static bool find(struct audio_file *file)
         if (followed(file, h, place, end, free_bytes, 3)) {
             file->data = (struct audio_chunk){.place = place, .bytes = end - place};
             file->packets.size = free_bytes;
+            file->tags = (struct audio_chunk){.bytes = begin};
             return true;
         }
     }

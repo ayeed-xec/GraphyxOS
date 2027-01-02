@@ -55,6 +55,43 @@ static inline void stream_id3(struct stream *s, uint32_t bytes)
     s->at += bytes;
 }
 
+// A frame of a tag. `stuff` puts zeros behind bytes of 255, which the size then does not count in
+// version 3 and does in version 4.
+static inline void stream_frame(struct stream *s, uint32_t version, const char *code,
+                                const char *text, uint32_t bytes, bool stuff)
+{
+    const size_t begin = s->at, head = version == 2 ? 6 : 10;
+    s->at += head;
+    for (uint32_t i = 0; i < bytes; i++) {
+        s->bytes[s->at++] = (uint8_t)text[i];
+        if (stuff && (uint8_t)text[i] == 0xff) {
+            s->bytes[s->at++] = 0;
+        }
+    }
+    const size_t size = version == 4 ? s->at - begin - head : bytes;
+    memset(s->bytes + begin, 0, head);
+    memcpy(s->bytes + begin, code, version == 2 ? 3 : 4);
+    const uint32_t shift = version == 4 ? 7 : 8;
+    const size_t last = version == 2 ? 5 : 7;
+    for (uint32_t i = 0; i < 3; i++) {
+        s->bytes[begin + last - i] = (uint8_t)(size >> (shift * i) & (version == 4 ? 127 : 255));
+    }
+}
+// The header, and once the frames are there, its size.
+static inline size_t stream_tag(struct stream *s, uint8_t version, uint8_t flags)
+{
+    const uint8_t head[10] = {'I', 'D', '3', version, 0, flags};
+    stream_add(s, head, sizeof head);
+    return s->at;
+}
+static inline void stream_tag_end(struct stream *s, size_t begin)
+{
+    const size_t size = s->at - begin;
+    for (uint32_t i = 0; i < 4; i++) {
+        s->bytes[begin - 1 - i] = (uint8_t)(size >> (7 * i) & 127);
+    }
+}
+
 // Packets of 417 and 418 bytes at 128 kbit/s and 44,100 Hz, behind one that counts them.
 static inline void stream_lame(struct stream *s, uint32_t packets, uint32_t before, uint32_t behind)
 {

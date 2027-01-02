@@ -5,6 +5,7 @@
 // what encoders put before them, tags at both ends, and files that are damaged.
 
 #include "../audiofile_wav/memory.h"
+#include "audio_text.h"
 #include "streams.h"
 
 static struct stream stream;
@@ -205,6 +206,103 @@ static void check_tags(void)
     }
 }
 
+static void expect_text(const struct audio_file *file, struct audio_text *text, const char *key,
+                        enum audio_coding coding, const char *bytes, uint32_t count, int line)
+{
+    uint8_t there[64];
+    CHECK(audio_file_next_text(file, text), "line %d: a text", line);
+    CHECK((key == NULL) == (text->key == NULL) && (key == NULL || strcmp(key, text->key) == 0),
+          "line %d: the key is %s", line, text->key == NULL ? "none" : text->key);
+    CHECK(text->coding == coding && text->bytes == count && count <= sizeof there &&
+              audio_file_copy(file, text->place, there, count) && memcmp(there, bytes, count) == 0,
+          "line %d: %u bytes, coding %u", line, text->bytes, text->coding);
+}
+#define EXPECT(key, coding, bytes)                                                                 \
+    expect_text(&file, &text, key, coding, bytes, sizeof(bytes) - 1, __LINE__)
+#define FRAME(code, bytes) stream_frame(&stream, version, code, bytes, sizeof(bytes) - 1, stuff)
+
+static void check_texts(void)
+{
+    struct memory memory;
+    struct audio_file file;
+    for (uint8_t version = 2; version <= 4; version++) {
+        for (int k = 0; k < 4; k++) { // with zeros put in, and with one more header
+            const bool stuff = k % 2 == 1, more = k >= 2 && version > 2;
+            const bool old = version == 2;
+            stream.at = stream.packets = 0;
+            stream_id3(&stream, 0);
+            size_t begin =
+                stream_tag(&stream, version, (uint8_t)((stuff ? 0x80 : 0) | (more ? 0x40 : 0)));
+            if (more) {
+                stream_add(&stream, version == 3 ? "\0\0\0\6\0\0\0\0\0" : "\0\0\0\6\1",
+                           version == 3 ? 10 : 6);
+            }
+            FRAME(old ? "TT2" : "TIT2", "\0T\xfftle");
+            FRAME(old ? "PIC" : "APIC", "\0image/png\0\0\0\xff\xff\xff\0\xff");
+            FRAME(old ? "TP1" : "TPE1", "\1\xff\xfe"
+                                        "A\0\0\1b\0\0\0");
+            FRAME(old ? "COM" : "COMM", "\0eng\0What");
+            FRAME(old ? "COM" : "COMM", "\0engiTunNORM\0 0001");
+            FRAME(old ? "TXX" : "TXXX", "\3mood\0calm\0more");
+            FRAME(old ? "TZZ" : "TZZZ", "\2\0A\0B\0");
+            FRAME(old ? "TAL" : "TALB", "\7what");
+            FRAME(old ? "TRK" : "TRCK", "\0003/12");
+            stream_add(&stream, "\0\0\0\0\0\0\0\0\0\0\0\0", 12);
+            stream_tag_end(&stream, begin);
+            begin = stream_tag(&stream, 3, 0);
+            stream_frame(&stream, 3, "TYER", "\0001999", 5, false);
+            stream_tag_end(&stream, begin);
+            for (int i = 0; i < 5; i++) {
+                stream_packet(&stream, 0xfffb9000, 417);
+            }
+            CHECK(open_stream(&memory, &file) == AUDIO_FILE_OK && count_packets(&file) == 5,
+                  "a file with texts in version %u", version);
+            struct audio_text text = {0};
+            if (stuff) {
+                EXPECT("title", AUDIO_LATIN1, "T\xff\0tle");
+                CHECK(text.stuffed, "the reader has to know of the zeros");
+                EXPECT("artist", AUDIO_UTF16,
+                       "\xff\0\xfe"
+                       "A\0\0\1b\0");
+            }
+            else {
+                EXPECT("title", AUDIO_LATIN1, "T\xfftle");
+                CHECK(!text.stuffed, "no zeros were put in");
+                EXPECT("artist", AUDIO_UTF16,
+                       "\xff\xfe"
+                       "A\0\0\1b\0");
+            }
+            EXPECT("comments", AUDIO_LATIN1, "What");
+            EXPECT(NULL, AUDIO_LATIN1, " 0001");
+            CHECK(text.name_bytes == 8, "a comment with a name of its own");
+            EXPECT(NULL, AUDIO_UTF8, "calm");
+            CHECK(text.name_bytes == 4 && memory.bytes[text.name_place] == 'm', "its name");
+            EXPECT(NULL, AUDIO_UTF16_BIG, "\0A\0B");
+            EXPECT("track number", AUDIO_LATIN1, "3/12");
+            EXPECT("year", AUDIO_LATIN1, "1999");
+            CHECK(!audio_file_next_text(&file, &text) && !audio_file_next_text(&file, &text),
+                  "a text too many");
+            free(memory.bytes);
+        }
+    }
+
+    stream.at = stream.packets = 0;
+    for (int i = 0; i < 5; i++) {
+        stream_packet(&stream, 0xfffb9000, 417);
+    }
+    char old[128] = "TAGA title of thirty letters, yes";
+    memcpy(old + 33, "Artist   ", 9);
+    memcpy(old + 93, "1999", 4);
+    stream_add(&stream, old, sizeof old);
+    CHECK(open_stream(&memory, &file) == AUDIO_FILE_OK, "a file with an old tag");
+    struct audio_text text = {0};
+    EXPECT("title", AUDIO_LATIN1, "A title of thirty letters, yes");
+    EXPECT("artist", AUDIO_LATIN1, "Artist");
+    EXPECT("year", AUDIO_LATIN1, "1999");
+    CHECK(!audio_file_next_text(&file, &text), "a text too many");
+    free(memory.bytes);
+}
+
 static void check_damaged(void)
 {
     struct memory memory;
@@ -271,6 +369,7 @@ int main(void)
     check_adts();
     check_counts();
     check_tags();
+    check_texts();
     check_damaged();
     printf("audiofile_streams: %lu checks, %lu failed\n", checks, failures);
     return failures != 0;

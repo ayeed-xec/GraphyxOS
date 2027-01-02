@@ -63,11 +63,14 @@ break. It is updated in the same commit as the work.
   reader: every regular one is within half a step of 16 bits of its reference (about 101 dB). They are not
   in the repository, as their licence is not clear. 44.1 kHz stereo at 128 kbit/s decodes at about 1,600
   times the speed of the sound on a shared x86_64 machine.
+- **Phase 2, step 10**: the texts of ID3 tags, versions 1 and 2.2 to 2.4, in MP3 and ADTS files; part of
+  `Tests/host/audiofile_streams`. They are given as the file has them, with how their letters are stored.
+  Not read: tags in chunks of WAV and AIFF files, tags of APE, and genres that are numbers.
 
 ## Next
 
-- **Phase 2**: names in ID3 tags; AAC in a pull request of its own; then 24 process-hours of the fuzzers over all of them, before the first of these pull requests
-  is merged.
+- **Phase 2**: AAC in a pull request of its own; then 24 process-hours of the fuzzers over all of them,
+  before the first of these pull requests is merged.
 
 ## Rules to remember
 

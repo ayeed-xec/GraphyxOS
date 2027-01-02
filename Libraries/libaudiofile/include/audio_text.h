@@ -14,12 +14,22 @@
 // What a key or a name can have at most, in bytes.
 #define AUDIO_NAME_MOST 255u
 
+// How letters are stored.
+enum audio_coding {
+    AUDIO_CODING_UNKNOWN, // the type of file does not say it
+    AUDIO_UTF8,
+    AUDIO_LATIN1,
+    AUDIO_UTF16, // the first two bytes say which byte of each pair comes first
+    AUDIO_UTF16_BIG,
+};
+
 // Where one of the functions below is in a file. They begin with one that is all zeros.
 struct audio_walk {
     struct audio_chunk chunk;
     uint64_t at; // in the chunk; 0: a new chunk is looked for
     uint32_t left;
     uint32_t total; // bytes of text that were looked at
+    uint32_t state;
 };
 
 // One text. Its bytes stay in the file, where audio_file_copy gets them.
@@ -33,7 +43,8 @@ struct audio_text {
     uint32_t name_bytes;
     uint64_t place;
     uint32_t bytes;
-    bool utf8; // the type of file says so; otherwise nobody knows
+    enum audio_coding coding;
+    bool stuffed; // a zero behind a byte of 255 is not part of the text
 };
 
 // A marked place. `label` is the `id` of the name that belongs to it.
@@ -51,7 +62,7 @@ struct audio_label {
     uint32_t id;
     uint64_t place;
     uint32_t bytes;
-    bool utf8;
+    enum audio_coding coding;
 };
 
 // The next one of a file, or false behind the last. The names of markers have a walk of their own,

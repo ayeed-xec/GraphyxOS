@@ -91,6 +91,14 @@ int main(int count, char **words)
         return 1;
     }
     static struct stream streams[3];
+    for (uint8_t version = 2; version <= 4; version++) {
+        const size_t begin = stream_tag(&streams[0], version, version == 3 ? 0x80 : 0);
+        stream_frame(&streams[0], version, version == 2 ? "TT2" : "TIT2", "\0T\xfftle", 6,
+                     version == 3);
+        stream_frame(&streams[0], version, version == 2 ? "TXX" : "TXXX", "\3mood\0calm", 10,
+                     false);
+        stream_tag_end(&streams[0], begin);
+    }
     stream_lame(&streams[0], 6, 576, 1000);
     for (uint32_t i = 0; i < 8; i++) {
         stream_adts(&streams[1], 60 + i * 9, 1 + i % 2, false);

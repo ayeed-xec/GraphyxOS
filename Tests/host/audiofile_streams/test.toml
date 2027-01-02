@@ -4,4 +4,4 @@
 name   = "audiofile_streams"
 kind   = "script"
 run    = "bash run.sh"
-expect = "audiofile_streams: 8234 checks, 0 failed"
+expect = "audiofile_streams: 8593 checks, 0 failed"

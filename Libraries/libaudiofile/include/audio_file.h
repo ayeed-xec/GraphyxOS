@@ -106,7 +106,7 @@ struct audio_file {
     bool fresh;                // made by audio_file_create
     bool touched;              // samples were written
     struct audio_packet_table packets;
-    struct audio_chunk tags; // where an MPEG-4 file has its texts
+    struct audio_chunk tags; // where an MPEG-4 or MP3 file has its texts
 };
 
 // Finds out what a file of `size` bytes is, and where its samples are.
