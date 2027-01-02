@@ -3,6 +3,7 @@
 
 // Apple's "Core Audio Format Specification 1.0".
 
+#include <math.h>
 #include <string.h>
 
 #include "parts.h"
@@ -11,6 +12,8 @@ enum {
     ID_DESCRIPTION = AUDIO_CODE('d', 'e', 's', 'c'),
     ID_LAYOUT = AUDIO_CODE('c', 'h', 'a', 'n'),
     ID_DATA = AUDIO_CODE('d', 'a', 't', 'a'),
+    ID_PACKETS = AUDIO_CODE('p', 'a', 'k', 't'),
+    ID_COOKIE = AUDIO_CODE('k', 'u', 'k', 'i'),
 
     FLAG_FLOAT = 1, // and integers are signed
     FLAG_LITTLE_ENDIAN = 2,
@@ -19,13 +22,9 @@ enum {
     DESCRIPTION = 32,
     LAYOUT = 12,  // and after that
     CHANNEL = 20, // for each channel that is described: a label, flags, and where it is
+    PACKETS = 24, // before the table: how many, and which frames are sound
     EDITS = 4,    // before the samples: how often they were changed
 };
-
-static uint64_t big64(const uint8_t *p)
-{
-    return (uint64_t)big32(p) << 32 | big32(p + 4);
-}
 
 static bool recognise(struct audio_file *file, const uint8_t *head, size_t count)
 {
@@ -87,11 +86,59 @@ static enum audio_file_error read_description(struct audio_file *file,
             d->format_flags |= AUDIO_FLAG_BIG_ENDIAN;
         }
     }
-    else {
-        d->bits_per_channel = 8; // of the two that audio_format_read knows
-    }
     struct audio_format format;
+    if (d->format_id != AUDIO_ID_LINEAR_PCM) {
+        struct audio_description one = *d; // mu-law or A-law?
+        one.bits_per_channel = 8;
+        if (audio_format_read(&one, &format)) {
+            *d = one;
+        }
+        else {
+            d->format_flags = big32(c + 12);
+            d->bytes_per_frame = 0;
+        }
+        return isfinite(d->sample_rate) ? AUDIO_FILE_OK : AUDIO_FILE_BAD_FORMAT;
+    }
     return audio_format_read(d, &format) ? AUDIO_FILE_OK : AUDIO_FILE_BAD_FORMAT;
+}
+
+static enum audio_file_error read_packets(struct audio_file *file, const struct audio_chunk *chunk)
+{
+    uint8_t c[PACKETS];
+    if (chunk->bytes < sizeof c) {
+        return AUDIO_FILE_INVALID;
+    }
+    if (!audio_get(file, chunk->place, c, sizeof c)) {
+        return AUDIO_FILE_READ_FAILED;
+    }
+    struct audio_packet_table *p = &file->packets;
+    if (big64(c) > INT64_MAX || big64(c + 8) > INT64_MAX || big32(c + 16) > INT32_MAX ||
+        big32(c + 20) > INT32_MAX) {
+        return AUDIO_FILE_INVALID;
+    }
+    p->count = big64(c);
+    p->has_valid = true;
+    p->valid = big64(c + 8);
+    p->priming = big32(c + 16);
+    p->remainder = big32(c + 20);
+    p->sizes = (struct audio_chunk){ID_PACKETS, chunk->place + PACKETS, chunk->bytes - PACKETS};
+    return AUDIO_FILE_OK;
+}
+
+// Packets of one size and one number of frames have no table, and others need one.
+static enum audio_file_error complete_packets(struct audio_file *file)
+{
+    const struct audio_description *d = &file->description;
+    if (d->bytes_per_frame != 0) {
+        file->packets = (struct audio_packet_table){0};
+        return AUDIO_FILE_OK;
+    }
+    file->packets.size = d->bytes_per_packet;
+    if (d->bytes_per_packet != 0 && d->frames_per_packet != 0) {
+        file->packets.count = file->data.bytes / d->bytes_per_packet;
+        return AUDIO_FILE_OK;
+    }
+    return file->packets.sizes.place != 0 ? AUDIO_FILE_OK : AUDIO_FILE_INVALID;
 }
 
 // A layout that is not one of as many channels is as good as none.
@@ -154,6 +201,12 @@ static enum audio_file_error open(struct audio_file *file)
         else if (chunk.id == ID_LAYOUT && !file->has_layout) {
             error = read_layout(file, &chunk);
         }
+        else if (chunk.id == ID_PACKETS && file->packets.sizes.place == 0) {
+            error = read_packets(file, &chunk);
+        }
+        else if (chunk.id == ID_COOKIE) {
+            file->packets.cookie = chunk;
+        }
         else if (chunk.id == ID_DATA && file->holder.place == 0) {
             file->holder = chunk;
         }
@@ -167,7 +220,7 @@ static enum audio_file_error open(struct audio_file *file)
     }
     file->data =
         (struct audio_chunk){ID_DATA, file->holder.place + EDITS, file->holder.bytes - EDITS};
-    return AUDIO_FILE_OK;
+    return complete_packets(file);
 }
 
 static enum audio_file_error create(struct audio_file *file)

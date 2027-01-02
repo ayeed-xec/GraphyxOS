@@ -26,7 +26,11 @@ enum {
     AUDIO_FILE_AIFF = AUDIO_CODE('A', 'I', 'F', 'F'),
     AUDIO_FILE_AIFC = AUDIO_CODE('A', 'I', 'F', 'C'),
     AUDIO_FILE_CAF = AUDIO_CODE('c', 'a', 'f', 'f'),
-    AUDIO_FILE_FLAC = AUDIO_CODE('f', 'l', 'a', 'c'), // is read and not written
+    // These are read and not written.
+    AUDIO_FILE_FLAC = AUDIO_CODE('f', 'l', 'a', 'c'),
+    AUDIO_FILE_MPEG4 = AUDIO_CODE('m', 'p', '4', 'f'),
+    AUDIO_FILE_M4A = AUDIO_CODE('m', '4', 'a', 'f'),
+    AUDIO_FILE_M4B = AUDIO_CODE('m', '4', 'b', 'f'),
 };
 
 enum audio_file_error {
@@ -60,6 +64,23 @@ struct audio_chunk {
     uint64_t bytes;
 };
 
+// The packets of a file with compressed sound (audio_packets.h). Of the frames that they give, the
+// first `priming` and the last `remainder` are not part of the sound, which has `valid` frames.
+struct audio_packet_table {
+    uint64_t count; // of packets
+    bool has_valid;
+    uint64_t valid;
+    uint64_t priming, remainder;
+    struct audio_chunk cookie; // what a decoder has to know; its place is 0 when there is none
+
+    // Where the tables are: one of numbers in CAF files, four in MPEG-4 files.
+    struct audio_chunk sizes, chunks, runs, times;
+    uint32_t size;      // of every packet, or 0
+    uint32_t size_bits; // of an entry of `sizes`
+    bool wide_chunks;   // entries with 64 bits
+    uint32_t time_rate; // units of `times` in a second
+};
+
 struct audio_file {
     struct audio_store store;
     uint64_t size; // of the whole file
@@ -75,6 +96,8 @@ struct audio_file {
     bool changed;              // the sizes in the file are not yet those here
     bool fresh;                // made by audio_file_create
     bool touched;              // samples were written
+    struct audio_packet_table packets;
+    struct audio_chunk tags; // where an MPEG-4 file has its texts
 };
 
 // Finds out what a file of `size` bytes is, and where its samples are.

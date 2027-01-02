@@ -7,8 +7,8 @@
 
 #include "parts.h"
 
-static const struct audio_kind *const kinds[] = {&audio_kind_wave, &audio_kind_aiff,
-                                                 &audio_kind_caf, &audio_kind_flac};
+static const struct audio_kind *const kinds[] = {
+    &audio_kind_wave, &audio_kind_aiff, &audio_kind_caf, &audio_kind_flac, &audio_kind_mpeg4};
 
 const struct audio_kind *audio_kind_of(uint32_t type)
 {
@@ -25,6 +25,10 @@ const struct audio_kind *audio_kind_of(uint32_t type)
         return &audio_kind_caf;
     case AUDIO_FILE_FLAC:
         return &audio_kind_flac;
+    case AUDIO_FILE_MPEG4:
+    case AUDIO_FILE_M4A:
+    case AUDIO_FILE_M4B:
+        return &audio_kind_mpeg4;
     default:
         return NULL;
     }
@@ -97,6 +101,9 @@ enum audio_file_error audio_file_write(struct audio_file *file, uint64_t place, 
     const uint64_t most = audio_kind_of(file->type)->most;
     if (place > file->data.bytes) {
         return AUDIO_FILE_INVALID;
+    }
+    if (file->description.bytes_per_frame == 0 && file->type == AUDIO_FILE_CAF) { // packets
+        return AUDIO_FILE_BAD_FORMAT;
     }
     const uint64_t begin = file->data.place + place;
     if (begin > most || count > most - begin) {

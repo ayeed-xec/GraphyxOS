@@ -105,7 +105,7 @@ static void check_by_hand(void)
         {19, 31, AUDIO_FILE_INVALID, "a short description"},
         {12, 0x80, AUDIO_FILE_INVALID, "a size below 0"},
         {20, 0xc0, AUDIO_FILE_INVALID, "a rate below 0"},
-        {28, 'a', AUDIO_FILE_BAD_FORMAT, "a format that we cannot read"},
+        {28, 'a', AUDIO_FILE_OK, "another format, which has packets"},
         {39, 5, AUDIO_FILE_BAD_FORMAT, "5 bytes for 2 channels"},
         {43, 2, AUDIO_FILE_BAD_FORMAT, "2 frames in a packet"},
         {47, 0, AUDIO_FILE_INVALID, "no channels"},

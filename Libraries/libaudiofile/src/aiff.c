@@ -48,11 +48,6 @@ static const struct compression {
 };
 #define COMPRESSIONS (sizeof compressions / sizeof *compressions)
 
-static uint32_t big16(const uint8_t *p)
-{
-    return (uint32_t)p[0] << 8 | p[1];
-}
-
 // A number of 80 bits: a sign, 15 bits of exponent, and 64 of which the first is before the point.
 // What no rate can be becomes 0.
 static double read_extended(const uint8_t *p)
