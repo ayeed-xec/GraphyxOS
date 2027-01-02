@@ -195,7 +195,9 @@ poke "$dir/arm4k" 4 '\x0c'
 expect_fail "cdhash refuses it with the old page hash" "$FORGE" codesign --cdhash "$dir/arm4k"
 expect_contains "the refusal names the page" "page 0 does not match"
 cd_at=$(LC_ALL=C grep -obUaP '\xfa\xde\x0c\x02' "$dir/arm4k" | head -n 1 | cut -d: -f1)
-page_hash=$(head -c 4096 "$dir/arm4k" | sha256sum | cut -c1-64 | sed 's/../\\x&/g')
+digest=$(head -c 4096 "$dir/arm4k" | sha256sum | cut -c1-64)
+page_hash=''
+for ((i = 0; i < 64; i += 2)); do page_hash+="\\x${digest:i:2}"; done
 poke "$dir/arm4k" "$((cd_at + 0x$(cd_field "$dir/arm4k" 16 4)))" "$page_hash"
 expect_ok "cdhash takes 4 KiB pages on arm64" "$FORGE" codesign --cdhash "$dir/arm4k"
 expect_fail "verify refuses 4 KiB pages on arm64" "$FORGE" codesign --verify "$dir/arm4k"
