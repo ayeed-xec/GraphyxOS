@@ -1845,3 +1845,20 @@ The next requests are for the names and versions that software looks up (ADR-840
   skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
   exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
   0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.
+
+### R251 foundation/normal-forms: the four normal forms of NSString
+- Needed by: Foundation (`Docs/spec/Foundation.md`): the Swift runtime asks a string for its
+  normal forms.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/normal-forms`
+- Asks: `normal-already` (for a constant, an empty, a made, a tagged and a mutable string that
+  is normal in every form: the result, its class, and whether it is the same object);
+  `normal-in-some` (the same for strings normal in only some forms); `surrogates` (a
+  surrogate that stands alone, in the middle, alone, and a pair the wrong way round); `data`
+  (with `NORMALIZATION_TEST` naming Unicode's `NormalizationTest.txt`, here
+  `Libraries/ICU/icu/icu4c/source/data/unidata/NormalizationTest.txt`: the lines whose result
+  is not the file's, which tells the Unicode version macOS normalises by).
+  `NORMALIZATION_TEST=<file> Tests/probes/run.sh foundation/normal-forms`.
+- State: open. Until then the documented behaviour is implemented: the results are Unicode's
+  four normal forms; a surrogate that stands alone is kept as it is; nothing is promised or
+  tested about the identity of the result.
