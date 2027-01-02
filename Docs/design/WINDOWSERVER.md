@@ -352,6 +352,9 @@ for the scene it does in 3.9 ms on the M4. The time between processes is not in 
 the dropped frames of a steady load wait for GRAPHYX itself. At the limits (4096 windows, 12288
 surfaces), `skylight_server`'s benchmark gives: an empty commit 0.005 ms, CREATE_WINDOW 0.003 ms, a
 commit of 1024 changes up to 14 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
+A change of the order walks all places (ADR-666): with 1024 windows a commit of one ORDER takes
+0.05 ms, and 0.53 ms when 15360 places of windows that never came back fill the book, on the machine
+that runs the host tests.
 
 One program that lies its windows as badly as it can, on 1710x1112 at scale 2, on the same machine
 with the same benchmark, before the fix and after:
