@@ -6047,6 +6047,29 @@ vnode that is marked for reclaim.
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
 
+### ADR-277 — the x86 pmap uses its spare entries at the mark
+
+**Accepted (2027-01-02).**
+
+*The gap.* On x86_64 the pmap has an entry for each further mapping of a page (zone `pv_list`).
+Freed entries go to a free list, and a reserve beside it is for the kernel's own mappings. A
+program's mapping took an entry from the free list only while the reserve was above its low water
+mark. The thread that fills the reserve adds 200 entries at a time, and only while it is below the
+mark. The mark is a multiple of 1000, so the reserve comes to rest exactly on it. From then on every
+such mapping took a new entry from the zone, and the freed ones were never used again. Read out of a
+booted machine with 2 GB, reserve and mark were both 2000 in every sample, and the free list only
+grew, by about 500 entries with each program that ran.
+
+*Decision.* `Manifests/xnu/patches/x86-spare-mapping-entries` lets `PV_HASHED_ALLOC` take from the
+free list at the mark too. The thread that fills the reserve, and `PV_HASHED_KERN_ALLOC`, which wakes
+it, already count a reserve at its mark as full. `Tests/images/userland/memory.c` maps one page
+20,000 times more and fails when a zone of the kernel grows with it. arm64 has a pmap of its own,
+without this rule.
+
+*Alternatives considered.* Filling the reserve to above the mark would work too, but moves the
+meaning of the mark in three places instead of one. A mark that is no multiple of 200 hides the
+fault until somebody sets `machdep.pmap.kern_pv_reserve`.
+
 ### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
 
 **Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor

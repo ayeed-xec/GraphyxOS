@@ -7,6 +7,7 @@
 #      then on each such mapping of a program took a new entry from the zone, while
 #      the freed ones piled up on a list that nobody read. At the mark the reserve
 #      is full by the rule of the thread that fills it, so a spare one may go.
+#      Tests/images/userland/memory.c has the test (ADR-277).
 # fate: delete when xnu takes a spare entry while the reserve is at its mark.
 --- a/osfmk/i386/pmap_internal.h
 +++ b/osfmk/i386/pmap_internal.h
