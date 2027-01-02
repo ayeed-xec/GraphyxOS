@@ -7,7 +7,9 @@
 //     (struct undo), so that it costs what it changes and not what all programs have. A window it
 //     destroys is only marked; once nothing can fail any more it is taken out;
 //   - the windows lie close together in no order. The table of numbers, the list of each client's
-//     windows and `shown` say where one is, and window_remove keeps all three right.
+//     windows and `shown` say where one is, and window_remove keeps all three right;
+//   - after a restart `order` also has the places of windows that are not back on screen yet.
+//     `shown` has not, so that all but the changes of the order see only what is there.
 
 #include "ws_scene.h"
 
@@ -16,6 +18,7 @@
 #include <string.h>
 
 #include "../shared/ws_table.h"
+#include "ws_book.h"
 #include "ws_cover.h"
 
 #define WS_WINDOW_NUMBER_MAX 0xffffffu
@@ -29,9 +32,10 @@
 struct scene_window {
     struct ws_window window;
     bool reported;
-    bool seen;  // while visibility is looked for
-    bool noted; // in the undo of the commit that is being done
-    bool going; // that commit destroys it
+    bool seen;     // while visibility is looked for
+    bool noted;    // in the undo of the commit that is being done
+    bool going;    // that commit destroys it
+    bool returned; // restored and not ordered since: it may have a place in `order`
     struct scene_client *owner;
     size_t next; // of its owner's windows, by place in `windows`; NONE for the last
     size_t previous;
@@ -44,7 +48,8 @@ struct scene_window {
 struct scene_client {
     ws_client_id id; // the table's key
     size_t window_count;
-    size_t first; // of its windows, by place in `windows`
+    size_t first;     // of its windows, by place in `windows`
+    ws_window_id top; // the last restored window that it ordered in
 };
 
 struct release_report {
@@ -79,7 +84,9 @@ struct ws_scene {
     ws_window_id *order;      // remembered places, front to back
     size_t order_count;
     size_t order_capacity;
-    size_t *shown; // indices in `windows` for `order`, sorted by level, highest first
+    struct ws_book *book; // keeps `order` for the next server; may be NULL
+    size_t *shown;        // indices in `windows` of those on screen, in `order`, then by level
+    size_t shown_count;
     size_t shown_capacity;
     size_t contents_count; // windows with a surface
     bool visible_stale;    // something changed since `visible` was found
@@ -388,6 +395,7 @@ struct undo {
         struct scene_window was;
     } *notes;
     size_t count;
+    ws_window_id top; // of the client
     struct ws_region damage;
     struct release_report *released;
     size_t release_count;
@@ -424,12 +432,16 @@ static void undo_note(struct undo *undo, struct ws_scene *scene, size_t at)
 {
     if (scene->windows[at].noted)
         return;
+    if (undo->count == 0)
+        undo->top = scene->windows[at].owner->top;
     undo->notes[undo->count++] = (struct note){at, scene->windows[at]};
     scene->windows[at].noted = true;
 }
 
 static void undo_do(struct undo *undo, struct ws_scene *scene)
 {
+    if (undo->count > 0)
+        undo->notes[0].was.owner->top = undo->top;
     for (size_t i = 0; i < undo->count; i++)
         scene->windows[undo->notes[i].at] = undo->notes[i].was;
     const struct ws_region damage = scene->damage;
@@ -442,13 +454,15 @@ static void undo_do(struct undo *undo, struct ws_scene *scene)
     undo_free(undo);
 }
 
-// The order while a commit changes it, made for the first op that does: a ring through the windows
-// on screen. To look for a place in `order` for every op would let a client pay for the windows of
-// all the others.
+// The order while a commit changes it, made for the first op that does: a ring through all places,
+// also those of windows that are not back. To look for a place in `order` for every op would let a
+// client pay for the windows of all the others.
 struct ring {
-    struct ring_link { // places in `windows`, or `end`
+    struct ring_link { // at places in `windows`, at `end`, and after it for windows that are not
         size_t above;
         size_t below;
+        size_t rank; // never falls from front to back; equal ones were put over the lowest of them
+        ws_window_id id; // 0 where there is no place
     } *links;
     size_t end; // the one after the last window: above it is the back, below it the front
 };
@@ -457,21 +471,26 @@ static bool ring_make(struct ring *ring, struct ws_scene *scene)
 {
     if (ring->links != NULL)
         return true;
-    if (!reserve_order(scene, scene->window_count)) // for ring_store
+    if (!reserve_order(scene, scene->window_count + scene->order_count)) // for ring_store
         return false;
     ring->end = scene->window_count;
-    ring->links = malloc((ring->end + 1) * sizeof *ring->links);
+    const size_t size = (ring->end + 1 + scene->order_count) * sizeof *ring->links;
+    ring->links = malloc(size);
     if (ring->links == NULL)
         return false;
-    size_t above = ring->end;
+    memset(ring->links, 0, size);
+    size_t above = ring->end, free_at = ring->end + 1;
     for (size_t i = 0; i < scene->order_count; i++) {
         size_t at = find_index(scene, scene->order[i]);
+        if (at == SIZE_MAX)
+            at = free_at++;
         ring->links[above].below = at;
-        ring->links[at].above = above;
+        ring->links[at] = (struct ring_link){.above = above, .rank = i, .id = scene->order[i]};
         above = at;
     }
     ring->links[above].below = ring->end;
     ring->links[ring->end].above = above;
+    ring->links[ring->end].rank = scene->order_count;
     return true;
 }
 
@@ -481,24 +500,60 @@ static void ring_remove(const struct ring *ring, size_t at)
     struct ring_link link = ring->links[at];
     ring->links[link.above].below = link.below;
     ring->links[link.below].above = link.above;
+    ring->links[at].id = 0;
 }
 
-static void ring_insert_above(const struct ring *ring, size_t at, size_t below)
+static void ring_insert_above(const struct ring *ring, size_t at, ws_window_id id, size_t below)
 {
     WS_WORK(1);
     size_t above = ring->links[below].above;
-    ring->links[at] = (struct ring_link){above, below};
+    ring->links[at] = (struct ring_link){above, below, ring->links[below].rank, id};
     ring->links[above].below = at;
     ring->links[below].above = at;
 }
 
+// A client orders a window in front of all for the first time since it was restored. That is how it
+// gives back the order of its own, from back to front, and does not mean to come before others: the
+// window goes where it was, but not behind what the client has in place already.
+static void ring_return(const struct ring *ring, struct ws_scene *scene, size_t at)
+{
+    struct scene_client *owner = scene->windows[at].owner;
+    const ws_window_id id = scene->windows[at].window.id;
+    const size_t top = find_index(scene, owner->top);
+    const bool follows = top != SIZE_MAX && scene->windows[top].window.on_screen;
+    owner->top = id;
+    if (ring->links[at].id == 0) { // it has no place
+        ring_insert_above(ring, at, id, ring->links[ring->end].below);
+        return;
+    }
+    if (!follows || ring->links[at].rank < ring->links[top].rank)
+        return;
+    ring_remove(ring, at);
+    ring_insert_above(ring, at, id, top);
+}
+
+// Places for windows that never came back must not grow without end: those at the back go first.
+static size_t ring_limit(const struct ring *ring, const struct ws_scene *scene, size_t count)
+{
+    size_t at = ring->links[ring->end].above;
+    while (count > WS_BOOK_PLACES && at != ring->end) {
+        const size_t above = ring->links[at].above;
+        if (at > ring->end || !scene->windows[at].window.on_screen) {
+            ring_remove(ring, at);
+            count--;
+        }
+        at = above;
+    }
+    return count;
+}
+
 static void ring_store(const struct ring *ring, struct ws_scene *scene)
 {
-    if (ring->links == NULL)
-        return;
     scene->order_count = 0;
     for (size_t at = ring->links[ring->end].below; at != ring->end; at = ring->links[at].below)
-        scene->order[scene->order_count++] = scene->windows[at].window.id;
+        scene->order[scene->order_count++] = ring->links[at].id;
+    if (scene->book != NULL)
+        ws_book_write(scene->book, scene->order, scene->order_count);
 }
 
 static void level_merge(const struct ws_scene *scene, size_t *a, size_t *tmp, size_t lo, size_t hi)
@@ -530,6 +585,7 @@ static bool order_store(struct ws_scene *scene, const struct ring *ring)
         count = 0;
         for (size_t at = ring->links[ring->end].below; at != ring->end; at = ring->links[at].below)
             count++;
+        count = ring_limit(ring, scene, count);
     }
     if (!reserve_shown(scene, count))
         return false;
@@ -539,9 +595,15 @@ static bool order_store(struct ws_scene *scene, const struct ring *ring)
         if (work == NULL)
             return false;
     }
-    ring_store(ring, scene);
-    for (size_t i = 0; i < count; i++)
-        scene->shown[i] = find_index(scene, scene->order[i]);
+    if (ring->links != NULL)
+        ring_store(ring, scene);
+    count = 0;
+    for (size_t i = 0; i < scene->order_count; i++) {
+        const size_t at = find_index(scene, scene->order[i]);
+        if (at != SIZE_MAX && scene->windows[at].window.on_screen)
+            scene->shown[count++] = at;
+    }
+    scene->shown_count = count;
     level_merge(scene, scene->shown, work, 0, count);
     for (size_t i = 0; i < count; i++)
         scene->windows[scene->shown[i]].shown_at = i;
@@ -605,7 +667,7 @@ static bool display_visibility(struct ws_scene *scene, struct ws_rect display,
                                const struct ws_cover_layer *layers)
 {
     struct ws_cover cover;
-    if (ws_cover_start(&cover, &display, 1, layers, scene->order_count, UINT32_MAX) != WS_OK)
+    if (ws_cover_start(&cover, &display, 1, layers, scene->shown_count, UINT32_MAX) != WS_OK)
         return false;
     while (ws_cover_next(&cover)) {
         for (size_t i = 0; i < cover.span_count; i++) {
@@ -844,6 +906,45 @@ struct ws_scene *ws_scene_create(uint32_t epoch)
     return scene;
 }
 
+static int by_number(const void *a, const void *b)
+{
+    const ws_window_id x = *(const ws_window_id *)a;
+    const ws_window_id y = *(const ws_window_id *)b;
+    return (x > y) - (x < y);
+}
+
+// Whether the last server can have written it.
+static bool places_valid(const struct ws_scene *scene, const ws_window_id *sorted, size_t count)
+{
+    for (size_t i = 0; i < count; i++) {
+        const uint32_t epoch = sorted[i] >> WS_EPOCH_SHIFT;
+        if (epoch == 0 || epoch >= scene->epoch || (sorted[i] & WS_WINDOW_NUMBER_MAX) == 0 ||
+            (i > 0 && sorted[i] == sorted[i - 1]))
+            return false;
+    }
+    return true;
+}
+
+enum ws_status ws_scene_keep_order(struct ws_scene *scene, struct ws_book *book)
+{
+    const ws_window_id *places;
+    if (scene == NULL || book == NULL || scene->window_count > 0 || scene->book != NULL)
+        return WS_ERR_INVALID;
+    const size_t count = ws_book_read(book, &places);
+    if (count > 0) {
+        if (!reserve_order(scene, count))
+            return WS_ERR_NO_MEMORY;
+        memcpy(scene->order, places, count * sizeof *places);
+        qsort(scene->order, count, sizeof *scene->order, by_number);
+        if (places_valid(scene, scene->order, count)) {
+            memcpy(scene->order, places, count * sizeof *places);
+            scene->order_count = count;
+        }
+    }
+    scene->book = book;
+    return WS_OK;
+}
+
 void ws_scene_destroy(struct ws_scene *scene)
 {
     if (scene == NULL)
@@ -900,6 +1001,7 @@ enum ws_status ws_scene_window_restore(struct ws_scene *scene, ws_client_id clie
         return WS_ERR_LIMIT;
     if (!window_add(scene, client, id))
         return WS_ERR_NO_MEMORY;
+    scene->windows[scene->window_count - 1].returned = true;
     return WS_OK;
 }
 
@@ -993,6 +1095,8 @@ static enum ws_status apply_order(struct ws_scene *scene, struct scene_window *e
         return WS_ERR_INVALID;
     if (!ring_make(ring, scene))
         return WS_ERR_NO_MEMORY;
+    const bool returned = entry->returned;
+    entry->returned = false;
     size_t beside = SIZE_MAX;
     if (relative != 0) {
         size_t index = beside = find_index(scene, relative);
@@ -1012,23 +1116,29 @@ static enum ws_status apply_order(struct ws_scene *scene, struct scene_window *e
         }
     }
     if (place == WS_PLACE_OUT) {
+        if (ring->links[at].id != 0)
+            ring_remove(ring, at);
         if (!entry->window.on_screen)
             return WS_OK;
-        ring_remove(ring, at);
         entry->window.on_screen = false;
         bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
         return damage_add_whole(scene, entry->window.bounds, shadow);
     }
     bool was_on = entry->window.on_screen;
-    size_t old_below = SIZE_MAX;
-    if (was_on) {
-        old_below = ring->links[at].below;
-        ring_remove(ring, at);
+    size_t old_below = SIZE_MAX, below = SIZE_MAX;
+    if (returned && place == WS_PLACE_ABOVE && relative == 0) {
+        ring_return(ring, scene, at);
     }
-    size_t below = place == WS_PLACE_ABOVE ? ring->links[ring->end].below : ring->end;
-    if (relative != 0)
-        below = place == WS_PLACE_ABOVE ? beside : ring->links[beside].below;
-    ring_insert_above(ring, at, below);
+    else {
+        if (ring->links[at].id != 0) {
+            old_below = ring->links[at].below;
+            ring_remove(ring, at);
+        }
+        below = place == WS_PLACE_ABOVE ? ring->links[ring->end].below : ring->end;
+        if (relative != 0)
+            below = place == WS_PLACE_ABOVE ? beside : ring->links[beside].below;
+        ring_insert_above(ring, at, id, below);
+    }
     entry->window.on_screen = true;
     entry->window.was_on_screen = true;
     if (!was_on || below != old_below) {
@@ -1189,17 +1299,19 @@ enum ws_status ws_scene_apply(struct ws_scene *scene, ws_client_id client, const
             struct ws_rect bounds = entry->window.bounds;
             bool shadow = (entry->window.flags & WS_WINDOW_SHADOW) != 0;
             uint32_t surface = entry->window.surface;
-            if ((entry->window.on_screen && !ring_make(&ring, scene)) ||
+            const bool placed = entry->window.on_screen || entry->returned;
+            if ((placed && !ring_make(&ring, scene)) ||
                 (surface != 0 && !uses_make(&uses, scene, client, ops, count))) {
                 status = WS_ERR_NO_MEMORY;
                 goto done;
             }
             entry->going = true;
+            if (placed && ring.links[wi].id != 0)
+                ring_remove(&ring, wi);
             if (entry->window.on_screen) {
                 status = damage_add_whole(scene, bounds, shadow);
                 if (status != WS_OK)
                     goto done;
-                ring_remove(&ring, wi);
                 entry->window.on_screen = false;
             }
             if (surface != 0) {
@@ -1292,18 +1404,22 @@ void ws_scene_client_gone(struct ws_scene *scene, ws_client_id client)
         size_t kept = 0;
         for (size_t i = 0; i < scene->order_count; i++) {
             size_t at = find_index(scene, scene->order[i]);
-            if (scene->windows[at].owner != leaving)
+            if (at == SIZE_MAX || scene->windows[at].owner != leaving ||
+                scene->windows[at].returned)
                 scene->order[kept++] = scene->order[i];
         }
+        scene->order_count = kept;
+        if (scene->book != NULL)
+            ws_book_write(scene->book, scene->order, scene->order_count);
         kept = 0;
-        for (size_t i = 0; i < scene->order_count; i++) {
+        for (size_t i = 0; i < scene->shown_count; i++) {
             size_t at = scene->shown[i];
             if (scene->windows[at].owner == leaving)
                 continue;
             scene->windows[at].shown_at = kept;
             scene->shown[kept++] = at;
         }
-        scene->order_count = kept;
+        scene->shown_count = kept;
     }
     for (size_t left = leaving->window_count; left > 0; left--)
         window_remove(scene, leaving->first);
@@ -1325,11 +1441,11 @@ enum ws_status ws_scene_update_visibility(struct ws_scene *scene)
         return WS_OK;
     for (size_t i = 0; i < scene->window_count; i++)
         scene->windows[i].seen = false;
-    if (scene->order_count > 0 && scene->display_count > 0) {
-        struct ws_cover_layer *layers = malloc(scene->order_count * sizeof(*layers));
+    if (scene->shown_count > 0 && scene->display_count > 0) {
+        struct ws_cover_layer *layers = malloc(scene->shown_count * sizeof(*layers));
         if (layers == NULL)
             return WS_ERR_NO_MEMORY;
-        for (size_t i = 0; i < scene->order_count; i++) {
+        for (size_t i = 0; i < scene->shown_count; i++) {
             const struct ws_window *window = &scene->windows[scene->shown[i]].window;
             layers[i].bounds = window->bounds;
             layers[i].covers = (window->flags & WS_WINDOW_OPAQUE) != 0 && window->alpha == 1.0f &&
@@ -1344,7 +1460,7 @@ enum ws_status ws_scene_update_visibility(struct ws_scene *scene)
     }
     scene->changed_count = 0;
     scene->changed_next = 0;
-    for (size_t i = 0; i < scene->order_count; i++)
+    for (size_t i = 0; i < scene->shown_count; i++)
         changed_note(scene, &scene->windows[scene->shown[i]]);
     for (size_t i = 0; i < scene->window_count; i++) {
         if (!scene->windows[i].window.on_screen)
@@ -1369,13 +1485,13 @@ size_t ws_scene_front_to_back(const struct ws_scene *scene, const struct ws_wind
 {
     if (scene == NULL)
         return 0;
-    for (size_t i = 0; i < scene->order_count && i < capacity; i++) {
+    for (size_t i = 0; i < scene->shown_count && i < capacity; i++) {
         if (out == NULL)
             break;
         size_t wi = scene->shown[i];
         out[i] = wi >= scene->window_count ? NULL : &scene->windows[wi].window;
     }
-    return scene->order_count;
+    return scene->shown_count;
 }
 
 enum ws_status ws_scene_take_damage(struct ws_scene *scene, struct ws_region *out)

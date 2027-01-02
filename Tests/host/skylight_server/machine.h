@@ -15,6 +15,7 @@
 
 #include "ops.h"
 #include "testing.h"
+#include "ws_book.h"
 #include "ws_server.h"
 #include "ws_shadow.h"
 
@@ -133,6 +134,9 @@ struct machine {
 };
 
 extern struct machine M;
+
+// The server's book, which outlives it. false: it has none.
+extern bool machine_book;
 
 void machine_start(uint32_t epoch); // one display, 1, of 64 by 48 at 60 Hz
 void machine_stop(void);            // nothing may be left mapped

@@ -23,7 +23,7 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_client.c`, `ws_server.c`, `ws_screen.c` | written; suites `skylight_client`, `skylight_server`, and `skylight_joined` for both |
 | the transport | written, and runs in GRAPHYX; [WINDOWSERVER-TRANSPORT.md](WINDOWSERVER-TRANSPORT.md), suite `skylight_transport`, boot test `smoke-windowserver.sh` |
 | the display | written, and runs in GRAPHYX; same document, suites `skylight_swap` and `skylight_displays`, boot test `smoke-windowserver-display.sh` |
-| `Services/WindowServer` | written, and runs in GRAPHYX as launchd's job (ADR-658); suite `windowserver_epoch`, the `service` plan of the same script |
+| `Services/WindowServer` | written, and runs in GRAPHYX as launchd's job (ADR-658); suites `windowserver_epoch` and `windowserver_book`, the `service` plan of the same script |
 
 GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers (ADR-610
 to ADR-616). It has IOSurface (ADR-660), and no HID driver and no CoreAnimation yet. So the server
@@ -256,8 +256,12 @@ connection die, connects again, and asks for each window with the ticket it got 
 added again (their memory lives on, claim 29); `ws_client_connected` has the steps, and
 `ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
 frame hangs. The restore takes as many commits as it needs, so a program with very many
-windows may show them in steps. Order between programs is by who comes back first, except that
-levels hold. Input under way is lost. `/var/run` keeps the last epoch (ADR-658); after 127 it starts again
+windows may show them in steps. The order of the windows on screen is in a file that the server
+maps beside the epoch's (ADR-666): each window goes back to its place among those of other programs,
+whoever comes back first, and until then its place waits. Levels hold over places. Of the windows of
+one program the program says the order. The program that was active is so again when it is back.
+Without the file the windows of who comes back last are in front. Neither file outlives
+the boot, and neither do the programs. Input under way is lost. `/var/run` keeps the last epoch (ADR-658); after 127 it starts again
 at 1 with a new key, and windows of the round before are then not given back.
 
 ## Security

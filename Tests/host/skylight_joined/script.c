@@ -48,8 +48,8 @@ uint64_t script_play(void)
         A->windows[i] = program_window(A);
         a[i][0] = program_surface(A, 20, 16);
         a[i][1] = program_surface(A, 20, 16);
-        // The programs' windows lie between each other by their levels: a restart keeps the
-        // order of one program's windows, but not that of two programs'.
+        // The programs' windows lie between each other by their levels: a server without a book
+        // (ADR-666), as the transport's image has, does not keep the order of two programs'.
         program_change(A, op_level(A->windows[i], i == 1 ? 2 : 0));
         program_change(A, op_bounds(A->windows[i], 3 + (int32_t)i * 9, 4 + (int32_t)i * 6, 20, 16));
         program_change(A, op_order(A->windows[i], WS_PLACE_ABOVE, 0));

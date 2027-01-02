@@ -3,17 +3,20 @@
 
 // The window server (Docs/design/WINDOWSERVER.md): SkyLight's server half with the machine's
 // displays. launchd holds the port of the service, so what programs send while there is no server
-// waits for the next one. All that survives of a server is its epoch file.
+// waits for the next one. All that survives of a server is its epoch file and the order of the
+// windows.
 //
-//   WindowServer [directory of the epoch file]
+//   WindowServer [directory of the two files]
 
 #include <servers/bootstrap.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 
+#include "book.h"
 #include "epoch.h"
 #include "seal.h"
+#include "ws_book.h"
 #include "ws_port_displays.h"
 #include "ws_scene.h"
 
@@ -67,16 +70,26 @@ int main(int count, char **arguments)
     if (bootstrap_check_in(bootstrap_port, SERVICE, &service) != KERN_SUCCESS)
         give_up("launchd does not give it the port of " SERVICE);
     // On disk before the first program hears of it.
-    if (!epoch_next(directory, WS_EPOCH_MAX, &epoch))
+    const bool saved = epoch_next(directory, WS_EPOCH_MAX, &epoch);
+    if (!saved)
         fprintf(stderr,
                 "WindowServer: %s: the epoch cannot be saved: windows will not outlive "
                 "this server\n",
+                directory);
+    void *const book = book_map(directory, sizeof(struct ws_book));
+    if (book == NULL && saved)
+        fprintf(stderr,
+                "WindowServer: %s: the order of windows cannot be kept: windows of different "
+                "programs may change places when this server ends\n",
                 directory);
     struct ws_port_displays *displays = ws_port_displays_create();
     if (displays == NULL)
         give_up("no IOKit, or no memory");
     const struct ws_port_server_config config = {
-        .server = {.epoch = epoch.number, .background = BACKGROUND, .seal = seal_with_epoch},
+        .server = {.epoch = epoch.number,
+                   .background = BACKGROUND,
+                   .seal = seal_with_epoch,
+                   .book = book},
         .service = service,
         .admits = admits,
     };
