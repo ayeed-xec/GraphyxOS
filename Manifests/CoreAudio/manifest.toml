@@ -2,8 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # CoreAudio.framework: devices, their properties and the callbacks of programs
-# (Docs/spec/audio.md). It exports what works (ADR-1252). Until phase 4 puts the
-# service behind it, every question is answered with kAudioHardwareNotRunningError.
+# (Docs/spec/audio.md). It exports what works (ADR-1252). It asks the
+# service over Mach messages (ADR-1260).
 name    = "CoreAudio"
 layer   = "frameworks"
 license = "BSD-2-Clause"
@@ -11,7 +11,7 @@ state   = "experimental"
 kind    = "framework"
 framework_version     = "A"
 source_root           = "Frameworks/CoreAudio"
-sources               = ["src/*.c"]
+sources               = ["src/*.c", "src/transport/*.c"]
 include_dirs          = ["include"]
 current_version       = "1.0.0"
 compatibility_version = "1.0.0"

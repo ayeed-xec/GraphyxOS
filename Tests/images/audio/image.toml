@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-audio.sh: launchd as process 1, the sound service with cards
+# that exist only in the test, and programs with sound.
+volume     = "Audio"
+compress   = true
+components = ["dyld", "launchd", "xpcproxy", "CoreAudio", "CoreFoundation", "Foundation", "test-coreaudiod", "test-audio", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "launchd"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/usr/sbin/coreaudiod" = "test-coreaudiod"
+"/bin/sounds" = "test-audio"
+
+[directories]
+"/dev" = "755"
+"/private/etc" = "755"
+"/private/var/db" = "755"
+"/private/var/run" = "755"
+
+[links]
+"/etc" = "private/etc"
+"/var" = "private/var"
+
+[files]
+"/System/Library/LaunchDaemons/com.apple.audio.coreaudiod.plist" = "coreaudiod:gen/com.apple.audio.coreaudiod.plist"
+"/System/Library/LaunchDaemons/org.graphyx.sounds.plist" = "test-audio:gen/plists/org.graphyx.sounds.plist"
+"/private/etc/passwd" = "test-audio:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-audio:gen/etc/master.passwd"
+"/private/etc/group" = "test-audio:gen/etc/group"

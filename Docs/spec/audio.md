@@ -235,7 +235,7 @@ their sandbox rules ask for (`pending-probe`, R541); by ADR-840 we take them.
 - **Threads.** One for control, which may take memory and time. One for each running device, with the
   time-constraint policy, which may not: it gets its orders through a queue of one writer and one
   reader, and hands back what it no longer uses, for the other to free.
-- **Messages.** Ours, in Mach messages, with a fixed layout that one plain C file reads (as ADR-650).
+- **Messages.** Ours, in Mach messages (ADR-1260), with a fixed layout that one plain C file reads (as ADR-650).
   An answer is sent without waiting. Who does not take its notifications is told once that it missed
   some, and asks again.
 - **The program's ring.** The service makes the memory. Everything in it that the program can write is

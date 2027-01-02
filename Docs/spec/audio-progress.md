@@ -91,13 +91,17 @@ break. It is updated in the same commit as the work.
   and stops it after the last, starts one again that stands still, and gives up one that does not come back;
   `settings.c`. `Tests/host/coreaudiod_control` on a clock that the test turns, `coreaudiod_threads` with the real
   threads under the thread sanitizer, and `coreaudiod_settings_fuzz`.
+- **Phase 4, step 2**: the service itself under launchd: Mach messages (ADR-1260), real-time threads, the file of
+  the settings, the user at the screen; CoreAudio.framework talks to it. `Tests/boot/smoke-audio.sh` boots it with
+  two cards that exist only in the test, and compares what reaches them frame by frame: programs one after the
+  other and at once, one that hangs, a user who is not at the screen, 5,000 strange messages, the service killed,
+  a card pulled out. The service has no real card until phase 6.
 
 ## Next
 
 - **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
   requests is merged.
-- **Phase 4**: the program around the core: Mach messages, real-time threads, the file of the settings, the user
-  at the screen, launchd, and a boot test; then the framework connects again when the service was restarted.
+- **Phase 4, step 3**: programs go on when the service was restarted.
 
 ## Rules to remember
 
@@ -111,12 +115,17 @@ break. It is updated in the same commit as the work.
 
 ## Not verified
 
-- Every claim of `audio.md` about run time, delay and cost of the service and the driver: neither is built.
+- Every claim of `audio.md` about delay, and about the cost of the service and the driver. The test's cards ask for
+  sound 30 ms ahead, because QEMU wakes threads late.
+- That threads of sound wake within the service's margin of 1.7 ms (ADR-1234). In QEMU 99 of 100 woke within 0.8 ms
+  on x86_64 with four processors and nothing else running, 3.2 ms on arm64, and 5 ms on a busy host; at worst 1.6,
+  8 and 11 ms. Only a real machine can answer it.
+- The boot test with four processors on a host that is busy with other work: it fails there, as QEMU then does not
+  run the system's processors often enough.
 - How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
 - The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
   document that was found (R540).
 - What macOS does when a callback is stopped while it runs, and on which threads listeners run (R543, R544).
-- `Frameworks/CoreAudio/src/system.c` compiles and links, but has not run: no GRAPHYX system has started it yet.
 - Every claim about macOS marked `pending-probe`. R540 is written; none of R540 to R555 has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.

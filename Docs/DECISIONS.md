@@ -12451,3 +12451,25 @@ no lock: it says which callback it calls, and who stops one looks there. A liste
 called either, except that one which runs already ends. What macOS does is `pending-probe` (R543, R544).
 
 *Alternative.* Return at once: then every program needs its own way to know when its memory is free.
+
+### ADR-1260 — How programs and the sound service are joined
+
+**Accepted (2027-01-02).** In Mach messages (ADR-1238), as `Frameworks/CoreAudio/src/transport/port.h` writes them down.
+
+- A program sends one message to `com.apple.audio.audiohald`, with a right to a port for notices, and gets a
+  port of its own to ask on. The kernel says who sent each message, and when nobody can send to that port any
+  more: then the program is gone, however it ended. A process has one connection.
+- Every answer goes to a right that can be used once, so sending it never waits. A notice is sent without
+  waiting; when the program's queue is full, it gets one notice later that says that some were lost.
+- The service makes the rings and the pages with the clocks, as memory objects that no program can shorten or
+  empty, and hands out rights to them. The one to a page allows only reading.
+- Who may be heard is the owner of `/dev/console`, root, and accounts with numbers below 500. The service
+  looks there before each message and, while a card runs, ten times a second; the kernel tells of a change only who
+  can open the console, and the service cannot. At most 64 programs that are not heard are connected, so that there is
+  room for the others.
+- The settings are `/private/var/db/coreaudiod/settings`, mode 0600, in a folder of `_coreaudiod`. A thread of its own
+  writes the newest ones into another file and renames that, so nobody waits for the disk.
+- A thread for each card has the time-constraint policy with the period of 32 frames.
+
+*Alternative.* XPC or MIG: the memory and the limits would still be ours to check, and a message could then
+have any number of parts.

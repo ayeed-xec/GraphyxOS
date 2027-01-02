@@ -1,27 +1,39 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# The core of coreaudiod, the service for sound (Docs/spec/audio.md): what it knows and decides, in
-# plain C. It is a library until phase 4 puts the program with its Mach messages and threads around it.
+# The service for sound (Docs/spec/audio.md): its core in plain C, and around it the Mach messages,
+# the threads and the file of the settings. Its cards come from the drivers; there is none yet.
 name    = "coreaudiod"
 layer   = "server"
 license = "BSD-2-Clause"
 state   = "experimental"
-kind    = "static-lib"
+kind    = "executable"
+source_root = "."
+sources = [
+    "Services/coreaudiod/src/core/*.c",
+    "Services/coreaudiod/src/drivers/*.c",
+    "Services/coreaudiod/src/platform/*.c",
+    "Frameworks/CoreAudio/src/system.c",
+    "Frameworks/CoreAudio/src/transport/port.c",
+]
+include_dirs = [
+    "Services/coreaudiod/src/core",
+    "Services/coreaudiod/src/platform",
+    "Frameworks/CoreAudio/src",
+    "Frameworks/CoreAudio/src/transport",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-source_root  = "Services/coreaudiod"
-sources      = ["src/core/*.c"]
-include_dirs = ["src/core"]
-targets      = ["x86_64-graphyx", "arm64-graphyx"]
+[[generate]]
+outputs = ["com.apple.audio.coreaudiod.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/coreaudiod/launchd/com.apple.audio.coreaudiod.plist", "$out"]
 
 [flags.x86_64-graphyx]
-cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [flags.arm64-graphyx]
-cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
-
-[exports]
-libs = ["libcoreaudiod.a"]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [deps]
 internal = [
@@ -29,6 +41,7 @@ internal = [
     "CoreAudio-headers",
     "CoreAudioTypes-headers",
     "CoreFoundation-headers",
+    "libSystem",
     "libSystem-headers",
     "Libc-headers",
     "libclosure-headers",
