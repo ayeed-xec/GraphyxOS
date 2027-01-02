@@ -1466,45 +1466,63 @@ static bool ended_code(int code)
 }
 
 /*
- * The children one by one, from where the turn before stopped. The list is taken once for a
- * run of calls that find something, so that many ended children behind a stopped one cost one
- * list and not one each. A child that ends after the list was taken sends its own SIGCHLD.
+ * The list of launchd's children, those that have ended among them. When there is no memory
+ * for all of them the old room is used, and a child past its end is found only when the next
+ * SIGCHLD comes.
+ */
+static bool take_children(void)
+{
+    int bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), NULL, 0);
+    size_t room = bytes > 0 ? (size_t)bytes / sizeof(pid_t) : 0;
+
+    state.nchildren = 0;
+    state.child_at = 0;
+    if (room > state.children_room) {
+        pid_t *grown = realloc(state.children, room * sizeof(pid_t));
+
+        if (grown != NULL) {
+            state.children = grown;
+            state.children_room = room;
+        }
+    }
+    if (state.children_room == 0) {
+        return false;
+    }
+    bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), state.children,
+                          (int)(state.children_room * sizeof(pid_t)));
+    if (bytes <= 0) {
+        return false;
+    }
+    state.nchildren = (size_t)bytes / sizeof(pid_t);
+    return true;
+}
+
+/*
+ * The children one by one. The list is kept from one call to the next while each finds
+ * something, so that many ended children behind a stopped one cost one list and not one each.
+ * A kept list may be old: when it is at its end, a new one is taken and gone through before
+ * the answer is none.
  */
 static pid_t find_ended_behind(void)
 {
+    bool taken = false;
     siginfo_t info;
 
-    if (state.nchildren == 0) {
-        int bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), NULL, 0);
-        size_t room = bytes > 0 ? (size_t)bytes / sizeof(pid_t) : 0;
-
-        if (room > state.children_room) {
-            /* Without the memory the old room is used: the rest is found in a later turn. */
-            pid_t *grown = realloc(state.children, room * sizeof(pid_t));
-
-            if (grown != NULL) {
-                state.children = grown;
-                state.children_room = room;
+    for (;;) {
+        if (state.child_at >= state.nchildren) {
+            if (taken || !take_children()) {
+                break;
             }
+            taken = true;
         }
-        if (state.children_room == 0) {
-            return 0;
-        }
-        bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), state.children,
-                              (int)(state.children_room * sizeof(pid_t)));
-        if (bytes <= 0) {
-            return 0;
-        }
-        state.nchildren = (size_t)bytes / sizeof(pid_t);
-        state.child_at = 0;
-    }
-    while (state.child_at < state.nchildren) {
-        pid_t child = state.children[state.child_at++];
+        while (state.child_at < state.nchildren) {
+            pid_t child = state.children[state.child_at++];
 
-        memset(&info, 0, sizeof(info));
-        if (child > 0 && waitid(P_PID, (id_t)child, &info, WAIT_ENDED) == 0 &&
-            info.si_pid == child && ended_code(info.si_code)) {
-            return child;
+            memset(&info, 0, sizeof(info));
+            if (child > 0 && waitid(P_PID, (id_t)child, &info, WAIT_ENDED) == 0 &&
+                info.si_pid == child && ended_code(info.si_code)) {
+                return child;
+            }
         }
     }
     state.nchildren = 0;
@@ -1526,15 +1544,15 @@ static pid_t find_ended(void)
 
     memset(&info, 0, sizeof(info));
     if (waitid(P_ALL, 0, &info, WAIT_ENDED) != 0) {
+        state.nchildren = 0;
         return errno == ECHILD ? 0 : -1;
     }
-    if (info.si_pid == 0) {
-        return 0;
+    if (info.si_pid != 0 && !ended_code(info.si_code)) {
+        return find_ended_behind();
     }
-    if (ended_code(info.si_code)) {
-        return info.si_pid;
-    }
-    return find_ended_behind();
+    /* No stopped child is in front: a list that is kept says nothing any more. */
+    state.nchildren = 0;
+    return info.si_pid;
 }
 
 /* A child that has ended, which stays a process entry until posix_reap takes it. */

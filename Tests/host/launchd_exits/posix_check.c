@@ -728,6 +728,37 @@ static void test_stopped_child(void)
     CHECK(m.children[0].pid == 200 && m.children[1].pid == 201);
     forget_calls();
 
+    /*
+     * A list that was not gone through to its end is worth nothing later. Two have ended behind
+     * the stopped one and the first is taken; the stopped one goes on, so the second is named
+     * without the list. It stops again and another ends: that one is found.
+     */
+    m.children[2] = (struct child){.pid = 206, .ended = true};
+    m.children[3] = (struct child){.pid = 207, .ended = true};
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 206);
+    m.children[0].stopped = false;
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 207);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    m.children[0].stopped = true;
+    m.children[1] = (struct child){.pid = 208, .ended = true};
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 208);
+    m.children[1] = (struct child){.pid = 201};
+    /* The same when the caller took one and did not ask on. */
+    m.children[2] = (struct child){.pid = 209, .ended = true};
+    m.children[3] = (struct child){.pid = 210, .ended = true};
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 209);
+    m.children[3] = (struct child){0};
+    m.children[1] = (struct child){.pid = 211, .ended = true};
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 211);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    m.children[1] = (struct child){.pid = 201};
+    forget_calls();
+
     /* Without ended(), as for the first in a turn. */
     m.children[2] = (struct child){.pid = 204, .ended = true, .status = 0};
     CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
@@ -751,7 +782,8 @@ static void test_stopped_child(void)
         for (size_t i = 0; i < m.count; i++) {
             lists += m.calls[i] == 'L';
         }
-        CHECK(lists <= 2);
+        /* Taken twice, at the start and at the end, each time its length and itself. */
+        CHECK(lists <= 4);
     }
     forget_calls();
 

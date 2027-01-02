@@ -1460,7 +1460,9 @@ Rules in the `exit` cell, in order:
    the same one each time, with the ended ones behind it. launchd takes a child for ended
    only when `si_code` is `CLD_EXITED`, `CLD_KILLED` or `CLD_DUMPED`. When `waitid(P_ALL)`
    names another, it asks for each of its children alone (`proc_listpids` with
-   `PROC_PPID_ONLY`, then `waitid(P_PID)`), with one list for a run of ended children. It
+   `PROC_PPID_ONLY`, then `waitid(P_PID)`), with one list for a run of ended children. A
+   list that is kept is dropped when `waitid(P_ALL)` answers by itself, and at its end a new
+   one is gone through before the answer is none. It
    never calls `waitpid(-1)`, which would reap a leader before its group is ended.
    Whether macOS tells the same is probe R112.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
