@@ -23,9 +23,8 @@ shim uses.
 ## Constants
 
 - Install name `/usr/lib/system/libsystem_trace.dylib`, compatibility version
-  `1.0.0`. Current version `1.0.0`: Apple's version is not published in an
-  allowed source, so this is our own version
-  (`Libraries/libsystem_trace/manifest.toml`).
+  `1.0.0`. Current version `1861.120.4`, as in the 26.5 SDK (ADR-840,
+  `Manifests/libsystem_trace/manifest.toml`).
 - Umbrella `System`. Built for `x86_64-graphyx` and `arm64-graphyx`.
 
 ## Behavior
