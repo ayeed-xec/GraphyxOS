@@ -11,9 +11,8 @@
 //! the tree's probes and tests (`Tests/probes/run.sh:113,151-152`,
 //! `Kernel/xnu/tools/tests/execperf/test.sh:9`).
 //!
-//! The values are the ADR-01 target generation, the same ones the design gives
-//! `SystemVersion.plist` (`Docs/design/archive/SYSTEM-DESIGN.md:65,3731-3733`): macOS
-//! 26.5, build 25F71.
+//! The values are the ADR-01 target generation, the same ones an image has
+//! in `SystemVersion.plist` (`system_version.rs`): macOS 26.5, build 25F71.
 //!
 //! A build that needs a different host generation can override each answer
 //! with `HOST_PRODUCT_NAME`, `HOST_PRODUCT_VERSION` or
@@ -24,13 +23,14 @@ use std::path::Path;
 /// The product name applications compare against (SYSTEM-DESIGN.md, "Branding
 /// decision"): user-visible branding is GRAPHYX, but the values APIs return
 /// stay macOS-compatible.
-const PRODUCT_NAME: &str = "macOS";
+pub const PRODUCT_NAME: &str = "macOS";
 
-/// ADR-01: the user-space ABI target is macOS 26.5.
-const PRODUCT_VERSION: &str = "26.5";
+/// ADR-162: the user-space ABI target, the version forge stamps into binaries.
+const PRODUCT_VERSION: &str = crate::flags::DEPLOYMENT;
 
-/// ADR-01: the build number of that target generation.
-const BUILD_VERSION: &str = "25F71";
+/// ADR-162: the build number of that version, as Apple's release page has it. The
+/// two change together.
+pub const BUILD_VERSION: &str = "25F71";
 
 /// What the caller asked for; `sw_vers` with no flag prints all three.
 #[derive(Debug, PartialEq, Eq)]

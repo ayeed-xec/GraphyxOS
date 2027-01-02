@@ -21,7 +21,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libmacho.dylib"
-current_version       = "1.0.0"
+current_version       = "1040.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 

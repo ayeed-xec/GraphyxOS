@@ -5,17 +5,19 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>org.graphyx.driver.tmpfs</string>
+	<string>com.apple.filesystems.tmpfs</string>
 	<key>CFBundleName</key>
 	<string>tmpfs</string>
 	<key>CFBundleExecutable</key>
 	<string>tmpfs</string>
+	<key>CFBundleGetInfoString</key>
+	<string>GRAPHYX implementation of the tmpfs file system (tmpfs.kext); not made by Apple</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright (c) 2026 The GRAPHYX Authors</string>
 	<key>CFBundlePackageType</key>
 	<string>KEXT</string>
 	<key>CFBundleVersion</key>
-	<string>1.0.0</string>
-	<key>OSBundleCompatibleVersion</key>
-	<string>1.0.0</string>
+	<string>1</string>
 	<key>OSBundleRequired</key>
 	<string>Root</string>
 	<key>OSBundleLibraries</key>
@@ -38,7 +40,7 @@
 		<key>TemporaryFileSystem</key>
 		<dict>
 			<key>CFBundleIdentifier</key>
-			<string>org.graphyx.driver.tmpfs</string>
+			<string>com.apple.filesystems.tmpfs</string>
 			<key>IOClass</key>
 			<string>TemporaryFileSystem</string>
 			<key>IOMatchCategory</key>

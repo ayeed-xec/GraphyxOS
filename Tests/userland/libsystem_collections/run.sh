@@ -6,7 +6,7 @@
 # that libsystem_collections.dylib:
 #
 #   1. has our identity: LC_ID_DYLIB /usr/lib/system/libsystem_collections.dylib,
-#      current version 1.0.0, compatibility version 1.0.0, umbrella System;
+#      current version 1752.120.2, compatibility version 1.0.0, umbrella System;
 #   2. links the libSystem libraries it calls (libplatform, libclosure, Libc);
 #   3. passes forge check-links;
 #   4. exports exactly the symbols in Docs/spec/libsystem_collections-exports.md;
@@ -42,7 +42,7 @@ identity() {
     local headers
     headers=$(llvm-objdump --macho --private-headers "$1")
     grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'name /usr/lib/system/libsystem_collections.dylib ' &&
-        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 1.0.0' &&
+        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 1752.120.2' &&
         grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'compatibility version 1.0.0' &&
         grep -A3 'cmd LC_SUB_FRAMEWORK' <<<"$headers" | grep -q 'umbrella System '
 }

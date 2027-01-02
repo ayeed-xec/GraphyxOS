@@ -809,6 +809,33 @@ mod tests {
     }
 
     #[test]
+    fn every_image_of_the_tree_says_which_system_it_is() {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut seen = 0;
+        for base in ["Tests/images", "Images"] {
+            let Ok(entries) = std::fs::read_dir(tree.join(base)) else {
+                continue;
+            };
+            for entry in entries {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                if !tree.join(base).join(&name).join("image.toml").is_file() {
+                    continue;
+                }
+                let spec = load(&tree, &name).expect("parses");
+                assert_eq!(
+                    spec.files
+                        .get("/System/Library/CoreServices/SystemVersion.plist")
+                        .map(String::as_str),
+                    Some("SystemVersion:gen/SystemVersion.plist"),
+                    "{base}/{name}/image.toml"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "no image in the tree");
+    }
+
+    #[test]
     fn a_missing_image_is_reported() {
         let err = load(&std::env::temp_dir(), "nope").unwrap_err();
         assert!(err.contains("E-IMAGE"), "{err}");

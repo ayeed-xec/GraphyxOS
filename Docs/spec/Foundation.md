@@ -521,6 +521,7 @@ and the total of loaded classes, the x86_64 Rosetta sections print the same resu
 
 Foundation's dylib has current version 4302.0.0 and compatibility version 300.0.0;
 CoreFoundation's has 4302.0.0 and 150.0.0 (O1, `framework-version`; ADR-304).
+The 26.5 SDK has current version 5026.5.4 for both (probe `sdk/tbd`), which ours carry.
 
 Concrete classes (O1, `cluster`):
 
