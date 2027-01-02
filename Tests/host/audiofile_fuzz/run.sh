@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# libFuzzer over the readers and writers of sound files, under the address and undefined
+# A fuzzer over the readers and writers of sound files, under the address and undefined
 # behaviour sanitizers, beginning with a small file of each type. FUZZ_SECONDS sets the time
 # (default 10), FUZZ_CORPUS a directory that keeps what was found.
 set -euo pipefail
@@ -19,7 +19,8 @@ build=(clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow -ffp-contract=off 
 	-I"$files/include" -I"$files/src" "$files"/src/*.c "$core/src/format.c" "$core/src/layout.c")
 "${build[@]}" "$here/seeds.c" -o "$dir/seed" -lm
 "$dir/seed" "$dir/seeds"
-"${build[@]}" -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all "$here/fuzz.c" \
+. "$here/fuzzer.sh"
+"${build[@]}" "${fuzzer[@]}" "$here/fuzz.c" \
 	-o "$dir/fuzz" -lm
 "$dir/fuzz" -max_total_time="${FUZZ_SECONDS:-10}" -max_len=4096 -timeout=10 \
 	-print_final_stats=1 -artifact_prefix="$dir/" "$corpus" "$dir/seeds" >"$dir/log.txt" 2>&1 || {
