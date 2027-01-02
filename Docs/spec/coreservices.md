@@ -161,6 +161,10 @@ documentation defines these flags for exactly this case (D1), so a correct progr
 dropped give `KernelDropped` to every stream. Streams, paths for a stream and memory are limited for each
 user; over a limit `FSEventStreamStart` returns false, which is its documented failure.
 
+**A flush is for everything that happened before it.** The kernel keeps an event for 10 ms before its reader
+gets it (K: `EVENT_DELAY_IN_MS`). So the daemon asks for the time of the latest event in the kernel
+(`FSEVENTS_GET_CURRENT_ID`), and sends what the stream has once it has read that far.
+
 **Event ids** never repeat and never go back.
 
 - A session of the daemon starts at the larger of two numbers: the end of the last reserved block, from
@@ -190,8 +194,8 @@ does is pending-probe `coreservices/events:hidden`; until then this strict rule 
 - *As whom.* The user and group of the audit token of the client's latest message. Each answer to a batch
   brings a new token, so a program that changed its user is judged as the new one. The daemon's own root
   rights are never used: a thread takes the client's user and group (`settid`) and looks the directory up, so
-  the kernel decides, access lists included. Whether it knows the client's further groups on such a
-  thread is to be tried in C1; where it does not, the answer is "no".
+  the kernel decides, access lists included. The kernel does not know the client's further groups on such a
+  thread (T: `Tests/boot/smoke-fsevents.sh`), so a directory that only such a group may look into is hidden.
 - *Cache.* An answer is used for other events of the same directory in the same batch, and then forgotten.
 - *Rename.* The old and the new path are two events, each judged by its own directory. One may be
   sent without the other.
