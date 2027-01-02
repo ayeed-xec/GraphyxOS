@@ -1226,12 +1226,16 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/appkit/exceptions`
 - Asks: for an exception raised from `sendEvent:`, a timer, a repeating timer, a delayed
   perform, an action, a view's `layout`, a block on the main queue and a run loop observer,
-  each in a process of its own: `start` (the `NSApplicationCrashOnExceptions` setting),
+  each in a process of its own, once as the Mac is set and once with
+  `NSApplicationCrashOnExceptions` as YES in the child's own arguments (nothing is written to
+  any defaults file): `start` (the `NSApplicationCrashOnExceptions` setting),
   `report` (whether `reportException:` was called), `case` (whether the loop went on, and
   whether the raising timer, layout or observer was called again), `child` (exit status and
   signal). The layout case orders in one borderless, fully transparent window of 120 by 80
   points for a second; nothing else is shown and no setting is changed. It needs a session
-  with a window server and takes about ten seconds.
+  with a window server and takes about half a minute; a child ends by itself after eight
+  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  the very most.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has

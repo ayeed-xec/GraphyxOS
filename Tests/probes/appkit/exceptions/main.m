@@ -7,6 +7,14 @@
 // it (reportException:), whether the loop went on, and whether the raising timer or observer
 // is called again. Each case runs in a process of its own, since a case may end it. The one
 // window the layout case needs is fully transparent.
+//
+// Every case runs twice: as the Mac is set, and with NSApplicationCrashOnExceptions given as
+// YES in the child's own argument domain. No default is written: nothing is set outside the
+// child's process. A child ends by itself after eight seconds if its loop hangs.
+//
+// Crash reports: a child takes its own fatal signals and exits, so macOS should write none.
+// If a case ends a child in a way that handler does not see, that is one report for the
+// case: sixteen at the very most.
 
 #include "../ak.h"
 
@@ -127,7 +135,7 @@ static int child(const char *name)
 
     kind = name;
     quiet_signals();
-    alarm(20);
+    alarm(8);
     NSSetUncaughtExceptionHandler(uncaught);
     [ProbeApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -218,7 +226,7 @@ static int child(const char *name)
 
 int main(int argc, char **argv)
 {
-    if (argc == 4 && strcmp(argv[2], "--case") == 0) {
+    if ((argc == 4 || argc == 6) && strcmp(argv[2], "--case") == 0) {
         @autoreleasepool {
             return child(argv[3]);
         }
@@ -233,19 +241,27 @@ int main(int argc, char **argv)
     }
     static const char *const kinds[] = {"event",  "timer",  "repeating-timer", "perform",
                                         "action", "layout", "main-queue",      "observer"};
-    for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
-        char *const arguments[] = {self, argv[1], "--case", (char *)(uintptr_t)kinds[i], NULL};
-        pid_t pid;
-        fflush(stdout);
-        if (posix_spawn(&pid, self, NULL, NULL, arguments, environ) != 0) {
-            probe_note("child", "kind=%s spawn=failed", kinds[i]);
-            continue;
+    for (int crash = 0; crash < 2; crash++) {
+        for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+            char *const arguments[] = {self,
+                                       argv[1],
+                                       "--case",
+                                       (char *)(uintptr_t)kinds[i],
+                                       crash ? "-NSApplicationCrashOnExceptions" : NULL,
+                                       crash ? "YES" : NULL,
+                                       NULL};
+            pid_t pid;
+            fflush(stdout);
+            if (posix_spawn(&pid, self, NULL, NULL, arguments, environ) != 0) {
+                probe_note("child", "kind=%s crash-argument=%d spawn=failed", kinds[i], crash);
+                continue;
+            }
+            int status = 0;
+            while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+            }
+            probe_note("child", "kind=%s crash-argument=%d exit=%d signal=%d", kinds[i], crash,
+                       WIFEXITED(status) ? WEXITSTATUS(status) : -1, signal_of(status));
         }
-        int status = 0;
-        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
-        }
-        probe_note("child", "kind=%s exit=%d signal=%d", kinds[i],
-                   WIFEXITED(status) ? WEXITSTATUS(status) : -1, signal_of(status));
     }
     return 0;
 }
