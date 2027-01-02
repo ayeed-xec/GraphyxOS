@@ -37,6 +37,7 @@ extern const struct audio_kind audio_kind_aiff;
 extern const struct audio_kind audio_kind_caf;
 extern const struct audio_kind audio_kind_flac;
 extern const struct audio_kind audio_kind_mpeg4;
+extern const struct audio_kind audio_kind_stream; // MP3, its older layers, and ADTS
 
 // Exactly `count` bytes, or false.
 bool audio_get(const struct audio_file *file, uint64_t place, void *bytes, size_t count);

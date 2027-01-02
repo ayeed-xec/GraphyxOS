@@ -7,8 +7,10 @@
 
 #include "parts.h"
 
-static const struct audio_kind *const kinds[] = {
-    &audio_kind_wave, &audio_kind_aiff, &audio_kind_caf, &audio_kind_flac, &audio_kind_mpeg4};
+// The last one looks for packets anywhere near the beginning.
+static const struct audio_kind *const kinds[] = {&audio_kind_wave,  &audio_kind_aiff,
+                                                 &audio_kind_caf,   &audio_kind_flac,
+                                                 &audio_kind_mpeg4, &audio_kind_stream};
 
 const struct audio_kind *audio_kind_of(uint32_t type)
 {
@@ -29,6 +31,11 @@ const struct audio_kind *audio_kind_of(uint32_t type)
     case AUDIO_FILE_M4A:
     case AUDIO_FILE_M4B:
         return &audio_kind_mpeg4;
+    case AUDIO_FILE_MP1:
+    case AUDIO_FILE_MP2:
+    case AUDIO_FILE_MP3:
+    case AUDIO_FILE_ADTS:
+        return &audio_kind_stream;
     default:
         return NULL;
     }

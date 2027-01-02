@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "parts.h"
+#include "stream.h"
 
 // `count` bytes of a table, which are then in `ahead`, or NULL at its end.
 static const uint8_t *look(const struct audio_file *file, const struct audio_chunk *table,
@@ -123,10 +124,12 @@ bool audio_file_next_packet(const struct audio_file *file, struct audio_packet *
         packet->first_frame += packet->frames;
     }
     packet->begun = true;
-    if (packet->index >= file->packets.count) {
+    if (!file->packets.guessed && packet->index >= file->packets.count) {
         return false;
     }
-    if (!(file->type == AUDIO_FILE_CAF ? next_caf(file, packet) : next_mpeg4(file, packet))) {
+    if (!(file->type == AUDIO_FILE_CAF ? next_caf(file, packet)
+          : file->packets.guessed      ? audio_stream_next(file, packet)
+                                       : next_mpeg4(file, packet))) {
         return false;
     }
     packet->used += packet->bytes;
