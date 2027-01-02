@@ -1,8 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
-/* malloc, of the sizes each of its zones serves, and the functions that fill and copy memory. */
+/* malloc, of the sizes each of its zones serves, the functions that fill and copy memory, and what
+   the kernel keeps of a mapping that is gone. */
 
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <mach_debug/mach_debug.h>
 #include <malloc/malloc.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -97,6 +101,65 @@ static size_t wrong_copies(void)
     return wrong;
 }
 
+enum { ZONES = 2048, MAPPINGS = 20000 };
+
+/* How many elements each zone of the kernel has in use; returns the number of zones, or 0. */
+static size_t zones_in_use(uint64_t *used)
+{
+    mach_zone_name_array_t names = NULL;
+    mach_zone_info_array_t zones = NULL;
+    mach_msg_type_number_t name_count = 0;
+    mach_msg_type_number_t count = 0;
+
+    if (mach_zone_info(mach_host_self(), &names, &name_count, &zones, &count) != KERN_SUCCESS)
+        return 0;
+    for (size_t i = 0; i < count && i < ZONES; i++)
+        used[i] = zones[i].mzi_count;
+    vm_deallocate(mach_task_self(), (vm_address_t)names, name_count * sizeof(*names));
+    vm_deallocate(mach_task_self(), (vm_address_t)zones, count * sizeof(*zones));
+    return count <= ZONES ? count : 0;
+}
+
+/* A page is mapped a second time, used there and unmapped again. Nothing of that may stay with the
+   kernel, which has an entry for each further mapping of a page. It fills its stock of them by
+   2000 at a time, so less than half of the rounds is no loss. */
+static void map_again(void)
+{
+    static uint64_t before[ZONES], after[ZONES];
+    mach_vm_address_t page = 0;
+    size_t failed = 0, grown = 0, zones;
+
+    CHECK(mach_vm_allocate(mach_task_self(), &page, vm_page_size, VM_FLAGS_ANYWHERE) ==
+          KERN_SUCCESS);
+    *(volatile char *)page = 1;
+    zones = zones_in_use(before);
+    CHECK(zones != 0);
+    for (size_t i = 0; i < MAPPINGS && failed == 0; i++) {
+        mach_vm_address_t again = 0;
+        vm_prot_t now = 0, most = 0;
+
+        if (mach_vm_remap(mach_task_self(), &again, vm_page_size, 0, VM_FLAGS_ANYWHERE,
+                          mach_task_self(), page, FALSE, &now, &most,
+                          VM_INHERIT_NONE) != KERN_SUCCESS) {
+            failed++;
+            break;
+        }
+        failed += *(volatile char *)again != 1;
+        mach_vm_deallocate(mach_task_self(), again, vm_page_size);
+    }
+    CHECK(failed == 0);
+    CHECK(zones_in_use(after) == zones);
+    for (size_t i = 0; i < zones; i++) {
+        if (after[i] > before[i] + MAPPINGS / 2) {
+            printf("memory: zone %zu has %llu elements more\n", i,
+                   (unsigned long long)(after[i] - before[i]));
+            grown++;
+        }
+    }
+    CHECK(grown == 0);
+    mach_vm_deallocate(mach_task_self(), page, vm_page_size);
+}
+
 int main(void)
 {
     static unsigned char *blocks[BLOCKS];
@@ -144,5 +207,6 @@ int main(void)
     CHECK(malloc_zone_from_ptr(blocks) == NULL);
     CHECK(wrong_fills() == 0);
     CHECK(wrong_copies() == 0);
+    map_again();
     return finish("memory");
 }

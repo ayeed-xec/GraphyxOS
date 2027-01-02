@@ -111,6 +111,11 @@ pub struct Manifest {
     pub deps: Deps,
     #[serde(default)]
     pub flags: BTreeMap<String, Flags>,
+    /// The optimisation level of the component's compiles for a Darwin target
+    /// (Xcode's GCC_OPTIMIZATION_LEVEL): a name from
+    /// `Tools/forge/optimize-levels`, or empty for the default (ADR-760).
+    #[serde(default)]
+    pub optimize: String,
     #[serde(default)]
     pub vendored: Vendored,
     #[serde(default)]
@@ -200,12 +205,16 @@ impl Manifest {
     }
 }
 
-/// `cflags` for the sources that one of the `files` patterns matches.
+/// `cflags`, and the `optimize` level if one is named, for the sources that
+/// one of the `files` patterns matches.
 #[derive(Debug, Deserialize, Default, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct FileFlags {
     pub files: Vec<String>,
+    #[serde(default)]
     pub cflags: Vec<String>,
+    #[serde(default)]
+    pub optimize: String,
 }
 
 /// One variant compilation: `files` patterns are compiled again with
@@ -563,13 +572,16 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
         }
         check_rel(dir, "an include_dirs entry")?;
     }
+    check_optimize(&m.name, &m.optimize)?;
     for group in &m.file_flags {
-        if group.files.is_empty() || group.cflags.is_empty() {
+        if group.files.is_empty() || (group.cflags.is_empty() && group.optimize.is_empty()) {
             return Err(format!(
                 "E-SCHEMA: component '{}' has a file_flags entry without files or without cflags",
                 m.name
             ));
         }
+        check_optimize(&m.name, &group.optimize)?;
+        no_level_flag(&m.name, "file_flags", &group.cflags)?;
         if let Some(word) = group
             .files
             .iter()
@@ -606,6 +618,7 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
                 m.name, variant.name
             ));
         }
+        no_level_flag(&m.name, "a variant", &variant.cflags)?;
         if let Some(word) = variant
             .files
             .iter()
@@ -692,6 +705,10 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     }
     // Flags are written into build.ninja, where a newline starts a statement.
     for (target, f) in &m.flags {
+        // A target forge gives no level may still name its own.
+        if crate::flags::target(target).is_some_and(|t| t.takes_optimize()) {
+            no_level_flag(&m.name, &format!("flags.{target}"), &f.cflags)?;
+        }
         if let Some(flag) = f
             .cflags
             .iter()
@@ -816,6 +833,31 @@ fn collect(
     }
 }
 
+/// `optimize` is empty or a level of the table (ADR-760).
+fn check_optimize(component: &str, level: &str) -> Result<(), String> {
+    if level.is_empty() || crate::flags::optimize_flag(level).is_some() {
+        return Ok(());
+    }
+    let known: Vec<&str> = crate::flags::optimize_levels()
+        .map(|(name, _)| name)
+        .collect();
+    Err(format!(
+        "E-SCHEMA: component '{component}' has optimize = {level:?}; the levels are {}",
+        known.join(", ")
+    ))
+}
+
+/// The level has one place, `optimize`: a `-O` flag beside it would leave the
+/// reader to work out which of the two counts (ADR-760).
+fn no_level_flag(component: &str, place: &str, cflags: &[String]) -> Result<(), String> {
+    match cflags.iter().find(|f| crate::flags::is_optimize_flag(f)) {
+        Some(flag) => Err(format!(
+            "E-SCHEMA: component '{component}' has {flag} in the cflags of {place}; the level is set with optimize (size, speed or fastest)"
+        )),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -847,7 +889,7 @@ upward = []
 system = []
 
 [flags.x86_64-graphyx]
-cflags = ["-O2"]
+cflags = ["-fno-common"]
 ldflags = []
 
 [vendored]
@@ -954,7 +996,10 @@ patches = "Foundation/libdispatch/patches"
         assert_eq!(m.current_version, "1.0.0");
         assert_eq!(m.exports.libs, vec!["libdispatch.dylib"]);
         assert_eq!(m.deps.internal, vec!["libsystem_kernel"]);
-        assert_eq!(m.flags["x86_64-graphyx"].cflags, vec!["-O2".to_string()]);
+        assert_eq!(
+            m.flags["x86_64-graphyx"].cflags,
+            vec!["-fno-common".to_string()]
+        );
         assert_eq!(m.vendored.tag, "libdispatch-1.0");
     }
 
@@ -1176,7 +1221,7 @@ sources = []
     /// new statement.
     #[test]
     fn a_flag_with_a_control_character_is_refused() {
-        for (key, flag) in [("cflags", "-O0\\nbuild evil: phony"), ("ldflags", "-x\\r")] {
+        for (key, flag) in [("cflags", "-g\\nbuild evil: phony"), ("ldflags", "-x\\r")] {
             let text = format!("{BASE}[flags.x86_64-graphyx]\n{key} = [\"{flag}\"]\n");
             let err = parse(&text).unwrap_err();
             assert!(
@@ -1184,6 +1229,64 @@ sources = []
                 "{err}"
             );
         }
+    }
+
+    /// ADR-760: the level is `optimize`, with the names of the table.
+    #[test]
+    fn optimize_names_a_level_of_the_table() {
+        let m = parse(BASE).unwrap();
+        assert_eq!(m.optimize, "");
+        for level in ["size", "speed", "fastest"] {
+            let m = parse(&format!("optimize = \"{level}\"\n{BASE}")).unwrap();
+            assert_eq!(m.optimize, level);
+        }
+        for bad in ["2", "-O2", "Speed", "fast"] {
+            let err = parse(&format!("optimize = \"{bad}\"\n{BASE}")).unwrap_err();
+            assert!(
+                err.contains("E-SCHEMA") && err.contains("the levels are size, speed, fastest"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    /// A `-O` flag beside `optimize` would be a second answer to one question.
+    #[test]
+    fn a_level_among_the_flags_is_refused() {
+        for flag in ["-Os", "-O2", "-O3", "-O0", "-Oz", "-Ofast", "-O"] {
+            for table in [
+                format!("[flags.x86_64-graphyx]\ncflags = [\"{flag}\"]\n"),
+                format!("[flags.arm64-graphyx]\ncflags = [\"-g\", \"{flag}\"]\n"),
+                format!("[[file_flags]]\nfiles = [\"a.c\"]\ncflags = [\"{flag}\"]\n"),
+                format!("[[variant]]\nname = \"v\"\nfiles = [\"a.c\"]\ncflags = [\"{flag}\"]\n"),
+            ] {
+                let err = parse(&format!("{BASE}{table}")).unwrap_err();
+                assert!(
+                    err.contains("E-SCHEMA") && err.contains("the level is set with optimize"),
+                    "{table}: {err}"
+                );
+            }
+        }
+        // forge gives the loader and host tools no level, so they keep theirs.
+        for target in ["x86_64-uefi", "host", "riscv64-testkernel"] {
+            parse(&format!("{BASE}[flags.{target}]\ncflags = [\"-O2\"]\n"))
+                .unwrap_or_else(|e| panic!("{target}: {e}"));
+        }
+    }
+
+    /// A file may have a level of its own, with or without other flags.
+    #[test]
+    fn file_flags_may_name_a_level_alone() {
+        let m = parse(&format!(
+            "{BASE}[[file_flags]]\nfiles = [\"a.c\"]\noptimize = \"fastest\"\n"
+        ))
+        .unwrap();
+        assert_eq!(m.file_flags[0].optimize, "fastest");
+        assert!(m.file_flags[0].cflags.is_empty());
+        let err = parse(&format!(
+            "{BASE}[[file_flags]]\nfiles = [\"a.c\"]\noptimize = \"3\"\n"
+        ))
+        .unwrap_err();
+        assert!(err.contains("the levels are"), "{err}");
     }
 
     #[test]

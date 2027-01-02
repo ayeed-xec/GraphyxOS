@@ -20,7 +20,7 @@ san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
 # Every allocation of the server goes through testing.c, which can fail it.
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
 library=("$here/machine.c" "$here/ops.c" "$here/testing.c" "$src/shared/ws_wire.c")
-for part in server screen scene cover router pacer region composite shadow; do
+for part in server screen scene book cover router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
 done
 

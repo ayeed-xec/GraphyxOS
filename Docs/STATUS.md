@@ -1312,9 +1312,15 @@ Image4 accepts besides the production key; `forge codesign` hashes 4 KiB pages f
 x86_64 and prints the cdhash (`--cdhash`); the loader publishes the cache on x86_64 and
 Image4's MAC policy (`mpo_vnode_check_signature`) makes a cdhash in a static cache a
 platform binary; its exec check (`mpo_cred_label_update_execve`) refuses an executable
-that is unsigned or whose cdhash is in no trust cache. Left for later waves: fault-time
-page validation and checks of dylibs and mapped code, AMFI entitlements of userland, IMG4/IM4P parsing, signing userland beyond T0, and
-the production-key signing step (the seed is the owner's and is not in CI).
+that is unsigned or whose cdhash is in no trust cache. ADR-790 to ADR-799
+(`Docs/design/CODESIGN-ENFORCEMENT.md`): every accepted signature runs with
+`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD`, so xnu checks each page at its fault; a trust
+cache entry says whether its code is part of the system; the policy validates libraries
+and mapped code (`mpo_file_check_mmap`, `F_CHECK_LV`), answers entitlements only for a
+valid process, decides what dyld allows (`Libraries/libamfi` asks it) and who may debug
+whom (`Tests/boot/smoke-codesign.sh`). Left for later waves: IMG4/IM4P parsing, trust
+caches loaded after boot, team identifiers and certificate chains, and the
+production-key signing step (the seed is the owner's and is not in CI).
 
 **S13–S18 runtime and services** — GAP-50: `Kernel/IOKitUser/stubs/` held stub
 functions, which the design forbids; `Kernel/IOKitUser/` was removed with WP0.0 and
@@ -1353,9 +1359,10 @@ IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.
 the server draws from surfaces too.
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
-QuartzCore (Core Animation) is designed and
-not written: `Docs/spec/QuartzCore.md` has the census, the behavior, the design and its phases
-(ADR-960 to ADR-967), and probes R350 to R357 wait for a Mac.
+QuartzCore (Core Animation) has its model: layers, transactions and animation values in C, proved
+by five host suites and compared with a Mac (R350 to R357), and the classes over it, which run in
+GRAPHYX (`quartzcore` in `Tests/boot/smoke-userland.sh`). It draws nothing: the commit, the render
+tree and pixels are its next phases (`Docs/spec/QuartzCore.md`, ADR-960 to ADR-967).
 CoreGraphics is designed and not
 written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
 phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
@@ -2331,8 +2338,8 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Libraries/libcxx | foundation | llvmorg-21.1.6 | 1933 | headers staged as `libcxx-headers`; `/usr/lib/libc++.1.dylib` with LLVM's ABI list of exports for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | `/usr/lib/libc++abi.dylib` for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/objc4 | foundation | objc4-951.7 | 417 | no | 0 (re-pinned, wave 1) |
-| Frameworks/Security | frameworks | Security-61901.120.67 | 15435 | no | 1 |
-| Libraries/libDER | foundation | Security-58286.41.2, one directory | 17 | `libDER.a` for both targets with five patches (ADR-521, ADR-690), headers from xnu; `forge test libDER` | 1 |
+| Frameworks/Security | frameworks | Security-61901.120.67 | 15435 | in part: certificates, six policies and random bytes for both targets, with thirteen patches; headers from `Security-headers`; run on a booted system against macOS (`Docs/spec/Security.md`, S2) | 1 |
+| Libraries/libDER | foundation | Security-58286.41.2, one directory | 17 | `libDER.a` for both targets with seven patches (ADR-521, ADR-690), headers from xnu; `forge test libDER` | 1 |
 | Services/configd | server | configd-1405.120.5 | 412 | no | 1 |
 | Services/Libnotify | server | Libnotify-348.120.4 | 102 | no | 1 |
 | Services/mDNSResponder | server | mDNSResponder-2881.120.11 | 550 | no | 1 |

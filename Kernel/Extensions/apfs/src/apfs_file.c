@@ -1537,6 +1537,10 @@ int apfs_vnop_ioctl(struct vnop_ioctl_args *ap)
         return sync_fully(node);
     case F_BARRIERFSYNC:
         return sync_fully(node);
+    case APFSIOC_NEXT_LINK:
+        if (!vfs_context_issuser(ap->a_context))
+            return EACCES;
+        return apfs_next_link(node->mounted, (uint64_t *)(void *)ap->a_data);
     case SPOTLIGHT_IOC_GET_MOUNT_TIME:
         *(uint32_t *)(void *)ap->a_data = node->mounted->mount_time;
         return 0;

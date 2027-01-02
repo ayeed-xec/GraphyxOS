@@ -24,9 +24,11 @@ From Apple's public documentation index, counted by `forge parity` in
 | enumerations, with 3683 cases | 740 |
 | structures | 429 |
 
-The names of the exported classes, their superclasses and their images are asked of a Mac
-by the probe `appkit/classes` (R370); the exported functions and constants by name need a
-reader of the framework's text-based stub in the SDK, which is part of R377. Not measured
+AppKit's image on macOS 26.3 defines 2571 Objective-C classes, 902 with a leading underscore;
+204 of the others are direct subclasses of `NSView` and 660 of `NSObject` (probe `appkit/classes`,
+R370, `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`). Most are not documented.
+The probe `appkit/classes` gives their names, superclasses and images; the exported functions and constants by name need a
+reader of the framework's text-based stub in the SDK, for which no probe is written. Not measured
 yet.
 
 ## What programs import

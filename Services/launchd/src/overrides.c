@@ -46,6 +46,7 @@ struct overrides {
     bool system;
     uid_t owner;
     bool loaded;    /* what the file has is in the set, or it has nothing of use */
+    bool previous;  /* the file is no set and its previous copy is asked for; problem is why */
     bool set_aside; /* the old file has something this set has not */
     bool wanted;    /* a write is to be made */
     bool writing;
@@ -322,7 +323,17 @@ static void not_read(struct overrides *set, struct log *log, const char *name, i
     waiters_answer(waiters_take(&set->next_write), error);
 }
 
-/* It is there and no set. The next write takes its place and keeps it under another name. */
+/* It is there and no set. Whether anything counts is known when its previous copy was read. */
+static void ask_previous(struct overrides *set, const char *why)
+{
+    set->previous = true;
+    set->problem = why;
+}
+
+/*
+ * Neither the file nor its previous copy is a set. The next write takes the file's place
+ * and keeps it under another name.
+ */
 static void not_usable(struct overrides *set, struct log *log, const char *name, const char *why)
 {
     log_message_for(log, log_uid(set), LOG_ERROR,
@@ -346,6 +357,7 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         return;
     }
     overrides_file_name(set, name);
+    set->previous = false;
     set->problem = NULL;
     set->problem_error = 0;
     switch (error) {
@@ -355,11 +367,11 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         set->loaded = true;
         return;
     case EPERM:
-        not_usable(set, log, name,
-                   "it is no regular file, or others than root can write it or its directory");
+        ask_previous(set,
+                     "it is no regular file, or others than root can write it or its directory");
         return;
     case EFBIG:
-        not_usable(set, log, name, "it is too large");
+        ask_previous(set, "it is too large");
         return;
     default:
         not_read(set, log, name, error);
@@ -371,7 +383,7 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         return;
     }
     if (file == NULL || file->type != PLIST_DICT) {
-        not_usable(set, log, name, file != NULL ? "it is no dictionary" : why);
+        ask_previous(set, file != NULL ? "it is no dictionary" : why);
         plist_free(&set->mem, file);
         return;
     }
@@ -382,6 +394,62 @@ void overrides_loaded(struct overrides *set, struct log *log, const unsigned cha
         return;
     }
     set->loaded = true;
+}
+
+bool overrides_want_previous(const struct overrides *set)
+{
+    return set->previous;
+}
+
+void overrides_previous_loaded(struct overrides *set, struct log *log, const unsigned char *bytes,
+                               size_t length, int error)
+{
+    const char *unusable = set->problem; /* why the file is no set */
+    const char *why = NULL;
+    struct plist *file = NULL;
+    char name[64];
+    char copy[80];
+
+    if (set->loaded || !set->previous) {
+        return;
+    }
+    /* Whatever the answer is, it is not asked for again before the file was read again. */
+    set->previous = false;
+    overrides_file_name(set, name);
+    snprintf(copy, sizeof(copy), "%s.previous", name);
+    if (error == 0) {
+        file = plist_parse(&set->mem, bytes, length, &why);
+        if (file == NULL && why == plist_no_memory) {
+            error = ENOMEM;
+        }
+        else if (file == NULL || file->type != PLIST_DICT) {
+            error = EPERM; /* it is there and no set */
+        }
+        else if (!take_file(set, log, copy, file)) {
+            error = ENOMEM;
+        }
+        plist_free(&set->mem, file);
+    }
+    switch (error) {
+    case 0:
+        break;
+    case ENOENT:
+    case EPERM:
+    case EFBIG:
+        not_usable(set, log, name, unusable);
+        return;
+    default:
+        /* The copy may be a good one, so the file is not given up for damaged. */
+        not_read(set, log, copy, error);
+        return;
+    }
+    log_message_for(log, log_uid(set), LOG_ERROR,
+                    "%s: cannot be used: %s; %s is used, the last change may be missing, and the "
+                    "next change keeps the file as %s.damaged",
+                    name, unusable, copy, name);
+    set->loaded = true;
+    set->set_aside = true;
+    set->problem = "it cannot be used, and the copy from before its last change is used";
 }
 
 const char *overrides_problem(const struct overrides *set, int *error)

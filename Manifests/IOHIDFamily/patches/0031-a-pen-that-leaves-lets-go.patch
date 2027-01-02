@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a pen that went out of range with its tip down had its buttons cleared, and no event said so:
+#      a pointer event was sent only for a pen in range. What listens held the button for down until
+#      the pen came back. It goes up now where the pen was last, and only for the pen that had it
+#      down, since a device may report several, each with a range of its own.
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -1915,7 +1915,7 @@
+ void IOHIDEventService::dispatchDigitizerEventWithOrientation(
+                                 AbsoluteTime                    timeStamp,
+                                 UInt32                          transducerID,
+-                                DigitizerTransducerType         type __unused,
++                                DigitizerTransducerType         type,
+                                 bool                            inRange,
+                                 UInt32                          buttonState,
+                                 IOFixed                         x,
+@@ -1972,6 +1972,18 @@
+         dispatchTabletPointerEvent(timeStamp, transducerID, scaledX, scaledY, scaledZ, &bounds, buttonState, scaledTP, 0, EV_MAXPRESSURE, scaledBP, 0, EV_MAXPRESSURE, scaledTiltX, scaledTiltY, twist>>10 /*10:6 fixed*/);
+ 
+         dispatchAbsolutePointerEvent(timeStamp, scaledX, scaledY, &bounds, buttonState, inRange, scaledTP, 0, EV_MAXPRESSURE);
++
++        _digitizer.pressed      = buttonState;
++        _digitizer.pressedID    = transducerID;
++        _digitizer.pressedType  = type;
++        _digitizer.pressedX     = scaledX;
++        _digitizer.pressedY     = scaledY;
++    } else if ( _digitizer.pressed && transducerID == _digitizer.pressedID && type == _digitizer.pressedType ) {
++        // It left with a button down, which goes up where it was last.
++        Bounds  bounds = {0, kMaxSystemAbsoluteRangeSigned, 0, kMaxSystemAbsoluteRangeSigned};
++
++        _digitizer.pressed = 0;
++        dispatchAbsolutePointerEvent(timeStamp, _digitizer.pressedX, _digitizer.pressedY, &bounds, 0, inRange, 0, 0, EV_MAXPRESSURE);
+     }
+ 
+     if ( !inRange && inRange != _digitizer.range ) {
+--- a/IOHIDFamily/IOHIDEventService.h
++++ b/IOHIDFamily/IOHIDEventService.h
+@@ -151,6 +151,12 @@
+             SInt32                  x;
+             SInt32                  y;
+             SInt32                  z;
++            // The transducer whose buttons are down, and where it was last.
++            UInt32                  pressed;
++            UInt32                  pressedID;
++            UInt32                  pressedType;
++            SInt32                  pressedX;
++            SInt32                  pressedY;
+         } digitizer;
+ 
+         struct {

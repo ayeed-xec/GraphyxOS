@@ -8,50 +8,93 @@
 # cycles/byte and the ratio to OpenSSL. RSA, EC and DH are timed by the
 # operation.
 #
+# The library is compiled as it is shipped (ADR-762): with the code-generation
+# flags of shipped-flags.txt, which is what `forge flags` prints for the two
+# components built from these sources, and with nothing else that changes the
+# code. Tests/toolchain/shipped-flags fails when the file and forge differ, or
+# when a unit here gets another flag. BENCH_LANE chooses the component:
+#
+#   user    (default) libcorecrypto, the library of every program. The vector
+#           code is on; this lane is compared with OpenSSL and held to floors.txt.
+#   kernel  libcc_kext, the archive inside the kernel, whose flags keep the
+#           compiler off the vector registers, with the vector code off as it is
+#           in the kernel (ADR-680). clang only: gcc lacks one of the flags.
+#
+# shipped-flags.sh reads the file and compiles the units, for this suite and for
+# Tests/host/libcc_kext_ct.
+#
+# What still differs from the shipped library: the compiler is the host's, the
+# objects are the host's format, and the macros that choose the platform's side
+# of a file (KERNEL, CC_USERSPACE) are not set, since that side needs its system.
+#
 # The binary stays at $BUILD_DIR/bench. To judge a speed, start it several times
 # with LIBCC_KEXT_BENCH_JSON naming a new file each time: one process is not a
 # measurement (see bench.c), and Tools/ci/bench-compare.sh and bench-floor.sh
 # read a directory of such files.
 #
+#   run.sh                    build and run
+#   run.sh --print-commands   one line a unit, its path and compile flags, and
+#                             nothing built; BENCH_ARCH chooses the architecture
+#                             (for Tests/toolchain/shipped-flags)
+#
 # For the comparison of two commits:
 #   BENCH_TREE         the tree whose library and bench are built (default: this
-#                      one), so that both sides get the same flags.
+#                      one), with the flags of its own record: what shipped
+#                      then. A tree from before the record gets this tree's,
+#                      and a line says so.
 #   BENCH_LINK_ORDERS  N: link the same objects in N more orders, as
 #                      $BUILD_DIR/orders/1 to N. The order is a function of the
 #                      number alone.
 set -euo pipefail
 
-root=${BENCH_TREE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
-dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libcc_kext_bench.XXXXXX")}
-mkdir -p "$dir"
-
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=${BENCH_TREE:-$(cd "$here/../../.." && pwd)}
 library="$root/Kernel/libcc_kext"
-units=()
-while IFS= read -r line; do units+=("$line"); done < <(find "$root/Kernel/libcc_kext/src" -name '*.c' | sort)
+# shellcheck source=Tests/host/libcc_kext_bench/shipped-flags.sh
+. "$here/shipped-flags.sh"
 
-cc=(clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion
-	-I"$library/include" -I"$library/src/cpu" -O2)
-# On x86_64 every function starts on a cache line. Where the linker puts a
-# function is not what a commit decides, and the bench must not answer to it:
-# with the compiler's 16 bytes the same objects, linked in another order, ran up
-# to 7% apart in single rows, which Tools/ci/bench-compare.sh takes for a
-# slowdown (Docs/design/LIBCC_KEXT-PROGRESS.md, "Placement").
+lane=${BENCH_LANE:-user}
+status=0
+shipped_load "$lane" || status=$?
+if [ "$status" -ne 0 ]; then
+	[ "$status" -ne 77 ] || echo "libcc_kext_bench: nothing to measure on this machine"
+	exit "$status"
+fi
+
+# What every unit is compiled with besides its shipped flags: the language, the
+# warnings and where the headers are.
+common=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion
+	-I"$library/include" -I"$library/src/cpu")
+
+if [ "${1:-}" = --print-commands ]; then
+	shipped_commands "${common[@]}"
+	exit 0
+fi
+
+if ! shipped_lane_builds; then
+	# The shipped flags or nothing: other flags in their place would time
+	# another library (shipped-flags.sh).
+	echo "libcc_kext_bench: SKIP: $(shipped_compiler) refuses the shipped flags of the $lane lane ($shipped_refusal)"
+	exit 77
+fi
+
+dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/libcc_kext_bench.XXXXXX")}
+shipped_compile "$dir/objects" "${common[@]}"
+
+# The harness is not the library: it is built as any program is. In the kernel
+# lane it turns the vector code off before the first call.
+harness=(clang "${common[@]}" -O2)
+[ "$lane" = user ] || harness+=(-DBENCH_NO_ACCEL=1)
+# On x86_64 the library's functions start on a cache line because the shipped
+# flags say so (Docs/design/LIBCC_KEXT-PROGRESS.md, "Placement"); the harness's
+# own functions get the same, so no row answers to where the linker put one.
 case $(uname -m) in
-x86_64 | amd64) cc+=(-falign-functions=64) ;;
+x86_64 | amd64) harness+=(-falign-functions=64) ;;
 esac
-mkdir -p "$dir/objects"
-# shellcheck disable=SC2016 # the inner shell expands these
-printf '%s\0' "${units[@]}" |
-	xargs -0 -P "$(getconf _NPROCESSORS_ONLN)" -I{} sh -c '
-		unit=$1 out=$2
-		shift 2
-		exec "$@" -c -o "$out/$(echo "${unit##*/src/}" | tr / _).o" "$unit"' \
-		sh {} "$dir/objects" "${cc[@]}"
-
 objects=("$dir"/objects/*.o)
 program=$dir/bench
 build() {
-	"${cc[@]}" -o "$program" \
+	"${harness[@]}" -o "$program" \
 		"${objects[@]}" "$root"/Tests/host/libcc_kext_bench/{bench,publickey}.c "$@"
 }
 

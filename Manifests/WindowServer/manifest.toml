@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The window server: SkyLight's server half with the machine's displays (ADR-656, ADR-657) and the
-# epoch file (ADR-590). The parts of SkyLight are built in until it is a library of this system.
+# epoch file (ADR-590). The server half is built in here alone; SkyLight.framework has the client
+# half (ADR-662).
 name    = "WindowServer"
 layer   = "server"
 license = "BSD-2-Clause"

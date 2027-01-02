@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# NSUndoManager against Apple's Foundation on this Mac, under other class names.
+name    = "foundation_undo"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 120
+expect  = "foundation_undo: 124 cases, 0 failed"

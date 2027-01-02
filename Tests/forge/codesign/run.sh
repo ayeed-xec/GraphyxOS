@@ -146,6 +146,43 @@ expect_fail "a truncated plist is refused" "$FORGE" codesign --entitlements "$di
 expect_fail "a plist over 16 KiB is refused" "$FORGE" codesign --entitlements "$dir/big.plist" "$dir/bad"
 expect_contains "the oversized refusal names the plist" "entitlements"
 
+# The flags a program asks the kernel's policy for (ADR-798): the runtime flag
+# in a v=0x20500 code directory, as xnu reads it (CS_SUPPORTSRUNTIME), and
+# library validation. cd_field prints bytes of the code directory as hex.
+cd_field() {
+	local at
+	at=$(LC_ALL=C grep -obUaP '\xfa\xde\x0c\x02' "$1" | head -n 1 | cut -d: -f1)
+	od -An -tx1 -j"$((at + $2))" -N"$3" "$1" | tr -d ' \n'
+}
+expect_ok "fixture for the runtime flag" "$mkmacho" "$dir/runtime" 0x3000
+expect_ok "fixture for the same program without it" "$mkmacho" "$dir/noruntime" 0x3000
+expect_ok "sign with the runtime flag" "$FORGE" codesign --identifier org.graphyx.flags --runtime "$dir/runtime"
+expect_ok "sign the same program without it" "$FORGE" codesign --identifier org.graphyx.flags "$dir/noruntime"
+expect_ok "verify the runtime signature" "$FORGE" codesign --verify "$dir/runtime"
+expect_contains "verify reports the runtime flag" ", runtime"
+if [ "$(cd_field "$dir/runtime" 8 8)" = "0002050000010002" ]; then ok; else bad "runtime: version and flags are $(cd_field "$dir/runtime" 8 8), not v=0x20500 with CS_RUNTIME|CS_ADHOC"; fi
+if [ "$(cd_field "$dir/runtime" 20 4)" = "00000060" ]; then ok; else bad "runtime: the identifier is not after a 96-byte header"; fi
+if [ "$(cd_field "$dir/runtime" 88 4)" = "000a0e00" ]; then ok; else bad "runtime: the runtime version field is $(cd_field "$dir/runtime" 88 4)"; fi
+if [ "$(cd_field "$dir/noruntime" 8 8)" = "0002010000000002" ]; then ok; else bad "plain: version and flags are $(cd_field "$dir/noruntime" 8 8), not v=0x20100 with CS_ADHOC"; fi
+expect_ok "cdhash with the runtime flag" "$FORGE" codesign --cdhash "$dir/runtime"
+runtime_cdhash=$out
+expect_ok "cdhash without it" "$FORGE" codesign --cdhash "$dir/noruntime"
+if [ "$runtime_cdhash" != "$out" ]; then ok; else bad "the runtime flag does not change the cdhash"; fi
+expect_ok "tamper with a runtime program" "$mkmacho" tamper "$dir/runtime" 0x2010
+expect_fail "verify refuses a tampered page of a runtime program" "$FORGE" codesign --verify "$dir/runtime"
+expect_ok "fixture for library validation" "$mkmacho" "$dir/lv" 0x1000
+expect_ok "sign with library validation" "$FORGE" codesign --library-validation "$dir/lv"
+expect_ok "verify library validation" "$FORGE" codesign --verify "$dir/lv"
+expect_contains "verify reports library validation" ", library validation"
+if [ "$(cd_field "$dir/lv" 8 8)" = "0002010000002002" ]; then ok; else bad "library validation: version and flags are $(cd_field "$dir/lv" 8 8)"; fi
+expect_ok "fixture for both flags and entitlements" "$mkmacho" "$dir/both" 0x1000
+expect_ok "sign with both flags and entitlements" "$FORGE" codesign --runtime --library-validation --entitlements "$dir/ent.plist" "$dir/both"
+expect_ok "verify both" "$FORGE" codesign --verify "$dir/both"
+expect_contains "verify reports all three" ", with entitlements, runtime, library validation"
+if [ "$(cd_field "$dir/both" 8 8)" = "0002050000012002" ]; then ok; else bad "both: version and flags are $(cd_field "$dir/both" 8 8)"; fi
+expect_fail "--verify with --runtime is refused" "$FORGE" codesign --verify --runtime "$dir/lv"
+expect_fail "--cdhash with --library-validation is refused" "$FORGE" codesign --cdhash --library-validation "$dir/lv"
+
 echo "codesign: $passed passed, $failed failed"
 echo "codesign: work left in $dir"
 [ "$failed" -eq 0 ]

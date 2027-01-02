@@ -1792,3 +1792,26 @@ for 8, a record of the pool queue for 8. That gives every row here and in B.7.
   the one that was set.
 - Not tried: removing `com.apple.decmpfs` from a compressed file with `XATTR_SHOWCOMPRESSION`. Our
   kernel refuses it (EPERM), because the size of the file is in that attribute.
+
+### Q.6 The names of a file with several, and a container that is cut
+
+`Tools/apfs/probe-tools.sh` and `Tests/probes/syscall/links` (R28) in CI on **macOS 15.8.3**, run
+once each. *high* for what is listed, *medium* for the rules.
+
+- **Each name has a number.** `getattrlist` by path gives as `ATTR_CMNEXT_LINKID`, and as the object
+  number too, the inode's own number while a file has one name. With three names each has another
+  one, in the order in which they were made: the sibling ids of section 9. `ATTR_CMN_FILEID` is the
+  inode's in every case, and name and parent are those of the name that was asked for. When one
+  name is left its number is the inode's again, though the sibling records stay (K.1).
+- **`fsgetpath` of a link's number** gives the path of that link, and ENOENT once the name is gone.
+  Of the inode's number it gives the name by which the file was reached last, and after that
+  one is gone another: of two that were left, the one with the lower number.
+- **`fsctl` with `APFSIOC_NEXT_LINK`** (`_IOWR('J', 10, uint64_t)`, in xnu's `vfs_fsevents.c`) gives an
+  ordinary user EACCES, whatever the number. For root it goes from the inode's number to the link
+  with the lowest, from each link to the next higher, and from the last to 0. A file with one name
+  and a folder give 0 at once, also when that name has a sibling record from the time when there were
+  more. The number of a link that is gone, and 0, give ENOENT.
+- **A container of 64 MiB on a device of 32:** the mount fails with EILSEQ (92), read-only and for
+  writing, and the kernel's log has the same number. With the whole device there the same mount of the
+  same container gets further, to ENOENT: the device of the container is not that of a volume.
+  `fsck_apfs -n` exits 8 after `warning: nx_block_count is 16384, while device block count is 8192`.

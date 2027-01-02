@@ -13,8 +13,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// ---- in a program ----
-
 // Memory that can be a surface: the `memory` of ws_client_add_surface. It has holders; the
 // one who makes it is the first. ws_client_add_surface takes over a hold when it returns WS_OK,
 // and the transport lets go of it when the client half forgets the memory.
@@ -30,22 +28,5 @@ void *ws_port_memory_address(const struct ws_port_memory *memory);     // NULL f
 mach_port_t ws_port_memory_right(const struct ws_port_memory *memory); // stays its own
 void ws_port_memory_retain(struct ws_port_memory *memory);
 void ws_port_memory_release(struct ws_port_memory *memory); // NULL is allowed
-
-// ---- in the server ----
-
-struct ws_port_mapping {
-    mach_vm_address_t address;
-    mach_vm_size_t size;      // whole pages
-    mach_vm_address_t pixels; // the first one
-    uint32_t iosurface;       // its number, 0 for a memory entry
-};
-
-// Whole pages for `size`, or 0 when that is not a number.
-mach_vm_size_t ws_port_mapping_size(uint64_t size);
-// Maps the first `size` bytes of what `right` names, for reading only. false when it is not
-// memory, has not so many bytes, or is of a kind whose reading can fail later: a file's or
-// purgeable. The right stays the caller's.
-bool ws_port_map(mach_port_t right, uint64_t size, struct ws_port_mapping *out);
-void ws_port_unmap(const struct ws_port_mapping *mapping);
 
 #endif
