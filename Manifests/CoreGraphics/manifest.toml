@@ -17,7 +17,6 @@ include_dirs          = ["include", "src"]
 current_version       = "1965.6.3"
 compatibility_version = "64.0.0"
 install_name          = "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
-stub                  = "CoreGraphics.tbd"
 private_headers       = true
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
