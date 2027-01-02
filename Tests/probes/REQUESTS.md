@@ -1121,7 +1121,7 @@ windows they open themselves, take no picture and ask for no permission.
   `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
   superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
   process that uses AppKit). Names from the runtime's public functions only.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1135,7 +1135,7 @@ windows they open themselves, take no picture and ask for no permission.
   widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
   `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R372 appkit/colors: the system colours as numbers, for each appearance
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
@@ -1146,7 +1146,7 @@ windows they open themselves, take no picture and ask for no permission.
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R373 appkit/frames: window frames, title bar buttons, levels and screens
 - Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
@@ -1157,7 +1157,7 @@ windows they open themselves, take no picture and ask for no permission.
   can be key or main, level), `button` (the standard buttons' rectangles in the window),
   `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
   safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R374 appkit/menus: the geometry of menus, from the sizes they ask for
 - Needed by: S25 AppKit, phase A5 (`Docs/spec/AppKit.md`, "Menus"; ADR-998, ADR-1001).
@@ -1170,6 +1170,38 @@ windows they open themselves, take no picture and ask for no permission.
   column, three indentation levels, images of 16 and 32 points and a minimum width add),
   `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
   button's menu for each control size). No menu is opened.
+- State: open
+
+### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/render`
+- Asks: for aqua, dark aqua and their high-contrast forms, and for 21 controls and states (push
+  button plain, highlighted, disabled, default and with an accent bezel; other button styles;
+  checkbox, radio, text field, pop-up, segmented, slider, switch, progress bar, stepper, box):
+  `drawn` (the drawing path used, the scale, the share of pixels that are not transparent),
+  `hash` (SHA-256 of the pixels), `edge` (the drawn box against the frame), `corner` (the radius
+  fitted to the top left corner, with its error), `colour` (sRGB at seven fixed places);
+  `accent` (the accent colour and two controls in a process started with each accent number in
+  its own argument domain). The control is drawn into a bitmap in memory, with empty titles, in
+  a window that is never ordered in: no picture, no pixel and no file leaves the process, no
+  screen is captured and no setting is changed.
+- State: open
+
+### R376 appkit/fontbridge: the class of a CTFont before and after AppKit is loaded, and of NSFont's objects
+- Needed by: S25 AppKit phase A2 and CoreText (`Docs/spec/AppKit.md`, "Drawing"; ADR-1005; the
+  bridge between `NSFont` and `CTFont`).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/appkit/fontbridge`
+- Asks: `image` (whether AppKit, UIFoundation and CoreText are loaded, before and after the probe
+  loads AppKit), `type-id`, `class` (the class chain with images, the type ID, and whether it is
+  an `NSFont` or `NSFontDescriptor`, of a `CTFont`, a `CTFontDescriptor` and a UI font made
+  before the load, of the same objects after it, of ones made after it, and of `NSFont`'s own
+  system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
+  `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
+  and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
+  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  of its own with that process's exit status and signal).
 - State: open
 
 ### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports

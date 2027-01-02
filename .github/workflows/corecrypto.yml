@@ -83,6 +83,9 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/tools/**"
+      - "Tests/host/appkit_*/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   pull_request:
@@ -146,6 +149,9 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/tools/**"
+      - "Tests/host/appkit_*/**"
       - "Tests/probes/keymgr/**"
       - ".github/workflows/corecrypto.yml"
   workflow_dispatch:

@@ -11515,8 +11515,9 @@ the work on it until the coordinating session answers.
 *Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
 misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
 
-*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
-sense is asked and not decided; until then neither is taken.
+The owner decided on 2027-01-01 that the system font's advance widths match the Mac's, measured with
+public calls; that is CoreText's work (ADR-936), and AppKit takes widths from CoreText alone. Key
+layouts come from Unicode CLDR (ADR-996).
 
 ### ADR-993 — One seam between AppKit and the window server
 
@@ -11558,17 +11559,17 @@ and then keep for old programs only.
 
 **Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
 core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
-from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
-Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
-ASCII's control codes).
+from a layout table. The tables are generated when AppKit is built from Unicode CLDR's keyboard
+data for macOS, a release pinned in `VENDORS` under the Unicode licence. No layout is taken from a
+probe of Apple's; a probe may only compare ours with the Mac's and count the keys that differ.
 
-*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
-text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+*Open.* A layout that CLDR lacks waits. Dead keys are in CLDR's data and are used from the text
+input phase. The file format of Apple's layouts is documented in public headers; whether ours
 uses it is decided when `UCKeyTranslate` is first needed by a program.
 
 ### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
 
-**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+**Accepted (2027-01-01, by the owner).** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
 editor and every older program use them, and `NSTextView` must answer a program that asks for its
 `layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
 same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
@@ -11579,12 +11580,15 @@ round by that count.
 
 ### ADR-998 — Menus belong to the program, the bar to the menu bar program
 
-**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+**Accepted (2027-01-01, by the owner).** `NSMenu` and its items live in the program, and every opened menu is a window of that
 program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
 The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
 top-level items over a Mach service carried by libxpc; the bar tells the program which title was
 pressed and where, and the program opens the menu there. A program that hangs leaves its titles
 standing and cannot stop the bar.
+What a program sends is not trusted: the bar bounds the number of titles, the length of each and
+the rate of messages, never waits for a program, and drops the connection of one that breaks the
+protocol, so no program can block the bar or another program's menus.
 
 *Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
 a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
@@ -12345,3 +12349,22 @@ console; the scripts that start QEMU write nothing of the environment of the job
 
 *Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
 long logs.
+
+### ADR-1005 — Classes with an AppKit header are built in the image macOS has them in
+
+**Accepted.** On macOS 26.3 the font and text classes (`NSFont`, `NSFontDescriptor`, `NSLayoutManager`,
+`NSTextStorage`, `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextAttachment`,
+`NSShadow` and others) are in `UIFoundation`, the constraint classes in `CoreAutoLayout`, and the
+diffable snapshot in `CollectionViewCore`
+(`Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, `appkit/classes:owner`). As ADR-312
+decided for Foundation, the header stays in AppKit and the class is built once, in a private
+framework of that name under `PrivateFrameworks/`, which AppKit links and re-exports. A program
+that archives or looks up a class by name, or checks a class's image, so finds what it finds on
+macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
+
+*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
+re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+
+*Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
+runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
+

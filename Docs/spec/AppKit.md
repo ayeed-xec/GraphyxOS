@@ -22,10 +22,10 @@ measure on a Mac (ADR-990). Where nothing was measured, this text says "not meas
 | D3 | Apple's Human Interface Guidelines, developer.apple.com/design/human-interface-guidelines (words and published numbers only, never its pictures) |
 | D4 | Apple's documentation index, counted in `Docs/spec/parity/appkit.md` |
 | O1 | `Docs/spec/windowserver.md`, claims measured by `Tests/probes/windowserver/*` on macOS 26.3 |
-| O2 | probe `Tests/probes/appkit/classes` (R370), not run yet |
-| O3 | probe `Tests/probes/appkit/metrics` (R371), not run yet |
-| O4 | probe `Tests/probes/appkit/colors` (R372), not run yet |
-| O5 | probe `Tests/probes/appkit/frames` (R373), not run yet |
+| O2 | probe `Tests/probes/appkit/classes` (R370), macOS 26.3 (25D125), Mac15,6, arm64 and x86_64 under translation, `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` |
+| O3 | probe `Tests/probes/appkit/metrics` (R371), same run |
+| O4 | probe `Tests/probes/appkit/colors` (R372), same run |
+| O5 | probe `Tests/probes/appkit/frames` (R373), same run |
 | C1 | `Docs/spec/census/appkit-demand.md`, what real programs import |
 
 Not a source, ever: Apple's compiled code taken apart, private headers extracted from it, the
@@ -35,18 +35,118 @@ superclasses and images, never method bodies.
 
 ## What Apple ships
 
-1. AppKit is one framework with the install name
-   `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (D1; the version letter is
-   `pending-probe` `appkit/classes:image`).
-2. Apple's index lists 694 classes and 347 protocols for AppKit (D4). Which image each class
-   is in is `pending-probe` `appkit/classes:class`. Some classes with an AppKit header are
-   expected in other images, as Foundation showed for CoreFoundation (ADR-312): the class is
-   then built in that image and AppKit re-exports it. Not measured yet.
-3. A program reaches AppKit by `NSApplicationMain`, by `+[NSApplication sharedApplication]`,
+1. AppKit's classes are loaded from
+   `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (O2, `image`).
+2. Apple's index lists 694 classes and 347 protocols for AppKit (D4). AppKit's image defines
+   2571 classes, 902 of them with a leading underscore (O2, `class-count`); most of the rest
+   are not documented either, and a name in a results file is no interface (ADR-991).
+3. Not every class with an AppKit header is in AppKit's image (O2, `owner`; ADR-1005):
+   - `UIFoundation`: `NSFont`, `NSFontDescriptor`, `NSLayoutManager`, `NSTextStorage`,
+     `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextContentStorage`,
+     `NSTextAttachment`, `NSShadow`, `NSStringDrawingContext`, `NSDataAsset`, `NSTextList`,
+     `NSTextTab`, `NSTextBlock`;
+   - `CoreAutoLayout`: `NSLayoutConstraint`, `NSLayoutAnchor`;
+   - `CollectionViewCore`: `NSDiffableDataSourceSnapshot`;
+   - AppKit itself: `NSColor`, `NSImage`, `NSCursor`, `NSPasteboard`, `NSWorkspace`,
+     `NSRunningApplication`, `NSOpenPanel`, `NSSavePanel`, `NSPrintInfo`, `NSSpellChecker`,
+     `NSAccessibilityElement`, `NSCollectionViewLayout`.
+   Only these 31 were asked; the owner of every other documented class is asked before its
+   phase. A process that uses AppKit has 327 system libraries loaded (O2, `loaded`).
+4. A program reaches AppKit by `NSApplicationMain`, by `+[NSApplication sharedApplication]`,
    or through a nib or storyboard named in its `Info.plist` (D1, D2).
-4. Since macOS 10.14 a view of a program linked on a current SDK is drawn into a layer, and
+5. Since macOS 10.14 a view of a program linked on a current SDK is drawn into a layer, and
    the window's contents are a tree of layers (D1, "layer-backed"); O1 claim 34 saw the
    implicit transaction commit in a run-loop observer of order 2,000,000.
+
+## Measured on macOS 26.3
+
+All numbers here are from `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, arm64; the x86_64 run under
+translation gave the same lines for metrics, colours and frames. The Mac ran 26.3 (25D125)
+and the target is 26.5: every number is checked again when a 26.5 run exists, and control
+metrics and colours are what a point release is most likely to change. The theme's tables
+(ADR-1001) are made from the file's lines, not from this summary.
+
+### Controls (O3)
+
+Intrinsic size (-1 is "no intrinsic size on that axis"), and first baseline from the top /
+last baseline from the bottom, for the title "Button" in the system font of the size.
+Alignment rectangle insets are 0 on all sides but where noted.
+
+| Control | mini | small | regular | large |
+|---|---|---|---|---|
+| push button | 46x16, 12/4 | 55x20, 14/6 | 65x24, 17/7 | 69x28, 19/9 |
+| checkbox, radio button | 46x12, 9.5/2.5 | 53x14, 11/3 | 63x16, 13/3 | 65x18, 14/4 |
+| label (insets left and right 2) | 29.5x11, 10/2 | 35x14, 11/3 | 40.5x16, 13/3 | 40.5x16, 13/3 |
+| text field | -1x19, 13/6 | -1x22, 15/7 | -1x24, 17/7 | -1x24, 17/7 |
+| search field | -1x16, 11/4 | -1x20, 14/6 | -1x24, 17/7 | -1x28, 19/5 |
+| pop-up button | 62x16, 11.5/4.5 | 75x20, 13.5/6 | 89x24, 16.5/7 | 97x28, 19/9 |
+| segmented, 3 segments | 134x16, 12/4 | 161x20, 14/6 | 185x24, 17/7 | 197x28, 19/9 |
+| horizontal slider | -1x16 | -1x16 | -1x16 | -1x16 |
+| stepper | 13x20 | 17x22 | 20x26 | 23x30 |
+| switch | 54x24 | 54x24 | 54x24 | 54x24 |
+| progress bar | -1x12 | -1x12 | -1x20 | -1x20 |
+
+- A regular push button's title rectangle is 41 wide in a cell 65 wide: 12 on each side
+  (`cell`). The other button styles, the fields, pickers and indicators are in the file.
+- The system font is 9, 11, 13 and 13 points for the four sizes; at 13 points ascender
+  12.5684, descender -2.74219, leading 0, cap height 9.15967. `systemFontSize` 13,
+  `smallSystemFontSize` 11, `labelFontSize` 10. Menu, menu bar, message and title bar fonts
+  are 13 points, tool tips and palette 11, control content 12. Text styles: large title 26,
+  title 22, 17 and 15, headline, body 13, callout 12, subheadline 11, footnote and captions
+  10 (`font`, `text-style`, `font-size`).
+- Scroller width: 17 for regular and large in both styles; 13 for small and mini in the
+  legacy style, 15 in the overlay style (`scroller`).
+- Not measured: how a width grows with the title (one title was used), controls in a
+  window, pressed and focused states, table and outline rows, tab views, boxes, toolbars.
+
+### Window frames and screens (O5)
+
+| Style | Title bar height | Buttons (in the window, from its bottom left, 400x300 content) |
+|---|---|---|
+| titled; with close, miniaturize, resize; unified | 32 | 14x14 at x 9, 32, 55, y 309: 9 from the top and left, 23 apart |
+| full-size content view | 0 added; layout rectangle 32 shorter | the same, inside the content |
+| utility | 24 | 10x10 at x 8, 25, 42, y 306 |
+| HUD | 19; content layout rectangle 295 high | close only, 14x14 at x 8 |
+| borderless | 0 | none |
+
+- A frame adds nothing at the left, right and bottom of the content in any style.
+- `minSize` is 0 wide and the title bar high; `minFrameWidthWithTitle:` for "Window" is
+  125.8 titled and 99.728 utility.
+- A titled window can become key and not main by default in this probe (it made panels);
+  utility and HUD panels are at level 3. A borderless window has no shadow and cannot
+  become key.
+- Cascading moves a window 29 right and 29 down.
+- Levels: normal 0, floating, submenu and torn-off menu 3, modal panel 8, main menu 24,
+  status 25, pop-up menu 101, screen saver 1000.
+- The screen was 1512x982 at scale 2, 120 frames a second at most, safe area 32 at the top.
+  Its visible frame leaves 33 at the top and 59 at the bottom (the Dock was at the bottom).
+  The status bar's thickness is 22.
+- Not measured: corner radii, shadow extents, resize zones, toolbar heights, the look of
+  key and main state. None of these has public API that gives a number; they need a probe
+  that draws a window of ours into a bitmap and prints edges.
+
+### Colours (O4)
+
+65 lines for each of aqua, dark aqua and their two high-contrast forms: 57 system colours,
+2 alternating row colours, 6 derived forms of the accent colour, as sRGB components. The Mac
+had no accent or highlight colour set by the user, so these are the default (multicolour)
+accent. `scrubberTexturedBackgroundColor` has no sRGB form (it is a pattern). Examples, aqua
+then dark aqua:
+
+| Colour | aqua (r, g, b, a) | dark aqua |
+|---|---|---|
+| `labelColor` | 0, 0, 0, 0.84706 | 1, 1, 1, 0.84706 |
+| `separatorColor` | 0, 0, 0, 0.09804 | 1, 1, 1, 0.09804 |
+| `windowBackgroundColor`, `controlBackgroundColor`, `textBackgroundColor` | 1, 1, 1, 1 | 0.11765, 0.11765, 0.11765, 1 |
+| `controlAccentColor` | 0, 0.47843, 1, 1 | 0, 0.47843, 1, 1 |
+| `selectedContentBackgroundColor` | 0, 0.39216, 0.88235, 1 | 0, 0.34902, 0.81961, 1 |
+| `systemBlueColor` | 0, 0.53333, 1, 1 | 0, 0.56863, 1, 1 |
+| `systemRedColor` | 1, 0.21961, 0.23529, 1 | 1, 0.25882, 0.27059, 1 |
+
+- The accent colour pressed is 0, 0.36078, 0.84314; deep pressed and rollover 0, 0.27059,
+  0.71765; disabled is the accent with alpha 0.35 (aqua, `derived`).
+- Not measured: the other accent colours (the probe changes no setting), vibrant
+  appearances, colours in their own colour spaces before conversion to sRGB.
 
 ## Architecture
 
@@ -94,10 +194,15 @@ Rules that hold for every part:
 - The loop sits on `CFRunLoop`, which exists. `NSRunLoop` is Foundation's step 2 and is used
   where the public API names it (`nextEventMatchingMask:untilDate:inMode:dequeue:`); until
   then AppKit's own code uses `CFRunLoop` directly, as the modes are the same strings.
-- The connection's receive port is a run-loop source. When the port has a message, the source
-  hands it to SkyLight's client, which sorts it; AppKit then drains the client's notices into
-  its event queue. See "Needs from others" for the one function this needs from the
-  transport.
+- The connection's receive port is a version 1 run-loop source (`CFRunLoopSourceContext1`,
+  used directly, not through `CFMachPort`): `getPort` gives `ws_port_client_port`, and
+  `perform` gives the received message to `ws_port_client_take` and returns no reply. AppKit
+  then drains the client's notices into its event queue. `take` consumes the message's
+  rights and the buffer stays the run loop's. When `take` has no room, AppKit drains the
+  notices and calls `ws_port_client_turn` until it says false.
+- A run-loop timer stands at `ws_port_client_wake_time`, is set again after every `take` and
+  `turn`, and calls `turn`: it is what connects a program again after the server died.
+- Source and timer are in the common modes and in the event tracking and modal panel modes.
 - **The event queue** is AppKit's, in the program: events from the server, events the program
   posts (`postEvent:atStart:`), and AppKit's own (application-defined, periodic). Matching by
   mask, peek without dequeue, and `discardEventsMatchingMask:beforeEvent:` work on it.
@@ -110,7 +215,7 @@ Rules that hold for every part:
   turn of the loop is one frame.
 - **Modal sessions, sheets and tracking loops** are inner loops on the same queue in
   `NSModalPanelRunLoopMode` and `NSEventTrackingRunLoopMode`. Their event order is
-  `pending-probe` (R375, not written yet).
+  `pending-probe` (no probe written yet).
 - **Termination**: `terminate:` asks the delegate and documents, posts
   `NSApplicationWillTerminateNotification`, and calls `exit`.
 
@@ -141,8 +246,8 @@ Rules that hold for every part:
   noticing (ADR-590, ADR-594).
 - A window has a **frame view** of ours that draws the title bar, its buttons and the
   border, and holds the content view. Style masks choose the frame view's parts. Its
-  geometry (title bar height, button places, corner radius, resize zones) is measured
-  (`pending-probe` `appkit/frames:*`) and its pictures are ours (see "The look").
+  title bar heights and button places are measured (O5); corner radius and resize zones
+  are not and its pictures are ours (see "The look").
 - **Levels** are the public constants; child windows and groups are moved by AppKit in one
   commit, because the server knows no children (WINDOWSERVER.md, "The scene").
 - **Contents.** In phase A1 a window has one plain surface in the server's format (32-bit
@@ -161,7 +266,7 @@ Rules that hold for every part:
 - `NSView` is a tree with frame, bounds, transforms, flipped coordinates, autoresizing,
   hidden state, and `needsDisplay`. Every view in a window has a layer from QuartzCore
   (ADR-995); `wantsLayer` is honoured but the default is layer-backed, as on macOS for
-  programs linked on a current SDK (claim 4).
+  programs linked on a current SDK (claim 5).
 - **The display cycle** runs once a turn, before the commit: update constraints, layout,
   then display. `drawRect:` draws into the layer's backing store through an
   `NSGraphicsContext`; `wantsUpdateLayer` and `updateLayer` avoid the backing store.
@@ -191,7 +296,7 @@ and the constant colours. Conversions are C and host-tested against the publishe
 ### The text system
 
 TextKit 1 is built first, TextKit 2 second, both over one storage and one CoreText
-typesetting core (ADR-997, proposed):
+typesetting core (ADR-997):
 
 - `NSTextStorage` (an `NSMutableAttributedString`), `NSLayoutManager`, `NSTextContainer`,
   `NSTypesetter`, `NSGlyphGenerator` are TextKit 1. String drawing, cells, the field editor
@@ -218,7 +323,7 @@ typesetting core (ADR-997, proposed):
 - The standard look of a control is not in the control: it asks the theme (below) for
   metrics and drawing by part, state, size and appearance. A control's
   `intrinsicContentSize`, `alignmentRectInsets`, baselines and cell rectangles are the
-  measured numbers (`pending-probe` `appkit/metrics:*`).
+  measured numbers (O3).
 - Order of controls: by the census's rank, not the alphabet (see "Phases").
 
 ### Menus
@@ -230,7 +335,7 @@ typesetting core (ADR-997, proposed):
   public pop-up menu level, drawn and tracked by AppKit in `NSEventTrackingRunLoopMode`. So
   custom item views, delegates that fill a menu when it opens, and validation work without
   crossing a process.
-- **The bar is drawn by the menu bar program** (ADR-998, proposed). The active program
+- **The bar is drawn by the menu bar program** (ADR-998). The active program
   publishes the titles of its main menu's top items and is told when one is pressed, with
   the place under it; the program then opens that menu as its own window. See "System
   programs" for the protocol. Who owns the bar's windows on macOS is not measured; R374 (not
@@ -245,7 +350,7 @@ typesetting core (ADR-997, proposed):
   (Foundation's step 6), make the connections, and send `awakeFromNib`.
 - Each archived class needs `initWithCoder:` with the keys Interface Builder writes. Those
   keys are learned by a probe that compiles xib files of ours with the Mac's own tool and
-  prints the archive's keys and classes (R376, not written yet). Nothing is read out of
+  prints the archive's keys and classes (a probe request not written yet). Nothing is read out of
   Apple's binaries. Current tools also write a second, compact container; its layout is
   learned the same way, from files made from our own input, and documented in this spec
   before a reader is written. Not measured yet.
@@ -374,6 +479,9 @@ Each is a program of its own and a later phase. None is part of AppKit or of the
      surface for its item; the bar gives its place and forwards presses.
   The bar shows the titles of the program the window server says is active. A program that
   hangs keeps its titles on the bar and does not stop the bar.
+  What a program sends is not trusted: the number of titles, the length of each and the
+  rate of messages are bounded, the bar never waits for a program, and a program that breaks
+  the protocol loses its connection.
 - It tells the window server the height it takes, which becomes part of every program's
   `-[NSScreen visibleFrame]`. That message does not exist in the server's protocol yet (see
   "Needs from others").
@@ -421,7 +529,7 @@ attributed strings, formatters; 9 predicates; 11 XPC, distributed notifications)
 | A4 theme and first controls | `NSAppearance`, the theme, `NSControl`, `NSCell`, `NSButton`, `NSTextField` as label, `NSImageView`, `NSBox`, `NSProgressIndicator`, `NSSlider`, `NSStepper`, `NSSegmentedControl`, `NSLevelIndicator` | A2, A3; results of R371, R372 |
 | A5 menus | `NSMenu`, `NSMenuItem`, key equivalents, validation, context and pop-up menus, `NSPopUpButton`, `NSComboBox` list, main menu and the bar's client | A4; R374; libxpc |
 | S1 menu bar program | the strip, titles, status items, clock | A5; launchd session jobs; the server's reserved-space message |
-| A6 nibs and bundles | `NSNib`, `NSBundle` additions, `NSApplicationMain`, `initWithCoder:` of all classes so far, storyboards, `NSUserInterfaceItemIdentification`, state restoration's coding | F 4, F 6; R376 |
+| A6 nibs and bundles | `NSNib`, `NSBundle` additions, `NSApplicationMain`, `initWithCoder:` of all classes so far, storyboards, `NSUserInterfaceItemIdentification`, state restoration's coding | F 4, F 6; a probe of nib archives |
 | A7 layout | Auto Layout (`NSLayoutConstraint`, anchors, guides, priorities; solver in C), `NSStackView`, `NSGridView`, `NSScrollView`, `NSClipView`, `NSScroller`, `NSSplitView`, `NSTabView` | A4 |
 | A8 text | TextKit 1, `NSTextView`, field editor and editing in `NSTextField`, `NSSecureTextField`, `NSSearchField`, text input and key bindings, undo, rulers; then TextKit 2 | CoreText typesetting; F 8; secure input in the server |
 | A9 data views and bindings | `NSTableView`, `NSOutlineView`, `NSCollectionView`, `NSBrowser`, `NSArrayController` and the controller classes, Cocoa bindings | A7, A8; F 1, F 9 |
@@ -451,10 +559,11 @@ runtime's phase asks (`Docs/SWIFTUI-FEASIBILITY.md`).
 
 | From | What | For | State |
 |---|---|---|---|
-| window server | SkyLight built for `x86_64-graphyx` and `arm64-graphyx` as a framework with the client half and the client transport exported | A1 | SkyLight builds for `host` only, without the transport |
-| window server | a way to give the transport a message that a run loop already received (one function beside `ws_port_client_turn`, which receives by itself), or a wake-up source that does not take the message | A1 | not there; `CFRunLoop`'s port sources dequeue before they call |
-| window server | key input in a boot test: a key kind on the test's control port, or the HID path (WS-23) | A1's boot test | pointer input only |
-| window server | `Services/WindowServer` and its launchd job (WS-24); until then A1's test image starts the server itself, as `test-windowserver` does | A1 onwards | not written |
+| window server | `SkyLight.framework` for both targets at `/System/Library/PrivateFrameworks/SkyLight.framework` (version A): the client half, the shared parts and the transport's client, message and memory parts, exporting `ws_client_*`, `ws_port_client_*` and the needed `ws_port_memory_*`; headers as `SkyLight-headers`. The `ws_` names are the private interface between our own frameworks. The client transport already runs on both targets, linked statically into test programs | A1 | agreed; one pull request of the window server session after its PR 70 and PR 71 |
+| window server | `bool ws_port_client_take(struct ws_port_client *, mach_msg_header_t *)`: takes a message that the run loop received | A1 | agreed; same pull request |
+| window server | key input in a boot test: CONTROL_KEY on the test's control port (key code, down, modifiers, repeat), for a server that the test image starts. The real path (WS-23, HID events into the service) is later and A1 does not wait for it | A1's boot test | agreed; same pull request |
+| window server | `Services/WindowServer` and its launchd job. The service admits only root and the owner of `/dev/console` (ADR-661), so a test image that uses it as an ordinary user gives that user `/dev/console` first, as `Tests/images/windowserver-service/main.c` does | A1 onwards | PR 70 |
+| window server | window pictures: `ws_port_memory_create` for A1; IOSurface through `ws_port_memory_create_with_right` | A1, A3 | there; PR 71 |
 | window server | space reserved by the bar and the Dock; activation policy; program list; secure input; a top level for login | S1, S2, S3 | open in WINDOWSERVER.md |
 | Foundation | `NSNotificationCenter` (PR 61) | A1 | in review |
 | Foundation | steps 1 and 2 (KVO; run loop, timers, threads) | A3 | not started |
@@ -490,22 +599,26 @@ tables, the constraint solver) before their phases open.
 
 ## Open points
 
-1. **Legal, asked of the coordinating session: key layout tables.** The characters that a
-   key code gives with Shift follow a public standard (ANSI INCITS 154, ISO/IEC 9995). The
-   characters of the Option layers are Apple's choices. Whether a probe may print that table
-   (through the public `UCKeyTranslate`) and ours may equal it is not decided. Until it is,
-   the first layout has the unmodified, Shift, Caps Lock and Control layers only.
-2. **Legal, asked: system font metrics.** The rule above takes line metrics and advance
-   widths of the system font as numbers so that text takes the same room. Whether advance
-   widths of a whole typeface may be equalled, or only ascent, descent, leading and the sizes
-   chosen for each control, is not decided. Until it is, only the second set is used.
-3. The image of each class and the framework's version letter (R370).
-4. Every control's geometry (R371), colours (R372), window frame geometry (R373).
+1. **Key layout tables: answered.** No layout is taken from a probe of Apple's. The source is
+   Unicode CLDR's keyboard data, which describes the macOS layouts under the Unicode licence:
+   the release is pinned in `VENDORS` and our tables are generated from it when AppKit is
+   built. A probe may only compare (equal or not, and how many keys differ). A layout that
+   CLDR lacks waits. CLDR `release-43` has the US layout, `keyboards/osx/en-t-k0-osx.xml`;
+   the others are not checked yet.
+2. **System font widths: decided by the owner, 2027-01-01.** Our system font has the advance
+   widths of the Mac's, measured there with public calls; shapes, kerning, font files and
+   font names stay out. CoreText owns that work (ADR-936). AppKit takes text widths from
+   CoreText and keeps no width table of its own.
+3. The image of each documented class beyond the 31 asked (R370 answered for those), and a
+   run on 26.5 of all four probes.
+4. What R371 to R373 did not ask: widths against titles and menus (R371 extended, R374),
+   drawn edges, corner radii, states and accent colours (R375), rows, toolbars, shadows (see "Measured on macOS 26.3").
 5. Menus: who owns the bar, item metrics, tracking event order (R374, not written).
-6. Modal sessions, sheets and tracking loops: event and notification order (R375, not
+6. Modal sessions, sheets and tracking loops: event and notification order (no probe
    written).
-7. Nib archive keys and the compact container (R376, not written).
-8. A census of the AppKit classes that real programs import, by name (R377, not written):
+7. Nib archive keys and the compact container (no probe written).
+11. The class of a `CTFont` once UIFoundation is loaded, and of `NSFont`'s objects (R376).
+8. A census of the AppKit classes that real programs import, by name (R377):
    the files in `Docs/spec/census` have only counts for AppKit.
 9. Key release after an application switch, secure input, the pointer's pictures: open in
    `Docs/spec/windowserver.md`, needed by A1, A8 and A3.
