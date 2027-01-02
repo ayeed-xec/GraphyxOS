@@ -71,19 +71,19 @@ expect 1 "a block for a part that does not exist" "$text" "$workflow" "$groups"
 
 text=$(changed "$workflow" 'part: [checks, tree, ' 'part: [checks, ') || exit 1
 expect 1 "no job runs the tree part" "$gates" "$text" "$groups"
-text=$(changed "$workflow" "'tests:3/8', " '') || exit 1
+text=$(changed "$workflow" "'tests:3/6', " '') || exit 1
 expect 1 "no job runs one shard of the tests" "$gates" "$text" "$groups"
-text=$(changed "$workflow" "'tests:3/8'" "'tests:3/9'") || exit 1
+text=$(changed "$workflow" "'tests:3/6'" "'tests:3/9'") || exit 1
 expect 1 "shards of two different counts" "$gates" "$text" "$groups"
-text=$(changed "$workflow" "'tests:3/8'" "'tests:2/8'") || exit 1
+text=$(changed "$workflow" "'tests:3/6'" "'tests:2/6'") || exit 1
 expect 1 "a shard twice and another not at all" "$gates" "$text" "$groups"
 text=$(changed "$workflow" 'part: [checks, ' 'part: [checks, docs, ') || exit 1
 expect 1 "a job for a part gates.sh does not have" "$gates" "$text" "$groups"
 text=$(changed "$workflow" '        part: [' '        parts: [') || exit 1
 expect 1 "a workflow without the list of parts" "$gates" "$text" "$groups"
 
-text=$(changed "$workflow" 'group: [devices, arm64-smp4, userland, smp]' 'group: [devices, arm64-smp4, userland]') || exit 1
-expect 1 "no job runs the smp boot group" "$gates" "$text" "$groups"
+text=$(changed "$workflow" 'userland, smp-x86_64, smp-arm64]' 'userland, smp-x86_64]') || exit 1
+expect 1 "no job runs the smp-arm64 boot group" "$gates" "$text" "$groups"
 text=$(changed "$workflow" 'group: [devices, ' 'group: [devices, none, ') || exit 1
 expect 1 "a job for the group of what is not run" "$gates" "$text" "$groups"
 text=$(changed "$workflow" 'group: [devices, ' 'group: [devices, later, ') || exit 1

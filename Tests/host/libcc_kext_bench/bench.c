@@ -820,6 +820,11 @@ int main(void)
         {"Poly1305", bench_poly1305, BENCH_REF(ref_poly1305), BENCH_BYTES},
     };
 
+#if defined(BENCH_NO_ACCEL)
+    /* The kernel lane (run.sh): the kernel runs the scalar code (ADR-680), so that
+     * is what is timed. The library reads this once, at its first call. */
+    setenv("CC_NO_ACCEL", "1", 1);
+#endif
     sha256_di = ccsha256_di();
     sha512_di = ccsha512_di();
     sha1_di = ccsha1_di();

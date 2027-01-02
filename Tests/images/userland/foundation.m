@@ -10,6 +10,11 @@
 
 #include "foundation.h"
 
+#include <execinfo.h>
+#include <signal.h>
+#include <string.h>
+#include <unistd.h>
+
 /* Subclass of the mutable cluster placeholder: a super init call must keep self. */
 @interface ProbeMutableString : NSMutableString
 @end
@@ -90,8 +95,36 @@
 
 @end
 
+/* A crash says where it was, in the log, before the program ends as it would have: the
+   machine the tests boot in keeps no crash report. */
+const char *foundation_case;
+
+static void on_crash(int number)
+{
+    void *frames[48];
+    int const count = backtrace(frames, 48);
+
+    if (foundation_case != NULL) {
+        write(STDOUT_FILENO, "foundation: crashed in case ", 28);
+        write(STDOUT_FILENO, foundation_case, strlen(foundation_case));
+        write(STDOUT_FILENO, "\n", 1);
+    }
+
+    backtrace_symbols_fd(frames, count, STDOUT_FILENO);
+    signal(number, SIG_DFL);
+    raise(number);
+}
+
 int main(void)
 {
+    static const int crashes[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+    for (size_t i = 0; i < sizeof(crashes) / sizeof(crashes[0]); i++)
+        signal(crashes[i], on_crash);
+    /* Each line is written when it ends: a failed check is in the log even if the program
+       dies after it. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
+
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
     NSString *text = [NSString stringWithFormat:@"%@-%d-%.1f", @"value", 42, 2.5];
@@ -403,16 +436,29 @@ int main(void)
         CHECK([formatted isKindOfClass:[NSString class]]);
     }
 
-    struct tally (*const parts[])(void) = {string_checks,  string_bridge_checks, number_checks,
-                                           value_checks,   error_checks,         uuid_checks,
-                                           decimal_checks, transform_checks};
+    struct tally (*const parts[])(void) = {
+        string_checks,       string_bridge_checks, number_checks,    value_checks,
+        error_checks,        uuid_checks,          decimal_checks,   transform_checks,
+        f1d_checks,          invocation_checks,    signature_checks, undo_checks,
+        notification_checks, kvc_checks,           kvc_arc_checks};
+    static const char *const names[] = {"string",       "string-bridge", "number",    "value",
+                                        "error",        "uuid",          "decimal",   "transform",
+                                        "f1d",          "invocation",    "signature", "undo",
+                                        "notification", "kvc",           "kvc-arc"};
+    _Static_assert(sizeof(names) / sizeof(names[0]) == sizeof(parts) / sizeof(parts[0]),
+                   "a name for each part");
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
+        /* Said before the part runs and written at once, so that the log names the part a
+           crash or a hang is in. */
+        printf("foundation: part %s\n", names[i]);
+        fflush(stdout);
         struct tally const part = parts[i]();
 
         checks += part.checks;
         failures += part.failures;
     }
 
+    hot_path_times();
     [pool drain];
 
     return finish("foundation");

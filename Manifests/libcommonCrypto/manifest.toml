@@ -88,7 +88,7 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 # of memcpy() and assert(), which some files use without including one.
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=gnu99", "-Os", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
+    "-std=gnu99", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
     "-include", "string.h", "-include", "assert.h",
     "-DCORECRYPTO_DONOT_USE_TRANSPARENT_UNION=1",
     "-Werror=vla", "-Werror=implicit-function-declaration",
@@ -97,7 +97,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=gnu99", "-Os", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
+    "-std=gnu99", "-fblocks", "-fno-common", "-fvisibility=default", "-DNDEBUG",
     "-include", "string.h", "-include", "assert.h",
     "-DCORECRYPTO_DONOT_USE_TRANSPARENT_UNION=1",
     "-Werror=vla", "-Werror=implicit-function-declaration",

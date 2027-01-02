@@ -21,6 +21,11 @@ sources = [
 	"include/**.h",
 ]
 
+# Built for speed and, on x86_64, with every function on a cache line, as
+# libcc_kext is and for its reasons (ADR-761). The user lane of
+# Tests/host/libcc_kext_bench is compiled with what `forge flags` prints here.
+optimize = "speed"
+
 install_name = "/usr/lib/system/libcorecrypto.dylib"
 current_version = "1922.121.1"
 compatibility_version = "1.0.0"
@@ -52,7 +57,7 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 # memory routines, 128-bit division and stack guard are the other members'
 # rather than the copies src/glue has for dyld's static archive.
 [flags.x86_64-graphyx]
-cflags = ["-DCC_USERSPACE=1"]
+cflags = ["-DCC_USERSPACE=1", "-falign-functions=64"]
 
 [flags.arm64-graphyx]
 cflags = ["-DCC_USERSPACE=1"]

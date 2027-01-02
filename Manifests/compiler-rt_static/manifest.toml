@@ -212,7 +212,7 @@ sources = [
     "truncxfhf2.c",
 ]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__DARWIN_UNIX03=1",
     "-include", "pthread/pthread_impl.h",
@@ -229,7 +229,7 @@ sources = [
     "floatundisf.c",
 ]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__DARWIN_UNIX03=1",
     "-include", "pthread/pthread_impl.h",

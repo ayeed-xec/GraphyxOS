@@ -68,14 +68,14 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
     "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
     "-Wno-availability", "-Wno-deprecated-declarations",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
     "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
     "-Wno-availability", "-Wno-deprecated-declarations",
 ]

@@ -20,6 +20,7 @@ class ACPICPU : public IOCPU {
     ACPIPlatformExpert *_pe;
     uint32_t _apicID;
     bool _bootCPU;
+    bool _takesInterrupts;
 
   public:
     virtual bool start(IOService *provider) override;
@@ -32,6 +33,7 @@ class ACPICPU : public IOCPU {
     kern_return_t startPhase2(void);
     uint32_t apicID(void) const { return _apicID; }
     bool isBootCPU(void) const { return _bootCPU; }
+    bool takesInterrupts(void) const { return _takesInterrupts; }
 };
 
 #endif /* ACPICPU_H */

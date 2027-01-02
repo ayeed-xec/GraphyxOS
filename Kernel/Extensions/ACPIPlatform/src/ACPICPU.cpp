@@ -56,8 +56,10 @@ kern_return_t ACPICPU::startPhase2(void)
 void ACPICPU::initCPU(bool boot)
 {
     (void)boot;
-    if (_pe && _pe->interruptController())
+    if (_pe && _pe->interruptController()) {
         _pe->interruptController()->enableCPUInterrupt(this);
+        _takesInterrupts = true;
+    }
     setCPUState(kIOCPUStateRunning);
     IOLog("ACPICPU: cpu %u apic %u up\n", (unsigned)getCPUNumber(), _apicID);
 }

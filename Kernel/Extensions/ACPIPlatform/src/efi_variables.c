@@ -522,6 +522,17 @@ uint64_t efi_variable_reserve(uint64_t store)
     return store / 8 < EFI_VAR_RESERVE_MAX ? store / 8 : EFI_VAR_RESERVE_MAX;
 }
 
+/*
+ * A replace is counted at its full size, like a first write, also when the
+ * variable has a value of that size already. The firmware writes a new record
+ * and only marks the old one dead; the dead record's room comes back when the
+ * firmware reclaims, which edk2 does not do after ExitBootServices, and its
+ * QueryVariableInfo counts dead records as used from then on. Measured on the
+ * edk2 build the boot tests use: each replace of one 3000-byte variable took
+ * 3080 bytes off the remaining room, and none came back. Counting only the
+ * growth would let a program replace one variable until the reserve is gone.
+ * For the same reason a delete before the write does not make room.
+ */
 uint64_t efi_variable_room(const struct efi_variable_services *fw, size_t name_units, uint64_t size)
 {
     uint64_t store = 0, remaining = 0, largest = 0;

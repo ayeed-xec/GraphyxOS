@@ -11,29 +11,13 @@ sources = ["system-version.c"]
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-[flags.x86_64-graphyx]
-cflags = ["-fblocks"]
-
-[flags.arm64-graphyx]
-cflags = ["-fblocks"]
-
 [deps]
 internal = [
     "AvailabilityVersions",
-    "TargetConditionals",
     "Libc-headers",
-    "libsystem_m-headers",
     "xnu-headers",
     "libpthread-headers",
-    "libplatform-headers",
     "libsyscall-headers",
     "libmalloc-headers",
-    "libdispatch-headers",
-    "libclosure-headers",
-    "CarbonHeaders-headers",
-    "dyld-headers",
-    "CoreFoundation-headers",
-    "CoreFoundation",
-    "ICU",
     "libSystem",
 ]

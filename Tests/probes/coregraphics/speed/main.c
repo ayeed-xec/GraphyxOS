@@ -5,6 +5,9 @@
 // another renderer can be timed on the same scenes. Every scene prints the best time
 // of its repetitions and a checksum of what one repetition drew; the times differ
 // from run to run, the checksums do not.
+//
+// Tests/host/coregraphics_bench builds this file against our own library too. It defines
+// SPEED_WITHOUT_LATER_PHASES, which leaves out the scenes that the library cannot draw yet.
 
 #include <time.h>
 
@@ -72,10 +75,21 @@ static void set_stroke(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat 
 static CGPathRef round_rect, clip_rect, star;
 static CGMutablePathRef polygon, curves;
 static CGImageRef opaque_image, alpha_image, small_image, large_image;
+#ifndef SPEED_WITHOUT_LATER_PHASES
 static CGGradientRef gradient;
-static CGColorRef shadow_color, match_color;
+static CGColorRef shadow_color;
+#endif
+static CGColorRef match_color;
 static uint8_t *image_bytes[4];
 static volatile double sink;
+
+// The pixels are freed by finish().
+static void keep_bytes(void *info, const void *data, size_t size)
+{
+    (void)info;
+    (void)data;
+    (void)size;
+}
 
 static CGImageRef generated(size_t side, bool with_alpha, uint8_t **keep)
 {
@@ -91,7 +105,8 @@ static CGImageRef generated(size_t side, bool with_alpha, uint8_t **keep)
         bytes[4 * i + 2] = (uint8_t)(((value >> 4) & 255) * alpha / 255);
         bytes[4 * i + 3] = (uint8_t)alpha;
     }
-    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, side * side * 4, NULL);
+    CGDataProviderRef provider =
+        CGDataProviderCreateWithData(NULL, bytes, side * side * 4, keep_bytes);
     must(provider != NULL, "image provider");
     CGImageRef image = CGImageCreate(
         side, side, 8, 32, side * 4, srgb,
@@ -106,8 +121,6 @@ static CGImageRef generated(size_t side, bool with_alpha, uint8_t **keep)
 
 static void prepare(void)
 {
-    static const CGFloat stops[12] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1};
-    static const CGFloat places[3] = {0, 0.5, 1};
     const CGFloat blue[4] = {0.2, 0.4, 0.8, 1};
 
     round_rect = CGPathCreateWithRoundedRect(CGRectMake(0, 0, 200, 60), 12, 12, NULL);
@@ -156,18 +169,24 @@ static void prepare(void)
     alpha_image = generated(1024, true, &image_bytes[1]);
     small_image = generated(256, false, &image_bytes[2]);
     large_image = generated(2048, false, &image_bytes[3]);
+#ifndef SPEED_WITHOUT_LATER_PHASES
+    static const CGFloat stops[12] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1};
+    static const CGFloat places[3] = {0, 0.5, 1};
     gradient = CGGradientCreateWithColorComponents(srgb, stops, places, 3);
     shadow_color = color_of(0, 0, 0, 0.5);
+    must(gradient != NULL, "gradient");
+#endif
     match_color = CGColorCreate(srgb, blue);
-    must(round_rect && clip_rect && star && polygon && curves && gradient && match_color,
-         "scene objects");
+    must(round_rect && clip_rect && star && polygon && curves && match_color, "scene objects");
 }
 
 static void finish(void)
 {
     CGColorRelease(match_color);
+#ifndef SPEED_WITHOUT_LATER_PHASES
     CGColorRelease(shadow_color);
     CGGradientRelease(gradient);
+#endif
     CGImageRelease(large_image);
     CGImageRelease(small_image);
     CGImageRelease(alpha_image);
@@ -334,6 +353,7 @@ static void clip_roundrect_fill(CGContextRef c)
     }
 }
 
+#ifndef SPEED_WITHOUT_LATER_PHASES
 static void image_1to1_opaque(CGContextRef c)
 {
     CGContextDrawImage(c, everything, opaque_image);
@@ -408,6 +428,7 @@ static void shadow_rect(CGContextRef c)
         CGContextFillRect(c, CGRectMake(x, y, 200, 200));
     }
 }
+#endif
 
 static void path_build(CGContextRef c)
 {
@@ -548,6 +569,7 @@ int main(int argc, char **argv)
     run("stroke-lines-w5", stroke_lines_w5, COVERED, 0);
     run("stroke-curve-dash", stroke_curve_dash, COVERED, 0);
     run("clip-roundrect-fill", clip_roundrect_fill, AREA, 200 * (900.0 * 900 - (4 - M_PI) * 1600));
+#ifndef SPEED_WITHOUT_LATER_PHASES
     run("image-1to1-opaque", image_1to1_opaque, AREA, full);
     run("image-1to1-alpha", image_1to1_alpha, AREA, full);
     run("image-scale-up-none", image_scale_up_none, AREA, full);
@@ -559,6 +581,7 @@ int main(int argc, char **argv)
     run("gradient-radial", gradient_radial, COVERED, 0);
     run("layer-alpha", layer_alpha, AREA, 100.0 * 100 * 100);
     run("shadow-rect", shadow_rect, AREA, 20.0 * 200 * 200);
+#endif
     run("path-build", path_build, NONE, 0);
     run("path-bounds", path_bounds, NONE, 0);
     run("path-contains", path_contains, NONE, 0);

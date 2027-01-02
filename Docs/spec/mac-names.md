@@ -52,7 +52,9 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
     26.5 is `pending-probe`, `kernel/kexts:kext`, and ours stays `1.0.0`.
 11. Current and compatibility versions of the dynamic libraries are those of the text stubs in
     the 26.5 SDK (O3, `sdk/tbd:library`). A version that a stub does not state is `1.0.0`. Of
-    the libraries in the probe's list each one of ours has the SDK's values in its manifest.
+    the libraries in the probe's list each one of ours has the SDK's values in its manifest, and
+    `Tests/host/manifest_versions` holds them to it. A library outside that list has what a Mac
+    showed: SkyLight is `600.0.0` and `64.0.0` on 26.3 and on 26.6.2.
 12. CoreFoundation and Foundation are `5026.5.4` and libc++ is `2100.43.0` (O3). A Mac with 26.3
     has `4302.0.0` and `2000.67.0`, one with 26.6.2 `5026.6.7` and `2100.43.0` (O1, O2).
 
@@ -93,7 +95,7 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
 
 `Tools/ci/check-kext-ids.sh` (with its planted defects in `Tests/gates/planted.sh`),
 `Tests/host/manifest_versions`,
-`Tests/images/userland/kernel-version.c` and `system-version.c` in
+`Tests/images/userland/kernel-version.c`, `system-version.c` and `version-file.c` in
 `Tests/boot/smoke-userland.sh`, and the version
 patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatform.sh`.
 

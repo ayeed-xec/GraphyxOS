@@ -206,3 +206,11 @@ because `-Os` leaves the functions unaligned. This is a Linux build with the
 bench's flags and `-Os`, not the Mach-O archive itself, so the figures are a
 sign and not the measure of what ships; the bench does not measure the
 optimisation level the system is built with.
+
+Closed on 2027-01-01 (ADR-760 to ADR-762, `Docs/design/BUILD-SETTINGS.md`): the
+archive and the dylib are built with `-O2` and, on x86_64, with the same
+alignment as the bench; the bench compiles the library with the flags forge
+ships, from `Tests/host/libcc_kext_bench/shipped-flags.txt`, and
+`Tests/toolchain/shipped-flags` fails when the two differ. The alignment is no
+longer a choice of `run.sh`: it comes from the manifests. There is a second
+lane with the kernel's flags and no vector code.

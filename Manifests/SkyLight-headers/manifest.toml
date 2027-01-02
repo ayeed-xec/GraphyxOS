@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SkyLight.framework's headers, which are private to this system (ADR-662): <SkyLight/SkyLight.h>.
+# Headers only (ADR-96).
+name    = "SkyLight-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root  = "PrivateFrameworks/SkyLight"
+install_list = "Manifests/SkyLight-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["xnu-headers"]

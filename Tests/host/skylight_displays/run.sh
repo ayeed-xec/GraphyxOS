@@ -14,7 +14,7 @@ mkdir -p "$out"
 
 library=("$testing/testing.c" "$testing/machine.c" "$testing/ops.c" "$src/shared/ws_wire.c"
     "$src/transport/ws_port_displays.c")
-for part in server screen scene cover router pacer region composite shadow swap; do
+for part in server screen scene book cover router pacer region composite shadow swap; do
     library+=("$src/server/ws_$part.c")
 done
 

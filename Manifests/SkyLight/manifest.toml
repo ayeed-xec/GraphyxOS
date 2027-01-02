@@ -1,28 +1,48 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# SkyLight: the window server's logic and its client half, clean-room BSD-2-Clause
-# C written from Docs/spec/windowserver.md (ADR-400, Docs/design/WINDOWSERVER.md).
-
+# SkyLight.framework: what a program has of the window server, clean-room BSD-2-Clause C written
+# from Docs/spec/windowserver.md (ADR-400, ADR-662, Docs/design/WINDOWSERVER.md). The client half
+# and its transport. The server half (src/server) is built into Services/WindowServer alone.
 name    = "SkyLight"
 layer   = "frameworks"
 license = "BSD-2-Clause"
-state   = "incomplete"
-kind    = "dylib"
-
-source_root = "PrivateFrameworks/SkyLight"
-# src/transport is not among them: it needs Mach, and is built for the targets that have it.
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "PrivateFrameworks/SkyLight"
 sources = [
-    "src/client/**.c", "src/client/**.h",
-    "src/server/**.c", "src/server/**.h",
-    "src/shared/**.c", "src/shared/**.h",
+    "src/client/*.c",
+    "src/shared/*.c",
+    "src/transport/ws_port_client.c",
+    "src/transport/ws_port_memory.c",
+    "src/transport/ws_port_message.c",
 ]
+include_dirs          = ["src/client", "src/shared", "src/transport"]
+current_version       = "600.0.0"
+compatibility_version = "64.0.0"
+install_name          = "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight"
+private_headers       = true # mach_debug/ipc_info.h
+exported_symbols      = ["Manifests/SkyLight/exports.txt"]
 
-deps.internal = ["libSystem"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-# The Darwin rows land with the platform packages (Docs/design/WINDOWSERVER-WORK.md):
-# until then nothing here needs or knows the target.
-targets = ["host"]
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
-[exports]
-libs = ["SkyLight.dylib"]
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "CarbonHeaders-headers",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libSystem",
+]

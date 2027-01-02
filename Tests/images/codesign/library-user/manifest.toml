@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# inject.c, trusted, not part of the system (image.toml).
+name    = "libcs-user"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+source_root = "Tests/images/codesign"
+sources = ["inject.c"]
+install_name = "/usr/lib/cs/user.dylib"
+current_version = "1.0.0"
+compatibility_version = "1.0.0"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem",
+]

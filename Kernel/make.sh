@@ -135,6 +135,13 @@ BUILD_DIR=$run "$FORGE" build xnu -t "$target" --ninja-only
 "$FORGE" sdk -t "$target" >/dev/null
 
 src=$run/$target/xnu/src
+# A test kernel (Tests/boot/smoke-xnu-commpage.sh): KERNEL_TEST_PATCH names a
+# patch that goes onto this run's copy only, after the series. It is never a
+# way to change the kernel that ships: that is a series entry.
+if [ -n "${KERNEL_TEST_PATCH:-}" ]; then
+    test_patch=$(readlink -f "$KERNEL_TEST_PATCH")
+    (cd "$src" && patchseries -p1 "$test_patch")
+fi
 if [ "$arch" = arm64 ]; then
     # KernelSupport headers (start.s's tunables, pmap.c's SART) are on every
     # unit's include path through KDKROOT, so they are staged before any pass.

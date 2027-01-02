@@ -16,7 +16,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/memory"    = "test-memory"
 "/bin/vectors"   = "test-vectors"
 "/bin/kernel-version" = "test-kernel-version"
-"/bin/system-version" = "test-system-version"
+"/bin/version-file" = "test-version-file"
 "/bin/threads"   = "test-threads"
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
@@ -60,11 +60,15 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/commands"   = "test-commands"
 "/bin/commoncrypto" = "test-commoncrypto"
 "/bin/corefoundation" = "test-corefoundation"
+"/bin/security"   = "test-security"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
 "/bin/foundation-cf" = "test-foundation-cf"
 "/bin/foundation" = "test-foundation"
+"/bin/quartzcore" = "test-quartzcore"
 "/bin/collections" = "test-collections"
+"/bin/system-version" = "test-system-version"
+"/bin/signposts" = "test-signposts"
 "/bin/stress"     = "test-stress"
 "/bin/en0"        = "test-en0"
 "/bin/en0-denied" = "test-en0-denied"
@@ -79,6 +83,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/private/tmp"     = "1777"
 "/private/var/empty" = "755"
 "/private/var/root"  = "750"
+"/private/var/run"   = "755"
 "/private/var/tmp" = "1777"
 
 [links]
@@ -91,8 +96,13 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Security.framework/Security" = "Versions/Current/Security"
+"/System/Library/Frameworks/Security.framework/Resources" = "Versions/Current/Resources"
+"/System/Library/Frameworks/Security.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
+"/System/Library/Frameworks/QuartzCore.framework/QuartzCore" = "Versions/Current/QuartzCore"
+"/System/Library/Frameworks/QuartzCore.framework/Versions/Current" = "A"
 
 [files]
 "/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
@@ -111,3 +121,5 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/share/locale/en_US.UTF-8"      = "Libc:gen/locale/en_US.UTF-8"
 # What ICU knows of every language, script and time zone (ADR-197).
 "/usr/share/icu/icudt78l.dat" = "ICU:gen/icudt78l.dat"
+# The bundle of Security.framework: the texts of its errors and of certificates.
+"/System/Library/Frameworks/Security.framework/Versions/A/Resources" = "Security:gen/Resources"

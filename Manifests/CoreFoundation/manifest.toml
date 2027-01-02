@@ -221,7 +221,6 @@ cflags = ["-x", "objective-c", "-include", "CoreFoundation_Prefix.h"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os",
     "-fblocks",
     "-fexceptions",
     "-std=gnu99",
@@ -344,7 +343,6 @@ ldflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os",
     "-fblocks",
     "-fexceptions",
     "-std=gnu99",

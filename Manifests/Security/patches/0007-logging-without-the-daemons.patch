@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# os/trace.h and sqlite3.h are included here and nothing of them is used; neither is
+# in the tree. The part that reads which scopes to log is for the keychain
+# daemons, which call __security_debug_init(), and finds its files through
+# IOKit and the key bag. It is absent until they are built.
+--- a/OSX/utilities/debugging.c
++++ b/OSX/utilities/debugging.c
+@@ -28,7 +28,6 @@
+ #include "utilities/debugging.h"
+ #include "utilities/debugging_test.h"
+ #include "utilities/SecCFWrappers.h"
+-#include "utilities/SecFileLocations.h"
+ #include <CoreFoundation/CFSet.h>
+ #include <CoreFoundation/CFString.h>
+ #include <CoreFoundation/CFPreferences.h>
+@@ -41,9 +40,7 @@
+ #include <string.h>
+ #include <pthread.h>
+ #include <asl.h>
+-#include <os/trace.h>
+ #include <os/log_private.h>
+-#include <sqlite3.h>
+ #include <os/lock_private.h>
+ 
+ const char *api_trace = "api_trace";
+@@ -310,92 +307,6 @@
+ 
+ #pragma mark - Log Handlers to catch log information
+ 
+-
+-/*
+- * Instead of using CFPropertyListReadFromFile we use a
+- * CFPropertyListCreateWithStream directly
+- * here. CFPropertyListReadFromFile() uses
+- * CFURLCopyResourcePropertyForKey() andCF pulls in CoreServices for
+- * CFURLCopyResourcePropertyForKey() and that doesn't work in install
+- * environment.
+- */
+-
+-static CFPropertyListRef
+-CopyPlistFromFile(CFURLRef url)
+-{
+-    CFDictionaryRef d = NULL;
+-    CFReadStreamRef s = CFReadStreamCreateWithFile(kCFAllocatorDefault, url);
+-    if (s && CFReadStreamOpen(s)) {
+-	    d = (CFDictionaryRef)CFPropertyListCreateWithStream(kCFAllocatorDefault, s, 0, kCFPropertyListImmutable, NULL, NULL);
+-	}
+-    CFReleaseSafe(s);
+-
+-    return d;
+-}
+-
+-static void ApplyScopeByTypeForID(CFPropertyListRef scopes, SecDebugScopeID whichID) {
+-    if (isDictionary(scopes)) {
+-        ApplyScopeDictionaryForID(scopes, whichID);
+-    } else if (isString(scopes)) {
+-        ApplyScopeListForID(scopes, whichID);
+-    }
+-}
+-
+-static void setup_config_settings(void) {
+-    CFStringRef logFileName;
+-#if TARGET_OS_IPHONE
+-    logFileName = CFSTR(".GlobalPreferences.plist");
+-#else
+-    logFileName = CFSTR("com.apple.security.logging.plist");
+-#endif
+-    CFURLRef prefURL = SecCopyURLForFileInManagedPreferencesDirectory(logFileName);
+-    if(prefURL) {
+-        CFPropertyListRef plist = CopyPlistFromFile(prefURL);
+-        if (plist) {
+-            ApplyScopeByTypeForID(CFDictionaryGetValue(plist, CFSTR("SecLogging")), kScopeIDConfig);
+-        }
+-        CFReleaseSafe(plist);
+-    }
+-    CFReleaseSafe(prefURL);
+-}
+-
+-static void setup_defaults_settings(void) {
+-    CFPropertyListRef scopes_value = CFPreferencesCopyValue(CFSTR("Logging"), CFSTR("com.apple.security"), kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+-
+-    ApplyScopeByTypeForID(scopes_value, kScopeIDDefaults);
+-
+-    CFReleaseSafe(scopes_value);
+-}
+-
+-static void setup_circle_defaults_settings(void) {
+-    CFPropertyListRef scopes_value = CFPreferencesCopyValue(CFSTR("Circle-Logging"), CFSTR("com.apple.security"), kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+-
+-    ApplyScopeByTypeForID(scopes_value, kScopeIDDefaults);
+-
+-    CFReleaseSafe(scopes_value);
+-}
+-
+-static void setup_environment_scopes(void) {
+-    const char *cur_scope = getenv("DEBUGSCOPE");
+-    if (cur_scope == NULL)
+-        cur_scope = "";
+-
+-    ApplyScopeListForIDC(cur_scope, kScopeIDEnvironment);
+-}
+-
+-
+-void __security_debug_init(void) {
+-    static dispatch_once_t sdOnceToken;
+-
+-    dispatch_once(&sdOnceToken, ^{
+-        setup_environment_scopes();
+-        setup_config_settings();
+-        setup_defaults_settings();
+-        setup_circle_defaults_settings();
+-    });
+-}
+-
+-
+ os_log_t
+ secLogObjForCFScope(CFStringRef scope)
+ {
