@@ -16,6 +16,7 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
 | O1 | probe runs, macOS 26.3 (25D125), Mac15,6, `Tests/probes/results/*-Mac15,6-25D125-*.txt` |
 | O2 | probe runs, macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/*-Mac16,12-25G83-*.txt` |
 | O3 | the 26.5 SDK (25F70) and macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/20270102T053538Z-Mac16,12-25G83-disk.txt` |
+| O4 | macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt` |
 | A1 | Apple's xnu-12377.121.6, `Kernel/xnu` (`libsa/bootstrap.cpp`, `libkern/OSKextVersion.c`, `config/version.c.template`) |
 | A2 | Apple's libpthread, `Libraries/libpthread/xcodescripts/kext.xcconfig` |
 
@@ -34,14 +35,21 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
    `com.apple.kec.` and that has `AppleKernelExternalComponent` (A1, `libsa/bootstrap.cpp`).
 5. The kernel side of libpthread is `com.apple.kec.pthread` (A2, `MODULE_NAME`).
 6. The NVMe family is `com.apple.iokit.IONVMeFamily` (O1, `found ... bundle=`).
-7. The APFS kext is `com.apple.filesystems.apfs`: `pending-probe`, `kernel/kexts:kext`.
-8. Identifier of the tmpfs kext, of the ACPI platform kext and of a driver for the Intel
-   82574L, if macOS 26 has them: `pending-probe`, `kernel/kexts:kext`.
-9. How AppleImage4 (`com.apple.security.AppleImage4`, not under `com.apple.kec.`) is loaded
-   before the trust caches are set up: `pending-probe`, `kernel/kexts:user` and
-   `kernel/kexts:loaded`.
-10. `CFBundleVersion` and `OSBundleCompatibleVersion` of each of these kexts:
-    `pending-probe`, `kernel/kexts:kext`.
+7. The APFS kext is `com.apple.filesystems.apfs` and the tmpfs kext `com.apple.filesystems.tmpfs`
+   (O4, `kernel/kexts:kext`).
+8. The ACPI platform kext is `com.apple.driver.AppleACPIPlatform`. AppleACPIEC and AppleACPIButtons
+   name it as a library (O4, `kernel/kexts:needs`), so its identifier promises its classes. Our
+   ACPIPlatform does not have them and keeps an identifier of ours. No kext of macOS 26.6.2 has
+   `82574` or `8254` in its identifier (O4), so that driver does too.
+9. `com.apple.security.AppleImage4` and `com.apple.driver.AppleMobileFileIntegrity` have
+   `AppleSecurityExtension` (O4, `security-extension=yes`). The kernel loads the kexts that have it
+   when the MAC framework starts, if the identifier begins with `com.apple.` (A1,
+   `KLDBootstrap::loadSecurityExtensions`, `security/mac_base.c`). They are two kexts on macOS 26;
+   macOS 27 adds `com.apple.security.Image4`.
+10. `CFBundleVersion` and `OSBundleCompatibleVersion`: pthread `1` and `1.0`, IONVMeFamily `2.1.0`
+    and `1.2.0`, tmpfs `1` and none. These are the same on 26.6.2 (O4) and 27.3.1, so they are taken
+    for 26.5. The version of apfs changes with the release (`2811.160.7` on 26.6.2): its value on
+    26.5 is `pending-probe`, `kernel/kexts:kext`, and ours stays `1.0.0`.
 11. Current and compatibility versions of the dynamic libraries are those of the text stubs in
     the 26.5 SDK (O3, `sdk/tbd:library`). A version that a stub does not state is `1.0.0`. Of
     the libraries in the probe's list each one of ours has the SDK's values in its manifest.
@@ -91,4 +99,4 @@ patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatf
 
 ## Open points
 
-Claims 1 and 7 to 10, by request R280 of `Tests/probes/REQUESTS.md`.
+Claim 1 and the version of apfs in claim 10: they need a Mac with 26.5.

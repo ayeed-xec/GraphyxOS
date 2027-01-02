@@ -1514,7 +1514,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   ACPI and Intel network kexts are only there). It reads `Info.plist` files and asks IOKit for the
   list of loaded kexts. It prints only kexts whose identifier is under `com.apple.`, loads and
   changes nothing, and needs no permission.
-- State: open
+- State: done; observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2)
 
 ### R281 libsystem/dylib-ids: the versions macOS's dynamic libraries state about themselves
 - Needed by: ADR-840 and the host suite `manifest_versions`, which compares each manifest with the

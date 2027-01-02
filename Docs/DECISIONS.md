@@ -11074,6 +11074,12 @@ Foundation `5026.5.4`, libc++ `2100.43.0`, liblzma `6.3.0` with compatibility ve
 libdyld `0.0.0` for both. A version that a stub leaves out is `1.0.0` (LLVM's reader of the format,
 `llvm/lib/TextAPI/TextStub.cpp`).
 
+*Amended (2027-01-02, probe R280 on macOS 26.6.2).* tmpfs is `com.apple.filesystems.tmpfs`. Pthread,
+IONVMeFamily and tmpfs have Apple's versions. ACPIPlatform and IO82574L keep identifiers of ours:
+other kexts link against classes of AppleACPIPlatform that ours does not have, and macOS 26 has no
+kext for the 82574L. Only Image4 is open: macOS 26 has two kexts in its place, AppleImage4 and
+AppleMobileFileIntegrity, so ours must be split before it can take their identifiers.
+
 ### ADR-841 — SystemVersion.plist says macOS 26.5, made by the GRAPHYX Authors
 
 **Accepted (2027-01-01).** Applies ADR-840 to the version file of the system.
