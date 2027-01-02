@@ -700,6 +700,28 @@ test_host_tool_matrix() {
 	fi
 }
 
+# A kext of a test in a collection that is not for that test.
+test_test_kext_gate() {
+	local d gate=Tools/ci/check-test-kexts.sh
+	d=$(fresh testkext check-test-kexts.sh)
+	mkdir -p "$d/Tests/kexts/stop" "$d/Tests/kexts/none"
+	printf '<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>org.example.stop</string>\n</dict>\n' \
+		>"$d/Tests/kexts/stop/Info.plist"
+	printf '\0<string>com.apple.kpi.libkern</string><string>org.example.stopper</string>\0' >"$d/good.kc"
+	printf '\0<string>com.apple.kpi.libkern</string><string>org.example.stop</string>\0' >"$d/bad.kc"
+	printf 'packed' >"$d/packed.kc"
+	expect_clean "$d/$gate" "test kext gate passes a collection without one" "$d/good.kc"
+	expect_caught "$d/$gate" "test kext gate finds one in the second collection" \
+		"bad.kc has org.example.stop," "$d/good.kc" "$d/bad.kc"
+	expect_caught "$d/$gate" "test kext gate refuses what it cannot read" \
+		"no kernel collection that can be read" "$d/packed.kc"
+	expect_caught "$d/$gate" "test kext gate refuses a file that is not there" \
+		"no kernel collection that can be read" "$d/missing.kc"
+	printf '<dict/>\n' >"$d/Tests/kexts/none/Info.plist"
+	expect_caught "$d/$gate" "test kext gate refuses a kext without a name" \
+		"names no bundle" "$d/good.kc"
+}
+
 # shellcheck disable=SC2031 # the licence subshell taints $out for shellcheck
 test_licence_notice_gate() {
 	local d p sha wording n=0 gate=Tools/ci/check-licence-notices.sh
@@ -1185,6 +1207,7 @@ test_licence_notice_gate
 test_commit_gate
 test_pristine_gate
 test_layout_gate
+test_test_kext_gate
 
 echo "planted gate tests: $passed passed, $failed failed, $notice notice"
 [[ $failed -eq 0 ]]

@@ -735,6 +735,7 @@ FACTS
         "$KC" -o "$boot_out/usb.kc" --arch arm64 --kernel "$boot_out/kernel" \
             --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}" "$boot_out/USBStop.kext"
+        Tools/ci/check-test-kexts.sh "$boot_out/boot.kc"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -859,6 +860,7 @@ FACTS
         "$KC" -o "$boot_out/usb.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
             "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}" \
             "$boot_out/USBStop.kext"
+        Tools/ci/check-test-kexts.sh "$boot_out/boot.kc"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

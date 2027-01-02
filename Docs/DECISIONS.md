@@ -10175,10 +10175,11 @@ program that maps a page a second time.
 
 *The driver stops and starts.* `Tests/kexts/usbstop` ends the driver while both devices are at
 work, as often as plugs were pulled, and has the PCI device matched again; it is in a collection
-of its own, `usb.kc`, that nothing else starts. This found that the family never freed the table
-of power states of a controller (patch 0014 of IOUSBFamily). The PCI family resets a device that
-its driver has left before the next match; the controller of QEMU has no such reset, so its first
-match fails and the second does not.
+of its own, `usb.kc`, that nothing else starts. `Tools/ci/check-test-kexts.sh` fails when another
+collection has it. This found that the family never freed the table of power states of a
+controller (patch 0014 of IOUSBFamily). The PCI family resets a device that its driver has left
+before the next match; the controller of QEMU has no such reset, so its first match fails and the
+second does not.
 
 *A tablet* of QEMU says where the pointer is. Eight places, the corners among them, come out as
 they went in, to three parts in 65,536. IOHIDEventDriver can take a part off each end of such a

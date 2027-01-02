@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: APSL-2.0
 # Copyright (c) 2026 The GRAPHYX Authors
-# why: A controller that stops kept the table of its power states, which the next one makes anew. The
-#      system has a copy of its own.
+# why: A controller that stops kept the table of its power states, which the next one makes anew. To
+#      free it with the object is safe: registerPowerDriver() copies it, and the last that reads it is
+#      maxCapabilityForDomainState(), only while the controller is active. stop() ends the calls of the
+#      power management with PMstop(), and free() comes after the last reference is gone.
 --- a/IOUSBFamily/Classes/IOUSBControllerV3.cpp
 +++ b/IOUSBFamily/Classes/IOUSBControllerV3.cpp
 @@ -618,6 +618,11 @@

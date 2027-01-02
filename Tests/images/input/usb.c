@@ -256,7 +256,9 @@ static void start_count(void)
 /* Each processor keeps some freed elements to itself, which looks like growth, now in one zone and
    then in another. What is lost with the rounds grows each time. So this counts anew from here, and
    returns how many zones have grown every time since start_count(). A caller that gets a number
-   does as many rounds again: one that grows kMore times in turn has a leak. */
+   does as many rounds again: one that grows kMore times in turn has a leak. Four and not
+   fewer, since with four processors one zone was seen to grow up to three times in turn and then
+   stop. */
 static uint32_t compare(const char *what, uint32_t rounds)
 {
     static uint64_t after[kZones];
