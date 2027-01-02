@@ -26,7 +26,7 @@ pub struct Emitted {
 #[derive(Default)]
 struct Staged {
     headers: Vec<String>,
-    lib: Option<String>,
+    libs: Vec<String>,
 }
 
 /// The ninja file for `order` on `target`. `source_dirs` overrides where a
@@ -89,7 +89,10 @@ pub fn emit(
          rule plist\n  command = cp $in $out\n\
          rule symlink\n  command = mkdir -p $$(dirname $out) && ln -sfn $link $out\n\
          rule generate\n  command = $argv\n\
-         rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n"
+         rule recipe\n  command = $forge --root {} recipe -t $target $component\n  \
+         pool = console\n  restat = 1\n\
+         rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n",
+        shell_words(&[tree.display().to_string()])?
     ));
     let mut rules = BTreeSet::new();
     let mut upward_stubs: BTreeSet<String> = BTreeSet::new();
@@ -127,6 +130,11 @@ pub fn emit(
     }
     for name in order {
         let m = &manifests[name];
+        if m.kind == crate::recipe::KIND {
+            let made = recipe_edges(tree, manifests, m, target, &staged, &mut edges)?;
+            staged.insert(name, made);
+            continue;
+        }
         let src_dir = source_dirs
             .get(name)
             .cloned()
@@ -198,7 +206,13 @@ pub fn emit(
             artifact(m, target)
         };
         let Some(mut artifact) = artifact else {
-            staged.insert(name, Staged { headers, lib: None });
+            staged.insert(
+                name,
+                Staged {
+                    headers,
+                    libs: Vec::new(),
+                },
+            );
             continue;
         };
         if artifact.rule != "lib" {
@@ -260,8 +274,8 @@ pub fn emit(
             }
             // Any other kind gives its dependents headers only: the layer
             // table's "exported headers only" edges, such as one on the kernel.
-            if let Some(lib) = staged.get(dep.as_str()).and_then(|s| s.lib.as_ref()) {
-                libs.push(lib.clone());
+            if let Some(from) = staged.get(dep.as_str()) {
+                libs.extend(from.libs.iter().cloned());
             }
         }
         edges.push_str(&artifact.build(&objs, &libs));
@@ -288,7 +302,13 @@ pub fn emit(
         } else {
             None
         };
-        staged.insert(name, Staged { headers, lib });
+        staged.insert(
+            name,
+            Staged {
+                headers,
+                libs: lib.into_iter().collect(),
+            },
+        );
     }
     out.push('\n');
     out.push_str(&edges);
@@ -743,6 +763,64 @@ fn generate_edges(
         written.extend(outs);
     }
     Ok(written)
+}
+
+/// The run of a `libraries` component's recipe, which waits for all that its dependencies
+/// stage, and the copy of each file it installs into the sysroot (ADR-565).
+fn recipe_edges(
+    root: &Path,
+    manifests: &BTreeMap<String, Manifest>,
+    m: &Manifest,
+    target: &Target,
+    staged: &BTreeMap<&str, Staged>,
+    edges: &mut String,
+) -> Result<Staged, String> {
+    let mut inputs = vec![from_build(Path::new(&m.recipe))];
+    for path in &m.recipe_inputs {
+        if root.join(path).is_dir() {
+            for input in tree_inputs(root, path)? {
+                inputs.push(from_build(Path::new(&input)));
+            }
+        } else {
+            inputs.push(from_build(Path::new(path)));
+        }
+    }
+    for name in crate::recipe::closure(m, manifests) {
+        if let Some(from) = staged.get(name) {
+            inputs.extend(from.headers.iter().chain(&from.libs).cloned());
+        }
+        inputs.extend(stub_output(&manifests[name]));
+    }
+    inputs.sort();
+    inputs.dedup();
+    let files = crate::recipe::files(m, target);
+    let words = |paths: Vec<String>| -> Result<String, String> {
+        let words: Result<Vec<String>, String> = paths.iter().map(|path| esc(path)).collect();
+        Ok(words?.join(" "))
+    };
+    let made = files.iter().map(|f| crate::recipe::output(m, f)).collect();
+    edges.push_str(&format!(
+        "build {}: recipe {} | $forge\n  component = {}\n",
+        words(made)?,
+        words(inputs)?,
+        m.name
+    ));
+    let mut libs = Vec::new();
+    let mut headers = Vec::new();
+    for (at, file) in files.iter().enumerate() {
+        let to = sysroot_path(&m.name, file);
+        edges.push_str(&format!(
+            "build {}: stage {}\n",
+            esc(&to)?,
+            esc(&crate::recipe::output(m, file))?
+        ));
+        if at < m.libraries.len() {
+            libs.push(to);
+        } else {
+            headers.push(to);
+        }
+    }
+    Ok(Staged { headers, libs })
 }
 
 /// The directory `dir` of the tree, every directory below it and every regular

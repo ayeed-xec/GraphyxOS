@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name          = "fruit"
+layer         = "foundation"
+license       = "BSD-2-Clause"
+state         = "working"
+kind          = "libraries"
+sources       = []
+recipe        = "Tools/fruit.sh"
+recipe_inputs = ["Tools/src"]
+libraries     = ["usr/lib/fruit/libapple.dylib", "usr/lib/fruit/libpear.dylib"]
+installs      = ["usr/lib/fruit/$arch.txt"]
+targets       = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["base"]

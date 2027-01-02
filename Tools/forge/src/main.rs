@@ -22,6 +22,7 @@ mod manifest;
 mod ninja;
 mod parity;
 mod patch;
+mod recipe;
 mod scan;
 mod sdkfw;
 mod syscalls;
@@ -49,6 +50,7 @@ enum Cmd {
     Image,
     Codesign,
     Symbolicate,
+    Recipe,
 }
 
 /// One text for `forge help` and a usage error, so the two cannot drift.
@@ -69,6 +71,7 @@ usage: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements 
 usage: forge symbolicate   (not built yet: exit 3, E-NOT-BUILT)
 usage: forge xcode survey <project.pbxproj> <target> [--platform <name>] [--arch <name>]
 usage: forge stage <from> <to>   (internal: run by ninja's stage edges)
+usage: forge recipe [-t <target>] <component>   (internal: run by the ninja edge of a libraries component)
 usage: forge tic <out> <terminfo.src>   (internal: run by ncurses' generate edges)
 usage: forge ctype <out> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: run by Libc's generate edge)
 usage: forge locale <out dir> <UnicodeData.txt> <EastAsianWidth.txt> <emoji-data.txt>   (internal: the same)
@@ -451,6 +454,14 @@ fn main() {
             }
             Cmd::Image
         }
+        "recipe" => match args.as_slice() {
+            [flag, on, name] if flag == "-t" => {
+                target = on.clone();
+                names = vec![name.clone()];
+                Cmd::Recipe
+            }
+            _ => usage(),
+        },
         "codesign" => Cmd::Codesign,
         "symbolicate" => Cmd::Symbolicate,
         _ => usage(),
@@ -552,6 +563,7 @@ fn run(
             None => sdk(tree, &manifests, target),
             Some(_) => xcrun::sdk_front_end(tree, target, names),
         },
+        Cmd::Recipe => run_recipe(tree, &manifests, target, &names[0]),
         Cmd::HostInfo => hostinfo::run(tree, names),
         Cmd::Test => {
             let build_host = |name: &str| {
@@ -669,7 +681,7 @@ fn select_for_target(
             .collect();
         if !recipes.is_empty() {
             eprintln!(
-                "forge: not running the stage-1 recipes of {}; name them or use forge bootstrap",
+                "forge: not running the recipes of {}; name them or use forge bootstrap",
                 recipes.join(", ")
             );
         }
@@ -754,9 +766,10 @@ fn build(
     audit::license(tree, manifests)?;
     let order = select_for_target(manifests, deps, names, target)?;
     scan::check(tree, manifests, &order)?;
-    let (recipes, order): (Vec<String>, Vec<String>) = order
-        .into_iter()
-        .partition(|name| !manifests[name].recipe.is_empty());
+    let (recipes, order): (Vec<String>, Vec<String>) = order.into_iter().partition(|name| {
+        let m = &manifests[name];
+        !m.recipe.is_empty() && m.kind != recipe::KIND
+    });
     host::recipe_build(tree, recipes.iter().map(|name| &manifests[name]))?;
     let (cargo, order): (Vec<String>, Vec<String>) = order
         .into_iter()
@@ -1396,6 +1409,42 @@ fn sdk_in(
         sdk_dir.display()
     );
     Ok(())
+}
+
+/// The run that a `libraries` component's ninja edge asks for (ADR-565). Its SDK has the parts
+/// of the component's dependencies only, so an undeclared one is missing and not found by luck.
+fn run_recipe(
+    tree: &std::path::Path,
+    manifests: &BTreeMap<String, manifest::Manifest>,
+    target: &str,
+    name: &str,
+) -> Result<(), String> {
+    let m = manifests
+        .get(name)
+        .filter(|m| m.kind == recipe::KIND)
+        .ok_or_else(|| {
+            format!(
+                "error: E-USAGE: no component '{name}' of kind '{}'",
+                recipe::KIND
+            )
+        })?;
+    let table = flags::target(target)
+        .ok_or_else(|| format!("error: E-SCHEMA: unknown target '{target}' (S01 target table)"))?;
+    let tree = &std::fs::canonicalize(tree)
+        .map_err(|e| format!("error: E-ROOT: {}: {e}", tree.display()))?;
+    let parts: BTreeMap<String, manifest::Manifest> = recipe::closure(m, manifests)
+        .into_iter()
+        .map(|name| (name.to_string(), manifests[name].clone()))
+        .collect();
+    let sdk = |staged: &std::path::Path, whole: &std::path::Path| {
+        let mut merged = BTreeMap::new();
+        for root in SDK_ROOTS {
+            merge_parts(staged, root, &whole.join(root), &parts, &mut merged)?;
+        }
+        sdkfw::write_sdk_settings(whole)
+    };
+    let build = build_root(tree).join(target);
+    recipe::run(tree, &build, m, table, sdk, stage)
 }
 
 /// Copies the `root` directory of every component's part to `fresh`. `merged`

@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# A component whose libraries a script builds (ADR-565): what it sees, what it must
+# install, when it runs again, and a program that links one of its libraries.
+name   = "recipe"
+kind   = "script"
+run    = "bash run.sh"
+expect = "recipe: 2 targets built, 3 reruns, 2 rebuilds idle, 5 refusals"

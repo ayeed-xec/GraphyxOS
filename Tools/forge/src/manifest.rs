@@ -23,6 +23,7 @@ pub const KINDS: &[&str] = &[
     "test-kernel",
     "host-tool",
     "data",
+    crate::recipe::KIND,
 ];
 
 pub const STATES: &[&str] = &["working", "incomplete", "experimental"];
@@ -87,10 +88,18 @@ pub struct Manifest {
     pub umbrella: String,
     #[serde(default)]
     pub cargo: String,
-    /// A stage-1 tool that forge does not compile itself: the script, relative to
-    /// the tree, that builds it (S02, ADR-36).
+    /// What forge does not compile itself: the script, relative to the tree, that
+    /// builds a stage-1 tool (S02, ADR-36) or a target's libraries (ADR-565).
     #[serde(default)]
     pub recipe: String,
+    /// For kind `libraries`: the files and directories of the tree that the recipe
+    /// reads, the dylibs it installs and its other files (`recipe.rs`).
+    #[serde(default)]
+    pub recipe_inputs: Vec<String>,
+    #[serde(default)]
+    pub libraries: Vec<String>,
+    #[serde(default)]
+    pub installs: Vec<String>,
     #[serde(default)]
     pub targets: Vec<String>,
     #[serde(default)]
@@ -472,9 +481,9 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
         ));
     }
     if !m.recipe.is_empty() {
-        if m.kind != "host-tool" {
+        if m.kind != "host-tool" && m.kind != crate::recipe::KIND {
             return Err(format!(
-                "E-SCHEMA: component '{}' sets recipe but kind is '{}'; a recipe builds a host-tool",
+                "E-SCHEMA: component '{}' sets recipe but kind is '{}'; a recipe builds a host-tool or libraries",
                 m.name, m.kind
             ));
         }
@@ -485,6 +494,7 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
             ));
         }
     }
+    crate::recipe::check_schema(m)?;
     if !m.cargo.is_empty() && m.kind != "host-tool" {
         return Err(format!(
             "E-SCHEMA: component '{}' sets cargo but kind is '{}'; cargo builds a host-tool",
@@ -674,6 +684,9 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     check_rel(&m.vendored.patches, "vendored.patches")?;
     check_rel(&m.cargo, "cargo")?;
     check_rel(&m.recipe, "recipe")?;
+    for input in &m.recipe_inputs {
+        check_rel(input, "recipe_inputs")?;
+    }
     // Flags are written into build.ninja, where a newline starts a statement.
     for (target, f) in &m.flags {
         if let Some(flag) = f
@@ -1187,8 +1200,14 @@ sources = []
     #[test]
     fn every_kind_is_accepted_for_a_minimal_manifest() {
         for kind in KINDS {
+            // Minimal for this kind is a recipe, what it installs and for which target.
+            let more = if *kind == crate::recipe::KIND {
+                "recipe = \"k.sh\"\nlibraries = [\"usr/lib/k.dylib\"]\ntargets = [\"arm64-graphyx\"]\n"
+            } else {
+                ""
+            };
             let text = format!(
-                "name = \"k\"\nlayer = \"foundation\"\nlicense = \"MIT\"\nstate = \"experimental\"\nkind = \"{kind}\"\nsources = []\n"
+                "name = \"k\"\nlayer = \"foundation\"\nlicense = \"MIT\"\nstate = \"experimental\"\nkind = \"{kind}\"\nsources = []\n{more}"
             );
             parse(&text).unwrap_or_else(|e| panic!("kind {kind} must be valid: {e}"));
         }

@@ -9068,6 +9068,13 @@ library is then staged, signed, put in the trust cache and found by its install 
 a library forge linked itself. The recipe's inputs are declared, so the build graph knows
 when to run it again.
 
+The kind is `libraries`, and its keys are `recipe`, `recipe_inputs`, `libraries` and
+`installs` (`Tools/forge/src/recipe.rs`). The SDK a recipe gets is merged from the component's
+dependencies alone, so a missing dependency is an error and not an accident. Each run has a
+new directory. A recipe may take many minutes, so `forge build` without names leaves these
+components out and says so, as it does for the stage-1 tools (ADR-36); an image or a component
+that needs one builds it. `Tests/forge/recipe` covers this on both architectures.
+
 *Alternatives considered.* Building Swift outside forge and adding the files to an image
 with `--add`: the image would not know which component a program's library comes from, and
 the link check would not see it. Teaching forge to compile the standard library itself:

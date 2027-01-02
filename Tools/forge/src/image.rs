@@ -15,6 +15,7 @@ use crate::flags::Target;
 use crate::macho;
 use crate::manifest::Manifest;
 use crate::ninja;
+use crate::recipe;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
@@ -228,6 +229,19 @@ fn providers(
     target: &Target,
     build_dir: &Path,
 ) -> BTreeMap<String, Source> {
+    let recipes = order
+        .iter()
+        .map(|name| &manifests[name])
+        .filter(|m| m.kind == recipe::KIND)
+        .flat_map(|m| {
+            recipe::libraries(m, target).into_iter().map(|library| {
+                let source = Source {
+                    component: m.name.clone(),
+                    file: build_dir.join(recipe::output(m, &library)),
+                };
+                (format!("/{library}"), source)
+            })
+        });
     order
         .iter()
         .map(|name| &manifests[name])
@@ -240,6 +254,7 @@ fn providers(
             };
             Some((m.install_name.clone(), source))
         })
+        .chain(recipes)
         .collect()
 }
 
