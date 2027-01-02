@@ -34,6 +34,15 @@ typedef asl_object_t aslresponse;
 #define ASL_LEVEL_INFO 6
 #define ASL_LEVEL_DEBUG 7
 
+#define ASL_STRING_EMERG "Emergency"
+#define ASL_STRING_ALERT "Alert"
+#define ASL_STRING_CRIT "Critical"
+#define ASL_STRING_ERR "Error"
+#define ASL_STRING_WARNING "Warning"
+#define ASL_STRING_NOTICE "Notice"
+#define ASL_STRING_INFO "Info"
+#define ASL_STRING_DEBUG "Debug"
+
 #define ASL_OPT_STDERR 0x00000001
 #define ASL_OPT_NO_REMOTE 0x00000002
 #define ASL_OPT_NO_DELAY 0x00000004

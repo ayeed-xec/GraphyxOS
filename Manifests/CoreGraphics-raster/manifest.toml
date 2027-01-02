@@ -14,14 +14,16 @@ sources      = ["src/path/*.c", "src/raster/*.c"]
 include_dirs = ["src"]
 private_headers = true
 
+optimize = "speed"
+
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 # As in the framework: the same bytes on both architectures (ADR-899).
 [flags.x86_64-graphyx]
-cflags = ["-O2", "-fvisibility=hidden", "-ffp-contract=off"]
+cflags = ["-fvisibility=hidden", "-ffp-contract=off"]
 
 [flags.arm64-graphyx]
-cflags = ["-O2", "-fvisibility=hidden", "-ffp-contract=off"]
+cflags = ["-fvisibility=hidden", "-ffp-contract=off"]
 
 [deps]
 internal = [

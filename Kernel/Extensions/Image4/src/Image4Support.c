@@ -575,19 +575,21 @@ static const amfi_t amfi_interface = {
 };
 
 /*
- * The trust cache a cdhash is in, for the MAC policy (Image4Policy.c):
- * static caches first, as query does. Returns the cache's type, or
- * kTCTypeInvalid when no cache holds the cdhash.
+ * What the trust caches say about a cdhash, for the MAC policy
+ * (Image4Policy.c): static caches first, as query does. An entry names
+ * system code with TC_FLAG_PLATFORM; an entry without it is code the owner of
+ * the build trusts and that is not part of the system.
  */
-TCType_t image4_lookup(const uint8_t cdhash[TC_HASH_SIZE])
+signature_trust_t image4_trust(const uint8_t cdhash[TC_HASH_SIZE])
 {
     TrustCacheQueryToken_t token;
     TCReturn_t result = tc_query(NULL, kTCQueryTypeAll, cdhash, &token);
+    const uint8_t *entry = token.trustCacheEntry;
 
-    if (result.error != kTCReturnSuccess || token.trustCache == NULL) {
-        return kTCTypeInvalid;
+    if (result.error != kTCReturnSuccess || token.trustCache == NULL || entry == NULL) {
+        return SIGNATURE_TRUST_NONE;
     }
-    return token.trustCache->type;
+    return (entry[21] & TC_FLAG_PLATFORM) != 0 ? SIGNATURE_TRUST_PLATFORM : SIGNATURE_TRUST_USER;
 }
 
 void image4_hex(char *out, const uint8_t *bytes, size_t count)

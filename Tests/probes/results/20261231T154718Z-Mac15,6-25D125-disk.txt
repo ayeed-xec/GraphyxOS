@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-31T15:47:18Z
+commit: a5c7230cee6440c637b6578f83c6e2aa555f93cd
+probes-modified-locally: yes
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe foundation/difference arch=arm64 translated=0
+constant insert=0 remove=1 omit-inserted=1 omit-removed=2 infer-moves=4
+class case=change-class name=NSOrderedCollectionChange super=NSObject image=Foundation size=40
+class case=difference-class name=NSOrderedCollectionDifference super=NSObject image=Foundation size=48
+class case=moves-class name=_NSOrderedCollectionDifferenceMoves super=NSObject image=Foundation size=32
+change case=insert value=insert:5:NSNotFound:x<__NSCFConstantString> class=NSOrderedCollectionChange assoc-nsnotfound=1
+change case=remove value=remove:0:NSNotFound:x<__NSCFConstantString>
+change case=associated value=insert:5:7:x<__NSCFConstantString>
+change case=nil-object value=remove:5:NSNotFound:nil
+change case=init value=insert:2:9:q<__NSCFConstantString>
+change case=nil raised=NSInvalidArgumentException reason=Invalid type for change
+change case=equality value=same-equal=1 same-hash=1 index=0 type=0 assoc=0 equals-string=0 hash=18446744073709551361
+change case=description value=insert=<<NSOrderedCollectionChange: 0x1037bb580>> remove=<<NSOrderedCollectionChange: 0x1037bb5b0>> debug=<<NSOrderedCollectionChange: 0x1037bb580>(insertion of object <__NSCFConstantString: 0x102f109a8> at index 1)>
+change case=protocols value=copying=0 mutableCopying=0 coding=0 copy-class=- copy-is-self=0 copy-equal=0
+change case=mutable-ivar value=init=insert:1:NSNotFound:x<__NSCFConstantString> held=insert:1:NSNotFound:m!<__NSCFString>
+diff case=equal options=0 ins={} rem={} has=0 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b} inverse={a,b} direct={a,b}
+diff case=insert-one options=0 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c} inverse={a,b,c} direct={a}
+diff case=remove-one options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,c} direct={a,b,b,c}
+diff case=empty-to-one options=0 ins={} rem={remove:0:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={} mutable={} inverse={a} direct=nil
+diff case=one-to-empty options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a} mutable={a} inverse={} direct={a,a}
+diff case=replace options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,x,c} direct={a,b,c}
+diff case=prefix options=0 ins={insert:2:NSNotFound:c<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,b} direct={a,b,c,c}
+diff case=suffix options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={b,c} direct={a,a,b,c}
+diff case=reverse options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>} rem={remove:0:NSNotFound:c<__NSCFConstantString>,remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={c,b,a} direct={c,b,c}
+diff case=rotate options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={remove:3:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d} inverse={b,c,d,a} direct={a,a,b,c}
+diff case=rotate-infer options=4 ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d} inverse={b,c,d,a} direct={a,a,b,c}
+diff case=reverse-infer options=4 ins={insert:1:1:b<__NSCFConstantString>,insert:2:0:c<__NSCFConstantString>} rem={remove:0:2:c<__NSCFConstantString>,remove:1:1:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={c,b,a} direct={c,b,c}
+diff case=replace-infer options=4 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,x,c} direct={a,b,c}
+diff case=rotate-long options=4 ins={insert:0:3:a<__NSCFConstantString>,insert:1:4:b<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>,remove:4:1:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={c,d,e,a,b} direct={a,b,a,b,c}
+diff case=reverse-omit options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=swap-infer options=4 ins={insert:1:0:b<__NSCFConstantString>,insert:3:2:d<__NSCFConstantString>} rem={remove:0:1:b<__NSCFConstantString>,remove:2:3:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={b,a,d,c,e} direct={b,b,d,d,e}
+diff case=swap options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:0:NSNotFound:b<__NSCFConstantString>,remove:2:NSNotFound:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={b,a,d,c,e} direct={b,b,d,d,e}
+diff case=duplicate-insert options=0 ins={} rem={remove:1:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b} inverse={a,a,b} direct={a}
+diff case=duplicate-remove options=0 ins={insert:1:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,a,b} mutable={a,a,b} inverse={a,b} direct={a,a,a,b}
+diff case=duplicate-move options=0 ins={insert:2:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:c<__NSCFConstantString>} rem={remove:1:NSNotFound:c<__NSCFConstantString>,remove:2:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={a,c,a,b} direct={a,c,a,c}
+diff case=duplicate-rotate options=4 ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={b,a,c,a} direct={a,a,b,a}
+diff case=duplicate-infer options=4 ins={insert:2:2:a<__NSCFConstantString>,insert:3:1:c<__NSCFConstantString>} rem={remove:1:3:c<__NSCFConstantString>,remove:2:2:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={a,c,a,b} direct={a,c,a,c}
+diff case=scattered-omit options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=scattered-plain options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>,insert:4:NSNotFound:e<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>,remove:4:NSNotFound:z<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={x,b,d,y,z} direct={a,b,c,c,e}
+diff case=scattered-infer options=4 ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>,insert:4:NSNotFound:e<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>,remove:4:NSNotFound:z<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={x,b,d,y,z} direct={a,b,c,c,e}
+diff case=numbers options=0 ins={insert:3:NSNotFound:4<NSConstantIntegerNumber>} rem={remove:1:NSNotFound:4<NSConstantIntegerNumber>,remove:4:NSNotFound:5<NSConstantIntegerNumber>} has=1 class=NSOrderedCollectionDifference applied={1,2,3,4} mutable={1,2,3,4} inverse={1,4,2,3,5} direct=nil
+diff case=numbers-different options=0 ins={insert:0:NSNotFound:1<NSConstantIntegerNumber>,insert:1:NSNotFound:2<NSConstantIntegerNumber>} rem={remove:0:NSNotFound:3<NSConstantIntegerNumber>,remove:1:NSNotFound:4<NSConstantIntegerNumber>} has=1 class=NSOrderedCollectionDifference applied={1,2} mutable={1,2} inverse={3,4} direct={1,2}
+diff case=identity-infer options=4 ins={insert:0:2:m<__NSCFString>} rem={remove:2:0:m<__NSCFString>} has=1 class=NSOrderedCollectionDifference applied={m,b,c} mutable={m,b,c} inverse={b,c,m} direct={m,m,b}
+diff case=identity-equal options=4 ins={insert:0:2:m!<__NSCFString>} rem={remove:2:0:m!<__NSCFString>} has=1 class=NSOrderedCollectionDifference applied={m!,b,c} mutable={m!,b,c} inverse={b,c,m!} direct={m!,m!,b}
+diff case=omit-inserted options=1 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c} inverse={a,b,c} direct={a}
+diff case=omit-removed options=2 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,c} direct={a,b,b,c}
+diff case=omit-both options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=omit-infer options=7 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+omit-apply case=omit-removed value=ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 applied={a,b,b,c}
+omit-apply case=omit-inserted value=ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 applied={a}
+equivalence case=identity raised=NSInvalidArgumentException reason=Inferring moves is not supported when using a custom equivalence test
+equivalence case=apply value=ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={remove:1:NSNotFound:c<__NSCFConstantString>} has=1 applied={a,a}
+equivalence case=nil-block signal=11
+equivalence case=nil-other raised=NSInvalidArgumentException reason=Cannot diff nil parameter
+shape case=difference value=difference=NSOrderedCollectionDifference ins=__NSSingleObjectArrayI rem=__NSSingleObjectArrayI copying=0 coding=0 fast=1 yielded={NSOrderedCollectionChange,NSOrderedCollectionChange} equal=1 same-hash=1 empty-ins=__NSArray0
+shape case=empty value=ins={} rem={} has=0
+shape case=enumerated value=ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>} has=1 yielded={remove:3:NSNotFound:y<__NSCFConstantString>,remove:0:NSNotFound:x<__NSCFConstantString>,insert:0:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} count-ivars=48
+shape case=transform raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+shape case=transform-nil-block signal=11
+shape case=inverse value=forward=ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:d<__NSCFConstantString>} has=1 inverse=ins={insert:1:NSNotFound:x<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1
+shape case=inverse-of-manual value=init=ins={insert:0:NSNotFound:i<__NSCFConstantString>} rem={remove:2:NSNotFound:r<__NSCFConstantString>} has=1 inverse=ins={insert:2:NSNotFound:r<__NSCFConstantString>} rem={remove:0:NSNotFound:i<__NSCFConstantString>} has=1
+shape case=moves value=ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 classes={NSOrderedCollectionChange,NSOrderedCollectionChange}
+manual case=basic value=ins={insert:1:NSNotFound:I<__NSCFConstantString>} rem={remove:2:NSNotFound:c<__NSCFConstantString>} has=1 applied={a,I,b}
+manual case=unordered-indexes value=ins={insert:1:NSNotFound:I1<__NSCFConstantString>,insert:3:NSNotFound:I3<__NSCFConstantString>} rem={remove:0:NSNotFound:R0<__NSCFConstantString>,remove:2:NSNotFound:R2<__NSCFConstantString>} has=1 applied={q,I1,r,I3}
+manual case=unordered-indexes-reversed-objects value=ins={insert:1:NSNotFound:first<__NSCFConstantString>,insert:3:NSNotFound:second<__NSCFConstantString>} rem={} has=1 applied=nil
+manual case=nil-objects value=ins={insert:0:NSNotFound:nil} rem={remove:0:NSNotFound:nil} has=1 applied=nil
+manual case=few-objects raised=NSInvalidArgumentException reason=Count of inserted objects does not match count of inserted indexes
+manual case=many-objects raised=NSInvalidArgumentException reason=Count of inserted objects does not match count of inserted indexes
+manual case=no-inserted-objects value=ins={insert:1:NSNotFound:nil} rem={} has=1
+manual case=additional value=ins={insert:0:NSNotFound:I<__NSCFConstantString>,insert:2:NSNotFound:E<__NSCFConstantString>} rem={remove:0:NSNotFound:a<__NSCFConstantString>,remove:2:NSNotFound:c<__NSCFConstantString>} has=1 ins=insert:2:NSNotFound:E<__NSCFConstantString> rem=remove:2:NSNotFound:c<__NSCFConstantString>
+manual case=init-with-changes value=ins={insert:1:NSNotFound:x<__NSCFConstantString>} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 applied={a,x,c}
+manual case=init-with-changes-two value=ins={insert:0:NSNotFound:x<__NSCFConstantString>,insert:2:NSNotFound:y<__NSCFConstantString>} rem={} has=1
+manual case=empty value=ins={} rem={} has=0
+apply case=remove-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+apply case=remove-wrong-object value={a}
+apply case=remove-nil-object value=ins={} rem={remove:1:NSNotFound:<null><NSNull>} has=1
+apply case=insert-past-end value=nil
+apply case=insert-at-end value={a,b,x}
+apply case=insert-nil value=nil
+apply case=mutable-remove-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+apply case=mutable-remove-wrong-object value={a}
+apply case=mutable-order value=at-end={I0,I1,c}
+apply case=mutable-after-failure value=raised=none array={a,I,b}
+apply case=insert-wrong-order value={E,L,a}
+set case=equal options=0 ins={} rem={} has=0 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b}
+set case=insert options=0 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c}
+set case=remove options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=replace options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=move options=4 ins={insert:2:0:c<__NSCFConstantString>} rem={remove:0:2:c<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=move-plain options=0 ins={insert:2:NSNotFound:c<__NSCFConstantString>} rem={remove:0:NSNotFound:c<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=swap options=4 ins={insert:1:0:b<__NSCFConstantString>,insert:3:2:d<__NSCFConstantString>} rem={remove:0:1:b<__NSCFConstantString>,remove:2:3:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d}
+set case=apply-invalid value={x,a}
+set case=difference-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+set case=nil-other raised=NSInvalidArgumentException reason=Cannot diff nil parameter
+== exit 0
+== probe foundation/difference arch=x86_64 translated=1
+constant insert=0 remove=1 omit-inserted=1 omit-removed=2 infer-moves=4
+class case=change-class name=NSOrderedCollectionChange super=NSObject image=Foundation size=40
+class case=difference-class name=NSOrderedCollectionDifference super=NSObject image=Foundation size=48
+class case=moves-class name=_NSOrderedCollectionDifferenceMoves super=NSObject image=Foundation size=32
+change case=insert value=insert:5:NSNotFound:x<__NSCFConstantString> class=NSOrderedCollectionChange assoc-nsnotfound=1
+change case=remove value=remove:0:NSNotFound:x<__NSCFConstantString>
+change case=associated value=insert:5:7:x<__NSCFConstantString>
+change case=nil-object value=remove:5:NSNotFound:nil
+change case=init value=insert:2:9:q<__NSCFConstantString>
+change case=nil raised=NSInvalidArgumentException reason=Invalid type for change
+change case=equality value=same-equal=1 same-hash=1 index=0 type=0 assoc=0 equals-string=0 hash=18446744073709551361
+change case=description value=insert=<<NSOrderedCollectionChange: 0x7fc72f804270>> remove=<<NSOrderedCollectionChange: 0x7fc72f804180>> debug=<<NSOrderedCollectionChange: 0x7fc72f804270>(insertion of object <__NSCFConstantString: 0x10209f9a8> at index 1)>
+change case=protocols value=copying=0 mutableCopying=0 coding=0 copy-class=- copy-is-self=0 copy-equal=0
+change case=mutable-ivar value=init=insert:1:NSNotFound:x<__NSCFConstantString> held=insert:1:NSNotFound:m!<__NSCFString>
+diff case=equal options=0 ins={} rem={} has=0 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b} inverse={a,b} direct={a,b}
+diff case=insert-one options=0 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c} inverse={a,b,c} direct={a}
+diff case=remove-one options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,c} direct={a,b,b,c}
+diff case=empty-to-one options=0 ins={} rem={remove:0:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={} mutable={} inverse={a} direct=nil
+diff case=one-to-empty options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a} mutable={a} inverse={} direct={a,a}
+diff case=replace options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,x,c} direct={a,b,c}
+diff case=prefix options=0 ins={insert:2:NSNotFound:c<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,b} direct={a,b,c,c}
+diff case=suffix options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={b,c} direct={a,a,b,c}
+diff case=reverse options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>} rem={remove:0:NSNotFound:c<__NSCFConstantString>,remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={c,b,a} direct={c,b,c}
+diff case=rotate options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={remove:3:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d} inverse={b,c,d,a} direct={a,a,b,c}
+diff case=rotate-infer options=4 ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d} inverse={b,c,d,a} direct={a,a,b,c}
+diff case=reverse-infer options=4 ins={insert:1:1:b<__NSCFConstantString>,insert:2:0:c<__NSCFConstantString>} rem={remove:0:2:c<__NSCFConstantString>,remove:1:1:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={c,b,a} direct={c,b,c}
+diff case=replace-infer options=4 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,x,c} direct={a,b,c}
+diff case=rotate-long options=4 ins={insert:0:3:a<__NSCFConstantString>,insert:1:4:b<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>,remove:4:1:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={c,d,e,a,b} direct={a,b,a,b,c}
+diff case=reverse-omit options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=swap-infer options=4 ins={insert:1:0:b<__NSCFConstantString>,insert:3:2:d<__NSCFConstantString>} rem={remove:0:1:b<__NSCFConstantString>,remove:2:3:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={b,a,d,c,e} direct={b,b,d,d,e}
+diff case=swap options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:0:NSNotFound:b<__NSCFConstantString>,remove:2:NSNotFound:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={b,a,d,c,e} direct={b,b,d,d,e}
+diff case=duplicate-insert options=0 ins={} rem={remove:1:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b} inverse={a,a,b} direct={a}
+diff case=duplicate-remove options=0 ins={insert:1:NSNotFound:a<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,a,b} mutable={a,a,b} inverse={a,b} direct={a,a,a,b}
+diff case=duplicate-move options=0 ins={insert:2:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:c<__NSCFConstantString>} rem={remove:1:NSNotFound:c<__NSCFConstantString>,remove:2:NSNotFound:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={a,c,a,b} direct={a,c,a,c}
+diff case=duplicate-rotate options=4 ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={b,a,c,a} direct={a,a,b,a}
+diff case=duplicate-infer options=4 ins={insert:2:2:a<__NSCFConstantString>,insert:3:1:c<__NSCFConstantString>} rem={remove:1:3:c<__NSCFConstantString>,remove:2:2:a<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,a,c} mutable={a,b,a,c} inverse={a,c,a,b} direct={a,c,a,c}
+diff case=scattered-omit options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=scattered-plain options=0 ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>,insert:4:NSNotFound:e<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>,remove:4:NSNotFound:z<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={x,b,d,y,z} direct={a,b,c,c,e}
+diff case=scattered-infer options=4 ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:2:NSNotFound:c<__NSCFConstantString>,insert:4:NSNotFound:e<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>,remove:4:NSNotFound:z<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d,e} mutable={a,b,c,d,e} inverse={x,b,d,y,z} direct={a,b,c,c,e}
+diff case=numbers options=0 ins={insert:3:NSNotFound:4<NSConstantIntegerNumber>} rem={remove:1:NSNotFound:4<NSConstantIntegerNumber>,remove:4:NSNotFound:5<NSConstantIntegerNumber>} has=1 class=NSOrderedCollectionDifference applied={1,2,3,4} mutable={1,2,3,4} inverse={1,4,2,3,5} direct=nil
+diff case=numbers-different options=0 ins={insert:0:NSNotFound:1<NSConstantIntegerNumber>,insert:1:NSNotFound:2<NSConstantIntegerNumber>} rem={remove:0:NSNotFound:3<NSConstantIntegerNumber>,remove:1:NSNotFound:4<NSConstantIntegerNumber>} has=1 class=NSOrderedCollectionDifference applied={1,2} mutable={1,2} inverse={3,4} direct={1,2}
+diff case=identity-infer options=4 ins={insert:0:2:m<__NSCFString>} rem={remove:2:0:m<__NSCFString>} has=1 class=NSOrderedCollectionDifference applied={m,b,c} mutable={m,b,c} inverse={b,c,m} direct={m,m,b}
+diff case=identity-equal options=4 ins={insert:0:2:m!<__NSCFString>} rem={remove:2:0:m!<__NSCFString>} has=1 class=NSOrderedCollectionDifference applied={m!,b,c} mutable={m!,b,c} inverse={b,c,m!} direct={m!,m!,b}
+diff case=omit-inserted options=1 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c} inverse={a,b,c} direct={a}
+diff case=omit-removed options=2 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c} inverse={a,c} direct={a,b,b,c}
+diff case=omit-both options=3 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+diff case=omit-infer options=7 raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+omit-apply case=omit-removed value=ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 applied={a,b,b,c}
+omit-apply case=omit-inserted value=ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 applied={a}
+equivalence case=identity raised=NSInvalidArgumentException reason=Inferring moves is not supported when using a custom equivalence test
+equivalence case=apply value=ins={insert:0:NSNotFound:a<__NSCFConstantString>} rem={remove:1:NSNotFound:c<__NSCFConstantString>} has=1 applied={a,a}
+equivalence case=nil-block signal=11
+equivalence case=nil-other raised=NSInvalidArgumentException reason=Cannot diff nil parameter
+shape case=difference value=difference=NSOrderedCollectionDifference ins=__NSSingleObjectArrayI rem=__NSSingleObjectArrayI copying=0 coding=0 fast=1 yielded={NSOrderedCollectionChange,NSOrderedCollectionChange} equal=1 same-hash=1 empty-ins=__NSArray0
+shape case=empty value=ins={} rem={} has=0
+shape case=enumerated value=ins={insert:0:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:0:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:y<__NSCFConstantString>} has=1 yielded={remove:3:NSNotFound:y<__NSCFConstantString>,remove:0:NSNotFound:x<__NSCFConstantString>,insert:0:NSNotFound:a<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} count-ivars=48
+shape case=transform raised=NSInvalidArgumentException reason=*** -[__NSArrayM insertObject:atIndex:]: object cannot be nil
+shape case=transform-nil-block signal=11
+shape case=inverse value=forward=ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>,remove:3:NSNotFound:d<__NSCFConstantString>} has=1 inverse=ins={insert:1:NSNotFound:x<__NSCFConstantString>,insert:3:NSNotFound:d<__NSCFConstantString>} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1
+shape case=inverse-of-manual value=init=ins={insert:0:NSNotFound:i<__NSCFConstantString>} rem={remove:2:NSNotFound:r<__NSCFConstantString>} has=1 inverse=ins={insert:2:NSNotFound:r<__NSCFConstantString>} rem={remove:0:NSNotFound:i<__NSCFConstantString>} has=1
+shape case=moves value=ins={insert:0:3:a<__NSCFConstantString>} rem={remove:3:0:a<__NSCFConstantString>} has=1 classes={NSOrderedCollectionChange,NSOrderedCollectionChange}
+manual case=basic value=ins={insert:1:NSNotFound:I<__NSCFConstantString>} rem={remove:2:NSNotFound:c<__NSCFConstantString>} has=1 applied={a,I,b}
+manual case=unordered-indexes value=ins={insert:1:NSNotFound:I1<__NSCFConstantString>,insert:3:NSNotFound:I3<__NSCFConstantString>} rem={remove:0:NSNotFound:R0<__NSCFConstantString>,remove:2:NSNotFound:R2<__NSCFConstantString>} has=1 applied={q,I1,r,I3}
+manual case=unordered-indexes-reversed-objects value=ins={insert:1:NSNotFound:first<__NSCFConstantString>,insert:3:NSNotFound:second<__NSCFConstantString>} rem={} has=1 applied=nil
+manual case=nil-objects value=ins={insert:0:NSNotFound:nil} rem={remove:0:NSNotFound:nil} has=1 applied=nil
+manual case=few-objects raised=NSInvalidArgumentException reason=Count of inserted objects does not match count of inserted indexes
+manual case=many-objects raised=NSInvalidArgumentException reason=Count of inserted objects does not match count of inserted indexes
+manual case=no-inserted-objects value=ins={insert:1:NSNotFound:nil} rem={} has=1
+manual case=additional value=ins={insert:0:NSNotFound:I<__NSCFConstantString>,insert:2:NSNotFound:E<__NSCFConstantString>} rem={remove:0:NSNotFound:a<__NSCFConstantString>,remove:2:NSNotFound:c<__NSCFConstantString>} has=1 ins=insert:2:NSNotFound:E<__NSCFConstantString> rem=remove:2:NSNotFound:c<__NSCFConstantString>
+manual case=init-with-changes value=ins={insert:1:NSNotFound:x<__NSCFConstantString>} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 applied={a,x,c}
+manual case=init-with-changes-two value=ins={insert:0:NSNotFound:x<__NSCFConstantString>,insert:2:NSNotFound:y<__NSCFConstantString>} rem={} has=1
+manual case=empty value=ins={} rem={} has=0
+apply case=remove-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+apply case=remove-wrong-object value={a}
+apply case=remove-nil-object value=ins={} rem={remove:1:NSNotFound:<null><NSNull>} has=1
+apply case=insert-past-end value=nil
+apply case=insert-at-end value={a,b,x}
+apply case=insert-nil value=nil
+apply case=mutable-remove-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+apply case=mutable-remove-wrong-object value={a}
+apply case=mutable-order value=at-end={I0,I1,c}
+apply case=mutable-after-failure value=raised=none array={a,I,b}
+apply case=insert-wrong-order value={E,L,a}
+set case=equal options=0 ins={} rem={} has=0 class=NSOrderedCollectionDifference applied={a,b} mutable={a,b}
+set case=insert options=0 ins={} rem={remove:1:NSNotFound:b<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,c} mutable={a,c}
+set case=remove options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=replace options=0 ins={insert:1:NSNotFound:b<__NSCFConstantString>} rem={remove:1:NSNotFound:x<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=move options=4 ins={insert:2:0:c<__NSCFConstantString>} rem={remove:0:2:c<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=move-plain options=0 ins={insert:2:NSNotFound:c<__NSCFConstantString>} rem={remove:0:NSNotFound:c<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c} mutable={a,b,c}
+set case=swap options=4 ins={insert:1:0:b<__NSCFConstantString>,insert:3:2:d<__NSCFConstantString>} rem={remove:0:1:b<__NSCFConstantString>,remove:2:3:d<__NSCFConstantString>} has=1 class=NSOrderedCollectionDifference applied={a,b,c,d} mutable={a,b,c,d}
+set case=apply-invalid value={x,a}
+set case=difference-past-end raised=NSInvalidArgumentException reason=Count of removed objects does not match count of removed indexes
+set case=nil-other raised=NSInvalidArgumentException reason=Cannot diff nil parameter
+== exit 0

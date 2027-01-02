@@ -26,7 +26,7 @@ library=("$here/kernel.c" "$testing/testing.c" "$src/client/ws_client.c" "$src/s
 for part in message memory iosurface server client; do
     library+=("$src/transport/ws_port_$part.c")
 done
-for part in server screen scene cover router pacer region composite shadow; do
+for part in server screen scene book cover router pacer region composite shadow; do
     library+=("$src/server/ws_$part.c")
 done
 

@@ -16,6 +16,8 @@
 #   org.graphyx.once         LaunchOnlyOnce with KeepAlive runs exactly once
 #   org.graphyx.orphan       AbandonProcessGroup false: its child is killed
 #   org.graphyx.orphan-abandon  AbandonProcessGroup true: its child survives
+#   org.graphyx.stopped      stops itself: it has not ended, and goes on when continued
+#   org.graphyx.stopped-peer  an orphan and a job that end meanwhile are reaped
 #   org.graphyx.session     each job is a session and process group leader
 #   org.graphyx.stdio       default stdout/stderr are /dev/null
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
@@ -35,6 +37,7 @@
 #   org.graphyx.demand       makes jobs and what starts them: sockets, paths, queues, times,
 #                            mounts, other jobs, and a thousand at once
 #                            (Tests/images/launchd/demand/demand.c)
+#   org.graphyx.kernelmanagerd  tells the kernel that all drivers are there, and ends
 #   org.graphyx.leave        jobs that are idle, clean and busy when they are ended
 #                            (Tests/images/launchd/leave/leave.c)
 #
@@ -261,6 +264,15 @@ boot() {
 		'^job: orphan parent tag=abandon-false child=[0-9]+$'
 	expect_absent "$log" '^orphan: survived tag=abandon-false '
 
+	# A job that a signal stopped has not ended: launchd leaves it and its group alone, reaps
+	# what ends meanwhile, and the job goes on when it is continued.
+	expect_in_order "$log" \
+		'^stopped: begin pid=[0-9]+$' \
+		'^stopped-peer: orphan reaped while pid=[0-9]+ is stopped$' \
+		'^stopped-peer: job reaped while pid=[0-9]+ is stopped$' \
+		'^stopped: went on pid=[0-9]+$'
+	expect_absent "$log" '^stopped-peer: FAIL' 'launchd: reap failed'
+
 	# Disabled: never started.  A SIGTERM-ignoring job: SIGKILL after ExitTimeOut.
 	expect_absent "$log" \
 		'^\[I\] launchd: org\.graphyx\.disabled: starting' \
@@ -446,6 +458,13 @@ boot() {
 		'^job: stopper running shutdown -h now$'
 	expect_absent "$log" '^leave: .*FAIL'
 	expect_count "$log" '^leave: busy: [0-9]+ has finished its work after SIGTERM$' 2
+
+	# The kernel takes the word of kernelmanagerd, once, that all drivers are there (ADR-624).
+	expect_in_order "$log" \
+		'^\[I\] launchd: org\.graphyx\.kernelmanagerd: started pid [0-9]+$' \
+		'^\[N\] launchd: org\.graphyx\.kernelmanagerd: exited with status 0$'
+	expect_count "$log" '^\[I\] launchd: org\.graphyx\.kernelmanagerd: started pid [0-9]+$' 1
+	expect_absent "$log" '^kernelmanagerd: '
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so shutdown(8) asks launchd. The job
 	# that ignores SIGTERM is killed after its ExitTimeOut, the busy one finishes its work, and

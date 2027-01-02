@@ -879,8 +879,9 @@ whenever a process of that user ends or is set up. The queue for a system withou
 two others, for the system and for users, and the system's goes first, so a user without room
 holds up nobody else. A start that comes from elsewhere, such as
 an expired throttle, goes behind those that wait. A start that fails is not tried again for at least
-a second, whatever `ThrottleInterval` says. xpcproxy has no deadline: a job whose
-`StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
+a second, whatever `ThrottleInterval` says. xpcproxy has no deadline. It opens the
+streams of a job without waiting, so a `StandardInPath` that is a FIFO without a writer does not
+hold it; a disk that does not answer can, and such a job stays in one of 16 places. The
 kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
 these limits.
 
@@ -907,8 +908,8 @@ The program has 20 s. Then it is killed and who waits hears `ETIMEDOUT`. A proce
 for a broken disk can outlive that signal and still change its file, so until it is reaped no
 other one starts, and every request that needs the disk fails at once.
 
-`launchd_state read <name>` and `launchd_state write <name> [aside]` take a name without a
-path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
+`launchd_state read <name>`, `launchd_state read-previous <name>` and
+`launchd_state write <name> [aside]` take a name without a path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
 input is never written. The new file is `<name>.new-<16 hex digits>`.
 
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
@@ -920,6 +921,24 @@ the user asked for counts more than a file that nobody can use. A file with entr
 without a valid label, is kept in the same way, and its other entries count. A second link to the file is
 no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
 the reason as long as settings of the file do not count.
+
+Two copies are kept, so that one bad file does not enable everything that was disabled. A write
+of a set that was read from a good file first gives that file a second name, `<name>.previous`,
+with `link(2)` and one `rename(2)` over the older copy, and only then renames the new file to
+`<name>`. After a crash at any step `<name>` is the old or the new file and `<name>.previous` is a
+file that was good. A file that was not good never becomes the previous copy: it is kept as
+`<name>.damaged`, as above, and the previous copy stays. A file system without links, or without
+room for one, keeps the older copy, and the write goes on.
+
+When `<name>` is there and cannot be used, launchd asks once for `<name>.previous`, which is
+checked like the file itself. A good one is the set, the log says that the last change may be
+missing, and the next write puts a good file under `<name>` again and keeps the bad one as
+`<name>.damaged`. When both are bad, or there is no previous copy, the set is empty, as above.
+When only `<name>` is missing, `launchd_state read` gives the previous copy in the same run: a
+start without any file costs no second program, and nothing in the log says that the copy was
+used. Who wants a set to be empty removes both files. The system's own file is read by launchd
+itself at its start, and so is its previous copy. Keeping the copy costs each write one more
+sync of the directory.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
@@ -1454,6 +1473,17 @@ Rules in the `exit` cell, in order:
    ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
    until the reap its pid is still the number of its group, and afterwards the kernel may
    give that number to another.
+   A job that a signal stopped has not ended, and nothing of this happens to it. The kernel
+   is built without `__DARWIN_UNIX03`, where `WSTOPPED` is 0177 (`bsd/sys/wait.h`), so its
+   `waitid` tells of a stopped child whatever options it was given, and with `WNOWAIT` of
+   the same one each time, with the ended ones behind it. launchd takes a child for ended
+   only when `si_code` is `CLD_EXITED`, `CLD_KILLED` or `CLD_DUMPED`. When `waitid(P_ALL)`
+   names another, it asks for each of its children alone (`proc_listpids` with
+   `PROC_PPID_ONLY`, then `waitid(P_PID)`), with one list for a run of ended children. A
+   list that is kept is dropped when `waitid(P_ALL)` answers by itself, and at its end a new
+   one is gone through before the answer is none. It
+   never calls `waitpid(-1)`, which would reap a leader before its group is ended.
+   Whether macOS tells the same is probe R112.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a

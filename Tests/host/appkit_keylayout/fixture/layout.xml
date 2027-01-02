@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE keyboard SYSTEM "../dtd/ldmlKeyboard.dtd">
+<!-- A layout made up for the tests of keylayout_gen, in the format of CLDR's keyboards/osx.
+     It is not CLDR's data and no keyboard has it. check.c holds what each key must give,
+     worked out from this file by hand. -->
+<keyboard locale="und-t-k0-fixture">
+	<version platform="1" number="1"/>
+	<names>
+		<name value="Fixture"/>
+	</names>
+	<keyMap>
+		<map iso="E00" to="^"/> <!-- a dead key: transforms begin with it -->
+		<map iso="E01" to="1"/>
+		<map iso="E02" to="2"/>
+		<map iso="D01" to="q"/>
+		<map iso="D02" to="w"/>
+		<map iso="D03" to="e"/>
+		<map iso="C01" to="a"/>
+		<map iso="C02" to="s"/>
+		<map iso="C03" to="d"/>
+		<!-- C04 gives nothing in this layer -->
+		<map iso="C13" to="X"/> <!-- Return's key code: never used -->
+		<map iso="B05" to="b"/>
+		<map iso="A03" to=" "/>
+	</keyMap>
+	<keyMap modifiers="shift+caps?">
+		<map iso="E00" to="~"/> <!-- a dead key -->
+		<map iso="E01" to="!"/>
+		<map iso="E02" to="@"/>
+		<map iso="D01" to="Q"/>
+		<map iso="D02" to="W"/>
+		<map iso="D03" to="E"/>
+		<map iso="C01" to="A"/>
+		<map iso="C02" to="S"/>
+		<map iso="C03" to="D"/>
+		<map iso="C04" to="F"/>
+		<map iso="C13" to="Y"/>
+		<map iso="B05" to="B"/>
+		<map iso="A03" to=" "/>
+	</keyMap>
+	<keyMap modifiers="caps">
+		<map iso="E00" to="^"/>
+		<map iso="E01" to="1"/>
+		<map iso="E02" to="2"/>
+		<map iso="D01" to="Q"/>
+		<map iso="D02" to="W"/>
+		<map iso="D03" to="E"/>
+		<map iso="C01" to="A"/>
+		<map iso="C02" to="S"/>
+		<map iso="C03" to="D"/>
+		<map iso="B05" to="B"/>
+		<map iso="A03" to=" "/>
+	</keyMap>
+	<keyMap modifiers="opt">
+		<map iso="E00" to="`"/> <!-- no transform begins with it: not dead -->
+		<map iso="E01" to="¡"/>
+		<map iso="E02" to="€"/>
+		<map iso="D01" to="œ"/>
+		<map iso="D02" to="^" transform="no"/>
+		<map iso="D03" to="´"/> <!-- a dead key -->
+		<map iso="C01" to="å"/>
+		<map iso="C02" to="ß"/>
+		<map iso="C03" to="∂"/>
+		<map iso="C04" to="ƒ"/>
+		<map iso="B05" to=""/>
+		<map iso="A03" to="\u{A0}"/>
+	</keyMap>
+	<keyMap modifiers="opt+shift+caps?">
+		<map iso="E00" to="\"/> <!-- a backslash alone is itself, as CLDR's layouts have it -->
+		<map iso="E01" to="⁄"/>
+		<map iso="E02" to="€€"/>
+		<map iso="D01" to="Œ"/>
+		<map iso="D03" to="´" transform="no"/>
+		<map iso="C01" to="Å"/>
+		<map iso="C02" to="SS"/>
+		<map iso="C03" to="\u{1D53B}"/> <!-- outside the BMP -->
+		<map iso="B05" to="&#x2013;"/>
+		<map iso="A03" to=" "/>
+	</keyMap>
+	<keyMap modifiers="ctrl+caps?+shift? ctrlL+opt+cmd?">
+		<map iso="E00" to="^" transform="no"/>
+		<map iso="D01" to="\u{11}"/>
+		<map iso="C01" to="\u{1}"/>
+		<map iso="C02" to="\u{13}"/>
+		<map iso="C03" to="\u{4}"/>
+		<map iso="A03" to=" "/>
+	</keyMap>
+	<transforms type="simple">
+		<transform from="^ " to="^"/>
+		<transform from="^a" to="â"/>
+		<transform from="^A" to="Â"/>
+		<transform from="^e" to="ê"/>
+		<transform from="^\u{73}" to="\u{15D}"/>
+		<transform from="^q" to="q\u{302}"/>
+		<transform from="^^" to="&#710;"/>
+		<transform from="^\u{1D53B}" to="\u{1D53B}\u{302}"/>
+		<transform from="~ " to="~"/>
+		<transform from="~a" to="ã"/>
+		<transform from="´ " to="´"/>
+		<transform from="´a" to="á"/>
+		<transform from="´e" to="é"/>
+		<transform from="´d" to="\u{1D4B9}"/>
+		<transform from="´E" to="\u{45 301 302}"/>
+	</transforms>
+</keyboard>

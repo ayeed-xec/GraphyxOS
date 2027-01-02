@@ -24,6 +24,13 @@ its probe once. A claim that only restates a definition in Apple's open-source c
 what macOS does at run time is `pending-probe` until a results file shows it, even when
 the source or the manual page says the same.
 
+The target is macOS 26.5. The head of a results file names the version it ran on. A
+result from another release of macOS 26 counts until a run on 26.5 says otherwise. A
+result from macOS 27 does not settle a claim about 26.5 by itself: sizes, colors, text
+widths and library versions changed between the two (compare `appkit/metrics` in the
+files of 2027-01-01). It counts where a macOS 26 run or the 26.5 SDK says the same; a
+claim that rests on it alone stays `pending-probe` and says so.
+
 Each request is one entry below:
 
 ```
@@ -1112,6 +1119,122 @@ windows they open themselves, take no picture and ask for no permission.
   associated data after the text).
 - State: open
 
+### R260 security/codesign: the flags of a program of the system and of a program signed ad hoc
+- Needed by: the code signing policy (`Kernel/Extensions/Image4`), ADR-790.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md` section 2.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`, as a user and
+  again with `sudo`)
+- Asks: `self-flags`, `launchd-flags`, `system-program-flags` (`csops` with `CS_OPS_STATUS`).
+- State: open
+
+### R261 security/codesign: what a program of the system sees of the dyld variables
+- Needed by: `Libraries/libamfi`, ADR-794.
+- Spec: `Docs/spec/libamfi.md`.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`)
+- Asks: `system-program-variables` (`/usr/bin/env` started with `DYLD_INSERT_LIBRARIES`: its exit
+  status and whether the variable is still in its environment).
+- State: open
+
+### R262 security/codesign: task ports, a process's own validity, and MAP_JIT
+- Needed by: the code signing policy, ADR-792 and ADR-795.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md` sections 3 and 6.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`, as a user and
+  again with `sudo`)
+- Asks: `task-for-pid-system-program` (`task_for_pid` of `/bin/sleep`), `mark-invalid` (a child
+  that calls `csops` with `CS_OPS_MARKINVALID`: how it ends), `map-jit` (`mmap` with `MAP_JIT`
+  in a program without the entitlement).
+- State: open
+
+### R263 security/local-code: the flags and the memory of a program only its author signed
+- Needed by: ADR-800 (the kinds of code, point 1).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (`Tests/probes/run.sh security/local-code`, as an
+  ordinary user; no password, no setting changed). The Mac is Apple silicon, so the x86_64
+  lines come from Rosetta and are marked so where they are used.
+- Asks, for a copy as the linker wrote it (`linker`), one signed ad hoc (`adhoc`), one signed ad
+  hoc with the runtime flag (`runtime`) and one with its signature removed (`unsigned`):
+  `flags` (`csops` with `CS_OPS_STATUS`), `mmap-rwx`, `mmap-jit`, `mprotect-x`, `write-text`
+  (its own code made writable, written, made executable, run: the last line says how far it
+  came), and for each `.end` how the copy ended. On arm64 the unsigned copy is started once.
+  For `adhoc` and `runtime` also `exception.*`, each for a bad access and a port the program
+  sets with `task_set_exception_ports` (`.set`: what the call answered, plain and, if that was
+  refused, with `EXCEPTION_IDENTITY_PROTECTED`; `.hand-on`: whether the port could be handed to
+  a child): `on-itself`, `other-holds` (set by the one that faults, the
+  receive right in its parent), `before-fork` (set by the parent, the child faults),
+  `before-exec` (set, then exec of the same copy, which faults): whether the message arrived.
+- Leaves: nothing in its work directory. A copy that macOS ends may leave a crash report in
+  `~/Library/Logs/DiagnosticReports`; there are few such copies.
+- State: open
+
+### R264 security/local-code: entitlement keys of a program signed ad hoc
+- Needed by: ADR-800 (points 6 and 7). No copy asks for a sandbox: it would leave a container
+  directory in the user's Library, so point 3 is not asked of the Mac.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines that start with `key-`.
+- Asks, for a copy signed ad hoc with one key each (`com.apple.security.cs.allow-jit`,
+  `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
+  `com.apple.private.security.no-sandbox`, the made-up
+  `com.apple.private.graphyx-probe`, `task_for_pid-allow`, `org.graphyx.probe.key`): `.codesign`
+  (whether codesign(1) signed it), `.flags`, `.entitlements` (the length of what `csops` with
+  `CS_OPS_ENTITLEMENTS_BLOB` hands out and whether the key is in it), `.end` (started or not,
+  status, signal); and `key-jit.runtime.mmap-jit` (MAP_JIT under the runtime flag with the key).
+- State: open
+
+### R265 security/local-code: libraries, a set-user-ID copy and scripts
+- Needed by: ADR-800 (points 2, 4 and 5).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines `*.dlopen-*`, `*.dyld-insert`, `setuid-self.*`, `setgid.*` and `script.*`. It
+  compiles a one-line library with the Mac's clang.
+- Asks: `dlopen-adhoc` and `dlopen-unsigned` from the `adhoc` and the `runtime` copy (opened or
+  not, the flags after, how the copy ended); `dyld-insert` (whether `DYLD_INSERT_LIBRARIES`
+  brought the library in); `setuid-self.dyld-insert` (mode 4700, owner the user who runs the
+  probe: the kernel changes no identity, so it shows only whether the bit alone matters) and
+  `setgid.dyld-insert` (mode 2700 in another group of the same user, where the group does
+  change: `issetugid`, the IDs, the variable); both are for the owner alone and are removed as
+  soon as they have answered, also after a signal; `script.adhoc-interpreter` and
+  `script.interpreter-without-x`.
+- State: open
+
+### R266 security/local-code: whether the name of an entitlement key or its value stops the program
+- Needed by: ADR-800 (the entitlements of such a program).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263; about ten more copies that
+  macOS may end, each with a crash report)
+- Asks: `value-*.flags`, for a copy signed ad hoc with one key: an invented key that is false or
+  an empty string, the application identifier under both names (one also empty), the keychain
+  groups, the team, an invented `com.apple.security` key, the application groups, and the four
+  documented `com.apple.security.cs` keys that R264 does not ask.
+- State: open
+
+### R267 security/local-code: who receives the exception message of another program
+- Needed by: ADR-799, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `*.exception-of-*`, for a port set before exec of another program (`before-exec`) and one
+  given to `posix_spawn` (`at-spawn`): from ad hoc to ad hoc, to one with the runtime flag, and
+  between two with the runtime flag. `still-there=1` with `delivered=0` means that the program
+  had not ended after two seconds; the lines of R263 now say it too.
+- State: open
+
+### R268 security/local-code: code made while it runs, and a page changed after signing
+- Needed by: ADR-791, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `adhoc.run-made` and `runtime.run-made` (memory written, then made executable with
+  `mprotect`, then called), `changed.page` (a function whose page was changed in the file after it
+  was signed ad hoc: whether it runs, and the flags after).
+- State: open
+
+### R269 security/local-code: entitlements in XML only, in DER only, and in two forms that differ
+- Needed by: ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `form-*` (ad hoc programs that the probe signs itself): whether each starts, its flags, and
+  the entitlements the kernel hands out. `form-none` and `form-both` are as `codesign` makes them;
+  `form-xml` and `form-der` have one form, with a key anyone may sign with; the `-other` ones have
+  a key that is not; in the `form-differ-*` ones the two forms name other keys or values.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
@@ -1121,7 +1244,7 @@ windows they open themselves, take no picture and ask for no permission.
   `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
   superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
   process that uses AppKit). Names from the runtime's public functions only.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1135,7 +1258,7 @@ windows they open themselves, take no picture and ask for no permission.
   widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
   `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R372 appkit/colors: the system colours as numbers, for each appearance
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
@@ -1146,7 +1269,7 @@ windows they open themselves, take no picture and ask for no permission.
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R373 appkit/frames: window frames, title bar buttons, levels and screens
 - Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
@@ -1157,7 +1280,7 @@ windows they open themselves, take no picture and ask for no permission.
   can be key or main, level), `button` (the standard buttons' rectangles in the window),
   `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
   safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
-- State: open
+- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
 
 ### R374 appkit/menus: the geometry of menus, from the sizes they ask for
 - Needed by: S25 AppKit, phase A5 (`Docs/spec/AppKit.md`, "Menus"; ADR-998, ADR-1001).
@@ -1168,8 +1291,42 @@ windows they open themselves, take no picture and ask for no permission.
   padding follow by difference), `width` (titles of four lengths beside the text's own width;
   what a key equivalent with one and with all modifiers, a submenu, a state mark, no state
   column, three indentation levels, images of 16 and 32 points and a minimum width add),
-  `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
-  button's menu for each control size). No menu is opened.
+  `font`, `bar` (the menu bar's height asked of a loose menu, of the same menu as this
+  program's main menu, and as what the main screen keeps free at its top; the status bar's
+  thickness), `pop-up` (a pop-up button's menu for each control size). No menu is opened.
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only; its `bar` line asked a loose menu and read 0, so the question was changed after it.
+
+### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/render`
+- Asks: for aqua, dark aqua and their high-contrast forms, and for 21 controls and states (push
+  button plain, highlighted, disabled, default and with an accent bezel; other button styles;
+  checkbox, radio, text field, pop-up, segmented, slider, switch, progress bar, stepper, box):
+  `drawn` (the drawing path used, the scale, the share of pixels that are not transparent),
+  `hash` (SHA-256 of the pixels), `edge` (the drawn box against the frame), `corner` (the radius
+  fitted to the top left corner, with its error), `colour` (sRGB at seven fixed places);
+  `accent` (the accent colour and two controls in a process started with each accent number in
+  its own argument domain). The control is drawn into a bitmap in memory, with empty titles, in
+  a window that is never ordered in: no picture, no pixel and no file leaves the process, no
+  screen is captured and no setting is changed.
+- State: open
+
+### R376 appkit/fontbridge: the class of a CTFont before and after AppKit is loaded, and of NSFont's objects
+- Needed by: S25 AppKit phase A2 and CoreText (`Docs/spec/AppKit.md`, "Drawing"; ADR-1005; the
+  bridge between `NSFont` and `CTFont`).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/appkit/fontbridge`
+- Asks: `image` (whether AppKit, UIFoundation and CoreText are loaded, before and after the probe
+  loads AppKit), `type-id`, `class` (the class chain with images, the type ID, and whether it is
+  an `NSFont` or `NSFontDescriptor`, of a `CTFont`, a `CTFontDescriptor` and a UI font made
+  before the load, of the same objects after it, of ones made after it, and of `NSFont`'s own
+  system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
+  `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
+  and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
+  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  of its own with that process's exit status and signal).
 - State: open
 
 ### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports
@@ -1178,13 +1335,35 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/census/appkit-demand.md`, `Docs/spec/AppKit.md`
 - Probe: `Tests/probes/appkit/imports`
 - Asks: `appkit`, `link` and `link-count` (the libraries AppKit's loaded image links, and which
-  it re-exports, from its load commands by public dyld calls), `tool` (whether the Mac has
+  it re-exports, from its load commands by public dyld calls), `handed-on` (which loaded
+  image re-exports `UIFoundation`, `CoreAutoLayout` and `CollectionViewCore`; added after the
+  first run), `tool` (whether the Mac has
   `nm`), `scanned` (how many programs under `/Applications` and `/System/Applications` were
   read and how many import from AppKit), `class` and `symbol` (each imported name with the
   number of programs that import it, most used first), `total`. It reads each program's own
   list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
   for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only, written as such into the census; a run on macOS 26 is needed.
+
+### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
+- Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
+  ADR-1006), and QuartzCore's commit observer.
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/exceptions`
+- Asks: for an exception raised from `sendEvent:`, a timer, a repeating timer, a delayed
+  perform, an action, a view's `layout`, a block on the main queue and a run loop observer,
+  each in a process of its own, once as the Mac is set and once with
+  `NSApplicationCrashOnExceptions` as YES in the child's own arguments (nothing is written to
+  any defaults file): `start` (the `NSApplicationCrashOnExceptions` setting),
+  `report` (whether `reportException:` was called), `case` (whether the loop went on, and
+  whether the raising timer, layout or observer was called again), `child` (exit status and
+  signal). The layout case orders in one borderless, fully transparent window of 120 by 80
+  points for a second; nothing else is shown and no setting is changed. It needs a session
+  with a window server and takes about half a minute; a child ends by itself after eight
+  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  the very most.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
@@ -1196,7 +1375,8 @@ windows they open themselves, take no picture and ask for no permission.
   exported name); `class` and `class-count` (the classes its image registers, with
   superclasses); `public-class` (image and instance size of each documented class);
   `constant` (the text of every public string constant).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R351 quartzcore/values: defaults, transform bits, key paths and hit testing
 - Needed by: S24 Core Animation, phase 1: the expected values of the host suites
@@ -1208,7 +1388,8 @@ windows they open themselves, take no picture and ask for no permission.
   `transform` (each entry of what the `CATransform3D` functions give, as hexadecimal
   doubles); `key-path` and `key-path-transform` (reading and setting fields of points,
   sizes, rectangles and transforms); `frame`; `hit-test`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R352 quartzcore/animation: implicit actions
 - Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Actions and implicit
@@ -1219,7 +1400,8 @@ windows they open themselves, take no picture and ask for no permission.
   values, fill mode and timing function; the search order with a delegate, `actions` and
   `style`); `keys` (the order of `animationKeys`, and whether an added animation can be
   changed); `default-duration`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R353 quartzcore/animation: time, and the curve of a timing function
 - Needed by: S24 Core Animation, phase 1: the expected values of `quartzcore_timing`.
@@ -1229,7 +1411,8 @@ windows they open themselves, take no picture and ask for no permission.
   autoreverse, `timeOffset`, speeds 2, 0.5, 0 and -1, groups, additive and cumulative);
   `timing-function-values` (17 inputs for each named function and seven others);
   `basic` (the seven ways to give from, to and by); `begin-time`.
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R354 quartzcore/animation: how each type of value is mixed
 - Needed by: S24 Core Animation, phase 1: `quartzcore_animation`; ADR-964 for transforms.
@@ -1240,7 +1423,8 @@ windows they open themselves, take no picture and ask for no permission.
   points, paths, `contents`, booleans, strings, a key of the program's own); `keyframe`
   (each calculation mode for numbers, points and a path, with key times, segment timing
   functions, tension, continuity and bias, rotation modes, and the value functions).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R355 quartzcore/animation: springs
 - Needed by: S24 Core Animation, phase 1: `quartzcore_animation`.
@@ -1249,7 +1433,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `spring` (`settlingDuration` for 14 sets of mass, stiffness, damping and velocity;
   the curve of each at 33 times; whether a duration cuts or stretches the curve; what a
   perceptual duration and a bounce give as mass, stiffness and damping).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R356 quartzcore/animation: presentation layers, delegates and completion blocks
 - Needed by: S24 Core Animation, phases 1 and 2 (`Docs/spec/QuartzCore.md`, "The three
@@ -1261,7 +1446,8 @@ windows they open themselves, take no picture and ask for no permission.
   `finished` for a removed animation); `completion` (nested transactions, an animation
   removed early, a block set twice, a commit from a second thread); `transaction-values`
   (what a nested transaction reads, and what is left after a commit).
-- State: open.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
 
 ### R357 quartzcore/speed: the program's side of Core Animation on a Mac
 - Needed by: S24 Core Animation, the goals of `Docs/spec/QuartzCore.md`, "Performance".
@@ -1270,6 +1456,45 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `speed` lines, least, median, 95th percentile and worst of 30 runs over 1,000
   layers: making a layer, setting a property with and without an implicit animation,
   reading one, adding an animation, a presentation layer, a hit test, and whole commits.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 and x86_64 under Rosetta.
+
+### R358 quartzcore/rules: when an overdamped spring rests
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 36, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `spring-rest` (the settling time of springs made from 8 durations and 20 bounces from -0.9 to
+  0.9, and of 4 stiffnesses with 12 damping ratios, with overdamping allowed and not, some with a
+  velocity); `spring-curve` (the value at the 8 tenths of a second before that time and 2 after).
+- State: open.
+
+### R359 quartzcore/rules: angles and mirrors
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 23 and 39, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `angles` (the three angles and scales read from turns by 18 angles about 9 axes, and from 6
+  turns about x, y and z); `mirrors` (the identity and 8 mirrored matrices mixed, also turned).
+- State: open.
+
+### R360 quartzcore/rules: limits of key frames
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 35, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `path-length` (a paced walk that tells the length of a cubic of 4 sizes and 12 bends);
+  `path-steps` (65 places along one cubic); `key-time` (values at 16 distances around a key time,
+  for two durations and two sizes of value).
+- State: open.
+
+### R361 quartzcore/rules: short axes and frames of turned layers
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 18 and 19, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `short-axis` (`CATransform3DMakeRotation` about axes of length 1e-12 to 0.5); `turned-frame`
+  (`setFrame:` for 5 anchor points and 5 turns, also scaled).
+- State: open.
+
+### R362 quartzcore/rules: actions outside a window and of the tree
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claims 28 and 30, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `asked` (which of the layer, its delegate and its class are asked for which event when a
+  property, the sublayers or the mask change, in a window and in none); `alone` (whether an
+  animation of a layer in no window begins, ends and runs its completion block).
 - State: open.
 ### R300 coregraphics/library: what CoreGraphics links and exports, which headers it has and which image owns a function
 - Needed by: CoreGraphics, all phases; the export list (`Docs/spec/CoreGraphics-exports.md`) and ADR-891.
@@ -1642,6 +1867,18 @@ The next requests are for the names and versions that software looks up (ADR-840
   `long-apart-unlink`.
 - State: open
 
+### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
+- Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
+- Spec: `Docs/design/apfs/xnu-integration.md`
+- Probe: `Tests/probes/syscall/links`, on APFS. `Tools/apfs/probe-tools.sh` runs it in CI too.
+- Asks: `single`, `single-next`, `first`, `second`, `third`, `first-again`, `path-first`,
+  `path-second`, `path-third`, `path-file`, `next-from-first`, `next-from-second`,
+  `next-from-third`, `next-from-file`, `next-from-directory`, `next-from-nothing`,
+  `path-removed`, `next-from-removed`, `path-file-after`, `second-after`, `last`,
+  `next-from-last`.
+- State: answered on 15.8.3 by CI, as a user and as root (`Docs/design/apfs/probes.md`, Q.6). Open
+  on 26.x.
+
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.
 - Spec: `Docs/spec/coreservices.md`
@@ -1717,3 +1954,220 @@ The next requests are for the names and versions that software looks up (ADR-840
   whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
   `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
 - State: pending-probe. The key strings here are the names without the leading k.
+
+### R441 libsystem/signposts: who owns the signpost and system-version functions, and what they return
+- Needed by: S16 Swift, step 1 (`Docs/spec/Swift.md`; ADR-557).
+- Spec: `Docs/spec/os-signpost.md`, `Docs/spec/libsystem_darwin.md`
+- Probe: `Tests/probes/libsystem/signposts`
+- Asks: `owner` (the library of each of the five functions), `version` (the result and numbers of
+  `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
+  the identifier functions give for a created, the default and a disabled log).
+- State: open
+
+### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "F1d ordered differences").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/difference`
+- Asks: `diff` (plain, infer moves, omit inserted/removed, duplicates, custom equivalence,
+  numbers, same identity, descriptions), `shape` (classes, copying, coding, fast
+  enumeration, inverse, transform, hasChanges, instance size), `manual` (initWithChanges:,
+  index sets and objects in other orders, mismatched counts, additional changes),
+  `apply` and `omit-apply` (out of range, wrong or nil object, wrong order, mutable apply),
+  `set` (ordered-set difference and apply, duplicate member, invalid apply).
+- State: observed in `results/20261231T154718Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R201 foundation/purgeable: NSPurgeableData and NSDiscardableContent
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSPurgeableData").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/purgeable`
+- Asks: `class` and `protocol` (superclass, size, method types, conformance), `create`
+  and `responds`, `counts` (access counts, discard while held or after the last end),
+  `discard` (fresh discard, copies, after discard, append, mutate without access), `proxy`
+  (`autoContentAccessingProxy` class, `isProxy`, calls before and after discard, plain
+  `NSObject`), `big` (sizes up to 16 MiB, discard, bytes).
+- State: observed in `results/20261231T155234Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R202 foundation/simple-string: NSSimpleCString's existence and behaviour on macOS
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSSimpleCString").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/simple-string`
+- Asks: `make` (the class returned by each string constructor with a short plain string
+  and operations on it), `alloc init` (the class of an empty alloc/init).
+- State: observed in `results/20261231T155408Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R240 foundation/invocation-frame: the frame of a method signature on x86_64
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSMethodSignature`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `processor`; `frame` (for each type string: `frameLength`, `methodReturnLength`,
+  or the exception) and `layout` (each row of `debugDescription`), run as x86_64
+  (`arch -x86_64` under Rosetta, and a native x86_64 Mac if there is one) and as arm64:
+  `Tests/probes/run.sh foundation/invocation-frame`.
+- State: open. The x86_64 offsets in `MethodFrame.c` are this project's own until then.
+
+### R241 foundation/invocation-frame: what an invocation holds after -retainArguments
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSInvocation`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `retain` (retain counts after each step: arguments set, retained, an argument
+  replaced, the target replaced, invoked, the return value set, invoked three times).
+  Settles whether a replaced argument and target are released, whether `setTarget:`
+  retains once arguments are retained, and whether results pile up.
+- State: open. The code retains the target like an argument and holds one reference for
+  each argument and the result.
+
+### R242 foundation/hot-paths: what the hot paths of the runtime services cost on macOS
+- Needed by: Foundation F2, the rule that speed claims are measured.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/hot-paths` (`paths.h` is the work, and is also built into
+  the `foundation` image program, which prints the same lines for GRAPHYX)
+- Asks: `hot-path` (nanoseconds for one round of: a post with no observer, with one, with
+  one among 1001; adding and removing an observer; key-value get and set of an object and
+  of a `long`, and a key path; a signature for a type string; an invocation invoked, and
+  made and invoked; a message forwarded to a target, and through `forwardInvocation:`).
+  Run natively on arm64 and as x86_64: `Tests/probes/run.sh foundation/hot-paths`.
+- State: open. No speed of these paths is claimed until a Mac and GRAPHYX have run it on
+  the same hardware.
+
+### R243 foundation/purgeable-zero: NSPurgeableData at access count 0, its memory and its proxy
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSPurgeableData").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/purgeable-zero`
+- Asks: `memory` (for sizes 16 B to 16 MiB: the purgeable state of `[data bytes]` at count 1,
+  at count 0 and after the kernel's purge, `isContentDiscarded`, the result of
+  `beginContentAccess` and `length` after a refused begin); `zero` (`setLength:` above
+  LONG_MAX; at count 0: `isContentDiscarded`, the exception of `length`, `bytes`,
+  `mutableBytes`, `setLength:`, `appendBytes:length:` and `endContentAccess`, what
+  `discardContentIfPossible` does and `beginContentAccess` and `length` after it); `proxy`
+  (what the proxy answers itself: `isEqual:`, `hash`, `description`, `class`,
+  `isMemberOfClass:`; `length` through it once the owner's count is 0 and after it is gone;
+  the proxy of discarded content; the proxy and the access count of a program's own class).
+  Every case runs in a child process: `Tests/probes/run.sh foundation/purgeable-zero`.
+- State: open. The code raises NSGenericException for data methods at count 0, refuses a
+  length above LONG_MAX, keeps all sizes in purgeable memory and answers nil for the proxy of
+  discarded content, as the documentation reads, until then.
+
+### R244 foundation/difference-open: differences that do not fit, -hash, and the time for unlike arrays
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "F1d ordered differences").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/difference-open`
+- Asks: `init` (plain `-init`; `initWithChanges:` with an element that is not a change, two
+  insertions or two removals at one index, a move without its partner; a change with an
+  unknown type); `hash` (whether `differenceFromArray:` calls `-hash`, and what it does with
+  objects that are equal with different hashes); `time` (milliseconds for two arrays of 12500
+  to 100000 objects with nothing in common: linear or quadratic); `apply` (for a removal or an
+  insertion past the end, at the end, with a nil or a wrong object, of a member, and two
+  changes of one kind at one index: the result or the exception of
+  `arrayByApplyingDifference:`, `-[NSMutableArray applyDifference:]`,
+  `orderedSetByApplyingDifference:` and `-[NSMutableOrderedSet applyDifference:]`, and the
+  mutable receiver after an exception). Every case runs in a child process:
+  `Tests/probes/run.sh foundation/difference-open`.
+- State: open. The code follows R200 where it measured and takes objects with different
+  hashes as different, until then.
+
+### R245 foundation/notifications-open: the block token, odd observers and the edges of the queue
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/notifications-open`
+- Asks: `token-protocol` (class and superclass of the block token, whether it conforms to
+  `NSObject`); `post-name-funnel` (whether a post by name sends `-postNotification:` to self,
+  also with no observer); `unweak-observer` and `unweak-observer-own-count` (an observer whose
+  class refuses weak references, without and with its own `-retain` and `-release`: registered
+  and called?); `add-in-dealloc` (adding and removing the observer from its own `-dealloc`);
+  `queue-reenqueue-forever` (an ASAP observer that enqueues again: posts and run loop passes
+  before a pending timer fires); `queue-exception` (an observer raises during a queued post:
+  does it leave the run loop, is the next notification posted, does the queue still work);
+  `queue-thread-exit` (a thread enqueues and ends: is the notification's object released);
+  `queue-released-after-post` (after which run loop pass a released queue is deallocated);
+  `default-queue-subclass` (the class of `[Sub defaultQueue]` on a fresh thread). Every check
+  runs in a child process: `Tests/probes/run.sh foundation/notifications-open`.
+- State: open. The code keeps an unretained reference to an observer that refuses weak
+  references, as the 10.11 release notes say, frees a released queue in the pass after the one
+  that posted, and always answers an NSNotificationQueue as default queue, until then.
+
+### R246 foundation/signature-open: type strings at the edge of what NSMethodSignature takes
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSMethodSignature`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/signature-open`
+- Asks: `depth` (255 to 100000 nested pointers, structs and arrays: a limit, the exception
+  or a signal); `struct-size` (a struct whose size wraps or does not fit: the exception, or
+  `methodReturnLength`); `array-size` (a pointer to an array too large to exist, and its row
+  in `debugDescription`); `name-at-end` (a member name as the last thing in the string);
+  `qualifiers` (nine qualifiers: `isOneway`, `methodReturnType`, equality with and without a
+  class name); `not-utf8` (the same object for the same bytes that are not UTF-8);
+  `bitfield-invoke` (invoking a method with a bit-field struct before a `long`: raised, or
+  the value received); `description-size` (length and lines of the `debugDescription` of
+  `^[300[300c]]`). Every case runs in a child process, on arm64 and as x86_64:
+  `Tests/probes/run.sh foundation/signature-open`.
+- State: open. The code raises NSInvalidArgumentException past 256 levels and for a struct
+  that is too large or not closed, keeps every qualifier, and prints every element of a
+  nested array up to 2^18 types, until then.
+
+### R247 foundation/undo-open: nested groups, groups by event and calls from inside an action
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/undo-open`
+- Asks: `count`; `attributes-nested` and `attributes-closed-below-open` (name, user info and
+  discardability with nested open groups); `remove-nested`; `description`; `modes-changed`;
+  `redo-cleared`; `by-event-unasked` and `canRedo-by-event` (which call posts each
+  Checkpoint when the run loop groups); `begin-by-event`, `begin-while-undoing` and `undo-redo-by-event` (the
+  notifications posted); `attributes-by-event`; `nil-target-undone`;
+  `undo-in-undo-by-event`; `nested-empty-open` and `undoNestedGroup-in-undo`;
+  `clear-in-undo`; `redo-in-redo`; `switched-on-late` and `switched-off-late`;
+  `redo-by-event-open`; `disabled-by-event`; `levels-redo`; `recorded-with-result`;
+  `handler-both-nil` and `handler-nil-while-disabled`; `raise-or-checkpoint-first`. Each
+  line lists what happened in order and the state of the manager. Every case runs in a child
+  process: `Tests/probes/run.sh foundation/undo-open`.
+- State: open. The code does what the comment at each of these words in `NSUndoManager.m`
+  says (every nested group counts, the outermost open group answers for the attributes, an
+  action with a nil target or a NULL selector does nothing) until then.
+
+### R248 foundation/kvc-open: late methods, values of another size and the mutable proxies at their edges
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvc-open`
+- Asks: `cache-invalidation` (a method added or exchanged after the first use of its key);
+  `struct-size` (an NSValue smaller or larger than the property); `validate-empty-key`;
+  `void-getter-called`; `operator-by-category` (`@mine` from a category on NSArray);
+  `at-name-without-path` (`@lastObject`, `@anyObject`, `@description` as a key);
+  `empty-bounds-text` (the reason of a remove, insert and replace on an empty Fast proxy);
+  `ordered-counts` (accessor calls of the many-object methods of a Fast ordered-set proxy);
+  `ivar-proxy-weak`; `ivar-proxy-with-getter`; `slow-set-read`; `slow-nil-value`;
+  `proxy-owner-freed`. Each line gives the value or the exception and the accessors called.
+  Every question runs in a child process: `Tests/probes/run.sh foundation/kvc-open`.
+- State: open. The code does what the comment at each of these words in `NSKeyValueCoding.m`
+  and `NSKeyValueProxy.m` says (a key found once keeps what was found, a larger value raises
+  and stores nothing, a mutable proxy keeps its object alive) until then.
+
+### R249 foundation/invocation-odd: a structure where the receiver is, a struct without a name and with floats, a disposed class
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-odd`
+- Asks: `word-slots` (for type strings whose argument 0 or 1 is a structure or a double: what
+  `target`, `selector`, `setTarget:`, `setSelector:` and `invoke` do, step by step, and
+  whether memory beside the variable is written); `nameless-float` (`{dd}` and `{if}` written
+  without a name: the signature's description and the values the method receives);
+  `class-disposed` (key-value coding for a class made again at the address of a disposed
+  one). Every case runs in a child process: `Tests/probes/run.sh foundation/invocation-odd`.
+- State: open. Until then `target`, `selector` and their setters raise
+  NSInvalidArgumentException when the slot is not one pointer in a general register, a struct
+  without a name is called only when no floating type is among its characters, and the
+  entries key-value coding keeps for a class go when the class is disposed of.
+
+### R250 foundation/string-number: the numbers NSString reads from its start
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`): key-value coding asks a string for
+  `intValue` and the like (R68, type-set-string).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/string-number`
+- Asks: `values` (for each text, given as its UTF-16 units: `intValue`, `integerValue`,
+  `longLongValue`, `floatValue`, `doubleValue` and `boolValue`; the texts cover which
+  characters are skipped as white space, signs, digits that are not ASCII, hexadecimal, `inf`
+  and `nan`, the ends of each width, underflow, and what `boolValue` takes for yes).
+  `Tests/probes/run.sh foundation/string-number`.
+- State: open. Until then the documented behaviour is implemented: the white space set is
+  skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
+  exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
+  0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.

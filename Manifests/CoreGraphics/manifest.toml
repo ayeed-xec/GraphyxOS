@@ -19,15 +19,17 @@ compatibility_version = "64.0.0"
 install_name          = "/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics"
 private_headers       = true
 
+optimize = "speed"
+
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 # The same drawing gives the same bytes on both (ADR-899), so products and sums are not fused.
 [flags.x86_64-graphyx]
-cflags = ["-O2", "-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
+cflags = ["-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
 ldflags = []
 
 [flags.arm64-graphyx]
-cflags = ["-O2", "-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
+cflags = ["-fblocks", "-fvisibility=hidden", "-ffp-contract=off"]
 ldflags = []
 
 [deps]

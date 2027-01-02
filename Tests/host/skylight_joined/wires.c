@@ -108,11 +108,23 @@ static void program_break(struct program *p)
     CHECK(ws_client_state(p->client) == WS_CLIENT_OFFLINE);
 }
 
+void server_ends(void)
+{
+    for (size_t i = 0; i < PROGRAMS; i++) {
+        if (ws_client_state(P[i].client) != WS_CLIENT_OFFLINE)
+            program_break(&P[i]);
+    }
+    machine_restart();
+}
+
+void program_returns(struct program *p)
+{
+    program_connect(p);
+}
+
 static void server_dies(void)
 {
-    for (size_t i = 0; i < PROGRAMS; i++)
-        program_break(&P[i]);
-    machine_restart();
+    server_ends();
     for (size_t i = 0; i < PROGRAMS; i++)
         program_connect(&P[i]);
 }
@@ -150,8 +162,14 @@ static void trouble_come(void)
 
 void carry(void)
 {
+    carry_most(SIZE_MAX);
+}
+
+void carry_most(size_t messages)
+{
+    const size_t end = messages < SIZE_MAX - carried ? carried + messages : SIZE_MAX;
     bool moved = true;
-    while (moved) {
+    while (moved && carried < end) {
         moved = false;
         for (size_t i = 0; i < 2 * PROGRAMS; i++) {
             struct program *p = &P[i / 2];

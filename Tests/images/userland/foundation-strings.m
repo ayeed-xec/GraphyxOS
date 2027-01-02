@@ -8,6 +8,8 @@
 
 #include "foundation.h"
 
+#include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 
 @implementation ProbeString
@@ -881,6 +883,73 @@ static void searching(void)
                         NSMakeRange(1, 2)));
 }
 
+/* The numbers a string starts with, from every kind of string: the methods are NSString's own,
+   so a constant, a tagged and a subclass string answer alike. Documented: leading white space
+   is skipped, what follows the number is ignored, a width's ends are returned beyond them, and
+   the text is not read for the user's locale. Tests/host/foundation_string_number has the
+   reader's other cases. */
+static void numbers(void)
+{
+#define NUMBER(string)                                                                             \
+    {                                                                                              \
+        u"" string, string, CFSTR(string)                                                          \
+    }
+    static const struct text twelve = NUMBER("12"), spaced = NUMBER(" -12.75x"),
+                             large = NUMBER("99999999999999999999"), word = NUMBER("Yes"),
+                             none = NUMBER("x"), zeros = NUMBER("0010");
+#undef NUMBER
+
+    CHECK([@"12" intValue] == 12);
+    CHECK([@"2.25" doubleValue] == 2.25);
+    for (enum kind kind = 0; kind < KINDS; kind++) {
+        NSString *string = make(kind, &twelve);
+
+        CHECK([string intValue] == 12 && [string integerValue] == 12);
+        CHECK([string longLongValue] == 12 && [string doubleValue] == 12);
+        CHECK([string floatValue] == 12 && [string boolValue]);
+        [string release];
+
+        string = make(kind, &spaced);
+        if (string != nil) {
+            CHECK([string intValue] == -12 && [string longLongValue] == -12);
+            CHECK([string doubleValue] == -12.75 && [string floatValue] == -12.75f);
+            CHECK([string boolValue]);
+            [string release];
+        }
+
+        string = make(kind, &large);
+        if (string != nil) {
+            CHECK([string intValue] == INT_MAX && [string integerValue] == NSIntegerMax);
+            CHECK([string longLongValue] == LLONG_MAX && [string doubleValue] == 1e20);
+            [string release];
+        }
+
+        string = make(kind, &word);
+        CHECK([string boolValue] && [string intValue] == 0 && [string doubleValue] == 0);
+        [string release];
+
+        string = make(kind, &none);
+        CHECK(![string boolValue] && [string intValue] == 0 && [string doubleValue] == 0);
+        [string release];
+
+        string = make(kind, &zeros);
+        CHECK([string boolValue] && [string intValue] == 10);
+        [string release];
+    }
+    CHECK([@"" intValue] == 0 && [@"" doubleValue] == 0 && ![@"" boolValue]);
+    CHECK([@"1e999" doubleValue] == HUGE_VAL && [@"-1e999" floatValue] == -HUGE_VALF);
+    CHECK([@"1e39" floatValue] == HUGE_VALF && [@"1e39" doubleValue] == 1e39);
+    {
+        /* Longer than the room the methods have on the stack. */
+        NSMutableString *const text = [NSMutableString string];
+
+        for (int i = 0; i < 40; i++)
+            [text appendString:@"          "];
+        [text appendString:@"4096.5"];
+        CHECK([text intValue] == 4096 && [text doubleValue] == 4096.5);
+    }
+}
+
 struct tally string_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -908,6 +977,7 @@ struct tally string_checks(void)
     bounds();
     making();
     searching();
+    numbers();
     [pool drain];
     return (struct tally){checks, failures};
 }

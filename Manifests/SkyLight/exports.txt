@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What frameworks of this system take from SkyLight.framework (ADR-662): its private interface, which
+# no program outside the system may use. Not here: what only the transport may call of the client
+# half, and anything of the server. Apple's names come as WS-25 finds who needs them.
+_ws_client_activate
+_ws_client_add_surface
+_ws_client_change
+_ws_client_commit
+_ws_client_next_notice
+_ws_client_remove_surface
+_ws_client_request
+_ws_client_set_cursor
+_ws_client_set_key_window
+_ws_client_state
+_ws_client_surface_free
+_ws_client_take_reply
+_ws_client_window
+_ws_port_client_create
+_ws_port_client_destroy
+_ws_port_client_logic
+_ws_port_client_port
+_ws_port_client_status
+_ws_port_client_take
+_ws_port_client_turn
+_ws_port_client_wake_time
+_ws_port_memory_address
+_ws_port_memory_create
+_ws_port_memory_create_with_right
+_ws_port_memory_release
+_ws_port_memory_retain
+_ws_port_memory_right

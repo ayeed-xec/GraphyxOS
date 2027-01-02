@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: test only, never in the series. Tests/boot/smoke-xnu-commpage.sh builds
+#      a kernel with this wait between the publication of the comm page's
+#      address and the first write to it, longer than a scheduling quantum, so
+#      the timer interrupt writes the approximate time first.
+# fate: delete with Manifests/xnu/patches/x86-commpage-written-before-published.
+--- a/osfmk/i386/commpage/commpage.c
++++ b/osfmk/i386/commpage/commpage.c
+@@ -533,6 +533,8 @@
+ 	next = 0;
+ 	commPagePtr = (char *)commpage_allocate( submap, (vm_size_t) area_used, uperm );
+ 	*kernAddressPtr = commPagePtr;                          // save address either in commPagePtr32 or 64
++	printf("commpage: test wait before the first write\n");
++	delay(200 * 1000);
+ 	commPageBaseOffset = base_offset;
+ 
+ 	*time_data = commpage_addr_of( _COMM_PAGE_TIME_DATA_START );

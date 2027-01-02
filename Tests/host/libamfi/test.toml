@@ -7,4 +7,4 @@ name   = "libamfi"
 kind   = "script"
 run    = "bash run.sh"
 timeout = 60
-expect = "libamfi: 15 passed, 0 failed"
+expect = "libamfi: 38 passed, 0 failed"
