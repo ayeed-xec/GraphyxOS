@@ -16,6 +16,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/memory"    = "test-memory"
 "/bin/vectors"   = "test-vectors"
 "/bin/kernel-version" = "test-kernel-version"
+"/bin/version-file" = "test-version-file"
 "/bin/threads"   = "test-threads"
 "/bin/queues"    = "test-queues"
 "/bin/images"    = "test-images"
@@ -107,6 +108,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/System/Library/Frameworks/QuartzCore.framework/Versions/Current" = "A"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 # The terminfo database sh's line editing reads through libncurses (ADR-190).
 # A generate output lands at build/<target>/<component>/gen/<name>.
 "/usr/share/terminfo" = "ncurses:gen/terminfo"
