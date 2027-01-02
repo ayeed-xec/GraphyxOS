@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Phase S2 of Docs/spec/Security.md has no XPC, no Certificate Transparency and
+# no compiled-in certificate. The functions that need them are absent: the four
+# that move certificates through XPC arrays, the two that ask trustd for CT logs,
+# the escrow roots, the iPhone device CA chain, the external Apple roots, and the
+# two that compress with CoreTrust, which is not published.
+--- a/OSX/sec/Security/SecCertificate.c
++++ b/OSX/sec/Security/SecCertificate.c
+@@ -41,7 +41,6 @@
+ #include <CoreFoundation/CFNumber.h>
+ #include <CoreFoundation/CFCalendar.h>
+ #include <CoreFoundation/CFTimeZone.h>
+-#include <CoreFoundation/CFXPCBridge.h>
+ #include <string.h>
+ #include <AssertMacros.h>
+ #include <libDER/DER_CertCrl.h>
+@@ -69,13 +68,8 @@
+ #include <Security/SecCertificateInternal.h>
+ #include <Security/SecFrameworkStrings.h>
+ #include "SecBase64.h"
+-#include "AppleBaselineEscrowCertificates.h"
+-#include "AppleiPhoneDeviceCACertificates.h"
+-#include <ipc/securityd_client.h>
+ #include <Security/SecKeyInternal.h>
+-#include "AppleExternalRootCertificates.h"
+ #include <Security/SecInternalReleasePriv.h>
+-#include <CoreTrust/CTCompress.h>
+ #include <corecrypto/ccsha1.h>
+ 
+ #pragma clang diagnostic ignored "-Wformat=2"
+@@ -6940,66 +6934,6 @@
+     return result;
+ }
+ 
+-CFDataRef SecCertificateCopyCompressedMFiCert(SecCertificateRef certificate) {
+-    if (!certificate || SecCertificateGetLength(certificate) < 0) {
+-        return NULL;
+-    }
+-    uint8_t *outBuffer = NULL;
+-    size_t compressedLength = 0;
+-    int ctReturn = 0;
+-    CFDataRef result = NULL;
+-    __Require_noErr_Quiet(ctReturn = CTCompressComputeBufferSize(SecCertificateGetBytePtr(certificate),
+-                                                               (size_t)SecCertificateGetLength(certificate),
+-                                                               &compressedLength),
+-                        errOut);
+-
+-    __Require_Quiet(outBuffer = malloc(compressedLength), errOut);
+-    ctReturn = CTCompress(SecCertificateGetBytePtr(certificate),
+-                          (size_t)SecCertificateGetLength(certificate),
+-                          outBuffer,
+-                          compressedLength);
+-    if (ctReturn == errSecSuccess && compressedLength < LONG_MAX) {
+-        result = CFDataCreate(NULL, outBuffer, (CFIndex)compressedLength);
+-    }
+-
+-errOut:
+-    free(outBuffer);
+-    if (ctReturn != errSecSuccess) {
+-        secerror("coretrust compress failed: %04x", (int32_t)ctReturn);
+-    }
+-    return result;
+-}
+-
+-SecCertificateRef SecCertificateCreateWithCompressedMFiCert(CFDataRef compressedCert) {
+-    if (!isData(compressedCert) || CFDataGetLength(compressedCert) < 0) {
+-        return NULL;
+-    }
+-    SecCertificateRef result = NULL;
+-    uint8_t *decompressedData = NULL;
+-    size_t decompressedLength = 0;
+-    int ctReturn = 0;
+-    __Require_noErr_Quiet(ctReturn = CTDecompressComputeBufferSize(CFDataGetBytePtr(compressedCert),
+-                                                                 (size_t)CFDataGetLength(compressedCert),
+-                                                                 &decompressedLength),
+-                        errOut);
+-    __Require_Quiet(decompressedData = malloc(decompressedLength), errOut);
+-    __Require_noErr_Quiet(ctReturn = CTDecompress(CFDataGetBytePtr(compressedCert),
+-                                                (size_t)CFDataGetLength(compressedCert),
+-                                                decompressedData,
+-                                                decompressedLength),
+-                        errOut);
+-    if (ctReturn == errSecSuccess && decompressedLength < LONG_MAX) {
+-        result = SecCertificateCreateWithBytes(NULL, decompressedData, (CFIndex)decompressedLength);
+-    }
+-
+-errOut:
+-    free(decompressedData);
+-    if (ctReturn != errSecSuccess) {
+-        secerror("coretrust decompress failed: %04x", (int32_t)ctReturn);
+-    }
+-    return result;
+-}
+-
+ SecCertificateRef SecCertificateCreateWithPEM(CFAllocatorRef allocator,
+ 	CFDataRef pem_certificate)
+ {
+@@ -7091,226 +7025,9 @@
+ // -- MARK -- XPC encoding/decoding
+ //
+ 
+-bool SecCertificateAppendToXPCArray(SecCertificateRef certificate, xpc_object_t xpc_certificates, CFErrorRef *error) {
+-    if (!certificate || SecCertificateGetLength(certificate) < 0)
+-        return true; // NOOP
+-
+-    size_t length = (size_t)SecCertificateGetLength(certificate);
+-    const uint8_t *bytes = SecCertificateGetBytePtr(certificate);
+-#if SECTRUST_VERBOSE_DEBUG
+-	secerror("cert=0x%lX length=%d bytes=0x%lX", (uintptr_t)certificate, (int)length, (uintptr_t)bytes);
+-#endif
+-    if (!length || !bytes) {
+-        return SecError(errSecParam, error, CFSTR("failed to der encode certificate"));
+-	}
+-    xpc_array_set_data(xpc_certificates, XPC_ARRAY_APPEND, bytes, length);
+-    return true;
+-}
+-
+-SecCertificateRef SecCertificateCreateWithXPCArrayAtIndex(xpc_object_t xpc_certificates, size_t index, CFErrorRef *error) {
+-    SecCertificateRef certificate = NULL;
+-    size_t length = 0;
+-    const uint8_t *bytes = xpc_array_get_data(xpc_certificates, index, &length);
+-    if (bytes && length < LONG_MAX) {
+-        certificate = SecCertificateCreateWithBytes(kCFAllocatorDefault, bytes, (CFIndex)length);
+-    }
+-    if (!certificate) {
+-        SecError(errSecParam, error, CFSTR("certificates[%zu] failed to decode"), index);
+-	}
+-    return certificate;
+-}
+-
+-xpc_object_t SecCertificateArrayCopyXPCArray(CFArrayRef certificates, CFErrorRef *error) {
+-    xpc_object_t xpc_certificates;
+-    __Require_Action_Quiet(xpc_certificates = xpc_array_create(NULL, 0), exit,
+-                         SecError(errSecAllocate, error, CFSTR("failed to create xpc_array")));
+-    CFIndex ix, count = CFArrayGetCount(certificates);
+-    for (ix = 0; ix < count; ++ix) {
+-		SecCertificateRef certificate = (SecCertificateRef) CFArrayGetValueAtIndex(certificates, ix);
+-    #if SECTRUST_VERBOSE_DEBUG
+-		CFIndex length = SecCertificateGetLength(certificate);
+-		const UInt8 *bytes = SecCertificateGetBytePtr(certificate);
+-		secerror("idx=%d of %d; cert=0x%lX length=%ld bytes=0x%lX", (int)ix, (int)count, (uintptr_t)certificate, (size_t)length, (uintptr_t)bytes);
+-    #endif
+-        if (!SecCertificateAppendToXPCArray(certificate, xpc_certificates, error)) {
+-            xpc_release(xpc_certificates);
+-            xpc_certificates = NULL;
+-			break;
+-        }
+-    }
+-
+-exit:
+-    return xpc_certificates;
+-}
+-
+-CFArrayRef SecCertificateXPCArrayCopyArray(xpc_object_t xpc_certificates, CFErrorRef *error) {
+-    CFMutableArrayRef certificates = NULL;
+-    __Require_Action_Quiet(xpc_get_type(xpc_certificates) == XPC_TYPE_ARRAY, exit,
+-                         SecError(errSecParam, error, CFSTR("certificates xpc value is not an array")));
+-    size_t count = xpc_array_get_count(xpc_certificates);
+-    __Require_Action_Quiet(count < LONG_MAX, exit,
+-                         SecError(errSecAllocate, error, CFSTR("failed to create CFArray of capacity %zu"), count));
+-    __Require_Action_Quiet(certificates = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)count, &kCFTypeArrayCallBacks), exit,
+-                         SecError(errSecAllocate, error, CFSTR("failed to create CFArray of capacity %zu"), count));
+-
+-    size_t ix;
+-    for (ix = 0; ix < count; ++ix) {
+-        SecCertificateRef cert = SecCertificateCreateWithXPCArrayAtIndex(xpc_certificates, ix, error);
+-        if (!cert) {
+-            CFRelease(certificates);
+-            return NULL;
+-        }
+-        CFArraySetValueAtIndex(certificates, (CFIndex)ix, cert);
+-        CFRelease(cert);
+-    }
+-
+-exit:
+-    return certificates;
+-}
+-
+-CFArrayRef SecCertificateCopyEscrowRoots(SecCertificateEscrowRootType escrowRootType)
+-{
+-    CFArrayRef result = NULL;
+-    int iCnt;
+-    CFDataRef certData = NULL;
+-    int numRoots = 0;
+-
+-    struct RootRecord** pEscrowRoots;
+-    switch (escrowRootType) {
+-        case kSecCertificateBaselineEscrowRoot:
+-        case kSecCertificateProductionEscrowRoot:
+-            numRoots = kNumberOfBaseLineEscrowRoots;
+-            pEscrowRoots = kBaseLineEscrowRoots;
+-            break;
+-        case kSecCertificateBaselinePCSEscrowRoot:
+-        case kSecCertificateProductionPCSEscrowRoot:
+-            numRoots = kNumberOfBaseLinePCSEscrowRoots;
+-            pEscrowRoots = kBaseLinePCSEscrowRoots;
+-            break;
+-        case kSecCertificateBaselineEscrowBackupRoot:
+-        case kSecCertificateProductionEscrowBackupRoot:
+-            numRoots = kNumberOfBaseLineEscrowBackupRoots;
+-            pEscrowRoots = kBaseLineEscrowBackupRoots;
+-            break;
+-        case kSecCertificateBaselineEscrowEnrollmentRoot:
+-        case kSecCertificateProductionEscrowEnrollmentRoot:
+-        default:
+-            numRoots = kNumberOfBaseLineEscrowEnrollmentRoots;
+-            pEscrowRoots = kBaseLineEscrowEnrollmentRoots;
+-            break;
+-        case kSecCertificateBaselineLRCEscrowRoot:
+-        case kSecCertificateProductionLRCEscrowRoot:
+-            numRoots = kNumberOfBaseLineLRCEscrowRoots;
+-            pEscrowRoots = kBaseLineLRCEscrowRoots;
+-            break;
+-    }
+-
+-    // Get the hard coded set of roots
+-    SecCertificateRef baseLineCerts[numRoots];
+-    struct RootRecord* pRootRecord = NULL;
+-
+-    for (iCnt = 0; iCnt < numRoots; iCnt++) {
+-        pRootRecord = pEscrowRoots[iCnt];
+-        if (NULL != pRootRecord && pRootRecord->_length > 0 && NULL != pRootRecord->_bytes) {
+-            certData = CFDataCreate(kCFAllocatorDefault, pRootRecord->_bytes, pRootRecord->_length);
+-            if (NULL != certData) {
+-                baseLineCerts[iCnt] = SecCertificateCreateWithData(kCFAllocatorDefault, certData);
+-                CFRelease(certData);
+-            }
+-        }
+-    }
+-    result = CFArrayCreate(kCFAllocatorDefault, (const void **)baseLineCerts, numRoots, &kCFTypeArrayCallBacks);
+-    for (iCnt = 0; iCnt < numRoots; iCnt++) {
+-        if (NULL != baseLineCerts[iCnt]) {
+-            CFRelease(baseLineCerts[iCnt]);
+-        }
+-    }
+-    return result;
+-}
+-
+-#define do_if_registered(sdp, ...) if (gTrustd && gTrustd->sdp) { return gTrustd->sdp(__VA_ARGS__); }
+-
+-static CFDictionaryRef CopyTrustedCTLogs(CFErrorRef* error)
+-{
+-    __block CFDictionaryRef result = NULL;
+-
+-    // call function directly and return if we are built in server mode
+-    do_if_registered(sec_ota_pki_copy_trusted_ct_logs, error);
+-
+-    securityd_send_sync_and_do(kSecXPCOpOTAPKICopyTrustedCTLogs, error,
+-       ^bool(xpc_object_t message, CFErrorRef *blockError) {
+-        // input: set message parameters here
+-        return true;
+-    }, ^bool(xpc_object_t response, CFErrorRef *blockError) {
+-        // output: get dictionary from response object
+-        xpc_object_t xpc_dictionary = NULL;
+-        if (response) {
+-            xpc_dictionary = xpc_dictionary_get_value(response, kSecXPCKeyResult);
+-        }
+-        if (xpc_dictionary && (xpc_get_type(xpc_dictionary) == XPC_TYPE_DICTIONARY)) {
+-            result = (CFDictionaryRef)_CFXPCCreateCFObjectFromXPCObject(xpc_dictionary);
+-        } else {
+-            return SecError(errSecInternal, blockError, CFSTR("Unable to get CT logs"));
+-        }
+-        return result != NULL;
+-    });
+-    return result;
+-}
+ 
+ #define CTLOG_KEYID_LENGTH 32  /* key id data length */
+ 
+-static CFDictionaryRef CopyCTLogForKeyID(CFDataRef keyID, CFErrorRef* error)
+-{
+-    __block CFDictionaryRef result = NULL;
+-    if (!isData(keyID)) {
+-        (void) SecError(errSecParam, error, CFSTR("keyID was not a valid CFDataRef"));
+-        return result;
+-    }
+-    const void *p = CFDataGetBytePtr(keyID);
+-    if (!p || CFDataGetLength(keyID) != CTLOG_KEYID_LENGTH) {
+-        (void) SecError(errSecParam, error, CFSTR("keyID data was not the expected length"));
+-        return result;
+-    }
+-    // call function directly and return if we are built in server mode
+-    do_if_registered(sec_ota_pki_copy_ct_log_for_keyid, keyID, error);
+-
+-    securityd_send_sync_and_do(kSecXPCOpOTAPKICopyCTLogForKeyID, error,
+-       ^bool(xpc_object_t message, CFErrorRef *blockError) {
+-        // input: set message parameters here
+-        xpc_dictionary_set_data(message, kSecXPCData, p, CTLOG_KEYID_LENGTH);
+-        return true;
+-    }, ^bool(xpc_object_t response, CFErrorRef *blockError) {
+-        // output: get dictionary from response object
+-        xpc_object_t xpc_dictionary = NULL;
+-        if (response) {
+-            xpc_dictionary = xpc_dictionary_get_value(response, kSecXPCKeyResult);
+-        }
+-        if (xpc_dictionary && (xpc_get_type(xpc_dictionary) == XPC_TYPE_DICTIONARY)) {
+-            result = (CFDictionaryRef)_CFXPCCreateCFObjectFromXPCObject(xpc_dictionary);
+-        } else {
+-            return SecError(errSecInternal, blockError, CFSTR("Unable to match CT log"));
+-        }
+-        return result != NULL;
+-    });
+-    return result;
+-}
+-
+-CFDictionaryRef SecCertificateCopyTrustedCTLogs(void)
+-{
+-    CFErrorRef localError = NULL;
+-    CFDictionaryRef result = CopyTrustedCTLogs(&localError);
+-    CFReleaseSafe(localError);
+-    return result;
+-}
+-
+-CFDictionaryRef SecCertificateCopyCTLogForKeyID(CFDataRef keyID)
+-{
+-    CFErrorRef localError = NULL;
+-    CFDictionaryRef result = CopyCTLogForKeyID(keyID, &localError);
+-    CFReleaseSafe(localError);
+-    return result;
+-}
+-
+ SEC_CONST_DECL (kSecSignatureDigestAlgorithmUnknown, "SignatureDigestUnknown");
+ SEC_CONST_DECL (kSecSignatureDigestAlgorithmMD2, "SignatureDigestMD2");
+ SEC_CONST_DECL (kSecSignatureDigestAlgorithmMD4, "SignatureDigestMD4");
+@@ -7402,29 +7119,6 @@
+     return SecSignatureHashAlgorithmForAlgorithmOid(algOid);
+ }
+ 
+-CFArrayRef SecCertificateCopyiPhoneDeviceCAChain(void) {
+-    CFMutableArrayRef result = NULL;
+-    SecCertificateRef iPhoneDeviceCA = NULL, iPhoneCA = NULL, appleRoot = NULL;
+-
+-    __Require_Quiet(iPhoneDeviceCA = SecCertificateCreateWithBytes(NULL, _AppleiPhoneDeviceCA, sizeof(_AppleiPhoneDeviceCA)),
+-                  errOut);
+-    __Require_Quiet(iPhoneCA = SecCertificateCreateWithBytes(NULL, _AppleiPhoneCA, sizeof(_AppleiPhoneCA)),
+-                  errOut);
+-    __Require_Quiet(appleRoot = SecCertificateCreateWithBytes(NULL, _AppleRootCA, sizeof(_AppleRootCA)),
+-                  errOut);
+-
+-    __Require_Quiet(result = CFArrayCreateMutable(NULL, 3, &kCFTypeArrayCallBacks), errOut);
+-    CFArrayAppendValue(result, iPhoneDeviceCA);
+-    CFArrayAppendValue(result, iPhoneCA);
+-    CFArrayAppendValue(result, appleRoot);
+-
+-errOut:
+-    CFReleaseNull(iPhoneDeviceCA);
+-    CFReleaseNull(iPhoneCA);
+-    CFReleaseNull(appleRoot);
+-    return result;
+-}
+-
+ bool SecCertificateGetDeveloperIDDate(SecCertificateRef certificate, CFAbsoluteTime *time, CFErrorRef *error) {
+     if (!certificate || !time) {
+         return SecError(errSecParam, error, CFSTR("DeveloperID Date parsing: missing required input"));
+@@ -7461,28 +7155,6 @@
+     return certificate->_duplicateExtensionIndex;
+ }
+ 
+-CFArrayRef SecCertificateCopyAppleExternalRoots(void) {
+-    CFMutableArrayRef result = NULL;
+-    SecCertificateRef appleExternalECRoot = NULL, testAppleExternalECRoot = NULL;
+-
+-    __Require_Quiet(appleExternalECRoot = SecCertificateCreateWithBytes(NULL, _AppleExternalECRootCA, sizeof(_AppleExternalECRootCA)),
+-                  errOut);
+-    __Require_Quiet(testAppleExternalECRoot = SecCertificateCreateWithBytes(NULL, _TestAppleExternalECRootCA,
+-                                                                          sizeof(_TestAppleExternalECRootCA)),
+-                  errOut);
+-
+-    __Require_Quiet(result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks), errOut);
+-    CFArrayAppendValue(result, appleExternalECRoot);
+-    if (SecIsInternalRelease()) {
+-        CFArrayAppendValue(result, testAppleExternalECRoot);
+-    }
+-
+-errOut:
+-    CFReleaseNull(appleExternalECRoot);
+-    CFReleaseNull(testAppleExternalECRoot);
+-    return result;
+-}
+-
+ CFDictionaryRef SecCertificateCopyQualifiedCertificateStatements(SecCertificateRef certificate) {
+     if (!SecCertificateIsCertificate(certificate)) {
+         return NULL;

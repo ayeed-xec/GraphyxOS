@@ -187,6 +187,7 @@ comp  Frameworks/IOKitUser-headers
 comp  Frameworks/QuartzCore
 comp  Frameworks/QuartzCore-headers
 comp  Frameworks/Security
+comp  Frameworks/Security-headers
 
 dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight

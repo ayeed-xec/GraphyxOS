@@ -59,6 +59,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/commands"   = "test-commands"
 "/bin/commoncrypto" = "test-commoncrypto"
 "/bin/corefoundation" = "test-corefoundation"
+"/bin/security"   = "test-security"
 "/bin/objc"       = "test-objc"
 "/bin/bridge"     = "test-bridge"
 "/bin/foundation-cf" = "test-foundation-cf"
@@ -94,6 +95,9 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/lib/libicucore.dylib" = "libicucore.A.dylib"
 "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" = "Versions/Current/CoreFoundation"
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/Security.framework/Security" = "Versions/Current/Security"
+"/System/Library/Frameworks/Security.framework/Resources" = "Versions/Current/Resources"
+"/System/Library/Frameworks/Security.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
 "/System/Library/Frameworks/QuartzCore.framework/QuartzCore" = "Versions/Current/QuartzCore"
@@ -115,3 +119,5 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/usr/share/locale/en_US.UTF-8"      = "Libc:gen/locale/en_US.UTF-8"
 # What ICU knows of every language, script and time zone (ADR-197).
 "/usr/share/icu/icudt78l.dat" = "ICU:gen/icudt78l.dat"
+# The bundle of Security.framework: the texts of its errors and of certificates.
+"/System/Library/Frameworks/Security.framework/Versions/A/Resources" = "Security:gen/Resources"

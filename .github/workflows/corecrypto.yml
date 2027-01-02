@@ -31,6 +31,12 @@ on:
       - "Manifests/libcommonCrypto/**"
       - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
+      - "Frameworks/Security/**"
+      - "Manifests/Security/**"
+      - "Libraries/libDER/**"
+      - "Manifests/libDER/**"
+      - "Tests/host/Security/**"
+      - "Tests/host/libDER/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -99,6 +105,12 @@ on:
       - "Manifests/libcommonCrypto/**"
       - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
+      - "Frameworks/Security/**"
+      - "Manifests/Security/**"
+      - "Libraries/libDER/**"
+      - "Manifests/libDER/**"
+      - "Tests/host/Security/**"
+      - "Tests/host/libDER/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -216,8 +228,11 @@ jobs:
             blocks_cc: clang-18
             require_tools: "1"
             # The suites of the window server and QuartzCore build with gcc-14
-            # beside clang by themselves, in the clang jobs. The kernel is built with clang alone.
+            # beside clang by themselves, in the clang jobs. The kernel is built with
+            # clang alone, and so is CoreFoundation, which has Blocks, under
+            # Security's certificates.
             skip: >-
+              Security
               iosurface_driver iosurface_layout iosurface_state
               libcc_kext_kernel_vectors
               skylight_client skylight_composite skylight_displays skylight_hid
@@ -278,7 +293,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 gcc-14 gcc gcc-aarch64-linux-gnu gcc-14-riscv64-linux-gnu \
+            clang-18 llvm-18 gcc-14 gcc gcc-aarch64-linux-gnu gcc-14-riscv64-linux-gnu \
             libc6-dev-arm64-cross libc6-dev-riscv64-cross \
             qemu-user jq libssl-dev
 
@@ -288,6 +303,9 @@ jobs:
           mkdir -p .scratch/ci-bin
           if [ -n "${{ matrix.clang_link }}" ]; then
             ln -s "${{ matrix.clang_link }}" .scratch/ci-bin/clang
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            ln -s /usr/bin/llvm-ar-18 .scratch/ci-bin/llvm-ar
           fi
           echo "$PWD/.scratch/ci-bin" >> "$GITHUB_PATH"
 

@@ -1,0 +1,392 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The setters of a policy as Docs/spec/Security-inventory.md has them.
+# SecPolicySetProperties() checks everything before it changes anything, stores the
+# one name of an EAP policy as the array that the check reads, and builds the policy
+# again when it changes side: before, a client policy turned into a server one had
+# the server's key usages without its rules on keys, hashes, dates and CT. A host
+# name is a string that is not empty. A pin that cannot be read stays as a pin that no
+# key matches; before, it was left out, and a list of only such pins was an
+# empty one, which pins nothing. SecPolicySetATSPinning() refuses it, and
+# pins replace the ones before, as in SecPolicySetSHA256Pins().
+--- a/OSX/sec/Security/SecPolicy.c
++++ b/OSX/sec/Security/SecPolicy.c
+@@ -29,6 +29,7 @@
+ #include <Security/SecPolicyInternal.h>
+ #include <Security/SecPolicyPriv.h>
+ #include <AssertMacros.h>
++#include <CommonCrypto/CommonDigest.h>
+ #include <pthread.h>
+ #include <utilities/debugging.h>
+ #include <Security/SecInternal.h>
+@@ -485,116 +486,122 @@
+     CFAssignRetained(policy->_options, newOptions);
+ }
+ 
++#if TARGET_OS_OSX
+ /* Local forward declaration */
+-static void set_ssl_ekus(CFMutableDictionaryRef options, bool server);
++static bool ku_properties_are_booleans(CFDictionaryRef properties);
++#endif
+ 
+ #if TARGET_OS_IPHONE
+ // this is declared as NA for iPhone in SecPolicy.h, so declare here
+ OSStatus SecPolicySetProperties(SecPolicyRef policyRef, CFDictionaryRef properties);
+ #endif
+ 
++static bool isNonEmptyString(CFTypeRef value) {
++    return isString(value) && CFStringGetLength(value) > 0;
++}
++
++static bool isNonEmptyStringArray(CFTypeRef value) {
++    if (!isArray(value) || CFArrayGetCount(value) == 0) {
++        return false;
++    }
++    for (CFIndex ix = 0; ix < CFArrayGetCount(value); ++ix) {
++        if (!isNonEmptyString(CFArrayGetValueAtIndex(value, ix))) {
++            return false;
++        }
++    }
++    return true;
++}
++
++/* A policy for the other side of the connection has the rules of its own constructor.
++ * What the caller added itself stays. */
++static SecPolicyRef SecPolicyCreateForSide(SecPolicyRef policy, CFStringRef compatibilityOid, bool server) {
++    CFDictionaryRef options = policy->_options;
++    SecPolicyRef result = NULL;
++    if (CFEqual(compatibilityOid, kSecPolicyAppleEAP)) {
++        result = SecPolicyCreateEAP(server, options ? CFDictionaryGetValue(options, kSecPolicyCheckEAPTrustedServerNames) : NULL);
++    } else {
++        CFStringRef hostname = options ? CFDictionaryGetValue(options, kSecPolicyCheckSSLHostname) : NULL;
++        result = CFEqual(compatibilityOid, kSecPolicyAppleSSL) ? SecPolicyCreateSSL(server, hostname) : SecPolicyCreateIPSec(server, hostname);
++    }
++    if (result && options) {
++        const CFStringRef kept[] = { kSecPolicyCheckKeyUsage, kSecPolicyCheckLeafSPKISHA256,
++            kSecPolicyCheckCAspkiSHA256, kSecPolicyCheckPinningRequired };
++        for (size_t ix = 0; ix < array_size(kept); ++ix) {
++            CFTypeRef value = CFDictionaryGetValue(options, kept[ix]);
++            if (value) {
++                CFDictionarySetValue((CFMutableDictionaryRef)result->_options, kept[ix], value);
++            }
++        }
++    }
++    return result;
++}
++
+ OSStatus SecPolicySetProperties(SecPolicyRef policyRef, CFDictionaryRef properties) {
+ 	// Set policy options based on the provided dictionary keys.
++	// Everything is checked first: on an error the policy is as it was.
+ 
+ 	if (!(policyRef && properties && (CFDictionaryGetTypeID() == CFGetTypeID(properties)))) {
+ 		return errSecParam;
+ 	}
+-	CFStringRef oid = (CFStringRef) CFRetain(policyRef->_oid);
+-	OSStatus result = errSecSuccess;
++	CFStringRef oid = SecPolicyGetCompatibilityOidString(policyRef);
++	const bool isSSL = CFEqual(oid, kSecPolicyAppleSSL);
++	const bool isIPSec = CFEqual(oid, kSecPolicyAppleIPsec);
++	const bool isEAP = CFEqual(oid, kSecPolicyAppleEAP);
+ 
+ 	// kSecPolicyName
+-	CFTypeRef name = NULL;
+-	if (CFDictionaryGetValueIfPresent(properties, (const void *)kSecPolicyName,
+-		(const void **)&name) && name) {
+-		CFTypeID typeID = CFGetTypeID(name);
+-        if (CFEqual(oid, kSecPolicyAppleSSL) || CFEqual(oid, kSecPolicyAppleSSLServer) || CFEqual(oid, kSecPolicyAppleSSLClient) ||
+-			CFEqual(oid, kSecPolicyAppleIPsec) || CFEqual(oid, kSecPolicyAppleIPSecServer) || CFEqual(oid, kSecPolicyAppleIPSecClient)) {
+-			if (CFStringGetTypeID() == typeID) {
+-				SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckSSLHostname, name);
+-			}
+-			else result = errSecParam;
+-		} else if (CFEqual(oid, kSecPolicyAppleEAP) || CFEqual(oid, kSecPolicyAppleEAPServer) || CFEqual(oid, kSecPolicyAppleEAPClient)) {
+-			if ((CFStringGetTypeID() == typeID) ||
+-				(CFArrayGetTypeID() == typeID)) {
+-				SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckEAPTrustedServerNames, name);
+-			}
+-			else result = errSecParam;
+-		} else if (CFEqual(oid, kSecPolicyAppleSMIME)) {
+-			if (CFStringGetTypeID() == typeID) {
+-				SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckEmail, name);
+-			}
+-			else result = errSecParam;
+-        } else if (CFEqual(oid, kSecPolicyAppleRCSEncryption)) {
+-            if (CFStringGetTypeID() == typeID) {
+-                SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckURI, name);
+-            }
+-            else result = errSecParam;
+-        }
+-
++	CFTypeRef name = CFDictionaryGetValue(properties, kSecPolicyName);
++	if (name) {
++		if ((isSSL || isIPSec) && !isNonEmptyString(name)) {
++			return errSecParam;
++		}
++		if (isEAP && !isNonEmptyString(name) && !isNonEmptyStringArray(name)) {
++			return errSecParam;
++		}
+ 	}
+ 
+ 	// kSecPolicyClient
+-	CFTypeRef client = NULL;
+-	if (CFDictionaryGetValueIfPresent(properties, (const void *)kSecPolicyClient,
+-		(const void **)&client) && client) {
+-		if (!(CFBooleanGetTypeID() == CFGetTypeID(client))) {
+-			result = errSecParam;
+-		}
+-		else if (CFEqual(client, kCFBooleanTrue)) {
+-            if (CFEqual(oid, kSecPolicyAppleSSL) || CFEqual(oid, kSecPolicyAppleSSLServer) || CFEqual(oid, kSecPolicyAppleSSLClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleSSLClient);
+-				SecPolicySetName(policyRef, kSecPolicyNameSSLClient);
+-				/* Set EKU checks for clients */
+-				CFMutableDictionaryRef newOptions = CFDictionaryCreateMutableCopy(NULL, 0, policyRef->_options);
+-				set_ssl_ekus(newOptions, false);
+-				CFReleaseSafe(policyRef->_options);
+-				policyRef->_options = newOptions;
+-			}
+-			else if (CFEqual(oid, kSecPolicyAppleIPsec) || CFEqual(oid, kSecPolicyAppleIPSecServer) || CFEqual(oid, kSecPolicyAppleIPSecClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleIPSecClient);
+-				SecPolicySetName(policyRef, kSecPolicyNameIPSecClient);
+-			}
+-            else if (CFEqual(oid, kSecPolicyAppleEAP) || CFEqual(oid, kSecPolicyAppleEAPServer) || CFEqual(oid, kSecPolicyAppleEAPClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleEAPClient);
+-				SecPolicySetName(policyRef, kSecPolicyNameEAPClient);
+-				/* Set EKU checks for clients */
+-				CFMutableDictionaryRef newOptions = CFDictionaryCreateMutableCopy(NULL, 0, policyRef->_options);
+-				set_ssl_ekus(newOptions, false);
+-				CFReleaseSafe(policyRef->_options);
+-				policyRef->_options = newOptions;
+-			}
+-		}
+-		else {
+-			if (CFEqual(oid, kSecPolicyAppleSSL) || CFEqual(oid, kSecPolicyAppleSSLServer) || CFEqual(oid, kSecPolicyAppleSSLClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleSSLServer);
+-				SecPolicySetName(policyRef, kSecPolicyNameSSLServer);
+-				/* Set EKU checks for servers */
+-				CFMutableDictionaryRef newOptions = CFDictionaryCreateMutableCopy(NULL, 0, policyRef->_options);
+-				set_ssl_ekus(newOptions, true);
+-				CFReleaseSafe(policyRef->_options);
+-				policyRef->_options = newOptions;
+-			}
+-			else if (CFEqual(oid, kSecPolicyAppleIPsec) || CFEqual(oid, kSecPolicyAppleIPSecServer) || CFEqual(oid, kSecPolicyAppleIPSecClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleIPSecServer);
+-				SecPolicySetName(policyRef, kSecPolicyNameIPSecServer);
+-			}
+-			else if (CFEqual(oid, kSecPolicyAppleEAP) || CFEqual(oid, kSecPolicyAppleEAPServer) || CFEqual(oid, kSecPolicyAppleEAPClient)) {
+-                SecPolicySetOid(policyRef, kSecPolicyAppleEAPServer);
+-				SecPolicySetName(policyRef, kSecPolicyNameEAPServer);
+-				/* Set EKU checks for servers */
+-				CFMutableDictionaryRef newOptions = CFDictionaryCreateMutableCopy(NULL, 0, policyRef->_options);
+-				set_ssl_ekus(newOptions, true);
+-				CFReleaseSafe(policyRef->_options);
+-				policyRef->_options = newOptions;
++	CFTypeRef client = CFDictionaryGetValue(properties, kSecPolicyClient);
++	if (client && !isBoolean(client)) {
++		return errSecParam;
++	}
++
++#if TARGET_OS_OSX
++	if (!ku_properties_are_booleans(properties)) {
++		return errSecParam;
++	}
++#endif
++
++	if (client && (isSSL || isIPSec || isEAP)) {
++		const bool server = !CFBooleanGetValue(client);
++		CFStringRef sideOid = isSSL ? (server ? kSecPolicyAppleSSLServer : kSecPolicyAppleSSLClient) :
++			isIPSec ? (server ? kSecPolicyAppleIPSecServer : kSecPolicyAppleIPSecClient) :
++			(server ? kSecPolicyAppleEAPServer : kSecPolicyAppleEAPClient);
++		if (!CFEqual(policyRef->_oid, sideOid)) {
++			SecPolicyRef side = SecPolicyCreateForSide(policyRef, oid, server);
++			if (!side) {
++				return errSecAllocate;
+ 			}
++			SecPolicySetOid(policyRef, side->_oid);
++			SecPolicySetName(policyRef, side->_name);
++			CFRetainAssign(policyRef->_options, side->_options);
++			CFRelease(side);
+ 		}
+ 	}
+ 
++	if (name && (isSSL || isIPSec)) {
++		SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckSSLHostname, name);
++	} else if (name && isEAP) {
++		// The check reads an array and skips any other type.
++		CFArrayRef names = isArray(name) ? CFArrayCreateCopy(NULL, name) :
++			CFArrayCreate(NULL, (const void **)&name, 1, &kCFTypeArrayCallBacks);
++		SecPolicySetOptionsValue_internal(policyRef, kSecPolicyCheckEAPTrustedServerNames, names);
++		CFReleaseSafe(names);
++	}
++
+ #if TARGET_OS_OSX
+     set_ku_from_properties(policyRef, properties);
+ #endif
+-	CFRelease(oid);
+-	return result;
++	return errSecSuccess;
+ }
+ 
+ 
+@@ -732,6 +739,18 @@
+ }
+ 
+ #if TARGET_OS_OSX
++static bool ku_properties_are_booleans(CFDictionaryRef properties) {
++    const CFStringRef keyNames[] = { kSecPolicyKU_DigitalSignature, kSecPolicyKU_NonRepudiation, kSecPolicyKU_KeyEncipherment, kSecPolicyKU_DataEncipherment,
++        kSecPolicyKU_KeyAgreement, kSecPolicyKU_KeyCertSign, kSecPolicyKU_CRLSign, kSecPolicyKU_EncipherOnly, kSecPolicyKU_DecipherOnly };
++    for (size_t ix = 0; ix < array_size(keyNames); ++ix) {
++        CFTypeRef value = CFDictionaryGetValue(properties, keyNames[ix]);
++        if (value && !isBoolean(value)) {
++            return false;
++        }
++    }
++    return true;
++}
++
+ static void set_ku_from_properties(SecPolicyRef policy, CFDictionaryRef properties) {
+     if (!policy || !properties) {
+         return;
+@@ -899,6 +918,7 @@
+ CFArrayRef parseNSPinnedDomains(CFDictionaryRef nsPinnedDomainsDict, CFStringRef hostName, CFStringRef nsPinnedIdentityType)
+ {
+     CFMutableArrayRef targetSPKISHA256 = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
++    CFDataRef unreadablePin = CFDataCreate(kCFAllocatorDefault, NULL, 0);
+ 
+     __block bool hostNamePinned = false;
+ 
+@@ -915,7 +935,6 @@
+         CFStringRef parentDomainName = NULL;
+ 
+         __Require_Quiet(isString(key), errOutNSPinnedDomainsDict);
+-        __Require_Quiet(isDictionary(value), errOutNSPinnedDomainsDict);
+ 
+         // Match one of the pinned domains to the current endpoint's hostname.
+         CFStringRef domainName = (CFStringRef)key;
+@@ -923,6 +942,7 @@
+ 
+         // Match one of the pinned domains to the current endpoint's parent domain if allowed.
+         if (hostNameMatched == false) {
++            __Require_Quiet(isDictionary(value), errOutNSPinnedDomainsDict);
+             CFTypeRef nsIncludesSubdomains = CFDictionaryGetValue(value, CFSTR("NSIncludesSubdomains"));
+             __Require_Quiet(nsIncludesSubdomains == kCFBooleanTrue, errOutNSPinnedDomainsDict);
+ 
+@@ -933,11 +953,21 @@
+         }
+         __Require_Quiet(hostNameMatched, errOutNSPinnedDomainsDict);
+ 
++        // A pin that cannot be read stays a requirement: as an empty hash, which no key has.
++        if (!isDictionary(value)) {
++            hostNamePinned = true;
++            CFArrayAppendValue(targetSPKISHA256, unreadablePin);
++            goto errOutNSPinnedDomainsDict;
++        }
++
+         CFTypeRef nsPinnedIdentities = CFDictionaryGetValue(value, nsPinnedIdentityType);
+         __Require_Quiet(nsPinnedIdentities, errOutNSPinnedDomainsDict);
+         hostNamePinned = true;
+ 
+-        __Require_Quiet(isArray(nsPinnedIdentities), errOutNSPinnedDomainsDict);
++        if (!isArray(nsPinnedIdentities)) {
++            CFArrayAppendValue(targetSPKISHA256, unreadablePin);
++            goto errOutNSPinnedDomainsDict;
++        }
+         CFArrayForEach(nsPinnedIdentities, ^(const void *v) {
+             CFDataRef spkiSHA256 = NULL;
+ 
+@@ -949,9 +979,8 @@
+             spkiSHA256 = CreateCFDataFromBase64CFString(spkiSHA256base64);
+             __Require_Quiet(spkiSHA256, errOutNSPinnedIdentities);
+ 
+-            CFArrayAppendValue(targetSPKISHA256, spkiSHA256);
+-
+         errOutNSPinnedIdentities:
++            CFArrayAppendValue(targetSPKISHA256, spkiSHA256 ? spkiSHA256 : unreadablePin);
+             CFReleaseSafe(spkiSHA256);
+         });
+ 
+@@ -962,6 +991,7 @@
+ 
+ errOut:
+     CFReleaseSafe(hostName);
++    CFReleaseSafe(unreadablePin);
+     if (hostNamePinned == false) {
+         CFReleaseNull(targetSPKISHA256);
+     }
+@@ -1172,44 +1202,61 @@
+ }
+ 
+ bool SecPolicySetSSLHostname(SecPolicyRef policy, CFStringRef hostname) {
+-    if (!policy || !hostname) {
++    if (!policy || !isNonEmptyString(hostname)) {
+         return false;
+     }
+     SecPolicySetOptionsValue_internal(policy, kSecPolicyCheckSSLHostname, hostname);
+     return true;
+ }
+ 
+-static void add_ats_options_from_dict(CFMutableDictionaryRef options, CFStringRef hostname, CFDictionaryRef nsAppTransportSecurityDict) {
++static bool pinsAreReadable(CFArrayRef pins) {
++    for (CFIndex ix = 0; pins && ix < CFArrayGetCount(pins); ++ix) {
++        if (CFDataGetLength(CFArrayGetValueAtIndex(pins, ix)) != CC_SHA256_DIGEST_LENGTH) {
++            return false;
++        }
++    }
++    return true;
++}
++
++/* Returns false if a pin for this host cannot be read. It is then in the options all the same. */
++static bool add_ats_options_from_dict(CFMutableDictionaryRef options, CFStringRef hostname, CFDictionaryRef nsAppTransportSecurityDict) {
++    bool result = true;
+     // Add pinning from input ATS dictionary, if present and have hostname to match
+     if (nsAppTransportSecurityDict && hostname) {
+-        CFDictionaryRef nsPinnedDomainsDict = CFDictionaryGetValue(nsAppTransportSecurityDict, CFSTR("NSPinnedDomains"));
++        CFTypeRef nsPinnedDomainsDict = CFDictionaryGetValue(nsAppTransportSecurityDict, CFSTR("NSPinnedDomains"));
+         if (isDictionary(nsPinnedDomainsDict)) {
+-            CFArrayRef leafSPKISHA256 = parseNSPinnedDomains(nsPinnedDomainsDict, hostname, CFSTR("NSPinnedLeafIdentities"));
+-            if (leafSPKISHA256) {
+-                add_element(options, kSecPolicyCheckLeafSPKISHA256, leafSPKISHA256);
+-            }
+-
+-            CFArrayRef caSPKISHA256 = parseNSPinnedDomains(nsPinnedDomainsDict, hostname, CFSTR("NSPinnedCAIdentities"));
+-            if (caSPKISHA256) {
+-                add_element(options, kSecPolicyCheckCAspkiSHA256, caSPKISHA256);
++            const CFStringRef types[] = { CFSTR("NSPinnedLeafIdentities"), CFSTR("NSPinnedCAIdentities") };
++            const CFStringRef checks[] = { kSecPolicyCheckLeafSPKISHA256, kSecPolicyCheckCAspkiSHA256 };
++            for (size_t ix = 0; ix < array_size(types); ++ix) {
++                CFArrayRef pins = parseNSPinnedDomains(nsPinnedDomainsDict, hostname, types[ix]);
++                if (pins) {
++                    result = pinsAreReadable(pins) && result;
++                    CFDictionarySetValue(options, checks[ix], pins);
++                    CFRelease(pins);
++                }
+             }
++        } else if (nsPinnedDomainsDict) {
++            result = false;
+         }
+ 
+         SecPolicyReconcilePinningRequiredIfInfoSpecified(options);
+     }
++    return result;
+ }
+ 
+ bool SecPolicySetATSPinning(SecPolicyRef policy, CFDictionaryRef nsAppTransportSecurityDict) {
+-    if (!policy) {
++    if (!policy || !policy->_options || !isDictionary(nsAppTransportSecurityDict)) {
+         return false;
+     }
+     CFStringRef hostname = CFDictionaryGetValue(policy->_options, kSecPolicyCheckSSLHostname);
+-    if (!hostname || !nsAppTransportSecurityDict || !isString(hostname)) {
++    if (!isString(hostname)) {
+         return false;
+     }
+     CFMutableDictionaryRef newOptions = CFDictionaryCreateMutableCopy(NULL, 0, policy->_options);
+-    CFReleaseNull(policy->_options); // Since dictionaries are COW, more efficient to release before mutating copy
+-    add_ats_options_from_dict(newOptions, hostname, nsAppTransportSecurityDict);
++    if (!newOptions || !add_ats_options_from_dict(newOptions, hostname, nsAppTransportSecurityDict)) {
++        CFReleaseSafe(newOptions);
++        return false;
++    }
+     CFAssignRetained(policy->_options, newOptions);
+     return true;
+ }

@@ -6,6 +6,7 @@ mod bootstrap;
 mod codesign;
 mod ctype;
 mod entitlements;
+mod error_strings;
 mod flags;
 mod graph;
 mod host;
@@ -315,6 +316,13 @@ fn main() {
             [out, source] => report(icu::run(out, source)),
             _ => usage(),
         }
+        return;
+    }
+
+    // And the texts of Security.framework's errors, from the comments of its
+    // headers (Tools/forge/src/error_strings.rs).
+    if cmd_arg == "error-strings" {
+        report(error_strings::run(&args));
         return;
     }
 

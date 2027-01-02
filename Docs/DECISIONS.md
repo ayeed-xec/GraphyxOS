@@ -8137,7 +8137,7 @@ A collection that holds itself is not followed: macOS runs out of stack there, a
 
 ### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
 
-**Proposed.** Design in `Docs/spec/Security.md`.
+**Accepted** by the owner on 2027-01-01. Design in `Docs/spec/Security.md`.
 
 *Context.* `Frameworks/Security` is Security-61901.120.67, pruned for its licences (ADR-17, 24, 42, 49,
 161). Nothing in it is built. Apple's lists of files per target are not published. Many parts need
@@ -8238,9 +8238,102 @@ check of the buffer and was then copied. It is `DR_BufOverflow` now.
 *Not known.* The error numbers for an object that is too small (`DR_ParamErr`) are our choice; the headers do
 not say.
 
+### ADR-691 — Security's legacy types come from CDSA, not from the NSS header
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* `SecCertificate.h` and `SecPolicy.h` name CSSM types. Four of them were defined through
+`SecAsn1Types.h`, a header from NSS that is not in the tree (ADR-17).
+
+*Decision.* `cssmtype.h` and `x509defs.h` define the four themselves, as CDSA 2.3 describes them: a length with
+a pointer, an algorithm with its parameters, a key with its algorithm. No NSS header or template comes back.
+
+*Consequences.* The types exist; no CSSM function does.
+
+### ADR-692 — Security has the C implementation on macOS too
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* The published project has two bodies: C files for iOS and the daemons, and the C++ of the old keychain
+for the macOS framework, which stands on CDSA and securityd. ADR-525 already chose the modern keys.
+
+*Decision.* The framework compiles the C files for macOS, with the iOS view of the internal headers and
+`SEC_IOS_ON_OSX`. Where macOS answers differently, as in the text for an error of the kernel, the C file gives
+the answer of macOS. The export list is `Security.exp-in` cut down to what is built.
+
+*Consequences.* A function that only the C++ has, such as `SecCertificateCopyValues`, has to be written or taken
+out of it, and is absent until then. `Manifests/Security/missing.txt` lists every such name.
+
+*Alternatives considered.* The C++ body: it needs the plug-ins of CDSA and a second key type.
+
+### ADR-693 — The setters of a policy check everything before they change anything
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* In the published source a pin that cannot be read was left out, so a list of only such pins pinned
+nothing. A client policy turned into a server one kept the rules of a client.
+
+*Decision.* `SecPolicySetProperties` refuses a wrong type and leaves the policy as it was. A change of side builds
+the policy again. An unreadable pin stays as a pin that no key matches, and `SecPolicySetATSPinning` refuses
+it. `SecPolicySetOptionsValue`, which can take the check of dates away, is absent.
+
+*Consequences.* We refuse more than macOS. Of the policies, the six of the spec can be made; every other
+identifier gives NULL. [Security.md](spec/Security.md#what-s2-refuses-and-macos-accepts) lists each case with
+its reason. No program of the census calls one of these setters.
+
+### ADR-694 — The headers of Security declare only what is built
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* ADR-520 says that a function that is not built is absent from the headers as well.
+
+*Decision.* The component `Security-headers` installs `SecBase.h`, `SecCertificate.h`, `SecPolicy.h`,
+`SecRandom.h` and the three CDSA headers they name. A patch takes the declarations without a function out; the
+phase that builds a function brings its declaration back. `Security.h` waits until the headers it includes are
+there.
+
+*Consequences.* A program that includes `<Security/Security.h>` does not compile yet.
+
+### ADR-695 — libDER hands over the public key info without its tag
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* The libDER of 2018 (ADR-521) fills `subjectPubKey` with the tag and the length of the sequence. The
+Security release we build reads it without them. The first run of the framework showed it: no certificate could
+be made. The headers do not tell the two apart.
+
+*Decision.* The table of libDER follows the reader of today, with one patch. The tables for the other fields
+that `SecCertificate.c` reads were compared with the calls and agree.
+
+*Consequences.* `check.c` of libDER had the old form written down as right and is corrected. A difference of this
+kind shows only when both parts run together, so the test program in the userland image compares each answer
+with the line recorded on macOS.
+
+### ADR-696 — The faults that fuzzing finds in the certificate code are corrected
+
+**Accepted** as the execution of ADR-520 to ADR-527.
+
+*Context.* `Tests/host/Security` builds the framework's sources on a Linux host and gives changed certificates
+to every function that reads one. It found four faults in the published code. A caller that does not ask for
+the unused bits made `DERParseBitString` write to address 0, which a certificate with a component attribute
+reaches. A marker extension that does not decode was compared with what an earlier call had left on the stack,
+and could pass for the marker. A text in a marker that is not UTF-8 ended the program. Damaged names and
+repeated extensions lost memory.
+
+*Decision.* Each is corrected by a patch (libDER 0007, Security 0012 and 0013), not copied. The suite runs with
+ASan and UBSan and again with MSan: only MSan sees a value that was never set.
+
+*Consequences.* A damaged certificate that ends a program built from the published source gives an answer here. No
+such certificate was tried on macOS.
+
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
-**Proposed**, except item 5, which the owner decided on 2026-12-31.
+**Accepted** by the owner on 2027-01-01. Item 5 was decided on 2026-12-31.
 
 *Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
 trustd owns the anchors, caches and network. The published client has a table of functions that can
@@ -8327,7 +8420,7 @@ the ten most used first.
 
 ### ADR-524 — Hostile certificates, time and work have limits
 
-**Proposed.**
+**Accepted** by the owner on 2027-01-01.
 
 *Context.* Certificates come from the network. The published path builder defines a limit of 15 certificates
 per chain and uses it nowhere; its limit of 100 chains can be exceeded. We found
@@ -8385,7 +8478,7 @@ strings. The file keychain, if it comes, reopens this decision.
 
 ### ADR-526 — Revocation is absent until it works
 
-**Proposed.**
+**Accepted** by the owner on 2027-01-01.
 
 *Context.* Revocation needs CFNetwork, a cache and an OCSP decoder; the published decoder uses the removed
 NSS templates. Apple's "Valid" database is Apple's own service.
@@ -8413,7 +8506,7 @@ generated by OpenSSL.
 
 ### ADR-527 — Trust data: one resource of ours, and no evaluation without it
 
-**Proposed.** The decision on Certificate Transparency is the owner's.
+**Accepted** by the owner on 2027-01-01. The choice that item 4 asks for, on Certificate Transparency, is still open.
 
 *Context.* The engine asks `OTATrustUtilities.m` for roots, distrusted keys, CT logs, pins and extended
 validation. That file belongs to Apple's update service and is not built. The engine treats missing data as
