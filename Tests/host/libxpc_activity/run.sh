@@ -36,7 +36,7 @@ cp "$root/Tests/host/shutdown_cmds/include/sys/reboot.h" "$dir/include/sys/"
 warnings=(-std=gnu11 -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE)
 core=(map hash timer plist log service domain runtime process usage spawn jobwire endpoint target
 	access environment overrides manage store control control_wire demand calendar watch sockets
-	sockets_wire activity shutdown transaction coalition exits)
+	sockets_wire activity events shutdown transaction coalition exits)
 
 # build <name> <compiler of launchd> <flags...>
 build() {

@@ -115,7 +115,8 @@ bool state_program_event(const struct kevent *event)
 static int spawn_program(const struct state_request *request, int child_fd)
 {
     char *const envp[] = {(char *)(uintptr_t) "PATH=" DEFAULT_PATH, NULL};
-    const char *argv[] = {PROGRAM, request->write ? "write" : "read", request->name,
+    const char *reads = request->previous ? "read-previous" : "read";
+    const char *argv[] = {PROGRAM, request->write ? "write" : reads, request->name,
                           request->write && request->set_aside ? "aside" : NULL, NULL};
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;

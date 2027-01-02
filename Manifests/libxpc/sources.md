@@ -31,6 +31,7 @@ on both targets:
   and `CFRunLoopRun`.
 - `src/launch.c`: `launch_activate_socket`.
 - `src/activity.c`, `include/xpc/activity.h`: `xpc_activity_register` and the other activity calls.
+- `src/events.c`, `include/xpc/events.h`: event streams, for the job that is started by events and for the one that publishes them.
 - `src/transaction.c`, `include/xpc/transaction.h`: when the process is busy, and its end when it is idle.
 - `src/main.c`: `xpc_main`.
 - `src/misc.c`: the error objects.

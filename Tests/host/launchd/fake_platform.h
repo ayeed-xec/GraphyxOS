@@ -167,6 +167,10 @@ struct fake_platform {
     pid_t next_pid;
     pid_t last_pid;
     int spawn_error;
+    /* Jobs that cannot be started now, by their second argument: EACCES, which is
+     * no reason for launchd to keep others waiting behind them. */
+    char spawn_refused[64][64];
+    size_t nspawn_refused;
     int channel_limit;
     int channels_open;
     bool release_channels_on_wait;
@@ -258,6 +262,7 @@ struct fake_platform {
     bool state_killed;
     bool state_write;
     bool state_aside;
+    bool state_previous; /* the read is that of the previous copy */
     char state_name[64];
     char state_bytes[FAKE_STATE_BYTES]; /* of the write */
     struct state_result state_result;

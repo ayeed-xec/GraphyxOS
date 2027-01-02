@@ -7,7 +7,7 @@ Expected symbol list for `libxpc.dylib` from the clean-room library in
 `Libraries/libxpc` (Docs/spec/libxpc.md, ADR-160). The list was recorded from
 the built dylib with `llvm-nm -gUj` and is the contract the component test
 enforces; Mach-O names carry a leading underscore. The built dylib has
-**180** exports on `x86_64-graphyx` (measured with `llvm-nm -gUj`); both
+**191** exports on `x86_64-graphyx` (measured with `llvm-nm -gUj`); both
 targets export the same symbols. The library
 installs at `/usr/lib/system/libxpc.dylib` under umbrella `System`; its
 install name and current/compatibility versions are `pending-probe`
@@ -110,6 +110,19 @@ XPC activities (`<xpc/activity.h>`), both targets:
   `_xpc_activity_set_state`, `_xpc_activity_should_defer`,
   `_xpc_activity_unregister`
 
+Event streams (`<xpc/events.h>`, and the publisher in `<xpc/private.h>`), both targets:
+  `_xpc_event_publisher_activate`,
+  `_xpc_event_publisher_create`,
+  `_xpc_event_publisher_fire`,
+  `_xpc_event_publisher_fire_noboost`,
+  `_xpc_event_publisher_get_subscriber_asid`,
+  `_xpc_event_publisher_get_subscriber_uid`,
+  `_xpc_event_publisher_set_error_handler`,
+  `_xpc_event_publisher_set_handler`,
+  `_xpc_event_publisher_set_throttling`,
+  `_xpc_set_event`,
+  `_xpc_set_event_stream_handler`
+
 Transactions (`<xpc/transaction.h>`, `<os/transaction_private.h>`), both targets:
   `_os_transaction_copy_description`, `_os_transaction_create`,
   `_xpc_transaction_begin`, `_xpc_transaction_end`,
@@ -118,9 +131,10 @@ Transactions (`<xpc/transaction.h>`, `<os/transaction_private.h>`), both targets
 ## Gap
 
 Apple's `libxpc.tbd` (macOS 26.5) lists 798 symbols on every target; this
-dylib does not export 653 of them, in these families (the survey counts
+dylib does not export 642 of them, in these families (the survey counts
 below total 675: `_xpc_type_fd`, `_xpc_type_shmem` and the 17 names of ADR-184 are exported
-since, as are `__vprocmgr_detach_from_console`, `_launch_activate_socket` and `_reboot3`):
+since, as are `__vprocmgr_detach_from_console`, `_launch_activate_socket` and `_reboot3`,
+and the 11 names of event streams):
 
 - `xpc_endpoint_compare` and 15 further names with no allowed source for
   their behaviour, removed from the export list in ADR-158:

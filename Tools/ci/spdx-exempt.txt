@@ -128,6 +128,10 @@ Tests/images/launchd/plists/org.graphyx.mach.plist
 Tests/images/launchd/plists/org.graphyx.throttle.plist
 Tests/images/launchd/plists/org.graphyx.crash.plist
 Tests/images/launchd/plists/org.graphyx.disabled.plist
+Tests/images/launchd/plists/org.graphyx.events-dynamic.plist
+Tests/images/launchd/plists/org.graphyx.events-outsider.plist
+Tests/images/launchd/plists/org.graphyx.events-publisher.plist
+Tests/images/launchd/plists/org.graphyx.events-subscriber.plist
 Tests/images/launchd/plists/org.graphyx.keys.plist
 Tests/images/launchd/plists/org.graphyx.leave.plist
 Tests/images/launchd/plists/org.graphyx.once.plist
@@ -138,6 +142,8 @@ Tests/images/launchd/plists/org.graphyx.rootexec.plist
 Tests/images/launchd/plists/org.graphyx.rootmissing.plist
 Tests/images/launchd/plists/org.graphyx.session.plist
 Tests/images/launchd/plists/org.graphyx.stdio.plist
+Tests/images/launchd/plists/org.graphyx.stopped-peer.plist
+Tests/images/launchd/plists/org.graphyx.stopped.plist
 Tests/images/launchd/plists/org.graphyx.stopper.plist
 Tests/images/launchd/plists/org.graphyx.stubborn.plist
 Tests/images/launchd/plists/org.graphyx.workmissing.plist

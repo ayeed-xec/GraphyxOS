@@ -56,6 +56,7 @@ static const char full_plist[] =
     "<key>ExitTimeOut</key><integer>5</integer>\n"
     "<key>AbandonProcessGroup</key><true/>\n"
     "<key>LaunchOnlyOnce</key><true/>\n"
+    "<key>RemoveAfterExit</key><true/>\n"
     "</dict></plist>\n";
 
 static bool env_has(char *const *envp, size_t count, const char *entry)
@@ -114,7 +115,7 @@ static void test_full_definition(void)
         CHECK(def.throttle_ms == 2000);
         CHECK(def.exit_timeout_ms == 5000);
         CHECK(def.run_at_load && !def.keep_alive && !def.disabled);
-        CHECK(def.abandon_process_group && def.launch_only_once);
+        CHECK(def.abandon_process_group && def.launch_only_once && def.remove_after_exit);
         definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "unknown") == 0);

@@ -36,7 +36,7 @@ static bool open;   /* the library's thread may ask once more after a test: nobo
 static bool is_job;
 static int process;
 
-static void take_reply(void *ctx, control_reply_t right, const unsigned char *bytes, size_t length)
+static int take_reply(void *ctx, control_reply_t right, const unsigned char *bytes, size_t length)
 {
     struct exchange **link = &exchanges;
 
@@ -59,6 +59,7 @@ static void take_reply(void *ctx, control_reply_t right, const unsigned char *by
     (*link)->done = true;
     *link = (*link)->next;
     pthread_cond_broadcast(&answered);
+    return 0;
 }
 
 static void settle(void)

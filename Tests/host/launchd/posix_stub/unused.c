@@ -135,12 +135,13 @@ void mach_control_attach(void *ctx,
     (void)handler;
 }
 
-void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+int mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
     (void)ctx;
     (void)reply;
     (void)bytes;
     (void)length;
+    return 0;
 }
 
 int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)

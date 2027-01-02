@@ -16,6 +16,8 @@
 #   org.graphyx.once         LaunchOnlyOnce with KeepAlive runs exactly once
 #   org.graphyx.orphan       AbandonProcessGroup false: its child is killed
 #   org.graphyx.orphan-abandon  AbandonProcessGroup true: its child survives
+#   org.graphyx.stopped      stops itself: it has not ended, and goes on when continued
+#   org.graphyx.stopped-peer  an orphan and a job that end meanwhile are reaped
 #   org.graphyx.session     each job is a session and process group leader
 #   org.graphyx.stdio       default stdout/stderr are /dev/null
 #   org.graphyx.rootmissing  RootDirectory missing: setup failed at root
@@ -37,6 +39,11 @@
 #                            (Tests/images/launchd/demand/demand.c)
 #   org.graphyx.leave        jobs that are idle, clean and busy when they are ended
 #                            (Tests/images/launchd/leave/leave.c)
+#   org.graphyx.events-publisher   owns an event stream and fires at every subscription
+#   org.graphyx.events-subscriber  started by an event; ends on it once and gets it again
+#   org.graphyx.events-outsider    asks for a stream that is not its own
+#   org.graphyx.events-dynamic     subscribes while it runs, with xpc_set_event
+#                            (Tests/images/launchd/events/events.c)
 #
 # Then the same image starts again and restarts itself LAUNCHD_RESTARTS times, each time after
 # up to four seconds, while its jobs run.
@@ -261,6 +268,15 @@ boot() {
 		'^job: orphan parent tag=abandon-false child=[0-9]+$'
 	expect_absent "$log" '^orphan: survived tag=abandon-false '
 
+	# A job that a signal stopped has not ended: launchd leaves it and its group alone, reaps
+	# what ends meanwhile, and the job goes on when it is continued.
+	expect_in_order "$log" \
+		'^stopped: begin pid=[0-9]+$' \
+		'^stopped-peer: orphan reaped while pid=[0-9]+ is stopped$' \
+		'^stopped-peer: job reaped while pid=[0-9]+ is stopped$' \
+		'^stopped: went on pid=[0-9]+$'
+	expect_absent "$log" '^stopped-peer: FAIL' 'launchd: reap failed'
+
 	# Disabled: never started.  A SIGTERM-ignoring job: SIGKILL after ExitTimeOut.
 	expect_absent "$log" \
 		'^\[I\] launchd: org\.graphyx\.disabled: starting' \
@@ -408,6 +424,7 @@ boot() {
 		'^control: a set-up that is killed is a failure$' \
 		'^control: every command answers$' \
 		'^control: an ordinary user changes its own domains and no others$' \
+		'^control: a job goes with its process, and its end is told$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
 		'^control: launchd sends nothing to a port that came as a send right$' \
 		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \
@@ -446,6 +463,31 @@ boot() {
 		'^job: stopper running shutdown -h now$'
 	expect_absent "$log" '^leave: .*FAIL'
 	expect_count "$log" '^leave: busy: [0-9]+ has finished its work after SIGTERM$' 2
+
+	# Event streams. The publisher hears of the subscription of a property list before the
+	# barrier and of the one of xpc_set_event before or after it, and fires once at each. The
+	# event starts the subscriber, whose first run ends in the handler: the event comes again.
+	expect_in_order "$log" \
+		'^events: publisher add token=[0-9]+ uid=0 key=boot$' \
+		'^events: publisher barrier$' \
+		'^events: publisher fired rc=0$' \
+		'^events: subscriber got name=boot number=42 text=hello start=1$' \
+		'^\[N\] launchd: org\.graphyx\.events-subscriber: exited with status 0$' \
+		'^events: subscriber got name=boot number=42 text=hello start=2$' \
+		'^events: subscriber handled$'
+	expect_in_order "$log" \
+		'^events: publisher barrier$' \
+		'^events: publisher fire of unknown token rc=3$'
+	expect_in_order "$log" \
+		'^events: publisher add token=[0-9]+ uid=0 key=late$' \
+		'^events: dynamic got name=late number=42 text=hello start=1$'
+	expect_in_order "$log" '^events: outsider refused error=1$'
+	expect_count "$log" '^events: publisher add ' 2
+	expect_count "$log" '^events: publisher fired rc=0$' 2
+	expect_count "$log" '^events: subscriber got ' 2
+	expect_count "$log" '^events: dynamic got ' 1
+	expect_count "$log" '^\[I\] launchd: org\.graphyx\.events-subscriber: started pid [0-9]+$' 2
+	expect_absent "$log" '^events: .*FAIL' '^events: publisher fired rc=[1-9]'
 
 	# Shutdown: xnu refuses kill(1, SIGTERM) even for root, so shutdown(8) asks launchd. The job
 	# that ignores SIGTERM is killed after its ExitTimeOut, the busy one finishes its work, and

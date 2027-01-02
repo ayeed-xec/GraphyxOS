@@ -225,6 +225,7 @@ static void load_job(struct domain *domain)
         "<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>",
         "<key>KeepAlive</key><dict><key>SuccessfulExit</key><true/></dict>",
         "<key>LaunchOnlyOnce</key><true/>",
+        "<key>RemoveAfterExit</key><true/>",
         "<key>Disabled</key><true/>",
     };
     char text[1024];

@@ -19,6 +19,8 @@
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/semaphore.h>
+#include <poll.h>
+#include <sched.h>
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
@@ -39,7 +41,6 @@
 #define SYSTEM_NAME "com.graphyx.mach.echo"
 #define LOUD_DIRECTORY "/private/var/db/loud"
 #define MADE_PLIST "/private/var/db/made.plist"
-#define SET_UP_FIFO "/private/var/db/fifo"
 #define DISABLED "/private/var/db/com.apple.xpc.launchd/disabled.1001.plist"
 
 /* What launchctl exits with: launchd's number (Docs/spec/launchd.md). */
@@ -61,6 +62,7 @@
 #define WIRE_MAGIC 0x57435058u
 #define WIRE_REQUEST 0x10002u
 #define WIRE_HEADER 24
+#define WIRE_INT64 2
 #define WIRE_UINT64 3
 #define WIRE_STRING 6
 #define WIRE_DICTIONARY 10
@@ -258,31 +260,171 @@ static void test_process_limit(void)
     say("an agent gets no more processes than a user may have");
 }
 
-/* xpcproxy waits for a writer that never comes, and is killed. */
-static void test_killed_set_up(void)
+/* ---- a set-up that is killed ---- */
+
+#define PROXIES 64
+#define SET_UP_TRIES 100
+
+struct process {
+    pid_t pid;
+    bool stopped;
+    bool proxy; /* it still runs xpcproxy, and is a child of launchd */
+};
+
+/* The processes of the system, or those of them that are xpcproxy under launchd. */
+static size_t processes(struct process *all, size_t room, bool proxies_only)
 {
-    char *arguments[] = {"launchctl", "kickstart", "-p", GUI "/" AGENT ".fifo", NULL};
+    static struct kinfo_proc table[1024];
+    int name[] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+    size_t length = sizeof(table);
+    size_t count = 0;
+
+    check(sysctl(name, 3, table, &length, NULL, 0) == 0, "the processes cannot be listed: %d",
+          errno);
+    for (size_t i = 0; i < length / sizeof(table[0]) && count < room; i++) {
+        bool proxy =
+            table[i].kp_eproc.e_ppid == 1 && strcmp(table[i].kp_proc.p_comm, "xpcproxy") == 0;
+
+        if (proxy || !proxies_only) {
+            all[count].pid = table[i].kp_proc.p_pid;
+            all[count].stopped = table[i].kp_proc.p_stat == SSTOP;
+            all[count].proxy = proxy;
+            count++;
+        }
+    }
+    return count;
+}
+
+static const struct process *process_of(const struct process *all, size_t count, pid_t pid)
+{
+    for (size_t i = 0; i < count; i++) {
+        if (all[i].pid == pid) {
+            return &all[i];
+        }
+    }
+    return NULL;
+}
+
+/* Whether the program that was started through a pipe has said all that it says. */
+static bool has_ended(int from)
+{
+    struct pollfd fd = {.fd = from, .events = POLLIN};
+
+    return poll(&fd, 1, 0) > 0;
+}
+
+/* The process that launchd has for the job now, or 0. */
+static pid_t job_process(void)
+{
+    const char *at;
+
+    expect(0, 0, "print " GUI "/" AGENT ".set-up", "state");
+    at = strstr(printed, "\tpid = ");
+    return at != NULL ? (pid_t)strtol(at + strlen("\tpid = "), NULL, 10) : 0;
+}
+
+/*
+ * One start of the job, whose xpcproxy is stopped as soon as it is there. True when it was
+ * stopped before it ran the program: it is then killed, and launchd has to call that a failure.
+ * False when the program ran first, which says nothing: the start was a true one.
+ */
+static bool kill_set_up(bool late)
+{
+    static struct process before[PROXIES];
+    static struct process now[1024];
+    char *arguments[] = {"launchctl", "kickstart", "-p", GUI "/" AGENT ".set-up", NULL};
     char text[1024];
-    const char *at = NULL;
-    long proxy = 0;
+    pid_t held[PROXIES];
+    size_t nheld = 0;
+    size_t nbefore = processes(before, PROXIES, true);
+    pid_t target = 0;
+    bool caught = false;
     int from = -1;
     int status;
-    pid_t pid;
+    pid_t pid = spawn_piped(LAUNCHCTL, arguments, environ, &from);
 
-    check(mkfifo(SET_UP_FIFO, 0644) == 0, "mkfifo: %d", errno);
-    load_agent("fifo", "processes", "<key>StandardInPath</key><string>" SET_UP_FIFO "</string>");
-    pid = spawn_piped(LAUNCHCTL, arguments, environ, &from);
-    for (int tries = 0; tries < WAIT_SECONDS * 10 && proxy == 0; tries++) {
-        usleep(100000);
-        expect(0, 0, "print " GUI "/" AGENT ".fifo", "state");
-        at = strstr(printed, "\tpid = ");
-        proxy = at != NULL ? strtol(at + strlen("\tpid = "), NULL, 10) : 0;
+    if (late) {
+        /* The other order, made on purpose: the program runs before anybody looks. */
+        while (!has_ended(from)) {
+            usleep(1000);
+        }
     }
-    check(proxy > 1, "no process is set up: [%s]", printed);
-    check(kill((pid_t)proxy, SIGKILL) == 0, "cannot kill %ld: %d", proxy, errno);
+    while (target == 0 && !has_ended(from)) {
+        size_t count = processes(now, PROXIES, true);
+
+        for (size_t i = 0; i < count && nheld < PROXIES; i++) {
+            if (process_of(before, nbefore, now[i].pid) == NULL && !now[i].stopped) {
+                /* Gone already is as good as not seen. */
+                if (kill(now[i].pid, SIGSTOP) == 0) {
+                    held[nheld++] = now[i].pid;
+                }
+            }
+        }
+        if (nheld == 0) {
+            sched_yield();
+            continue;
+        }
+        target = job_process();
+        for (size_t i = 0; i < nheld; i++) {
+            if (held[i] != target) {
+                /* The proxy of another job: it goes on, and is not looked at again. */
+                (void)kill(held[i], SIGCONT);
+                if (nbefore < PROXIES) {
+                    before[nbefore++].pid = held[i];
+                }
+            }
+        }
+        nheld = 0;
+    }
+    if (target != 0) {
+        const struct process *found = NULL;
+
+        /* Stopped for good before it is asked what it runs: the answer cannot change then. */
+        for (int tries = 0; tries < WAIT_SECONDS * 1000; tries++) {
+            found = process_of(now, processes(now, 1024, false), target);
+            if (found == NULL || found->stopped) {
+                break;
+            }
+            usleep(1000);
+        }
+        check(found == NULL || found->stopped, "process %d does not stop", (int)target);
+        caught = found != NULL && found->proxy;
+        (void)kill(target, SIGKILL);
+    }
     status = read_and_reap(pid, from, text, sizeof(text));
-    check(WIFEXITED(status) && WEXITSTATUS(status) == EPIPE,
-          "kickstart of a job whose set-up was killed: %#x [%.400s]", (unsigned)status, text);
+    if (caught) {
+        check(WIFEXITED(status) && WEXITSTATUS(status) == EPIPE,
+              "kickstart of a job whose set-up was killed: %#x [%.400s]", (unsigned)status, text);
+        return true;
+    }
+    /* The program ran: the start succeeded, and what runs is ended before the next try. */
+    check(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+          "kickstart of a job whose program ran: %#x [%.400s]", (unsigned)status, text);
+    if (target == 0) {
+        target = (pid_t)strtol(text, NULL, 10);
+        check(target > 1, "kickstart: no pid in [%.200s]", text);
+        (void)kill(target, SIGKILL);
+    }
+    for (int tries = 0; tries < WAIT_SECONDS * 100 && job_process() != 0; tries++) {
+        usleep(10000);
+    }
+    return false;
+}
+
+/*
+ * xpcproxy is killed before it runs the program. Nothing holds it there, so it is stopped
+ * in the time that it needs to load, and a try in which the program was faster is repeated.
+ */
+static void test_killed_set_up(void)
+{
+    int tries = 1;
+
+    load_agent("set-up", "stay", "");
+    /* First the order that is no failure, so that both are seen in every run. */
+    check(!kill_set_up(true), "a program that ran was taken for a set-up");
+    while (!kill_set_up(false)) {
+        check(tries++ < SET_UP_TRIES, "xpcproxy was never stopped before it ran the program");
+    }
     say("a set-up that is killed is a failure");
 }
 
@@ -394,7 +536,7 @@ static void test_commands(void)
     say("an ordinary user changes its own domains and no others");
 }
 
-/* ---- hostile clients ---- */
+/* ---- requests made by hand ---- */
 
 struct wire {
     mach_msg_header_t header;
@@ -454,6 +596,66 @@ static mach_msg_return_t send_request(struct wire *message, size_t length, mach_
     return mach_msg(&message->header, MACH_SEND_MSG, message->header.msgh_size, 0, MACH_PORT_NULL,
                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }
+
+/* The int64 of an answer, whose keys are all different. */
+static int64_t answer_number(const unsigned char *bytes, size_t size, const char *key)
+{
+    unsigned char want[64];
+    size_t length = put_text(want, key);
+
+    want[length++] = WIRE_INT64;
+    for (size_t at = 0; at + length + 8 <= size; at++) {
+        if (memcmp(bytes + at, want, length) == 0) {
+            uint64_t value = 0;
+
+            for (int i = 7; i >= 0; i--) {
+                value = value << 8 | bytes[at + length + (size_t)i];
+            }
+            return (int64_t)value;
+        }
+    }
+    check(false, "the answer has no %s", key);
+    return 0;
+}
+
+/* A job that goes with its process, and who asked before its start hears how it ended. */
+static void test_wait_exit(void)
+{
+    static struct wire message;
+    static struct {
+        mach_msg_header_t header;
+        mach_msg_body_t body;
+        mach_msg_ool_descriptor_t payload;
+        mach_msg_max_trailer_t trailer;
+    } answer;
+    const unsigned char *bytes;
+    size_t length = make_request(message.bytes, "wait-exit", GUI "/" AGENT ".ended");
+    mach_port_t reply = make_reply_port();
+    mach_msg_return_t mr;
+
+    load_agent("ended", "three", "<key>RemoveAfterExit</key><true/>");
+    check(send_request(&message, length, reply) == MACH_MSG_SUCCESS, "cannot ask");
+    expect(0, 0, "kickstart " GUI "/" AGENT ".ended", NULL);
+    mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                  WAIT_SECONDS * 1000, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "nobody says how the job ended: %#x", (unsigned)mr);
+    check((answer.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
+              answer.body.msgh_descriptor_count == 1 &&
+              answer.payload.type == MACH_MSG_OOL_DESCRIPTOR,
+          "the answer has another form");
+    bytes = answer.payload.address;
+    length = answer.payload.size;
+    check(answer_number(bytes, length, "error") == 0, "the wait failed");
+    check(answer_number(bytes, length, "status") == 3, "not its status");
+    check(answer_number(bytes, length, "signal") == 0, "not its signal");
+    check(answer_number(bytes, length, "pid") > 0, "no pid");
+    check(vm_deallocate(mach_task_self(), (vm_address_t)bytes, length) == KERN_SUCCESS,
+          "cannot give the answer back");
+    expect(0, NO_SERVICE, "print " GUI "/" AGENT ".ended", NULL);
+    say("a job goes with its process, and its end is told");
+}
+
+/* ---- hostile clients ---- */
 
 static uint32_t next_random(uint32_t *seed)
 {
@@ -838,6 +1040,15 @@ int main(int argc, char **argv)
         run_processes();
         return 0;
     }
+    if (argc > 1 && strcmp(argv[1], "three") == 0) {
+        return 3;
+    }
+    if (argc > 1 && strcmp(argv[1], "stay") == 0) {
+        /* A job that does nothing until it is ended. */
+        for (;;) {
+            (void)pause();
+        }
+    }
     if (argc > 3 && strcmp(argv[1], "as") == 0) {
         run_as((uid_t)strtoul(argv[2], NULL, 10), argv + 3);
     }
@@ -846,6 +1057,7 @@ int main(int argc, char **argv)
         return 0;
     }
     test_commands();
+    test_wait_exit();
     test_hostile();
     test_hostile_ports();
     test_end();

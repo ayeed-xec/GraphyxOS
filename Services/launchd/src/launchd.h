@@ -80,6 +80,7 @@ enum event {
     EV_SOCKET,
     EV_TIMER,
     EV_PATH,
+    EV_STREAM, /* an event of a stream waits for the job */
     EV_KEEPALIVE,
     EV_JOB_ENABLE,
     EV_JOB_DISABLE,
@@ -97,6 +98,7 @@ enum timer_event {
     TIMER_WATCH,
     TIMER_SOCKETS,
     TIMER_ACTIVITY,
+    TIMER_EVENTS,
     TIMER_SHUTDOWN,
     TIMER_COALITION,
 };
@@ -234,6 +236,7 @@ struct definition {
     bool disabled;
     bool abandon_process_group;
     bool launch_only_once;
+    bool remove_after_exit; /* ours: gone when its process has ended */
     uint64_t throttle_ms;
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;
@@ -241,6 +244,7 @@ struct definition {
     bool keep_alive_crash_set; /* KeepAlive has Crashed, */
     bool keep_alive_crash;     /* and this is its value */
     struct demand_def *demand; /* what else starts it (demand.h), or NULL */
+    struct events_def *events; /* its streams and subscriptions (events.h), or NULL */
     struct transaction_def transactions;
     bool low_priority_io;
     bool low_priority_background_io;
@@ -360,7 +364,15 @@ struct service {
     int last_signal;
     unsigned runs;
     uint64_t starts; /* processes made for it, counting those that never ran the program */
-    bool set_up;     /* the program of the present process runs */
+    /*
+     * Event streams: the run (starts) whose process has asked for them, 0 for none, and the
+     * pid version it asked with first. A request from the same pid with another version is
+     * a program that the process executed later, and is refused. It is with the service and
+     * not with what events.c keeps, which goes when the job has nothing in any stream.
+     */
+    uint64_t events_run;
+    uint32_t events_version;
+    bool set_up; /* the program of the present process runs */
     enum start_reason wanted_by;
     enum start_reason because; /* of the last start */
     struct service_waiter *waiters;
@@ -391,6 +403,7 @@ struct service {
     struct demand *conditions;   /* these three belong to the files with their names */
     struct service_sockets *sockets;
     struct service_activities *activities;
+    struct service_events *events; /* events.c */
 
     enum event ignore_event;
     enum state ignore_state;
@@ -490,6 +503,8 @@ struct service_activities;
 struct watchers;
 struct socket_engine;
 struct activity_engine;
+struct service_events;
+struct events_engine;
 
 struct domain {
     enum domain_kind kind;
@@ -582,6 +597,7 @@ struct runtime {
     struct watchers *watchers;
     struct socket_engine *sockets;
     struct activity_engine *activities;
+    struct events_engine *events;
     uint64_t asleep_ms; /* how long the machine has slept since its start */
     bool shutting_down;
     struct shutdown shutdown;
