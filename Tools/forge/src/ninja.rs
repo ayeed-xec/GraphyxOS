@@ -1601,11 +1601,13 @@ fn from_build(path: &Path) -> String {
 static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn set_build_dir(build_dir: &Path, tree: &Path) {
-    let depth = build_dir
-        .strip_prefix(tree)
-        .map(|p| p.components().count())
-        .unwrap_or(2);
-    let _ = PREFIX.set("../".repeat(depth.max(1)));
+    // No number of `..` is right for a build directory outside the tree: a link on the
+    // way would change what they mean. The tree's own path is.
+    let up = match build_dir.strip_prefix(tree) {
+        Ok(below) => "../".repeat(below.components().count().max(1)),
+        Err(_) => format!("{}/", tree.display()),
+    };
+    let _ = PREFIX.set(up);
 }
 
 fn prefix() -> &'static str {
