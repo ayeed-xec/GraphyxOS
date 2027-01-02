@@ -60,7 +60,7 @@ static BOOL verify(id key, SecKeyAlgorithm algorithm, NSData *data, NSData *sign
     return result;
 }
 
-static NSData *encrypt(id key, SecKeyAlgorithm algorithm, NSData *data, NSError **error)
+static NSData *key_encrypt(id key, SecKeyAlgorithm algorithm, NSData *data, NSError **error)
 {
     CFErrorRef cf_error = NULL;
     NSData *const result = take_data(SecKeyCreateEncryptedData(
@@ -111,7 +111,7 @@ static void probe_digest_lengths(void)
             NSData *const block =
                 signature == nil
                     ? nil
-                    : encrypt(public, kSecKeyAlgorithmRSAEncryptionRaw, signature, &open_error);
+                    : key_encrypt(public, kSecKeyAlgorithmRSAEncryptionRaw, signature, &open_error);
             probe_note(
                 "digest-length", "algorithm=%s length=%zu verifies=%d block=%s %s",
                 algorithms[a].name, lengths[i],

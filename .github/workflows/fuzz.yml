@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Fuzzing of every reader that Tests/host/fuzz-targets.txt names (ADR-881): one
+# job for each target, four processes in it, at most ten jobs at once so that
+# the pull requests keep their machines.
+#
+# Every night it runs what main has. By hand it runs a branch: give the branch
+# as the ref, the targets and the seconds. GitHub starts a run by hand only for
+# a workflow file that main has and takes its content from the ref; until this
+# file is on main, start "fonts-nightly" instead, which main has and which
+# calls this file as the ref has it.
+#
+# The corpus and the hours of a target are kept from run to run in a cache of
+# the branch. Each job reports the process-hours and executions of its run and
+# their sums, counted while the target's sources are unchanged
+# (Tools/ci/fuzz-run.sh).
+#
+# The repository is public. A finding is not printed and not uploaded: the
+# input is kept in a cache that only a later run on the branch restores, the
+# job fails and says that the target needs a look. A run with `replay` gives
+# the kept inputs to the programs of its ref and counts those that still fail.
+name: fuzz
+
+on:
+  schedule:
+    - cron: "37 1 * * *"
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Targets, with commas or spaces; patterns such as iokit_* are taken; empty for all"
+        default: ""
+      seconds:
+        description: "Seconds for each process"
+        default: "10800"
+      replay:
+        description: "Run no fuzzer: try the kept failing inputs on this ref"
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      targets:
+        type: string
+        default: ""
+      seconds:
+        type: string
+        default: "10800"
+      replay:
+        type: boolean
+        default: false
+
+# A run waits for the one before it with the same ref and targets, and is not
+# cancelled by it.
+concurrency:
+  group: fuzz-${{ github.ref }}-${{ inputs.targets }}-${{ inputs.replay }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: which targets this run fuzzes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        env:
+          TARGETS: ${{ inputs.targets }}
+          FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '3600' || '10800') }}
+        run: Tools/ci/fuzz-plan.sh "$TARGETS"
+
+  fuzz:
+    name: fuzz ${{ matrix.target }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # What the last run on this branch, or on main, kept: the corpus and
+      # the hours.
+      - name: Restore the corpus and the hours
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz/${{ matrix.target }}/save
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Restore the inputs that failed before
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz-found/${{ matrix.target }}
+          key: fuzz-found-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-found-${{ matrix.target }}-
+
+      - name: Fuzz (ASan and UBSan, the runner's clang)
+        id: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '3600' || '10800') }}
+          FUZZ_REPLAY: ${{ inputs.replay && '1' || '0' }}
+          FUZZ_PROCESSES: "4"
+        run: |
+          set -euo pipefail
+          clang --version
+          # The tools that belong to this clang (llvm-ar and the like) lie in
+          # a folder of its version that is not on the runner's PATH.
+          version=$(clang -dumpversion)
+          tools=/usr/lib/llvm-${version%%.*}/bin
+          if [ -d "$tools" ]; then PATH="$PATH:$tools"; fi
+          Tools/ci/fuzz-run.sh "$TARGET"
+
+      - name: Keep the corpus and the hours
+        if: ${{ always() && !inputs.replay && hashFiles(format('build/fuzz/{0}/save/hours.tsv', matrix.target)) != '' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz/${{ matrix.target }}/save
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Only in a cache: a later run on this branch can try them, nobody can
+      # download them.
+      - name: Keep the inputs that failed, out of sight
+        if: ${{ always() && steps.fuzz.outputs.found == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/fuzz-found/${{ matrix.target }}
+          key: fuzz-found-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # Only when Tools/ci/fuzz-findings.pem exists: the finding, readable by
+      # the holder of that certificate's key alone.
+      - name: Keep the sealed finding
+        if: ${{ always() && hashFiles('build/fuzz-sealed/*.cms') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-sealed-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/fuzz-sealed/
+          retention-days: 30
+
+      # The corpus holds no failing input; a session can start from it.
+      - name: Keep the corpus for a week
+        if: ${{ always() && !inputs.replay }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: build/fuzz/${{ matrix.target }}/save/
+          retention-days: 7
+          if-no-files-found: ignore

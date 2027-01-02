@@ -106,6 +106,14 @@ large)
 shows)
 	lines 1 10 own >"$out/serial.log"
 	;;
+pictures)
+	lines 1 10 screen >"$out/serial.log"
+	for n in 1 2 3 4 5 6; do
+		printf 'P6 picture %d\n' "$n" >"$out/look-$n.wrong.ppm"
+		printf 'P6 right\n' >"$out/look-$n.ppm"
+		sleep 0.05
+	done
+	;;
 esac
 exit "$2"
 WRITER
@@ -116,7 +124,7 @@ WRITER
 	echo '# show_log'
 } >"$work/tests/own.sh"
 chmod +x "$work/tests/writer.sh" "$work/tests/own.sh"
-for kind in early many late noinit large; do
+for kind in early many late noinit large pictures; do
 	echo "$kind $work/tests/writer.sh $kind 7" >>"$work/list"
 done
 echo "shows $work/tests/own.sh shows 7" >>"$work/list"
@@ -187,13 +195,28 @@ out=$work/shows.out
 hasnt "$out" 'own line' "a test that shows its own log is left to do so"
 check "but its log is kept all the same" [ -f "$work/keep-shows/shows__serial.log" ]
 
+group pictures
+out=$work/pictures.out
+n=$(find "$work/keep-pictures" -name '*.wrong.ppm' | wc -l)
+check "the newest four pictures of a wrong screen are kept, not all six" [ "$n" -eq 4 ]
+check "the newest is among them" [ -f "$work/keep-pictures/pictures__look-6.wrong.ppm" ]
+check "the oldest is not" [ ! -e "$work/keep-pictures/pictures__look-1.wrong.ppm" ]
+check "a picture of a right screen is not kept" [ ! -e "$work/keep-pictures/pictures__look-6.ppm" ]
+has "$out" 'more pictures than 4' "that some were left is said"
+hasnt "$out" 'P6 picture' "a picture is not printed"
+group pictures BOOT_KEEP_PICTURES=0 BOOT_KEEP_DIR="$work/keep-no-pictures"
+check "with a limit of none the logs are still kept" [ -f "$work/keep-no-pictures/pictures__serial.log" ]
+n=$(find "$work/keep-no-pictures" -name '*.wrong.ppm' | wc -l)
+check "with a limit of none, none is kept" [ "$n" -eq 0 ]
+
 group fine
 check "a group that passes exits 0" [ "$status" -eq 0 ]
 check "and keeps nothing" [ ! -e "$work/keep-fine" ]
 
 # Nothing of the environment of the job is in what is shown or kept.
-group early SECRET_LIKE_VALUE=do-not-print-me-4711
-if grep -rqF 'do-not-print-me-4711' "$work/early.out" "$work/keep-early" 2>/dev/null; then
+group early SECRET_LIKE_VALUE=do-not-print-me-4711 BOOT_KEEP_DIR="$work/keep-early-again"
+check "the logs of that run are kept" [ -f "$work/keep-early-again/early__serial.txt" ]
+if grep -rqF 'do-not-print-me-4711' "$work/early.out" "$work/keep-early-again" 2>/dev/null; then
 	bad "a value of the environment is in the output or in the kept logs"
 else
 	ok "no value of the environment is shown or kept"

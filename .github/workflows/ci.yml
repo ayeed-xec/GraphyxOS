@@ -61,6 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.plan.outputs.run }}
+      mode: ${{ steps.mode.outputs.mode }}
+      skip: ${{ steps.mode.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -79,6 +81,27 @@ jobs:
             github.event.workflow_run.head_branch == github.event.repository.default_branch }}
           PLAN_RERUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash Tools/ci/run-plan.sh
+
+      # A branch whose whole difference from main is documents, or probes for
+      # a Mac, that no build and no test reads runs the checks part alone
+      # (ADR-877).
+      - name: Tools/ci/run-mode.sh
+        id: mode
+        if: steps.plan.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Tools/ci/run-mode.sh
+
+  # Runs only in a light run, so that its check says which kind the run
+  # was: success here means the checks part alone, skipped means a full run
+  # (Tools/ci/run-kind.sh reads it).
+  light:
+    name: "light run: the checks part alone"
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' && (needs.plan.outputs.mode == 'documents' || needs.plan.outputs.mode == 'probes') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This run (${{ needs.plan.outputs.mode }}) does the checks part of the gates alone; no boot test runs."
 
   # The one cache this workflow fills for the branches is the two images, which the
   # ci-image action saves on main only. A push to main that tests nothing again
@@ -145,15 +168,17 @@ jobs:
   # One job a part of Tools/ci/gates.sh. The list is on one line:
   # Tools/ci/check-ci-parts.sh reads it and fails when a part of gates.sh or a
   # shard of the tests is missing from it. A part that fails does not stop the
-  # others, so one run shows every failure.
+  # others, so one run shows every failure. A light run (ADR-877) leaves
+  # out every part but checks: `skip` is then the other parts, and else empty.
   gates:
     name: gates in the pinned image (${{ matrix.part }})
-    needs: llvm
+    needs: [plan, llvm]
     if: ${{ !cancelled() && needs.llvm.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        exclude: ${{ fromJSON(needs.plan.outputs.skip || '[]') }}
         part: [checks, tree, kernel-x86_64, kernel-arm64, 'tests:0/6', 'tests:1/6', 'tests:2/6', 'tests:3/6', 'tests:4/6', 'tests:5/6']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,8 +274,8 @@ jobs:
   # architectures it boots.
   boot:
     name: boot smokes in the pinned image (QEMU TCG, ${{ matrix.group }})
-    needs: [llvm, gates]
-    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' }}
+    needs: [plan, llvm, gates]
+    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' && needs.plan.outputs.mode != 'documents' && needs.plan.outputs.mode != 'probes' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -288,7 +313,7 @@ jobs:
       - name: The boot tests of this group
         env:
           GROUP: ${{ matrix.group }}
-          BOOT_KEEP_DIR: .scratch/boot-logs/${{ github.run_id }}-${{ github.run_attempt }}
+          BOOT_KEEP_DIR: build/boot-logs/${{ github.run_id }}-${{ github.run_attempt }}
           LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
           XNU_KERNEL: build/xnu-boot/kernel
           XNU_KERNELCACHE: build/xnu-boot/boot.kc
@@ -303,16 +328,23 @@ jobs:
             Tools/ci/boot-group.sh "$GROUP"
           '
 
-      # The whole serial logs of the test that failed (Tools/ci/boot-group.sh):
-      # the job log shows only the panic and the end of each.
+      # The whole serial logs of the test that failed, and the pictures of a
+      # screen that stayed wrong (Tools/ci/boot-group.sh): the job log shows
+      # only the panic and the end of each log. The folder has no dot in its
+      # path, so the upload does not lean on how hidden files are judged.
       - name: Keep the serial logs of the failed test
+        id: keep
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: boot-serial-logs-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .scratch/boot-logs/
+          path: build/boot-logs/
           retention-days: 5
           if-no-files-found: ignore
+
+      - name: Say so when a failed group kept no log
+        if: failure() && steps.keep.outputs.artifact-id == ''
+        run: echo "::warning::boot group ${{ matrix.group }} failed and no serial log was kept for it (build/boot-logs is missing or empty)"
 
       # Tests/boot/smoke-apfs-write.sh, in the devices group, wrote them.
       - name: Keep the volumes the kernel wrote for macOS to judge

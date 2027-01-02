@@ -38,6 +38,15 @@
 #   SUITE_ONLY   space-separated exact suite names to run instead of all.
 #   LIBCC_REQUIRE_TOOLCHAIN  passed to the suites; 1 turns a missing gcc/gcov
 #                or sanitizer runtime into a failure instead of a skip.
+#   SUITE_JOBS   how many suites run at the same time (1). Only the suites of
+#                SUITE_TOGETHER do: those that build and compute in their own
+#                build directory and neither measure time, nor bind a port, nor
+#                start every processor themselves. They are started first;
+#                every other suite then runs alone, as before. The report is
+#                in the order of the list either way, and a suite is judged by
+#                the same rules. Needs bash 4.3 (wait -n); an older bash runs
+#                one at a time.
+#   SUITE_TOGETHER  space-separated names or patterns of those suites.
 #
 # Writes $out/summary.tsv: <name> TAB <state> TAB <reason>, state one of
 # pass, partial, skip, fail.
@@ -80,7 +89,7 @@ stated_verdict()
 	done <"$1"
 }
 
-for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
+suites=("$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
 	"$root"/Tests/host/Security/ \
 	"$root"/Tests/host/apfs_core/ \
 	"$root"/Tests/host/apfs_crash/ "$root"/Tests/host/apfs_files/ \
@@ -100,7 +109,82 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	"$root"/Tests/host/launchctl/ "$root"/Tests/host/shutdown_cmds/ \
 	"$root"/Tests/host/foundation_decimal/ "$root"/Tests/host/fontparser/ \
 	"$root"/Tests/host/skylight_*/ "$root"/Tests/host/quartzcore_*/ \
-	"$root"/Tests/host/appkit_*/; do
+	"$root"/Tests/host/appkit_*/)
+
+# wanted NAME SUITE: the suite is there and neither SUITE_ONLY nor SUITE_SKIP leaves it out.
+wanted()
+{
+	[ -f "$2/run.sh" ] || return 1
+	if [ "$only" != "  " ]; then
+		case "$only" in
+		*" $1 "*) ;;
+		*) return 1 ;;
+		esac
+	fi
+	case "$skip" in
+	*" $1 "*) return 1 ;;
+	esac
+	return 0
+}
+
+# run_suite NAME SUITE: run it into its log; the exit status goes to a file,
+# for a suite that runs beside others.
+run_suite()
+{
+	local status=0
+
+	if command -v timeout >/dev/null 2>&1; then
+		BUILD_DIR="$out/$1" timeout 2400 bash "$2/run.sh" >"$out/$1.log" 2>&1 || status=$?
+	else
+		BUILD_DIR="$out/$1" bash "$2/run.sh" >"$out/$1.log" 2>&1 || status=$?
+	fi
+	echo "$status" >"$states/$1.new"
+	mv "$states/$1.new" "$states/$1"
+}
+
+# together NAME: the suite may run beside others.
+together()
+{
+	local pattern
+
+	case $1 in
+	libcc_kext_bench) return 1 ;; # it measures time
+	esac
+	for pattern in ${SUITE_TOGETHER-libcc_kext libcc_kext_* libcommonCrypto apfs_codec apfs_core apfs_read apfs_tools mkapfs libkeymgr_behaviour foundation_decimal}; do
+		# shellcheck disable=SC2254 # a pattern is meant
+		case $1 in
+		$pattern) return 0 ;;
+		esac
+	done
+	return 1
+}
+
+# The exit statuses of this run, apart from those of an earlier run into the same folder.
+states=$(mktemp -d "$out/status.XXXXXX") || exit 1
+jobs=${SUITE_JOBS:-1}
+if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 3 ]; }; then
+	jobs=1
+fi
+beside=0
+if [ "$jobs" -gt 1 ]; then
+	running=0
+	for suite in "${suites[@]}"; do
+		name=$(basename "$suite")
+		wanted "$name" "$suite" || continue
+		together "$name" || continue
+		if [ "$running" -ge "$jobs" ]; then
+			wait -n || true
+			running=$((running - 1))
+		fi
+		run_suite "$name" "$suite" &
+		running=$((running + 1))
+		beside=$((beside + 1))
+	done
+	wait
+	echo "run-host-suites: $beside suites ran $jobs at a time; the others run alone"
+fi
+
+for suite in "${suites[@]}"; do
 	name=$(basename "$suite")
 	[ -f "$suite/run.sh" ] || continue
 	if [ "$only" != "  " ]; then
@@ -121,12 +205,9 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	ran=$((ran + 1))
 	echo "run-host-suites: $name"
 	log="$out/$name.log"
-	if command -v timeout >/dev/null 2>&1; then
-		BUILD_DIR="$out/$name" timeout 2400 bash "$suite/run.sh" >"$log" 2>&1
-	else
-		BUILD_DIR="$out/$name" bash "$suite/run.sh" >"$log" 2>&1
-	fi
-	status=$?
+	# A suite that ran beside others left its status; any other runs now.
+	[ -f "$states/$name" ] || run_suite "$name" "$suite"
+	status=$(<"$states/$name")
 	# 77 is a suite saying a leg could not run here (forge test counts it as a
 	# skip); its marker below decides whether that was partial or whole.
 	said_skip=0
