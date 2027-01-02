@@ -18,7 +18,7 @@ sources = ["src/trace.c"]
 
 stub                  = "libsystem_trace.tbd"
 install_name          = "/usr/lib/system/libsystem_trace.dylib"
-current_version       = "1.0.0"
+current_version       = "1861.120.4"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 

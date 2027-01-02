@@ -18,6 +18,9 @@ const MAX_LENGTH: usize = 47;
 const COPYRIGHT: &str = "Copyright (c) 2026 The GRAPHYX Authors";
 
 fn plist(name: &str, version: &str, build: &str) -> Result<String, String> {
+    // The iOS version that Mac Catalyst programs are answered: since macOS 26 the
+    // major and minor of macOS itself (26.6 on 26.6.2, probe R282).
+    let support = version.splitn(3, '.').take(2).collect::<Vec<_>>().join(".");
     let mut text = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
@@ -30,6 +33,7 @@ fn plist(name: &str, version: &str, build: &str) -> Result<String, String> {
         ("ProductName", name),
         ("ProductUserVisibleVersion", version),
         ("ProductVersion", version),
+        ("iOSSupportVersion", &support),
     ] {
         if value.is_empty()
             || value.len() > MAX_LENGTH
@@ -78,7 +82,11 @@ mod tests {
         assert_eq!(value(&text, "ProductUserVisibleVersion"), flags::DEPLOYMENT);
         assert_eq!(value(&text, "ProductBuildVersion"), "25F71");
         assert_eq!(value(&text, "ProductCopyright"), COPYRIGHT);
+        assert_eq!(value(&text, "iOSSupportVersion"), flags::DEPLOYMENT);
         assert!(!text.contains("Apple Inc"));
+        let text = plist("macOS", "26.6.2", "25G83").unwrap();
+        assert_eq!(value(&text, "ProductVersion"), "26.6.2");
+        assert_eq!(value(&text, "iOSSupportVersion"), "26.6");
     }
 
     #[test]

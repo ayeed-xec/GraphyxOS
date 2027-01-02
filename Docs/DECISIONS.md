@@ -11067,6 +11067,13 @@ that would claim Apple made our code, which is false and is what the third row f
 interface is the practice of Wine, ReactOS and Darling, and the rule keeps every statement
 of origin true. A legal check is advised before GRAPHYX is distributed commercially.
 
+*Amended (2027-01-02, probe R283).* The text stubs of the 26.5 SDK (25F70) state the version of
+every library that a program built for 26.5 links, so they are the source, and no value waits for a
+Mac with 26.5. 19 manifests had another one and now have the SDK's, among them CoreFoundation and
+Foundation `5026.5.4`, libc++ `2100.43.0`, liblzma `6.3.0` with compatibility version `6.0.0`, and
+libdyld `0.0.0` for both. A version that a stub leaves out is `1.0.0` (LLVM's reader of the format,
+`llvm/lib/TextAPI/TextStub.cpp`).
+
 ### ADR-841 — SystemVersion.plist says macOS 26.5, made by the GRAPHYX Authors
 
 **Accepted (2027-01-01).** Applies ADR-840 to the version file of the system.
@@ -11090,14 +11097,16 @@ nothing to set `kern.osproductversion` from.
 - `ReleaseType` is absent, as on a system for customers (`libdarwin/variant.c`).
 - launchd reads the file at start and sets the sysctls (`Docs/spec/mac-names.md`, claim 16).
 
-*Open, until probe R282 has run (`Tests/probes/system/version`).*
+*Measured since (2027-01-02, probe R282 on macOS 26.6.2).*
 
-- `SystemVersionCompat.plist`. Real programs need it: every macOS program linked against an SDK
-  older than macOS 11 is sent to it by libSystem, since such programs often test for `10.`. The
-  version in it is not known here: Apple's `compat(5)` says `10.16`, reports from the macOS 26 beta
-  say `16.0`. Until it is measured those programs get `26.5`, because libsystem_kernel opens the
-  real file when this one is absent.
-- `iOSSupportVersion`, for Mac Catalyst programs.
+- `SystemVersionCompat.plist` does not exist there and `kern.osproductversioncompat` is empty. A
+  program with `SYSTEM_VERSION_COMPAT=1` gets the real version, as it does here. So we have no such
+  file, and that is the final state.
+- `iOSSupportVersion`, for Mac Catalyst programs, is `26.6` on 26.6.2. The file has it as the major
+  and minor of our version, `26.5`. That value is inferred from 26.6.2; no Mac with 26.5 has shown it.
+- `BuildID` exists. What it is for is not known here, so our file does not have it.
+- `kern.osreleasetype` is `User` although the file has no `ReleaseType`, so launchd sets that word
+  when the key is absent.
 
 *Alternatives.* A file checked in by hand: a second place for the version, which would differ
 from the binaries after the next change. `GRAPHYX` as `ProductName`: programs that compare it with

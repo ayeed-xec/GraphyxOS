@@ -42,6 +42,7 @@ int main(void)
     CHECK(is(_kCFSystemVersionProductVersionKey, CFSTR("26.5")));
     CHECK(is(_kCFSystemVersionProductUserVisibleVersionKey, CFSTR("26.5")));
     CHECK(is(_kCFSystemVersionBuildVersionKey, CFSTR("25F71")));
+    CHECK(is(CFSTR("iOSSupportVersion"), CFSTR("26.5")));
 
     copyright = _CFCopySystemVersionDictionaryValue(_kCFSystemVersionProductCopyrightKey);
     CHECK(copyright != NULL && CFStringFind(copyright, CFSTR("GRAPHYX"), 0).length > 0);

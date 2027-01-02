@@ -27,8 +27,8 @@ kind    = "dylib"
 source_root = "Libraries/dyld"
 install_name = "/usr/lib/system/libdyld.dylib"
 install_path = "/usr/lib/system"
-current_version = "1.0.0"
-compatibility_version = "1.0.0"
+current_version = "0.0.0"
+compatibility_version = "0.0.0"
 umbrella = "System"
 
 sources = [

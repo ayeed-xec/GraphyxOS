@@ -144,7 +144,7 @@ for arch in "$@"; do
 		'^kernel-version: 9 checks, 0 failed$' \
 		'^init: kernel-version exited with 0$' \
 		'^system-version: Version 26\.5 \(Build 25F71\)$' \
-		'^system-version: 10 checks, 0 failed$' \
+		'^system-version: 11 checks, 0 failed$' \
 		'^init: system-version exited with 0$' \
 		'^init: 0 of 26 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'

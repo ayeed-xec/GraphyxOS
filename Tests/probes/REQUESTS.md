@@ -1527,7 +1527,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   `loaded=no` when macOS has no such library).
 - Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
   far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
-- State: open
+- State: done for 26.5 by R283: the SDK's stubs state the versions
 
 ### R282 system/version: what macOS says its version is
 - Needed by: ADR-841. `SystemVersionCompat.plist` is not in our images, because public sources
@@ -1541,7 +1541,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   `compat-sysctl` (the same, as a program sees them that has `SYSTEM_VERSION_COMPAT=1`).
 - Run: `Tests/probes/run.sh system/version`. Most wanted on macOS 26.5. It only reads; Apple's
   copyright line and the build's identifier are reported as present and not copied.
-- State: open
+- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5)
 
 ### R283 sdk/tbd: what the macOS 26.5 SDK says about single libraries and symbols
 - Needed by: ADR-840 (install names and versions), AppKit's imports, and the programs that ask for
@@ -1555,7 +1555,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   and for which targets). Only what the two lists in the probe name; add lines there.
 - Run: `Tests/probes/run.sh --arch arm64 sdk/tbd`. The answer is the same for both architectures.
   It reads the SDK's files and asks `xcrun` where they are, and changes nothing.
-- State: open
+- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5)
 
 ### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
 - Needed by: tmpfs, ADR-860.

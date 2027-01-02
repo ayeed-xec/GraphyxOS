@@ -28,7 +28,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libunwind.dylib"
-current_version       = "21.1.6"
+current_version       = "2100.2.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 

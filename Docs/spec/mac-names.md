@@ -15,6 +15,7 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
 |---|---|
 | O1 | probe runs, macOS 26.3 (25D125), Mac15,6, `Tests/probes/results/*-Mac15,6-25D125-*.txt` |
 | O2 | probe runs, macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/*-Mac16,12-25G83-*.txt` |
+| O3 | the 26.5 SDK (25F70) and macOS 26.6.2 (25G83), Mac16,12, `Tests/probes/results/20270102T053538Z-Mac16,12-25G83-disk.txt` |
 | A1 | Apple's xnu-12377.121.6, `Kernel/xnu` (`libsa/bootstrap.cpp`, `libkern/OSKextVersion.c`, `config/version.c.template`) |
 | A2 | Apple's libpthread, `Libraries/libpthread/xcodescripts/kext.xcconfig` |
 
@@ -41,12 +42,11 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
    `kernel/kexts:loaded`.
 10. `CFBundleVersion` and `OSBundleCompatibleVersion` of each of these kexts:
     `pending-probe`, `kernel/kexts:kext`.
-11. Current and compatibility versions of the dynamic libraries: the `current=` and
-    `compatibility=` fields of the results (O1, O2). A library without a `kind=id` line is
-    `pending-probe`, `libsystem/dylib-ids:link`, and `sdk/tbd:library` for what the 26.5 SDK states.
-12. CoreFoundation and Foundation are `4302.0.0` on 26.3 and `5026.6.7` on 26.6.2; libc++ is
-    `2000.67.0` and `2100.43.0` (O1, O2). Their values on 26.5: `pending-probe`,
-    `libsystem/dylib-ids:link`.
+11. Current and compatibility versions of the dynamic libraries are those of the text stubs in
+    the 26.5 SDK (O3, `sdk/tbd:library`). A version that a stub does not state is `1.0.0`. Of
+    the libraries in the probe's list each one of ours has the SDK's values in its manifest.
+12. CoreFoundation and Foundation are `5026.5.4` and libc++ is `2100.43.0` (O3). A Mac with 26.3
+    has `4302.0.0` and `2000.67.0`, one with 26.6.2 `5026.6.7` and `2100.43.0` (O1, O2).
 
 13. Telling GRAPHYX from macOS: the builder in the version string (`kern.version`,
     `uname -v`) is `GRAPHYX` where macOS has `root` (claim 2). There is no other key: a program
@@ -60,20 +60,22 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
     `ProductVersion`, `ProductUserVisibleVersion` and `ProductBuildVersion`; CoreFoundation
     (`CFUtilities.c`) and programs read them there. On macOS 26.5 they are `macOS`, `26.5`,
     `26.5` and `25F71`. The build is the one of Apple's release page
-    (<https://developer.apple.com/news/releases/release-20260511c/>). The values as the file has
-    them: `pending-probe`, `system/version:file`.
+    (<https://developer.apple.com/news/releases/release-20260511c/>). The other
+    values have the form that 26.6.2 shows (O3, `system/version:file`), which also has
+    `iOSSupportVersion`, `26.6`: the major and minor of `ProductVersion`. So it is `26.5` here,
+    which is inferred and not measured on 26.5.
 16. launchd sets the version sysctls at start (A1, `bsd/kern/kern_sysctl.c`). The kernel
     takes each from process 1 only, and once, except `kern.osversion`, which root may write: `kern.osproductversion` is `ProductVersion`, `kern.osversion` the
     build, `kern.osreleasetype` is `ReleaseType`, `kern.iossupportversion` is
     `iOSSupportVersion`, and `kern.osproductversioncompat` is `ProductVersion` of
     `SystemVersionCompat.plist`. A system for customers has no `ReleaseType`
-    (`Libraries/Libc/libdarwin/variant.c`).
+    (`Libraries/Libc/libdarwin/variant.c`; O3), and its `kern.osreleasetype` is `User` (O3).
 17. A macOS program linked against an SDK older than macOS 11, or run with
     `SYSTEM_VERSION_COMPAT=1`, gets `SystemVersionCompat.plist` when it opens
     `SystemVersion.plist`, and `kern.osproductversioncompat` for `kern.osproductversion`
     (`Libraries/libSystem/init.c`, A1 `libsyscall/wrappers/system-version-compat.c`). Without
-    the file and with an empty sysctl it gets the real version. The version in that file:
-    `pending-probe`, `system/version:file`.
+    the file and with an empty sysctl it gets the real version. That is the case on 26.6.2, where
+    the file does not exist (O3, `system/version:compat-file`), and here.
 
 ## State and formats
 
@@ -89,4 +91,4 @@ patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatf
 
 ## Open points
 
-Claims 1, 7 to 12 and 15 to 17, by requests R280 to R283 of `Tests/probes/REQUESTS.md`.
+Claims 1 and 7 to 10, by request R280 of `Tests/probes/REQUESTS.md`.
