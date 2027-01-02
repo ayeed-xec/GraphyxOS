@@ -4,8 +4,6 @@
 # SystemConfiguration.framework from the pinned configd-1405.120.5 tree
 # (Services/configd, APSL-2.0): the dynamic store, the preferences and our
 # reachability (Docs/spec/system-configuration.md, ADR-1143 to ADR-1148).
-# Manifests/SystemConfiguration/sources.md says what each file of Apple's
-# target is here: built, waiting or cut.
 name    = "SystemConfiguration"
 layer   = "frameworks"
 license = "APSL-2.0"

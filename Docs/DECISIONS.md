@@ -12313,13 +12313,15 @@ watchdog or a state dump that does not exist.
 **Accepted (2027-01-02).**
 
 *Context.* Apple's `SCNetworkReachability.c` is a layer over the path evaluator of libnetwork, which is
-closed. The 12 functions of `SCNetworkReachability.h` and their flags are documented.
+closed. The 9 functions of `SCNetworkReachability.h` and their flags are documented.
 
 *Decision.* Our own `SCNetworkReachability` in C, under Apple's names, from the header's documentation:
 an address is judged against the routing table and the interface flags, read through the routing socket;
 a name is resolved through the system resolver first, so a name has no answer until name resolution
-exists. A target watches the routing socket and the store's global network keys and calls back when its
-flags change. Request R513 records the flags a Mac gives for each kind of target.
+exists. A scheduled target watches a routing socket of its own and calls back when its flags change:
+the decision reads routes, addresses and interface flags only, and the kernel reports every change of
+those there, so the store is not watched. Request R513 records the flags a Mac gives for each kind of
+target.
 
 *Alternatives.* Writing the path evaluator's private interface so that Apple's file compiles: the
 interface is not documented, and it is larger than what it would serve.
@@ -12413,19 +12415,21 @@ the pinned source does. The boot test of step 4 restarts configd under a waiting
 *Alternatives.* Saving the store to disk: Apple does not, and stale state about a link would be shown as
 current.
 
-### ADR-1159 — IOKit.framework's library is built first
+### ADR-1159 — The network configuration objects wait for IOKit.framework
 
-**Accepted (2027-01-02).**
+**Accepted (2027-01-02); the first decision here, to build IOKit.framework inside step 1, is replaced.**
 
 *Context.* The network configuration objects, InterfaceNamer and IPConfiguration call `IOKitLib`.
-`Frameworks/IOKitUser` is pinned and nothing of it is built.
+`Frameworks/IOKitUser` is pinned and nothing of it is built. IOKit.framework is now a work of its own on
+`wp/iokit-*` branches (ADR-1270 to ADR-1309).
 
-*Decision.* Step 1 starts with a pull request that builds IOKit.framework from the pinned tree: the
-registry, matching, notifications, connections and the serializer, with its install name and version,
-its export list and tests. Families' libraries are not part of it.
+*Decision.* This work builds nothing of IOKit. Step 1 delivers the parts of the framework that do not
+call it, and the network configuration objects join when that work's core library is on `main`: the
+registry, matching, notifications, connections, the serializer and `IONetworkLib`.
 
 *Alternatives.* The device messages inside SystemConfiguration, as the test program `en0` has them: every
 later user of IOKit would do the same again.
+
 
 ### ADR-1160 — configd names en0, with one entitlement
 

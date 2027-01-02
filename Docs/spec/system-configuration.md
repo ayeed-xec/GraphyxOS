@@ -20,7 +20,12 @@ The work is four steps, one pull request or more for each (ADR-1140):
 | 3 | an address for `en0` by DHCP, with routes and DNS settings | `wp/system-configuration-3` |
 | 4 | `scutil`, and boot tests on both architectures | `wp/system-configuration-4` |
 
-Nothing in this document is built yet. Every statement about a file was checked against that
+Built so far (step 1, first part): the framework with reachability alone, for both architectures,
+and the headers component. Apple's files of the store and the preferences include
+`SystemConfiguration/SCPreferences.h`, which includes `Security/Security.h`; they are built when
+Security's headers are staged. Reachability in the booted system is **Not verified**.
+
+Every statement about a file was checked against that
 file on 2027-01-02; statements about behaviour at run time are marked **Not verified** until
 the step that builds the part has run its tests.
 
@@ -105,7 +110,7 @@ A header below is named by a source we would build, and no tree in this reposito
 | `CoreFoundation/CFXPCBridge.h` | `SCNetworkConnection.c`, `IPMonitorControl.c`, `CategoryManager.c` | CoreFoundation, not in the pinned CoreFoundation | the three files are cut |
 | `WatchdogClient`, `PrivacyAccounting`, `BASupport`, `ProtocolBuffer`, `CoreWiFi`, `DiskManagement`, `lockdown.h`, `SoftLinking` | `configd.m`, `session.c`, `ip_plugin.c`, `WiFiUtil.m`, `preboot.m`, `ifnamer.c` | closed | each use is behind a switch of Apple's or is cut with its file (ADR-1147) |
 | `IO80211`, `MobileGestalt.h`, `SymptomReporter`, `CoreFoundation/CFUserNotificationPriv.h` | `wireless.c`, `dhcp.c`, `report_symptoms.c`, `ipconfigd.c` of S3 | closed | ADR-1162 |
-| IOKit.framework (`IOKitLib`) | `SCNetworkInterface.c`, `ifnamer.c`, `LinkConfiguration.c`, S3 | `Frameworks/IOKitUser`, pinned, not built (`Manifests/IOKitUser`: no sources) | built first (ADR-1159) |
+| IOKit.framework (`IOKitLib`) | `SCNetworkInterface.c`, `ifnamer.c`, `LinkConfiguration.c`, S3 | `Frameworks/IOKitUser`, pinned, not built (`Manifests/IOKitUser`: no sources) | built by the IOKit work on `wp/iokit-*`; these files wait for it (ADR-1159) |
 | Security.framework: `SecTask*`, `Authorization*` | `session.c`, `SCHelper_server.c`, `SCPOpen.c` | `Frameworks/Security`, pinned, not built; work of `wp/security-*` | ADR-1155, ADR-1156 |
 | `libbsm` (`audit_token_to_euid`, `audit_token_to_pid`) | `session.c`; `SCHelper_server.c` includes the header | not in the tree: `Manifests/libsystem_darwin/include/bsm/libbsm.h` declares nothing, and no source here defines the functions | written here in step 2 (ADR-1147) |
 | `notifyd`, the server behind `notify_post` and `notify_register_*` | `eventmon.c`, `ifnamer.c`, `ip_plugin.c`, `set-hostname.c`, `dnsinfo_server.c`, `network_information*.c`, `scprefs_observer.c`; `timer.c` of S3 | `Services/Libnotify`, pinned; the client library `libsystem_notify` is built, the daemon is not (`Manifests/Libnotify`: no sources) | launchd's step L6; step 3 waits for it (ADR-1157) |
@@ -263,11 +268,12 @@ Nothing in these areas is changed here. Each pull request repeats the items it m
 
 | Area | Need |
 |---|---|
-| Security (`wp/security-*`) | `SecTaskCreateWithAuditToken`, `SecTaskCopyValueForEntitlement`, `SecTaskCopyValuesForEntitlements`, `SecTaskGetCodeSignStatus` exported by Security.framework; later `Authorization*` for `SCHelper` |
+| Security (`wp/security-*`) | the headers of Security.framework staged for other components (`Security/Security.h` and what it includes), before the store and the preferences build; `SecTaskCreateWithAuditToken`, `SecTaskCopyValueForEntitlement`, `SecTaskCopyValuesForEntitlements`, `SecTaskGetCodeSignStatus` exported by Security.framework; later `Authorization*` for `SCHelper` |
 | launchd (`wp/launchd-*`) | `notifyd` as a service (L6), before step 3; `MachServices` with start on first message and check-in (L2a); `KeepAlive` restart; the keys of the job in claim 6 accepted or ignored by name; a submitted job for tests that run a private configd |
 | libxpc | `xpc_connection_copy_entitlement_value` for step 3, `xpc_dictionary_get_audit_token` for Security's `SecTask.c` |
 | CFNetwork (`wp/cfnetwork`) | none; CFNetwork's N27 (system proxies) can use `SCDynamicStoreCopyProxies` after step 3 |
 | Foundation (`wp/foundation-*`) | none; configd's one Objective-C file uses the runtime only |
+| IOKit (`wp/iokit-*`) | IOKit.framework's core library and `IONetworkLib`, before the network configuration objects build (ADR-1159) |
 | mDNSResponder (later task) | it reads the DNS configuration that step 3 publishes |
 
 ## Probes on a Mac
