@@ -16,9 +16,32 @@ libraries they bring bind, it is the only one that the export lists beside this 
 have; 27 images bind it. The 225 that 9 x86_64 programs bind are all in the lists. This
 compares with the recorded lists, not with built libraries.
 
-libpthread's source has the code under two other names, `____chkstk_darwin` and
-`_thread_chkstk_darwin` (`src/pthread_asm.s`). Which library exports the plain name is
-pending-probe: dyld's `mrm_shared_cache_builder.cpp` lists it with libpthread's exports, and a
-comment in libmalloc's `libmalloc_exclavekit.xcconfig` says compiler-rt. Check lines of
-`libsystem/stack-probe`: `___chkstk_darwin`, `____chkstk_darwin`, `_thread_chkstk_darwin`.
-A program binds it through libSystem, so it loads with either answer.
+The name differs by architecture, and only in its underscores: x86_64 programs bind
+`____chkstk_darwin` (four) and arm64 programs `___chkstk_darwin` (three). The code is once in
+`libsystem_pthread.dylib` (`src/pthread_asm.s`), which exports it as `____chkstk_darwin` and
+`_thread_chkstk_darwin`. `libcompiler_rt.dylib` hands out the third name as a re-export:
+
+- The macOS 26.5 SDK lists `___chkstk_darwin` in `libcompiler_rt` and the other two in
+  `libsystem_pthread`, for x86_64, arm64 and arm64e (probe `sdk/tbd`, R283,
+  `results/20270102T053538Z-Mac16,12-25G83-disk.txt`).
+- At run time all three are one address in `libsystem_pthread.dylib`, on macOS 26.6.2 and
+  27.3.1, arm64 and x86_64 (probe `libsystem/stack-probe`, R460,
+  `results/20270102T054741Z-Mac16,12-25G83-disk.txt` and
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`). That `libcompiler_rt`
+  re-exports the name follows from the two together; no probe shows the re-export itself.
+
+`Tests/images/userland/stack-probe.c` calls each name as clang's code does, and with a frame
+larger than what is left of a small stack: that must fault in the guard page.
+
+## How the first programs ran
+
+On 2027-01-02, 12 of 12 cases passed on arm64 (bzip2, cmark, expat, jq, leveldb, libpng, lua)
+and 8 of 8 on x86_64 (bzip2, cmark, jq, lua), in QEMU. This is not yet an unmodified Mac
+program under the final rule:
+
+- They ran in the form an installation leaves: Homebrew's path placeholders replaced and the
+  changed files signed again ad hoc.
+- They ran because the test image's trust list names their hashes, not under the signing rule
+  for programs that others built.
+
+No test in the tree repeats this run yet.

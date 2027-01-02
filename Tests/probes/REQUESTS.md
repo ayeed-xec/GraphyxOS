@@ -1568,7 +1568,9 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/libsystem/stack-probe`
 - Asks: `___chkstk_darwin`, `____chkstk_darwin` and `_thread_chkstk_darwin`: the image that
   holds each, and the nearest symbol there.
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1: all three are in
+  `libsystem_pthread.dylib`, at one address.
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.
