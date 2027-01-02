@@ -15,7 +15,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libkeymgr.dylib"
-current_version       = "1.0.0"
+current_version       = "31.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 

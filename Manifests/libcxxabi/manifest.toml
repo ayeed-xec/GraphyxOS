@@ -38,7 +38,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/libc++abi.dylib"
-current_version       = "1.0.0"
+current_version       = "2100.43.0"
 compatibility_version = "1.0.0"
 
 exported_symbols = [
