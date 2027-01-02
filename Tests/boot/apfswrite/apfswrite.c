@@ -26,6 +26,7 @@
 int t0_main(long *stack);
 
 #define DEVICE "/dev/disk0s2"
+#define SHORT "/dev/disk0s3" /* it has half of the blocks that its container counts */
 #ifdef ON_MACOS
 #define VOLUME "."
 #else
@@ -320,11 +321,14 @@ static long count_names(const char *name)
     return got < 0 ? got : names;
 }
 
+static long mount_device(const char *device, int flags)
+{
+    return trap(SYS_mount, P("apfs"), P(VOLUME), flags, P(&device), 0, 0);
+}
+
 static long mount_volume(int flags)
 {
-    static const char *const device = DEVICE;
-
-    return trap(SYS_mount, P("apfs"), P(VOLUME), flags, P(&device), 0, 0);
+    return mount_device(DEVICE, flags);
 }
 
 static long unmount_volume(void)
@@ -1506,6 +1510,9 @@ static void check_mounts(void)
     long fd;
     long at;
 
+    check("a container larger than its device, read-only", mount_device(SHORT, MNT_RDONLY),
+          -IOFAILED);
+    check("and for writing", mount_device(SHORT, 0), -IOFAILED);
     check("the volume is mounted read-only", mount_volume(MNT_RDONLY), 0);
     check("nothing can be made on it", open_file(VOLUME "/x", O_RDWR | O_CREAT), -ROFS);
     check("mount -u -w", mount_volume(MNT_UPDATE), 0);

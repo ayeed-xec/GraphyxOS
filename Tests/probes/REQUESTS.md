@@ -24,6 +24,13 @@ its probe once. A claim that only restates a definition in Apple's open-source c
 what macOS does at run time is `pending-probe` until a results file shows it, even when
 the source or the manual page says the same.
 
+The target is macOS 26.5. The head of a results file names the version it ran on. A
+result from another release of macOS 26 counts until a run on 26.5 says otherwise. A
+result from macOS 27 does not settle a claim about 26.5 by itself: sizes, colors, text
+widths and library versions changed between the two (compare `appkit/metrics` in the
+files of 2027-01-01). It counts where a macOS 26 run or the 26.5 SDK says the same; a
+claim that rests on it alone stays `pending-probe` and says so.
+
 Each request is one entry below:
 
 ```
@@ -1616,6 +1623,16 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/syscall/files`, on APFS.
 - Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
   `long-apart-unlink`.
+- State: open
+
+### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
+- Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
+- Spec: `Docs/design/apfs/xnu-integration.md`
+- Probe: `Tests/probes/syscall/links`, on APFS. `Tools/apfs/probe-tools.sh` runs it in CI too.
+- Asks: `single`, `single-next`, `first`, `second`, `third`, `first-again`, `path-first`,
+  `path-second`, `path-third`, `path-file`, `next-from-first`, `next-from-second`,
+  `next-from-third`, `next-from-file`, `path-removed`, `next-from-removed`, `path-file-after`,
+  `second-after`, `last`, `next-from-last`.
 - State: open
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
