@@ -10,6 +10,10 @@
 
 #include "foundation.h"
 
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
+
 /* Subclass of the mutable cluster placeholder: a super init call must keep self. */
 @interface ProbeMutableString : NSMutableString
 @end
@@ -90,8 +94,24 @@
 
 @end
 
+/* A crash says where it was, in the log, before the program ends as it would have: the
+   machine the tests boot in keeps no crash report. */
+static void on_crash(int number)
+{
+    void *frames[48];
+    int const count = backtrace(frames, 48);
+
+    backtrace_symbols_fd(frames, count, STDOUT_FILENO);
+    signal(number, SIG_DFL);
+    raise(number);
+}
+
 int main(void)
 {
+    static const int crashes[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+
+    for (size_t i = 0; i < sizeof(crashes) / sizeof(crashes[0]); i++)
+        signal(crashes[i], on_crash);
     /* Each line is written when it ends: a failed check is in the log even if the program
        dies after it. */
     setvbuf(stdout, NULL, _IOLBF, 0);
