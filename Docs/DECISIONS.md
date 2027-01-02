@@ -12616,3 +12616,212 @@ re-export, and the link test of a program that uses `NSFont` with AppKit alone d
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
 
+### ADR-1170 — Name lookup is built in six steps from one design
+
+**Accepted (2027-01-02).** Design in `Docs/spec/name-lookup.md`, for ADR-1170 to ADR-1199.
+
+*Decision.* Step 0 is the design. Step 1 is Apple's core and client server on the host, step 2 the
+platform layer, step 3 the DNS settings, step 4 the daemon with its launchd job and a boot test, step 5
+the connection to configd. Each is a branch `wp/name-lookup-<step>` and a pull request, with a letter
+after the number when a step is split. Only step 5 waits for other work (pull request 111).
+
+*Alternatives.* The daemon first and its tests later: the code reads what strangers send, and the tests
+are what allows it to merge. Waiting for configd: four of five steps do not need it.
+
+### ADR-1171 — The resolver is Apple's mDNSResponder at the pinned tag
+
+**Accepted (2027-01-02).**
+
+*Context.* `getaddrinfo` here already speaks the protocol of mDNSResponder (ADR-140, ADR-147). Apple
+publishes the daemon's core and client server under Apache-2.0. The platform layer that macOS uses is not
+in the pinned tag `mDNSResponder-2881.120.11`; the newest release found with it is
+`mDNSResponder-2600.140.3`.
+
+*Decision.* Core and client server come from the pinned tag. The older release is read for behaviour and
+is neither in the tree nor copied.
+
+*Alternatives.* The older release's `mDNSMacOSX.c`: about 7,000 lines against an older core, over
+Network.framework, IOKit power and closed libraries; what remains after the cuts is smaller than the
+cuts. A resolver of our own: a program would meet other timing, other errors and another cache than on a
+Mac.
+
+### ADR-1172 — The platform layer is ours
+
+**Accepted (2027-01-02).** It is written from the interface `mDNSEmbeddedAPI.h` declares, in
+`Manifests/mDNSResponder/src`, under BSD-2-Clause.
+
+*Alternatives.* Apple's `mDNSPosix` with patches: it waits with `select`, so it ends at 1024 descriptors,
+gives up every interface when one changes, and knows one list of DNS servers where configd has three.
+Correcting that replaces most of the file, and the patches would have to follow each new tag.
+
+### ADR-1173 — One thread and one kqueue
+
+**Accepted (2027-01-02).** The core is not made for two threads. Descriptors, signals and the next
+deadline come from one `kevent` call, and no call on the loop waits. The cost of a turn depends on what
+happened, not on how many clients are connected.
+
+*Alternatives.* Dispatch queues, as macOS uses in part: each callback would take the core's lock to end
+up in the same order. A thread for each client: the same lock, and a stack for each.
+
+### ADR-1174 — The features are those the published code can do
+
+**Accepted (2027-01-02).** Multicast and unicast lookup, registration, browsing, resolving, search
+domains, negative answers, TCP, port mapping where a router offers it. `MDNSRESPONDER_PLATFORM_APPLE`
+stays 0: it turns on code whose other half is closed. What is off is in the spec's table. A program that
+asks for it gets the error that the client library documents.
+
+### ADR-1175 — Apple's tree takes two patches
+
+**Accepted (2027-01-02).** One removes two names that the published header does not declare, without
+which `uds_daemon.c` does not compile. One asks our platform layer who a new client is and whether it may
+stay. Both are in `Manifests/mDNSResponder/patches` with their reasons. A change of behaviour that can be
+made in the platform layer is made there.
+
+### ADR-1176 — The daemon runs as _mdnsresponder and has no helper
+
+**Accepted (2027-01-02).** launchd starts it as user and group `_mdnsresponder` (65), as on macOS. Ports
+above 1023, the socket from launchd and the routing socket need no more. `mDNSResponderHelper` exists for
+preferences, the keychain and sleep proxies, none of which is built, so there is no part of the service
+that runs as root.
+
+*Alternatives.* Starting as root and changing the user, as `PosixDaemon.c` does: the start would run with
+rights it does not need.
+
+### ADR-1177 — The job is the published one without what we do not serve
+
+**Accepted (2027-01-02).** `com.apple.mDNSResponder.plist` has the published label, user, group and
+socket, and no `MachServices`. A name there without a server behind it would make a client wait for an
+answer that never comes; a missing name fails at once. There is no `KeepAlive`: launchd holds the socket,
+so the first request after a crash starts the daemon again.
+
+### ADR-1178 — A client is who the kernel says it is
+
+**Accepted (2027-01-02).** The effective user id and process id are read from the accepted socket
+(`getpeereid`, `LOCAL_PEEREPID`). Nothing in a message can name another.
+
+### ADR-1179 — One user holds at most 1,024 connections
+
+**Accepted (2027-01-02).** The daemon asks for 10,240 descriptors, as the published source does. It keeps
+256 for its own sockets. A user with id above 500 gets 1,024, and all of them together leave 1,024 for
+the system's accounts. A connection over the limit is closed when it is accepted, which the client
+library reports as an error.
+
+*Alternatives.* No limit: one program's leak would end name lookup for everyone. A limit for each
+process: a program can start others.
+
+*Riskiest assumption first.* That no real user needs more. R526 asks what a Mac does.
+
+### ADR-1180 — Which way a name takes is the core's rule
+
+**Accepted (2027-01-02).** `local` by multicast, everything else by the DNS servers, a single label with
+the search domains, `/etc/hosts` before all. Nothing is added to it here, and `libsystem_info` stays as
+it is.
+
+### ADR-1181 — DNS settings come from configd and from nowhere else
+
+**Accepted (2027-01-02).** Through `dns_configuration_copy` of `libsystem_configuration`, as on macOS and
+as ADR-1164 and ADR-1165 leave it. Until that exists the daemon has no DNS server and says so to those
+who ask: names in `local` and in `/etc/hosts` work, others fail with an error.
+
+*Alternatives.* Reading `/etc/resolv.conf` until then: it holds one list where configd has three, and the
+code would stay after its reason is gone. A setting of our own for tests in the product: the tests give
+the same structure to the same function instead.
+
+### ADR-1182 — The three lists of configd become the core's servers by one table
+
+**Accepted (2027-01-02).** The table is in the spec. `settings.c` is a pure function from `dns_config_t`
+to calls of the core and has no system call, so its tests give it every case without a network.
+
+### ADR-1183 — A change of settings keeps what did not change
+
+**Accepted (2027-01-02).** The configuration's generation number says whether anything changed. Servers
+that stay keep their state, questions move only when their server does, and the cache loses only the
+answers of servers that are gone. The configuration is acknowledged when it is in force, because configd
+then tells other programs to ask again.
+
+### ADR-1184 — Kernel differences are behind one header, so the program runs on the host
+
+**Accepted (2027-01-02).** `system.h` has every call that differs between kernels. The tests bring a
+version for Linux and run the whole daemon with real sockets. `system_darwin.c` holds conversions and no
+decisions; the boot test covers it.
+
+*Alternatives.* A model of the sockets in the tests: it would agree with our idea of a socket. Testing
+only on GRAPHYX: no sanitizers and no fuzzing there.
+
+### ADR-1185 — The daemon reads /etc/hosts
+
+**Accepted (2027-01-02).** As records of the core that never leave the machine, as macOS does it. The
+file is watched and read again when it changes. Every client then gets the same answer, also those that
+call `DNSServiceGetAddrInfo`.
+
+*Alternatives.* Leaving it to `libsystem_info`, which reads the file after the daemon has no answer: an
+entry could not replace what a DNS server says.
+
+### ADR-1186 — The machine has a name in local when it has a name
+
+**Accepted (2027-01-02).** From the dynamic store in step 5; until then from `gethostname`. With neither,
+no name is announced. A conflict is resolved by the core for as long as the daemon runs; the new name is
+not written to the preferences, which takes the helper of ADR-1176.
+
+### ADR-1187 — Interfaces are compared, not rebuilt
+
+**Accepted (2027-01-02).** A message on the routing socket starts one look at the interface list, 100 ms
+after the last message and at most one second after the first. Only the differences reach the core, so
+services on other interfaces are not announced again.
+
+### ADR-1188 — Each unicast question has its own port
+
+**Accepted (2027-01-02).** The kernel chooses it, message ids come from `arc4random`, and an answer has
+to match id, port, server and question (RFC 5452).
+
+### ADR-1189 — TCP never blocks
+
+**Accepted (2027-01-02).** The interface asks for it. Connect, read and write return at once and go on
+when the loop says so.
+
+### ADR-1190 — Names people look up are private in the log
+
+**Accepted (2027-01-02).** Messages go to `os_log` under subsystem `com.apple.mDNSResponder`. The core's
+messages come as finished text that can hold names and addresses, so they are written as private data.
+Errors are on; the rest is off until SIGUSR1 turns it on.
+
+### ADR-1191 — The cache has an end
+
+**Accepted (2027-01-02).** 65,536 records. The core then uses the oldest again that nobody waits for,
+which it can do already. What others on the network send cannot take the machine's memory.
+
+### ADR-1192 — What reads foreign data has host tests and 24 process-hours of fuzzing
+
+**Accepted (2027-01-02).** As ADR-1168 for configd. Four targets: DNS messages, client messages, routing
+messages, `/etc/hosts`. The hours are counted for the code as it merges, under the address and undefined
+behaviour sanitizers; the pull request records command, hours for each target and result. A finding is
+fixed and becomes a test.
+
+### ADR-1193 — The client in the tests is Apple's library
+
+**Accepted (2027-01-02).** The whole-program suite uses `dnssd_clientstub.c` from the pinned tree, which
+is what programs here use. The DNS server in the suite is written for it and can be silent, late, wrong
+or hostile.
+
+### ADR-1194 — The boot test starts with names that need no network
+
+**Accepted (2027-01-02).** Registering, browsing and resolving over the loopback interface works before
+configd does, and shows launchd's socket, the account, the routing socket and the restart. A name over
+`en0` follows in step 5 with the emulator's own DNS server, as ADR-1167 uses its DHCP server.
+
+### ADR-1195 — Lookup speed is a benchmark
+
+**Accepted (2027-01-02).** Cached and uncached answers for each second, and the time for one, on the host
+and in the booted system. CI fails on a regression. R529 gives the numbers of a Mac.
+
+### ADR-1196 — dns-sd is not built
+
+**Accepted (2027-01-02).** `Clients/dns-sd.c` carries the terms of Apple's sample code, which
+`Tools/ci/licence-policy.txt` does not name. Adding them is the owner's decision. The boot test has a
+client of its own.
+
+### ADR-1197 — Questions for a Mac are R520 to R529
+
+**Accepted (2027-01-02).** The ten requests are listed in the spec. Each is written into
+`Tests/probes/REQUESTS.md` with its probe in the step that needs it. Until a request has run, the
+behaviour it asks about is marked as not observed.
