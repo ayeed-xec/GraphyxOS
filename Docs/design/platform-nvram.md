@@ -244,8 +244,13 @@ only by the kernel, or by an administrator on a machine whose configuration allo
 NVRAM driver, which is not published; the three names are our reading of what it has to
 cover, and the list is one line to extend.
 
-Not verified in a guest: the entitlement paths. The test program carries no
-entitlements; the host suite covers the decision for each of them.
+The entitlement paths run in the guest as well. The test image holds the test program
+a second time as `/bin/entitled`, signed with the NVRAM read and write entitlements
+and the Find My one. Run as an ordinary user it changes an unlisted variable, reads a
+root-required one, and sets and reads the Find My variable; kernel-only names stay
+closed to it, and on x86_64 `boot-args` too. Root without the entitlement can neither
+set nor delete the Find My variable. The other per-variable entitlements and the three
+system ones are covered by the host suite only.
 
 ### 5.3 Room for the kernel's own variables
 
@@ -257,7 +262,17 @@ does not come from the kernel therefore has to leave a reserve free: the smaller
 `QueryVariableInfo`, or one that cannot answer, holds nothing back and its own refusal
 is the only limit.
 
-Limits, stated plainly:
+A replace is counted at its full size, also when the variable already holds a value of
+that size. The firmware writes a new record and marks the old one dead, and after
+`ExitBootServices` edk2 neither reclaims dead records nor leaves them out of what
+`QueryVariableInfo` reports. Measured on the boot tests' firmware: each replace of one
+3000-byte variable took 3080 bytes off the remaining room and none came back, and a
+delete gives nothing back either. Counting only the growth would let a program replace
+one variable until the reserve is gone. On firmware that does reclaim while running the
+rule refuses a little early near the reserve, which costs a program an error and the
+kernel nothing.
+
+Known gaps, stated plainly:
 
 - The firmware frees the room of replaced values only when it starts: edk2's variable
   driver does not reclaim after `ExitBootServices`. A machine that rewrites large
@@ -265,7 +280,11 @@ Limits, stated plainly:
   passes on as an error; the room is back after a restart. The test rewrites a 3000-byte
   variable 20 times on x86_64 inside that room (100 times on arm64, where the kernel
   owns the store and moves to the other bank).
-- There is no separate store for system variables (5.2).
+- There is no system partition and no separate store for system variables (5.2):
+  system variables live beside the common ones, and `nvram -z` acts on the same store.
+- x86_64 firmware without usable runtime services gets the memory-only store (5.1):
+  variables do not last over a restart there. A lasting store for such machines (a file
+  the loader reads and the system writes) is not designed.
 - No panic log is kept in NVRAM on x86_64: `savePanicInfo` stores nothing. A panic's
   record needs a write path that works with the machine stopped, which the firmware's
   services are not.
@@ -368,7 +387,8 @@ but the machine clock fails.
   flash file. `Tests/images/nvram` is the first program; it speaks the I/O Kit MIG calls
   `nvram` uses. Start 1: clock, the two resources; the access rules from a program that
   is not root and from root (xnu's own test names, so arm64 runs the same checks against
-  xnu's code and x86_64 against ours); obliterate and reset; four programs setting
+  xnu's code and x86_64 against ours), and from `/bin/entitled`, an ordinary user's
+  program that holds entitlements (5.2); obliterate and reset; four programs setting
   variables at once; variables of each type, a large one, a GUID-named one, a wrong
   type refused, a delete, a forced sync; on x86_64 the store written until the reserve
   refuses; `settimeofday`, restart. Start 2: everything kept, the clock went on, the
