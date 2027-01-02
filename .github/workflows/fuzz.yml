@@ -70,6 +70,9 @@ jobs:
       - id: plan
         env:
           TARGETS: ${{ inputs.targets }}
+          # Taken only when named in full: the example that fails on purpose,
+          # and at night the APFS target, which apfs.yml runs for longer.
+          FUZZ_EXCEPT: ${{ github.event_name == 'schedule' && 'apfs selftest-*' || 'selftest-*' }}
           FUZZ_SECONDS: ${{ inputs.seconds || (github.event_name == 'schedule' && '3600' || '10800') }}
         run: Tools/ci/fuzz-plan.sh "$TARGETS"
 

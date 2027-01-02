@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The stand-in for the Core Foundation runtime that the host suites of the frameworks link
+# (Tests/host/corefoundation), against the documented behaviour of each function.
+name = "corefoundation_standin"
+kind = "script"
+run = "bash run.sh"
+expect = "corefoundation_standin: 289 checks, 0 failed"

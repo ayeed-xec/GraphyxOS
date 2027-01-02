@@ -39,6 +39,17 @@ unverified way to load a kernel.
 - No production key exists. Every key in the tree and in CI is a **test key**, and the
   loader shows that (section 4).
 
+### Known gaps in the start order
+
+- arm64, `VirtBoardPlatform`: the devices are published beside the interrupt
+  controller, not after it. Message interrupts are safe, because `IOPCIFamily` waits for
+  the `GICv3` service, which registers once it is attached to the platform's interrupt
+  controller. `GICv3` gives out its name (`registerInterruptController`) a few steps
+  before that, so a device with an interrupt line, whose driver finds it by name and
+  raises an interrupt within those steps, would come before the handler. Read from the
+  source, not seen in a run. On x86_64 `ACPIPlatform` publishes no device before the
+  boot processor takes interrupts.
+
 ## 2. The chain
 
 | Step | Who checks | What is checked | With what |
@@ -218,8 +229,9 @@ The loader accepts a manifest when
 The static trust cache is in the manifest by digest, so an old cache can only come
 with its old manifest, and the epoch refuses that. This needs no change to the cache.
 
-The epoch has one source: a file in the tree with one number, read by the loader's
-build (the floor), by `mkmanifest`, by the trust cache signer and by the Image4 build.
+The epoch has one source: `Boot/include/boot_epoch.h`, a header with one number
+(`BOOT_EPOCH`), read by the loader's build (the floor), by `mkmanifest`, by the trust
+cache signer and by the Image4 build.
 
 For every cache, static or loaded later, the contract with the code signing work
 (`wp/codesign-enforcement`, which owns `Kernel/Extensions/Image4`) is:
@@ -250,10 +262,16 @@ Measured here with the same source on the host (Xeon 2.3 GHz, 256 MiB, one run):
 SHA-384 at 736 MiB/s with AVX2, 485 MiB/s scalar. A 40 MiB collection with a 128 MiB
 RAM disk costs about 0.25 s with AVX2. One Ed25519 verify is well under 1 ms.
 
-The loader prints `LOADER time read-ms= hash-ms= verify-ms= total-ms=` from the TSC or
-the arm64 counter. Boot time is measured before and after on the same image, on both
-architectures, and recorded in the ADR when the stage lands. Not verified: no boot
-was run for this document; there is no QEMU and no stage-1 toolchain in this session.
+The loader prints `LOADER time read-us= hash-us= verify-us= total-us= slide-us=` from the TSC or
+the arm64 counter.
+
+Measured on 2027-01-01 with the x86_64 xnu kernel of this tree (17.9 MB, no RAM disk)
+under QEMU without hardware virtualisation, three boots: reading the file 70 to 73 ms,
+SHA-384 99 to 102 ms, the signature 8.6 to 8.9 ms. The loader before this design read
+the same file and did the other two not at all, so the chain adds about 110 ms in that
+emulator. The emulator runs the hash at about 170 MiB/s, against 736 MiB/s on the host
+itself, so on hardware the same kernel costs about 25 ms. Not verified: a measurement
+on hardware, on arm64, or with a RAM disk and a collection of kexts.
 
 ## 8. What the kernel is told
 
@@ -302,9 +320,83 @@ slide is possible. The design:
    boot, as today for the seed.
 5. Slide 0 is chosen only with policy bit 3.
 
-The ranges and steps are taken from xnu's early mapping code in the stage and recorded
-in its ADR. Tests: the kernel reports a non-zero slide, two boots differ, and a
-developer manifest with bit 3 gives slide 0.
+What xnu's source fixes for the x86_64 form (read for stage 5):
+
+- The kernel proper is rebased by the loader, from the kernel's own local relocation
+  records (`LC_DYSYMTAB`, `nlocrel`; 66118 of them in today's kernel). xnu says so
+  where it rebases the rest (`i386_slide_and_rebase_image`: the booter has already
+  rebased the kernel) and later hides those records (`i386_vm_init.c`).
+- xnu finds the slide itself: the address of its own header minus the first
+  segment's `vmaddr`. It then walks the collection's chains and adds the slide to
+  the addresses in every member's load commands.
+- A chained pointer holds an offset of 30 bits from a base, and the base of the
+  boot collection is its lowest top-level segment plus the slide
+  (`PE_set_kc_header`, `pexpert/gen/kcformat.c`). Our collection header lies above
+  the kernel (ADR-86) and today lists only its own four segments, so the tool adds
+  the kernel's lowest segment, `__HIB`, to the collection's top-level segments:
+  the base is then the start of the kernel and every address in the collection is
+  an offset above it.
+- `DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`: the next pointer is up to 4095 bytes on, in
+  steps of one byte; one chain start for each 4 KiB page, relative to the collection
+  header. A page with more than one start is not implemented in xnu
+  (`osfmk/mach/dyld_kernel_fixups.h`), and the tool never writes one.
+
+So on x86_64 the tool writes chains for the kexts' pointers only and keeps the
+kernel's relocation records; on arm64, where xnu rebases itself, it writes chains for
+every pointer.
+
+What the stage fixed for x86_64 (ADR-820, `Boot/loader/slide.c`, `Docs/BootArgs.md`
+"The slide"):
+
+- 1 to 255 steps of 2 MiB, so 255 places at most: the kernel's text stays on the
+  2 MiB boundary its page tables are built for. A step is a choice when the kernel,
+  the arena and the pages xnu takes above them for its first page tables are memory
+  the kernel may have, and end inside the first 1000 MiB, which is all that xnu's
+  first page tables can describe (`Idle_PTs_init`, `NKPT`).
+- The random bits are a draw of their own from the sources of the seed, so the seed,
+  which the kernel keeps, does not tell the slide.
+- Every relocation record is checked before anything is moved: a plain local address
+  of 4 or 8 bytes, in bytes the file provides, holding an address of the image. The
+  manifest has already proved the file; the check keeps the loader's own writes
+  inside the image whatever a signed file holds.
+- `kmod_info.address` is the one address of a kext that is not chained: xnu adds the
+  slide to it by hand when it reads the prelink info.
+- A kernel that cannot be moved starts only with policy bit 3.
+- Without developer mode the loader prints how many places there were and no address.
+  The loader's copy of the random bits is cleared as soon as the place is chosen.
+
+Cost, measured on 2027-01-02 under QEMU TCG, x86_64, four boots: checking the
+kernel's 66118 records and adding the slide takes 3.5 to 3.9 ms together
+(`slide-us=` of `LOADER time`), against about 215 ms for reading and proving the
+files. Not measured: hardware.
+
+What the bound means for a system image: on x86_64 the kernel collection, the RAM
+disk and the trust cache together must end inside the first 1000 MiB
+(`Docs/BootArgs.md`, "The slide"). The integrated system image therefore has its
+root on a disk; a RAM disk is for small test roots only.
+
+What the stage fixed for arm64 (ADR-821):
+
+- The tool writes every address of the collection as a chain
+  (`DYLD_CHAINED_PTR_64_KERNEL_CACHE`: 30 bits from the collection's header, the
+  next place up to 4095 steps of 4 bytes on, one start for each 16 KiB page), the
+  kernel's as well as the kexts'; `kmod_info.address` stays plain as on x86_64. xnu
+  walks them before it uses any address (`arm_slide_rebase_and_sign_image`).
+- The slide is virtual only: the loader adds 1 to 255 steps of 32 MiB to
+  `virtBase`. 32 MiB is the block xnu's first mapping is built of, so an address
+  keeps its offset inside a block; 255 steps keep the kernel inside the first
+  64 GiB of the kernel's address space, which one first-level table entry covers and
+  below which its heap does not begin.
+- Every step is a choice: nothing physical moves, so the memory map does not enter.
+  The cost in the loader is one random draw; xnu's walk of the chains replaces the
+  plain addresses it read before.
+- A collection without chains starts only with policy bit 3.
+
+Tests: the loader's arithmetic on the host (`Tests/boot/handoff-units.sh`); under
+QEMU, for x86_64 and arm64, the kernel reports a slide that is not zero, boots
+differ, a developer manifest with bit 3 gives slide 0
+(`Tests/boot/smoke-xnu-slide.sh`), and a kernel that cannot be moved is refused
+without that bit (`Tests/boot/smoke-trust.sh`).
 
 ## 11. Code layout
 
@@ -317,6 +409,10 @@ developer manifest with bit 3 gives slide 0.
 | `Boot/image.sh` | writes and signs a manifest for every image it makes |
 | `Tests/host/boot_manifest/` | vectors, ASan/UBSan, a fuzzer, every signature and digest byte flipped |
 | `Tests/boot/smoke-trust*.sh` | the boot tests of section 12 |
+| `Tests/boot/smoke-xnu-strict.sh` | xnu and T0 under policy 0, read from the screen; the other xnu boot tests sign with developer mode and the kernel debugger (0x5, or 0x15 for a root that is not sealed) because they read the serial console |
+| `Boot/loader/slide.c`, `.h` | the slide: the choice among the free places, the check of the kernel's relocation records, the move; no firmware calls |
+| `Tools/kernelcache/src/chain.rs` | the collection's chained fixups: written for the kexts, and walked as xnu walks them by the checker |
+| `Tests/boot/smoke-xnu-slide.sh` | xnu reports a slide that is not zero, boots differ, a fixed-address policy gives slide 0 |
 
 ## 12. Stages
 
@@ -343,7 +439,7 @@ Boot time is measured at stage 2 (cost of verifying) and stage 5 (cost of rebasi
 | CRYP-2 | section 6 |
 | BOOT-4 | section 5, operator text |
 | BOOT-5 | section 14, stage 2 |
-| BOOT-8 | section 14, stage 6 |
+| BOOT-8 | section 14, stages 2 and 6 |
 | BOOT-9 | section 14, stage 2 |
 | BOOT-10 | section 14, stage 5 |
 | PATCH-1 | ADR-819, separate from the chain |
@@ -362,6 +458,7 @@ These are not part of the chain, but the stages touch the same code.
 - **Collection tool bounds (BOOT-10), stage 5.** `Tools/kernelcache` refuses a member
   segment whose memory size exceeds its file size by more than a stated bound, and
   names the segment.
-- **riscv64 image (BOOT-8), stage 6.** The build fails when a riscv64 loader object
-  needs an absolute relocation, as it already does for x86_64, and `elf2pe` sets the
-  NX-compatible flag for every architecture. Nothing else is done for riscv64.
+- **riscv64 image (BOOT-8), stages 2 and 6.** The verifier's tables hold addresses, so
+  from stage 2 `elf2pe` writes a base relocation table for a riscv64 image and
+  refuses an absolute form the table cannot express. Stage 6 sets the NX-compatible
+  flag for every architecture. Nothing else is done for riscv64.

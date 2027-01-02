@@ -50,9 +50,68 @@ classes (181 of 694), and a small Swift program about a seventh (106). Which one
 measured. R377 asks for it: the class, function and constant names that a set of programs
 imports from AppKit, whole, with the count of programs for each name.
 
-## Rank used until R377 answers
+## Measured: what 74 programs import (R377)
 
-Not measured. This order is a judgement from the documentation's structure (what a program
+macOS 26.6.2, `Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`, `appkit/imports`. The probe read
+98 programs under `/Applications` and `/System/Applications`; 74 import from AppKit, 1424 distinct
+names: 310 classes and 1114 other symbols. 110 classes are imported by ten programs or more, 75 by one
+only. They are the programs of one Mac, most of them Apple's. The 80 most imported classes:
+
+| Programs (of 74) | Classes |
+|---:|---|
+| 56 | `NSWorkspace` |
+| 55 | `NSColor` |
+| 54 | `NSView` |
+| 52 | `NSAlert`, `NSApplication` |
+| 51 | `NSImage` |
+| 50 | `NSFont`, `NSMenuItem` |
+| 49 | `NSViewController`, `NSWindow` |
+| 48 | `NSWindowController` |
+| 47 | `NSMenu`, `NSMutableParagraphStyle` |
+| 45 | `NSScreen` |
+| 44 | `NSEvent` |
+| 43 | `NSButton` |
+| 42 | `NSBezierPath`, `NSTextField` |
+| 41 | `NSImageView` |
+| 38 | `NSOpenPanel`, `NSParagraphStyle` |
+| 37 | `NSAppearance`, `NSGraphicsContext` |
+| 36 | `NSCursor`, `NSSavePanel`, `NSTextView` |
+| 35 | `NSAnimationContext`, `NSPasteboard`, `NSToolbarItem` |
+| 34 | `NSToolbar` |
+| 32 | `NSPanel`, `NSScrollView`, `NSTrackingArea` |
+| 31 | `NSPopUpButton`, `NSTableView` |
+| 29 | `NSPrintInfo`, `NSStackView`, `NSVisualEffectView` |
+| 28 | `NSBitmapImageRep`, `NSButtonCell`, `NSTableCellView`, `NSTouchBar` |
+| 27 | `NSSegmentedControl` |
+| 26 | `NSFontManager`, `NSPrintOperation`, `NSProgressIndicator`, `NSScroller`, `NSTextAttachment`, `NSTextFieldCell` |
+| 25 | `NSColorSpace`, `NSCustomTouchBarItem`, `NSTextContainer` |
+| 24 | `NSOutlineView`, `NSShadow` |
+| 23 | `NSClipView`, `NSImageSymbolConfiguration`, `NSRunningApplication`, `NSSplitViewController` |
+| 22 | `NSLayoutManager`, `NSPopUpButtonCell`, `NSSearchField`, `NSSplitView` |
+| 21 | `NSBox`, `NSCell`, `NSCollectionViewItem`, `NSControl`, `NSPopover`, `NSSplitViewItem`, `NSTableRowView` |
+| 20 | `NSHelpManager`, `NSNib`, `NSTableColumn`, `NSWorkspaceOpenConfiguration` |
+| 19 | `NSDocumentController`, `NSGradient`, `NSPasteboardItem`, `NSResponder`, `NSTextStorage` |
+| 18 | `NSClickGestureRecognizer` |
+| 17 | `NSCollectionView` |
+
+Most imported other symbols: `NSApp` (59), `NSFontAttributeName` (55),
+`NSForegroundColorAttributeName` (54), `NSParagraphStyleAttributeName` (49), `NSApplicationMain` (44),
+`NSBeep` (34), `NSAppearanceNameDarkAqua` (32).
+
+What follows for the phases (the order in `Docs/spec/AppKit.md` has it):
+
+- `NSWorkspace` is the most imported class (56), and `NSRunningApplication` has 23.
+- `NSAlert` (52) stands with `NSWindow` (49); `NSOpenPanel` has 38 and `NSSavePanel` 36.
+- `NSImage` (51), `NSFont` (50), `NSBezierPath` (42) and the paragraph styles (47, 38) confirm A2
+  directly after A1; `NSViewController` (49) and `NSWindowController` (48) confirm A3.
+- No program imports `NSLayoutConstraint` or `NSLayoutAnchor` from AppKit: they bind them from
+  Foundation (ADR-1005).
+
+An earlier run on macOS 27.3.1 gave nearly the same order.
+
+## The rank judged before the count
+
+Kept for the record; the count above replaces it. This order was a judgement from the documentation's structure (what a program
 cannot start without comes first; what every window contains next) and from the 14 names
 above. It is replaced by counts when R377 has them, and the phases are reordered then if
 they disagree.

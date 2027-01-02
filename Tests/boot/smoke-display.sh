@@ -15,6 +15,9 @@
 #   smoke-display.sh [x86_64|arm64]...      (both without an argument)
 #
 # BOOT_CPUS (1 without it) is the number of processors.
+# When a picture is wrong or never comes, look.c leaves serial-messages.txt, what the
+# kernel said, and serial-registers.txt beside serial.log: without a serial console
+# the log has nothing of it. Tools/ci/boot-group.sh shows and keeps serial*.
 # DISPLAY_PLANS names other plans; "speed" times a frame of 1920 x 1080. The kernel
 # collection, display.img and trustcache.img are beside each other, as
 # Tools/ci/gates.sh builds them; XNU_KERNELCACHE and XNU_ARM64_KERNELCACHE name the
@@ -95,7 +98,7 @@ boot() {
 		--trustcache "$from/trustcache.img" \
 		--boot-args "$args display=$plan" \
 		--out "$out" \
-		--timeout "$timeout" \
+		--timeout $((timeout + 60)) \
 		"${machine[@]}" >"$BUILD/display-$arch-$plan.txt" 2>&1 &
 	runner=$!
 	look=(pictures "$socket" "$out/serial.log" "$BUILD/display-$arch-$plan.ppm" "$timeout")
@@ -107,6 +110,7 @@ boot() {
 		look[0]=text
 		look+=("display: line 180 of 200" "display: line 200 of 200")
 	fi
+	# It gives up first, so that the machine is still there to be asked why.
 	"$LOOK" "${look[@]}" &
 	looker=$!
 	# The first ends the machine when it is done. A machine that ends before that

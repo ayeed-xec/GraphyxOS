@@ -32,6 +32,11 @@ enum pasteboard_status {
 #define PASTEBOARD_TYPES_MAX 1024u       // types of one item
 #define PASTEBOARD_TYPE_LENGTH_MAX 1024u // bytes of one type name
 
+// The store does not limit the bytes of data it holds: it takes what its caller gives it, and
+// answers PASTEBOARD_NO_MEMORY when memory ends. The limit on the total size belongs to the
+// owner of the store. The pasteboard server holds data of programs it does not trust, so it
+// must check each client's total against its own limit before it calls into the store.
+
 struct pasteboard; // opaque
 
 // A new pasteboard is empty and its change count is 0.

@@ -7,25 +7,55 @@ static int is_space(uint16_t c)
     return c == ' ' || c == '\t' || c == '\r';
 }
 
-int cmdline_from_utf16(const uint16_t *opts, uint64_t bytes, char *out, uint32_t cap,
-                       const char *fallback)
+static int is_text(uint16_t c)
+{
+    return c >= 0x20 && c < 0x7f;
+}
+
+static int lower(uint16_t c)
+{
+    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+}
+
+int cmdline_from_utf16(const uint16_t *opts, uint64_t bytes, char *out, uint32_t cap)
 {
     if (cap == 0)
-        return 0;
-    uint32_t n = opts ? (uint32_t)(bytes / sizeof(*opts)) : 0;
-    uint32_t i = 0;
-    while (i < n && is_space(opts[i]))
-        i++;
+        return CMDLINE_NOT_TEXT;
+    out[0] = 0;
+    if (opts == 0 || bytes == 0)
+        return CMDLINE_NONE;
+    if (bytes % sizeof(*opts) != 0)
+        return CMDLINE_NOT_TEXT;
+    uint64_t n = bytes / sizeof(*opts);
+    uint64_t end = 0;
+    while (end < n && opts[end] != 0) {
+        if (!is_text(opts[end]))
+            return CMDLINE_NOT_TEXT;
+        end++;
+    }
+    uint64_t at = 0;
+    while (at < end && opts[at] == ' ')
+        at++;
+    uint64_t word = at;
+    while (word < end && opts[word] != ' ')
+        word++;
+    if (word - at >= 4 && opts[word - 4] == '.' && lower(opts[word - 3]) == 'e' &&
+        lower(opts[word - 2]) == 'f' && lower(opts[word - 1]) == 'i') {
+        at = word;
+        while (at < end && opts[at] == ' ')
+            at++;
+    }
+    while (end > at && opts[end - 1] == ' ')
+        end--;
+    if (end == at)
+        return CMDLINE_NONE;
+    if (end - at >= cap)
+        return CMDLINE_TOO_LONG;
     uint32_t k = 0;
-    for (; k + 1 < cap && i < n && opts[i] != 0; k++, i++)
-        out[k] = (opts[i] >= 0x20 && opts[i] < 0x7f) ? (char)opts[i] : ' ';
+    for (; at < end; k++, at++)
+        out[k] = (char)opts[at];
     out[k] = 0;
-    if (k > 0)
-        return 1;
-    for (k = 0; k + 1 < cap && fallback[k] != 0; k++)
-        out[k] = fallback[k];
-    out[k] = 0;
-    return 0;
+    return CMDLINE_TEXT;
 }
 
 static int starts_with(const char *text, uint32_t at, uint32_t len, const char *word)
@@ -40,8 +70,11 @@ static int starts_with(const char *text, uint32_t at, uint32_t len, const char *
 
 int cmdline_from_config(const char *text, uint32_t len, char *out, uint32_t cap)
 {
-    if (text == 0 || cap == 0)
-        return 0;
+    if (cap == 0)
+        return CMDLINE_NOT_TEXT;
+    out[0] = 0;
+    if (text == 0)
+        return CMDLINE_NONE;
 
     uint32_t line = 0;
     while (line < len) {
@@ -63,15 +96,21 @@ int cmdline_from_config(const char *text, uint32_t len, char *out, uint32_t cap)
                 uint32_t stop = end;
                 while (stop > at && is_space((uint8_t)text[stop - 1]))
                     stop--;
+                if (stop == at)
+                    return CMDLINE_NONE;
+                for (uint32_t i = at; i < stop; i++)
+                    if (!is_text((uint8_t)text[i]))
+                        return CMDLINE_NOT_TEXT;
+                if (stop - at >= cap)
+                    return CMDLINE_TOO_LONG;
                 uint32_t k = 0;
-                for (; k + 1 < cap && at < stop; k++, at++)
-                    out[k] = (text[at] >= 0x20 && text[at] < 0x7f) ? text[at] : ' ';
+                for (; at < stop; k++, at++)
+                    out[k] = text[at];
                 out[k] = 0;
-                if (k > 0)
-                    return 1;
+                return CMDLINE_TEXT;
             }
         }
         line = end + 1;
     }
-    return 0;
+    return CMDLINE_NONE;
 }

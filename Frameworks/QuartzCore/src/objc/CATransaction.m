@@ -23,11 +23,8 @@ static void check(enum ca_status status)
 + (void)commit
 {
     struct ca_thread *thread = this_thread();
-    enum ca_status status;
+    enum ca_status status = commit_layers(thread, false);
 
-    lock_layers();
-    status = ca_commit(thread, CACurrentMediaTime());
-    unlock_layers();
     if (status == CA_INVALID)
         [NSException raise:NSInternalInconsistencyException
                     format:@"+[CATransaction commit] without a begin"];
@@ -37,11 +34,7 @@ static void check(enum ca_status status)
 
 + (void)flush
 {
-    struct ca_thread *thread = this_thread();
-
-    lock_layers();
-    ca_flush(thread, CACurrentMediaTime());
-    unlock_layers();
+    commit_layers(this_thread(), true);
     end_turn();
 }
 

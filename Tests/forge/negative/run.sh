@@ -82,6 +82,16 @@ state = "experimental"
 sources = ["main.c"]
 frobnicate = true'
 
+# A stub is read only when a build links, so a file that is not there must be found before.
+case_expect_failure missing-stub E-STUB-MISSING apps/a 'name = "a"
+layer = "apps"
+kind = "dylib"
+license = "BSD-2-Clause"
+state = "experimental"
+install_name = "/usr/lib/liba.dylib"
+sources = ["main.c"]
+stub = "liba.tbd"'
+
 case_expect_failure missing-license E-SCHEMA apps/a 'name = "a"
 layer = "apps"
 kind = "executable"

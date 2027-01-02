@@ -57,6 +57,7 @@ printf '%s\n' '#!/usr/bin/env bash' \
 	'  *) if [ -d "$a" ]; then dirs+=("$a"); else inputs+=("$a"); fi ;;' \
 	'esac; done' \
 	'echo "SECRET-STACK frame 0 in reader" >&2' \
+	'if [ -f "$0.needs" ] && [ "${NEEDED:-}" != yes ]; then exit 9; fi' \
 	'if [ "$merge" = 1 ]; then for d in "${dirs[@]:1}"; do cp -n "$d"/* "${dirs[0]}"/ 2>/dev/null; done; exit 0; fi' \
 	'if [ "${#inputs[@]}" -ne 0 ]; then' \
 	'  if [ -f "$0.fixed" ]; then exit 0; fi' \
@@ -75,6 +76,8 @@ two   a,b              NOTICE  cp "$work/standin" "\$FUZZ_OUT/a"; cp "$work/stan
 five  a,b,c,d,e        NOTICE  for e in a b c d e; do cp "$work/standin" "\$FUZZ_OUT/\$e"; done
 bad   bad              NOTICE  cp "$work/standin" "\$FUZZ_OUT/bad"; : >"\$FUZZ_OUT/bad.fails"
 none  none             NOTICE  true
+broke broke            NOTICE  echo "the compiler said no"; exit 1
+env   env              NOTICE  cp "$work/standin" "\$FUZZ_OUT/env"; : >"\$FUZZ_OUT/env.needs"; echo NEEDED=yes >"\$FUZZ_OUT/env.env"
 EOF
 
 runs=0
@@ -171,7 +174,15 @@ else
 fi
 
 fuzz r10 none
-check "a command that leaves no program is an error of its own" [ "$status" -eq 2 ]
+check "a command that leaves no program did not build" [ "$status" -eq 3 ]
+check "and the last line says so, not that it needs a look" has "$log" "::error::fuzz target none did not build"
+check "it is not taken for a finding" hasnt "$log" "needs a look"
+fuzz r10b broke
+check "a command that fails did not build" [ "$status" -eq 3 ]
+check "what the command printed is shown, as it is no finding" has "$log" "the compiler said no"
+check "and the line is the same" has "$log" "::error::fuzz target broke did not build"
+fuzz r10c env
+check "an entry gets the environment its command wrote for it" [ "$status" -eq 0 ]
 fuzz r11 nothing
 check "so is a target the list lacks" [ "$status" -eq 2 ]
 fuzz r12 one FUZZ_SECONDS=soon
@@ -213,6 +224,24 @@ check "an empty list is an error" plan 1 "names no target" "# nothing"
 filters=(a)
 check "a fault in a line the filter leaves out is still an error" plan 1 "the tree has no 'No/Such'" \
 	"a x NOTICE true" "b x No/Such true"
+filters=()
+plan_except() {
+	FUZZ_EXCEPT=$1
+	export FUZZ_EXCEPT
+	shift
+	plan "$@"
+	local rc=$?
+	unset FUZZ_EXCEPT
+	return "$rc"
+}
+check "an excepted target is left out of all" plan_except "try-*" 0 'matrix={"include":[{"target":"a"}]}' \
+	"a x NOTICE true" "try-it x NOTICE true"
+filters=("t*")
+check "a pattern does not take it either" plan_except "try-*" 1 "the filter 't*' matches no target" \
+	"a x NOTICE true" "try-it x NOTICE true"
+filters=(try-it)
+check "its full name does" plan_except "try-*" 0 'matrix={"include":[{"target":"try-it"}]}' \
+	"a x NOTICE true" "try-it x NOTICE true"
 filters=()
 check "the real list is in order" env FUZZ_SECONDS=10800 bash "$root/Tools/ci/fuzz-plan.sh"
 runs=$((runs + 1))

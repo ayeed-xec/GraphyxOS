@@ -34,8 +34,15 @@ CALayer *layer_of(const struct ca_layer *core);
 
 /* Host.m */
 extern const struct ca_host quartz_host;
+/* Each thread may take it again. The program's layout and display run without it, and what the core
+   lets go of under it is released after it, so that neither waits for a thread that wants it. */
 void lock_layers(void);
 void unlock_layers(void);
+/* ca_flush or ca_commit, without the lock. An exception from layout or display passes through. */
+enum ca_status commit_layers(struct ca_thread *thread, bool flush);
+/* The layer, retained, or nil when its last owner has let it go on another thread. Under the lock,
+   which keeps the memory of such a one. */
+CALayer *retain_layer(const struct ca_layer *core);
 struct ca_thread *this_thread(void);
 /* Runs the block on the main thread in a turn of its run loop, without the lock. */
 void call_on_main(void (^block)(void));

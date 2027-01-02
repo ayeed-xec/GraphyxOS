@@ -1972,6 +1972,18 @@ static void test_book(void)
     screen_says(s, LIST(N(5), N(6)));
     ws_scene_destroy(s);
 
+    // A window that another client has since is not one that the client has in place.
+    book = book_of(LIST(N(1), N(2), N(3)));
+    s = scene_after(book);
+    comes_back(s, 10, LIST(N(1)));
+    CHECK(ws_scene_window_restore(s, 10, N(3)) == WS_OK);
+    ok1(s, 10, op_destroy(N(1)));
+    comes_back(s, 20, LIST(N(1)));
+    comes_back(s, 20, LIST(N(2)));
+    ok1(s, 10, op_order(N(3), WS_PLACE_ABOVE, 0));
+    screen_says(s, LIST(N(2), N(1), N(3)));
+    ws_scene_destroy(s);
+
     // Levels hold over the book.
     book = book_of(LIST(N(1), N(2)));
     s = scene_after(book);

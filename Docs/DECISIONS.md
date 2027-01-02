@@ -9175,6 +9175,37 @@ library is then staged, signed, put in the trust cache and found by its install 
 a library forge linked itself. The recipe's inputs are declared, so the build graph knows
 when to run it again.
 
+The kind is `upstream`: upstream's build system builds it. `Tools/forge/src/recipe.rs` has
+the contract. In short:
+
+| Key | Meaning |
+|---|---|
+| `recipe` | the script, relative to the tree |
+| `recipe_inputs` | files and directories of the tree that it reads |
+| `recipe_vendors` | entries of `VENDORS` that it reads |
+| `libraries` | dylibs it installs: the path from the volume's root is the install name |
+| `installs` | other files it installs; `$arch` is the architecture |
+
+- The script runs in a copy of its declared inputs, with a small fixed environment, so an
+  undeclared file is absent. A link that leads out of the copy is refused. This is no
+  sandbox: an absolute path or the network is still open, and review covers that.
+- Its SDK has the headers that its dependencies stage, and for each of their dylibs a text
+  stub that `llvm-readtapi` writes from the built library. The dylibs are not there. So a
+  change in the code of a dependency builds nothing again; a change of its interface does.
+  `libswiftCore` for arm64, linked against such stubs, has the same bytes as the one linked
+  against the libraries. The link needs `-syslibroot` with the SDK, or the linker does not
+  find the libraries that a stub re-exports. A name that no dependency exports fails there.
+- forge hashes the target, the copied inputs and the SDK, and gives the script this key;
+  ninja's edge has the same inputs. The script keeps its result in `build/toolchain` under a
+  key made from this one and its host tools.
+- With `FORGE_RECIPE_MODE=restore-only` the script must find its result there and may not
+  build it. With `FORGE_RECIPE_MODE=verify`, `forge recipe -t <target> <component>` has it
+  build again and compare.
+- Each run has a new directory and prints its size. `forge build` without names leaves these
+  components out and says so, as it does for the stage-1 tools (ADR-36).
+
+`Tests/forge/recipe` covers each point on both architectures or on arm64.
+
 *Alternatives considered.* Building Swift outside forge and adding the files to an image
 with `--add`: the image would not know which component a program's library comes from, and
 the link check would not see it. Teaching forge to compile the standard library itself:
@@ -9332,6 +9363,9 @@ the display of the machines that run us now.
 - **Behind an IOMMU** a device that keeps to one (`VIRTIO_F_ACCESS_PLATFORM`) is not supported yet:
   the driver gives physical addresses, which are right without one. No kernel of ours turns one on.
 - Every command has a deadline. A device that disappears answers with ones and is let go.
+- A deadline counts the time in which the driver could look. When the whole machine stood still,
+  the clock jumps, and such a step counts for 0.2 seconds at most. The device stood still
+  too, and the display must not be lost for it.
 - One command buffer belongs to the device until its answer is there, also when the driver has
   given up on it: memory is only used again after a reset.
 - The modes are the display's preferred size, then the usual sizes that fit in it or in
@@ -10799,6 +10833,58 @@ message for each message. A thread that receives: every call of the client half 
 events would reach the main thread through one more queue. Dropping what there is no room for: a key's
 release would be lost.
 
+### ADR-663 — Window server: several keyboards act as one, and so do several mice
+
+**Accepted.** Each device has the keys and buttons that it holds, and a count says for each key how many
+devices hold it. A press makes a KEY_DOWN when it is the first, and a release a KEY_UP when it is the
+last. So the shift of one keyboard holds for the letters of another, a device that is pulled lets go
+only of what it alone held, and a program never sees two presses of one key without a release between
+them. Caps lock is one state for all. All mice move one pointer, and parts of a point are kept.
+
+*Assumes.* That macOS does so is not known. Its kernel merges nothing (IOHIDFamily's published source
+passes each device's events on), and what its window server makes of them is in no public source. A probe
+with two keyboards that hold the same letter would tell.
+
+*Alternatives.* One state for each device that programs see: an event has no place for the device, so
+the releases could not be told apart.
+
+### ADR-664 — Window server: inputs go by their time, and a full queue is made good
+
+**Accepted.** Each device has its own queue in the kernel. The window server always takes the oldest
+event of all queues, so the order between two devices is the order in which things happened, and not
+that in which the queues are read. An input keeps the kernel's time, but never one before the input
+that came before it or after now. One that the server has no memory for is given again, and nothing
+passes it.
+
+The kernel drops an event that finds no room, and says nothing. A queue that was more than half full
+when it was read may have lost some. When it is empty the kernel is asked what each key does that the
+device held, and each modifier; a key that it does not tell of is let go. Mouse buttons are left alone,
+for each pointer event names all that are down.
+
+*Limits.* The press of a key that is no modifier, and was lost, is not found.
+
+*Alternatives.* Letting go of everything after a loss would end a held key or a drag whenever the server
+was late, also when nothing was lost.
+
+### ADR-665 — Window server: a tablet points at a place of the main display
+
+**Accepted.** The kernel gives the place of a tablet, a touch screen or QEMU's tablet as two numbers from
+0 to 1. The whole of that is the whole of the first display, which is the main one. The pointer is one for
+all devices: a tablet puts it at its place also when a mouse has moved it since, so a click is where the
+tablet says.
+
+The device rounds its place down to a 32767th, and the kernel does so twice more. Without a correction a
+click on a point of the display lands on the one before it. So three 32767ths are added, which is less
+than a point up to 10,000 points.
+
+*Limits.* A pen that is lifted out of reach with the tip still down sends no release. Pressure and tilt
+are not passed on.
+
+*Assumes.* Which display macOS takes when there are several is not known (R502).
+
+*Alternatives.* All displays together as one area: one tablet would then point between displays, and a
+window of QEMU shows one display.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
@@ -11570,6 +11656,70 @@ not change. The two guard patches are deleted, as their `fate:` lines say.
 the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
 the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.
 
+### ADR-820 — The x86_64 slide: 255 places of 2 MiB, chosen by the loader, applied from the kernel's own records
+
+**Proposed (2027-01-02).** Carries out ADR-817 for x86_64. Amends ADR-85 and ADR-86.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes the kexts' addresses of an x86_64 collection as chained fixups
+   (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`), and lists the kernel's
+   lowest segment, `__HIB`, among the collection's top-level segments, because xnu counts a
+   chained address from the lowest of them. The kernel proper keeps its relocation records.
+   `kmod_info.address` stays a plain address: xnu moves it by hand.
+2. The loader chooses a slide of 1 to 255 steps of 2 MiB among the places where the kernel, its
+   arena and xnu's first page tables are memory the kernel may have and end inside the first
+   1000 MiB (`NKPT` page tables of 4 KiB pages). Each such place is as likely as any other.
+   The random bits are drawn for this alone, from the sources of the random seed; without a
+   source there is no boot.
+3. The loader adds the slide to every address the kernel proper holds, from the kernel's local
+   relocation records, after checking every record: 8 bytes for a virtual address, 4 bytes for
+   a physical one in the entry code. xnu does the same for the kexts from the chains.
+4. Slide 0 is used only with policy bit 3, and a kernel that cannot be moved starts only with
+   it. The bound of 1000 MiB holds at slide 0 as well.
+5. Without developer mode the loader prints no address of a kernel it has moved.
+
+*Why these numbers.* xnu maps its text with the page tables its link address was laid out for,
+so a slide is a whole number of 2 MiB pages; and xnu fills its first page tables for everything
+below its first free page, with 500 tables, so nothing the loader hands over may end above
+1000 MiB. 255 steps keep a kernel of today's size (about 22 MiB with its kexts) and a RAM disk
+of several hundred MiB inside that bound at every step.
+
+*Cost.* 3.5 to 3.9 ms a boot under QEMU TCG for the 66118 records of today's kernel
+(`Docs/design/BOOT-TRUST.md` section 10). arm64 is ADR-821.
+
+*Alternative considered:* chains for the kernel proper too, applied by the loader. xnu's x86_64
+code expects the booter to have moved the kernel from its records and hides them afterwards;
+following that keeps the kernel unpatched.
+
+### ADR-821 — The arm64 slide: the loader chooses `virtBase`, xnu moves the collection from its chains
+
+**Proposed (2027-01-02).** Carries out ADR-817 for arm64. Amends ADR-85.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes every address of an arm64 collection, the kernel's and the
+   kexts', as chained fixups (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_64_KERNEL_CACHE`),
+   counted from the collection's header. `kmod_info.address` stays a plain address, as on
+   x86_64. The checker walks the chains as xnu does before it checks the collection.
+2. The loader loads the collection at the physical address it always had and sets `virtBase`
+   to the linked address plus 1 to 255 steps of 32 MiB, each as likely as any other, from a
+   random draw of its own. xnu finds the slide from its own header and moves every address
+   (`arm_slide_rebase_and_sign_image`).
+3. The linked address is used only with policy bit 3, and a collection without chains starts
+   only with it.
+
+*Why these numbers.* xnu's first mapping is made of 32 MiB blocks (16 KiB pages), and a
+virtual address must keep its offset inside a block. 255 steps are just under 8 GiB: the
+kernel stays inside the first 64 GiB of the kernel's address space, which one first-level
+entry of the bootstrap tables covers.
+
+*Why xnu moves it and not the loader.* That is what xnu's arm64 code does, and it leaves the
+kernel unpatched; on x86_64 xnu's code expects the opposite for the kernel proper (ADR-820).
+
+*Cost.* One random draw in the loader. Not measured: xnu's walk of the chains against
+reading plain addresses.
+
 ### ADR-860 — tmpfs: the limit of a volume is a limit of kernel memory
 
 **Accepted (2027-01-01).** The byte limit of a tmpfs volume (`-s`, by default half of the memory of
@@ -11930,6 +12080,9 @@ AppKit's screen coordinates count from the bottom left of the primary screen wit
 fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
 frame to whole points of the server; nothing else in AppKit knows the server's direction.
 
+Each edge is rounded to the nearest point, a half upwards and to the right, and not the origin and
+the size, so that two windows that share an edge still share it.
+
 *Open.* How macOS rounds a fractional window frame is not measured.
 
 ### ADR-995 — Views are layer-backed by default, and a window owns its surfaces
@@ -12173,13 +12326,22 @@ beside Quartz 2D. Here Quartz 2D is CoreGraphics proper and needs CoreFoundation
 only. The window functions are a thin part of CoreGraphics (`src/window`) that calls SkyLight's
 client half; SkyLight never calls CoreGraphics. Image files are ImageIO's (ADR-904).
 
-*Why.* The window server must not load a rasteriser, a PDF reader and a font parser in order to
-move a window, and a program that only draws into memory must not need a window server. One
+*Why.* The window server must not load a PDF reader, a font parser and colour conversion in order
+to move a window, and a program that only draws into memory must not need a window server. One
 direction of linking keeps both true.
 
 *Open.* `coregraphics/library:owner` and `link` (R300) say which library holds the window
 functions on macOS and how the two link. If CoreGraphics passes SkyLight's functions on, so do we,
 under the same names.
+
+*Amended (2027-01-01).* The reason named the rasteriser too. QuartzCore's render core will draw
+shapes inside WindowServer, so the rasteriser is a static library that the server links without
+the framework (ADR-906). The rest stands.
+
+*Measured since.* On macOS 26.5 CoreGraphics links SkyLight upward, with compatibility version
+64.0.0, and passes no library on
+(`Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`). The direction is the one chosen
+here. Which of the two holds the code of the window functions is still open.
 
 ### ADR-892 — Apple's names outside, plain names inside, Core Foundation objects
 
@@ -12198,8 +12360,9 @@ every program.
 **Accepted (2027-01-01).** Everything under `Frameworks/CoreGraphics/src` except `api/` and
 `window/` is C11 with `<math.h>` and no other header, as SkyLight's logic is (ADR-400). It is
 built, run under sanitizers, fuzzed and benchmarked on any host. `api/` alone uses CoreFoundation.
-A stand-in for the Core Foundation runtime, kept with the tests, lets the public interface run on
-the host as well; what it cannot run is tested on GRAPHYX.
+A stand-in for the Core Foundation runtime lets the public interface run on the host as well; what
+it cannot run is tested on GRAPHYX. It is one for all frameworks, in `Tests/host/corefoundation`,
+uses the tree's own Core Foundation headers, and has a suite of its own.
 
 *Alternatives.* (a) Building the adopted CoreFoundation for the Linux host: it needs ICU,
 libdispatch and a blocks runtime there, and a second build of it to keep alive. Right if several
@@ -12209,27 +12372,37 @@ each run, no sanitizers, no fuzzing, and CI time that the project does not have.
 *Risk.* The stand-in differs from the real runtime. The boot program repeats the object tests
 against the real one.
 
-### ADR-894 — The rasteriser adds exact areas, in integers, a band at a time
+### ADR-894 — The rasteriser adds exact areas in integers, and resolves the cells where edges cross
 
-**Accepted (2027-01-01).** Coverage is the signed area that a path's edges leave in each pixel,
-accumulated in fixed point and summed along the row (the method of FreeType's smooth rasteriser
-and of Blend2D), in bands of 16 rows, with a bit for each group of cells that was touched.
+**Accepted (2027-01-01); changed the same day, when the probes had run.** Coverage is the signed
+area that a path's edges leave in each pixel, accumulated in fixed point and summed along the row
+(the method of FreeType's smooth rasteriser and of Blend2D). That is exact while the edges in a
+pixel do not cross. A pixel in which edges of different parts of the path meet is resolved from
+those edges alone.
 
 Options. (a) Sample points, 4 by 4 or 8 by 8 for each pixel. Rejected: 17 or 65 levels of
-coverage, where a rectangle at a fractional position has an exact answer. (b) Sub-scanlines with
-exact horizontal coverage. Rejected: exact one way only, and more work for each row. (c) Exact
-area. Chosen: exact for every shape whose edges do not overlap within a pixel, fastest of the
-three, and the running sum is one SIMD instruction for each four cells. (d) A polygon clipper that
-forms the true union first. Rejected as the general path: many times the cost for a difference
-in single pixels at self-intersections.
+coverage, where macOS has 256. (b) Sub-scanlines with exact horizontal coverage. Rejected: exact
+one way only, and more work for each row. (c) Exact area by the running sum alone, which was the
+first decision. Rejected by measurement: macOS gives the area of the union
+(`coregraphics/fill:overlap`, `rule`), and the sum adds the overlaps. (d) A polygon clipper that
+forms the union first. Rejected: many times the cost for every shape. (e) The sum, and a
+geometric answer only in the pixels that need it. Chosen.
 
-*Assumes.* That macOS does not resolve two edges in one pixel exactly. `coregraphics/fill:overlap`
-(R306) measures it. If it does, cells touched by more than two edges take their coverage from
-the winding at 16 by 16 points; the bands, spans and everything after them stay.
-
-*Integers.* Coordinates have 8 fractional bits, as one constant, which `fill:sweep-fine` may
-change. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
+*Integers.* Coordinates have 14 fractional bits: `fill:diagonal` has steps that 8 bits do not
+give. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
 machines unless every compiler option is held.
+
+*Cost.* Strokes and stars, which overlap themselves, take two to four times what the sum alone
+takes. A pixel has a limit of 32 edges, and a row
+one of 2048 edges of the shape, beyond which pixels where edges of different chains meet are sampled
+at 16 by 32 points. Edges right of the clip count for the row, so the clip still changes no byte. The
+limits keep a drawing that an application makes by accident cheap: 10,000 lines through 1000 rows take
+0.95 s, where they took 9.1 s without the row limit and 0.13 s with the old, wrong overlaps. In the
+scenes of the benchmark they change 352 pixels of the dashed curves, by at most 4 of 255, and nothing
+else.
+
+*Known differences.* Single steps of 255 in a few pixels of the probes; the host suite
+`coregraphics_measured` lists every one.
 
 ### ADR-895 — Blending is premultiplied, in the context's encoding, and SIMD equals scalar
 
@@ -12243,12 +12416,18 @@ bytes for every input, and a test proves it. A faster form that rounds different
 *Why.* Two results for one drawing, by machine or by how a span was cut into SIMD and leftover
 pixels, would make every pixel test depend on the width of a rectangle.
 
-*Open.* The rounding of the 8-bit products and the blending space are ours until R308 runs.
+*Measured.* Values are blended as the space encodes them (`coregraphics/blend:space`). The rounding
+of 8-bit sums is macOS's: one division for each byte, rounded by format and by whether the colour
+is opaque (`over-gray`, `over-rgba`, `copy-clear`).
 
 ### ADR-896 — A clip is rows of runs
 
 **Accepted (2027-01-01).** A clip is a box, and beyond that a list of rows of `(length, coverage)`
 runs, with equal rows stored once. It is immutable and counted, so a saved state shares it.
+
+*Amended (2027-01-02).* A clip also keeps, in doubles, the rectangle that all rectangles clipped to
+have left, apart from the product of the other shapes: macOS cuts rectangles as rectangles and
+multiplies only shapes (`coregraphics/clip:product`, measured on macOS 27 and not yet on 26).
 
 *Alternatives.* A byte for each pixel of the box: 16 MB for a rounded clip of a 4K window, read
 in full by every fill. A list of rectangles: no anti-aliased edge. The path itself, clipped
@@ -12256,13 +12435,19 @@ geometrically against each shape drawn: exact, and far too slow for a clip that 
 
 ### ADR-897 — A stroke is an outline, one side after the other
 
-**Accepted (2027-01-01).** The stroker flattens in user space and emits for each subpath one
-closed outline, left side forwards and right side backwards, with joins and caps between, into a
-sink that either rasterises it or records it as a path.
+**Accepted (2027-01-01).** The stroker emits for each subpath one closed outline, left side
+forwards and right side backwards, with joins and caps between, into a sink that either rasterises
+it or records it as a path. The sides of a curve are cubics, as in macOS's own stroked copies
+(`coregraphics/path:stroke`).
 
 *Why.* A quadrilateral for each segment with a patch for each join overlaps itself along every
 curve, and with summed coverage (ADR-894) each overlap shows as a darker pixel. One outline
 overlaps itself only on the inner side of sharp corners.
+
+*Strokes at most one pixel wide* do not take this way: macOS paints each line by itself
+(`coregraphics/stroke:line`), and so does `src/raster/thin.c`. It is also six times as fast for
+the lines that most interfaces consist of. The rule is measured by `coregraphics/hairline` (R313);
+claim 65 of the spec has it, with what is left.
 
 ### ADR-898 — Colour is converted by our own engine, from published numbers
 
@@ -12348,8 +12533,7 @@ own lets CoreText use it without CoreGraphics's objects.
 
 ### ADR-904 — ImageIO is a framework of its own, built with CoreGraphics's work
 
-**Proposed (2027-01-01); accepted when the coordinating session confirms who builds it.**
-`Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
+**Accepted (2027-01-01).** `Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
 phase 6 of the CoreGraphics work. CoreGraphics's `CGImageCreateWithPNGDataProvider` and
 `CGImageCreateWithJPEGDataProvider` reach it by an upward link (as ADR-327). Whether a codec is
 written here or adopted under a permissive licence is decided, with a VENDORS entry, in that
@@ -12361,6 +12545,75 @@ phase.
 kind that records drawing calls with their state, and can be replayed into any other context.
 QuartzCore uses it to keep a layer's contents without pixels. The interface is a private header
 of CoreGraphics, agreed before phase 9.
+
+### ADR-906 — QuartzCore draws shapes with CoreGraphics's rasteriser, through a private header
+
+**Accepted (2027-01-01).** `CoreGraphics/private/CGRasterPrivate.h` gives four functions: make and
+destroy a rasteriser, and fill or stroke a `CGPath` with it. The caller gets the coverage of each
+row as spans and colours them itself. The functions are exported and listed in
+`Docs/spec/CoreGraphics-exports.md`; the header is installed in `PrivateHeaders`.
+
+Underneath is the engine, which takes plain path elements and six numbers and knows no
+CoreFoundation. `CoreGraphics-raster` builds it as a static library (`src/path`, `src/raster`) for
+WindowServer.
+
+- A shape is reported whole or not at all: memory that is missing and more than 2^24 lines are
+  errors that come before the first span.
+- A caller that must not wait for a long shape asks for a few rows at a time through the clip box.
+  The parts are exactly the whole. The path is flattened again for each. Measured over 1024 rows
+  (Xeon at 2.30 GHz, clang -O2), whole and in parts of 64 rows: a circle of radius 400 0.06 and
+  0.09 ms, 10000 lines 1.6 and 2.9 ms, 1000 curves 2.0 and 8.2 ms. Parts of 16 rows cost up to 14
+  times the whole. That is too much for the server; see "Later" below.
+- The factors of a pixel are taken in one order, each product rounded: the paint's alpha is in its
+  colour; a pixel takes coverage times clip; a layer's opacity is a last factor of its own.
+
+*Why.* A shape layer must have the same edges as the same path in a bitmap context, and one
+rasteriser is proved, fuzzed and made fast once. Spans, and not a mask, because most of a shape is
+solid and QuartzCore can then fill rows without reading coverage.
+
+*Alternatives.* (a) Drawing into an alpha-only bitmap context: public functions only, but a mask of
+the whole box for each shape. (b) A second copy of the engine in QuartzCore: two that can differ.
+
+*Later.* Before WindowServer draws shapes itself (QuartzCore's phase 6), the engine gets a second
+way in: flatten once into an object that the caller owns and may keep while path and matrix stay
+the same, then sweep any range of rows, in any order, with exactly the spans of the whole. The
+caller gives a limit on lines for each call; over it nothing is drawn. Flattening is bounded work,
+by that limit or by stopping and going on.
+
+*Limit.* These names are ours. No program from macOS looks them up, and they may change with both
+users in one commit.
+
+### ADR-907 — Gradients are dithered with thresholds of our own
+
+**Accepted (2027-01-02).** macOS adds one of 16 by 16 thresholds to each pixel of a gradient before it
+drops the fraction (`coregraphics/gradient:steps`). Ours does the same with a matrix that we made by the
+published void-and-cluster method. A byte can then be one step from macOS's, and the colour, its mean and the
+absence of bands are the same.
+
+*Alternatives.* Rounding to the nearest: bands in long gradients, and bytes one step off as well.
+The thresholds of macOS: they can be estimated from the probe's bytes, but only half of the rows are
+fixed closely, and the table is data of Apple's, which ADR-890's rules keep out unless the owner decides otherwise.
+
+### ADR-908 — A pattern is made into pixels before its shape is painted
+
+**Accepted (2027-01-02).** When a shape is painted with a pattern, the cell is drawn into a bitmap of its
+own first, and the shape's spans then take their pixels from there as they do from a gradient. Cells
+along the rows and columns are drawn once and copied at whole-pixel distances; turned cells are drawn
+one by one.
+
+*Context.* The cell is drawn by the program's code. It may draw into the context that is being
+painted, change its state, paint with the same pattern again, or give the context back.
+
+*Consequences.* The shape, the clip, the alpha and the blend mode are those of the call, whatever that
+code does, because they are set aside before it runs. A pattern painted with itself ends at once, and the
+number of cells is limited by the pixels of the shape. Cells that lie on each other are put together first and
+then painted as one picture. What macOS does between whole pixels is asked by R320; the answer
+changes `src/paint/tiling.c` and not this decision.
+
+*Alternatives.* Calling the code for every cell, clipped to the shape: thousands of calls, and seams
+where two cells touch. Keeping the cell between calls: faster for many small shapes, but it needs a rule for when
+the program's picture has changed; R320 `called` shows whether macOS does it.
+
 ### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
 
 **Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.
@@ -12652,6 +12905,64 @@ compared again. The licence allows changed versions under the same licence; whet
 release reserves a font name is read from its licence file when it is vendored, and our name avoids
 the base font's either way.
 
+### ADR-1090 — What a program built elsewhere needs is read from the program
+
+**Accepted.** Until now every program that ran here was built here, so what the system
+owed a program was what our own headers and link steps said. A program built by Apple's
+toolchain says it itself, in its load commands: the install name and versions of every
+library, each symbol and the library it binds to, the fixup format, the build version,
+the signature and the entitlements. `forge census` reads that from a thin or universal
+Mach-O file (x86_64, arm64, arm64e) and compares it with a built root: is a file there
+under that exact install name, and does its export trie, through re-exports as dyld
+follows them, hold the symbol. It prints a table per image and the missing libraries and
+symbols of the whole set, ranked by how many images need them. Libraries a package
+brings along are found through `@rpath`, `@loader_path` and `--map`, and examined too.
+
+A program is followed in dyld's own load order: each image once, `@rpath` through the
+`LC_RPATH`s of the whole chain that led to it, `@executable_path` from the executable. A
+library read without its program is marked as not checked where only the program could
+answer. All images of a process take slices from one list. Ours is that of a dyld built
+for plain arm64: an arm64 program takes `arm64` and an arm64e one `arm64e`, never the
+other. Apple's arm64e dyld also gives an arm64 program `arm64e` libraries.
+
+The reader runs nothing and maps nothing. Every offset is checked, and a file that is cut
+or lies about its size is refused with the reason. A system call is reported only when
+the code loads a constant right before the trap instruction; any other trap is counted
+and not named. Without a built root the manifests answer for install names and versions,
+and symbols are then marked as not checked, never as present.
+
+The subjects are open-source programs fetched by digest and never committed. Apple's own
+binaries are not read with this tool.
+
+*Alternatives considered.* `llvm-objdump` and `llvm-nm` print the same facts in several
+formats that a script would have to join, and cannot follow a re-export into another
+file. Reading Apple's `.tbd` files would bring SDK files into the tree.
+
+### ADR-1091 — Programs that others built are tested from a directory the caller names
+
+**Accepted.** `Tests/boot/smoke-programs.sh` runs programs that Homebrew built, each with a
+known input, and compares all they write and their exit status with what follows from the
+input and the program's source, never with what they once wrote here.
+
+The programs are not in the tree and no CI job fetches them. Who runs the test downloads the
+bottles. `Tests/programs/install.py` takes a file only if its SHA-256 is one that
+`Tests/programs/packages.toml` pins, and a pinned one that is not there is an error. It is run
+by hand, since no build step runs Python, and writes the directory that `REAL_PROGRAMS` names
+for the gates and the test. Without it the test is a SKIP, exit 77, never a pass.
+
+`install.py` does to a program what an installation by Homebrew does: it puts the prefix in the
+place of the placeholders in the load commands and brings the ad hoc signature up to date.
+The signature keeps its 4 KiB pages, which xnu takes on arm64 beside its own 16 KiB ones, so
+`forge codesign --cdhash` takes them as well; `--verify` holds our own files to 16 KiB.
+The programs run on no host, only in the guest. They are on a volume of their own and their
+hashes are in the trust cache that a gates run with `REAL_PROGRAMS` makes, in no other. So the
+test shows that the programs load, bind and compute, and not that the system admits a program
+by its own signature; that comes with the rule for programs that others signed.
+
+*Alternatives considered.* The bottles in the tree: other people's binaries under many licences.
+Their download in CI: a test that fails with another's server. Programs rebuilt here: what this
+test is about, the output of Apple's toolchain, would be missing.
+
 ### ADR-1110 — CoreServices is an umbrella without code over one library for each part
 
 **Accepted (2027-01-01).** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.
@@ -12935,11 +13246,49 @@ framework of that name under `PrivateFrameworks/`, which AppKit links and re-exp
 that archives or looks up a class by name, or checks a class's image, so finds what it finds on
 macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
 
-*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
-re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+Who hands the classes on, from the macOS 26.5 SDK's stubs (`sdk/tbd` in
+`Tests/probes/results/20270102T053538Z-Mac16,12-25G83-disk.txt`): AppKit re-exports `UIFoundation` and
+`CollectionViewCore` whole, beside Foundation and ApplicationServices. It does not list
+`NSLayoutConstraint`, `NSLayoutAnchor` or `NSLayoutDimension`: Foundation does, among its own exports,
+and `CoreAutoLayout` is not one of the libraries Foundation re-exports. So programs bind these three
+from Foundation. `NSLayoutGuide` is AppKit's own.
+
+Ours do the same, as agreed with Foundation on 2027-01-02: `CoreAutoLayout` defines the three and links
+Foundation upward, as CoreFoundation does (ADR-327); Foundation re-exports these names alone, from a
+list AppKit keeps. It is the mechanism Foundation needs for CFNetwork's names (ADR-313, ADR-530), built
+once, by whoever needs it first. `ld64.lld` 18 takes `-reexported_symbols_list` with a warning only and
+leaves the symbols out, so the new field of the manifest selects Apple's `ld64`, and a test reads
+Foundation's export trie. Foundation gets the link and the names in its stub only when `CoreAutoLayout`
+exists (A7): an unused library costs every program start-up time, and a stub must not promise what the
+image lacks.
+
+*Open.* Whether a program that links only Foundation has `CoreAutoLayout` loaded before `main` decides
+between a normal link and a delayed one (probe `appkit/layoutlink`, R379). The link with `ld64` has not
+been tried.
 
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
+
+### ADR-1006 — A program's exception does not stop AppKit's own callbacks
+
+**Accepted (changed on 2027-01-02, after the measurement).** macOS 26.6.2 does three things
+(`Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`, `appkit/exceptions`). An exception from an
+event, a timer, a delayed perform or an observer reaches `-run`, which calls `reportException:` and
+goes on; the timer or observer that raised is not called again. One from a view's `layout` or from a
+block on the main queue ends the program. `sendAction:to:from:` lets it through. We do the same.
+
+CoreFoundation keeps an observer marked as firing when its callback does not return. For a program's
+observer that is what macOS shows; for AppKit's own it would stop every later commit. So each run
+loop callback of AppKit that can reach program code has one guard, a function in one file: an
+exception from event handling is reported and the callback returns; one from layout or display ends the
+program.
+
+*Open.* The layout case ended by a trap and without a report line. That the exception is the cause is
+likely and not proved: the probe now has the same case without the exception beside it.
+
+*Alternatives.* Replacing the observer after an exception, as QuartzCore does for its own: right
+for a library that must let the exception go on to its caller; AppKit is the caller that macOS
+documents as the one that reports it.
 
 ### ADR-1170 — Name lookup is built in six steps from one design
 
@@ -13547,8 +13896,9 @@ reach the stop band, or have no vector code for both processors.
 multiply-add, so that SSE2, AVX2 and NEON agree to the last bit and one set of expected values serves
 every machine.
 
-*Cost.* Fused operations would be faster on both processors. The benchmark of phase 1 says by how much;
-over a quarter reopens this decision.
+*Cost.* Fused operations would be faster on both processors. The limit for reopening this decision was
+a quarter; measured with AVX2 they save 11 to 18 %, so it stays. NEON is not measured: the machine at
+hand emulates it.
 
 ### ADR-1242 — Our own readers for sound files, FLAC included
 
@@ -14234,3 +14584,60 @@ caches share ten gigabytes with the toolchain's. Two runs started at the same ti
 each. `apfs.yml` is not moved yet and still prints and uploads what its fuzzer finds.
 
 *Checked by.* `Tests/gates/fuzz-run-test.sh`, with stand-ins for the fuzz programs.
+
+### ADR-882 — The host jobs of a branch are chosen by its difference from main
+
+*Found.* On the head of the third combined branch the host suites did not run: the push that made
+the head changed probes only, `Tools/ci/changed-jobs.sh` compared it with the head before, and the
+run of the push before it, which owed the suites, had been cancelled. The run was green with the
+plan and the probes job alone.
+
+*Decided.* For the push of a branch other than main the changed files are the branch's whole
+difference from main, as GitHub's comparison names them: each run owes what the branch owes,
+whatever became of the runs before it. No answer, or 300 files and more, runs both. A push to main
+is compared with the commit before it, a pull request with its base, as before.
+
+*Not changed.* The workflow's own path filter still looks at one push alone: a push that touches
+none of the listed paths starts no run at all.
+
+*Checked by.* `Tests/gates/changed-jobs-test.sh`.
+
+### ADR-883 — The host workflow has no path filter; its plan job decides alone
+
+*Why.* ADR-882 repaired the choice inside a run, but a run has to start first: the path filter of
+`corecrypto.yml` looked at one push alone, so a push that touched none of its paths started
+nothing, also when the run that owed the suites had been cancelled.
+
+*Decided.* Neither trigger of `corecrypto.yml` has a path filter. Every push to main or a `wp/`
+branch starts the plan job, and `Tools/ci/changed-jobs.sh` decides by
+`Tools/ci/host-suite-paths.txt`, which holds the 74 former filter paths as patterns: the host
+suites run when a file that differs meets one, the probes job when a probe differs, and a run that
+owes neither is the plan job alone. The plan's last line says what the run does and what it leaves
+out. A suite that is added names its sources in that list, not in the workflow.
+
+*Found on the way.* `Tests/gates/changed-jobs-test.sh` now holds every suite that
+`Tools/ci/run-host-suites.sh` runs against the list. `Tests/host/shutdown_cmds` was in no path of
+the filter; it and its sources are in the list now.
+
+*Cost.* A push that owes nothing starts one short job where it started none.
+
+### ADR-884 — Fuzz: what did not build, the APFS night, a target to try the workflow
+
+*Did not build.* A target whose command fails, or leaves a program out, ends with "fuzz target T
+did not build" and exit status 3, and shows what the command printed; a finding ends with "needs a
+look" and status 1. One is not taken for the other.
+
+*APFS.* `apfs.yml` printed what its fuzzer found and uploaded the inputs. Its fuzz job now runs
+the target `apfs` of the list through `Tools/ci/fuzz-run.sh`: four jobs of three hours with two
+processes for each of the two programs, about 48 process-hours a night, as the eight jobs with two
+processes gave before. Each of the four keeps its own corpus and hours. A program may need a
+setting at run time (the patching one needs its image): the build command writes `<entry>.env`.
+The nightly run of `fuzz.yml` leaves `apfs` out, so it is not fuzzed twice a night.
+
+*A target to try the workflow.* `selftest-finding` is `Tests/gates/fuzz-selftest.c`, an example
+that fails on purpose and no reader. It runs only when it is named in full
+(`FUZZ_EXCEPT` in `Tools/ci/fuzz-plan.sh`), to show on the runner that a finding reaches neither
+the log nor an artifact and comes back in a replay.
+
+*Shard weights.* `Tools/ci/test-weights.txt` is measured anew in run 53285232320, for all 274
+tests; two shards had taken 35 and 31 minutes against 18 to 22 for the others.

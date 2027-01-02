@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Re-exports seed, as libSystem does its members: fruit links this one and calls seed().
+name      = "grove"
+layer     = "foundation"
+license   = "BSD-2-Clause"
+state     = "working"
+kind      = "dylib"
+sources   = ["grove.c"]
+reexports = ["seed"]
+install_name = "/usr/lib/libgrove.dylib"
+targets   = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["seed"]

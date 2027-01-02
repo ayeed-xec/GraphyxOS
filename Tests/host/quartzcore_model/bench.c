@@ -50,8 +50,26 @@ static void no_stop(void *context, const void *object, bool finished)
     (void)finished;
 }
 
-static const struct ca_host host = {NULL,    host_resize, nothing, nothing, no_arm, nothing,
-                                    nothing, no_send,     nothing, no_stop, nothing};
+static bool keep(void *context, const void *owner)
+{
+    (void)context;
+    (void)owner;
+    return true;
+}
+
+static const struct ca_host host = {
+    .resize = host_resize,
+    .retain = nothing,
+    .release = nothing,
+    .keep = keep,
+    .arm = no_arm,
+    .layout = nothing,
+    .display = nothing,
+    .send = no_send,
+    .started = nothing,
+    .stopped = no_stop,
+    .complete = nothing,
+};
 
 static struct ca_layer root;
 static struct ca_layer layers[LAYERS];

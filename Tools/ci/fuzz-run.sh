@@ -12,6 +12,7 @@
 #   <entry>         a libFuzzer program
 #   <entry>.seeds/  optional: inputs to start from
 #   <entry>.flags   optional: one line of further libFuzzer flags
+#   <entry>.env     optional: lines NAME=VALUE for the program's environment
 # The command only builds. This script runs the programs, so that what a
 # fuzzer prints is handled in one place.
 #
@@ -19,7 +20,9 @@
 # print goes to files and never to the log, an input that fails is written to
 # FUZZ_FOUND, which the workflow keeps in a cache and uploads nowhere, and the
 # log says only that the target needs a look. The kept corpus holds no such
-# input: libFuzzer writes those to the other folder.
+# input: libFuzzer writes those to the other folder. A target whose command
+# fails, or leaves a program out, "did not build": that is said in other words
+# and with another exit status (3), so that it is not taken for a finding.
 #
 # Hours are processor time, user and system, of the fuzzing processes. They
 # add up over runs in hours.tsv beside the kept corpus, and only rows with the
@@ -103,16 +106,30 @@ found=$found_base/$target/$run
 
 echo "fuzz-run: target $target, entries ${entry_list[*]}, hash $hash"
 echo "fuzz-run: building with: $command"
-(cd "$root" && FUZZ_OUT="$out/bin" bash -c "$command")
+# not_built WHY: the last line of a run whose target could not be fuzzed.
+not_built() {
+	echo "fuzz-run: $1" >&2
+	echo "::error::fuzz target $target did not build"
+	exit 3
+}
+(cd "$root" && FUZZ_OUT="$out/bin" bash -c "$command") || not_built "the command of $target failed"
 for entry in "${entry_list[@]}"; do
-	[ -x "$out/bin/$entry" ] || die "the command left no program $entry in FUZZ_OUT"
+	[ -x "$out/bin/$entry" ] || not_built "the command left no program $entry in FUZZ_OUT"
 done
 
-# entry_flags ENTRY: sets flags to the further libFuzzer flags of the entry.
+# entry_flags ENTRY: sets flags to the further libFuzzer flags of the entry,
+# and settings to the program's environment as words for env.
 entry_flags() {
+	local text
 	flags=()
+	settings=()
 	if [ -f "$out/bin/$1.flags" ]; then
 		read -r -a flags <"$out/bin/$1.flags" || true
+	fi
+	if [ -f "$out/bin/$1.env" ]; then
+		while IFS= read -r text || [ -n "$text" ]; do
+			case $text in [A-Za-z_]*=*) settings+=("$text") ;; esac
+		done <"$out/bin/$1.env"
 	fi
 }
 
@@ -125,7 +142,8 @@ if [ "${FUZZ_REPLAY:-0}" = 1 ]; then
 			[ -f "$input" ] || continue
 			case ${input##*/} in crash-* | leak-* | timeout-* | oom-*) ;; *) continue ;; esac
 			kept_inputs=$((kept_inputs + 1))
-			"$out/bin/$entry" "${flags[@]}" "$input" >"$out/private/replay.$kept_inputs.log" 2>&1 ||
+			env "${settings[@]}" "$out/bin/$entry" "${flags[@]}" "$input" \
+				>"$out/private/replay.$kept_inputs.log" 2>&1 ||
 				failing=$((failing + 1))
 		done
 	done
@@ -147,7 +165,7 @@ one() {
 	cd "$out/cwd/$entry.$number"
 	TIMEFORMAT='%R %U %S'
 	{
-		time "$out/bin/$entry" -max_total_time="$seconds" -print_final_stats=1 \
+		time env "${settings[@]}" "$out/bin/$entry" -max_total_time="$seconds" -print_final_stats=1 \
 			-artifact_prefix="$found/$entry/" "${flags[@]}" \
 			"$work/corpus/$entry" "$kept/$entry" "${seeds[@]}" \
 			>"$out/private/$entry.$number.log" 2>&1 || echo "$?" >"$out/state/$entry.$number.status"
@@ -264,7 +282,7 @@ echo "$note"
 for entry in "${entry_list[@]}"; do
 	mkdir -p "$save/$entry"
 	entry_flags "$entry"
-	if ! timeout "${FUZZ_MERGE_SECONDS:-900}" "$out/bin/$entry" -merge=1 "${flags[@]}" \
+	if ! timeout "${FUZZ_MERGE_SECONDS:-900}" env "${settings[@]}" "$out/bin/$entry" -merge=1 "${flags[@]}" \
 		"$save/$entry" "$work/corpus/$entry" "$kept/$entry" >"$out/private/$entry.merge.log" 2>&1; then
 		cp -n "$work/corpus/$entry"/* "$kept/$entry"/* "$save/$entry"/ 2>/dev/null || true
 		echo "fuzz-run: the corpus of $entry was not merged and is kept whole"
