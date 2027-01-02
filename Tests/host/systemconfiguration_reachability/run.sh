@@ -3,7 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The reachability decision (Manifests/SystemConfiguration/src/reachability_core.c) for every
-# combination of its inputs, with clang and gcc under -Werror, ASan and UBSan: see check.c.
+# combination of its inputs (check.c), and the reader of the kernel's route answer on whole,
+# shortened and changed messages (route.c), with clang and gcc under -Werror, ASan and UBSan.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -22,6 +23,9 @@ for compiler in clang gcc-14; do
 		continue
 	fi
 	"$compiler" "${flags[@]}" -o "$dir/check-$compiler" "$source/reachability_core.c" "$here/check.c"
+	"$compiler" "${flags[@]}" -o "$dir/route-$compiler" "$source/reachability_core.c" \
+		"$source/reachability_route.c" "$here/route.c"
+	"$dir/route-$compiler"
 	last=$("$dir/check-$compiler")
 done
 [ -n "$last" ] || { echo "systemconfiguration_reachability: SKIP: no compiler"; exit 77; }

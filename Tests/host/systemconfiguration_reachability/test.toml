@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The reachability decision for every combination of its inputs, against the
-# sentences of the public header, under ASan and UBSan.
+# sentences of the public header, and the reader of route answers,
+# under ASan and UBSan.
 name = "systemconfiguration_reachability"
 kind = "script"
 run = "bash run.sh"
