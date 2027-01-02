@@ -82,7 +82,9 @@ client is Apple's (ADR-1142).
     built); 6 carry none (`bootpdutil.tproj/main.c`, `bootplib/symbol_scope.h`,
     `ipconfiglib/symlink_libipconfig.sh` and three under `rtadvd`), and fall under the root `APPLE_LICENSE`, which is APSL 2.0. No file names the
     GNU licences. Every source of `IPConfiguration.bproj` and all of `bootplib` except
-    `symbol_scope.h` carry the APSL 2.0 header. (S3)
+    `symbol_scope.h` carry the APSL 2.0 header. Two files of `bootplib` carry a notice of the
+    University of California below it: `arp.c` the BSD licence with four clauses, `in_cksum.c`
+    the copyright line alone. (S3)
 11. The client half of `libsystem_configuration` has all four sources in S1:
     `libSystemConfiguration/libSystemConfiguration_client.c`, `dnsinfo/dnsinfo_copy.c`,
     `nwi/network_information.c` and `config-agent-info/config_agent_info.c`. ADR-145 recorded
@@ -105,7 +107,10 @@ A header below is named by a source we would build, and no tree in this reposito
 | `IO80211`, `MobileGestalt.h`, `SymptomReporter`, `CoreFoundation/CFUserNotificationPriv.h` | `wireless.c`, `dhcp.c`, `report_symptoms.c`, `ipconfigd.c` of S3 | closed | ADR-1162 |
 | IOKit.framework (`IOKitLib`) | `SCNetworkInterface.c`, `ifnamer.c`, `LinkConfiguration.c`, S3 | `Frameworks/IOKitUser`, pinned, not built (`Manifests/IOKitUser`: no sources) | built first (ADR-1159) |
 | Security.framework: `SecTask*`, `Authorization*` | `session.c`, `SCHelper_server.c`, `SCPOpen.c` | `Frameworks/Security`, pinned, not built; work of `wp/security-*` | ADR-1155, ADR-1156 |
-| `libbsm` (`audit_token_to_euid`, `audit_token_to_pid`) | `session.c`, the helper | a header is in `Manifests/libsystem_darwin/include/bsm`; whether the functions are built is **Not verified** | checked in step 2 |
+| `libbsm` (`audit_token_to_euid`, `audit_token_to_pid`) | `session.c`; `SCHelper_server.c` includes the header | not in the tree: `Manifests/libsystem_darwin/include/bsm/libbsm.h` declares nothing, and no source here defines the functions | written here in step 2 (ADR-1147) |
+| `notifyd`, the server behind `notify_post` and `notify_register_*` | `eventmon.c`, `ifnamer.c`, `ip_plugin.c`, `set-hostname.c`, `dnsinfo_server.c`, `network_information*.c`, `scprefs_observer.c`; `timer.c` of S3 | `Services/Libnotify`, pinned; the client library `libsystem_notify` is built, the daemon is not (`Manifests/Libnotify`: no sources) | launchd's step L6; step 3 waits for it (ADR-1157) |
+| `xpc_connection_copy_entitlement_value` | `libSystemConfiguration_server.c`, which the DNS and network information servers share | `Libraries/libxpc`, which does not have it | added to libxpc before step 3 |
+| `xpc_dictionary_get_audit_token` | `SecTask.c` of Security, in `SecTaskCreateWithXPCMessage` | `Libraries/libxpc`, which does not have it | added to libxpc before Security builds that file |
 
 ## What is built from Apple's source
 
@@ -134,6 +139,7 @@ function is exported that returns a made-up answer (ADR-1146).
 | `SCNetworkSignature.c`, `nat64-configuration.c` | need libnetwork |
 | Apple's `SCNetworkReachability.c` | needs libnetwork; replaced by ours (ADR-1148) |
 | `CategoryManager*`, `IPMonitorControl*`, and with them `SCNetworkCategoryManager.c` and `SCNetworkSettingsManager.c` | `CategoryManager.c` and `IPMonitorControl.c` need `CFXPCBridge.h` |
+| In files that stay, the calls into those two: the primary rank, rank assertion and advisory functions of `SCNetworkInterface.c`; the start of the rank server in `ip_plugin.c`; the category server and its information in `prefsmon.c`; the `scutil` commands over them | their other half is cut. Removed by patch (ADR-1147): the framework functions have no symbol, and the plug-ins keep the state they have in Apple's source while nobody has asserted a rank or a category. `IPMonitorControlPrefs.c` is not part of the cut |
 | `SCPreferencesKeychainPrivate.c` | needs the keychain of Security |
 | QoSMarking plug-in | needs NetworkExtension policies |
 | IPMonitor's agents (`agent-monitor.m`, `configAgent.m`, `controller.m`, `dnsAgent.m`, `proxyAgent.m`), `smb-configuration.c` | need Network.framework's private agents, and `smb_server_prefs.h` of the SMB server |
@@ -162,7 +168,8 @@ the source cannot settle are in "Open points" with their probe.
    client's user id from it (`session.c`, `addClient`). (S1)
 3. A client is told of changes in one of three ways: a Mach port (`notifyviaport`), a file
    descriptor (`notifyviafd`), or a callback on a run loop or dispatch queue, which the
-   framework builds on the port. (S1: `config.defs`, `SCDNotifierInformViaCallback.c`)
+   framework builds on the port. None of the three uses `notifyd`. (S1: `config.defs`,
+   `SCDNotifierInformViaCallback.c`)
 4. When the server is gone (`MACH_SEND_INVALID_DEST` or `MIG_SERVER_DIED`), the framework
    opens a new session and registers the client's keys and notification again
    (`__SCDynamicStoreReconnect`, `__SCDynamicStoreReconnectNotifications` in `SCDOpen.c`), and
@@ -257,7 +264,8 @@ Nothing in these areas is changed here. Each pull request repeats the items it m
 | Area | Need |
 |---|---|
 | Security (`wp/security-*`) | `SecTaskCreateWithAuditToken`, `SecTaskCopyValueForEntitlement`, `SecTaskCopyValuesForEntitlements`, `SecTaskGetCodeSignStatus` exported by Security.framework; later `Authorization*` for `SCHelper` |
-| launchd (`wp/launchd-*`) | `MachServices` with start on first message and check-in (L2a); `KeepAlive` restart; the keys of the job in claim 6 accepted or ignored by name; a submitted job for tests that run a private configd |
+| launchd (`wp/launchd-*`) | `notifyd` as a service (L6), before step 3; `MachServices` with start on first message and check-in (L2a); `KeepAlive` restart; the keys of the job in claim 6 accepted or ignored by name; a submitted job for tests that run a private configd |
+| libxpc | `xpc_connection_copy_entitlement_value` for step 3, `xpc_dictionary_get_audit_token` for Security's `SecTask.c` |
 | CFNetwork (`wp/cfnetwork`) | none; CFNetwork's N27 (system proxies) can use `SCDynamicStoreCopyProxies` after step 3 |
 | Foundation (`wp/foundation-*`) | none; configd's one Objective-C file uses the runtime only |
 | mDNSResponder (later task) | it reads the DNS configuration that step 3 publishes |
@@ -284,7 +292,6 @@ step that needs them. None has run.
 
 - Which of the launchd keys in the published job the launchd of this tree accepts today. Step 2
   reads `Docs/spec/launchd.md` against the job and lists what is missing.
-- Whether `libbsm`'s audit token functions are built (table above).
 - Whether CoreFoundation's bundle loader here loads `IPConfiguration.bundle` and finds its
   `load`, `start` and `prime` functions. Step 3 tests it first.
 - Whether `/dev/bpf` devices exist in the booted system (`bpfilter 4` is configured,

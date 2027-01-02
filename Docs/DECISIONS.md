@@ -12219,7 +12219,7 @@ into `Services/bootp` at `bootp-534.120.2` (commit `25029796948a368f40ded4f5a47a
 with a `VENDORS` entry, a provenance file and a fingerprint of each licence-bearing file. Both tags are
 the ones `release.json` of `distribution-macOS` at `macos-265` names.
 
-*Alternatives.* Fetching bootp at build time: the tree is 286 files, and a pinned tree in the repository
+*Alternatives.* Fetching bootp at build time: the tree is 261 files, and a pinned tree in the repository
 is what the licence gate reads. Only the two directories we build: a component folder is the project
 root (`Docs/DESIGN.md` 3.2).
 
@@ -12230,7 +12230,9 @@ root (`Docs/DESIGN.md` 3.2).
 *Context.* Apple publishes the client macOS uses, in bootp: `IPConfiguration.bundle` and the static
 library `bootplib`. Every source of the bundle and of the library carries the APSL 2.0 header, except
 `bootplib/symbol_scope.h`, which has no header and falls under the project's `APPLE_LICENSE` (APSL 2.0).
-APSL 2.0 is an accepted licence (`Docs/DESIGN.md` section 5).
+`bootplib/arp.c` also carries the University of California's BSD licence with four clauses, and
+`bootplib/in_cksum.c` its copyright line. `APSL-2.0` and `BSD-4-Clause` are both in
+`Tools/ci/licence-policy.txt`; step 3 records both notices.
 
 *Decision.* We build Apple's client. We do not write one.
 
@@ -12295,6 +12297,13 @@ implementation there, written from the use in the open source. Third, a patch in
 `Manifests/<component>/patches` that removes the use, with the reason in the patch. A patch never changes
 what a remaining function answers. Each header and the way chosen is listed in the component's
 `sources.md`.
+
+*Two cases known now.* `libbsm` is the second way: `audit_token_to_euid` and `audit_token_to_pid` are
+written here in step 2 from the order in which the pinned kernel fills the token
+(`proc_calc_audit_token` in `bsd/kern/kern_prot.c`). `IPMonitorControl` and `CategoryManager` are the
+third way: `SCNetworkInterface.c`, `ip_plugin.c`, `prefsmon.c` and `scutil` stay and lose their calls
+into them. A framework function whose whole work was such a call goes with it and has no symbol
+(ADR-1146).
 
 *Alternatives.* Empty headers with functions that do nothing: the program would believe it has a
 watchdog or a state dump that does not exist.
@@ -12387,7 +12396,13 @@ such a caller with the access error, which is the true answer.
 ### ADR-1157 — Notifications are Apple's three kinds and nothing polls
 
 **Accepted (2027-01-02).** A Mach port, a file descriptor, and a callback on a run loop or a dispatch
-queue. The tests wait on each kind; none sleeps and reads again.
+queue. The tests wait on each kind; none sleeps and reads again. These three do not need `notifyd`.
+
+Other parts of Apple's sources do: KernelEventMonitor, IPMonitor and the DNS and network information
+servers post their changes with `notify_post`, and InterfaceNamer, the host name part of IPMonitor and
+the preferences observer register for such names. The calls stay. `notifyd` is launchd's step L6, and
+step 3 waits for it, because the clients of the DNS and network information in `libsystem_configuration`
+are told of a change through a `notifyd` name.
 
 ### ADR-1158 — The store lives in configd's memory and clients reconnect
 
