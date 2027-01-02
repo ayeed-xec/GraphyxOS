@@ -24,6 +24,7 @@ static void *test_realloc(void *ptr, size_t size);
 
 #define malloc test_malloc
 #define realloc test_realloc
+#include "ws_book.c"
 #include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"

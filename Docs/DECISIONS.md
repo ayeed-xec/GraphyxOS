@@ -10548,6 +10548,50 @@ service, so what programs send while there is no server waits for the next one.
 *Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
 first-boot setup, with the user's entry in the directory service.
 
+### ADR-666 — Window server: the order of windows outlives the server
+
+**Accepted.** After a restart every program gives its own windows back in their order, and no program
+knows where those of others lay. So two programs changed places when the one behind came back last:
+a window of one could vanish behind a large one of the other (ADR-590 left this open).
+
+- **The server writes the order itself.** The numbers of the windows on screen, front to back, are in
+  `/private/var/run/windowserver/order`, which it maps. Whatever changes the order writes all of it
+  into the spare one of two places in the file and then stores one word, the count with which place
+  it is. The kernel has every store of a process that is killed, so the next server finds the order
+  before the change or after it. A change of the order walks all windows anyhow; the copy is four
+  bytes for each.
+- **A window gets its place back with its first ORDER after RESTORE_WINDOW**, when that is ABOVE 0,
+  which is what a client sends for its windows, back to front. Until then the place waits, and
+  what others do goes around it. The protocol is as it was, and nothing is taken from a client: it
+  can claim a place only with the window, for which it needs the ticket (ADR-590).
+- **The program's own order holds.** It may be newer than the server's: a commit can be lost with
+  the server. A window that its place would put behind one the program ordered in before it goes in
+  front of that one instead. Levels hold over all places, as always.
+- **A window the book does not know comes to the front**, as every window did before.
+- **The file is believed only when nobody else can have written it**: a regular file with one name,
+  of this user, for nobody else, of exactly its size. It begins with a seal under the epoch's key,
+  so that an order of another round of epochs is none. Every number must be one that an earlier
+  epoch of this round can have given out, and none may be there twice; else there is no order. All of
+  the file is written when it is made, so that no store can find the volume full.
+- **Without the file the server runs as before**, and says so once.
+- **A place goes** when its window is destroyed, ordered out, or was on screen when its program
+  went. Places of programs that ended while there was no server stay, since nobody can tell them from
+  a program that is stopped. There are 16384 in all, the limit for windows (ADR-659); when more are
+  needed, those that wait go first, from the back. All go with the round.
+- **Nothing outlives the boot.** The folder is on the memory file system of `/private/var/run`
+  (ADR-658), and the processes the windows belong to are gone as well.
+
+*Limits.* A program that puts a window beside another program's does not know where among its own
+that is (`ws_client_change`); after a restart it says what it believes. A connection that ends
+while the server lives gives its places up.
+
+*Alternatives.* (a) The programs say where their windows lay. Rejected: they do not know, and could
+claim the front. (b) Wait for all programs before the first frame. Rejected: one that is stopped
+would hold the screen. (c) Write the file with each change. Rejected: a system call for each, and a
+file to put in place, for what one store does. (d) A number for each window that says its depth,
+written for the windows that moved alone. Rejected: numbers run out between two others, and giving
+them out anew must survive a crash in the middle too.
+
 ### ADR-659 — Window server: a user has limits for windows and surfaces, below those for all
 
 **Accepted.** ADR-652 limits the connections of a user. What the connections have was limited for a
