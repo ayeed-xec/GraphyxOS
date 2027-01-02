@@ -197,7 +197,8 @@ graphyx/
 │   ├── libxpc/                   clean-room XPC library, ours (Docs/spec/libxpc.md)
 │   ├── ICU/                      Apple's ICU: libicucore and its data, vendored (Manifests/ICU)
 ├── Frameworks/                   → /System/Library/Frameworks
-│   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
+│   ├── AppKit/                   Objective-C
+│   ├── CFNetwork/                HTTP, sessions, cookies and caches, ours (Docs/spec/CFNetwork.md)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   ├── IOSurface/                pixels that processes share (ADR-660)

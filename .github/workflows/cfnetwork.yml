@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CFNetwork's parsers under libFuzzer with ASan and UBSan every night
+# (ADR-539, Docs/spec/CFNetwork.md): each target in chunks of three hours.
+# What a finding was made from is kept as an artifact, never hidden. The 60
+# second run of every push is in corecrypto.yml.
+name: cfnetwork-nightly
+
+on:
+  schedule:
+    - cron: "41 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cfnetwork-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: cfnetwork-fuzz-${{ matrix.target }}-${{ matrix.length }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [message, request, url]
+        # Short inputs find most; the long ones reach the limits of 64 KiB and 1 MiB.
+        length: [4096, 1100000]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fuzz for three hours on every core
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/.scratch/cfnetwork-fuzz" FUZZ_SECONDS=10800 FUZZ_JOBS="$(nproc)" \
+            FUZZ_TARGETS="${{ matrix.target }}" FUZZ_MAX_LEN="${{ matrix.length }}" \
+            bash Tests/host/cfnetwork_fuzz/fuzz.sh
+
+      - name: Keep findings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cfnetwork-findings-${{ matrix.target }}-${{ matrix.length }}-${{ github.run_id }}
+          path: .scratch/cfnetwork-fuzz/findings/
+          if-no-files-found: ignore

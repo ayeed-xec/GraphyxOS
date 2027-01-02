@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The HTTP/1 core of CFNetwork.framework (Docs/spec/CFNetwork.md, phase N1): messages, addresses
+# and origins as plain C that allocates nothing and calls no library. Phase N2 makes this
+# component the framework; until then nothing links it and no name of it is public.
+name    = "CFNetwork"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root = "Frameworks/CFNetwork"
+sources = [
+    "src/*.c",
+    "src/*.h",
+]
+
+deps.internal = []
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[exports]
+libs = ["CFNetwork.a"]

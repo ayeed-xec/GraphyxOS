@@ -8774,6 +8774,13 @@ framework.
 
 *Riskiest assumption first.* That fuzzing finds what review misses. N1 is small enough to test both.
 
+*Measured, N1 (January 2027).* Three targets: message, request and url. The pull request of N1 records the hours
+of each, counted as fuzzer process hours on unchanged source. After two rounds the smallest corpora with the
+same coverage were 0.15 MB, 0.02 MB and 0.01 MB. With inputs of up to 1.1 MB allowed, the longest message kept was
+66 KB: the fuzzer did not reach the 1 MiB limit of a head by itself. From the fourth round on, one process
+starts from heads and trailers of 1 MiB, one byte less and one byte more; the next change puts these inputs into
+`fuzz.sh`. `cfnetwork_http1` tests the limit by exact value.
+
 *Not yet.* Shared stores, background sessions, Bonjour, system proxies: each waits for services nobody has
 built.
 
@@ -14021,3 +14028,76 @@ are written in our CoreFoundation in phase 3, as a change of its own.
 
 **Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
 `ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).
+
+### ADR-1050 — The second HTTP/1 parser is C, and lives with the tests
+
+**Proposed.** Changes one row of the test plan in `Docs/spec/CFNetwork.md`; no decision of ADR-539 changes.
+
+*Context.* The design compares the N1 parser with a second, slow one in Python, written from the grammar of
+RFC 9112. `Tools/ci/check-host-tools.sh` refuses `python3` in a host suite, so that test could not run in CI.
+
+*Decision.* The second parser is C, in `Tests/host/cfnetwork_http1_diff`, and is never shipped. It is written
+from the grammar alone: it reads a whole message from one buffer, may allocate, and shares no code, no table
+and no header with `Frameworks/CFNetwork/src`. The suite feeds both the same inputs, fixed and random, whole
+and cut at every byte, and fails on any difference in verdict, fields, body or the bytes left over. The same
+comparison is a fuzz target.
+
+*Consequences.* Two parsers by the same authors can share a misreading of the RFC. The captured exchanges of
+R83 and the cases of the threat table are therefore fixed inputs with values written by hand.
+
+*Alternatives considered.* (a) Allow `python3` for this suite: weakens a gate for one test. (b) Commit
+answers generated once by a Python program, as `libxpc_plist` does: proves fixed cases only, and random
+inputs are where two parsers differ. (c) A third-party parser as the second one: another vendored tree for a
+test.
+
+*Riskiest assumption first.* That a parser written from the grammar stays independent. Review checks that it
+includes nothing from the framework.
+
+### ADR-1051 — Cookie, cache, login and proxy rules are C files of their own, before their classes
+
+**Proposed.** Changes the order of work in `Docs/spec/CFNetwork.md`; follows ADR-539.
+
+*Context.* The design brings the rules of RFC 6265, RFC 9111, RFC 7616 and 7617 and the proxy dictionary with
+the classes that show them (N8, N10, N9, N16). Those classes wait for Foundation. The rules read text from the
+network and need no class.
+
+*Decision.* Each rule set is a C file in `Frameworks/CFNetwork/src` under the rules of ADR-539: pointer and
+length in, fixed structures out, no allocation, every length checked, a host suite with exact values and a
+fuzz target. Cookies: parsing of `Set-Cookie`, dates, the limits, the prefix rules (D17), the host rule of
+ADR-537, and the choice of cookies for a request. Cache: which response may be stored, its freshness, its age,
+`Vary`, and which request it may answer. Login: the challenge and the answer for Basic and Digest. Proxies: the
+keys of an explicit proxy dictionary and the exception list. The classes of N8 to N10 and N16 call these files
+and decide nothing themselves. No public name is exported by this step.
+
+*Consequences.* The rules are proven on the host long before a program can reach them. The storage of cookies
+and cached responses stays with the classes, because it allocates.
+
+*Alternatives considered.* Wait for the classes: the most attacked text parsers would be written last and
+fuzzed least.
+
+*Riskiest assumption first.* That the shape of the C interface fits the classes. N8 is the first to show it;
+the interface is private, so it can change.
+
+### ADR-1052 — The boot test loads over loopback; a load from outside waits for an address
+
+**Proposed.**
+
+*Context.* A boot test should fetch a page over plain `http`. An image has one working network today: `lo0`,
+to which a test program gives 127.0.0.1 itself. QEMU is started with `-nic none` and a bare `e1000e`, so the
+card has no peer. No program gives `en0` an address: `network_cmds` and `configd` have no sources in their
+manifests and there is no DHCP client. No test has sent a packet through the card.
+
+*Decision.* The boot tests of N3 to N5 run server and client in one image on 127.0.0.1, on both
+architectures. A second test, a fetch from QEMU's user network (10.0.2.2), is added when three things exist:
+a network backend in the run scripts, an address on `en0`, and a test of the driver that sends and receives.
+CFNetwork sets no address itself and changes no run script for it.
+
+*Consequences.* The loader is proven in the image without the card. What the card, ARP and routing do to a
+load is not proven until then, and the pull requests say so.
+
+*Alternatives considered.* (a) Let the test program set 10.0.2.15 on `en0` by `ioctl` and add a backend to
+QEMU: tests the driver and the loader in one step, and a failure would not say which. (b) Wait with every
+boot test: leaves the image unproven for no reason.
+
+*Riskiest assumption first.* That loopback in xnu behaves like a card for TCP as far as the loader can see.
+The hostile server cuts and delays on loopback as it would on a wire.
