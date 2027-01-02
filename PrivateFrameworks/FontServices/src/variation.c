@@ -171,15 +171,17 @@ void axes_move(font_face_t face, const double *values, size_t count)
 bool store_open(struct bytes table, uint32_t axis_count, struct variation_store *store)
 {
     uint32_t format, offset, axes, regions, count;
-    struct bytes from;
+    struct bytes from, list;
 
     if (!read_u16(table, 0, &format) || format != 1 || !read_u32(table, 2, &offset) ||
         !read_u16(table, 6, &count) || !has(table, 8, (uint64_t)count * 4) ||
         !rest(table, offset, &from) || !read_u16(from, 0, &axes) || axes != axis_count ||
-        !read_u16(from, 2, &regions) || regions > MAX_REGIONS)
+        !read_u16(from, 2, &regions) || regions > MAX_REGIONS ||
+        !part(from, 4, (uint64_t)regions * axes * 6, &list))
         return false;
-    *store = (struct variation_store){.bytes = table, .region_count = regions, .data_count = count};
-    return part(from, 4, (uint64_t)regions * axes * 6, &store->regions);
+    *store = (struct variation_store){
+        .bytes = table, .regions = list, .region_count = regions, .data_count = count};
+    return true;
 }
 
 /* How much one axis lets through of a region from start over peak to end. */
@@ -192,13 +194,11 @@ static double axis_share(double at, double start, double peak, double end)
     return at < peak ? (at - start) / (peak - start) : (end - at) / (end - peak);
 }
 
-double store_region(const struct variation_store *store, uint32_t region, const double *place,
-                    uint32_t axis_count)
+static double region_share(const struct variation_store *store, uint32_t region,
+                           const double *place, uint32_t axis_count)
 {
     double share = 1;
 
-    if (region >= store->region_count)
-        return 0;
     for (uint32_t i = 0; i < axis_count && share != 0; i++) {
         const uint64_t at = ((uint64_t)region * axis_count + i) * 6;
         int32_t start, peak, end;
@@ -210,6 +210,23 @@ double store_region(const struct variation_store *store, uint32_t region, const 
     return share;
 }
 
+bool store_move(struct variation_store *store, const double *place, uint32_t axis_count)
+{
+    if (store->region_count == 0)
+        return true;
+    store->shares = malloc(store->region_count * sizeof(double));
+    if (store->shares == NULL)
+        return false;
+    for (uint32_t i = 0; i < store->region_count; i++)
+        store->shares[i] = region_share(store, i, place, axis_count);
+    return true;
+}
+
+double store_region(const struct variation_store *store, uint32_t region)
+{
+    return store->shares != NULL && region < store->region_count ? store->shares[region] : 0;
+}
+
 bool store_data(const struct variation_store *store, uint32_t outer, struct bytes *data)
 {
     uint32_t offset;
@@ -217,8 +234,7 @@ bool store_data(const struct variation_store *store, uint32_t outer, struct byte
            offset != 0 && rest(store->bytes, offset, data);
 }
 
-double store_delta(const struct variation_store *store, uint32_t outer, uint32_t inner,
-                   const double *place, uint32_t axis_count)
+double store_delta(const struct variation_store *store, uint32_t outer, uint32_t inner)
 {
     struct bytes data, row;
     uint32_t items, words, regions, region;
@@ -255,7 +271,7 @@ double store_delta(const struct variation_store *store, uint32_t outer, uint32_t
         }
         at += width;
         if (delta != 0 && read_u16(data, 6 + (uint64_t)i * 2, &region))
-            sum += delta * store_region(store, region, place, axis_count);
+            sum += delta * store_region(store, region);
     }
     return sum;
 }
@@ -263,6 +279,7 @@ double store_delta(const struct variation_store *store, uint32_t outer, uint32_t
 bool map_open(struct bytes table, struct delta_map *map)
 {
     uint32_t format, entry, count, short_count;
+    struct bytes entries;
 
     if (!read_u8(table, 0, &format) || format > 1 || !read_u8(table, 1, &entry))
         return false;
@@ -274,18 +291,18 @@ bool map_open(struct bytes table, struct delta_map *map)
     else if (!read_u32(table, 2, &count)) {
         return false;
     }
-    map->count = count;
-    map->entry_size = ((entry >> 4) & 3) + 1;
-    map->inner_bits = (entry & 15) + 1;
-    return count != 0 &&
-           part(table, format == 0 ? 4 : 6, (uint64_t)count * map->entry_size, &map->entries);
+    const uint32_t size = ((entry >> 4) & 3) + 1;
+    if (count == 0 || !part(table, format == 0 ? 4 : 6, (uint64_t)count * size, &entries))
+        return false;
+    *map = (struct delta_map){
+        .entries = entries, .count = count, .entry_size = size, .inner_bits = (entry & 15) + 1};
+    return true;
 }
 
-double map_delta(const struct variation_store *store, const struct delta_map *map, uint32_t glyph,
-                 const double *place, uint32_t axis_count)
+double map_delta(const struct variation_store *store, const struct delta_map *map, uint32_t glyph)
 {
     if (map->count == 0)
-        return store_delta(store, 0, glyph, place, axis_count);
+        return store_delta(store, 0, glyph);
     /* Glyphs past the end use the last entry. */
     const uint32_t index = glyph < map->count ? glyph : map->count - 1;
     uint32_t entry = 0, byte;
@@ -294,13 +311,12 @@ double map_delta(const struct variation_store *store, const struct delta_map *ma
             return 0;
         entry = entry << 8 | byte;
     }
-    return store_delta(store, entry >> map->inner_bits, entry & ((1U << map->inner_bits) - 1),
-                       place, axis_count);
+    return store_delta(store, entry >> map->inner_bits, entry & ((1U << map->inner_bits) - 1));
 }
 
 /* ---- MVAR: the numbers of the whole face ---- */
 
-void metrics_vary(font_face_t face)
+bool metrics_vary(font_face_t face)
 {
     struct font_metrics *const m = &face->metrics;
     const struct {
@@ -319,24 +335,26 @@ void metrics_vary(font_face_t face)
     struct bytes mvar, from;
     uint32_t size, count, offset, tag, outer, inner;
 
-    if (!face->moved || !face_table(face, FONT_TAG('M', 'V', 'A', 'R'), &mvar) ||
-        !read_u16(mvar, 6, &size) || size < 8 || !read_u16(mvar, 8, &count) ||
-        !read_u16(mvar, 10, &offset) || offset == 0 || !rest(mvar, offset, &from) ||
-        !store_open(from, face->axis_count, &store))
-        return;
+    if (!face_table(face, FONT_TAG('M', 'V', 'A', 'R'), &mvar) || !read_u16(mvar, 6, &size) ||
+        size < 8 || !read_u16(mvar, 8, &count) || !read_u16(mvar, 10, &offset) || offset == 0 ||
+        !rest(mvar, offset, &from) || !store_open(from, face->axis_count, &store))
+        return true;
+    if (!store_move(&store, face->place, face->axis_count))
+        return false;
     for (size_t n = 0; n < sizeof(numbers) / sizeof(numbers[0]); n++) {
         for (uint32_t i = 0; i < count; i++) {
             const uint64_t at = 12 + (uint64_t)i * size;
             if (!read_u32(mvar, at, &tag) || !read_u16(mvar, at + 4, &outer) ||
                 !read_u16(mvar, at + 6, &inner))
-                return;
+                break;
             if (tag == numbers[n].tag) {
-                *numbers[n].number +=
-                    store_delta(&store, outer, inner, face->place, face->axis_count);
+                *numbers[n].number += store_delta(&store, outer, inner);
                 break;
             }
         }
     }
+    free(store.shares);
+    return true;
 }
 
 /* ---- gvar: the points of a glyph ---- */

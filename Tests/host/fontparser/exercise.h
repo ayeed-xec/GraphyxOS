@@ -126,7 +126,8 @@ static inline void fold_face(struct folding *f, font_face_t face, font_scratch_t
     }
     for (uint16_t id = 0; id < 26; id++) {
         const size_t length = font_face_copy_name(face, id, text, sizeof(text));
-        PROMISE(strlen(text) <= length && strlen(text) < sizeof(text));
+        PROMISE(strlen(text) < sizeof(text));
+        PROMISE(strlen(text) == length || (strlen(text) < length && length >= sizeof(text)));
         fold(f, text, strlen(text));
     }
     for (uint32_t c = 0; c < 0x250; c++) {
@@ -160,11 +161,16 @@ static inline void fold_face(struct folding *f, font_face_t face, font_scratch_t
         fold_number(f, advance);
         fold_number(f, font_face_vertical_advance(face, glyph, scratch));
         fold_number(f, font_face_vertical_origin(face, glyph, scratch));
-        font_face_copy_glyph_name(face, glyph, text, sizeof(text));
+        const size_t length = font_face_copy_glyph_name(face, glyph, text, sizeof(text));
         fold(f, text, strlen(text));
-        uint32_t found;
-        if (i < 8 && text[0] != '\0' && font_face_glyph_with_name(face, text, &found))
-            PROMISE(found < m.glyph_count);
+        uint32_t found = glyph;
+        char again[64];
+        if (i < 8 && length != 0 && length < sizeof(text)) {
+            /* The name leads back to the first glyph that has it. */
+            PROMISE(strlen(text) == length && font_face_glyph_with_name(face, text, &found));
+            font_face_copy_glyph_name(face, found, again, sizeof(again));
+            PROMISE(found <= glyph && strcmp(text, again) == 0);
+        }
     }
 }
 

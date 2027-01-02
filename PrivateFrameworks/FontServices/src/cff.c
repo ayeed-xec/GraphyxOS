@@ -196,6 +196,8 @@ static bool dict_read(struct bytes bytes, bool two, struct dict *d)
     uint64_t at = 0;
 
     *d = (struct dict){0};
+    if (bytes.length > MAX_DICT_BYTES)
+        return false;
     while (at < bytes.length) {
         double value;
         if (!read_u8(bytes, at++, &b))
@@ -610,9 +612,7 @@ static bool regions_read(struct machine *m)
     for (uint32_t i = 0; i < count; i++) {
         if (!read_u16(data, 6 + (uint64_t)i * 2, &region))
             return false;
-        m->shares[i] = m->face->moved ? store_region(&m->cff->store, region, m->face->place,
-                                                     m->face->axis_count)
-                                      : 0;
+        m->shares[i] = store_region(&m->cff->store, region);
     }
     m->regions = count;
     return true;
@@ -970,8 +970,37 @@ void cff_send(font_scratch_t scratch, const struct font_outline_sink *sink, void
 
 /* ---- Names ---- */
 
-static bool charset_string(const struct cff_font *cff, uint32_t glyph, uint32_t *sid)
+/* One range of a character set in format 1 or 2: a first string and how many follow it. */
+static bool range_read(struct bytes charset, uint32_t format, uint64_t offset, uint32_t *first,
+                       uint32_t *left)
 {
+    return read_u16(charset, offset, first) &&
+           (format == 1 ? read_u8(charset, offset + 2, left) : read_u16(charset, offset + 2, left));
+}
+
+/* Mark i is the range of glyph i * MARK_STEP; the first range starts at glyph 1. */
+static void charset_mark(font_face_t face, struct marks *marks)
+{
+    const struct bytes charset = face->cff.charset;
+    uint32_t format, first, left, glyph = 1, offset = 1;
+
+    if (!read_u8(charset, 0, &format))
+        return;
+    while (glyph < face->cff.charstrings.count &&
+           range_read(charset, format, offset, &first, &left)) {
+        for (; marks->count * MARK_STEP <= glyph + left && marks->count < 65536 / MARK_STEP;
+             marks->count++) {
+            marks->at[marks->count].offset = offset;
+            marks->at[marks->count].first = glyph;
+        }
+        glyph += left + 1;
+        offset += format == 1 ? 3 : 4;
+    }
+}
+
+static bool charset_string(font_face_t face, uint32_t glyph, uint32_t *sid)
+{
+    const struct cff_font *const cff = &face->cff;
     uint32_t format, first, left;
 
     *sid = 0;
@@ -985,13 +1014,12 @@ static bool charset_string(const struct cff_font *cff, uint32_t glyph, uint32_t 
         return false;
     if (format == 0)
         return read_u16(cff->charset, 1 + ((uint64_t)glyph - 1) * 2, sid);
-    /* Ranges of a first string and how many follow it. */
-    const uint64_t size = format == 1 ? 3 : 4;
-    uint32_t at = 1;
-    for (uint64_t offset = 1;; offset += size) {
-        if (!read_u16(cff->charset, offset, &first) ||
-            !(format == 1 ? read_u8(cff->charset, offset + 2, &left)
-                          : read_u16(cff->charset, offset + 2, &left)))
+    const struct marks *const marks = marks_get(face, &face->charset_marks, charset_mark);
+    if (marks == NULL || glyph / MARK_STEP >= marks->count)
+        return false; /* the ranges end before this glyph */
+    uint32_t at = marks->at[glyph / MARK_STEP].first;
+    for (uint64_t offset = marks->at[glyph / MARK_STEP].offset;; offset += format == 1 ? 3 : 4) {
+        if (!range_read(cff->charset, format, offset, &first, &left))
             return false;
         if (glyph - at <= left) {
             *sid = first + glyph - at;
@@ -1004,7 +1032,8 @@ static bool charset_string(const struct cff_font *cff, uint32_t glyph, uint32_t 
 static bool string_get(const struct cff_font *cff, uint32_t sid, struct bytes *string)
 {
     if (sid >= 391)
-        return index_get(&cff->strings, sid - 391, string);
+        return index_get(&cff->strings, sid - 391, string) &&
+               string->length <= MAX_GLYPH_NAME_BYTES;
     const char *const text = cff_standard_string(sid);
     *string = (struct bytes){(const uint8_t *)text, strlen(text)};
     return true;
@@ -1016,7 +1045,7 @@ bool cff_glyph_name(font_face_t face, uint32_t glyph, struct bytes *name)
     uint32_t sid;
 
     return !cff->two && !cff->by_cid && glyph < cff->charstrings.count &&
-           charset_string(cff, glyph, &sid) && string_get(cff, sid, name);
+           charset_string(face, glyph, &sid) && string_get(cff, sid, name);
 }
 
 bool cff_glyph_with_name(font_face_t face, struct bytes name, uint32_t *glyph)
@@ -1026,21 +1055,21 @@ bool cff_glyph_with_name(font_face_t face, struct bytes name, uint32_t *glyph)
     uint32_t format = 0, first = 0, left = 0;
     uint64_t offset = 1;
 
-    if (cff->two || cff->by_cid ||
-        (cff->charset_id > 2 && (!read_u8(cff->charset, 0, &format) || format > 2)))
+    if (cff->two || cff->by_cid)
         return false;
+    if (cff->charset_id > 2)
+        (void)read_u8(cff->charset, 0, &format);
+    const bool ranges = format == 1 || format == 2;
     for (uint32_t g = 0; g < count && g < face->metrics.glyph_count; g++) {
         struct bytes other;
         uint32_t sid;
-        if (g == 0 || cff->charset_id <= 2 || format == 0) {
-            if (!charset_string(cff, g, &sid))
+        if (g == 0 || !ranges) {
+            if (!charset_string(face, g, &sid))
                 return false;
         }
         else {
             if (left == 0) {
-                if (!read_u16(cff->charset, offset, &first) ||
-                    !(format == 1 ? read_u8(cff->charset, offset + 2, &left)
-                                  : read_u16(cff->charset, offset + 2, &left)))
+                if (!range_read(cff->charset, format, offset, &first, &left))
                     return false;
                 offset += format == 1 ? 3 : 4;
                 left++;
@@ -1048,8 +1077,7 @@ bool cff_glyph_with_name(font_face_t face, struct bytes name, uint32_t *glyph)
             sid = first++;
             left--;
         }
-        if (string_get(cff, sid, &other) && other.length == name.length &&
-            memcmp(other.at, name.at, (size_t)name.length) == 0) {
+        if (string_get(cff, sid, &other) && name_spells(other, name)) {
             *glyph = g;
             return true;
         }

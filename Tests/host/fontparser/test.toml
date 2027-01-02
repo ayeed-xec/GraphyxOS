@@ -3,4 +3,4 @@
 name = "fontparser"
 kind = "script"
 run = "bash run.sh"
-expect = "fontparser: 256 checks, 0 failed"
+expect = "fontparser: 381 checks, 0 failed"

@@ -30,12 +30,12 @@ static const struct entry {
 } entries[] = {{"file", WHOLE_FILE, 0, NULL},       {"cmap", TABLE, 0, "cmap"},
                {"name", TABLE, 0, "name"},          {"post", TABLE, 0, "post"},
                {"hmtx", TABLE, 0, "hmtx"},          {"vmtx", TABLE, 0, "vmtx"},
-               {"vorg", TABLE, 0, "VORG"},          {"glyph", GLYPH, 2, NULL},
+               {"vorg", TABLE, 5, "VORG"},          {"glyph", GLYPH, 2, NULL},
                {"fvar", TABLE, 2, "fvar"},          {"avar", TABLE, 2, "avar"},
                {"gvar", TABLE, 2, "gvar"},          {"hvar", TABLE, 2, "HVAR"},
-               {"mvar", TABLE, 2, "MVAR"},          {"cff", TABLE, 3, "CFF "},
-               {"cff2", TABLE, 4, "CFF2"},          {"charstring", CHARSTRING, 3, NULL},
-               {"charstring2", CHARSTRING, 4, NULL}};
+               {"mvar", TABLE, 2, "MVAR"},          {"vvar", TABLE, 5, "VVAR"},
+               {"cff", TABLE, 3, "CFF "},           {"cff2", TABLE, 4, "CFF2"},
+               {"charstring", CHARSTRING, 3, NULL}, {"charstring2", CHARSTRING, 4, NULL}};
 
 enum { ENTRIES = sizeof(entries) / sizeof(entries[0]) };
 

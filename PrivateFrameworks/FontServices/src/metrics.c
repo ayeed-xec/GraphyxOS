@@ -54,20 +54,24 @@ static bool deltas_open(font_face_t face, uint32_t tag, struct bytes *table,
 
 void vertical_open(font_face_t face)
 {
+    const bool charstrings =
+        face->metrics.outlines == FONT_OUTLINE_CFF || face->metrics.outlines == FONT_OUTLINE_CFF2;
     struct bytes vhea, vorg, table, from;
     uint32_t pairs, count, offset;
 
     (void)deltas_open(face, FONT_TAG('H', 'V', 'A', 'R'), &table, &face->hvar, &face->width_map);
 
-    if (face_table(face, FONT_TAG('V', 'O', 'R', 'G'), &vorg) && read_u16(vorg, 6, &count) &&
-        has(vorg, 8, (uint64_t)count * 4))
+    /* OpenType: VORG must be ignored with TrueType outlines, and VVAR's origins are not for them.
+     */
+    if (charstrings && face_table(face, FONT_TAG('V', 'O', 'R', 'G'), &vorg) &&
+        read_u16(vorg, 6, &count) && has(vorg, 8, (uint64_t)count * 4))
         face->vorg = vorg;
     if (!face_table(face, FONT_TAG('v', 'h', 'e', 'a'), &vhea) || !read_u16(vhea, 34, &pairs))
         return;
     face->tall_count = pairs_open(face, FONT_TAG('v', 'm', 't', 'x'), pairs, &face->vmtx);
     face->metrics.has_vertical_metrics = face->tall_count != 0;
     if (deltas_open(face, FONT_TAG('V', 'V', 'A', 'R'), &table, &face->vvar, &face->height_map) &&
-        read_u32(table, 20, &offset) && offset != 0 && rest(table, offset, &from))
+        charstrings && read_u32(table, 20, &offset) && offset != 0 && rest(table, offset, &from))
         face->has_origin_map = map_open(from, &face->origin_map);
 }
 
@@ -114,8 +118,7 @@ double font_face_advance(font_face_t face, uint32_t glyph, font_scratch_t scratc
     if (!face->moved)
         return advance;
     if (face->hvar.bytes.length != 0)
-        return not_negative(advance + map_delta(&face->hvar, &face->width_map, glyph, face->place,
-                                                face->axis_count));
+        return not_negative(advance + map_delta(&face->hvar, &face->width_map, glyph));
     (void)phantom_advance(face, glyph, scratch, false, &advance);
     return not_negative(advance);
 }
@@ -130,8 +133,7 @@ double font_face_vertical_advance(font_face_t face, uint32_t glyph, font_scratch
     if (!face->moved)
         return advance;
     if (face->vvar.bytes.length != 0)
-        return not_negative(advance + map_delta(&face->vvar, &face->height_map, glyph, face->place,
-                                                face->axis_count));
+        return not_negative(advance + map_delta(&face->vvar, &face->height_map, glyph));
     (void)phantom_advance(face, glyph, scratch, true, &advance);
     return not_negative(advance);
 }
@@ -163,7 +165,7 @@ double font_face_vertical_origin(font_face_t face, uint32_t glyph, font_scratch_
         }
         double y = origin;
         if (face->moved && face->has_origin_map)
-            y += map_delta(&face->vvar, &face->origin_map, glyph, face->place, face->axis_count);
+            y += map_delta(&face->vvar, &face->origin_map, glyph);
         return y;
     }
     if (face->tall_count != 0 && pair_bearing(face->vmtx, face->tall_count, glyph, &bearing)) {

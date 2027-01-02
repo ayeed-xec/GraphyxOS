@@ -9,10 +9,11 @@
 
 #include <FontServices/FontParser.h>
 
+#include <pthread.h>
 #include <stdarg.h>
 
 #include "everywhere.h"
-#include "limits.h"
+#include "face.h"
 
 static unsigned long checks;
 static unsigned long failed;
@@ -334,6 +335,191 @@ static void check_names(void)
     free(plain.at);
 }
 
+/* ---- Names by the thousand ---- */
+
+/* Strings of three bytes, all different. */
+static void spell(uint32_t i, char name[4])
+{
+    for (int n = 0; n < 3; n++, i /= 41)
+        name[n] = (char)('A' + i % 41);
+    name[3] = '\0';
+}
+
+static void check_many_names(void)
+{
+    enum { STRINGS = 65536 - 258, GLYPHS = 65535 };
+    struct buffer plain = plain_font(0), post = {0};
+    char text[64], wanted[64];
+    uint32_t glyph, wrong = 0;
+
+    /* `post` with as many strings as format 2 can name; glyph i has string i. */
+    for (int i = 0; i < 8; i++)
+        put32(&post, i == 0 ? 0x00020000 : 0);
+    put16(&post, GLYPHS);
+    for (uint32_t i = 0; i < GLYPHS; i++)
+        put16(&post, i < STRINGS ? 258 + i : 0);
+    for (uint32_t i = 0; i < STRINGS; i++) {
+        spell(i, text);
+        put8(&post, 3);
+        put(&post, text, 3);
+    }
+    struct table tables[] = {{"post", post}, {"maxp", maxp_table(GLYPHS)}};
+    font_face_t face = open_face(font_with(&plain, 0x00010000, tables, 2));
+    for (uint32_t i = 0; i < STRINGS; i++) {
+        spell(i, wanted);
+        wrong += font_face_copy_glyph_name(face, i, text, sizeof(text)) != 3 ||
+                 strcmp(text, wanted) != 0;
+    }
+    CHECK(wrong == 0);
+    spell(STRINGS - 1, wanted);
+    CHECK(font_face_glyph_with_name(face, wanted, &glyph) && glyph == STRINGS - 1);
+    font_face_release(face);
+
+    /* Character sets in ranges, of one glyph up to many, over the standard strings. */
+    for (uint32_t format = 1; format <= 2; format++) {
+        struct buffer *const many = calloc(GLYPHS, sizeof(*many));
+        uint16_t *const strings = calloc(GLYPHS, sizeof(*strings));
+        struct compact c = {.glyph_count = GLYPHS, .many = many};
+        if (many == NULL || strings == NULL)
+            abort();
+        put8(&c.ranges, format);
+        for (uint32_t i = 1, n = 0; i < GLYPHS; n++) {
+            const uint32_t left = n % 7 != 0 ? 0 : format == 1 ? 255 : 300, first = 1 + n % 90;
+            put16(&c.ranges, first);
+            if (format == 1)
+                put8(&c.ranges, left);
+            else
+                put16(&c.ranges, left);
+            for (uint32_t k = 0; k <= left && i < GLYPHS; k++)
+                strings[i++] = (uint16_t)(first + k);
+        }
+        face = open_face(compact_font(&plain, &c));
+        wrong = 0;
+        for (uint32_t i = 0; i < GLYPHS; i++) {
+            font_face_copy_glyph_name(face, i, text, sizeof(text));
+            wrong += strcmp(text, cff_standard_string(strings[i])) != 0;
+        }
+        CHECK(wrong == 0);
+        font_face_release(face);
+        free(strings);
+        free(many);
+    }
+
+    /* One range, written out by hand. */
+    struct compact c = {.glyph_count = 4};
+    for (int i = 0; i < 4; i++)
+        c.glyphs[i] = charstring("endchar");
+    put8(&c.ranges, 1);
+    put16(&c.ranges, 34);
+    put8(&c.ranges, 1);
+    face = open_face(compact_font(&plain, &c));
+    CHECK(font_face_copy_glyph_name(face, 2, text, sizeof(text)) == 1 && text[0] == 'B');
+    font_face_release(face);
+
+    /* A set in no known format still has glyph 0, whose name is fixed. */
+    c = (struct compact){.glyph_count = 2};
+    c.glyphs[0] = charstring("endchar");
+    c.glyphs[1] = charstring("endchar");
+    put8(&c.ranges, 9);
+    put16(&c.ranges, 0);
+    face = open_face(compact_font(&plain, &c));
+    CHECK(font_face_copy_glyph_name(face, 0, text, sizeof(text)) == 7);
+    CHECK(font_face_glyph_with_name(face, ".notdef", &glyph) && glyph == 0);
+    CHECK(font_face_copy_glyph_name(face, 1, text, sizeof(text)) == 0);
+    font_face_release(face);
+    free(plain.at);
+}
+
+/* A name is what is given out: it ends at a 0, and a byte past ASCII is Latin 1. */
+static void check_odd_names(void)
+{
+    struct buffer plain = plain_font(0), name = {0}, strings = {0}, post = {0};
+    char text[64];
+    uint32_t glyph;
+
+    put16(&name, 0);
+    put16(&name, 2);
+    put16(&name, 6 + 2 * 12);
+    put_name(&name, &strings, (const uint32_t[]){3, 1, 0x409, 1}, "\0a\0\0\0b", 6);
+    put_name(&name, &strings, (const uint32_t[]){1, 0, 0, 2}, "ab\0c", 4);
+    put_buffer(&name, &strings);
+    for (int i = 0; i < 8; i++)
+        put32(&post, i == 0 ? 0x00020000 : 0);
+    put16(&post, 4);
+    put16(&post, 0);
+    for (uint32_t i = 0; i < 3; i++)
+        put16(&post, 258 + i);
+    put(&post, "\3a\xE4z\4cd\0e\1\0", 11);
+    struct table tables[] = {{"name", name}, {"post", post}};
+    font_face_t face = open_face(font_with(&plain, 0x00010000, tables, 2));
+
+    CHECK(font_face_copy_name(face, 1, text, sizeof(text)) == 1);
+    CHECK_TEXT(text, "a");
+    CHECK(font_face_copy_name(face, 2, text, sizeof(text)) == 2);
+    CHECK_TEXT(text, "ab");
+    CHECK(font_face_copy_glyph_name(face, 1, text, sizeof(text)) == 4);
+    CHECK_TEXT(text, "a\xC3\xA4z");
+    CHECK(font_face_glyph_with_name(face, "a\xC3\xA4z", &glyph) && glyph == 1);
+    CHECK(!font_face_glyph_with_name(face, "a\xE4z", &glyph));
+    CHECK(font_face_copy_glyph_name(face, 2, text, sizeof(text)) == 2);
+    CHECK(font_face_glyph_with_name(face, "cd", &glyph) && glyph == 2);
+    CHECK(font_face_copy_glyph_name(face, 3, text, sizeof(text)) == 0);
+    font_face_release(face);
+    free(plain.at);
+}
+
+/* Threads that ask one new face for names at once; `check threads` runs it alone, under the
+   sanitizer for threads. */
+static void *ask_names(void *context)
+{
+    font_face_t face = context;
+    uintptr_t wrong = 0;
+    char text[8], wanted[4];
+
+    for (uint32_t i = 0; i < 3000; i++) {
+        spell(i, wanted);
+        wrong += font_face_copy_glyph_name(face, i, text, sizeof(text)) != 3 ||
+                 strcmp(text, wanted) != 0;
+    }
+    return (void *)wrong;
+}
+
+static void check_threads(void)
+{
+    struct buffer plain = plain_font(0);
+
+    for (int round = 0; round < 20; round++) {
+        struct buffer post = {0};
+        char text[4];
+        for (int i = 0; i < 8; i++)
+            put32(&post, i == 0 ? 0x00020000 : 0);
+        put16(&post, 3000);
+        for (uint32_t i = 0; i < 3000; i++)
+            put16(&post, 258 + i);
+        for (uint32_t i = 0; i < 3000; i++) {
+            spell(i, text);
+            put8(&post, 3);
+            put(&post, text, 3);
+        }
+        struct table tables[] = {{"post", post}, {"maxp", maxp_table(3000)}};
+        font_face_t face = open_face(font_with(&plain, 0x00010000, tables, 2));
+        pthread_t threads[4];
+        uintptr_t wrong = 0;
+        for (int i = 0; i < 4; i++) {
+            if (pthread_create(&threads[i], NULL, ask_names, face) != 0)
+                abort();
+        }
+        for (int i = 0; i < 4; i++) {
+            void *result = NULL;
+            pthread_join(threads[i], &result);
+            wrong += (uintptr_t)result;
+        }
+        CHECK(wrong == 0);
+        font_face_release(face);
+    }
+    free(plain.at);
+}
+
 /* ---- Characters ---- */
 
 static font_face_t face_with_map(const struct buffer *plain, uint32_t platform, uint32_t encoding,
@@ -579,6 +765,256 @@ static void check_variations(void)
         font_face_release(varied);
         font_face_release(face);
     }
+    free(plain.at);
+}
+
+/* ---- Every part of the variation tables ---- */
+
+static void check_deltas(void)
+{
+    struct buffer plain = plain_font(TESTFONT_VMTX), none = {0};
+    font_face_t face, varied;
+    struct font_metrics m;
+
+    /* Maps of both formats onto rows of every size; glyph 3 uses the last entry. */
+    for (uint32_t format = 0; format <= 1; format++) {
+        struct table hvar = {"HVAR", mapped_table(mixed_store(), delta_map(format), false, none)};
+        face = open_face(moving_font(&plain, &hvar, 1));
+        varied = at_place(face, 650, 100); /* half way, the peak of region 2 */
+        CHECK(font_face_advance(varied, 0, scratch) == 600 + 70000 + 1.5);
+        CHECK(font_face_advance(varied, 1, scratch) == 600 - 10);
+        CHECK(font_face_advance(varied, 2, scratch) == 600 + 50);
+        CHECK(font_face_advance(varied, 3, scratch) == 600 + 50);
+        font_face_release(varied);
+        varied = at_place(face, 712.5, 100); /* three quarters of the way down from it */
+        CHECK(font_face_advance(varied, 0, scratch) == 600 + 52500 + 1.875);
+        font_face_release(varied);
+        varied = at_place(face, 900, 200);
+        CHECK(font_face_advance(varied, 0, scratch) == 603);
+        CHECK(font_face_advance(varied, 1, scratch) == 600 - 20 + 7);
+        CHECK(font_face_advance(varied, 2, scratch) == 600 + 100 + 5);
+        /* A variation of a variation starts from the values alone. */
+        font_face_t back = at_place(varied, 400, 100);
+        CHECK(font_face_advance(back, 1, scratch) == 600);
+        font_face_release(back);
+        back = at_place(varied, 650, 100);
+        font_face_release(varied);
+        CHECK(font_face_advance(back, 1, scratch) == 600 - 10);
+        font_face_release(back);
+        font_face_release(face);
+    }
+
+    /* MVAR moves the numbers of the face and leaves the face it came from. */
+    struct table mvar = {"MVAR", mvar_table()};
+    face = open_face(moving_font(&plain, &mvar, 1));
+    varied = at_place(face, 900, 100);
+    font_face_metrics(varied, &m);
+    CHECK(m.cap_height == 710 && m.ascent == 820 && m.descent == -170 && m.leading == 130);
+    CHECK(m.underline_position == -50 && m.underline_thickness == 110 && m.x_height == 570);
+    font_face_release(varied);
+    varied = at_place(face, 400, 200); /* no region of these rows */
+    font_face_metrics(varied, &m);
+    CHECK(m.ascent == 800 && m.underline_position == -100);
+    font_face_release(varied);
+    font_face_metrics(face, &m);
+    CHECK(m.ascent == 800 && m.descent == -200 && m.leading == 90);
+    font_face_release(face);
+
+    /* gvar with a shared tuple, shared point numbers and a region with a start and an end. */
+    struct table gvar = {"gvar", shared_gvar(4)};
+    face = open_face(moving_font(&plain, &gvar, 1));
+    varied = at_place(face, 650, 100);
+    CHECK_TEXT(outline(varied, 1), "M50,0 L50,740 L600,740 L600,0 Z");
+    CHECK(font_face_advance(varied, 1, scratch) == 650);
+    font_face_release(varied);
+    varied = at_place(face, 712.5, 100);
+    CHECK_TEXT(outline(varied, 1), "M50,0 L50,730 L612.5,730 L612.5,0 Z");
+    CHECK(font_face_advance(varied, 1, scratch) == 662.5);
+    font_face_release(varied);
+    varied = at_place(face, 900, 100);
+    CHECK_TEXT(outline(varied, 1), "M50,0 L50,700 L650,700 L650,0 Z");
+    CHECK_TEXT(outline(varied, 2), "M50,0 L50,700 L550,700 L550,0 Z");
+    font_face_release(varied);
+    font_face_release(face);
+
+    /* A glyph without contours still has an advance that moves, with a header or without. */
+    for (int header = 0; header < 2; header++) {
+        static const uint8_t wider[] = {0, 3, 0, 100, 0, 0, 0x80 | 3}; /* the right side by 100 */
+        struct buffer data = {0};
+        struct glyphs g = {{0}, {0}};
+        static const uint16_t tuple[] = {1, 10, 7, 0x8000 | 0x2000, 0x4000};
+        PUT_WORDS(&data, tuple);
+        put(&data, wider, sizeof(wider));
+        glyph_empty(&g);
+        if (header != 0) {
+            glyph_start(&g, 0, 0, 0);
+            glyph_end(&g);
+        }
+        else {
+            glyph_empty(&g);
+        }
+        struct table tables[] = {{"fvar", fvar_table(1)}, {"gvar", gvar_table(&data, 2, 1)}};
+        face = open_face(glyf_font(&plain, &g, 50, tables, 2));
+        varied = at_place(face, 900, 0);
+        CHECK(font_face_advance(face, 1, scratch) == 600);
+        CHECK(font_face_advance(varied, 1, scratch) == 700);
+        CHECK_TEXT(outline(varied, 1), "");
+        font_face_release(varied);
+        font_face_release(face);
+    }
+
+    /* An HVAR whose regions are cut short is no HVAR, so gvar decides. */
+    struct buffer store = {0};
+    static const uint16_t cut[] = {1, 0, 8, 0, 2, 4000, 0};
+    PUT_WORDS(&store, cut);
+    struct table damaged[] = {{"gvar", shared_gvar(4)},
+                              {"HVAR", mapped_table(store, none, false, none)}};
+    face = open_face(moving_font(&plain, damaged, 2));
+    varied = at_place(face, 900, 100);
+    CHECK(font_face_advance(varied, 1, scratch) == 700);
+    font_face_release(varied);
+    font_face_release(face);
+    free(plain.at);
+}
+
+static void check_vertical(void)
+{
+    struct buffer plain = plain_font(TESTFONT_VMTX), data = {0}, none = {0};
+    font_face_t face, varied;
+
+    /* With TrueType outlines VORG counts for nothing, and `gvar` moves the phantom points: here
+       the top by 40 and the bottom by -10. */
+    static const uint16_t tuple[] = {1, 12, 13, 0x8000 | 0x2000, 0x4000, 0};
+    static const uint8_t moves[] = {0, 0x80 | 7, 0x80 | 5, 1, 40, 0xF6};
+    PUT_WORDS(&data, tuple);
+    set16(data.at + 4, sizeof(moves));
+    put(&data, moves, sizeof(moves));
+    struct table more[] = {{"gvar", gvar_table(&data, 4, 2)},
+                           {"vmtx", hmtx_table(1000, 20, 4)},
+                           {"VORG", vorg_table()}};
+    face = open_face(moving_font(&plain, more, 3));
+    CHECK(font_face_vertical_origin(face, 1, scratch) == 720);
+    CHECK(font_face_vertical_origin(face, 2, scratch) == 720);
+    CHECK(font_face_vertical_advance(face, 1, scratch) == 1000);
+    varied = at_place(face, 900, 100);
+    CHECK(font_face_vertical_origin(varied, 1, scratch) == 760);
+    CHECK(font_face_vertical_advance(varied, 1, scratch) == 1050);
+    CHECK(font_face_vertical_advance(varied, 2, scratch) == 1000);
+    font_face_release(varied);
+    font_face_release(face);
+
+    /* VVAR beside TrueType outlines is for the advances alone. */
+    struct table vvar[] = {{"vmtx", hmtx_table(1000, 20, 4)},
+                           {"VVAR", mapped_table(mixed_store(), delta_map(0), true, delta_map(0))}};
+    face = open_face(moving_font(&plain, vvar, 2));
+    varied = at_place(face, 900, 100);
+    CHECK(font_face_vertical_advance(varied, 2, scratch) == 1100);
+    CHECK(font_face_vertical_origin(varied, 2, scratch) == 720);
+    font_face_release(varied);
+    font_face_release(face);
+
+    /* With charstrings VORG decides, and VVAR moves what it says. */
+    face = open_face(tall_font());
+    CHECK(font_face_vertical_origin(face, 1, scratch) == 880);
+    CHECK(font_face_vertical_origin(face, 2, scratch) == 700);
+    varied = at_place(face, 900, 200);
+    CHECK(font_face_vertical_origin(varied, 1, scratch) == 880 - 20 + 7);
+    CHECK(font_face_vertical_origin(varied, 2, scratch) == 700 + 100 + 5);
+    CHECK(font_face_vertical_advance(varied, 0, scratch) == 1003);
+    CHECK(font_face_vertical_advance(varied, 2, scratch) == 1105);
+    font_face_release(varied);
+    font_face_release(face);
+
+    /* Without VORG the top of the outline and the bearing do. */
+    struct compact c = {.glyph_count = 2};
+    c.glyphs[0] = charstring("endchar");
+    c.glyphs[1] = charstring("50 hmoveto 500 hlineto 700 vlineto endchar");
+    struct buffer font = compact_font(&plain, &c);
+    struct table vmtx = {"vmtx", hmtx_table(1000, 20, 2)};
+    face = open_face(font_with(&font, VERSION_OTTO, &vmtx, 1));
+    CHECK(font_face_vertical_origin(face, 1, scratch) == 720);
+    font_face_release(face);
+    free(font.at);
+    free(none.at);
+    free(plain.at);
+}
+
+/* `loca` in halves: offsets of two bytes that count in twos. */
+static void check_short_loca(void)
+{
+    struct buffer plain = plain_font(0), head = {0}, loca = {0};
+    struct glyphs g = {{0}, {0}};
+    size_t length = 0;
+    font_face_t face = open_face(plain_font(0));
+    const void *const bytes = font_face_table(face, FONT_TAG('h', 'e', 'a', 'd'), &length);
+
+    put(&head, bytes, length);
+    set16(head.at + 50, 0);
+    font_face_release(face);
+    glyph_empty(&g);
+    glyph_contour(&g, square, 4);
+    glyph_contour(&g, (const int[3][2]){{0, 0}, {5, 9}, {9, 0}}, 3);
+    for (size_t at = 0; at < g.loca.size; at += 4)
+        put16(&loca, get32(g.loca.at + at) / 2);
+    free(g.loca.at);
+    struct table tables[] = {{"glyf", g.glyf},
+                             {"loca", loca},
+                             {"head", head},
+                             {"maxp", maxp_table(3)},
+                             {"hmtx", hmtx_table(600, 0, 3)}};
+    tables[4].bytes.at[7] = 50; /* the bearing of glyph 1 is its xMin */
+    face = open_face(font_with(&plain, 0x00010000, tables, 5));
+    CHECK_TEXT(outline(face, 0), "");
+    CHECK_TEXT(outline(face, 1), "M50,0 L50,700 L550,700 L550,0 Z");
+    CHECK_TEXT(outline(face, 2), "M0,0 L5,9 L9,0 Z");
+    font_face_release(face);
+    free(plain.at);
+}
+
+/* Of several subtables the best known encoding is used, whether the list is in the order
+   OpenType asks for or backwards. */
+static void check_encodings(void)
+{
+    /* From the worst to the best, with the place of each in the sorted list. */
+    static const struct {
+        uint16_t platform, encoding;
+        uint32_t place;
+    } known[] = {{1, 0, 5}, {3, 0, 6}, {0, 0, 0}, {0, 1, 1}, {0, 2, 2},
+                 {0, 3, 3}, {3, 1, 7}, {0, 4, 4}, {3, 10, 8}};
+    enum { ALL = sizeof(known) / sizeof(known[0]) };
+    struct buffer plain = plain_font(0);
+
+    for (uint32_t kept = 1; kept <= ALL; kept++) {
+        for (int backwards = 0; backwards < 2; backwards++) {
+            struct buffer cmap = {0};
+            put16(&cmap, 0);
+            put16(&cmap, kept);
+            for (uint32_t i = 0; i < ALL; i++) {
+                for (uint32_t n = 0; n < kept; n++) {
+                    if (known[n].place != (backwards != 0 ? ALL - 1 - i : i))
+                        continue;
+                    put16(&cmap, known[n].platform);
+                    put16(&cmap, known[n].encoding);
+                    put32(&cmap, 4 + kept * 8 + n * 12);
+                }
+            }
+            for (uint32_t n = 0; n < kept; n++) { /* format 6: `a` is glyph 1 + n */
+                const uint16_t map[] = {6, 12, 0, 'a', 1, (uint16_t)(1 + n)};
+                PUT_WORDS(&cmap, map);
+            }
+            struct table table = {"cmap", cmap};
+            font_face_t face = open_face(font_with(&plain, 0x00010000, &table, 1));
+            CHECK(font_face_glyph(face, 'a') == kept);
+            font_face_release(face);
+        }
+    }
+
+    /* An encoding that is not known is not used, so the font has no characters. */
+    struct buffer map = {0};
+    static const uint16_t other[] = {0, 1, 2, 1, 0, 12, 6, 12, 0, 'a', 1, 1};
+    PUT_WORDS(&map, other);
+    struct table table = {"cmap", map};
+    CHECK(status_of(font_with(&plain, 0x00010000, &table, 1)) == FONT_DAMAGED);
     free(plain.at);
 }
 
@@ -894,6 +1330,48 @@ static void check_limits(void)
         CHECK(font_face_advance(heavy, 1, scratch) == (ok ? 259 : 250));
         font_face_release(heavy);
         font_face_release(face);
+
+        /* A DICT, and a glyph's name. A CFF table with a larger DICT is no CFF table. */
+        struct compact dict = {.glyph_count = 1, .private_size = MAX_DICT_BYTES + past};
+        struct font_metrics m;
+        dict.glyphs[0] = charstring("endchar");
+        face = open_face(compact_font(&plain, &dict));
+        font_face_metrics(face, &m);
+        CHECK((m.outlines == FONT_OUTLINE_CFF) == ok);
+        font_face_release(face);
+
+        static const uint16_t own[] = {392};
+        static char long_name[MAX_GLYPH_NAME_BYTES + 2];
+        struct compact named = {
+            .glyph_count = 2, .charset = own, .name_size = MAX_GLYPH_NAME_BYTES + past};
+        uint32_t glyph;
+        named.glyphs[0] = charstring("endchar");
+        named.glyphs[1] = charstring("endchar");
+        face = open_face(compact_font(&plain, &named));
+        const size_t name_length = font_face_copy_glyph_name(face, 1, long_name, sizeof(long_name));
+        CHECK(name_length == (ok ? MAX_GLYPH_NAME_BYTES : 0));
+        CHECK(!ok || (font_face_glyph_with_name(face, long_name, &glyph) && glyph == 1));
+        font_face_release(face);
+
+        /* Regions that one row of deltas names: with one too many the row counts nothing. */
+        struct buffer store = {0};
+        static const uint16_t start[] = {1, 0, 12, 1, 0, 28, 2, 1, 0, 0x4000, 0x4000, 0, 0, 0};
+        PUT_WORDS(&store, start);
+        put16(&store, 2);
+        put16(&store, 0);
+        put16(&store, MAX_REGIONS + past);
+        for (uint32_t i = 0; i < MAX_REGIONS + past; i++)
+            put16(&store, 0);
+        for (uint32_t i = 0; i < (MAX_REGIONS + past) * 2; i++)
+            put8(&store, 1);
+        struct table wide[] = {
+            {"fvar", fvar_table(2)},
+            {"HVAR", mapped_table(store, (struct buffer){0}, false, (struct buffer){0})}};
+        face = open_face(font_with(&plain, 0x00010000, wide, 2));
+        heavy = at_place(face, 900, 100);
+        CHECK(font_face_advance(heavy, 1, scratch) == (ok ? 250 + MAX_REGIONS : 250));
+        font_face_release(heavy);
+        font_face_release(face);
     }
 
     /* Deltas of one glyph: 255 points and 4 phantom ones for each of up to 4095 tuples, in
@@ -976,8 +1454,13 @@ static void check_same_everywhere(void)
     CHECK(all == SAMPLES_ANSWER);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "threads") == 0) {
+        check_threads();
+        printf("fontparser threads: %lu checks, %lu failed\n", checks, failed);
+        return failed != 0;
+    }
     scratch = font_scratch_create();
     if (scratch == NULL)
         return 1;
@@ -985,9 +1468,16 @@ int main(void)
     check_lifetimes();
     check_collection();
     check_names();
+    check_many_names();
+    check_odd_names();
+    check_threads();
     check_characters();
+    check_encodings();
     check_components();
+    check_short_loca();
     check_variations();
+    check_deltas();
+    check_vertical();
     check_charstrings();
     check_compact();
     check_limits();

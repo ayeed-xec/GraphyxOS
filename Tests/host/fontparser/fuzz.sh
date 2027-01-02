@@ -19,7 +19,7 @@ parser="$root/PrivateFrameworks/FontServices"
 dir="${FUZZ_DIR:-$(mktemp -d)}"
 seconds="${FUZZ_SECONDS:-60}"
 jobs="${FUZZ_JOBS:-$(getconf _NPROCESSORS_ONLN)}"
-entries="${FUZZ_ENTRIES:-file cmap name post hmtx vmtx vorg glyph fvar avar gvar hvar mvar cff cff2 charstring charstring2}"
+entries="${FUZZ_ENTRIES:-file cmap name post hmtx vmtx vorg glyph fvar avar gvar hvar mvar vvar cff cff2 charstring charstring2}"
 mkdir -p "$dir"
 
 flags=(-std=gnu11 -g -O1 -ffp-contract=off -fno-sanitize-recover=all

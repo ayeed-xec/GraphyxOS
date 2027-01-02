@@ -85,6 +85,14 @@ static inline uint32_t get32(const uint8_t *at)
     return (uint32_t)at[0] << 24 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 8 | at[3];
 }
 
+static inline void put_words(struct buffer *b, const uint16_t *words, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+        put16(b, words[i]);
+}
+
+#define PUT_WORDS(b, words) put_words(b, words, sizeof(words) / sizeof((words)[0]))
+
 /* ---- Files ---- */
 
 struct table {
@@ -444,6 +452,154 @@ static inline struct buffer variable_font(const struct buffer *base, bool with_h
     return glyf_font(base, &g, 50, more, with_hvar ? 4 : 3);
 }
 
+/* A store for two axes with three regions: 0 grows with the weight, 1 with the width, and 2
+   is there from a quarter of the weight to its end, with its peak half way. Two rows of a
+   16-bit and an 8-bit delta for regions 0 and 1, and one of a 32-bit and a 16-bit delta for
+   regions 2 and 0. */
+static inline struct buffer mixed_store(void)
+{
+    static const uint16_t words[] = {
+        1,      0,      16,     2,      0,      56,     0, 72, /* the regions, two sets of data */
+        2,      3,      0,      0x4000, 0x4000, 0,      0, 0,  /* region 0 */
+        0,      0,      0,      0,      0x4000, 0x4000,        /* region 1 */
+        0x1000, 0x2000, 0x4000, 0,      0,      0,             /* region 2 */
+        2,      1,      2,      0,      1,                     /* rows of 100, 5 and -20, 7 */
+        100,    0x05FF, 0xEC07, 1,      0x8001, 2,      2, 0,  1, 4464, 3}; /* a row of 70000, 3 */
+    struct buffer b = {0};
+    PUT_WORDS(&b, words);
+    return b;
+}
+
+/* HVAR or VVAR: the store, then the maps that are not empty. They are for advances, the two
+   bearings, and in VVAR origins. */
+static inline struct buffer mapped_table(struct buffer store, struct buffer advances, bool tall,
+                                         struct buffer origins)
+{
+    struct buffer b = {0};
+    const uint32_t head = tall ? 24 : 20, first = head + (uint32_t)store.size;
+
+    put32(&b, 0x00010000);
+    put32(&b, head);
+    put32(&b, advances.size != 0 ? first : 0);
+    put32(&b, 0);
+    put32(&b, 0);
+    if (tall)
+        put32(&b, origins.size != 0 ? first + (uint32_t)advances.size : 0);
+    put_buffer(&b, &store);
+    put_buffer(&b, &advances);
+    put_buffer(&b, &origins);
+    return b;
+}
+
+/* Glyphs 0 to 2 use rows (1, 0), (0, 1) and (0, 0), and the glyphs after them the last. In
+   format 0 an entry has one byte, in format 1 two. */
+static inline struct buffer delta_map(uint32_t format)
+{
+    struct buffer b = {0};
+    put8(&b, format);
+    put8(&b, format == 0 ? 0x03 : 0x10); /* 4 bits, or 1, for the row in its set */
+    if (format == 0)
+        put16(&b, 3);
+    else
+        put32(&b, 3);
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t outer = i == 0, inner = i == 1;
+        if (format == 0)
+            put8(&b, outer << 4 | inner);
+        else
+            put16(&b, outer << 1 | inner);
+    }
+    return b;
+}
+
+/* MVAR: number i of the face grows by 10 * (i + 1) with the weight. */
+static inline struct buffer mvar_table(void)
+{
+    static const char tags[7][5] = {"cpht", "hasc", "hdsc", "hlgp", "undo", "unds", "xhgt"};
+    static const uint16_t head[] = {1, 0, 0, 8, 7, 12 + 7 * 8};
+    int rows[7][2] = {{0}};
+    struct buffer b = {0};
+
+    PUT_WORDS(&b, head);
+    for (uint32_t i = 0; i < 7; i++) {
+        put(&b, tags[i], 4);
+        put16(&b, 0);
+        put16(&b, i);
+        rows[i][0] = 10 * ((int)i + 1);
+    }
+    struct buffer store = store_table((const int(*)[2])rows, 7);
+    put_buffer(&b, &store);
+    return b;
+}
+
+/* gvar where glyph 1, a square, has point numbers that both of its tuples share, two opposite
+   corners and the right side: its right moves by 100 with the weight, in a tuple that all
+   glyphs share, and its top by 40 in a region that ends where the axis does. */
+static inline struct buffer shared_gvar(uint32_t glyphs)
+{
+    static const uint16_t data[] = {0x8000 | 2, 24, /* two tuples, shared numbers */
+                                    0,          0,  /* the shared tuple 0; sizes are below */
+                                    0,          0x8000 | 0x4000,
+                                    0x2000,     0, /* its own, from and to */
+                                    0x1000,     0,
+                                    0x4000,     0};
+    struct buffer b = {0}, d = {0};
+    const uint32_t start = 20 + (glyphs + 1) * 4;
+
+    PUT_WORDS(&d, data);
+    /* Three point numbers in bytes: 0, 2 and 5 are steps of 0, 2 and 3. */
+    static const uint8_t numbers[] = {3, 2, 0, 2, 3};
+    static const uint8_t wider[] = {2, 0, 100, 100, 0x82};
+    static const uint8_t taller[] = {0x82, 2, 0, 40, 0};
+    put(&d, numbers, sizeof(numbers));
+    put(&d, wider, sizeof(wider));
+    put(&d, taller, sizeof(taller));
+    set16(d.at + 4, sizeof(wider));
+    set16(d.at + 8, sizeof(taller));
+    while (d.size % 4 != 0)
+        put8(&d, 0);
+
+    put32(&b, 0x00010000);
+    put16(&b, 2);
+    put16(&b, 1);
+    put32(&b, start + (uint32_t)d.size);
+    put16(&b, glyphs);
+    put16(&b, 1);
+    put32(&b, start);
+    for (uint32_t i = 0; i <= glyphs; i++)
+        put32(&b, i < 2 ? 0 : (uint32_t)d.size);
+    put_buffer(&b, &d);
+    put16(&b, 0x4000); /* the shared tuple: the end of the weight axis */
+    put16(&b, 0);
+    return b;
+}
+
+/* Glyphs: empty, two squares, a header without contours. `more` comes after fvar. */
+static inline struct buffer moving_font(const struct buffer *base, struct table *more,
+                                        size_t more_count)
+{
+    struct glyphs g = {{0}, {0}};
+    struct table tables[12] = {{"fvar", fvar_table(2)}};
+
+    glyph_empty(&g);
+    glyph_contour(&g, square, 4);
+    glyph_contour(&g, square, 4);
+    glyph_start(&g, 0, 0, 0);
+    glyph_end(&g);
+    for (size_t i = 0; i < more_count; i++)
+        tables[1 + i] = more[i];
+    return glyf_font(base, &g, 50, tables, 1 + more_count);
+}
+
+/* VORG: 880 for every glyph but glyph 2, which has 700. */
+static inline struct buffer vorg_table(void)
+{
+    static const uint16_t words[] = {1, 0, 880, 1, 2, 700};
+    struct buffer b = {0};
+    PUT_WORDS(&b, words);
+    return b;
+}
+
 /* ---- CFF ---- */
 
 static inline void cs_number(struct buffer *b, int v)
@@ -542,6 +698,10 @@ struct compact {
     const char *matrix;      /* bytes of reals for FontMatrix in the text of charstring() */
     struct buffer store;     /* CFF2 */
     const uint16_t *charset; /* string numbers of glyph 1 and on; NULL means ISOAdobe */
+    struct buffer ranges;    /* or the whole character set as bytes */
+    struct buffer *many;     /* in place of `glyphs` */
+    uint32_t private_size;   /* the Private DICT is made longer to have this size */
+    uint32_t name_size;      /* and the name of string 392 */
     bool two, cid;
 };
 
@@ -558,10 +718,15 @@ static inline struct buffer compact_table(struct compact *c)
 
     for (int i = 0; i < 2; i++)
         put(&own[i], names[i], strlen(names[i]));
+    while (own[1].size < c->name_size)
+        put8(&own[1], 'n');
     put_index(&strings, own, 2, false);
     put_index(&globals, c->global, c->global_count, c->two);
-    put_index(&charstrings, c->glyphs, c->glyph_count, c->two);
-    if (c->charset != NULL) {
+    put_index(&charstrings, c->many != NULL ? c->many : c->glyphs, c->glyph_count, c->two);
+    if (c->ranges.size != 0) {
+        put_buffer(&charset, &c->ranges);
+    }
+    else if (c->charset != NULL) {
         put8(&charset, 0);
         for (uint32_t i = 1; i < c->glyph_count; i++)
             put16(&charset, c->charset[i - 1]);
@@ -570,6 +735,8 @@ static inline struct buffer compact_table(struct compact *c)
         item = charstring("84 #11"); /* StdVW */
         put_buffer(&private, &item);
     }
+    while (private.size + 6 < c->private_size)
+        put8(&private, 6); /* BlueValues without a number, which nothing reads */
     dict_offset(&private, private.size + 6, 19);
     put_index(&locals, c->local, c->local_count, c->two);
     if (c->cid) { /* every glyph uses the one font: format 3 with one range */
@@ -622,7 +789,7 @@ static inline struct buffer compact_table(struct compact *c)
             put(&b, strings.at, strings.size);
         }
         put(&b, globals.at, globals.size);
-        at_charset = c->charset != NULL ? b.size : 0;
+        at_charset = charset.size != 0 ? b.size : 0;
         put(&b, charset.at, charset.size);
         at_select = b.size;
         put(&b, select.at, select.size);
@@ -671,13 +838,47 @@ static inline struct buffer compact_font(const struct buffer *base, struct compa
     return font_with(base, VERSION_OTTO, tables, two ? 4 : 3);
 }
 
-/* One of each kind: glyf, a collection, variable glyf, CFF and CFF2. */
-enum { SAMPLES = 5 };
+/* A variable CFF2 font with vertical metrics and origins that vary: two glyphs 700 high. */
+static inline struct buffer tall_font(void)
+{
+    struct buffer plain = plain_font(TESTFONT_VMTX), font, b;
+    struct compact c = {.glyph_count = 3, .two = true};
+
+    c.glyphs[0] = charstring("");
+    c.glyphs[1] = charstring("50 hmoveto 500 hlineto 700 vlineto");
+    c.glyphs[2] = charstring("50 hmoveto 500 hlineto 700 vlineto");
+    font = compact_font(&plain, &c);
+    struct table tables[] = {
+        {"vmtx", hmtx_table(1000, 20, 3)},
+        {"VORG", vorg_table()},
+        {"VVAR", mapped_table(mixed_store(), delta_map(0), true, delta_map(1))}};
+    b = font_with(&font, VERSION_OTTO, tables, 3);
+    free(font.at);
+    free(plain.at);
+    return b;
+}
+
+/* A variable glyf font with every part of `gvar` and a map in HVAR. */
+static inline struct buffer shared_font(void)
+{
+    struct buffer plain = plain_font(TESTFONT_VMTX), none = {0}, font;
+    struct table more[] = {{"gvar", shared_gvar(4)},
+                           {"HVAR", mapped_table(mixed_store(), delta_map(0), false, none)},
+                           {"MVAR", mvar_table()}};
+    font = moving_font(&plain, more, 3);
+    free(plain.at);
+    return font;
+}
+
+/* One of each kind: glyf, a collection, variable glyf, CFF, CFF2, and the two above. */
+enum { SAMPLES = 7 };
 
 static inline struct buffer sample(int which)
 {
     static const uint16_t charset[] = {34, 125, 391};
     static const int rows[1][2] = {{0, 0}};
+    if (which >= 5)
+        return which == 5 ? tall_font() : shared_font();
     struct buffer plain = plain_font(TESTFONT_VMTX), file;
     struct compact c = {.glyph_count = 4, .charset = charset, .local_count = 1, .two = which == 4};
 

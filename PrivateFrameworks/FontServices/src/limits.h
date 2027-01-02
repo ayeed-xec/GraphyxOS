@@ -21,6 +21,8 @@ enum {
     MAX_COMPONENTS = 4096,      /* of one glyph, on all levels together */
     MAX_TUPLE_POINTS = 1 << 24, /* deltas read for one glyph */
     MAX_REGIONS = 4096,         /* of one item variation store */
+    MAX_DICT_BYTES = 16 * 1024, /* of CFF: real ones have 200, CFF2 blends need a few thousand */
+    MAX_GLYPH_NAME_BYTES = 255, /* what `post` can hold; CFF strings have no limit of their own */
     MAX_SUBROUTINE_DEPTH = 10,  /* Technical Note 5177, appendix B */
     MAX_CFF_STACK = 48,         /* the same */
     MAX_CFF2_STACK = 513,       /* OpenType, CFF2 */

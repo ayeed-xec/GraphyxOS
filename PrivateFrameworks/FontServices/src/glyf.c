@@ -306,7 +306,7 @@ static bool load(font_face_t face, uint32_t glyph, font_scratch_t scratch, uint3
     if (contours < 0)
         return composite_points(face, glyph, data, scratch, depth, work, phantom);
     if (contours == 0)
-        return true;
+        return gvar_apply(face, glyph, scratch, phantom, 4, false, &work->deltas);
     return simple_points(face, glyph, data, (uint32_t)contours, scratch, phantom, work);
 }
 

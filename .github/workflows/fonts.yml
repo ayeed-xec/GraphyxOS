@@ -36,7 +36,7 @@ jobs:
           - group: glyphs
             entries: "glyph gvar charstring charstring2"
           - group: variations
-            entries: "fvar avar hvar mvar"
+            entries: "fvar avar hvar mvar vvar"
           - group: tables
             entries: "name post hmtx vmtx vorg"
     steps:

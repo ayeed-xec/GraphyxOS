@@ -13,7 +13,7 @@
 #include "exercise.h"
 #include "fonts.h"
 
-#define SAMPLES_ANSWER 0xA3755342DE64DACDU
+#define SAMPLES_ANSWER 0x4955253255F2DDA5U
 
 /* The first `size` bytes of a file, in a block of exactly that size. */
 static inline uint64_t exercise_copy(const struct buffer *file, size_t size)

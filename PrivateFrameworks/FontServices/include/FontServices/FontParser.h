@@ -108,7 +108,7 @@ struct font_metrics {
        descent is negative below the baseline, as in the file. */
     double ascent, descent, leading;
     double cap_height, x_height; /* 0 when `OS/2` does not say */
-    double underline_position;   /* the middle of the line, as in `post` */
+    double underline_position;   /* the top of the line, as in `post` */
     double underline_thickness;
     double italic_angle;                /* degrees, counter-clockwise */
     double x_min, y_min, x_max, y_max;  /* the font box of `head` */
@@ -137,7 +137,7 @@ bool font_face_name_at(font_face_t face, uint32_t index, struct font_name *name)
  * of the Macintosh, else the first that can be read. Returns the length of the whole name
  * without the 0 at the end, also when it does not fit, so that NULL and 0 ask for the size.
  * At most `size` bytes are written with the 0; a name that does not fit is cut between
- * characters. Returns 0 when there is none.
+ * characters. Returns 0 when there is none. A U+0000 in the name ends it.
  */
 size_t font_face_copy_name(font_face_t face, uint16_t id, char *buffer, size_t size);
 

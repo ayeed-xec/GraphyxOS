@@ -259,8 +259,31 @@ static void outlines_open(font_face_t face)
         (void)(glyf_open(face) || compact_open(face));
 }
 
+const struct marks *marks_get(font_face_t face, _Atomic(struct marks *) *slot,
+                              void (*fill)(font_face_t face, struct marks *marks))
+{
+    struct marks *marks = atomic_load_explicit(slot, memory_order_acquire);
+
+    if (marks != NULL)
+        return marks;
+    struct marks *const made = calloc(1, sizeof(*made));
+    if (made == NULL)
+        return NULL;
+    fill(face, made);
+    if (atomic_compare_exchange_strong_explicit(slot, &marks, made, memory_order_acq_rel,
+                                                memory_order_acquire))
+        return made;
+    free(made); /* another thread was first */
+    return marks;
+}
+
 static void face_free(font_face_t face)
 {
+    free(atomic_load_explicit(&face->post_marks, memory_order_relaxed));
+    free(atomic_load_explicit(&face->charset_marks, memory_order_relaxed));
+    free(face->hvar.shares);
+    free(face->vvar.shares);
+    free(face->cff.store.shares);
     font_source_release(face->source);
     free(face);
 }
@@ -293,8 +316,8 @@ enum font_status font_face_create(font_source_t source, uint32_t index, font_fac
        `fvar` is a font without axes. */
     if (!axes_open(made))
         made->axis_count = made->instance_count = 0;
-    vertical_open(made);
     outlines_open(made);
+    vertical_open(made);
     made->file_metrics = made->metrics;
     made->identity = atomic_fetch_add_explicit(&last_identity, 1, memory_order_relaxed) + 1;
     *face = made;
@@ -314,9 +337,16 @@ enum font_status font_face_create_variation(font_face_t face, const double *valu
     memcpy((char *)made + shared, (const char *)face + shared, sizeof(*made) - shared);
     atomic_init(&made->references, 1);
     font_source_retain(made->source);
+    made->hvar.shares = made->vvar.shares = made->cff.store.shares = NULL;
     made->metrics = made->file_metrics;
     axes_move(made, values, count);
-    metrics_vary(made);
+    if (made->moved &&
+        (!store_move(&made->hvar, made->place, made->axis_count) ||
+         !store_move(&made->vvar, made->place, made->axis_count) ||
+         !store_move(&made->cff.store, made->place, made->axis_count) || !metrics_vary(made))) {
+        face_free(made);
+        return FONT_NO_MEMORY;
+    }
     made->identity = atomic_fetch_add_explicit(&last_identity, 1, memory_order_relaxed) + 1;
     *variation = made;
     return FONT_OK;

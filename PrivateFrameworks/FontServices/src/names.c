@@ -23,7 +23,7 @@ struct text {
     size_t size;    /* of the buffer */
     size_t length;  /* of the whole text */
     size_t written; /* of what fits */
-    bool full;
+    bool full, ended;
 };
 
 static struct text text_start(char *buffer, size_t size)
@@ -46,6 +46,11 @@ static void text_add(struct text *text, const uint8_t *bytes, size_t count)
 static void text_add_character(struct text *text, uint32_t c)
 {
     uint8_t utf8[4];
+
+    /* The text is a C string, so U+0000 is its end; some old fonts pad names with it. */
+    text->ended = text->ended || c == 0;
+    if (text->ended)
+        return;
 
     if (c < 0x80) {
         utf8[0] = (uint8_t)c;
@@ -222,6 +227,25 @@ static struct bytes bytes_of(const char *text)
     return (struct bytes){(const uint8_t *)text, strlen(text)};
 }
 
+/* Mark i is string i * MARK_STEP. */
+static void post_mark(font_face_t face, struct marks *marks)
+{
+    struct post_names names;
+    struct bytes name;
+    uint32_t count;
+
+    if (post_open(face, &count, &names) != 2)
+        return;
+    while (names.next < 65536 - POST_ROMAN_NAMES) {
+        if (names.next % MARK_STEP == 0) {
+            marks->at[marks->count].offset = (uint32_t)names.at;
+            marks->at[marks->count++].first = names.next;
+        }
+        if (!post_next(&names, &name))
+            return;
+    }
+}
+
 static bool post_name(font_face_t face, uint32_t glyph, struct bytes *name)
 {
     struct post_names names;
@@ -236,11 +260,42 @@ static bool post_name(font_face_t face, uint32_t glyph, struct bytes *name)
         *name = bytes_of(macintosh_glyph_name(index));
         return true;
     }
+    index -= POST_ROMAN_NAMES;
+    const struct marks *const marks = marks_get(face, &face->post_marks, post_mark);
+    if (marks == NULL || index / MARK_STEP >= marks->count)
+        return false; /* the strings end before this one */
+    names.at = marks->at[index / MARK_STEP].offset;
+    names.next = marks->at[index / MARK_STEP].first;
     do {
         if (!post_next(&names, name))
             return false;
-    } while (names.next <= index - POST_ROMAN_NAMES);
+    } while (names.next <= index);
     return true;
+}
+
+/* The names of glyphs are ASCII by the standards; a byte that is not is taken as Latin 1. */
+static void text_add_name(struct text *text, struct bytes name)
+{
+    for (uint64_t i = 0; i < name.length; i++)
+        text_add_character(text, name.at[i]);
+}
+
+bool name_spells(struct bytes name, struct bytes text)
+{
+    char spelled[MAX_GLYPH_NAME_BYTES * 2 + 1]; /* Latin 1 takes two bytes at most */
+    struct text own = text_start(spelled, sizeof(spelled));
+
+    /* Most names differ at once. */
+    if (name.length == 0 || text.length == 0 || (name.at[0] < 0x80 && name.at[0] != text.at[0]))
+        return false;
+    text_add_name(&own, name);
+    return text_end(&own) == text.length && memcmp(spelled, text.at, (size_t)text.length) == 0;
+}
+
+/* A font with character set names keeps them there, and its `post` has none. */
+static bool names_in_cff(font_face_t face)
+{
+    return face->metrics.outlines == FONT_OUTLINE_CFF && !face->cff.by_cid;
 }
 
 size_t font_face_copy_glyph_name(font_face_t face, uint32_t glyph, char *buffer, size_t size)
@@ -249,19 +304,9 @@ size_t font_face_copy_glyph_name(font_face_t face, uint32_t glyph, char *buffer,
     struct bytes name;
 
     if (glyph < face->metrics.glyph_count &&
-        (face->metrics.outlines == FONT_OUTLINE_CFF
-             ? cff_glyph_name(face, glyph, &name) || post_name(face, glyph, &name)
-             : post_name(face, glyph, &name))) {
-        /* The names are ASCII by the standards; a byte that is not is taken as Latin 1. */
-        for (uint64_t i = 0; i < name.length; i++)
-            text_add_character(&text, name.at[i]);
-    }
+        (names_in_cff(face) ? cff_glyph_name(face, glyph, &name) : post_name(face, glyph, &name)))
+        text_add_name(&text, name);
     return text_end(&text);
-}
-
-static bool same(struct bytes a, struct bytes b)
-{
-    return a.length == b.length && memcmp(a.at, b.at, (size_t)a.length) == 0;
 }
 
 bool font_face_glyph_with_name(font_face_t face, const char *name, uint32_t *glyph)
@@ -274,20 +319,20 @@ bool font_face_glyph_with_name(font_face_t face, const char *name, uint32_t *gly
 
     if (wanted.length == 0)
         return false;
-    if (face->metrics.outlines == FONT_OUTLINE_CFF && !face->cff.by_cid)
+    if (names_in_cff(face))
         return cff_glyph_with_name(face, wanted, glyph);
 
     const uint32_t format = post_open(face, &count, &names);
     if (format == 0)
         return false;
     for (uint32_t i = 0; i < POST_ROMAN_NAMES; i++) {
-        if (same(bytes_of(macintosh_glyph_name(i)), wanted))
+        if (name_spells(bytes_of(macintosh_glyph_name(i)), wanted))
             marked[i / 8] |= (uint8_t)(1 << i % 8);
     }
     /* Format 2 may also spell a name of that list out, or one name twice. */
     while (format == 2 && names.next < 65536 - POST_ROMAN_NAMES && post_next(&names, &other)) {
         const uint32_t i = POST_ROMAN_NAMES + names.next - 1;
-        if (same(other, wanted))
+        if (name_spells(other, wanted))
             marked[i / 8] |= (uint8_t)(1 << i % 8);
     }
     for (uint32_t i = 0; i < count && i < face->metrics.glyph_count; i++) {
