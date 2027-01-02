@@ -41,6 +41,7 @@ struct child {
     int status;
     uint32_t space; /* 0: the kernel has no reason */
     uint64_t code;
+    bool stopped; /* by a signal: xnu tells waitid of it whatever the options */
 };
 
 static struct model {
@@ -182,17 +183,30 @@ int model_waitid(idtype_t type, id_t id, siginfo_t *info, int options)
 {
     bool any = false;
 
-    called('i');
-    (void)id;
-    CHECK(type == P_ALL);
+    called(type == P_ALL ? 'i' : 'p');
+    CHECK(type == P_ALL || type == P_PID);
     CHECK_INT(options, WEXITED | WNOHANG | WNOWAIT);
     if (m.wait_error != 0) {
         return fail(m.wait_error);
     }
+    /*
+     * As waitid_nocancel of xnu: its WSTOPPED is 0177 in the kernel, so each option asks for
+     * stopped children too, and the first child in the list that has ended or is stopped is
+     * the answer. WNOWAIT leaves a stopped one to be told again.
+     */
     for (size_t i = 0; i < CHILDREN; i++) {
-        any = any || m.children[i].pid != 0;
-        if (m.children[i].ended) {
-            info->si_pid = m.children[i].pid;
+        const struct child *child = &m.children[i];
+
+        if (child->pid == 0 || (type == P_PID && child->pid != (pid_t)id)) {
+            continue;
+        }
+        any = true;
+        if (child->ended || child->stopped) {
+            info->si_signo = SIGCHLD;
+            info->si_pid = child->pid;
+            info->si_code = !child->ended              ? CLD_STOPPED
+                            : WIFEXITED(child->status) ? CLD_EXITED
+                                                       : CLD_KILLED;
             return 0;
         }
     }
@@ -261,6 +275,28 @@ int proc_listpids(uint32_t type, uint32_t typeinfo, void *buffer, int buffersize
     size_t room = (size_t)buffersize / sizeof(pid_t);
     size_t n = m.nprocesses;
 
+    if (type == PROC_PPID_ONLY) {
+        /* The children of launchd, those that have ended too, in the kernel's order. */
+        called('L');
+        CHECK_INT(typeinfo, (uint32_t)getpid());
+        if (m.list_error != 0) {
+            errno = m.list_error;
+            return -1;
+        }
+        n = 0;
+        for (size_t i = 0; i < CHILDREN; i++) {
+            if (m.children[i].pid != 0) {
+                if (buffer != NULL && n < room) {
+                    ((pid_t *)buffer)[n] = m.children[i].pid;
+                }
+                n++;
+            }
+        }
+        if (buffer == NULL) {
+            return (int)((n + 20) * sizeof(pid_t));
+        }
+        return (int)((n < room ? n : room) * sizeof(pid_t));
+    }
     called('l');
     CHECK_INT(type, PROC_ALL_PIDS);
     CHECK_INT(typeinfo, 0);
@@ -620,8 +656,8 @@ static void test_reap(void)
     CHECK(calls_were("i"));
     CHECK_INT(p->exit_reason(p->ctx, 100, &reason), ESRCH);
 
-    m.children[1] = (struct child){101, true, SIGKILL, 1, 3};
-    m.children[2] = (struct child){102, true, 3 << 8, 0, 0};
+    m.children[1] = (struct child){101, true, SIGKILL, 1, 3, false};
+    m.children[2] = (struct child){102, true, 3 << 8, 0, 0, false};
     CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
     CHECK(calls_were("irw"));
     CHECK_INT(pid, 101);
@@ -639,14 +675,14 @@ static void test_reap(void)
 
     /* The end of launchd's own program is not told. */
     others.state_program = 103;
-    m.children[1] = (struct child){103, true, 0, 0, 0};
-    m.children[2] = (struct child){104, true, 0, 5, 1};
+    m.children[1] = (struct child){103, true, 0, 0, 0, false};
+    m.children[2] = (struct child){104, true, 0, 5, 1, false};
     CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
     CHECK(calls_were("irwirw"));
     CHECK_INT(pid, 104);
     CHECK_INT(p->exit_reason(p->ctx, 104, &reason), 0);
     CHECK_INT(reason.space, 5);
-    m.children[1] = (struct child){103, true, 0, 0, 0};
+    m.children[1] = (struct child){103, true, 0, 0, 0, false};
     CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
     CHECK(calls_were("irwi"));
 
@@ -655,6 +691,90 @@ static void test_reap(void)
     CHECK(calls_were("i"));
     m.wait_error = 0;
     m.children[0].pid = 0;
+}
+
+/*
+ * A job that is stopped has not ended. The kernel tells waitid of it first, each time, and
+ * those that have ended stand behind it.
+ */
+static void test_stopped_child(void)
+{
+    pid_t pid = 0;
+    int status = 0;
+
+    forget_calls();
+    m.children[0] = (struct child){.pid = 200, .stopped = true};
+    CHECK_INT(p->ended(p->ctx, &pid), 0);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    CHECK(m.children[0].pid == 200);
+    forget_calls();
+
+    /* Two that ended behind it are found, in their order, and it stays. */
+    m.children[1] = (struct child){.pid = 201};
+    m.children[2] = (struct child){.pid = 202, .ended = true, .status = 2 << 8};
+    m.children[3] = (struct child){.pid = 203, .ended = true, .status = SIGKILL};
+    CHECK_INT(p->ended(p->ctx, &pid), 1);
+    CHECK_INT(pid, 202);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 202);
+    CHECK_INT(status, 2 << 8);
+    CHECK_INT(p->ended(p->ctx, &pid), 1);
+    CHECK_INT(pid, 203);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 203);
+    CHECK_INT(status, SIGKILL);
+    CHECK_INT(p->ended(p->ctx, &pid), 0);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    CHECK(m.children[0].pid == 200 && m.children[1].pid == 201);
+    forget_calls();
+
+    /* Without ended(), as for the first in a turn. */
+    m.children[2] = (struct child){.pid = 204, .ended = true, .status = 0};
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 204);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    forget_calls();
+
+    /* Many behind it cost one list, not one list each. */
+    for (size_t i = 2; i < CHILDREN; i++) {
+        m.children[i] = (struct child){.pid = (pid_t)(300 + i), .ended = true};
+    }
+    for (size_t i = 2; i < CHILDREN; i++) {
+        CHECK_INT(p->ended(p->ctx, &pid), 1);
+        CHECK_INT(pid, (pid_t)(300 + i));
+        CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    }
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    {
+        size_t lists = 0;
+
+        for (size_t i = 0; i < m.count; i++) {
+            lists += m.calls[i] == 'L';
+        }
+        CHECK(lists <= 2);
+    }
+    forget_calls();
+
+    /* The list cannot be had: nothing is taken for ended, and the next turn asks again. */
+    m.children[2] = (struct child){.pid = 205, .ended = true};
+    m.list_error = ENOMEM;
+    CHECK_INT(p->ended(p->ctx, &pid), 0);
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    m.list_error = 0;
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 205);
+
+    forget_calls();
+
+    /* It goes on, and ends as any other. */
+    m.children[0].stopped = false;
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 0);
+    CHECK(calls_were("i"));
+    m.children[0].ended = true;
+    CHECK_INT(p->reap(p->ctx, &pid, &status), 1);
+    CHECK_INT(pid, 200);
+    m.children[1].pid = 0;
+    forget_calls();
 }
 
 static void test_process_list(void)
@@ -809,6 +929,7 @@ void run_posix_tests(void)
     test_transactions();
     test_shared_coalition();
     test_reap();
+    test_stopped_child();
     test_process_list();
     test_small_calls();
     test_request_build();

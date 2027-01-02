@@ -91,6 +91,10 @@ struct posix_state {
     struct log *log;
     pid_t ended;       /* the child that posix_reap gave last, and why it ended */
     pid_t found_ended; /* the child that posix_ended gave and posix_reap takes next */
+    pid_t *children;   /* of launchd, while ended ones are looked for behind a stopped one */
+    size_t children_room;
+    size_t nchildren;
+    size_t child_at;
     struct exit_reason ended_reason;
 };
 
@@ -1454,18 +1458,96 @@ static void read_exit_reason(pid_t pid)
     }
 }
 
-/* A child that has ended, which stays a process entry until posix_reap takes it. */
-static int posix_ended(void *ctx, pid_t *pid)
+#define WAIT_ENDED (WEXITED | WNOHANG | WNOWAIT)
+
+static bool ended_code(int code)
+{
+    return code == CLD_EXITED || code == CLD_KILLED || code == CLD_DUMPED;
+}
+
+/*
+ * The children one by one, from where the turn before stopped. The list is taken once for a
+ * run of calls that find something, so that many ended children behind a stopped one cost one
+ * list and not one each. A child that ends after the list was taken sends its own SIGCHLD.
+ */
+static pid_t find_ended_behind(void)
 {
     siginfo_t info;
 
-    (void)ctx;
-    if (state.found_ended == 0) {
-        memset(&info, 0, sizeof(info));
-        if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0 || info.si_pid == 0) {
+    if (state.nchildren == 0) {
+        int bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), NULL, 0);
+        size_t room = bytes > 0 ? (size_t)bytes / sizeof(pid_t) : 0;
+
+        if (room > state.children_room) {
+            /* Without the memory the old room is used: the rest is found in a later turn. */
+            pid_t *grown = realloc(state.children, room * sizeof(pid_t));
+
+            if (grown != NULL) {
+                state.children = grown;
+                state.children_room = room;
+            }
+        }
+        if (state.children_room == 0) {
             return 0;
         }
-        state.found_ended = info.si_pid;
+        bytes = proc_listpids(PROC_PPID_ONLY, (uint32_t)getpid(), state.children,
+                              (int)(state.children_room * sizeof(pid_t)));
+        if (bytes <= 0) {
+            return 0;
+        }
+        state.nchildren = (size_t)bytes / sizeof(pid_t);
+        state.child_at = 0;
+    }
+    while (state.child_at < state.nchildren) {
+        pid_t child = state.children[state.child_at++];
+
+        memset(&info, 0, sizeof(info));
+        if (child > 0 && waitid(P_PID, (id_t)child, &info, WAIT_ENDED) == 0 &&
+            info.si_pid == child && ended_code(info.si_code)) {
+            return child;
+        }
+    }
+    state.nchildren = 0;
+    return 0;
+}
+
+/*
+ * A child that has ended and is not reaped: its number, 0 for none, -1 for an error.
+ *
+ * xnu is built without UNIX03, and there WSTOPPED is 0177 (bsd/sys/wait.h): every option has
+ * one of its bits, so waitid tells of a child that a signal stopped too, whatever was asked.
+ * With WNOWAIT it tells of the same one each time, and those that ended stand behind it. Such a
+ * child has not ended. Then each child is asked for alone. Never waitpid(-1): it would reap a
+ * leader before its group is ended.
+ */
+static pid_t find_ended(void)
+{
+    siginfo_t info;
+
+    memset(&info, 0, sizeof(info));
+    if (waitid(P_ALL, 0, &info, WAIT_ENDED) != 0) {
+        return errno == ECHILD ? 0 : -1;
+    }
+    if (info.si_pid == 0) {
+        return 0;
+    }
+    if (ended_code(info.si_code)) {
+        return info.si_pid;
+    }
+    return find_ended_behind();
+}
+
+/* A child that has ended, which stays a process entry until posix_reap takes it. */
+static int posix_ended(void *ctx, pid_t *pid)
+{
+    (void)ctx;
+    if (state.found_ended == 0) {
+        pid_t found = find_ended();
+
+        if (found <= 0) {
+            return 0;
+        }
+        state.found_ended = found;
     }
     *pid = state.found_ended;
     return 1;
@@ -1478,28 +1560,25 @@ static int posix_ended(void *ctx, pid_t *pid)
  */
 static int posix_reap(void *ctx, pid_t *pid, int *status)
 {
-    siginfo_t info;
+    pid_t found;
     int st;
 
     (void)ctx;
     do {
-        memset(&info, 0, sizeof(info));
-        if (state.found_ended != 0) {
-            info.si_pid = state.found_ended;
-            state.found_ended = 0;
+        found = state.found_ended;
+        state.found_ended = 0;
+        if (found == 0) {
+            found = find_ended();
         }
-        else if (waitid(P_ALL, 0, &info, WEXITED | WNOHANG | WNOWAIT) != 0) {
-            return errno == ECHILD ? 0 : -1;
+        if (found <= 0) {
+            return (int)found;
         }
-        if (info.si_pid == 0) {
-            return 0;
-        }
-        read_exit_reason(info.si_pid);
-        if (waitpid(info.si_pid, &st, WNOHANG) != info.si_pid) {
+        read_exit_reason(found);
+        if (waitpid(found, &st, WNOHANG) != found) {
             return -1;
         }
-    } while (state_program_reaped(info.si_pid, st));
-    *pid = info.si_pid;
+    } while (state_program_reaped(found, st));
+    *pid = found;
     *status = st;
     return 1;
 }
