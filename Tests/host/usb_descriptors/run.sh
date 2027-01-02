@@ -4,6 +4,7 @@
 #
 # Host suite for the checks that our patches put before the descriptors of a USB device
 # (ADR-634): clang and gcc-14, address and undefined sanitizers, and a fuzzer.
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,6 +46,13 @@ build() {
         -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes -Wmissing-prototypes \
         -I "$here" -I "$out/src/IOUSBFamily/Headers" -o "$output" "$main" "$here/walk.c"
 }
+
+if [ -n "${FUZZ_OUT:-}" ]; then
+    build clang "$out/fuzz" "$here/fuzz.c" -fsanitize=fuzzer
+    mv "$out/fuzz" "$FUZZ_OUT/descriptors"
+    echo "-max_len=512 -timeout=5" >"$FUZZ_OUT/descriptors.flags"
+    exit 0
+fi
 
 build clang "$out/check-clang" "$here/check.c"
 "$out/check-clang"

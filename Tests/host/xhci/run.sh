@@ -9,12 +9,28 @@
 #
 #   FUZZ_SECONDS  how long the fuzzer runs; 5 otherwise
 #   BUILD_DIR   where the programs go; a fresh temporary folder otherwise
+# With FUZZ_OUT set it only builds the fuzzer into that folder, for Tools/ci/fuzz-run.sh.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/xhci.XXXXXX")}
 mkdir -p "$dir"
 src=$root/Kernel/Extensions/AppleUSBXHCI/src
+
+# build_fuzz <segments> <output>
+build_fuzz() {
+	clang -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion \
+		-fsanitize=address,undefined,fuzzer -fno-sanitize-recover=all \
+		-DXHCI_ENDPOINT_SEGMENTS="${1}u" -DXHCI_OBSERVED=model_observed -I"$src" \
+		-o "$2" "$root/Tests/host/xhci/fuzz.c" "$src/xhci.c" "$src/devices.c" "$src/roothub.c"
+}
+if [ -n "${FUZZ_OUT:-}" ]; then
+	for segments in 1 3; do
+		build_fuzz "$segments" "$FUZZ_OUT/xhci$segments"
+		echo "-max_len=2048 -timeout=25" >"$FUZZ_OUT/xhci$segments.flags"
+	done
+	exit 0
+fi
 
 pids=()
 for compiler in clang gcc-14; do
@@ -47,10 +63,7 @@ if printf 'int LLVMFuzzerTestOneInput(const unsigned char *d, unsigned long n);\
 	pids=()
 	for segments in 1 3; do
 		(
-			clang -std=gnu11 -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion \
-				-fsanitize=address,undefined,fuzzer -fno-sanitize-recover=all \
-				-DXHCI_ENDPOINT_SEGMENTS="${segments}u" -DXHCI_OBSERVED=model_observed -I"$src" \
-				-o "$dir/fuzz-$segments" "$root/Tests/host/xhci/fuzz.c" "$src/xhci.c" "$src/devices.c" "$src/roothub.c"
+			build_fuzz "$segments" "$dir/fuzz-$segments"
 			"$dir/fuzz-$segments" -max_total_time="${FUZZ_SECONDS:-5}" -max_len=2048 -timeout=25 \
 				-artifact_prefix="$dir/" >"$dir/fuzz-$segments.log" 2>&1 || {
 				tail -n 40 "$dir/fuzz-$segments.log" >&2
