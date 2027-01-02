@@ -388,6 +388,9 @@ Tools/ci/exports.sh --build-dir "$build_root"
 step "Foundation exports match Docs/spec/Foundation-exports.md and its link stub"
 Tools/ci/foundation-exports.sh --build-dir "$build_root"
 
+step "FSEvents exports match Docs/spec/FSEvents-exports.md on both targets"
+Tools/ci/exports.sh --framework FSEvents --build-dir "$build_root"
+
 step "libedit exports match Docs/spec/libedit-exports.md and hide Libraries/libedit/unexports"
 bash Tools/ci/libedit-exports.sh --build-dir "$build_root"
 

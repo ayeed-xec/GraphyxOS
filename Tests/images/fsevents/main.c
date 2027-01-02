@@ -60,7 +60,7 @@ struct peer {
     mach_port_t events; /* where the batches come */
     mach_port_t stream;
     uint64_t latest; /* when it began */
-    uint64_t sequence, last_id, flushed;
+    uint64_t sequence, last_id;
     unsigned batches, count;
     uint32_t flags;
     bool disorder;
@@ -161,7 +161,7 @@ static void send_number(const struct peer *peer, mach_msg_id_t what, uint64_t se
                                         .msgh_size = sizeof(m),
                                         .msgh_remote_port = peer->stream,
                                         .msgh_id = what},
-                               .sequence = sequence};
+                               .number = sequence};
 
     (void)mach_msg(&m.head, MACH_SEND_MSG, sizeof(m), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
 }
@@ -172,7 +172,6 @@ static bool peer_take(struct peer *peer, unsigned ms)
     union {
         mach_msg_header_t head;
         struct batch_message batch;
-        struct number_message number;
         unsigned char bytes[256];
     } m;
     struct batch_reader reader;
@@ -183,12 +182,6 @@ static bool peer_take(struct peer *peer, unsigned ms)
     if (mach_msg(&m.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(m), peer->events, ms,
                  MACH_PORT_NULL) != MACH_MSG_SUCCESS) {
         return false;
-    }
-    if (m.head.msgh_id == MESSAGE_FLUSHED) {
-        peer->flushed++;
-        check(m.number.sequence == peer->sequence, "flushed %llu after batch %llu",
-              m.number.sequence, peer->sequence);
-        return true;
     }
     if (m.head.msgh_id != MESSAGE_BATCH ||
         !batch_open(&reader, m.batch.batch.address, m.batch.batch.size, &head)) {
@@ -230,15 +223,33 @@ static bool saw(const struct peer *peer, const char *path)
 /* Everything from before the call is here afterwards. */
 static void peer_flush(struct peer *peer)
 {
-    const uint64_t before = peer->flushed;
+    const mach_port_t reply = reply_port();
+    struct number_message out = {
+        .head = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE),
+                 .msgh_size = sizeof(out),
+                 .msgh_remote_port = peer->stream,
+                 .msgh_local_port = reply,
+                 .msgh_id = MESSAGE_FLUSH}};
+    struct {
+        struct number_message m;
+        mach_msg_max_trailer_t trailer;
+    } in;
+    mach_msg_return_t result;
 
-    send_number(peer, MESSAGE_FLUSH, 0);
-    while (peer->flushed == before) {
-        if (!peer_take(peer, SOON)) {
-            check(false, "no answer to a flush");
-            return;
+    (void)mach_msg(&out.head, MACH_SEND_MSG, sizeof(out), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
+    for (unsigned waited = 0; waited < SOON; waited += 5) {
+        result = mach_msg(&in.m.head, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(in), reply, 0,
+                          MACH_PORT_NULL);
+        if (result == MACH_MSG_SUCCESS) {
+            break;
         }
+        (void)peer_take(peer, 5);
     }
+    check(result == MACH_MSG_SUCCESS && in.m.head.msgh_id == MESSAGE_FLUSHED,
+          "no answer to a flush");
+    while (result == MACH_MSG_SUCCESS && peer->sequence < in.m.number && peer_take(peer, SOON)) {
+    }
+    (void)mach_port_destruct(mach_task_self(), reply, 0, 0);
 }
 
 static void touch(const char *path)
@@ -440,7 +451,7 @@ static void test_hostile(mach_port_t to)
             continue;
         }
         m.head.msgh_size = (mach_msg_size_t)(sizeof(m.head) + 4 * (i % 3));
-        m.sequence = i;
+        m.number = i;
         check(mach_msg(&m.head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, m.head.msgh_size, 0,
                        MACH_PORT_NULL, SOON, MACH_PORT_NULL) == MACH_MSG_SUCCESS,
               "send");
@@ -501,6 +512,18 @@ static void mount_memory(char *where)
     check(status == 0, "mount_tmpfs %s: %#x", where, (unsigned)status);
 }
 
+static void test_library(void)
+{
+    char *program[] = {"fsevents-library", NULL};
+    int status = -1;
+    pid_t child;
+
+    if (posix_spawn(&child, "/bin/fsevents-library", NULL, NULL, program, NULL) == 0) {
+        (void)waitpid(child, &status, 0);
+    }
+    check(status == 0, "the library's part: %#x", (unsigned)status);
+}
+
 int main(void)
 {
     static struct peer peer;
@@ -522,6 +545,7 @@ int main(void)
     test_hostile(to);
     check(peer_open(&peer, to, WORK, 0, 0, SINCE_NOW) == 0, "open");
     test_restart(peer.latest);
+    test_library();
     printf("fsevents: %u checks, %u failed\n", checks, failed);
     printf("fsevents: done\n");
     return failed == 0 ? 0 : 1;

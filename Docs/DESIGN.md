@@ -198,10 +198,14 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── CoreServices/             the umbrella and the parts inside it (ADR-1110)
+│   │   ├── CoreServices/         re-exports the parts
+│   │   └── FSEvents/             tells a program which directories changed
 │   ├── IOSurface/                pixels that processes share (ADR-660)
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers,
-│                                 IOSurface-headers and IOKitUser-headers stage
+│                                 IOSurface-headers, CoreServices-headers and
+│                                 IOKitUser-headers stage
 │                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd

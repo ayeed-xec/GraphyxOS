@@ -2,12 +2,13 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # The root volume of Tests/boot/smoke-fsevents.sh: launchd as process 1, fseventsd as the job
-# it is, and a job with many clients.
+# it is, and a job with many clients: first by messages alone, and then
+# through the public library.
 volume     = "FileEvents"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
-# no program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchctl", "fseventsd", "test-fsevents", "objc4", "objc4-trampolines"]
+# no program here names either. CoreFoundation links Foundation upward.
+components = ["dyld", "launchd", "xpcproxy", "launchctl", "fseventsd", "test-fsevents", "objc4", "objc4-trampolines", "Foundation"]
 
 [programs]
 "/sbin/launchd" = "launchd"
@@ -16,6 +17,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchctl", "fseventsd", "test-fse
 "/usr/libexec/fseventsd" = "fseventsd"
 "/bin/launchctl" = "launchctl"
 "/bin/fsevents-test" = "test-fsevents"
+"/bin/fsevents-library" = "test-fsevents-library"
 
 [entitlements]
 "/usr/libexec/fseventsd" = "Services/fseventsd/entitlements.plist"

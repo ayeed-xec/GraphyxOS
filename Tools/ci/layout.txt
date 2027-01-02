@@ -179,6 +179,10 @@ comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
 comp  Frameworks/Foundation
 comp  Frameworks/Foundation-headers
+group Frameworks/CoreServices
+comp  Frameworks/CoreServices/CoreServices
+comp  Frameworks/CoreServices/FSEvents
+comp  Frameworks/CoreServices-headers
 comp  Frameworks/IOSurface
 comp  Frameworks/IOSurface-headers
 comp  Frameworks/CoreText

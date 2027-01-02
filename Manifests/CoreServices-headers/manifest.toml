@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The public headers of CoreServices.framework and its parts (ADR-1110). Headers only (ADR-96).
+name    = "CoreServices-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root  = "Frameworks/CoreServices"
+install_list = "Manifests/CoreServices-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "libdispatch-headers", "xnu-headers"]

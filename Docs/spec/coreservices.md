@@ -48,6 +48,11 @@ needs it waits, or takes the behaviour named here as ours.
 
 All of this is macOS 26.3 or another build, not the 26.5 target, and is measured again with R480.
 
+The Mac runs macOS 27.3.1 (26C91) since 2027-01-01. What a probe finds there is not yet true for 26.5. Names,
+flags and constants are checked against the 26.5 SDK or published source. Every list of built-in types or encodings
+says for each row on which release it was seen, and a type that the 26.5 SDK's `UTCoreTypes` does not know
+stays out.
+
 ### Who owns which part
 
 | Part | What is in it (D2) | Who builds it |
@@ -205,7 +210,27 @@ does is pending-probe `coreservices/events:hidden`; until then this strict rule 
 
 **Library side.** The stream object, scheduling on a run loop or a dispatch queue, the three forms of the
 path argument (C strings, CF strings, extended data), `FlushSync` and `FlushAsync`, exclusion paths and
-`IgnoreSelf`/`MarkSelf`. When the daemon ends, the library connects again and reports `MustScanSubDirs`.
+`IgnoreSelf`. When the daemon ends, the library connects again and reports `MustScanSubDirs`.
+
+- *One port for each stream.* Batches, the daemon's answer to a new connection and the kernel's word that the daemon is gone
+  all come to it. A run loop, a dispatch queue and `FlushSync` take messages from it by the same code.
+- *One callback at a time.* The daemon sends the next batch after the answer to the last, and the answer leaves
+  when the callback has returned. A `FlushSync` from inside the callback answers that batch first, or it would wait
+  for itself.
+- *`FlushSync`* runs the callback on its own thread when nobody else takes the messages, so it works on the
+  thread whose run loop or queue the stream is on. *`FlushAsync`* returns the number of the stream's latest event.
+- *Start, stop, start.* Each start has a number that the daemon repeats in its batches, so a late batch of the
+  start before is dropped. The second start goes on from the last event; without a history (C2) that is
+  `MustScanSubDirs`, unless nothing happened in between.
+- *Around a start.* The kernel keeps an event for up to 10 ms, so a stream may be told of a change from just before
+  its start. That is one notice too many and never one too few.
+- *The end of the daemon.* The daemon has the only right to send to the stream's port. When that is gone, the kernel
+  says so (no senders), and the library sends its request again. launchd starts the daemon for it. No thread of the
+  program waits: the answer comes to the same port.
+- *Paths* are made absolute and free of symbolic links when the stream is created, because the kernel reports them so.
+  The part that does not exist yet stays as it is. What macOS does is pending-probe `coreservices/events`.
+- *Never half a promise.* `WatchRoot`, `FileEvents`, `MarkSelf` and `FullHistory` are not built; a stream that asks for
+  one of them does not start.
 
 ### Files and text (ADR-1112, C3 and C4)
 
@@ -434,7 +459,7 @@ All three were accepted on 2027-01-01.
 - `FSMoveObjectToTrashSync` and `AESendMessage` (trash) are not probed: the first would put a file into the
   user's Trash, the second needs another program to answer.
 - The two additions to launchd for the end of an application.
-- All measured values are from 26.3; R480 is to run on the Mac as it is then, and says which version it was.
+- All measured values are from 26.3. R480 will run on macOS 27, see [The umbrella](#the-umbrella).
 - Hard links on APFS (`APFSIOC_NEXT_LINK`), a known gap of C1. An event for a file with several names gives one of
   them, and every name has the same link id, the inode's. A program that watches the folder of another name is
   not told. The call needs an id for each link; which ids macOS gives, and in what order, probe R28
