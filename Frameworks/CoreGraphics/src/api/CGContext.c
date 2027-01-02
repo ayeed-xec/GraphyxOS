@@ -947,12 +947,19 @@ static void clip_set(CGContextRef c, struct clip *clip)
 // Without a path the clip stays as it is (coregraphics/gstate:fill-empty).
 static void clip_to_path(CGContextRef c, enum fill_rule rule)
 {
-    bool has_shape;
+    struct box box = {0, 0, 0, 0};
 
     if (c->path.element_count == 0)
         return;
-    has_shape = raster_fill(c, &c->path, NULL);
-    clip_set(c, has_shape ? clip_intersect_raster(c->state->clip, c->raster, rule) : NULL);
+    // From device space to rows. The points that bend curves count, which is a choice.
+    if (path_is_rect(&c->path, &box) || path_control_box(&c->path, &box))
+        box = (struct box){box.x0, c->bounds.y1 - box.y1, box.x1, c->bounds.y1 - box.y0};
+    if (path_is_rect(&c->path, NULL))
+        clip_set(c, clip_intersect_rect(c->state->clip, box, context_antialiases(c)));
+    else if (raster_fill(c, &c->path, NULL))
+        clip_set(c, clip_intersect_raster(c->state->clip, c->raster, rule, box));
+    else
+        clip_set(c, NULL);
     current_path_reset(c);
 }
 
@@ -966,6 +973,14 @@ void CGContextEOClip(CGContextRef c)
 {
     if (HAS_CONTEXT(c))
         clip_to_path(c, FILL_EVEN_ODD);
+}
+
+// Null rectangles and those with a NaN are left out, and without any other the clip stays as it is
+// (coregraphics/clip:empty, rects).
+static bool rect_is_none(CGRect rect)
+{
+    return CGRectIsNull(rect) || isnan(rect.origin.x) || isnan(rect.origin.y) ||
+           isnan(rect.size.width) || isnan(rect.size.height);
 }
 
 void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
@@ -986,18 +1001,21 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
         return;
     }
     for (size_t i = 0; i < count && all_boxes; i++)
-        if (!CGRectIsNull(rects[i]))
+        if (!rect_is_none(rects[i]))
             all_boxes = rect_to_box(c, rects[i], &boxes[used++]);
     if (all_boxes) {
-        clip_set(c,
-                 used == 1
-                     ? clip_intersect_rect(c->state->clip, boxes[0], context_antialiases(c))
-                     : clip_intersect_rects(c->state->clip, boxes, used, context_antialiases(c)));
+        if (used > 0)
+            clip_set(
+                c, used == 1
+                       ? clip_intersect_rect(c->state->clip, boxes[0], context_antialiases(c))
+                       : clip_intersect_rects(c->state->clip, boxes, used, context_antialiases(c)));
     }
     else {
         bool everything = false;
 
         for (size_t i = 0; i < count; i++) {
+            if (rect_is_none(rects[i]))
+                continue;
             everything = everything || CGRectIsInfinite(rects[i]);
             add_rect(&c->path, &c->state->ctm, rects[i]);
         }
@@ -1022,12 +1040,9 @@ void CGContextResetClip(CGContextRef c)
 
 CGRect CGContextGetClipBoundingBox(CGContextRef c)
 {
-    struct pixel_box box;
+    struct box box;
 
-    if (!HAS_CONTEXT(c))
-        return CGRectNull;
-    box = clip_box(c->state->clip);
-    if (pixel_box_is_empty(box))
+    if (!HAS_CONTEXT(c) || !clip_outline(c->state->clip, &box))
         return CGRectNull;
     return CGContextConvertRectToUserSpace(
         c, CGRectMake(box.x0, box.y0, box.x1 - box.x0, box.y1 - box.y0));

@@ -2260,6 +2260,21 @@ static int32_t side_to_grid(double v)
     return (int32_t)floor(fmin(fmax(v, -LIMIT), LIMIT) * (double)RECT_ONE + 0.5);
 }
 
+struct pixel_box raster_rect_pixels(struct box box)
+{
+    if (isnan(box.x0) || isnan(box.y0) || isnan(box.x1) || isnan(box.y1))
+        return (struct pixel_box){0, 0, 0, 0};
+    const int32_t left = side_to_grid(fmin(box.x0, box.x1));
+    const int32_t right = side_to_grid(fmax(box.x0, box.x1));
+    const int32_t top = side_to_grid(fmin(box.y0, box.y1));
+    const int32_t bottom = side_to_grid(fmax(box.y0, box.y1));
+    if (left == right || top == bottom)
+        return (struct pixel_box){0, 0, 0, 0};
+    return (struct pixel_box){left >> RECT_BITS, top >> RECT_BITS,
+                              (right + RECT_ONE - 1) >> RECT_BITS,
+                              (bottom + RECT_ONE - 1) >> RECT_BITS};
+}
+
 // A rectangle's bytes are 255ths of the area, rounded down, where every other shape has 256ths.
 // Without anti-aliasing every pixel that it reaches into is painted.
 void raster_rect(struct box box, struct pixel_box clip, bool antialias, span_function function,

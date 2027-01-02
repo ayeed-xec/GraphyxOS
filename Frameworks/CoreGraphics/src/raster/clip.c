@@ -30,7 +30,42 @@ struct clip {
     // A row is the number of its runs and then the runs. They start at the smallest column, 0
     // coverage included, and end with one of coverage 0 that reaches the largest column.
     const uint32_t *runs;
+    // The rectangle that is left of those that were clipped to, and what clip_outline gives.
+    struct box rect, outline;
+    // The clip is the product of the rectangle and the other shapes. `shapes` is the product of
+    // those alone; NULL when there are none, or when the rectangle lies on pixel sides and takes
+    // no coverage away, so that this clip is that product as well.
+    struct clip *shapes;
+    bool has_shapes;
 };
+
+// ---- rectangles ----
+
+static const struct box no_box = {INFINITY, INFINITY, -INFINITY, -INFINITY};
+
+// NaN is none.
+static struct box box_ordered(struct box b)
+{
+    if (isnan(b.x0) || isnan(b.y0) || isnan(b.x1) || isnan(b.y1))
+        return no_box;
+    return (struct box){fmin(b.x0, b.x1), fmin(b.y0, b.y1), fmax(b.x0, b.x1), fmax(b.y0, b.y1)};
+}
+
+static struct box box_cut(struct box a, struct box b)
+{
+    const struct box c = {fmax(a.x0, b.x0), fmax(a.y0, b.y0), fmin(a.x1, b.x1), fmin(a.y1, b.y1)};
+    return c.x0 <= c.x1 && c.y0 <= c.y1 ? c : no_box;
+}
+
+static bool box_has_area(struct box b)
+{
+    return b.x0 < b.x1 && b.y0 < b.y1;
+}
+
+static struct box box_of_pixels(struct pixel_box b)
+{
+    return (struct box){b.x0, b.y0, b.x1, b.y1};
+}
 
 static int32_t run_end(uint32_t run)
 {
@@ -70,6 +105,9 @@ struct clip *clip_create(struct pixel_box box)
     clip->box = box;
     clip->rows = NULL;
     clip->runs = NULL;
+    clip->rect = clip->outline = box_of_pixels(box);
+    clip->shapes = NULL;
+    clip->has_shapes = false;
     return clip;
 }
 
@@ -86,6 +124,7 @@ void clip_release(struct clip *clip)
     if (atomic_fetch_sub_explicit(&clip->count, 1, memory_order_release) == 1) {
         // Everything other threads did with the clip comes before the free.
         atomic_thread_fence(memory_order_acquire);
+        clip_release(clip->shapes); // which has none itself
         free(clip);
     }
 }
@@ -98,6 +137,24 @@ struct pixel_box clip_box(const struct clip *clip)
 bool clip_is_box(const struct clip *clip)
 {
     return clip->rows == NULL;
+}
+
+bool clip_outline(const struct clip *clip, struct box *outline)
+{
+    *outline = clip->outline;
+    return outline->x0 <= outline->x1;
+}
+
+bool clip_cut_rect(const struct clip *clip, struct box *box)
+{
+    const struct box all = clip->rect, cut = box_cut(box_ordered(*box), all);
+
+    if (!box_has_area(cut) || pixel_box_is_empty(clip->box))
+        return false;
+    *box = cut;
+    if (cut.x0 == all.x0 && cut.y0 == all.y0 && cut.x1 == all.x1 && cut.y1 == all.y1)
+        *box = box_of_pixels(clip->box);
+    return true;
 }
 
 // ---- building ----
@@ -284,6 +341,9 @@ static struct clip *builder_finish(struct builder *b)
         clip->box = b->seen;
         clip->rows = to;
         clip->runs = to + height;
+        clip->rect = clip->outline = box_of_pixels(b->seen);
+        clip->shapes = NULL;
+        clip->has_shapes = false;
         for (size_t i = 0; i < height; i++)
             to[i] = b->rows[skipped + i] - base;
         memcpy(to + height, b->runs + base, runs * sizeof *b->runs);
@@ -337,49 +397,110 @@ static struct clip *narrowing_finish(struct narrowing *n)
     return builder_finish(&n->builder);
 }
 
-struct clip *clip_intersect_raster(const struct clip *clip, struct raster *raster,
-                                   enum fill_rule rule)
+// A rectangle that lies on pixel sides: its box. It lies inside what a clip may be.
+static bool whole_pixels(struct box box, struct pixel_box *pixels)
 {
-    struct narrowing n;
-    if (pixel_box_is_empty(clip->box))
-        return clip_create(clip->box);
-    if (!narrowing_init(&n, clip))
-        return NULL;
-    if (!raster_sweep(raster, rule, narrow_span, &n))
-        n.builder.failed = true;
-    return narrowing_finish(&n);
+    *pixels =
+        (struct pixel_box){(int32_t)box.x0, (int32_t)box.y0, (int32_t)box.x1, (int32_t)box.y1};
+    return pixels->x0 == box.x0 && pixels->y0 == box.y0 && pixels->x1 == box.x1 &&
+           pixels->y1 == box.y1;
 }
 
-// A rectangle that lies on pixel sides, or reaches the clip's: its box. NaN is no side.
-static bool whole_pixels(struct box box, struct pixel_box clip, struct pixel_box *pixels)
+static struct clip *clip_empty(struct box rect, struct box outline)
 {
-    const double x0 = fmax(fmin(box.x0, box.x1), clip.x0);
-    const double y0 = fmax(fmin(box.y0, box.y1), clip.y0);
-    const double x1 = fmin(fmax(box.x0, box.x1), clip.x1);
-    const double y1 = fmin(fmax(box.y0, box.y1), clip.y1);
-    if (isnan(box.x0) || isnan(box.y0) || isnan(box.x1) || isnan(box.y1))
-        return false;
-    if (x0 >= x1 || y0 >= y1) {
-        *pixels = (struct pixel_box){0, 0, 0, 0};
-        return true;
+    struct clip *clip = clip_create((struct pixel_box){0, 0, 0, 0});
+    if (clip != NULL) {
+        clip->rect = rect;
+        clip->outline = outline;
     }
-    *pixels = (struct pixel_box){(int32_t)x0, (int32_t)y0, (int32_t)x1, (int32_t)y1};
-    return pixels->x0 == x0 && pixels->y0 == y0 && pixels->x1 == x1 && pixels->y1 == y1;
+    return clip;
+}
+
+// The product of `shapes`, NULL for none, and `rect`, which are both given up to the result.
+// `limits` holds all that can be left.
+static struct clip *combine(struct clip *shapes, struct box rect, struct pixel_box limits,
+                            struct box outline)
+{
+    struct narrowing n;
+    struct pixel_box pixels;
+    struct clip *result = NULL;
+    const bool whole = box_has_area(rect) && whole_pixels(rect, &pixels);
+
+    if (!box_has_area(rect) || pixel_box_is_empty(limits) ||
+        (shapes != NULL && pixel_box_is_empty(shapes->box))) {
+        clip_release(shapes);
+        return clip_empty(rect, outline);
+    }
+    if (whole && shapes == NULL) {
+        result = clip_create(pixels);
+    }
+    else if (whole && shapes->box.x0 >= pixels.x0 && shapes->box.y0 >= pixels.y0 &&
+             shapes->box.x1 <= pixels.x1 && shapes->box.y1 <= pixels.y1 &&
+             atomic_load_explicit(&shapes->count, memory_order_relaxed) == 1) {
+        // Nobody else has it yet.
+        result = shapes;
+        shapes = NULL;
+        result->has_shapes = true;
+    }
+    else {
+        struct clip *all = shapes != NULL ? shapes : clip_create(limits);
+        if (all != NULL && narrowing_init(&n, all)) {
+            raster_rect(rect, all->box, true, narrow_span, &n);
+            result = narrowing_finish(&n);
+        }
+        if (all != shapes)
+            clip_release(all);
+        if (result != NULL) {
+            result->has_shapes = shapes != NULL;
+            if (!whole) {
+                result->shapes = shapes;
+                shapes = NULL;
+            }
+        }
+    }
+    clip_release(shapes);
+    if (result != NULL) {
+        result->rect = rect;
+        result->outline = outline;
+    }
+    return result;
+}
+
+struct clip *clip_intersect_raster(const struct clip *clip, struct raster *raster,
+                                   enum fill_rule rule, struct box outline)
+{
+    const struct clip *shapes = clip->shapes != NULL ? clip->shapes : clip;
+    struct clip *all = NULL, *result = NULL;
+    struct narrowing n;
+
+    outline = box_cut(clip->outline, box_ordered(outline));
+    if (pixel_box_is_empty(clip->box))
+        return clip_empty(clip->rect, outline);
+    if (!clip->has_shapes) {
+        all = clip_create(clip->box);
+        shapes = all;
+    }
+    if (shapes != NULL && narrowing_init(&n, shapes)) {
+        if (!raster_sweep(raster, rule, narrow_span, &n))
+            n.builder.failed = true;
+        result = narrowing_finish(&n);
+    }
+    clip_release(all);
+    return result != NULL ? combine(result, clip->rect, clip->box, outline) : NULL;
 }
 
 struct clip *clip_intersect_rect(const struct clip *clip, struct box box, bool antialias)
 {
-    struct narrowing n;
-    struct pixel_box pixels;
-    if (pixel_box_is_empty(clip->box))
-        return clip_create(clip->box);
-    // The common case: a view's rectangle inside a window's.
-    if (clip_is_box(clip) && whole_pixels(box, clip->box, &pixels))
-        return clip_create(pixels);
-    if (!narrowing_init(&n, clip))
-        return NULL;
-    raster_rect(box, clip->box, antialias, narrow_span, &n);
-    return narrowing_finish(&n);
+    struct clip *shapes = clip->shapes;
+
+    box = box_ordered(box);
+    if (!antialias && box_has_area(box))
+        box = box_of_pixels(raster_rect_pixels(box));
+    if (shapes != NULL)
+        clip_retain(shapes);
+    else if (clip->has_shapes)
+        shapes = clip_retain((struct clip *)(uintptr_t)clip); // only counted
+    return combine(shapes, box_cut(clip->rect, box), clip->box, box_cut(clip->outline, box));
 }
 
 static bool send_rect(const struct path_sink *sink, struct box b)
@@ -402,16 +523,19 @@ struct clip *clip_intersect_rects(const struct clip *clip, const struct box *box
     bool sent = raster_begin(raster, clip->box, antialias);
     const struct path_sink sink = raster_sink(raster);
     const double far = 2 * (double)RASTER_MAX_SIZE; // beyond every clip, in place of infinity
+    struct box outline = no_box;
     for (size_t i = 0; i < count && sent; i++) {
         const struct box b = boxes[i];
         if (isnan(b.x0) || isnan(b.y0) || isnan(b.x1) || isnan(b.y1))
             continue;
         const struct box ordered = {fmax(fmin(b.x0, b.x1), -far), fmax(fmin(b.y0, b.y1), -far),
                                     fmin(fmax(b.x0, b.x1), far), fmin(fmax(b.y0, b.y1), far)};
+        outline = (struct box){fmin(outline.x0, ordered.x0), fmin(outline.y0, ordered.y0),
+                               fmax(outline.x1, ordered.x1), fmax(outline.y1, ordered.y1)};
         if (ordered.x0 < ordered.x1 && ordered.y0 < ordered.y1)
             sent = send_rect(&sink, ordered);
     }
-    struct clip *result = sent ? clip_intersect_raster(clip, raster, FILL_WINDING) : NULL;
+    struct clip *result = sent ? clip_intersect_raster(clip, raster, FILL_WINDING, outline) : NULL;
     raster_destroy(raster);
     return result;
 }

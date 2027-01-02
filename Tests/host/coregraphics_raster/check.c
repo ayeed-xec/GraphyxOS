@@ -1589,6 +1589,20 @@ static void clip_matches(const struct clip *clip, const struct canvas *want)
     CHECK(clip_is_box(clip) == full);
 }
 
+static const struct box everywhere = {-INFINITY, -INFINITY, INFINITY, INFINITY};
+
+// What a rectangle leaves of another; without an area when that is nothing.
+static struct box rect_left(struct box rect, struct box b, bool antialias)
+{
+    if (!antialias) {
+        const struct pixel_box p = raster_rect_pixels(b);
+        b = (struct box){p.x0, p.y0, p.x1, p.y1};
+    }
+    rect = (struct box){fmax(rect.x0, fmin(b.x0, b.x1)), fmax(rect.y0, fmin(b.y0, b.y1)),
+                        fmin(rect.x1, fmax(b.x0, b.x1)), fmin(rect.y1, fmax(b.y0, b.y1))};
+    return rect.x0 < rect.x1 && rect.y0 < rect.y1 ? rect : (struct box){0, 0, 0, 0};
+}
+
 static void test_clip(void)
 {
     static const struct pixel_box whole = {-10, -7, 80, 40};
@@ -1601,8 +1615,13 @@ static void test_clip(void)
         memset(want.bytes, 0, sizeof want.bytes);
         for (int32_t y = whole.y0; y < whole.y1; y++)
             memset(want.bytes[y - whole.y0], 255, (size_t)(whole.x1 - whole.x0));
+        // What the shapes leave, and the rectangle that the rectangles leave.
+        static struct canvas shapes;
+        struct box rect = {whole.x0, whole.y0, whole.x1, whole.y1};
+        shapes = want;
         for (int step = 0; step < 4; step++) {
             const bool antialias = next_u32() % 4 != 0;
+            bool is_rect = false;
             const int kind = between(0, 3);
             struct clip *next = NULL;
             canvas_init(&shape, whole);
@@ -1611,8 +1630,9 @@ static void test_clip(void)
                                 anywhere(10, 45)};
                 if (kind == 0)
                     b = (struct box){floor(b.x0), floor(b.y0), floor(b.x1), floor(b.y1)};
-                raster_rect(b, whole, antialias, canvas_span, &shape);
                 next = clip_intersect_rect(clip, b, antialias);
+                is_rect = true;
+                rect = rect_left(rect, b, antialias);
             }
             else if (kind == 2) {
                 struct point p[9];
@@ -1622,7 +1642,7 @@ static void test_clip(void)
                 draw(&shape, whole, antialias, FILL_EVEN_ODD, p, count);
                 REQUIRE(raster_begin(raster, clip_box(clip), antialias));
                 send(p, count);
-                next = clip_intersect_raster(clip, raster, FILL_EVEN_ODD);
+                next = clip_intersect_raster(clip, raster, FILL_EVEN_ODD, everywhere);
             }
             else {
                 // The union on the grid, where the areas are exact in doubles.
@@ -1655,13 +1675,24 @@ static void test_clip(void)
                                                         : shape_byte(area[k]));
                 }
                 next = clip_intersect_rects(clip, boxes, (size_t)count, antialias);
+                if (count == 1) {
+                    is_rect = true;
+                    rect = rect_left(rect, boxes[0], antialias);
+                }
             }
             REQUIRE(next != NULL);
             clip_release(clip);
             clip = next;
+            for (int py = 0; py < SIDE && !is_rect; py++)
+                for (int px = 0; px < SIDE; px++)
+                    shapes.bytes[py][px] =
+                        nearest_product(shapes.bytes[py][px], shape.bytes[py][px]);
+            canvas_init(&shape, whole);
+            if (rect.x0 < rect.x1 && rect.y0 < rect.y1)
+                raster_rect(rect, whole, true, canvas_span, &shape);
             for (int py = 0; py < SIDE; py++)
                 for (int px = 0; px < SIDE; px++)
-                    want.bytes[py][px] = nearest_product(want.bytes[py][px], shape.bytes[py][px]);
+                    want.bytes[py][px] = nearest_product(shapes.bytes[py][px], shape.bytes[py][px]);
             clip_matches(clip, &want);
 
             // Spans of every kind through it.
@@ -1712,7 +1743,7 @@ static void test_clip_shapes(void)
     REQUIRE(box != NULL && clip_is_box(box));
     REQUIRE(raster_begin(raster, window, true));
     send(p, 6);
-    struct clip *clip = clip_intersect_raster(box, raster, FILL_WINDING);
+    struct clip *clip = clip_intersect_raster(box, raster, FILL_WINDING, everywhere);
     REQUIRE(clip != NULL && !clip_is_box(clip));
     const struct pixel_box seen = clip_box(clip);
     CHECK(seen.x0 == 50 && seen.y0 == 10 && seen.x1 == 949 && seen.y1 == 790);
@@ -1750,11 +1781,33 @@ static void test_clip_shapes(void)
         CHECK(again != NULL && pixel_box_is_empty(clip_box(again)));
         clip_release(again);
         REQUIRE(raster_begin(raster, clip_box(empty[i]), true));
-        again = clip_intersect_raster(empty[i], raster, FILL_WINDING);
+        again = clip_intersect_raster(empty[i], raster, FILL_WINDING, everywhere);
         CHECK(again != NULL && pixel_box_is_empty(clip_box(again)));
         clip_release(again);
         clip_release(empty[i]);
     }
+
+    // Rectangles cut each other, and a painted one, as rectangles (coregraphics/clip:product).
+    struct clip *half = clip_intersect_rect(box, (struct box){0, 0, 2.5, 3}, true);
+    REQUIRE(half != NULL);
+    struct clip *twice = clip_intersect_rect(half, (struct box){0, 0, 2.5, 3}, true);
+    struct clip *none = clip_intersect_rect(half, (struct box){2.5, 0, 8, 3}, true);
+    REQUIRE(twice != NULL && none != NULL);
+    CHECK(clip_box(twice).x1 == 3 && pixel_box_is_empty(clip_box(none)));
+    struct box cut = {2, 1, 2.5, 2}, outline;
+    CHECK(clip_cut_rect(half, &cut) && cut.x0 == 2 && cut.x1 == 2.5);
+    cut = (struct box){2.5, 1, 3, 2};
+    CHECK(!clip_cut_rect(half, &cut));
+    cut = (struct box){9, 9, -9, -9};
+    CHECK(clip_cut_rect(half, &cut) && cut.x0 == 0 && cut.x1 == 3 && cut.y1 == 3);
+    CHECK(clip_outline(twice, &outline) && outline.x1 == 2.5 && outline.y1 == 3);
+    CHECK(clip_outline(none, &outline) && outline.x0 == 2.5 && outline.x1 == 2.5);
+    clip_release(twice);
+    twice = clip_intersect_rect(none, (struct box){4, 0, 8, 3}, true);
+    CHECK(twice != NULL && !clip_outline(twice, &outline) && !clip_cut_rect(twice, &cut));
+    clip_release(twice);
+    clip_release(none);
+    clip_release(half);
 
     // Infinite rectangles, alone and among others.
     struct clip *all =
@@ -1774,7 +1827,7 @@ static void test_clip_shapes(void)
         const struct point stripe[4] = {{x, 0}, {x + w, 0}, {x + w, 50}, {x, 50}};
         send(stripe, 4);
     }
-    struct clip *stripes = clip_intersect_raster(box, raster, FILL_WINDING);
+    struct clip *stripes = clip_intersect_raster(box, raster, FILL_WINDING, everywhere);
     REQUIRE(stripes != NULL);
     int wrong = 0;
     for (int32_t x = 0; x < 790; x++) {
@@ -1893,7 +1946,7 @@ static int fuzz_one(const uint8_t *data, size_t size)
         boxes[i] =
             (struct box){take_number(&in), take_number(&in), take_number(&in), take_number(&in)};
     struct clip *first = clip_create(inner);
-    struct clip *second = clip_intersect_raster(first, raster, rule);
+    struct clip *second = clip_intersect_raster(first, raster, rule, everywhere);
     struct clip *third = clip_intersect_rects(second, boxes, 1 + mode % 3, antialias);
     struct clip *fourth = clip_intersect_rect(third, boxes[2], (mode & 4) != 0);
     REQUIRE(first != NULL && second != NULL && third != NULL && fourth != NULL);

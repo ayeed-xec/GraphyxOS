@@ -61,6 +61,9 @@ struct path_sink raster_sink(struct raster *raster);
 bool raster_sweep(struct raster *raster, enum fill_rule rule, span_function function,
                   void *context);
 
+// The whole pixels that a rectangle paints without anti-aliasing. Empty when it has no area.
+struct pixel_box raster_rect_pixels(struct box box);
+
 // The same spans as a path of that rectangle alone gives, computed directly. Needs no object.
 // Corners in any order; not finite: no spans. Infinite sides reach the clip's edge.
 void raster_rect(struct box box, struct pixel_box clip, bool antialias, span_function function,

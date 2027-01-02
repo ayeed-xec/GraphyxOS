@@ -235,7 +235,8 @@ no single pixel needs a bounds test.
 A clip is a box and, when it is more than a box on pixel edges, a list of rows, each a list
 of runs `(length, coverage)`; equal rows following each other are stored once (ADR-896). It
 is never changed once made, so saving a state is a retain. Intersecting with a path walks the
-rasteriser's spans and the clip's runs together and multiplies (**ours**, `clip:product`). A
+rasteriser's spans and the clip's runs together and multiplies. Rectangles cut each other in
+doubles before any coverage is made, and so does a rectangle that is filled (`clip:product`). A
 rounded rectangle of any size costs a few runs for each corner row and one row for the
 middle. Filling through a clip walks the same two lists; a run of full clip coverage costs
 nothing for each pixel.
@@ -502,8 +503,7 @@ One pull request: the 10 names of phase 3. What is marked R320 waits for the lin
 
 - **Result.** The clip times the mask, as `clip_intersect_raster` does for a shape: a new `struct
   clip`, coverages multiplied to the nearest 1/255. An image mask gives `1 - sample` and a grey image
-  the sample itself: so they are when an image is drawn (`image:mask`); for a clip it is not measured
-  (claim 68, R309), nor is what an image with alpha or of another colour model does.
+  the sample itself; an image with alpha gives its alpha, all measured on macOS 27 (claim 68).
 - **Structure.** `clip_intersect_rows(clip, box, function, context)` in `src/raster/clip.c` asks
   `function` for the coverage of a row of the box, one row at a time, and makes the runs. It knows no
   images. The front end gives it a sampler that goes from the pixel's middle through the inverse of

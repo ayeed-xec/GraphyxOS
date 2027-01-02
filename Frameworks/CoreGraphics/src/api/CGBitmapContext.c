@@ -195,6 +195,9 @@ static void bitmap_paint_box(CGContextRef context, struct box box, const struct 
     struct painting painting;
     struct pixel_box limits = clip_box(context->state->clip);
 
+    // Without anti-aliasing it is not measured how a part of the clip is painted.
+    if (context_antialiases(context) && !clip_cut_rect(context->state->clip, &box))
+        return;
     if (!bitmap_make_writable(context->kind))
         return;
     painting = painting_start(context, clear ? NULL : paint);

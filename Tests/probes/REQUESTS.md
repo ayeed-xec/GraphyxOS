@@ -1353,7 +1353,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
 - Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
-- State: open
+- State: observed on macOS 27.3.1 in `results/20270101T203131Z-Mac15,6-26C91-disk.txt`; open for
+  macOS 26
 
 ### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
 - Needed by: CoreGraphics, phase 1.

@@ -584,7 +584,8 @@ static void clips(void)
     /* An empty clip lets nothing through. */
     CGContextSaveGState(c);
     CGContextClearRect(c, CGRectInfinite);
-    CGContextClipToRect(c, CGRectNull);
+    CGContextClipToRect(c, CGRectMake(1, 1, 2, 2));
+    CGContextClipToRect(c, CGRectMake(5, 5, 2, 2));
     CGContextFillRect(c, CGRectInfinite);
     CHECK(pixel(c, 10, 10) == 0 && CGRectIsNull(CGContextGetClipBoundingBox(c)));
     CGContextRestoreGState(c);

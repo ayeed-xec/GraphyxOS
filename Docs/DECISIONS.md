@@ -11772,6 +11772,10 @@ is opaque (`over-gray`, `over-rgba`, `copy-clear`).
 **Accepted (2027-01-01).** A clip is a box, and beyond that a list of rows of `(length, coverage)`
 runs, with equal rows stored once. It is immutable and counted, so a saved state shares it.
 
+*Amended (2027-01-02).* A clip also keeps, in doubles, the rectangle that all rectangles clipped to
+have left, apart from the product of the other shapes: macOS cuts rectangles as rectangles and
+multiplies only shapes (`coregraphics/clip:product`, measured on macOS 27 and not yet on 26).
+
 *Alternatives.* A byte for each pixel of the box: 16 MB for a rounded clip of a 4K window, read
 in full by every fill. A list of rectangles: no anti-aliased edge. The path itself, clipped
 geometrically against each shape drawn: exact, and far too slow for a clip that every view sets.

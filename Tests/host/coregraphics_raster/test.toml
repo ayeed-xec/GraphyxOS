@@ -9,4 +9,4 @@
 name = "coregraphics_raster"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_raster: 29960 checks, 0 failed"
+expect = "coregraphics_raster: 29967 checks, 0 failed"

@@ -97,6 +97,17 @@ image scale-down 37 later *
 image subpixel 35 later *
 image tiled 24 later *
 
+# ---- clip ----
+
+# Of macOS 27.3.1. One step, as in fills.
+clip product 2 bytes:1 case=slanted-*
+clip path 4 bytes:1 case=circle-r5-*
+clip nest 2 bytes:1 *
+# Last digits.
+clip box 3 digits:1e-14 case=16x16-rotate-*
+# The mask of CGContextClipToMask needs the scaling of images.
+clip mask 32 later case=*-rect-*
+
 # ---- fill ----
 
 # One step in 62 bytes: the exact place where macOS cuts curves and rounds sloped edges is not

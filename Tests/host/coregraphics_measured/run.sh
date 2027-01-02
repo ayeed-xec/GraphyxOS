@@ -9,7 +9,9 @@
 # The Mac printed the lines once as arm64 and once as x86_64, and each processor has its own.
 # PROCESSOR=arm64 on an x86_64 host builds static programs for arm64 and runs them under qemu-user.
 #
-# Four probes are left out. clip has no lines from a Mac yet (R309); library asks
+# The lines of clip come from macOS 27.3.1, those of all others from 26.3.
+#
+# Three probes are left out: library asks
 # the macOS image itself; types needs the window side, and coregraphics_headers has
 # the sizes, offsets and values it printed; speed is coregraphics_bench.
 set -euo pipefail
@@ -19,7 +21,8 @@ root="$(cd "$here/../../.." && pwd)"
 framework="$root/Frameworks/CoreGraphics"
 standin="$root/Tests/host/corefoundation"
 results="${RESULTS:-$root/Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt}"
-probes=(bitmap blend color data fill geometry gstate image path stroke)
+clip_results="$root/Tests/probes/results/20270101T203131Z-Mac15,6-26C91-disk.txt"
+probes=(bitmap blend clip color data fill geometry gstate image path stroke)
 base="${BUILD_DIR:-${TMPDIR:-/tmp}}"
 mkdir -p "$base"
 out="$(mktemp -d "$base/coregraphics_measured.XXXXXX")"
@@ -74,7 +77,9 @@ done
 
 failed=0
 for name in "${probes[@]}"; do
-    "$out/compare" "$name" "$results" "$out/$name.lines" "$here/differences.txt" \
+    lines=$results
+    [ "$name" != clip ] || lines=$clip_results
+    "$out/compare" "$name" "$lines" "$out/$name.lines" "$here/differences.txt" \
         "$processor" || failed=1
 done
 [ "$failed" -eq 0 ] || exit 1

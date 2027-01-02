@@ -209,7 +209,8 @@ static void make_round_clip(struct count *c)
     struct clip *box = clip_create(target);
     check(box != NULL);
     round_rect_path();
-    struct clip *made = clip_intersect_raster(box, raster, FILL_WINDING);
+    struct clip *made =
+        clip_intersect_raster(box, raster, FILL_WINDING, (struct box){0, 0, SIDE, SIDE});
     check(made != NULL);
     clip_release(box);
     clip_release(round_clip);

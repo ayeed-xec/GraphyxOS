@@ -546,11 +546,30 @@ matched by geometry: the cuts that macOS makes in them are not all known.
     used as coverage. A clip only shrinks until the state is restored; `CGContextResetClip`
     sets it back to the whole context. (D1)
 67. `CGContextGetClipBoundingBox` returns a box of the clip in user space. (D1)
-68. Pending-probe `coregraphics/clip`, which has no lines: the probe did not compile, because it
-    passed `NULL` to `CGContextClipToRects` (see "Headers"). Open are: whether clip edges are
-    anti-aliased (`rect`, `path`); how two clips in one pixel combine (`product`); the box's
-    rounding (`box`); an empty clip (`empty`, but for the clip without a path, claim 60); the
-    sense of a mask and of an image used as one (`mask`).
+68. **Probable.** What follows was measured by `coregraphics/clip` (R309) on macOS 27.3.1 (26C91),
+    not on 26. Nothing measured on 26.3 speaks against it: no clip there has an edge inside a pixel.
+    Pending-probe: the same lines on macOS 26.
+    - Clip edges are smoothed when anti-aliasing is on while the clip is set; its state at the
+      fill does not change them. Without it a rectangle grows to whole pixels (`rect`). A shape
+      clipped to and then filled over gives the bytes of a direct fill (`path`, `ctm`).
+    - Rectangles, also those given as a path, cut each other as rectangles: half a pixel twice is
+      127 and not 63, and its two halves leave 0. Other shapes multiply: a slanted half twice is 63
+      (`product`). In one call rectangles are one shape (`rects`).
+    - A filled rectangle is first cut to the clip's rectangle, and its coverage is then multiplied
+      by the clip's: on a clip of half a pixel the same half gives 63, the other half 0, and the half
+      in the middle 31. A fill that holds all of the clip gives the clip's own 127 (`product`).
+      The same for `CGContextClearRect`, and other shapes cut by a rectangle inside a pixel:
+      not measured.
+    - The box of claim 67 is not rounded: it is that of the outlines. It is there when nothing is
+      left of the pixels, as for a rectangle without area or a path that is a line, and
+      `CGRectNull` when two rectangles do not meet (`box`, `empty`). With curves: not measured beyond
+      circles.
+    - A null rectangle, one with a NaN and no rectangle at all leave the clip as it is (`empty`,
+      `rects`).
+    - `CGContextClipToMask` at 1:1: a grey image gives its samples, an image mask 255 minus them,
+      an image with alpha its alpha; but the last of four pixels, with alpha 0, gave 128 in the RGBA
+      image, which is not explained. Scaled masks are smoothed, and edges inside a pixel too. NULL
+      leaves the clip as it is (`mask`).
 
 ## Compositing
 
@@ -717,8 +736,7 @@ phase.
 
 What is marked pending-probe above, or open, and what it waits for:
 
-1. `coregraphics/clip` (claim 68): a run of the corrected probe. It decides whether our clip rule
-   (ADR-896) is macOS's.
+1. `coregraphics/clip` (claim 68): its lines on macOS 26. Ours follows those of macOS 27.
 2. `coregraphics/hairline` (claim 65): strokes narrower than 1 pixel on a slope, their corners, and
    where macOS cuts curves with a cusp or a loop.
 3. Conversions to and from CMYK (claim 44): the probe ended with a signal. They belong to phase 6.
