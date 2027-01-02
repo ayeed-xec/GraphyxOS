@@ -27,7 +27,8 @@ cp -R "$root/Tests/forge/upward-link/." "$tree"
 outcomes=()
 for arch in x86_64 arm64; do
     code=0
-    out=$("$FORGE" --root "$tree" build -t "$arch-graphyx" libup 2>&1) || code=$?
+    # The fixture's own build directory, whatever BUILD_DIR the caller has.
+    out=$(BUILD_DIR="$tree/build" "$FORGE" --root "$tree" build -t "$arch-graphyx" libup 2>&1) || code=$?
     printf '%s\n' "$out"
     case $code in
     0)

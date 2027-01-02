@@ -8,6 +8,10 @@
 #define MACHO_LC_MAIN 0x80000028
 // mtw 0x35 | LC_REQ_DYLD: a member of a kernel collection (S04, WP1.10).
 #define MACHO_LC_FILESET_ENTRY 0x80000035
+#define MACHO_LC_DYSYMTAB 0xb
+#define MACHO_LC_DYLD_CHAINED_FIXUPS 0x80000034
+#define MACHO_FLAG_PIE 0x200000u
+#define MACHO_PROT_WRITE 0x2u
 #define MACHO_FILETYPE_BUNDLE 0x8u
 #define MACHO_FILETYPE_KEXT_BUNDLE 0xbu
 #define MACHO_FILETYPE_FILESET 0xcu
@@ -115,6 +119,15 @@ static int parse_image(const uint8_t *base, uint64_t size, uint64_t hdr, struct 
     uint64_t text_vaddr = 0;
     int have_entry = 0;
     int have_text = 0;
+    // What a slide needs (slide.h): a position-independent image, the place
+    // its relocation records count from, which is the first writable segment
+    // in command order (mach-o/reloc.h for x86_64), and the local records.
+    int pie = (rd32(data + 24) & MACHO_FLAG_PIE) != 0;
+    int have_writable = 0;
+    uint64_t writable_vaddr = 0;
+    uint64_t records_offset = 0;
+    uint32_t records_count = 0;
+    int have_records = 0;
     uint64_t offset = 32;
 
     for (uint32_t i = 0; i < ncmds; i++) {
@@ -168,6 +181,10 @@ static int parse_image(const uint8_t *base, uint64_t size, uint64_t hdr, struct 
                 text_vaddr = vmaddr;
                 have_text = 1;
             }
+            if (!have_writable && (rd32(data + offset + 60) & MACHO_PROT_WRITE) != 0) {
+                writable_vaddr = vmaddr;
+                have_writable = 1;
+            }
             if (paddr < min_addr)
                 min_addr = paddr;
             if (vmaddr < min_vaddr)
@@ -179,6 +196,19 @@ static int parse_image(const uint8_t *base, uint64_t size, uint64_t hdr, struct 
             seg->file_offset = fileoff;
             seg->file_size = filesize;
             seg->mem_size = memsize;
+        }
+        else if (cmd == MACHO_LC_DYSYMTAB) {
+            // dysymtab_command: nextrel at 68, locreloff at 72, nlocrel at 76.
+            // A record that names a symbol is one this loader cannot apply.
+            if (cmdsize < 80 || have_records)
+                return -1;
+            have_records = 1;
+            records_offset = rd32(data + offset + 72);
+            records_count = rd32(data + offset + 76);
+            if (rd32(data + offset + 68) != 0)
+                pie = 0;
+            if (records_offset > size || (uint64_t)records_count * 8 > size - records_offset)
+                return -1;
         }
         else if (cmd == MACHO_LC_UNIXTHREAD) {
             // S04: the kernel's entry is LC_UNIXTHREAD's pc. A thread state of
@@ -242,6 +272,20 @@ static int parse_image(const uint8_t *base, uint64_t size, uint64_t hdr, struct 
     image->base_paddr = min_addr;
     image->base_vaddr = min_vaddr;
     image->end_paddr = max_addr;
+#if defined(__x86_64__)
+    if (pie && have_writable && records_count != 0) {
+        image->records_offset = records_offset;
+        image->records_count = records_count;
+        image->records_base = writable_vaddr;
+        image->can_slide = 1;
+    }
+#else
+    (void)pie;
+    (void)have_writable;
+    (void)writable_vaddr;
+    (void)records_offset;
+    (void)records_count;
+#endif
     return 0;
 }
 
@@ -362,6 +406,7 @@ static int parse_collection(const uint8_t *data, uint64_t size, uint64_t hdr,
     uint64_t kernel_off = 0;
     int have_kernel = 0;
     int have_text = 0, have_prelink = 0, have_linkedit = 0;
+    int have_chains = 0;
     uint64_t text_memsize = 0;
     int strict_members = 1;
 
@@ -387,6 +432,9 @@ static int parse_collection(const uint8_t *data, uint64_t size, uint64_t hdr,
             else if (segname_is(seg, "__LINKEDIT")) {
                 have_linkedit = rd64(seg + 32) != 0;
             }
+        }
+        else if (cmd == MACHO_LC_DYLD_CHAINED_FIXUPS) {
+            have_chains = 1;
         }
         else if (cmd == MACHO_LC_FILESET_ENTRY) {
             // fileset_entry_command: fileoff at 16, entry_id.offset at 24.
@@ -462,6 +510,14 @@ static int parse_collection(const uint8_t *data, uint64_t size, uint64_t hdr,
     image->from_fileset = 1;
     image->fileset_kexts = kexts;
     image->fileset_members = members;
+    // The kernel's records move the kernel. A kext's addresses are moved by
+    // xnu from the collection's chains, so kexts without chains stay put.
+    if (kexts != 0 && !have_chains)
+        image->can_slide = 0;
+#if defined(__aarch64__)
+    // On arm64 xnu moves the whole collection itself, from the chains.
+    image->can_slide = have_chains;
+#endif
 
     // Second walk: map the top-level segments and every kext's segments.
     offset = hdr + 32;

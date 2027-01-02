@@ -81,6 +81,7 @@ part  Boot/loader
 part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
+part  Boot/mkmanifest
 part  Boot/testkernel
 
 group Libraries
@@ -183,6 +184,10 @@ comp  Frameworks/CoreGraphics-headers
 comp  Frameworks/CoreGraphics-raster
 comp  Frameworks/Foundation
 comp  Frameworks/Foundation-headers
+group Frameworks/CoreServices
+comp  Frameworks/CoreServices/CoreServices
+comp  Frameworks/CoreServices/FSEvents
+comp  Frameworks/CoreServices-headers
 comp  Frameworks/IOSurface
 comp  Frameworks/IOSurface-headers
 comp  Frameworks/CoreText
@@ -198,6 +203,7 @@ comp  PrivateFrameworks/SkyLight
 comp  PrivateFrameworks/SkyLight-headers
 dir   Services
 comp  Services/configd
+comp  Services/fseventsd
 comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify
@@ -256,6 +262,7 @@ part  Tests/iig
 part  Tests/images
 part  Tests/kexts
 part  Tests/probes
+part  Tests/programs
 part  Tests/forge
 part  Tests/toolchain
 part  Tests/tools

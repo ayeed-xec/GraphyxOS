@@ -10,6 +10,9 @@
 # With --restarts 1 the text has to come twice, once for each start of the
 # machine, and the second line has to be whole too.
 #
+# No loader runs here, so the boot manifest is a file like the others, not a
+# signed one.
+#
 # usage: until-test.sh
 set -euo pipefail
 
@@ -44,7 +47,7 @@ echo "not a program" >"$BUILD/file"
 for run in run-xnu.sh run-xnu-arm64.sh; do
 	out=$BUILD/${run%.sh}
 	PATH="$BUILD/bin:$PATH" bash "$ROOT/Boot/$run" --kernel "$BUILD/file" \
-		--loader "$BUILD/file" --out "$out" --timeout 30 --until 'the end' >"$out.txt" 2>&1 || {
+		--loader "$BUILD/file" --manifest "$BUILD/file" --out "$out" --timeout 30 --until 'the end' >"$out.txt" 2>&1 || {
 		tail -n 20 "$out.txt" >&2
 		echo "until-test: $run did not run" >&2
 		exit 1
@@ -59,7 +62,7 @@ for run in run-xnu.sh run-xnu-arm64.sh; do
 	fi
 	out=$BUILD/${run%.sh}-restarts
 	PATH="$BUILD/bin:$PATH" bash "$ROOT/Boot/$run" --kernel "$BUILD/file" \
-		--loader "$BUILD/file" --out "$out" --timeout 30 --until 'the end' \
+		--loader "$BUILD/file" --manifest "$BUILD/file" --out "$out" --timeout 30 --until 'the end' \
 		--restarts 1 >"$out.txt" 2>&1 || {
 		tail -n 20 "$out.txt" >&2
 		echo "until-test: $run --restarts 1 did not run" >&2

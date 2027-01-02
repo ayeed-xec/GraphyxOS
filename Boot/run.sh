@@ -27,6 +27,13 @@ PROBE=1
 # --kernelcache: the image holds a boot collection, whose test kernel also
 # starts its kext member and logs TESTKERNEL kc kext-start-ok.
 KERNELCACHE=0
+# --until TEXT: stop the machine once a whole line with TEXT is on the serial
+# port, instead of at the time limit. The caller reads the log either way.
+UNTIL=""
+# --vars FILE: the firmware's variable store. It is made from the template when
+# it is not there and kept afterwards, so a later boot finds what an earlier
+# one stored. Without it every run starts from an empty store of its own.
+KEEP_VARS=""
 
 while [[ $# -gt 0 ]]; do
 	case "$1" in
@@ -61,6 +68,14 @@ while [[ $# -gt 0 ]]; do
 	--no-probe)
 		PROBE=0
 		shift
+		;;
+	--until)
+		UNTIL="$2"
+		shift 2
+		;;
+	--vars)
+		KEEP_VARS="$2"
+		shift 2
 		;;
 	--kernelcache)
 		KERNELCACHE=1
@@ -112,12 +127,17 @@ WORKDIR=$(dirname "$LOG")
 mkdir -p "$WORKDIR"
 # The firmware files are named after the log, so runs that share one
 # BOOT_BUILD_DIR (one per smoke) do not collide.
-VARS="${LOG%.log}-OVMF_VARS.fd"
-[[ ! -e "$VARS" ]] || {
-	echo "run.sh: $VARS exists; use a fresh BOOT_BUILD_DIR" >&2
-	exit 1
-}
-cp "$OVMF_VARS" "$VARS"
+if [[ -n "$KEEP_VARS" ]]; then
+	VARS="$KEEP_VARS"
+	[[ -e "$VARS" ]] || cp "$OVMF_VARS" "$VARS"
+else
+	VARS="${LOG%.log}-OVMF_VARS.fd"
+	[[ ! -e "$VARS" ]] || {
+		echo "run.sh: $VARS exists; use a fresh BOOT_BUILD_DIR" >&2
+		exit 1
+	}
+	cp "$OVMF_VARS" "$VARS"
+fi
 
 : > "$LOG"
 set +e
@@ -142,9 +162,31 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
 	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "format=raw,file=$IMAGE,if=ide" \
-	"${PLATFORM[@]}"
-STATUS=$?
+	"${PLATFORM[@]}" &
+QEMU=$!
+
+# The text is there and its line has come to its end.
+seen()
+{
+	local at
+	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
+}
+
+if [[ -n "$UNTIL" ]]; then
+	while kill -0 "$QEMU" 2>/dev/null; do
+		if seen; then
+			kill "$QEMU" 2>/dev/null || true
+			break
+		fi
+		sleep 0.5
+	done
+fi
+STATUS=0
+wait "$QEMU" || STATUS=$?
 set -e
+# 143: this script stopped the machine after --until.
+[[ -n "$UNTIL" && $STATUS -eq 143 ]] && STATUS=124
 
 if [[ $STATUS -ne 0 && $STATUS -ne 124 ]]; then
 	echo "run.sh: qemu exited with status $STATUS" >&2

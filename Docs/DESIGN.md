@@ -129,7 +129,7 @@ graphyx/
 │       ├── IOUSBFamily/          Apple's, APSL, pinned; IOUSBFamily-headers
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
-├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, testkernel, include
+├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, mkmanifest, testkernel, include
 ├── Libraries/                    → /usr/lib
 │   ├── libSystem/  objc4/  libcorecrypto/  libhello/
 │   ├── dyld/  Libc/  libclosure/  compiler-rt/  libmalloc/  libplatform/  libpthread/
@@ -201,20 +201,24 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── CoreServices/             the umbrella and the parts inside it (ADR-1110)
+│   │   ├── CoreServices/         re-exports the parts
+│   │   └── FSEvents/             tells a program which directories changed
 │   ├── IOSurface/                pixels that processes share (ADR-660)
 │   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, CoreGraphics-headers,
 │                                 Foundation-headers, IOSurface-headers,
-│                                 Security-headers, IOKitUser-headers and
-│                                 QuartzCore-headers stage their framework headers;
-│                                 CoreGraphics-raster is CoreGraphics's rasteriser
-│                                 as a static library)
+│                                 Security-headers, CoreServices-headers,
+│                                 IOKitUser-headers and QuartzCore-headers stage
+│                                 their framework headers; CoreGraphics-raster is
+│                                 CoreGraphics's rasteriser as a static library)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 │   └── SkyLight/                 the window server: SkyLight.framework is its client half
 │                                 (SkyLight-headers stages its headers)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
+│   ├── fseventsd/                ours: gives each program the file events of its directories
 │   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there
 │   └── WindowServer/             our own, with SkyLight's server half
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
@@ -241,7 +245,7 @@ graphyx/
 ├── Tests/
 │   ├── conformance/<Framework>/  behavior tests run on macOS and on GRAPHYX
 │   ├── apps/                     the app corpus with launch scripts
-│   └── gates, host, kexts, forge, tools, boot, iig, probes, fixtures, images, toolchain, userland
+│   └── gates, host, kexts, forge, tools, boot, iig, probes, programs, fixtures, images, toolchain, userland
 └── Images/                       not created yet: assembled OS images
 ```
 

@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# FSEvents.framework: a program is told which directories changed (ADR-1111,
+# Docs/spec/coreservices.md). It is inside CoreServices.framework, which re-exports it.
+name    = "FSEvents"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "."
+# The messages are the daemon's.
+sources               = ["Frameworks/CoreServices/FSEvents/src/*.c", "Services/fseventsd/src/wire.c"]
+include_dirs          = ["Services/fseventsd/src"]
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/FSEvents"
+exported_symbols      = ["Manifests/FSEvents/exports.txt"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libplatform-headers",
+    "libclosure-headers",
+    "libsystem_m-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "CoreFoundation-headers",
+    "CoreServices-headers",
+    "CoreFoundation",
+    "libSystem",
+]

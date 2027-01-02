@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/libexec/fseventsd: reads the kernel's file events for the streams of all programs
+# (ADR-1111, Docs/spec/coreservices.md).
+name    = "fseventsd"
+layer   = "server"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "executable"
+source_root = "Services"
+# sys/fsevents.h is under usr/local/include.
+private_headers = true
+# The tables, and the file that survives a power cut, are launchd's.
+sources = [
+    "fseventsd/src/main.c",
+    "fseventsd/src/reader.c",
+    "fseventsd/src/device.c",
+    "fseventsd/src/ids.c",
+    "fseventsd/src/saved.c",
+    "fseventsd/src/saved_form.c",
+    "fseventsd/src/routes.c",
+    "fseventsd/src/changes.c",
+    "fseventsd/src/streams.c",
+    "fseventsd/src/wire.c",
+    "launchd/src/map.c",
+    "launchd/src/hash.c",
+    "launchd/src/state_file.c",
+]
+include_dirs = ["fseventsd/src", "launchd/src"]
+# riscv64 user space waits for the Mach-O target of ADR-03.
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["org.graphyx.fseventsd.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/fseventsd/org.graphyx.fseventsd.plist", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libSystem",
+]

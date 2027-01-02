@@ -45,7 +45,7 @@ pub struct Compile {
 #[derive(Default)]
 struct Staged {
     headers: Vec<String>,
-    lib: Option<String>,
+    libs: Vec<String>,
 }
 
 /// The ninja file for `order` on `target`. `source_dirs` overrides where a
@@ -115,11 +115,16 @@ pub fn emit(
          rule plist\n  command = cp $in $out\n\
          rule symlink\n  command = mkdir -p $$(dirname $out) && ln -sfn $link $out\n\
          rule generate\n  command = $argv\n\
-         rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n"
+         rule recipe\n  command = $forge --root {} recipe -t $target $component\n  \
+         pool = console\n  restat = 1\n\
+         rule interface\n  command = $forge interface $in $out\n  restat = 1\n\
+         rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n",
+        shell_words(&[tree.display().to_string()])?
     ));
     let mut rules = BTreeSet::new();
     let mut upward_stubs: BTreeSet<String> = BTreeSet::new();
     let mut edges = String::new();
+    let mut interfaces = BTreeSet::new();
     let mut staged: BTreeMap<&str, Staged> = BTreeMap::new();
     let mut aliases: BTreeSet<String> = BTreeSet::new();
     let mut buildable: BTreeSet<String> = order.iter().cloned().collect();
@@ -153,6 +158,19 @@ pub fn emit(
     }
     for name in order {
         let m = &manifests[name];
+        if m.kind == crate::recipe::KIND {
+            let made = recipe_edges(
+                tree,
+                manifests,
+                m,
+                target,
+                &staged,
+                &mut interfaces,
+                &mut edges,
+            )?;
+            staged.insert(name, made);
+            continue;
+        }
         let src_dir = source_dirs
             .get(name)
             .cloned()
@@ -232,7 +250,13 @@ pub fn emit(
             artifact(m, target)
         };
         let Some(mut artifact) = artifact else {
-            staged.insert(name, Staged { headers, lib: None });
+            staged.insert(
+                name,
+                Staged {
+                    headers,
+                    libs: Vec::new(),
+                },
+            );
             continue;
         };
         if artifact.rule != "lib" {
@@ -273,7 +297,7 @@ pub fn emit(
         }
         artifact
             .flags
-            .push(format!("-L {}", sysroot_path("reexports", "")));
+            .push(format!("-L {0} -F {0}", sysroot_path("reexports", "")));
         artifact.implicit.extend(alias_inputs(m, manifests));
         let mut libs = Vec::new();
         for dep in &m.deps.internal {
@@ -294,8 +318,8 @@ pub fn emit(
             }
             // Any other kind gives its dependents headers only: the layer
             // table's "exported headers only" edges, such as one on the kernel.
-            if let Some(lib) = staged.get(dep.as_str()).and_then(|s| s.lib.as_ref()) {
-                libs.push(lib.clone());
+            if let Some(from) = staged.get(dep.as_str()) {
+                libs.extend(from.libs.iter().cloned());
             }
         }
         edges.push_str(&artifact.build(&objs, &libs));
@@ -322,7 +346,13 @@ pub fn emit(
         } else {
             None
         };
-        staged.insert(name, Staged { headers, lib });
+        staged.insert(
+            name,
+            Staged {
+                headers,
+                libs: lib.into_iter().collect(),
+            },
+        );
     }
     out.push('\n');
     out.push_str(&edges);
@@ -859,6 +889,79 @@ fn generate_edges(
     Ok(written)
 }
 
+/// The run of an `upstream` component's recipe, which waits for all that its dependencies
+/// stage for a compile or a link, and the copy of each file it installs into the sysroot
+/// (ADR-565).
+fn recipe_edges(
+    root: &Path,
+    manifests: &BTreeMap<String, Manifest>,
+    m: &Manifest,
+    target: &Target,
+    staged: &BTreeMap<&str, Staged>,
+    interfaces: &mut BTreeSet<String>,
+    edges: &mut String,
+) -> Result<Staged, String> {
+    let mut inputs = vec![from_build(Path::new(&m.recipe))];
+    for path in &m.recipe_inputs {
+        if root.join(path).is_dir() {
+            for input in tree_inputs(root, path)? {
+                inputs.push(from_build(Path::new(&input)));
+            }
+        } else {
+            inputs.push(from_build(Path::new(path)));
+        }
+    }
+    for name in crate::recipe::closure(m, manifests) {
+        if let Some(from) = staged.get(name) {
+            inputs.extend(from.headers.iter().cloned());
+            for lib in from.libs.iter().filter(|lib| !lib.ends_with(".a")) {
+                let stub = crate::recipe::interface(lib);
+                if interfaces.insert(stub.clone()) {
+                    edges.push_str(&format!(
+                        "build {}: interface {} | $forge\n",
+                        esc(&stub)?,
+                        esc(lib)?
+                    ));
+                }
+                inputs.push(stub);
+            }
+        }
+    }
+    if !m.recipe_vendors.is_empty() {
+        inputs.push(from_build(Path::new("VENDORS")));
+    }
+    inputs.sort();
+    inputs.dedup();
+    let files = crate::recipe::files(m, target);
+    let words = |paths: Vec<String>| -> Result<String, String> {
+        let words: Result<Vec<String>, String> = paths.iter().map(|path| esc(path)).collect();
+        Ok(words?.join(" "))
+    };
+    let made = files.iter().map(|f| crate::recipe::output(m, f)).collect();
+    edges.push_str(&format!(
+        "build {}: recipe {} | $forge\n  component = {}\n",
+        words(made)?,
+        words(inputs)?,
+        m.name
+    ));
+    let mut libs = Vec::new();
+    let mut headers = Vec::new();
+    for (at, file) in files.iter().enumerate() {
+        let to = sysroot_path(&m.name, file);
+        edges.push_str(&format!(
+            "build {}: stage {}\n",
+            esc(&to)?,
+            esc(&crate::recipe::output(m, file))?
+        ));
+        if at < m.libraries.len() {
+            libs.push(to);
+        } else {
+            headers.push(to);
+        }
+    }
+    Ok(Staged { headers, libs })
+}
+
 /// The directory `dir` of the tree, every directory below it and every regular
 /// file in them, sorted and relative to `root`. An edit changes a file's mtime,
 /// and a file added or removed changes that of the directory it is in, which
@@ -1227,10 +1330,11 @@ pub(crate) fn stub_output(m: &Manifest) -> Option<String> {
 /// the `-L` directories. A component's stub is staged under its own
 /// `.stub.dylib` name, so expose a link in `sysroot/reexports/<basename>`
 /// pointing at it; that lets a dependent of a re-exporting library resolve
-/// the re-exports without a second copy of the stub.
+/// the re-exports without a second copy of the stub. lld looks for a framework in
+/// the `-F` directories instead, by all of its install name from `<name>.framework/` on.
 fn alias_source(m: &Manifest) -> Option<String> {
     stub_output(m).or_else(|| {
-        if stages_lib(m) && m.kind == "dylib" {
+        if stages_lib(m) && matches!(m.kind.as_str(), "dylib" | "framework") {
             Some(staged_lib(m))
         } else {
             None
@@ -1243,13 +1347,18 @@ fn stub_alias(m: &Manifest) -> Option<(String, String)> {
         return None;
     }
     let source = alias_source(m)?;
-    let base = m
-        .install_name
-        .rsplit('/')
-        .next()
-        .filter(|b| !b.is_empty())?;
-    let alias = sysroot_path("reexports", base);
-    let link = format!("../{}", source.trim_start_matches("sysroot/"));
+    let within = if m.kind == "framework" {
+        let at = m.install_name.rfind(&format!("/{}.framework/", m.name))?;
+        &m.install_name[at + 1..]
+    } else {
+        m.install_name
+            .rsplit('/')
+            .next()
+            .filter(|b| !b.is_empty())?
+    };
+    let alias = sysroot_path("reexports", within);
+    let up = "../".repeat(1 + within.matches('/').count());
+    let link = format!("{up}{}", source.trim_start_matches("sysroot/"));
     Some((alias, link))
 }
 
@@ -1637,11 +1746,13 @@ fn from_build(path: &Path) -> String {
 static PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn set_build_dir(build_dir: &Path, tree: &Path) {
-    let depth = build_dir
-        .strip_prefix(tree)
-        .map(|p| p.components().count())
-        .unwrap_or(2);
-    let _ = PREFIX.set("../".repeat(depth.max(1)));
+    // No number of `..` is right for a build directory outside the tree: a link on the
+    // way would change what they mean. The tree's own path is.
+    let up = match build_dir.strip_prefix(tree) {
+        Ok(below) => "../".repeat(below.components().count().max(1)),
+        Err(_) => format!("{}/", tree.display()),
+    };
+    let _ = PREFIX.set(up);
 }
 
 fn prefix() -> &'static str {
@@ -3183,6 +3294,45 @@ mod tests {
             );
             assert_eq!(ninja.matches(&alias).count() > 0, wanted, "{ninja}");
         }
+    }
+
+    /// The umbrella of a program links a framework that is inside another one.
+    #[test]
+    fn a_reexported_framework_has_an_alias_where_lld_looks_for_it() {
+        let framework = |name: &str, dir: &str| {
+            let mut m = manifest(&DYLIB.replace("libhello", name));
+            m.kind = String::from("framework");
+            m.framework_version = String::from("A");
+            m.install_name = format!("{dir}/{name}.framework/Versions/A/{name}");
+            m
+        };
+        let outer = "/System/Library/Frameworks/Outer.framework/Versions/A/Frameworks";
+        let mut umbrella = framework("Outer", "/System/Library/Frameworks");
+        umbrella.deps.internal = vec![String::from("Inner")];
+        umbrella.reexports = vec![String::from("Inner")];
+        let mut client = manifest(&DYLIB.replace("libhello", "libclient"));
+        client.deps.internal = vec![String::from("Outer")];
+        let manifests: BTreeMap<String, Manifest> = [umbrella, framework("Inner", outer), client]
+            .into_iter()
+            .map(|m| (m.name.clone(), m))
+            .collect();
+        let order = ["Inner", "Outer", "libclient"].map(String::from);
+        let ninja = emit_for(&manifests, &order, "x86_64-graphyx");
+        let alias = "sysroot/reexports/Inner.framework/Versions/A/Inner";
+        assert!(
+            ninja.contains(&format!("build {alias}: symlink\n")),
+            "{ninja}"
+        );
+        assert!(
+            ninja.contains("link = ../../../../Inner/System/Library/Frameworks/Outer.framework/"),
+            "{ninja}"
+        );
+        let edge = ninja
+            .split("\nbuild ")
+            .find(|edge| edge.starts_with("libclient/libclient.dylib:"))
+            .unwrap();
+        assert!(edge.contains(alias), "{edge}");
+        assert!(edge.contains("-F sysroot/reexports"), "{edge}");
     }
 
     /// S01 and 2.6: an upward link goes against the producer's `.tbd`, so the

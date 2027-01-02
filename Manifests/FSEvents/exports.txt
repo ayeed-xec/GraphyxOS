@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# What FSEvents.framework exports: the functions of its public header.
+_FSEventStreamCopyDescription
+_FSEventStreamCopyPathsBeingWatched
+_FSEventStreamCreate
+_FSEventStreamFlushAsync
+_FSEventStreamFlushSync
+_FSEventStreamGetDeviceBeingWatched
+_FSEventStreamGetLatestEventId
+_FSEventStreamInvalidate
+_FSEventStreamRelease
+_FSEventStreamRetain
+_FSEventStreamScheduleWithRunLoop
+_FSEventStreamSetDispatchQueue
+_FSEventStreamSetExclusionPaths
+_FSEventStreamShow
+_FSEventStreamStart
+_FSEventStreamStop
+_FSEventStreamUnscheduleFromRunLoop
+_FSEventsCopyUUIDForDevice
+_FSEventsGetCurrentEventId

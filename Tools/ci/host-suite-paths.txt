@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The paths that the host suites of .github/workflows/corecrypto.yml are owed
+# for (ADR-883): when a file that differs meets one of these patterns,
+# Tools/ci/changed-jobs.sh, in the workflow's plan job, runs the suites. They
+# were the workflow's path filter before. A suite that is added to
+# Tools/ci/run-host-suites.sh adds its sources and its folder here.
+#
+# One pattern a line; `*` stands for any characters, `/` among them, so
+# `Kernel/libapfs/*` is all of that folder. The probes that a suite reads are
+# not listed: Tools/ci/doc-readers.sh finds them in the tree.
+
+Kernel/libcc_kext/*
+Manifests/libcorecrypto/*
+Manifests/libcc_kext/*
+Tests/host/libcc_kext*/*
+Manifests/libcommonCrypto/*
+Tests/host/libcommonCrypto/*
+Libraries/libcommonCrypto/*
+Frameworks/Security/*
+Manifests/Security/*
+Libraries/libDER/*
+Manifests/libDER/*
+Tests/host/Security/*
+Tests/host/libDER/*
+Tools/ci/check-freestanding-link.sh
+Tools/ci/check-corecrypto-contract.sh
+Tools/ci/check-libcorecrypto-link.sh
+Tools/ci/libcorecrypto-symbols.txt
+Tools/ci/xnu-corecrypto-symbols.txt
+Tools/ci/bench-baseline.sh
+Tools/ci/bench-compare.sh
+Tools/ci/bench-floor.sh
+Tools/forge/optimize-levels
+Tools/forge/src/flags.rs
+Tests/toolchain/shipped-flags/*
+Tools/ci/run-host-suites.sh
+Tools/ci/run-plan.sh
+Kernel/libapfs/*
+Tests/host/apfs_core/*
+Tests/host/apfs_crash/*
+Tests/host/apfs_files/*
+Commands/apfs_cmds/*
+Tests/host/apfs_tools/*
+Tests/host/apfs_read/*
+Tests/host/apfs_codec/*
+Boot/loader/manifest.*
+Boot/loader/policy.*
+Boot/mkmanifest/*
+Tests/host/boot_manifest/*
+Boot/mkapfs/*
+Tests/host/mkapfs/*
+Tests/fixtures/apfs/*
+Tools/apfs/*
+.github/workflows/apfs.yml
+Tools/ci/freestanding/*
+Libraries/libkeymgr/*
+Tests/host/libkeymgr_behaviour/*
+Libraries/libxpc/*
+Tests/host/libxpc_activity/*
+Tests/host/libxpc_behaviour/*
+Tests/host/libxpc_plist/*
+Tests/host/libxpc_transaction/*
+Services/launchd/*
+Services/fseventsd/*
+Tests/host/fseventsd/*
+Commands/launchctl/*
+Tests/host/launchctl/*
+Tests/host/launchd/*
+Tests/host/launchd_bundle/*
+Tests/host/launchd_calendar/*
+Tests/host/launchd_control/*
+Tests/host/launchd_exits/*
+Tests/host/launchd_rules/*
+Tests/host/launchd_shutdown/*
+Tests/host/shutdown_cmds/*
+Commands/system_cmds/*
+Manifests/system_cmds/*
+Tests/host/launchd_state/*
+Tests/host/launchd_transaction/*
+Tests/host/launchd_sockets/*
+Tests/host/launchd_watch/*
+Frameworks/Foundation/src/Decimal.*
+Tests/host/foundation_decimal/*
+PrivateFrameworks/SkyLight/*
+Tests/host/skylight_*/*
+Frameworks/CoreGraphics/*
+Docs/spec/CoreGraphics-exports.md
+Tests/host/corefoundation/*
+Tests/host/corefoundation_standin/*
+Tests/host/coregraphics_*/*
+Tests/images/userland/coregraphics.c
+Frameworks/AppKit/src/core/*
+Frameworks/AppKit/src/server/*
+Frameworks/AppKit/tools/*
+Tests/host/appkit_*/*
+Frameworks/QuartzCore/src/*
+Tests/host/quartzcore_*/*
+Tools/ci/changed-jobs.sh
+.github/workflows/corecrypto.yml
+Tools/ci/host-suite-paths.txt
+Tools/ci/doc-readers.sh
+Tools/ci/doc-exempt.txt

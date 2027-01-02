@@ -4,15 +4,16 @@
 #define LOADER_PLACEMENT_H
 
 #include "efi.h"
+#include "kernelimg.h"
 #include "memmap.h"
 
 /*
  * Where the kernel and the loader's hand-off data go (Docs/BootArgs.md).
  *
- * x86_64 XNU runs at the physical address its link address implies and with
- * kslide 0 the loader may not move it, so [kaddr, kaddr + ksize) is a fixed
- * range. What the firmware keeps there decides whether the kernel can be
- * loaded at all:
+ * x86_64 XNU runs at the physical address its link address implies, plus the
+ * slide (slide.h). For each slide [kaddr, kaddr + ksize) is one range, and
+ * what the firmware keeps there decides whether the kernel can be loaded at
+ * that slide:
  *
  *  - free memory can be claimed before ExitBootServices;
  *  - boot-services and loader memory is the firmware's until
@@ -51,10 +52,10 @@ void placement_check(const struct firmware_memory_map *map, uint64_t start, uint
  * (IODTFreeLoaderInfo), and repoints the runtime window's addresses at the
  * firmware's runtime regions (runtime.h).
  *
- * The RAM disk and the static trust cache (ADR-165) sit between the memory
- * map and the runtime window, where the static map also covers them, and are
- * recorded in /chosen/memory-map; a later stage that adds kext images puts
- * them there too.
+ * The runtime window follows the memory map, so it stays where the kernel's
+ * early map reaches however large the files are. The RAM disk and the static
+ * trust cache (ADR-165) come last and are recorded in /chosen/memory-map; a
+ * later stage that adds kext images puts them there too.
  */
 struct boot_arena {
     uint64_t base; // == boot_args
@@ -70,7 +71,7 @@ struct boot_arena {
     uint64_t runtime;
     uint64_t runtime_pages;
     uint64_t end;
-    // Pages that carry content the loader writes: everything below runtime.
+    // Pages that carry content the loader writes: all but the window's.
     uint64_t content_pages;
 };
 
@@ -88,6 +89,20 @@ int arena_layout(uint64_t image_end, uint64_t device_tree_bytes, uint64_t memory
 int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_t memory_map_bytes,
                          uint64_t ramdisk_bytes, uint64_t ramdisk_align, uint64_t trust_cache_bytes,
                          uint64_t runtime_pages, struct boot_arena *out);
+
+/*
+ * x86_64 xnu's early map of physical memory (osfmk/i386/i386_init.c,
+ * Idle_PTs_init): NKPT (500) page tables of 4 KiB pages at the kernel's base,
+ * so the first 1000 MiB, where a kernel address names the physical address
+ * that is its offset from the base (ID_MAP_VTOP). xnu reads the firmware's
+ * tables through it before it maps the runtime regions. This is the one
+ * answer to "which physical page does the early map show at this address":
+ * returns 0 and the physical address when [virt, virt + size) lies inside the
+ * map, and -1 when it does not.
+ */
+#define STATIC_MAP_BASE KERNEL_BASE_X86_64
+#define STATIC_MAP_BYTES (500ull << 21)
+int static_map_physical(uint64_t virt, uint64_t size, uint64_t *phys);
 
 /*
  * Where arm64's memory window ends (ADR-613). The kernel takes all of

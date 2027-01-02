@@ -1235,6 +1235,15 @@ windows they open themselves, take no picture and ask for no permission.
   a key that is not; in the `form-differ-*` ones the two forms name other keys or values.
 - State: open
 
+### R270 iokit/chosen-properties: the names and sizes of the properties under /chosen
+- Needed by: the verified boot chain, stage 4.
+- Spec: `Docs/design/BOOT-TRUST.md` section 8.
+- Probe: `Tests/probes/iokit/chosen-properties`
+- Asks: `chosen`, `asmb`, `boot-policy`, `manifest-properties` (for each node: whether it is there,
+  and for each property its name, type and length; no value is printed). Wanted from one Apple
+  silicon Mac and, if one is at hand, one Intel Mac.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
@@ -1927,6 +1936,16 @@ The next requests are for the names and versions that software looks up (ADR-840
   `long-apart-unlink`.
 - State: open
 
+### R460 libsystem/stack-probe: which library holds the stack probe clang calls
+- Needed by: programs built by Apple's clang, whose large frames call it (ADR-1090).
+- Spec: `Docs/spec/real-binaries.md`, "The stack probe".
+- Probe: `Tests/probes/libsystem/stack-probe`
+- Asks: `___chkstk_darwin`, `____chkstk_darwin` and `_thread_chkstk_darwin`: the image that
+  holds each, and the nearest symbol there.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1: all three are in
+  `libsystem_pthread.dylib`, at one address.
+
 ### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
 - Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
 - Spec: `Docs/design/apfs/xnu-integration.md`
@@ -1946,7 +1965,8 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Asks: `id`, `link` and `link-count` (CoreServices and every part inside it); `export`, `reexport` and
   `export-total` (their export lists); `home` (the image of each name that measured programs bind);
   `service` and `mach-service` (the jobs of macOS that belong to it).
-- State: open
+- State: done; observed in `results/20270102T051747Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2,
+  arm64 and x86_64
 
 ### R481 coreservices/events: what FSEventStream reports, and what a slow client gets
 - Needed by: CoreServices C1 and C2 (ADR-1111).
@@ -1956,7 +1976,8 @@ The next requests are for the names and versions that software looks up (ADR-840
   three path forms; a missing path; `WatchRoot`; past and future ids; `IgnoreSelf`, `MarkSelf`, an
   excluded folder); `current-id`, `latest-id`, `device-uuid`; `delivery-time`; `burst` (10,000 files,
   also with a callback that stands still); `hidden` (counts only, no path).
-- State: open
+- State: done; observed in `results/20270102T051747Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2,
+  arm64 and x86_64
 
 ### R482 coreservices/files: what an FSRef follows, and the errors of the File Manager calls
 - Needed by: CoreServices C3 (ADR-1112).
@@ -2021,7 +2042,9 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/libsystem/signposts`
 - Asks: `owner` (the library of each of the five functions), `version` (the result and numbers of
   `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
-  the identifier functions give for a created, the default and a disabled log).
+  the identifier functions give for a created, the default and a disabled log), `privacy` and
+  `privacy-count` (how the log shows a text and a number that are unmarked, `{public}` and
+  `{private}`, in a signpost and in a message, read back by the process that wrote them).
 - State: open
 
 ### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
@@ -2231,6 +2254,25 @@ The next requests are for the names and versions that software looks up (ADR-840
   skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
   exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
   0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.
+
+### R251 foundation/normal-forms: the four normal forms of NSString
+- Needed by: Foundation (`Docs/spec/Foundation.md`): the Swift runtime asks a string for its
+  normal forms.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/normal-forms`
+- Asks: `normal-already` (for a constant, an empty, a made, a tagged and a mutable string that
+  is normal in every form: the result, its class, and whether it is the same object);
+  `normal-in-some` (the same for strings normal in only some forms); `surrogates` (a
+  surrogate that stands alone, in the middle, alone, and a pair the wrong way round); `data`
+  (with `NORMALIZATION_TEST` naming Unicode's `NormalizationTest.txt`, here
+  `Libraries/ICU/icu/icu4c/source/data/unidata/NormalizationTest.txt`: the lines whose result
+  is not the file's, which tells the Unicode version macOS normalises by, and the same through
+  `CFStringNormalize`, as `cf-differs`); `timing` (microseconds to take 10,000, 100,000 and
+  1,000,000 composed letters apart, by the method and by `CFStringNormalize`).
+  `NORMALIZATION_TEST=<file> Tests/probes/run.sh foundation/normal-forms`.
+- State: open. Until then the documented behaviour is implemented: the results are Unicode's
+  four normal forms; a surrogate that stands alone is kept as it is; nothing is promised or
+  tested about the identity of the result.
 
 ### R500 windowserver/settings: what a user who changed nothing has for keys and pointer
 - Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Input": the settings of the user).

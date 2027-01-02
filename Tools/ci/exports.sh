@@ -2,22 +2,24 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# Compare CoreFoundation.framework's exports, for each architecture, with the
-# parity list in Docs/spec/CoreFoundation-exports.md. A name marked built that
+# Compare a framework's exports (CoreFoundation's without --framework), for each architecture,
+# with the parity list in Docs/spec/<framework>-exports.md. A name marked built that
 # the framework does not export is a lost export; an export the list does not
 # mark is unlisted. Both fail.
 #
-# Usage: Tools/ci/exports.sh [--build-dir DIR] [--list FILE] [--archs "a b"]
+# Usage: Tools/ci/exports.sh [--framework NAME] [--build-dir DIR] [--list FILE] [--archs "a b"]
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
-list=$root/Docs/spec/CoreFoundation-exports.md
+framework=CoreFoundation
+list=
 build_dir=${BUILD_DIR:-$root/build}
 archs=(x86_64-graphyx arm64-graphyx)
 
 while [ "$#" -gt 0 ]; do
     case $1 in
     --build-dir) build_dir=$2; shift 2 ;;
+    --framework) framework=$2; shift 2 ;;
     --list) list=$2; shift 2 ;;
     --archs) read -r -a archs <<<"$2"; shift 2 ;;
     -h | --help)
@@ -31,6 +33,7 @@ while [ "$#" -gt 0 ]; do
     esac
 done
 
+list=${list:-$root/Docs/spec/$framework-exports.md}
 [ -f "$list" ] || {
     echo "error: export list not found: $list" >&2
     exit 1
@@ -116,7 +119,7 @@ done <"$parsed" | LC_ALL=C sort -u >"$parsed.built"
 
 failed=0
 for arch in "${archs[@]}"; do
-    fw=$build_dir/$arch/CoreFoundation/CoreFoundation.framework/Versions/A/CoreFoundation
+    fw=$build_dir/$arch/$framework/$framework.framework/Versions/A/$framework
     if [ ! -f "$fw" ]; then
         echo "error: $arch: framework not built at $fw" >&2
         failed=1
@@ -128,10 +131,10 @@ for arch in "${archs[@]}"; do
     unlisted=$(comm -13 "$parsed.built" "$actual")
     exported=$(wc -l <"$actual" | tr -d ' ')
     if [ -z "$missing" ] && [ -z "$unlisted" ]; then
-        echo "CoreFoundation $arch: $exported exports, all $built built names present, no unlisted exports"
+        echo "$framework $arch: $exported exports, all $built built names present, no unlisted exports"
     else
         failed=1
-        echo "error: CoreFoundation $arch: expected $built built exports, found $exported" >&2
+        echo "error: $framework $arch: expected $built built exports, found $exported" >&2
         if [ -n "$missing" ]; then
             echo "error: built but missing from the framework ($(grep -c . <<<"$missing")):" >&2
             printf '  %s\n' "$missing" >&2
