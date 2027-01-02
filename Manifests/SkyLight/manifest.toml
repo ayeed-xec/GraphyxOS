@@ -28,10 +28,10 @@ exported_symbols      = ["Manifests/SkyLight/exports.txt"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-std=c11", "-Os", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [flags.arm64-graphyx]
-cflags = ["-std=c11", "-Os", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [deps]
 internal = [
