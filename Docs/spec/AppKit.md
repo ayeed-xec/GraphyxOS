@@ -216,6 +216,14 @@ Rules that hold for every part:
 - **Modal sessions, sheets and tracking loops** are inner loops on the same queue in
   `NSModalPanelRunLoopMode` and `NSEventTrackingRunLoopMode`. Their event order is
   `pending-probe` (no probe written yet).
+- **Exceptions from program code** (ADR-1006). No exception crosses a `CFRunLoop` callback
+  of AppKit: CoreFoundation does not call an observer again whose callback did not return.
+  Every callback of AppKit that runs program code (the connection's source and timer, the
+  commit observer with layout and display, timers for periodic events and tracking) has one
+  guard at its top, and `-run` has one around each event. The guard gives the exception to
+  `-reportException:` and the loop goes on. What a Mac does in each case (whether it reports,
+  goes on, or ends the program; `NSApplicationCrashOnExceptions`) is `pending-probe` R378,
+  and the guard follows the result.
 - **Termination**: `terminate:` asks the delegate and documents, posts
   `NSApplicationWillTerminateNotification`, and calls `exit`.
 
@@ -590,6 +598,9 @@ tables, the constraint solver) before their phases open.
 - **Image tests**, `Tests/images/appkit/`: Objective-C programs run in GRAPHYX by
   `Tests/boot/smoke-appkit.sh`; they print `appkit: <n> checks, 0 failed`, and the display
   variant compares the screen as `smoke-windowserver-display.sh` does.
+- The image test of phase A1 raises an exception from an event handler, from a timer and
+  from a view's layout, and checks after each that the loop still takes events, that the
+  commit observer still runs, and that `-reportException:` saw it.
 - **Conformance**, `Tests/conformance/AppKit/`: the same test source built on a Mac and on
   GRAPHYX, with the Mac's output recorded as the expected lines.
 - **Probes**, `Tests/probes/appkit/`: record what macOS does, as numbers.

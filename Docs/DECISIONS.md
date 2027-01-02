@@ -12221,3 +12221,15 @@ re-export, and the link test of a program that uses `NSFont` with AppKit alone d
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
 
+### ADR-1006 — No exception crosses a run loop callback
+
+**Accepted.** Each run loop callback of AppKit that can reach program code catches Objective-C
+exceptions at its top and hands them to `-[NSApplication reportException:]`; `-run` does the same
+around one event. CoreFoundation keeps an observer marked as firing when its callback does not
+return, and never calls it again, so one exception from a program's layout code would otherwise
+stop every later commit. The guard is one function in one file, used by all callbacks. Where a Mac
+ends the program instead of going on is taken from probe R378 when it has run.
+
+*Alternatives.* Replacing the observer after an exception, as QuartzCore does for its own: right
+for a library that must let the exception go on to its caller; AppKit is the caller that macOS
+documents as the one that reports it.

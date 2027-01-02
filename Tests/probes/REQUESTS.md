@@ -1219,6 +1219,21 @@ windows they open themselves, take no picture and ask for no permission.
 - Run: `Tests/probes/run.sh appkit/imports`
 - State: open
 
+### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
+- Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
+  ADR-1006), and QuartzCore's commit observer.
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/exceptions`
+- Asks: for an exception raised from `sendEvent:`, a timer, a repeating timer, a delayed
+  perform, an action, a view's `layout`, a block on the main queue and a run loop observer,
+  each in a process of its own: `start` (the `NSApplicationCrashOnExceptions` setting),
+  `report` (whether `reportException:` was called), `case` (whether the loop went on, and
+  whether the raising timer, layout or observer was called again), `child` (exit status and
+  signal). The layout case orders in one borderless, fully transparent window of 120 by 80
+  points for a second; nothing else is shown and no setting is changed. It needs a session
+  with a window server and takes about ten seconds.
+- State: open
+
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
 - Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
   list of the framework's stub, and the class table.
