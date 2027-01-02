@@ -879,8 +879,9 @@ whenever a process of that user ends or is set up. The queue for a system withou
 two others, for the system and for users, and the system's goes first, so a user without room
 holds up nobody else. A start that comes from elsewhere, such as
 an expired throttle, goes behind those that wait. A start that fails is not tried again for at least
-a second, whatever `ThrottleInterval` says. xpcproxy has no deadline: a job whose
-`StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
+a second, whatever `ThrottleInterval` says. xpcproxy has no deadline. It opens the
+streams of a job without waiting, so a `StandardInPath` that is a FIFO without a writer does not
+hold it; a disk that does not answer can, and such a job stays in one of 16 places. The
 kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
 these limits.
 
