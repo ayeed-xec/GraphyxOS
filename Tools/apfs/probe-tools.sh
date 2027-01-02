@@ -215,6 +215,13 @@ echo "== the hard links of a file"
 if clang -std=gnu11 -O1 -o links "$root/Tests/probes/syscall/links/main.c"; then
 	mkdir links.dir
 	./links links.dir </dev/null 2>&1 || lose "syscall/links ended with $?"
+	# The way from link to link is refused to an ordinary user. CI's user needs no password.
+	if sudo -n true 2>/dev/null; then
+		echo "-- as root"
+		mkdir links-root.dir
+		sudo -n ./links "$PWD/links-root.dir" </dev/null 2>&1 ||
+			lose "syscall/links as root ended with $?"
+	fi
 else
 	lose "syscall/links did not build"
 fi

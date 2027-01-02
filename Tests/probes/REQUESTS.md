@@ -1568,9 +1568,11 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/syscall/links`, on APFS. `Tools/apfs/probe-tools.sh` runs it in CI too.
 - Asks: `single`, `single-next`, `first`, `second`, `third`, `first-again`, `path-first`,
   `path-second`, `path-third`, `path-file`, `next-from-first`, `next-from-second`,
-  `next-from-third`, `next-from-file`, `path-removed`, `next-from-removed`, `path-file-after`,
-  `second-after`, `last`, `next-from-last`.
-- State: open
+  `next-from-third`, `next-from-file`, `next-from-directory`, `next-from-nothing`,
+  `path-removed`, `next-from-removed`, `path-file-after`, `second-after`, `last`,
+  `next-from-last`.
+- State: the ids and paths are answered on 15.8.3 by CI. Every `next-from` gives an ordinary
+  user EACCES, so CI asks again as root.
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.

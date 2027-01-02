@@ -126,6 +126,10 @@ int main(int argc, char **argv)
     walk("next-from-second", second);
     walk("next-from-third", third);
     walk("next-from-file", st.st_ino);
+    struct stat directory;
+    must(stat("one", &directory) == 0, "stat");
+    walk("next-from-directory", directory.st_ino);
+    walk("next-from-nothing", 0);
 
     must(unlink("one/first") == 0, "unlink");
     path_of("path-removed", first);
