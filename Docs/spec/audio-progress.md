@@ -46,11 +46,17 @@ break. It is updated in the same commit as the work.
 - **Phase 2, step 5**: names and markers, `audio_text.h`; `Tests/host/audiofile_text`. Texts of all types
   have the words of CAF files as keys. Those of WAV files have no stated encoding, which the reader says.
   FLAC files give their comments and the mask of channels in them, but not their cue sheets.
+- **Phase 2, step 6**: `Libraries/libalac`, the decoder of Apple Lossless; `Tests/host/alac`, `alac_fuzz`.
+  Besides, outside the repository, packets that Apple's published encoder made of eight files of F2 (1 to
+  8 channels, 16 to 32 bits) came back bit for bit. 44.1 kHz stereo with 16 bits decodes at about 530
+  times the speed of the sound on a shared x86_64 machine; Apple's decoder runs at 320 there. Files with
+  packets (CAF, MPEG-4) are not read yet, so nothing plays it so far.
 
 ## Next
 
-- **Phase 2**: Apple Lossless, MP3 and AAC, each in a pull request of its
-  own, AAC last; then 24 process-hours of the fuzzer over all of them, before the first of these pull requests is merged.
+- **Phase 2**: files with packets (CAF, MPEG-4); MP3 and AAC, each in a pull request of its own, AAC
+  last; then 24 process-hours of the fuzzers over all of them, before the first of these pull requests
+  is merged.
 
 ## Rules to remember
 
