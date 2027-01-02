@@ -23,6 +23,13 @@ static const char umbrella[] = "/usr/lib/libSystem.B.dylib";
     "/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout"
 #define COLLECTION_VIEW                                                                            \
     "/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore"
+#define CORE_SERVICES "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices"
+#define CORE_SERVICES_PART(name)                                                                   \
+    "/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/" name                \
+    ".framework/Versions/A/" name
+#define TYPE_IDENTIFIERS                                                                           \
+    "/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/"                      \
+    "UniformTypeIdentifiers"
 #define CHARSET "/usr/lib/libcharset.1.dylib"
 #define ICONV "/usr/lib/libiconv.2.dylib"
 #define UI_FOUNDATION                                                                              \
@@ -81,6 +88,17 @@ static const char *const libraries[] = {
     CHARSET,
     ICONV,
     "/usr/lib/libresolv.9.dylib",
+    CORE_SERVICES,
+    CORE_SERVICES_PART("FSEvents"),
+    CORE_SERVICES_PART("CarbonCore"),
+    CORE_SERVICES_PART("LaunchServices"),
+    CORE_SERVICES_PART("AE"),
+    CORE_SERVICES_PART("Metadata"),
+    CORE_SERVICES_PART("OSServices"),
+    CORE_SERVICES_PART("SearchKit"),
+    CORE_SERVICES_PART("DictionaryServices"),
+    CORE_SERVICES_PART("SharedFileList"),
+    TYPE_IDENTIFIERS,
 };
 
 // The symbol is written as the linker sees it, with its leading underscore. Every
@@ -146,6 +164,27 @@ static const struct {
     {ICONV, "_locale_charset"},
     {CHARSET, "_locale_charset"},
     {CHARSET, "_libcharset_set_relocation_prefix"},
+    {CORE_SERVICES, "_FSEventStreamCreate"},
+    {CORE_SERVICES, "_FSEventStreamCreateRelativeToDevice"},
+    {CORE_SERVICES, "_FSEventStreamSetDispatchQueue"},
+    {CORE_SERVICES, "_FSEventStreamSetExclusionPaths"},
+    {CORE_SERVICES, "_FSEventStreamFlushSync"},
+    {CORE_SERVICES, "_FSEventStreamCopyDescription"},
+    {CORE_SERVICES, "_FSEventsGetCurrentEventId"},
+    {CORE_SERVICES, "_FSEventsCopyUUIDForDevice"},
+    {CORE_SERVICES, "_FSEventsGetLastEventIdForDeviceBeforeTime"},
+    {CORE_SERVICES, "_FSEventsPurgeEventsForDeviceUpToEventId"},
+    {CORE_SERVICES, "_UTTypeConformsTo"},
+    {CORE_SERVICES, "_UTTypeCreatePreferredIdentifierForTag"},
+    {CORE_SERVICES, "_LSCopyDefaultApplicationURLForURL"},
+    {CORE_SERVICES, "_LSOpenCFURLRef"},
+    {CORE_SERVICES, "_FSFindFolder"},
+    {CORE_SERVICES, "_FSPathMakeRef"},
+    {CORE_SERVICES, "_TECCreateConverter"},
+    {CORE_SERVICES, "_UCKeyTranslate"},
+    {CORE_SERVICES, "_AEDeterminePermissionToAutomateTarget"},
+    {CORE_SERVICES, "_OBJC_CLASS_$_NSUserActivity"},
+    {TYPE_IDENTIFIERS, "_OBJC_CLASS_$_UTType"},
 };
 
 enum { MAX_STUB = 64 * 1024 * 1024 };

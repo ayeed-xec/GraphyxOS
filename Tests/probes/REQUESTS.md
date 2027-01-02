@@ -1555,7 +1555,8 @@ The next requests are for the names and versions that software looks up (ADR-840
   and for which targets). Only what the two lists in the probe name; add lines there.
 - Run: `Tests/probes/run.sh --arch arm64 sdk/tbd`. The answer is the same for both architectures.
   It reads the SDK's files and asks `xcrun` where they are, and changes nothing.
-- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5)
+- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5);
+  the CoreServices entries were added after that run and are open
 
 ### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
 - Needed by: tmpfs, ADR-860.
