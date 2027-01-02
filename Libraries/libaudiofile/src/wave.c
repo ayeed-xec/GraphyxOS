@@ -84,6 +84,11 @@ static bool chunk_at(const struct audio_file *file, uint64_t place, struct audio
     }
     *chunk = (struct audio_chunk){big32(head), place + sizeof head, little32(head + 4)};
     const uint64_t left = file->size - chunk->place;
+    // There is one size for the samples, so another chunk of that name has none: it would change
+    // with every write of ours.
+    if (chunk->bytes == ELSEWHERE && chunk->id == ID_DATA && !is_holder(file, chunk)) {
+        return false;
+    }
     if (chunk->bytes == ELSEWHERE && !size_elsewhere(file, chunk->id, &chunk->bytes) &&
         chunk->id != ID_DATA) {
         return false;
