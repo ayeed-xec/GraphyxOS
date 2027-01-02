@@ -107,6 +107,26 @@ static double double_of_bits(uint64_t bits)
     return value;
 }
 
+uint64_t audio_cycle_wake(const struct audio_line *line, uint64_t frame, uint32_t cycle,
+                          uint32_t safety)
+{
+    return audio_line_ticks(line, (double)frame - safety - cycle);
+}
+
+uint64_t audio_cycle_due(const struct audio_line *line, uint64_t frame, uint32_t safety)
+{
+    return audio_line_ticks(line, (double)frame - safety);
+}
+
+uint64_t audio_cycle_first(const struct audio_line *line, uint64_t now, uint64_t from,
+                           uint32_t cycle, uint32_t safety)
+{
+    const double at = audio_line_frame(line, now) + safety + cycle;
+    const uint64_t frame = at > 0 ? (uint64_t)at + 1 : 0;
+    const uint64_t first = frame > from ? frame : from;
+    return (first + cycle - 1) / cycle * cycle;
+}
+
 void audio_clock_page_write(struct audio_clock_page *page, const struct audio_line *line)
 {
     const uint32_t turn = atomic_load_explicit(&page->turn, memory_order_relaxed) | 1;

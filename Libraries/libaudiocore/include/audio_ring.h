@@ -10,6 +10,7 @@
 #define AUDIO_RING_H
 
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -19,7 +20,8 @@ struct audio_ring_head {
     _Atomic uint64_t first;
     _Atomic uint64_t end;
     _Atomic uint64_t missed; // times that the service came for frames and did not find them
-    uint64_t reserved[5];
+    _Atomic uint64_t taken;  // 0: nobody takes frames. Otherwise the first one that is taken, + 1
+    uint64_t reserved[4];
 };
 
 // One side's view of it, which it keeps to itself.
@@ -48,5 +50,11 @@ size_t audio_ring_read(const struct audio_ring *ring, uint64_t at, float *sample
                        size_t *before);
 
 void audio_ring_miss(struct audio_ring *ring);
+
+// The service: from now on it takes frames, and this is the first one; or it takes none.
+void audio_ring_take(struct audio_ring *ring, uint64_t first);
+void audio_ring_rest(struct audio_ring *ring);
+// The program: whether it does.
+bool audio_ring_taken(const struct audio_ring *ring, uint64_t *first);
 
 #endif

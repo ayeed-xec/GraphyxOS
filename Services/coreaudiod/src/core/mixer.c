@@ -9,7 +9,7 @@
 
 static uint64_t on_grid(uint64_t frame) // not after it
 {
-    return frame - frame % MIXER_GRID;
+    return frame - frame % AUDIO_GRID;
 }
 
 bool mixer_init(struct mixer *mixer, const struct audio_format *format, void *card,
@@ -223,11 +223,11 @@ uint64_t mixer_cycle(struct mixer *mixer, const struct audio_line *line, uint64_
     const uint64_t played = frame > 0 ? (uint64_t)frame : 0;
     if (mixer->jumps != line->jumps) {
         mixer->jumps = line->jumps;
-        mixer->next = on_grid(played + mixer->margin) + MIXER_GRID;
+        mixer->next = on_grid(played + mixer->margin) + AUDIO_GRID;
     }
     else if (played >= mixer->next) {
         // The thread slept too long. What the card has played is over.
-        const uint64_t from = on_grid(played) + 2 * MIXER_GRID;
+        const uint64_t from = on_grid(played) + 2 * AUDIO_GRID;
         mixer->skipped += from - mixer->next;
         mixer->next = from;
     }
@@ -242,19 +242,4 @@ uint64_t mixer_cycle(struct mixer *mixer, const struct audio_line *line, uint64_
             write_block(mixer, left < MIXER_BLOCK ? (size_t)left : MIXER_BLOCK);
         }
     }
-}
-
-uint64_t mixer_program_wake(const struct audio_line *line, uint64_t frame, uint32_t cycle,
-                            uint32_t margin)
-{
-    return audio_line_ticks(line, (double)frame - margin - MIXER_GRID - cycle);
-}
-
-uint64_t mixer_program_first(const struct audio_line *line, uint64_t now, uint64_t from,
-                             uint32_t cycle, uint32_t margin)
-{
-    const double at = audio_line_frame(line, now) + margin + MIXER_GRID + cycle;
-    const uint64_t frame = at > 0 ? (uint64_t)at + 1 : 0;
-    const uint64_t first = frame > from ? frame : from;
-    return (first + cycle - 1) / cycle * cycle;
 }

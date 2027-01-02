@@ -94,3 +94,20 @@ void audio_ring_miss(struct audio_ring *ring)
 {
     atomic_fetch_add_explicit(&ring->head->missed, 1, memory_order_relaxed);
 }
+
+void audio_ring_take(struct audio_ring *ring, uint64_t first)
+{
+    atomic_store_explicit(&ring->head->taken, first + 1, memory_order_release);
+}
+
+void audio_ring_rest(struct audio_ring *ring)
+{
+    atomic_store_explicit(&ring->head->taken, 0, memory_order_release);
+}
+
+bool audio_ring_taken(const struct audio_ring *ring, uint64_t *first)
+{
+    const uint64_t taken = atomic_load_explicit(&ring->head->taken, memory_order_acquire);
+    *first = taken - 1;
+    return taken != 0;
+}
