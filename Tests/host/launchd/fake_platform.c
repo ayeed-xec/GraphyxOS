@@ -434,9 +434,16 @@ static int fake_state_read(void *ctx, const char *name, size_t cap, unsigned cha
                            size_t *length)
 {
     char path[256];
+    int error;
 
     snprintf(path, sizeof(path), "/private/var/db/com.apple.xpc.launchd/%s", name);
-    return fake_plist_read(ctx, path, cap, bytes, length);
+    error = fake_plist_read(ctx, path, cap, bytes, length);
+    if (error == ENOENT) {
+        /* As state_file_read: without the file its previous copy is read. */
+        snprintf(path, sizeof(path), "/private/var/db/com.apple.xpc.launchd/%s.previous", name);
+        error = fake_plist_read(ctx, path, cap, bytes, length);
+    }
+    return error;
 }
 
 static int fake_jobs_dir(void *ctx, int (*callback)(void *cb_ctx, const struct dir_entry *entry),
@@ -921,6 +928,10 @@ static int fake_state_start(void *ctx, const struct state_request *request)
     f->state_killed = false;
     f->state_write = request->write;
     f->state_aside = request->set_aside;
+    f->state_previous = request->previous;
+    if (request->previous && (request->write || request->set_aside)) {
+        abort(); /* only a read has a previous copy to ask for */
+    }
     snprintf(f->state_name, sizeof(f->state_name), "%s", request->name);
     snprintf(f->state_bytes, sizeof(f->state_bytes), "%.*s", (int)request->length,
              request->bytes != NULL ? (const char *)request->bytes : "");
