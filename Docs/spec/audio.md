@@ -5,7 +5,7 @@
 
 This spec covers sound in GRAPHYX: the frameworks CoreAudioTypes, CoreAudio, AudioToolbox and
 AudioUnit, the service `coreaudiod`, the driver for Intel High Definition Audio, and the C code they
-share. The decisions are ADR-1230 to ADR-1257 in [../DECISIONS.md](../DECISIONS.md). What is
+share. The decisions are ADR-1230 to ADR-1258 in [../DECISIONS.md](../DECISIONS.md). What is
 finished, what is next and what is not verified is in [audio-progress.md](audio-progress.md).
 
 Target: macOS 26.5, x86_64 and arm64. Nothing below has run yet. A claim about what macOS does is
@@ -241,8 +241,8 @@ their sandbox rules ask for (`pending-probe`, R541); by ADR-840 we take them.
   the stream again; after three times within ten seconds the device counts as gone.
 - **Settings.** The default devices, and volume and rate by the UID of a device, in one small file that
   is replaced whole. A file that cannot be read means defaults.
-- **Limits.** 64 streams and 32 MiB for a program, 256 programs and 1,024 streams in all, 128 listeners
-  waiting for each. Above them, an error and nothing else.
+- **Limits.** 32 devices and 256 programs. A program has one stream to a device, in which the framework has
+  added up all its callbacks (ADR-1258), so it can take no more than 32 rings. Above that, an error and nothing else.
 
 ### Who may play and record
 

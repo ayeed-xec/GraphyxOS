@@ -199,6 +199,7 @@ dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
 dir   Services
 comp  Services/configd
+comp  Services/coreaudiod
 comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify

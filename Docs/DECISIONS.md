@@ -12433,3 +12433,11 @@ Probe R540 prints all 885 on a Mac. Until it has run, they are `pending-probe`, 
 shows to be different is changed in the header.
 
 *Alternative.* To wait for the probe: nothing of phases 3 to 7 could be built or tested until then.
+
+### ADR-1258 — A program has one stream to each device
+
+**Accepted (2027-01-02).** CoreAudio in the program adds up its callbacks and writes one ring for each device. So the service
+mixes programs and not callbacks, its work does not grow with what one program does, and the limits are
+plain numbers: 32 devices, 256 programs. This replaces the limits of 64 streams and 32 MiB for a program.
+
+*Alternative.* A stream for each callback: more rings to read, and a program could slow the others down.
