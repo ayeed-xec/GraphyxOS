@@ -20,16 +20,30 @@ struct state_files; /* openat, fstat, read, write, fsync, renameat, unlinkat: st
 #define STATE_DIRECTORY_PATH "/private/var/db/com.apple.xpc.launchd"
 
 /*
- * directory is an open directory, name one component. The file must be a regular one of
+ * directory is an open directory, name one component. When there is no file of that name,
+ * the previous copy is read in its place: a crash can leave only that one. The file must be a regular one of
  * root that group and others cannot write, of at most cap bytes: else EPERM or EFBIG.
  * *bytes is from malloc.
  */
 int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
                     unsigned char **bytes, size_t *length);
 /*
- * Returns 0 when the new file will survive. set_aside: the old file, whatever it is, is
- * kept as "<name>.damaged" if there is a way, and the write does not fail for want of one.
- * What is in the way there and cannot be replaced becomes "<name>.damaged-<16 hex digits>".
+ * The copy that the last write kept, "<name>.previous", under the same rules. For a file
+ * that is there and cannot be used.
+ */
+int state_file_read_previous(const struct state_files *files, int directory, const char *name,
+                             size_t cap, unsigned char **bytes, size_t *length);
+/*
+ * Returns 0 when the new file will survive.
+ *
+ * Without set_aside the caller has read the old file and it was good, or there is none: it
+ * becomes "<name>.previous" in one rename of a second link, before the new file takes the
+ * name. After a crash at any step the name is the old or the new file, and the previous one
+ * is a file that was good. The write does not fail because no copy could be kept.
+ *
+ * With set_aside the old file is not a good one: the previous copy stays as it is, and the
+ * old file, whatever it is, is kept as "<name>.damaged" if there is a way. What is in the
+ * way there and cannot be replaced becomes "<name>.damaged-<16 hex digits>".
  */
 int state_file_write(const struct state_files *files, int directory, const char *name,
                      const unsigned char *bytes, size_t length, bool set_aside);
