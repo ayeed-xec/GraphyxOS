@@ -70,7 +70,7 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-momit-leaf-frame-pointer",
+    "-fexceptions", "-momit-leaf-frame-pointer",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",
@@ -80,7 +80,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions",
+    "-fexceptions",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__POSIX_LIB__", "-D__DARWIN_UNIX03=1",

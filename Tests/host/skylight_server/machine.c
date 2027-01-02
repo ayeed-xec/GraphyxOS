@@ -770,6 +770,9 @@ static void machine_during(void *context)
         M.during();
 }
 
+bool machine_book = true;
+static struct ws_book book;
+
 void machine_config(struct ws_server_config *config, struct ws_server_host *host)
 {
     memset(config, 0, sizeof *config);
@@ -777,12 +780,13 @@ void machine_config(struct ws_server_config *config, struct ws_server_host *host
     config->background = BACKGROUND;
     config->budget_ns = 4000000;
     config->seal = seal_bytes;
+    config->book = machine_book ? &book : NULL;
     *host = (struct ws_server_host){&M,          machine_send,  machine_replaced,
                                     machine_map, machine_unmap, machine_begin,
                                     machine_end, machine_during};
 }
 
-void machine_start(uint32_t epoch)
+static void server_start(uint32_t epoch)
 {
     memset(&M, 0, sizeof M);
     M.epoch = epoch;
@@ -800,6 +804,12 @@ void machine_start(uint32_t epoch)
         abort();
     static const struct ws_display display = {1, {0, 0, 64, 48}, 1, 60000};
     machine_displays(&display, 1, WS_OK);
+}
+
+void machine_start(uint32_t epoch)
+{
+    memset(&book, 0, sizeof book);
+    server_start(epoch);
 }
 
 void machine_stop(void)
@@ -825,7 +835,7 @@ void machine_restart(void)
     for (size_t i = 0; i < count; i++)
         displays[i] = M.displays[i].display;
     machine_stop();
-    machine_start(epoch);
+    server_start(epoch);
     M.now = now;
     machine_displays(displays, count, WS_OK);
     for (size_t i = 0; i < count; i++)

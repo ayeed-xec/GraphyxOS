@@ -153,7 +153,8 @@ uint64_t efi_variable_write(const struct efi_variable_services *fw, const uint16
 /*
  * Whether the store has room for a program's variable of size bytes under a
  * name of name_units units: EFI_VAR_SUCCESS, or EFI_VAR_OUT_OF_RESOURCES when
- * the write would leave less than the reserve. The kernel's own writes are
+ * the write would leave less than the reserve. A replace counts in full, as
+ * the firmware keeps the old record until it reclaims. The kernel's own writes are
  * not asked about: the reserve is what is kept for them (a sleep image's
  * keys, a panic's record), so that no program can use the store up and leave
  * the kernel without. A firmware that cannot say how full it is holds nothing

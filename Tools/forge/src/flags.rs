@@ -116,6 +116,103 @@ pub fn target(name: &str) -> Option<&'static Target> {
     TARGETS.iter().find(|t| t.name == name)
 }
 
+/// The levels a manifest's `optimize` may name and the flag of each, one line
+/// a level (ADR-760). `Tools/forge/optimize-levels` is the one copy.
+const OPTIMIZE_LEVELS: &str = include_str!("../optimize-levels");
+
+/// The level of a component that names none: what Xcode's release
+/// configuration has, and so what Apple ships (ADR-273).
+pub const DEFAULT_OPTIMIZE: &str = "size";
+
+/// (level, flag) for every line of the table.
+pub fn optimize_levels() -> impl Iterator<Item = (&'static str, &'static str)> {
+    OPTIMIZE_LEVELS
+        .lines()
+        .filter_map(|line| line.split_once(' '))
+}
+
+/// The flag of an `optimize` level; the empty name is the default level.
+pub fn optimize_flag(level: &str) -> Option<&'static str> {
+    let level = if level.is_empty() {
+        DEFAULT_OPTIMIZE
+    } else {
+        level
+    };
+    optimize_levels()
+        .find(|(name, _)| *name == level)
+        .map(|(_, flag)| flag)
+}
+
+/// A word that sets clang's optimisation level: `-O`, `-O2`, `-Os`, `-Ofast`.
+pub fn is_optimize_flag(word: &str) -> bool {
+    word.starts_with("-O")
+}
+
+/// The code-generation words of a compile command (ADR-762): all of `words`
+/// except those that say what the code is built for and against, which a
+/// build of the same sources on another system cannot take over. Those are
+/// the target, the sysroot, where headers are found, macros, the language
+/// (`-std=`, `-x`, and `-fblocks`, which another compiler may not have) and
+/// the warnings. A word this does not know stays, so a new flag shows up as a
+/// difference and not as silence.
+pub fn codegen<'a>(words: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    // Options whose value is the next word.
+    const WITH_VALUE: &[&str] = &[
+        "-target",
+        "-isysroot",
+        "-I",
+        "-iquote",
+        "-isystem",
+        "-idirafter",
+        "-iframework",
+        "-F",
+        "-include",
+        "-imacros",
+        "-D",
+        "-U",
+        "-x",
+        "-MF",
+        "-MT",
+        "-MQ",
+        "-o",
+    ];
+    const ALONE: &[&str] = &[
+        "-nostdlibinc",
+        "-nostdinc",
+        "-nostdinc++",
+        "-w",
+        "-pedantic",
+        "-fblocks",
+        "-MD",
+        "-MMD",
+        "-c",
+    ];
+    const PREFIXES: &[&str] = &[
+        "--target=",
+        "--sysroot=",
+        "-I",
+        "-iquote",
+        "-isystem",
+        "-iframework",
+        "-F",
+        "-D",
+        "-U",
+        "-W",
+        "-std=",
+        "-pedantic-",
+    ];
+    let mut kept = Vec::new();
+    let mut words = words.into_iter();
+    while let Some(word) = words.next() {
+        if WITH_VALUE.contains(&word) {
+            words.next();
+        } else if !ALONE.contains(&word) && !PREFIXES.iter().any(|p| word.starts_with(p)) {
+            kept.push(word);
+        }
+    }
+    kept
+}
+
 impl Target {
     /// The clang `--target`, or None for the host.
     pub fn triple(&self) -> Option<String> {
@@ -124,6 +221,13 @@ impl Target {
             Triple::Fixed(t) => Some(t.to_string()),
             Triple::Host => None,
         }
+    }
+
+    /// Whether compiles for this target take the component's `optimize`
+    /// (ADR-760). The loader, the ELF test kernel and host tools get no level
+    /// from forge.
+    pub fn takes_optimize(&self) -> bool {
+        self.format == Format::MachO
     }
 
     /// What every C-family and assembler compile for this target starts with.
@@ -149,15 +253,10 @@ impl Target {
                     Format::MachO => " -fblocks",
                     _ => "",
                 };
-                // What Xcode's release configuration has, and so what Apple
-                // ships (ADR-273). A manifest that names a level has the last
-                // word.
-                let optimize = match self.format {
-                    Format::MachO => " -Os",
-                    _ => "",
-                };
+                // The optimisation level is not here: it is the component's
+                // `optimize` (ADR-760), which each compile names once.
                 format!(
-                    "--target={triple} -ffreestanding -fno-builtin{optimize} {stdinc} -isysroot {sysroot}{blocks}"
+                    "--target={triple} -ffreestanding -fno-builtin {stdinc} -isysroot {sysroot}{blocks}"
                 )
             }
             None => String::new(),
@@ -268,15 +367,96 @@ mod tests {
         assert!(!elf.contains("-fblocks"), "{elf}");
     }
 
-    /// The level comes with the target, before the manifest's own flags, so a
-    /// component that names none is optimized and one that does decides.
+    /// The level is the component's (ADR-760): what a compile starts with
+    /// names none, so that no command line has two.
     #[test]
-    fn darwin_targets_are_optimized_unless_a_manifest_says_otherwise() {
-        for name in ["x86_64-graphyx", "arm64-graphyx"] {
-            let flags = target(name).unwrap().compile_flags(SYSROOT);
-            assert!(flags.contains(" -Os "), "{name}: {flags}");
+    fn the_target_flags_name_no_optimisation_level() {
+        for t in TARGETS {
+            let flags = t.compile_flags(SYSROOT);
+            assert!(
+                !flags.split(' ').any(is_optimize_flag),
+                "{}: {flags}",
+                t.name
+            );
         }
         assert_eq!(target("host").unwrap().compile_flags(SYSROOT), "");
+    }
+
+    #[test]
+    fn the_level_table_has_the_three_levels_and_size_is_the_default() {
+        let levels: Vec<_> = optimize_levels().collect();
+        assert_eq!(
+            levels,
+            [("size", "-Os"), ("speed", "-O2"), ("fastest", "-O3")]
+        );
+        assert_eq!(optimize_flag(""), Some("-Os"));
+        assert_eq!(optimize_flag("speed"), Some("-O2"));
+        assert_eq!(optimize_flag("-O2"), None);
+        assert_eq!(optimize_flag("Speed"), None);
+        for (_, flag) in levels {
+            assert!(is_optimize_flag(flag), "{flag}");
+        }
+    }
+
+    #[test]
+    fn only_darwin_targets_take_the_level() {
+        for (name, takes) in [
+            ("x86_64-graphyx", true),
+            ("arm64-graphyx", true),
+            ("x86_64-testkernel", true),
+            ("x86_64-uefi", false),
+            ("riscv64-testkernel", false),
+            ("host", false),
+        ] {
+            assert_eq!(target(name).unwrap().takes_optimize(), takes, "{name}");
+        }
+    }
+
+    /// What is left is how the code is compiled; what goes says for what.
+    #[test]
+    fn codegen_drops_the_target_the_sysroot_headers_and_macros() {
+        let base = target("x86_64-graphyx").unwrap().compile_flags(SYSROOT);
+        let words = base.split(' ').chain([
+            "-O2",
+            "-Iinclude",
+            "-I",
+            "dir",
+            "-DKERNEL",
+            "-D",
+            "X=1",
+            "-Wall",
+            "-std=gnu11",
+            "-mno-red-zone",
+            "-include",
+            "prefix.h",
+            "-falign-functions=64",
+            "-x",
+            "c++",
+            "-MD",
+            "-MF",
+            "a.d",
+            "-c",
+            "-o",
+            "a.o",
+        ]);
+        assert_eq!(
+            codegen(words),
+            [
+                "-ffreestanding",
+                "-fno-builtin",
+                "-O2",
+                "-mno-red-zone",
+                "-falign-functions=64"
+            ]
+        );
+    }
+
+    #[test]
+    fn codegen_keeps_a_word_it_does_not_know() {
+        assert_eq!(
+            codegen(["-fnew-thing", "-mcpu=x"]),
+            ["-fnew-thing", "-mcpu=x"]
+        );
     }
 
     #[test]

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: PV_HASHED_ALLOC() takes a spare entry for a further mapping of a page only
+#      while pv_hashed_kern_free_count is above its low water mark, and
+#      mapping_replenish() adds 200 entries at a time only while it is below. The
+#      mark is a multiple of 200, so the count comes to rest exactly on it. From
+#      then on each such mapping of a program took a new entry from the zone, while
+#      the freed ones piled up on a list that nobody read. At the mark the reserve
+#      is full by the rule of the thread that fills it, so a spare one may go.
+#      Tests/images/userland/memory.c has the test (ADR-277).
+# fate: delete when xnu takes a spare entry while the reserve is at its mark.
+--- a/osfmk/i386/pmap_internal.h
++++ b/osfmk/i386/pmap_internal.h
+@@ -324,7 +324,7 @@
+ 	/* If the kernel reserved pool is low, let non-kernel mappings allocate
+ 	 * synchronously, possibly subject to a throttle.
+ 	 */
+-	if ((pv_hashed_kern_free_count > pv_hashed_kern_low_water_mark) && ((*pvh_ep = pv_hashed_free_list) != 0)) {
++	if ((pv_hashed_kern_free_count >= pv_hashed_kern_low_water_mark) && ((*pvh_ep = pv_hashed_free_list) != 0)) {
+ 		pv_hashed_free_list = (pv_hashed_entry_t)(*pvh_ep)->qlink.next;
+ 		pv_hashed_free_count--;
+ 	}

@@ -19,6 +19,19 @@ static struct role role;
 static struct ws_port_client *clients[PROGRAMS];
 static struct state last;
 
+static struct {
+    bool is;
+    size_t program;
+    size_t restores; // of the other one, when it began
+} held;
+
+void program_hold(size_t program)
+{
+    held.program = program;
+    held.restores = P[1 - program].restores;
+    held.is = true;
+}
+
 // A right as bootstrap_look_up gives one. The port is the same whichever server has it.
 static mach_port_t find_service(void *context)
 {
@@ -74,6 +87,11 @@ void carry(void)
     while (more) {
         more = false;
         for (size_t i = 0; i < PROGRAMS; i++) {
+            if (held.is && held.program == i) {
+                if (P[1 - i].restores == held.restores)
+                    continue;
+                held.is = false;
+            }
             enum ws_client_state before = ws_client_state(P[i].client);
             more = ws_port_client_turn(clients[i]) || more;
             if (before != WS_CLIENT_READY && ws_client_state(P[i].client) == WS_CLIENT_READY)

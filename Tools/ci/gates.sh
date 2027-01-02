@@ -19,8 +19,8 @@
 # of this file, as before. CI gives each of its parallel jobs one part:
 #
 #   checks          lints, rule gates, loader units, cargo tests, forge's own commands
-#   tests:I/N       shard I of N of `forge test` (I from 0): the sorted test names
-#                   whose place in the list is I modulo N
+#   tests:I/N       shard I of N of `forge test` (I from 0), as
+#                   Tools/ci/test-shards.sh spreads the tests by their measured time
 #   tree            the whole-tree build of both targets, the export lists, codesign
 #   kernel-x86_64   xnu, its kexts and the boot images for x86_64
 #   kernel-arm64    the same for arm64
@@ -133,15 +133,17 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "the parts of this script and the boot groups are all run by CI (ADR-871)"
 Tools/ci/check-ci-parts.sh
 bash Tests/gates/check-ci-parts-test.sh
 bash Tests/gates/run-plan-test.sh
+bash Tests/gates/test-shards-test.sh
+bash Tests/gates/boot-group-test.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
@@ -277,19 +279,25 @@ names=$(printf '%s\n' "$names" | grep -vx 'boot-t0' || true)
     exit 1
 }
 mapfile -t tests <<<"$names"
-# A shard takes every shard_count-th name of the sorted list, from its own
-# index on, so the shards together are the list and no two share a name. Each
-# test still builds into a directory of its own: a shard changes which job runs
-# a test, never how.
+# test_shards gives every name one shard, by the time the test took before
+# (Tools/ci/test-weights.txt), so the shards together are the list, no two share
+# a name, and they take about as long as each other (ADR-874). Each test still
+# builds into a directory of its own: a shard changes which job runs a test,
+# never how.
 if [ "$part_name" = tests ]; then
+    # shellcheck disable=SC1091
+    . Tools/ci/test-shards.sh
+    test_shards "$shard_count" "${tests[@]}"
     mapfile -t sorted < <(printf '%s\n' "${tests[@]}" | LC_ALL=C sort)
     tests=()
-    for i in "${!sorted[@]}"; do
-        if [ $((i % shard_count)) -eq "$shard_index" ]; then
-            tests+=("${sorted[$i]}")
+    planned=0
+    for name in "${sorted[@]}"; do
+        if [ "${shard_of[$name]}" -eq "$shard_index" ]; then
+            tests+=("$name")
+            planned=$((planned + weight_of[$name]))
         fi
     done
-    echo "shard $shard_index of $shard_count: ${#tests[@]} of ${#sorted[@]} tests"
+    echo "shard $shard_index of $shard_count: ${#tests[@]} of ${#sorted[@]} tests, about $((planned / 60)) minutes"
     [ "${#tests[@]}" -gt 0 ] || {
         echo "error: shard $PART has no test: more shards than tests" >&2
         exit 1

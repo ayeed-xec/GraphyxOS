@@ -1,0 +1,413 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# SecCertificateCopyValues, the descriptions, the serial number and the normalised names
+# of a certificate, as macOS has them, and the identifiers of SecCertificateOIDs.h.
+# Apple's SecCertificate.cpp wraps them in the C++ of the older keychain, which is not
+# built; here CertificateValues.cpp has the same functions for the one kind of certificate
+# there is. The short description is the label that keychain infers from a certificate with
+# the parser of CDSA; SecCertificateCopyInferredLabel does the same with libDER.
+# appendProperty is called with all its arguments (the last was left out, and its value was
+# what the register held), and the table of labels is made once, also with many threads.
+# Kept as macOS has it: the entries for IP and email addresses hold the DNS names.
+--- a/OSX/libsecurity_keychain/lib/CertificateValues.cpp
++++ b/OSX/libsecurity_keychain/lib/CertificateValues.cpp
+@@ -24,21 +24,23 @@
+ //
+ // CertificateValues.cpp
+ //
+-#include <security_keychain/Certificate.h>
+-#include <Security/oidscert.h>
+-#include <Security/oidsattr.h>
++// This file is of the macOS part of Security, and has the declarations of that part.
++#undef SEC_IOS_ON_OSX
++#include <Security/SecBase.h>
+ #include <Security/SecCertificate.h>
+ #include <Security/SecCertificatePriv.h>
+ #include "SecCertificateOIDs.h"
+ #include "CertificateValues.h"
+ #include <CoreFoundation/CFNumber.h>
++#include <dispatch/dispatch.h>
+ 
+ // SecCertificateInternal.h cannot be included in this file, due to its
+ // use of types which are not resolved in our macOS-only library.
+ //
+ extern "C" CFArrayRef SecCertificateCopyLegacyProperties(SecCertificateRef certificate);
+ extern "C" void appendProperty(CFMutableArrayRef properties, CFStringRef propertyType,
+-    CFStringRef label, CFStringRef localizedLabel, CFTypeRef value);
++    CFStringRef label, CFStringRef localizedLabel, CFTypeRef value, bool localized);
++extern "C" CFStringRef SecCertificateCopyInferredLabel(SecCertificateRef certificate);
+ 
+ extern const CFStringRef __nonnull kSecPropertyKeyType;
+ extern const CFStringRef __nonnull kSecPropertyKeyLabel;
+@@ -55,7 +57,7 @@
+ 
+ #pragma mark ---------- CertificateValues Implementation ----------
+ 
+-using namespace KeychainCore;
++using namespace Security::KeychainCore;
+ 
+ void addFieldValues(const void *key, const void *value, void *context);
+ void addPropertyToFieldValues(const void *value, void *context);
+@@ -78,7 +80,7 @@
+ 		CFRetain(mCertificateRef);
+ }
+ 
+-CertificateValues::~CertificateValues() _NOEXCEPT
++CertificateValues::~CertificateValues()
+ {
+ 	if (mCertificateProperties)
+ 		CFRelease(mCertificateProperties);
+@@ -149,7 +151,7 @@
+ 	if (commonNames)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("CN"), NULL, commonNames);
++		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("CN"), NULL, commonNames, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDCommonName, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(commonNames);
+ 		CFRelease(additionalValues);
+@@ -160,7 +162,7 @@
+ 	if (dnsNames)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("DNS"), NULL, dnsNames);
++		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("DNS"), NULL, dnsNames, false);
+ 		CFDictionaryAddValue(fieldValues, CFSTR("DNSNAMES"), (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(dnsNames);
+ 		CFRelease(additionalValues);
+@@ -170,7 +172,7 @@
+ 	if (ipAddresses)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("IP"), NULL, dnsNames);
++		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("IP"), NULL, dnsNames, false);
+ 		CFDictionaryAddValue(fieldValues, CFSTR("IPADDRESSES"), (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(ipAddresses);
+ 		CFRelease(additionalValues);
+@@ -181,7 +183,7 @@
+ 	if (emailAddrs)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("DNS"), NULL, dnsNames);
++		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("DNS"), NULL, dnsNames, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDEmailAddress, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(emailAddrs);
+ 		CFRelease(additionalValues);
+@@ -192,7 +194,7 @@
+ 	if (notBeforeRef)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Not Valid Before"), NULL, notBeforeRef);
++		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Not Valid Before"), NULL, notBeforeRef, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDX509V1ValidityNotBefore, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(notBeforeRef);
+ 		CFRelease(additionalValues);
+@@ -203,7 +205,7 @@
+ 	if (notAfterRef)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Not Valid After"), NULL, notAfterRef);
++		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Not Valid After"), NULL, notAfterRef, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDX509V1ValidityNotAfter, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(notAfterRef);
+ 		CFRelease(additionalValues);
+@@ -214,7 +216,7 @@
+ 	if (ku)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Key Usage"), NULL, ku);
++		appendProperty(additionalValues, kSecPropertyTypeNumber, CFSTR("Key Usage"), NULL, ku, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDKeyUsage, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(ku);
+ 		CFRelease(additionalValues);
+@@ -224,7 +226,7 @@
+ 	if (ekus)
+ 	{
+ 		CFMutableArrayRef additionalValues = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("Extended Key Usage"), NULL, ekus);
++		appendProperty(additionalValues, kSecPropertyTypeArray, CFSTR("Extended Key Usage"), NULL, ekus, false);
+ 		CFDictionaryAddValue(fieldValues, kSecOIDExtendedKeyUsage, (CFTypeRef)CFArrayGetValueAtIndex(additionalValues, 0));
+ 		CFRelease(ekus);
+ 		CFRelease(additionalValues);
+@@ -323,8 +325,8 @@
+ 	if (!label)
+ 		return NULL;
+ 
+-	if (!mOIDRemap)
+-	{
++	static dispatch_once_t once;
++	dispatch_once(&once, ^{
+ 		CFTypeRef keys[] =
+ 		{
+ 			CFSTR("Subject Name"),
+@@ -366,7 +368,7 @@
+ 		mOIDRemap = CFDictionaryCreate(NULL, keys, values,
+ 			(sizeof(keys) / sizeof(*keys)), &kCFTypeDictionaryKeyCallBacks,
+ 			&kCFTypeDictionaryValueCallBacks);
+-	}
++	});
+ 
+ 	CFTypeRef result = (CFTypeRef)CFDictionaryGetValue(mOIDRemap, label);
+ 
+@@ -546,6 +548,50 @@
+ 	return certificate;
+ }
+ 
++#pragma mark ---------- SecCertificate API ----------
++
++// From SecCertificate.cpp, without the certificates of the older keychain: there is one kind of
++// certificate here. Nothing below throws.
++
++CFDictionaryRef SecCertificateCopyValues(SecCertificateRef certificate, CFArrayRef keys, CFErrorRef *error)
++{
++	CertificateValues cv(certificate);
++	return cv.copyFieldValues(keys, error);
++}
++
++CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error)
++{
++	return SecCertificateCopyShortDescription(alloc, certificate, error);
++}
++
++CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error)
++{
++	CFStringRef result = certificate ? SecCertificateCopyInferredLabel(certificate) : NULL;
++	if (!result && error) {
++		*error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus,
++			certificate ? errSecAllocate : errSecInvalidItemRef, NULL);
++	}
++	return result;
++}
++
++CFDataRef SecCertificateCopySerialNumber(SecCertificateRef certificate, CFErrorRef *error)
++{
++	CertificateValues cv(certificate);
++	return cv.copySerialNumber(error);
++}
++
++CFDataRef SecCertificateCopyNormalizedIssuerContent(SecCertificateRef certificate, CFErrorRef *error)
++{
++	CertificateValues cv(certificate);
++	return cv.copyNormalizedIssuerContent(error);
++}
++
++CFDataRef SecCertificateCopyNormalizedSubjectContent(SecCertificateRef certificate, CFErrorRef *error)
++{
++	CertificateValues cv(certificate);
++	return cv.copyNormalizedSubjectContent(error);
++}
++
+ #pragma mark ---------- OID Constants ----------
+ 
+ const CFStringRef kSecOIDADC_CERT_POLICY = CFSTR("1.2.840.113635.100.5.3");
+--- a/OSX/libsecurity_keychain/lib/CertificateValues.h
++++ b/OSX/libsecurity_keychain/lib/CertificateValues.h
+@@ -38,12 +38,13 @@
+ 
+ class CertificateValues
+ {
+-	NOCOPY(CertificateValues)
++	CertificateValues(const CertificateValues&) = delete;
++	CertificateValues& operator=(const CertificateValues&) = delete;
+ 
+ public:
+ 
+ 	CertificateValues(SecCertificateRef certificateRef);
+-	virtual ~CertificateValues() _NOEXCEPT;
++	~CertificateValues();
+ 
+ 	static CFStringRef remapLabelToKey(CFStringRef label);
+ 	CFArrayRef copyPropertyValues(CFErrorRef *error);
+--- a/OSX/sec/Security/SecCertificate.c
++++ b/OSX/sec/Security/SecCertificate.c
+@@ -5024,6 +5024,165 @@
+ 	return rfc822Names;
+ }
+ 
++/* What a search for a printable component of a name asks for and finds. */
++typedef struct {
++    const DERItem *type;    /* NULL: any component */
++    bool last;              /* the last one, not the first */
++    bool found;
++    DERItem value;
++    CFStringEncoding encoding;
++} PrintableComponent;
++
++/* The tags whose bytes Certificate::findPrintableField() of the older keychain shows, and how it
++   reads them. */
++static bool encodingOfPrintableTag(DERTag tag, CFStringEncoding *encoding) {
++    switch (tag) {
++    case ASN1_PRINTABLE_STRING:
++    case ASN1_IA5_STRING:
++        *encoding = kCFStringEncodingASCII;
++        return true;
++    case ASN1_UTF8_STRING:
++    case ASN1_GENERAL_STRING:
++    case ASN1_UNIVERSAL_STRING:
++        *encoding = kCFStringEncodingUTF8;
++        return true;
++    case ASN1_T61_STRING:
++    case ASN1_VIDEOTEX_STRING:
++    case ASN1_VISIBLE_STRING:
++        *encoding = kCFStringEncodingISOLatin1;
++        return true;
++    case ASN1_BMP_STRING:
++        *encoding = kCFStringEncodingUnicode;
++        return true;
++    default:
++        return false;
++    }
++}
++
++static OSStatus findPrintableComponent(void *context, const DERItem *type,
++    const DERItem *value, CFIndex rdnIX, bool localized) {
++    PrintableComponent *search = (PrintableComponent *)context;
++    DERDecodedInfo decoded;
++    CFStringEncoding encoding;
++
++    if ((search->found && !search->last) ||
++        (search->type && !DEROidCompare(type, search->type)) ||
++        DERDecodeItem(value, &decoded) != DR_Success ||
++        !encodingOfPrintableTag(decoded.tag, &encoding)) {
++        return errSecSuccess;
++    }
++    search->found = true;
++    search->value = decoded.content;
++    search->encoding = encoding;
++    return errSecSuccess;
++}
++
++static bool printableComponent(SecCertificateRef certificate, const DERItem *type, bool last,
++    PrintableComponent *result) {
++    *result = (PrintableComponent) { .type = type, .last = last };
++    (void)parseX501NameContent(&certificate->_subject, result, findPrintableComponent, false);
++    return result->found;
++}
++
++static OSStatus firstRFC822Name(void *context, SecCEGeneralNameType gnType,
++    const DERItem *generalName) {
++    PrintableComponent *name = (PrintableComponent *)context;
++    if (gnType == GNT_RFC822Name && !name->found) {
++        name->found = true;
++        name->value = *generalName;
++    }
++    return errSecSuccess;
++}
++
++/* The first email address of the subject alternative name, else of the subject. */
++static bool firstEmailAddress(SecCertificateRef certificate, PrintableComponent *result) {
++    *result = (PrintableComponent) { .found = false };
++    if (certificate->_subjectAltName) {
++        (void)SecCertificateParseGeneralNames(&certificate->_subjectAltName->extnValue, result,
++            firstRFC822Name);
++    }
++    if (!result->found) {
++        (void)printableComponent(certificate, &oidEmailAddress, false, result);
++    }
++    result->encoding = kCFStringEncodingUTF8;
++    return result->found;
++}
++
++static void dropTrailingNul(PrintableComponent *component) {
++    if (component->value.length != 0 && component->encoding != kCFStringEncodingISOLatin1 &&
++        component->encoding != kCFStringEncodingUnicode &&
++        component->value.data[component->value.length - 1] == '\0') {
++        component->value.length--;
++    }
++}
++
++static CFStringRef copyComponentAs(const PrintableComponent *component, CFStringEncoding encoding) {
++    return CFStringCreateWithBytes(NULL, component->value.data, (CFIndex)component->value.length,
++        encoding, true);
++}
++
++/* The label of a certificate in the keychain: what Certificate::inferLabel() of
++   OSX/libsecurity_keychain/lib/Certificate.cpp returns. */
++CFStringRef SecCertificateCopyInferredLabel(SecCertificateRef certificate) {
++    static const char freemail[] = "Thawte Freemail Member";
++    PrintableComponent name, description;
++    CFStringRef label = NULL;
++    bool named = printableComponent(certificate, &oidCommonName, true, &name) ||
++        printableComponent(certificate, &oidOrganizationalUnitName, false, &name) ||
++        printableComponent(certificate, &oidOrganizationName, false, &name) ||
++        printableComponent(certificate, &oidEmailAddress, false, &name);
++
++    /* A description goes only with a name of those four kinds. */
++    bool described = named && printableComponent(certificate, &oidDescription, false, &description);
++
++    if (!named) {
++        named = printableComponent(certificate, NULL, false, &name);
++    }
++    /* This name says nothing about the owner; the email address does. */
++    if (named && name.value.length == sizeof(freemail) - 1 &&
++        memcmp(name.value.data, freemail, sizeof(freemail) - 1) == 0) {
++        named = false;
++    }
++    if (named) {
++        dropTrailingNul(&name);
++    }
++    if (named && described && description.value.length != 0) {
++        dropTrailingNul(&description);
++        CFStringRef first = copyComponentAs(&name, name.encoding);
++        CFStringRef second = copyComponentAs(&description, description.encoding);
++        if (first && second) {
++            label = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@ (%@)"), first, second);
++        }
++        CFReleaseNull(first);
++        CFReleaseNull(second);
++        if (label) {
++            return label;
++        }
++    }
++    if (!named && !firstEmailAddress(certificate, &name)) {
++        return CFSTR("X509 Certificate");
++    }
++
++    if (name.encoding == kCFStringEncodingISOLatin1) {
++        label = copyComponentAs(&name, kCFStringEncodingUTF8);
++    }
++    if (!label) {
++        label = copyComponentAs(&name, name.encoding);
++    }
++    if (!label) {
++        label = copyComponentAs(&name, kCFStringEncodingASCII);
++    }
++    if (!label) {
++        /* Bytes that are no text in any of these are shown as digits. */
++        CFMutableStringRef digits = CFStringCreateMutable(NULL, 0);
++        for (DERSize ix = 0; digits && ix < name.value.length; ++ix) {
++            CFStringAppendFormat(digits, NULL, CFSTR("%02X"), name.value.data[ix]);
++        }
++        label = digits;
++    }
++    return label;
++}
++
+ CFArrayRef SecCertificateCopyRFC822NamesFromSAN(SecCertificateRef certificate) {
+     CFMutableArrayRef rfc822Names = CFArrayCreateMutable(kCFAllocatorDefault,
+         0, &kCFTypeArrayCallBacks);
+--- a/OSX/sec/Security/SecCertificateInternal.h
++++ b/OSX/sec/Security/SecCertificateInternal.h
+@@ -187,6 +187,9 @@
+ /* Return legacy property values for use by SecCertificateCopyValues. */
+ CFArrayRef SecCertificateCopyLegacyProperties(SecCertificateRef certificate);
+ 
++/* The label that the older keychain infers for a certificate, which is its short description. */
++CFStringRef SecCertificateCopyInferredLabel(SecCertificateRef certificate);
++
+ /* Return PEM representation of the certificate. */
+ CFStringRef SecCertificateCopyPEMRepresentation(SecCertificateRef certificate);
+ 
+--- a/header_symlinks/iOS/Security/SecCertificateInternal.h
++++ b/header_symlinks/iOS/Security/SecCertificateInternal.h
+@@ -187,6 +187,9 @@
+ /* Return legacy property values for use by SecCertificateCopyValues. */
+ CFArrayRef SecCertificateCopyLegacyProperties(SecCertificateRef certificate);
+ 
++/* The label that the older keychain infers for a certificate, which is its short description. */
++CFStringRef SecCertificateCopyInferredLabel(SecCertificateRef certificate);
++
+ /* Return PEM representation of the certificate. */
+ CFStringRef SecCertificateCopyPEMRepresentation(SecCertificateRef certificate);
+ 

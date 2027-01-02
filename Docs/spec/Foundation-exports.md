@@ -55,3 +55,30 @@ Classes built by CoreFoundation (`__NSCFString`, `__NSCFNumber`,
   `_OBJC_CLASS_$_NSMutableIndexSet` `_OBJC_METACLASS_$_NSMutableIndexSet`
   `_OBJC_CLASS_$_NSIndexPath` `_OBJC_METACLASS_$_NSIndexPath`
   `_OBJC_CLASS_$_NSCountedSet` `_OBJC_METACLASS_$_NSCountedSet`
+  `_NSAverageKeyValueOperator` `_NSClassFromString` `_NSCountKeyValueOperator`
+  `_NSDistinctUnionOfArraysKeyValueOperator` `_NSDistinctUnionOfObjectsKeyValueOperator`
+  `_NSDistinctUnionOfSetsKeyValueOperator` `_NSMaximumKeyValueOperator`
+  `_NSMinimumKeyValueOperator` `_NSProtocolFromString` `_NSSelectorFromString`
+  `_NSStringFromClass` `_NSStringFromProtocol` `_NSStringFromSelector`
+  `_NSSumKeyValueOperator` `_NSTargetObjectUserInfoKey` `_NSUndefinedKeyException`
+  `_NSUndoManagerCheckpointNotification` `_NSUndoManagerDidCloseUndoGroupNotification`
+  `_NSUndoManagerDidOpenUndoGroupNotification` `_NSUndoManagerDidRedoChangeNotification`
+  `_NSUndoManagerDidUndoChangeNotification` `_NSUndoManagerGroupIsDiscardableKey`
+  `_NSUndoManagerWillCloseUndoGroupNotification`
+  `_NSUndoManagerWillRedoChangeNotification` `_NSUndoManagerWillUndoChangeNotification`
+  `_NSUnionOfArraysKeyValueOperator` `_NSUnionOfObjectsKeyValueOperator`
+  `_NSUnionOfSetsKeyValueOperator` `_NSUnknownUserInfoKey`
+  `_OBJC_CLASS_$_NSAutoContentAccessingProxy` `_OBJC_METACLASS_$_NSAutoContentAccessingProxy`
+  `_OBJC_CLASS_$_NSConstantString` `_OBJC_METACLASS_$_NSConstantString`
+  `_OBJC_CLASS_$_NSInvocation` `_OBJC_METACLASS_$_NSInvocation`
+  `_OBJC_CLASS_$_NSMethodSignature` `_OBJC_METACLASS_$_NSMethodSignature`
+  `_OBJC_CLASS_$_NSNotification` `_OBJC_METACLASS_$_NSNotification`
+  `_OBJC_CLASS_$_NSNotificationCenter` `_OBJC_METACLASS_$_NSNotificationCenter`
+  `_OBJC_CLASS_$_NSNotificationQueue` `_OBJC_METACLASS_$_NSNotificationQueue`
+  `_OBJC_CLASS_$_NSOrderedCollectionChange` `_OBJC_METACLASS_$_NSOrderedCollectionChange`
+  `_OBJC_CLASS_$_NSOrderedCollectionDifference` `_OBJC_METACLASS_$_NSOrderedCollectionDifference`
+  `_OBJC_CLASS_$_NSProtocolChecker` `_OBJC_METACLASS_$_NSProtocolChecker`
+  `_OBJC_CLASS_$_NSProxy` `_OBJC_METACLASS_$_NSProxy`
+  `_OBJC_CLASS_$_NSPurgeableData` `_OBJC_METACLASS_$_NSPurgeableData`
+  `_OBJC_CLASS_$_NSSimpleCString` `_OBJC_METACLASS_$_NSSimpleCString`
+  `_OBJC_CLASS_$_NSUndoManager` `_OBJC_METACLASS_$_NSUndoManager`
