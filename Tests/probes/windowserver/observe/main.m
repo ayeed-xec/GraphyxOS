@@ -2,12 +2,13 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // windowserver/observe: five questions the window server design still owes answers,
-// each one step. Needs a person for three of them: run with WS_INTERACTIVE=1 in the
-// environment; without it, only the steps a person is not needed for run. Public APIs
-// and this probe's own windows only; no event tap is added, no permission is asked,
-// no picture of the screen is taken, and nothing is read from other programs. Only
-// the keys a, b and c are named; any other key is printed as "other". The cursor is
-// recorded as size, hotspot and a checksum, never saved as an image.
+// each one step. Needs a person for four of them: run with WS_INTERACTIVE=1 in the
+// environment; without it, the sheet closes by itself, secure entry is only turned on
+// and off, and the other three steps do not run. Public APIs and this probe's own
+// windows only; no event tap is added, no permission is asked, no picture of the screen
+// is taken, and nothing is read from other programs. Only the keys a, b and c are named;
+// any other key is printed as "other". The cursor is recorded as sizes, hotspot and a
+// checksum, never saved as an image.
 //
 // The five: a press held still for two seconds (claim 41); the pointer's picture;
 // menus and sheets; a key held while the active program changes (who gets the
@@ -21,6 +22,8 @@ __asm__(".linker_option \"-framework\", \"Carbon\"");
 static double zero;
 static int moves;
 static BOOL quiet;
+static BOOL tracking;
+static int tracked_events;
 
 static const char *type_name(NSEventType type)
 {
@@ -102,6 +105,8 @@ static BOOL enough(NSEventType t)
 @implementation ObserveApp
 - (void)sendEvent:(NSEvent *)event
 {
+    if (tracking)
+        tracked_events++;
     BOOL skip = enough(event.type);
     BOOL before = quiet;
     if (!skip)
@@ -115,9 +120,7 @@ static BOOL enough(NSEventType t)
 @interface ObserveView : NSView {
   @public
     int downs, ups;
-    BOOL still_done;
-    int menu_items;
-    BOOL sheet_open, sheet_closed;
+    BOOL sheet_closed;
 }
 @property(copy) NSString *text;
 @end
@@ -192,32 +195,13 @@ static unsigned long long cursor_checksum(CGImageRef image)
     return sum;
 }
 
-// The frames of a cursor's picture: what its bitmap says of itself (an animated
-// picture says more than one), and 1 for a picture that says nothing.
-static unsigned long cursor_frames(NSImage *image)
+// The first visible window of this program that is not among the given numbers, as the
+// window server describes it, or nil. AppKit has no public name for a menu's window.
+static NSDictionary *new_window(NSSet *before)
 {
-    for (NSImageRep *rep in image.representations) {
-        if (![rep isKindOfClass:[NSBitmapImageRep class]])
-            continue;
-        NSNumber *count = [(NSBitmapImageRep *)rep valueForProperty:NSImageFrameCount];
-        if (count != nil)
-            return count.unsignedLongValue;
-    }
-    return 1;
-}
-
-// This program's window at the level of a pop-up menu that is on screen, as the
-// window server lists it, or nil: AppKit has no public name for a menu's window.
-static NSDictionary *menu_window_info(void)
-{
-    NSArray *list = CFBridgingRelease(
-        CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
-    for (NSDictionary *info in list) {
-        if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != getpid())
-            continue;
-        if ([info[(__bridge NSString *)kCGWindowLayer] intValue] ==
-            CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey))
-            return info;
+    for (NSNumber *number in [NSWindow windowNumbersWithOptions:0]) {
+        if (![before containsObject:number])
+            return ws_info((CGWindowID)number.integerValue);
     }
     return nil;
 }
@@ -230,9 +214,15 @@ static void describe_cursor(const char *name, NSCursor *cursor)
     }
     CGPoint hot = cursor.hotSpot;
     CGImageRef picture = [cursor.image CGImageForProposedRect:NULL context:nil hints:nil];
-    probe_note("cursor", "name=%s size=%lux%lu hotspot=%.0f,%.0f checksum=%llu frames=%lu", name,
-               (unsigned long)cursor.image.size.width, (unsigned long)cursor.image.size.height,
-               hot.x, hot.y, cursor_checksum(picture), cursor_frames(cursor.image));
+    probe_note("cursor", "name=%s size=%gx%g hotspot=%g,%g pixels=%lux%lu checksum=%llu", name,
+               cursor.image.size.width, cursor.image.size.height, hot.x, hot.y,
+               picture != NULL ? (unsigned long)CGImageGetWidth(picture) : 0,
+               picture != NULL ? (unsigned long)CGImageGetHeight(picture) : 0,
+               cursor_checksum(picture));
+    for (NSImageRep *rep in cursor.image.representations)
+        probe_note("cursor", "name=%s representation=%s size=%gx%g pixels=%ldx%ld", name,
+                   NSStringFromClass([rep class]).UTF8String, rep.size.width, rep.size.height,
+                   (long)rep.pixelsWide, (long)rep.pixelsHigh);
 }
 
 static void cursor_step(void)
@@ -253,7 +243,7 @@ static void hold_still_step(void)
 {
     step_note("hold-still");
     view->downs = view->ups = 0;
-    view.text = @"1 of 3 for you: press the mouse IN THIS WINDOW, hold it perfectly "
+    view.text = @"1 of 5 for you: press the mouse IN THIS WINDOW, hold it perfectly "
                 @"STILL for two full seconds, then let go without moving.";
     view.needsDisplay = YES;
     BOOL ok = ws_until(120, ^BOOL {
@@ -289,54 +279,92 @@ static void menu_step(void)
         item.target = [MenuTarget class];
         [menu addItem:item];
     }
-    // A timer in the common modes fires while the menu tracks, so the probe can say
-    // what it saw during the tracking loop, not only after it.
-    __block int tracking_ticks = 0;
-    NSTimer *timer = [NSTimer timerWithTimeInterval:0.25
-                                            repeats:YES
-                                              block:^(NSTimer *fired) {
-                                                (void)fired;
-                                                if (menu_window_info() != nil)
-                                                    tracking_ticks++;
-                                              }];
-    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
-    view.text = @"2 of 3 for you: click the item you like in the menu that opens "
+    // The menu is gone when popUpMenuPositioningItem returns. A timer in the common modes
+    // fires while it tracks, so its window is looked at then.
+    NSSet *before = [NSSet setWithArray:[NSWindow windowNumbersWithOptions:0] ?: @[]];
+    __block NSDictionary *menu_window = nil;
+    __block BOOL ours = NO;
+    __block int ticks = 0;
+    __block int menu_ticks = 0;
+    NSTimer *timer = [NSTimer
+        timerWithTimeInterval:0.25
+                      repeats:YES
+                        block:^(NSTimer *fired) {
+                          (void)fired;
+                          ticks++;
+                          NSDictionary *info = new_window(before);
+                          if (info == nil)
+                              return;
+                          menu_ticks++;
+                          if (menu_window != nil)
+                              return;
+                          menu_window = info;
+                          ours =
+                              [NSApp
+                                  windowWithWindowNumber:[info[(__bridge NSString *)kCGWindowNumber]
+                                                             integerValue]] != nil;
+                        }];
+    view.text = @"2 of 5 for you: click the item you like in the menu that opens "
                 @"(any one is fine).";
     view.needsDisplay = YES;
+    ws_spin(0.3);
+    [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
+    tracked_events = 0;
+    tracking = YES;
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(80, 80) inView:view];
+    tracking = NO;
     [timer invalidate];
-    ws_spin(0.5);
-    NSDictionary *menu_window = menu_window_info();
     if (menu_window != nil)
-        probe_note("menu", "menu-window level=%g ours=%d onscreen=%d",
-                   [menu_window[(__bridge NSString *)kCGWindowLayer] doubleValue],
-                   [NSApp windowWithWindowNumber:[menu_window[(__bridge NSString *)kCGWindowNumber]
-                                                     integerValue]] != nil,
+        probe_note("menu", "menu-window level=%d ours=%d onscreen=%d",
+                   [menu_window[(__bridge NSString *)kCGWindowLayer] intValue], ours,
                    ws_onscreen(menu_window));
-    probe_note("menu", "tracking-ticks=%d", tracking_ticks);
+    else
+        probe_note("menu", "menu-window none");
+    probe_note("menu", "tracking-ticks=%d menu-ticks=%d events=%d", ticks, menu_ticks,
+               tracked_events);
+    ws_spin(0.5);
 }
 
-static void sheet_step(void)
+@interface SheetTarget : NSObject
++ (void)end:(id)sender;
+@end
+@implementation SheetTarget
++ (void)end:(id)sender
+{
+    NSWindow *sheet = view.window.attachedSheet;
+    if (sheet == nil)
+        return;
+    probe_note("sheet", "end asked by=%s ms=%.1f", sender != nil ? "person" : "probe",
+               (ws_now() - zero) * 1000);
+    [view.window endSheet:sheet returnCode:NSModalResponseOK];
+}
+@end
+
+static void sheet_step(BOOL interactive)
 {
     // A sheet: what level, whether it is key while up, what ending it sends.
     step_note("sheet");
+    view.text = interactive ? @"3 of 5 for you: press the button Close sheet."
+                            : @"The sheet closes by itself.";
+    view.needsDisplay = YES;
     NSWindow *sheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 240, 120)
                                                   styleMask:NSWindowStyleMaskTitled
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
+    sheet.releasedWhenClosed = NO;
     sheet.title = @"sheet";
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(20, 60, 200, 24)];
     NSButton *close = [[NSButton alloc] initWithFrame:NSMakeRect(20, 20, 120, 32)];
     close.title = @"Close sheet";
     close.bezelStyle = NSBezelStyleRounded;
     close.keyEquivalent = @"\r";
-    [close setTarget:sheet];
-    [close setAction:@selector(performClose:)];
+    [close setTarget:[SheetTarget class]];
+    [close setAction:@selector(end:)];
     NSView *content = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 240, 120)];
     [content addSubview:field];
     [content addSubview:close];
     sheet.contentView = content;
-    view->sheet_open = view->sheet_closed = NO;
+    view->sheet_closed = NO;
     [view.window beginSheet:sheet
           completionHandler:^(NSModalResponse code) {
             probe_note("sheet", "ended code=%ld ms=%.1f", (long)code, (ws_now() - zero) * 1000);
@@ -347,19 +375,25 @@ static void sheet_step(void)
                "open level=%g key-is-sheet=%d window-is-ours=%d onscreen=%d field-first=%d",
                (double)sheet.level, (BOOL)(NSApp.keyWindow == sheet),
                [NSApp windowWithWindowNumber:sheet.windowNumber] != nil,
-               ws_onscreen(ws_info(sheet.windowNumber)), field.currentEditor == nil);
-    probe_note("sheet", "send close-button now");
-    ws_until(60, ^BOOL {
-      return view->sheet_closed;
-    });
+               ws_onscreen(ws_info(sheet.windowNumber)), field.currentEditor != nil);
+    BOOL ended = interactive && ws_until(60, ^BOOL {
+                   return view->sheet_closed;
+                 });
+    if (!ended) {
+        [SheetTarget end:nil];
+        ended = ws_until(10, ^BOOL {
+          return view->sheet_closed;
+        });
+    }
     ws_spin(0.5);
+    probe_note("sheet", "done=%d", ended);
     probe_note("sheet", "after key=%d", (BOOL)(NSApp.keyWindow == view.window));
 }
 
 static void key_away_step(void)
 {
     step_note("key-away");
-    view.text = @"3 of 3 for you: hold the letter A down NOW, keep it down while you "
+    view.text = @"4 of 5 for you: hold the letter A down NOW, keep it down while you "
                 @"click any OTHER program's window (or the desktop), then let A go "
                 @"there.";
     view.needsDisplay = YES;
@@ -376,21 +410,17 @@ static void key_away_step(void)
     ws_spin(1);
 }
 
-static void secure_step(void)
+// A person types into a field of this program while secure input is on.
+static void type_securely(void)
 {
-    step_note("secure");
-    probe_note("secure", "listen-preflight=%d post-preflight=%d secure-before=%d",
-               CGPreflightListenEventAccess(), CGPreflightPostEventAccess(),
-               IsSecureEventInputEnabled());
-    EnableSecureEventInput();
-    probe_note("secure", "enabled=%d", IsSecureEventInputEnabled());
-    view.text = @"Type a, then b, then c, in the small field that just opened. "
+    view.text = @"5 of 5 for you: type a, then b, then c, in the small field that just opened. "
                 @"Nothing else.";
     view.needsDisplay = YES;
     NSWindow *small = [[NSWindow alloc] initWithContentRect:NSMakeRect(500, 300, 240, 90)
                                                   styleMask:NSWindowStyleMaskTitled
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
+    small.releasedWhenClosed = NO;
     small.title = @"type here";
     NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(16, 40, 200, 24)];
     small.contentView = field;
@@ -404,6 +434,18 @@ static void secure_step(void)
     probe_note("secure", "typed-length=%lu secure-still=%d",
                (unsigned long)field.stringValue.length, IsSecureEventInputEnabled());
     [small close];
+}
+
+static void secure_step(BOOL interactive)
+{
+    step_note("secure");
+    probe_note("secure", "listen-preflight=%d post-preflight=%d secure-before=%d",
+               CGPreflightListenEventAccess(), CGPreflightPostEventAccess(),
+               IsSecureEventInputEnabled());
+    EnableSecureEventInput();
+    probe_note("secure", "enabled=%d", IsSecureEventInputEnabled());
+    if (interactive)
+        type_securely();
     DisableSecureEventInput();
     probe_note("secure", "after=%d", IsSecureEventInputEnabled());
 }
@@ -429,6 +471,7 @@ int main(int argc, char **argv)
                                 NSWindowStyleMaskResizable
                         backing:NSBackingStoreBuffered
                           defer:NO];
+        window.releasedWhenClosed = NO;
         window.title = @"GRAPHYX observe probe";
         view = [[ObserveView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
         view.text = interactive ? @"Follow the numbered steps as they appear."
@@ -441,13 +484,13 @@ int main(int argc, char **argv)
         if (interactive) {
             hold_still_step();
             menu_step();
-            sheet_step();
+            sheet_step(YES);
             key_away_step();
-            secure_step();
+            secure_step(YES);
         }
         else {
-            sheet_step();
-            secure_step();
+            sheet_step(NO);
+            secure_step(NO);
         }
         view.text = @"Done. This window closes by itself.";
         view.needsDisplay = YES;

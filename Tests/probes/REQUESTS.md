@@ -1003,9 +1003,10 @@ windows they open themselves, take no picture and ask for no permission.
   `windowserver/observe:cursor`).
 - Probe: `Tests/probes/windowserver/observe` (no person needed for the arrow and
   I-beam lines).
-- Asks: `cursor` lines: size, hotspot, checksum and frame count of the arrow, the
-  I-beam, and the cursor that is current over the probe's view. The image itself is
-  never saved; the checksum only tells two cursors apart.
+- Asks: `cursor` lines: size, hotspot, size in pixels and checksum of the arrow, the
+  I-beam, and the cursor that is current over the probe's view, and one line for each of
+  a picture's representations with its class and its sizes in points and pixels. The image
+  itself is never saved; the checksum only tells two cursors apart.
 - State: pending-probe. Open points asks what is on the glass; this settles what the
   server must be able to draw for a cursor and at what sizes (1x and 2x).
 
@@ -1015,10 +1016,11 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/windowserver.md`, level and key-window claims (`pending-probe`,
   checks `windowserver/observe:menu`, `windowserver/observe:sheet`).
 - Probe: `Tests/probes/windowserver/observe` (menu needs a person; the sheet lines
-  alone run without one).
-- Asks: the level a tracking menu's window sits at, whether the program's
-  `sendEvent:` is called while the menu tracks (`tracking-ticks`), the sheet's level,
-  whether the sheet is the key window while up, and the code and timing of its end.
+  alone run without one, and the probe then ends the sheet itself).
+- Asks: the level a tracking menu's window sits at (`menu-window`, read while the menu is
+  up), whether timers fire (`tracking-ticks`) and the program's `sendEvent:` is called
+  (`events`) while the menu tracks, the sheet's level, whether the sheet is the key window
+  while up, and the code and timing of its end.
 - State: pending-probe. Open points asks how menus and sheets sit above the windows
   of their own program.
 
@@ -1041,7 +1043,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/windowserver.md`, a new claim to write when the results come
   (`pending-probe`, checks `windowserver/observe:secure`).
 - Probe: `Tests/probes/windowserver/observe` (needs a person only to type abc in the
-  probe's own field; `WS_INTERACTIVE=1`).
+  probe's own field, `WS_INTERACTIVE=1`; without one `typed-length` and `secure-still`
+  are left out).
 - Asks: `secure-before`, `enabled`, `typed-length`, `secure-still`, `after` — the
   public EnableSecureEventInput and IsSecureEventInputEnabled round trip, whether the
   program that owns the field still receives its keys whole while secure input is on,
