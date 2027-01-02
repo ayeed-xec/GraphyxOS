@@ -15,6 +15,7 @@ install_name          = "/System/Library/Frameworks/SystemConfiguration.framewor
 current_version       = "1405.120.5"
 compatibility_version = "1.0.0"
 private_headers       = true
+optimize              = "size"
 
 # Apple's files of the dynamic store and the preferences include
 # SystemConfiguration/SCPreferences.h, which includes Security/Security.h.
@@ -29,10 +30,10 @@ include_dirs = [
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+cflags = ["-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+cflags = ["-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
 
 [deps]
 internal = [
