@@ -12308,3 +12308,12 @@ are written in our CoreFoundation in phase 3, as a change of its own.
 
 **Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
 `ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).
+
+### ADR-1286 — CoreFoundation gets CFFileDescriptor
+
+**Accepted (2027-01-02).** The published CoreFoundation calls `CFFileDescriptor` and does not contain it, and `iostat` waits
+for a signal with it. It is written from Apple's documentation of its nine functions, over
+dispatch and a run loop source.
+
+*Alternative.* A patch to `iostat` alone: every other program that uses this public interface would
+still not build.

@@ -406,6 +406,17 @@ license    = "APSL-2.0"
 provenance = "Manifests/misc_cmds/PROVENANCE"
 
 [[vendor]]
+name       = "iokittools"
+path       = "Commands/IOKitTools"
+upstream   = "https://github.com/apple-oss-distributions/IOKitTools"
+tag        = "IOKitTools-125"
+commit     = "e6f4aac8b42e65f7e76009227de1d05057228488"
+tree       = "d4e32c1613e4e6b136dbac37479f39f7392ade4f"
+license    = "APSL-2.0"
+provenance = "Manifests/IOKitTools/PROVENANCE"
+patches    = "Manifests/IOKitTools/patches"
+
+[[vendor]]
 name       = "diskdev-cmds"
 path       = "Commands/diskdev_cmds"
 upstream   = "https://github.com/apple-oss-distributions/diskdev_cmds"

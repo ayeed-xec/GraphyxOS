@@ -13,16 +13,20 @@ ADR-1270 to ADR-1309. Probes: R560 to R579. Branches: `wp/iokit-<step>`, each on
 | 0 | `wp/iokit-0` | the design, the licences, the decisions |
 | 1a | `wp/iokit-1` | the core of the library: registry, properties, matching, notifications, connections, shared memory, data queues; the headers of the network, storage and serial families |
 | 1b | `wp/iokit-1b` | the test driver, `smoke-iokit`, the circular data queue, the probe `iokit/core` |
+| 2 | `wp/iokit-2` | `ioreg`, `ioalloccount`, `ioclasscount`, `nvram`, `iostat`; `CFFileDescriptor`, which `iostat` needs |
 
 ## Next
 
-1. Step 2: `ioreg`, then the other programs of phase 2.
+1. Step 3a: the power parts of the library, and the bridge between CoreFoundation and XPC objects that
+   they need (ADR-1284). Then `powerd`, `pmset` and `caffeinate`.
 
 ## Blocked
 
 | What | By |
 |---|---|
 | Sleep, battery, lid | no platform driver offers them (IOKit.md, phase 3) |
+| `zprint` | the symbols of the kernel, which Apple's source reads through a closed framework, and `OSKext` (phase 6) |
+| `iosim`, `edt_fstab`, and `shutdown` and `reboot` with IOKit | not looked at yet; after phase 3 |
 | Serial ports | no driver publishes one |
 | `IOKitWaitQuiet` for the whole system, and `IOKitGetBusyState` of zero | the kernel holds the first service busy until the daemon that loads extensions has started (phase 6) |
 | `IOServiceOpenAsFileDescriptor` | libxpc has no file descriptors in messages |

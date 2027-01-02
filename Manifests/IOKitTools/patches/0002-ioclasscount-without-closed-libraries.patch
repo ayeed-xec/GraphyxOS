@@ -1,0 +1,537 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: Apple publishes neither perfdata nor CoreSymbolication. --perfdata and
+# --perfdata-name are gone, so they are refused as unknown options, and a backtrace
+# shows each address with the kernel or the process it belongs to, not the function.
+# mach_error.h came with CoreSymbolication.h.
+# fate: the function names come back when a library here can name them. (ADR-1285)
+
+--- a/ioclasscount.tproj/ioclasscount.c
++++ b/ioclasscount.tproj/ioclasscount.c
+@@ -30,17 +30,16 @@
+ #include <getopt.h>
+ #include <libproc.h>
+ #include <malloc/malloc.h>
++#include <mach/mach_error.h>
+ #include <mach/mach_vm.h>
+ #include <mach/vm_statistics.h>
+ 
+-#include <perfdata/perfdata.h>
+ 
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <Kernel/IOKit/IOKitDebug.h>
+ #include <Kernel/libkern/OSKextLibPrivate.h>
+ #include <IOKit/IOKitLib.h>
+ #include <IOKit/IOKitKeys.h>
+-#include <CoreSymbolication/CoreSymbolication.h>
+ 
+ /*********************************************************************
+ *********************************************************************/
+@@ -71,8 +70,7 @@
+     CFDictionaryRef dict,
+     CFStringRef     name,
+     char         ** nameCString,
+-    Boolean         addNewlineFlag,
+-    pdwriter_t      pdWriter)
++    Boolean         addNewlineFlag)
+ {
+     int           result     = FALSE;
+     CFIndex       nameLength = 0;
+@@ -81,7 +79,6 @@
+     SInt32	      num32      = 0;
+     Boolean       gotName    = FALSE;
+     Boolean       gotNum     = FALSE;
+-    double        numd       = 0;
+ 
+     nameLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(name),
+         kCFStringEncodingUTF8);
+@@ -125,11 +122,6 @@
+         printf(", ");
+     }
+ 
+-    if (pdWriter) {
+-        CFNumberGetValue(num, kCFNumberDoubleType, &numd);
+-        pdwriter_new_value(pdWriter, nameBuffer, PDUNIT_CUSTOM("instances"), numd);
+-    }
+-
+     result = TRUE;
+ 
+ finish:
+@@ -144,158 +136,17 @@
+ /*********************************************************************
+ *********************************************************************/
+ 
+-static CFStringRef
+-CreateStringForUUID(const CFUUIDBytes * uuidBytes)
++static const char *
++GetKernelName(void)
+ {
+-    CFUUIDRef   uuid  = 0;
+-    CFStringRef cfstr = 0;
++    static char kernelName[38];
+ 
+-    if (uuidBytes) uuid = CFUUIDCreateFromUUIDBytes(NULL, *uuidBytes);
+-    if (uuid)
++    if (!kernelName[0])
+     {
+-        cfstr = CFUUIDCreateString(kCFAllocatorDefault, uuid);
+-        CFRelease(uuid);
+-    }
+-    return (cfstr);
+-}
+-
+-#define kAddressKey CFSTR("Address")
+-#define kNameKey CFSTR("Name")
+-#define kPathKey CFSTR("Path")
+-#define kSegmentsKey CFSTR("Segments")
+-#define kSizeKey CFSTR("Size")
+-#define kUuidKey CFSTR("UUID")
+-
+-static CFDictionaryRef
+-CreateSymbolOwnerSummary(CSSymbolOwnerRef owner)
+-{
+-    CFMutableDictionaryRef summaryDict = CFDictionaryCreateMutable(NULL, 0,  &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+-    if (summaryDict == NULL) {
+-        return NULL;
+-    }
+-    CFMutableDictionaryRef rval = NULL;
+-    __block CSSegmentRef textSegment = kCSNull, textExecSegment = kCSNull;
+-    CFStringRef path = NULL, name = NULL, uuidString = NULL;
+-    /* This is released by  textSegment, textExecSegment, or
+-     * CSSymbolOwnerForeachSegment
+-     */
+-    CSSegmentRef segment = kCSNull;
+-    CSRange range;
+-    CFNumberRef address = NULL, size = NULL;
+-
+-    uuidString = CreateStringForUUID(CSSymbolOwnerGetCFUUIDBytes(owner));
+-    if (!uuidString) goto end;
+-
+-    CFDictionarySetValue(summaryDict, kUuidKey, uuidString);
+-
+-    path = CFStringCreateWithCString(kCFAllocatorDefault, CSSymbolOwnerGetPath(owner), kCFStringEncodingUTF8);
+-    if (!path) goto end;
+-    CFDictionarySetValue(summaryDict, kPathKey, path);
+-
+-    name = CFStringCreateWithCString(kCFAllocatorDefault, CSSymbolOwnerGetName(owner), kCFStringEncodingUTF8);
+-    if (!name) goto end;
+-    CFDictionarySetValue(summaryDict, kNameKey, name);
+-
+-    /*
+-     * This assumes there is only one TEXT OR one TEXT_EXEC
+-     * segment inside the symbol owner
+-     */
+-    CSSymbolOwnerForeachSegment(owner, ^(CSSegmentRef segment) {
+-        if (strcmp(CSRegionGetName(segment), "__TEXT SEGMENT") == 0)
+-        {
+-            textSegment = segment;
+-            CSRetain(textSegment);
+-        }
+-        else if (strcmp(CSRegionGetName(segment), "__TEXT_EXEC SEGMENT") == 0)
+-        {
+-            textExecSegment = segment;
+-            CSRetain(textExecSegment);
+-        }
+-    });
+-
+-    segment = !CSIsNull(textExecSegment) ? textExecSegment : textSegment;
+-    if (CSIsNull(segment)) goto end;
+-
+-    range = CSRegionGetRange(segment);
+-
+-    address = CFNumberCreate(NULL, kCFNumberLongLongType, &range.location);
+-    if (address == NULL) goto end;
+-    size = CFNumberCreate(NULL, kCFNumberLongLongType, &range.length);
+-    if (size == NULL) goto end;
+-    CFDictionarySetValue(summaryDict, kAddressKey, address);
+-    CFDictionarySetValue(summaryDict, kSizeKey, size);
+-
+-    rval = summaryDict;
+-
+-end:
+-    if (size) CFRelease(size);
+-    if (address) CFRelease(address);
+-    if (!CSIsNull(textExecSegment)) CSRelease(textExecSegment);
+-    if (!CSIsNull(textSegment)) CSRelease(textSegment);
+-    if (name) CFRelease(name);
+-    if (path) CFRelease(path);
+-    if (uuidString) CFRelease(uuidString);
+-
+-    if (!rval) CFRelease(summaryDict);
+-
+-    return rval;
+-}
+-
+-static void
+-GetBacktraceSymbols(CSSymbolicatorRef symbolicator, uint64_t addr,
+-                const char ** pModuleName, const char ** pSymbolName, uint64_t * pOffset, CFMutableDictionaryRef binaryImages)
+-{
+-    static char           unknownKernel[38];
+-    static char           unknownKernelSymbol[38];
+-    const char          * symbolName;
+-    CSSymbolOwnerRef       owner;
+-    CSSymbolRef            symbol;
+-    CSRange                range;
+-
+-    owner = CSSymbolicatorGetSymbolOwnerWithAddressAtTime(symbolicator, addr, kCSNow);
+-    if (CSIsNull(owner))
+-    {
+-        if (!unknownKernel[0])
+-        {
+-            size_t uuidSize = sizeof(unknownKernel);
+-            if (sysctlbyname("kern.uuid", unknownKernel, &uuidSize, NULL, 0)) snprintf(unknownKernel, sizeof(unknownKernel), "unknown kernel");
+-            snprintf(unknownKernelSymbol, sizeof(unknownKernelSymbol), "kernel");
+-        }
+-        *pModuleName = unknownKernel;
+-        *pSymbolName = unknownKernelSymbol;
+-        *pOffset = 0;
+-    }
+-    else
+-    {
+-
+-        *pModuleName = CSSymbolOwnerGetName(owner);
+-        symbol       = CSSymbolOwnerGetSymbolWithAddress(owner, addr);
+-        if (!CSIsNull(symbol) && (symbolName = CSSymbolGetName(symbol)))
+-        {
+-            range        = CSSymbolGetRange(symbol);
+-            *pSymbolName = symbolName;
+-            *pOffset     = addr - range.location;
+-        }
+-        else
+-        {
+-            symbolName   = CSSymbolOwnerGetName(owner);
+-            *pSymbolName = symbolName;
+-            *pOffset     = addr - CSSymbolOwnerGetBaseAddress(owner);
+-        }
+-        if (CSSymbolicatorIsKernelSymbolicator(symbolicator))
+-        {
+-            CFStringRef uuidString = CreateStringForUUID(CSSymbolOwnerGetCFUUIDBytes(owner));
+-            if (!CFDictionaryContainsKey(binaryImages, uuidString))
+-            {
+-                CFDictionaryRef summary = CreateSymbolOwnerSummary(owner);
+-                if (summary != NULL) {
+-                    CFDictionarySetValue(binaryImages, uuidString, summary);
+-                    CFRelease(summary);
+-                }
+-            }
+-            CFRelease(uuidString);
+-        }
++        size_t uuidSize = sizeof(kernelName);
++        if (sysctlbyname("kern.uuid", kernelName, &uuidSize, NULL, 0)) snprintf(kernelName, sizeof(kernelName), "unknown kernel");
+     }
++    return (kernelName);
+ }
+ 
+ #define NSITES_MAX 64
+@@ -303,7 +154,7 @@
+ static bool matchAnySearchString(const char *str, const char *searchStrings[NSITES_MAX])
+ {
+     uint32_t i;
+-    for (i = 0; searchStrings[i] != NULL && i < NSITES_MAX; i++) {
++    for (i = 0; i < NSITES_MAX && searchStrings[i] != NULL; i++) {
+         if (NULL != strnstr(str, searchStrings[i], strlen(str))) {
+             return true;
+         }
+@@ -311,72 +162,32 @@
+     return false;
+ }
+ 
+-static const char* PerfdataMetricForCommand(int command)
+-{
+-	switch (command)
+-	{
+-		case kIOTrackingLeaks: return "leak";
+-		default: return "memory";
+-	}
+-}
+-
+-void
+-ShowBinaryImage(const void *key, const void *value, void *context)
+-{
+-    char nameString[256] = {0}, uuidString[256] = {0}, pathString[256] = {0};
+-    CFStringRef uuid = (CFStringRef)key;
+-    CFStringGetCString(uuid, uuidString, sizeof(uuidString), kCFStringEncodingASCII);
+-    CFDictionaryRef summary = (CFDictionaryRef)value;
+-
+-    CFStringRef name = CFDictionaryGetValue(summary, kNameKey);
+-    CFStringGetCString(name, nameString, sizeof(nameString), kCFStringEncodingASCII);
+-    CFStringRef path = CFDictionaryGetValue(summary, kPathKey);
+-    CFStringGetCString(path, pathString, sizeof(pathString), kCFStringEncodingASCII);
+-    CFNumberRef addressNumber = CFDictionaryGetValue(summary, kAddressKey);
+-    CFNumberRef sizeNumber = CFDictionaryGetValue(summary, kSizeKey);
+-    int64_t address, size;
+-    CFNumberGetValue(addressNumber, kCFNumberSInt64Type, &address);
+-    CFNumberGetValue(sizeNumber, kCFNumberSInt64Type, &size);
+-
+-    printf("%p - %p %s <%s> %s\n", (void*)address, (void*)address + size, nameString, uuidString, pathString);
+-}
+-
+ /*********************************************************************
+ *********************************************************************/
+ static void
+-ProcessBacktraces(int command, void * output, size_t outputSize, pid_t pid, const char * showOnly[NSITES_MAX], const char *ignores[NSITES_MAX], pdwriter_t pdWriter)
++ProcessBacktraces(void * output, size_t outputSize, const char * showOnly[NSITES_MAX], const char *ignores[NSITES_MAX])
+ {
+     struct IOTrackingCallSiteInfo * sites;
+     struct IOTrackingCallSiteInfo * site;
+     uint32_t                        num, idx, printIdx, j, btIdx, userBT, numBTs;
+-    uint64_t                        offset, total;
+-    const char                    * fileName;
+-    const char                    * symbolName;
++    uint64_t                        total;
+     const char                    * moduleName;
+-    CSSymbolicatorRef               sym[2];
+-    CSSourceInfoRef                 sourceInfo;
+-    CFMutableDictionaryRef          binaryImages;
+     char                            procname[(2*MAXCOMLEN)+1];
+ 
+-    binaryImages = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+-
+-    sym[0] = CSSymbolicatorCreateWithMachKernel();
+-
+     sites = (typeof(sites)) output;
+     num   = (uint32_t)(outputSize / sizeof(sites[0]));
+     total = 0;
+ 
+     for (printIdx = idx = 0; idx < num; idx++)
+     {
+-        char *type = NULL;
+-        const char *point = NULL, *typeModule = NULL;
+-        char *backtrace, *modules;
+         char *line;
+-        size_t lineLen, backtraceLen, moduleLen, pos;
++        size_t lineLen;
+ 
+         FILE *lf = open_memstream(&line, &lineLen);
+-        FILE *mf = open_memstream(&modules, &moduleLen);
+-        FILE *btf = open_memstream(&backtrace, &backtraceLen);
++        if (!lf) {
++            fprintf(stderr, "Memory allocation failure.\n");
++            exit(EX_OSERR);
++        }
+ 
+         site = &sites[idx];
+ 
+@@ -400,7 +211,6 @@
+         if (site->btPID)
+         {
+             if (proc_name(site->btPID, &procname[0], sizeof(procname)) > 0) {
+-                sym[1] = CSSymbolicatorCreateWithPid(site->btPID);
+                 numBTs = 2;
+             } else {
+                 snprintf(procname, sizeof(procname), "exited process");
+@@ -418,103 +228,29 @@
+                     break;
+                 }
+ 
+-                if (j > 0 && pdWriter) {
+-                    fprintf(btf, "|");
+-                    fprintf(mf, "|");
+-                }
+-
+-                GetBacktraceSymbols(sym[userBT], addr, &moduleName, &symbolName, &offset, binaryImages);
+-
+-                sourceInfo = CSSymbolicatorGetSourceInfoWithAddressAtTime(sym[userBT], addr, kCSNow);
+-                fileName = CSSourceInfoGetPath(sourceInfo);
+-
+-                fprintf(lf, "%2d %-36s    %#018llx ", btIdx, moduleName, addr);
+-                if (offset)
+-                {
+-                    fprintf(lf, "%s + 0x%llx", symbolName, offset);
+-                }
+-                else
+-                {
+-                    fprintf(lf, "%s", symbolName);
+-                }
+-
+-                if (pdWriter)
+-                {
+-                    pos = strcspn(symbolName, "(");
+-                    fprintf(btf, "%.*s", (int)pos, symbolName);
+-
+-                    if (strncmp(moduleName, "mach", 4) == 0 || strstr(moduleName, "kernel")) {
+-                        fprintf(mf, "<xnu>");
+-                    }
+-                    else
+-                    {
+-                        fprintf(mf, "%s", moduleName);
+-                    }
+-
+-                    if (!type) {
+-                        if (!strstr(symbolName, "OSObject") &&
+-                            !strstr(symbolName, "AppleARMFunction")) {
+-                            pos = strcspn(symbolName, ":");
+-                            asprintf(&type, "%.*s", (int)pos, symbolName);
+-                            typeModule = moduleName;
+-                        }
+-                    }
+-                    if (!point) {
+-                        if (typeModule && strcmp(moduleName, typeModule) != 0) {
+-                            point = symbolName;
+-                        }
+-                    }
+-                }
+-                if (fileName)
+-                {
+-                    fprintf(lf, " (%s:%d)", fileName, CSSourceInfoGetLineNumber(sourceInfo));
+-                }
+-                fprintf(lf, "\n");
++                // Nothing in the system names the function of an address: the address
++                // is shown, with the kernel or the process it belongs to.
++                moduleName = userBT ? procname : GetKernelName();
++                fprintf(lf, "%2d %-36s    %#018llx\n", btIdx, moduleName, addr);
+             }
+         }
+-        if (!point) point = symbolName;
+ 
+         if (site->btPID)
+         {
+             fprintf(lf, "<%s(%d)>\n", procname, site->btPID);
+         }
+-        if (numBTs == 2) CSRelease(sym[1]);
+ 
+         fclose(lf);
+-        fclose(btf);
+-        fclose(mf);
+ 
+         if ((!showOnly[0] || matchAnySearchString(line, showOnly)) &&
+             (!ignores[0] || !matchAnySearchString(line, ignores)))
+         {
+-            if (pdWriter) {
+-                pdwriter_new_value(pdWriter, PerfdataMetricForCommand(command), pdunit_B, site->size[0] + site->size[1]);
+-                pdwriter_record_variable_str(pdWriter, "backtrace", backtrace);
+-                pdwriter_record_variable_str(pdWriter, "modules", modules);
+-                pdwriter_record_variable_str(pdWriter, "type", type);
+-                pdwriter_record_variable_str(pdWriter, "point", point);
+-                free(type);
+-            }
+             printf("%s", line);
+         }
+ 
+-        free(backtrace);
+         free(line);
+-        free(modules);
+     }
+     printf("\n0x%qx bytes total\n", total);
+-
+-    if (CFDictionaryGetCount(binaryImages) > 0)
+-    {
+-        printf("\nBinary Images:\n");
+-        CFDictionaryApplyFunction(binaryImages, ShowBinaryImage, NULL);
+-    }
+-    else
+-    {
+-        printf("No binary images\n");
+-    }
+-    CFRelease(binaryImages);
+-    CSRelease(sym[0]);
+ }
+ 
+ 
+@@ -543,7 +279,7 @@
+ {
+     printf("usage: ioclasscount [--track] [--leaks] [--reset] [--start] [--stop]\n");
+     printf("                    [--exclude] [--maps=PID] [--size=BYTES] [--capsize=BYTES]\n");
+-    printf("                    [--perfdata=pdj] [--perfdata-name=name] [--ignore=symbol]\n");
++    printf("                    [--site=text] [--ignore=text]\n");
+     printf("                    [--tag=vmtag] [--zsize=BYTES]\n");
+     printf("                    [classname] [...] \n");
+ }
+@@ -562,7 +298,6 @@
+     CFStringRef          * classNames  = NULL;            // must free
+     CFStringRef            className   = NULL;            // must release
+     char                 * nameCString = NULL;            // must free
+-    pdwriter_t             pdWriter    = NULL;            // must close
+ 
+     int                    c;
+     int                    command;
+@@ -574,8 +309,6 @@
+     size_t                 len;
+     const char           * sites[NSITES_MAX] = {NULL};
+     const char           * ignore[NSITES_MAX] = {NULL};
+-    const char           * pdName = "IOKitTools.ioclasscount";
+-    const char           * pdFile = NULL;
+     size_t                 nsites = 0, nignore = 0;
+ 
+     command   = kIOTrackingInvalid;
+@@ -593,8 +326,6 @@
+         { "leaks",         no_argument,        &command,  kIOTrackingLeaks },
+         { "exclude",       no_argument,        &exclude,  true },
+         { "ignore",        required_argument,  NULL,      'i'},
+-        { "perfdata",      required_argument,  NULL,      'p' },
+-        { "perfdata-name", required_argument,  NULL,      'q' },
+         { "site",          required_argument,  NULL,      't' },
+         { "maps",          required_argument,  NULL,      'm' },
+         { "size",          required_argument,  NULL,      's' },
+@@ -616,19 +347,12 @@
+             case 't': if (nsites < NSITES_MAX) { sites[nsites++] = optarg; } break;
+             case 'c': size      = strtol(optarg, NULL, 0); command = kIOTrackingSetMinCaptureSize; break;
+             case 'm': pid       = (pid_t) strtol(optarg, NULL, 0); command = kIOTrackingGetMappings; break;
+-            case 'p': pdFile = optarg; break;
+-            case 'q': pdName = optarg; break;
+             default:
+                 usage();
+                 exit(1);
+         }
+     }
+ 
+-    if (pdFile)
+-    {
+-       pdWriter = pdwriter_open(pdFile, pdName, 1, 0);
+-    }
+-
+     if (kIOTrackingInvalid != command)
+     {
+         IOKitDiagnosticsParameters * params;
+@@ -692,24 +416,18 @@
+         if (kIOReturnSuccess != err)
+         {
+             fprintf(stderr, "method 0x%x %s (0x%x), check boot-arg io=0x00400000\n", command, mach_error_string(err), err);
+-	    if (pdWriter) pdwriter_close(pdWriter);
+             exit(1);
+         }
+ 
+         if (outputSize)
+         {
+             PrintLogHeader(argc, argv);
+-            ProcessBacktraces(command, output, outputSize, pid, sites, ignore, pdWriter);
++            ProcessBacktraces(output, outputSize, sites, ignore);
+         }
+ 
+         free(params);
+         err = mach_vm_deallocate(mach_task_self(), (mach_vm_address_t) output, outputSize);
+ 
+-        if (pdWriter)
+-        {
+-            pdwriter_close(pdWriter);
+-        }
+-
+         if (KERN_SUCCESS != err)
+         {
+             fprintf(stderr, "mach_vm_deallocate %s (0x%x)\n", mach_error_string(err), err);
+@@ -771,7 +489,7 @@
+ 
+         for (index = 0; index < count; index++) {
+             printInstanceCount(classes, classNames[index], &nameCString,
+-                /* addNewline? */ TRUE, pdWriter);
++                /* addNewline? */ TRUE);
+         }
+ 
+     } else {
+@@ -789,7 +507,7 @@
+                 goto finish;
+             }
+             printInstanceCount(classes, className, &nameCString,
+-                /* addNewline? */ (index + 1 == argc), pdWriter);
++                /* addNewline? */ (index + 1 == argc));
+         }
+     }
+ 
+@@ -800,7 +518,6 @@
+     if (classNames)             free(classNames);
+     if (className)              CFRelease(className);
+     if (nameCString)            free(nameCString);
+-    if (pdWriter)               pdwriter_close(pdWriter);
+ 
+     return result;
+ }

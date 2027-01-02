@@ -122,6 +122,12 @@ outputs = ["CFURLResource.m"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFURLResource.m", "$out"]
 
+# The pin calls CFFileDescriptor and does not contain it (ADR-1286).
+[[generate]]
+outputs = ["CFFileDescriptor.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFFileDescriptor.m", "$out"]
+
 # CoreFoundation's side of the Objective-C runtime (ADR-272).
 [[generate]]
 outputs = ["CFBridgedClasses.h"]

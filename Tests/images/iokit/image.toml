@@ -10,6 +10,11 @@ components = ["dyld", "Foundation", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd" = "test-iokit"
+"/usr/sbin/ioreg" = "ioreg"
+"/usr/sbin/ioalloccount" = "ioalloccount"
+"/usr/sbin/ioclasscount" = "ioclasscount"
+"/usr/sbin/iostat" = "iostat"
+"/usr/sbin/nvram" = "nvram"
 
 [entitlements]
 "/sbin/launchd" = "Tests/images/iokit/entitlements.plist"
