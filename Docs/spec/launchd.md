@@ -1530,35 +1530,6 @@ others.
 | `events.h`, `events.c` | streams, subscriptions, tokens, queues and the requests |
 | `Libraries/libxpc/src/events.c` | `xpc_set_event`, `xpc_set_event_stream_handler`, `xpc_event_publisher_*` |
 
-## The version of the system (ADR-434)
-
-The kernel does not know which system it runs. Its `kern.osproductversion`, `kern.osversion`,
-`kern.osreleasetype`, `kern.iossupportversion` and `kern.osproductversioncompat` are empty after
-boot, and every program that asks which system this is (`sw_vers`, `os_system_version_*`,
-`NSProcessInfo`) reads them there. The kernel takes four of the five from process 1 only, and each
-only once (`_already_set_or_not_launchd`, `Kernel/xnu/bsd/kern/kern_sysctl.c`); `kern.osversion`
-any root process may write. So launchd sets them, in `main` before its first job starts:
-
-| Kernel | File in `/System/Library/CoreServices` | Key | Kept by the kernel |
-| --- | --- | --- | --- |
-| `kern.osproductversion` | `SystemVersion.plist` | `ProductVersion` | 47 bytes |
-| `kern.osversion` | `SystemVersion.plist` | `ProductBuildVersion` | 255 bytes |
-| `kern.osreleasetype` | `SystemVersion.plist` | `ReleaseType` | 47 bytes |
-| `kern.iossupportversion` | `SystemVersion.plist` | `iOSSupportVersion` | 47 bytes |
-| `kern.osproductversioncompat` | `SystemVersionCompat.plist` | `ProductVersion` | 47 bytes |
-
-- A file or a key that is not there is left out; that is no error, and nothing here delays or
-  stops the start. Without `SystemVersion.plist` one line says so.
-- A value goes to the kernel whole or not at all. It has to be a string of 1 to 47 (255 for the
-  build) bytes from 0x20 to 0x7e. The kernel would refuse a longer one, and keeps what it took
-  until the next start, so launchd never sends a part. An empty value would leave the kernel's
-  open for whoever writes next.
-- Each file is read once, through the same call as the property lists of jobs: at most 64 KB, a
-  regular file, no symbolic link. Both are on the system volume, which only root writes.
-- What a program reads back is the kernel's business: it answers with the compat value for a
-  program built for an older system, and with the iOS value for an iOS program, when those are
-  set.
-
 ## Service state machine
 
 States:

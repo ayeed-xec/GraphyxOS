@@ -10802,17 +10802,6 @@ start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
 **Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
 uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.
 
-### ADR-434 — launchd tells the kernel the version of the system, once, before the first job
-
-**Accepted.** The kernel takes its product version, release type, iOS version and compat version from
-process 1 only and each only once, and every program reads them there. launchd reads them from
-`SystemVersion.plist` and `SystemVersionCompat.plist` at its start. A value that the kernel would not keep
-whole is not sent at all, because a wrong one would stay until the next start. A missing file or key is
-left out and stops nothing (Docs/spec/launchd.md, "The version of the system").
-
-*Alternatives.* A job that sets them cannot: the kernel refuses every process but the first. Values built
-into launchd would have to be changed with every release of the system, in a second place.
-
 ### ADR-435 — Event streams go through launchd, and a stream has one publisher
 
 **Accepted.** A job says in its property list which stream it publishes (`PublishesEvents`) and which
