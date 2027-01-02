@@ -16,8 +16,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-mkdir -p "$root/.scratch/launchctl"
-dir=$(mktemp -d "$root/.scratch/launchctl/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchctl"
+	dir=$(mktemp -d "$root/.scratch/launchctl/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 blocks_cc=${BLOCKS_CC:-clang}
 launchd=${LAUNCHD_SRC:-$root/Services/launchd/src}
@@ -76,10 +80,11 @@ build check-opt -O2
 "$dir/check-opt" "$dir/files-opt"
 
 if [ "$(uname -s)" = Linux ]; then
-	mkdir -p "$dir/include/servers"
+	mkdir -p "$dir/include/servers" "$dir/include/sys"
 	cp "$root/Manifests/Libc/include/servers/bootstrap.h" "$dir/include/servers/"
 	cp "$root/Manifests/Libc/include/bootstrap_priv.h" "$dir/include/"
-	cp "$root/Manifests/liblaunch-headers/include/"vproc*.h "$dir/include/"
+	cp "$root/Manifests/liblaunch-headers/include/"{vproc,vproc_priv,reboot2}.h "$dir/include/"
+	cp "$root/Tests/host/shutdown_cmds/include/sys/reboot.h" "$dir/include/sys/"
 	build_xpc xpc-asan "${sanitize[@]}"
 	"$dir/xpc-asan"
 	build_xpc xpc-opt -O2

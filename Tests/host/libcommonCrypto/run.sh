@@ -80,6 +80,7 @@ start()
 	running+=("$name:$!")
 }
 
+mkdir -p "$dir/plain/mach-o"
 build plain clang -O2
 
 # The probe of request R16 over our library has to print what it printed on a Mac.
@@ -94,6 +95,43 @@ for accel in 0 1; do
 	fi
 done
 echo "modes: $(grep -vc '^#' "$suite/modes-macos-26.3.txt") answers, as macOS 26.3 gave them"
+
+# R50 the same, of its lines the ones that every run repeats. A DH secret or a private
+# exponent is a byte shorter in one key of 256. What it asks for R51 has no answer yet.
+repeated()
+{
+	local line
+	while IFS= read -r line; do
+		case $line in
+		dh-public\ * | dh-edge\ * | ec-components\ * | number-random\ * | no-answer\ *) continue ;;
+		rsa-lengths\ * | rsa-modulus\ * | rsa-size\ * | rsa-from-data\ modulus=*) continue ;;
+		rsa-containers\ export=private\ *) continue ;;
+		checksum\ *\ key=8\ *) ;;
+		checksum\ *) continue ;;
+		dh-peer\ peer=2\ *\ size=19[01]) line=${line%size=*}size=192 ;;
+		rsa-from-data\ sizes\ n=128\ d=12[67]\ *) line=${line/ d=12[67] / d=128 } ;;
+		esac
+		printf '%s\n' "$line"
+	done
+}
+printf '%s\n' '#include <stdint.h>' \
+	'static inline int32_t NSVersionOfRunTimeLibrary(const char *name)' \
+	'{ (void)name; return (int32_t)0xffff0000; }' >"$dir/plain/mach-o/dyld.h"
+printf '%s\n' '#include <stdio.h>' '#include <stdlib.h>' '#include <string.h>' '#include <unistd.h>' \
+	'#define probe_enter(count, values) ((void)(count), (void)(values))' \
+	'#define must(good, what) ((good) ? (void)0 : (perror(what), exit(1)))' >"$dir/plain/publickey.h"
+clang "${common[@]}" "${paths[@]}" -I"$dir/plain" -DPROBE_H -include "$dir/plain/publickey.h" \
+	-o "$dir/plain/publickey" "$root/Tests/probes/commoncrypto/publickey/main.c" \
+	"$dir"/plain/ours/*.o "$dir"/plain/theirs/*.o -lpthread
+for accel in 0 1; do
+	CC_NO_ACCEL=$accel "$dir/plain/publickey" >"$dir/publickey-$accel.log"
+	if ! repeated <"$dir/publickey-$accel.log" |
+		diff <(grep -v '^#' "$suite/publickey-macos-26.3.txt") - >&2; then
+		echo "libcommonCrypto: public keys differ from macOS 26.3 (CC_NO_ACCEL=$accel)" >&2
+		exit 1
+	fi
+done
+echo "publickey: $(grep -vc '^#' "$suite/publickey-macos-26.3.txt") answers, as macOS 26.3 gave them"
 
 programs plain clang -O2
 start regression "$dir/plain/regression"

@@ -180,6 +180,13 @@ cloud, with clang 18.1.3; no AMD machine was at hand.
   and larger in 9, the gate failed 0 of 150 pairs, and the median speed is the same (0.1% lower
   in the mean of the rows, 1.4% in the worst). The bench is built that way on
   x86_64 now (`Tests/host/libcc_kext_bench/run.sh`). The limit stays at 5%.
+- Alignment was not enough on an EPYC 7763: all four P-224 rows came out 5.9 to
+  6.9% slower after a commit that moved their functions by 192 bytes and changed
+  none of them. The gate now runs each of its 17 rounds with another link order
+  of the same objects. Drawn 600 times from the runs measured above, two sides
+  of the same code failed 0% with that and 2.3% with one order a side (8.7% in
+  the unaligned build), and a row made 6% slower was caught in 99.5% and 96.8%.
+  Those runs are from the Intel CPU; on the EPYC only the CI lane shows it.
 - What it does not take away: P-384 signing keeps 5.1%. Moving the whole
   program 64 bytes at a time shows that row 3 to 4% slower in a window of about
   190 bytes that comes back every 1024 bytes. That follows the address, not the

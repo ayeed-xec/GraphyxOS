@@ -76,9 +76,9 @@ void ccz_write_uint(const ccz *s, size_t out_size, void *out);
 size_t ccz_write_int_size(const ccz *s);
 
 /*
- * Digits, for a radix from 2 to 36: letters of either case are read, small ones
- * written, and a minus sign may stand in front. Reading refuses anything else
- * with CCERR_PARAMETER. ccz_write_radix_size() is the exact number of
+ * Digits, for a radix from 2 to 36: letters of either case are read, capitals
+ * written, and a sign may stand in front. Reading refuses anything else, and no
+ * digits, with CCERR_PARAMETER. ccz_write_radix_size() is the exact number of
  * characters, sign included, or 0 when it had no memory to count them; writing
  * takes that number and adds no NUL. The time shows the characters.
  */
@@ -106,8 +106,8 @@ int ccz_divmod(ccz *q, ccz *r, const ccz *s, const ccz *t);
 
 /*
  * The residue in [0, m) of s, of s t and of s^e. CCERR_PARAMETER for an m that
- * is not positive and for an e below zero. With an even m the time of
- * ccz_expmod() shows the bits of e.
+ * is not positive and for an e below zero, and from ccz_expmod() for an m that is
+ * even or 1.
  */
 int ccz_mod(ccz *r, const ccz *s, const ccz *m);
 int ccz_mulmod(ccz *r, const ccz *s, const ccz *t, const ccz *m);

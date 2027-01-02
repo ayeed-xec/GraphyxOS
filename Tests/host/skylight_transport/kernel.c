@@ -16,6 +16,7 @@
 #include <sys/sysctl.h>
 #include <unistd.h>
 
+#include "IOSurfaceConnection.h"
 #include "testing.h"
 
 #define TASKS 1200
@@ -40,11 +41,25 @@ struct memory {
     bool pieces;
 };
 
+// IOSurface.kext, for the one task that looks surfaces up.
+struct iosurface {
+    struct iosurface *next;
+    struct IOSurfaceInfo info;
+    struct memory *memory;
+    bool purgeable;
+    bool right; // there is one
+    int task;   // that has the references
+    size_t references;
+    size_t uses;
+    mach_vm_address_t mapped;
+};
+
 struct port {
     size_t refs; // names, rights in messages, requests
     bool alive;
     uint32_t object; // IPC_OTYPE_UNKNOWN for a message queue
     struct memory *memory;
+    struct iosurface *iosurface;
     vm_prot_t protection;
     int task; // that receives
     mach_port_name_t name;
@@ -117,6 +132,8 @@ static struct task tasks[TASKS];
 static int task_count;
 static int running;
 static struct port *timers;
+static struct iosurface *iosurfaces;
+static uint32_t iosurface_last;
 static uint64_t ticks;
 
 static void *need(void *memory)
@@ -154,6 +171,7 @@ static kern_return_t misuse(const char *what, kern_return_t result)
 static void notify(struct port *to, mach_msg_id_t id, uint32_t value);
 static void port_die(struct port *port);
 static void unmap(int task, mach_vm_address_t address);
+static void iosurface_let_go(struct iosurface *surface);
 
 static void port_unref(struct port *port)
 {
@@ -359,6 +377,11 @@ static void port_die(struct port *port)
         free(port->memory);
     }
     port->memory = NULL;
+    if (port->iosurface != NULL) {
+        port->iosurface->right = false;
+        iosurface_let_go(port->iosurface);
+    }
+    port->iosurface = NULL;
     port_unref(port);
 }
 
@@ -1325,6 +1348,160 @@ void task_run(int task)
     running = task;
 }
 
+// ---- IOSurface.kext ----
+
+static void iosurface_let_go(struct iosurface *surface)
+{
+    if (surface->right || surface->references > 0)
+        return;
+    struct iosurface **at = &iosurfaces;
+    while (*at != surface)
+        at = &(*at)->next;
+    *at = surface->next;
+    if (--surface->memory->refs == 0) {
+        close(surface->memory->file);
+        free(surface->memory);
+    }
+    free(surface);
+}
+
+mach_port_t iosurface_new(struct IOSurfaceInfo *info, uint32_t pixel, bool purgeable)
+{
+    struct iosurface *surface = new_zero(sizeof *surface);
+    info->identifier = ++iosurface_last;
+    info->allocSize = mach_vm_round_page(info->allocSize);
+    surface->info = *info;
+    surface->purgeable = purgeable;
+    surface->memory = memory_make(info->allocSize);
+    surface->memory->refs = 1;
+    uint32_t *pixels =
+        mmap(NULL, info->allocSize, PROT_WRITE, MAP_SHARED, surface->memory->file, 0);
+    if (pixels == MAP_FAILED)
+        abort();
+    for (size_t i = 0; i < info->allocSize / sizeof *pixels; i++)
+        pixels[i] = pixel;
+    munmap(pixels, info->allocSize);
+    surface->right = true;
+    surface->next = iosurfaces;
+    iosurfaces = surface;
+    struct port *port = port_new(IPC_OTYPE_IOKIT_IDENT);
+    port->refs = 1;
+    port->senders = 1;
+    port->iosurface = surface;
+    return copy_out(running, (struct right){port, MACH_MSG_TYPE_PORT_SEND});
+}
+
+size_t iosurface_count(void)
+{
+    size_t count = 0;
+    for (const struct iosurface *s = iosurfaces; s != NULL; s = s->next)
+        count++;
+    return count;
+}
+
+static struct iosurface *iosurface_had(uint32_t number)
+{
+    struct iosurface *s = iosurfaces;
+    while (s != NULL && (s->info.identifier != number || s->references == 0 || s->task != running))
+        s = s->next;
+    if (s == NULL)
+        misuse("a call for a surface that this task has not", 0);
+    return s;
+}
+
+kern_return_t connection_look_up(uint32_t method, uint32_t name, struct IOSurfaceInfo *info)
+{
+    if (method != kIOSurfaceMethodLookupPort)
+        abort();
+    if (fails())
+        return KERN_RESOURCE_SHORTAGE;
+    const struct name *entry = name_find(name, MACH_PORT_TYPE_SEND);
+    if (entry == NULL || entry->port->iosurface == NULL)
+        return KERN_FAILURE; // also another driver's right
+    struct iosurface *surface = entry->port->iosurface;
+    if (surface->references > 0 && surface->task != running)
+        abort();
+    surface->task = running;
+    surface->references++;
+    *info = surface->info;
+    return KERN_SUCCESS;
+}
+
+kern_return_t connection_trap(uint32_t trap, uint32_t number, uint32_t in)
+{
+    struct iosurface *surface = iosurface_had(number);
+    if (surface == NULL || in != 0)
+        return KERN_FAILURE;
+    if (trap == kIOSurfaceTrapUse) {
+        if (fails() || surface->purgeable)
+            return KERN_FAILURE;
+        surface->uses++;
+        return KERN_SUCCESS;
+    }
+    if (trap != kIOSurfaceTrapUnuse || surface->uses == 0)
+        return misuse("an end of a use that is none", KERN_FAILURE);
+    if (--surface->uses == 0 && surface->mapped != 0)
+        misuse("a mapping of a surface that nobody uses", 0);
+    return KERN_SUCCESS;
+}
+
+kern_return_t connection_call(uint32_t method, uint32_t number, uint32_t in, uint32_t *out)
+{
+    struct iosurface *surface = iosurface_had(number);
+    if (method != kIOSurfaceMethodRelease || in != 0 || out != NULL)
+        abort();
+    if (surface == NULL)
+        return KERN_FAILURE;
+    if (--surface->references == 0 && (surface->uses != 0 || surface->mapped != 0))
+        misuse("a surface let go of that is used", 0);
+    iosurface_let_go(surface);
+    return KERN_SUCCESS;
+}
+
+void *connection_map(uint32_t number, uint32_t kind)
+{
+    struct iosurface *surface = iosurface_had(number);
+    if (kind != kIOSurfaceMemoryPixelsReadOnly)
+        abort();
+    if (surface == NULL || fails())
+        return NULL;
+    if (surface->mapped != 0) // the real one gives the same address again, for one end
+        misuse("a second mapping of a surface", 0);
+    void *at = mmap(NULL, surface->info.allocSize, PROT_READ, MAP_SHARED, surface->memory->file, 0);
+    if (at == MAP_FAILED)
+        abort();
+    surface->mapped = (uintptr_t)at;
+    return at;
+}
+
+void connection_unmap(uint32_t number, uint32_t kind, void *address)
+{
+    struct iosurface *surface = iosurface_had(number);
+    if (surface == NULL || kind != kIOSurfaceMemoryPixelsReadOnly ||
+        surface->mapped != (uintptr_t)address) {
+        misuse("an unmapping of what is not mapped", 0);
+        return;
+    }
+    munmap(address, surface->info.allocSize);
+    surface->mapped = 0;
+}
+
+static void iosurfaces_task_ended(int task)
+{
+    struct iosurface *next;
+    for (struct iosurface *s = iosurfaces; s != NULL; s = next) {
+        next = s->next;
+        if (s->references == 0 || s->task != task)
+            continue;
+        if (s->mapped != 0)
+            munmap((void *)(uintptr_t)s->mapped, s->info.allocSize);
+        s->mapped = 0;
+        s->uses = 0;
+        s->references = 0;
+        iosurface_let_go(s);
+    }
+}
+
 void task_end(int task)
 {
     struct task *t = &tasks[task];
@@ -1345,6 +1522,7 @@ void task_end(int task)
         if (entry->type == MACH_PORT_TYPE_SEND_ONCE)
             mach_port_deallocate(mach_task_self(), n);
     }
+    iosurfaces_task_ended(task);
     while (t->mapping_count > 0)
         unmap(task, t->mappings[0].address);
     free(t->mappings);
@@ -1376,7 +1554,9 @@ mach_port_t right_give(int from, mach_port_t name, int to)
     const int before = running;
     struct right right;
     running = from;
-    if (!copy_in(name, MACH_MSG_TYPE_MAKE_SEND, &right) || right.port == NULL)
+    const bool receives = name_find(name, MACH_PORT_TYPE_RECEIVE) != NULL;
+    if (!copy_in(name, receives ? MACH_MSG_TYPE_MAKE_SEND : MACH_MSG_TYPE_COPY_SEND, &right) ||
+        right.port == NULL)
         abort();
     running = before;
     return copy_out(to, right);
@@ -1414,6 +1594,8 @@ void kernel_start(void)
 {
     task_count = 0;
     timers = NULL;
+    iosurfaces = NULL;
+    iosurface_last = 0;
     ticks = 1000000;
     kernel_countdown = -1;
     kernel_failed = false;
@@ -1431,4 +1613,5 @@ void kernel_stop(void)
         task_end(i);
     }
     CHECK(timers == NULL);
+    CHECK(iosurfaces == NULL);
 }

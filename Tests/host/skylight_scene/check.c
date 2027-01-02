@@ -16,6 +16,7 @@
 
 static unsigned long alloc_calls;
 static unsigned long alloc_fail_at = ~0UL;
+static size_t alloc_bytes;
 static unsigned long long scene_work;
 #define WS_WORK(n) (scene_work += (unsigned long long)(n))
 
@@ -37,6 +38,7 @@ static void *test_malloc(size_t size)
     unsigned long call = alloc_calls++;
     if (call == alloc_fail_at)
         return NULL;
+    alloc_bytes += size;
     return malloc(size);
 }
 
@@ -45,6 +47,7 @@ static void *test_realloc(void *ptr, size_t size)
     unsigned long call = alloc_calls++;
     if (call == alloc_fail_at)
         return NULL;
+    alloc_bytes += size;
     return realloc(ptr, size);
 }
 
@@ -320,6 +323,7 @@ static void test_numbers_and_epochs(void)
     CHECK(ws_scene_create(0) == NULL);
     CHECK(ws_scene_create(WS_EPOCH_MAX + 1) == NULL);
     struct ws_scene *s = make_scene(1, D1);
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 1);
     ws_window_id a = 0, b = 0, c = 0;
     CHECK(ws_scene_window_create(s, 5, &a) == WS_OK);
     CHECK(ws_scene_window_create(s, 5, &b) == WS_OK);
@@ -329,6 +333,10 @@ static void test_numbers_and_epochs(void)
     CHECK(c == (((ws_window_id)1 << WS_EPOCH_SHIFT) | 3u));
     CHECK((a >> 31) == 0);
     CHECK(ws_scene_window_create(s, 5, NULL) == WS_OK);
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 5);
+    ok(s, 5, &(struct ws_op){.kind = WS_OP_DESTROY, .window = a},
+       1); // its number is not free again
+    CHECK(ws_scene_numbers_left(s) == (1u << WS_EPOCH_SHIFT) - 5);
     struct ws_scene *s2 = ws_scene_create(WS_EPOCH_MAX);
     CHECK(s2 != NULL);
     ws_window_id top = 0;
@@ -883,6 +891,34 @@ static void test_client_gone(void)
     ws_scene_destroy(s);
 }
 
+// The windows of the others stay, in their order, wherever those that go lie between them.
+static void test_gone_between(void)
+{
+    enum { N = 7 };
+    for (unsigned own = 0; own < 1u << N; own++) {
+        struct ws_scene *s = make_scene(1, D2);
+        ws_window_id ids[N], stay[N];
+        size_t count = 0;
+        const ws_window_id first = new_window(s, 2, R(0, 0, 5, 5));
+        for (int i = 0; i < N; i++) {
+            ids[i] = new_window(s, (own >> i & 1) != 0 ? 1 : 2, R(i, i, 5, 5));
+            ok1(s, (own >> i & 1) != 0 ? 1 : 2, op_level(ids[i], i % 2));
+        }
+        ok1(s, 2, op_destroy(first)); // and the last one takes its place
+        const struct ws_window *front[N];
+        CHECK(ws_scene_front_to_back(s, front, N) == N);
+        for (int i = 0; i < N; i++) {
+            if (front[i]->client == 2)
+                stay[count++] = front[i]->id;
+        }
+        ws_scene_client_gone(s, 1);
+        expect_order(s, stay, count);
+        ws_scene_client_gone(s, 2);
+        CHECK(ws_scene_front_to_back(s, NULL, 0) == 0);
+        ws_scene_destroy(s);
+    }
+}
+
 static void test_surfaces_and_releases(void)
 {
     struct ws_scene *s = make_scene(1, D1);
@@ -1347,6 +1383,78 @@ static void test_alloc_failures(void)
     ws_scene_destroy(probe);
 }
 
+// Waiting damage and reports, and windows of others before, between and behind those of the commit.
+static struct ws_scene *undo_scene(ws_window_id own[6])
+{
+    struct ws_scene *s = make_scene(1, D2);
+    for (int i = 0; i < 6; i++) {
+        ws_window_id other = new_window(s, 2, R(i * 10, 50, 20, 20));
+        ok1(s, 2, op_surface(other, (uint32_t)i + 1, 4, 4, R(0, 0, 0, 0)));
+        own[i] = new_window(s, 1, R(i * 10, 0, 20, 20));
+        ok1(s, 1, op_surface(own[i], (uint32_t)i + 1, 4, 4, R(0, 0, 0, 0)));
+    }
+    ok1(s, 1, op_order(own[1], WS_PLACE_OUT, 0));
+    ok1(s, 1, op_surface(own[5], 1, 4, 4, R(0, 0, 0, 0))); // surface 6 waits to be reported
+    CHECK(s->release_count == 1 && s->damage.count > 0);
+    return s;
+}
+
+// A commit that fails at any op, or for want of memory at any point, changes nothing.
+static void test_undo(void)
+{
+    ws_window_id own[6], same[6];
+    struct ws_scene *s = undo_scene(own), *before = undo_scene(same);
+    const struct ws_op commit[] = {
+        op_surface(own[0], 6, 8, 8, R(0, 0, 0, 0)),
+        op_destroy(own[1]),
+        op_bounds(own[2], R(3, 3, 9, 9)),
+        op_level(own[3], 5),
+        op_order(own[4], WS_PLACE_BELOW, 0),
+        op_destroy(own[2]),
+        op_alpha(own[4], 0.5f),
+        op_surface(own[0], 0, 0, 0, R(0, 0, 0, 0)),
+        op_flags(own[3], WS_WINDOW_SHADOW),
+        op_destroy(own[5]),
+        op_order(own[0], WS_PLACE_ABOVE, own[3]),
+    };
+    enum { OPS = sizeof commit / sizeof commit[0] };
+    struct ws_op broken[OPS + 1];
+    memcpy(broken, commit, sizeof commit);
+    for (size_t n = 0; n <= OPS; n++) {
+        size_t failed = 999;
+        broken[n] = op_destroy(own[2]);
+        broken[n].window = 12345;
+        CHECK(ws_scene_apply(s, 1, broken, n + 1, &failed) == WS_ERR_NOT_FOUND && failed == n);
+        CHECK(same_scene(s, before));
+        if (n < OPS)
+            broken[n] = commit[n];
+    }
+    // The destroyed window is gone for the rest of its commit, also as a relative.
+    const struct ws_op again[] = {op_destroy(own[2]), op_bounds(own[2], R(0, 0, 1, 1))};
+    size_t at = 999;
+    CHECK(ws_scene_apply(s, 1, again, 2, &at) == WS_ERR_NOT_FOUND && at == 1);
+    CHECK(same_scene(s, before));
+    unsigned long k = 0;
+    for (enum ws_status status = WS_ERR_NO_MEMORY; status != WS_OK; k++) {
+        alloc_calls = 0;
+        alloc_fail_at = k;
+        status = ws_scene_apply(s, 1, commit, OPS, NULL);
+        alloc_fail_at = ~0UL;
+        CHECK(status == WS_OK || (status == WS_ERR_NO_MEMORY && same_scene(s, before)));
+    }
+    CHECK(k > 5);
+    ok(before, 1, commit, OPS);
+    CHECK(same_scene(s, before));
+    ws_scene_client_gone(s, 2);
+    ws_scene_client_gone(before, 2);
+    CHECK(same_scene(s, before) && s->window_count == 3 && s->clients.count == 1);
+    ws_scene_client_gone(s, 1);
+    CHECK(s->window_count == 0 && s->order_count == 0 && s->contents_count == 0 &&
+          s->clients.count == 0);
+    ws_scene_destroy(s);
+    ws_scene_destroy(before);
+}
+
 // A commit or a client exit touching many disjoint places keeps the damage
 // region bounded while it is collected, and still covers every changed place.
 static void test_damage_bounded(void)
@@ -1651,8 +1759,94 @@ static void test_commit_work(void)
     ws_scene_destroy(s);
 }
 
+struct cost {
+    size_t bytes;
+    unsigned long long work;
+};
+
+static struct cost cost_of(struct ws_scene *s, ws_client_id client, struct ws_op op)
+{
+    alloc_bytes = 0;
+    scene_work = 0;
+    ok1(s, client, op);
+    struct cost cost = {alloc_bytes, scene_work};
+    reset_damage(s);
+    return cost;
+}
+
+// What a program does in each frame costs it the same, whatever windows the others have.
+static void test_cost_beside_others(void)
+{
+    enum { CLIENTS = 8, EACH = 1024, OPS = 7 };
+    static struct ws_op ops[EACH * 2];
+    struct cost alone[OPS], beside[OPS];
+    for (int others = 0; others < 2; others++) {
+        struct cost *cost = others ? beside : alone;
+        struct ws_scene *s = make_scene(1, D2);
+        for (ws_client_id c = 10; others && c < 10 + CLIENTS; c++) {
+            for (int i = 0; i < EACH; i++) {
+                ws_window_id id = 0;
+                CHECK(ws_scene_window_create(s, c, &id) == WS_OK);
+                ops[2 * i] = op_surface(id, (uint32_t)i + 1, 1, 1, R(0, 0, 0, 0));
+                ops[2 * i + 1] = op_order(id, WS_PLACE_ABOVE, 0);
+            }
+            ok(s, c, ops, EACH * 2);
+        }
+        ws_window_id shown = new_window(s, 1, R(0, 0, 20, 20));
+        ws_window_id hidden = new_window(s, 1, R(0, 0, 20, 20));
+        ok1(s, 1, op_surface(shown, 1, 20, 20, R(0, 0, 0, 0)));
+        ok1(s, 1, op_order(hidden, WS_PLACE_OUT, 0));
+        reset_damage(s);
+        cost[0] = cost_of(s, 1, op_surface(shown, 1, 20, 20, R(1, 1, 2, 2)));
+        cost[1] = cost_of(s, 1, op_surface(shown, 2, 20, 20, R(1, 1, 2, 2)));
+        cost[2] = cost_of(s, 1, op_bounds(shown, R(3, 3, 20, 20)));
+        cost[3] = cost_of(s, 1, op_alpha(shown, 0.5f));
+        cost[4] = cost_of(s, 1, op_flags(shown, WS_WINDOW_SHADOW));
+        cost[5] = cost_of(s, 1, op_level(hidden, 3));
+        cost[6] = cost_of(s, 1, op_destroy(hidden));
+        ws_scene_destroy(s);
+    }
+    for (int i = 0; i < OPS; i++) {
+        CHECK(beside[i].bytes <= alone[i].bytes);
+        CHECK(beside[i].work <= alone[i].work + 64); // places looked at in the table of numbers
+    }
+}
+
+// Nor does it cost more for windows that are long gone.
+static void test_cost_after_many(void)
+{
+    struct ws_scene *s = make_scene(1, D2);
+    ws_window_id shown = new_window(s, 1, R(0, 0, 20, 20));
+    const struct cost before = cost_of(s, 1, op_bounds(shown, R(3, 3, 20, 20)));
+    for (int i = 0; i < 20000; i++) {
+        ws_window_id id = 0;
+        CHECK(ws_scene_window_create(s, 2, &id) == WS_OK);
+        ok1(s, 2, op_destroy(id));
+        CHECK(s->slot_capacity <= 64);
+    }
+    const struct cost after = cost_of(s, 1, op_bounds(shown, R(4, 4, 20, 20)));
+    CHECK(after.bytes <= before.bytes);
+    CHECK(after.work <= before.work + 64);
+    // The table that many windows needed goes when they have gone.
+    static struct ws_op ops[4096];
+    for (int i = 0; i < 4096; i++) {
+        CHECK(ws_scene_window_create(s, 2, &ops[i].window) == WS_OK);
+        ops[i].kind = WS_OP_DESTROY;
+    }
+    ok(s, 2, ops, 4096);
+    for (int i = 0; i < 40000; i++) {
+        ws_window_id id = 0;
+        CHECK(ws_scene_window_create(s, 2, &id) == WS_OK);
+        ok1(s, 2, op_destroy(id));
+    }
+    CHECK(s->slot_capacity <= 64);
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
+    test_cost_beside_others();
+    test_cost_after_many();
     test_numbers_and_epochs();
     test_damage_bounded();
     test_offscreen_damage();
@@ -1666,11 +1860,13 @@ int main(void)
     test_cover_and_visibility();
     test_cover_limit();
     test_client_gone();
+    test_gone_between();
     test_surfaces_and_releases();
     test_surface_rules_and_damage();
     test_displays();
     test_commit_rules();
     test_alloc_failures();
+    test_undo();
     printf("skylight_scene: %lu checks, 0 failed\n", checks);
     return 0;
 }

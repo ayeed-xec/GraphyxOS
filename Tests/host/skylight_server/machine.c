@@ -132,6 +132,15 @@ static struct peer *peer_find(ws_client_id id)
     return NULL;
 }
 
+static void machine_replaced(void *context, ws_client_id client)
+{
+    CHECK(context == &M);
+    struct peer *peer = peer_find(client);
+    CHECK(peer != NULL && !peer->replaced);
+    if (peer != NULL)
+        peer->replaced = true;
+}
+
 static enum ws_send_result machine_send(void *context, ws_client_id client, const void *bytes,
                                         size_t length)
 {
@@ -768,8 +777,9 @@ void machine_config(struct ws_server_config *config, struct ws_server_host *host
     config->background = BACKGROUND;
     config->budget_ns = 4000000;
     config->seal = seal_bytes;
-    *host = (struct ws_server_host){
-        &M, machine_send, machine_map, machine_unmap, machine_begin, machine_end, machine_during};
+    *host = (struct ws_server_host){&M,          machine_send,  machine_replaced,
+                                    machine_map, machine_unmap, machine_begin,
+                                    machine_end, machine_during};
 }
 
 void machine_start(uint32_t epoch)
@@ -851,7 +861,12 @@ struct ws_message request(uint16_t type)
 
 struct peer *peer_ready(uint32_t pid)
 {
-    struct peer *peer = peer_connect(pid);
+    return peer_ready_as(process(pid));
+}
+
+struct peer *peer_ready_as(struct ws_program_id program)
+{
+    struct peer *peer = peer_connect_as(program);
     struct ws_message hello = request(WS_MSG_HELLO);
     hello.u.hello.version_min = WS_WIRE_VERSION;
     hello.u.hello.version_max = WS_WIRE_VERSION;

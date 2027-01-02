@@ -38,6 +38,9 @@ struct ws_scene; // opaque
 struct ws_scene *ws_scene_create(uint32_t epoch);
 void ws_scene_destroy(struct ws_scene *scene);
 
+// How many more windows this epoch has numbers for.
+uint32_t ws_scene_numbers_left(const struct ws_scene *scene);
+
 // The areas of all displays in global points. Copies the array. WS_ERR_INVALID for an empty
 // one or one that fails ws_rect_valid, WS_ERR_LIMIT past WS_DISPLAYS_MAX; none at all is
 // allowed. Makes all of every display dirty, also when nothing differs, and forgets damage
