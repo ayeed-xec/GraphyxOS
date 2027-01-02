@@ -245,6 +245,6 @@ int main(void)
             atomic_load(&heard), atomic_load(&told));
     AudioHardwareUnload();
     usleep(100000);
-    printf("coreaudio_threads: %u failed\n", atomic_load(&failures));
+    printf(SUITE ": %u failed\n", atomic_load(&failures));
     return atomic_load(&failures) != 0;
 }

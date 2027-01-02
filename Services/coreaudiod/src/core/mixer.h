@@ -56,6 +56,11 @@ struct mixer {
 bool mixer_init(struct mixer *mixer, const struct audio_format *format, void *card,
                 uint32_t card_frames, uint32_t margin, float gain);
 
+// Another one, with the same limits; it counts anew. Programs stay, and so do volume and the rest.
+// False, and no change, when there can be no such card.
+bool mixer_set_card(struct mixer *mixer, const struct audio_format *format, void *card,
+                    uint32_t card_frames, uint32_t margin);
+
 // Before the first wake, and after the format changed: nothing of the card's ring is written yet.
 void mixer_restart(struct mixer *mixer);
 
