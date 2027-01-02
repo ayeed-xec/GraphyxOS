@@ -1857,7 +1857,9 @@ The next requests are for the names and versions that software looks up (ADR-840
   surrogate that stands alone, in the middle, alone, and a pair the wrong way round); `data`
   (with `NORMALIZATION_TEST` naming Unicode's `NormalizationTest.txt`, here
   `Libraries/ICU/icu/icu4c/source/data/unidata/NormalizationTest.txt`: the lines whose result
-  is not the file's, which tells the Unicode version macOS normalises by).
+  is not the file's, which tells the Unicode version macOS normalises by, and the same through
+  `CFStringNormalize`, as `cf-differs`); `timing` (microseconds to take 10,000, 100,000 and
+  1,000,000 composed letters apart, by the method and by `CFStringNormalize`).
   `NORMALIZATION_TEST=<file> Tests/probes/run.sh foundation/normal-forms`.
 - State: open. Until then the documented behaviour is implemented: the results are Unicode's
   four normal forms; a surrogate that stands alone is kept as it is; nothing is promised or

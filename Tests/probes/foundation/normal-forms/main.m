@@ -37,6 +37,18 @@ static NSString *form_of(NSString *text, int form)
 
 static const char *const form_names[] = {"c", "d", "kc", "kd"};
 
+// The same through CoreFoundation's own function, which may differ from the methods.
+static NSString *cf_form_of(NSString *text, int form)
+{
+    static const CFStringNormalizationForm forms[] = {
+        kCFStringNormalizationFormC, kCFStringNormalizationFormD, kCFStringNormalizationFormKC,
+        kCFStringNormalizationFormKD};
+    NSMutableString *const changed = [NSMutableString stringWithString:text];
+
+    CFStringNormalize((CFMutableStringRef)changed, forms[form]);
+    return changed;
+}
+
 static void one(const char *check, const char *kind, NSString *text)
 {
     for (int form = 0; form < 4; form++) {
@@ -80,7 +92,7 @@ static void data(const char *path)
 {
     FILE *const file = fopen(path, "r");
     char line[1024];
-    int lines = 0, wrong = 0;
+    int lines = 0, wrong = 0, cf_wrong = 0;
 
     if (file == NULL) {
         probe_note("data", "file=unreadable");
@@ -107,13 +119,42 @@ static void data(const char *path)
                         if (![result isEqualToString:expected[form]] && wrong++ < 400)
                             probe_note("data", "differs form=%s column=%d units=%s result=%s",
                                        form_names[form], i + 1, units_of(c[i]), units_of(result));
+                        NSString *const by_cf = cf_form_of(c[i], form);
+
+                        if (![by_cf isEqualToString:expected[form]] && cf_wrong++ < 400)
+                            probe_note("data", "cf-differs form=%s column=%d units=%s result=%s",
+                                       form_names[form], i + 1, units_of(c[i]), units_of(by_cf));
                     }
                 }
             }
         }
     }
     fclose(file);
-    probe_note("data", "lines=%d differing=%d", lines, wrong);
+    probe_note("data", "lines=%d differing=%d cf-differing=%d", lines, wrong, cf_wrong);
+}
+
+// The time to take n composed letters apart, by the method and by CFStringNormalize: whether
+// either grows faster than the text.
+static void timing(NSUInteger count)
+{
+    unichar *const units = malloc(count * sizeof(unichar));
+    NSString *text;
+    NSMutableString *changing;
+    CFAbsoluteTime start, method, function;
+
+    for (NSUInteger i = 0; i < count; i++)
+        units[i] = 0x00e9;
+    text = [NSString stringWithCharacters:units length:count];
+    free(units);
+    start = CFAbsoluteTimeGetCurrent();
+    (void)[[text decomposedStringWithCanonicalMapping] length];
+    method = CFAbsoluteTimeGetCurrent() - start;
+    changing = [NSMutableString stringWithString:text];
+    start = CFAbsoluteTimeGetCurrent();
+    CFStringNormalize((CFMutableStringRef)changing, kCFStringNormalizationFormD);
+    function = CFAbsoluteTimeGetCurrent() - start;
+    probe_note("timing", "letters=%lu method-microseconds=%.0f function-microseconds=%.0f",
+               (unsigned long)count, method * 1e6, function * 1e6);
 }
 
 int main(void)
@@ -142,6 +183,10 @@ int main(void)
         one("surrogates", "high-only", [NSString stringWithCharacters:high_only length:1]);
         one("surrogates", "low-only", [NSString stringWithCharacters:low_only length:1]);
         one("surrogates", "swapped", [NSString stringWithCharacters:swapped length:3]);
+        // The alarm of the probe ends a run that takes too long; the lines before it stay.
+        timing(10000);
+        timing(100000);
+        timing(1000000);
         if (path != NULL)
             data(path);
         else
