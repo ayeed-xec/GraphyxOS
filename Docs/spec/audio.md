@@ -98,6 +98,8 @@ the host time (`mach_absolute_time`) that belongs to it. The names used below:
 4. **The service's thread** sleeps until `time(h) - S`, where h is the next place at which the cycle of
    any running program ends, rounded down to the grid M. It adds what every program has for the
    frames up to h, applies volume, converts to the card's format and writes into the card's ring.
+   It never writes more than 512 frames ahead in one turn, also when nobody plays; a program that starts
+   is told the first frame that is not written yet, and its first cycle begins there or later.
 5. **Behind the card**, the driver erases what has been played. When nobody writes, the card plays
    silence, and never the same third of a second again and again.
 

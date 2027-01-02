@@ -73,11 +73,21 @@ break. It is updated in the same commit as the work.
   which a program leaves its sound: `audio_clock.h`, `audio_ring.h`; `Tests/host/audiocore_clock`. With times that
   are up to 20 microseconds wrong, the line is less than 10 off after ten seconds, and the rate less than
   10 in a million. Half a ring can be read, as the program writes in the other half.
+- **Phase 3, step 3**: messages, `audio_message.h`, and what the service knows, `Services/coreaudiod/src/core/hub.c`:
+  devices, streams, volume and mute, their properties, who uses them, exclusive use, and the default
+  device; `Tests/host/coreaudiod_hub`, `coreaudiod_fuzz`. Not there: data sources, jacks, icons, settings on
+  disk, and processes as objects.
+- **Phase 3, step 4**: the mixer, `Services/coreaudiod/src/core/mixer.c`; `Tests/host/coreaudiod_mixer` runs it between
+  programs and a card on a clock that the test turns: forty programs are summed exactly, one that hangs
+  or is late leaves the others untouched, and no gap, stop or volume makes a step.
 
 ## Next
 
-- **Phase 2**: AAC in a pull request of its own; then 24 process-hours of the fuzzers over all of them,
-  before the first of these pull requests is merged.
+- **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
+  requests is merged.
+- **Phase 3**: step 5, the framework: properties, listeners and callbacks, against the hub and the mixer in
+  the same process.
+- **Phase 4**: the messages travel in Mach messages; the real-time threads; settings on disk.
 
 ## Rules to remember
 
