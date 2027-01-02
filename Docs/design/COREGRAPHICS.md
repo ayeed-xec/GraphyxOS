@@ -419,9 +419,11 @@ point is one function or one constant, so an answer changes that and its test.
   `stops`, `function`, `wrong`.
 - **Ramp.** From a place between 0 and 1 to a colour of the surface. Made for one drawing call, and
   complete before the first pixel is painted, because a `CGFunction` is the program's code and may
-  draw into the same context. Open, R319: a table, and of how many entries, or exact stops (`steps`);
-  mixed in the gradient's space or the context's (`space`); alpha mixed before or after it is
-  multiplied in (`alpha`); where a function is evaluated (`function`).
+  draw into the same context. Until R319 it is a table of 4096 colours (`RAMP_STEPS`), mixed in the
+  gradient's space, with the alpha not multiplied in, and then converted; an area of at most 16384
+  pixels has only the colours made that it uses. Open, R319: a table, and of how many entries, or
+  exact stops (`steps`); mixed in the gradient's space or the context's (`space`); alpha mixed
+  before or after it is multiplied in (`alpha`); where a function is evaluated (`function`).
 - **Place.** For each row the clip's spans are walked, and the place of each pixel's middle is
   computed through the inverse of the matrix, in doubles. A matrix without an inverse paints nothing
   until R319 `matrix` says otherwise.
@@ -434,7 +436,8 @@ point is one function or one constant, so an answer changes that and its test.
   normal, copy and clear, with coverage and the state's alpha. Phase 4's layers and phase 5's images
   need the same kernel. Scalar first, which is the definition, then SSE2, AVX2 and NEON with the same
   bytes (ADR-895).
-- **Front end.** `context_ops` gets one entry, `paint_shading`, that takes the ramp and the place.
+- **Front end.** `context_ops` gets one entry, `paint_shading`, that takes the place and
+  what gives a colour for a place.
   The current path stays as it is. The painted region is the clip; edges inside it are not smoothed.
 - **Untrusted input.** Places, components, points and radii can be anything, also not finite. The
   memory of a ramp does not depend on them, and the time of a call is bounded by the pixels of the
@@ -450,8 +453,10 @@ against the formula, every clip box against the whole. `coregraphics_blend`: the
 against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics_bench` its two
 scenes, and the boot program a small picture with its checksum.
 
-**Order.** The blend source, the places and the objects do not wait for R319 and are written. The
-ramp, the drawing calls and the lists of `coregraphics_measured` come after its lines. Places for
+**Order.** All of it is written except the lists of `coregraphics_measured`, which come with the
+lines of R319, and so does every change those lines ask for. With the two sums of
+`coregraphics/speed` the choices do not agree to the last byte: ours are 0 less than 510 for each
+pixel where macOS's are 226 and 151 less. Places for
 1024 by 1024 pixels take 0.4 ms along a line, 1.4 ms in rings, 4.3 ms between two circles apart and
 3.5 ms around a point (Xeon at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused
 operations, so the compiler's vectors give the scalar bytes; x86_64 has a second copy for AVX2. The

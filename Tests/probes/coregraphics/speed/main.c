@@ -75,8 +75,8 @@ static void set_stroke(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat 
 static CGPathRef round_rect, clip_rect, star;
 static CGMutablePathRef polygon, curves;
 static CGImageRef opaque_image, alpha_image, small_image, large_image;
-#ifndef SPEED_WITHOUT_LATER_PHASES
 static CGGradientRef gradient;
+#ifndef SPEED_WITHOUT_LATER_PHASES
 static CGColorRef shadow_color;
 #endif
 static CGColorRef match_color;
@@ -169,12 +169,12 @@ static void prepare(void)
     alpha_image = generated(1024, true, &image_bytes[1]);
     small_image = generated(256, false, &image_bytes[2]);
     large_image = generated(2048, false, &image_bytes[3]);
-#ifndef SPEED_WITHOUT_LATER_PHASES
     static const CGFloat stops[12] = {1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1};
     static const CGFloat places[3] = {0, 0.5, 1};
     gradient = CGGradientCreateWithColorComponents(srgb, stops, places, 3);
-    shadow_color = color_of(0, 0, 0, 0.5);
     must(gradient != NULL, "gradient");
+#ifndef SPEED_WITHOUT_LATER_PHASES
+    shadow_color = color_of(0, 0, 0, 0.5);
 #endif
     match_color = CGColorCreate(srgb, blue);
     must(round_rect && clip_rect && star && polygon && curves && match_color, "scene objects");
@@ -185,8 +185,8 @@ static void finish(void)
     CGColorRelease(match_color);
 #ifndef SPEED_WITHOUT_LATER_PHASES
     CGColorRelease(shadow_color);
-    CGGradientRelease(gradient);
 #endif
+    CGGradientRelease(gradient);
     CGImageRelease(large_image);
     CGImageRelease(small_image);
     CGImageRelease(alpha_image);
@@ -396,6 +396,8 @@ static void image_rotate(CGContextRef c)
     CGContextDrawImage(c, CGRectMake(-128, -128, 256, 256), small_image);
 }
 
+#endif
+
 static void gradient_linear(CGContextRef c)
 {
     CGContextDrawLinearGradient(c, gradient, CGPointMake(0, 0), CGPointMake(SIDE, SIDE), 0);
@@ -407,6 +409,7 @@ static void gradient_radial(CGContextRef c)
                                 0);
 }
 
+#ifndef SPEED_WITHOUT_LATER_PHASES
 static void layer_alpha(CGContextRef c)
 {
     CGContextSetAlpha(c, 0.5);
@@ -577,8 +580,10 @@ int main(int argc, char **argv)
     run("image-scale-up-high", image_scale_up_high, AREA, full);
     run("image-scale-down-high", image_scale_down_high, AREA, full);
     run("image-rotate", image_rotate, COVERED, 0);
+#endif
     run("gradient-linear", gradient_linear, AREA, full);
     run("gradient-radial", gradient_radial, COVERED, 0);
+#ifndef SPEED_WITHOUT_LATER_PHASES
     run("layer-alpha", layer_alpha, AREA, 100.0 * 100 * 100);
     run("shadow-rect", shadow_rect, AREA, 20.0 * 200 * 200);
 #endif

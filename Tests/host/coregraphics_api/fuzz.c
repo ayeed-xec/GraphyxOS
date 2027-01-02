@@ -81,7 +81,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
         double a = 0, b = 0, d = 0, e = 0;
         CGImageRef image;
 
-        switch (next_byte(&in) % 32) {
+        switch (next_byte(&in) % 34) {
         case 0:
             CGContextSaveGState(c);
             break;
@@ -210,6 +210,32 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
                 CGContextClipToRects(c, rects, 3);
             else
                 CGContextFillRects(c, rects, 3);
+            break;
+        }
+        case 32:
+        case 33: {
+            CGFloat values[15];
+            CGGradientRef gradient;
+
+            for (int i = 0; i < 15; i++)
+                values[i] = next_number(&in);
+            gradient = CGGradientCreateWithColorComponents(space, values, values + 12, 3);
+            a = next_number(&in), b = next_number(&in);
+            d = next_number(&in), e = next_number(&in);
+            switch (next_byte(&in) % 3) {
+            case 0:
+                CGContextDrawLinearGradient(c, gradient, CGPointMake(a, b), CGPointMake(d, e),
+                                            next_byte(&in) & 3);
+                break;
+            case 1:
+                CGContextDrawRadialGradient(c, gradient, CGPointMake(a, b), values[12],
+                                            CGPointMake(d, e), values[13], next_byte(&in) & 3);
+                break;
+            default:
+                CGContextDrawConicGradient(c, gradient, CGPointMake(a, b), d);
+                break;
+            }
+            CGGradientRelease(gradient);
             break;
         }
         }

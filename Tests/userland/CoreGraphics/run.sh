@@ -17,7 +17,7 @@
 set -euo pipefail
 
 # The phases of Docs/design/COREGRAPHICS.md that the framework has.
-phases="1"
+phases="1 2"
 
 if [ -z "${FORGE:-}" ]; then
     echo "CoreGraphics: FORGE is not set (run through forge test)" >&2

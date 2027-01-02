@@ -8,6 +8,7 @@
 #ifndef API_CONTEXT_H
 #define API_CONTEXT_H
 
+#include "../paint/place.h"
 #include "../raster/clip.h"
 #include "../raster/raster.h"
 #include "../raster/thin.h"
@@ -43,6 +44,16 @@ struct state {
     bool should_antialias;
 };
 
+// A colour for each place along a gradient.
+struct shader {
+    struct place place;    // of rows and columns
+    CGColorSpaceRef space; // of the colours
+    // Gives the components and the alpha at `place`. The places rise from 0 to 1. It may run a
+    // program's code, which may do anything, also draw into the same context.
+    void (*color)(void *info, double place, CGFloat *components);
+    void *info;
+};
+
 // How a kind of context draws, with the state on top of the stack.
 struct context_ops {
     // The shape that was given to context->raster, in `paint`.
@@ -52,6 +63,8 @@ struct context_ops {
     // A rectangle of device rows and columns; `clear`: to transparent black instead.
     void (*paint_box)(CGContextRef context, struct box box, const struct paint *paint, bool clear);
     void (*clear_raster)(CGContextRef context);
+    // All of the clip where the shader has a place.
+    void (*paint_shading)(CGContextRef context, const struct shader *shader);
     void (*destroy)(CGContextRef context);
     CFStringRef (*describe)(CGContextRef context);
 };
@@ -78,6 +91,12 @@ CGContextRef context_create(const struct context_ops *ops, void *kind, int32_t w
 static inline bool context_antialiases(CGContextRef context)
 {
     return context->allows_antialiasing && context->state->should_antialias;
+}
+
+// From device space to rows, which count from the top.
+static inline struct affine context_rows(CGContextRef context)
+{
+    return (struct affine){1, 0, 0, -1, 0, context->bounds.y1};
 }
 
 // The bitmap behind a context, or NULL when it is of another kind.

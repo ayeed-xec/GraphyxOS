@@ -655,17 +655,11 @@ static double tolerance(const struct state *state)
     return fmax(state->flatness, DRAW_TOLERANCE);
 }
 
-// From device space to rows, which count from the top.
-static struct affine to_rows(CGContextRef c)
-{
-    return (struct affine){1, 0, 0, -1, 0, c->bounds.y1};
-}
-
 // Gives the raster the shape of a path that is mapped to device space by `m`, NULL if it is there
 // already. False when nothing can be painted.
 static bool raster_fill(CGContextRef c, const struct path *path, const struct affine *m)
 {
-    struct affine rows = to_rows(c);
+    struct affine rows = context_rows(c);
     struct path_sink sink = raster_sink(c->raster);
 
     if (m != NULL)
@@ -709,7 +703,7 @@ static void paint_fill(CGContextRef c, const struct path *path, const struct aff
 
 static void paint_stroke(CGContextRef c, double width)
 {
-    struct affine rows = to_rows(c);
+    struct affine rows = context_rows(c);
     struct affine m = affine_concat(&c->state->ctm, &rows);
     struct path_sink sink = raster_sink(c->raster);
 
@@ -813,7 +807,7 @@ static bool rect_to_box(CGContextRef c, CGRect rect, struct box *box)
         *box = (struct box){c->bounds.x0, c->bounds.y0, c->bounds.x1, c->bounds.y1};
         return true;
     }
-    rows = to_rows(c);
+    rows = context_rows(c);
     rows = affine_concat(m, &rows);
     // Without the products with 0, which are not numbers when a side is infinite.
     if (m->b == 0 && m->c == 0) {

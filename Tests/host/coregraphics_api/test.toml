@@ -5,4 +5,4 @@
 name = "coregraphics_api"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_api: 68 checks, 0 failed"
+expect = "coregraphics_api: 174 checks, 0 failed"

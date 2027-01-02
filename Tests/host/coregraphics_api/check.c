@@ -416,6 +416,114 @@ static void gradients(void)
     CGColorSpaceRelease(srgb);
 }
 
+// The byte of a channel of a picture 64 wide with R, G, B and alpha, row 0 at the top.
+static int byte_at(const uint8_t *pixels, int x, int y, int channel)
+{
+    return pixels[(y * 64 + x) * 4 + channel];
+}
+
+struct intruder {
+    CGContextRef context;
+    CGShadingRef shading;
+    size_t calls;
+};
+
+// Draws into the context that is being shaded, changes its state and gives both back.
+static void intrude(void *info, const CGFloat *in, CGFloat *out)
+{
+    struct intruder *intruder = info;
+
+    if (intruder->calls++ == 0) {
+        CGContextFillRect(intruder->context, CGRectMake(0, 0, 64, 64));
+        CGContextClipToRect(intruder->context, CGRectMake(0, 0, 1, 1));
+        CGContextSetAlpha(intruder->context, 0);
+        CGShadingRelease(intruder->shading);
+        CGContextRelease(intruder->context);
+    }
+    out[0] = in[0];
+    out[3] = 1;
+}
+
+static void draw_gradients(void)
+{
+    static const CGFloat red_blue[8] = {1, 0, 0, 1, 0, 0, 1, 1};
+    const CGFunctionCallbacks calls = {0, intrude, NULL};
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(rgb, red_blue, NULL, 2);
+    static uint8_t pixels[64 * 64 * 4], whole[64 * 64 * 4];
+    CGContextRef c = CGBitmapContextCreate(pixels, 64, 64, 8, 256, rgb,
+                                           (uint32_t)kCGImageAlphaPremultipliedLast);
+    struct intruder intruder = {c, NULL, 0};
+    void *volatile none = NULL;
+    CGFunctionRef function;
+
+    // Across: pixel x has the place (x + 0.5 - 16) / 32, and outside nothing is painted.
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(16, 0), CGPointMake(48, 0), 0);
+    CHECK(byte_at(pixels, 15, 9, 3) == 0 && byte_at(pixels, 48, 9, 3) == 0);
+    for (int x = 16; x < 48; x++) {
+        double place = (x + 0.5 - 16) / 32;
+
+        CHECK(fabs(byte_at(pixels, x, 9, 0) - 255 * (1 - place)) <= 0.6);
+        CHECK(fabs(byte_at(pixels, x, 9, 2) - 255 * place) <= 0.6);
+        CHECK(byte_at(pixels, x, 9, 1) == 0 && byte_at(pixels, x, 9, 3) == 255);
+    }
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(16, 0), CGPointMake(48, 0),
+                                kCGGradientDrawsBeforeStartLocation |
+                                    kCGGradientDrawsAfterEndLocation);
+    CHECK(byte_at(pixels, 0, 0, 0) == 255 && byte_at(pixels, 63, 63, 2) == 255);
+
+    // Up: user space has y up, so that the start is the lowest row.
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(0, 0), CGPointMake(0, 64), 0);
+    CHECK(byte_at(pixels, 5, 63, 0) >= 252 && byte_at(pixels, 5, 0, 2) >= 252);
+
+    // A picture in parts, each with a clip, is the whole picture.
+    CGContextClearRect(c, CGRectMake(0, 0, 64, 64));
+    CGContextDrawRadialGradient(c, gradient, CGPointMake(30, 31), 3, CGPointMake(33, 30), 28, 0);
+    CHECK(byte_at(pixels, 30, 32, 3) == 0 && byte_at(pixels, 33, 15, 3) == 255);
+    memcpy(whole, pixels, sizeof whole);
+    CGContextClearRect(c, CGRectMake(0, 0, 64, 64));
+    for (int i = 0; i < 64; i += 8) {
+        CGContextSaveGState(c);
+        CGContextClipToRect(c, CGRectMake(i, 0, 8, 64));
+        CGContextDrawRadialGradient(c, gradient, CGPointMake(30, 31), 3, CGPointMake(33, 30), 28,
+                                    0);
+        CGContextRestoreGState(c);
+    }
+    CHECK(memcmp(whole, pixels, sizeof whole) == 0);
+
+    // The clip's coverage and the state's alpha count.
+    CGContextClearRect(c, CGRectMake(0, 0, 64, 64));
+    CGContextSaveGState(c);
+    CGContextClipToRect(c, CGRectMake(0.5, 0, 20, 64));
+    CGContextSetAlpha(c, 0.5);
+    CGContextDrawConicGradient(c, gradient, CGPointMake(32, 32), 0);
+    CGContextRestoreGState(c);
+    CHECK(byte_at(pixels, 0, 3, 3) == 64 && byte_at(pixels, 5, 3, 3) == 128);
+    CHECK(byte_at(pixels, 20, 3, 3) == 64 && byte_at(pixels, 21, 3, 3) == 0);
+
+    // Nothing to paint, and nothing at all.
+    memcpy(whole, pixels, sizeof whole);
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(1, 1), CGPointMake(1, 1), 3);
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(NAN, 1), CGPointMake(1, 1), 3);
+    CGContextDrawRadialGradient(c, gradient, CGPointMake(9, 9), -1, CGPointMake(9, 9), 9, 3);
+    CGContextDrawLinearGradient(c, none, CGPointMake(0, 0), CGPointMake(64, 0), 3);
+    CGContextDrawShading(c, none);
+    CGContextDrawLinearGradient(none, gradient, CGPointMake(0, 0), CGPointMake(64, 0), 3);
+    CGContextDrawShading(none, none);
+    CHECK(memcmp(whole, pixels, sizeof whole) == 0);
+
+    // What the function of a shading does to the context is not undone, and does not matter.
+    function = CGFunctionCreate(&intruder, 1, NULL, 4, NULL, &calls);
+    intruder.shading =
+        CGShadingCreateAxial(rgb, CGPointMake(0, 0), CGPointMake(64, 0), function, false, false);
+    CGFunctionRelease(function);
+    CGContextDrawShading(c, intruder.shading);
+    CHECK(intruder.calls > 1 && byte_at(pixels, 63, 7, 0) >= 252 && byte_at(pixels, 0, 7, 0) <= 3);
+    CHECK(byte_at(pixels, 40, 40, 3) == 255);
+    CGGradientRelease(gradient);
+    CGColorSpaceRelease(rgb);
+}
+
 int main(void)
 {
     threads(); // first, so that the threads race for the first use
@@ -428,6 +536,7 @@ int main(void)
     many_crops();
     functions();
     gradients();
+    draw_gradients();
     // Colour spaces and the constant colours live as long as the process.
     CHECK(cf_live_objects(CGContextGetTypeID()) == 0);
     CHECK(cf_live_objects(CGPathGetTypeID()) == 0);

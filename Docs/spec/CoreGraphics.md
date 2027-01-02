@@ -680,6 +680,8 @@ phase.
 
   The sums do not tell in which space and with which alpha colours are mixed, how finely the place
   is divided, or what the ends and odd stops do. Pending-probe: R319 `coregraphics/gradient`.
+  Ours paints the same pixels, and its bytes together are exactly 510 for each, so some of them
+  differ from macOS's.
 - **Patterns** (D1, S1 8.7.3): coloured and stencil patterns, tiling modes, pattern phase in
   device space. Planned: R320 `coregraphics/pattern`.
 - **Transparency layers, shadows, layers** (D1, D2): a transparency layer is painted as one

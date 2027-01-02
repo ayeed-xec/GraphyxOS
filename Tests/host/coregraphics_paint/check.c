@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "paint/place.h"
+#include "paint/ramp.h"
 
 static unsigned long checks;
 
@@ -342,8 +343,43 @@ static void check_wrong(void)
     CHECK(one(&p, 7, 7) >= 0 && one(&p, 7, 7) < 1e-190);
 }
 
+// The colours between stops, by hand.
+static void check_ramp(void)
+{
+    static const double places[5] = {0.75, 0.25, 0.5, 0.5, NAN};
+    static const double colors[10] = {8, 1, 4, 0, 10, 1, 20, 0.5, 2, 0};
+    static const double want[7][3] = {{0, 2, 0},       {0.125, 3, 0},  {0.25, 4, 0},
+                                      {0.375, 7, 0.5}, {0.5, 20, 0.5}, {0.625, 14, 0.75},
+                                      {1, 8, 1}};
+    static const double outside[3] = {2, -1, INFINITY};
+    struct ramp_stop stops[5];
+    double mixed[2];
+    size_t next = 0;
+
+    ramp_sort(places, 5, stops);
+    CHECK(stops[0].index == 4 && stops[0].place == 0 && stops[1].index == 1);
+    CHECK(stops[2].index == 2 && stops[3].index == 3 && stops[4].index == 0);
+    for (int i = 0; i < 7; i++) {
+        ramp_mix(stops, 5, colors, 2, want[i][0], &next, mixed);
+        CHECK(mixed[0] == want[i][1] && mixed[1] == want[i][2]);
+    }
+    // One stop is one colour everywhere.
+    next = 0;
+    for (int i = 0; i < 3; i++) {
+        ramp_mix(stops + 4, 1, colors, 2, i / 2.0, &next, mixed);
+        CHECK(mixed[0] == 8 && mixed[1] == 1);
+    }
+    ramp_sort(outside, 3, stops);
+    CHECK(stops[0].index == 1 && stops[0].place == 0);
+    CHECK(stops[1].index == 0 && stops[1].place == 1 && stops[2].index == 2);
+    for (size_t i = 0; i < RAMP_STEPS; i++)
+        CHECK(ramp_step(ramp_place(i)) == i);
+    CHECK(ramp_place(0) == 0 && ramp_place(RAMP_STEPS - 1) == 1);
+}
+
 int main(void)
 {
+    check_ramp();
     check_known();
     check_count();
     check_reference();

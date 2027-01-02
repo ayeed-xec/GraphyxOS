@@ -5,10 +5,12 @@
 // formats of 8 bits a component: grey, grey and alpha, alpha alone, and RGB with every place of
 // the alpha and every byte order. Which ones there are is measured (coregraphics/bitmap:format).
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "../blend/blend.h"
+#include "../paint/ramp.h"
 #include "context.h"
 
 // The pixels, counted, because an image may share them with the context.
@@ -114,6 +116,13 @@ static void paint_clipped(void *context, const struct span *span)
     clip_span(painting->clip, span, painting->scratch, blend_span, &painting->blend);
 }
 
+static enum blend_mode mode_of(const struct state *state)
+{
+    return state->blend_mode == kCGBlendModeClear  ? BLEND_CLEAR
+           : state->blend_mode == kCGBlendModeCopy ? BLEND_COPY
+                                                   : BLEND_NORMAL;
+}
+
 // `paint` NULL: clears.
 static struct painting painting_start(CGContextRef context, const struct paint *paint)
 {
@@ -128,8 +137,7 @@ static struct painting painting_start(CGContextRef context, const struct paint *
 
     if (paint == NULL)
         return painting;
-    if (state->blend_mode != kCGBlendModeClear)
-        painting.blend.mode = state->blend_mode == kCGBlendModeCopy ? BLEND_COPY : BLEND_NORMAL;
+    painting.blend.mode = mode_of(state);
     if (bitmap->space != NULL)
         color_convert(paint->space->space, paint->components, bitmap->space->space, color);
     painting.blend.source = blend_source_make(
@@ -196,6 +204,185 @@ static void bitmap_paint_box(CGContextRef context, struct box box, const struct 
         raster_rect(box, limits, context_antialiases(context), paint_clipped, &painting);
 }
 
+enum {
+    SHADED_MOST = 256, // pixels of a row that are made at once
+    // Of an area with at most this many pixels it is first found out which colours it has: a
+    // button has few of them, and to make one may take a program's code.
+    SHADED_SMALL = 4 * RAMP_STEPS,
+};
+
+// The colours of a shader as the surface has them: `size` bytes each.
+struct ramp {
+    bool opaque;
+    bool used[RAMP_STEPS];
+    uint8_t alpha[RAMP_STEPS];
+    uint8_t pixels[RAMP_STEPS * 4];
+};
+
+// One shading on its way to the pixels.
+struct shaded {
+    const struct surface *surface;
+    const struct place *place;
+    const struct clip *clip;
+    enum blend_mode mode;
+    const struct ramp *ramp;
+    uint8_t *scratch;
+    // The pixels that are painted now.
+    int32_t x; // of the first
+    struct blend_row row;
+};
+
+// The steps of a part of a row; -1 for a pixel without a colour.
+static void row_steps(const struct place *place, int32_t y, int32_t x, int32_t count,
+                      int32_t steps[SHADED_MOST])
+{
+    double places[SHADED_MOST];
+
+    place_row(place, y, x, (size_t)count, places);
+    for (int32_t i = 0; i < count; i++)
+        steps[i] = places[i] >= 0 ? (int32_t)ramp_step(places[i]) : -1;
+}
+
+static void ramp_mark(struct ramp *ramp, const struct place *place, struct pixel_box box)
+{
+    int32_t steps[SHADED_MOST];
+
+    for (int32_t y = box.y0; y < box.y1; y++)
+        for (int32_t x = box.x0; x < box.x1; x += SHADED_MOST) {
+            int32_t count = box.x1 - x < SHADED_MOST ? box.x1 - x : SHADED_MOST;
+
+            row_steps(place, y, x, count, steps);
+            for (int32_t i = 0; i < count; i++)
+                if (steps[i] >= 0)
+                    ramp->used[steps[i]] = true;
+        }
+}
+
+// A choice (R319, `space`): the colours are mixed in their own space and then converted.
+static void ramp_fill(struct ramp *ramp, const struct bitmap *bitmap, const struct shader *shader,
+                      double alpha)
+{
+    const struct color_space *from = shader->space->space;
+    const size_t size = blend_pixel_size(bitmap->surface.format);
+
+    ramp->opaque = true;
+    for (size_t i = 0; i < RAMP_STEPS; i++) {
+        CGFloat components[COLOR_MAX_COMPONENTS + 1] = {0};
+        double color[COLOR_MAX_COMPONENTS] = {0};
+        struct blend_source source;
+
+        if (!ramp->used[i])
+            continue;
+        shader->color(shader->info, ramp_place(i), components);
+        if (bitmap->space != NULL)
+            color_convert(from, components, bitmap->space->space, color);
+        source = blend_source_make(&bitmap->surface, color,
+                                   components[color_component_count(from)] * alpha);
+        memcpy(ramp->pixels + i * size, source.pixel, size);
+        ramp->alpha[i] = source.alpha;
+        ramp->opaque = ramp->opaque && source.alpha == 255;
+    }
+}
+
+static void paint_shaded(void *context, const struct span *span)
+{
+    const struct shaded *shaded = context;
+    size_t skip = (size_t)(span->x - shaded->x);
+    struct blend_row row = shaded->row;
+
+    row.pixels += skip * blend_pixel_size(shaded->surface->format);
+    row.alpha += skip;
+    blend_row(shaded->surface, shaded->mode, span, &row);
+}
+
+// The colours of `count` steps, none of them -1.
+static void ramp_take(const struct ramp *ramp, enum pixel_format format, const int32_t *steps,
+                      int32_t count, uint8_t *pixels, uint8_t *alpha)
+{
+    switch (blend_pixel_size(format)) {
+    case 4:
+        for (int32_t i = 0; i < count; i++)
+            memcpy(pixels + 4 * i, ramp->pixels + 4 * steps[i], 4);
+        break;
+    case 2:
+        for (int32_t i = 0; i < count; i++)
+            memcpy(pixels + 2 * i, ramp->pixels + 2 * steps[i], 2);
+        break;
+    default:
+        for (int32_t i = 0; i < count; i++)
+            pixels[i] = ramp->pixels[steps[i]];
+        break;
+    }
+    if (format == PIXEL_GRAY8)
+        for (int32_t i = 0; i < count; i++)
+            alpha[i] = ramp->alpha[steps[i]];
+}
+
+static void shade_part(struct shaded *shaded, int32_t y, int32_t x, int32_t count)
+{
+    int32_t steps[SHADED_MOST];
+    uint8_t pixels[SHADED_MOST * 4], alpha[SHADED_MOST];
+
+    shaded->row = (struct blend_row){pixels, alpha, shaded->ramp->opaque};
+    row_steps(shaded->place, y, x, count, steps);
+    for (int32_t at = 0, end; at < count; at = end) {
+        struct span span;
+
+        for (end = at; end < count && steps[end] >= 0;)
+            end++;
+        if (end == at) {
+            end++;
+            continue;
+        }
+        shaded->x = x + at;
+        span = (struct span){y, x + at, end - at, 255, NULL};
+        ramp_take(shaded->ramp, shaded->surface->format, steps + at, end - at, pixels, alpha);
+        if (clip_is_box(shaded->clip))
+            paint_shaded(shaded, &span);
+        else
+            clip_span(shaded->clip, &span, shaded->scratch, paint_shaded, shaded);
+    }
+}
+
+static void bitmap_paint_shading(CGContextRef context, const struct shader *shader)
+{
+    struct bitmap *bitmap = context->kind;
+    // The state is that of the call, whatever the shader's code does to it.
+    struct clip *clip = clip_retain(context->state->clip);
+    const enum blend_mode mode = mode_of(context->state);
+    const double alpha = context->state->alpha;
+    const struct pixel_box box = clip_box(clip);
+    struct ramp *ramp = NULL;
+
+    if (pixel_box_is_empty(box))
+        goto done;
+    ramp = calloc(1, sizeof(*ramp));
+    if (ramp == NULL) {
+        REPORT_MISUSE("no memory for the colours");
+        goto done;
+    }
+    if ((int64_t)(box.x1 - box.x0) * (box.y1 - box.y0) <= SHADED_SMALL)
+        ramp_mark(ramp, &shader->place, box);
+    else
+        memset(ramp->used, true, sizeof(ramp->used));
+    ramp_fill(ramp, bitmap, shader, alpha);
+    if (bitmap_make_writable(bitmap)) {
+        struct shaded shaded = {.surface = &bitmap->surface,
+                                .place = &shader->place,
+                                .clip = clip,
+                                .mode = mode,
+                                .ramp = ramp,
+                                .scratch = bitmap->scratch};
+
+        for (int32_t y = box.y0; y < box.y1; y++)
+            for (int32_t x = box.x0; x < box.x1; x += SHADED_MOST)
+                shade_part(&shaded, y, x, box.x1 - x < SHADED_MOST ? box.x1 - x : SHADED_MOST);
+    }
+done:
+    free(ramp);
+    clip_release(clip);
+}
+
 static void bitmap_context_destroy(CGContextRef context)
 {
     bitmap_destroy(context->kind);
@@ -228,6 +415,7 @@ static const struct context_ops bitmap_ops = {
     .paint_thin = bitmap_paint_thin,
     .paint_box = bitmap_paint_box,
     .clear_raster = bitmap_clear_raster,
+    .paint_shading = bitmap_paint_shading,
     .destroy = bitmap_context_destroy,
     .describe = bitmap_describe,
 };
