@@ -21,9 +21,9 @@ struct state_files; /* openat, fstat, read, write, fsync, renameat, unlinkat: st
 
 /*
  * directory is an open directory, name one component. When there is no file of that name,
- * the previous copy is read in its place: a crash can leave only that one. The file must be a regular one of
- * root that group and others cannot write, of at most cap bytes: else EPERM or EFBIG.
- * *bytes is from malloc.
+ * the previous copy is read in its place: a crash can leave only that one. The file must be a
+ * regular one of root that group and others cannot write, of at most cap bytes: else EPERM or
+ * EFBIG. *bytes is from malloc.
  */
 int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
                     unsigned char **bytes, size_t *length);

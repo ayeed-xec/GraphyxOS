@@ -10,6 +10,8 @@
 #include <string.h>
 
 #define SYSTEM_FILE "disabled.plist"
+/* What state_file.c puts behind the name of the copy that a write keeps. */
+#define PREVIOUS_MARK ".previous"
 
 static struct saved_set *create_set(struct runtime *rt, bool system, uid_t uid)
 {
@@ -54,16 +56,41 @@ static void enqueue(struct runtime *rt, struct saved_set *set)
     }
 }
 
-static void set_loaded(struct runtime *rt, struct saved_set *set, const unsigned char *bytes,
+/*
+ * What a read gave: the file, or its previous copy when that was asked for. True when the
+ * file is there and no set, so that its previous copy is to be read before anything counts.
+ * The answer to that is the last word, whatever it is.
+ */
+static bool read_taken(struct runtime *rt, struct saved_set *set, const unsigned char *bytes,
                        size_t length, int error)
 {
+    if (overrides_want_previous(set->overrides)) {
+        overrides_previous_loaded(set->overrides, &rt->log, bytes, length, error);
+        return false;
+    }
     overrides_loaded(set->overrides, &rt->log, bytes, length, error);
+    return overrides_want_previous(set->overrides);
+}
+
+static void set_ready(struct runtime *rt, struct saved_set *set)
+{
     set->loaded = true;
     if (set != rt->store.system) {
         manage_saved_set_loaded(rt, set);
     }
     if (overrides_wait(set->overrides)) {
         enqueue(rt, set);
+    }
+}
+
+static void set_loaded(struct runtime *rt, struct saved_set *set, const unsigned char *bytes,
+                       size_t length, int error)
+{
+    if (read_taken(rt, set, bytes, length, error)) {
+        enqueue(rt, set);
+    }
+    else {
+        set_ready(rt, set);
     }
 }
 
@@ -105,6 +132,7 @@ static bool start_next(struct runtime *rt, struct saved_set *set)
     memset(&request, 0, sizeof(request));
     overrides_file_name(set->overrides, name);
     request.name = name;
+    request.previous = overrides_want_previous(set->overrides);
     if (overrides_were_read(set->overrides)) {
         if (overrides_next_write(set->overrides, &bytes, &request.length, &request.set_aside) !=
             1) {
@@ -124,8 +152,8 @@ static bool start_next(struct runtime *rt, struct saved_set *set)
                   rt->platform->clock_monotonic_ms(rt->platform->ctx) + STORE_TIMEOUT_MS);
         return true;
     }
-    log_message_for(&rt->log, set->uid, LOG_ERROR, "%s: cannot be %s: %d", name,
-                    request.write ? "written" : "read", error);
+    log_message_for(&rt->log, set->uid, LOG_ERROR, "%s%s: cannot be %s: %d", name,
+                    request.previous ? ".previous" : "", request.write ? "written" : "read", error);
     if (request.write) {
         overrides_written(set->overrides, error);
     }
@@ -204,11 +232,23 @@ void store_load_system(struct runtime *rt)
     unsigned char *bytes = NULL;
     size_t length = 0;
     int error = p->state_read(p->ctx, SYSTEM_FILE, OVERRIDES_BYTES_MAX, &bytes, &length);
+    bool previous = read_taken(rt, rt->store.system, bytes, length, error);
 
-    set_loaded(rt, rt->store.system, bytes, length, error);
     if (error == 0) {
         rt->mem.free(rt->mem.ctx, bytes);
     }
+    if (previous) {
+        /* Here and not through the queue: no job starts before the labels of the copy count. */
+        bytes = NULL;
+        length = 0;
+        error =
+            p->state_read(p->ctx, SYSTEM_FILE PREVIOUS_MARK, OVERRIDES_BYTES_MAX, &bytes, &length);
+        (void)read_taken(rt, rt->store.system, bytes, length, error);
+        if (error == 0) {
+            rt->mem.free(rt->mem.ctx, bytes);
+        }
+    }
+    set_ready(rt, rt->store.system);
 }
 
 struct saved_set *store_acquire(struct runtime *rt, uid_t uid)

@@ -934,7 +934,10 @@ checked like the file itself. A good one is the set, the log says that the last 
 missing, and the next write puts a good file under `<name>` again and keeps the bad one as
 `<name>.damaged`. When both are bad, or there is no previous copy, the set is empty, as above.
 When only `<name>` is missing, `launchd_state read` gives the previous copy in the same run: a
-start without any file costs no second program. Who wants a set to be empty removes both files.
+start without any file costs no second program, and nothing in the log says that the copy was
+used. Who wants a set to be empty removes both files. The system's own file is read by launchd
+itself at its start, and so is its previous copy. Keeping the copy costs each write one more
+sync of the directory.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
