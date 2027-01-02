@@ -230,7 +230,9 @@ A font file is hostile input. It reaches us from documents, web pages and mail.
    outline, charstring interpreter, variation instancing, `COLR` walk), with
    ASan and UBSan, 24 hours each without a finding before the merge, 60 seconds
    on each push and every night, as ADR-539 sets for parsers. The corpus starts
-   from the test font's variants and the structure-aware mutator of the builder.
+   from the test font's variants and the structure-aware mutator of the builder. The
+   hours run and are counted by `fuzz.yml` (ADR-881), nine targets named `font_*`
+   of two entries each.
 9. The vendored shaper has its own checks for `GSUB`, `GPOS`, `GDEF`, `morx`,
    `kerx`; it is fuzzed here as well, through our entry, under the same rule.
 
