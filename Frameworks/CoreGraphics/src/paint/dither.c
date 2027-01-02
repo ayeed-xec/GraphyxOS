@@ -3,6 +3,8 @@
 
 #include "dither.h"
 
+#include "../blend/kernels.h"
+
 // Made by the void-and-cluster method (R. Ulichney, "The void-and-cluster method for dither array
 // generation", 1993) on a torus with a Gaussian of 1.5 pixels: each number once, and the pixels
 // below any threshold are spread evenly.
@@ -29,8 +31,9 @@ const uint8_t dither_none[DITHER_SIDE] = {128, 128, 128, 128, 128, 128, 128, 128
                                           128, 128, 128, 128, 128, 128, 128, 128};
 
 // A flat loop over blocks of one turn of the pattern, which a compiler makes vectors of.
-void dither_pixels(const uint16_t *restrict values, const uint8_t *thresholds, int32_t x,
-                   size_t count, uint8_t *restrict pixels)
+static inline __attribute__((always_inline)) void dither(const uint16_t *restrict values,
+                                                         const uint8_t *thresholds, int32_t x,
+                                                         size_t count, uint8_t *restrict pixels)
 {
     enum { PART = DITHER_SIDE * 4 };
     uint16_t each[PART];
@@ -43,4 +46,31 @@ void dither_pixels(const uint16_t *restrict values, const uint8_t *thresholds, i
             pixels[at + i] = (uint8_t)((values[at + i] + each[i]) >> 8);
     for (size_t i = 0; at + i < 4 * count; i++)
         pixels[at + i] = (uint8_t)((values[at + i] + each[i]) >> 8);
+}
+
+void dither_pixels_plain(const uint16_t *restrict values, const uint8_t *thresholds, int32_t x,
+                         size_t count, uint8_t *restrict pixels)
+{
+    dither(values, thresholds, x, count, pixels);
+}
+
+#if defined(__x86_64__)
+__attribute__((target("avx2"))) static void dither_avx2(const uint16_t *restrict values,
+                                                        const uint8_t *thresholds, int32_t x,
+                                                        size_t count, uint8_t *restrict pixels)
+{
+    dither(values, thresholds, x, count, pixels);
+}
+#endif
+
+void dither_pixels(const uint16_t *restrict values, const uint8_t *thresholds, int32_t x,
+                   size_t count, uint8_t *restrict pixels)
+{
+#if defined(__x86_64__)
+    if (blend_kernels_best() == &blend_kernels_avx2) {
+        dither_avx2(values, thresholds, x, count, pixels);
+        return;
+    }
+#endif
+    dither_pixels_plain(values, thresholds, x, count, pixels);
 }

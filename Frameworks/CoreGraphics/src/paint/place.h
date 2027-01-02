@@ -29,6 +29,7 @@ struct place {
     // in a unit that makes the largest of them about 1.
     double ax, ay, a0, bx, by, b0;
     double dx, dy, r0, dr; // from the first circle to the second
+    double per_dr;         // 1 / dr
     double square;         // dx^2 + dy^2 - dr^2
     double turn;           // where the first colour is, in turns
 };
@@ -53,5 +54,12 @@ bool place_around(struct place *place, const struct affine *matrix, struct point
 void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places);
 // The same bytes without what only some processors have.
 void place_row_plain(const struct place *place, int32_t y, int32_t x, size_t count, double *places);
+
+// The colours of those pixels in a ramp of `size`: ramp_step of the place, the first one before the
+// start and the last one after the end, or -1 for none.
+void place_steps(const struct place *place, int32_t y, int32_t x, size_t count, size_t size,
+                 int32_t *steps);
+void place_steps_plain(const struct place *place, int32_t y, int32_t x, size_t count, size_t size,
+                       int32_t *steps);
 
 #endif

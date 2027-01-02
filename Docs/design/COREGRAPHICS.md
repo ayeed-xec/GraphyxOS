@@ -456,12 +456,13 @@ against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics
 scenes, and the boot program a small picture with its checksum.
 
 **State.** All of it is written and follows the lines of R319. Places for 1024 by 1024 pixels take
-0.4 ms along a line, 1.4 ms in rings, 4.3 ms between two circles apart and 3.5 ms around a point (Xeon
+0.4 ms along a line, 0.9 ms in rings, 4.3 ms between two circles apart and 3.5 ms around a point (Xeon
 at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused operations, so the compiler's
-vectors give the scalar bytes; x86_64 has a second copy for AVX2. The angle is a polynomial of our own,
+vectors give the scalar bytes; x86_64 has a second copy of them for AVX2, and of the loops that take
+the colours and dither. The angle is a polynomial of our own,
 because the C library's `atan2` has other last digits on other systems. The Mac's times for the last
-two are not measured. The drawn scenes take 2.6 ms (linear, inside the target) and 3.5 ms (radial, a
-sixth over it) on that machine.
+two are not measured. The drawn scenes take 2.1 ms (linear) and 2.6 ms (radial) on that machine, both
+inside the targets.
 
 ## Phase 3: patterns
 

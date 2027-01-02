@@ -60,6 +60,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     for (size_t i = 0; i < COUNT; i++)
         if (isnan(plain[i]) != isnan(whole[i]) || (!isnan(plain[i]) && plain[i] != whole[i]))
             abort();
+    int32_t steps[COUNT], plain_steps[COUNT];
+    place_steps(&place, y, x, COUNT, colors, steps);
+    place_steps_plain(&place, y, x, COUNT, colors, plain_steps);
+    for (size_t i = 0; i < COUNT; i++)
+        if (steps[i] != plain_steps[i] || (steps[i] < 0) != isnan(whole[i]) ||
+            steps[i] >= (int32_t)colors)
+            abort();
     for (size_t i = 0; i < count; i++)
         if (isnan(part[i]) != isnan(whole[from + i]) ||
             (!isnan(part[i]) && part[i] != whole[from + i]))

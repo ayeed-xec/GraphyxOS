@@ -261,26 +261,6 @@ static void paint_shaded(void *context, const struct span *span)
     blend_row(shaded->surface, shaded->mode, span, &row);
 }
 
-// Which of the colours the pixels of a part of a row have; -1 for none.
-static void row_steps(const struct shaded *shaded, int32_t y, int32_t x, int32_t count,
-                      int32_t steps[SHADED_MOST])
-{
-    const size_t size = shaded->shades->size;
-    double places[SHADED_MOST];
-
-    place_row(shaded->place, y, x, (size_t)count, places);
-    // Without branches, so that a compiler can take several at once.
-    for (int32_t i = 0; i < count; i++) {
-        double t = places[i];
-        double inside = t <= 1 ? t : 0;
-        int32_t step = ramp_step(inside >= 0 ? inside : 0, size);
-
-        step = t == PLACE_BEFORE ? 0 : step;
-        step = t == PLACE_AFTER ? (int32_t)size - 1 : step;
-        steps[i] = t == t ? step : -1;
-    }
-}
-
 // The pixels of `count` steps, none of them -1, the first in column x. `thresholds` has one for
 // each of DITHER_SIDE columns.
 static void shades_take(const struct shades *shades, enum pixel_format format, const int32_t *steps,
@@ -316,7 +296,7 @@ static void shade_part(struct shaded *shaded, int32_t y, int32_t x, int32_t coun
     shaded->row = (struct blend_row){pixels, alpha, shaded->shades->opaque};
     // Around a point macOS does not dither (coregraphics/gradient:conic).
     thresholds = shaded->place->kind == PLACE_AROUND ? dither_none : dither_matrix[y % DITHER_SIDE];
-    row_steps(shaded, y, x, count, steps);
+    place_steps(shaded->place, y, x, (size_t)count, shaded->shades->size, steps);
     for (int32_t at = 0, end; at < count; at = end) {
         struct span span;
 

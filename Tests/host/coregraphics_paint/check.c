@@ -345,6 +345,42 @@ static void check_parts(void)
     }
 }
 
+// The steps of a row are those of its places one by one, also where a row takes several parts.
+static void check_steps(void)
+{
+    enum { MANY = 200, COLORS = 96 };
+    static const struct scene scenes[] = {
+        {PLACE_LINEAR, {1, 0, 0, 1, 0, 0}, {30, 5}, {150, 21}, 0, 0, 0, true, false},
+        {PLACE_CIRCLES, {1, 0, 0, 1, 0, 0}, {90, 20}, {90, 20}, 20, 70, 0, false, true},
+        {PLACE_CIRCLES, {1, 0, 0, 1, 0, 0}, {90, 20}, {90, 20}, 30, 30, 0, true, true},
+        {PLACE_CIRCLES, {1, 0, 0, 1, 0, 0}, {60, 20}, {130, 22}, 3, 9, 0, false, false},
+        {PLACE_AROUND, {1, 0, 0, 1, 0, 0}, {100, 20}, {0, 0}, 0, 0, 1, false, false},
+    };
+
+    for (size_t i = 0; i < sizeof scenes / sizeof scenes[0]; i++)
+        for (int y = 0; y < 40; y += 3)
+            for (size_t count = MANY; count > 0; count /= 3) {
+                int32_t steps[MANY], plain[MANY];
+                double places[MANY];
+                struct place p;
+                bool right = true;
+
+                CHECK(make(&p, &scenes[i]));
+                place_row(&p, y, 7, count, places);
+                place_steps(&p, y, 7, count, COLORS, steps);
+                place_steps_plain(&p, y, 7, count, COLORS, plain);
+                for (size_t x = 0; x < count; x++) {
+                    double t = places[x];
+                    int32_t want = isnan(t)            ? -1
+                                   : t == PLACE_BEFORE ? 0
+                                   : t == PLACE_AFTER  ? COLORS - 1
+                                                       : ramp_step(t, COLORS);
+                    right = right && steps[x] == want && plain[x] == want;
+                }
+                CHECK(right);
+            }
+}
+
 static void check_wrong(void)
 {
     static const struct affine flat = {1, 2, 2, 4, 0, 0}, none = {0, 0, 0, 0, 0, 0};
@@ -464,7 +500,7 @@ static void check_dither(void)
     CHECK(sum == 100 * 256 + 64);
     // Many pixels at once are the same as one byte after another.
     uint16_t values[4 * 200];
-    uint8_t pixels[4 * 200];
+    uint8_t pixels[4 * 200], plain[4 * 200];
 
     for (size_t i = 0; i < 4 * 200; i++)
         values[i] = (uint16_t)next_random(0, (double)DITHER_ONE + 0.9);
@@ -472,6 +508,8 @@ static void check_dither(void)
         size_t count = 200 - 7 * x;
 
         dither_pixels(values, dither_matrix[3], (int32_t)x, count, pixels);
+        dither_pixels_plain(values, dither_matrix[3], (int32_t)x, count, plain);
+        CHECK(memcmp(pixels, plain, 4 * count) == 0);
         for (size_t i = 0; i < 4 * count; i++)
             CHECK(pixels[i] == dither_byte(values[i], dither_matrix[3][(x + i / 4) % DITHER_SIDE]));
     }
@@ -489,6 +527,7 @@ int main(void)
     check_count();
     check_reference();
     check_parts();
+    check_steps();
     check_wrong();
     printf("coregraphics_paint: %lu checks, 0 failed\n", checks);
     return 0;

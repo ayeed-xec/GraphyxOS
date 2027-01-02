@@ -7,6 +7,7 @@
 #include <math.h>
 
 #include "../blend/kernels.h"
+#include "ramp.h"
 
 #define ALWAYS __attribute__((always_inline))
 
@@ -135,6 +136,7 @@ bool place_circles(struct place *place, const struct affine *matrix, struct poin
     p.dx = dx * unit;
     p.dy = dy * unit;
     p.dr = dr * unit;
+    p.per_dr = 1 / p.dr;
     p.r0 = r0 * unit;
     p.square = p.dx * p.dx + p.dy * p.dy - p.dr * p.dr;
     *place = p;
@@ -171,7 +173,7 @@ static inline ALWAYS void linear(const struct place *p, double row, double x, si
 
 // Circles around one point: one circle with a radius of 0 or more goes through each pixel. Where
 // the two circles are one, what is inside lies before the start and what is outside after the end
-// (coregraphics/gradient:circles, same-circle): a division by 0 gives that.
+// (coregraphics/gradient:circles, same-circle): the infinite `per_dr` gives that.
 static inline ALWAYS void rings(const struct place *p, double row_a, double row_b, double x,
                                 size_t count, double *places)
 {
@@ -181,7 +183,7 @@ static inline ALWAYS void rings(const struct place *p, double row_a, double row_
     for (size_t i = 0; i < count; i++) {
         double column = x + (double)(int32_t)i;
         double u = p->ax * column + row_a, v = p->bx * column + row_b;
-        double t = (sqrt(u * u + v * v) - p->r0) / p->dr;
+        double t = (sqrt(u * u + v * v) - p->r0) * p->per_dr;
         places[i] = t < 0 ? low : t > 1 ? high : t;
     }
 }
@@ -287,6 +289,35 @@ static inline ALWAYS void row(const struct place *place, int32_t y, int32_t x, s
         circles(place, row_a, row_b, x, count, places);
 }
 
+static inline ALWAYS void row_steps(const struct place *place, int32_t y, int32_t x, size_t count,
+                                    size_t size, int32_t *steps)
+{
+    enum { PART = 64 };
+    double places[PART];
+    const int32_t last = (int32_t)size - 1;
+
+    for (size_t at = 0; at < count; at += PART) {
+        const size_t part = count - at < PART ? count - at : PART;
+
+        row(place, y, x + (int32_t)at, part, places);
+        for (size_t i = 0; i < part; i++) {
+            double t = places[i];
+            double inside = t <= 1 ? t : 0;
+            int32_t step = ramp_step(inside >= 0 ? inside : 0, size);
+
+            step = t == PLACE_BEFORE ? 0 : step;
+            step = t == PLACE_AFTER ? last : step;
+            steps[at + i] = t == t ? step : -1;
+        }
+    }
+}
+
+void place_steps_plain(const struct place *place, int32_t y, int32_t x, size_t count, size_t size,
+                       int32_t *steps)
+{
+    row_steps(place, y, x, count, size, steps);
+}
+
 void place_row_plain(const struct place *place, int32_t y, int32_t x, size_t count, double *places)
 {
     row(place, y, x, count, places);
@@ -299,7 +330,26 @@ __attribute__((target("avx2"))) static void row_avx2(const struct place *place, 
 {
     row(place, y, x, count, places);
 }
+
+__attribute__((target("avx2"))) static void steps_avx2(const struct place *place, int32_t y,
+                                                       int32_t x, size_t count, size_t size,
+                                                       int32_t *steps)
+{
+    row_steps(place, y, x, count, size, steps);
+}
 #endif
+
+void place_steps(const struct place *place, int32_t y, int32_t x, size_t count, size_t size,
+                 int32_t *steps)
+{
+#if defined(__x86_64__)
+    if (blend_kernels_best() == &blend_kernels_avx2) {
+        steps_avx2(place, y, x, count, size, steps);
+        return;
+    }
+#endif
+    place_steps_plain(place, y, x, count, size, steps);
+}
 
 void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places)
 {

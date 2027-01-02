@@ -32,5 +32,8 @@ static inline uint8_t dither_byte(uint16_t value, uint8_t threshold)
 // DITHER_SIDE thresholds.
 void dither_pixels(const uint16_t *values, const uint8_t *thresholds, int32_t x, size_t count,
                    uint8_t *pixels);
+// The same bytes without what only some processors have.
+void dither_pixels_plain(const uint16_t *values, const uint8_t *thresholds, int32_t x, size_t count,
+                         uint8_t *pixels);
 
 #endif
