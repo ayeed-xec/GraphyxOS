@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Apple's data of a record is declared with the usual size, and allocated with the size
+# that it has: an index past the declared one is right there. ASan sees the real size.
+[bounds]
+fun:SetRData

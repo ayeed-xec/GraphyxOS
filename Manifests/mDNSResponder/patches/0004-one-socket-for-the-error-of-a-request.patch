@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the platform layer reads what comes with a request, so that a request has one socket
+# for its error or none, closed when the error is sent, and sending it never waits.
+# (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -842,9 +842,15 @@
+     return 0;
+ }
+ 
++#if defined(_WIN32)
++#define SEND_ALL_FLAGS 0
++#else
++#define SEND_ALL_FLAGS MSG_DONTWAIT     // The other end may share the socket, and with it O_NONBLOCK
++#endif
++
+ mDNSlocal void send_all(dnssd_sock_t s, const char *ptr, const size_t len)
+ {
+-    const ssize_t n = send(s, ptr, len, 0);
++    const ssize_t n = send(s, ptr, len, SEND_ALL_FLAGS);
+     // On a freshly-created Unix Domain Socket, the kernel should *never* fail to buffer a small write for us
+     // (four bytes for a typical error code return, 12 bytes for DNSServiceGetProperty(DaemonVersion)).
+     // If it does fail, we don't attempt to handle this failure, but we do log it so we know something is wrong.
+@@ -4591,18 +4597,8 @@
+         size_t nleft = req->hdr.datalen - req->data_bytes;
+         ssize_t nread;
+ #if !defined(_WIN32)
+-        struct iovec vec = { req->msgbuf + req->data_bytes, nleft };    // Tell recvmsg where we want the bytes put
+-        struct msghdr msg;
+-        struct cmsghdr *cmsg = NULL;
+-        char cbuf[CMSG_SPACE(4 * sizeof(dnssd_sock_t))];
+-        msg.msg_name       = 0;
+-        msg.msg_namelen    = 0;
+-        msg.msg_iov        = &vec;
+-        msg.msg_iovlen     = 1;
+-        msg.msg_control    = cbuf;
+-        msg.msg_controllen = sizeof(cbuf);
+-        msg.msg_flags      = 0;
+-        nread = recvmsg(req->sd, &msg, 0);
++        dnssd_sock_t carried = dnssd_InvalidSocket;
++        nread = udsSupportReadRequest(req->sd, req->msgbuf + req->data_bytes, nleft, &carried);
+ #else
+         nread = udsSupportReadFD(req->sd, (char *)req->msgbuf + req->data_bytes, nleft, 0, req->platform_data);
+ #endif
+@@ -4617,24 +4613,14 @@
+             return;
+         }
+ #if !defined(_WIN32)
+-        // There is no error sd if IPC_FLAGS_NOERRSD is set.
+-        if (!(req->hdr.ipc_flags & IPC_FLAGS_NOERRSD))
++        // There is no error sd if IPC_FLAGS_NOERRSD is set, and there is only one for a request.
++        if (dnssd_SocketValid(carried) && ((req->hdr.ipc_flags & IPC_FLAGS_NOERRSD) || req->errsd != req->sd))
+         {
+-            cmsg = CMSG_FIRSTHDR(&msg);
++            dnssd_close(carried);
+         }
+-#if defined(DEBUG_64BIT_SCM_RIGHTS) && DEBUG_64BIT_SCM_RIGHTS
+-        LogRedact(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEFAULT,
+-                  "[R%u] Expecting %d %d %d %d", req->request_id, sizeof(cbuf), sizeof(cbuf), SOL_SOCKET, SCM_RIGHTS);
+-        LogRedact(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEFAULT,
+-                  "[R%u] Got       %d %d %d %d", req->request_id, msg.msg_controllen, cmsg ? cmsg->cmsg_len : -1, cmsg ? cmsg->cmsg_level : -1, cmsg ? cmsg->cmsg_type : -1);
+-#endif // DEBUG_64BIT_SCM_RIGHTS
+-        if (cmsg && cmsg->cmsg_level == SOL_SOCKET && cmsg->cmsg_type == SCM_RIGHTS)
+-        {
+-            req->errsd = *(dnssd_sock_t *)CMSG_DATA(cmsg);
+-#if defined(DEBUG_64BIT_SCM_RIGHTS) && DEBUG_64BIT_SCM_RIGHTS
+-            LogRedact(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEFAULT,
+-                      "[R%u] read req->errsd %d", req->request_id, req->errsd);
+-#endif // DEBUG_64BIT_SCM_RIGHTS
++        else if (dnssd_SocketValid(carried))
++        {
++            req->errsd = carried;
+             if (req->data_bytes < req->hdr.datalen)
+             {
+                 LogRedact(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEBUG,
+@@ -4684,6 +4670,7 @@
+             }
+ #endif
+ 
++            if (req->errsd != req->sd) dnssd_close(req->errsd);
+             req->errsd = socket(AF_DNSSD, SOCK_STREAM, 0);
+             if (!dnssd_SocketValid(req->errsd))
+             {
+--- a/mDNSShared/uds_daemon.h
++++ b/mDNSShared/uds_daemon.h
+@@ -249,6 +249,8 @@
+ extern mDNSBool udsSupportAcceptClient(dnssd_sock_t fd, mDNSu32 *uid);
+ extern mStatus udsSupportAddFDToEventLoop(dnssd_sock_t fd, udsEventCallback callback, void *context, void **platform_data);
+ extern ssize_t udsSupportReadFD(dnssd_sock_t fd, char* buf, mDNSu32 len, int flags, void *platform_data);
++// Reads a part of a request. *carried is the first descriptor that came with it, or dnssd_InvalidSocket; any other is closed.
++extern ssize_t udsSupportReadRequest(dnssd_sock_t fd, void *buf, size_t len, dnssd_sock_t *carried);
+ extern mStatus udsSupportRemoveFDFromEventLoop(dnssd_sock_t fd, void *platform_data); // Note: This also CLOSES the file descriptor as well
+ 
+ extern void RecordUpdatedNiceLabel(mDNSs32 delay);

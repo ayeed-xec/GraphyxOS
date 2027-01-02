@@ -13283,11 +13283,14 @@ domains, negative answers, TCP, port mapping where a router offers it. `MDNSRESP
 stays 0: it turns on code whose other half is closed. What is off is in the spec's table. A program that
 asks for it gets the error that the client library documents.
 
-### ADR-1175 — Apple's tree takes two patches
+### ADR-1175 — Apple's tree takes small patches, each with a test
 
 **Accepted (2027-01-02).** One removes two names that the published header does not declare, without
-which `uds_daemon.c` does not compile. One asks our platform layer who a new client is and whether it may
-stay. Both are in `Manifests/mDNSResponder/patches` with their reasons. A change of behaviour that can be
+which `uds_daemon.c` does not compile. Two belong to the line between the client server and our platform
+layer, which says who a new client is and whether it may stay, and reads what comes with a request. The
+others make the published code do what its next lines already do: free what a request holds when it ends,
+and read only what a message or a cache entry has. They are in `Manifests/mDNSResponder/patches` with
+their reasons, and `Tests/host/mdns_core` fails without any of them. A change of behaviour that can be
 made in the platform layer is made there.
 
 ### ADR-1176 — The daemon runs as _mdnsresponder and has no helper
@@ -13314,10 +13317,11 @@ so the first request after a crash starts the daemon again.
 
 ### ADR-1179 — One user holds at most 1,024 connections
 
-**Accepted (2027-01-02).** The daemon asks for 10,240 descriptors, as the published source does. It keeps
-256 for its own sockets. A user with id above 500 gets 1,024, and all of them together leave 1,024 for
-the system's accounts. A connection over the limit is closed when it is accepted, which the client
-library reports as an error.
+**Accepted (2027-01-02).** The daemon asks for 10,240 descriptors, as the published source does. 4,096
+connections take at most two each, one of them for the error of a request. 1,536 are for questions to DNS
+servers, and the rest for what the daemon itself needs. A user with id above 500 gets 1,024 connections,
+and all of them together leave 1,024 for the system's accounts. A connection over the limit is closed
+when it is accepted, which the client library reports as an error.
 
 *Alternatives.* No limit: one program's leak would end name lookup for everyone. A limit for each
 process: a program can start others.
@@ -13370,11 +13374,15 @@ call `DNSServiceGetAddrInfo`.
 *Alternatives.* Leaving it to `libsystem_info`, which reads the file after the daemon has no answer: an
 entry could not replace what a DNS server says.
 
-### ADR-1186 — The machine has a name in local when it has a name
+### ADR-1186 — The machine always has a name in local
 
 **Accepted (2027-01-02).** From the dynamic store in step 5; until then from `gethostname`. With neither,
-no name is announced. A conflict is resolved by the core for as long as the daemon runs; the new name is
-not written to the preferences, which takes the helper of ADR-1176.
+it is the letters of `hw.model` and the first hardware address, `Mac-0A1B2C3D4E5F`, as Apple's published
+code has it: a service cannot be registered without a target. A conflict is resolved by the core for as
+long as the daemon runs; the new name is not written to the preferences, which takes the helper of
+ADR-1176.
+
+*Alternatives.* No name until somebody gives one: then no program of a new machine can offer a service.
 
 ### ADR-1187 — Interfaces are compared, not rebuilt
 
@@ -13434,6 +13442,16 @@ and in the booted system. CI fails on a regression. R529 gives the numbers of a 
 client of its own.
 
 ### ADR-1197 — Questions for a Mac are R520 to R529
+
+### ADR-1198 — One multicast socket for each address family
+
+**Accepted (2027-01-02).** It is a member of the group on every interface, and a packet says on which
+interface it goes out. What comes in carries its interface, so nothing is lost by sharing. On xnu a
+socket that is fixed to an interface still receives what other interfaces bring, so a socket for each
+interface would not separate them.
+
+*Alternatives.* A socket for each interface and family: as many descriptors as interfaces, and which of
+them gets a packet for this machine alone is up to the kernel.
 
 ### ADR-1140 — Network settings are built in five steps from one design
 

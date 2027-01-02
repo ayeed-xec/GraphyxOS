@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a service gets a target again after it had none. What its SRV record still held
+# of the time before is released first. (ADR-1175)
+
+--- a/mDNSCore/uDNS.c
++++ b/mDNSCore/uDNS.c
+@@ -2237,6 +2237,9 @@
+     // First Register the service record, we do this differently from other records because
+     // when it entered NoTarget state, it did not go through complete initialization
+     rr->SRVChanged = mDNSfalse;
++    // What is left of an earlier registration ends here, because mDNS_Register_internal starts without any of it
++    if (rr->nta) { CancelGetZoneData(m, rr->nta); rr->nta = mDNSNULL; }
++    if (rr->tcp) { DisposeTCPConn(rr->tcp);       rr->tcp = mDNSNULL; }
+     UnlinkResourceRecord(m, rr);
+     mDNS_Register_internal(m, rr);
+     // Register the other records

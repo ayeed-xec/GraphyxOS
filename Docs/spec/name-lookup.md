@@ -98,7 +98,7 @@ entry point at all. Nothing answers in its place.
 | DNS over TLS and HTTPS, resolver choice by program, DNSSEC validation | on macOS the work of closed libraries (`mdns`, Network.framework) |
 | the Mach services of the job (`com.apple.dnssd.service` and the others) | their servers are not in S1. The job does not name them, so a look-up of one fails at once |
 | `mDNSResponderHelper` | does what needs root: names in preferences, keychain, sleep proxy. None of it is used here (ADR-1176) |
-| AWDL and peer-to-peer interfaces, sleep proxy, wake packets, offloaded keepalives | no such hardware or driver; the core asks the platform, which answers that it has none |
+| AWDL and peer-to-peer interfaces, sleep proxy, wake packets, offloaded keepalives | no such hardware or driver; the core asks the platform, which answers that it has none. A request that names such an interface gets `kDNSServiceErr_BadParam` |
 | address synthesis for IPv6-only networks (NAT64) | published in S2 only, over closed headers; an IPv6-only network with NAT64 is an open point |
 | wide-area registration from System Settings | its settings come from a preference pane that does not exist |
 | `ServiceRegistration/*`, `dnsextd`, `nss_mdns`, Java, Windows | other products |
@@ -135,7 +135,7 @@ design.
    is accepted, never from a message (ADR-1178).
 10. A client sees and ends only its own requests: a request lives with its connection, and
     ends with it (S1).
-11. Each user can hold 1,024 connections, of the 10,240 descriptors the daemon asks for. The
+11. Each user can hold 1,024 of the 4,096 connections that the daemon takes. The
     system's own accounts share a reserve that no other user can take (ADR-1179).
 12. A client that does not read its answers is cut off after the limit in the published
     source (S1, `udsserver_idle`). The daemon never waits for a client.
@@ -157,7 +157,8 @@ design.
 
 18. The machine answers for `<local host name>.local` with its addresses. The name comes
     from the dynamic store in step 5. Until then it is the first label of
-    `gethostname`, and the machine answers for no name when that is empty or `localhost`
+    `gethostname`. When that is empty or `localhost`, it is what the machine is and its
+    first hardware address, as `Mac-0A1B2C3D4E5F`, because a service needs a target (S2)
     (ADR-1186).
 
 ## The platform layer
@@ -168,8 +169,7 @@ In `Manifests/mDNSResponder/src`, in C, BSD-2-Clause. One job for each file:
 |---|---|
 | `main.c` | takes the socket from launchd, starts core and client server, runs the loop, ends |
 | `loop.c` | one kqueue: descriptors, signals, the next deadline |
-| `platform.c` | the core's small calls: memory, strings, clock, random numbers, lock, what the machine does not have |
-| `log.c` | the core's messages to `os_log` |
+| `platform.c` | the core's small calls: memory, strings, clock, random numbers, lock, log, what the machine does not have |
 | `udp.c`, `tcp.c` | sockets for questions and answers |
 | `interfaces.c` | the list of interfaces, and what changed in it |
 | `settings.c` | DNS servers and search domains from a `dns_config_t` |
@@ -184,10 +184,13 @@ converts. The parser of routing messages is outside it, in `interfaces.c`.
 
 ### Sockets
 
-- One socket for multicast for each interface and address family, bound to port 5353 with
-  the interface fixed, and hop limit 255 (RFC 6762, section 11).
+- One socket for each address family on port 5353, a member of the multicast group on every
+  interface that has one, with hop limit 255 (RFC 6762, section 11). The interface is chosen
+  for each packet (ADR-1198).
 - One socket for each unicast question, on a port the kernel picks at random, closed with
-  the question. Port, message id and server address must all match (RFC 5452).
+  the question. It is connected to the server, so the kernel drops what comes from any other
+  address, and the core compares port and message id (RFC 5452). Another server gets another
+  port.
 - TCP never blocks: connect, read and write are driven by the loop.
 - A packet carries the address and interface it was sent to; without them it is
   dropped.
@@ -197,7 +200,13 @@ converts. The parser of routing messages is outside it, in `interfaces.c`.
 A change is found through the routing socket. The new list is compared with the old one, and
 only what differs is removed from or given to the core, so a service on `en0` is not
 announced again because `en1` changed. Changes that arrive together are handled once, 100
-ms after the last and at most one second after the first.
+ms after the last and at most one second after the first. An IPv6 address that the kernel
+still checks for a duplicate is looked at again each second.
+
+An interface is known to the core by its index. The loopback interface is given to the core
+only when no other interface can multicast in the same address family; otherwise a request
+for it means "only on this machine". Interfaces between two points take part in unicast
+only.
 
 ### DNS settings
 
@@ -215,7 +224,7 @@ core's servers and search domains:
 | `if_index`, `service_identifier` | the scope of the question they serve |
 | `flags`: A and AAAA records wanted | a question for a type no server wants is answered as negative at once |
 | `options` `mdns`, with `port` 5353 or no name server | the domain is asked by multicast |
-| `search` of the default resolver | the search list, in order, without duplicates |
+| `search` | of a resolver for any question: the search list, in order, without duplicates; of one for an interface: the same for questions on that interface; of one for a service: not used |
 | `generation` | the same number means nothing changed: servers, questions and cache stay |
 
 The settings are acknowledged after they are in force (`_dns_configuration_ack`), which is
@@ -232,6 +241,22 @@ In `Manifests/mDNSResponder/patches`, each with its reason:
 |---|---|
 | `0001` | removes the two names of claim 5 of "What Apple publishes", whose value is false without that interface type |
 | `0002` | asks the platform at each accepted connection who the client is and whether it may stay (claims 9 and 11) |
+| `0003` | a connection that ends gives back the buffer of a request that was not read to its end |
+| `0004` | the platform reads what comes with a request; a request has one socket for its error or none, and sending the error never waits |
+| `0005` | an error of a router may be shorter than a good answer (RFC 6886, 3.5): only what is there is read |
+| `0006` | a request for the addresses of a name that is not one is answered with "bad parameter", as the other requests are |
+| `0007` | the cached answer "there is no NSEC record" has no data, and is no answer to a question for another type |
+| `0008` | a record whose time is out of range is freed when it is refused, as with the other refusals |
+| `0009` | a record of type TSR has four bytes, and another size is refused, as with an A record |
+| `0010` | a record that lives longer than 4,500 seconds, the most that is taken from a packet, is announced as often as others |
+| `0011` | an update that waits until its record is at a DNS server is freed with the record |
+| `0012` | a record that waits for its goodbye stands for itself once its connection is gone |
+| `0013` | a record that lost its name is freed with the data of its last update |
+| `0014` | the extra records of a service without a port are taken back with it, as those of other services are |
+| `0015` | a record that only a DNS server has is not compared with what others say on the link |
+| `0016` | a service without a target has an empty name for it in the log |
+| `0017` | the SRV record of a service that has a target again does not keep what it held before |
+| `0018` | the records that a younger TSR record replaces are found by a copy of its name |
 
 ## State and formats
 
@@ -252,8 +277,10 @@ socket are read from root and the kernel, and parsed with the same care.
 
 | What | Limit |
 |---|---|
-| Connections of one user | 1,024 |
-| Connections in all | 10,240 descriptors, less 256 that the daemon keeps for its own sockets |
+| Descriptors of the daemon | 10,240 |
+| Connections in all | 4,096. Each can have a second descriptor, the socket for its error |
+| Connections of one user | 1,024; all users with an id above 500 together 3,072 |
+| Sockets for questions to DNS servers, UDP and TCP | 1,536; a question over the limit is tried again later |
 | One message of a client | 70,000 bytes (S1) |
 | Records in the cache | 65,536; then the core reuses the oldest it can (S1) |
 | DNS servers | 128 (S1) |
@@ -263,17 +290,18 @@ socket are read from root and the kernel, and parsed with the same care.
 
 | Part | Test | Where it runs |
 |---|---|---|
-| Core | `Tests/host/mdns_core`: messages built by hand from the RFCs; fake clock and network. Compression loops, lengths out of range, wrong id, port and server, truncation, negative answers and their lifetime, aliases, conflict of a registered name | host |
-| Client server | the same suite, over a socket pair: each request, each field cut short, split at each byte, too long, several on one connection, a client that does not read, a client that dies | host |
-| Platform layer | `Tests/host/mdns_platform`: the loop, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
-| Settings | `Tests/host/mdns_settings`: each row of the table above, change and no change, and nothing leaked by 10,000 changes | host |
+| Core | `Tests/host/mdns_core`: messages built by hand from the RFCs; fake clock and network. Compression loops, lengths out of range, wrong id and port, truncation, negative answers and their lifetime, aliases, conflict of a registered name, ports of a router | host |
+| Client server | the same suite, over UNIX sockets: each request, cut at each byte, in pieces, with each bit changed, too long, several on one connection, descriptors that come with a request, a client that does not read, a client that dies | host |
+| Platform layer | `Tests/host/mdns_platform`, `loop_check` and `network_check`: the loop, answers from another server, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
+| Settings | the same suite, `settings_check`: each row of the table above, change and no change, and nothing leaked by 10,000 changes | host |
 | Whole program | `Tests/host/mdns_daemon`: the daemon with Apple's own client library against a DNS server in the test: found, not found, alias, truncated, silent, late, forged, search list, two servers, server changed while a question is open, `/etc/hosts`, two programs with one question, limits of a user | host |
 | On GRAPHYX | `Tests/boot/smoke-name-lookup.sh`: launchd starts the daemon at the first request; a service is registered, browsed and resolved over the loopback interface; the daemon is killed and comes back. From step 5: `getaddrinfo` of a name over `en0` with the emulator's DNS server | both architectures |
 | Fuzzing | one target for DNS messages, one for client messages, one for routing messages, one for `/etc/hosts` | 24 process-hours before the step that adds the code merges (ADR-1192) |
 | Speed | answers from the cache and through the network, in requests for each second and time for each; recorded, and CI fails on a regression | host and boot |
 
-Host suites are built with clang and gcc, our files under `-Werror`: once with the address and
-undefined behaviour sanitizers, and once optimised without them.
+Host suites are built with clang and gcc, our files under `-Werror`: with the address and undefined
+behaviour sanitizers, and optimised without them. The suite of Apple's code also runs under the memory
+sanitizer, which finds reads of memory that nobody wrote.
 
 ## What this needs from shared work
 

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a record that lost its name to another machine was freed without the data of its
+# last update. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -1221,6 +1221,8 @@
+                     return;
+                 }
+                 *ptr = (*ptr)->next;
++                // If the record has been updated, its latest rdata is ours to free too, as above
++                if (rr->resrec.rdata != &rr->rdatastorage) freeL("RData/regrecord_callback", rr->resrec.rdata);
+                 freeL("registered_record_entry AuthRecord regrecord_callback", re->rr);
+                 freeL("registered_record_entry regrecord_callback", re);
+              }

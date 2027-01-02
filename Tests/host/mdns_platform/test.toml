@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The platform layer of mDNSResponder (Manifests/mDNSResponder/src) with real sockets,
+# clocks and signals of the host. loop_check: 5,000 descriptors, deadlines, signals, the
+# limits of a user, descriptors that come with a request, messages of the routing socket.
+# settings_check: configd's three lists of resolvers in the core, and 10,000 changes.
+# network_check: Apple's core over it, against a DNS server of the test over UDP and TCP
+# on 127.0.0.1 and ::1, a neighbour that speaks multicast, and interfaces that come and
+# go. With ASan and UBSan, optimised, and with gcc.
+name   = "mdns_platform"
+kind   = "script"
+run    = "bash run.sh"
+expect = "mdns_platform: 0 failed in every lane"

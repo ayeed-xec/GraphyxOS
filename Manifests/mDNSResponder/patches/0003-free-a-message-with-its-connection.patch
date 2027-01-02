@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a connection that ends within a message gives back the buffer of that message with
+# everything else that it had. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -466,6 +466,9 @@
+         udsSupportRemoveFDFromEventLoop(req->sd, req->platform_data);       // Note: This also closes file descriptor req->sd for us
+         if (req->errsd != req->sd) { dnssd_close(req->errsd); req->errsd = req->sd; }
+ 
++        // A message that was not read to its end, or not handled
++        if (req->msgbuf) { freeL("request_state msgbuf (abort)", req->msgbuf); req->msgbuf = mDNSNULL; }
++
+         reply_state *reply;
+         while ((reply = dequeue_reply(req)) != NULL) // free pending replies
+         {

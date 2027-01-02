@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: an update of a record that is not at its DNS server yet waits in QueuedRData. When
+# the record went before it was sent, nobody freed the update. (ADR-1175)
+
+--- a/mDNSCore/mDNS.c
++++ b/mDNSCore/mDNS.c
+@@ -2295,6 +2295,12 @@
+         // If we have an update queued up which never executed, give the client a chance to free that memory
+         if (rr->NewRData) CompleteRDataUpdate(m, rr);   // Update our rdata, clear the NewRData pointer, and return memory to the client
+ 
++        // The same for an update that waits until the record itself is at its DNS server (uDNS_UpdateRecord)
++        if (rr->QueuedRData && rr->UpdateCallback)
++        {
++            rr->UpdateCallback(m, rr, rr->QueuedRData, rr->QueuedRDLen);
++            rr->QueuedRData = mDNSNULL;
++        }
+ 
+         // CAUTION: MUST NOT do anything more with rr after calling rr->Callback(), because the client's callback function
+         // is allowed to do anything, including starting/stopping queries, registering/deregistering records, etc.

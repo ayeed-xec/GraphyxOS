@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a record stays until its goodbye is sent, also when the connection that registered
+# it is gone. From then on it stands for itself. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -1366,6 +1366,7 @@
+         }
+         request->reg_recs = request->reg_recs->next;
+         ptr->rr->RecordContext = NULL;
++        ptr->rr->UpdateContext = NULL;    // As above
+         if (ptr->external_advertise)
+         {
+             ptr->external_advertise = mDNSfalse;
+@@ -2167,6 +2168,7 @@
+             request->request_id, e->key, nameHash, duration);
+     }
+     e->rr->RecordContext = NULL;
++    e->rr->UpdateContext = NULL;    // As above
+     if (e->external_advertise)
+     {
+         e->external_advertise = mDNSfalse;
