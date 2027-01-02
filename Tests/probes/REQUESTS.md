@@ -1352,7 +1352,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
-- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `mask-alpha`, `ctm`.
 - State: open
 
 ### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
@@ -1405,6 +1405,17 @@ windows they open themselves, take no picture and ask for no permission.
   to 1, alone), `ends` (the options, and ends between pixels), `alpha`, `space` and `colors` (what is
   mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
   clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
+- State: open
+
+### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/dashes`
+- Asks: `stroke` with 10^5, 10^6 and 10^7 dashes: `fine` (each far below a pixel), `fine-round` (the
+  same with round caps), `folded` (dashes of a pixel, all in the picture), `long` (a line that leaves
+  the picture); `copy` (how many dashes a dashed copy has). Each case has its own process and 20
+  seconds, and prints `out-of-time` when that is not enough; the whole probe takes at most 5
+  minutes for each processor. Run it on an idle machine.
 - State: open
 
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
