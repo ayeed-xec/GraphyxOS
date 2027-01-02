@@ -9,12 +9,12 @@
 . "$root/Tests/host/mdns_core/library.sh"
 platform=$root/Manifests/mDNSResponder/src
 here=$root/Tests/host/mdns_platform
-mine=("$suite"/{dns,release}.c "$here"/{system_linux,rest,loop_check,network_check}.c)
+mine=("$suite"/{dns,release}.c "$here"/{system_linux,rest,config,loop_check,network_check,settings_check}.c)
 for file in "$platform"/*.c; do
 	# The one file for the kernel of the product; system_linux.c stands for it.
 	[ "$(basename "$file")" = system_darwin.c ] || mine+=("$file")
 done
-flags+=(-I"$platform" -I"$here" -I"$suite")
+flags+=(-I"$platform" -I"$here" -I"$here/include" -I"$suite" -I"$root/Services/configd/dnsinfo")
 
 # platform_program <folder> <name> <compiler and flags>
 platform_program() {

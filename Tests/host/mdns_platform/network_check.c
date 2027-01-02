@@ -17,13 +17,14 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "config.h"
 #include "dns.h"
 #include "dns_sd.h"
 #include "loop.h"
 #include "machine.h"
 #include "platform.h"
 #include "release.h"
-#include "rest.h"
+#include "settings.h"
 #include "uDNS.h"
 #include "uds_daemon.h"
 
@@ -70,6 +71,8 @@ static size_t open_files(void)
     return files;
 }
 
+static dns_config_t *next_settings; /* those that the next core begins with */
+
 static void open_core(void)
 {
     memset(&mDNSStorage, 0, sizeof(mDNSStorage));
@@ -77,6 +80,8 @@ static void open_core(void)
     CHECK(mDNS_Init(&mDNSStorage, no_support, cache, CACHE, mDNS_Init_AdvertiseLocalAddresses,
                     mDNS_Init_NoInitCallback, mDNS_Init_NoInitCallbackContext) == mStatus_NoError);
     CHECK(mDNSStorage.mDNSPlatformStatus == mStatus_NoError);
+    CHECK(settings_take(&mDNSStorage, next_settings) == NULL);
+    next_settings = NULL;
 }
 
 static bool may_exit(void *context)
@@ -87,6 +92,8 @@ static bool may_exit(void *context)
 
 static void close_core(void)
 {
+    config_free(settings_take(&mDNSStorage, NULL));
+    CHECK(mDNSStorage.DNSServers == NULL);
     mDNS_StartExit(&mDNSStorage);
     CHECK(run_until(may_exit, NULL, PATIENCE));
     mDNS_FinalExit(&mDNSStorage);
@@ -165,18 +172,18 @@ static int server_socket(int family, int kind, uint16_t *port)
     return fd;
 }
 
-static void use_server(size_t which, int family, uint16_t port)
+/* One more server of the test for the next core, after those before. */
+static void use_server(int family, uint16_t port, uint32_t index)
 {
-    struct server *one = &rest_servers[which];
+    static uint64_t generation;
 
-    memset(one, 0, sizeof(*one));
-    one->address.type = family == AF_INET6 ? mDNSAddrType_IPv6 : mDNSAddrType_IPv4;
-    if (family == AF_INET6)
-        one->address.ip.v6.b[15] = 1;
-    else
-        memcpy(one->address.ip.v4.b, (const uint8_t[]){127, 0, 0, 1}, 4);
-    one->port = ntohs(port);
-    rest_server_count = which + 1;
+    if (next_settings == NULL)
+        next_settings = config_new(++generation);
+    config_add(next_settings, ANY_LIST,
+               (struct resolver){.servers = family == AF_INET6 ? "::1" : "127.0.0.1",
+                                 .port = ntohs(port),
+                                 .index = index,
+                                 .flags = BOTH});
 }
 
 struct request {
@@ -232,7 +239,7 @@ static void udp(int family)
     struct ask ask, second;
     struct request request, next;
 
-    use_server(0, family, port);
+    use_server(family, port, 0);
     open_core();
     start(&ask, "a.example.com", A);
     request = must_ask(fd, "a.example.com", A);
@@ -273,8 +280,8 @@ static void next_server(void)
     struct ask ask;
     struct request first, second;
 
-    use_server(0, AF_INET, closed_port);
-    use_server(1, AF_INET, port);
+    use_server(AF_INET, closed_port, 0);
+    use_server(AF_INET, port, 0);
     open_core();
     start(&ask, "c.example.com", A);
     first = must_ask(closed, "c.example.com", A);
@@ -299,8 +306,7 @@ static void bound(void)
     struct ask ask;
     struct request request;
 
-    use_server(0, AF_INET, port);
-    rest_servers[0].interface = LOOPBACK;
+    use_server(AF_INET, port, LOOPBACK);
     open_core();
     start(&ask, "d.example.com", A);
     request = must_ask(fd, "d.example.com", A);
@@ -349,7 +355,7 @@ static void tcp(int family, bool hang_up)
     uint8_t size[2];
 
     CHECK(listen(listener, 5) == 0);
-    use_server(0, family, port);
+    use_server(family, port, 0);
     open_core();
     start(&ask, "long.example.com", TXT);
     request = must_ask(fd, "long.example.com", TXT);
@@ -577,7 +583,6 @@ static void multicast(int family)
 
     /* A name that no other run of this test on the same link has. */
     snprintf(own, sizeof(own), "shared-%d.local", (int)getpid());
-    rest_server_count = 0;
     CHECK(system_multicast_on(fd, family, LOOPBACK));
     open_core();
     MakeDomainNameFromDNSNameString(&name, own);
@@ -645,7 +650,6 @@ static void interfaces(void)
     int64_t begin;
     mDNSu32 index;
 
-    rest_server_count = 0;
     machine_count = 0;
     machine_add(LOOPBACK, "lo0", NORMAL | SYSTEM_LOOPBACK, "127.0.0.1", 8);
     machine_add(7, "en0", NORMAL, "192.0.2.10", 24);

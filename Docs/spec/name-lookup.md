@@ -224,7 +224,7 @@ core's servers and search domains:
 | `if_index`, `service_identifier` | the scope of the question they serve |
 | `flags`: A and AAAA records wanted | a question for a type no server wants is answered as negative at once |
 | `options` `mdns`, with `port` 5353 or no name server | the domain is asked by multicast |
-| `search` of the default resolver | the search list, in order, without duplicates |
+| `search` | of a resolver for any question: the search list, in order, without duplicates; of one for an interface: the same for questions on that interface; of one for a service: not used |
 | `generation` | the same number means nothing changed: servers, questions and cache stay |
 
 The settings are acknowledged after they are in force (`_dns_configuration_ack`), which is
@@ -292,8 +292,8 @@ socket are read from root and the kernel, and parsed with the same care.
 |---|---|---|
 | Core | `Tests/host/mdns_core`: messages built by hand from the RFCs; fake clock and network. Compression loops, lengths out of range, wrong id and port, truncation, negative answers and their lifetime, aliases, conflict of a registered name, ports of a router | host |
 | Client server | the same suite, over UNIX sockets: each request, cut at each byte, in pieces, with each bit changed, too long, several on one connection, descriptors that come with a request, a client that does not read, a client that dies | host |
-| Platform layer | `Tests/host/mdns_platform`: the loop, answers from another server, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
-| Settings | `Tests/host/mdns_settings`: each row of the table above, change and no change, and nothing leaked by 10,000 changes | host |
+| Platform layer | `Tests/host/mdns_platform`, `loop_check` and `network_check`: the loop, answers from another server, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
+| Settings | the same suite, `settings_check`: each row of the table above, change and no change, and nothing leaked by 10,000 changes | host |
 | Whole program | `Tests/host/mdns_daemon`: the daemon with Apple's own client library against a DNS server in the test: found, not found, alias, truncated, silent, late, forged, search list, two servers, server changed while a question is open, `/etc/hosts`, two programs with one question, limits of a user | host |
 | On GRAPHYX | `Tests/boot/smoke-name-lookup.sh`: launchd starts the daemon at the first request; a service is registered, browsed and resolved over the loopback interface; the daemon is killed and comes back. From step 5: `getaddrinfo` of a name over `en0` with the emulator's DNS server | both architectures |
 | Fuzzing | one target for DNS messages, one for client messages, one for routing messages, one for `/etc/hosts` | 24 process-hours before the step that adds the code merges (ADR-1192) |
