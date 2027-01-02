@@ -12,7 +12,9 @@ compatibility-version: 1
 exports:
   - targets:         [ x86_64-macos, arm64-macos ]
     symbols:         [__libtrace_fork_child, __libtrace_init, __os_log_default, __os_log_internal,
-                       __os_trace_basesystem_storage_available, _os_log_create,
+                       __os_signpost_emit_with_name_impl, __os_trace_basesystem_storage_available, _os_log_create,
                        _os_log_pack_send_and_compose, _os_log_send_and_compose,
-                       _os_log_shim_enabled, _os_log_type_enabled, _os_log_with_args_4syslog ]
+                       _os_log_shim_enabled, _os_log_type_enabled, _os_log_with_args_4syslog,
+                       _os_signpost_enabled, _os_signpost_id_generate,
+                       _os_signpost_id_make_with_pointer ]
 ...

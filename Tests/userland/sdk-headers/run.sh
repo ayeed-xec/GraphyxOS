@@ -28,7 +28,9 @@
 #  12. dyld.c: dyld's mach-o headers compile with the cctools SDK headers
 #      staged from xnu (ADR-98) and the patched dyld.h (ADR-99);
 #  13. math.c: <math.h> has the XSI constants and functions, and not for strict
-#      ANSI C.
+#      ANSI C;
+#  14. signpost.c: our <os/signpost.h> compiles as C and as C++ with -Wall -Wextra
+#      -Werror, and its names and formats go to __TEXT,__os_log.
 #
 # Not covered:
 # <mach/mach_eventlink.h> includes mach/mach_eventlink_types.h, which xnu
@@ -129,6 +131,13 @@ oslog() {
         grep -q '^[[:space:]]*\.section[[:space:]]*__TEXT,__os_log' "$out/oslog.$1.s"
 }
 
+# signpost <arch>: the same for signpost.c, which also compiles as C++.
+signpost() {
+    compiles "$1" -Wall -Wextra -S -o "$out/signpost.$1.s" "$here/signpost.c" &&
+        grep -q '^[[:space:]]*\.section[[:space:]]*__TEXT,__os_log' "$out/signpost.$1.s" &&
+        compiles "$1" -Wall -Wextra -fsyntax-only "$here/signpost.cpp"
+}
+
 # staged_once <sysroot>: no two components stage the same path.
 staged_once() {
     local twice
@@ -163,6 +172,7 @@ for arch in x86_64 arm64; do
         -include mach/exclaves.h -x c /dev/null
     check "$arch: the version sets increase and match xnu's" version_sets "$sysroot/AvailabilityVersions"
     check "$arch: oslog.c compiles and its formats go to __TEXT,__os_log" oslog "$arch"
+    check "$arch: signpost.c compiles and its formats go to __TEXT,__os_log" signpost "$arch"
     check "$arch: dyld.c compiles" compiles "$arch" -fsyntax-only -Wall -Wextra "$here/dyld.c"
     check "$arch: math.c compiles" compiles "$arch" -fsyntax-only -Wall -Wextra "$here/math.c"
     check "$arch: math.c compiles as strict ANSI C" compiles "$arch" -fsyntax-only -Wall -Wextra \
