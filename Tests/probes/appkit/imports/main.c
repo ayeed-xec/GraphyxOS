@@ -199,6 +199,39 @@ static bool ends_with(const char *text, const char *end)
     return a >= b && strcmp(text + a - b, end) == 0;
 }
 
+// Which loaded image hands on (re-exports) the frameworks that own classes of AppKit's
+// headers. A program that names such a class binds it through one of these images.
+static void handed_on(void)
+{
+    static const char *const owners[] = {"/UIFoundation", "/CoreAutoLayout", "/CollectionViewCore"};
+    uint32_t count = _dyld_image_count();
+    unsigned found = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        const struct mach_header *header = _dyld_get_image_header(i);
+        if (name == NULL || header == NULL || header->magic != MH_MAGIC_64)
+            continue;
+        const struct mach_header_64 *image = (const struct mach_header_64 *)(uintptr_t)header;
+        const struct load_command *command = (const struct load_command *)(image + 1);
+        for (uint32_t c = 0; c < image->ncmds; c++) {
+            const struct dylib_command *dylib = (const struct dylib_command *)command;
+            if (command->cmd == LC_REEXPORT_DYLIB && dylib->dylib.name.offset < command->cmdsize) {
+                const char *target = (const char *)command + dylib->dylib.name.offset;
+                for (size_t o = 0; o < sizeof(owners) / sizeof(owners[0]); o++) {
+                    if (ends_with(target, owners[o])) {
+                        const char *slash = strrchr(name, '/');
+                        probe_note("handed-on", "library=%s by=%s", owners[o] + 1,
+                                   slash != NULL ? slash + 1 : name);
+                        found++;
+                    }
+                }
+            }
+            command = (const struct load_command *)((const char *)command + command->cmdsize);
+        }
+    }
+    probe_note("handed-on-count", "found=%u images=%u", found, count);
+}
+
 // The libraries AppKit links and which of them it hands on to its own clients, read from
 // the load commands of the image the loader has in memory: names and kinds only.
 static void appkit_links(void)
@@ -268,6 +301,7 @@ int main(int argc, char **argv)
     alarm(900); // hundreds of programs, each read by nm
 
     appkit_links();
+    handed_on();
 
     struct stat info;
     probe_note("tool", "nm=%s", stat("/usr/bin/nm", &info) == 0 ? "present" : "absent");

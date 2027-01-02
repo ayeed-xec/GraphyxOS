@@ -24,6 +24,13 @@ its probe once. A claim that only restates a definition in Apple's open-source c
 what macOS does at run time is `pending-probe` until a results file shows it, even when
 the source or the manual page says the same.
 
+The target is macOS 26.5. The head of a results file names the version it ran on. A
+result from another release of macOS 26 counts until a run on 26.5 says otherwise. A
+result from macOS 27 does not settle a claim about 26.5 by itself: sizes, colors, text
+widths and library versions changed between the two (compare `appkit/metrics` in the
+files of 2027-01-01). It counts where a macOS 26 run or the 26.5 SDK says the same; a
+claim that rests on it alone stays `pending-probe` and says so.
+
 Each request is one entry below:
 
 ```
