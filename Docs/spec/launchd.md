@@ -1435,6 +1435,8 @@ Apple's published daemons call them (`Services/Libnotify/notifyd/notifyd.c`), an
 - Only the running process of that job may ask for the subscriptions of the stream or fire an
   event, and launchd knows it by the kernel's audit token, compared with the pid and the start of
   the job's process. Every other caller gets `EPERM`.
+- `events-take` and `events-set` are for the main process of a job only: the one that launchd
+  started, known by the audit token. A child of it gets `EPERM` (`pending-probe` R111).
 - Any job of any domain may subscribe. A subscriber is told its own events and nothing of anybody
   else's; the publisher is told, for each subscription, the descriptor, the uid of the subscriber's
   domain and its audit session, and not its label.
@@ -1467,15 +1469,26 @@ nobody.
   last of them: the publisher now knows all that were there before it. With no subscription the
   first answer is empty and has the barrier.
 - `events-fire` puts the event in the queue of the subscriber's job. When that job does not run,
-  the event is a reason to start it, through the engine of L4. `ESRCH`: no such token, it was
-  removed. `ENOBUFS`: the queue of that job is full; the event is not kept, and the publisher
+  the event is a reason to start it, through the engine of L4. `ESRCH`: no such token in a
+  stream of the caller: it was removed, or it is a token of another publisher's stream, and the
+  answer does not tell which. `ENOBUFS`: the queue of that job is full; the event is not kept, and the publisher
   decides what that means. `ESHUTDOWN`: the system refuses new starts.
 - `events-take` is answered with the next event of the caller's job for that stream, and is kept
   when there is none. Asking again says that the one before was handled. An event that was handed
   out and not followed by another `events-take` when the process ends is handed to the next run of
-  the job: an event is delivered at least once (`pending-probe` R109).
+  the job: an event is delivered at least once (`pending-probe` R109). An event whose subscriber
+  ended three times without asking for the next one is dropped, with one line in the log, so
+  that an event which kills its subscriber does not come back for ever; between the runs the
+  job's own throttle holds.
 - `events-limit` lowers how many events may wait for one subscriber of the stream. It cannot
-  raise the number above launchd's own.
+  raise the number above launchd's own. Events that already wait stay, also when they are more
+  than the new number; only a new one is refused.
+
+A descriptor and a payload are dictionaries of the control protocol's own values: dictionary,
+array, string, integers, double, bool, data, date, uuid and null, at most 8 levels deep. A Mach
+port, a descriptor of a file, shared memory, a connection or an endpoint in one of them is
+refused with `EINVAL`. They are read by the bounded decoder of the control protocol (ADR-412),
+which has its fuzzer; there is no second parser.
 
 ### Limits
 

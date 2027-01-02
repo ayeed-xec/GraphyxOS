@@ -10819,7 +10819,11 @@ into launchd would have to be changed with every release of the system, in a sec
 events start it (`LaunchEvents`). launchd keeps the subscriptions, so that a subscriber is found while
 it does not run and a publisher starts nobody itself. Only a job of the system domain publishes, only
 its running process speaks for the stream, and launchd knows that process by the audit token
-(Docs/spec/launchd.md, "Event streams").
+(Docs/spec/launchd.md, "Event streams"). A token counts only in the streams of the publisher that
+names it: one publisher cannot fire an event of another, and is not told that the token exists. A
+subscriber's events go to the main process of its job and to no child of it. Descriptors and payloads
+carry plain values only, no port, no descriptor of a file and no shared memory, and are read by the
+decoder that the control protocol already has.
 
 *Alternatives.* Publishers that read the property lists of all jobs would each need the rights and the
 rules of launchd. A daemon of its own for events would be one more process that every start on an event
@@ -10841,7 +10845,10 @@ client that never reads.
 **Accepted.** An event that was handed out is kept until the subscriber asks for the next one, and is
 handed to the next run of the job when the process ends before that. A subscriber's queue has a limit;
 over it the publisher is told so with `ENOBUFS` and the event is not kept, because only the publisher
-knows whether a later event replaces it. A token of a subscription is never given twice.
+knows whether a later event replaces it. A token of a subscription is never given twice. An event
+whose subscriber ended three times before it asked for the next one is dropped and logged: at least
+once must not mean for ever. A publisher that lowers the length of the queues leaves what already
+waits.
 
 *Alternatives.* At most once loses the event that started a job which then crashed at its start.
 Keeping events without a limit lets a publisher that loops fill process 1.
