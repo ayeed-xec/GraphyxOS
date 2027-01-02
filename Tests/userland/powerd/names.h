@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// The strings that have a number in the property lists of this test: the keys and values that
+// powerd knows by name. A new one goes to the end, or the inputs that are kept mean something else.
+"AssertType", "AssertName", "AssertLevel", "Details", "HumanReadableReason", "BundlePath",
+    "FrameworkBundleID", "PlugInBundleID", "TimeoutAction", "Process Name",
+    "AssertionOnBehalfOfPIDReason", "AssertionOnBehalfOfBundleID", "Action", "TimeoutSeconds",
+    "RetainCount", "AssertionOnBehalfOfPID", "GlobalUniqueID", "AsyncClientAssertionId", "Category",
+    "AppliesToLimitedPower", "AppliesOnLidClose", "ExitSilentRunning", "AllowsDeviceRestart",
+    "IsCoalesced", "AssertStartWhen", "ActivityTime", "AssertTimedOutWhen", "AssertReleaseWhen",
+    "ResourcesUsed", "CreatorBacktrace", "InstanceMetadata", "AssertionTrueType",
+    "PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep", "PreventSystemSleep",
+    "NoIdleSleepAssertion", "NoDisplaySleepAssertion", "DenySystemSleep", "UserIsActive",
+    "BackgroundTask", "ApplePushServiceTask", "InteractivePushServiceTask", "SystemIsActive",
+    "NetworkClientActive", "CPUBoundAssertion", "EnableIdleSleep", "DisableInflow", "ChargeInhibit",
+    "InternalPreventSleep", "InternalPreventDisplaySleep", "DisplayWake", "PreventDiskIdle",
+    "SoftwareUpdateTask", "AwakeOnReservePower", "TimeoutActionRelease", "TimeoutActionTurnOff",
+    "TimeoutActionKillProcess", "TimeoutActionLog", "audio-in", "GPS", "com.apple.alarm", "Name",
+    "Type", "Transport Type", "Power Source State", "Current Capacity", "Max Capacity",
+    "Time to Empty", "Time to Full Charge", "Power Source ID", "Is Present", "Is Charging",
+    "Is Charged", "Debug Information", "BatteryHealth", "Accessory Source", "Internal", "UPS",
+    "InternalBattery", "USB", "AC Power", "Battery Power", "Off Line", "UPS Power", "eventtype",
+    "scheduledby", "time", "leeway", "UserVisible", "appPID", "weekdays", "wake", "poweron",
+    "wakepoweron", "sleep", "shutdown", "restart", "WakeImmediate", "PowerOnImmediate",
+    "RepeatingPowerOn", "RepeatingPowerOff", "Display Sleep Timer", "System Sleep Timer",
+    "Wake On LAN", "NetworkMaintenanceWakeDate", "SoftwareUpdate", "AppRefresh", "DHCPRenew",
+    "LimitedPowerWakeDate", "ClientInfo", "Default Limits", "Aggregate Assertion Limit",
+    "Asssertion Duration Limit", "assertionDictonary", "assertionId", "assertionCheckToken",
+    "assertionCheckCount", "assertionActivityUpdateRefCnt", "inactivityWindowStart",
+    "inactivityWindowDuration", "assertionAsyncOffloadDelay", "returnCode", "reason", "identity",
+    "ActivityTimeout", "UserActivityLevels", "pid",
