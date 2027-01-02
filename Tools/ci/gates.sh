@@ -151,6 +151,7 @@ bash Tests/gates/test-shards-test.sh
 bash Tests/gates/boot-group-test.sh
 Tools/ci/check-doc-readers.sh
 bash Tests/gates/run-mode-test.sh
+bash Tests/gates/fuzz-run-test.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh

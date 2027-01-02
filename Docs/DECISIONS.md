@@ -14153,3 +14153,40 @@ are written in our CoreFoundation in phase 3, as a change of its own.
 
 **Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
 `ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).
+
+### ADR-881 — One fuzz workflow, a list of targets, and hours that are counted
+
+*Why.* A reader is merged after 24 process-hours of fuzzing. Each reader had its own workflow or
+none, a session's container gives one to three hours a round, and nobody could say how many hours
+a target had.
+
+*Decided.* `Tests/host/fuzz-targets.txt` names the targets: name, entries, the sources the hours
+hold for, and a command that only builds the libFuzzer programs into `FUZZ_OUT`. A branch adds a
+line, not a workflow. `.github/workflows/fuzz.yml` runs one job for each target, four processes in
+it, at most ten jobs at once: every night what main has, an hour a process, and by hand a ref with
+a filter of targets and the seconds. `Tools/ci/fuzz-plan.sh` checks the list and makes the matrix;
+`Tools/ci/fuzz-run.sh` builds, runs, keeps and counts.
+
+*Hours.* Processor time, user and system, of the fuzzing processes, measured for each process.
+They are kept in `hours.tsv` beside the corpus, in a cache of the branch, a row for each entry and
+run with a hash of the target's line and of its sources as the commit has them. A run prints, and
+writes to its summary, the hours and executions of the run and the sums over the rows with its own
+hash. A changed source starts the sum anew and keeps the corpus. The report says how much
+processor time a process got for a second, and whether the processes shared processors.
+
+*Findings.* The repository is public. What a fuzz program prints goes to files, never to the log.
+A failing input is written outside the corpus and kept in a cache of its own; no artifact holds
+it. The job fails and says that the target needs a look, nothing more. A run with `replay` gives
+the kept inputs to the programs of its ref and counts those that still fail, so a repair can be
+checked without the input being seen. When `Tools/ci/fuzz-findings.pem` exists, the finding is
+also encrypted to that certificate and uploaded, readable by the holder of its key alone; no such
+file is there now. `fonts.yml`, which uploaded its findings, is now only the way to start
+`fuzz.yml` by hand while main does not have that file.
+
+*Limits.* A cache of main can be restored by a pull request's run, also one from a fork once its
+run is allowed; a cache of another branch cannot. So the kept inputs of the nightly run on main are
+less closed than those of a branch. A cache that is not read for seven days is removed, and all
+caches share ten gigabytes with the toolchain's. Two runs started at the same time have ten jobs
+each. `apfs.yml` is not moved yet and still prints and uploads what its fuzzer finds.
+
+*Checked by.* `Tests/gates/fuzz-run-test.sh`, with stand-ins for the fuzz programs.
