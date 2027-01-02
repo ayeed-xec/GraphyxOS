@@ -182,7 +182,7 @@ static void mach_message(void *context)
         result = _io_pm_connection_schedule_notification(1, who, (uint32_t)a, 0x5003, b & 1, &code);
         break;
     case 17:
-        result = _io_pm_connection_release(1, (uint32_t)a, &code);
+        result = _io_pm_connection_release(1, (uint32_t)a, &code, who);
         break;
     case 18:
         result = _io_pm_connection_acknowledge_event(1, who, (uint32_t)a, b, in, in_size, &code);

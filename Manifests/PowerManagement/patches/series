@@ -9,3 +9,4 @@
 0005-pmset-without-closed-libraries.patch
 0006-messages-of-a-known-form.patch
 0007-requests-answered-in-every-state.patch
+0008-connections-released-by-their-owner.patch

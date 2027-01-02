@@ -4,7 +4,8 @@
 // The job of Tests/boot/smoke-power.sh: powerd by the calls of IOKit.framework, and by pmset and
 // caffeinate as a person runs them. Without an argument it is root and starts itself again as an
 // ordinary user ("user"), as a program that dies with things in powerd ("leaves") and as one that
-// ends with a status of its own ("ends").
+// ends with a status of its own ("ends"), and as one that releases a connection that is not its own
+// ("releases").
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/ps/IOPSKeys.h>
@@ -14,6 +15,8 @@
 #include <IOKit/pwr_mgt/IOPMLib.h>
 #include <IOKit/pwr_mgt/IOPMLibPrivate.h>
 #include <libproc.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +25,7 @@
 #include <xpc/xpc.h>
 
 #include "check.h"
+#include "powermanagement.h"
 #include "run.h"
 
 #define PMSET "/usr/bin/pmset"
@@ -462,6 +466,58 @@ static void sources_of_a_user(void)
     CFRelease(ups);
 }
 
+static mach_port_t server(void)
+{
+    mach_port_t port = MACH_PORT_NULL;
+
+    CHECK_IS(bootstrap_look_up(bootstrap_port, kIOPMServerBootstrapName, &port), KERN_SUCCESS);
+    return port;
+}
+
+// A connection for sleep notifications is released by the process that created it.
+static void connection(void)
+{
+    char name[1024] = "test", number[16];
+    const mach_port_t powerd = server();
+    IOPMConnection of_library = NULL;
+    uint32_t mine = 0;
+    int answer = -1;
+    struct ran ran;
+
+    CHECK_IS(
+        io_pm_connection_create(powerd, name, kIOPMSystemPowerStateCapabilityCPU, &mine, &answer),
+        KERN_SUCCESS);
+    CHECK_IS(answer, kIOReturnSuccess);
+    snprintf(number, sizeof(number), "%u", mine);
+    ran = RUN(SELF, "releases", number);
+    CHECK_IS(ran.status, 0);
+    if (ran.status != 0)
+        printf("%s", ran.out);
+    free(ran.out);
+    // It is still there for its owner, and then it is gone.
+    CHECK_IS(io_pm_connection_release(powerd, mine, &answer), KERN_SUCCESS);
+    CHECK_IS(answer, kIOReturnSuccess);
+    CHECK_IS(io_pm_connection_release(powerd, mine, &answer), KERN_SUCCESS);
+    CHECK_IS(answer, kIOReturnNotFound);
+    mach_port_deallocate(mach_task_self(), powerd);
+
+    // The library's own calls.
+    CHECK_IS(IOPMConnectionCreate(CFSTR("test"), kIOPMSystemPowerStateCapabilityCPU, &of_library),
+             kIOReturnSuccess);
+    if (of_library != NULL)
+        CHECK_IS(IOPMConnectionRelease(of_library), kIOReturnSuccess);
+}
+
+static int releases(const char *number)
+{
+    int answer = -1;
+
+    CHECK_IS(io_pm_connection_release(server(), (uint32_t)strtoul(number, NULL, 10), &answer),
+             KERN_SUCCESS);
+    CHECK_IS(answer, kIOReturnNotPermitted);
+    return failures;
+}
+
 static int user(void)
 {
     IOPMAssertionID assertion = kIOPMNullAssertionID;
@@ -500,6 +556,8 @@ int main(int argc, char **argv)
     }
     if (argc == 2 && strcmp(argv[1], "user") == 0)
         return user();
+    if (argc == 3 && strcmp(argv[1], "releases") == 0)
+        return releases(argv[2]);
     if (argc == 2 && strcmp(argv[1], "leaves") == 0) {
         IOPMAssertionID assertion;
         IOPSPowerSourceID source;
@@ -532,6 +590,7 @@ int main(int argc, char **argv)
     PART(caffeinate);
     PART(pmset);
     PART(leaves);
+    PART(connection);
     ran = RUN(SELF, "user");
     CHECK_IS(ran.status, 0);
     printf("%s", ran.out);

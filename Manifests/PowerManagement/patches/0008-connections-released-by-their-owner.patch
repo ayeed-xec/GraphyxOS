@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a connection for sleep notifications is released by the process that created it,
+# as it is scheduled by that process alone. The request comes with its sender
+# (src/powerd.defs).
+# fate: stays. (ADR-1291)
+
+--- a/pmconfigd/PMConnection.m
++++ b/pmconfigd/PMConnection.m
+@@ -636,14 +636,22 @@
+ (
+     mach_port_t server,
+     uint32_t connection_id,
+-    int *return_code
++    int *return_code,
++    audit_token_t token
+ )
+ {
+     PMConnection        *cleanMeUp = NULL;
++    pid_t               callerPID = -1;
+ 
++    audit_token_to_au32(token, NULL, NULL, NULL, NULL, NULL, &callerPID, NULL, NULL);
+     cleanMeUp = connectionForID(connection_id);
+     
+-    if (cleanMeUp) {
++    if (cleanMeUp && (cleanMeUp->callerPID != callerPID)) {
++        ERROR_LOG("Release request from unexpected pid %d for connection %d. Expected pid:%d\n",
++                callerPID, connection_id, cleanMeUp->callerPID);
++        if (return_code)
++            *return_code = kIOReturnNotPermitted;
++    } else if (cleanMeUp) {
+         cleanupConnection(cleanMeUp);
+         if (return_code)
+             *return_code = kIOReturnSuccess;

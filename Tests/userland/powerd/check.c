@@ -21,6 +21,7 @@ int vm_deallocate(uint32_t, uintptr_t, size_t);
 enum {
     SUCCESS = 0,
     BAD_ARGUMENT = (int)0xe00002c2,
+    NOT_PERMITTED = (int)0xe00002e2,
     NOT_PRIVILEGED = (int)0xe00002c1,
     NOT_FOUND = (int)0xe00002f0,
 };
@@ -194,8 +195,15 @@ static void connect_to_sleep(void *context)
     (void)context;
     // No name, and no wish to hear of anything yet.
     _io_pm_connection_create(1, WHO, name, 0xffff, &connection, &status);
+    call.id = (int)connection;
     if (call.number)
         _io_pm_connection_schedule_notification(1, WHO, connection, 0x5003, 0, &status);
+}
+
+static void release_connection(void *context)
+{
+    (void)context;
+    _io_pm_connection_release(1, (uint32_t)call.id, &status, WHO);
 }
 
 static void *connection_of(int pid)
@@ -335,6 +343,19 @@ static void events(void)
     CHECK_IS(repeating(8 * 60, 0x80), BAD_ARGUMENT);
 }
 
+// A connection goes when the process that made it says so, and no other.
+static void connections(void)
+{
+    for (int notified = 0; notified < 2; notified++) {
+        call.number = notified;
+        CHECK_IS(serve(connect_to_sleep, USER), SUCCESS);
+        CHECK_IS(serve(release_connection, OTHER_USER), NOT_PERMITTED);
+        CHECK_IS(serve(release_connection, ROOT), NOT_PERMITTED);
+        CHECK_IS(serve(release_connection, USER), SUCCESS);
+        CHECK_IS(serve(release_connection, USER), NOT_FOUND);
+    }
+}
+
 // Requests when there is nothing to report, without a list, and from a program without a name.
 static void unusual(void)
 {
@@ -388,6 +409,7 @@ int main(void)
     assertions();
     power_sources();
     events();
+    connections();
     unusual();
 
     for (int pid = ROOT; pid <= NAMELESS; pid++)

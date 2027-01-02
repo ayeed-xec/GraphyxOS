@@ -32,7 +32,7 @@ int _io_pm_declare_network_client_active(uint32_t, caller, uintptr_t, uint32_t, 
 int _io_pm_get_uuid(uint32_t, int, char *, int *);
 int _io_pm_connection_create(uint32_t, caller, char *, int, uint32_t *, int *);
 int _io_pm_connection_schedule_notification(uint32_t, caller, uint32_t, uint32_t, int, int *);
-int _io_pm_connection_release(uint32_t, uint32_t, int *);
+int _io_pm_connection_release(uint32_t, uint32_t, int *, caller);
 int _io_pm_connection_acknowledge_event(uint32_t, caller, uint32_t, int, uintptr_t, uint32_t,
                                         int *);
 int _io_ps_new_pspowersource(uint32_t, caller, int *, int *);

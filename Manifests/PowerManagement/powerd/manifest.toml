@@ -37,7 +37,7 @@ include_dirs    = ["pmconfigd", "common", "ioupsd"]
 private_headers = true
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
-# The requests of the library to powerd, which powerd answers.
+# The requests of the library to powerd, which powerd answers. powerd.defs includes the library's.
 [[generate]]
 outputs = ["powermanagementServer.h", "powermanagementServer.c"]
 argv = [
@@ -47,7 +47,8 @@ argv = [
     "-sheader", "$gen/powermanagementServer.h",
     "-server", "$gen/powermanagementServer.c",
     "-I$tree/Kernel/xnu/osfmk",
-    "$tree/Frameworks/IOKitUser/pwr_mgt.subproj/powermanagement.defs",
+    "-I$tree/Frameworks/IOKitUser",
+    "$tree/Manifests/PowerManagement/src/powerd.defs",
 ]
 
 # The requests of powerd to the service for external batteries.

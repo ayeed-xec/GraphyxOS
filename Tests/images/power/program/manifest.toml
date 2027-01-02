@@ -10,7 +10,21 @@ kind    = "executable"
 source_root = "Tests"
 sources = ["images/power/*.c", "images/iokit/check.c", "images/iokit/run.c"]
 include_dirs = ["images/iokit"]
+private_headers = true
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The requests to powerd as the library sends them, for those that the library makes for itself alone.
+[[generate]]
+outputs = ["powermanagement.h", "powermanagement.c"]
+argv = [
+    "mig", "-arch", "x86_64", "-novouchers", "-DIOKIT=1",
+    "-header", "$gen/powermanagement.h",
+    "-user", "$gen/powermanagement.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Frameworks/IOKitUser/pwr_mgt.subproj/powermanagement.defs",
+]
 
 [[generate]]
 outputs = ["plists"]

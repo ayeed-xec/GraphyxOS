@@ -16,6 +16,7 @@ programs are built from it: `/System/Library/CoreServices/powerd.bundle/powerd`,
 | `audit_token.h` | reads the sender of a message; Apple uses libbsm |
 | `ObjectLog.{h,c}` | writes the objects in a message of the log; our log has C conversions alone |
 | `MessageShape.{h,c}` | the types of what a program sends |
+| `powerd.defs` | the requests of IOKit.framework as `powerd` takes them: the release of a connection comes with its sender |
 | `Info.plist` | the bundle of `powerd` |
 
 ## Not used
@@ -59,3 +60,4 @@ back with its library.
 | `0005` | `pmset` without closed libraries |
 | `0006` | messages have to have the form that `powerd` reads |
 | `0007` | requests are answered in every state, and nothing of a process is kept after its end |
+| `0008` | a connection for sleep notifications is released by the process that created it |
