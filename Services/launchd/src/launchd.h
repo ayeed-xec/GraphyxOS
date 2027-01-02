@@ -97,6 +97,7 @@ enum timer_event {
     TIMER_WATCH,
     TIMER_SOCKETS,
     TIMER_ACTIVITY,
+    TIMER_EVENTS,
     TIMER_SHUTDOWN,
     TIMER_COALITION,
 };

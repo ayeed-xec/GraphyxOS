@@ -12,6 +12,7 @@
 
 #include "activity.h"
 #include "control.h"
+#include "events.h"
 #include "fake_platform.h"
 #include "manage.h"
 
@@ -62,6 +63,16 @@ struct world {
     struct activity_waiter *nexts[WORLD_NEXTS];
     size_t nnexts;
 
+    /* events.c: what the last request gave it, and who waits. */
+    uint64_t event_token;
+    uint64_t event_limit;
+    unsigned char plain[4200];
+    size_t plain_length; /* 0: none came */
+    bool events_wait;    /* the next events-next or events-take is not answered at once */
+    bool events_unsent;  /* what done() said of the last answer */
+    struct events_publisher_waiter *publisher;
+    struct events_subscriber_waiter *subscriber;
+
     struct limit limits[LIMIT_COUNT];
     int limit_error;
     int shutdown_error;
@@ -90,5 +101,9 @@ void world_answer(struct world *w, int error, pid_t pid);
 void overrides_fill(struct overrides *set, const char *label, bool enabled);
 /* What overrides_problem says from now on. */
 void overrides_break(struct overrides *set, const char *problem, int error);
+
+/* Answers the events-next or the events-take that waits; events_unsent says how it went. */
+void world_tell(struct world *w, int error);
+void world_hand(struct world *w, int error);
 
 #endif

@@ -119,15 +119,41 @@ static void tell_changed(struct service *svc)
     events_service_changed(&rt, svc);
 }
 
+/*
+ * A job whose process has ended stays without one until the test starts it: events that wait
+ * for it would start it again at once, and most tests look at what is kept meanwhile.
+ */
+static void hold(const struct service *svc, bool on)
+{
+    const char *label = svc->def.label;
+
+    for (size_t i = 0; i < f.nspawn_refused; i++) {
+        if (strcmp(f.spawn_refused[i], label) == 0) {
+            memcpy(f.spawn_refused[i], f.spawn_refused[--f.nspawn_refused],
+                   sizeof(f.spawn_refused[i]));
+            break;
+        }
+    }
+    if (on) {
+        if (f.nspawn_refused == sizeof(f.spawn_refused) / sizeof(f.spawn_refused[0]) ||
+            strlen(label) >= sizeof(f.spawn_refused[0])) {
+            abort();
+        }
+        snprintf(f.spawn_refused[f.nspawn_refused++], sizeof(f.spawn_refused[0]), "%s", label);
+    }
+}
+
 static void start(struct service *svc)
 {
-    if (svc->pid <= 0) {
+    hold(svc, false);
+    /* After starts that were refused launchd waits longer than one throttle. */
+    for (int i = 0; i < 64 && svc->pid <= 0; i++) {
         f.now_ms += THROTTLE;
         settle();
-    }
-    if (svc->pid <= 0) {
-        (void)runtime_event(&rt, svc, EV_START, NULL);
-        settle();
+        if (svc->pid <= 0) {
+            (void)runtime_event(&rt, svc, EV_START, NULL);
+            settle();
+        }
     }
     CHECK(svc->pid > 0);
     tell_changed(svc);
@@ -135,6 +161,7 @@ static void start(struct service *svc)
 
 static void end(struct service *svc)
 {
+    hold(svc, true);
     if (svc->pid > 0) {
         fake_exit_child(&f, svc->pid, 0);
         settle();
@@ -143,12 +170,12 @@ static void end(struct service *svc)
     tell_changed(svc);
 }
 
+/* Removed first, so that events that wait do not start it again when its process ends. */
 static void unload(struct service *svc)
 {
-    end(svc);
-    events_service_gone(&rt, svc);
-    CHECK(svc->events == NULL);
-    events_definition_free(&rt.mem, &svc->def);
+    pid_t pid = svc->pid;
+
+    hold(svc, false);
     for (size_t i = 0; i < nloaded; i++) {
         if (loaded[i] == svc) {
             loaded[i] = loaded[--nloaded];
@@ -157,6 +184,10 @@ static void unload(struct service *svc)
     }
     CHECK_INT(manage_remove(&rt, svc, waiter_with(removed)), 0);
     settle();
+    if (pid > 0) {
+        fake_exit_child(&f, pid, 0);
+        settle();
+    }
 }
 
 static char plist_text[512 * 1024];
@@ -165,10 +196,10 @@ static const char *job_text(const char *label, const char *keys)
 {
     snprintf(plist_text, sizeof(plist_text),
              "<plist><dict><key>Label</key><string>%s</string><key>ProgramArguments</key>"
-             "<array><string>/bin/job</string></array>"
+             "<array><string>/bin/job</string><string>%s</string></array>"
              "<key>ThrottleInterval</key><integer>10</integer>"
              "<key>LimitLoadToSessionType</key><string>Background</string>%s</dict></plist>",
-             label, keys);
+             label, label, keys);
     return plist_text;
 }
 
@@ -1098,6 +1129,61 @@ static void test_unsent(void)
     CHECK_INT(take(a, "s.one", &k), 0);
     CHECK(is_event(&k, "e1", 101));
     CHECK_INT(unsent, 0);
+    unload(a);
+    unload(p);
+    close_world();
+}
+
+/* An event starts the job it is for, and one that was not handled starts it again. */
+static void test_starts(void)
+{
+    static struct taken k;
+    struct service *p;
+    struct service *a;
+    struct told *now;
+    uint64_t token;
+    pid_t first;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    now = ask(p, "s.one");
+    CHECK_INT(now->count, 1);
+    token = now->changes[0].token;
+    settle();
+    CHECK(a->pid <= 0);
+    /* Not within the request, and then at once. */
+    CHECK_INT(fire(p, "s.one", token, 7), 0);
+    CHECK(a->pid <= 0);
+    settle();
+    CHECK(a->pid > 0);
+    first = a->pid;
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 7));
+    /* It ends without asking again: the event was not handled, so it is started once more. */
+    f.now_ms += THROTTLE;
+    fake_exit_child(&f, first, 0);
+    settle();
+    CHECK(a->pid > 0 && a->pid != first);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 7));
+    /* Handled: it ends and stays so. */
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK_INT(k.calls, 0);
+    f.now_ms += THROTTLE;
+    fake_exit_child(&f, a->pid, 0);
+    settle();
+    CHECK(a->pid <= 0);
+    f.now_ms += 10 * THROTTLE;
+    settle();
+    CHECK(a->pid <= 0);
+    /* Nothing is started while the system goes down. */
+    rt.shutting_down = true;
+    CHECK(fire(p, "s.one", token, 8) != 0 || a->pid <= 0);
+    settle();
+    CHECK(a->pid <= 0);
+    rt.shutting_down = false;
     unload(a);
     unload(p);
     close_world();
@@ -2829,6 +2915,7 @@ void run_events_tests(void)
     test_publisher();
     test_barrier();
     test_unsent();
+    test_starts();
     test_events();
     test_queue();
     test_at_least_once();

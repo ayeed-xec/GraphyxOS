@@ -98,8 +98,12 @@ int events_service_loaded(struct runtime *rt, struct service *svc);
 void events_service_changed(struct runtime *rt, struct service *svc);
 /* It is about to be freed: its streams are free, its subscriptions are removals. */
 void events_service_gone(struct runtime *rt, struct service *svc);
-/* Whether events wait for it: a reason to start it (demand.c). */
+/*
+ * Whether events wait for it. While they do and it has no process, it is started as for a
+ * socket or a timer, in the next turn of the loop and under its throttle.
+ */
 bool events_wanted(const struct runtime *rt, const struct service *svc);
+void events_timer(struct runtime *rt, struct timer *timer, uint64_t now_ms);
 void events_free(struct runtime *rt);
 
 /* ---- the requests (control.c) ---- */

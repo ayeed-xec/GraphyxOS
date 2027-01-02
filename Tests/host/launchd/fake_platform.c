@@ -553,6 +553,12 @@ static int fake_spawn(void *ctx, const struct spawn_request *req, pid_t *pid)
     if (f->spawn_error != 0) {
         return f->spawn_error;
     }
+    for (size_t i = 0; i < f->nspawn_refused; i++) {
+        if (req->argv[0] != NULL && req->argv[1] != NULL &&
+            strcmp(f->spawn_refused[i], req->argv[1]) == 0) {
+            return EACCES;
+        }
+    }
     if (f->channel_limit > 0 && f->channels_open >= f->channel_limit) {
         return EMFILE;
     }

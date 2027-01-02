@@ -135,7 +135,8 @@ struct service_events {
     size_t nfeeds;
     size_t bare; /* feeds without a subscription */
     size_t nsubscriptions;
-    size_t waiting; /* events in all its feeds */
+    size_t waiting;     /* events in all its feeds */
+    struct timer start; /* armed while events wait and it has no process */
     struct stream *streams[PUBLISHER_STREAMS_MAX];
     size_t nstreams;
 };
@@ -770,6 +771,7 @@ static void job_settle(struct runtime *rt, struct service *svc)
         }
         rt->events->njobs--;
         svc->events = NULL;
+        timer_disarm(&rt->timers, &job->start);
         rt->mem.free(rt->mem.ctx, job);
     }
 }
@@ -897,12 +899,41 @@ static void forget_told(struct runtime *rt, struct stream *stream)
 /* ---- the subscriber's side ---- */
 
 /*
- * HOOK: whether events wait for the job is another answer now (events_wanted). This is the
- * one place that tells demand.c, which sends nothing within the call.
+ * Whether events wait for the job is another answer now, or it has a process or none. The
+ * start is for the next turn: the one who asks is in the middle of a request, and the start
+ * may free the service.
  */
 static void wanted_changed(struct runtime *rt, struct service *svc)
 {
-    demand_service_changed(rt, svc);
+    struct service_events *job = svc->events;
+
+    if (job == NULL) {
+        return;
+    }
+    if (job->waiting != 0 && svc->pid <= 0 && !rt->shutting_down) {
+        if (!job->start.armed) {
+            job->start.event = TIMER_EVENTS;
+            timer_arm(&rt->timers, &job->start,
+                      rt->platform->clock_monotonic_ms(rt->platform->ctx));
+        }
+    }
+    else {
+        timer_disarm(&rt->timers, &job->start);
+    }
+}
+
+void events_timer(struct runtime *rt, struct timer *timer, uint64_t now_ms)
+{
+    struct service_events *job = (void *)((char *)timer - offsetof(struct service_events, start));
+    struct event_arg arg;
+
+    if (rt->shutting_down || job->waiting == 0 || job->svc->pid > 0) {
+        return;
+    }
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = now_ms;
+    /* It may be freed by this, and the job with it. */
+    (void)runtime_event(rt, job->svc, EV_TIMER, &arg);
 }
 
 static void count_event(struct runtime *rt, struct feed *feed, bool more)
@@ -1214,6 +1245,7 @@ void events_service_changed(struct runtime *rt, struct service *svc)
         sync(rt, svc->events);
     }
     (void)finish(rt, svc, 0);
+    wanted_changed(rt, svc);
 }
 
 void events_service_gone(struct runtime *rt, struct service *svc)

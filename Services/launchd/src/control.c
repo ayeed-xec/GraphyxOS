@@ -20,6 +20,7 @@
 #include "activity.h"
 #include "control_wire.h"
 #include "endpoint.h"
+#include "events.h"
 #include "manage.h"
 #include "platform.h"
 
@@ -78,7 +79,10 @@ struct waiting {
     } on;
 };
 
-/* An activity-next. As struct waiting, it may outlive its control. */
+/*
+ * An activity-next, events-next or events-take. As struct waiting, it may outlive its control.
+ * One of the three waiters is used.
+ */
 struct next_request {
     struct next_request *next;
     struct next_request **link;
@@ -87,6 +91,8 @@ struct next_request {
     control_reply_t reply;
     uint64_t message_id;
     struct activity_waiter waiter;
+    struct events_publisher_waiter publisher;
+    struct events_subscriber_waiter subscriber;
 };
 
 /* Memory for a writer whose answer is known to be small. */
@@ -1175,12 +1181,11 @@ static void next_done(struct activity_waiter *waiter, int error, const char *nam
     n->mem.free(n->mem.ctx, n);
 }
 
-static int run_activity_next(struct request *r)
+/* A record for a request that is answered later, in the list of its control. 0, EAGAIN, ENOMEM. */
+static int next_new(struct request *r, struct next_request **out)
 {
     struct control *control = r->control;
-    struct activity_caller caller = caller_of(r);
     struct next_request *n;
-    int error;
 
     if (control->nnexts >= (r->in->euid == 0 ? NEXT_MAX : NEXT_MAX - NEXT_ROOT)) {
         return fail(r, EAGAIN, "too many requests wait for an answer");
@@ -1194,7 +1199,6 @@ static int run_activity_next(struct request *r)
     n->mem = r->rt->mem;
     n->reply = r->in->reply;
     n->message_id = r->view.message_id;
-    n->waiter.done = next_done;
     n->next = control->nexts;
     n->link = &control->nexts;
     if (n->next != NULL) {
@@ -1202,6 +1206,20 @@ static int run_activity_next(struct request *r)
     }
     control->nexts = n;
     control->nnexts++;
+    *out = n;
+    return 0;
+}
+
+static int run_activity_next(struct request *r)
+{
+    struct activity_caller caller = caller_of(r);
+    struct next_request *n;
+    int error = next_new(r, &n);
+
+    if (error != 0) {
+        return error;
+    }
+    n->waiter.done = next_done;
     error = activity_wait(r->rt, &caller, &n->waiter);
     if (error == 0) {
         return ANSWERED_LATER; /* the record may be gone already */
@@ -1209,6 +1227,221 @@ static int run_activity_next(struct request *r)
     next_unlink(n);
     n->mem.free(n->mem.ctx, n);
     return error;
+}
+
+/* ---- event streams (events.c) ---- */
+
+static struct events_caller events_caller_of(const struct request *r)
+{
+    struct events_caller caller;
+
+    caller.pid = r->in->pid;
+    caller.pid_version = r->in->token[7];
+    caller.uid = r->in->euid;
+    return caller;
+}
+
+static int get_stream(struct request *r, char name[EVENT_STREAM_NAME_MAX + 1])
+{
+    return control_get_string(&r->view, "stream", name, EVENT_STREAM_NAME_MAX + 1) == 0
+               ? 0
+               : fail(r, EINVAL, "\"stream\" is no name of a stream");
+}
+
+/*
+ * The answer of a request that waited. It can be long, so its memory is launchd's; without
+ * it the request is answered with ENOMEM and the engine is told that nothing was said.
+ */
+static bool send_waited(struct next_request *n, struct control_writer *out)
+{
+    const struct platform *platform = n->control->rt->platform;
+    control_reply_t reply = n->reply;
+    uint64_t message_id = n->message_id;
+    bool sent = send(platform, reply, message_id, out) == 0;
+
+    if (!sent) {
+        control_writer_dispose(out);
+        send_error(platform, reply, message_id, ENOMEM, NULL);
+    }
+    return sent;
+}
+
+static bool events_next_done(struct events_publisher_waiter *waiter, int error,
+                             const struct events_change *changes, size_t count, bool barrier)
+{
+    struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, publisher));
+    bool sent = false;
+
+    if (n->control != NULL) {
+        struct control_writer out;
+
+        if (error != 0) {
+            send_error(n->control->rt->platform, n->reply, n->message_id, error, NULL);
+        }
+        else {
+            begin(&out, &n->mem, 0);
+            control_open_array(&out, "changes");
+            for (size_t i = 0; i < count; i++) {
+                control_open_dictionary(&out, NULL);
+                control_put_bool(&out, "add", changes[i].add);
+                control_put_uint64(&out, "token", changes[i].token);
+                if (changes[i].add) {
+                    control_put_plain(&out, "descriptor", changes[i].descriptor,
+                                      changes[i].descriptor_length);
+                    control_put_uint64(&out, "uid", changes[i].uid);
+                    control_put_int64(&out, "asid", changes[i].asid);
+                }
+                control_close(&out);
+            }
+            control_close(&out);
+            control_put_bool(&out, "barrier", barrier);
+            sent = send_waited(n, &out);
+        }
+        next_unlink(n);
+    }
+    n->mem.free(n->mem.ctx, n);
+    return sent;
+}
+
+static bool events_take_done(struct events_subscriber_waiter *waiter, int error, const char *name,
+                             const unsigned char *payload, size_t payload_length)
+{
+    struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, subscriber));
+    bool sent = false;
+
+    if (n->control != NULL) {
+        struct control_writer out;
+
+        if (error != 0) {
+            send_error(n->control->rt->platform, n->reply, n->message_id, error, NULL);
+        }
+        else {
+            begin(&out, &n->mem, 0);
+            control_put_string(&out, "name", name);
+            if (payload != NULL) {
+                control_put_plain(&out, "payload", payload, payload_length);
+            }
+            sent = send_waited(n, &out);
+        }
+        next_unlink(n);
+    }
+    n->mem.free(n->mem.ctx, n);
+    return sent;
+}
+
+static int run_events_wait(struct request *r, bool publisher)
+{
+    struct events_caller caller = events_caller_of(r);
+    char stream[EVENT_STREAM_NAME_MAX + 1];
+    struct next_request *n;
+    int error = get_stream(r, stream);
+
+    if (error == 0) {
+        error = next_new(r, &n);
+    }
+    if (error != 0) {
+        return error;
+    }
+    n->publisher.done = events_next_done;
+    n->subscriber.done = events_take_done;
+    error = publisher ? events_next(r->rt, &caller, stream, &n->publisher)
+                      : events_take(r->rt, &caller, stream, &n->subscriber);
+    if (error == 0) {
+        return ANSWERED_LATER; /* the record may be gone already */
+    }
+    next_unlink(n);
+    n->mem.free(n->mem.ctx, n);
+    return error;
+}
+
+static int run_events_next(struct request *r)
+{
+    return run_events_wait(r, true);
+}
+
+static int run_events_take(struct request *r)
+{
+    return run_events_wait(r, false);
+}
+
+/* A dictionary of plain values of the request: ENOENT when it has none. */
+static int get_plain(struct request *r, const char *key, const unsigned char **bytes,
+                     size_t *length)
+{
+    int error = control_get_plain(&r->view, key, EVENT_VALUE_DEPTH, EVENT_VALUE_MAX, bytes, length);
+
+    if (error == E2BIG) {
+        return fail(r, error, "the value is too long");
+    }
+    if (error == EINVAL) {
+        return fail(r, error, "the value is no dictionary of plain values");
+    }
+    return error;
+}
+
+static int run_events_fire(struct request *r)
+{
+    struct events_caller caller = events_caller_of(r);
+    char stream[EVENT_STREAM_NAME_MAX + 1];
+    const unsigned char *payload = NULL;
+    size_t length = 0;
+    uint64_t token;
+    int error = get_stream(r, stream);
+
+    if (error != 0) {
+        return error;
+    }
+    if (control_get_uint64(&r->view, "token", &token) != 0) {
+        return fail(r, EINVAL, "\"token\" is no token");
+    }
+    error = get_plain(r, "payload", &payload, &length);
+    if (error != 0 && error != ENOENT) {
+        return error;
+    }
+    return events_fire(r->rt, &caller, stream, token, payload, length);
+}
+
+static int run_events_set(struct request *r)
+{
+    struct events_caller caller = events_caller_of(r);
+    char stream[EVENT_STREAM_NAME_MAX + 1];
+    char name[EVENT_NAME_MAX + 1];
+    const unsigned char *descriptor = NULL;
+    size_t length = 0;
+    int error = get_stream(r, stream);
+
+    if (error != 0) {
+        return error;
+    }
+    error = control_get_string(&r->view, "name", name, sizeof(name));
+    if (error != 0) {
+        return fail(r, error == E2BIG ? E2BIG : EINVAL, "\"name\" is no name of an event");
+    }
+    error = get_plain(r, "descriptor", &descriptor, &length);
+    if (error != 0 && error != ENOENT) {
+        return error;
+    }
+    error = events_set(r->rt, &caller, stream, name, descriptor, length);
+    if (error == ENOSPC) {
+        return fail(r, error, "too many subscriptions");
+    }
+    return error;
+}
+
+static int run_events_limit(struct request *r)
+{
+    struct events_caller caller = events_caller_of(r);
+    char stream[EVENT_STREAM_NAME_MAX + 1];
+    uint64_t queued;
+    int error = get_stream(r, stream);
+
+    if (error != 0) {
+        return error;
+    }
+    if (control_get_uint64(&r->view, "queued", &queued) != 0) {
+        return fail(r, EINVAL, "\"queued\" is no number");
+    }
+    return events_limit(r->rt, &caller, stream, queued);
 }
 
 /* ---- the way of every request ---- */
@@ -1238,6 +1471,12 @@ static const struct operation_entry operations[] = {
     {"activity-unset", OP_COUNT, TARGET_SELF, false, run_activity_unset},
     {"activity-state", OP_COUNT, TARGET_SELF, false, run_activity_state},
     {"activity-next", OP_COUNT, TARGET_SELF, false, run_activity_next},
+    /* Nor what a job does with the event streams that are its own. */
+    {"events-next", OP_COUNT, TARGET_SELF, false, run_events_next},
+    {"events-fire", OP_COUNT, TARGET_SELF, false, run_events_fire},
+    {"events-take", OP_COUNT, TARGET_SELF, false, run_events_take},
+    {"events-set", OP_COUNT, TARGET_SELF, false, run_events_set},
+    {"events-limit", OP_COUNT, TARGET_SELF, false, run_events_limit},
 };
 
 static const struct operation_entry *operation_named(const char *name)

@@ -12,6 +12,7 @@
 #include "control.h"
 #include "demand.h"
 #include "endpoint.h"
+#include "events.h"
 #include "launchd.h"
 #include "manage.h"
 #include "platform.h"
@@ -131,6 +132,7 @@ static void sync_service(struct runtime *rt, struct service *svc)
     }
     sockets_service_changed(rt, svc);
     activity_service_changed(rt, svc);
+    events_service_changed(rt, svc);
     demand_service_changed(rt, svc);
 }
 
@@ -143,6 +145,7 @@ static void free_service(struct runtime *rt, struct service *svc)
     demand_unload(rt, svc);
     sockets_close(rt, svc);
     activity_service_gone(rt, svc);
+    events_service_gone(rt, svc);
     coalition_end(rt, svc, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     timer_disarm(&rt->timers, &svc->timer);
     set_queue(svc, NULL);
@@ -388,6 +391,10 @@ static void process_timers(struct runtime *rt, uint64_t now_ms)
         }
         if (t->event == TIMER_ACTIVITY) {
             activity_timer(rt, t, now_ms);
+            continue;
+        }
+        if (t->event == TIMER_EVENTS) {
+            events_timer(rt, t, now_ms);
             continue;
         }
         if (t->event == TIMER_SHUTDOWN) {
@@ -741,12 +748,14 @@ void runtime_free(struct runtime *rt)
         demand_unload(rt, s);
         sockets_close(rt, s);
         activity_service_gone(rt, s);
+        events_service_gone(rt, s);
         coalition_end(rt, s, rt->platform->clock_monotonic_ms(rt->platform->ctx));
     }
     demand_free(rt);
     sockets_free(rt);
     watch_free(rt);
     activity_free(rt);
+    events_free(rt);
     coalition_free(rt);
     manage_free(rt);
     store_free(rt);
@@ -808,6 +817,16 @@ int runtime_register(struct runtime *rt, struct service *svc, const char **why)
         error = demand_load(rt, svc, why);
         if (error != 0) {
             log_message(&rt->log, LOG_ERROR, "%s: cannot wait for what starts it: %s", def->label,
+                        *why);
+        }
+    }
+    if (error == 0) {
+        error = events_service_loaded(rt, svc);
+        if (error != 0) {
+            *why = error == EEXIST   ? "another job publishes one of its event streams"
+                   : error == ENOSPC ? "too many event subscriptions"
+                                     : "out of memory";
+            log_message(&rt->log, LOG_ERROR, "%s: cannot take its event streams: %s", def->label,
                         *why);
         }
     }

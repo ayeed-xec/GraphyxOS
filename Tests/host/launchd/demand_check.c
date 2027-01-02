@@ -541,7 +541,6 @@ static void test_parse(void)
          "AfterInitialDemand: key is not a boolean"},
         {KEEP("<key>NetworkState</key><true/>"), "KeepAlive NetworkState: not supported"},
         {KEEP("<key>Whatever</key><true/>"), "KeepAlive Whatever: not supported"},
-        {"<key>LaunchEvents</key><dict/>", "j: LaunchEvents: not supported"},
         {"<key>inetdCompatibility</key><dict/>", "j: inetdCompatibility: not supported"},
     };
     struct definition def;
