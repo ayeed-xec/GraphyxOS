@@ -1162,6 +1162,36 @@ windows they open themselves, take no picture and ask for no permission.
   `script.interpreter-without-x`.
 - State: open
 
+### R266 security/local-code: whether the name of an entitlement key or its value stops the program
+- Needed by: ADR-800 (the entitlements of such a program).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263; about ten more copies that
+  macOS may end, each with a crash report)
+- Asks: `value-*.flags`, for a copy signed ad hoc with one key: an invented key that is false or
+  an empty string, the application identifier under both names (one also empty), the keychain
+  groups, the team, an invented `com.apple.security` key, the application groups, and the four
+  documented `com.apple.security.cs` keys that R264 does not ask.
+- State: open
+
+### R267 security/local-code: who receives the exception message of another program
+- Needed by: ADR-799, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `*.exception-of-*`, for a port set before exec of another program (`before-exec`) and one
+  given to `posix_spawn` (`at-spawn`): from ad hoc to ad hoc, to one with the runtime flag, and
+  between two with the runtime flag. `still-there=1` with `delivered=0` means that the program
+  had not ended after two seconds; the lines of R263 now say it too.
+- State: open
+
+### R268 security/local-code: code made while it runs, and a page changed after signing
+- Needed by: ADR-791, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `adhoc.run-made` and `runtime.run-made` (memory written, then made executable with
+  `mprotect`, then called), `changed.page` (a function whose page was changed in the file after it
+  was signed ad hoc: whether it runs, and the flags after).
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
