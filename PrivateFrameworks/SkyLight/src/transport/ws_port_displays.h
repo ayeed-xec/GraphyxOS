@@ -31,6 +31,9 @@ void ws_port_displays_settle(struct ws_port_displays *displays);
 bool ws_port_displays_set_mode(struct ws_port_displays *displays, uint32_t display, uint32_t width,
                                uint32_t height);
 
+// Where each of them is that is on, the main one first. Returns how many.
+size_t ws_port_displays_bounds(const struct ws_port_displays *displays,
+                               struct ws_rect out[WS_DISPLAYS_MAX]);
 size_t ws_port_displays_count(const struct ws_port_displays *displays); // that are on
 // Those of them whose driver swaps buffers. The others get a copy of each frame.
 size_t ws_port_displays_swapped(const struct ws_port_displays *displays);

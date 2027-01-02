@@ -1356,7 +1356,9 @@ QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-window
 ADR-656, ADR-657). The service is a job of launchd, which brings the windows back after a kill
 (WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
-the server draws from surfaces too.
+the server draws from surfaces too. Keyboards and mice of IOHIDFamily reach the key window (WS-23,
+`Tests/boot/smoke-windowserver-input.sh`, ADR-663 to ADR-665), tablets too, with the default repeat;
+the user's settings for repeat and speed are not read yet, and the pointer has no acceleration.
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
 QuartzCore (Core Animation) has its model: layers, transactions and animation values in C, proved

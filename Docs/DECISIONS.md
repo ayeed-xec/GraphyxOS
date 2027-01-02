@@ -10799,6 +10799,58 @@ message for each message. A thread that receives: every call of the client half 
 events would reach the main thread through one more queue. Dropping what there is no room for: a key's
 release would be lost.
 
+### ADR-663 — Window server: several keyboards act as one, and so do several mice
+
+**Accepted.** Each device has the keys and buttons that it holds, and a count says for each key how many
+devices hold it. A press makes a KEY_DOWN when it is the first, and a release a KEY_UP when it is the
+last. So the shift of one keyboard holds for the letters of another, a device that is pulled lets go
+only of what it alone held, and a program never sees two presses of one key without a release between
+them. Caps lock is one state for all. All mice move one pointer, and parts of a point are kept.
+
+*Assumes.* That macOS does so is not known. Its kernel merges nothing (IOHIDFamily's published source
+passes each device's events on), and what its window server makes of them is in no public source. A probe
+with two keyboards that hold the same letter would tell.
+
+*Alternatives.* One state for each device that programs see: an event has no place for the device, so
+the releases could not be told apart.
+
+### ADR-664 — Window server: inputs go by their time, and a full queue is made good
+
+**Accepted.** Each device has its own queue in the kernel. The window server always takes the oldest
+event of all queues, so the order between two devices is the order in which things happened, and not
+that in which the queues are read. An input keeps the kernel's time, but never one before the input
+that came before it or after now. One that the server has no memory for is given again, and nothing
+passes it.
+
+The kernel drops an event that finds no room, and says nothing. A queue that was more than half full
+when it was read may have lost some. When it is empty the kernel is asked what each key does that the
+device held, and each modifier; a key that it does not tell of is let go. Mouse buttons are left alone,
+for each pointer event names all that are down.
+
+*Limits.* The press of a key that is no modifier, and was lost, is not found.
+
+*Alternatives.* Letting go of everything after a loss would end a held key or a drag whenever the server
+was late, also when nothing was lost.
+
+### ADR-665 — Window server: a tablet points at a place of the main display
+
+**Accepted.** The kernel gives the place of a tablet, a touch screen or QEMU's tablet as two numbers from
+0 to 1. The whole of that is the whole of the first display, which is the main one. The pointer is one for
+all devices: a tablet puts it at its place also when a mouse has moved it since, so a click is where the
+tablet says.
+
+The device rounds its place down to a 32767th, and the kernel does so twice more. Without a correction a
+click on a point of the display lands on the one before it. So three 32767ths are added, which is less
+than a point up to 10,000 points.
+
+*Limits.* A pen that is lifted out of reach with the tip still down sends no release. Pressure and tilt
+are not passed on.
+
+*Assumes.* Which display macOS takes when there are several is not known (R502).
+
+*Alternatives.* All displays together as one area: one tablet would then point between displays, and a
+window of QEMU shows one display.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
