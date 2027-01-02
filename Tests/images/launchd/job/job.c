@@ -222,9 +222,10 @@ static void restart_soon(void)
 static void run_stopper(void)
 {
     static const char *const wait_for[] = {
-        "keys",          "reader",      "abandon-true", "crash-3",    "fail-3",   "mach-start",
-        "mach-lookups",  "mach-echo-2", "mach-queue",   "mach-wrong", "mach-bad", "mach-die-2",
-        "mach-register", "xpc-many",    "control",      "demand",     "leave",
+        "keys",       "reader",       "abandon-true",  "crash-3",         "fail-3",
+        "mach-start", "mach-lookups", "mach-echo-2",   "mach-queue",      "mach-wrong",
+        "mach-bad",   "mach-die-2",   "mach-register", "xpc-many",        "control",
+        "demand",     "leave",        "events",        "events-outsider", "events-dynamic",
     };
     char boot_arguments[1024] = "";
     size_t size = sizeof(boot_arguments) - 1;

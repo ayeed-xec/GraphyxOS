@@ -126,6 +126,10 @@ Tests/images/launchd/plists/org.graphyx.mach.plist
 Tests/images/launchd/plists/org.graphyx.throttle.plist
 Tests/images/launchd/plists/org.graphyx.crash.plist
 Tests/images/launchd/plists/org.graphyx.disabled.plist
+Tests/images/launchd/plists/org.graphyx.events-dynamic.plist
+Tests/images/launchd/plists/org.graphyx.events-outsider.plist
+Tests/images/launchd/plists/org.graphyx.events-publisher.plist
+Tests/images/launchd/plists/org.graphyx.events-subscriber.plist
 Tests/images/launchd/plists/org.graphyx.keys.plist
 Tests/images/launchd/plists/org.graphyx.leave.plist
 Tests/images/launchd/plists/org.graphyx.once.plist
