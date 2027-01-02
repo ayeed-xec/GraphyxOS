@@ -169,14 +169,17 @@ for arch in "$@"; do
 		'^init: system-version exited with 0$' \
 		'^signposts: 12 checks, 0 failed$' \
 		'^init: signposts exited with 0$' \
-		'^fontservices: [0-9]+ checks, 0 failed$' \
-		'^init: fontservices exited with 0$' \
 		'^kernel-version: Darwin 25\.5\.0$' \
 		'^kernel-version: 9 checks, 0 failed$' \
 		'^init: kernel-version exited with 0$' \
 		'^quartzcore: [0-9]+ checks, 0 failed$' \
 		'^init: quartzcore exited with 0$' \
-		'^init: 0 of 30 programs failed$' \
+		'^fontservices: [0-9]+ checks, 0 failed$' \
+		'^init: fontservices exited with 0$' \
+		'^version-file: Version 26\.5 \(Build 25F71\)$' \
+		'^version-file: 11 checks, 0 failed$' \
+		'^init: version-file exited with 0$' \
+		'^init: 0 of 31 programs failed$' \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

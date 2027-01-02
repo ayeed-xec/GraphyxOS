@@ -78,6 +78,7 @@ user = ["/bin/launchd-agent"]
 "/Applications/BundleClient.app/Contents/XPCServices/org.graphyx.bundle.link.xpc/Contents/MacOS/link-service" = "/bin/launchd-service"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
 "/System/Library/LaunchDaemons/org.graphyx.kernelmanagerd.plist" = "kernelmanagerd:gen/org.graphyx.kernelmanagerd.plist"
 "/System/Library/LaunchAgents" = "launchd-job:gen/agents"

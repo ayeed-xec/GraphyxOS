@@ -25,3 +25,6 @@ components = ["dyld"]
 "/tmp" = "private/tmp"
 "/var" = "private/var"
 "/usr/lib/libSystem.dylib" = "libSystem.B.dylib"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

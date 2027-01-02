@@ -96,8 +96,8 @@ sources = [
 ]
 
 install_name          = "/usr/lib/liblzma.5.dylib"
-current_version       = "5.8.1"
-compatibility_version = "5.0.0"
+current_version       = "6.3.0"
+compatibility_version = "6.0.0"
 
 include_dirs = [".", "gen", "src/common", "src/liblzma/api", "src/liblzma/check", "src/liblzma/common", "src/liblzma/delta", "src/liblzma/lz", "src/liblzma/lzma", "src/liblzma/rangecoder", "src/liblzma/simple"]
 install_list = "Manifests/xz/install.txt"

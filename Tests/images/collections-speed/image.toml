@@ -31,3 +31,6 @@ components = ["dyld"]
 "/System/Library/Frameworks/CoreFoundation.framework/Versions/Current" = "A"
 "/System/Library/Frameworks/Foundation.framework/Foundation" = "Versions/Current/Foundation"
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

@@ -26,6 +26,7 @@ mod patch;
 mod scan;
 mod sdkfw;
 mod syscalls;
+mod system_version;
 mod testrun;
 mod tic;
 mod vendors;
@@ -314,6 +315,15 @@ fn main() {
     if cmd_arg == "icu-data" {
         match args.as_slice() {
             [out, source] => report(icu::run(out, source)),
+            _ => usage(),
+        }
+        return;
+    }
+
+    // And SystemVersion.plist of the images (Tools/forge/src/system_version.rs, ADR-841).
+    if cmd_arg == "system-version" {
+        match args.as_slice() {
+            [out] => report(system_version::run(out)),
             _ => usage(),
         }
         return;

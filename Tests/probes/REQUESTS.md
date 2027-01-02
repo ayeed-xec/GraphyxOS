@@ -1759,7 +1759,7 @@ The next requests are for the names and versions that software looks up (ADR-840
   ACPI and Intel network kexts are only there). It reads `Info.plist` files and asks IOKit for the
   list of loaded kexts. It prints only kexts whose identifier is under `com.apple.`, loads and
   changes nothing, and needs no permission.
-- State: open
+- State: done; observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2)
 
 ### R281 libsystem/dylib-ids: the versions macOS's dynamic libraries state about themselves
 - Needed by: ADR-840 and the host suite `manifest_versions`, which compares each manifest with the
@@ -1772,7 +1772,36 @@ The next requests are for the names and versions that software looks up (ADR-840
   `loaded=no` when macOS has no such library).
 - Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
   far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
-- State: open
+- State: done for 26.5 by R283: the SDK's stubs state the versions
+
+### R282 system/version: what macOS says its version is
+- Needed by: ADR-841. `SystemVersionCompat.plist` is not in our images, because public sources
+  disagree on its version (`10.16` in Apple's `compat(5)`, `16.0` in reports from the macOS 26
+  beta), and `iOSSupportVersion` is not in `SystemVersion.plist`, because no source here has it.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/system/version`
+- Asks: `file` (the keys of `SystemVersion.plist` and `SystemVersionCompat.plist`); `sysctl`
+  (`kern.osproductversion`, `kern.osproductversioncompat`, `kern.osversion`,
+  `kern.osreleasetype`, `kern.iossupportversion`, `kern.osrelease`); `compat-file` and
+  `compat-sysctl` (the same, as a program sees them that has `SYSTEM_VERSION_COMPAT=1`).
+- Run: `Tests/probes/run.sh system/version`. Most wanted on macOS 26.5. It only reads; Apple's
+  copyright line and the build's identifier are reported as present and not copied.
+- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5)
+
+### R283 sdk/tbd: what the macOS 26.5 SDK says about single libraries and symbols
+- Needed by: ADR-840 (install names and versions), AppKit's imports, and the programs that ask for
+  `___chkstk_darwin`. The Mac that runs the probes has macOS 27 now and still has the 26.5 SDK,
+  whose text stubs state what a program built for 26.5 links against.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/sdk/tbd`
+- Asks: `sdk` (its version and build, and whether it is 26.5); `library` (current and compatibility
+  version, or that it is not in the SDK); `reexport` (the libraries it re-exports); `symbol`
+  (whether the SDK lists it, in which library, whether the library has it itself or re-exports it,
+  and for which targets). Only what the two lists in the probe name; add lines there.
+- Run: `Tests/probes/run.sh --arch arm64 sdk/tbd`. The answer is the same for both architectures.
+  It reads the SDK's files and asks `xcrun` where they are, and changes nothing.
+- State: done; observed in `results/20270102T053538Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, SDK 26.5);
+  the CoreServices entries were added after that run and are open
 
 ### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
 - Needed by: tmpfs, ADR-860.
