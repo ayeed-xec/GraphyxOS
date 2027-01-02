@@ -1647,3 +1647,18 @@ The next requests are for the names and versions that software looks up (ADR-840
   whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
   `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
 - State: pending-probe. The key strings here are the names without the leading k.
+
+### R560 to R565 iokit/core: the core of IOKit.framework at its edges
+- Needed by: IOKit.framework (ADR-1270, ADR-1271, ADR-1275).
+- Spec: `Docs/spec/IOKit.md`, `Docs/spec/IOKit-exports.md`
+- Probe: `Tests/probes/iokit/core`
+- Asks: R560 `library`, `symbol` (name, versions and links of the library; which of seven disputed
+  names it has). R561 `match-null`, `match-null-one`, `matching-null-name`, `match`,
+  `superclass-unknown` (wrong matching dictionaries). R562 `first`, `interest-unknown`,
+  `interest-general` (the first services of each kind of notification, and who reads them). R563
+  `open...`, `call...`, `map-type`, `close`, `close-again` (errors of a connection). R564 `bytes...`,
+  `property-missing`, `set-not-allowed`, `plane-unknown`, `path...`, `parent...`, `from-path...`,
+  `conforms-empty`, `release-none`. R565 `source`, `source-and-queue`, `destroy-on-its-queue`.
+- Run: `Tests/probes/run.sh iokit/core`. It opens one service that every program may open, changes
+  nothing, and prints no property of the Mac.
+- State: open

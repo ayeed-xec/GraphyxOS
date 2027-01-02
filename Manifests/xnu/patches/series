@@ -40,3 +40,4 @@ x86-smp-madt-parity
 x86-lockdown-after-processors
 panic-text-on-the-screen
 lldbmacros-without-arm-register-text
+circular-queue-answers
