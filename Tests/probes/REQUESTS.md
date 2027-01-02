@@ -1508,6 +1508,15 @@ coretext/manager coretext/speed`.
 
 The next requests are for the names and versions that software looks up (ADR-840).
 
+### R342 coretext/marks: how far above a letter a mark without an anchor is set
+- Needed by: CoreText phase 2, "How it is used".
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/marks`
+- Asks: `font`, `mark`, `mark-run`: eleven short texts in ten variants of the test font, each of which
+  differs in one number (em, x-height, cap height, ascent, descent, line gap, underline, a `GPOS`).
+- Run: `Tests/probes/run.sh coretext/marks`. It uses fonts of ours from memory only and registers none.
+- State: open. Until it is answered the gap is a sixteenth of the em.
+
 ### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for
 - Needed by: ADR-840 and `Tools/ci/mac-kext-ids.txt`. Our `Image4`, `tmpfs`, `ACPIPlatform` and
   `IO82574L` keep an identifier of ours until a Mac shows the one macOS has, and every kext of
