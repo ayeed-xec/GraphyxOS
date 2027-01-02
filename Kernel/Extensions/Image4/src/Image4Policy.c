@@ -16,12 +16,18 @@
 //     mpo_proc_check_set_cs_info);
 //   what dyld may do in a process (mpo_policy_syscall, dyld_policy.h).
 //
-// An accepted signature is one whose cdhash is in a trust cache. Its code
-// runs with CS_ENFORCEMENT, CS_KILL and CS_HARD whatever the signer wrote, so
-// a page that its hashes do not cover, or that fails its hash, ends the
-// process (osfmk/vm/vm_fault.c, bsd/kern/kern_cs.c cs_invalid_page).
+// A trust cache says which code is part of the system and which the owner of
+// the build trusts. Such code runs with CS_ENFORCEMENT, CS_KILL and CS_HARD
+// whatever the signer wrote, so a page that its hashes do not cover, or that
+// fails its hash, ends the process (osfmk/vm/vm_fault.c, bsd/kern/kern_cs.c
+// cs_invalid_page). Any other signature runs as what it is, a statement of
+// its signer alone (ADR-800): never part of the system, and only with
+// entitlements that anyone may sign with (entitlements_gate.h).
 
+#include <IOKit/IOLib.h>
+#include <libkern/crypto/sha2.h>
 #include <libkern/libkern.h>
+#include <mach-o/loader.h>
 
 /* mac_policy.h names these types without including their headers. */
 #include <mach/mach_types.h>
@@ -34,6 +40,7 @@
 #include <sys/mman.h>
 #include <sys/param.h>
 #include <sys/proc.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/vm.h>
@@ -43,12 +50,14 @@
 #include <security/mac_policy.h>
 
 #include "../include/dyld_policy.h"
+#include "../include/entitlements_gate.h"
 #include "Image4Internal.h"
 
 /* Entitlements.cpp. */
 extern kern_return_t image4_entitlement_boolean(proc_t proc, const char *name);
 extern bool image4_blob_entitlement_boolean(struct cs_blob *signature, const char *name);
 extern bool image4_blob_has_entitlements(struct cs_blob *signature);
+extern entitlements_gate_t image4_blob_gate(struct cs_blob *signature);
 
 /* Leave to be debugged, under the name macOS signs with and the older one. */
 #define ENTITLEMENT_GET_TASK_ALLOW "com.apple.security.get-task-allow"
@@ -75,10 +84,10 @@ static uint64_t process_flags(struct proc *p)
  * (bsd/kern/ubc_subr.c, ubc_cs_blob_add) and, for a main binary, of the
  * process (bsd/kern/kern_exec.c, exec_mach_imgact).
  *
- * exec passes the image's CPU type; a signature added with fcntl, which is
- * how dyld adds a library's, has CPU_TYPE_ANY. Only there is an ad hoc
- * signature in no trust cache attached: its pages are then checked like any
- * other, and it can never be the signature of a process (check_exec).
+ * exec and fcntl, which is how dyld adds a library's signature, both come
+ * here, and nothing else attaches a signature to a file. So no process has
+ * entitlements that did not pass the gate below, whichever way its file got
+ * its signature.
  */
 static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu_type,
                            struct cs_blob *cs_blob, unsigned int *cs_flags,
@@ -88,11 +97,14 @@ static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu
     const uint8_t *cdhash;
     char hex[2 * TC_HASH_SIZE + 1];
     struct signature_facts facts;
+    entitlements_gate_t gate;
     uint32_t result = 0;
 
     (void)vp;
     (void)label;
     (void)signer_type;
+    (void)cpu_type;
+    (void)flags;
     (void)platform;
     (void)fatal_failure_desc;
     (void)fatal_failure_desc_len;
@@ -105,11 +117,20 @@ static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu
     image4_hex(hex, cdhash, TC_HASH_SIZE);
     facts.trust = image4_trust(cdhash);
     facts.signed_flags = *cs_flags;
-    facts.for_library = cpu_type == CPU_TYPE_ANY && flags == 0;
+    facts.local_entitlements = false;
+    facts.enforce_local = SIGNATURE_ENFORCE_LOCAL;
     facts.entitlements = false;
     facts.disable_library_validation = false;
     facts.get_task_allow = false;
-    if (facts.trust == SIGNATURE_TRUST_USER) {
+    if (facts.trust == SIGNATURE_TRUST_NONE) {
+        gate = image4_blob_gate(cs_blob);
+        facts.local_entitlements = gate == ENTITLEMENTS_GATE_PASSED;
+        if (!facts.local_entitlements) {
+            printf("Image4: cdhash %s refused: %s\n", hex, entitlements_gate_message(gate));
+            return EPERM;
+        }
+    }
+    if (facts.trust != SIGNATURE_TRUST_PLATFORM) {
         facts.entitlements = image4_blob_has_entitlements(cs_blob);
         facts.disable_library_validation =
             image4_blob_entitlement_boolean(cs_blob, ENTITLEMENT_DISABLE_LIBRARY_VALIDATION);
@@ -127,6 +148,9 @@ static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu
     }
     else if (facts.trust == SIGNATURE_TRUST_USER) {
         printf("Image4: cdhash %s is in a trust cache\n", hex);
+    }
+    else {
+        printf("Image4: cdhash %s is in no trust cache: local code\n", hex);
     }
     return 0;
 }
@@ -159,11 +183,57 @@ static int wants_exec_check(kauth_cred_t old, struct vnode *vp, off_t offset,
 }
 
 /*
- * The image runs only when the slice being run (offset) starts a signature
- * that a trust cache accepts, and when the flags exec took from the loaded
- * signature (*csflags) are the ones check_signature gives an accepted one:
- * the process is then under enforcement from its first page. For a script,
- * vp is the interpreter.
+ * Whether the slice at offset says that it has a signature. One that cannot
+ * be read counts as having one: a program runs as unsigned only when it is.
+ */
+static bool names_signature(struct vnode *vp, off_t offset)
+{
+    enum { LIMIT = 0x40000 }; /* the kernel's loader takes no more commands */
+    struct mach_header_64 header;
+    vfs_context_t context = vfs_context_current();
+    uint8_t *commands;
+    size_t at = 0;
+    bool found = true;
+
+    if (vn_rdwr(UIO_READ, vp, (caddr_t)&header, (int)sizeof(header), offset, UIO_SYSSPACE,
+                IO_NODELOCKED, vfs_context_ucred(context), NULL, vfs_context_proc(context)) != 0 ||
+        header.magic != MH_MAGIC_64 || header.sizeofcmds > LIMIT || header.sizeofcmds == 0) {
+        return true;
+    }
+    commands = IOMallocData(header.sizeofcmds);
+    if (commands == NULL) {
+        return true;
+    }
+    if (vn_rdwr(UIO_READ, vp, (caddr_t)commands, (int)header.sizeofcmds,
+                offset + (off_t)sizeof(header), UIO_SYSSPACE, IO_NODELOCKED,
+                vfs_context_ucred(context), NULL, vfs_context_proc(context)) == 0) {
+        for (uint32_t i = 0;; i++) {
+            struct load_command command;
+
+            if (i == header.ncmds) {
+                found = false;
+                break;
+            }
+            if (header.sizeofcmds - at < sizeof(command)) {
+                break;
+            }
+            memcpy(&command, commands + at, sizeof(command));
+            if (command.cmd == LC_CODE_SIGNATURE || command.cmdsize < sizeof(command) ||
+                command.cmdsize > header.sizeofcmds - at) {
+                break;
+            }
+            at += command.cmdsize;
+        }
+    }
+    IOFreeData(commands, header.sizeofcmds);
+    return found;
+}
+
+/*
+ * The image runs when the slice being run (offset) starts an accepted
+ * signature and the process is about to get the flags of that signature, or,
+ * on a CPU where macOS runs such code, when it has no signature at all
+ * (signature_policy_exec). For a script, vp is the interpreter.
  */
 static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc *p,
                       struct vnode *vp, off_t offset, struct vnode *scriptvp,
@@ -171,10 +241,11 @@ static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc 
                       struct label *execlabel, u_int *csflags, void *macpolicyattr,
                       size_t macpolicyattrlen, int *disjointp)
 {
+    struct exec_facts facts;
     struct cs_blob *blob;
     const uint8_t *cdhash;
     const char *name;
-    const char *why = NULL;
+    exec_answer_t answer;
 
     (void)old_cred;
     (void)new_cred;
@@ -189,21 +260,18 @@ static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc 
 
     blob = vp != NULL ? csvnode_get_blob(vp, offset) : NULL;
     cdhash = blob != NULL ? csblob_get_cdhash(blob) : NULL;
-    if (cdhash == NULL) {
-        why = "no accepted code signature";
-    }
-    else if (csblob_get_base_offset(blob) != offset) {
-        why = "the code signature is not the one of this slice";
-    }
-    else if (image4_trust(cdhash) == SIGNATURE_TRUST_NONE) {
-        why = "cdhash in no trust cache";
-    }
-    else if (csflags == NULL || (*csflags & SIGNATURE_CS_ACCEPTED) != SIGNATURE_CS_ACCEPTED) {
-        why = "the image was not loaded under its code signature";
-    }
-    if (why != NULL) {
+    facts.has_signature = cdhash != NULL;
+    facts.names_signature = cdhash != NULL || vp == NULL || names_signature(vp, offset);
+    facts.own_slice = cdhash != NULL && csblob_get_base_offset(blob) == offset;
+    facts.trust = cdhash != NULL ? image4_trust(cdhash) : SIGNATURE_TRUST_NONE;
+    facts.run_unsigned = SIGNATURE_RUN_UNSIGNED;
+    facts.blob_flags = blob != NULL ? csblob_get_flags(blob) : 0;
+    facts.process_flags = csflags != NULL ? *csflags : 0;
+    answer = signature_policy_exec(&facts);
+    if (answer != EXEC_ALLOWED) {
         name = vp != NULL ? vnode_getname(vp) : NULL;
-        printf("Image4: exec of %s refused: %s\n", name != NULL ? name : "(unnamed)", why);
+        printf("Image4: exec of %s refused: %s\n", name != NULL ? name : "(unnamed)",
+               signature_policy_exec_message(answer));
         if (name != NULL) {
             vnode_putname(name);
         }
@@ -214,10 +282,10 @@ static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc 
 
 /*
  * Library validation (ADR-792): whether the current process may have the
- * file at this offset as code. Every process needs a signature there, since
- * a page without a hash ends a process under enforcement; a process with
- * library validation needs an accepted one, and a platform binary a platform
- * one (signature_policy.h).
+ * file at this offset as code. A process under enforcement needs a signature
+ * there, since a page without a hash ends it; a process with library
+ * validation needs one that a trust cache names, and a platform binary a
+ * platform one (signature_policy.h).
  */
 static library_answer_t library_answer(struct proc *p, struct fileglob *fg, off_t offset)
 {
@@ -294,22 +362,29 @@ static int check_library_validation(struct proc *p, struct fileglob *fg, off_t s
 
 /*
  * MAP_JIT memory is exempt from page checks (osfmk/vm/vm_fault.c,
- * cs_bypass), so only a program signed for it gets any.
+ * cs_bypass): who gets it is signature_policy_jit's answer.
  */
 static int check_map_anon(struct proc *proc, kauth_cred_t cred, user_addr_t u_addr,
                           user_size_t u_size, int prot, int flags, int *maxprot)
 {
+    const uint8_t *cdhash;
+
     (void)cred;
     (void)u_addr;
     (void)u_size;
     (void)prot;
     (void)maxprot;
 
-    if ((flags & MAP_JIT) != 0 && (process_flags(proc) & CS_SIGNED) != 0 &&
-        image4_entitlement_boolean(proc, ENTITLEMENT_ALLOW_JIT) != KERN_SUCCESS) {
-        return EPERM;
+    if ((flags & MAP_JIT) == 0) {
+        return 0;
     }
-    return 0;
+    cdhash = cs_get_cdhash(proc);
+    return signature_policy_jit((uint32_t)process_flags(proc),
+                                cdhash != NULL ? image4_trust(cdhash) : SIGNATURE_TRUST_NONE,
+                                image4_entitlement_boolean(proc, ENTITLEMENT_ALLOW_JIT) ==
+                                    KERN_SUCCESS)
+               ? 0
+               : EPERM;
 }
 
 /* VM_PROT_TRUSTED would mark pages as validated without a hash. */
@@ -465,25 +540,70 @@ static int check_set_cs_info(kauth_cred_t cred, struct proc *target, unsigned in
  * before it sends the message of a process there (osfmk/kern/exception.c,
  * security/mac_mach.c). Receiving them is a way of debugging, so they follow
  * the rule of check_control, with the process that set the port as the
- * caller.
+ * caller. Local code without the runtime flag is heard by any (ADR-800).
  */
 static int label_slot;
 
+/* The key of exception_program, drawn at every boot. */
+static uint8_t exception_key[SHA256_BLOCK_LENGTH];
+
+/* HMAC-SHA-256 of a cdhash (RFC 2104); the key is one block long. */
+static void exception_program(const uint8_t cdhash[CS_CDHASH_LEN],
+                              uint8_t digest[SHA256_DIGEST_LENGTH])
+{
+    uint8_t pad[SHA256_BLOCK_LENGTH];
+    SHA256_CTX hash;
+
+    for (size_t i = 0; i < sizeof(pad); i++) {
+        pad[i] = exception_key[i] ^ 0x36;
+    }
+    SHA256_Init(&hash);
+    SHA256_Update(&hash, pad, sizeof(pad));
+    SHA256_Update(&hash, cdhash, CS_CDHASH_LEN);
+    SHA256_Final(digest, &hash);
+    for (size_t i = 0; i < sizeof(pad); i++) {
+        pad[i] = exception_key[i] ^ 0x5c;
+    }
+    SHA256_Init(&hash);
+    SHA256_Update(&hash, pad, sizeof(pad));
+    SHA256_Update(&hash, digest, SHA256_DIGEST_LENGTH);
+    SHA256_Final(digest, &hash);
+}
+
 static uint64_t exception_party(struct proc *p)
 {
-    bool debugger;
+    uint8_t program[SHA256_DIGEST_LENGTH];
+    const uint8_t *cdhash;
+    uint64_t flags;
+    uint64_t facts = 0;
 
     if (p == NULL) {
         return 0;
     }
     if (p == kernproc) {
-        return signature_policy_exception_party(NULL, false, true);
+        return signature_policy_exception_party(NULL, EXCEPTION_PARTY_DEBUGGER);
     }
-    debugger = csproc_get_platform_binary(p) &&
-               (image4_entitlement_boolean(p, ENTITLEMENT_DEBUGGER) == KERN_SUCCESS ||
-                image4_entitlement_boolean(p, ENTITLEMENT_TASK_FOR_PID) == KERN_SUCCESS);
-    return signature_policy_exception_party(cs_get_cdhash(p),
-                                            (process_flags(p) & CS_GET_TASK_ALLOW) != 0, debugger);
+    flags = process_flags(p);
+    /* A signature its file got later is not the one of an unsigned process. */
+    cdhash = (flags & CS_SIGNED) != 0 ? cs_get_cdhash(p) : NULL;
+    if (cdhash == NULL || image4_trust(cdhash) == SIGNATURE_TRUST_NONE) {
+        facts |= EXCEPTION_PARTY_LOCAL;
+    }
+    if ((flags & CS_RUNTIME) != 0) {
+        facts |= EXCEPTION_PARTY_RUNTIME;
+    }
+    if ((flags & CS_GET_TASK_ALLOW) != 0) {
+        facts |= EXCEPTION_PARTY_DEBUGGABLE;
+    }
+    if (csproc_get_platform_binary(p) &&
+        (image4_entitlement_boolean(p, ENTITLEMENT_DEBUGGER) == KERN_SUCCESS ||
+         image4_entitlement_boolean(p, ENTITLEMENT_TASK_FOR_PID) == KERN_SUCCESS)) {
+        facts |= EXCEPTION_PARTY_DEBUGGER;
+    }
+    if (cdhash != NULL) {
+        exception_program(cdhash, program);
+    }
+    return signature_policy_exception_party(cdhash != NULL ? program : NULL, facts);
 }
 
 static int exception_label_init(struct label *label)
@@ -587,8 +707,10 @@ static mac_policy_handle_t policy_handle;
 
 int image4_policy_register(void)
 {
-    int error = mac_policy_register(&policy_conf, &policy_handle, NULL);
+    int error;
 
+    read_random(exception_key, sizeof(exception_key));
+    error = mac_policy_register(&policy_conf, &policy_handle, NULL);
     if (error != 0) {
         printf("Image4: the code signature policy did not register: %d\n", error);
     }

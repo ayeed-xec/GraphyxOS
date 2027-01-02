@@ -21,6 +21,7 @@
 #include <sys/proc_private.h>
 #include <sys/vnode.h>
 
+#include "../include/entitlements_gate.h"
 #include "../include/entitlements_xml.h"
 
 extern "C" kern_return_t image4_entitlement_copy(struct proc *proc, const char *name, void **value);
@@ -29,6 +30,7 @@ extern "C" kern_return_t image4_entitlement_string(struct proc *proc, const char
                                                    const char *value);
 extern "C" bool image4_blob_entitlement_boolean(struct cs_blob *signature, const char *name);
 extern "C" bool image4_blob_has_entitlements(struct cs_blob *signature);
+extern "C" entitlements_gate_t image4_blob_gate(struct cs_blob *signature);
 
 /* Whether the process still runs what its signature covers. */
 static bool entitlement_process_valid(struct proc *proc)
@@ -230,4 +232,23 @@ extern "C" bool image4_blob_entitlement_boolean(struct cs_blob *signature, const
     }
     return entitlements_lookup(start, count, name, &found) == ENTITLEMENTS_OK &&
            found.kind == ENTITLEMENT_KIND_TRUE;
+}
+
+/*
+ * Whether code that no trust cache names may carry these entitlements
+ * (ADR-800). Both calls check the blob against its hash in the code
+ * directory; they are what csops and the queries above read from later.
+ */
+extern "C" entitlements_gate_t image4_blob_gate(struct cs_blob *signature)
+{
+    void *xml = NULL;
+    size_t xml_length = 0;
+    const CS_GenericBlob *der = NULL;
+    size_t der_length = 0;
+
+    if (signature == NULL || csblob_get_entitlements(signature, &xml, &xml_length) != 0 ||
+        csblob_get_der_entitlements(signature, &der, &der_length) != 0) {
+        return ENTITLEMENTS_GATE_MALFORMED;
+    }
+    return entitlements_gate(xml, xml_length, der, der_length);
 }

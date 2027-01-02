@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <mach-o/loader.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@
 
 #include "../userland/check.h"
 #include "cs.h"
+#include "resign.h"
 
 /* How a run ended: the exit status, or one of these. */
 #define KILLED (-SIGKILL)
@@ -41,6 +43,13 @@
 #define PLAIN "/bin/cs-plain"
 #define OTHER "/bin/cs-other"
 
+/* In no trust cache: signed by someone, and that is all the kernel knows. */
+#define LOCAL "/bin/cs-local"
+#define LOCAL_DEBUGGABLE "/bin/cs-local-debuggable"
+#define LOCAL_JIT "/bin/cs-local-jit"
+#define LOCAL_KEYS "/bin/cs-local-keys"
+#define LOCAL_RUNTIME "/bin/cs-local-runtime"
+
 /* Not signed by forge: put in the image with the bytes they came with. */
 #define KEPT "/opt/kept/signed"
 #define KEPT_UNSIGNED "/opt/kept/unsigned"
@@ -54,6 +63,15 @@
 #define HEADER_PAGE 0x1000
 
 #define ACCEPTED_FLAGS (CS_VALID | CS_SIGNED | CS_ENFORCEMENT | CS_KILL | CS_HARD)
+
+/* Where the two architectures differ for code in no trust cache (ADR-800). */
+#if defined(__x86_64__)
+#define LOCAL_FLAGS (CS_VALID | CS_SIGNED | CS_KILL)
+#define WITHOUT_HASHES CS_ALLOWED
+#else
+#define LOCAL_FLAGS ACCEPTED_FLAGS
+#define WITHOUT_HASHES CS_REFUSED
+#endif
 
 static int open_console(void)
 {
@@ -155,6 +173,12 @@ static int run_with(const char *insert, const char *path, const char *what, cons
 static int run(const char *path, const char *what, const char *first, const char *second)
 {
     return run_with(NULL, path, what, first, second);
+}
+
+/* The kernel did not start it: exec failed, or ended the process in its place. */
+static int not_executed(int result)
+{
+    return result == KILLED || result == 126;
 }
 
 /* Starts PATH and waits for the byte that says it runs. */
@@ -504,6 +528,24 @@ static void exceptions(void)
     CHECK(run(PLAIN, "catch", DEBUGGABLE, "") == CS_ALLOWED);
     CHECK(run(DEBUGGER, "catch", ENTITLED, "") == CS_ALLOWED);
     CHECK(run(DEBUGGER, "catch", PLATFORM, "") == CS_ALLOWED);
+
+    /* Code in no trust cache: heard by any without the runtime flag, and hears itself. */
+    CHECK(run(LOCAL, "catch", LOCAL, "") == CS_ALLOWED);
+    CHECK(run(PLAIN, "catch", LOCAL, "") == CS_ALLOWED);
+    CHECK(run(LOCAL_RUNTIME, "catch", LOCAL, "") == CS_ALLOWED);
+    CHECK(run(LOCAL_RUNTIME, "catch", LOCAL_RUNTIME, "") == CS_ALLOWED);
+    CHECK(run(LOCAL, "catch", LOCAL_RUNTIME, "") == CS_REFUSED);
+    CHECK(run(PLATFORM, "catch", LOCAL_RUNTIME, "") == CS_REFUSED);
+    CHECK(run(DEBUGGER, "catch", LOCAL_RUNTIME, "") == CS_ALLOWED);
+    CHECK(run(LOCAL, "catch", PLAIN, "") == CS_REFUSED);
+    CHECK(run(LOCAL, "catch", ENTITLED, "") == CS_REFUSED);
+    CHECK(run(LOCAL, "catch", PLATFORM, "") == CS_REFUSED);
+    CHECK(run(LOCAL, "catch", DEBUGGABLE, "") == CS_ALLOWED);
+#if defined(__x86_64__)
+    CHECK(run(LOCAL, "catch", KEPT_UNSIGNED, "") == CS_ALLOWED);
+    CHECK(run(KEPT_UNSIGNED, "catch", PLAIN, "") == CS_REFUSED);
+    CHECK(run(KEPT_UNSIGNED, "catch", LOCAL_RUNTIME, "") == CS_REFUSED);
+#endif
 }
 
 /*
@@ -536,9 +578,281 @@ static void kept(void)
     CHECK(run("/tmp/kept-changed", "touch", "3", "") == KILLED);
     free(file.bytes);
 
-    /* The same program without a signature is not executed. */
+    /* The same program without a signature. */
     result = run(KEPT_UNSIGNED, "nothing", "", "");
-    CHECK(result == KILLED || result == 126);
+#if defined(__x86_64__)
+    CHECK(result == CS_ALLOWED);
+    snprintf(mask, sizeof(mask), "%x", CS_VALID);
+    CHECK(run(KEPT_UNSIGNED, "flags", mask, "") == CS_REFUSED);
+    snprintf(mask, sizeof(mask), "%x", CS_SIGNED);
+    CHECK(run(KEPT_UNSIGNED, "flags", mask, "") == CS_REFUSED);
+    CHECK(run(KEPT_UNSIGNED, "entitled", "", "") == CS_REFUSED);
+#else
+    CHECK(not_executed(result));
+#endif
+}
+
+/* Runs PATH with posix_spawn. */
+static int spawned(const char *path, const char *what)
+{
+    char *argv[] = {(char *)path, (char *)what, NULL};
+    char *environment[] = {"PATH=/usr/bin:/bin", NULL};
+    pid_t pid = -1;
+    int error = posix_spawn(&pid, path, NULL, NULL, argv, environment);
+    int result = error != 0 ? 126 : ended(pid);
+
+    (void)open_console();
+    printf("codesign: spawn %s %s: %d (error %d)\n", path, what, result, error);
+    return result;
+}
+
+/* Adds the signature in FROM to the file PATH, as dyld does; 0 or errno. */
+static int add_signature(const char *path, const struct file *from, size_t signature)
+{
+    fsignatures_t add = {0};
+    int fd = open(path, O_RDONLY);
+    int error;
+
+    if (fd < 0) {
+        return errno;
+    }
+    add.fs_blob_start = from->bytes + signature;
+    add.fs_blob_size = from->size - signature;
+    error = fcntl(fd, F_ADDSIGS, &add) == -1 ? errno : 0;
+    close(fd);
+    printf("codesign: signature added to %s: error %d\n", path, error);
+    return error;
+}
+
+static int write_script(const char *path, const char *text)
+{
+    struct file script = {(unsigned char *)(uintptr_t)text, strlen(text)};
+
+    return write_file(path, &script);
+}
+
+/* A program that only its signer vouches for runs under that signature (ADR-800). */
+static void local(void)
+{
+    struct file file;
+    size_t table, signature;
+    char mask[16];
+    int usable = read_file(LOCAL, &file) && layout(&file, &table, &signature);
+
+    CHECK(usable);
+    if (!usable) {
+        return;
+    }
+    snprintf(mask, sizeof(mask), "%x", LOCAL_FLAGS);
+    CHECK(run(LOCAL, "flags", mask, "") == CS_ALLOWED);
+    snprintf(mask, sizeof(mask), "%x", CS_ENFORCEMENT);
+    CHECK(run(LOCAL, "flags", mask, "") ==
+          ((LOCAL_FLAGS & CS_ENFORCEMENT) != 0 ? CS_ALLOWED : CS_REFUSED));
+    snprintf(mask, sizeof(mask), "%x", CS_PLATFORM_BINARY);
+    CHECK(run(LOCAL, "flags", mask, "") == CS_REFUSED);
+    snprintf(mask, sizeof(mask), "%x", CS_REQUIRE_LV);
+    CHECK(run(LOCAL, "flags", mask, "") == CS_REFUSED);
+    snprintf(mask, sizeof(mask), "%x", ACCEPTED_FLAGS | CS_RUNTIME | CS_REQUIRE_LV);
+    CHECK(run(LOCAL_RUNTIME, "flags", mask, "") == CS_ALLOWED);
+    snprintf(mask, sizeof(mask), "%x", LOCAL_FLAGS | CS_GET_TASK_ALLOW);
+    CHECK(run(LOCAL_DEBUGGABLE, "flags", mask, "") == CS_ALLOWED);
+    CHECK(run(LOCAL, "entitled", "", "") == CS_REFUSED);
+    CHECK(spawned(LOCAL, "nothing") == CS_ALLOWED);
+
+    /* Memory that is written and run. */
+    CHECK(run(LOCAL, "write-execute", "", "") == WITHOUT_HASHES);
+    CHECK(run(LOCAL, "jit", "", "") == CS_ALLOWED);
+    CHECK(run(LOCAL_RUNTIME, "jit", "", "") == CS_REFUSED);
+    CHECK(run(LOCAL_JIT, "jit", "", "") == CS_ALLOWED);
+
+    /* Its libraries. */
+    CHECK(run(LOCAL, "load", LIBRARY_PLATFORM, "") == CS_ALLOWED);
+    CHECK(run(LOCAL, "load", LIBRARY_UNTRUSTED, "") == CS_ALLOWED);
+    CHECK(run(LOCAL, "load", LIBRARY_UNSIGNED, "") == WITHOUT_HASHES);
+    CHECK(run(LOCAL_RUNTIME, "load", LIBRARY_PLATFORM, "") == CS_ALLOWED);
+    CHECK(run(LOCAL_RUNTIME, "load", LIBRARY_UNTRUSTED, "") == CS_REFUSED);
+    CHECK(run(LOCAL_RUNTIME, "load", LIBRARY_UNSIGNED, "") == CS_REFUSED);
+    CHECK(run_with(LIBRARY_UNTRUSTED, LOCAL, "environment", "", "") == CS_ALLOWED);
+    CHECK(run_with(LIBRARY_UNTRUSTED, LOCAL_RUNTIME, "environment", "", "") == CS_REFUSED);
+
+    /* One byte of one page changed: it starts, and ends at that page. */
+    file.bytes[table + 3 * CS_TABLE_PAGE + 1] ^= 1;
+    CHECK(write_file("/tmp/local-changed", &file));
+    CHECK(run("/tmp/local-changed", "touch", "2", "") == CS_ALLOWED);
+    CHECK(run("/tmp/local-changed", "touch", "3", "") == KILLED);
+    free(file.bytes);
+}
+
+/*
+ * A key that not everyone may sign with reaches no process, whichever way
+ * the signature that has it comes to the kernel.
+ */
+static void restricted_keys(void)
+{
+    struct file keys, plain;
+    size_t table, signature, plain_signature;
+    int fd;
+    int usable = read_file(LOCAL_KEYS, &keys) && layout(&keys, &table, &signature) &&
+                 read_file(LOCAL, &plain) && layout(&plain, &table, &plain_signature);
+
+    CHECK(usable);
+    if (!usable) {
+        return;
+    }
+    CHECK(not_executed(run(LOCAL_KEYS, "nothing", "", "")));
+    CHECK(not_executed(run(LOCAL_KEYS, "nothing", "", "")));
+    CHECK(not_executed(spawned(LOCAL_KEYS, "nothing")));
+
+    /* As the interpreter of a script, beside one that may run. */
+    CHECK(write_script("/tmp/script", "#!" LOCAL " nothing\n"));
+    CHECK(run("/tmp/script", "", "", "") == CS_ALLOWED);
+    CHECK(write_script("/tmp/script-keys", "#!" LOCAL_KEYS " nothing\n"));
+    CHECK(not_executed(run("/tmp/script-keys", "", "", "")));
+
+    /* As a set-ID file. */
+    CHECK(write_file("/tmp/set-id", &plain) && chmod("/tmp/set-id", 04755) == 0);
+    CHECK(run("/tmp/set-id", "nothing", "", "") == CS_ALLOWED);
+    CHECK(write_file("/tmp/set-id-keys", &keys) && chmod("/tmp/set-id-keys", 04755) == 0);
+    CHECK(not_executed(run("/tmp/set-id-keys", "nothing", "", "")));
+
+    /* Added to a file before it is run. */
+    CHECK(write_file("/tmp/added-keys", &keys));
+    CHECK(add_signature("/tmp/added-keys", &keys, signature) != 0);
+    CHECK(not_executed(run("/tmp/added-keys", "nothing", "", "")));
+    CHECK(write_file("/tmp/added", &plain));
+    CHECK(add_signature("/tmp/added", &plain, plain_signature) == 0);
+    CHECK(run("/tmp/added", "nothing", "", "") == CS_ALLOWED);
+
+    /* A file keeps the signature it has: the kernel does not look at a second one. */
+    (void)add_signature("/tmp/added", &keys, signature);
+    CHECK(run("/tmp/added", "nothing", "", "") == CS_ALLOWED);
+    CHECK(run("/tmp/added", "entitled", "", "") == CS_REFUSED);
+
+    /* The whole file replaced by the other program, in place. */
+    fd = open("/tmp/added", O_WRONLY);
+    CHECK(fd >= 0 && write(fd, keys.bytes, keys.size) == (ssize_t)keys.size);
+    CHECK(fd >= 0 && ftruncate(fd, (off_t)keys.size) == 0 && close(fd) == 0);
+    CHECK(not_executed(run("/tmp/added", "nothing", "", "")));
+    CHECK(not_executed(run("/tmp/added", "entitled", "", "")));
+#if defined(__x86_64__)
+    /* And to a file that runs without one. */
+    CHECK(add_signature(KEPT_UNSIGNED, &keys, signature) != 0);
+    CHECK(run(KEPT_UNSIGNED, "entitled", "", "") == CS_REFUSED);
+#endif
+    free(keys.bytes);
+    free(plain.bytes);
+}
+
+#define PLIST(body) "<plist version=\"1.0\"><dict>" body "</dict></plist>"
+#define FREE_KEY "com.apple.security.get-task-allow"
+#define RESTRICTED_KEY "task_for_pid-allow"
+
+/*
+ * A signature whose XML and DER entitlements do not say the same, or that are
+ * not well formed, runs nothing, though each of its hashes is right.
+ */
+static void entitlement_forms(void)
+{
+    static const char free_xml[] = PLIST("<key>" FREE_KEY "</key><true/>");
+    static const struct {
+        const char *path;
+        const char *xml;
+        const char *der_key; /* NULL: no DER form */
+        int der_value;
+        int cut; /* bytes left off the DER form */
+        int runs;
+    } cases[] = {
+        /* The first four show that the signer and the program are in order. */
+        {"/tmp/form-none", NULL, NULL, 0, 0, 1},
+        {"/tmp/form-xml", free_xml, NULL, 0, 0, 1},
+        {"/tmp/form-same", free_xml, FREE_KEY, 1, 0, 1},
+        {"/tmp/form-false", PLIST("<key>" FREE_KEY "</key><false/>"), FREE_KEY, 0, 0, 1},
+        {"/tmp/form-key", free_xml, RESTRICTED_KEY, 1, 0, 0},
+        {"/tmp/form-value", free_xml, FREE_KEY, 0, 0, 0},
+        {"/tmp/form-empty", PLIST(""), RESTRICTED_KEY, 1, 0, 0},
+        {"/tmp/form-der", NULL, FREE_KEY, 1, 0, 0},
+        {"/tmp/form-both", PLIST("<key>" RESTRICTED_KEY "</key><true/>"), RESTRICTED_KEY, 1, 0, 0},
+        {"/tmp/form-cut", free_xml, FREE_KEY, 1, 1, 0},
+        {"/tmp/form-twice", PLIST("<key>" FREE_KEY "</key><true/><key>" FREE_KEY "</key><true/>"),
+         NULL, 0, 0, 0},
+        {"/tmp/form-open", "<plist version=\"1.0\"><dict><key>" FREE_KEY "</key><true/>", NULL, 0,
+         0, 0},
+    };
+    struct file plain;
+    int usable = read_file(LOCAL, &plain);
+
+    CHECK(usable);
+    if (!usable) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        unsigned char der[128];
+        size_t length = 0;
+        struct file made;
+        int result;
+
+        if (cases[i].der_key != NULL) {
+            length = der_boolean(der, sizeof(der), cases[i].der_key, cases[i].der_value);
+            CHECK(length != 0);
+            length -= (size_t)cases[i].cut;
+        }
+        made.bytes = resign(plain.bytes, plain.size, cases[i].xml, length != 0 ? der : NULL, length,
+                            &made.size);
+        CHECK(made.bytes != NULL);
+        if (made.bytes == NULL) {
+            continue;
+        }
+        CHECK(write_file(cases[i].path, &made));
+        result = run(cases[i].path, "nothing", "", "");
+        CHECK(cases[i].runs ? result == CS_ALLOWED : not_executed(result));
+        CHECK(unlink(cases[i].path) == 0);
+        free(made.bytes);
+    }
+    free(plain.bytes);
+}
+
+/*
+ * What the first exec of a file costs, when its signature is attached and
+ * judged, and the second, when it is there: for a program of the system, a
+ * local one and a local one with entitlements. Every file is new.
+ */
+static void measure_first(void)
+{
+    enum { RUNS = 30, KINDS = 3 };
+    static const char *const from[KINDS] = {PLATFORM, LOCAL, LOCAL_DEBUGGABLE};
+    struct file files[KINDS];
+    long long spent[KINDS][2] = {{0}};
+    int failed = 0;
+
+    for (int kind = 0; kind < KINDS; kind++) {
+        if (!read_file(from[kind], &files[kind])) {
+            return;
+        }
+    }
+    quiet = 1;
+    /* In turns, so that what else the machine does falls on all alike. */
+    for (int run_number = 0; run_number < RUNS; run_number++) {
+        for (int kind = 0; kind < KINDS; kind++) {
+            failed += !write_file("/tmp/first", &files[kind]);
+            for (int again = 0; again < 2; again++) {
+                struct timespec start_time, end_time;
+
+                clock_gettime(CLOCK_MONOTONIC, &start_time);
+                failed += run("/tmp/first", "nothing", "", "") != CS_ALLOWED;
+                clock_gettime(CLOCK_MONOTONIC, &end_time);
+                spent[kind][again] += (end_time.tv_sec - start_time.tv_sec) * 1000000LL +
+                                      (end_time.tv_nsec - start_time.tv_nsec) / 1000;
+            }
+            failed += unlink("/tmp/first") != 0;
+        }
+    }
+    quiet = 0;
+    for (int kind = 0; kind < KINDS; kind++) {
+        printf("codesign: measured: copy of %s: first exec %lld, second %lld microseconds each "
+               "(%d runs, %d failed)\n",
+               from[kind], spent[kind][0] / RUNS, spent[kind][1] / RUNS, RUNS, failed);
+        free(files[kind].bytes);
+    }
 }
 
 /*
@@ -587,7 +901,11 @@ int main(void)
     debugging();
     exceptions();
     kept();
+    local();
+    restricted_keys();
+    entitlement_forms();
     measure();
+    measure_first();
     (void)finish("codesign");
     printf("codesign: done\n");
     fflush(stdout);

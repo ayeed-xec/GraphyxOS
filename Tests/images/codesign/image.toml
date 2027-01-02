@@ -19,9 +19,16 @@ user = [
     "/bin/cs-plain",
     "/usr/lib/cs/user.dylib",
 ]
-# Signed, and in no trust cache.
-untrusted = ["/usr/lib/cs/untrusted.dylib"]
-runtime   = ["/bin/cs-runtime"]
+# Signed, and in no trust cache: local code (ADR-800).
+untrusted = [
+    "/bin/cs-local",
+    "/bin/cs-local-debuggable",
+    "/bin/cs-local-jit",
+    "/bin/cs-local-keys",
+    "/bin/cs-local-runtime",
+    "/usr/lib/cs/untrusted.dylib",
+]
+runtime = ["/bin/cs-runtime", "/bin/cs-local-jit", "/bin/cs-local-runtime"]
 
 [programs]
 "/sbin/launchd"       = "test-codesign"
@@ -36,6 +43,11 @@ runtime   = ["/bin/cs-runtime"]
 "/bin/cs-runtime"     = "test-cs-helper"
 "/bin/cs-plain"       = "test-cs-helper"
 "/bin/cs-other"       = "test-cs-other"
+"/bin/cs-local"            = "test-cs-helper"
+"/bin/cs-local-debuggable" = "test-cs-helper"
+"/bin/cs-local-jit"        = "test-cs-helper"
+"/bin/cs-local-keys"       = "test-cs-helper"
+"/bin/cs-local-runtime"    = "test-cs-helper"
 
 [entitlements]
 "/bin/cs-platform"    = "Tests/images/codesign/entitled.plist"
@@ -45,6 +57,9 @@ runtime   = ["/bin/cs-runtime"]
 "/bin/cs-environment" = "Tests/images/codesign/environment.plist"
 "/bin/cs-unvalidated" = "Tests/images/codesign/unvalidated.plist"
 "/bin/cs-jit"         = "Tests/images/codesign/jit.plist"
+"/bin/cs-local-debuggable" = "Tests/images/codesign/free.plist"
+"/bin/cs-local-jit"        = "Tests/images/codesign/jit.plist"
+"/bin/cs-local-keys"       = "Tests/images/codesign/entitled.plist"
 
 [directories]
 "/dev"         = "755"

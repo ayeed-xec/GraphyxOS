@@ -40,6 +40,9 @@ struct limits {
     size_t depth;
     size_t keys;
     size_t nodes;
+    size_t unseen; /* inside a value the walk does not enter */
+    entitlements_visit_t visit;
+    void *context;
     char key[ENTITLEMENTS_MAX_TEXT + 1];
     uint32_t seen[ENT_HASH_SLOTS];
 };
@@ -375,6 +378,16 @@ static int text_char_allowed(enum text_charset charset, unsigned char c)
 }
 
 /* Reads decoded character data up to '<'. out may be NULL to validate only. */
+/* Tells the walk, if this parse is one, what was met. */
+static int tell(const struct limits *limits, enum entitlement_event event, const char *text,
+                size_t length)
+{
+    if (limits->visit == NULL || limits->unseen != 0) {
+        return ENTITLEMENTS_OK;
+    }
+    return limits->visit(limits->context, event, text, length);
+}
+
 static int read_text(struct scan *s, char *out, size_t capacity, size_t *length,
                      enum text_charset charset)
 {
@@ -519,6 +532,9 @@ static int parse_dict_body(struct scan *s, struct limits *limits, int top, struc
             memcmp(limits->key, lookup->name, length) == 0) {
             match = 1;
         }
+        if (top && tell(limits, ENTITLEMENT_EVENT_KEY, limits->key, length) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (skip_space(s) != ENTITLEMENTS_OK) {
             return ENTITLEMENTS_INVALID;
         }
@@ -561,8 +577,8 @@ static int parse_root(struct scan *s, struct limits *limits, struct lookup *look
     return close_tag(s, "dict");
 }
 
-static int parse_boolean(struct scan *s, struct entitlement_value *value, int self_close,
-                         enum entitlement_kind kind)
+static int parse_boolean(struct scan *s, struct limits *limits, struct entitlement_value *value,
+                         int self_close, enum entitlement_kind kind)
 {
     size_t length = 0;
 
@@ -577,7 +593,9 @@ static int parse_boolean(struct scan *s, struct entitlement_value *value, int se
     if (value != NULL) {
         value->kind = kind;
     }
-    return ENTITLEMENTS_OK;
+    return tell(limits,
+                kind == ENTITLEMENT_KIND_TRUE ? ENTITLEMENT_EVENT_TRUE : ENTITLEMENT_EVENT_FALSE,
+                NULL, 0);
 }
 
 static int parse_value(struct scan *s, struct limits *limits, struct entitlement_value *value)
@@ -603,10 +621,10 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
         return ENTITLEMENTS_INVALID;
     }
     if (name_length == 4 && memcmp(name, "true", 4) == 0) {
-        return parse_boolean(s, value, self_close, ENTITLEMENT_KIND_TRUE);
+        return parse_boolean(s, limits, value, self_close, ENTITLEMENT_KIND_TRUE);
     }
     if (name_length == 5 && memcmp(name, "false", 5) == 0) {
-        return parse_boolean(s, value, self_close, ENTITLEMENT_KIND_FALSE);
+        return parse_boolean(s, limits, value, self_close, ENTITLEMENT_KIND_FALSE);
     }
     if (name_length == 6 && memcmp(name, "string", 6) == 0) {
         size_t length = 0;
@@ -615,11 +633,14 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
             if (value != NULL) {
                 value->kind = ENTITLEMENT_KIND_STRING;
             }
-            return ENTITLEMENTS_OK;
+            return tell(limits, ENTITLEMENT_EVENT_STRING, "", 0);
         }
-        ok = read_text(s, value != NULL ? value->text : NULL, ENTITLEMENTS_MAX_TEXT, &length,
+        /* The key in hand is done with once its value is read. */
+        ok = read_text(s, value != NULL ? value->text : limits->key, ENTITLEMENTS_MAX_TEXT, &length,
                        TEXT_PLAIN);
-        if (ok != ENTITLEMENTS_OK) {
+        if (ok != ENTITLEMENTS_OK ||
+            tell(limits, ENTITLEMENT_EVENT_STRING, value != NULL ? value->text : limits->key,
+                 length) != ENTITLEMENTS_OK) {
             return ENTITLEMENTS_INVALID;
         }
         if (value != NULL) {
@@ -630,6 +651,9 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
         return close_tag(s, "string");
     }
     if (name_length == 4 && memcmp(name, "dict", 4) == 0) {
+        if (tell(limits, ENTITLEMENT_EVENT_OTHER, NULL, 0) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (self_close) {
             return ENTITLEMENTS_OK;
         }
@@ -637,7 +661,9 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
             return ENTITLEMENTS_INVALID;
         }
         limits->depth++;
+        limits->unseen++;
         ok = parse_dict_body(s, limits, 0, NULL, (uint32_t)limits->nodes);
+        limits->unseen--;
         limits->depth--;
         if (ok != ENTITLEMENTS_OK) {
             return ENTITLEMENTS_INVALID;
@@ -645,8 +671,11 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
         return close_tag(s, "dict");
     }
     if (name_length == 5 && memcmp(name, "array", 5) == 0) {
+        if (tell(limits, ENTITLEMENT_EVENT_ARRAY_BEGIN, NULL, 0) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (self_close) {
-            return ENTITLEMENTS_OK;
+            return tell(limits, ENTITLEMENT_EVENT_ARRAY_END, NULL, 0);
         }
         if (limits->depth >= ENTITLEMENTS_MAX_DEPTH) {
             return ENTITLEMENTS_INVALID;
@@ -666,11 +695,17 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
             }
         }
         limits->depth--;
-        return close_tag(s, "array");
+        if (close_tag(s, "array") != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        return tell(limits, ENTITLEMENT_EVENT_ARRAY_END, NULL, 0);
     }
     if (name_length == 4 && memcmp(name, "data", 4) == 0) {
         size_t length = 0;
 
+        if (tell(limits, ENTITLEMENT_EVENT_OTHER, NULL, 0) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (self_close) {
             return ENTITLEMENTS_OK;
         }
@@ -682,6 +717,9 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
     if (name_length == 4 && memcmp(name, "date", 4) == 0) {
         size_t length = 0;
 
+        if (tell(limits, ENTITLEMENT_EVENT_OTHER, NULL, 0) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (self_close || read_text(s, NULL, 0, &length, TEXT_DATE) != ENTITLEMENTS_OK ||
             length == 0) {
             return ENTITLEMENTS_INVALID;
@@ -691,6 +729,9 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
     if (name_length == 4 && memcmp(name, "real", 4) == 0) {
         size_t length = 0;
 
+        if (tell(limits, ENTITLEMENT_EVENT_OTHER, NULL, 0) != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
         if (self_close || read_text(s, NULL, 0, &length, TEXT_REAL) != ENTITLEMENTS_OK ||
             length == 0) {
             return ENTITLEMENTS_INVALID;
@@ -716,7 +757,10 @@ static int parse_value(struct scan *s, struct limits *limits, struct entitlement
                 return ENTITLEMENTS_INVALID;
             }
         }
-        return close_tag(s, "integer");
+        if (close_tag(s, "integer") != ENTITLEMENTS_OK) {
+            return ENTITLEMENTS_INVALID;
+        }
+        return tell(limits, ENTITLEMENT_EVENT_INTEGER, number, length);
     }
     return ENTITLEMENTS_INVALID;
 }
@@ -816,7 +860,8 @@ static int parse_document(const char *xml, size_t length, struct limits *limits,
     return ENTITLEMENTS_OK;
 }
 
-static int parse_blob(const void *blob, size_t blob_length, struct lookup *lookup)
+static int parse_blob(const void *blob, size_t blob_length, struct lookup *lookup,
+                      entitlements_visit_t visit, void *context)
 {
     const uint8_t *bytes = (const uint8_t *)blob;
     struct limits *limits;
@@ -837,6 +882,8 @@ static int parse_blob(const void *blob, size_t blob_length, struct lookup *looku
     if (limits == NULL) {
         return ENTITLEMENTS_INVALID;
     }
+    limits->visit = visit;
+    limits->context = context;
     result = parse_document((const char *)bytes + ENT_BLOB_HEADER, (size_t)total - ENT_BLOB_HEADER,
                             limits, lookup);
     limits_free(limits);
@@ -845,7 +892,16 @@ static int parse_blob(const void *blob, size_t blob_length, struct lookup *looku
 
 int entitlements_blob_parse(const void *blob, size_t blob_length)
 {
-    return parse_blob(blob, blob_length, NULL);
+    return parse_blob(blob, blob_length, NULL, NULL, NULL);
+}
+
+int entitlements_walk(const void *blob, size_t blob_length, entitlements_visit_t visit,
+                      void *context)
+{
+    if (visit == NULL) {
+        return ENTITLEMENTS_INVALID;
+    }
+    return parse_blob(blob, blob_length, NULL, visit, context);
 }
 
 int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
@@ -867,10 +923,11 @@ int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
         out->text[0] = '\0';
     }
     if (lookup.name_length == 0 || lookup.name_length > ENTITLEMENTS_MAX_TEXT) {
-        return parse_blob(blob, blob_length, NULL) == ENTITLEMENTS_OK ? ENTITLEMENTS_ABSENT
-                                                                      : ENTITLEMENTS_INVALID;
+        return parse_blob(blob, blob_length, NULL, NULL, NULL) == ENTITLEMENTS_OK
+                   ? ENTITLEMENTS_ABSENT
+                   : ENTITLEMENTS_INVALID;
     }
-    result = parse_blob(blob, blob_length, &lookup);
+    result = parse_blob(blob, blob_length, &lookup, NULL, NULL);
     if (result != ENTITLEMENTS_OK) {
         return ENTITLEMENTS_INVALID;
     }

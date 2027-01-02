@@ -198,6 +198,15 @@ static int jit(void)
     return page == MAP_FAILED ? REFUSED : ALLOWED;
 }
 
+/* Memory that is written and run, without MAP_JIT. */
+static int write_execute(void)
+{
+    void *page = mmap(NULL, CS_TABLE_PAGE, PROT_READ | PROT_WRITE | PROT_EXEC,
+                      MAP_PRIVATE | MAP_ANON, -1, 0);
+
+    return page == MAP_FAILED ? REFUSED : ALLOWED;
+}
+
 /*
  * Clears this process's own validity (CS_OPS_MARKINVALID), after PT_TRACE_ME
  * when asked, and says whether its entitlement is still answered. A process
@@ -388,6 +397,8 @@ int main(int argc, char **argv)
         return map_code(first, second, 1);
     if (strcmp(what, "jit") == 0)
         return jit();
+    if (strcmp(what, "write-execute") == 0)
+        return write_execute();
     if (strcmp(what, "invalidate") == 0)
         return invalidate(0);
     if (strcmp(what, "invalidate-traced") == 0)

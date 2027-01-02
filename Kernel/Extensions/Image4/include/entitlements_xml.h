@@ -62,6 +62,26 @@ int entitlements_lookup(const void *blob, size_t blob_length, const char *name,
 int entitlements_string_equals(const void *blob, size_t blob_length, const char *name,
                                const char *value);
 
+/* What a walk over the blob meets, in the order of the document. */
+enum entitlement_event {
+    ENTITLEMENT_EVENT_KEY = 1,     /* a top-level key; its value follows */
+    ENTITLEMENT_EVENT_TRUE,        /* the value, or an element of an array */
+    ENTITLEMENT_EVENT_FALSE,       /* */
+    ENTITLEMENT_EVENT_STRING,      /* text: the decoded string */
+    ENTITLEMENT_EVENT_INTEGER,     /* text: the digits as written */
+    ENTITLEMENT_EVENT_ARRAY_BEGIN, /* its elements follow */
+    ENTITLEMENT_EVENT_ARRAY_END,   /* */
+    ENTITLEMENT_EVENT_OTHER,       /* a dictionary, real, date or data; not entered */
+};
+
+/* text is valid during the call only. Anything but ENTITLEMENTS_OK ends the walk. */
+typedef int (*entitlements_visit_t)(void *context, enum entitlement_event event, const char *text,
+                                    size_t length);
+
+/* ENTITLEMENTS_OK when the blob is well formed and every visit returned that. */
+int entitlements_walk(const void *blob, size_t blob_length, entitlements_visit_t visit,
+                      void *context);
+
 #ifdef __cplusplus
 }
 #endif

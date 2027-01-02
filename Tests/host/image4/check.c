@@ -8,6 +8,7 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -20,6 +21,7 @@
 
 #include "dyld_policy.h"
 #include "ed25519.h"
+#include "entitlements_gate.h"
 #include "entitlements_xml.h"
 #include "signature_policy.h"
 #include "trustcache.h"
@@ -844,13 +846,12 @@ static void test_flag_values(void)
         "policy: the code signing flag values are xnu's");
 }
 
-static uint32_t signature_flags(signature_trust_t trust, uint32_t signed_flags, int library,
-                                int entitlements, int disable_lv, int get_task_allow, int *accepted)
+static uint32_t signature_flags(signature_trust_t trust, uint32_t signed_flags, int entitlements,
+                                int disable_lv, int get_task_allow, int *accepted)
 {
     struct signature_facts facts = {
         .trust = trust,
         .signed_flags = signed_flags,
-        .for_library = library != 0,
         .entitlements = entitlements != 0,
         .disable_library_validation = disable_lv != 0,
         .get_task_allow = get_task_allow != 0,
@@ -869,30 +870,30 @@ static void test_signature_policy(void)
     uint32_t flags;
     int ok;
 
-    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 0, 0, 0, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 0, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_PLATFORM_BINARY),
           "signature: platform code is enforced, validates its libraries, is platform");
-    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 0, 1, 1, 1, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_PLATFORM, in, 1, 1, 1, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_PLATFORM_BINARY),
           "signature: no entitlement takes library validation from platform code or "
           "makes it debuggable");
-    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 0, 0, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC),
           "signature: a trusted program is enforced and is not platform");
-    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 1, 0, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 1, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV),
           "signature: a program with entitlements validates its libraries");
-    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 0, 0, 0, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 0, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME | CS_REQUIRE_LV),
           "signature: the runtime flag validates libraries");
-    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 0, 1, 1, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, in | CS_RUNTIME, 1, 1, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME),
           "signature: disable-library-validation is honoured for a trusted program");
-    flags = signature_flags(SIGNATURE_TRUST_USER, in, 0, 1, 0, 1, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, in, 1, 0, 1, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_REQUIRE_LV | CS_GET_TASK_ALLOW),
           "signature: get-task-allow marks a trusted program debuggable");
     flags =
-        signature_flags(SIGNATURE_TRUST_USER, in | CS_RESTRICT | CS_LINKER_SIGNED, 0, 0, 0, 0, &ok);
+        signature_flags(SIGNATURE_TRUST_USER, in | CS_RESTRICT | CS_LINKER_SIGNED, 0, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC | CS_RESTRICT | CS_LINKER_SIGNED),
           "signature: the signer's restricting flags are kept");
     /* A signer cannot ask for less, or for what only the policy gives. */
@@ -900,26 +901,367 @@ static void test_signature_policy(void)
                             CS_ADHOC | CS_PLATFORM_BINARY | CS_GET_TASK_ALLOW | CS_INSTALLER |
                                 CS_DEBUGGED | CS_ENTITLEMENTS_VALIDATED | CS_DEV_CODE |
                                 CS_EXEC_SET_HARD | CS_NVRAM_UNRESTRICTED | CS_DATAVAULT_CONTROLLER,
-                            0, 0, 0, 0, &ok);
+                            0, 0, 0, &ok);
     check(ok && flags == (enforced | CS_ADHOC),
           "signature: flags only the policy gives are not taken from the signer");
-    flags = signature_flags(SIGNATURE_TRUST_USER, 0, 0, 0, 0, 0, &ok);
+    flags = signature_flags(SIGNATURE_TRUST_USER, 0, 0, 0, 0, &ok);
     check(ok && flags == enforced,
           "signature: valid, signed, enforcement, kill and hard do not depend on the signer");
 
-    flags = signature_flags(SIGNATURE_TRUST_NONE, in, 0, 0, 0, 0, &ok);
-    check(!ok, "signature: exec of code in no trust cache is refused");
-    flags = signature_flags(SIGNATURE_TRUST_NONE, in, 0, 1, 1, 1, &ok);
-    check(!ok, "signature: entitlements do not make unknown code acceptable");
-    flags = signature_flags(SIGNATURE_TRUST_NONE, CS_VALID, 1, 0, 0, 0, &ok);
-    check(!ok,
-          "signature: a library signature that is not ad hoc and in no trust cache is refused");
-    flags = signature_flags(SIGNATURE_TRUST_NONE, in | CS_RUNTIME | CS_KILL, 1, 1, 0, 1, &ok);
-    check(ok && flags == (CS_VALID | CS_SIGNED | CS_ADHOC),
-          "signature: an ad hoc library in no trust cache is attached with no accepted flag");
-    check((flags & (CS_ENFORCEMENT | CS_KILL | CS_HARD)) == 0,
-          "signature: so exec, which requires them, cannot run it");
+    flags = signature_flags(SIGNATURE_TRUST_NONE, in, 0, 0, 0, &ok);
+    check(!ok, "signature: local code whose entitlements were not judged is refused");
     check(!signature_policy_flags(NULL, &flags), "signature: no facts, no answer");
+}
+
+static uint32_t local_flags(uint32_t signed_flags, int enforce, int disable_lv, int get_task_allow,
+                            int *accepted)
+{
+    struct signature_facts facts = {
+        .trust = SIGNATURE_TRUST_NONE,
+        .signed_flags = signed_flags,
+        .local_entitlements = true,
+        .enforce_local = enforce != 0,
+        .entitlements = true,
+        .disable_library_validation = disable_lv != 0,
+        .get_task_allow = get_task_allow != 0,
+    };
+    uint32_t flags = 0xffffffffu;
+
+    *accepted = signature_policy_flags(&facts, &flags);
+    return flags;
+}
+
+/* ADR-800: a signature that no trust cache names. */
+static void test_local_signature(void)
+{
+    const uint32_t held = CS_VALID | CS_SIGNED | CS_KILL;
+    const uint32_t enforced = held | CS_ENFORCEMENT | CS_HARD;
+    struct signature_facts facts = {.trust = SIGNATURE_TRUST_NONE};
+    uint32_t flags = 0;
+    int ok;
+
+    flags = local_flags(CS_ADHOC, 1, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC), "local: arm64 enforces every signature");
+    flags = local_flags(CS_ADHOC | CS_LINKER_SIGNED, 0, 0, 0, &ok);
+    check(ok && flags == (held | CS_ADHOC | CS_LINKER_SIGNED),
+          "local: x86_64 holds a program to the pages it signed, and no more");
+    for (int enforce = 0; enforce < 2; enforce++) {
+        flags = local_flags(CS_ADHOC | CS_RUNTIME, enforce, 0, 0, &ok);
+        check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME | CS_REQUIRE_LV),
+              "local: the runtime flag enforces and validates libraries on both");
+        flags = local_flags(CS_ADHOC | CS_RUNTIME, enforce, 1, 0, &ok);
+        check(ok && flags == (enforced | CS_ADHOC | CS_RUNTIME),
+              "local: disable-library-validation is honoured");
+    }
+    flags = local_flags(CS_ADHOC, 1, 0, 1, &ok);
+    check(ok && flags == (enforced | CS_ADHOC | CS_GET_TASK_ALLOW), "local: get-task-allow");
+    flags = local_flags(0, 1, 0, 0, &ok);
+    check(ok && flags == enforced, "local: a certificate signature is one of these");
+    flags = local_flags(CS_ADHOC | CS_PLATFORM_BINARY | CS_INSTALLER | CS_DEBUGGED, 1, 0, 0, &ok);
+    check(ok && flags == (enforced | CS_ADHOC),
+          "local: the signer makes nothing part of the system");
+    check(!signature_policy_flags(&facts, &flags),
+          "local: entitlements that did not pass the gate refuse the signature");
+}
+
+static exec_answer_t exec_of(signature_trust_t trust, uint32_t blob_flags, uint32_t process_flags)
+{
+    struct exec_facts facts = {
+        .names_signature = true,
+        .has_signature = true,
+        .own_slice = true,
+        .trust = trust,
+        .blob_flags = blob_flags,
+        .process_flags = process_flags,
+    };
+
+    return signature_policy_exec(&facts);
+}
+
+static void test_exec_policy(void)
+{
+    const uint32_t held = CS_VALID | CS_SIGNED | CS_KILL;
+    const uint32_t enforced = held | CS_ENFORCEMENT | CS_HARD;
+    struct exec_facts facts = {.run_unsigned = true};
+
+    check(exec_of(SIGNATURE_TRUST_PLATFORM, enforced, enforced) == EXEC_ALLOWED &&
+              exec_of(SIGNATURE_TRUST_USER, enforced, enforced) == EXEC_ALLOWED,
+          "exec: trusted code runs enforced");
+    check(exec_of(SIGNATURE_TRUST_USER, held, held) == EXEC_NOT_LOADED,
+          "exec: and not without enforcement");
+    check(exec_of(SIGNATURE_TRUST_NONE, held, held) == EXEC_ALLOWED &&
+              exec_of(SIGNATURE_TRUST_NONE, enforced, enforced) == EXEC_ALLOWED,
+          "exec: local code runs with the flags of its signature");
+    check(exec_of(SIGNATURE_TRUST_NONE, enforced, held) == EXEC_NOT_LOADED &&
+              exec_of(SIGNATURE_TRUST_NONE, held, 0) == EXEC_NOT_LOADED,
+          "exec: and not with fewer");
+    check(exec_of(SIGNATURE_TRUST_NONE, held & ~(uint32_t)CS_VALID, held) == EXEC_NOT_LOADED,
+          "exec: a signature that is no longer valid runs nothing");
+
+    check(signature_policy_exec(&facts) == EXEC_ALLOWED, "exec: x86_64 runs an unsigned program");
+    facts.run_unsigned = false;
+    check(signature_policy_exec(&facts) == EXEC_UNSIGNED, "exec: arm64 does not");
+    facts.run_unsigned = true;
+    facts.names_signature = true;
+    check(signature_policy_exec(&facts) == EXEC_REFUSED,
+          "exec: a program whose signature was refused is not an unsigned one");
+    facts.names_signature = false;
+    facts.has_signature = true;
+    check(signature_policy_exec(&facts) == EXEC_OTHER, "exec: the signature of another slice");
+    check(signature_policy_exec(NULL) == EXEC_REFUSED, "exec: no facts, no answer");
+
+    check(signature_policy_jit(enforced, SIGNATURE_TRUST_USER, true) &&
+              !signature_policy_jit(enforced, SIGNATURE_TRUST_USER, false) &&
+              !signature_policy_jit(enforced, SIGNATURE_TRUST_PLATFORM, false),
+          "jit: trusted code needs the entitlement");
+    check(signature_policy_jit(enforced, SIGNATURE_TRUST_NONE, false) &&
+              !signature_policy_jit(enforced | CS_RUNTIME, SIGNATURE_TRUST_NONE, false) &&
+              signature_policy_jit(enforced | CS_RUNTIME, SIGNATURE_TRUST_NONE, true),
+          "jit: local code needs it with the runtime flag only");
+    check(signature_policy_jit(0, SIGNATURE_TRUST_NONE, false), "jit: an unsigned program");
+}
+
+/* One DER element around the n bytes at body; returns its length. */
+static size_t der_wrap(uint8_t *out, uint8_t tag, const uint8_t *body, size_t n)
+{
+    size_t at = 0;
+
+    out[at++] = tag;
+    if (n >= 0x100) {
+        out[at++] = 0x82;
+        out[at++] = (uint8_t)(n >> 8);
+    }
+    else if (n >= 0x80) {
+        out[at++] = 0x81;
+    }
+    out[at++] = (uint8_t)n;
+    memcpy(out + at, body, n);
+    return at + n;
+}
+
+/* A DER blob with count pairs: keys[i] and the element values[i]. */
+struct der_value {
+    const char *key;
+    const uint8_t *value;
+    size_t length;
+};
+
+static size_t der_make(uint8_t *out, const struct der_value *values, size_t count)
+{
+    static uint8_t pairs[4096], pair[2048], text[1024], body[4200];
+    size_t at = 0;
+    size_t n;
+
+    for (size_t i = 0; i < count; i++) {
+        n = der_wrap(pair, 0x0c, (const uint8_t *)values[i].key, strlen(values[i].key));
+        memcpy(pair + n, values[i].value, values[i].length);
+        n = der_wrap(text, 0x30, pair, n + values[i].length);
+        memcpy(pairs + at, text, n);
+        at += n;
+    }
+    memcpy(body, "\x02\x01\x01", 3);
+    n = 3 + der_wrap(body + 3, 0xb0, pairs, at);
+    n = 8 + der_wrap(out + 8, 0x70, body, n);
+    put32(out, 0x7271defau); /* fade7172 */
+    out[4] = 0;
+    out[5] = 0;
+    out[6] = (uint8_t)(n >> 8);
+    out[7] = (uint8_t)n;
+    return n;
+}
+
+#define PLIST(body) "<plist version=\"1.0\"><dict>" body "</dict></plist>"
+#define ALLOW_JIT "com.apple.security.cs.allow-jit"
+#define GROUPS "com.apple.security.application-groups"
+#define DER(key, bytes)                                                                            \
+    {                                                                                              \
+        key, (const uint8_t *)(bytes), sizeof(bytes) - 1                                           \
+    }
+
+static entitlements_gate_t gate_xml(const char *xml)
+{
+    return entitlements_gate(ent_blob, ent_make(xml), NULL, 0);
+}
+
+static entitlements_gate_t gate_both(const char *xml, const struct der_value *values, size_t count)
+{
+    static uint8_t der[8192];
+    size_t n = der_make(der, values, count);
+
+    return entitlements_gate(ent_blob, ent_make(xml), der, n);
+}
+
+static void test_gate_keys(void)
+{
+    static const char *const free_to_sign[] = {
+        "com.apple.security.get-task-allow",
+        "com.apple.security.cs.allow-jit",
+        "com.apple.security.cs.allow-unsigned-executable-memory",
+        "com.apple.security.cs.allow-dyld-environment-variables",
+        "com.apple.security.cs.disable-library-validation",
+        "com.apple.security.cs.disable-executable-page-protection",
+        "com.apple.security.cs.debugger",
+        "com.apple.security.app-sandbox",
+        "com.apple.security.network.client",
+    };
+    static const char *const others[] = {
+        "task_for_pid-allow",
+        "com.apple.private.security.no-sandbox",
+        "com.apple.private.cs.debugger",
+        "com.apple.application-identifier",
+        "com.apple.security.cs.allow-jit ",
+        "com.apple.security.cs.allow-ji",
+        "com.apple.security.cs.Allow-jit",
+        "com.apple.security.",
+        "com.apple.security.unknown",
+        "com.apple.rootless.install",
+        "platform-application",
+        "org.example.key",
+        "",
+    };
+    char xml[512];
+
+    for (size_t i = 0; i < sizeof(free_to_sign) / sizeof(free_to_sign[0]); i++) {
+        snprintf(xml, sizeof(xml), PLIST("<key>%s</key><true/>"), free_to_sign[i]);
+        check(gate_xml(xml) == ENTITLEMENTS_GATE_PASSED, free_to_sign[i]);
+    }
+    for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+        snprintf(xml, sizeof(xml), PLIST("<key>" ALLOW_JIT "</key><true/><key>%s</key><true/>"),
+                 others[i]);
+        check(gate_xml(xml) != ENTITLEMENTS_GATE_PASSED, others[i]);
+        snprintf(xml, sizeof(xml), PLIST("<key>%s</key><false/>"), others[i]);
+        check(gate_xml(xml) != ENTITLEMENTS_GATE_PASSED, others[i]);
+    }
+    check(!entitlements_key_free(NULL, 0) && !entitlements_key_free(ALLOW_JIT, 5),
+          "gate: part of a key is not the key");
+}
+
+static void test_gate_form(void)
+{
+    static char big[20000];
+    size_t n;
+
+    check(entitlements_gate(NULL, 0, NULL, 0) == ENTITLEMENTS_GATE_PASSED, "gate: no entitlements");
+    check(gate_xml(PLIST("")) == ENTITLEMENTS_GATE_PASSED, "gate: an empty dictionary");
+    check(gate_xml(PLIST("<key>" ALLOW_JIT "</key><true/><key>" ALLOW_JIT "</key><true/>")) ==
+              ENTITLEMENTS_GATE_MALFORMED,
+          "gate: a key given twice");
+    check(gate_xml(PLIST("<key>" ALLOW_JIT "</key><dict><key>a</key><true/></dict>")) ==
+              ENTITLEMENTS_GATE_MALFORMED,
+          "gate: a dictionary as a value");
+    check(gate_xml(PLIST("<key>" GROUPS "</key><array><data>AAAA</data></array>")) ==
+              ENTITLEMENTS_GATE_MALFORMED,
+          "gate: data in an array");
+    check(gate_xml(PLIST("<key>" ALLOW_JIT "</key>")) == ENTITLEMENTS_GATE_MALFORMED,
+          "gate: a key without a value");
+    check(gate_xml(PLIST("<string>" ALLOW_JIT "</string><true/>")) == ENTITLEMENTS_GATE_MALFORMED,
+          "gate: a key that is not a key");
+    check(gate_xml(PLIST("<key>" ALLOW_JIT "</key><true/>") "x") == ENTITLEMENTS_GATE_MALFORMED,
+          "gate: bytes after the document");
+    n = ent_make(PLIST("<key>" ALLOW_JIT "</key><true/>"));
+    check(entitlements_gate(ent_blob, n - 1, NULL, 0) == ENTITLEMENTS_GATE_MALFORMED &&
+              entitlements_gate(ent_blob, 0, NULL, 0) == ENTITLEMENTS_GATE_MALFORMED,
+          "gate: a cut blob");
+    memset(big, ' ', sizeof(big) - 1);
+    memcpy(big, "<plist version=\"1.0\"><dict>", 27);
+    memcpy(big + sizeof(big) - 16, "</dict></plist>", 16);
+    check(gate_xml(big) == ENTITLEMENTS_GATE_MALFORMED, "gate: a blob over the limit");
+}
+
+static void test_gate_der(void)
+{
+    /* As codesign on macOS 26 wrote it, for get-task-allow. */
+    static const char apple[] =
+        "fade717200000037702d020101b02830260c21636f6d2e6170706c652e73656375726974792e6765742d"
+        "7461736b2d616c6c6f770101ff";
+    static const char xml[] = PLIST("<key>com.apple.security.get-task-allow</key><true/>");
+    static const char jit[] = PLIST("<key>" ALLOW_JIT "</key><true/>");
+    const struct der_value yes[] = {DER(ALLOW_JIT, "\x01\x01\xff")};
+    const struct der_value no[] = {DER(ALLOW_JIT, "\x01\x01\x00")};
+    const struct der_value one[] = {DER(ALLOW_JIT, "\x01\x01\x01")};
+    const struct der_value text[] = {DER(ALLOW_JIT, "\x0c\x04true")};
+    const struct der_value twice[] = {DER(ALLOW_JIT, "\x01\x01\xff"),
+                                      DER(ALLOW_JIT, "\x01\x01\xff")};
+    const struct der_value more[] = {DER(ALLOW_JIT, "\x01\x01\xff"),
+                                     DER("task_for_pid-allow", "\x01\x01\xff")};
+    const struct der_value groups[] = {DER(GROUPS, "\x30\x06\x0c\x01"
+                                                   "a"
+                                                   "\x0c\x01"
+                                                   "b")};
+    const struct der_value fewer[] = {DER(GROUPS, "\x30\x03\x0c\x01"
+                                                  "a")};
+    static const char list[] =
+        PLIST("<key>" GROUPS "</key><array><string>a</string><string>b</string></array>");
+    static const struct {
+        const char *text;
+        const char *der;
+        size_t length;
+        int same;
+    } numbers[] = {
+        {"0", "\x02\x01\x00", 3, 1},
+        {"127", "\x02\x01\x7f", 3, 1},
+        {"128", "\x02\x02\x00\x80", 4, 1},
+        {"-1", "\x02\x01\xff", 3, 1},
+        {"-128", "\x02\x01\x80", 3, 1},
+        {"255", "\x02\x01\xff", 3, 0},
+        {"1", "\x02\x02\x00\x01", 4, 0},
+        {"1", "\x02\x01\x02", 3, 0},
+        {"9223372036854775807", "\x02\x08\x7f\xff\xff\xff\xff\xff\xff\xff", 10, 1},
+        {"9223372036854775808", "\x02\x08\x80\x00\x00\x00\x00\x00\x00\x00", 10, 0},
+        {"-9223372036854775808", "\x02\x08\x80\x00\x00\x00\x00\x00\x00\x00", 10, 1},
+    };
+    static uint8_t der[8192];
+    uint8_t was;
+    size_t n = (sizeof(apple) - 1) / 2;
+    size_t length;
+    int refused = 1;
+
+    hex2(apple, der, n);
+    length = ent_make(xml);
+    check(entitlements_gate(ent_blob, length, der, n) == ENTITLEMENTS_GATE_PASSED,
+          "der: what codesign writes agrees");
+    check(entitlements_gate(NULL, 0, der, n) == ENTITLEMENTS_GATE_DISAGREE, "der: DER alone");
+    /* No cut and no changed byte of it says the same. */
+    for (size_t i = 0; i < n; i++) {
+        uint8_t *cut = malloc(i + 1);
+
+        memcpy(cut, der, i);
+        refused &= entitlements_gate(ent_blob, length, cut, i) != ENTITLEMENTS_GATE_PASSED;
+        free(cut);
+        was = der[i];
+        for (unsigned v = 0; v < 256; v++) {
+            if (v != was) {
+                der[i] = (uint8_t)v;
+                refused &= entitlements_gate(ent_blob, length, der, n) != ENTITLEMENTS_GATE_PASSED;
+            }
+        }
+        der[i] = was;
+    }
+    check(refused, "der: every cut and every changed byte is refused");
+
+    check(gate_both(jit, yes, 1) == ENTITLEMENTS_GATE_PASSED, "der: the same key and value");
+    check(gate_both(jit, no, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: another value");
+    check(gate_both(jit, one, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: a boolean that is not DER");
+    check(gate_both(jit, text, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: another type");
+    check(gate_both(jit, twice, 2) == ENTITLEMENTS_GATE_DISAGREE, "der: a key twice");
+    check(gate_both(jit, more, 2) == ENTITLEMENTS_GATE_DISAGREE, "der: a key the XML has not");
+    check(gate_both(jit, more + 1, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: another key");
+    check(gate_both(PLIST(""), yes, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: an empty XML form");
+    check(gate_both(jit, yes, 0) == ENTITLEMENTS_GATE_DISAGREE, "der: an empty DER form");
+    check(gate_both(list, groups, 1) == ENTITLEMENTS_GATE_PASSED, "der: an array");
+    check(gate_both(list, fewer, 1) == ENTITLEMENTS_GATE_DISAGREE, "der: a shorter array");
+    check(gate_both(PLIST("<key>" GROUPS "</key><array><string>a</string></array>"), groups, 1) ==
+              ENTITLEMENTS_GATE_DISAGREE,
+          "der: a longer array");
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+        struct der_value value = {ALLOW_JIT, (const uint8_t *)numbers[i].der, numbers[i].length};
+        char document[256];
+
+        snprintf(document, sizeof(document), PLIST("<key>" ALLOW_JIT "</key><integer>%s</integer>"),
+                 numbers[i].text);
+        check((gate_both(document, &value, 1) == ENTITLEMENTS_GATE_PASSED) == numbers[i].same,
+              numbers[i].text);
+    }
 }
 
 /* Docs/design/CODESIGN-ENFORCEMENT.md section 3. */
@@ -930,7 +1272,14 @@ static void test_library_policy(void)
     check(signature_policy_library(0, 0, 0, SIGNATURE_TRUST_NONE) == LIBRARY_ALLOWED,
           "library: the kernel's own process is not judged");
     check(signature_policy_library(plain, 0, 0, SIGNATURE_TRUST_NONE) == LIBRARY_UNSIGNED,
-          "library: an unsigned file is not code in any process");
+          "library: an unsigned file is not code under enforcement");
+    check(signature_policy_library(CS_VALID | CS_SIGNED | CS_KILL, 0, 0, SIGNATURE_TRUST_NONE) ==
+              LIBRARY_ALLOWED,
+          "library: an unsigned file loads where pages are not enforced");
+    check(signature_policy_library(CS_SIGNED | CS_REQUIRE_LV, 0, 0, SIGNATURE_TRUST_NONE) ==
+                  LIBRARY_UNSIGNED &&
+              signature_policy_library(CS_SIGNED, 1, 0, SIGNATURE_TRUST_NONE) == LIBRARY_UNSIGNED,
+          "library: but not where libraries are validated");
     check(signature_policy_library(plain, 0, 1, SIGNATURE_TRUST_NONE) == LIBRARY_ALLOWED,
           "library: an ad hoc library loads without library validation");
     check(signature_policy_library(plain | CS_REQUIRE_LV, 0, 1, SIGNATURE_TRUST_NONE) ==
@@ -968,32 +1317,53 @@ static void test_library_policy(void)
 /* Docs/design/CODESIGN-ENFORCEMENT.md section 6: exception messages. */
 static void test_exception_policy(void)
 {
-    static const uint8_t one[EXCEPTION_PARTY_CDHASH_BYTES] = {1, 2, 3, 4, 5, 6, 7, 0xff};
-    static const uint8_t other[EXCEPTION_PARTY_CDHASH_BYTES] = {1, 2, 3, 4, 5, 6, 8, 0xff};
-    const uint64_t plain = signature_policy_exception_party(one, false, false);
-    const uint64_t else_plain = signature_policy_exception_party(other, false, false);
-    const uint64_t debuggable = signature_policy_exception_party(other, true, false);
-    const uint64_t debugger = signature_policy_exception_party(other, false, true);
-    const uint64_t kernel = signature_policy_exception_party(NULL, false, true);
+    static const uint8_t one[EXCEPTION_PARTY_PROGRAM_BYTES] = {1, 2, 3, 4, 5, 6, 7, 0xff};
+    static const uint8_t other[EXCEPTION_PARTY_PROGRAM_BYTES] = {1, 2, 3, 4, 5, 6, 8, 0xff};
+    const uint64_t local = EXCEPTION_PARTY_LOCAL;
+    const uint64_t runtime = EXCEPTION_PARTY_LOCAL | EXCEPTION_PARTY_RUNTIME;
+    /* Who may throw and who may have set the port; every pair is checked. */
+    const struct {
+        const char *name;
+        uint64_t party;
+        int program;  /* 0: none known */
+        int debugger; /* hears everything */
+        int heard;    /* by everyone */
+    } parties[] = {
+        {"trusted", signature_policy_exception_party(one, 0), 1, 0, 0},
+        {"another trusted", signature_policy_exception_party(other, 0), 2, 0, 0},
+        {"trusted, runtime", signature_policy_exception_party(one, EXCEPTION_PARTY_RUNTIME), 1, 0,
+         0},
+        {"trusted, debuggable", signature_policy_exception_party(other, EXCEPTION_PARTY_DEBUGGABLE),
+         2, 0, 1},
+        {"a debugger", signature_policy_exception_party(other, EXCEPTION_PARTY_DEBUGGER), 2, 1, 0},
+        {"the kernel", signature_policy_exception_party(NULL, EXCEPTION_PARTY_DEBUGGER), 0, 1, 0},
+        {"local", signature_policy_exception_party(one, local), 1, 0, 1},
+        {"local, runtime", signature_policy_exception_party(one, runtime), 1, 0, 0},
+        {"another local, runtime", signature_policy_exception_party(other, runtime), 2, 0, 0},
+        {"local, runtime, debuggable",
+         signature_policy_exception_party(other, runtime | EXCEPTION_PARTY_DEBUGGABLE), 2, 0, 1},
+        {"local that says it is a debugger",
+         signature_policy_exception_party(one, runtime | EXCEPTION_PARTY_DEBUGGER), 1, 0, 0},
+        {"unsigned", signature_policy_exception_party(NULL, local), 0, 0, 1},
+        {"nothing known", 0, 0, 0, 0},
+    };
+    const size_t count = sizeof(parties) / sizeof(parties[0]);
+    char name[128];
 
-    check((plain & EXCEPTION_PARTY_FACTS) == 0 && plain != 0 && plain != else_plain,
-          "exception: a party is its program, and the facts have bits of their own");
-    check((debuggable & EXCEPTION_PARTY_FACTS) == EXCEPTION_PARTY_DEBUGGABLE &&
-              (debugger & EXCEPTION_PARTY_FACTS) == EXCEPTION_PARTY_DEBUGGER,
-          "exception: each fact is its bit");
-    check(signature_policy_exception(plain, plain), "exception: a program hears its own");
-    check(!signature_policy_exception(plain, else_plain),
-          "exception: one program does not hear another");
-    check(!signature_policy_exception(else_plain, plain), "exception: nor the other way");
-    check(signature_policy_exception(debuggable, plain),
-          "exception: a program that may be debugged is heard by any");
-    check(!signature_policy_exception(plain, debuggable),
-          "exception: which gives it nothing over others");
-    check(signature_policy_exception(plain, debugger), "exception: a debugger hears any program");
-    check(signature_policy_exception(plain, kernel), "exception: the kernel's ports hear any");
-    check(!signature_policy_exception(plain, 0) && !signature_policy_exception(0, plain) &&
-              !signature_policy_exception(0, 0),
-          "exception: nothing known, nothing sent");
+    for (size_t t = 0; t < count; t++) {
+        for (size_t r = 0; r < count; r++) {
+            int want = parties[t].heard || parties[r].debugger ||
+                       (parties[t].program != 0 && parties[t].program == parties[r].program);
+
+            snprintf(name, sizeof(name), "exception: of %s to %s", parties[t].name,
+                     parties[r].name);
+            check(signature_policy_exception(parties[t].party, parties[r].party) == want, name);
+        }
+    }
+    check(
+        (signature_policy_exception_party(one, ~(uint64_t)0) & ~(uint64_t)EXCEPTION_PARTY_FACTS) ==
+            (signature_policy_exception_party(one, 0) & ~(uint64_t)EXCEPTION_PARTY_FACTS),
+        "exception: the facts do not touch the program");
 }
 
 static uint64_t dyld_flags(uint32_t cs_flags, int valid, int setugid, int platform, int allow,
@@ -1089,6 +1459,11 @@ int main(void)
     test_entitlements_fuzz();
     test_flag_values();
     test_signature_policy();
+    test_local_signature();
+    test_exec_policy();
+    test_gate_keys();
+    test_gate_form();
+    test_gate_der();
     test_library_policy();
     test_exception_policy();
     test_dyld_policy();

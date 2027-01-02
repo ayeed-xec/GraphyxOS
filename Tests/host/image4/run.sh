@@ -18,5 +18,6 @@ clang -std=gnu11 -Wall -Wextra -Werror -Wshadow -Wconversion -Wmissing-prototype
 	-o "$dir/check" \
 	"$kext/src/sha512.c" "$kext/src/ed25519.c" "$kext/src/trustcache.c" \
 	"$kext/src/entitlements_xml.c" "$kext/src/dyld_policy.c" "$kext/src/signature_policy.c" \
+	"$kext/src/entitlements_gate.c" \
 	"$root/Tests/host/image4/check.c"
 "$dir/check"
