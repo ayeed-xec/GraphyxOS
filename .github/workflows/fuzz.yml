@@ -111,6 +111,11 @@ jobs:
         run: |
           set -euo pipefail
           clang --version
+          # The tools that belong to this clang (llvm-ar and the like) lie in
+          # a folder of its version that is not on the runner's PATH.
+          version=$(clang -dumpversion)
+          tools=/usr/lib/llvm-${version%%.*}/bin
+          if [ -d "$tools" ]; then PATH="$PATH:$tools"; fi
           Tools/ci/fuzz-run.sh "$TARGET"
 
       - name: Keep the corpus and the hours
