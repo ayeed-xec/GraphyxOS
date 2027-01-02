@@ -36,7 +36,7 @@ private_headers = true
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-std=gnu11", "-D__DARWIN_NON_CANCELABLE=1",
     "-fno-stack-protector", "-Wno-availability",
     "-Wno-unused-parameter", "-Wno-unused-macros", "-Wno-cast-qual",
@@ -45,7 +45,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-builtin", "-fno-common",
+    "-fblocks", "-fno-builtin", "-fno-common",
     "-std=gnu11", "-D__DARWIN_NON_CANCELABLE=1",
     "-fno-stack-protector", "-Wno-availability",
     "-Wno-unused-parameter", "-Wno-unused-macros", "-Wno-cast-qual",

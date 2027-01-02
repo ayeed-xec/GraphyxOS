@@ -107,7 +107,7 @@ cflags = ["-funwind-tables"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
+    "-fblocks", "-fno-exceptions", "-fno-rtti",
     "-DUSE_OBJC=1", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
     "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
     "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",
@@ -123,7 +123,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fno-exceptions", "-fno-rtti",
+    "-fblocks", "-fno-exceptions", "-fno-rtti",
     "-DUSE_OBJC=1", "-DDISPATCH_SEND_ACTIVITY_IN_MSGV=1",
     "-DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1", "-DOSATOMIC_USE_INLINED=1",
     "-DOS_UNFAIR_LOCK_INLINE=1", "-D_FORTIFY_SOURCE=0",

@@ -260,7 +260,13 @@ semantics **CLOSED**):
   `vfs_syscalls.c:176`, `kern_descrip.c:2359`.
 - `APFSIOC_NEXT_LINK` `_IOWR('J',10,uint64_t)` — `bsd/vfs/vfs_fsevents.c:1053-1082`;
   iterates sibling hard links; FSes that lack it lose fsevents for siblings
-  (`:1082`), so it is optional.
+  (`:1082`), so it is optional. The id that comes back goes to `VFS_VGET`, and `build_path` then
+  asks for the name and the parent of *that* link. So `apfs.kext` marks a file with several names
+  (`vnode_setmultipath`), which makes every lookup of it come to the file system, and keeps for
+  each file the links by which the last 8 threads reached it. Name, parent and link id of a file
+  come from the record of the link the calling thread used, or else of the one used last; if that
+  name is gone, of the link with the lowest id, which is also the name the inode has then
+  (probes Q.6). `F_GETPATH` does not ask the file system and gives the name used last.
 - `APFSIOC_GET_SYNC_ROOT` `_IOR('J',115,uint64_t)` — `vfs_syscalls.c:12352-12356`.
 - `APFSIOC_IS_GRAFT_SUPPORTED` `_IO('J',133)` — `kern_descrip.c:2363`.
 All other `APFSIOC_*` used by Apple's `diskutil`/`APFS.framework` are not in

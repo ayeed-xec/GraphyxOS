@@ -1,9 +1,140 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
+# Security.framework, phase S2 of Docs/spec/Security.md: certificates and policies as
+# objects. No function here gives a verdict on trust.
 name    = "Security"
 layer   = "frameworks"
 license = "APSL-2.0"
 state   = "incomplete"
 kind    = "framework"
-sources = []
+framework_version = "A"
+source_root = "Frameworks/Security"
+
+sources = [
+    "OSX/libsecurity_keychain/lib/CertificateValues.cpp",
+    "OSX/sec/Security/SecBase.c",
+    "OSX/sec/Security/SecBase64.c",
+    "OSX/sec/Security/SecCertificate.c",
+    "OSX/sec/Security/SecDigest.c",
+    "OSX/sec/Security/SecFramework.c",
+    "OSX/sec/Security/SecItemConstants.c",
+    "OSX/sec/Security/SecPolicy.c",
+    "OSX/sec/Security/SecCFAllocator.c",
+    "OSX/utilities/SecBuffer.c",
+    "OSX/utilities/SecCFCCWrappers.c",
+    "OSX/utilities/SecCFError.c",
+    "OSX/utilities/SecCFWrappers.c",
+    "OSX/utilities/SecSCTUtils.c",
+    "OSX/utilities/debugging.c",
+]
+
+include_dirs = [
+    "header_symlinks", "header_symlinks/iOS", "header_symlinks/macOS", "OSX", "OSX/sec", "OSX/sec/Security",
+    "OSX/utilities", "OSX/libsecurity_keychain/libDER", ".",
+]
+private_headers = true
+
+current_version       = "61901.120.67"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/Security.framework/Versions/A/Security"
+exported_symbols      = ["Manifests/Security/exports.txt"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# Headers that the sources name as <Security/...> and <security_utilities/...>, and that
+# Apple's build copies there from other folders of the project.
+[[generate]]
+outputs = ["Security/SecAppleCorporateAnchors.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/trust/headers/SecAppleCorporateAnchors.h", "$out"]
+
+[[generate]]
+outputs = ["security_utilities/simulatecrash_assert.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/OSX/utilities/simulatecrash_assert.h", "$out"]
+
+# The framework's bundle: an image takes gen/Resources for Versions/A/Resources. The texts of
+# the errors come from the comments of the headers, as in Apple's build (generateErrStrings.sh).
+[[generate]]
+outputs = ["Resources/Info.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/Security/Info.plist", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/Certificate.strings"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/resources/en.lproj/Certificate.strings", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/OID.strings"]
+tool    = "forge"
+argv    = ["stage", "$tree/Frameworks/Security/resources/en.lproj/OID.strings", "$out"]
+
+[[generate]]
+outputs = ["Resources/en.lproj/SecErrorMessages.strings"]
+tool    = "forge"
+argv    = [
+    "error-strings", "user", "$out",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/Authorization.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/AuthSession.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_ssl/lib/SecureTransport.h",
+    "$tree/Frameworks/Security/base/SecBase.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_cssm/lib/cssmerr.h",
+    "$tree/Frameworks/Security/cssm/cssmapple.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_codesigning/lib/CSCommon.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_keychain/lib/MacOSErrorStrings.h",
+]
+
+[[generate]]
+outputs = ["Resources/SecDebugErrorMessages.strings"]
+tool    = "forge"
+argv    = [
+    "error-strings", "debug", "$out",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/Authorization.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_authorization/lib/AuthSession.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_ssl/lib/SecureTransport.h",
+    "$tree/Frameworks/Security/base/SecBase.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_cssm/lib/cssmerr.h",
+    "$tree/Frameworks/Security/cssm/cssmapple.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_codesigning/lib/CSCommon.h",
+    "$tree/Frameworks/Security/OSX/libsecurity_keychain/lib/MacOSErrorStrings.h",
+]
+
+[flags.x86_64-graphyx]
+cflags = ["-fblocks", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+
+[flags.arm64-graphyx]
+cflags = ["-fblocks", "-DTARGET_OS_OSX=1", "-DSEC_IOS_ON_OSX=1", "-DNDEBUG"]
+
+[deps]
+internal = [
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "libDER-headers",
+    "libDER",
+    "libcommonCrypto-headers",
+    "libcommonCrypto",
+    "libcorecrypto",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libSystem-headers",
+    "libplatform-headers",
+    "libsystem_trace-headers",
+    "libsyscall-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "dyld-headers",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+    "libxpc-headers",
+    "objc4-headers",
+    "libcxx-headers",
+    "libcxx",
+    "libSystem",
+    "objc4",
+]

@@ -11,6 +11,8 @@
 0007-current-directory-and-unsent-mach-message.patch
 0008-exports-swift-kept.patch
 0009-start-up.patch
+# The next patch is the last that the host test of Security applies: the rest needs Darwin's runtimes.
+0018-text-at-any-address.patch
 0010-objective-c-runtime.patch
 0011-foundation-string-and-number-bridge.patch
 0012-foundation-strings-and-numbers.patch

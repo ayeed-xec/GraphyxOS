@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The key under which an error keeps its depth came from the iCloud keychain code,
+# which is not built. It is defined where it is used.
+--- a/OSX/utilities/SecCFError.c
++++ b/OSX/utilities/SecCFError.c
+@@ -24,11 +24,14 @@
+ 
+ #include <utilities/SecCFError.h>
+ #include <utilities/SecCFRelease.h>
++#include <utilities/SecCFWrappers.h>
+ #include <utilities/debugging.h>
+ #include <notify.h>
+-#include "keychain/SecureObjectSync/SOSInternal.h"
+ #include <Security/OTConstants.h>
+ 
++/* As in SOSInternal.m, which is not built: how many errors one error stands on. */
++static const CFStringRef kSOSCountKey = CFSTR("numberOfErrorsDeep");
++
+ //
+ // OSStatus values we magically know
+ //

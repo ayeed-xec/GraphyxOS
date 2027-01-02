@@ -24,3 +24,8 @@ internal = [
     "libmalloc-headers",
     "libSystem",
 ]
+
+[[generate]]
+outputs = ["org.graphyx.kernelmanagerd.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/kernelmanagerd/launchd/org.graphyx.kernelmanagerd.plist", "$out"]

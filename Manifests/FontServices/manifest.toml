@@ -26,16 +26,17 @@ include_dirs = ["include"]
 install_name = "/System/Library/PrivateFrameworks/FontServices.framework/Versions/A/FontServices"
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
+optimize = "speed"
 
 [exports]
 headers = ["include/FontServices/FontParser.h"]
 
 # A product and a sum fused into one rounding would give arm64 other numbers than x86-64.
 [flags.x86_64-graphyx]
-cflags = ["-O2", "-ffp-contract=off", "-fvisibility=hidden"]
+cflags = ["-ffp-contract=off", "-fvisibility=hidden"]
 
 [flags.arm64-graphyx]
-cflags = ["-O2", "-ffp-contract=off", "-fvisibility=hidden"]
+cflags = ["-ffp-contract=off", "-fvisibility=hidden"]
 
 [deps]
 internal = [

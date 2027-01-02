@@ -73,6 +73,15 @@ struct apfs_drec {
     uint32_t name_hash;
     uint32_t name_len;
     uint64_t next; /* in a directory being read, the position after the entry */
+    uint64_t link; /* of a name that was looked up: its number among the names of a file with
+                      several, or 0 */
+};
+
+/* One of the names of a file that has, or had, several. */
+struct apfs_link {
+    uint64_t id; /* from the numbers that inodes have too, so it is not that of any file */
+    uint64_t parent_id;
+    size_t name_len;
 };
 
 /* in internal_flags */
@@ -129,6 +138,11 @@ int apfs_volume_lookup_name(const struct apfs_volume *vol, uint64_t dir_id, cons
 /* The name an inode carries: that of its first link. */
 int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name, size_t cap,
                      size_t *len);
+/* The file that a link's number belongs to. */
+int apfs_volume_link_file(const struct apfs_volume *vol, uint64_t link, uint64_t *ino);
+/* The link of a file with the lowest number that is not below one, and its name without a NUL. */
+int apfs_volume_link_from(const struct apfs_volume *vol, uint64_t ino, uint64_t from,
+                          struct apfs_link *out, uint8_t *name, size_t cap);
 int apfs_volume_listdir(const struct apfs_volume *vol, uint64_t dir_id, apfs_dir_entry_cb cb,
                         void *arg);
 /*

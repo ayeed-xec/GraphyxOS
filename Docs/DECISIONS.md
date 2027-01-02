@@ -6047,6 +6047,20 @@ vnode that is marked for reclaim.
 refers to it. The thread could put a vnode that is in use back on its list, and would then spin
 until it is free.
 
+### ADR-277 — the x86 pmap takes spare entries from the mark on
+
+**Accepted (2027-01-02).**
+
+*Decision.* On x86_64 the pmap has an entry for each further mapping of a page (zone `pv_list`), a
+free list of them, and a reserve for the kernel's own mappings. `PV_HASHED_ALLOC` takes an entry
+from the free list when the reserve is at its low water mark or above it. The thread that fills the
+reserve, and `PV_HASHED_KERN_ALLOC`, which wakes it, count a reserve at its mark as full; the three
+now agree. The change is `Manifests/xnu/patches/x86-spare-mapping-entries`, and
+`Tests/images/userland/memory.c` tests it. arm64 has a pmap of its own, without this rule.
+
+*Alternatives considered.* Filling the reserve to above the mark moves the meaning of the mark in
+three places instead of one.
+
 ### ADR-360 — x86_64 SMP: xnu starts the processors, the platform supplies the set
 
 **Accepted (2026-12-29).** On x86_64 xnu already owns the whole processor
@@ -8123,7 +8137,7 @@ A collection that holds itself is not followed: macOS runs out of stack there, a
 
 ### ADR-520 — Security.framework: the published source, file by file, and nothing that only pretends
 
-**Proposed.** Design in `Docs/spec/Security.md`.
+**Accepted** by the owner on 2027-01-01. Design in `Docs/spec/Security.md`.
 
 *Context.* `Frameworks/Security` is Security-61901.120.67, pruned for its licences (ADR-17, 24, 42, 49,
 161). Nothing in it is built. Apple's lists of files per target are not published. Many parts need
@@ -8224,9 +8238,102 @@ check of the buffer and was then copied. It is `DR_BufOverflow` now.
 *Not known.* The error numbers for an object that is too small (`DR_ParamErr`) are our choice; the headers do
 not say.
 
+### ADR-691 — Security's legacy types come from CDSA, not from the NSS header
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* `SecCertificate.h` and `SecPolicy.h` name CSSM types. Four of them were defined through
+`SecAsn1Types.h`, a header from NSS that is not in the tree (ADR-17).
+
+*Decision.* `cssmtype.h` and `x509defs.h` define the four themselves, as CDSA 2.3 describes them: a length with
+a pointer, an algorithm with its parameters, a key with its algorithm. No NSS header or template comes back.
+
+*Consequences.* The types exist; no CSSM function does.
+
+### ADR-692 — Security has the C implementation on macOS too
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* The published project has two bodies: C files for iOS and the daemons, and the C++ of the old keychain
+for the macOS framework, which stands on CDSA and securityd. ADR-525 already chose the modern keys.
+
+*Decision.* The framework compiles the C files for macOS, with the iOS view of the internal headers and
+`SEC_IOS_ON_OSX`. Where macOS answers differently, as in the text for an error of the kernel, the C file gives
+the answer of macOS. The export list is `Security.exp-in` cut down to what is built.
+
+*Consequences.* A function that only the C++ has, such as `SecCertificateCopyValues`, has to be written or taken
+out of it, and is absent until then. `Manifests/Security/missing.txt` lists every such name.
+
+*Alternatives considered.* The C++ body: it needs the plug-ins of CDSA and a second key type.
+
+### ADR-693 — The setters of a policy check everything before they change anything
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* In the published source a pin that cannot be read was left out, so a list of only such pins pinned
+nothing. A client policy turned into a server one kept the rules of a client.
+
+*Decision.* `SecPolicySetProperties` refuses a wrong type and leaves the policy as it was. A change of side builds
+the policy again. An unreadable pin stays as a pin that no key matches, and `SecPolicySetATSPinning` refuses
+it. `SecPolicySetOptionsValue`, which can take the check of dates away, is absent.
+
+*Consequences.* We refuse more than macOS. Of the policies, the six of the spec can be made; every other
+identifier gives NULL. [Security.md](spec/Security.md#what-s2-refuses-and-macos-accepts) lists each case with
+its reason. No program of the census calls one of these setters.
+
+### ADR-694 — The headers of Security declare only what is built
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* ADR-520 says that a function that is not built is absent from the headers as well.
+
+*Decision.* The component `Security-headers` installs `SecBase.h`, `SecCertificate.h`, `SecPolicy.h`,
+`SecRandom.h` and the three CDSA headers they name. A patch takes the declarations without a function out; the
+phase that builds a function brings its declaration back. `Security.h` waits until the headers it includes are
+there.
+
+*Consequences.* A program that includes `<Security/Security.h>` does not compile yet.
+
+### ADR-695 — libDER hands over the public key info without its tag
+
+**Accepted** as the execution of ADR-520 to ADR-527. Reviewed by the coordinating session on 2027-01-01,
+not put to the owner on its own.
+
+*Context.* The libDER of 2018 (ADR-521) fills `subjectPubKey` with the tag and the length of the sequence. The
+Security release we build reads it without them. The first run of the framework showed it: no certificate could
+be made. The headers do not tell the two apart.
+
+*Decision.* The table of libDER follows the reader of today, with one patch. The tables for the other fields
+that `SecCertificate.c` reads were compared with the calls and agree.
+
+*Consequences.* `check.c` of libDER had the old form written down as right and is corrected. A difference of this
+kind shows only when both parts run together, so the test program in the userland image compares each answer
+with the line recorded on macOS.
+
+### ADR-696 — The faults that fuzzing finds in the certificate code are corrected
+
+**Accepted** as the execution of ADR-520 to ADR-527.
+
+*Context.* `Tests/host/Security` builds the framework's sources on a Linux host and gives changed certificates
+to every function that reads one. It found four faults in the published code. A caller that does not ask for
+the unused bits made `DERParseBitString` write to address 0, which a certificate with a component attribute
+reaches. A marker extension that does not decode was compared with what an earlier call had left on the stack,
+and could pass for the marker. A text in a marker that is not UTF-8 ended the program. Damaged names and
+repeated extensions lost memory.
+
+*Decision.* Each is corrected by a patch (libDER 0007, Security 0012 and 0013), not copied. The suite runs with
+ASan and UBSan and again with MSan: only MSan sees a value that was never set.
+
+*Consequences.* A damaged certificate that ends a program built from the published source gives an answer here. No
+such certificate was tried on macOS.
+
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
-**Proposed**, except item 5, which the owner decided on 2026-12-31.
+**Accepted** by the owner on 2027-01-01. Item 5 was decided on 2026-12-31.
 
 *Context.* On macOS the framework sends an evaluation to trustd (source; the services are measured, R74).
 trustd owns the anchors, caches and network. The published client has a table of functions that can
@@ -8313,7 +8420,7 @@ the ten most used first.
 
 ### ADR-524 — Hostile certificates, time and work have limits
 
-**Proposed.**
+**Accepted** by the owner on 2027-01-01.
 
 *Context.* Certificates come from the network. The published path builder defines a limit of 15 certificates
 per chain and uses it nowhere; its limit of 100 chains can be exceeded. We found
@@ -8371,7 +8478,7 @@ strings. The file keychain, if it comes, reopens this decision.
 
 ### ADR-526 — Revocation is absent until it works
 
-**Proposed.**
+**Accepted** by the owner on 2027-01-01.
 
 *Context.* Revocation needs CFNetwork, a cache and an OCSP decoder; the published decoder uses the removed
 NSS templates. Apple's "Valid" database is Apple's own service.
@@ -8399,7 +8506,7 @@ generated by OpenSSL.
 
 ### ADR-527 — Trust data: one resource of ours, and no evaluation without it
 
-**Proposed.** The decision on Certificate Transparency is the owner's.
+**Accepted** by the owner on 2027-01-01. The choice that item 4 asks for, on Certificate Transparency, is still open.
 
 *Context.* The engine asks `OTATrustUtilities.m` for roots, distrusted keys, CT logs, pins and extended
 validation. That file belongs to Apple's update service and is not built. The engine treats missing data as
@@ -8939,9 +9046,11 @@ measured: the probe reads the name of each link, not that flag.
   shows, the filter is added to `os_log` itself so both follow it. `libsystem_trace` keeps no
   log, so the test listens on the socket it writes to, emits a signpost and reads it there,
   and does the same with `OS_LOG_DISABLED`, which must be silent.
-- The arguments of `_os_signpost_emit_with_name_impl` need a published open-source caller. If
-  there is none, the runtime's tracing is switched off by upstream's own build option and
-  the reason is written here.
+- The arguments of `_os_signpost_emit_with_name_impl` come from two published open-source
+  callers, the Dart VM and Ghostty, which agree (`Docs/spec/os-signpost.md`, P2 and P3).
+- `os_system_version_get_current_version` is in `libsystem_darwin` for now. Programs link
+  `libSystem.B.dylib`, which exports the names of every member, so another member can take it
+  without a change for them. Probe R441 asks where macOS has it.
 
 *Alternatives considered.* Switching tracing off from the start: macOS's library has it, and
 programs use the same functions.
@@ -9945,17 +10054,17 @@ with personalities and no executable, which is what xnu expects
 (`OSKext::initWithPrelinkedInfoDict`). Its libraries are checked like those of any other.
 
 *When it starts.* The personalities for keyboards and mice say `IOMatchDefer`. The kernel then
-waits until every personality has arrived, so that a better driver can win, and learns that
-from `kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the
-request `loadfilesetkc` with an empty list, since all our personalities are in the boot
-collection, and ends. The kernel takes it only from root with the entitlement
-`com.apple.private.security.kext-collection-management`. A second request does no harm.
-Without this program there is no keyboard; launchd has to start it early.
+waits until every personality has arrived, so that a better driver can win, and learns that from
+`kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the request
+`loadfilesetkc` with an empty list, since all our personalities are in the boot collection, and
+ends. The kernel takes it only from root with the entitlement
+`com.apple.private.security.kext-collection-management`. A second request does no harm. Without
+this program there is no keyboard: launchd starts it once at boot, as the job
+`org.graphyx.kernelmanagerd`; the root of `Tests/boot/smoke-launchd.sh` has it.
 
-*Open.* Only the image of the input test starts `kernelmanagerd` and signs it with its
-entitlement. A system image needs a job for launchd and the entitlement from the signing
-authority (ADR-381). Later requests of the kernel, for an extension that is not in the boot
-collection, have nobody who answers.
+*Open.* The label that the program has on macOS has to come from a probe (ADR-840). A system image
+needs the entitlement from the signing authority (ADR-381). Later requests of the kernel, for an
+extension that is not in the boot collection, have nobody who answers.
 
 *Alternatives considered.* To delete `IOMatchDefer` from Apple's lists: a driver outside of the
 kernel could then never win, and every other deferred driver would still wait. To send the
@@ -10329,9 +10438,12 @@ values in ymm0 and ymm1, left there by the kernel's encryption.
   algorithms between two looks at the registers. Before the change AES-CTR and both directions of
   AES-GCM changed four of them.
 - `Tests/images/userland/vectors.c` holds known values in all vector registers across faults on
-  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. The
-  x86_64 boot has a CPU with AVX2 and the SHA extensions. In a kernel built without the mask, a
-  fault on a signed page changed ymm0 to ymm2, and `getentropy` changed all sixteen.
+  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. On x86_64
+  it runs in a boot of its own, with AVX2 and the SHA extensions. The boot of all the programs has
+  no SHA extensions: QEMU runs those instructions with CR0.TS set, without the trap that gives a
+  thread its registers back, and a program that hashed with them got a wrong digest. In a kernel
+  built without the mask, a fault on a signed page changed ymm0 to ymm2, and `getentropy` changed
+  all sixteen.
 
 *Alternatives considered.* Saving and restoring around the vector code, as Apple's checksum does: it
 needs a check that the FPU is up and that the CR0.TS trap is allowed where the caller is, and a save
@@ -10548,6 +10660,50 @@ service, so what programs send while there is no server waits for the next one.
 *Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
 first-boot setup, with the user's entry in the directory service.
 
+### ADR-666 — Window server: the order of windows outlives the server
+
+**Accepted.** After a restart every program gives its own windows back in their order, and no program
+knows where those of others lay. So two programs changed places when the one behind came back last:
+a window of one could vanish behind a large one of the other (ADR-590 left this open).
+
+- **The server writes the order itself.** The numbers of the windows on screen, front to back, are in
+  `/private/var/run/windowserver/order`, which it maps. Whatever changes the order writes all of it
+  into the spare one of two places in the file and then stores one word, the count with which place
+  it is. The kernel has every store of a process that is killed, so the next server finds the order
+  before the change or after it. A change of the order walks all windows anyhow; the copy is four
+  bytes for each.
+- **A window gets its place back with its first ORDER after RESTORE_WINDOW**, when that is ABOVE 0,
+  which is what a client sends for its windows, back to front. Until then the place waits, and
+  what others do goes around it. The protocol is as it was, and nothing is taken from a client: it
+  can claim a place only with the window, for which it needs the ticket (ADR-590).
+- **The program's own order holds.** It may be newer than the server's: a commit can be lost with
+  the server. A window that its place would put behind one the program ordered in before it goes in
+  front of that one instead. Levels hold over all places, as always.
+- **A window the book does not know comes to the front**, as every window did before.
+- **The file is believed only when nobody else can have written it**: a regular file with one name,
+  of this user, for nobody else, of exactly its size. It begins with a seal under the epoch's key,
+  so that an order of another round of epochs is none. Every number must be one that an earlier
+  epoch of this round can have given out, and none may be there twice; else there is no order. All of
+  the file is written when it is made, so that no store can find the volume full.
+- **Without the file the server runs as before**, and says so once.
+- **A place goes** when its window is destroyed, ordered out, or was on screen when its program
+  went. Places of programs that ended while there was no server stay, since nobody can tell them from
+  a program that is stopped. There are 16384 in all, the limit for windows (ADR-659); when more are
+  needed, those that wait go first, from the back. All go with the round.
+- **Nothing outlives the boot.** The folder is on the memory file system of `/private/var/run`
+  (ADR-658), and the processes the windows belong to are gone as well.
+
+*Limits.* A program that puts a window beside another program's does not know where among its own
+that is (`ws_client_change`); after a restart it says what it believes. A connection that ends
+while the server lives gives its places up.
+
+*Alternatives.* (a) The programs say where their windows lay. Rejected: they do not know, and could
+claim the front. (b) Wait for all programs before the first frame. Rejected: one that is stopped
+would hold the screen. (c) Write the file with each change. Rejected: a system call for each, and a
+file to put in place, for what one store does. (d) A number for each window that says its depth,
+written for the windows that moved alone. Rejected: numbers run out between two others, and giving
+them out anew must survive a crash in the middle too.
+
 ### ADR-659 — Window server: a user has limits for windows and surfaces, below those for all
 
 **Accepted.** ADR-652 limits the connections of a user. What the connections have was limited for a
@@ -10617,6 +10773,31 @@ and comes with sessions (ADR-410); but a name can be handed on, so the server as
 ordinary users get in only where something else does, as in the boot test. Connections that are open
 when the owner changes stay; ending them is for the session's end. Which programs may take the focus
 by themselves, and secure entry of passwords, are open points of `Docs/design/WINDOWSERVER.md`.
+
+### ADR-662 — SkyLight.framework has the client half, and a program's run loop receives for it
+
+**Accepted.** `/System/Library/PrivateFrameworks/SkyLight.framework` is the client half and its
+transport, as a library. The server half is built into `/usr/libexec/WindowServer` and nowhere else, so
+no program has its code in its memory. The framework exports what frameworks of this system need of it,
+and not the calls that only the transport may make of the client half. Its headers are private, and keep
+their folders. The names that macOS exports come with WS-25, each for a program that needs it.
+
+A program has one run loop, and it receives by itself: a source of version 1 hands its callback a message
+that it has already taken from the port. So `ws_port_client_take` reads a message that somebody else
+received. The transport makes no CoreFoundation call and no thread; the program makes the source, and a
+timer for `ws_port_client_wake_time`, which connects again when a server has died.
+
+`ws_port_client_turn` leaves a message in the port when the program does not read its events. A run loop
+does not ask first. So what it took while there was no room is copied and kept, in order and behind what
+waited already, and the end of the connection waits behind that. As many are kept as the port would
+have held, 256; with more, or without memory for one, the connection ends and the client connects anew,
+which restores its windows.
+
+*Alternatives.* A port set or a dispatch source as a wake-up alone, with `ws_port_client_turn` behind it:
+a run loop's version 1 source takes the message in any case, and a second port to wake it would cost a
+message for each message. A thread that receives: every call of the client half would need a lock, and
+events would reach the main thread through one more queue. Dropping what there is no room for: a key's
+release would be lost.
 
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
@@ -10727,6 +10908,160 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-790 — A trust cache entry says whether its code is part of the system
+
+**Accepted.** The flags byte of a trust cache entry has `TC_FLAG_PLATFORM` for system code and is
+zero for a program the owner of the build trusts without making it part of the system. `tcsign`
+takes `--cdhash` for the first and `--user-cdhash` for the second; an image description names the
+second kind under `user`, and `forge image` lists their hashes in `user-cdhashes`. Only a platform
+entry gives `CS_PLATFORM_BINARY`. Design: `Docs/design/CODESIGN-ENFORCEMENT.md` section 2.
+
+*Consequences.* One signed list carries both kinds, so the boot loader and the signature check do
+not change. Every image built before this names system code only, and keeps its meaning.
+
+*Alternatives considered.* A second trust cache for user code: two images to load and sign for one
+bit of information. Deriving the kind from the path of the file: a path is not part of what the
+signature covers.
+
+### ADR-791 — Every accepted signature runs under enforcement
+
+**Accepted.** `mpo_vnode_check_signature` gives an accepted signature `CS_VALID`, `CS_SIGNED`,
+`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD`, whatever its code directory asks for; a platform one gets
+`CS_REQUIRE_LV` and `CS_PLATFORM_BINARY` as well. xnu then checks each page of the file against its
+hash when the page enters the process, refuses a page that differs and ends the process. Exec
+proceeds only for an accepted signature at the offset of the slice that runs. The decision is one
+function without kernel headers (`signature_policy.c`), which `Tests/host/image4` tests with one case
+per row.
+
+*Consequences.* A process is valid for as long as it lives, unless it is signed for debugging
+(ADR-795). No xnu patch is needed: the kernel takes the flags of a signature from the policy.
+Programs that write and run memory need `com.apple.security.cs.allow-jit` (ADR-792).
+
+*Alternatives considered.* Building xnu with `CONFIG_ENFORCE_SIGNED_CODE`: that is the iOS
+configuration and changes much else; macOS gets the same result through the policy. Leaving
+`CS_KILL` to the signer: then the signer decides whether the check matters.
+
+*Riskiest assumption first.* That every page of a running program is reached through a fault that
+checks it, on both architectures, with one processor and with four: `Tests/boot/smoke-codesign.sh`
+changes single pages of a program and expects the process to end at that page and at no other.
+
+### ADR-792 — A process maps as code only what its signature allows
+
+**Accepted.** `mpo_file_check_mmap` and `mpo_file_check_library_validation` decide for every file
+mapped with `PROT_EXEC`: the file needs a signature at that offset in every process; an accepted one
+in a process with `CS_REQUIRE_LV`; a platform one in a platform process. A user program gets
+`CS_REQUIRE_LV` when it has the runtime flag or entitlements, unless it has
+`com.apple.security.cs.disable-library-validation`. A library signed ad hoc and in no trust cache
+loads only into a process without library validation; its signature is attached for its pages and
+is never the signature of a process. A mapping that may not be code loses `VM_PROT_EXECUTE` from its
+maximum protection. `MAP_JIT` needs `com.apple.security.cs.allow-jit`, and `VM_PROT_TRUSTED` is
+refused.
+
+*Consequences.* What is executed is in a trust cache, or is a library with hashes of its own in a
+process that asked for nothing. An unsigned library loads nowhere and `dlopen` says why.
+
+*Alternatives considered.* Team identifiers, as library validation on macOS compares them: signatures
+here are ad hoc and have none; the trust cache is the statement of who trusts what. Refusing every
+library outside a trust cache: a developer could then load nothing of their own into their own
+program.
+
+### ADR-793 — Entitlements belong to a valid process
+
+**Accepted.** Every entitlement query by process answers only while the process is `CS_VALID` and
+`CS_SIGNED`, from the signature exec attached to it, and reads the validity again after it has read
+the value. Queries that name only a file or a blob stay unanswered.
+
+*Consequences.* `IOTaskHasEntitlement` and the copy functions cannot answer for code the signature
+does not cover. A process signed for debugging loses its entitlements when it gives up its validity.
+
+*Alternatives considered.* Checking in each caller: xnu's callers do not, and a new one would
+forget.
+
+### ADR-794 — The kernel decides what dyld allows
+
+**Accepted.** `amfi_check_dyld_policy_self` asks the policy in the kernel (`__mac_syscall`, policy
+`Image4`, call 1) and answers nothing of its own. The kernel knows the flags of the process, its
+entitlements and whether it is part of the system; the table is in
+`Docs/design/CODESIGN-ENFORCEMENT.md` section 5 and is one function (`dyld_policy.c`) that
+`Tests/host/image4` tests with a case per flag. A call that fails allows nothing.
+
+*Consequences.* A platform program keeps its own load commands and nothing else; a program with
+library validation takes no dyld variables unless it has
+`com.apple.security.cs.allow-dyld-environment-variables`, and a library they name is still validated
+(ADR-792).
+
+*Alternatives considered.* Deciding in user space from `csops`: user space does not see the
+entitlements as the kernel holds them, and two copies of one table drift apart.
+
+### ADR-795 — Who may debug or inspect a process
+
+**Accepted.** A task port with control or read rights, `ptrace`, a remote thread and a task from an
+identity token are given for another process only when the target has `CS_GET_TASK_ALLOW`, or the
+caller is a platform program with `com.apple.private.cs.debugger` or `task_for_pid-allow`. Only a
+target with `CS_GET_TASK_ALLOW` may go on running with invalid pages
+(`mpo_proc_check_run_cs_invalid`). A platform program or one with entitlements writes a core file
+only with `CS_GET_TASK_ALLOW`. No `csops` call clears a flag the policy set.
+
+*Consequences.* Root alone does not get the task port of a signed program. A program built to be
+debugged says so in its signature (`get-task-allow`), and a platform program never does.
+
+*Alternatives considered.* Leaving it to the credential checks of xnu: they know users, not
+signatures.
+
+### ADR-796 — A signed file may be written; its changed pages end what runs them
+
+**Accepted.** A write to a file with a signature is not refused, as on macOS. The signature stays
+on the vnode, xnu forgets that a written page was checked, and the page is compared with its hash
+again at the next fault.
+
+*Consequences.* Replacing a program means writing a new file and a new trust cache entry, which is
+what an installer does. `Tests/boot/smoke-codesign.sh` writes into a program while it runs.
+
+*Alternatives considered.* Refusing the write: it would also stop an installer that replaces a file
+in place, and adds nothing the page check does not give.
+
+### ADR-797 — Trust caches come from the boot loader alone
+
+**Accepted.** The policy has no user client and no call that loads a trust cache; the caches are the
+signed images the boot loader put in the memory map. A signature covers its own slice: exec requires
+the blob at the offset of the slice being run, with that slice's base offset.
+
+*Consequences.* What a running system trusts is fixed at boot. Loading a cache later needs a signed
+request path of its own and a decision of its own.
+
+*Alternatives considered.* A system call for root: root is not who signs trust caches.
+
+### ADR-798 — The signer writes the runtime and library validation flags
+
+**Accepted.** `forge codesign --runtime` sets `CS_RUNTIME` and writes code directory version
+0x20500 with the executable segment fields, which xnu requires for that flag;
+`--library-validation` sets `CS_REQUIRE_LV`. An image description lists its `runtime` programs.
+`Tests/forge/codesign` checks both flags, both header sizes and that a changed flag changes the
+cdhash.
+
+*Consequences.* A program can ask for more than the policy gives it by default and never for less
+(ADR-791).
+
+*Alternatives considered.* Always writing the larger code directory: every cdhash in every trust
+cache would change for no gain.
+
+### ADR-799 — Exception messages follow the debugging rule
+
+**Accepted.** The policy labels every exception port with the process that set it: the first
+bytes of its cdhash, whether it may be debugged and whether it is a debugger (ADR-795). xnu asks
+the policy before it sends the exception message of a process to such a port
+(`mpo_exc_action_check_exception_send`); it is sent when both run the same program, when the
+process it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger. The label is one
+word in the policy's label slot and needs no memory of its own.
+
+*Consequences.* A crash handler a program sets for itself and for the copies of itself it starts
+works as before. A program that starts another hears of its end by its signal, as a shell does;
+a crash reporter for every program is a platform program signed as a debugger.
+
+*Alternatives considered.* Resetting the ports at exec (`mpo_proc_check_inherit_ipc_ports`): it
+does not cover the ports that `posix_spawn` sets on the child. The process
+identifier instead of the cdhash: a program would stop hearing the children it forks.
 
 ### ADR-420 — One engine turns every start condition into the events of the state table
 
@@ -11374,6 +11709,105 @@ set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` s
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
 
+### ADR-760 — The optimisation level is a setting of the component
+
+**Accepted (2027-01-01).**
+
+*The fault.* A component could change its level only with a second `-O` flag after the `-Os` that
+forge gives every compile (ADR-273). Forty-four manifests repeated `-Os`, none said anything else,
+and nothing told a reader which of two flags counts.
+
+*Decision.* A manifest has `optimize`: `size` (`-Os`, the default, as ADR-273 chose), `speed`
+(`-O2`) or `fastest` (`-O3`). A `[[file_flags]]` entry may have it for its files, as Xcode has
+`GCC_OPTIMIZATION_LEVEL` for a target and compiler flags for a file. `Tools/forge/optimize-levels`
+is the table. Each compile names the flag once. A `-O` flag among a manifest's flags is refused.
+The setting is for Darwin targets; the loader, the test kernels and host tools get no level from
+forge, as before.
+
+*Alternatives considered.* Leaving `-O2` in `cflags`: it works, and is how the fault stayed unseen.
+A table of hot components inside forge: the manifest is where a component says how it is built.
+Numbers as in Xcode (`s`, `2`, `3`): the words say why a component has the level.
+
+### ADR-761 — The crypto library is built for speed
+
+**Accepted (2027-01-01).**
+
+*The fault.* `libcc_kext` and `libcorecrypto` were compiled with `-Os`. Their speed gate compiled
+the same sources with `-O2`. With the shipped flags AES-256-GCM ran at 36% of the speed the gate
+reported, P-256 at 52 to 60%, P-384 at 64 to 70% (`Docs/design/BUILD-SETTINGS.md`).
+
+*Decision.* Both have `optimize = "speed"`. xnu, which `libcc_kext` is linked into, is built with
+`-O2` by its own Makefiles. On x86_64 both also have `-falign-functions=64`: the link order alone
+moved single rows by up to 7%, and the gate may not be built with a flag the library lacks.
+`libcorecrypto_static`, inside dyld, stays at `size`.
+
+*Alternatives considered.* `-O3` for all of it: faster in some rows and slower in others. `-O2`
+only for the files that are slow: the list would be most of the library.
+
+### ADR-762 — The speed gate is built with the flags that ship
+
+**Accepted (2027-01-01).**
+
+*The fault.* The bench had its own flags. Besides the level it lacked `-ffreestanding
+-fno-builtin`, which alone moves some rows by 12 to 19%.
+
+*Decision.* `forge flags` prints the code-generation flags of a component: all that forge gives
+clang except the words for the target, the sysroot, header directories and macros.
+`Tests/host/libcc_kext_bench/shipped-flags.txt` is the copy the bench compiles with, because the
+bench runs where forge is not built. `Tests/toolchain/shipped-flags` fails when forge and the copy
+differ, or when the bench names a flag that is not in the copy. The bench has a second lane with
+the kernel's flags and the vector code off.
+
+*Alternatives considered.* Building forge in every bench job: a Rust toolchain on each runner for
+one line of text. The bench inside the booted system: the right end, and it needs a quiet machine
+that CI does not have; QEMU counts instructions, not time.
+
+### ADR-763 — Which other components are built for speed
+
+**Accepted (2027-01-01).**
+
+*The question.* With the level a setting (ADR-760), which components besides the crypto library
+should have `speed`. Candidates by reputation: the string routines of libplatform, the message
+path of libobjc, the collections of CoreFoundation, the APFS core, zlib, the compositor.
+
+*Decision.* A component changes level only with a measurement of its speed and size at both
+levels on x86_64 and arm64. `Tests/host/optimize_levels/run.sh` makes it, with forge's flags. By
+that rule (`Docs/design/BUILD-SETTINGS.md`, "The other candidates"): `libapfs` and
+`libapfs_static` get `speed` (random reads in 44% of the time, a second read of a compressed file
+in 20%, for 43 to 66 KiB). zlib and libplatform stay at `size`: the gain is one-sided or in three
+routines, and for libplatform the right work is vector routines, as Apple has. The compositor has
+no shipped target yet. objc4, CoreFoundation, libmalloc and libdispatch are not measured, because
+their benches need the booted system, and stay as they are.
+
+*Alternatives considered.* `speed` for everything: a quarter to three quarters more code
+everywhere for a gain that is measured in two places. The level by the name of the component
+("it is a hot library"): what this ADR is there to end.
+
+### ADR-764 — LTO, dead-stripping and order files are not switched on across the tree
+
+**Accepted (2027-01-01).**
+
+*The question.* What link-time optimisation, dead-stripping and an order file would give, and
+which to build now.
+
+*Measured* (`Docs/design/BUILD-SETTINGS.md`, on the crypto bench program). LTO: the same speed in
+the mean (-0.2%, single rows -9% to +15%), text 646 to 287 KiB. Dead-stripping alone: 246 KiB.
+Order file: 78 to 56 pages touched for one workload.
+
+*Decision.* None of the three becomes a default now.
+- LTO: no. It gives this code no speed, its size gain is dead-stripping's, and the linker of stage 1 is built
+  without libLTO (`Tools/toolchain/ld64/build.sh`), so it would first need that.
+  It comes back when a component shows a gain that nothing else gives.
+- Dead-stripping: stays a link flag in the manifest of the component that wants it, as Apple sets
+  `DEAD_CODE_STRIPPING` project by project. Turning it on for a program is a change with its own
+  boot test, and is listed as follow-up work for the kernel, dyld and the APFS tools.
+- Order files: forge has `order_files`; a component uses the order file its upstream project
+  ships (libdispatch does). An order file of our own needs a trace of the booted system and is
+  made when there is one.
+
+*Alternatives considered.* Turning all three on for the crypto library alone, as a trial: it is a
+static archive and a dylib whose exports keep every function, so none of the three changes what
+ships there.
 ### ADR-990 — AppKit is written by us in Objective-C, from documentation and measurement
 
 **Accepted.** `Frameworks/AppKit` is Objective-C with ARC in every file, against the objc4 runtime,
@@ -11416,8 +11850,9 @@ the work on it until the coordinating session answers.
 *Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
 misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
 
-*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
-sense is asked and not decided; until then neither is taken.
+The owner decided on 2027-01-01 that the system font's advance widths match the Mac's, measured with
+public calls; that is CoreText's work (ADR-936), and AppKit takes widths from CoreText alone. Key
+layouts come from Unicode CLDR (ADR-996).
 
 ### ADR-993 — One seam between AppKit and the window server
 
@@ -11459,17 +11894,17 @@ and then keep for old programs only.
 
 **Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
 core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
-from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
-Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
-ASCII's control codes).
+from a layout table. The tables are generated when AppKit is built from Unicode CLDR's keyboard
+data for macOS, a release pinned in `VENDORS` under the Unicode licence. No layout is taken from a
+probe of Apple's; a probe may only compare ours with the Mac's and count the keys that differ.
 
-*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
-text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+*Open.* A layout that CLDR lacks waits. Dead keys are in CLDR's data and are used from the text
+input phase. The file format of Apple's layouts is documented in public headers; whether ours
 uses it is decided when `UCKeyTranslate` is first needed by a program.
 
 ### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
 
-**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+**Accepted (2027-01-01, by the owner).** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
 editor and every older program use them, and `NSTextView` must answer a program that asks for its
 `layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
 same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
@@ -11480,12 +11915,15 @@ round by that count.
 
 ### ADR-998 — Menus belong to the program, the bar to the menu bar program
 
-**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+**Accepted (2027-01-01, by the owner).** `NSMenu` and its items live in the program, and every opened menu is a window of that
 program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
 The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
 top-level items over a Mach service carried by libxpc; the bar tells the program which title was
 pressed and where, and the program opens the menu there. A program that hangs leaves its titles
 standing and cannot stop the bar.
+What a program sends is not trusted: the bar bounds the number of titles, the length of each and
+the rate of messages, never waits for a program, and drops the connection of one that breaks the
+protocol, so no program can block the bar or another program's menus.
 
 *Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
 a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
@@ -11605,27 +12043,36 @@ render side from the frame's time by the same C functions that give the program 
 program. So both sides agree without messages, and the program times `animationDidStop:` and
 completion blocks with its own clock.
 
-*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
-the frame's, the render side will report the begin once and this ADR is replaced.
+*Measured.* macOS does the same: the begin time that a program reads after the commit is the
+commit's, and the first frame does not change it (R353, macOS 26.3).
 
 ### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
 
-**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+**Accepted (amended in phase 1).** Where Apple's documentation gives no formula, the first code follows a public
 standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
 Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
-place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
-`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+place was a claim in the spec with a request (R350 to R357).
+
+*Measured.* Where a Mac gives another result, ours follows the Mac, also where it is the less exact
+one: the Bézier is solved to 1e-5 of the input, because the curves of a Mac show that error; the time
+of an animation stops 1e-6 s before its end. `quartzcore_measured` holds the core to the Mac's
+numbers, and prints a known difference instead of leaving its case out. What is still a choice of
+ours is marked "not measured" in the spec and asked by R358 to R362.
 
 *Why.* The standards are public and describe the same mathematics. A probe result then changes a
 value and its test, not a design.
 
-### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+### ADR-965 — QuartzCore: the core has geometry structs of its own; the public headers use the shared ones
 
-**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
-CoreGraphics' headers are being written by another work package. Until its first pull request is
-in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
-documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
-header is then removed in the same change.
+**Accepted (amended in phase 1).** The C core includes no system header and also runs on the render
+side, where no framework is. It keeps its own plain structs for a point, a size, a rectangle and a
+matrix, laid out as the public ones are. The public headers take `CGFloat`, `CGPoint`, `CGSize` and
+`CGRect` from `CoreFoundation/CFCGTypes.h` (ADR-328). `CGAffineTransform` is not there, so the
+functions that use it (`CATransform3DMakeAffineTransform`, `CATransform3DGetAffineTransform`,
+`affineTransform`) come when CoreGraphics' headers are in `main`.
+
+*Alternative.* A second, internal definition of the public types until then, as this record first
+said: two definitions of one type in one program, for four types that exist already.
 
 ### ADR-966 — QuartzCore: which layer classes, and when
 
@@ -12242,3 +12689,1326 @@ and never waits for it.
 **Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
 has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
 window server says which application is in front; LaunchServices says which are running.
+
+### ADR-874 — Shards by measured time, the SMP boots by architecture
+
+**Accepted.** Three changes to the jobs of ADR-871 and ADR-872, after their first run (114 minutes).
+
+The shards of `forge test` are filled by the time each test took (`Tools/ci/test-weights.txt`,
+`Tools/ci/test-shards.sh`): the tests are taken heaviest first, and each goes to the shard that is
+lightest so far. By name order, shard 0 took 39 minutes (CoreFoundation alone is 13) and the others
+12 to 23. Six shards of about 27 minutes each replace eight: the arm64 kernel part takes 31
+minutes, so two more jobs would not end the gates sooner. A weight decides only which job runs a
+test. Every name gets one shard whatever the file says, a test without a line counts as 30 seconds,
+and `Tests/gates/test-shards-test.sh` holds that for one to nine shards.
+
+`smoke-xnu-smp.sh` runs as two commands, one an architecture, in two jobs. Without an argument it
+did x86_64 and then arm64 in one job of 49 minutes, the longest of the run; it loops over its
+arguments and nothing in it spans both. The boots are the same ones, with `SMP_REPEATS=3` each.
+
+`smoke-macho-arm64.sh` runs in the `arm64-smp4` group. No job ran it before.
+
+*Measured.* In the first run jobs started at once when runners were free, and the boot jobs waited
+7 to 24 minutes when other branches held them; jobs of other branches waited up to 65 minutes that
+evening. The limit is on jobs running at once for the whole account, so under load what counts is
+the runner minutes a head costs: 393 in the first run of the parallel jobs, against about 640 for
+the two runs a head cost before. A job costs about 2 minutes before its first gate (checkout,
+image, LLVM, build tools, forge), so sixteen jobs spend about 30 of the 393 on that.
+
+*Open.* The `userland` boot group (46 minutes) is now the longest job. The second arm64 pass with
+`BOOT_CPUS=4` is kept.
+
+### ADR-876 — A failed boot test shows its first panic and keeps its serial logs
+
+*Seen.* A kernel panicked early in a boot test in CI. `Tools/ci/boot-group.sh` printed the last 40
+lines of the serial log, which held only the end of the panic report; the line with the reason, the
+registers and the backtrace were above them, and the log was gone with the machine.
+
+*Decided.* When a boot test fails, `boot-group.sh` shows of each serial log the first line with
+`panic(`, from 10 lines before it for 150 lines, and then the last 40 lines as before. Only the
+first panic is looked for, so a log with many stays short. A panic that says `initproc failed to
+start` is the expected end of a boot without a process 1 and is not looked for. Where a test wrote
+`serial.log` and the cleaned `serial.txt` beside it, the text is shown once, from `serial.txt`.
+
+The serial logs of the failed test are also copied into `BOOT_KEEP_DIR`, and the boot job uploads
+that folder as an artifact kept for 5 days; a log above 8 MiB is kept as its first and last 4 MiB.
+This holds for the tests that print their own log too. A serial log is what the guest wrote to its
+console; the scripts that start QEMU write nothing of the environment of the job into it.
+
+*Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
+long logs.
+
+### ADR-1005 — Classes with an AppKit header are built in the image macOS has them in
+
+**Accepted.** On macOS 26.3 the font and text classes (`NSFont`, `NSFontDescriptor`, `NSLayoutManager`,
+`NSTextStorage`, `NSTextContainer`, `NSParagraphStyle`, `NSTextLayoutManager`, `NSTextAttachment`,
+`NSShadow` and others) are in `UIFoundation`, the constraint classes in `CoreAutoLayout`, and the
+diffable snapshot in `CollectionViewCore`
+(`Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`, `appkit/classes:owner`). As ADR-312
+decided for Foundation, the header stays in AppKit and the class is built once, in a private
+framework of that name under `PrivateFrameworks/`, which AppKit links and re-exports. A program
+that archives or looks up a class by name, or checks a class's image, so finds what it finds on
+macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
+
+*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
+re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+
+*Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
+runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
+
+### ADR-1170 — Name lookup is built in six steps from one design
+
+**Accepted (2027-01-02).** Design in `Docs/spec/name-lookup.md`, for ADR-1170 to ADR-1199.
+
+*Decision.* Step 0 is the design. Step 1 is Apple's core and client server on the host, step 2 the
+platform layer, step 3 the DNS settings, step 4 the daemon with its launchd job and a boot test, step 5
+the connection to configd. Each is a branch `wp/name-lookup-<step>` and a pull request, with a letter
+after the number when a step is split. Only step 5 waits for other work (pull request 111).
+
+*Alternatives.* The daemon first and its tests later: the code reads what strangers send, and the tests
+are what allows it to merge. Waiting for configd: four of five steps do not need it.
+
+### ADR-1171 — The resolver is Apple's mDNSResponder at the pinned tag
+
+**Accepted (2027-01-02).**
+
+*Context.* `getaddrinfo` here already speaks the protocol of mDNSResponder (ADR-140, ADR-147). Apple
+publishes the daemon's core and client server under Apache-2.0. The platform layer that macOS uses is not
+in the pinned tag `mDNSResponder-2881.120.11`; the newest release found with it is
+`mDNSResponder-2600.140.3`.
+
+*Decision.* Core and client server come from the pinned tag. The older release is read for behaviour and
+is neither in the tree nor copied.
+
+*Alternatives.* The older release's `mDNSMacOSX.c`: about 7,000 lines against an older core, over
+Network.framework, IOKit power and closed libraries; what remains after the cuts is smaller than the
+cuts. A resolver of our own: a program would meet other timing, other errors and another cache than on a
+Mac.
+
+### ADR-1172 — The platform layer is ours
+
+**Accepted (2027-01-02).** It is written from the interface `mDNSEmbeddedAPI.h` declares, in
+`Manifests/mDNSResponder/src`, under BSD-2-Clause.
+
+*Alternatives.* Apple's `mDNSPosix` with patches: it waits with `select`, so it ends at 1024 descriptors,
+gives up every interface when one changes, and knows one list of DNS servers where configd has three.
+Correcting that replaces most of the file, and the patches would have to follow each new tag.
+
+### ADR-1173 — One thread and one kqueue
+
+**Accepted (2027-01-02).** The core is not made for two threads. Descriptors, signals and the next
+deadline come from one `kevent` call, and no call on the loop waits. The cost of a turn depends on what
+happened, not on how many clients are connected.
+
+*Alternatives.* Dispatch queues, as macOS uses in part: each callback would take the core's lock to end
+up in the same order. A thread for each client: the same lock, and a stack for each.
+
+### ADR-1174 — The features are those the published code can do
+
+**Accepted (2027-01-02).** Multicast and unicast lookup, registration, browsing, resolving, search
+domains, negative answers, TCP, port mapping where a router offers it. `MDNSRESPONDER_PLATFORM_APPLE`
+stays 0: it turns on code whose other half is closed. What is off is in the spec's table. A program that
+asks for it gets the error that the client library documents.
+
+### ADR-1175 — Apple's tree takes two patches
+
+**Accepted (2027-01-02).** One removes two names that the published header does not declare, without
+which `uds_daemon.c` does not compile. One asks our platform layer who a new client is and whether it may
+stay. Both are in `Manifests/mDNSResponder/patches` with their reasons. A change of behaviour that can be
+made in the platform layer is made there.
+
+### ADR-1176 — The daemon runs as _mdnsresponder and has no helper
+
+**Accepted (2027-01-02).** launchd starts it as user and group `_mdnsresponder` (65), as on macOS. Ports
+above 1023, the socket from launchd and the routing socket need no more. `mDNSResponderHelper` exists for
+preferences, the keychain and sleep proxies, none of which is built, so there is no part of the service
+that runs as root.
+
+*Alternatives.* Starting as root and changing the user, as `PosixDaemon.c` does: the start would run with
+rights it does not need.
+
+### ADR-1177 — The job is the published one without what we do not serve
+
+**Accepted (2027-01-02).** `com.apple.mDNSResponder.plist` has the published label, user, group and
+socket, and no `MachServices`. A name there without a server behind it would make a client wait for an
+answer that never comes; a missing name fails at once. There is no `KeepAlive`: launchd holds the socket,
+so the first request after a crash starts the daemon again.
+
+### ADR-1178 — A client is who the kernel says it is
+
+**Accepted (2027-01-02).** The effective user id and process id are read from the accepted socket
+(`getpeereid`, `LOCAL_PEEREPID`). Nothing in a message can name another.
+
+### ADR-1179 — One user holds at most 1,024 connections
+
+**Accepted (2027-01-02).** The daemon asks for 10,240 descriptors, as the published source does. It keeps
+256 for its own sockets. A user with id above 500 gets 1,024, and all of them together leave 1,024 for
+the system's accounts. A connection over the limit is closed when it is accepted, which the client
+library reports as an error.
+
+*Alternatives.* No limit: one program's leak would end name lookup for everyone. A limit for each
+process: a program can start others.
+
+*Riskiest assumption first.* That no real user needs more. R526 asks what a Mac does.
+
+### ADR-1180 — Which way a name takes is the core's rule
+
+**Accepted (2027-01-02).** `local` by multicast, everything else by the DNS servers, a single label with
+the search domains, `/etc/hosts` before all. Nothing is added to it here, and `libsystem_info` stays as
+it is.
+
+### ADR-1181 — DNS settings come from configd and from nowhere else
+
+**Accepted (2027-01-02).** Through `dns_configuration_copy` of `libsystem_configuration`, as on macOS and
+as ADR-1164 and ADR-1165 leave it. Until that exists the daemon has no DNS server and says so to those
+who ask: names in `local` and in `/etc/hosts` work, others fail with an error.
+
+*Alternatives.* Reading `/etc/resolv.conf` until then: it holds one list where configd has three, and the
+code would stay after its reason is gone. A setting of our own for tests in the product: the tests give
+the same structure to the same function instead.
+
+### ADR-1182 — The three lists of configd become the core's servers by one table
+
+**Accepted (2027-01-02).** The table is in the spec. `settings.c` is a pure function from `dns_config_t`
+to calls of the core and has no system call, so its tests give it every case without a network.
+
+### ADR-1183 — A change of settings keeps what did not change
+
+**Accepted (2027-01-02).** The configuration's generation number says whether anything changed. Servers
+that stay keep their state, questions move only when their server does, and the cache loses only the
+answers of servers that are gone. The configuration is acknowledged when it is in force, because configd
+then tells other programs to ask again.
+
+### ADR-1184 — Kernel differences are behind one header, so the program runs on the host
+
+**Accepted (2027-01-02).** `system.h` has every call that differs between kernels. The tests bring a
+version for Linux and run the whole daemon with real sockets. `system_darwin.c` holds conversions and no
+decisions; the boot test covers it.
+
+*Alternatives.* A model of the sockets in the tests: it would agree with our idea of a socket. Testing
+only on GRAPHYX: no sanitizers and no fuzzing there.
+
+### ADR-1185 — The daemon reads /etc/hosts
+
+**Accepted (2027-01-02).** As records of the core that never leave the machine, as macOS does it. The
+file is watched and read again when it changes. Every client then gets the same answer, also those that
+call `DNSServiceGetAddrInfo`.
+
+*Alternatives.* Leaving it to `libsystem_info`, which reads the file after the daemon has no answer: an
+entry could not replace what a DNS server says.
+
+### ADR-1186 — The machine has a name in local when it has a name
+
+**Accepted (2027-01-02).** From the dynamic store in step 5; until then from `gethostname`. With neither,
+no name is announced. A conflict is resolved by the core for as long as the daemon runs; the new name is
+not written to the preferences, which takes the helper of ADR-1176.
+
+### ADR-1187 — Interfaces are compared, not rebuilt
+
+**Accepted (2027-01-02).** A message on the routing socket starts one look at the interface list, 100 ms
+after the last message and at most one second after the first. Only the differences reach the core, so
+services on other interfaces are not announced again.
+
+### ADR-1188 — Each unicast question has its own port
+
+**Accepted (2027-01-02).** The kernel chooses it, message ids come from `arc4random`, and an answer has
+to match id, port, server and question (RFC 5452).
+
+### ADR-1189 — TCP never blocks
+
+**Accepted (2027-01-02).** The interface asks for it. Connect, read and write return at once and go on
+when the loop says so.
+
+### ADR-1190 — Names people look up are private in the log
+
+**Accepted (2027-01-02).** Messages go to `os_log` under subsystem `com.apple.mDNSResponder`. The core's
+messages come as finished text that can hold names and addresses, so they are written as private data.
+Errors are on; the rest is off until SIGUSR1 turns it on.
+
+### ADR-1191 — The cache has an end
+
+**Accepted (2027-01-02).** 65,536 records. The core then uses the oldest again that nobody waits for,
+which it can do already. What others on the network send cannot take the machine's memory.
+
+### ADR-1192 — What reads foreign data has host tests and 24 process-hours of fuzzing
+
+**Accepted (2027-01-02).** As ADR-1168 for configd. Four targets: DNS messages, client messages, routing
+messages, `/etc/hosts`. The hours are counted for the code as it merges, under the address and undefined
+behaviour sanitizers; the pull request records command, hours for each target and result. A finding is
+fixed and becomes a test.
+
+### ADR-1193 — The client in the tests is Apple's library
+
+**Accepted (2027-01-02).** The whole-program suite uses `dnssd_clientstub.c` from the pinned tree, which
+is what programs here use. The DNS server in the suite is written for it and can be silent, late, wrong
+or hostile.
+
+### ADR-1194 — The boot test starts with names that need no network
+
+**Accepted (2027-01-02).** Registering, browsing and resolving over the loopback interface works before
+configd does, and shows launchd's socket, the account, the routing socket and the restart. A name over
+`en0` follows in step 5 with the emulator's own DNS server, as ADR-1167 uses its DHCP server.
+
+### ADR-1195 — Lookup speed is a benchmark
+
+**Accepted (2027-01-02).** Cached and uncached answers for each second, and the time for one, on the host
+and in the booted system. CI fails on a regression. R529 gives the numbers of a Mac.
+
+### ADR-1196 — dns-sd is not built
+
+**Accepted (2027-01-02).** `Clients/dns-sd.c` carries the terms of Apple's sample code, which
+`Tools/ci/licence-policy.txt` does not name. Adding them is the owner's decision. The boot test has a
+client of its own.
+
+### ADR-1197 — Questions for a Mac are R520 to R529
+
+### ADR-1140 — Network settings are built in five steps from one design
+
+**Accepted (2027-01-02).** Design in `Docs/spec/system-configuration.md`, for ADR-1140 to ADR-1169.
+
+*Decision.* Step 0 is the design. Step 1 is `SystemConfiguration.framework`, step 2 is `configd` as a
+launchd service, step 3 is an address for `en0` with routes and DNS settings, step 4 is `scutil` and the
+boot tests. Each step is a branch `wp/system-configuration-<step>` and a pull request; a step that is too
+large to review is split into pull requests with a letter after the number. A step merges when every
+check on its last commit is green.
+
+*Alternatives.* One pull request: nobody can review a framework, a daemon and a DHCP client at once. The
+daemon before the framework: the daemon links the framework.
+
+### ADR-1141 — Two Apple trees are pinned: configd and bootp
+
+**Accepted (2027-01-02).** `Services/configd` stays at `configd-1405.120.5`. Apple's bootp project comes
+into `Services/bootp` at `bootp-534.120.2` (commit `25029796948a368f40ded4f5a47a7945c13c4621`) in step 3,
+with a `VENDORS` entry, a provenance file and a fingerprint of each licence-bearing file. Both tags are
+the ones `release.json` of `distribution-macOS` at `macos-265` names.
+
+*Alternatives.* Fetching bootp at build time: the tree is 261 files, and a pinned tree in the repository
+is what the licence gate reads. Only the two directories we build: a component folder is the project
+root (`Docs/DESIGN.md` 3.2).
+
+### ADR-1142 — The DHCP client is Apple's IPConfiguration
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple publishes the client macOS uses, in bootp: `IPConfiguration.bundle` and the static
+library `bootplib`. Every source of the bundle and of the library carries the APSL 2.0 header, except
+`bootplib/symbol_scope.h`, which has no header and falls under the project's `APPLE_LICENSE` (APSL 2.0).
+`bootplib/arp.c` also carries the University of California's BSD licence with four clauses, and
+`bootplib/in_cksum.c` its copyright line. `APSL-2.0` and `BSD-4-Clause` are both in
+`Tools/ci/licence-policy.txt`; step 3 records both notices.
+
+*Decision.* We build Apple's client. We do not write one.
+
+*Alternatives.* Our own client from RFC 2131 and the others: it would publish other store keys at other
+moments than the programs written for macOS expect, and each difference would have to be found by a
+probe. A client from another BSD: the same problem, and a second code style for the same job.
+
+*Trade-off.* The bundle also holds IPv6 and parts for Wi-Fi; ADR-1162 says what is built.
+
+### ADR-1143 — The framework has Apple's path and versions
+
+**Accepted (2027-01-02).** Install name
+`/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration`, which is the
+image name a Mac loads (probe results in `Tests/probes/results`). Current version `1405.120.5` and
+compatibility version `1.0.0`, from the project's build settings at the pinned tag. Bundle version
+`1.21`, from its `Info.plist`. Request R511 compares the two library versions on a Mac.
+
+### ADR-1144 — The export list is measured from our build and compared by name on a Mac
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple publishes no export list for the framework. Its sources hide a symbol with
+`__private_extern__` or `static` and export the rest.
+
+*Decision.* We compile with the same visibility, measure the exports of both targets and record them in
+`Docs/spec/SystemConfiguration-exports.md`; a gate fails when the build and the list differ. Request R510
+compares names with a Mac, as ADR-13 allows. A name the Mac has and we lack is recorded as a gap with the
+file it would come from.
+
+*Alternatives.* A list written from the headers: a header declares names that a cut file defines, and
+misses exported names no header declares.
+
+### ADR-1145 — The framework is Apple's sources, file by file
+
+**Accepted (2027-01-02).** The macOS target's source list in the project file is the start. A file is
+built unchanged or not at all, except for a patch that ADR-1147 allows. The store (`SCD*.c`), the
+preferences (`SCP*.c`), keys, schema and validation, the network configuration objects
+(`SCNetworkConfiguration*`, `SCNetworkInterface.c`, `SCNetworkService.c`, `SCNetworkSet.c`,
+`SCNetworkProtocol.c`), bond, bridge and VLAN configuration, `DHCP.c`, `SCProxies.c`, `SCLocation.c` and
+`SCNetwork.c` are built. The messages come from `config.defs` through the pinned `mig` at build time
+(ADR-1150).
+
+### ADR-1146 — A cut part has no symbol
+
+**Accepted (2027-01-02).** What is cut is in the spec's table with the reason for each file: VPN and
+dial-up connections, Wi-Fi categories, network signatures, keychain access, and Apple's reachability
+file. A program that imports a cut symbol stops in dyld with the symbol's name.
+
+*Alternatives.* Functions that return an error for everything: a program would go on and report a broken
+network. That is allowed only where the documented error is the true answer here.
+
+### ADR-1147 — A closed header is handled in a fixed order
+
+**Accepted (2027-01-02).**
+
+*Context.* Files we build include headers of projects Apple does not publish.
+
+*Decision.* In this order: first, a compile-time switch the source already has, set as Apple sets it for
+a platform without that part. Second, when the source shows the whole contract and the owner of the
+header on macOS is a component of ours that nobody else is changing, a header and a working
+implementation there, written from the use in the open source. Third, a patch in
+`Manifests/<component>/patches` that removes the use, with the reason in the patch. A patch never changes
+what a remaining function answers. Each header and the way chosen is listed in the component's
+`sources.md`.
+
+*Two cases known now.* `libbsm` is the second way: `audit_token_to_euid` and `audit_token_to_pid` are
+written here in step 2 from the order in which the pinned kernel fills the token
+(`proc_calc_audit_token` in `bsd/kern/kern_prot.c`). `IPMonitorControl` and `CategoryManager` are the
+third way: `SCNetworkInterface.c`, `ip_plugin.c`, `prefsmon.c` and `scutil` stay and lose their calls
+into them. A framework function whose whole work was such a call goes with it and has no symbol
+(ADR-1146).
+
+*Alternatives.* Empty headers with functions that do nothing: the program would believe it has a
+watchdog or a state dump that does not exist.
+
+### ADR-1148 — Reachability is written here from the public header
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple's `SCNetworkReachability.c` is a layer over the path evaluator of libnetwork, which is
+closed. The 12 functions of `SCNetworkReachability.h` and their flags are documented.
+
+*Decision.* Our own `SCNetworkReachability` in C, under Apple's names, from the header's documentation:
+an address is judged against the routing table and the interface flags, read through the routing socket;
+a name is resolved through the system resolver first, so a name has no answer until name resolution
+exists. A target watches the routing socket and the store's global network keys and calls back when its
+flags change. Request R513 records the flags a Mac gives for each kind of target.
+
+*Alternatives.* Writing the path evaluator's private interface so that Apple's file compiles: the
+interface is not documented, and it is larger than what it would serve.
+
+*Riskiest assumption first.* That the documented flags are enough to match a Mac. R513 shows it.
+
+### ADR-1149 — libsystem_configuration builds all four client sources
+
+**Accepted (2027-01-02).** Corrects the scope in ADR-145. The pinned tree has `dnsinfo/dnsinfo_copy.c`,
+`nwi/network_information.c` and `config-agent-info/config_agent_info.c`; the project file lists them,
+with `libSystemConfiguration_client.c`, as the four sources of the library. ADR-145 looked for
+directories named like the project's groups and found none. Step 1 builds the four and records the new
+export list in `Docs/spec/libsystem_configuration-exports.md`.
+
+### ADR-1150 — Message stubs are generated at build time
+
+**Accepted (2027-01-02).** `config.defs`, `helper.defs` and `ipconfig.defs` go through the pinned `mig`
+in the component's build, client and server side from the same file. No generated file is committed.
+
+### ADR-1151 — configd is one process with Apple's built-in plug-ins
+
+**Accepted (2027-01-02).** `/usr/libexec/configd` is built from `configd.tproj` with KernelEventMonitor,
+InterfaceNamer, LinkConfiguration, PreferencesMonitor and IPMonitor linked in, as Apple links them.
+QoSMarking is cut (ADR-1146). IPConfiguration is loaded as a bundle from
+`/System/Library/SystemConfiguration`, as on macOS. `configd.m` is compiled as Objective-C; it uses the
+runtime and no class of Foundation once the closed parts are switched off.
+
+*Alternatives.* A daemon for each plug-in: they share the store's session inside the process, and Apple's
+sources assume it.
+
+### ADR-1152 — configd runs from Apple's launchd job
+
+**Accepted (2027-01-02).** `com.apple.configd.plist` is installed unchanged in
+`/System/Library/LaunchDaemons`. The store's service is `com.apple.SystemConfiguration.configd`. A key of
+the job that launchd here does not implement yet is named in the pull request of step 2; the job file is
+not edited to fit.
+
+### ADR-1153 — Who may write the store is Apple's rule
+
+**Accepted (2027-01-02).** configd itself, a caller with effective user id 0, or a caller with the
+entitlement `com.apple.SystemConfiguration.SCDynamicStore-write-access`; a write-protected key needs the
+entitlement for that key from everyone. The caller is known by its audit token, which the kernel puts in
+the message. Nothing is added and nothing is relaxed.
+
+### ADR-1154 — Who may read the store is Apple's rule
+
+**Accepted (2027-01-02).** A key without access controls is readable by all. A key with controls follows
+`checkReadAccess` of the pinned source. The parts of that check that need closed libraries are off by
+Apple's own switches, and then the check denies where it cannot tell.
+
+### ADR-1155 — configd asks Security for a caller's entitlements
+
+**Accepted (2027-01-02)**; the owner chose it.
+
+*Context.* The access checks call four `SecTask` functions of Security.framework. Security is pinned and
+not built, and is the work of `wp/security-*`. The kernel already answers the question behind them:
+`csops_audittoken` returns a process's entitlement blob and signing status.
+
+*Decision.* configd calls the `SecTask` functions, as the source does, and links Security.framework.
+Step 2 waits for Security to export them. Entitlements have one reader in user space.
+
+*Alternatives.* The four functions, written here from their public documentation over
+`csops_audittoken`, in a static library that only configd links until Security has them: it would
+unblock step 2, at the cost of a second reader of entitlements that has to agree with Security's later
+one.
+
+### ADR-1156 — Preferences are written by root; the helper waits for Security
+
+**Accepted (2027-01-02).** A process with effective user id 0 reads and writes the preferences files
+itself, as in Apple's source. For other users Apple's path is `SCHelper`, which needs `Authorization` of
+Security; it is built when Security has it. Until then `SCPreferencesCreateWithAuthorization` fails for
+such a caller with the access error, which is the true answer.
+
+### ADR-1157 — Notifications are Apple's three kinds and nothing polls
+
+**Accepted (2027-01-02).** A Mach port, a file descriptor, and a callback on a run loop or a dispatch
+queue. The tests wait on each kind; none sleeps and reads again. These three do not need `notifyd`.
+
+Other parts of Apple's sources do: KernelEventMonitor, IPMonitor and the DNS and network information
+servers post their changes with `notify_post`, and InterfaceNamer, the host name part of IPMonitor and
+the preferences observer register for such names. The calls stay. `notifyd` is launchd's step L6, and
+step 3 waits for it, because the clients of the DNS and network information in `libsystem_configuration`
+are told of a change through a `notifyd` name.
+
+### ADR-1158 — The store lives in configd's memory and clients reconnect
+
+**Accepted (2027-01-02).** After a restart the store is empty until the plug-ins publish again. The
+framework opens a new session, registers the client's keys again and calls its disconnect callback, as
+the pinned source does. The boot test of step 4 restarts configd under a waiting client.
+
+*Alternatives.* Saving the store to disk: Apple does not, and stale state about a link would be shown as
+current.
+
+### ADR-1159 — IOKit.framework's library is built first
+
+**Accepted (2027-01-02).**
+
+*Context.* The network configuration objects, InterfaceNamer and IPConfiguration call `IOKitLib`.
+`Frameworks/IOKitUser` is pinned and nothing of it is built.
+
+*Decision.* Step 1 starts with a pull request that builds IOKit.framework from the pinned tree: the
+registry, matching, notifications, connections and the serializer, with its install name and version,
+its export list and tests. Families' libraries are not part of it.
+
+*Alternatives.* The device messages inside SystemConfiguration, as the test program `en0` has them: every
+later user of IOKit would do the same again.
+
+### ADR-1160 — configd names en0, with one entitlement
+
+**Accepted (2027-01-02).** InterfaceNamer names interfaces through the `IONetworkStack` user client.
+configd is signed with the entitlements of Apple's list that something in this system checks; today that
+is `com.apple.networking.ionetworkstack.user-client`. The others are added when their checker exists. The
+test program `/bin/en0` stays a test of the driver.
+
+### ADR-1161 — Link and address changes come from kernel events
+
+**Accepted (2027-01-02).** KernelEventMonitor is built unchanged over the kernel event socket. A lost
+link reaches the store as a change of the interface's link key, and IPConfiguration and IPMonitor act on
+that key.
+
+### ADR-1162 — IPConfiguration is built whole, without Wi-Fi and reports
+
+**Accepted (2027-01-02).** Built: DHCP for IPv4, ARP, link-local, manual and failover addresses, router
+advertisements, DHCP for IPv6, and the `ipconfig` server. Cut: `wireless.c` (IO80211),
+`report_symptoms.c` and `IPv6AWDReport.m` (closed reporting), and the uses of MobileGestalt and of private
+user notifications, each by ADR-1147.
+
+*Alternatives.* IPv4 only: the sources are not divided that way, and the cut would be a long patch.
+
+*Trade-off.* More readers of network data to test and fuzz (ADR-1168).
+
+### ADR-1163 — Raw frames go through the kernel's packet filter devices
+
+**Accepted (2027-01-02).** IPConfiguration opens `/dev/bpf` devices, as its source does. Only root opens
+them. Step 3 first proves that the devices exist in the booted system.
+
+### ADR-1164 — Routes and DNS settings are IPMonitor's
+
+**Accepted (2027-01-02).** IPMonitor chooses the primary service, sets routes through the routing socket,
+serves the DNS configuration and the network information to `libsystem_configuration` clients, and
+writes `/var/run/resolv.conf`. Its agents, NAT64 and SMB parts are cut (spec table).
+
+### ADR-1165 — Name resolution is not part of this work
+
+**Accepted (2027-01-02).** mDNSResponder is a later task. This work ends at a published DNS
+configuration. Tests use addresses, and a test of a name waits for that task.
+
+### ADR-1166 — scutil is Apple's, without the VPN commands
+
+**Accepted (2027-01-02).** `/usr/sbin/scutil` from `scutil.tproj` with libedit. `nc.c` and its commands
+are cut with the connection API.
+
+### ADR-1167 — The boot test uses the emulator's own DHCP server
+
+**Accepted (2027-01-02).** `Tests/boot/smoke-system-configuration.sh` boots both architectures on QEMU's
+user network and checks four things: the address, route and DNS server received; a changed setting
+reported to a waiting program; the link lost and back; configd restarted. Expected values are the ones
+the emulator's network is configured with, never read back from the system under test.
+
+### ADR-1168 — Readers of network data have host tests and 24 process-hours of fuzzing
+
+**Accepted (2027-01-02).** Every function that reads a packet or an option has a host suite with expected
+values from the RFCs, built with two compilers under ASan and UBSan, and a fuzz target. Before step 3
+merges, the targets run for 24 process-hours in total under both sanitizers; the pull request records
+the command, the hours for each target and the result. A finding is fixed and becomes a test. The MIG and
+XPC servers get the same for messages from other processes.
+
+### ADR-1169 — Questions for a Mac are R510 to R519
+
+**Accepted (2027-01-02).** The ten requests are listed in the spec. Each is written into
+`Tests/probes/REQUESTS.md` with its probe in the step that needs it. Until a request has run, the
+behaviour it asks about is marked as not observed.
+
+### ADR-1230 — Sound: Apple's driver family, and everything above it written by us
+
+**Accepted (2027-01-02).** Of sound, Apple publishes IOAudioFamily and nothing else (`Docs/spec/audio.md`). The family is
+vendored whole at `IOAudioFamily-740.1`, the tag `macos-265` names, except `PCMBlitterLib`: five files
+under terms of their own that our licence policy does not know and that nothing in the family refers
+to. CoreAudio, AudioToolbox, `coreaudiod` and the driver are new, BSD-2-Clause, from Apple's public
+documentation, public standards and our probes.
+
+*Alternatives.* A driver interface of our own: drivers written for macOS would not load. Keeping
+`PCMBlitterLib`: a licence question for code that our kernel would not call.
+
+### ADR-1231 — What decides is plain C that gets its clock as an argument
+
+**Accepted (2027-01-02).** Formats, filters, rings, the service's schedule, the messages and the card's data are C11 files
+without Mach, CoreFoundation or kernel headers. Time, memory and the outside are passed in. They run on
+Linux under sanitizers, fuzzers and a clock that the test turns, so an hour of sound with a program that
+hangs at a given frame is one short test with one right answer.
+
+*Alternative.* Testing by listening to a booted system: slow, never twice the same, and blind to a gap
+of one frame.
+
+### ADR-1232 — The shared code is one static library
+
+**Accepted (2027-01-02).** `Libraries/libaudiocore` is linked into CoreAudio, AudioToolbox and `coreaudiod`, with hidden names.
+DESIGN.md 3.1 asks for a library where frameworks share code.
+
+*Alternatives.* A dynamic library: one more install name that macOS does not have, and programs could
+come to depend on it. CoreAudio exporting it privately: the service would link a framework that talks
+to the service.
+
+*Cost.* The code is in memory three times, about 100 KiB each.
+
+### ADR-1233 — Samples are 32-bit floats between a program and the service
+
+**Accepted (2027-01-02).** That is the canonical format of CoreAudio. It holds 24-bit samples exactly, and the sum of many
+programs without overflow. The service alone turns it into the card's format. It limits; it does not
+compress, for that would change what one program plays because of another.
+
+### ADR-1234 — Nobody waits: programs and service follow one clock
+
+**Accepted (2027-01-02).** Each program and the service compute from the device's clock when to wake, and meet only in
+memory: a ring for each program, addressed by absolute sample time. The service reads what is there at
+its time. A program that hangs is silent, and delays nobody.
+
+*Alternatives.* (a) The service wakes each program and waits until a deadline: two switches of thread
+for each program and cycle, and each hanging program costs all others the full wait. (b) The programs
+mix into shared memory of the card themselves, without a service: the least delay, and every program
+could hear and destroy the sound of the others.
+
+*Cost.* The service's own margin, about 1.7 ms, is added to the delay.
+
+*Riskiest assumption first.* That threads with the time-constraint policy wake within that margin.
+Phase 4 measures it before anything is built on it.
+
+### ADR-1235 — The service wakes where programs' cycles end, on a grid of 32 frames
+
+**Accepted (2027-01-02).** A fixed period would be too slow for a program with 64 frames or too costly for one with 512. The
+grid bounds the wakes at 1,500 a second at 48 kHz, whatever sizes programs choose, and the margin that
+programs keep is the same for all, so the delay they are told is constant.
+
+### ADR-1236 — The clock is a filtered line through pairs of position and time
+
+**Accepted (2027-01-02).** The driver reads position and host time together, so a late interrupt does no harm. A second-order
+loop smooths them and gives the rate. It starts from the first pair and narrows within a second. A pair
+far off the line is left out; three in a row start the line anew, and programs are told that time jumped.
+
+*Alternative.* The time of the interrupt as the time of the ring's start: its jitter would go straight
+into every program's schedule.
+
+### ADR-1237 — Shared memory with a program holds numbers, never addresses
+
+**Accepted (2027-01-02).** The service makes the memory and knows its size. What the program can write is read once, atomically,
+and limited before use. The clock page is mapped for reading only, and no program gets memory of another.
+Lengths and places are computed by the service from what it was asked for, not read from the ring.
+
+### ADR-1238 — Messages have a fixed layout that one C file reads
+
+**Accepted (2027-01-02).** As ADR-650 for the window server, and for its reasons: the same bytes can be fuzzed on Linux, and
+the service never waits for a program to take an answer. Property values cross as typed values from a
+table of selectors, not as property lists.
+
+*Alternatives.* MIG: its generated checks know sizes and not meanings, and it cannot be fuzzed on the
+host. libxpc: dictionaries and allocation for each value, for two ends that we both write.
+
+### ADR-1239 — Rates are converted in the program, never in the service
+
+**Accepted (2027-01-02).** The card has one rate. Output units and queues convert before the ring. The cost falls on the program
+that needs it, its quality is its own choice, and the service's time for a program does not depend on it.
+
+### ADR-1240 — The resampler is a polyphase FIR, and its quality is written down
+
+**Accepted (2027-01-02).** Pass band, stop band and ripple of each quality are in `Docs/spec/audio.md`, and a test measures
+them. Linear phase, Kaiser window, exact phases for rates with a small ratio.
+
+*Alternatives.* Linear or cubic interpolation: audible images. Transforms: cheaper for long filters, but
+with a delay that output units cannot afford. An existing library: those with a fitting licence do not
+reach the stop band, or have no vector code for both processors.
+
+*Open.* That the numbers equal Apple's for each quality waits for R548.
+
+### ADR-1241 — Vector code gives the scalar result, filters included
+
+**Accepted (2027-01-02).** As ADR-895. A sum is defined as sixteen partial sums added in a fixed order, without fused
+multiply-add, so that SSE2, AVX2 and NEON agree to the last bit and one set of expected values serves
+every machine.
+
+*Cost.* Fused operations would be faster on both processors. The benchmark of phase 1 says by how much;
+over a quarter reopens this decision.
+
+### ADR-1242 — Our own readers for sound files, FLAC included
+
+**Accepted (2027-01-02).** WAV, AIFF, CAF and FLAC are small formats with public specifications. One bounded reader, written
+limits, a fuzzer for each. The FLAC decoder is written from RFC 9639.
+
+*Alternative.* libFLAC (BSD-3-Clause): proved for twenty years, but in a repository with programs under
+GPL and LGPL that would have to be pruned, with a second style of error handling, and larger than what
+we need of it.
+
+### ADR-1243 — A codec that somebody may own waits for the owner's word
+
+**Accepted (2027-01-02).** MP3, AAC and Apple Lossless are not added before the owner has read a report on licences and
+patents. Until then opening such a file fails with `kAudioFileUnsupportedDataFormatError` or the
+converter's `kAudioConverterErr_FormatNotSupported`.
+
+### ADR-1244 — Who is heard: the user at the console, root and system accounts
+
+**Accepted (2027-01-02).** As ADR-661. Another user's program runs in silence and its time goes on, so it does not hang, and it
+is heard when the console becomes its user's. The user comes from the audit token.
+
+*Alternative.* Everybody is heard: with two users logged in, one would hear the other.
+
+### ADR-1245 — Recording is refused, as a whole and in one place
+
+**Accepted (2027-01-02), by the owner.** No input stream is started until the user can allow it for each program. The service has neither
+the code path nor the entitlement. Starting input returns an error, until probe R547 shows what a Mac
+answers after a refusal.
+
+*Alternative.* Zeros instead of an error: a program would show a working microphone in a silent room.
+If a Mac does that, we follow it, because programs are written for it.
+
+### ADR-1246 — Only the service opens a card
+
+**Accepted (2027-01-02).** The engine's user client and the controls of our driver require the entitlement
+`org.graphyx.audio.engine`, asked of the kernel before and after the connection opens (ADR-381).
+`coreaudiod` has it and nothing else does. Output and input are two values of it, and the service is
+given output.
+
+### ADR-1247 — The service writes into the card's ring; the kernel does no arithmetic on samples
+
+**Accepted (2027-01-02).** IOAudioFamily's own way is a call for each cycle, in which the kernel adds and converts floats. Our
+engine gives the service its ring instead. That saves the call and the copy, keeps vector registers out
+of the kernel (ADR-680), and puts the conversion where it can be tested. The family still keeps the
+state, the formats, the controls and the erasing behind the card, which makes a dead service silent.
+
+*Alternative.* The family's call as it is: work on floats in the kernel for every program and cycle.
+
+*Consequence.* A program that opens an engine by itself, as some did before CoreAudio had a service,
+does not work. ADR-1246 refuses it in any case.
+
+### ADR-1248 — The driver knows the card by its specification, and believes nothing it says
+
+**Accepted (2027-01-02).** As ADR-773 and the drivers of ADR-201 and ADR-380: `hda.c` without kernel headers, a model of a faulty
+card, a fuzzer in its place. Paths through a codec are found from its own description. Lists of faults of
+single machines in other projects are not read.
+
+*Cost.* On some laptops the description is wrong and a speaker stays silent, until somebody has one and
+measures it.
+
+### ADR-1249 — Our driver is HDAudio, with an identifier of ours
+
+**Accepted (2027-01-02).** macOS drives these cards with AppleHDA. Nothing we know of links against it or matches its name, so by
+ADR-840 ours is `org.graphyx.driver.HDAudio`, listed as open in `Tools/ci/mac-kext-ids.txt` until R280
+answers. IOAudioFamily keeps `com.apple.iokit.IOAudioFamily`: drivers link against it.
+
+### ADR-1250 — A device that stands still is started again three times, then it is gone
+
+**Accepted (2027-01-02).** A card whose position does not move for 200 ms is reset by the driver. More than three times in ten
+seconds, the device leaves the list, and programs move to the next one. Without an end, a broken card
+would hold the sound of the whole system.
+
+### ADR-1251 — The framework outlives the service
+
+**Accepted (2027-01-02).** When the service dies, launchd starts it and the framework connects again with the same streams and
+callbacks. Programs see `kAudioHardwarePropertyServiceRestarted`, as documented. The numbers of objects
+may be new, and a program that kept them gets `kAudioHardwareBadObjectError`.
+
+### ADR-1252 — All headers first, and what is missing is refused by name
+
+**Accepted (2027-01-02).** As ADR-900. Aggregate devices, taps, plug-ins and encoded output are declared. Their functions are not
+exported until they work, and their properties do not exist. No function returns success for nothing.
+
+### ADR-1253 — The sound file of QEMU is the judge
+
+**Accepted (2027-01-02).** QEMU writes what its card plays into a WAV file. The boot test compares it with what the program
+played: every frame, the pitch and the level. So "it plays" is a comparison of numbers on both
+architectures, not a line in a log.
+
+*Limit.* QEMU's card keeps time as its host lets it. Delay on real hardware is not proven by it.
+
+### ADR-710 — Foundation: ordered collection differences compute in C, trial moves only when unambiguous
+
+**Accepted (December 2026).**
+
+- The difference between two arrays or ordered sets is Myers' shortest edit script in
+  `Frameworks/Foundation/src/NSCollectionDifferenceCore.c`, shared by every diffing method.
+  Up to 1024 edits the trace is kept; deeper inputs use the linear-space middle-snake
+  recursion, so memory stays O(N+M). Removals have indexes of `other`, insertions indexes
+  of the receiver; `other` applied with the difference gives the receiver (measured, R200).
+- With `InferMoves`, a removal is paired with an insertion of an equal object only when the
+  object appears exactly once among removals and exactly once among insertions. Duplicates
+  on either side leave both unpaired, as macOS 26.3 does.
+- A nil equivalence block, nil transform block or nil `other` raises
+  `NSInvalidArgumentException` where macOS crashes on the block and raises on `other`.
+- Applying removes from the highest index down and inserts from the lowest index up; an
+  invalid difference makes `arrayByApplyingDifference:` return nil and `applyDifference:`
+  raise.
+
+*Consequences.* One core, one test suite (`Tests/host/foundation_difference`) comparing
+against macOS in one process. Ordered-set application skips objects already present.
+
+*Alternatives considered.* An Objective-C only diff: cannot be compared side by side in one
+process with macOS's classes and would duplicate the algorithm for sets.
+
+### ADR-711 — Foundation: NSPurgeableData discards when no content access is held
+
+**Accepted (December 2026).**
+
+- `NSPurgeableData` starts with one access, counts `beginContentAccess`/`endContentAccess`,
+  and raises `NSGenericException` for an access it does not have. `discardContentIfPossible`
+  is a no-op while accessed and otherwise frees the buffer and marks the content discarded.
+- macOS keeps purgeable data in the VM and does not discard it in the probe (R201: length
+  and bytes intact, `isContentDiscarded=0` up to 16 MiB). GRAPHYX has no purgeable pages, so
+  discarding is immediate; this is a recorded difference until the VM supports them.
+- `autoContentAccessingProxy` is an `NSAutoContentAccessingProxy` that brackets the data
+  methods; until F2 it is not an `NSProxy` subclass and forwards declared methods only.
+
+*Consequences.* Deterministic lifetime without VM support; a discard observable through
+`isContentDiscarded` earlier than on macOS.
+
+*Alternatives considered.* Never discarding: hides the difference and leaks until release.
+
+### ADR-712 — Foundation: NSSimpleCString is an explicit 8-bit storage class
+
+**Accepted (December 2026).**
+
+- `NSSimpleCString` stores a malloc'd C string and a length, is immutable, returns itself
+  from `copyWithZone:`, and its convenience initializers accept ASCII, UTF-8 and Latin-1.
+- macOS 26.3 creates no `NSSimpleCString` from public constructors (R202); GRAPHYX keeps the
+  class for the class table and for internal 8-bit storage.
+- Out-of-range access raises `NSRangeException` with macOS's text.
+
+*Consequences.* One more string class to keep in sync with the public string contract.
+
+*Alternatives considered.* Dropping the class: the class table lists it and internal code
+can use it for plain bytes without an NSString object.
+
+### ADR-713 — Foundation: NSNotification is an abstract class whose concrete class allocates from the base
+
+**Accepted (December 2026).**
+
+- `+[NSNotification allocWithZone:]` returns an `NSConcreteNotification` when the receiver is
+  `NSNotification` itself and an ordinary instance for subclasses, so `[NSNotification alloc]`
+  yields the concrete class while a subclass that does not implement the accessors gets the
+  abstract-class exception on `-name`, `-object`, `-userInfo` or the designated initializer.
+- The base `-init` raises `NSGenericException` "should never be used" with the receiver's
+  class name, as measured in R66; `NSConcreteNotification`'s designated initializer sets its
+  fields directly because `-init` on its superclass always raises.
+- `name` is copied, `object` and `userInfo` are retained (R66: a later mutation of a mutable
+  userInfo is visible through the notification); equality compares names and userInfo by
+  value and objects by pointer; the hash is the name's hash; `-copy` and `-description` are in
+  the base and use the virtual accessors.
+
+*Consequences.* A subclass of `NSNotification` can override the three accessors and works
+with the center and with equality without storing anything. `Tests/host/foundation_notification`
+proves the 30 R66 notification cases against Apple in one process.
+
+*Alternatives considered.* Building only `NSConcreteNotification` with a private base:
+`+[notificationWithName:object:]` on a subclass would then return the wrong class.
+
+### ADR-714 — Foundation: NSNotificationCenter keeps observer records in order, snapshots at post and uses zeroing weak observers
+
+**Accepted (December 2026).**
+
+- A center holds an array of records in registration order, each with the name (copied, nil
+  wildcard), the object (unretained, pointer identity, nil wildcard), the selector and a
+  zeroing weak reference to the observer; block registrations hold a token that the center
+  retains and that knows the center weakly.
+- `postNotification:` copies the matching records under a recursive pthread mutex, releases
+  the lock and walks the snapshot; before each call it checks under the lock that the record
+  is still registered and loads the observer weakly, so removal during a post skips the
+  removed observer and a deallocated observer is skipped and purged. Callbacks run without
+  the lock, so a callback may add, remove or post recursively.
+- Registering with a queue raises until `NSOperationQueue` exists (F6); observers registered
+  without a queue run on the posting thread.
+- Zeroing weak storage needs `-fobjc-weak` in the Foundation manifest, since Foundation is
+  compiled without ARC.
+
+*Consequences.* 31 center cases from R66 match Apple in one process
+(`Tests/host/foundation_notification`). The center is not a toll-free bridge to
+`CFNotificationCenter` (not implemented in vendored CoreFoundation).
+
+*Alternatives considered.* Strong observer references plus removal in `NSObject` dealloc:
+would retain observers and change lifetime; Apple does not retain observers.
+
+
+### ADR-715 — Foundation: NSNotificationQueue posts from the enqueuing thread's run loop with two observers and keeps the oldest coalesced entry
+
+**Accepted (December 2026).**
+
+- A queue keeps two arrays (ASAP and idle) of entries with a sequence number, guarded by a
+  recursive pthread mutex; entries are posted without the lock. Per run loop (thread) the
+  queue keeps one `CFRunLoopObserver` per style and the modes it registered it in; the run
+  loop owns the observers and each observer's context owns the queue, so no `CFRetain` of
+  an ObjC object is needed and a released queue still posts what it queued.
+- ASAP posts at `kCFRunLoopBeforeSources`, idle at `kCFRunLoopBeforeWaiting`; both were
+  chosen because R66 places ASAP before run loop blocks and timers and idle after blocks,
+  and shows idle not firing on zero-timeout passes (the BeforeWaiting observer is skipped
+  when the run loop polls).
+- Coalescing rules come from R66: oldest matching entry stays in its place, newer matching
+  entries and the new notification are dropped, except that a new ASAP notification replaces
+  matching idle ones; matching ignores run loop modes; `NSPostNow` first dequeues matches.
+- Modes are stored as CFStrings (`CFStringCreateCopy`); the default mode is kept as NULL so
+  the code does not assume `kCFRunLoopDefaultMode` can be messaged as an `NSString`.
+
+*Consequences.* 41 queue cases from R66 match Apple in one process
+(`Tests/host/foundation_notification/center.m`). The `forModes:` parameter waits for the
+`NSRunLoopMode` typedef (F6) and is `NSArray<NSString *> *` meanwhile.
+
+*Alternatives considered.* `NSTimer`/`NSRunLoop` (not implemented yet, F6); scheduling a
+per-notification timer (R66 shows a zero-timeout pass posts ASAP entries, which a 0-interval
+run loop timer does not guarantee).
+
+### ADR-716 — Foundation: a method signature parses its type encoding once, stores macOS's normalised text, and lays out an arm64 frame from AAPCS64
+
+**Accepted (December 2026).**
+
+- `NSMethodSignature` (`Frameworks/Foundation/src/NSMethodSignature.m`) parses the type
+  encoding into an immutable `struct sig_data` (return type, argument array, frame length)
+  the first time a type string is seen; the instance is kept in a class-wide dictionary
+  keyed by the exact type string, so a repeated string returns the same object as macOS.
+- The stored type text, the equality key and the layout are produced in one pass. The
+  stored text follows measured macOS 26.3 rules (struct field names and bitfields collapse
+  to `{name}`, structs without `=` store `{}` but lay out their content, nested bad arrays
+  collapse their parent); the equality key drops `@"..."` class info, while the hash uses
+  the stored text, which is why `v@:@` equals `v@:@"NSString"` with different hashes as on
+  macOS. Both are recorded in R66 and the follow-up probe; this is not corrected to a
+  consistent hash because the suite compares behaviour against Apple in one process.
+- Frame layout follows what macOS measures on arm64: base 224 when there is at least one
+  argument, 8 integer and 8 vector registers, homogeneous float aggregates of up to 4
+  same-type members in vector registers, larger structs by reference, arrays in no
+  register, spills stacked with natural alignment and the total rounded to 8.
+- Type validation is done in the same order as macOS raises, so the two error families
+  (`NSGetSizeAndAlignment(): ...` and `+[NSMethodSignature signatureWithObjCTypes:]: ...`)
+  and their text match the probe.
+
+*Consequences.* 270 cases (types, errors, frame lengths, equality, hashing, index bounds,
+debugDescription for stack spills, homogeneous aggregates, byref and pointer values) match
+Apple in one process (`Tests/host/foundation_signature`). One deliberate difference: macOS
+(probe R66 follow-up) still places a homogeneous float aggregate in vector slots past the
+eighth register when six vector registers are used and the aggregate has 3 or 4 members
+(`v@:dddddd{a=ddd}` at offset 176 + 48 with frame size 224), so a real callee reads
+garbage; we spill it to the stack per AAPCS64 (frame 248) and the suite asserts that frame
+length under `OURS`. Each placement is also exposed as `struct ns_sig_arg` through
+`NSMethodSignaturePrivate.h` for `NSInvocation`. The x86_64 frame layout is not provided
+(not verified on x86_64).
+
+*Alternatives considered.* Reusing `TypeEncoding.c` for layout (it accepts unions and
+rejects bitfields inside structs, while macOS does the opposite in this API, and it does
+not produce the normalised text or the error text).
+
+### ADR-717 — Foundation: NSInvocation calls through a register trampoline, and forwarding is a Foundation-installed handler
+
+**Accepted (December 2026).**
+
+- `NSInvocation` (`Frameworks/Foundation/src/NSInvocation.m`) stores every argument and the
+  return value in one call frame laid out by `NSMethodSignature`'s `struct ns_sig_arg`
+  places (integers 0..64, vectors 80 + 16·n, stack from 224). `NSInvocationInvokeFrame` in
+  `NSInvocationTrampoline.c` loads the eight integer and eight vector registers from that
+  frame, calls the IMP with the stack arguments already in place, and saves x0–x1 and
+  q0–q3 back as the return value; indirect (by-reference) returns use a separate buffer.
+  Because the frame is the caller's storage, a callee that changes an argument or the
+  return value changes what the caller reads afterwards, as on macOS.
+- Argument classes, the frame length and the return placement all come from the signature,
+  so the trampoline has no per-type code. Structs up to 16 bytes that are not homogeneous
+  floats use integer registers (measured: `{long, double}` is passed and returned in two
+  integer registers), and a spilled argument closes its own register bank for the rest of
+  the argument list while the other bank stays open — now also applied inside
+  `NSMethodSignature`'s placement, which fixed stacked aggregates after `takeStructs:`'s
+  spilled `TwoLongs` and the offset digits Apple includes in the top-level union error.
+- Behaviour measured against macOS 26.3 and reproduced: `retainArguments` (before or after
+  `setArgument:`, idempotent, copies C strings, retains blocks and object arguments, and
+  retains an object return value when called after `invoke`); the target is not retained;
+  `getReturnValue:` before `invoke` returns zeros, and traps (SIGTRAP) for a void return as
+  macOS does; `invokeUsingIMP:` with a nil target passes nil; `description` and
+  `debugDescription` text; `copy` returning the same object.
+- Forwarding (`Frameworks/Foundation/src/NSForwarding.m`) installs the process-wide forward
+  handler with `objc_setForwardHandler` in `+load`, builds the invocation on the caller's
+  frame with target self and `argumentsRetained` NO, and runs the measured sequence
+  `forwardingTargetForSelector:` → `methodSignatureForSelector:` → `forwardInvocation:` →
+  `doesNotRecognizeSelector:`. `methodSignatureForSelector:` relies on the runtime's
+  `class_getInstanceMethod`/`class_getClassMethod` to call `+resolveInstanceMethod:` /
+  `+resolveClassMethod:` once; calling resolve explicitly as well tripled those calls in
+  the probe log.
+- Deliberate differences: `invoke` with a NULL selector raises
+  `NSInvalidArgumentException` naming the null selector (macOS dies with a signal), and
+  `getReturnValue:` before `invoke` on an indirect struct return gives zeros (macOS dies
+  with a signal; the suite skips it on macOS).
+
+*Consequences.* `Tests/host/foundation_signature` now runs 451 cases (signature, invocation
+and forwarding) against Apple's Foundation in one process, each invocation case in a forked
+child so the runtime's method cache starts clean like the probe; 0 failed on macOS 26.3
+arm64. Not verified: the GRAPHYX build (not built here) and x86_64 (no trampoline).
+
+*Alternatives considered.* Writing the call in C with a switch per type instead of a frame:
+rejected because the callee may change arguments in place and by-reference structs need a
+shared buffer. Letting libffi do the call: rejected because the project has no libffi and
+the signature already knows every placement.
+
+### ADR-718 — Foundation: NSProxy is a root class with forwarding defaults, and NSProtocolChecker is abstract with a private concrete class
+
+**Accepted (January 2027).**
+
+- `NSProxy` (`Frameworks/Foundation/include/Foundation/NSProxy.h`,
+  `Frameworks/Foundation/src/NSProxy.m`) is a root class (`isa` only) implementing the
+  `NSObject` protocol. `+alloc`/`+allocWithZone:` come from the root allocator; `+class`
+  returns the class; `hash`, `isEqual:`, `description`, `debugDescription`, `isProxy`,
+  `isFault`, `self`, `class`, `superclass`, `isSubclassOfClass:` and `instancesRespondToSelector:`
+  are direct; `isKindOfClass:`, `isMemberOfClass:`, `conformsToProtocol:`,
+  `respondsToSelector:` and `isAncestorOfObject:` forward through
+  `methodSignatureForSelector:` and `forwardInvocation:` as the class documents.
+  `retain`/`release`/`autorelease`/`retainCount`/`dealloc`/`finalize`/`zone` and the
+  weak-reference methods use the runtime's root helpers. Class-side `+init`, `+dealloc` and
+  `+finalize` raise `NSInvalidArgumentException` with macOS's wording; class-side
+  `isKindOfClass:` and `isMemberOfClass:` answer NO, `+retainCount` is `ULONG_MAX`, and
+  `+performSelector:` variants check a NULL selector and send the message. `copy` and
+  `mutableCopy` return self. The forwarding defaults raise `NSInvalidArgumentException`
+  with the measured `*** -[NSProxy ...] called!` / `*** +[%s %s]: unrecognized selector ...`
+  texts.
+- `NSProtocolChecker` (`include/Foundation/NSProtocolChecker.h`,
+  `src/NSProtocolChecker.m`) is abstract: `+alloc`/`+allocWithZone:` on the base class
+  return the private `NSConcreteProtocolChecker`; its `-initWithTarget:protocol:` retains
+  the target and `-dealloc` releases it; the base `-initWithTarget:protocol:` (and any
+  other subclass's) raises the measured "cannot be sent to an abstract object ... Create a
+  concrete instance!" message. `+protocolCheckerWithTarget:protocol:` returns an
+  autoreleased concrete instance. A selector is allowed when the protocol requires it, or
+  lists it optional and the target responds; `respondsToSelector:` is target responds and
+  allowed; `methodSignatureForSelector:` builds the signature from the protocol's method
+  description types; `forwardingTargetForSelector:` returns the target when allowed;
+  `forwardInvocation:` invokes the target when allowed and otherwise
+  `doesNotRecognizeSelector:` raises `*** NSProtocolChecker: target protocol does not
+  recognize selector: %s`. A nil target answers with zeros; a nil protocol refuses every
+  selector; `protocol` and `target` return nil on the base class.
+- `NSForwarding.m` fix: when `forwardingTargetForSelector:` returns another object, the
+  forward handler now replaces the receiver register before returning the target's
+  implementation, so the trampoline calls the method on the target instead of the original
+  receiver (without it a checker's `giveSelf` returned the checker and a non-conforming
+  NSObject target looped in forwarding).
+- Deliberate differences: the private `methodDescriptionForSelector:` is not provided; on
+  a checker `isKindOfClass:` and `isMemberOfClass:` abort by signal on macOS (the suite
+  reports `value=crash` on both) while ours raises `NSInvalidArgumentException` with the
+  protocol's refusal text.
+
+*Consequences.* `Tests/host/foundation_signature` now runs 587 cases against Apple's
+Foundation in one process, 0 failed on macOS 26.3 arm64. Not verified: the GRAPHYX build
+(not built here) and x86_64.
+
+*Alternatives considered.* Making `NSProtocolChecker` concrete and having `+alloc` return
+self: rejected because the probe measured a subclass's `-initWithTarget:protocol:` raising
+the abstract-object message and the base returning `NSConcreteProtocolChecker`.
+
+### ADR-719 — Foundation: NSObject key-value coding follows the measured accessor order, boxes with macOS's number kinds and raises undefined-key exceptions with measured userInfo
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/include/Foundation/NSKeyValueCoding.h` (declarations, operator
+  constants, `NSUndefinedKeyException`, userInfo keys) and
+  `Frameworks/Foundation/src/NSKeyValueCoding.m` implement `NSObject (NSKeyValueCoding)`:
+  `accessInstanceVariablesDirectly`, `valueForKey:`, `setValue:forKey:`, `valueForKeyPath:`,
+  `setValue:forKeyPath:`, `valueForUndefinedKey:`, `setValue:forUndefinedKey:`,
+  `setNilValueForKey:`, `dictionaryWithValuesForKeys:`, `setValuesForKeysWithDictionary:`,
+  `validateValue:forKey:error:` and `validateValue:forKeyPath:error:`. Getter order
+  `get<Key>`, `key`, `is<Key>`, `_get<Key>`, `_key`; setter order `set<Key>:`,
+  `_set<Key>:`, `setIs<Key>:`; ivar order `_key`, `_is<Key>`, `key`, `is<Key>`. Only
+  zero-argument instance methods with a boxable return type count (void counts and yields
+  nil); unsupported encodings `D ( ^ * :` are treated as not found. Boxing uses macOS's
+  measured number kinds (`C`/`s` → `numberWithShort:`, `S`/`i` → `numberWithInt:`,
+  `I`/`l`/`q` → `numberWithLongLong:`, `L`/`Q` → `numberWithUnsignedLongLong:`); structs are
+  boxed as `NSValue` with field names stripped from the type. Unboxing sends the kind's
+  conversion selector (or `getValue:` for structs); nil for a non-object goes through
+  `setNilValueForKey:`, which raises `NSInvalidArgumentException` with macOS's reason.
+  Undefined keys raise `NSUnknownKeyException` with the measured reason and userInfo
+  (`NSTargetObjectUserInfoKey`, `NSUnknownUserInfoKey`). Paths split on `.` in code because
+  NSString has no `componentsSeparatedByString:` yet in this tree.
+- `Manifests/CoreFoundation/src/NSObject.m`: `NSNull` answers `valueForKey:` with itself, as
+  macOS's does.
+- `Tests/host/foundation_signature/checks.m` includes the probe's KVC program with its
+  `main` renamed and runs its NSObject sections (`orders`, `types`, `keys`, `paths`) against
+  Apple's Foundation, once plain and once with `NSKeyValueCoding.m` compiled and linked in
+  as a category on Apple's `NSObject` (`run.sh` builds `kvc.o` with `-include ours.h` so
+  the SDK headers are used). The probe's `Either` typedef was renamed `KvcEither` to avoid
+  colliding with the signature suite's own `Either`.
+
+*Consequences.* `Tests/host/foundation_signature` runs 902 cases against Apple's Foundation
+in one process, 0 failed on macOS 26.3 arm64. Not verified: the GRAPHYX build (not built
+here), x86_64, and the `NSNull` override itself (the host build links Apple's `NSNull`).
+Next: KVC collection overrides, operators and mutable proxies.
+
+*Alternatives considered.* Keeping KVC in a new `Tests/host/foundation_kvc` directory:
+refused by the file-creation guard, so the cases went into the existing F2 suite, which
+already tests the F2 classes in one process.
+
+### ADR-720 — Foundation: key-value coding collection operators and collection valueForKey: overrides follow macOS's measured operator table, decimal arithmetic and result kinds
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/src/NSKeyValueCoding.m` gains collection categories on `NSArray`,
+  `NSSet`, `NSOrderedSet` (`valueForKey:`, `valueForKeyPath:`) and `NSDictionary`
+  (`valueForKeyPath:`): a key or path starting with `@` goes to the operator evaluator,
+  anything else maps `valueForKey:` over the members as CoreFoundation's methods do (arrays
+  and ordered sets keep `NSNull` for nil member values, sets leave those members out).
+  `@count` answers the collection's count with any trailing path ignored; another operator
+  without a following key path calls `valueForUndefinedKey:` with the operator's name on the
+  receiver; a known operator the receiver's class does not implement raises
+  `NSInvalidArgumentException` with "[<Class address> valueForKeyPath:]: this class does not
+  implement the <name> operation." `@sum`, `@avg`, `@min` and `@max` work on arrays, sets and
+  ordered sets; `@unionOfObjects`, `@unionOfArrays` and `@unionOfSets` on arrays only;
+  `@distinctUnionOfObjects`, `@distinctUnionOfArrays` and `@distinctUnionOfSets` on arrays
+  and sets, not ordered sets; a dictionary implements `@count` only. Sums and averages use
+  `NSDecimal` arithmetic (`NSDecimalAdd`, `NSDecimalDivide` with `NSRoundPlain`) over
+  `[value decimalValue]`, skip nil values, divide the average by the receiver's full count,
+  answer zero for an empty `@sum` and nil for an empty `@avg`, `@min` or `@max`, and let a
+  NaN operand propagate (macOS's `-decimalNumberByAdding:` would raise). `@min`/`@max` keep
+  the first of equal values, compare strings with `compare:`, and ask other values for their
+  `objCType` before comparing (so an `NSNull` or a string next to a number raises the
+  receiver's unrecognised selector, as measured). Distinct unions accumulate in an
+  `NSMutableSet` and answer `[set allObjects]` for an array receiver or the mutable set for a
+  set receiver; the plain unions answer the `NSMutableArray` they accumulated into.
+- The operator string constants (`NSAverageKeyValueOperator` and the rest) hold the measured
+  values without the `@` prefix (`avg`, `count`, ...), not the documented `@avg` form.
+- `Frameworks/Foundation/include/Foundation/NSDecimalNumber.h` and
+  `Frameworks/Foundation/src/NSDecimalNumber.m`: `NSString (NSDecimalNumberExtensions)`
+  `-decimalValue` (the operator sums send it to string values) using the existing decimal
+  text parser.
+- Test: `Tests/host/foundation_signature/checks.m` runs the probe's `operators` and
+  `containers` sections as well (1055 cases, 0 failed on macOS 26.3 arm64). `run.sh`
+  normalises Apple's private `__NSSingleObjectSetI` name to `__NSSetI` so both outputs are
+  compared by behaviour.
+
+*Consequences.* The host suite now covers 1055 cases. Not verified: the GRAPHYX build,
+  x86_64, the `NSDecimalNumber`/`NSString decimalValue` paths in our own decimal library
+  (the host build links Apple's), and the CoreFoundation comparisons (the host build links
+  Apple's collections; the categories replace their methods in both binaries). Next: the
+  collection-get and mutable proxy classes (`NSKeyValueArray`, `NSKeyValueSet`,
+  `NSKeyValueOrderedSet`, `mutableArrayValueForKey:` and the rest).
+
+### ADR-721 — Foundation: key-value coding collection-get and mutable proxies mirror macOS's class selection, call order and fallbacks
+
+**Accepted (January 2027).**
+
+- `Frameworks/Foundation/src/NSKeyValueProxy.m` (new; private header `NSKeyValueProxy.h`)
+  holds the collection-get proxies `NSKeyValueArray`, `NSKeyValueSet` and
+  `NSKeyValueOrderedSet`, and the mutable proxies `NSKeyValueMutableArray`,
+  `NSKeyValueMutableSet` and `NSKeyValueMutableOrderedSet` with their
+  Fast1/Fast2/Slow/Ivar implementations, plus the selection functions
+  `kv_collection_get_proxy`, `kv_mutable_array_proxy`, `kv_mutable_set_proxy` and
+  `kv_mutable_ordered_set_proxy`. Proxies are cached per receiver in an associated
+  `NSMutableDictionary`.
+- `Frameworks/Foundation/src/NSKeyValueCoding.m` and
+  `include/Foundation/NSKeyValueCoding.h`: `valueForKey:` falls back to
+  `kv_collection_get_proxy` after the getter lookup and before the ivar lookup; `NSObject`
+  gains `mutableArrayValueForKey:`, `mutableSetValueForKey:`,
+  `mutableOrderedSetValueForKey:` and the `...ForKeyPath:` forms; `kv_c_name` and the
+  other lookup helpers are exported to the proxy file.
+- Selector names follow macOS's measured conventions: `insert<Key>:atIndexes:`,
+  `remove<Key>AtIndexes:` and `replace<Key>AtIndexes:with<Key>:` (no colon between the key
+  and `AtIndexes:`), while sets use `add<Key>:`, `remove<Key>:`, `intersect<Key>:` and
+  `set<Key>:`. Ivar proxies are chosen only when the receiver has no getter or setter for
+  the key and answers YES to `accessInstanceVariablesDirectly`. Slow proxies write through
+  `setValue:forKey:`; their `setSet:` and `removeAllObjects` read the current value only
+  when the getter exists, then write (measured: a receiver with neither accessor raises
+  `setValue:forUndefinedKey` without a read).
+- Test: `Tests/host/foundation_signature/checks.m` runs the probe's `collection-get`,
+  `array-proxy`, `set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set`
+  sections against our proxy classes compiled under `OurNSKeyValue…` names in the same
+  process as Apple's Foundation (1106 cases, 0 failed on macOS 26.3 arm64); `run.sh`
+  renames the classes back in the output. The probe's class-list section is not run (the
+  private classes carry their own initialisers and helpers, and the KVO Notifying proxies
+  do not exist yet). `run.sh` normalises the output with bash built-ins because `sed` is
+  restricted in build scripts.
+
+*Consequences.* The host suite now covers 1106 cases. Not verified: the GRAPHYX build,
+  x86_64, and the KVO Notifying proxies. Next in F2: key-value observing with shared
+  observers, then `NSUndoManager`, then F3 and F4.
+
+### ADR-722 — Foundation: one description of where a call's arguments are, for arm64 and x86_64
+
+**Accepted (January 2027).** Replaces the frame layout of ADR-716 and the trampoline of ADR-717.
+
+- `MethodFrame.c` is plain C and knows nothing of Objective-C: given the scalars of a value
+  it says which registers or which stack bytes hold it, for arm64 as Apple uses it and for
+  System V x86_64. `NSMethodSignature` turns a type string into such values and keeps the
+  places; `NSInvocation` and forwarding copy bytes to and from those places and have no
+  rule of their own. A processor is one table (`struct frame_rules`), so a third one is a
+  table and a trampoline, and the rules are tested on any host, for both processors, by
+  `Tests/host/foundation_frame` (on an x86_64 host also by calling native functions
+  through the trampoline and through both forwarding entries, and by a C++ exception
+  through each).
+- x86_64 was a handler that stopped the program. It now has the call, the forwarding entry
+  and the second entry the runtime uses for a result in memory; the x87 results are read
+  and given back; `rax` carries the count of vector registers for a call.
+- A forwarded invocation copies what its sender passed by address, so it can be kept after
+  the message returns. `-retainArguments` holds one reference for each argument and for
+  the result, and lets go of the old one when a value is set again, so an invocation that
+  is used many times does not grow.
+- A processor with no table builds (the architecture gate compiles for riscv64):
+  `+signatureWithObjCTypes:` raises there, so no frame is ever made.
+- `-doesNotRecognizeSelector:` has one definition, CoreFoundation's. CoreFoundation also
+  installs a forward handler of its own first (`__CFInitializeObjC`), which Foundation's
+  replaces when it is loaded; making that one handler is a change to CoreFoundation and is
+  left to its owner.
+
+*Consequences.* The x86_64 offsets of `debugDescription` are this project's own until a Mac
+  is asked (R240). Not verified in this record: a booted GRAPHYX on either processor;
+  `Tests/images/userland/foundation-invocation.m` is the check.
+
+### ADR-723 — Foundation: the runtime services after their review: tables in plain C, measured lines first
+
+**Accepted (January 2027).** Amends ADR-710 to ADR-721.
+
+- Where a class needs a table on a hot path, the table is plain C beside the class and has a
+  host suite under the sanitizers that runs on any machine: `NotificationTable.c` for the
+  center, `NSMethodSignatureParse.c` for type strings, `NSCollectionDifferenceCore.c` for
+  differences, `MethodFrame.c` for calls. The Objective-C part is then thin, and is checked
+  in the booted system by the `foundation` image program.
+- A line measured on macOS outranks the documentation, and the documentation outranks a
+  guess. A behaviour that neither settles is implemented as documented, marked in the code,
+  and asked of a Mac (R240 to R248). Two earlier choices were reversed by measured lines:
+  the mutable apply of a difference checks nothing first, and a block observer's token is
+  removed whole by any `removeObserver:name:object:` that names it.
+- `NSPurgeableData` uses the purgeable memory the kernel has, instead of freeing at once.
+- No lock of Foundation is held while code of the program runs: observers, blocks, `-hash`,
+  `-isEqual:` and `-dealloc` of its objects are called after the lock is dropped.
+- `NSUndoManager` is added (tree of groups, run loop observer for the group of a pass).
+- The link stub and the export list name the public classes and constants of F1d and F2.
+
+*Consequences.* Not verified in this record: a booted GRAPHYX on either processor, and the
+  comparison suites that need a Mac. Both targets build and link with the pinned compiler.
+
+### ADR-1270 — IOKit.framework is Apple's published source, file by file
+
+**Accepted (2027-01-02).** `Frameworks/IOKitUser` is the source of the macOS 26.5 library. `Manifests/IOKitUser` builds the 110
+files of its macOS target, each listed as in, patched or out with the reason. Design:
+`Docs/spec/IOKit.md`.
+
+*Alternative.* A library of our own over `device.defs`: every quirk that programs rely on would have to
+be found again, and the client sides of `powerd` and the HID plug-in would have to match by luck.
+
+### ADR-1271 — A function we cannot build has no symbol
+
+**Accepted (2027-01-02).** As ADR-520 for other libraries. Closed parts are left out of the exports and named in
+`Docs/spec/IOKit-exports.md`. A program that tests for a weak symbol then gets the true answer, and one
+that needs it fails at launch with the name.
+
+*Alternative.* Functions that return `kIOReturnUnsupported`: a program cannot tell a missing driver from
+a missing function.
+
+### ADR-1272 — The XML parser is generated by byacc while building
+
+**Accepted (2027-01-02).** Apple's published `IOCFUnserialize.tab.c` carries bison's GPL text and is not in the tree. The
+grammar beside it is APSL; byacc, which is in the public domain and already a build tool, makes the
+parser from it. The same holds for the client of `device.defs`, which our `mig` makes.
+
+### ADR-1273 — Closed helpers are removed from the source, not imitated
+
+**Accepted (2027-01-02).** Usage statistics, energy traces and the log of KernelManagement are calls into libraries Apple does
+not publish. A patch removes the call. There is no empty library with their names, because a program
+that finds one would believe in it.
+
+### ADR-1274 — Each driver family stages its own public headers
+
+**Accepted (2027-01-02).** `IOKit/network`, `IOKit/storage`, `IOKit/graphics`, `IOKit/hid` and `IOKit/serial` are header
+components of the family's source, as `IOUSBFamily-headers` is (ADR-96). One file has one owner.
+`IOSerialFamily-93` is vendored for two headers; it is the last version Apple published and is not in
+the list for 26.5, which the manifest says.
+
+*Alternative.* All headers from IOKitUser's component: it would read from kernel trees it does not own.
+
+### ADR-1275 — The readers keep Apple's code and get limits, tests and a fuzzer
+
+**Accepted (2027-01-02).** Everything that reads data from a driver or another program follows ADR-1116's rules of limits
+and sanitizers. It stays in Apple's files and uses CoreFoundation. It is compiled for Linux with
+CoreFoundation for the host tests. A fix is a patch with a test. Each reader gets 24 process-hours under
+ASan and UBSan before it is merged.
+
+*Alternative.* New parsers in plain C: clean, but two forms with many corners would be ours to get right
+for no gain in safety over a fuzzed original.
+
+### ADR-1276 — The power service is Apple's powerd without its closed parts
+
+**Accepted (2027-01-02).** PowerManagement-1846.120.8.0.1 (APSL 2.0) is vendored under `Services/`. Assertions, settings,
+timers and power sources are used. Extended battery, charge control, power modes, statistics and hang
+reports need closed frameworks and are patched out. The published client code speaks to exactly this service.
+
+*Alternative.* A service of our own: the client speaks a MIG interface and an XPC dialect that only
+this source describes. We would write the same program from its reading.
+
+### ADR-1277 — The kernel side of sleep is asked for, not faked
+
+**Accepted (2027-01-02).** No driver of ours can put a machine to sleep or read a battery. Until one can, sleep is refused by the
+kernel and the refusal is passed on, and the list of power sources says what is true. What the drivers
+need is in `Docs/spec/IOKit.md`, phase 3.
+
+### ADR-1278 — The HID event system: only its public functions, over the registry
+
+**Accepted (2027-01-02).** Apple publishes none of the event system's source, and its nine public functions list
+services and read and set their properties. They are written new, from the public headers and
+documentation, over registry entries of `IOHIDEventService`. The private functions are absent. The
+window server keeps its own way to the kernel's events (ADR-622).
+
+### ADR-1279 — Listening to input stays refused until something can ask the user
+
+**Accepted (2027-01-02).** ADR-625 decides in the kernel. The library reports that decision and never
+grants: with no consent service `IOHIDCheckAccess` says unknown and `IOHIDRequestAccess` says no.
+
+### ADR-1280 — The HID plug-in has the version of the kernel driver
+
+**Accepted (2027-01-02).** `IOHIDLib.plugin` comes from IOHIDFamily-2238.120.5, the tag of
+`Kernel/Extensions/IOHIDFamily`, as a vendor entry of its own. Both ends of the user client move together.
+
+### ADR-1281 — A test driver gives the core known answers
+
+**Accepted (2027-01-02).** A kernel extension that only test images carry publishes one property of each type and answers each
+kind of call, maps memory, fills a queue, and makes a child come and go. Real devices differ between
+machines and offer no call that is safe to repeat.
+
+*Alternative.* Testing against NVMe or graphics drivers: their calls change state, and none has every kind.
+
+### ADR-1282 — Extensions are loaded by the service, and the library only asks
+
+**Accepted (2027-01-02).** `KextManager` sends requests to `kernelmanagerd`, which checks the caller by its audit token.
+Reading the list of loaded extensions needs no right, and the kernel hides addresses from it.
+
+### ADR-1283 — SystemConfiguration is opened when first needed
+
+**Accepted (2027-01-02).** As in Apple's source. SystemConfiguration links IOKit, so a link back would be a circle.
+
+### ADR-1284 — CoreFoundation gets the bridge to XPC objects
+
+**Accepted (2027-01-02).** IOKit and `powerd` turn CoreFoundation objects into XPC objects and back with three
+functions of `CFXPCBridge.h` that CoreFoundation exports on macOS and its published source lacks. They
+are written in our CoreFoundation in phase 3, as a change of its own.
+
+### ADR-1285 — ioreg and its companions are vendored from IOKitTools
+
+**Accepted (2027-01-02).** IOKitTools-125 (APSL 2.0) under `Commands/IOKitTools`. `ioreg` and `ioalloccount` whole;
+`ioclasscount` without the options that need two closed libraries (perfdata, CoreSymbolication).

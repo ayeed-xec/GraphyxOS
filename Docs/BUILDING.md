@@ -39,6 +39,13 @@ forge build -t x86_64-graphyx
 
 Set `BUILD_DIR` to put the output somewhere other than `build/`.
 
+## Optimisation
+
+A component is compiled for size (`-Os`) unless its manifest says `optimize = "speed"`
+(`-O2`) or `"fastest"` (`-O3`); a `[[file_flags]]` entry may say it for single files
+(ADR-760, `Docs/design/BUILD-SETTINGS.md`). forge refuses a `-O` flag in a manifest.
+`forge flags -t <target> <component>` prints how a component's files are compiled.
+
 ## The gates
 
 `Tools/ci/gates.sh <stage-1 LLVM directory> <commit-range>` runs every CI gate but the boot tests,
