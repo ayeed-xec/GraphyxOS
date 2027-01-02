@@ -6,7 +6,7 @@
 # Tests/host/apfs_crash/, Tests/host/apfs_files/, Tests/host/apfs_tools/,
 # Tests/host/apfs_read/,
 # Tests/host/apfs_codec/, Tests/host/mkapfs/,
-# Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/,
+# Tests/host/Security/, Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/,
 # Tests/host/libxpc_plist/, Tests/host/libxpc_transaction/, Tests/host/launchd/, Tests/host/launchd_bundle/,
 # Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_exits/, Tests/host/launchd_rules/,
 # Tests/host/launchd_shutdown/, Tests/host/launchd_sockets/, Tests/host/launchd_state/,
@@ -80,6 +80,7 @@ stated_verdict()
 }
 
 for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
+	"$root"/Tests/host/Security/ \
 	"$root"/Tests/host/apfs_core/ \
 	"$root"/Tests/host/apfs_crash/ "$root"/Tests/host/apfs_files/ \
 	"$root"/Tests/host/apfs_tools/ \

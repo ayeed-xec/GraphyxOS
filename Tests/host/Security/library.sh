@@ -135,7 +135,7 @@ build() {
 	flags=(clang "$watch" "$quiet" -fno-sanitize-recover=all
 		"-fsanitize-ignorelist=$here/sanitize.ignore" -std=gnu11 "${security_flags[@]}")
 	objects "$out.o/security" "${security_sources[@]}" "$here/host.c"
-	flags=(clang++ "$watch" "$quiet" -fno-sanitize-recover=all
+	flags=(clang "$watch" "$quiet" -fno-sanitize-recover=all
 		-std=gnu++17 -fno-exceptions -fno-rtti -Wno-c++11-narrowing "${security_flags[@]}")
 	objects "$out.o/values" "${security_cxx[@]}"
 	# MSan has to see every write. For the others, libcommonCrypto has its own test.
