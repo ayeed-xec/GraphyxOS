@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreAudio.framework, built by forge for x86_64 and arm64.
+name    = "CoreAudio"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "CoreAudio: 6 passed, 0 failed"

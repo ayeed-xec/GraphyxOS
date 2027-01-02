@@ -1,9 +1,49 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# What CoreAudio.framework exports: the names of its public headers that work.
+# What CoreAudio.framework exports: the names of its public headers that work. Not there: AudioDeviceRead,
+# as nobody may record, and the two functions for sources of a run loop.
 _AudioConvertHostTimeToNanos
 _AudioConvertNanosToHostTime
+_AudioDeviceAddIOProc
+_AudioDeviceAddPropertyListener
+_AudioDeviceCreateIOProcID
+_AudioDeviceCreateIOProcIDWithBlock
+_AudioDeviceDestroyIOProcID
+_AudioDeviceGetCurrentTime
+_AudioDeviceGetNearestStartTime
+_AudioDeviceGetProperty
+_AudioDeviceGetPropertyInfo
+_AudioDeviceRemoveIOProc
+_AudioDeviceRemovePropertyListener
+_AudioDeviceSetProperty
+_AudioDeviceStart
+_AudioDeviceStartAtTime
+_AudioDeviceStop
+_AudioDeviceTranslateTime
 _AudioGetCurrentHostTime
 _AudioGetHostClockFrequency
 _AudioGetHostClockMinimumTimeDelta
+_AudioHardwareAddPropertyListener
+_AudioHardwareCreateAggregateDevice
+_AudioHardwareDestroyAggregateDevice
+_AudioHardwareGetProperty
+_AudioHardwareGetPropertyInfo
+_AudioHardwareRemovePropertyListener
+_AudioHardwareSetProperty
+_AudioHardwareUnload
+_AudioObjectAddPropertyListener
+_AudioObjectAddPropertyListenerBlock
+_AudioObjectGetPropertyData
+_AudioObjectGetPropertyDataSize
+_AudioObjectHasProperty
+_AudioObjectIsPropertySettable
+_AudioObjectRemovePropertyListener
+_AudioObjectRemovePropertyListenerBlock
+_AudioObjectSetPropertyData
+_AudioObjectShow
+_AudioStreamAddPropertyListener
+_AudioStreamGetProperty
+_AudioStreamGetPropertyInfo
+_AudioStreamRemovePropertyListener
+_AudioStreamSetProperty

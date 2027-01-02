@@ -36,7 +36,15 @@ static uint32_t any(void)
     return (uint32_t)(state >> 16);
 }
 
-enum { CARD = 4096, RING = 16384, MARGIN = 48, PROGRAMS = 40, LENGTH = 200000, NEVER = 0 };
+enum {
+    CARD = 4096,
+    RING = 16384,
+    MARGIN = 48,
+    SAFETY = MARGIN + AUDIO_GRID,
+    PROGRAMS = 40,
+    LENGTH = 200000,
+    NEVER = 0
+};
 #define TICKS 1e9 // in a second
 
 struct program {
@@ -99,8 +107,8 @@ static void join(unsigned p, uint32_t cycle)
     one->memory = calloc(1, audio_ring_size(2, RING));
     one->ring = audio_ring_at(one->memory, 2, RING);
     const uint64_t from = mixer_add(&at.mixer, p, &one->ring, cycle, true);
-    one->next = one->first = mixer_program_first(&at.line, at.now, from, cycle, MARGIN);
-    one->wake = mixer_program_wake(&at.line, one->next, cycle, MARGIN);
+    one->next = one->first = audio_cycle_first(&at.line, at.now, from, cycle, SAFETY);
+    one->wake = audio_cycle_wake(&at.line, one->next, cycle, SAFETY);
 }
 
 static void run_program(unsigned p)
@@ -118,10 +126,10 @@ static void run_program(unsigned p)
     audio_ring_write(&one->ring, one->next, samples, one->cycle);
     one->writes = false;
     one->next += one->cycle;
-    one->wake = mixer_program_wake(&at.line, one->next, one->cycle, MARGIN);
+    one->wake = audio_cycle_wake(&at.line, one->next, one->cycle, SAFETY);
     if (one->wake < at.now) { // it was late, and goes on with what it can still do
-        one->next = mixer_program_first(&at.line, at.now, 0, one->cycle, MARGIN);
-        one->wake = mixer_program_wake(&at.line, one->next, one->cycle, MARGIN);
+        one->next = audio_cycle_first(&at.line, at.now, 0, one->cycle, SAFETY);
+        one->wake = audio_cycle_wake(&at.line, one->next, one->cycle, SAFETY);
     }
 }
 
@@ -254,7 +262,7 @@ static void check_many(void)
     run(150000);
     CHECK(wrong(0, 149000, all) == 0, "%u samples of forty programs are wrong",
           wrong(0, 149000, all));
-    CHECK(at.wakes < 150000 / MIXER_GRID + 10, "%u wakes", at.wakes);
+    CHECK(at.wakes < 150000 / AUDIO_GRID + 10, "%u wakes", at.wakes);
     CHECK(at.mixer.skipped == 0, "nothing was skipped");
 }
 
@@ -290,8 +298,8 @@ static void check_hanging(void)
     CHECK(wrong(0, stopped, 3) == 0, "both are heard");
     CHECK(wrong(stopped + AUDIO_TAIL, 39000, 1) == 0, "then only the other, as if nothing was");
     CHECK(atomic_load(&at.programs[1].ring.head->missed) == 1, "one gap");
-    at.programs[1].next = mixer_program_first(&at.line, at.now, 0, 128, MARGIN);
-    at.programs[1].wake = mixer_program_wake(&at.line, at.programs[1].next, 128, MARGIN);
+    at.programs[1].next = audio_cycle_first(&at.line, at.now, 0, 128, SAFETY);
+    at.programs[1].wake = audio_cycle_wake(&at.line, at.programs[1].next, 128, SAFETY);
     const uint64_t again = at.programs[1].next;
     run(60000);
     CHECK(wrong(39000, again, 1) == 0 && wrong(again + AUDIO_TAIL, 59000, 3) == 0, "it comes back");
@@ -393,8 +401,8 @@ static void check_late_service(void)
     at.line.frame += 5000;
     at.line.jumps++;
     at.played += 5000;
-    at.programs[0].next = mixer_program_first(&at.line, at.now, 0, 512, MARGIN);
-    at.programs[0].wake = mixer_program_wake(&at.line, at.programs[0].next, 512, MARGIN);
+    at.programs[0].next = audio_cycle_first(&at.line, at.now, 0, 512, SAFETY);
+    at.programs[0].wake = audio_cycle_wake(&at.line, at.programs[0].next, 512, SAFETY);
     at.service = at.now;
     run(60000);
     CHECK(wrong(38000, 59000, 1) == 0, "after a jump, %u samples are wrong",
