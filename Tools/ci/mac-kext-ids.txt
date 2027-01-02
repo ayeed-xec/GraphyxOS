@@ -13,6 +13,7 @@
 #   open   not decided: "why" names what is waited for. The identifier stays
 #          ours until then.
 ACPIPlatform	org.graphyx.driver.ACPIPlatform	ours	macOS 26's AppleACPIPlatform is a library to other kexts (AppleACPIEC, AppleACPIButtons), whose classes ours does not have
+AppleUSBXHCI	com.apple.driver.usb.AppleUSBXHCI	apple	Tests/probes/results/20261231T105334Z-Mac15,6-25D125-disk.txt (class name=AppleUSBXHCI ... bundle=)
 ECAMHostBridge	org.graphyx.driver.ECAMHostBridge	ours	the PCI host bridge of the arm64 virtual board
 GOPFramebuffer	org.graphyx.driver.GOPFramebuffer	ours	the framebuffer that the firmware's GOP leaves
 IO82574L	org.graphyx.driver.IO82574L	ours	macOS 26.6.2 has no kext with 82574 or 8254 in its name (R280)

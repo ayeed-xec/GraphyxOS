@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the copy of the name of a device gets the size of its buffer, which is the variable strLen.
+--- a/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
++++ b/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
+@@ -2394,7 +2394,7 @@
+         return kIOReturnMessageTooLarge;
+     }
+ 
+-    strlcpy((char *)vOutBuf, strBuf, (size_t)strlen);
++    strlcpy((char *)vOutBuf, strBuf, outSize);
+     *vOutSize = strLen;
+     return kIOReturnSuccess;
+ }

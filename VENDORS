@@ -10,6 +10,9 @@
 # rule accepts (ADR-17). The pin covers the pruned tree; a listed path that
 # reappears fails the check. A fetched tree's pruned paths are never
 # downloaded: Tools/toolchain/fetch-pruned.sh fetches without them (ADR-41).
+# `unused` lists folders at the top of a tree that stay in it and that no build
+# copy gets, as nothing is built from them or reads them (ADR-630). Each is the
+# name of one folder, not a path; one that is not there fails the check.
 # `fetch = true` trees are downloaded to `build/vendor/<name>` and verified by
 # `commit`; they are never committed, so they carry no `tree`.
 # `provenance` names the tree's provenance file (SYSTEM-DESIGN.md 2.1). Its
@@ -435,6 +438,19 @@ commit     = "aa1bde6708ab287ab8d5098287a957f5d34df372"
 tree       = "1d35dae6c5267a77be6eea40693ebb6d51867777"
 license    = "APSL-2.0"
 provenance = "Manifests/IOUSBFamily/PROVENANCE"
+patches    = "Manifests/IOUSBFamily/patches"
+unused     = ["AppleUSBXHCI"]
+
+[[vendor]]
+name       = "ioacpifamily"
+path       = "Kernel/Extensions/IOACPIFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOACPIFamily"
+tag        = "IOACPIFamily-8"
+commit     = "cc036fa50c532d2ef738cf2a9c13f3ff00fb5b1f"
+tree       = "50bc4c7caf441fa1c1b5d8362a42911f199504b7"
+license    = "APSL-1.1"
+provenance = "Manifests/IOACPIFamily/PROVENANCE"
+prune      = ["IOACPIFamily.pbproj", "IOACPIFamily.xcodeproj", "IOACPIInlineIO.h", "IOACPIPlatformDevice.cpp", "IOACPIPlatformExpert.cpp", "IOACPIPlatformExpert.h", "Info-IOACPIFamily.plist"]
 
 [[vendor]]
 name       = "iohidfamily"

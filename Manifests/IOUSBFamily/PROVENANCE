@@ -7,9 +7,12 @@
 * Files vendored: the complete tree at the tag, into Kernel/Extensions/IOUSBFamily
 * License: APSL-2.0 (APPLE_LICENSE is the Apple Public Source License 2.0; 213 of the
   215 files with a notice state it, and two state APSL-1.1, which ADR-22 accepts)
-* Local patches: none
-* Built from it: only the headers it installs into IOKit.framework, by
-  IOUSBFamily-headers (ADR-96); the kext itself is not built yet. This is the newest
+* Local patches: Manifests/IOUSBFamily/patches (quilt-style, applied to a build copy
+  only)
+* Built from it: the headers it installs into IOKit.framework, by IOUSBFamily-headers
+  (ADR-96); and IOUSBFamily.kext, AppleUSBHub.kext, IOUSBCompositeDriver.kext,
+  IOUSBHIDDriver.kext, AppleUSBMergeNub.kext and IOUSBUserClient.kext, by Kernel/families.sh
+  (ADR-630, ADR-632). Its controller drivers are not built. This is the newest
   tag Apple publishes of the project whose headers have content: the newer
   IOUSBFamily-630.4.5 ships USB.h, IOUSBLog.h, IOUSBController.h and others
   as empty files, so the error codes libsyscall needs are not in it.

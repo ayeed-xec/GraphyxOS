@@ -62,6 +62,8 @@ comp  Kernel/Extensions/IOHIDFamily-support
 comp  Kernel/Extensions/IOHIDEventHeaders
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
+comp  Kernel/Extensions/IOACPIFamily
+comp  Kernel/Extensions/AppleUSBXHCI
 comp  Kernel/Extensions/IONetworkingFamily
 comp  Kernel/Extensions/IO82574L
 comp  Kernel/Extensions/IOGraphicsFamily
@@ -81,6 +83,7 @@ part  Boot/loader
 part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
+part  Boot/mkmanifest
 part  Boot/testkernel
 
 group Libraries
@@ -256,6 +259,7 @@ part  Tests/iig
 part  Tests/images
 part  Tests/kexts
 part  Tests/probes
+part  Tests/programs
 part  Tests/forge
 part  Tests/toolchain
 part  Tests/tools

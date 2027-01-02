@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a class that stands on IOService or IOUserClient has the DriverKit methods of it in its vtable, and
+#      the kernel exports their names in its private interface. These property lists are older than those
+#      methods.
+--- a/AppleUSBHub/AppleUSBHub.plist
++++ b/AppleUSBHub/AppleUSBHub.plist
+@@ -61,6 +61,8 @@
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>
+--- a/AppleUSBMergeNub/AppleUSBMergeNub.plist
++++ b/AppleUSBMergeNub/AppleUSBMergeNub.plist
+@@ -1819,6 +1819,8 @@
+ 		<string>4.1.5</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>
+--- a/IOUSBCompositeDriver/IOUSBCompositeDriver.plist
++++ b/IOUSBCompositeDriver/IOUSBCompositeDriver.plist
+@@ -89,6 +89,8 @@
+ 		<string>3.5.0</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>
+--- a/IOUSBFamily/IOUSBFamily.plist
++++ b/IOUSBFamily/IOUSBFamily.plist
+@@ -38,6 +38,8 @@
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>
+--- a/IOUSBHIDDriver/IOUSBHIDDriver.plist
++++ b/IOUSBHIDDriver/IOUSBHIDDriver.plist
+@@ -56,6 +56,8 @@
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>
+--- a/IOUSBUserClient/IOUSBUserClient.plist
++++ b/IOUSBUserClient/IOUSBUserClient.plist
+@@ -95,6 +95,8 @@
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.libkern</key>
+ 		<string>10.4.2</string>
++		<key>com.apple.kpi.private</key>
++		<string>8.0.0</string>
+ 		<key>com.apple.kpi.iokit</key>
+ 		<string>10.4.2</string>
+ 		<key>com.apple.kpi.bsd</key>

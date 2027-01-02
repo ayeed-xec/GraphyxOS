@@ -6,7 +6,8 @@
 # for before the certificates are merged. FUZZ_SECONDS sets the time (default 30),
 # FUZZ_JOBS the processes (default 1). Folders given as arguments are more seeds, such as
 # the corpus of an earlier run, so that a long run can be made of parts. Findings and the
-# corpus stay in BUILD_DIR.
+# corpus stay in BUILD_DIR. With FUZZ_OUT set it only builds, for
+# Tools/ci/fuzz-run.sh (ADR-881).
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -20,6 +21,13 @@ mkdir "$dir/seeds" "$dir/corpus"
 clang -std=gnu11 -o "$dir/mkseeds" "$here/seeds.c"
 "$dir/mkseeds" "$dir/seeds"
 build "$dir/fuzz" -fsanitize=fuzzer,address,undefined "$here/fuzz.c"
+if [ -n "${FUZZ_OUT:-}" ]; then
+	# Tools/ci/fuzz-run.sh runs the program: it gets it, its seeds and its flags.
+	cp "$dir/fuzz" "$FUZZ_OUT/security"
+	cp -R "$dir/seeds" "$FUZZ_OUT/security.seeds"
+	echo "-max_len=4096 -timeout=10 -reload=30" >"$FUZZ_OUT/security.flags"
+	exit 0
+fi
 
 running=()
 for ((i = 1; i <= ${FUZZ_JOBS:-1}; i++)); do

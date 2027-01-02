@@ -51,7 +51,7 @@ while [ "$#" -gt 0 ]; do
         # They go first: Availability.h there is newer than xnu's.
         --families)
             first+=(-I"${2:-}")
-            for prefix in IOKit/pci IOKit/storage IOKit/network IOKit/graphics IOKit/i2c PCIDriverKit BlockStorageDeviceDriverKit; do
+            for prefix in IOKit/pci IOKit/storage IOKit/network IOKit/graphics IOKit/i2c IOKit/usb PCIDriverKit BlockStorageDeviceDriverKit; do
                 cflags+=("--system-header-prefix=$prefix/")
             done
             shift 2

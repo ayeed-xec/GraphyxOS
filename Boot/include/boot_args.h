@@ -16,6 +16,10 @@
 #endif
 #define BOOT_ARGS_EFIMODE64 64
 #define COMMAND_LINE_LENGTH 1024
+// pexpert/pexpert/i386/boot.h kBootArgsFlagCSRActiveConfig and
+// bsd/sys/csr.h CSR_ALLOW_UNAUTHENTICATED_ROOT.
+#define BOOT_ARGS_FLAG_CSR_ACTIVE_CONFIG (1u << 3)
+#define CSR_ALLOW_UNAUTHENTICATED_ROOT (1u << 11)
 // pexpert/pexpert/boot.h: the display code Video.v_display carries. A
 // framebuffer the loader got from the firmware's GOP is GRAPHICS_MODE.
 #define VIDEO_GRAPHICS_MODE 1

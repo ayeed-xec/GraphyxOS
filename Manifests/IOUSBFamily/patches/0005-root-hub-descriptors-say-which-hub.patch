@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a controller with two root hubs learns which one is asked from a word in front of the answer.
+#      Every request for a descriptor of a root hub sets that word.
+--- a/IOUSBFamily/Classes/IOUSBController.cpp
++++ b/IOUSBFamily/Classes/IOUSBController.cpp
+@@ -3573,6 +3573,12 @@
+     /*
+      * Create the root hub device
+      */
++    bzero(&desc, sizeof(desc));
++    if (_controllerSpeed == kUSBDeviceSpeedSuper)
++    {
++        UInt32 hub = ((_rootHubDeviceSS == NULL ? kUSBDeviceSpeedSuper : kUSBDeviceSpeedHigh) << kUSBSpeed_Shift) & kUSBSpeed_Mask;
++        bcopy(&hub, &desc, sizeof(hub));
++    }
+     err = GetRootHubDeviceDescriptor( &desc );
+     if ( err != kIOReturnSuccess)
+     {
+--- a/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
++++ b/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
+@@ -352,13 +352,21 @@
+                     OSData *fullDesc = OSData::withCapacity(1024);
+                     UInt16 newLength;
+                     
++                    unsigned int offset = 0;
++                    if (_MYCONTROLLERSPEED == kUSBDeviceSpeedSuper)
++                    {
++                        RHCommandHeader command;
++                        command.request = (_speed << kUSBSpeed_Shift) & kUSBSpeed_Mask;
++                        offset = sizeof(UInt32);
++                        fullDesc->appendBytes(&command, offset);
++                    }
+                     err = _controller->GetRootHubConfDescriptor(fullDesc);
+- 					if ( (err == kIOReturnSuccess) && (fullDesc->getLength() > 0) )
++ 					if ( (err == kIOReturnSuccess) && (fullDesc->getLength() > offset) )
+ 					{
+-						newLength = fullDesc->getLength();
++						newLength = fullDesc->getLength() - offset;
+ 						if (newLength < request->wLength)
+ 							request->wLength = newLength;
+-						bcopy(fullDesc->getBytesNoCopy(), (char *)request->pData, request->wLength);
++						bcopy(fullDesc->getBytesNoCopy(offset, request->wLength), (char *)request->pData, request->wLength);
+ 						request->wLenDone = request->wLength;
+ 					}
+                     fullDesc->release();

@@ -26,7 +26,8 @@ mkdir -p "$tests"
 tree=$(mktemp -d "$tests/header-edit.XXXXXX")
 cp -R "$root/Tests/forge/same-layer-acyclic/." "$tree"
 
-"$FORGE" --root "$tree" build -t x86_64-graphyx libuser
+# The fixture's own build directory, whatever BUILD_DIR the caller has.
+BUILD_DIR="$tree/build" "$FORGE" --root "$tree" build -t x86_64-graphyx libuser
 touch "$tree/libbase/include/base.h"
 plan=$(ninja -C "$tree/build/x86_64-graphyx" -n -d explain 2>&1)
 

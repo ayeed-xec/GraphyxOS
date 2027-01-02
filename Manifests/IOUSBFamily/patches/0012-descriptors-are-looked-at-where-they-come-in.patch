@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a configuration descriptor ends after its last whole part when it is read, a HID descriptor owns
+#      no more than it has room for, and a string ends where its bytes do. The search for an interface
+#      ends with the interfaces that there are.
+--- a/IOUSBFamily/Classes/IOUSBDevice.cpp
++++ b/IOUSBFamily/Classes/IOUSBDevice.cpp
+@@ -52,6 +52,7 @@
+ 
+ #include <UserNotification/KUNCUserNotifications.h>
+ #include "USBTracepoints.h"
++#include "USBDescriptorCheck.h"
+ 
+ //================================================================================================
+ //
+@@ -1878,7 +1879,16 @@
+ 			}
+ 			
+ 			USBLog(5, "%s[%p]::GetFullConfigurationDescriptor - Index (%x) - getting full %d bytes of config descriptor", getName(), this, index, len);
++			bzero(localConfigIOMD->getBytesNoCopy(), len);
+ 			err = GetConfigDescriptor(index, localConfigIOMD->getBytesNoCopy(), len);
++			if (err == kIOReturnSuccess)
++			{
++				len = USBConfigurationDescriptorCheck((UInt8 *)localConfigIOMD->getBytesNoCopy(), len);
++				if (len == 0)
++					err = kIOReturnDeviceError;
++				else
++					localConfigIOMD->setLength(len);
++			}
+ 			if (err) 
+ 			{
+ 				USBLog(1, "%s[%p]::GetFullConfigurationDescriptor - Error (%x) getting full %d bytes of config descriptor", getName(), this, err, len);
+@@ -2304,7 +2314,7 @@
+             if ( intfDesc == NULL )
+ 			{
+ 				USBLog(5,"%s[%p]::SetConfiguration  FindNextDescriptor[%d] returned NULL",getName(), this, i);
+-				continue;
++				break;
+ 			}
+ 			
+             USBLog(5,"%s[%p]::SetConfiguration  Found InterfaceDescription[%d] = %p, bAlternateSetting: %d",getName(), this, i, intfDesc, intfDesc->bAlternateSetting);
+@@ -3328,12 +3338,10 @@
+         return kIOReturnDeviceError;
+     }
+ 	
+-    if ( (desc[0] & 1) != 0)
++    desc[0] = USBStringDescriptorLength(desc, request.wLenDone);
++    if (desc[0] == 0)
+     {
+-        // Odd length for the string descriptor!  That is odd.  Truncate it to an even #
+-        //
+-        USBLog(3,"%s[%p]::GetStringDescriptor(2) descriptor length (%d) is odd, which is illegal", getName(), this, desc[0]);
+-        desc[0] &= 0xfe;
++        return kIOReturnSuccess;
+     }
+ 	
+     USBLog(5, "%s[%p]::GetStringDescriptor Got string descriptor %d, length %d, got %d", getName(), this,
+--- /dev/null
++++ b/IOUSBFamily/Headers/USBDescriptorCheck.h
+@@ -0,0 +1,68 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++
++/* What a device says about itself, made safe to read. The family goes through descriptors in many
++   places, so each is looked at once, where it comes in, and holds whole descriptors only. These
++   functions include nothing of the kernel: Tests/host/usb_descriptors runs them on a host. */
++#ifndef USB_DESCRIPTOR_CHECK_H
++#define USB_DESCRIPTOR_CHECK_H
++
++/* The fewest bytes of a descriptor that the family reads as a structure (USB 3.2, 9.6). */
++static inline unsigned int USBDescriptorLeast(unsigned int type)
++{
++	switch (type)
++	{
++		case 2:		return 9;	/* configuration */
++		case 4:		return 9;	/* interface */
++		case 5:		return 7;	/* endpoint */
++		case 11:	return 8;	/* interface association */
++		case 0x21:	return 6;	/* HID, up to the count of what it owns */
++		case 0x24:	return 3;	/* of a class; of a UAS pipe, up to what it is used for */
++		case 48:	return 6;	/* companion of a SuperSpeed endpoint */
++		default:	return 2;
++	}
++}
++
++/* How many of these `size` bytes are a configuration descriptor and whole descriptors after it, 0
++   for none. What follows the last whole one is no longer part of it: its total length is set. */
++static inline unsigned int USBConfigurationDescriptorCheck(unsigned char *bytes, unsigned int size)
++{
++	unsigned int	total, at;
++
++	if (size < 4 || bytes[1] != 2)
++		return 0;
++	total = bytes[2] | (unsigned int)bytes[3] << 8;
++	if (total > size)
++		total = size;
++	for (at = 0; total - at >= 2; at += bytes[at])
++	{
++		if (bytes[at] < USBDescriptorLeast(bytes[at + 1]) || bytes[at] > total - at)
++			break;
++	}
++	if (at == 0)
++		return 0;
++	bytes[2] = (unsigned char)at;
++	bytes[3] = (unsigned char)(at >> 8);
++	return at;
++}
++
++/* How many of the descriptors that a HID descriptor counts are in it: a type and a length of two
++   bytes each, after the first six bytes (HID 1.11, 6.2.1). */
++static inline unsigned int USBHIDDescriptorsOwned(const unsigned char *bytes)
++{
++	const unsigned int	room = bytes[0] < 6 ? 0 : (bytes[0] - 6u) / 3;
++
++	return room == 0 || bytes[5] > room ? room : bytes[5];
++}
++
++/* The length of a string descriptor of which `got` bytes came, 0 when there is no text. */
++static inline unsigned int USBStringDescriptorLength(const unsigned char *bytes, unsigned int got)
++{
++	if (got < 2)
++		return 0;
++	if (bytes[0] < got)
++		got = bytes[0];
++	return got < 4 ? 0 : got & ~1u;
++}
++
++#endif
+--- a/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
++++ b/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
+@@ -41,6 +41,7 @@
+ #include <IOKit/usb/IOUSBPipe.h>
+ #include <IOKit/usb/IOUSBHIDDriver.h>
+ #include <IOKit/usb/IOUSBHubPolicyMaker.h>
++#include "USBDescriptorCheck.h"
+ #import "USBTracepoints.h"
+ 
+ /* Convert USBLog to use kprintf debugging */
+@@ -2223,7 +2224,7 @@
+     else
+     {	// Looking for a particular type of descriptor.
+       // The HID descriptor tells how many endpoint and report descriptors it contains.
+-        numberOwnedDesc = ((IOUSBHIDDescriptor *)theHIDDesc)->hidNumDescriptors;
++        numberOwnedDesc = USBHIDDescriptorsOwned((const UInt8 *)theHIDDesc);
+         hidTypeSizePtr = (IOUSBHIDReportDesc *)&((IOUSBHIDDescriptor *)theHIDDesc)->hidDescriptorType;
+         //IOLog("     %d owned descriptors start at %08x\n", numberOwnedDesc, (unsigned int)hidTypeSizePtr);
+ 

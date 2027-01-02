@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: NULL is a pointer in the C++ that the kernel is built as, and no number starts as one.
+--- a/IOUSBFamily/Classes/IOUSBDevice.cpp
++++ b/IOUSBFamily/Classes/IOUSBDevice.cpp
+@@ -2185,7 +2185,7 @@
+ 	if ( _speed == kUSBDeviceSpeedSuper && _busPowerAvailable == kUSB900mAAvailable && !_USINGEXTRA400MAFORUSB3)
+ 	{
+ 		IOReturn	kr = kIOReturnNoDevice;
+-		UInt32		info = NULL;
++		UInt32		info = 0;
+ 
+ 		if ( _HUBPARENT )
+ 		{
+--- a/IOUSBFamily/Classes/IOUSBPipe.cpp
++++ b/IOUSBFamily/Classes/IOUSBPipe.cpp
+@@ -1420,7 +1420,7 @@
+ #pragma unused (ed, speed, address, controller)
+ 	// Deprecated method
+     USBLog(1, "IOUSBPipe::InitToEndpoint, obsolete method 1 called");
+-    return NULL;
++    return false;
+ }
+ 
+ 
+--- a/IOUSBUserClient/Classes/IOUSBInterfaceUserClient.cpp
++++ b/IOUSBUserClient/Classes/IOUSBInterfaceUserClient.cpp
+@@ -884,7 +884,7 @@
+     USBLog(7, "+IOUSBInterfaceUserClientV2[%p]::GetDevice (%p, 0x%qx), isInactive: %d",  this, device, *device, isInactive());
+ 	IncrementOutstandingIO();
+ 	
+-	*device = NULL;
++	*device = 0;
+ 	
+     if (fOwner && !isInactive())
+     {
+@@ -3671,7 +3671,7 @@
+     IODirection								direction;
+ 	IOBufferMemoryDescriptor *				dataBufferDescriptor = NULL;
+ 	IOMemoryMap *							dataBufferMap = NULL;
+-	uint64_t								dataBuffer = NULL;
++	uint64_t								dataBuffer = 0;
+ 	bool									preparedIOMD = false;
+ 	IOUSBDevice *							device = NULL;
+ 	IOUSBControllerV2 *						controller = NULL;
+@@ -3773,7 +3773,7 @@
+ 			
+ 			preparedIOMD = true;
+ 			
+-			dataBufferMap = dataBufferDescriptor->createMappingInTask(fTask, NULL, kIOMapAnywhere, 0, 0	);
++			dataBufferMap = dataBufferDescriptor->createMappingInTask(fTask, 0, kIOMapAnywhere, 0, 0	);
+ 			if ( dataBufferMap == NULL )
+ 			{
+                 USBLog(1,"IOUSBInterfaceUserClientV2[%p]::LowLatencyPrepareBuffer  Could not map the data buffer memory descriptor",  this );
+@@ -3782,7 +3782,7 @@
+ 			}
+ 			
+ 			dataBuffer = dataBufferMap->getAddress();
+-			if ( dataBuffer == NULL )
++			if ( dataBuffer == 0 )
+ 			{
+                 USBLog(1,"IOUSBInterfaceUserClientV2[%p]::LowLatencyPrepareBuffer  Could not get the virtual address of the map",  this );
+ 				USBTrace( kUSBTInterfaceUserClient,  kTPInterfaceUCLowLatencyPrepareBuffer, (uintptr_t)this, 0, 0, 5 );
+@@ -4015,7 +4015,7 @@
+ 		USBLog(7, "+IOUSBInterfaceUserClientV2[%p]::LowLatencyReleaseKernelBufferInfo releasing frameListMap (%p)", this, (void *)kernelDataBufferInfo->frameListKernelAddress);
+ 		kernelDataBufferInfo->frameListMap->release();
+ 		kernelDataBufferInfo->frameListMap = NULL;
+-		kernelDataBufferInfo->frameListKernelAddress = NULL;
++		kernelDataBufferInfo->frameListKernelAddress = 0;
+ 	}
+ 	
+ 	if ( kernelDataBufferInfo->frameListDescriptor )

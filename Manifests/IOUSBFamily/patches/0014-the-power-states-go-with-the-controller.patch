@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the table of the power states of a controller goes with the controller, and the next one makes
+#      its own. To free it with the object is safe: registerPowerDriver() copies it, and the last that
+#      reads it is maxCapabilityForDomainState(), only while the controller is active. stop() ends the
+#      calls of the power management with PMstop(), and free() comes after the last reference is gone.
+--- a/IOUSBFamily/Classes/IOUSBControllerV3.cpp
++++ b/IOUSBFamily/Classes/IOUSBControllerV3.cpp
+@@ -618,6 +618,11 @@
+     //
+     if (_v3ExpansionData)
+     {
++		if (_myPowerStates)
++		{
++			IOFree(_myPowerStates, kUSBNumberBusPowerStates * sizeof(IOPMPowerState));
++			_myPowerStates = NULL;
++		}
+ 		IOFree(_v3ExpansionData, sizeof(V3ExpansionData));
+ 		_v3ExpansionData = NULL;
+     }

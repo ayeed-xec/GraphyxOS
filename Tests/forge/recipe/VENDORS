@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+[[vendor]]
+name     = "orchard"
+path     = "build/vendor/orchard"
+upstream = "https://example.org/orchard"
+tag      = "v1"
+commit   = "1111111111111111111111111111111111111111"
+license  = "MIT"
+fetch    = true
+
+[[vendor]]
+name     = "quarry"
+path     = "build/vendor/quarry"
+upstream = "https://example.org/quarry"
+tag      = "v1"
+commit   = "2222222222222222222222222222222222222222"
+license  = "MIT"
+fetch    = true

@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "seed"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "dylib"
+sources = ["seed.c"]
+install_name = "/usr/lib/libseed.dylib"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
