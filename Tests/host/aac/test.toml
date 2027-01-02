@@ -4,4 +4,4 @@
 name   = "aac"
 kind   = "script"
 run    = "bash run.sh"
-expect = "aac: 1624 checks, 0 failed"
+expect = "aac: 1627 checks, 0 failed"

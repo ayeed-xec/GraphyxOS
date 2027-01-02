@@ -3,6 +3,8 @@
 
 // Cookies and packets (ISO 14496-3, 1.6 and 4.4), and what joins two channels.
 
+#include <math.h>
+
 #include "parts.h"
 #include "tables.h"
 
@@ -400,12 +402,27 @@ static bool read_elements(struct audio_aac *aac, struct bits *b)
     return false;
 }
 
+// Every value can be far too loud and still be written as the format says. A filter then makes more
+// of it than a float holds. What is turned into sound stays far enough below that: sums of a
+// whole packet are finite too.
+static bool in_range(const float *spectrum)
+{
+    bool good = true;
+    for (uint32_t i = 0; i < LINES; i++) {
+        good &= fabsf(spectrum[i]) <= 0x1p100f; // not true for a NaN
+    }
+    return good;
+}
+
 size_t audio_aac_decode(struct audio_aac *aac, const uint8_t *bytes, size_t count, float *samples,
                         bool *whole)
 {
     const uint32_t channels = aac->info.channels;
     struct bits b = bits_of(bytes, count);
     *whole = read_elements(aac, &b);
+    for (uint32_t i = 0; i < channels && *whole; i++) {
+        *whole = in_range(aac->channels[i].spectrum);
+    }
     for (uint32_t i = 0; i < channels; i++) {
         struct channel *channel = &aac->channels[i];
         if (!*whole) {
