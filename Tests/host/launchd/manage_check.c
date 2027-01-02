@@ -27,6 +27,7 @@ struct answer {
     int calls;
     int error;
     pid_t pid;
+    struct exit_record exit;
 };
 
 struct saved {
@@ -47,6 +48,10 @@ static void answered(struct service_waiter *waiter, int error, pid_t pid)
     a->calls++;
     a->error = error;
     a->pid = pid;
+    a->exit = (struct exit_record){0};
+    if (waiter->condition == SERVICE_ENDS && waiter->exit != NULL) {
+        a->exit = *waiter->exit;
+    }
 }
 
 static void saved_answered(struct override_waiter *waiter, int error)
@@ -835,6 +840,103 @@ static void test_start_fails(void)
     turn();
     CHECK_INT(manage_start(&rt, svc, false, ask(&a)), EALREADY);
     close_world();
+}
+
+/* Who waits for the end of a job hears of it once, with the record. */
+static void test_wait_exit(void)
+{
+    struct answer a;
+    struct answer b;
+    struct service *svc;
+    pid_t pid;
+
+    open_world();
+    /* Asked before the start, as one does who must not miss the end. */
+    svc = load(&rt.system, LABEL("x") "<key>RemoveAfterExit</key><true/>");
+    manage_wait_exit(&rt, svc, ask(&a));
+    CHECK_INT(manage_start(&rt, svc, false, ask(&b)), 0);
+    turn();
+    pid = svc->pid;
+    CHECK(pid > 0);
+    /* As long as it takes. */
+    f.now_ms += 3600 * 1000;
+    turn();
+    CHECK_INT(a.calls, 0);
+    fake_exit_child(&f, pid, EXITED(3));
+    turn();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, 0);
+    CHECK_INT(a.pid, pid);
+    CHECK_INT(a.exit.pid, pid);
+    CHECK_INT(a.exit.status, 3);
+    CHECK_INT(a.exit.signal, 0);
+    CHECK(a.exit.ran_ms >= 3600 * 1000);
+    CHECK_INT(b.calls, 1);
+    CHECK_INT(b.error, 0);
+    CHECK(service("system/x") == NULL);
+    turn();
+    CHECK_INT(a.calls, 1);
+
+    /* One so short that it ends before its start is reported did run. */
+    f.hold_set_up = true;
+    svc = load(&rt.system, LABEL("q") "<key>RemoveAfterExit</key><true/>");
+    CHECK_INT(manage_start(&rt, svc, false, ask(&b)), 0);
+    turn();
+    pid = svc->pid;
+    manage_wait_exit(&rt, svc, ask(&a));
+    CHECK_INT(b.calls, 0);
+    fake_exit_child(&f, pid, 0);
+    turn();
+    f.hold_set_up = false;
+    turn();
+    CHECK(service("system/q") == NULL);
+    CHECK_INT(b.calls, 1);
+    CHECK_INT(b.error, 0);
+    CHECK_INT(b.pid, pid);
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.exit.pid, pid);
+
+    /* One that stays tells each who waits of the next end only. */
+    svc = load(&rt.system, LABEL("y"));
+    manage_wait_exit(&rt, svc, ask(&a));
+    manage_wait_exit(&rt, svc, ask(&b));
+    CHECK_INT(manage_start(&rt, svc, false, NULL), 0);
+    turn();
+    fake_exit_child(&f, svc->pid, SIGKILL);
+    turn();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(b.calls, 1);
+    CHECK_INT(a.exit.signal, SIGKILL);
+    CHECK_INT(a.exit.status, -1);
+    CHECK(service("system/y") == svc);
+
+    /* Removed without a process: there is no end to tell of. */
+    manage_wait_exit(&rt, svc, ask(&a));
+    CHECK_INT(manage_remove(&rt, svc, ask(&b)), 0);
+    turn();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, MANAGE_NO_SERVICE);
+
+    /* Removed while it runs: the end comes before the removal. */
+    svc = load(&rt.system, LABEL("z") "<key>RunAtLoad</key><true/>");
+    turn();
+    pid = svc->pid;
+    manage_wait_exit(&rt, svc, ask(&a));
+    CHECK_INT(manage_remove(&rt, svc, ask(&b)), 0);
+    fake_exit_child(&f, pid, 0);
+    turn();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, 0);
+    CHECK_INT(a.exit.pid, pid);
+    CHECK(a.exit.by_launchd);
+    CHECK_INT(b.calls, 1);
+
+    /* launchd's own end. */
+    svc = load(&rt.system, LABEL("w"));
+    manage_wait_exit(&rt, svc, ask(&a));
+    close_world();
+    CHECK_INT(a.calls, 1);
+    CHECK_INT(a.error, ECANCELED);
 }
 
 static void test_remove(void)
@@ -2438,6 +2540,7 @@ void run_manage_tests(void)
     test_limits();
     test_start();
     test_start_fails();
+    test_wait_exit();
     test_remove();
     test_remove_without_timeout();
     test_force();

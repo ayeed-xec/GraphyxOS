@@ -10844,6 +10844,19 @@ waits.
 *Alternatives.* At most once loses the event that started a job which then crashed at its start.
 Keeping events without a limit lets a publisher that loops fill process 1.
 
+### ADR-438 — A submitted job can go with its process, and its end is told to who asks
+
+**Accepted.** A program that starts jobs for others, as the application registry does, needs one
+process, its end with the reason, and nothing left behind. The key `RemoveAfterExit` removes the job
+when its process has ended, and the request `wait-exit` is answered once with the record of that
+end. launchd hands the record to those who wait before it frees the job. Asking is a right of who
+may change the job, not of who may read it, because the request stays in launchd while the job runs.
+
+*Alternatives.* `NOTE_EXIT`, then `print`, then `remove` needs three steps, a label for each
+instance, and a client that lives to do the last one. Keeping the records of removed jobs for a
+while lets a client ask late, but then launchd must choose how long and how many. Apple publishes no
+key for this, so the name is ours.
+
 ### ADR-770 — x86_64 NVRAM is the firmware's variable store, through an `IODTNVRAM` subclass
 
 **Accepted (2027-01-01).** Follows ADR-P6. Design: `Docs/design/platform-nvram.md`.

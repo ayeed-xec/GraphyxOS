@@ -33,6 +33,7 @@ enum operation {
     OP_START,
     OP_STOP,
     OP_REBOOT,
+    OP_WAIT_EXIT,
     OP_COUNT,
 };
 

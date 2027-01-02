@@ -150,6 +150,7 @@ static const struct key_phase known_keys[] = {
     {"ExitTimeOut", 1},
     {"AbandonProcessGroup", 1},
     {"LaunchOnlyOnce", 1},
+    {"RemoveAfterExit", 1},
     {"MachServices", 1},
     {"Sockets", 1},
     {"WatchPaths", 1},
@@ -596,6 +597,7 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     bool_key(log, plist, "Disabled", &def->disabled);
     bool_key(log, plist, "AbandonProcessGroup", &def->abandon_process_group);
     bool_key(log, plist, "LaunchOnlyOnce", &def->launch_only_once);
+    bool_key(log, plist, "RemoveAfterExit", &def->remove_after_exit);
 
     if (int_key(log, plist, "Umask", 0, 0777, &value)) {
         def->umask_set = true;
@@ -1096,7 +1098,8 @@ static uint32_t handle_exit(struct service *svc, const struct event_arg *arg, st
     svc->pgid = 0;
     svc->ignore_logged = false;
 
-    if (svc->remove_requested) {
+    /* RemoveAfterExit is stronger than KeepAlive and a start that waits: one process, no more. */
+    if (svc->remove_requested || svc->def.remove_after_exit) {
         svc->state = STATE_REMOVED;
         return actions | ACT_FREE | ACT_CANCEL_TIMERS;
     }

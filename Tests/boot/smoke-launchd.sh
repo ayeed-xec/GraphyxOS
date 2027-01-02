@@ -424,6 +424,7 @@ boot() {
 		'^control: a set-up that is killed is a failure$' \
 		'^control: every command answers$' \
 		'^control: an ordinary user changes its own domains and no others$' \
+		'^control: a job goes with its process, and its end is told$' \
 		'^control: launchd after 10000 bad requests, [0-9]+ unread answers and [0-9]+ dead clients: ' \
 		'^control: launchd sends nothing to a port that came as a send right$' \
 		'^control: the kernel ends a client that names a semaphore or a timer, and launchd lives$' \

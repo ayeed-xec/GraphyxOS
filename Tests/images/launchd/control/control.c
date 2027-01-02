@@ -62,6 +62,7 @@
 #define WIRE_MAGIC 0x57435058u
 #define WIRE_REQUEST 0x10002u
 #define WIRE_HEADER 24
+#define WIRE_INT64 2
 #define WIRE_UINT64 3
 #define WIRE_STRING 6
 #define WIRE_DICTIONARY 10
@@ -535,7 +536,7 @@ static void test_commands(void)
     say("an ordinary user changes its own domains and no others");
 }
 
-/* ---- hostile clients ---- */
+/* ---- requests made by hand ---- */
 
 struct wire {
     mach_msg_header_t header;
@@ -595,6 +596,66 @@ static mach_msg_return_t send_request(struct wire *message, size_t length, mach_
     return mach_msg(&message->header, MACH_SEND_MSG, message->header.msgh_size, 0, MACH_PORT_NULL,
                     MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
 }
+
+/* The int64 of an answer, whose keys are all different. */
+static int64_t answer_number(const unsigned char *bytes, size_t size, const char *key)
+{
+    unsigned char want[64];
+    size_t length = put_text(want, key);
+
+    want[length++] = WIRE_INT64;
+    for (size_t at = 0; at + length + 8 <= size; at++) {
+        if (memcmp(bytes + at, want, length) == 0) {
+            uint64_t value = 0;
+
+            for (int i = 7; i >= 0; i--) {
+                value = value << 8 | bytes[at + length + (size_t)i];
+            }
+            return (int64_t)value;
+        }
+    }
+    check(false, "the answer has no %s", key);
+    return 0;
+}
+
+/* A job that goes with its process, and who asked before its start hears how it ended. */
+static void test_wait_exit(void)
+{
+    static struct wire message;
+    static struct {
+        mach_msg_header_t header;
+        mach_msg_body_t body;
+        mach_msg_ool_descriptor_t payload;
+        mach_msg_max_trailer_t trailer;
+    } answer;
+    const unsigned char *bytes;
+    size_t length = make_request(message.bytes, "wait-exit", GUI "/" AGENT ".ended");
+    mach_port_t reply = make_reply_port();
+    mach_msg_return_t mr;
+
+    load_agent("ended", "three", "<key>RemoveAfterExit</key><true/>");
+    check(send_request(&message, length, reply) == MACH_MSG_SUCCESS, "cannot ask");
+    expect(0, 0, "kickstart " GUI "/" AGENT ".ended", NULL);
+    mr = mach_msg(&answer.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(answer), reply,
+                  WAIT_SECONDS * 1000, MACH_PORT_NULL);
+    check(mr == MACH_MSG_SUCCESS, "nobody says how the job ended: %#x", (unsigned)mr);
+    check((answer.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 &&
+              answer.body.msgh_descriptor_count == 1 &&
+              answer.payload.type == MACH_MSG_OOL_DESCRIPTOR,
+          "the answer has another form");
+    bytes = answer.payload.address;
+    length = answer.payload.size;
+    check(answer_number(bytes, length, "error") == 0, "the wait failed");
+    check(answer_number(bytes, length, "status") == 3, "not its status");
+    check(answer_number(bytes, length, "signal") == 0, "not its signal");
+    check(answer_number(bytes, length, "pid") > 0, "no pid");
+    check(vm_deallocate(mach_task_self(), (vm_address_t)bytes, length) == KERN_SUCCESS,
+          "cannot give the answer back");
+    expect(0, NO_SERVICE, "print " GUI "/" AGENT ".ended", NULL);
+    say("a job goes with its process, and its end is told");
+}
+
+/* ---- hostile clients ---- */
 
 static uint32_t next_random(uint32_t *seed)
 {
@@ -979,6 +1040,9 @@ int main(int argc, char **argv)
         run_processes();
         return 0;
     }
+    if (argc > 1 && strcmp(argv[1], "three") == 0) {
+        return 3;
+    }
     if (argc > 1 && strcmp(argv[1], "stay") == 0) {
         /* A job that does nothing until it is ended. */
         for (;;) {
@@ -993,6 +1057,7 @@ int main(int argc, char **argv)
         return 0;
     }
     test_commands();
+    test_wait_exit();
     test_hostile();
     test_hostile_ports();
     test_end();

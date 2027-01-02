@@ -97,8 +97,8 @@ struct next_user {
 };
 
 /*
- * An activity-next, events-next or events-take. As struct waiting, it may outlive its control.
- * One of the three waiters is used.
+ * An activity-next, events-next, events-take or wait-exit. As struct waiting, it may outlive its
+ * control. One of the four waiters is used.
  */
 struct next_request {
     struct next_request *next;
@@ -111,6 +111,7 @@ struct next_request {
     struct activity_waiter waiter;
     struct events_publisher_waiter publisher;
     struct events_subscriber_waiter subscriber;
+    struct service_waiter service;
 };
 
 /* Memory for a writer whose answer is known to be small. */
@@ -1288,6 +1289,59 @@ static int run_activity_next(struct request *r)
     return error;
 }
 
+/* ---- the end of a job ---- */
+
+static void wait_exit_done(struct service_waiter *waiter, int error, pid_t pid)
+{
+    struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, service));
+    const struct exit_record *record = waiter->exit;
+
+    (void)pid;
+    if (n->control != NULL) {
+        const struct platform *platform = n->control->rt->platform;
+        struct small small;
+        struct alloc mem = small_memory(&small);
+        struct control_writer out;
+        bool kept;
+
+        next_unlink(n);
+        begin(&out, &mem, error);
+        if (error == 0 && record != NULL) {
+            control_put_int64(&out, "pid", record->pid);
+            control_put_int64(&out, "status", record->status);
+            control_put_int64(&out, "signal", record->signal);
+            control_put_uint64(&out, "reason_space", record->reason.space);
+            control_put_uint64(&out, "reason_code", record->reason.code);
+            control_put_uint64(&out, "ran_ms", record->ran_ms);
+            control_put_bool(&out, "by_launchd", record->by_launchd);
+            control_put_bool(&out, "timed_out", record->timed_out);
+        }
+        if (send(platform, n->reply, n->message_id, &out, &kept) != 0 && kept) {
+            (void)platform->control_reply(platform->ctx, n->reply, NULL, 0);
+        }
+    }
+    n->mem.free(n->mem.ctx, n);
+}
+
+static int run_wait_exit(struct request *r)
+{
+    struct service *service = manage_find_service(r->rt, &r->target);
+    struct next_request *n;
+    int error;
+
+    if (service == NULL) {
+        return no_service(r);
+    }
+    /* It may wait as long as the job runs, so it does not take one of the few short waits. */
+    error = next_new(r, &n);
+    if (error != 0) {
+        return error;
+    }
+    n->service.done = wait_exit_done;
+    manage_wait_exit(r->rt, service, &n->service);
+    return ANSWERED_LATER;
+}
+
 /* ---- event streams (events.c) ---- */
 
 static struct events_caller events_caller_of(const struct request *r)
@@ -1541,6 +1595,7 @@ static const struct operation_entry operations[] = {
     {"start", OP_START, TARGET_LABEL, false, run_start},
     {"stop", OP_STOP, TARGET_LABEL, false, run_stop},
     {"reboot", OP_REBOOT, TARGET_NONE, false, run_reboot},
+    {"wait-exit", OP_WAIT_EXIT, TARGET_SERVICE, false, run_wait_exit},
     /* What a process does with its own activities is no question for access_check. */
     {"activity-set", OP_COUNT, TARGET_SELF, false, run_activity_set},
     {"activity-unset", OP_COUNT, TARGET_SELF, false, run_activity_unset},

@@ -236,6 +236,7 @@ struct definition {
     bool disabled;
     bool abandon_process_group;
     bool launch_only_once;
+    bool remove_after_exit; /* ours: gone when its process has ended */
     uint64_t throttle_ms;
     uint64_t exit_timeout_ms; /* 0: no deadline */
     struct mach_service_def *mach_services;

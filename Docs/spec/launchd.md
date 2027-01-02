@@ -801,6 +801,7 @@ success, else a number that `launchctl error` explains) and, when there is more 
 | `limit` | `name`, `soft`, `hard` (uint64, optional) | `limits` (array) |
 | `submit` | `plist` (data) | `label` |
 | `remove`, `start`, `stop` | `label` (string) | none |
+| `wait-exit` | none | `pid`, `status`, `signal` (int64), `reason_space`, `reason_code`, `ran_ms` (uint64), `by_launchd`, `timed_out` (bool), when the process has ended |
 | `reboot` | `mode` (string) | none: `ENOTSUP` until L5 |
 
 `bootstrap` with a `plist` needs no `target`: without one the job goes into the domain that a
@@ -822,6 +823,17 @@ service has `label`, `domain`, `state`, `program`, `arguments`, `pid`, `runs`, `
 (label, pid, last status), `endpoints` and `environment`. launchd sends values, `launchctl`
 makes the text.
 
+`wait-exit` names a service and is answered once, when the next process of it that ran its
+program has ended: the one that runs, or the first that is still to come. `status` is -1 for an
+end by a signal, and `reason_space` and `reason_code` are the kernel's words (`sys/reason.h`), 0
+when it said none. It waits as long as the job runs. `MANAGE_NO_SERVICE` (113) says that the job
+was removed without such an end, `ECANCELED` that launchd shuts down. Who must not miss the end of a
+short job submits it without `RunAtLoad`, sends `wait-exit`, and then starts it: launchd reads the
+requests of one port in their order. The start says whether the program could run; if not, the one
+who waits removes the job, which ends the wait. These requests count with `events-next` and
+`activity-next`, at most 512 for a uid other than 0. One whose client is gone stays until the job
+ends.
+
 ### Who may do what (ADR-413)
 
 The default is to refuse. "Owner" is a caller whose effective uid is the domain's.
@@ -830,7 +842,7 @@ The default is to refuse. "Owner" is a caller whose effective uid is the domain'
 | --- | --- | --- | --- |
 | make `user/<uid>` | yes | yes | `EPERM` |
 | make `gui/<uid>` | yes | `EPERM` | `EPERM` |
-| `bootstrap`, `submit` a service, `bootout`, `remove`, `enable`, `disable`, `kickstart`, `kill`, `start`, `stop` | yes | yes | `EPERM` |
+| `bootstrap`, `submit` a service, `bootout`, `remove`, `enable`, `disable`, `kickstart`, `kill`, `start`, `stop`, `wait-exit` | yes | yes | `EPERM` |
 | `setenv`, `unsetenv`, `getenv` | yes | yes | `EPERM` |
 | `print`, `print-disabled`, `blame`, `list` | yes | yes | `system`, without `environment` and `arguments`; another uid's domain: `EPERM` |
 | read `limit` | yes | yes | yes |
@@ -1624,7 +1636,9 @@ Rules in the `exit` cell, in order:
    one is gone through before the answer is none. It
    never calls `waitpid(-1)`, which would reap a leader before its group is ended.
    Whether macOS tells the same is probe R112.
-3. If the state is `exiting` because of `remove`: go to `removed`, then free.
+3. If the state is `exiting` because of `remove`, or the job has `RemoveAfterExit`: go to
+   `removed`, then free. That key is stronger than `KeepAlive` and than a start that waits. A
+   process that ended before its program ran does not count: the start is tried again.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a
    stopped job too, so one with `KeepAlive` comes back (`launchctl(1)`, `stop`).
@@ -1687,6 +1701,7 @@ not.
 | `ExitTimeOut` | integer seconds | L1 | default 20; 0 is infinite; SIGTERM then SIGKILL |
 | `AbandonProcessGroup` | boolean | L1 | default false: kill the job's remaining group on exit |
 | `LaunchOnlyOnce` | boolean | L1 | never respawn after the first run |
+| `RemoveAfterExit` | boolean | ours | the job is removed when its process has ended (ADR-438) |
 | `TimeOut` | integer seconds | L5 | idle timeout passed to the job at check-in (transactions) |
 | `EnableTransactions` | boolean | L5 | idle exit waits for transactions; SIGKILL only when clean |
 | `EnablePressuredExit` | boolean | L5 | needs transactions: without them every job looks idle; logged as unsupported until then |

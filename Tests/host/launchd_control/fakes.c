@@ -481,6 +481,24 @@ int manage_create_domain(struct runtime *rt, const struct target *target,
 }
 
 /* The service or domain is gone at once: whoever keeps a pointer to it is caught. */
+void manage_wait_exit(struct runtime *rt, struct service *service, struct service_waiter *waiter)
+{
+    static const struct exit_record record = {
+        .pid = 88,
+        .status = -1,
+        .signal = 9,
+        .reason = {1, 9},
+        .ran_ms = 1234,
+        .by_launchd = true,
+    };
+
+    (void)rt;
+    (void)change("wait for the exit of %s", service->def.label);
+    waiter->condition = SERVICE_ENDS;
+    waiter->exit = world->wait_error == 0 ? &record : NULL;
+    queue(waiter);
+}
+
 int manage_end_domain(struct runtime *rt, struct domain *domain, struct service_waiter *waiter)
 {
     (void)rt;

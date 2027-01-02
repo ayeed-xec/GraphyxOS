@@ -343,7 +343,7 @@ static void test_targets(void)
         {"setenv", true, false, true},     {"getenv", true, false, true},
         {"unsetenv", true, false, true},   {"submit", true, false, true},
         {"remove", true, false, true},     {"start", true, false, true},
-        {"stop", true, false, true},
+        {"stop", true, false, true},       {"wait-exit", false, true, false},
     };
     static const char *const bad[] = {"",        "syste",       "system/",   "user",
                                       "user/",   "user/x",      "user/-1",   "gui/501/a/b",
@@ -508,6 +508,7 @@ static void test_rights(void)
         {"disable", "ypp yyp yyp spp", true, false},
         {"kickstart", "ypp yyp yyp spp", true, false},
         {"kill", "ypp yyp yyp spp", true, false},
+        {"wait-exit", "ypp yyp yyp spp", true, false},
         {"remove", "ypp yyp yyp spp", false, false},
         {"start", "ypp yyp yyp spp", false, false},
         {"stop", "ypp yyp yyp spp", false, false},

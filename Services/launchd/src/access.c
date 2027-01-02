@@ -58,7 +58,7 @@ static const unsigned char row_of_operation[OP_COUNT] = {
     [OP_LIST] = ROW_DESCRIBE,    [OP_SETENV] = ROW_CHANGE,           [OP_GETENV] = ROW_CHANGE,
     [OP_UNSETENV] = ROW_CHANGE,  [OP_LIMIT_GET] = ROW_READ_LIMIT,    [OP_LIMIT_SET] = ROW_ROOT_ONLY,
     [OP_SUBMIT] = ROW_CHANGE,    [OP_REMOVE] = ROW_CHANGE,           [OP_START] = ROW_CHANGE,
-    [OP_STOP] = ROW_CHANGE,      [OP_REBOOT] = ROW_ROOT_ONLY,
+    [OP_STOP] = ROW_CHANGE,      [OP_REBOOT] = ROW_ROOT_ONLY,        [OP_WAIT_EXIT] = ROW_CHANGE,
 };
 
 /* system is there already, which only root is told. A look-up makes pid/<pid>. */

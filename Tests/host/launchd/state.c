@@ -609,6 +609,20 @@ static void test_stop_exit_remove(void)
     CHECK(actions == ACT_NONE);
     CHECK(svc.state == STATE_LOADED);
 
+    /* RemoveAfterExit: gone after one process, whatever else would start it again. */
+    base_def(&def);
+    def.remove_after_exit = true;
+    def.keep_alive = true;
+    setup_state(&svc, &def, STATE_RUNNING, 0);
+    svc.pending_start = true;
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = 3000;
+    actions = service_event(&svc, EV_EXIT, &arg, &log);
+    CHECK((actions & ACT_SPAWN) == 0);
+    CHECK((actions & ACT_FREE) != 0);
+    CHECK((actions & ACT_KILL_GROUP) != 0);
+    CHECK(svc.state == STATE_REMOVED);
+
     /* AbandonProcessGroup leaves the group alone on exit. */
     base_def(&def);
     def.abandon_process_group = true;

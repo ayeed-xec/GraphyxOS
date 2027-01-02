@@ -313,8 +313,12 @@ static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event 
 {
     pid_t pid = svc->pid;
     uint64_t starts = svc->starts;
+    uint64_t exits = svc->exits.count;
     uint32_t actions = service_event(svc, event, arg, &rt->log);
 
+    if (svc->exits.count != exits) {
+        manage_service_ended(rt, svc);
+    }
     if ((actions & ACT_KILL_GROUP) != 0) {
         if (svc->dead_pgid > 0 && !svc->group_ended && rt->platform->kill_group != NULL) {
             (void)rt->platform->kill_group(rt->platform->ctx, svc->dead_pgid, SIGKILL);
@@ -335,6 +339,10 @@ static uint32_t apply_event(struct runtime *rt, struct service *svc, enum event 
         do_spawn(rt, svc, arg->now_ms);
     }
     if ((actions & ACT_FREE) != 0) {
+        if (event == EV_EXIT && !svc->remove_requested) {
+            /* RemoveAfterExit: who started it hears that the program ran, however short. */
+            manage_service_changed(rt, svc, event, arg->error, pid, starts);
+        }
         free_service(rt, svc);
         return actions;
     }
