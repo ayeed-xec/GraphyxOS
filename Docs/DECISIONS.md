@@ -12246,3 +12246,43 @@ console; the scripts that start QEMU write nothing of the environment of the job
 
 *Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
 long logs.
+
+### ADR-877 — A branch that changes only documents gets a light run
+
+*Seen.* With 40 jobs running at once and 143 waiting, three branches that changed nothing but
+documents each started a full run of about 380 machine minutes in `ci.yml`.
+
+*Decided.* `Tools/ci/run-mode.sh`, in the `plan` job after `run-plan.sh`, answers `full` or
+`documents`. A documents run does the checks part of the gates alone (about 11 minutes): the other
+nine gates parts are left out of the matrix, no boot test runs, and the job "light run: documents
+only, the checks part alone" runs so that the commit's checks say which kind of run it had
+(`Tools/ci/run-kind.sh <commit>` prints `full`, `light` or `none`). The answer is `documents` only
+when the run is the push of a `wp/**` branch, the commit has all of main, and every file in its
+difference from main is added or changed, is markdown in `Docs/`, and is read by no build and no
+test. The difference is the whole branch against main, as GitHub compares them, never the last
+push. Whatever is unsure is full.
+
+What a build or a test reads is found, not listed by hand: `Tools/ci/doc-readers.sh` searches every
+tracked file that is not markdown and not in `Docs/` for paths into it. A part that a variable, a
+format or a glob fills stands for anything, and a path stands for all that begins with it. So
+`Docs/spec/$lib-exports.md` covers every exports file, also one added later, and a folder a script
+names covers its files. Comment lines are left out; a comment behind code counts. On this tree the
+search finds 40 patterns: the 30 exports files, `Docs/spec/parity`, `Docs/DESIGN.md`, the archive's
+prototype sources and a few single files.
+
+`Tools/ci/doc-exempt.txt` names the files that are not searched, each with what it does read:
+scripts that only the checks part runs, texts that nothing runs, and tests that build a made-up
+tree. `Tools/ci/check-doc-readers.sh`, in the checks part, fails when a script there without
+patterns is run outside the checks part, when a file names `Docs` alone in quotes (a path put
+together where the search cannot see it), and when a pattern covers the whole folder, which would
+switch the light run off without a word.
+
+*Main.* After a fast-forward, main's own run is skipped when the branch run passed (ADR-870), also
+when that run was light. Such a main differs from a fully tested one by documents alone.
+
+*Limit.* The search sees paths that are written down. A program that walks the whole repository
+without naming the folder is not seen; the ones known today (licence headers, layout, format) are in
+the checks part, which the light run runs.
+
+*Checked by.* `Tests/gates/run-mode-test.sh`, run by the gates, in a made-up repository with a
+reader of each kind.

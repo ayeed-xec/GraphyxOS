@@ -61,6 +61,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       run: ${{ steps.plan.outputs.run }}
+      mode: ${{ steps.mode.outputs.mode }}
+      skip: ${{ steps.mode.outputs.skip }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -79,6 +81,26 @@ jobs:
             github.event.workflow_run.head_branch == github.event.repository.default_branch }}
           PLAN_RERUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash Tools/ci/run-plan.sh
+
+      # A branch whose whole difference from main is documents that no build
+      # and no test reads runs the checks part alone (ADR-877).
+      - name: Tools/ci/run-mode.sh
+        id: mode
+        if: steps.plan.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash Tools/ci/run-mode.sh
+
+  # Runs only in a documents run, so that its check says which kind the run
+  # was: success here means the checks part alone, skipped means a full run
+  # (Tools/ci/run-kind.sh reads it).
+  light:
+    name: "light run: documents only, the checks part alone"
+    needs: plan
+    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.mode == 'documents' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "This run tests documents only; gates runs its checks part, and no boot test runs."
 
   # The one cache this workflow fills for the branches is the two images, which the
   # ci-image action saves on main only. A push to main that tests nothing again
@@ -145,15 +167,17 @@ jobs:
   # One job a part of Tools/ci/gates.sh. The list is on one line:
   # Tools/ci/check-ci-parts.sh reads it and fails when a part of gates.sh or a
   # shard of the tests is missing from it. A part that fails does not stop the
-  # others, so one run shows every failure.
+  # others, so one run shows every failure. A documents run (ADR-877) leaves
+  # out every part but checks: `skip` is then the other parts, and else empty.
   gates:
     name: gates in the pinned image (${{ matrix.part }})
-    needs: llvm
+    needs: [plan, llvm]
     if: ${{ !cancelled() && needs.llvm.result == 'success' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        exclude: ${{ fromJSON(needs.plan.outputs.skip || '[]') }}
         part: [checks, tree, kernel-x86_64, kernel-arm64, 'tests:0/6', 'tests:1/6', 'tests:2/6', 'tests:3/6', 'tests:4/6', 'tests:5/6']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -249,8 +273,8 @@ jobs:
   # architectures it boots.
   boot:
     name: boot smokes in the pinned image (QEMU TCG, ${{ matrix.group }})
-    needs: [llvm, gates]
-    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' }}
+    needs: [plan, llvm, gates]
+    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' && needs.plan.outputs.mode != 'documents' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

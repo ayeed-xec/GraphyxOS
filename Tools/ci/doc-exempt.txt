@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Files that Tools/ci/doc-readers.sh does not search for paths into the
+# documents folder (ADR-877), each with the patterns it does read after its
+# name. Tools/ci/check-doc-readers.sh checks every line: a script without
+# patterns must be run by the checks part of Tools/ci/gates.sh alone, which the
+# light run still runs.
+
+# The checks part: the layout gate reads the table and the layout chapter.
+Tools/ci/layout.txt
+Tools/ci/check-layout.sh
+# The checks part: the tools' own tests look at the layout chapter.
+Tests/tools/run.sh
+# Texts that nothing runs.
+NOTICE
+# The tests part: it plants faults in a made-up tree, which has the folder's
+# name in it, and copies the layout chapter into that tree.
+Tests/gates/planted.sh Docs/DESIGN.md
+Tests/gates/bench-baseline-test.sh
+# The checks part: the test of this search, with made-up readers of every kind.
+Tests/gates/run-mode-test.sh
