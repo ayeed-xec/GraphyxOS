@@ -1353,9 +1353,10 @@ IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.
 the server draws from surfaces too.
 AppKit is designed
 (`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
-QuartzCore (Core Animation) is designed and
-not written: `Docs/spec/QuartzCore.md` has the census, the behavior, the design and its phases
-(ADR-960 to ADR-967), and probes R350 to R357 wait for a Mac.
+QuartzCore (Core Animation) has its model: layers, transactions and animation values in C, proved
+by five host suites and compared with a Mac (R350 to R357), and the classes over it, which run in
+GRAPHYX (`quartzcore` in `Tests/boot/smoke-userland.sh`). It draws nothing: the commit, the render
+tree and pixels are its next phases (`Docs/spec/QuartzCore.md`, ADR-960 to ADR-967).
 CoreGraphics is designed and not
 written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
 phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)

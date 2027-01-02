@@ -12,7 +12,7 @@
 # Tests/host/launchd_shutdown/, Tests/host/launchd_sockets/, Tests/host/launchd_state/,
 # Tests/host/launchd_transaction/, Tests/host/launchd_watch/,
 # Tests/host/launchctl/, Tests/host/shutdown_cmds/, Tests/host/foundation_decimal/,
-# Tests/host/skylight_*/ and Tests/host/appkit_*/ run.sh suites,
+# Tests/host/skylight_*/, Tests/host/appkit_*/ and Tests/host/quartzcore_*/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
 # a passing suite printed is repeated here. Used by the corecrypto CI matrix.
 #
@@ -97,7 +97,7 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	"$root"/Tests/host/launchd_watch/ \
 	"$root"/Tests/host/launchctl/ "$root"/Tests/host/shutdown_cmds/ \
 	"$root"/Tests/host/foundation_decimal/ \
-	"$root"/Tests/host/skylight_*/ \
+	"$root"/Tests/host/skylight_*/ "$root"/Tests/host/quartzcore_*/ \
 	"$root"/Tests/host/appkit_*/; do
 	name=$(basename "$suite")
 	[ -f "$suite/run.sh" ] || continue

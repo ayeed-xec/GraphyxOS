@@ -11708,27 +11708,36 @@ render side from the frame's time by the same C functions that give the program 
 program. So both sides agree without messages, and the program times `animationDidStop:` and
 completion blocks with its own clock.
 
-*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
-the frame's, the render side will report the begin once and this ADR is replaced.
+*Measured.* macOS does the same: the begin time that a program reads after the commit is the
+commit's, and the first frame does not change it (R353, macOS 26.3).
 
 ### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
 
-**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+**Accepted (amended in phase 1).** Where Apple's documentation gives no formula, the first code follows a public
 standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
 Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
-place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
-`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+place was a claim in the spec with a request (R350 to R357).
+
+*Measured.* Where a Mac gives another result, ours follows the Mac, also where it is the less exact
+one: the Bézier is solved to 1e-5 of the input, because the curves of a Mac show that error; the time
+of an animation stops 1e-6 s before its end. `quartzcore_measured` holds the core to the Mac's
+numbers, and prints a known difference instead of leaving its case out. What is still a choice of
+ours is marked "not measured" in the spec and asked by R358 to R362.
 
 *Why.* The standards are public and describe the same mathematics. A probe result then changes a
 value and its test, not a design.
 
-### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+### ADR-965 — QuartzCore: the core has geometry structs of its own; the public headers use the shared ones
 
-**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
-CoreGraphics' headers are being written by another work package. Until its first pull request is
-in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
-documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
-header is then removed in the same change.
+**Accepted (amended in phase 1).** The C core includes no system header and also runs on the render
+side, where no framework is. It keeps its own plain structs for a point, a size, a rectangle and a
+matrix, laid out as the public ones are. The public headers take `CGFloat`, `CGPoint`, `CGSize` and
+`CGRect` from `CoreFoundation/CFCGTypes.h` (ADR-328). `CGAffineTransform` is not there, so the
+functions that use it (`CATransform3DMakeAffineTransform`, `CATransform3DGetAffineTransform`,
+`affineTransform`) come when CoreGraphics' headers are in `main`.
+
+*Alternative.* A second, internal definition of the public types until then, as this record first
+said: two definitions of one type in one program, for four types that exist already.
 
 ### ADR-966 — QuartzCore: which layer classes, and when
 
