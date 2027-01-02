@@ -10,6 +10,10 @@ compress   = true
 # program here names either.
 components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd-leave", "shutdown", "reboot", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
 
+# A user's own program, which takes dyld's variables from its job (ADR-794): a
+# trust cache entry without the platform flag.
+user = ["/bin/launchd-agent"]
+
 [programs]
 "/sbin/launchd"    = "launchd"
 "/bin/launchd-job" = "launchd-job"
@@ -20,6 +24,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/usr/libexec/launchd_unmount" = "launchd_unmount"
 "/bin/launchctl" = "launchctl"
 "/bin/launchd-control" = "launchd-control"
+"/bin/launchd-agent" = "launchd-control"
 "/bin/launchd-demand" = "launchd-demand"
 "/bin/launchd-leave" = "launchd-leave"
 "/sbin/shutdown" = "shutdown"
@@ -42,6 +47,10 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 [entitlements]
 # A reply port that may have a send right, to show that launchd does not answer to one.
 "/bin/launchd-control" = "Tests/images/launchd/control/control.plist"
+# launchd-job, launchd-demand and the client measure launchd through its task port (ADR-795).
+"/bin/launchd-job" = "Tests/images/launchd/task-port.plist"
+"/bin/launchd-demand" = "Tests/images/launchd/task-port.plist"
+"/Applications/BundleClient.app/Contents/MacOS/client" = "Tests/images/launchd/task-port.plist"
 
 [directories]
 "/dev"               = "755"

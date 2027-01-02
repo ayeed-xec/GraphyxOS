@@ -27,7 +27,23 @@ const CSMAGIC_EMBEDDED_ENTITLEMENTS: u32 = 0xfade_7171;
 const CSSLOT_CODEDIRECTORY: u32 = 0;
 const CSSLOT_ENTITLEMENTS: u32 = 5;
 const CS_ADHOC: u32 = 0x2;
+/// Library validation: the process maps only code with an accepted signature.
+const CS_REQUIRE_LV: u32 = 0x2000;
+/// The hardened runtime (`osfmk/kern/cs_blobs.h`).
+const CS_RUNTIME: u32 = 0x1_0000;
+const CS_EXECSEG_MAIN_BINARY: u64 = 0x1;
+const MH_EXECUTE: u32 = 2;
 const CD_VERSION: u32 = 0x20100;
+/// The first version with the `runtime` field (`CS_SUPPORTSRUNTIME`): a code
+/// directory with `CS_RUNTIME` is written in it, as codesign(1) does.
+const CD_VERSION_RUNTIME: u32 = 0x20500;
+/// `CodeDirectory` v=0x20500: the 48 bytes below, then `teamOffset`, `spare3`,
+/// `codeLimit64`, the three `execSeg` fields, `runtime` and
+/// `preEncryptOffset`.
+const CD_HEADER_RUNTIME: usize = 96;
+/// The `runtime` field: the hardened runtime version signed for, 10.14.0
+/// encoded as codesign(1) does (major << 16 | minor << 8 | patch).
+const RUNTIME_VERSION: u32 = 0x000a_0e00;
 /// `CodeDirectory` v=0x20100 is 48 bytes: the 44 of v=0x20001 and
 /// `scatterOffset`, left zero (`osfmk/kern/cs_blobs.h`). xnu reads that field
 /// for every v>=0x20100 directory, so a 44-byte header put the identifier's
@@ -45,6 +61,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut cdhash = false;
     let mut identifier: Option<String> = None;
     let mut entitlements: Option<String> = None;
+    let mut options = Options::default();
     let mut files: Vec<String> = Vec::new();
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
@@ -59,6 +76,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 Some(path) => entitlements = Some(path.clone()),
                 None => return Err(String::from("error: E-USAGE: --entitlements needs a file")),
             },
+            "--runtime" => options.runtime = true,
+            "--library-validation" => options.library_validation = true,
             other if other.starts_with('-') => {
                 return Err(format!("error: E-USAGE: unknown switch {other}"));
             }
@@ -67,12 +86,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if files.is_empty() {
         return Err(String::from(
-            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] <mach-o>...",
+            "error: E-USAGE: forge codesign [--verify | --cdhash] [--identifier <id>] [--entitlements <file>] [--runtime] [--library-validation] <mach-o>...",
         ));
     }
-    if (verify || cdhash) && (identifier.is_some() || entitlements.is_some()) {
+    if (verify || cdhash)
+        && (identifier.is_some() || entitlements.is_some() || options != Options::default())
+    {
         return Err(String::from(
-            "error: E-USAGE: --identifier and --entitlements sign; --verify and --cdhash do not read them",
+            "error: E-USAGE: --identifier, --entitlements, --runtime and --library-validation sign; --verify and --cdhash do not read them",
         ));
     }
     let ent_bytes = match &entitlements {
@@ -92,7 +113,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             let info = verify_file(path)?;
             println!("codesign ok: {file}: {info}");
         } else {
-            let info = sign(path, identifier.as_deref(), ent_bytes.as_deref())?;
+            let info = sign(path, identifier.as_deref(), ent_bytes.as_deref(), options)?;
             println!("codesign: {file}: {info}");
         }
     }
@@ -112,7 +133,17 @@ pub fn sign_and_hash_entitled(
     identifier: &str,
     entitlements: Option<&[u8]>,
 ) -> Result<String, String> {
-    sign(path, Some(identifier), entitlements)?;
+    sign_and_hash_with(path, identifier, entitlements, Options::default())
+}
+
+/// The same with the code directory flags the program asks the policy for.
+pub fn sign_and_hash_with(
+    path: &Path,
+    identifier: &str,
+    entitlements: Option<&[u8]>,
+    options: Options,
+) -> Result<String, String> {
+    sign(path, Some(identifier), entitlements, options)?;
     cdhash_of(path)
 }
 
@@ -136,6 +167,47 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// What the signer is asked to write into the code directory's flags beyond
+/// ad hoc. The kernel's policy decides what a signature runs with
+/// (`Kernel/Extensions/Image4`, ADR-790); these are the two flags it takes
+/// from the signer.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Options {
+    /// `CS_RUNTIME`: the hardened runtime, in a v=0x20500 code directory.
+    pub runtime: bool,
+    /// `CS_REQUIRE_LV`: library validation.
+    pub library_validation: bool,
+}
+
+impl Options {
+    fn flags(self) -> u32 {
+        let mut flags = CS_ADHOC;
+        if self.runtime {
+            flags |= CS_RUNTIME;
+        }
+        if self.library_validation {
+            flags |= CS_REQUIRE_LV;
+        }
+        flags
+    }
+
+    fn header(self) -> usize {
+        if self.runtime {
+            CD_HEADER_RUNTIME
+        } else {
+            CD_HEADER
+        }
+    }
+}
+
+/// The executable segment a v=0x20400 or later code directory names.
+#[derive(Clone, Copy, Default)]
+struct ExecSegment {
+    base: u64,
+    limit: u64,
+    flags: u64,
+}
+
 /// What the header's load commands say about where the file's data starts.
 struct Layout {
     ncmds: u32,
@@ -147,6 +219,8 @@ struct Layout {
     headroom: usize,
     /// The `LC_CODE_SIGNATURE` command offset, when the file already has one.
     codesig: Option<usize>,
+    /// `__TEXT` in the file, and whether the image is a main executable.
+    exec: ExecSegment,
 }
 
 fn fail(what: &str) -> String {
@@ -194,6 +268,7 @@ fn layout(data: &[u8]) -> Result<Layout, String> {
     let mut linkedit = None;
     let mut codesig = None;
     let mut first_data = data.len();
+    let mut exec = ExecSegment::default();
     for _ in 0..ncmds {
         if at + 8 > cmds_end {
             return Err(fail("a load command runs past sizeofcmds"));
@@ -211,6 +286,17 @@ fn layout(data: &[u8]) -> Result<Layout, String> {
                 linkedit = Some(at);
             }
             let fileoff = get_u64(data, at + 40);
+            if data[at + 8..at + 24].starts_with(b"__TEXT\0") {
+                exec = ExecSegment {
+                    base: fileoff,
+                    limit: get_u64(data, at + 48),
+                    flags: if get_u32(data, 12) == MH_EXECUTE {
+                        CS_EXECSEG_MAIN_BINARY
+                    } else {
+                        0
+                    },
+                };
+            }
             if fileoff > 0 && (fileoff as usize) < first_data {
                 first_data = fileoff as usize;
             }
@@ -236,6 +322,7 @@ fn layout(data: &[u8]) -> Result<Layout, String> {
         linkedit,
         headroom: first_data.saturating_sub(cmds_end),
         codesig,
+        exec,
     })
 }
 
@@ -251,6 +338,7 @@ fn sign(
     path: &Path,
     identifier: Option<&str>,
     entitlements: Option<&[u8]>,
+    options: Options,
 ) -> Result<String, String> {
     let data = std::fs::read(path).map_err(|e| fail(&format!("{}: {e}", path.display())))?;
     let l = layout(&data)?;
@@ -295,7 +383,7 @@ fn sign(
     // blob's own length is known in advance, which is what lets that work.
     let code_limit = round_up(out.len(), 16);
     out.resize(code_limit, 0);
-    let blob_len = superblob_len(&ident, code_limit, shift, ent_blob.as_deref());
+    let blob_len = superblob_len(&ident, code_limit, shift, ent_blob.as_deref(), options);
     let data_off = code_limit;
 
     let lc = 32 + l.sizeofcmds as usize;
@@ -319,7 +407,14 @@ fn sign(
         );
     }
 
-    let blob = superblob(&ident, &out[..code_limit], shift, ent_blob.as_deref());
+    let blob = superblob(
+        &ident,
+        &out[..code_limit],
+        shift,
+        ent_blob.as_deref(),
+        options,
+        l.exec,
+    );
     if blob.len() != blob_len {
         return Err(fail("internal: the superblob length moved between passes"));
     }
@@ -346,11 +441,17 @@ fn special_slots(entitlements: Option<&[u8]>) -> usize {
     }
 }
 
-fn superblob_len(ident: &str, code_limit: usize, shift: u8, entitlements: Option<&[u8]>) -> usize {
+fn superblob_len(
+    ident: &str,
+    code_limit: usize,
+    shift: u8,
+    entitlements: Option<&[u8]>,
+    options: Options,
+) -> usize {
     let count = if entitlements.is_some() { 2 } else { 1 };
     let ent_len = entitlements.map_or(0, |b| b.len());
     12 + count * 8
-        + CD_HEADER
+        + options.header()
         + ident.len()
         + 1
         + special_slots(entitlements) * HASH_SIZE
@@ -358,8 +459,15 @@ fn superblob_len(ident: &str, code_limit: usize, shift: u8, entitlements: Option
         + ent_len
 }
 
-fn superblob(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8]>) -> Vec<u8> {
-    let cd = code_directory(ident, code, shift, entitlements);
+fn superblob(
+    ident: &str,
+    code: &[u8],
+    shift: u8,
+    entitlements: Option<&[u8]>,
+    options: Options,
+    exec: ExecSegment,
+) -> Vec<u8> {
+    let cd = code_directory(ident, code, shift, entitlements, options, exec);
     let count: u32 = if entitlements.is_some() { 2 } else { 1 };
     let ent_len = entitlements.map_or(0, |b| b.len());
     let cd_off = 12 + count as usize * 8;
@@ -381,17 +489,29 @@ fn superblob(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8]>) -
     out
 }
 
-fn code_directory(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8]>) -> Vec<u8> {
+fn code_directory(
+    ident: &str,
+    code: &[u8],
+    shift: u8,
+    entitlements: Option<&[u8]>,
+    options: Options,
+    exec: ExecSegment,
+) -> Vec<u8> {
     let slots = pages(code.len(), shift);
     let n_special = special_slots(entitlements);
-    let ident_offset = CD_HEADER;
+    let ident_offset = options.header();
     let hash_offset = ident_offset + ident.len() + 1 + n_special * HASH_SIZE;
     let length = hash_offset + slots * HASH_SIZE;
     let mut out = vec![0u8; length];
     out[0..4].copy_from_slice(&CSMAGIC_CODEDIRECTORY.to_be_bytes());
     out[4..8].copy_from_slice(&(length as u32).to_be_bytes());
-    out[8..12].copy_from_slice(&CD_VERSION.to_be_bytes());
-    out[12..16].copy_from_slice(&CS_ADHOC.to_be_bytes());
+    let version = if options.runtime {
+        CD_VERSION_RUNTIME
+    } else {
+        CD_VERSION
+    };
+    out[8..12].copy_from_slice(&version.to_be_bytes());
+    out[12..16].copy_from_slice(&options.flags().to_be_bytes());
     out[16..20].copy_from_slice(&(hash_offset as u32).to_be_bytes());
     out[20..24].copy_from_slice(&(ident_offset as u32).to_be_bytes());
     out[24..28].copy_from_slice(&(n_special as u32).to_be_bytes());
@@ -401,6 +521,14 @@ fn code_directory(ident: &str, code: &[u8], shift: u8, entitlements: Option<&[u8
     out[37] = 2; // hashType: SHA-256
     out[38] = 0; // platform: none
     out[39] = shift;
+    if options.runtime {
+        // teamOffset, spare3, codeLimit64 and preEncryptOffset stay zero: no
+        // team, a file below 4 GiB, nothing encrypted.
+        out[64..72].copy_from_slice(&exec.base.to_be_bytes());
+        out[72..80].copy_from_slice(&exec.limit.to_be_bytes());
+        out[80..88].copy_from_slice(&exec.flags.to_be_bytes());
+        out[88..92].copy_from_slice(&RUNTIME_VERSION.to_be_bytes());
+    }
     // spare2 and the special slots stay zero: an ad-hoc signature has no info
     // plist, requirements or resource directory to hash.
     // The entitlements blob, when present, is hashed in special slot -5.
@@ -495,7 +623,18 @@ fn read_signature(data: &[u8]) -> Result<Signature, String> {
     let n_special = be32(cd, 24) as usize;
     let n_code = be32(cd, 28) as usize;
     let code_limit = be32(cd, 32) as usize;
-    if hash_offset < CD_HEADER + n_special * HASH_SIZE
+    let header = if be32(cd, 8) >= CD_VERSION_RUNTIME {
+        CD_HEADER_RUNTIME
+    } else {
+        CD_HEADER
+    };
+    if be32(cd, 12) & CS_RUNTIME != 0 && be32(cd, 8) < CD_VERSION_RUNTIME {
+        return Err(fail(
+            "the CodeDirectory has the runtime flag in a version without the runtime field",
+        ));
+    }
+    if cd_len < header
+        || hash_offset < header + n_special * HASH_SIZE
         || hash_offset + n_code * HASH_SIZE > cd.len()
         || code_limit > data_off
         || ident_offset >= cd.len()
@@ -599,12 +738,22 @@ fn verify_file(path: &Path) -> Result<String, String> {
         (None, None) => {}
     }
     Ok(format!(
-        "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}{}",
+        "ad-hoc, identifier \"{}\", {} code page(s), cdhash {}{}{}{}",
         sig.ident,
         sig.n_code_slots,
         hex(&sig.cdhash),
         if sig.entitlements.is_some() {
             ", with entitlements"
+        } else {
+            ""
+        },
+        if sig.flags & CS_RUNTIME != 0 {
+            ", runtime"
+        } else {
+            ""
+        },
+        if sig.flags & CS_REQUIRE_LV != 0 {
+            ", library validation"
         } else {
             ""
         }

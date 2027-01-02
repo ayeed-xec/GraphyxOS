@@ -2,10 +2,15 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 //
 // Reads the XML entitlements a signed Mach-O carries: the CSSLOT_ENTITLEMENTS
-// blob, reached through the executable vnode's code-signing data. The blob is
-// untrusted input and the XML reader (entitlements_xml.h) refuses it on any
-// limit or syntax error; every error denies the query. The blob is only used
-// while an iocount is held on the vnode that owns it.
+// blob of the signature a process runs under. A process is answered only
+// while its signature is valid (CS_VALID and CS_SIGNED): the blob is the one
+// exec attached to it (csproc_get_blob), it must be the blob of the
+// executable vnode at the process's offset, and the validity is read again
+// after the parse, so an answer is never given for code that is no longer
+// what was signed (ADR-793). The blob is untrusted input and the XML reader
+// (entitlements_xml.h) refuses it on any limit or syntax error; every error
+// denies the query. The blob is only used while an iocount is held on the
+// vnode that owns it.
 
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSObject.h>
@@ -22,6 +27,19 @@ extern "C" kern_return_t image4_entitlement_copy(struct proc *proc, const char *
 extern "C" kern_return_t image4_entitlement_boolean(struct proc *proc, const char *name);
 extern "C" kern_return_t image4_entitlement_string(struct proc *proc, const char *name,
                                                    const char *value);
+extern "C" bool image4_blob_entitlement_boolean(struct cs_blob *signature, const char *name);
+extern "C" bool image4_blob_has_entitlements(struct cs_blob *signature);
+
+/* Whether the process still runs what its signature covers. */
+static bool entitlement_process_valid(struct proc *proc)
+{
+    uint64_t flags = 0;
+
+    if (proc_csflags(proc, &flags) != 0) {
+        return false;
+    }
+    return (flags & (CS_VALID | CS_SIGNED)) == (CS_VALID | CS_SIGNED);
+}
 
 /* The executable and where its program starts in it, with an iocount that the
  * caller drops with vnode_put(). An exec in between could pair one program's
@@ -57,13 +75,18 @@ static kern_return_t entitlement_blob_get(struct proc *proc, const void **blob, 
     void *start = NULL;
     size_t count = 0;
 
+    if (!entitlement_process_valid(proc)) {
+        return KERN_DENIED;
+    }
     vp = entitlement_vnode_get(proc, &offset);
     if (vp == NULL) {
         return KERN_DENIED;
     }
-    signature = csvnode_get_blob(vp, offset);
-    if (signature == NULL || csblob_get_entitlements(signature, &start, &count) != 0 ||
-        start == NULL) {
+    /* The blob exec attached to the process, which must still be the one the
+     * executable vnode has at the process's offset. */
+    signature = csproc_get_blob(proc);
+    if (signature == NULL || signature != csvnode_get_blob(vp, offset) ||
+        csblob_get_entitlements(signature, &start, &count) != 0 || start == NULL) {
         vnode_put(vp);
         return KERN_DENIED;
     }
@@ -88,7 +111,7 @@ extern "C" kern_return_t image4_entitlement_boolean(struct proc *proc, const cha
         return KERN_DENIED;
     }
     if (entitlements_lookup(blob, blob_length, name, &found) == ENTITLEMENTS_OK &&
-        found.kind == ENTITLEMENT_KIND_TRUE) {
+        found.kind == ENTITLEMENT_KIND_TRUE && entitlement_process_valid(proc)) {
         result = KERN_SUCCESS;
     }
     vnode_put(vp);
@@ -109,7 +132,8 @@ extern "C" kern_return_t image4_entitlement_string(struct proc *proc, const char
     if (entitlement_blob_get(proc, &blob, &blob_length, &vp) != KERN_SUCCESS) {
         return KERN_DENIED;
     }
-    if (entitlements_string_equals(blob, blob_length, name, value) == ENTITLEMENTS_OK) {
+    if (entitlements_string_equals(blob, blob_length, name, value) == ENTITLEMENTS_OK &&
+        entitlement_process_valid(proc)) {
         result = KERN_SUCCESS;
     }
     vnode_put(vp);
@@ -172,6 +196,38 @@ extern "C" kern_return_t image4_entitlement_copy(struct proc *proc, const char *
     if (object == NULL) {
         return KERN_DENIED;
     }
+    if (!entitlement_process_valid(proc)) {
+        object->release();
+        return KERN_DENIED;
+    }
     *value = object;
     return KERN_SUCCESS;
+}
+
+/*
+ * The same reader for a signature that is not yet, or not, a process's: the
+ * policy asks it about the blob it is deciding on (Image4Policy.c). The
+ * caller keeps the blob alive.
+ */
+extern "C" bool image4_blob_has_entitlements(struct cs_blob *signature)
+{
+    void *start = NULL;
+    size_t count = 0;
+
+    return signature != NULL && csblob_get_entitlements(signature, &start, &count) == 0 &&
+           start != NULL && count != 0;
+}
+
+extern "C" bool image4_blob_entitlement_boolean(struct cs_blob *signature, const char *name)
+{
+    void *start = NULL;
+    size_t count = 0;
+    struct entitlement_value found;
+
+    if (signature == NULL || name == NULL ||
+        csblob_get_entitlements(signature, &start, &count) != 0 || start == NULL) {
+        return false;
+    }
+    return entitlements_lookup(start, count, name, &found) == ENTITLEMENTS_OK &&
+           found.kind == ENTITLEMENT_KIND_TRUE;
 }

@@ -1112,6 +1112,32 @@ windows they open themselves, take no picture and ask for no permission.
   associated data after the text).
 - State: open
 
+### R260 security/codesign: the flags of a program of the system and of a program signed ad hoc
+- Needed by: the code signing policy (`Kernel/Extensions/Image4`), ADR-790.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md` section 2.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`, as a user and
+  again with `sudo`)
+- Asks: `self-flags`, `launchd-flags`, `system-program-flags` (`csops` with `CS_OPS_STATUS`).
+- State: open
+
+### R261 security/codesign: what a program of the system sees of the dyld variables
+- Needed by: `Libraries/libamfi`, ADR-794.
+- Spec: `Docs/spec/libamfi.md`.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`)
+- Asks: `system-program-variables` (`/usr/bin/env` started with `DYLD_INSERT_LIBRARIES`: its exit
+  status and whether the variable is still in its environment).
+- State: open
+
+### R262 security/codesign: task ports, a process's own validity, and MAP_JIT
+- Needed by: the code signing policy, ADR-792 and ADR-795.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md` sections 3 and 6.
+- Probe: `Tests/probes/security/codesign` (`Tests/probes/run.sh security/codesign`, as a user and
+  again with `sudo`)
+- Asks: `task-for-pid-system-program` (`task_for_pid` of `/bin/sleep`), `mark-invalid` (a child
+  that calls `csops` with `CS_OPS_MARKINVALID`: how it ends), `map-jit` (`mmap` with `MAP_JIT`
+  in a program without the entitlement).
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`

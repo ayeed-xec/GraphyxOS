@@ -10755,6 +10755,160 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
 
+### ADR-790 — A trust cache entry says whether its code is part of the system
+
+**Accepted.** The flags byte of a trust cache entry has `TC_FLAG_PLATFORM` for system code and is
+zero for a program the owner of the build trusts without making it part of the system. `tcsign`
+takes `--cdhash` for the first and `--user-cdhash` for the second; an image description names the
+second kind under `user`, and `forge image` lists their hashes in `user-cdhashes`. Only a platform
+entry gives `CS_PLATFORM_BINARY`. Design: `Docs/design/CODESIGN-ENFORCEMENT.md` section 2.
+
+*Consequences.* One signed list carries both kinds, so the boot loader and the signature check do
+not change. Every image built before this names system code only, and keeps its meaning.
+
+*Alternatives considered.* A second trust cache for user code: two images to load and sign for one
+bit of information. Deriving the kind from the path of the file: a path is not part of what the
+signature covers.
+
+### ADR-791 — Every accepted signature runs under enforcement
+
+**Accepted.** `mpo_vnode_check_signature` gives an accepted signature `CS_VALID`, `CS_SIGNED`,
+`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD`, whatever its code directory asks for; a platform one gets
+`CS_REQUIRE_LV` and `CS_PLATFORM_BINARY` as well. xnu then checks each page of the file against its
+hash when the page enters the process, refuses a page that differs and ends the process. Exec
+proceeds only for an accepted signature at the offset of the slice that runs. The decision is one
+function without kernel headers (`signature_policy.c`), which `Tests/host/image4` tests with one case
+per row.
+
+*Consequences.* A process is valid for as long as it lives, unless it is signed for debugging
+(ADR-795). No xnu patch is needed: the kernel takes the flags of a signature from the policy.
+Programs that write and run memory need `com.apple.security.cs.allow-jit` (ADR-792).
+
+*Alternatives considered.* Building xnu with `CONFIG_ENFORCE_SIGNED_CODE`: that is the iOS
+configuration and changes much else; macOS gets the same result through the policy. Leaving
+`CS_KILL` to the signer: then the signer decides whether the check matters.
+
+*Riskiest assumption first.* That every page of a running program is reached through a fault that
+checks it, on both architectures, with one processor and with four: `Tests/boot/smoke-codesign.sh`
+changes single pages of a program and expects the process to end at that page and at no other.
+
+### ADR-792 — A process maps as code only what its signature allows
+
+**Accepted.** `mpo_file_check_mmap` and `mpo_file_check_library_validation` decide for every file
+mapped with `PROT_EXEC`: the file needs a signature at that offset in every process; an accepted one
+in a process with `CS_REQUIRE_LV`; a platform one in a platform process. A user program gets
+`CS_REQUIRE_LV` when it has the runtime flag or entitlements, unless it has
+`com.apple.security.cs.disable-library-validation`. A library signed ad hoc and in no trust cache
+loads only into a process without library validation; its signature is attached for its pages and
+is never the signature of a process. A mapping that may not be code loses `VM_PROT_EXECUTE` from its
+maximum protection. `MAP_JIT` needs `com.apple.security.cs.allow-jit`, and `VM_PROT_TRUSTED` is
+refused.
+
+*Consequences.* What is executed is in a trust cache, or is a library with hashes of its own in a
+process that asked for nothing. An unsigned library loads nowhere and `dlopen` says why.
+
+*Alternatives considered.* Team identifiers, as library validation on macOS compares them: signatures
+here are ad hoc and have none; the trust cache is the statement of who trusts what. Refusing every
+library outside a trust cache: a developer could then load nothing of their own into their own
+program.
+
+### ADR-793 — Entitlements belong to a valid process
+
+**Accepted.** Every entitlement query by process answers only while the process is `CS_VALID` and
+`CS_SIGNED`, from the signature exec attached to it, and reads the validity again after it has read
+the value. Queries that name only a file or a blob stay unanswered.
+
+*Consequences.* `IOTaskHasEntitlement` and the copy functions cannot answer for code the signature
+does not cover. A process signed for debugging loses its entitlements when it gives up its validity.
+
+*Alternatives considered.* Checking in each caller: xnu's callers do not, and a new one would
+forget.
+
+### ADR-794 — The kernel decides what dyld allows
+
+**Accepted.** `amfi_check_dyld_policy_self` asks the policy in the kernel (`__mac_syscall`, policy
+`Image4`, call 1) and answers nothing of its own. The kernel knows the flags of the process, its
+entitlements and whether it is part of the system; the table is in
+`Docs/design/CODESIGN-ENFORCEMENT.md` section 5 and is one function (`dyld_policy.c`) that
+`Tests/host/image4` tests with a case per flag. A call that fails allows nothing.
+
+*Consequences.* A platform program keeps its own load commands and nothing else; a program with
+library validation takes no dyld variables unless it has
+`com.apple.security.cs.allow-dyld-environment-variables`, and a library they name is still validated
+(ADR-792).
+
+*Alternatives considered.* Deciding in user space from `csops`: user space does not see the
+entitlements as the kernel holds them, and two copies of one table drift apart.
+
+### ADR-795 — Who may debug or inspect a process
+
+**Accepted.** A task port with control or read rights, `ptrace`, a remote thread and a task from an
+identity token are given for another process only when the target has `CS_GET_TASK_ALLOW`, or the
+caller is a platform program with `com.apple.private.cs.debugger` or `task_for_pid-allow`. Only a
+target with `CS_GET_TASK_ALLOW` may go on running with invalid pages
+(`mpo_proc_check_run_cs_invalid`). A platform program or one with entitlements writes a core file
+only with `CS_GET_TASK_ALLOW`. No `csops` call clears a flag the policy set.
+
+*Consequences.* Root alone does not get the task port of a signed program. A program built to be
+debugged says so in its signature (`get-task-allow`), and a platform program never does.
+
+*Alternatives considered.* Leaving it to the credential checks of xnu: they know users, not
+signatures.
+
+### ADR-796 — A signed file may be written; its changed pages end what runs them
+
+**Accepted.** A write to a file with a signature is not refused, as on macOS. The signature stays
+on the vnode, xnu forgets that a written page was checked, and the page is compared with its hash
+again at the next fault.
+
+*Consequences.* Replacing a program means writing a new file and a new trust cache entry, which is
+what an installer does. `Tests/boot/smoke-codesign.sh` writes into a program while it runs.
+
+*Alternatives considered.* Refusing the write: it would also stop an installer that replaces a file
+in place, and adds nothing the page check does not give.
+
+### ADR-797 — Trust caches come from the boot loader alone
+
+**Accepted.** The policy has no user client and no call that loads a trust cache; the caches are the
+signed images the boot loader put in the memory map. A signature covers its own slice: exec requires
+the blob at the offset of the slice being run, with that slice's base offset.
+
+*Consequences.* What a running system trusts is fixed at boot. Loading a cache later needs a signed
+request path of its own and a decision of its own.
+
+*Alternatives considered.* A system call for root: root is not who signs trust caches.
+
+### ADR-798 — The signer writes the runtime and library validation flags
+
+**Accepted.** `forge codesign --runtime` sets `CS_RUNTIME` and writes code directory version
+0x20500 with the executable segment fields, which xnu requires for that flag;
+`--library-validation` sets `CS_REQUIRE_LV`. An image description lists its `runtime` programs.
+`Tests/forge/codesign` checks both flags, both header sizes and that a changed flag changes the
+cdhash.
+
+*Consequences.* A program can ask for more than the policy gives it by default and never for less
+(ADR-791).
+
+*Alternatives considered.* Always writing the larger code directory: every cdhash in every trust
+cache would change for no gain.
+
+### ADR-799 — Exception messages follow the debugging rule
+
+**Accepted.** The policy labels every exception port with the process that set it: the first
+bytes of its cdhash, whether it may be debugged and whether it is a debugger (ADR-795). xnu asks
+the policy before it sends the exception message of a process to such a port
+(`mpo_exc_action_check_exception_send`); it is sent when both run the same program, when the
+process it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger. The label is one
+word in the policy's label slot and needs no memory of its own.
+
+*Consequences.* A crash handler a program sets for itself and for the copies of itself it starts
+works as before. A program that starts another hears of its end by its signal, as a shell does;
+a crash reporter for every program is a platform program signed as a debugger.
+
+*Alternatives considered.* Resetting the ports at exec (`mpo_proc_check_inherit_ipc_ports`): it
+does not cover the ports that `posix_spawn` sets on the child. The process
+identifier instead of the cdhash: a program would stop hearing the children it forks.
+
 ### ADR-420 — One engine turns every start condition into the events of the state table
 
 **Accepted.** `demand.c` holds the conditions of a job and reports moments and levels
