@@ -62,7 +62,7 @@ static void add_curve(CGMutablePathRef path, int shape, int k)
     }
 }
 
-static void outline(void)
+static void outline_all(void)
 {
     static const char *const shapes[] = {"cross", "flat", "both", "line", "narrow", "back"};
     static const double widths[] = {2, 20};
@@ -229,7 +229,7 @@ static void fine(void)
 int main(int argc, char **argv)
 {
     probe_enter(argc, argv);
-    cg_child("outline", "all", outline);
+    cg_child("outline", "all", outline_all);
     cg_child("outline", "part", cut);
     cg_child("short", "all", shorter);
     cg_child("points", "all", points);
