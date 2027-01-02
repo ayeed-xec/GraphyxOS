@@ -16,7 +16,7 @@
  *       waits for picture 1 of display.c first, and then for the texts instead of it.
  *
  * In each case it ends the machine. The screenshot is written again for every look; the last one
- * stays.
+ * stays. That of a picture that was never seen stays beside it, with ".wrong.ppm" after its name.
  */
 
 #include <errno.h>
@@ -177,10 +177,17 @@ struct look {
     unsigned other, x, y, across, down; /* a part with another picture */
 };
 
-/* How many pixels are wrong. */
-static size_t differences(const struct screen *screen, const struct look *look)
+/* The smallest rectangle around the wrong pixels: [left, right) and [top, bottom). */
+struct box {
+    uint32_t left, top, right, bottom;
+};
+
+/* How many pixels are wrong, and where. */
+static size_t differences(const struct screen *screen, const struct look *look, struct box *box)
 {
     size_t wrong = 0;
+
+    *box = (struct box){look->width, look->height, 0, 0};
 
     if (screen->width != look->width || screen->height != look->height)
         return SIZE_MAX;
@@ -189,7 +196,13 @@ static size_t differences(const struct screen *screen, const struct look *look)
             const bool part = x >= look->x && x - look->x < look->across && y >= look->y &&
                               y - look->y < look->down;
 
-            wrong += pixel(screen, x, y) != pattern_pixel(part ? look->other : look->picture, x, y);
+            if (pixel(screen, x, y) == pattern_pixel(part ? look->other : look->picture, x, y))
+                continue;
+            wrong++;
+            box->left = x < box->left ? x : box->left;
+            box->right = x >= box->right ? x + 1 : box->right;
+            box->top = y < box->top ? y : box->top;
+            box->bottom = y + 1;
         }
     }
     return wrong;
@@ -232,11 +245,24 @@ static const char *program_line(void)
     return NULL;
 }
 
+/* The last screen, for who looks for the reason. */
+static void keep_wrong(void)
+{
+    char kept[1100];
+
+    if (snprintf(kept, sizeof(kept), "%s.wrong.ppm", shot_path) >= (int)sizeof(kept) ||
+        rename(shot_path, kept) != 0)
+        fprintf(stderr, "look: the wrong screen could not be kept\n");
+    else
+        printf("look: that screen is %s\n", kept);
+}
+
 /* Until the program goes on. The screen may be a moment late, but not for long. */
 static bool look_until_next(const struct look *looks, unsigned count, struct screen *screen)
 {
     size_t wrong = SIZE_MAX, nearest = SIZE_MAX;
     unsigned seen[2] = {0, 0}, dumps = 0, bad = 0;
+    struct box box = {0}, last = {0};
     bool right;
 
     for (;;) {
@@ -260,7 +286,8 @@ static bool look_until_next(const struct look *looks, unsigned count, struct scr
         dumps++;
         right = false;
         for (unsigned i = 0; i < count && !right; i++) {
-            wrong = differences(screen, &looks[i]);
+            wrong = differences(screen, &looks[i], &box);
+            last = i == 0 ? box : last;
             nearest = wrong < nearest ? wrong : nearest;
             if (wrong == 0) {
                 seen[i]++;
@@ -275,7 +302,12 @@ static bool look_until_next(const struct look *looks, unsigned count, struct scr
         if (!seen[0] && nearest == SIZE_MAX)
             printf("look: the screen is %u x %u\n", screen->width, screen->height);
         else if (!seen[0])
-            printf("look: at best %zu pixels were wrong, in %u looks\n", nearest, dumps);
+            printf("look: at best %zu pixels were wrong, in %u looks; at last those within "
+                   "%u x %u at %u, %u\n",
+                   nearest, dumps, last.right - last.left, last.bottom - last.top, last.left,
+                   last.top);
+        if (!seen[0] && dumps > 0)
+            keep_wrong();
         return seen[0] != 0;
     }
     /* A mixture is what a screen that tears shows. */
@@ -403,7 +435,8 @@ static int texts(char **wanted, int count, bool after_picture)
             break;
         if (taken) {
             const struct look first = {.picture = 1, .width = newer.width, .height = newer.height};
-            const size_t wrong = differences(&newer, &first);
+            struct box box;
+            const size_t wrong = differences(&newer, &first, &box);
             const struct screen older = screen;
 
             screen = newer;
