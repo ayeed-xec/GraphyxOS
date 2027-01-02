@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: APSL-2.0
 # Copyright (c) 2026 The GRAPHYX Authors
-# why: a controller with two root hubs is told which one is asked by a word in front of the answer. The
-#      first request of all had what was on the stack there, and the one for the configuration had nothing.
+# why: a controller with two root hubs learns which one is asked from a word in front of the answer.
+#      Every request for a descriptor of a root hub sets that word.
 --- a/IOUSBFamily/Classes/IOUSBController.cpp
 +++ b/IOUSBFamily/Classes/IOUSBController.cpp
 @@ -3573,6 +3573,12 @@

@@ -10176,6 +10176,9 @@ controller answers out of order, twice, with addresses outside the ring, with le
 too long, not at all, and with 1,024 port changes at once; every allocation fails in turn.
 Forty-five changed copies of the code, each with one of these rules taken out, all fail the
 suite.
+In `fuzz.c` a fuzzer chooses what the same controller says and when, also while the driver waits
+for a command; every transfer still ends once, with no more bytes than it asked for, and all
+memory comes back.
 
 *Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
 controller, interrupts and the work loop) comes with the step that first boots it.
@@ -10285,15 +10288,14 @@ memory, and an endpoint that has 32 transfers waiting answers the next with "no 
 holds an interface keeps others from it.
 
 *Apple's code needed more patches* (0005 to 0013). Three functions are declared and were not
-published; each is written from what its callers and its neighbours do. Root hubs did not say of
-which controller they are, and the registry showed kernel addresses. The family put a
-controller that cannot suspend into low power all the same, under hubs that were starting, and
-then no device was ever seen: now such a controller stays on. The HID driver gave `strlcpy` the
-address of `strlen` where a size belongs; the kernel stops at that.
+published; each is written from what its callers and its neighbours do. A root hub says of which
+controller it is and answers within the length that was asked for, the registry names no object
+of the kernel, and the copy of a device's name has the size of its buffer. A controller that
+cannot suspend stays on while its hubs start.
 
 *What a device says of itself* is checked once, where it comes in (patch 0012,
-`USBDescriptorCheck.h`): the family goes through descriptors in many places and trusts the lengths
-in them. `Tests/host/usb_descriptors` walks them as the family does, with a fuzzer.
+`USBDescriptorCheck.h`): what the family then goes through, in many places, has whole descriptors
+only. `Tests/host/usb_descriptors` walks them as the family does, with a fuzzer.
 
 *Which HID devices get a driver.* `IOUSBHIDDriver` names boot keyboards only. Apple's second list,
 `IOUSBHIDDriverSafeBoot`, a bundle without code, has the mice and all others. We ship both, for the
@@ -10310,15 +10312,15 @@ last third is more than the most of the first. Uses come and go by a few, so tha
 leak; one is a zone that grows in four sets in turn and ends each higher than the one before. A
 block of 700 bytes lost with every fourth plug is found so, with one processor and with four. The
 same is asked of opening and closing the events of a device that stays. One zone is left out,
-`zcc_magazine_zone`, the allocator's own, for what each processor keeps of the others. This count
-found that the pmap of x86_64 never used its spare entries again
-(`Manifests/xnu/patches/x86-spare-mapping-entries`).
+`zcc_magazine_zone`, the allocator's own, for what each processor keeps of the others.
+The pmap of x86_64 takes its spare entries first
+(`Manifests/xnu/patches/x86-spare-mapping-entries`), so that its zone is counted too.
 
 *The driver stops and starts.* `Tests/kexts/usbstop` ends the driver while a key is typed, as
 often as plugs were pulled, and has the PCI device matched again; it is in a collection of its
 own, `usb.kc`, that nothing else starts. `Tools/ci/check-test-kexts.sh` fails when another
-collection has it. This found that the family never freed the table of power states of a
-controller (patch 0014 of IOUSBFamily). The PCI family resets a device that its driver has left
+collection has it. The table of power states of a controller goes with it (patch 0014 of
+IOUSBFamily). The PCI family resets a device that its driver has left
 before the next match; the controller of QEMU has no such reset, so its first match fails and the
 second does not.
 

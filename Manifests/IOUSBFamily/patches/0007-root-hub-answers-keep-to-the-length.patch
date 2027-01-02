@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: APSL-2.0
 # Copyright (c) 2026 The GRAPHYX Authors
-# why: a root hub answers a request in the memory of who asks, with as many bytes as the answer has. A
-#      device on the bus stops at the length that was asked for, and so does this one now.
+# why: a root hub answers a request with at most as many bytes as were asked for, as a device on the
+#      bus does.
 --- a/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
 +++ b/IOUSBFamily/Classes/IOUSBRootHubDevice.cpp
 @@ -248,7 +248,21 @@

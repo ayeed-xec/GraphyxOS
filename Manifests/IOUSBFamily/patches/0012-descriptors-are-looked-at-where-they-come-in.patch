@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: APSL-2.0
 # Copyright (c) 2026 The GRAPHYX Authors
-# why: the lengths and counts in what a device says of itself were used as they came. A configuration
-#      descriptor is now cut after its last whole part when it is read, a HID descriptor owns no more than
-#      it has room for, and a string ends where its bytes do. A configuration with fewer interfaces than
-#      it counts ends the search for them, which went on for ever.
+# why: a configuration descriptor ends after its last whole part when it is read, a HID descriptor owns
+#      no more than it has room for, and a string ends where its bytes do. The search for an interface
+#      ends with the interfaces that there are.
 --- a/IOUSBFamily/Classes/IOUSBDevice.cpp
 +++ b/IOUSBFamily/Classes/IOUSBDevice.cpp
 @@ -52,6 +52,7 @@
@@ -63,7 +62,7 @@
 +/* Copyright (c) 2026 The GRAPHYX Authors */
 +
 +/* What a device says about itself, made safe to read. The family goes through descriptors in many
-+   places and trusts the lengths in them, so each is looked at once, where it comes in. These
++   places, so each is looked at once, where it comes in, and holds whole descriptors only. These
 +   functions include nothing of the kernel: Tests/host/usb_descriptors runs them on a host. */
 +#ifndef USB_DESCRIPTOR_CHECK_H
 +#define USB_DESCRIPTOR_CHECK_H
