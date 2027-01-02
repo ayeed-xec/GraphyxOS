@@ -360,6 +360,9 @@ that UIFoundation registers for `CTFont`'s type when it loads; macOS calls it `N
 Fonts made before UIFoundation was loaded keep their class, as on macOS. CoreText must then not give one
 of them, from a cache, for a font asked for later: on macOS `systemFontOfSize:` ends the program in that
 order, and we do not copy that.
+UIFoundation registers both classes once, when it loads, through one private CoreText call that also empties
+CoreText's caches (CoreText's phase 1b, not written yet; waits for `CGFont`). The classes have no
+instance variables, because CoreFoundation allocates the objects with CoreText's bytes in them.
 
 ### The text system
 
