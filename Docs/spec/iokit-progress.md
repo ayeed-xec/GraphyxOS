@@ -15,13 +15,13 @@ ADR-1270 to ADR-1309. Probes: R560 to R579. Branches: `wp/iokit-<step>`, each on
 | 1b | `wp/iokit-1b` | the test driver, `smoke-iokit`, the circular data queue, the probe `iokit/core` |
 | 2 | `wp/iokit-2` | `ioreg`, `ioalloccount`, `ioclasscount`, `nvram`, `iostat`; `CFFileDescriptor`, which `iostat` needs |
 | 3a | `wp/iokit-3a` | the power parts of the library: power sources, assertions, settings, sleep notifications, `powerd`'s protocol; the bridge between CoreFoundation and XPC objects (ADR-1284); `gethostuuid(2)` answers on a machine without a UUID (ADR-1287) |
-| 3b | `wp/iokit-3b` | `powerd`, `pmset` and `caffeinate`, `smoke-power`; a fuzz target for messages of XPC on their way into CoreFoundation, and for `powerd`'s checks of them |
+| 3b | `wp/iokit-3b` | `powerd`, `pmset` and `caffeinate`, `smoke-power`; a fuzz target for messages of XPC on their way into CoreFoundation, and for `powerd`'s checks of them; the sources of `powerd` on the host, with a fuzz target for its request handlers (ADR-1290); what powers the machine comes from root (ADR-1289) |
 
 ## Next
 
 On hold: the finished steps are merged first.
 
-1. A fuzz target for the request handlers of `powerd`, which no host test builds yet.
+1. The hours of fuzzing below.
 2. Phase 4: input devices.
 
 ## Blocked
@@ -34,7 +34,7 @@ On hold: the finished steps are merged first.
 | Serial ports | no driver publishes one |
 | `IOKitWaitQuiet` for the whole system, and `IOKitGetBusyState` of zero | the kernel holds the first service busy until the daemon that loads extensions has started (phase 6) |
 | `IOServiceOpenAsFileDescriptor` | libxpc has no file descriptors in messages |
-| `powerd` hearing of new settings, programs hearing of a power source, assertions sent again after `powerd` starts again | `notifyd`, which nothing builds yet |
+| `powerd` hearing of new settings, programs hearing of a power source, assertions sent again after `powerd` starts again | `notifyd`, in work with `launchd` |
 | The settings in use in `pmset -g`; times to wake (`pmset schedule`, `pmset repeat`) | `configd`, in work elsewhere |
 | Requests to `powerd` that need an entitlement | Security.framework; they are refused |
 | Preferences for one machine | the loaders give the kernel no `IOPlatformUUID`, so CoreFoundation files them under "UnknownHostID" (ADR-1287) |
@@ -46,12 +46,12 @@ Each reader needs 24 process-hours under ASan and UBSan before it is merged.
 
 | Reader | Target | Process-hours so far |
 |---|---|---|
-| property lists, both forms | `Tests/host/iokit_serialize` | 2.1, running |
-| notifications | `Tests/host/iokit_messages`, `fuzz_messages` | 2.1, running |
-| data queues | `Tests/host/iokit_messages`, `fuzz_queue` | 2.2, running |
-| circular data queues | `Tests/host/iokit_circular` | 1.1, running |
-| messages of XPC, their CoreFoundation objects, `powerd`'s checks of them | `Tests/host/cf_xpc_bridge` | 0.2, running |
-| the request handlers of `powerd` | none yet; `smoke-power` sends some values of wrong types | 0 |
+| property lists, both forms | `Tests/host/iokit_serialize` | 2.2, goes on in GitHub's runners |
+| notifications | `Tests/host/iokit_messages`, `fuzz_messages` | 2.2, goes on in GitHub's runners |
+| data queues | `Tests/host/iokit_messages`, `fuzz_queue` | 2.2, goes on in GitHub's runners |
+| circular data queues | `Tests/host/iokit_circular` | 1.1, goes on in GitHub's runners |
+| messages of XPC, their CoreFoundation objects, `powerd`'s checks of them | `Tests/host/cf_xpc_bridge` | 1.4 |
+| the request handlers of `powerd` | `Tests/userland/powerd` | 1.2 |
 
 ## Not verified
 

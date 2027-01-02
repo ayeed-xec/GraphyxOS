@@ -261,6 +261,7 @@ Who may ask what:
 - Releasing or changing an assertion needs the process that made it. The process is the one of the audit
   token.
 - Assertions of a process end when it ends; `powerd` watches it. The number for each process has a limit.
+- The sources that power the machine come from root. Any program may tell of an accessory (ADR-1289).
 
 The types of the values in a request are checked where it comes in (ADR-1288).
 

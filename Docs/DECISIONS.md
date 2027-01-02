@@ -12343,3 +12343,24 @@ so what needs one is refused and never allowed. What a program sends is checked 
 
 *Alternative.* Waiting for both: nothing could hold the system awake until then. Linking them later
 changes two source files and no behaviour.
+
+### ADR-1289 — What powers the machine comes from root
+
+**Accepted (2027-01-02).** A program that runs as root tells `powerd` of the sources that power the machine: a
+battery inside it and a UPS. Any program may tell of an accessory, such as the battery of a headset,
+as long as it does not say that the accessory is inside the machine. Everything else is refused with
+`kIOReturnNotPrivileged`. The programs of Apple's source that publish a UPS run as root.
+
+*Alternative.* An entitlement: no published file names one. R566 would be the place to ask a Mac what
+it does, if a program is found that depends on it.
+
+### ADR-1290 — The sources of powerd are tested on the host
+
+**Accepted (2027-01-02).** `Tests/userland/powerd` compiles the sources of `powerd`, with the commands of its
+own build, to LLVM's language for macOS and from there to objects for Linux, and links them with a model
+of the system around them. Known messages and a fuzzer then run through the real request handlers with
+the address and undefined behaviour sanitizers, thousands of times a second. The model answers as the
+documentation of each function has it. What depends on the real kernel, on launchd or on time stays
+with `smoke-power`.
+
+*Alternative.* Fuzzing in the booted system: some hundred messages a second, and no sanitizers there.
