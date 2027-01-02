@@ -941,10 +941,10 @@ Boolean CFStringGetCString(CFStringRef string, char *buffer, CFIndex size, CFStr
     const struct cf *o = check(string, STRING);
 
     (void)e;
-    // CoreFoundation writes nothing one can rely on when it does not fit.
+    // CoreFoundation leaves an empty string when it does not fit.
     if (o->length >= size || (size_t)o->length != strlen(o->bytes)) {
         if (size > 0)
-            memset(buffer, 'x', (size_t)size);
+            buffer[0] = 0;
         return false;
     }
     memcpy(buffer, o->bytes, (size_t)o->length + 1);
@@ -1956,7 +1956,10 @@ struct listener {
     void *context;
     uint32_t name;
 };
-static struct listener listeners[16];
+// powerd listens for up to 45 seconds after each dark wake, and the 64 steps of the fuzz target can
+// be 128 messages about wakes with no time between them.
+enum { LISTENERS = 160 };
+static struct listener listeners[LISTENERS];
 static size_t listeners_count;
 enum { ROOT_DOMAIN = 0x2003, ROOT_CONNECT = 0x2007 };
 
@@ -1968,7 +1971,7 @@ int IOServiceAddInterestNotification(void *port, uint32_t service, const char *k
                                      void *context, uint32_t *notification)
 {
     (void)port, (void)service, (void)kind;
-    if (listeners_count == 16)
+    if (listeners_count == LISTENERS)
         stop("more listeners than places");
     *notification = next_port += 4;
     listeners[listeners_count++] = (struct listener){callback, context, *notification};
