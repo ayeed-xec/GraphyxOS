@@ -65,11 +65,13 @@ if clang "${warn[@]}" -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-r
         exit 1
     fi
 else
-    echo "coregraphics_path: libFuzzer unavailable; running the standalone loop"
-    clang "${warn[@]}" "${san[@]}" -DFUZZ_STANDALONE -o "$out/fuzz" "$here/fuzz.c" \
-        "${sources[@]}" -lm
-    "$out/fuzz"
+    echo "coregraphics_path: libFuzzer unavailable"
 fi
+# Always, so that every machine has tried the same inputs.
+echo "coregraphics_path: running the standalone loop"
+clang "${warn[@]}" "${san[@]}" -DFUZZ_STANDALONE -o "$out/fuzz" "$here/fuzz.c" \
+    "${sources[@]}" -lm
+"$out/fuzz"
 
 echo "coregraphics_path: building and running the benchmark"
 clang "${warn[@]}" -O2 -o "$out/bench" "$here/bench.c" "${sources[@]}" -lm
