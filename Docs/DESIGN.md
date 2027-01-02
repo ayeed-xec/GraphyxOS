@@ -179,6 +179,12 @@ graphyx/
 │   ├── bzip2/                    Apple's bzip2-49, libbz2.1.0.dylib
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
+│   ├── libaudiocore/             samples, formats, mixing and rates, libaudiocore.a, ours (ADR-1232)
+│   ├── libalac/                  Apple Lossless, libalac.a, after Apple's code (ADR-1254)
+│   ├── libaac/                   AAC, libaac.a, ours (ADR-1256)
+│   ├── libmp3/                   MP3 and its older layers, libmp3.a, ours around minimp3 (ADR-1255)
+│   ├── minimp3/                  minimp3, the decoder in libmp3, CC0-1.0, vendored
+│   ├── libaudiofile/             sound files, libaudiofile.a, ours (ADR-1242)
 │   ├── libDER/                   Apple's DER reader of 2018 and our patches, libDER.a (ADR-521)
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)

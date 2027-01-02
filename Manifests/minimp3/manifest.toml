@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# minimp3.h: the MP3 decoder that libmp3 compiles into itself (ADR-1255). It is staged as a private
+# header, which no SDK has.
+name    = "minimp3"
+layer   = "foundation"
+license = "CC0-1.0"
+state   = "experimental"
+kind    = "data"
+sources = []
+
+source_root  = "Libraries/minimp3"
+install_list = "Manifests/minimp3/install.txt"
+targets      = ["x86_64-graphyx", "arm64-graphyx"]

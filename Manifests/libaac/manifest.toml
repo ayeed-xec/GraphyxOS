@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# libaac.a: AAC of the "low complexity" kind, decoded in plain C (ADR-1256).
+name    = "libaac"
+layer   = "foundation"
+license = "Apache-2.0"
+state   = "experimental"
+kind    = "static-lib"
+
+source_root  = "Libraries/libaac"
+sources      = ["src/*.c"]
+include_dirs = ["include"]
+targets      = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-O2", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-O2", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+
+[exports]
+headers = ["include/*.h"]
+libs    = ["libaac.a"]
+
+[deps]
+internal = ["libaudiocore", "AvailabilityVersions", "TargetConditionals", "Libc-headers", "libmalloc-headers", "libsystem_m-headers", "xnu-headers", "libpthread-headers", "libsyscall-headers", "libSystem-headers", "libplatform-headers"]

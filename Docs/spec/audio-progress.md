@@ -1,0 +1,104 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# Sound: progress
+
+The state of the work that [audio.md](audio.md) describes, kept so that it can be continued after a
+break. It is updated in the same commit as the work.
+
+## Finished
+
+- **Phase 0, design**: `audio.md`, ADR-1230 to ADR-1253.
+- **Phase 1, step 1**: formats and the conversion of samples, with SSE2, AVX2 and NEON forms;
+  `Tests/host/audiocore_convert`, `audiocore_bench`. 24-bit samples stay scalar with SSE2 alone, for
+  want of a byte shuffle. Putting channels beside each other and apart is left to the compiler's own
+  vectors: loops written by hand were not faster.
+- **Phase 1, step 2**: mixing, volume, tails and dither; `Tests/host/audiocore_mix`. No loops by hand:
+  the compiler's vectors add 7,000 million samples a second.
+- **Phase 1, step 3**: channel layouts and matrices; `Tests/host/audiocore_layout`. Tags 100 to 146 have
+  the numbers of Apple's published Core Audio Format Specification. Later ones have published names and
+  orders but no published numbers, so they are refused until R540 has printed them.
+- **Phase 1, step 4**: rates; `Tests/host/audiocore_rate`, and more rows in `audiocore_bench`. Worst
+  values of seven pairs of rates, and the speed of 44.1 to 48 kHz stereo with AVX2 on a shared x86_64
+  machine, in times as fast as the sound:
+
+  | Quality | Ripple | Distortion and noise | Leak from above | Speed |
+  |---|---|---|---|---|
+  | low | 0.0007 dB | -93 dB | -85 dB | 2,170 |
+  | medium | 0.0001 dB | -115 dB | -104 dB | 1,100 |
+  | high | 0.00001 dB | -137 dB | -125 dB | 960 |
+  | max | 0.000001 dB | -144 dB | -144 dB | 330 |
+
+  Rates without a small ratio run at about a third of that: 360 at medium.
+- **Phase 2, step 1**: `Libraries/libaudiofile` with WAV, RF64 and BW64;
+  `Tests/host/audiofile_wav`, and `audiofile_fuzz` for every type of file.
+- **Phase 2, step 2**: AIFF and AIFF-C; `Tests/host/audiofile_aiff`. Only mono and stereo layouts are
+  written: how macOS stores another one in these files is not published (R550).
+- **Phase 2, step 3**: CAF with linear, mu-law and A-law samples; `Tests/host/audiofile_caf`. Packets of
+  compressed formats are refused until there is a decoder for one.
+- **Phase 2, step 4**: FLAC, read only; `Tests/host/audiofile_flac` with an encoder of its own, which
+  draws every choice of the format by lot. Lost or damaged blocks are silence of the right length. Run
+  by hand with `check <files>` over F2 (439 MB, so not in this repository): all 64 files of its subset
+  folder, and the five of `uncommon` that keep one format, give the samples that their MD5 asks for.
+  Files that change their format in the middle stop giving sound there. 44.1 kHz stereo with 16 bits
+  decodes at about 900 times the speed of the sound, 192 kHz stereo with 24 bits at 150, on a shared
+  x86_64 machine.
+- **Phase 2, step 5**: names and markers, `audio_text.h`; `Tests/host/audiofile_text`. Texts of all types
+  have the words of CAF files as keys. Those of WAV files have no stated encoding, which the reader says.
+  FLAC files give their comments and the mask of channels in them, but not their cue sheets.
+- **Phase 2, step 6**: `Libraries/libalac`, the decoder of Apple Lossless; `Tests/host/alac`, `alac_fuzz`.
+  Besides, outside the repository, packets that Apple's published encoder made of eight files of F2 (1 to
+  8 channels, 16 to 32 bits) came back bit for bit. 44.1 kHz stereo with 16 bits decodes at about 530
+  times the speed of the sound on a shared x86_64 machine; Apple's decoder runs at 320 there. Nothing joins it
+  to the files of step 7 yet; AudioToolbox does (phase 5).
+- **Phase 2, step 7**: files with packets, `audio_packets.h`: CAF, and MPEG-4 (M4A, M4B, MP4), read only;
+  `Tests/host/audiofile_packets`. The files are made by the tests from the published descriptions; none
+  from a Mac was read. Files in fragments (`moof`) and the track numbers of MPEG-4 files are left out.
+- **Phase 2, step 8**: MP3, its two older layers, and AAC as ADTS: where the packets are, and what LAME and
+  Fraunhofer's encoder say about the whole file; `Tests/host/audiofile_streams`. Nothing in these files
+  says for certain how many packets there are. A file whose first packet begins later than 64 KiB behind
+  its tags is not recognised.
+- **Phase 2, step 9**: `Libraries/libmp3` around minimp3 (ADR-1255); `Tests/host/mp3`, `mp3_fuzz`. Besides,
+  outside the repository, the recordings that minimp3's project tests with were decoded through our
+  reader: every regular one is within half a step of 16 bits of its reference (about 101 dB). They are not
+  in the repository, as their licence is not clear. 44.1 kHz stereo at 128 kbit/s decodes at about 1,600
+  times the speed of the sound on a shared x86_64 machine.
+- **Phase 2, step 10**: the texts of ID3 tags, versions 1 and 2.2 to 2.4, in MP3 and ADTS files; part of
+  `Tests/host/audiofile_streams`. They are given as the file has them, with how their letters are stored.
+  Not read: tags in chunks of WAV and AIFF files, tags of APE, and genres that are numbers.
+- **Phase 2, step 11**: `Libraries/libaac`, AAC of the "low complexity" kind (ADR-1256); `Tests/host/aac`,
+  `aac_fuzz`. Besides, outside the repository, 16 files of VisualOn's encoder (8 to 48 kHz, one and two
+  channels) and 1,800 packets drawn by lot were decoded by PacketVideo's decoder too: the two differ by
+  less than one step of 16 bits on average. 44.1 kHz stereo at 128 kbit/s decodes at about 1,000 times
+  the speed of the sound on a shared x86_64 machine. Files of more than two channels were only compared
+  with the suite's own formulas. Channels that are added to others (coupling) are read and not used.
+
+## Next
+
+- **Phase 2**: the second octave of HE-AAC (SBR) and its two channels out of one (PS): such files play now,
+  with half the rate and in one channel. It comes after phase 5, as nothing else waits for it.
+- **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
+  requests is merged.
+- **Phase 3**: CoreAudio.framework.
+
+## Rules to remember
+
+- Branches `wp/audio-<step>`, pushed once. A step that needs one that is not merged yet starts from its
+  branch, and its pull request names it as base.
+- Before a push: `Tools/ci/check-format.sh`, `check-spdx.sh`, `check-layout.sh`,
+  `check-commit-subjects.sh origin/main..HEAD` and `Tests/gates/planted.sh`.
+- Readers of files, messages and card data: 24 process-hours of fuzzing before the merge.
+- MP3, AAC and Apple Lossless: the owner has read the report and allowed all three (ADR-1243). AAC stays
+  separate, so that it can be held back while its patents are looked at.
+
+## Not verified
+
+- Every claim of `audio.md` about run time, delay and cost of the service and the driver: neither is built.
+- How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
+- The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
+  document that was found (R540).
+- Every claim about macOS marked `pending-probe`. No probe of R540 to R555 is written or has run.
+- Intel's specification was read only in parts so far; the driver's section is checked against it in
+  phase 6.
+- Real sound hardware: none is available to this work.
+- libaudiocore on arm64 ran under qemu only, not on a processor.
