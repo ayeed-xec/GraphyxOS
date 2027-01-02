@@ -322,4 +322,10 @@ which packages must look again.
 | 2027-01-01 | `server/ws_server.h` | the callback `replaced`; limits on windows and surfaces for a user and for all, surfaces counted for the program, and on what lists wait (ADR-659) | WS-10, WS-11, WS-20 |
 | 2027-01-01 | `transport/ws_port_server.h`, `transport/ws_port_message.h` | `ws_port_server_config.admits`, who may connect; ACCEPT may say WS_ERR_NOT_OWNER (ADR-661) | WS-20, WS-24 |
 | 2027-01-01 | `transport/ws_port_client.h`, `transport/ws_port_memory.h` | new: `ws_port_client_take`, for a run loop; the wake time is now for a new client, and near while something waits for room; the server's half of the memory is in the new `transport/ws_port_mapping.h`. SkyLight.framework has the client half: `<SkyLight/SkyLight.h>` (ADR-662) | WS-25, WS-26 |
+| 2027-01-01 | `server/ws_hid.h` | several devices: `ws_keyboard_device`, `ws_mouse_device`, which the reports take too; new, one key, button or move at a time: `ws_keyboard_key`, `ws_keyboard_release`, `ws_mouse_move`, `ws_mouse_buttons`; no limit of six keys (ADR-663) | WS-8, WS-23 |
+| 2027-01-01 | `server/ws_hid_events.h` | new: the queue and the events of the kernel's event services, read with every check | WS-23 |
+| 2027-01-01 | `server/ws_hid_merge.h` | new: one order of inputs from all devices, by time; an input is given again when the server had no memory; after a loss the kernel is asked what the keys do | WS-23 |
+| 2027-01-01 | `transport/ws_port_input.h`, `ws_port_io.h` | new: the devices of IOHIDFamily for `ws_hid_merge`; the calls to IOKit that it shares with `ws_port_device.c` | WS-23 |
+| 2027-01-01 | `server/ws_hid.h` | new: `ws_mouse_place`, for tablets | WS-23 |
+| 2027-01-01 | `transport/ws_port_displays.h` | new: `ws_port_displays_bounds`, for the pointer | WS-23 |
 | 2027-01-01 | `server/ws_scene.h` | nothing in the interface: `ws_scene_apply` changes the scene in place and takes back what it did, so a commit costs what it changes | WS-3, WS-10 |

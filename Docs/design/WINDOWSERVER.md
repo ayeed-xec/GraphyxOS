@@ -183,6 +183,17 @@ window's square bounds.
 events wait in that client's queue until it takes them.
 
 - Input is delivered when it comes, not at the refresh (claim 42), with the device's time.
+- Several keyboards act as one, and so do several mice (ADR-663).
+- `ws_port_input.h` opens each event service of IOHIDFamily and shares a queue with it. `ws_hid_merge.h`
+  gives the oldest event of all queues first, keeps an input that the server had no memory for, and
+  asks the kernel for the state of the keys after a queue may have been full (ADR-664). A device that
+  is pulled out lets go of what it holds.
+- A tablet, and the pointer of a virtual machine, says a place, which is one of the main display
+  (ADR-665).
+- The user's settings are not read yet: they are in preferences, which this process cannot read before
+  it has CFPreferences. The keys are `InitialKeyRepeat` and `KeyRepeat` for the two times of the
+  repeat, and `com.apple.mouse.scaling` for the speed, all of the global domain. R500 asks for their
+  defaults and units, R501 for the curve of the acceleration.
 - The first press captures the pointer for its window until all buttons are up. That window
   comes from the hit test, not from hover, so a hung client whose ENTERED could not be queued
   is still activated and gets the press, its drag and its release.
@@ -353,6 +364,9 @@ for the scene it does in 3.9 ms on the M4. The time between processes is not in 
 the dropped frames of a steady load wait for GRAPHYX itself. At the limits (4096 windows, 12288
 surfaces), `skylight_server`'s benchmark gives: an empty commit 0.005 ms, CREATE_WINDOW 0.003 ms, a
 commit of 1024 changes up to 14 ms, a client with 3072 windows and all its surfaces gone 2.2 ms.
+A change of the order walks all places (ADR-666): with 1024 windows a commit of one ORDER takes
+0.05 ms, and 0.53 ms when 15360 places of windows that never came back fill the book, on the machine
+that runs the host tests.
 
 One program that lies its windows as badly as it can, on 1710x1112 at scale 2, on the same machine
 with the same benchmark, before the fix and after:
@@ -415,6 +429,6 @@ times.
 | Screen capture | a request with a permission check; `WS_WINDOW_PRIVATE` holds | the permission service |
 | Input methods, key layouts | the client half | a probe; the layout files |
 | Accessibility, event taps | the router's input side | the permission service |
-| Pointer acceleration, gestures | `ws_hid` | a probe; a HID driver |
+| Pointer acceleration, gestures | `ws_hid` | a probe (R501); a HID driver |
 | Key release after an app switch | the router's key path | a probe: hold a key, switch apps, release |
 | Secure input | the router's key path | a probe of macOS, then a design |

@@ -9,14 +9,13 @@
 #include <IOKit/OSMessageNotification.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
 #include <IOKit/graphics/IOGraphicsTypesPrivate.h>
-#include <mach/mach_host.h>
 #include <mach/mach_vm.h>
-#include <mach/ndr.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "IOFramebufferSwap.h"
 #include "device.h"
+#include "ws_port_io.h"
 
 // The methods of the family's server connection (IOFramebufferUserClient.cpp).
 enum {
@@ -99,45 +98,6 @@ static kern_return_t attribute(const struct ws_device *device, uint64_t which)
     return call(device->server, GET_ATTRIBUTE, &which, 1, NULL, 0, &value);
 }
 
-static kern_return_t connection_open(io_object_t service, uint32_t type, mach_port_t *out)
-{
-    kern_return_t result = KERN_FAILURE;
-    mach_port_t connection = MACH_PORT_NULL;
-    const kern_return_t kr = io_service_open_extended(service, mach_task_self(), type, NDR_record,
-                                                      NULL, 0, &result, &connection);
-    if (kr == KERN_SUCCESS && result == KERN_SUCCESS)
-        *out = connection;
-    return kr != KERN_SUCCESS ? kr : result;
-}
-
-static void connection_close(mach_port_t connection)
-{
-    if (connection == MACH_PORT_NULL)
-        return;
-    io_service_close(connection);
-    mach_port_deallocate(mach_task_self(), connection);
-}
-
-static void object_release(io_object_t object)
-{
-    if (object != MACH_PORT_NULL)
-        mach_port_deallocate(mach_task_self(), object);
-}
-
-static mach_port_t port_create(void)
-{
-    mach_port_t port = MACH_PORT_NULL;
-    return mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port) == KERN_SUCCESS
-               ? port
-               : MACH_PORT_NULL;
-}
-
-static void port_destroy(mach_port_t port)
-{
-    if (port != MACH_PORT_NULL)
-        mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
-}
-
 static bool map(mach_port_t connection, uint32_t type, uint32_t options, uint64_t least,
                 struct mapping *out)
 {
@@ -165,23 +125,14 @@ static bool unmap(mach_port_t connection, uint32_t type, struct mapping *mapping
 
 struct ws_devices *ws_devices_create(void)
 {
-    static char matching[] =
-        "<dict><key>IOProviderClass</key><string>IOFramebuffer</string></dict>";
-    static char kind[] = "IOServiceFirstMatch"; // kIOFirstMatchNotification
-    io_async_ref64_t reference = {0};
-    kern_return_t result = KERN_FAILURE;
     struct ws_devices *devices = calloc(1, sizeof *devices);
     if (devices == NULL)
         return NULL;
-    const mach_port_t host = mach_host_self();
-    host_get_io_main(host, &devices->io);
-    mach_port_deallocate(mach_task_self(), host);
-    devices->port = port_create();
-    if (devices->port == MACH_PORT_NULL ||
-        io_service_add_notification_ool(devices->io, kind, matching, sizeof matching, devices->port,
-                                        reference, 1, &result,
-                                        &devices->arrivals) != KERN_SUCCESS ||
-        result != KERN_SUCCESS) {
+    devices->io = ws_io_main();
+    devices->port = ws_io_port_create();
+    devices->arrivals =
+        ws_io_notify(devices->io, "IOServiceFirstMatch", "IOFramebuffer", devices->port);
+    if (devices->port == MACH_PORT_NULL || devices->arrivals == MACH_PORT_NULL) {
         ws_devices_destroy(devices);
         return NULL;
     }
@@ -192,9 +143,9 @@ void ws_devices_destroy(struct ws_devices *devices)
 {
     if (devices == NULL)
         return;
-    object_release(devices->arrivals);
-    object_release(devices->io);
-    port_destroy(devices->port);
+    ws_io_release(devices->arrivals);
+    ws_io_release(devices->io);
+    ws_io_port_destroy(devices->port);
     free(devices);
 }
 
@@ -210,7 +161,7 @@ bool ws_devices_next(struct ws_devices *devices, struct ws_device **out)
     struct ws_device *device = calloc(1, sizeof *device);
     if (device == NULL)
         return false;
-    device->port = port_create();
+    device->port = ws_io_port_create();
     if (device->port == MACH_PORT_NULL) {
         free(device);
         return false;
@@ -239,10 +190,10 @@ enum ws_device_opening ws_device_open(struct ws_device *device)
     if ((device->interest != MACH_PORT_NULL ||
          io_service_add_interest_notification(service, interest, device->port, reference, 1,
                                               &device->interest) == KERN_SUCCESS) &&
-        connection_open(service, kIOFBServerConnectType, &device->server) == KERN_SUCCESS &&
+        ws_io_open(service, kIOFBServerConnectType, &device->server) == KERN_SUCCESS &&
         io_connect_set_notification_port(device->server, IOGRAPHICSTYPES_REV, device->port, 0) ==
             KERN_SUCCESS) {
-        const kern_return_t result = connection_open(service, kIOFBSwapConnectType, &device->swap);
+        const kern_return_t result = ws_io_open(service, kIOFBSwapConnectType, &device->swap);
         // A driver that has none says so for good. Without this difference a screen would be
         // copied to for as long as the server runs.
         if (!passes(result)) {
@@ -257,7 +208,7 @@ enum ws_device_opening ws_device_open(struct ws_device *device)
             return WS_DEVICE_OPENED;
         }
     }
-    connection_close(device->server);
+    ws_io_close(device->server);
     device->server = MACH_PORT_NULL;
     uint64_t state = 0, busy_time = 0;
     uint32_t busy = 0;
@@ -275,7 +226,7 @@ static void picture_drop(struct ws_device *device)
     for (uint32_t i = 0; i < WS_SWAP_BUFFERS_MAX; i++)
         all = unmap(device->swap, i, &device->buffers[i]) && all;
     if (!all) { // the driver let go of them first: the next picture has a new connection
-        connection_close(device->swap);
+        ws_io_close(device->swap);
         device->swap = MACH_PORT_NULL;
     }
     unmap(device->server, kIOFBSystemAperture, &device->screen); // else it is no memory of ours
@@ -288,7 +239,7 @@ static bool picture_swapped(struct ws_device *device, struct ws_device_picture *
 {
     struct IOFBSwapInfo info;
     if (device->swap == MACH_PORT_NULL)
-        connection_open(device->service, kIOFBSwapConnectType, &device->swap);
+        ws_io_open(device->service, kIOFBSwapConnectType, &device->swap);
     if (call(device->swap, kIOFBSwapGetInfo, NULL, 0, &info, sizeof info, NULL) != KERN_SUCCESS ||
         info.version != 1 || info.bufferCount == 0 || info.bufferCount > kIOFBSwapMaxBuffers ||
         info.width == 0 || info.height == 0 || info.bitsPerPixel != 32 ||
@@ -512,10 +463,10 @@ void ws_device_plugged(struct ws_device *device)
 void ws_device_close(struct ws_device *device)
 {
     picture_drop(device);
-    connection_close(device->swap);
-    connection_close(device->server);
-    object_release(device->interest);
-    object_release(device->service);
-    port_destroy(device->port);
+    ws_io_close(device->swap);
+    ws_io_close(device->server);
+    ws_io_release(device->interest);
+    ws_io_release(device->service);
+    ws_io_port_destroy(device->port);
     free(device);
 }

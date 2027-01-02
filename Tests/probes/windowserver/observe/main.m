@@ -192,6 +192,36 @@ static unsigned long long cursor_checksum(CGImageRef image)
     return sum;
 }
 
+// The frames of a cursor's picture: what its bitmap says of itself (an animated
+// picture says more than one), and 1 for a picture that says nothing.
+static unsigned long cursor_frames(NSImage *image)
+{
+    for (NSImageRep *rep in image.representations) {
+        if (![rep isKindOfClass:[NSBitmapImageRep class]])
+            continue;
+        NSNumber *count = [(NSBitmapImageRep *)rep valueForProperty:NSImageFrameCount];
+        if (count != nil)
+            return count.unsignedLongValue;
+    }
+    return 1;
+}
+
+// This program's window at the level of a pop-up menu that is on screen, as the
+// window server lists it, or nil: AppKit has no public name for a menu's window.
+static NSDictionary *menu_window_info(void)
+{
+    NSArray *list = CFBridgingRelease(
+        CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+    for (NSDictionary *info in list) {
+        if ([info[(__bridge NSString *)kCGWindowOwnerPID] intValue] != getpid())
+            continue;
+        if ([info[(__bridge NSString *)kCGWindowLayer] intValue] ==
+            CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey))
+            return info;
+    }
+    return nil;
+}
+
 static void describe_cursor(const char *name, NSCursor *cursor)
 {
     if (cursor == nil || cursor.image == nil) {
@@ -199,10 +229,10 @@ static void describe_cursor(const char *name, NSCursor *cursor)
         return;
     }
     CGPoint hot = cursor.hotSpot;
+    CGImageRef picture = [cursor.image CGImageForProposedRect:NULL context:nil hints:nil];
     probe_note("cursor", "name=%s size=%lux%lu hotspot=%.0f,%.0f checksum=%llu frames=%lu", name,
                (unsigned long)cursor.image.size.width, (unsigned long)cursor.image.size.height,
-               hot.x, hot.y, cursor_checksum(cursor.image.CGImage),
-               (unsigned long)CGImageGetImagesCount(cursor.image.CGImage));
+               hot.x, hot.y, cursor_checksum(picture), cursor_frames(cursor.image));
 }
 
 static void cursor_step(void)
@@ -264,8 +294,9 @@ static void menu_step(void)
     __block int tracking_ticks = 0;
     NSTimer *timer = [NSTimer timerWithTimeInterval:0.25
                                             repeats:YES
-                                              block:^(void) {
-                                                if ([NSMenu menuWindow] != nil)
+                                              block:^(NSTimer *fired) {
+                                                (void)fired;
+                                                if (menu_window_info() != nil)
                                                     tracking_ticks++;
                                               }];
     [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
@@ -275,11 +306,13 @@ static void menu_step(void)
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(80, 80) inView:view];
     [timer invalidate];
     ws_spin(0.5);
-    NSWindow *menu_window = [NSMenu menuWindow];
+    NSDictionary *menu_window = menu_window_info();
     if (menu_window != nil)
-        probe_note("menu", "menu-window level=%g ours=%d onscreen=%d", (double)menu_window.level,
-                   [NSApp windowWithWindowNumber:menu_window.windowNumber] != nil,
-                   ws_onscreen(ws_info(menu_window.windowNumber)));
+        probe_note("menu", "menu-window level=%g ours=%d onscreen=%d",
+                   [menu_window[(__bridge NSString *)kCGWindowLayer] doubleValue],
+                   [NSApp windowWithWindowNumber:[menu_window[(__bridge NSString *)kCGWindowNumber]
+                                                     integerValue]] != nil,
+                   ws_onscreen(menu_window));
     probe_note("menu", "tracking-ticks=%d", tracking_ticks);
 }
 

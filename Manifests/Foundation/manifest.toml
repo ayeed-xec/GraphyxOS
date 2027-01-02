@@ -48,6 +48,7 @@ internal = [
     "CoreFoundation",
     "CoreFoundation-headers",
     "Foundation-headers",
+    "ICU",
     "objc4",
     "objc4-headers",
     "libSystem",

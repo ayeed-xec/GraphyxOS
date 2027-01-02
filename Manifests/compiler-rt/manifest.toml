@@ -172,6 +172,7 @@ install_name          = "/usr/lib/system/libcompiler_rt.dylib"
 current_version       = "103.3.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
+alias_lists           = ["Manifests/compiler-rt/libcompiler_rt.aliases"]
 
 private_headers = true
 

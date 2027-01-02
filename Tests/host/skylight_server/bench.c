@@ -240,6 +240,42 @@ static void bench_large_picture(void)
     M.map_limit = limit;
 }
 
+// A change of the order walks every place, also those of windows that have not come back (ADR-666).
+// The book is full of them, which is the most there can be.
+static void bench_waiting_places(void)
+{
+    static ws_window_id places[WS_BOOK_PLACES];
+    static struct ws_op ops[WS_WIRE_MAX_OPS];
+    struct ws_server_config config;
+    struct ws_server_host host;
+    machine_config(&config, &host);
+    for (uint32_t i = 0; i < WS_BOOK_PLACES; i++)
+        places[i] = EPOCH << WS_EPOCH_SHIFT | (i + 1);
+    for (int waiting = 0; waiting < 2; waiting++) {
+        ws_book_write(config.book, places, waiting ? WS_BOOK_PLACES : 0);
+        machine_restart();
+        struct peer *peer = peer_ready(70);
+        for (uint32_t i = 0; i < WS_WIRE_MAX_OPS; i++)
+            ops[i] = op_order(window_new(peer, NULL), WS_PLACE_ABOVE, 0);
+        CHECK(commit_ok(peer, ops, WS_WIRE_MAX_OPS) == WS_OK);
+        const ws_window_id *kept;
+        CHECK(ws_book_read(config.book, &kept) == (waiting ? WS_BOOK_PLACES : WS_WIRE_MAX_OPS));
+        mail_drop();
+        begin();
+        for (int i = 0; i < 200; i++)
+            CHECK(commit_ok(peer, &ops[i], 1) == WS_OK);
+        end(waiting ? "commit of one ORDER, 1024 windows, 15360 places wait"
+                    : "commit of one ORDER, 1024 windows, none wait",
+            200, 2);
+        begin();
+        CHECK(commit_ok(peer, ops, WS_WIRE_MAX_OPS) == WS_OK);
+        end(waiting ? "commit that orders 1024, 15360 places wait"
+                    : "commit that orders 1024, none wait",
+            1, 20);
+        mail_drop();
+    }
+}
+
 // Nearly all the windows there may be, of four programs, three of them one user's.
 static void bench_all_windows(void)
 {
@@ -491,6 +527,7 @@ int main(void)
     for (int i = 0; i < 1000; i++)
         CHECK(ask(peers[0], query).u.info.client == peers[2]->id);
     end("QUERY_WINDOW beside 4000 idle clients", 1000, 0.02);
+    bench_waiting_places();
     machine_stop();
     printf("skylight_server bench: %lu failed\n", failures);
     return failures == 0 ? 0 : 1;

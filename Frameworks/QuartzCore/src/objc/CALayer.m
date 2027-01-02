@@ -210,8 +210,13 @@ struct layer_state *state_of(CALayer *layer)
         struct ca_value v;
         if (info.name == NULL)
             continue;
+        enum ca_status status = CA_OK;
         v = value_of([[self class] defaultValueForKey:name_of(i)], info.type);
-        if (v.type != CA_NONE && ca_layer_set(&_state->core, i, &v) == CA_NO_MEMORY)
+        lock_layers();
+        if (v.type != CA_NONE)
+            status = ca_layer_set(&_state->core, i, &v);
+        unlock_layers();
+        if (status == CA_NO_MEMORY)
             raise_no_memory();
     }
 }
@@ -807,47 +812,55 @@ TIMING(autoreverses, setAutoreverses, BOOL, autoreverses)
 
 /* The tree. */
 
-/* The superlayer of a copy is a copy, made when it is first asked for and kept as long. */
-static struct ca_layer *parent_of(CALayer *self)
+/* The superlayer of a copy is a copy, which it keeps from when it is first asked for. */
+static void set_above(CALayer *self, CALayer *above)
 {
     struct layer_state *s = state_of(self);
 
-    if (s->model != nil && s->above == nil) {
-        CALayer *parent = layer_of(state_of(s->model)->core.parent);
-        if (parent != nil) {
-            s->above = [[parent presentationLayer] retain];
-            s->core.parent = s->above != nil ? &state_of(s->above)->core : NULL;
-        }
+    lock_layers();
+    if (s->above == nil && above != nil) {
+        s->above = [above retain];
+        s->core.parent = &state_of(above)->core;
     }
-    return s->core.parent;
+    unlock_layers();
+}
+
+static CALayer *parent_of(CALayer *self)
+{
+    struct layer_state *s = state_of(self);
+    bool missing = s->model != nil && s->above == nil;
+    struct ca_layer *from = missing ? &state_of(s->model)->core : &s->core;
+    CALayer *parent;
+
+    lock_layers();
+    parent = [(from->parent != NULL ? retain_layer(from->parent) : nil) autorelease];
+    unlock_layers();
+    if (!missing)
+        return parent;
+    /* Without the lock: a copy may be of the program's class. */
+    parent = [parent presentationLayer];
+    set_above(self, parent);
+    return parent;
 }
 
 static void find_parents(CALayer *self)
 {
     while (self != nil && state_of(self)->model != nil)
-        self = layer_of(parent_of(self));
+        self = parent_of(self);
 }
 
 - (CALayer *)superlayer
 {
-    CALayer *layer;
-
-    lock_layers();
-    layer = [layer_of(parent_of(self)) retain];
-    unlock_layers();
-    return [layer autorelease];
+    return parent_of(self);
 }
 
 /* The copy of a layer of the model, below this copy. */
 - (CALayer *)copyBelow:(CALayer *)layer
 {
     CALayer *copy = [layer presentationLayer];
-    struct layer_state *s = copy != nil ? state_of(copy) : NULL;
 
-    if (copy != nil && s->above == nil) {
-        s->above = [self retain];
-        s->core.parent = &_state->core;
-    }
+    if (copy != nil)
+        set_above(copy, self);
     return copy;
 }
 
@@ -859,15 +872,19 @@ static void find_parents(CALayer *self)
     lock_layers();
     if (from->child_count > 0) {
         list = [NSMutableArray arrayWithCapacity:from->child_count];
-        for (uint32_t i = 0; i < from->child_count; i++) {
-            CALayer *each = layer_of(from->children[i]);
-            if (_state->model != nil)
-                each = [self copyBelow:each];
-            if (each != nil)
-                [list addObject:each];
-        }
+        for (uint32_t i = 0; i < from->child_count; i++)
+            [list addObject:layer_of(from->children[i])];
     }
     unlock_layers();
+    if (_state->model != nil && list != nil) {
+        NSMutableArray *copies = [NSMutableArray arrayWithCapacity:[list count]];
+        for (CALayer *each in list) {
+            CALayer *copy = [self copyBelow:each];
+            if (copy != nil)
+                [copies addObject:copy];
+        }
+        list = copies;
+    }
     return list;
 }
 
@@ -878,10 +895,8 @@ static void find_parents(CALayer *self)
 
     lock_layers();
     mask = [[layer_of(from->mask) retain] autorelease];
-    if (mask != nil && _state->model != nil)
-        mask = [self copyBelow:mask];
     unlock_layers();
-    return mask;
+    return mask != nil && _state->model != nil ? [self copyBelow:mask] : mask;
 }
 
 - (void)refuseChange
@@ -1012,7 +1027,7 @@ static void find_parents(CALayer *self)
     if (parent != NULL) {
         status = ca_reserve(thread);
         if (status == CA_OK) {
-            above = [layer_of(parent) retain];
+            above = retain_layer(parent);
             ca_mark(thread, parent, _state->core.is_mask ? CA_P_MASK : CA_P_SUBLAYERS);
             ca_layer_remove(&_state->core);
         }
@@ -1051,9 +1066,9 @@ static bool convert(CALayer *from, CALayer *to, struct ca_point p, struct ca_poi
 {
     bool ok;
 
-    lock_layers();
     find_parents(from);
     find_parents(to);
+    lock_layers();
     ok = ca_layer_convert_point(&state_of(from)->core, &state_of(to)->core, p, out);
     unlock_layers();
     return ok;
@@ -1087,9 +1102,9 @@ static CGRect convert_rect(CALayer *from, CALayer *to, CGRect r)
     struct ca_rect out;
     bool ok;
 
-    lock_layers();
     find_parents(from);
     find_parents(to);
+    lock_layers();
     ok = ca_layer_convert_rect(&state_of(from)->core, &state_of(to)->core, rect_in(r), &out);
     unlock_layers();
     return ok ? rect_out(out) : r;
@@ -1111,9 +1126,9 @@ static CGRect convert_rect(CALayer *from, CALayer *to, CGRect r)
 
 static CFTimeInterval convert_time(CALayer *from, CALayer *to, CFTimeInterval t)
 {
-    lock_layers();
     find_parents(from);
     find_parents(to);
+    lock_layers();
     t = ca_layer_convert_time(from != nil ? &state_of(from)->core : NULL,
                               to != nil ? &state_of(to)->core : NULL, t);
     unlock_layers();
@@ -1151,8 +1166,8 @@ static CFTimeInterval convert_time(CALayer *from, CALayer *to, CFTimeInterval t)
     bool seen;
     bool inside;
 
+    find_parents(self);
     lock_layers();
-    parent_of(self);
     seen = ca_layer_point_down(&_state->core, own, &own);
     unlock_layers();
     if (!seen || [self isHidden] || [self opacity] == 0)

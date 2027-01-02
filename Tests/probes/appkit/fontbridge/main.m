@@ -89,6 +89,54 @@ static void chain(const char *when, const char *what, id object)
                descriptor != Nil && [object isKindOfClass:descriptor]);
 }
 
+// NSFont's own objects and CoreText's calls on them, in a process where AppKit is loaded before
+// CoreText makes its first font. In the other order macOS 26.6.2 ends the program at
+// systemFontOfSize: (CTFont's class was settled without UIFoundation).
+static int appkit_first_child(void)
+{
+    alarm(30);
+    void *handle = dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW);
+    probe_note("load", "when=appkit-first AppKit=%s", handle != NULL ? "loaded" : "failed");
+    probe_note("type-id", "when=appkit-first CTFont=%lu CTFontDescriptor=%lu",
+               (unsigned long)CTFontGetTypeID(), (unsigned long)CTFontDescriptorGetTypeID());
+    id early_font = CFBridgingRelease(CTFontCreateWithName(CFSTR("Helvetica"), 13, NULL));
+    id descriptor =
+        CFBridgingRelease(CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica"), 13));
+    id ui = CFBridgingRelease(CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, NULL));
+    chain("appkit-first", "CTFont", early_font);
+    chain("appkit-first", "CTFontDescriptor", descriptor);
+    chain("appkit-first", "CTFont-ui-system", ui);
+    Class font_class = NSClassFromString(@"NSFont");
+    if (font_class == Nil) {
+        probe_note("nsfont", "class=absent");
+        return 0;
+    }
+    SEL system = NSSelectorFromString(@"systemFontOfSize:");
+    SEL named = NSSelectorFromString(@"fontWithName:size:");
+    SEL descriptor_of = NSSelectorFromString(@"fontDescriptor");
+    id ns_system = ((id(*)(id, SEL, CGFloat))objc_msgSend)(font_class, system, (CGFloat)13);
+    id ns_named =
+        ((id(*)(id, SEL, id, CGFloat))objc_msgSend)(font_class, named, @"Helvetica", (CGFloat)13);
+    chain("appkit-first", "NSFont-system", ns_system);
+    chain("appkit-first", "NSFont-named", ns_named);
+    if (ns_named != nil) {
+        id ns_descriptor = ((id(*)(id, SEL))objc_msgSend)(ns_named, descriptor_of);
+        chain("appkit-first", "NSFontDescriptor-of-NSFont", ns_descriptor);
+        // The same object asked as a CTFont: CoreText's calls on an NSFont.
+        CTFontRef as_ct = (__bridge CTFontRef)ns_named;
+        CFStringRef name = CTFontCopyPostScriptName(as_ct);
+        probe_note("cast", "NSFont-as-CTFont size=%g name-length=%ld type-id=%lu same-as-early=%d",
+                   CTFontGetSize(as_ct), name != NULL ? (long)CFStringGetLength(name) : -1L,
+                   (unsigned long)CFGetTypeID(as_ct), ns_named == early_font);
+        if (name != NULL)
+            CFRelease(name);
+    }
+    probe_note("size", "NSFont-instance=%zu NSFontDescriptor-instance=%zu",
+               class_getInstanceSize(font_class),
+               class_getInstanceSize(NSClassFromString(@"NSFontDescriptor")));
+    return 0;
+}
+
 // One question in a process of its own, since any of them may end it. "made" is how the
 // object came to be: "alloc" is the subclass's bare allocation, "named" is what the subclass
 // answers to fontWithName:size:.
@@ -135,6 +183,20 @@ static int subclass_child(const char *made, const char *step)
         probe_note("subclass", "made=%s step=ascent value=%g pointSize-calls=%d ascender-calls=%d",
                    made, ascent, size_calls, ascent_calls);
     }
+    else if (strcmp(step, "glyphs") == 0) {
+        UniChar characters[2] = {'A', 'g'};
+        CGGlyph glyphs[2] = {0, 0};
+        bool all = CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, characters, glyphs, 2);
+        probe_note("subclass",
+                   "made=%s step=glyphs all=%d both-found=%d pointSize-calls=%d ascender-calls=%d",
+                   made, all, glyphs[0] != 0 && glyphs[1] != 0, size_calls, ascent_calls);
+    }
+    else if (strcmp(step, "name") == 0) {
+        CFStringRef name = CTFontCopyPostScriptName((__bridge CTFontRef)font);
+        probe_note("subclass", "made=%s step=name length=%ld pointSize-calls=%d ascender-calls=%d",
+                   made, name != NULL ? (long)CFStringGetLength(name) : -1L, size_calls,
+                   ascent_calls);
+    }
     // No release of an object that may never have been set up.
     _exit(0);
 }
@@ -148,7 +210,7 @@ static void subclass(const char *work)
         return;
     }
     static const char *const makes[] = {"alloc", "named"};
-    static const char *const steps[] = {"class", "size", "ascent"};
+    static const char *const steps[] = {"class", "size", "ascent", "glyphs", "name"};
     for (size_t m = 0; m < sizeof(makes) / sizeof(makes[0]); m++) {
         for (size_t s = 0; s < sizeof(steps) / sizeof(steps[0]); s++) {
             char *const arguments[] = {self,
@@ -172,8 +234,33 @@ static void subclass(const char *work)
     }
 }
 
+static void appkit_first(const char *work)
+{
+    char self[4096];
+    uint32_t room = sizeof(self);
+    if (_NSGetExecutablePath(self, &room) != 0)
+        return;
+    char *const arguments[] = {self, (char *)(uintptr_t)work, "--appkit-first", NULL};
+    pid_t child;
+    fflush(stdout);
+    if (posix_spawn(&child, self, NULL, NULL, arguments, environ) != 0) {
+        probe_note("appkit-first", "spawn=failed");
+        return;
+    }
+    int status = 0;
+    while (waitpid(child, &status, 0) < 0 && errno == EINTR) {
+    }
+    probe_note("appkit-first", "child-exit=%d child-signal=%d",
+               WIFEXITED(status) ? WEXITSTATUS(status) : -1, signal_of(status));
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && strcmp(argv[2], "--appkit-first") == 0) {
+        @autoreleasepool {
+            return appkit_first_child();
+        }
+    }
     if (argc == 5 && strcmp(argv[2], "--subclass") == 0) {
         @autoreleasepool {
             return subclass_child(argv[3], argv[4]);
@@ -182,6 +269,7 @@ int main(int argc, char **argv)
     @autoreleasepool {
         probe_enter(argc, argv);
         subclass(argv[1]);
+        appkit_first(argv[1]);
         images("before");
         probe_note("type-id", "CTFont=%lu CTFontDescriptor=%lu", (unsigned long)CTFontGetTypeID(),
                    (unsigned long)CTFontDescriptorGetTypeID());
@@ -207,36 +295,6 @@ int main(int argc, char **argv)
             CFBridgingRelease(CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica"), 13));
         chain("after", "CTFont", late_font);
         chain("after", "CTFontDescriptor", late_descriptor);
-
-        Class font_class = NSClassFromString(@"NSFont");
-        if (font_class == Nil) {
-            probe_note("nsfont", "class=absent");
-            return 0;
-        }
-        SEL system = NSSelectorFromString(@"systemFontOfSize:");
-        SEL named = NSSelectorFromString(@"fontWithName:size:");
-        SEL descriptor_of = NSSelectorFromString(@"fontDescriptor");
-        id ns_system = ((id(*)(id, SEL, CGFloat))objc_msgSend)(font_class, system, (CGFloat)13);
-        id ns_named = ((id(*)(id, SEL, id, CGFloat))objc_msgSend)(font_class, named, @"Helvetica",
-                                                                  (CGFloat)13);
-        chain("after", "NSFont-system", ns_system);
-        chain("after", "NSFont-named", ns_named);
-        if (ns_named != nil) {
-            id ns_descriptor = ((id(*)(id, SEL))objc_msgSend)(ns_named, descriptor_of);
-            chain("after", "NSFontDescriptor-of-NSFont", ns_descriptor);
-            // The same object asked as a CTFont: CoreText's calls on an NSFont.
-            CTFontRef as_ct = (__bridge CTFontRef)ns_named;
-            CFStringRef name = CTFontCopyPostScriptName(as_ct);
-            probe_note("cast",
-                       "NSFont-as-CTFont size=%g name-length=%ld type-id=%lu same-as-early=%d",
-                       CTFontGetSize(as_ct), name != NULL ? (long)CFStringGetLength(name) : -1L,
-                       (unsigned long)CFGetTypeID(as_ct), ns_named == early_font);
-            if (name != NULL)
-                CFRelease(name);
-        }
-        probe_note("size", "NSFont-instance=%zu NSFontDescriptor-instance=%zu",
-                   class_getInstanceSize(font_class),
-                   class_getInstanceSize(NSClassFromString(@"NSFontDescriptor")));
     }
     return 0;
 }

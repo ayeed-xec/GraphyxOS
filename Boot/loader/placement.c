@@ -82,16 +82,29 @@ int arena_layout_aligned(uint64_t image_end, uint64_t device_tree_bytes, uint64_
     out->device_tree_pages = EFI_SIZE_TO_PAGES(device_tree_bytes);
     out->memory_map = out->device_tree + out->device_tree_pages * EFI_PAGE_SIZE;
     out->memory_map_pages = EFI_SIZE_TO_PAGES(memory_map_bytes);
-    out->ramdisk = (out->memory_map + out->memory_map_pages * EFI_PAGE_SIZE + rd_mask) & ~rd_mask;
+    // The window comes before the RAM disk: its place must not depend on the
+    // size of a file, because the kernel reaches it through its early map.
+    out->runtime = out->memory_map + out->memory_map_pages * EFI_PAGE_SIZE;
+    out->runtime_pages = runtime_pages;
+    out->ramdisk = (out->runtime + runtime_pages * EFI_PAGE_SIZE + rd_mask) & ~rd_mask;
     out->ramdisk_pages = ((ramdisk_bytes + rd_mask) & ~rd_mask) / EFI_PAGE_SIZE;
     out->trust_cache = out->ramdisk + out->ramdisk_pages * EFI_PAGE_SIZE;
     out->trust_cache_pages = EFI_SIZE_TO_PAGES(trust_cache_bytes);
-    out->runtime = out->trust_cache + out->trust_cache_pages * EFI_PAGE_SIZE;
-    out->runtime_pages = runtime_pages;
-    out->end = out->runtime + runtime_pages * EFI_PAGE_SIZE;
-    out->content_pages = (out->runtime - out->base) / EFI_PAGE_SIZE;
+    out->end = out->trust_cache + out->trust_cache_pages * EFI_PAGE_SIZE;
+    out->content_pages = (out->end - out->base) / EFI_PAGE_SIZE - runtime_pages;
     if (out->end > PLACEMENT_4G)
         return -1;
+    return 0;
+}
+
+int static_map_physical(uint64_t virt, uint64_t size, uint64_t *phys)
+{
+    if (virt < STATIC_MAP_BASE)
+        return -1;
+    uint64_t offset = virt - STATIC_MAP_BASE;
+    if (offset > STATIC_MAP_BYTES || size > STATIC_MAP_BYTES - offset)
+        return -1;
+    *phys = offset;
     return 0;
 }
 

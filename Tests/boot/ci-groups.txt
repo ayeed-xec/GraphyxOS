@@ -14,9 +14,13 @@ devices Tests/boot/smoke.sh
 devices Tests/boot/smoke-macho.sh
 devices Tests/boot/smoke-kernelcache.sh
 devices Tests/boot/smoke-xnu-handoff.sh
+devices Tests/boot/smoke-trust.sh
+devices Tests/boot/smoke-trust-arm64.sh
 devices Tests/boot/smoke-xnu.sh
 devices Tests/boot/smoke-machipc.sh
 devices Tests/boot/smoke-xnu-trustcache.sh
+devices Tests/boot/smoke-xnu-strict.sh
+devices Tests/boot/smoke-xnu-slide.sh
 devices Tests/boot/smoke-acpiplatform.sh
 devices Tests/boot/smoke-apfs.sh
 devices Tests/boot/smoke-disk.sh
@@ -27,6 +31,7 @@ devices Tests/boot/smoke-display.sh
 devices Tests/boot/smoke-iosurface.sh
 devices Tests/boot/smoke-windowserver.sh
 devices Tests/boot/smoke-windowserver-display.sh
+devices Tests/boot/smoke-windowserver-input.sh
 devices Tests/boot/smoke-input.sh
 devices Tests/boot/smoke-fsevents.sh
 devices Tests/boot/smoke-nvram.sh x86_64
@@ -43,6 +48,7 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-launchd.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-iosurface.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
+arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-input.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-fsevents.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-codesign.sh arm64
@@ -66,3 +72,6 @@ smp-arm64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh arm64
 # boot job has the toolchain or the time for; it is for the nightly run.
 none Tests/boot/smoke-xnu-commpage.sh
 none Tests/boot/smoke-xnu-cpu-first.sh
+# Its programs are others' and not ours to store, so the one who runs it names a
+# directory that has them (ADR-1091).
+none Tests/boot/smoke-programs.sh

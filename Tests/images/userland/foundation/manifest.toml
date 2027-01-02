@@ -11,6 +11,13 @@ sources = ["foundation.m", "foundation-strings.m", "foundation-bridge.m", "found
 # riscv64 user space waits for the Mach-O target of ADR-03.
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
+# Unicode's conformance data for the normal forms, which foundation-strings.m reads in the
+# guest (Tests/images/userland/image.toml puts it at /usr/share/unicode).
+[[generate]]
+outputs = ["NormalizationTest.txt"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/ICU/icu/icu4c/source/data/unidata/NormalizationTest.txt", "$out"]
+
 [[file_flags]]
 files  = ["foundation-kvc-arc.m"]
 cflags = ["-fobjc-arc"]

@@ -15,6 +15,8 @@ here and nothing in this directory is built, run or gated (ADR-52).
 | [AppKit-include/](AppKit-include/) | The `AppKit/` headers those sources implemented |
 | [Foundation-src/](Foundation-src/) | `NSGeometry.c`, `NSRange.c`, `NSEdgeInsets.c`, `NSString.c` |
 | [Foundation-include/](Foundation-include/) | The `Foundation/` headers those sources implemented |
+| [CoreGraphics-src/](CoreGraphics-src/) | `CGContext.c`, `CGGeometry.c`, `CGImage.c`: the drawing seam under the two cores (ADR-890) |
+| [CoreGraphics-include/](CoreGraphics-include/) | The `CoreGraphics.h` those sources implemented |
 | [objc-appkit/](objc-appkit/) | The host app that drove the AppKit classes |
 | [ui-runtime/](ui-runtime/) | The frame loop benchmark `run-host.sh` built over both cores |
 | [foundation_geometry/](foundation_geometry/) | The host test for the Foundation geometry calls |

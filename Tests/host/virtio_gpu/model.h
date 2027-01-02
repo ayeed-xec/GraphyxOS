@@ -73,6 +73,9 @@ struct model {
     bool paused;          /* works on nothing until it is let */
     bool restless;        /* its display changes again as soon as it is asked */
     uint32_t lazy;        /* works once in so many of the driver's waits */
+    uint32_t slow_reset;  /* a reset takes so many of them, 0: none */
+    uint32_t stop_at;     /* the machine stands still in this one, 0: never */
+    uint64_t stop_time;   /* and for so long */
     uint32_t seed;
 
     /* Its state. */
@@ -96,6 +99,7 @@ struct model {
     uint32_t screen[MODEL_SCREEN]; /* what a person sees */
     uint32_t screen_width, screen_height;
     uint32_t commands, resets, flushes, waits;
+    uint32_t pauses, resetting;
     const char *broken;                 /* a rule the driver broke */
     void (*watch)(struct model *model); /* after every command */
     void *watcher;

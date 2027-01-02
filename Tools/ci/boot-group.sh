@@ -21,6 +21,9 @@
 # With BOOT_KEEP_DIR set, the serial logs of the failed test are also copied
 # into that folder, which must not exist yet, for the job to upload; a log above
 # BOOT_KEEP_BYTES (8 MiB) is kept as its first and its last half of that size.
+# The pictures of a screen that never became right, which a display test leaves
+# as <shot>.wrong.ppm, are copied there too and not printed: the newest
+# BOOT_KEEP_PICTURES (4) of them, and none above 16 MiB.
 #
 # BOOT_GROUPS names another list, for tests. BOOT_LOG_LINES is how many last
 # lines of a log are shown (40), BOOT_PANIC_BEFORE how many lines before the
@@ -104,6 +107,23 @@ keep_logs() {
 		kept=$((kept + 1))
 	done < <(new_logs "$1")
 	echo "boot-group: $kept serial logs kept in $BOOT_KEEP_DIR"
+	kept=0
+	while IFS= read -r log; do
+		[ "$kept" -lt "${BOOT_KEEP_PICTURES:-4}" ] || {
+			echo "boot-group: more pictures than ${BOOT_KEEP_PICTURES:-4}; the older ones are not kept"
+			break
+		}
+		bytes=$(wc -c <"$log")
+		if [ "$bytes" -gt 16777216 ]; then
+			echo "boot-group: $log has $bytes bytes and is not kept"
+			continue
+		fi
+		name=${log#"$base"/}
+		cp "$log" "$BOOT_KEEP_DIR/${name//\//__}"
+		kept=$((kept + 1))
+	done < <([ ! -d "$base" ] || find "$base" -type f -name '*.wrong.ppm' -newer "$1" -printf '%T@ %p\n' 2>/dev/null |
+		LC_ALL=C sort -rn | cut -d' ' -f2-)
+	[ "$kept" -eq 0 ] || echo "boot-group: $kept pictures of a wrong screen kept in $BOOT_KEEP_DIR"
 }
 
 # serial_logs MARK SCRIPT: show the serial logs newer than the file MARK.

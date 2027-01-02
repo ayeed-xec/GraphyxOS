@@ -6,19 +6,26 @@
 #include "cpu-arm64.h"
 #endif
 #include "boot_args.h"
+#include "boot_epoch.h"
 #include "cmdline.h"
 #include "dtree.h"
 #include "efi.h"
+#include "epoch.h"
 #include "kernelimg.h"
+#include "keys.h"
+#include "manifest.h"
 #include "memmap.h"
 #include "nvram.h"
 #include "pci.h"
 #include "placement.h"
+#include "policy.h"
 #include "rng.h"
 #include "runtime.h"
+#include "slide.h"
 #include "tsc.h"
 #include "util.h"
 #include "video.h"
+#include <corecrypto/cc.h>
 
 struct efi_boot_services *gBS;
 struct efi_system_table *gST;
@@ -30,6 +37,63 @@ static void boot_fail(const char *where, efi_status status)
     serial_puts(" ");
     serial_hex64((uint64_t)status);
     serial_puts("\n");
+}
+
+#if defined(__x86_64__)
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_X86_64
+#elif defined(__aarch64__)
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_ARM64
+#else
+#define LOADER_ARCHITECTURE MANIFEST_ARCH_RISCV64
+#endif
+
+// A whole line for the serial port and, when the machine has a screen, for
+// the firmware's console on it. Without a screen that console is the serial
+// port itself, and the line would only be written there twice.
+static void announce(const char *line)
+{
+    serial_puts(line);
+    static struct video_mode screen;
+    if (gST->con_out == 0 || !video_find(gBS, &screen))
+        return;
+    efi_char16 wide[96];
+    efi_uintn n = 0;
+    for (efi_uintn i = 0; line[i] != 0 && n + 3 < sizeof(wide) / sizeof(wide[0]); i++) {
+        if (line[i] == '\n')
+            wide[n++] = '\r';
+        wide[n++] = (efi_char16)(uint8_t)line[i];
+    }
+    wide[n] = 0;
+    gST->con_out->output_string(gST->con_out, wide);
+}
+
+// A refusal of the boot chain (Docs/design/BOOT-TRUST.md, "Messages"). The
+// loader then returns to the firmware; it has no other way to load.
+static efi_status trust_fail(struct trust_verdict verdict)
+{
+    char line[64];
+    uint32_t n = 0;
+    const char *const parts[] = {"LOADER ERR trust ", trust_subject_text(verdict.subject), " ",
+                                 trust_reason_text(verdict.reason), "\n"};
+    for (uint32_t p = 0; p < sizeof(parts) / sizeof(parts[0]); p++) {
+        for (uint32_t i = 0; parts[p][i] != 0 && n + 1 < sizeof(line); i++)
+            line[n++] = parts[p][i];
+    }
+    line[n] = 0;
+    announce(line);
+    return EFI_SECURITY_VIOLATION;
+}
+
+static efi_status trust_refuse(enum trust_subject subject, enum trust_reason reason)
+{
+    struct trust_verdict verdict = {subject, reason};
+    return trust_fail(verdict);
+}
+
+static void serial_field(const char *key, uint64_t value)
+{
+    serial_puts(key);
+    serial_hex64(value);
 }
 
 #define MAX_PATH 128
@@ -112,7 +176,6 @@ static int read_all(void *file, uint8_t **data_out, uint64_t *size_out)
     return 0;
 }
 
-#if defined(__x86_64__) || defined(__aarch64__)
 // Size of a file open for reading, leaving it at offset 0.
 static int query_file_size(void *file, uint64_t *size_out)
 {
@@ -129,6 +192,43 @@ static int query_file_size(void *file, uint64_t *size_out)
     *size_out = end;
     return 0;
 }
+
+// What the chain costs (BOOT-TRUST.md section 7): the ticks spent reading
+// files, hashing them and checking the signature, by the processor's own
+// counter. They are reported once its frequency is known.
+static uint64_t ticks_read, ticks_hash, ticks_verify;
+// And in checking the kernel's relocation records and moving the kernel.
+#if defined(__x86_64__) || defined(__aarch64__)
+static uint64_t ticks_slide;
+#endif
+
+static uint64_t ticks_now(void)
+{
+#if defined(__x86_64__)
+    return read_tsc();
+#elif defined(__aarch64__)
+    uint64_t now;
+    __asm__ volatile("isb\n\tmrs %0, cntvct_el0" : "=r"(now)::"memory");
+    return now;
+#else
+    return 0;
+#endif
+}
+
+// riscv64 has no counter the loader reads, and so no report.
+#if defined(__x86_64__) || defined(__aarch64__)
+static void report_trust_time(uint64_t hz)
+{
+    if (hz == 0)
+        return;
+    // Ticks are far below 2^44 here, so the product does not wrap.
+    serial_field("LOADER time read-us=", ticks_read * 1000000 / hz);
+    serial_field(" hash-us=", ticks_hash * 1000000 / hz);
+    serial_field(" verify-us=", ticks_verify * 1000000 / hz);
+    serial_field(" total-us=", (ticks_read + ticks_hash + ticks_verify) * 1000000 / hz);
+    serial_field(" slide-us=", ticks_slide * 1000000 / hz);
+    serial_puts("\n");
+}
 #endif
 
 // Reads a whole file into memory the caller already owns: no pool block the
@@ -138,16 +238,19 @@ static int read_into(void *file, void *dst, uint64_t size)
     struct efi_file_protocol *f = file;
     efi_uintn remaining = (efi_uintn)size;
     uint8_t *cursor = dst;
+    uint64_t began = ticks_now();
+    int result = 0;
     while (remaining) {
         efi_uintn chunk = remaining;
-        if (f->read(f, &chunk, cursor) != EFI_SUCCESS)
-            return -1;
-        if (chunk == 0)
-            return -1;
+        if (f->read(f, &chunk, cursor) != EFI_SUCCESS || chunk == 0) {
+            result = -1;
+            break;
+        }
         cursor += chunk;
         remaining -= chunk;
     }
-    return 0;
+    ticks_read += ticks_now() - began;
+    return result;
 }
 
 // The static trust cache region xnu's load_static_trust_cache() reads
@@ -171,15 +274,18 @@ static void place_trust_cache(void *dst, uint64_t size)
     copy_bytes((uint8_t *)dst + TRUST_CACHE_OFFSETS_BYTES, trust_cache_image, size);
 }
 
-static const char default_command_line[] = "bootline w1-harness debug=0x14e";
+// The manifest the boot chain was proved against; filled once, by
+// load_manifest, before anything else is read from the volume.
+static struct boot_manifest manifest;
 
-// The command line the kernel boots with: the firmware's LoadOptions when it
-// passed any, else the `boot-args` line of \boot.cfg on the boot volume, else
-// the built-in one (S04). W1 closed here: the line is the operator's, not a
-// constant.
+// The command line the kernel boots with: the line the manifest signed.
+// Only when its policy has the operator-arguments bit is the operator's text
+// added after it: the firmware's LoadOptions when it passed any, else the
+// `boot-args` line of \boot.cfg on the boot volume. There is no built-in
+// line (ADR-813).
 static char command_line[COMMAND_LINE_LENGTH];
 
-#if defined(__x86_64__) || defined(__aarch64__)
+#if defined(__x86_64__)
 // 1 when the boot arguments hold a word that starts with `word`.
 static int boot_args_have(const char *word)
 {
@@ -224,25 +330,219 @@ static int read_config(struct efi_simple_file_system_protocol *sfs)
     return -1;
 }
 
-static void set_command_line(const struct efi_loaded_image_protocol *loaded)
+static int set_command_line(struct efi_simple_file_system_protocol *sfs,
+                            const struct efi_loaded_image_protocol *loaded)
 {
-    int from_firmware =
-        cmdline_from_utf16((const uint16_t *)loaded->load_options, loaded->load_options_size,
-                           command_line, COMMAND_LINE_LENGTH, default_command_line);
-    if (!from_firmware && config_len != 0)
-        cmdline_from_config(config_text, config_len, command_line, COMMAND_LINE_LENGTH);
+    uint32_t n = manifest.command_line_length;
+    copy_bytes(command_line, manifest.command_line, n);
+    command_line[n] = 0;
+    if ((manifest.policy & POLICY_OPERATOR_ARGUMENTS) != 0) {
+        static char operator_text[COMMAND_LINE_LENGTH];
+        const char *source = "load-options";
+        int have =
+            cmdline_from_utf16((const uint16_t *)loaded->load_options, loaded->load_options_size,
+                               operator_text, COMMAND_LINE_LENGTH);
+        if (have == CMDLINE_NOT_TEXT) {
+            // Firmware may put data of its own there; it is not a command line.
+            serial_puts("LOADER load options ignored: not text\n");
+            have = CMDLINE_NONE;
+        }
+        if (have == CMDLINE_NONE && read_config(sfs) == 0) {
+            source = "boot.cfg";
+            have = cmdline_from_config(config_text, config_len, operator_text, COMMAND_LINE_LENGTH);
+        }
+        uint64_t extra = have == CMDLINE_TEXT ? string_length(operator_text) : 0;
+        // A line that does not fit is refused, never cut, and a file that is
+        // not text is not repaired.
+        if (have < 0 || n + 1 + extra >= COMMAND_LINE_LENGTH) {
+            serial_puts("LOADER ERR operator arguments ");
+            serial_puts(source);
+            serial_puts(have == CMDLINE_NOT_TEXT ? " not-text\n" : " too-long\n");
+            return -1;
+        }
+        if (extra != 0) {
+            if (n != 0)
+                command_line[n++] = ' ';
+            copy_bytes(command_line + n, operator_text, extra);
+            n += (uint32_t)extra;
+            command_line[n] = 0;
+        }
+        // The operator's words answer to the same policy as the signed ones.
+        if (policy_check(manifest.key_id, manifest.policy, command_line, n) != POLICY_OK)
+            return -1;
+    }
+    else if (loaded->load_options_size != 0) {
+        serial_puts("LOADER load options ignored\n");
+    }
     serial_puts("LOADER cmdline ");
     serial_puts(command_line);
     serial_puts("\n");
+    return 0;
 }
 
-static void serial_field(const char *key, uint64_t value)
+// Reads \system\boot.manifest whole and proves it. Nothing else has been
+// read from the volume yet.
+static efi_status load_manifest(struct efi_simple_file_system_protocol *sfs)
 {
-    serial_puts(key);
-    serial_hex64(value);
+    static uint8_t bytes[MANIFEST_MAX_BYTES];
+    void *file = 0;
+    if (open_file(sfs, "\\system\\boot.manifest", &file) != 0)
+        return trust_refuse(TRUST_MANIFEST, TRUST_MISSING);
+    uint64_t size = 0;
+    int bad = query_file_size(file, &size) != 0 || size > MANIFEST_MAX_BYTES;
+    if (!bad)
+        bad = read_into(file, bytes, size) != 0;
+    ((struct efi_file_protocol *)file)->close(file);
+    if (bad)
+        return trust_refuse(TRUST_MANIFEST, TRUST_SIZE);
+    uint64_t began = ticks_now();
+    struct trust_verdict verdict =
+        manifest_verify(bytes, size, boot_keys, BOOT_KEY_SLOTS, LOADER_ARCHITECTURE, &manifest);
+    ticks_verify += ticks_now() - began;
+    if (verdict.reason != TRUST_OK)
+        return trust_fail(verdict);
+    serial_puts("LOADER trust manifest key=");
+    serial_hex16(manifest.key_id);
+    serial_field(" epoch=", manifest.epoch);
+    serial_field(" policy=", manifest.policy);
+    serial_puts("\n");
+    if ((manifest.policy & POLICY_DEVELOPER) != 0)
+        announce("LOADER developer-mode\n");
+    return EFI_SUCCESS;
+}
+
+// The stored epoch (BOOT-TRUST.md section 6): a firmware variable under the
+// loader's own vendor GUID (0100fc27-693e-4d12-ba37-b1056d938422), non-volatile and
+// reachable from boot services only, so nothing that runs after
+// ExitBootServices can read or lower it.
+#define EFI_VARIABLE_NON_VOLATILE 0x1u
+#define EFI_VARIABLE_BOOTSERVICE_ACCESS 0x2u
+#define EPOCH_ATTRIBUTES (EFI_VARIABLE_NON_VOLATILE | EFI_VARIABLE_BOOTSERVICE_ACCESS)
+static const uint8_t epoch_guid[16] = {0x27, 0xfc, 0x00, 0x01, 0x3e, 0x69, 0x12, 0x4d,
+                                       0xba, 0x37, 0xb1, 0x05, 0x6d, 0x93, 0x84, 0x22};
+static const efi_char16 epoch_name[] = {'B', 'o', 'o', 't', 'E', 'p', 'o', 'c', 'h', 0};
+static int epoch_to_store;
+
+static efi_status check_epoch(void)
+{
+    uint8_t bytes[sizeof(uint64_t) + 1];
+    efi_uintn size = sizeof(bytes);
+    uint32_t attributes = 0;
+    uint64_t stored = 0;
+    enum epoch_store state = EPOCH_STORE_UNREADABLE;
+    efi_status status =
+        gST->runtime_services->get_variable(epoch_name, epoch_guid, &attributes, &size, bytes);
+    if (status == EFI_NOT_FOUND) {
+        state = EPOCH_STORE_ABSENT;
+    }
+    else if (status == EFI_SUCCESS && size == sizeof(uint64_t) && attributes == EPOCH_ATTRIBUTES) {
+        // A variable of another size or with other access is not ours.
+        for (uint32_t i = 0; i < sizeof(uint64_t); i++)
+            stored |= (uint64_t)bytes[i] << (8 * i);
+        state = EPOCH_STORE_VALUE;
+    }
+    uint64_t floor = 0;
+    enum epoch_verdict verdict =
+        epoch_decide(manifest.key_id, manifest.epoch, BOOT_EPOCH, state, stored, &floor);
+    serial_puts("LOADER trust epoch store=");
+    serial_puts(state == EPOCH_STORE_VALUE    ? "value"
+                : state == EPOCH_STORE_ABSENT ? "absent"
+                                              : "unreadable");
+    if (verdict != EPOCH_NO_STORE)
+        serial_field(" floor=", floor);
+    serial_puts("\n");
+    if (verdict == EPOCH_NO_STORE)
+        return trust_refuse(TRUST_EPOCH, TRUST_STORE);
+    if (verdict == EPOCH_OLD)
+        return trust_refuse(TRUST_EPOCH, TRUST_OLD);
+    epoch_to_store = verdict == EPOCH_ACCEPT_AND_STORE;
+    return EFI_SUCCESS;
+}
+
+// Called once every file is proved, before ExitBootServices: the machine
+// remembers the epoch of a production chain before that chain runs.
+static efi_status store_epoch(void)
+{
+    if (!epoch_to_store)
+        return EFI_SUCCESS;
+    uint8_t bytes[sizeof(uint64_t)];
+    for (uint32_t i = 0; i < sizeof(bytes); i++)
+        bytes[i] = (uint8_t)(manifest.epoch >> (8 * i));
+    if (gST->runtime_services->set_variable(epoch_name, epoch_guid, EPOCH_ATTRIBUTES, sizeof(bytes),
+                                            bytes) != EFI_SUCCESS)
+        return trust_refuse(TRUST_EPOCH, TRUST_STORE);
+    serial_field("LOADER trust epoch stored=", manifest.epoch);
+    serial_puts("\n");
+    return EFI_SUCCESS;
+}
+
+// 1 when the firmware says it verified this loader (UEFI 2.10 section 3.3,
+// the SecureBoot global variable).
+static uint32_t firmware_secure_boot(void)
+{
+    static const uint8_t global_guid[16] = {0x61, 0xdf, 0xe4, 0x8b, 0xca, 0x93, 0xd2, 0x11,
+                                            0xaa, 0x0d, 0x00, 0xe0, 0x98, 0x03, 0x2b, 0x8c};
+    static const efi_char16 name[] = {'S', 'e', 'c', 'u', 'r', 'e', 'B', 'o', 'o', 't', 0};
+    uint8_t value = 0;
+    efi_uintn size = sizeof(value);
+    if (gST->runtime_services->get_variable(name, global_guid, 0, &size, &value) != EFI_SUCCESS)
+        return 0;
+    return size == 1 && value == 1;
+}
+
+// Opens the one file of an object the manifest names and compares its size
+// with the signed one before a byte of it is read.
+static efi_status open_object(struct efi_simple_file_system_protocol *sfs,
+                              enum manifest_object object, enum trust_subject subject,
+                              const char *path, void **file_out)
+{
+    if (open_file(sfs, path, file_out) != 0)
+        return trust_refuse(subject, TRUST_MISSING);
+    uint64_t size = 0;
+    if (query_file_size(*file_out, &size) != 0 || size != manifest.objects[object].size) {
+        ((struct efi_file_protocol *)*file_out)->close(*file_out);
+        *file_out = 0;
+        return trust_refuse(subject, TRUST_SIZE);
+    }
+    return EFI_SUCCESS;
+}
+
+// Compares an object, whole in memory, with its digest in the manifest.
+static efi_status prove_object(enum manifest_object object, const void *data, uint64_t size)
+{
+    uint64_t began = ticks_now();
+    struct trust_verdict verdict = manifest_object_check(&manifest, object, data, size);
+    ticks_hash += ticks_now() - began;
+    if (verdict.reason != TRUST_OK)
+        return trust_fail(verdict);
+    serial_puts("LOADER trust ok ");
+    serial_puts(trust_subject_text(verdict.subject));
+    serial_puts("\n");
+    return EFI_SUCCESS;
+}
+
+// The RAM disk is proved where it was read, in the arena. Nothing has used
+// those bytes; a RAM disk that is refused is cleared before the loader
+// returns to the firmware.
+static efi_status prove_ramdisk(void *data, uint64_t size)
+{
+    efi_status status = prove_object(MANIFEST_RAMDISK, data, size);
+    if (status != EFI_SUCCESS)
+        fill_bytes(data, 0, size);
+    return status;
 }
 
 #define PAGE_MASK ((uint64_t)EFI_PAGE_SIZE - 1)
+
+// What the loader says of a kernel that cannot run at a drawn address. The
+// scripts that start a machine look for the first words (Boot/run-xnu.sh).
+#define FIXED_KERNEL_REFUSAL                                                                       \
+    "LOADER ERR slide fixed-kernel: this kernel cannot be moved (no relocation records, or kexts " \
+    "without chained fixups); it starts only with policy bit 3, a fixed address\n"
+
+// Cleared for a kernel that lies at a drawn address unless the policy is a
+// developer's: the lines that would tell the address are then left out.
+static int show_addresses = 1;
 
 // The page-aligned span the image's segments cover.
 static int image_span(const struct kernel_image *image, uint64_t *start_out, uint64_t *end_out)
@@ -275,11 +575,11 @@ static int image_span(const struct kernel_image *image, uint64_t *start_out, uin
  * and the arena are written where the kernel will find them. That is how the
  * ELF test kernels and the arm64 and riscv64 kernels are loaded.
  *
- * Staged: an x86_64 Mach-O kernel runs at the address it was linked for
- * (kslide 0), and the firmware may still be using part of that range for its
- * own boot-services data. The loader then builds the image and the arena in
- * memory of its own and the hand-off code moves them into place once boot
- * services are gone and paging is off (handoff.S).
+ * Staged: an x86_64 Mach-O kernel runs at the address it was linked for plus
+ * the slide the loader chose (slide.h), and the firmware may still be using
+ * part of that range for its own boot-services data. The loader then builds the image and the arena
+ * in memory of its own and the hand-off code moves them into place once boot services are gone and
+ * paging is off (handoff.S).
  */
 struct boot_plan {
     struct kernel_image image;
@@ -486,6 +786,27 @@ static int tree_nvram_blank(struct device_tree *dt, int chosen)
     return 0;
 }
 
+// What the kernel is told about the chain that started it (BOOT-TRUST.md
+// section 8). xnu reads boot-manifest-hash (IOGetBootManifestHash); the
+// boot-policy node is ours, and says plainly when the chain is a developer's
+// or rests on test keys.
+static int tree_trust(struct boot_tree *tree)
+{
+    struct device_tree *dt = &tree->dt;
+    int node = dt_node(dt, tree->chosen, "boot-policy");
+    if (dt_prop(dt, tree->chosen, "boot-manifest-hash", manifest.hash, sizeof(manifest.hash)) !=
+            0 ||
+        dt_u64(dt, node, "epoch", manifest.epoch) != 0 ||
+        dt_u64(dt, node, "policy", manifest.policy) != 0 ||
+        dt_u32(dt, node, "key-id", manifest.key_id) != 0 ||
+        dt_prop(dt, node, "build-id", manifest.build_id, sizeof(manifest.build_id)) != 0 ||
+        dt_u32(dt, node, "developer", (manifest.policy & POLICY_DEVELOPER) != 0) != 0 ||
+        dt_u32(dt, node, "test-keys", (uint32_t)boot_key_is_test(manifest.key_id)) != 0 ||
+        dt_u32(dt, node, "secure-boot", firmware_secure_boot()) != 0)
+        return -1;
+    return 0;
+}
+
 static int tree_begin(struct boot_tree *tree)
 {
     dt_init(&tree->dt, dt_storage, sizeof(dt_storage), DT_MAX_NODES);
@@ -636,12 +957,17 @@ static int tree_arm64(struct boot_tree *tree, uint64_t kernel_base, int *virtboa
     }
     uint64_t cntfrq = 0;
     __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(cntfrq));
-    int debug_enabled = boot_args_have("debug=");
-    // Strict unless the boot arguments say otherwise, like a Mac before
-    // `csrutil authenticated-root disable`.
-    int unsealed_root = boot_args_have("authenticated-root=0");
-    if (adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
-                        debug_enabled, unsealed_root) != 0)
+    // Both come from the signed policy, never from the command line
+    // (ADR-813): strict unless the manifest says otherwise.
+    int debug_enabled = (manifest.policy & POLICY_KERNEL_DEBUG) != 0;
+    int unsealed_root = (manifest.policy & POLICY_UNSEALED_ROOT) != 0;
+    int have_mask = (manifest.policy & POLICY_INTEGRITY_MASK) != 0;
+    int result = adt_arm64_build(dt, tree->root, tree->chosen, &platform, (uint32_t)cntfrq, seed,
+                                 debug_enabled, unsealed_root, have_mask, manifest.policy >> 32);
+    // The tree holds the seed now; the working copies are cleared.
+    cc_clear(sizeof(seed), seed);
+    cc_clear(sizeof(platform.fdt_seed), platform.fdt_seed);
+    if (result != 0)
         return -1;
     tree->video_on_pci = tree->video != 0 && pci_host_has(&platform.pci, tree->video->base);
     if (tree_nvram_flash(dt, tree->chosen, &platform) != 0)
@@ -1020,7 +1346,8 @@ static efi_status stage_kernel(struct boot_plan *plan, const struct firmware_mem
         placement_report("LOADER ERR placement ", plan, &place);
         return EFI_LOAD_ERROR;
     }
-    placement_report("LOADER placement ", plan, &place);
+    if (show_addresses)
+        placement_report("LOADER placement ", plan, &place);
     efi_status status = reserve_free(snap, plan->image_start, plan->arena.end);
     if (status != EFI_SUCCESS)
         return status;
@@ -1133,18 +1460,20 @@ static int runtime_handoff(const struct boot_plan *plan, struct firmware_memory_
     // of their new addresses. Put the post-SVAM tables at the physical pages
     // those addresses name so that read finds them.
     uint64_t window_bytes = (uint64_t)window.pages * EFI_PAGE_SIZE;
-    uint64_t est_pa = (uint32_t)system_table;
+    uint64_t est_pa = 0;
     uint64_t est_size = sizeof(*gST);
-    if (est_pa < window.phys || est_pa + est_size > window.phys + window_bytes) {
+    if (static_map_physical(system_table, est_size, &est_pa) != 0 || est_pa < window.phys ||
+        est_pa + est_size > window.phys + window_bytes) {
         boot_fail("runtime-table-window", EFI_BAD_BUFFER_SIZE);
         return -1;
     }
     copy_bytes(staged_address(plan, est_pa), gST, est_size);
     uint64_t cfg = (uint64_t)(uintptr_t)gST->configuration_table;
     if (cfg >= KERNEL_BASE_X86_64) {
-        uint64_t cfg_pa = cfg & (0x40000000ull - 1);
+        uint64_t cfg_pa = 0;
         uint64_t cfg_size = cfg_count * sizeof(struct efi_configuration_table);
-        if (cfg_pa < window.phys || cfg_pa + cfg_size > window.phys + window_bytes) {
+        if (static_map_physical(cfg, cfg_size, &cfg_pa) != 0 || cfg_pa < window.phys ||
+            cfg_pa + cfg_size > window.phys + window_bytes) {
             boot_fail("runtime-cfg-window", EFI_BAD_BUFFER_SIZE);
             return -1;
         }
@@ -1206,14 +1535,27 @@ static void boot_args_begin(const struct boot_plan *plan, const struct video_mod
         ba->CommandLine[i] = command_line[i];
 #if defined(__aarch64__)
     ba->physBase = plan->image.base_paddr;
-    ba->virtBase = plan->image.base_vaddr;
+    // Where the kernel runs: the address it was linked for plus the slide.
+    ba->virtBase = plan->image.base_vaddr + plan->image.slide;
     // A whole 16 KiB kernel page past the arena (efi_main sizes it so).
     ba->topOfKernelData = plan->arena.end;
 #else
     ba->efiMode = BOOT_ARGS_EFIMODE64;
+    // System integrity protection is fully on unless the signed policy
+    // relaxes it (bsd/kern/kern_csr.c reads csrActiveConfig only with the
+    // flag); nothing on the command line does (ADR-813).
+    if ((manifest.policy & (POLICY_UNSEALED_ROOT | POLICY_INTEGRITY_MASK)) != 0) {
+        ba->flags |= BOOT_ARGS_FLAG_CSR_ACTIVE_CONFIG;
+        if ((manifest.policy & POLICY_INTEGRITY_MASK) != 0)
+            ba->csrActiveConfig = (uint32_t)(manifest.policy >> 32);
+        if ((manifest.policy & POLICY_UNSEALED_ROOT) != 0)
+            ba->csrActiveConfig |= CSR_ALLOW_UNAUTHENTICATED_ROOT;
+    }
     // kaddr is the lowest segment's physical address and ksize reaches the end
     // of the arena, so XNU's first free page is the one after the loader's
-    // last (BUG-25). kslide stays zero: the image is where it was linked.
+    // last (BUG-25). kslide is how far the image lies from where it was
+    // linked; xnu checks it against kaddr (i386_vm_init.c).
+    ba->kslide = (uint32_t)plan->image.slide;
     ba->kaddr = (uint32_t)plan->image.base_paddr;
     ba->ksize = (uint32_t)(plan->arena.end - plan->image.base_paddr);
     // A kernel collection names its own header region so xnu can read the
@@ -1277,92 +1619,93 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("filesystem", EFI_NOT_FOUND);
         return EFI_LOAD_ERROR;
     }
-    read_config(sfs);
-    set_command_line(loaded);
+    efi_status trust = load_manifest(sfs);
+    if (trust != EFI_SUCCESS)
+        return trust;
+    trust = check_epoch();
+    if (trust != EFI_SUCCESS)
+        return trust;
+    if (set_command_line(sfs, loaded) != 0)
+        return trust_refuse(TRUST_COMMAND_LINE, TRUST_NOT_ALLOWED);
 
-    // Each list ends with an empty string, the loop's stop.
-    static const char paths[] = "\\system\\kernelcache\0\\system\\kernel\0"
-                                "\\system\\kernel.elf\0\\kernel.elf\0\\kernel\0";
+    // The kernel has one name, whatever its format.
+    static const char kernel_path[] = "\\system\\kernelcache";
     void *file = 0;
-    const char *opened = 0;
-    for (const char *p = paths; *p != 0; p += string_length(p) + 1) {
-        if (open_file(sfs, p, &file) == 0) {
-            opened = p;
-            break;
-        }
-    }
-    if (!file) {
-        boot_fail("kernel-not-found", EFI_NOT_FOUND);
-        return EFI_LOAD_ERROR;
-    }
+    trust = open_object(sfs, MANIFEST_KERNEL, TRUST_KERNEL, kernel_path, &file);
+    if (trust != EFI_SUCCESS)
+        return trust;
     serial_puts("LOADER kernel ");
-    serial_puts(opened);
+    serial_puts(kernel_path);
     serial_puts("\n");
 
     uint8_t *data = 0;
     uint64_t size = 0;
+    uint64_t read_began = ticks_now();
     int read_status = read_all(file, &data, &size);
+    ticks_read += ticks_now() - read_began;
     ((struct efi_file_protocol *)file)->close(file);
     if (read_status != 0) {
         boot_fail("read", EFI_LOAD_ERROR);
         return EFI_LOAD_ERROR;
     }
+    // Proved before it is parsed.
+    trust = prove_object(MANIFEST_KERNEL, data, size);
+    if (trust != EFI_SUCCESS) {
+        gBS->free_pool(data);
+        return trust;
+    }
 
-    // An optional RAM disk for the kernel to mount as root: read directly into
-    // its place in the arena once that exists, so no pool block can sit there.
+    // A RAM disk for the kernel to mount as root, when the manifest names
+    // one: read directly into its place in the arena once that exists, so no
+    // pool block can sit there, and proved there.
     void *ramdisk_file = 0;
     uint64_t ramdisk_size = 0;
-#if defined(__x86_64__) || defined(__aarch64__)
-    static const char ramdisk_paths[] = "\\system\\ramdisk.dmg\0\\ramdisk.dmg\0";
-    const char *ramdisk_opened = 0;
-    for (const char *p = ramdisk_paths; *p != 0; p += string_length(p) + 1) {
-        if (open_file(sfs, p, &ramdisk_file) == 0) {
-            ramdisk_opened = p;
-            break;
-        }
-    }
-    if (ramdisk_file) {
-        serial_puts("LOADER ramdisk ");
-        serial_puts(ramdisk_opened);
-        if (query_file_size(ramdisk_file, &ramdisk_size) != 0 || ramdisk_size > 0xffffffffull) {
-            serial_puts("\n");
-            ((struct efi_file_protocol *)ramdisk_file)->close(ramdisk_file);
-            boot_fail("ramdisk-size", EFI_BAD_BUFFER_SIZE);
-            return EFI_LOAD_ERROR;
-        }
-        serial_field(" size=", ramdisk_size);
-        serial_puts("\n");
-    }
-#endif
-
-    // An optional static trust cache (ADR-165): a signed TCHE image built
-    // with the kernel. The loader does not judge it; Image4 checks its
-    // signature when xnu's load_static_trust_cache() hands it over, and a
-    // refused one stops the boot there.
+    // The static trust cache (ADR-165), when the manifest names one: a TCHE
+    // image built with the kernel. The loader proves its bytes; Image4 checks
+    // its own signature when xnu's load_static_trust_cache() hands it over.
     uint64_t trust_cache_size = 0;
     int have_trust_cache = 0;
 #if defined(__x86_64__) || defined(__aarch64__)
-    void *trust_cache_file = 0;
-    static const char trust_cache_path[] = "\\system\\trustcache.img";
-    if (open_file(sfs, trust_cache_path, &trust_cache_file) == 0) {
-        if (query_file_size(trust_cache_file, &trust_cache_size) != 0 || trust_cache_size == 0 ||
-            trust_cache_size > TRUST_CACHE_MAX_BYTES) {
-            ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
-            boot_fail("trust-cache-size", EFI_BAD_BUFFER_SIZE);
-            return EFI_LOAD_ERROR;
-        }
+    if (manifest.objects[MANIFEST_RAMDISK].present) {
+        static const char ramdisk_path[] = "\\system\\ramdisk.dmg";
+        trust = open_object(sfs, MANIFEST_RAMDISK, TRUST_RAMDISK, ramdisk_path, &ramdisk_file);
+        if (trust != EFI_SUCCESS)
+            return trust;
+        ramdisk_size = manifest.objects[MANIFEST_RAMDISK].size;
+        serial_puts("LOADER ramdisk ");
+        serial_puts(ramdisk_path);
+        serial_field(" size=", ramdisk_size);
+        serial_puts("\n");
+    }
+    if (manifest.objects[MANIFEST_TRUST_CACHE].present) {
+        static const char trust_cache_path[] = "\\system\\trustcache.img";
+        void *trust_cache_file = 0;
+        trust = open_object(sfs, MANIFEST_TRUST_CACHE, TRUST_TRUST_CACHE, trust_cache_path,
+                            &trust_cache_file);
+        if (trust != EFI_SUCCESS)
+            return trust;
+        trust_cache_size = manifest.objects[MANIFEST_TRUST_CACHE].size;
         int tc_status = read_into(trust_cache_file, trust_cache_image, trust_cache_size);
         ((struct efi_file_protocol *)trust_cache_file)->close(trust_cache_file);
         if (tc_status != 0) {
             boot_fail("trust-cache-read", EFI_LOAD_ERROR);
             return EFI_LOAD_ERROR;
         }
+        trust = prove_object(MANIFEST_TRUST_CACHE, trust_cache_image, trust_cache_size);
+        if (trust != EFI_SUCCESS)
+            return trust;
         have_trust_cache = 1;
         serial_puts("LOADER trust cache ");
         serial_puts(trust_cache_path);
         serial_field(" size=", trust_cache_size);
         serial_puts("\n");
     }
+#else
+    // This loader hands neither to its kernel, so it accepts neither.
+    if (manifest.objects[MANIFEST_RAMDISK].present)
+        return trust_refuse(TRUST_RAMDISK, TRUST_NOT_ALLOWED);
+    if (manifest.objects[MANIFEST_TRUST_CACHE].present)
+        return trust_refuse(TRUST_TRUST_CACHE, TRUST_NOT_ALLOWED);
 #endif
 
     static struct boot_plan plan;
@@ -1409,7 +1752,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     static struct boot_tree tree;
     static struct video_mode video;
     tree.video = video_find(gBS, &video) ? &video : 0;
-    int tree_ok = tree_begin(&tree) == 0;
+    int tree_ok = tree_begin(&tree) == 0 && tree_trust(&tree) == 0;
 #if defined(__x86_64__)
     int xnu_entry = plan.image.kind == KERNEL_MACHO;
     cpu_report();
@@ -1499,9 +1842,92 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     if (arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
                              trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
         gBS->free_pool(snap.buf);
+        // boot_args describes memory in 32-bit fields: files this large have
+        // no hand-off, and the boot stops here, with boot services still up.
+        serial_field("LOADER ERR arena image-end=", plan.image_end);
+        serial_field(" ramdisk-size=", ramdisk_size);
+        serial_field(" trust-cache-size=", trust_cache_size);
+        serial_puts("\n");
         boot_fail("arena", EFI_BAD_BUFFER_SIZE);
         return EFI_LOAD_ERROR;
     }
+#if defined(__x86_64__)
+    // The kernel's address (BOOT-TRUST.md section 10, slide.h). xnu runs at
+    // the address it was linked for only when the signed policy says so.
+    // Otherwise the loader draws a slide, the image and the arena move up by
+    // it, and a kernel that cannot be moved is not started.
+    if (xnu_entry && (manifest.policy & POLICY_FIXED_ADDRESS) == 0) {
+        uint8_t draw[RANDOM_SEED_LENGTH];
+        uint64_t random = 0;
+        uint64_t slide = 0;
+        uint32_t choices = 0;
+        uint64_t began = ticks_now();
+        int movable = plan.image.can_slide && slide_records_check(data, size, &plan.image) == 0;
+        ticks_slide += ticks_now() - began;
+        // A draw of its own: the seed goes to the kernel, which need not be
+        // able to tell where it is from it.
+        if (movable && random_seed(gBS, draw) != 0) {
+            for (uint32_t i = 0; i < 8; i++)
+                random |= (uint64_t)draw[i] << (8 * i);
+            struct slide_request request = {
+                .start = plan.image_start,
+                .end = plan.arena.end + bootstrap_bytes(&snap),
+                .map_bytes = STATIC_MAP_BYTES,
+            };
+            choices = slide_pick(&snap, &request, random, &slide);
+        }
+        cc_clear(sizeof(draw), draw);
+        random = 0;
+        if (choices != 0) {
+            slide_image(&plan.image, slide);
+            slide = 0;
+        }
+        if (choices == 0 || image_span(&plan.image, &plan.image_start, &plan.image_end) != 0 ||
+            arena_layout_aligned(plan.image_end, tree_size, map_bytes, ramdisk_size, ramdisk_align,
+                                 trust_cache_bytes, runtime_pages, &plan.arena) != 0) {
+            gBS->free_pool(snap.buf);
+            serial_puts(movable ? "LOADER ERR slide no-place\n" : FIXED_KERNEL_REFUSAL);
+            boot_fail("slide", EFI_UNSUPPORTED);
+            return EFI_LOAD_ERROR;
+        }
+        // How many places there were says nothing of the one taken. The
+        // addresses below do, and are shown to a developer only.
+        serial_puts("LOADER slide choices=");
+        serial_hex16(choices);
+        serial_puts("\n");
+        show_addresses = (manifest.policy & POLICY_DEVELOPER) != 0;
+    }
+    else if (xnu_entry) {
+        serial_puts("LOADER slide fixed\n");
+    }
+    // xnu fills its first page tables for everything below the first page it
+    // takes for itself, and has them for the early map only (Idle_PTs_init,
+    // placement.h). A slide was chosen inside it; the fixed address is
+    // checked here.
+    if (xnu_entry && plan.arena.end + bootstrap_bytes(&snap) > STATIC_MAP_BYTES) {
+        gBS->free_pool(snap.buf);
+        // Sizes, not addresses: what is loaded and what xnu can reach.
+        serial_puts("LOADER ERR early-map: the kernel, RAM disk and trust cache end at mib=");
+        serial_hex16((plan.arena.end + bootstrap_bytes(&snap) + 0xfffff) >> 20);
+        serial_puts(", and xnu maps the first mib=");
+        serial_hex16(STATIC_MAP_BYTES >> 20);
+        serial_puts(" before it has its own page tables\n");
+        boot_fail("early-map", EFI_BAD_BUFFER_SIZE);
+        return EFI_LOAD_ERROR;
+    }
+    // xnu reads the firmware's tables in the window through its early map
+    // (placement.h), so a window outside that map is refused now and not
+    // found out after ExitBootServices.
+    uint64_t window_pa = 0;
+    if (xnu_entry && static_map_physical(KERNEL_BASE_X86_64 + plan.arena.runtime,
+                                         runtime_pages * EFI_PAGE_SIZE, &window_pa) != 0) {
+        gBS->free_pool(snap.buf);
+        serial_field("LOADER ERR runtime-window outside the early map start=", plan.arena.runtime);
+        serial_field(" pages=", runtime_pages);
+        serial_puts("\n");
+        return EFI_LOAD_ERROR;
+    }
+#endif
 #if defined(__aarch64__)
     // arm_vm_physmap_init (arm_vm_init.c, ARM_LARGE_MEMORY) maps the physical
     // aperture in two runs, each moved up to agree with its physical address
@@ -1510,21 +1936,49 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
     // 32 MiB above the kernel's lowest page, so the arena reaches that far
     // (the extra pages are reserved with it and stay unused) and ends on a
     // 16 KiB kernel page.
+    // The kernel's address (BOOT-TRUST.md section 10, slide.h): xnu runs
+    // where it was linked only when the signed policy says so. The slide is
+    // virtual, so nothing the loader places moves.
+    if (plan.image.kind == KERNEL_MACHO && (manifest.policy & POLICY_FIXED_ADDRESS) == 0) {
+        uint8_t draw[RANDOM_SEED_LENGTH];
+        uint64_t random = 0;
+        int drawn = plan.image.can_slide && random_seed(gBS, draw) != 0;
+        if (!drawn) {
+            gBS->free_pool(snap.buf);
+            serial_puts(plan.image.can_slide ? "LOADER ERR slide no-random-source\n"
+                                             : FIXED_KERNEL_REFUSAL);
+            boot_fail("slide", EFI_UNSUPPORTED);
+            return EFI_LOAD_ERROR;
+        }
+        for (uint32_t i = 0; i < 8; i++)
+            random |= (uint64_t)draw[i] << (8 * i);
+        plan.image.slide = slide_virtual(random);
+        cc_clear(sizeof(draw), draw);
+        random = 0;
+        serial_puts("LOADER slide choices=");
+        serial_hex16(SLIDE_STEPS);
+        serial_puts("\n");
+    }
+    else if (plan.image.kind == KERNEL_MACHO) {
+        serial_puts("LOADER slide fixed\n");
+    }
     {
         uint64_t floor = plan.image.base_paddr + 0x2000000ull;
         uint64_t end = (plan.arena.end + 0x3fffull) & ~0x3fffull;
         plan.arena.end = end > floor ? end : floor;
     }
 #endif
-    serial_field("LOADER arena base=", plan.arena.base);
-    serial_field(" device-tree=", plan.arena.device_tree);
-    serial_field(" memory-map=", plan.arena.memory_map);
-    serial_field(" ramdisk=", plan.arena.ramdisk);
-    serial_field(" ramdisk-pages=", plan.arena.ramdisk_pages);
-    serial_field(" trust-cache=", plan.arena.trust_cache);
-    serial_field(" runtime=", plan.arena.runtime);
-    serial_field(" end=", plan.arena.end);
-    serial_puts("\n");
+    if (show_addresses) {
+        serial_field("LOADER arena base=", plan.arena.base);
+        serial_field(" device-tree=", plan.arena.device_tree);
+        serial_field(" memory-map=", plan.arena.memory_map);
+        serial_field(" ramdisk=", plan.arena.ramdisk);
+        serial_field(" ramdisk-pages=", plan.arena.ramdisk_pages);
+        serial_field(" trust-cache=", plan.arena.trust_cache);
+        serial_field(" runtime=", plan.arena.runtime);
+        serial_field(" end=", plan.arena.end);
+        serial_puts("\n");
+    }
 
 #if defined(__x86_64__)
     uint64_t handoff32 = 0;
@@ -1541,6 +1995,11 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         serial_puts("\n");
         fill_bytes((void *)(uintptr_t)plan.stage, 0, plan.arena.end - plan.image_start);
         copy_segments(&plan, data);
+        if (plan.image.slide != 0) {
+            uint64_t began = ticks_now();
+            slide_rebase(data, &plan.image, (uint8_t *)(uintptr_t)plan.stage, plan.image_start);
+            ticks_slide += ticks_now() - began;
+        }
         gBS->free_pool(data);
         if (ramdisk_file) {
             struct efi_file_protocol *rf = ramdisk_file;
@@ -1550,6 +2009,9 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("ramdisk-read", EFI_LOAD_ERROR);
                 return EFI_LOAD_ERROR;
             }
+            trust = prove_ramdisk(staged_address(&plan, plan.arena.ramdisk), ramdisk_size);
+            if (trust != EFI_SUCCESS)
+                return trust;
         }
         if (have_trust_cache)
             place_trust_cache(staged_address(&plan, plan.arena.trust_cache), trust_cache_size);
@@ -1589,10 +2051,24 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("ramdisk-read", EFI_LOAD_ERROR);
                 return EFI_LOAD_ERROR;
             }
+            trust = prove_ramdisk((void *)(uintptr_t)plan.arena.ramdisk, ramdisk_size);
+            if (trust != EFI_SUCCESS)
+                return trust;
         }
         if (have_trust_cache)
             place_trust_cache((void *)(uintptr_t)plan.arena.trust_cache, trust_cache_size);
     }
+
+    trust = store_epoch();
+    if (trust != EFI_SUCCESS)
+        return trust;
+#if defined(__aarch64__)
+    {
+        uint64_t counter_hz = 0;
+        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(counter_hz));
+        report_trust_time(counter_hz);
+    }
+#endif
 
     struct xnu_boot_args *ba = staged_address(&plan, plan.arena.boot_args);
     boot_args_begin(&plan, tree.video, ba);
@@ -1630,7 +2106,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
                 boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
                 return EFI_LOAD_ERROR;
             }
-            serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+            if (show_addresses)
+                serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+            else
+                serial_puts("LOADER trust cache range");
             serial_field(" length=", trust_cache_bytes);
             serial_puts(" modules=1\n");
         }
@@ -1657,7 +2136,10 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
             boot_fail("trust-cache-range", EFI_BAD_BUFFER_SIZE);
             return EFI_LOAD_ERROR;
         }
-        serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+        if (show_addresses)
+            serial_field("LOADER trust cache range paddr=", plan.arena.trust_cache);
+        else
+            serial_puts("LOADER trust cache range");
         serial_field(" length=", trust_cache_bytes);
         serial_puts(" modules=1\n");
     }
@@ -1693,6 +2175,7 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("tsc-calibrate", (efi_status)fw.tsc.source);
         halt_forever();
     }
+    report_trust_time(tsc.tsc_hz);
     serial_puts("LOADER tsc source=");
     serial_hex16((uint32_t)tsc.source);
     serial_field(" hz=", tsc.tsc_hz);
@@ -1738,12 +2221,22 @@ efi_status efi_main(efi_handle image_handle, struct efi_system_table *system_tab
         boot_fail("device-tree-build", EFI_BAD_BUFFER_SIZE);
         halt_forever();
     }
+    // The kernel's copy of the random seed is in the tree just written. The
+    // loader's own copies are of no further use and are cleared (BOOT-TRUST.md
+    // section 14).
+    cc_clear(sizeof(dt_storage), dt_storage);
+#if defined(__x86_64__)
+    cc_clear(sizeof(fw.seed), fw.seed);
+#endif
 
     uint64_t bootargs = plan.arena.boot_args;
-    serial_puts("LOADER ebs-ok entry=");
-    serial_hex64(plan.image.entry_paddr);
-    serial_puts(" bootargs=");
-    serial_hex64(bootargs);
+    serial_puts("LOADER ebs-ok");
+    if (show_addresses) {
+        serial_puts(" entry=");
+        serial_hex64(plan.image.entry_paddr);
+        serial_puts(" bootargs=");
+        serial_hex64(bootargs);
+    }
     serial_puts("\n");
 
 #if defined(__x86_64__)
