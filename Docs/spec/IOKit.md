@@ -309,7 +309,7 @@ QEMU without hardware support measures ratios, not times. Times come from a mach
 
 | Kind | What | Where |
 |---|---|---|
-| Host | the two readers of properties, the writers, both queues, the notification reader: Apple's files as patched, compiled for Linux under ASan and UBSan | `Tests/host/iokit-*` |
+| Host | the two readers of properties, the writers, both queues, the notification reader: Apple's files as patched, compiled for Linux under ASan and UBSan | `Tests/host/iokit_*` |
 | Fuzz | each reader of the table above; 24 process-hours before its merge | `Tests/fuzz`, started by hand |
 | Build | exports against `Docs/spec/IOKit-exports.md`, install name, versions, both architectures, `forge check-links` | gates |
 | Userland | functions that need no driver, under the userland test runner | `Tests/userland/IOKit` |
@@ -320,8 +320,8 @@ The **test driver** is a kernel extension that only test images carry. It publis
 properties of every type, and a user client with: a scalar call, a structure call, one larger than a
 message (out of line), an asynchronous call, a memory to map, a data queue with a notification port, and
 a call that makes a child service appear and another that terminates it. It gives the boot test a known answer for
-each function of the core, which no real device does. It is written for its second purpose too: it can
-answer with wrong data.
+each function of the core, which no real device does. Shared memory with wrong contents needs no help of
+the driver: the program spoils it through its own mapping. Wrong messages are for the host suites.
 
 Two comparisons need no Mac: the property list that the library reads in the binary form must equal the
 one it reads in XML form, for every entry of the registry; and `ioreg -a` must be a property list that

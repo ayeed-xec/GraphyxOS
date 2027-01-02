@@ -7,7 +7,7 @@
 `Manifests/IOKitUser/PROVENANCE`). The target `IOKit` of its Xcode project, the one for macOS, compiles
 110 files. Each is here.
 
-## In the library: 6
+## In the library: 7
 
 | File | How |
 |---|---|
@@ -15,6 +15,7 @@
 | `IOCFSerialize.c` | patches 0003 and 0005 |
 | `IOCFUnserialize.yacc` | patch 0004; `byacc` makes `IOCFUnserialize.tab.c` while building (ADR-1272) |
 | `IODataQueueClient.c` | patch 0006 |
+| `IOCircularDataQueue.c` | as published; its code is xnu's `IOCircularDataQueueImplementation.h`, with the patch `circular-queue-answers` of `Manifests/xnu/patches` |
 | `IOCFURLAccess.c`, `IOTrap.s` | as published |
 
 `mig` makes `iokitmig64.c` from xnu's `osfmk/device/device.defs`, which Apple's project does in its target
@@ -33,13 +34,12 @@
 | 0005 | writing: counts of sets, lengths that do not fit, a leak | `Tests/host/iokit_serialize` |
 | 0006 | data queues: a size in shared memory is read once | `Tests/host/iokit_messages` |
 
-## Not in the library yet: 104
+## Not in the library yet: 103
 
 The step is the one of `Docs/spec/IOKit.md`. A function of these files is not exported (ADR-1271).
 
 | Step | Files | Why | Which |
 |---|---|---|---|
-| 1b | 1 | its code is a header of xnu, which needs a patch first | `IOCircularDataQueue.c` |
 | 3 | 1 | SystemConfiguration for the power preferences | `IOSystemConfiguration.c` |
 | 3 | 1 | only the power parts use it | `platform.subproj/IOPlatformSupport.c` |
 | 3 | 11 | power | `ps.subproj/IOPowerSources.c`, `ps.subproj/IOPowerSourcesPrivate.c`, `pwr_mgt.subproj/IOPMAssertions.c`, `pwr_mgt.subproj/IOPMAutoWake.c`, `pwr_mgt.subproj/IOPMEnergyPrefs.c`, `pwr_mgt.subproj/IOPMLib.c`, `pwr_mgt.subproj/IOPMLibPrivate.c`, `pwr_mgt.subproj/IOPMPowerNotifications.c`, `pwr_mgt.subproj/IOPMRepeatingPower.c`, `pwr_mgt.subproj/IOPMUPSPrefs.c`, `pwr_mgt.subproj/powermanagement.defs` |

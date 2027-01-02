@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The test driver asks for it (Tests/kexts/iokit). -->
+	<key>org.graphyx.iokit-test</key>
+	<true/>
+	<!-- The kernel asks for it before a program may write into a circular data queue. -->
+	<key>com.apple.private.iokit.sharedmemory.writable</key>
+	<true/>
+</dict>
+</plist>

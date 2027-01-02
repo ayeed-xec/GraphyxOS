@@ -6,7 +6,7 @@
 Expected symbols of `IOKit.framework`, built by forge from Apple's `IOKitUser-100231.120.3`
 (`Manifests/IOKit/sources.md`). The install name is
 `/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit`, current version `275.0.0`, compatibility
-version `1.0.0`. The library exports **230** symbols on `x86_64-graphyx` and on `arm64-graphyx`, the same
+version `1.0.0`. The library exports **243** symbols on `x86_64-graphyx` and on `arm64-graphyx`, the same
 set. `Tests/userland/IOKit` compares both lists with the built library.
 
 Apple's project has no list of exports, so every name that its files do not hide is one. Whether macOS 26.5
@@ -19,16 +19,21 @@ From Apple's files:
 `_IOBSDNameMatching`, `_IOCFSerialize`, `_IOCFURLWriteDataAndPropertiesToResource`,
 `_IOCFUnserialize`, `_IOCFUnserializeBinary`, `_IOCFUnserializeWithSize`, `_IOCFUnserializeparse`,
 `_IOCatalogueGetData`, `_IOCatalogueModuleLoaded`, `_IOCatalogueReset`, `_IOCatalogueSendData`,
-`_IOCatalogueTerminate`, `_IOCatlogueGetGenCount`, `_IOCloseConnection`, `_IOCompatibiltyNumber`,
-`_IOConnectAddClient`, `_IOConnectAddRef`, `_IOConnectCallAsyncMethod`,
-`_IOConnectCallAsyncScalarMethod`, `_IOConnectCallAsyncStructMethod`, `_IOConnectCallMethod`,
-`_IOConnectCallScalarMethod`, `_IOConnectCallStructMethod`, `_IOConnectGetService`,
-`_IOConnectMapMemory`, `_IOConnectMapMemory64`, `_IOConnectRelease`, `_IOConnectSetCFProperties`,
-`_IOConnectSetCFProperty`, `_IOConnectSetNotificationPort`, `_IOConnectTrap0`, `_IOConnectTrap1`,
-`_IOConnectTrap2`, `_IOConnectTrap3`, `_IOConnectTrap4`, `_IOConnectTrap5`, `_IOConnectTrap6`,
-`_IOConnectUnmapMemory`, `_IOConnectUnmapMemory64`, `_IOCreateReceivePort`,
-`_IODataQueueAllocateNotificationPort`, `_IODataQueueDataAvailable`, `_IODataQueueDequeue`,
-`_IODataQueueEnqueue`, `_IODataQueuePeek`, `_IODataQueueSetNotificationPort`,
+`_IOCatalogueTerminate`, `_IOCatlogueGetGenCount`, `_IOCircularDataQueueCopyCurrent`,
+`_IOCircularDataQueueCopyLatest`, `_IOCircularDataQueueCopyNext`,
+`_IOCircularDataQueueCopyPrevious`, `_IOCircularDataQueueCreateWithConnection`,
+`_IOCircularDataQueueDestroy`, `_IOCircularDataQueueEnqueue`, `_IOCircularDataQueueGetCurrent`,
+`_IOCircularDataQueueGetLatest`, `_IOCircularDataQueueGetNext`, `_IOCircularDataQueueGetPrevious`,
+`_IOCircularDataQueueIsCurrentDataValid`, `_IOCircularDataQueueSetCursorLatest`,
+`_IOCloseConnection`, `_IOCompatibiltyNumber`, `_IOConnectAddClient`, `_IOConnectAddRef`,
+`_IOConnectCallAsyncMethod`, `_IOConnectCallAsyncScalarMethod`, `_IOConnectCallAsyncStructMethod`,
+`_IOConnectCallMethod`, `_IOConnectCallScalarMethod`, `_IOConnectCallStructMethod`,
+`_IOConnectGetService`, `_IOConnectMapMemory`, `_IOConnectMapMemory64`, `_IOConnectRelease`,
+`_IOConnectSetCFProperties`, `_IOConnectSetCFProperty`, `_IOConnectSetNotificationPort`,
+`_IOConnectTrap0`, `_IOConnectTrap1`, `_IOConnectTrap2`, `_IOConnectTrap3`, `_IOConnectTrap4`,
+`_IOConnectTrap5`, `_IOConnectTrap6`, `_IOConnectUnmapMemory`, `_IOConnectUnmapMemory64`,
+`_IOCreateReceivePort`, `_IODataQueueAllocateNotificationPort`, `_IODataQueueDataAvailable`,
+`_IODataQueueDequeue`, `_IODataQueueEnqueue`, `_IODataQueuePeek`, `_IODataQueueSetNotificationPort`,
 `_IODataQueueWaitForAvailableData`, `_IODispatchCalloutFromCFMessage`,
 `_IODispatchCalloutFromMessage`, `_IOInitContainerClasses`, `_IOIteratorIsValid`, `_IOIteratorNext`,
 `_IOIteratorReset`, `_IOKitGetBusyState`, `_IOKitWaitQuiet`, `_IOKitWaitQuietWithOptions`,
@@ -107,7 +112,7 @@ A function that we cannot build yet has no symbol (ADR-1271).
 | Names | Until |
 |---|---|
 | `IOServiceOpenAsFileDescriptor` | libxpc can take a file descriptor out of a message |
-| `IOCircularDataQueue…` | step 1b, with a patch to the header of xnu that holds their code |
+| `IOCircularDataQueueGetLatestWithBlock`, `…GetNextWithBlock`, `…GetPreviousWithBlock` | Apple declares them and publishes no code |
 | `IOCreatePlugInInterfaceForService`, `IODestroyPlugInInterface` | step 4 |
 | `IOPS…`, `IOPM…`, `IORegisterForSystemPower` and the other power functions | step 3 |
 | `IOHID…` | step 4 |

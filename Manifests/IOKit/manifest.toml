@@ -17,6 +17,7 @@ source_root           = "Frameworks/IOKitUser"
 sources               = [
     "IOCFSerialize.c",
     "IOCFURLAccess.c",
+    "IOCircularDataQueue.c",
     "IODataQueueClient.c",
     "IOKitLib.c",
     "IOTrap.s",

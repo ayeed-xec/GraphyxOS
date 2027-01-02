@@ -12,11 +12,11 @@ ADR-1270 to ADR-1309. Probes: R560 to R579. Branches: `wp/iokit-<step>`, each on
 |---|---|---|
 | 0 | `wp/iokit-0` | the design, the licences, the decisions |
 | 1a | `wp/iokit-1` | the core of the library: registry, properties, matching, notifications, connections, shared memory, data queues; the headers of the network, storage and serial families |
+| 1b | `wp/iokit-1b` | the test driver, `smoke-iokit`, the circular data queue, the probe `iokit/core` |
 
 ## Next
 
-1. Step 1b: the test driver, `smoke-iokit`, the circular data queue, the probes.
-2. Step 2: `ioreg`.
+1. Step 2: `ioreg`, then the other programs of phase 2.
 
 ## Blocked
 
@@ -24,6 +24,7 @@ ADR-1270 to ADR-1309. Probes: R560 to R579. Branches: `wp/iokit-<step>`, each on
 |---|---|
 | Sleep, battery, lid | no platform driver offers them (IOKit.md, phase 3) |
 | Serial ports | no driver publishes one |
+| `IOKitWaitQuiet` for the whole system, and `IOKitGetBusyState` of zero | the kernel holds the first service busy until the daemon that loads extensions has started (phase 6) |
 | `IOServiceOpenAsFileDescriptor` | libxpc has no file descriptors in messages |
 | Preferences of power management | SystemConfiguration.framework, in work elsewhere |
 | USB devices | the xHCI driver, in work elsewhere |
@@ -37,8 +38,9 @@ Each reader needs 24 process-hours under ASan and UBSan before it is merged.
 | property lists, both forms | `Tests/host/iokit_serialize` | under 1, running |
 | notifications | `Tests/host/iokit_messages`, `fuzz_messages` | under 1, running |
 | data queues | `Tests/host/iokit_messages`, `fuzz_queue` | under 1, running |
+| circular data queues | `Tests/host/iokit_circular` | under 1, running |
 
 ## Not verified
 
-- The library in a running system: no program that uses it has run yet. Step 1b does that.
-- Version numbers, names and behaviour of macOS 26.5: no probe has run.
+- Version numbers, names and behaviour of macOS 26.5: no probe has run on a Mac. R560 to R565 wait in
+  `Tests/probes/iokit/core`.

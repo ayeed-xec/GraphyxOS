@@ -505,6 +505,17 @@ family_kext() {
         --plist "Kernel/Extensions/$1/Info.plist" \
         --out "$boot_out/${1%-kext}.kext"
 }
+# The test driver of Tests/boot/smoke-iokit.sh. No other collection carries it.
+build_iokit_test() {
+    iokit_test_out=$boot_out/iokit_test.kext
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --private-first \
+        --src Tests/kexts/iokit \
+        --plist Tests/kexts/iokit/Info.plist \
+        --out "$iokit_test_out"
+}
 sign_disk() {
     bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
     "$FORGE" codesign --identifier org.graphyx.disk "$tc_run/disk"
@@ -613,7 +624,8 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
+# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that calls a test driver
+# (Tests/boot/smoke-iokit.sh, ADR-1275), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
 # ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
 # window server as launchd's job
@@ -621,7 +633,7 @@ build_userland() {
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input nvram; do
+    for name in display iosurface iokit windowserver windowserver-service input nvram; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
@@ -827,9 +839,10 @@ FACTS
         build_apfs
         build_tmpfs
         build_disk
+        build_iokit_test
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
-            "${disk_kexts[@]}"; do
+            "${disk_kexts[@]}" "$iokit_test_out"; do
             # A bundle of personalities alone has no code to check (ADR-624);
             # any other bundle without its executable stops the run here.
             binary=$(Tools/ci/kext-binary.sh "$kext")
@@ -844,6 +857,9 @@ FACTS
         "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
             --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"
+        "$KC" -o "$boot_out/iokit.kc" --arch arm64 --kernel "$boot_out/kernel" \
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
+            "${disk_kexts[@]}" "$iokit_test_out"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -957,6 +973,7 @@ FACTS
         build_apfs
         build_tmpfs
         build_disk
+        build_iokit_test
         family_kext ACPIPlatform
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {
@@ -965,6 +982,9 @@ FACTS
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
             "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}"
+        "$KC" -o "$boot_out/iokit.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
+            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}" \
+            "$iokit_test_out"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh
