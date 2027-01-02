@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a record of this type has four bytes, and one with another size is refused, as an A
+# record is. (ADR-1175)
+
+--- a/mDNSCore/DNSCommon.c
++++ b/mDNSCore/DNSCommon.c
+@@ -3759,6 +3759,8 @@
+     }
+     case kDNSType_TSR:
+     {
++        if (rdlength != sizeof(rdb->tsr_value))
++            goto fail;
+         rdb->tsr_value  = (mDNSs32) ((mDNSu32)ptr[0] << 24 | (mDNSu32)ptr[1] << 16 | (mDNSu32)ptr[2] << 8 | ptr[3]);
+         break;
+     }

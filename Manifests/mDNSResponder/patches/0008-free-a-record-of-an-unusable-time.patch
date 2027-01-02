@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a record whose time is out of range is refused, and freed as with the other refusals
+# of the same function. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -1677,6 +1677,7 @@
+         {
+             LogRedact(MDNS_LOG_CATEGORY_MDNS, MDNS_LOG_ERROR, "tsrTimestamp[%u] out of range (%d) on TSR for " PRI_DM_NAME "",
+                       tsrTimestamp, MaxTimeSinceReceived, DM_NAME_PARAM(rr->resrec.name));
++            freeL("AuthRecord/handle_regrecord_request", rr);
+             return mStatus_BadParamErr;
+         }
+         currentTSR = mDNSGetTSRForAuthRecord(&mDNSStorage, rr);

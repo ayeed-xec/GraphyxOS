@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the cache holds "no such record" under the type that was asked for. For NSEC that entry
+# has no data, so it is no answer to a question for another type. (ADR-1175)
+
+--- a/mDNSCore/DNSCommon.c
++++ b/mDNSCore/DNSCommon.c
+@@ -1942,7 +1942,8 @@
+     int len, bitmaplen;
+     const mDNSu8 *bmap;
+ 
+-    if (rr->rrtype != kDNSType_NSEC) return mDNSfalse;
++    // A cached "there is no NSEC record" has the type and no data, and says nothing of any type
++    if (rr->rrtype != kDNSType_NSEC || !rr->rdlength) return mDNSfalse;
+ 
+     len = DomainNameLength(&rdb->name);
+     // If the domain name in the NSEC RDATA is malformed, then this is an invalid NSEC record.
+@@ -1959,7 +1960,7 @@
+ // which means that the type exists.
+ mDNSexport mDNSBool RRAssertsNonexistence(const ResourceRecord *const rr, mDNSu16 type)
+ {
+-    if (rr->rrtype != kDNSType_NSEC) return mDNSfalse;
++    if (rr->rrtype != kDNSType_NSEC || !rr->rdlength) return mDNSfalse;
+ 
+     return !RRAssertsExistence(rr, type);
+ }

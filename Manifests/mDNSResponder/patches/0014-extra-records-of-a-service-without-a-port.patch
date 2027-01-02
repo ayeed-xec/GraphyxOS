@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a service registered with port zero has an SRV record and its extra records. They
+# are taken back together, as those of any other service are. (ADR-1175)
+
+--- a/mDNSCore/mDNS.c
++++ b/mDNSCore/mDNS.c
+@@ -14558,10 +14558,14 @@
+         ExtraResourceRecord *e = sr->Extras;
+ 
+         if (sr->RR_SRV.resrec.RecordType != kDNSRecordTypeUnregistered) return;
+-        if (sr->RR_TXT.resrec.RecordType != kDNSRecordTypeUnregistered) return;
+-        if (sr->RR_PTR.resrec.RecordType != kDNSRecordTypeUnregistered) return;
+-        if (sr->RR_ADV.resrec.RecordType != kDNSRecordTypeUnregistered) return;
+-        for (i=0; i<sr->NumSubTypes; i++) if (sr->SubTypes[i].resrec.RecordType != kDNSRecordTypeUnregistered) return;
++        // A set that was registered with port zero has no records but its SRV record and the extra ones
++        if (!mDNSIPPortIsZero(sr->RR_SRV.resrec.rdata->u.srv.port))
++        {
++            if (sr->RR_TXT.resrec.RecordType != kDNSRecordTypeUnregistered) return;
++            if (sr->RR_PTR.resrec.RecordType != kDNSRecordTypeUnregistered) return;
++            if (sr->RR_ADV.resrec.RecordType != kDNSRecordTypeUnregistered) return;
++            for (i=0; i<sr->NumSubTypes; i++) if (sr->SubTypes[i].resrec.RecordType != kDNSRecordTypeUnregistered) return;
++        }
+ 
+         while (e)
+         {
+@@ -14595,6 +14599,24 @@
+ mDNSlocal void NSSCallback(mDNS *const m, AuthRecord *const rr, mStatus result)
+ {
+     ServiceRecordSet *sr = (ServiceRecordSet *)rr->RecordContext;
++    ExtraResourceRecord *e = mDNSNULL, *next;
++
++    // When the SRV record is gone, its extra records go too. ServiceCallback passes the result on after the last one
++    if (result != mStatus_NoError)
++        for (e = sr->Extras; e; e = e->next)
++            if (e->r.resrec.RecordType != kDNSRecordTypeUnregistered) break;
++    if (e)
++    {
++        if (result == mStatus_NameConflict) sr->Conflict = mDNStrue;
++        else if (result != mStatus_MemFree && sr->ServiceCallback) sr->ServiceCallback(m, sr, result);
++        for (e = sr->Extras; e; e = next)
++        {
++            next = e->next;     // The last one may free the whole set
++            if (e->r.resrec.RecordType != kDNSRecordTypeUnregistered &&
++                e->r.resrec.RecordType != kDNSRecordTypeDeregistering) mDNS_Deregister(m, &e->r);
++        }
++        return;
++    }
+     if (sr->ServiceCallback)
+         sr->ServiceCallback(m, sr, result);
+ }

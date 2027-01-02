@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a packet is compared with the time that it can have. What comes from the network is
+# held to 4,500 seconds, also our own packets, so a record that lives longer is compared
+# with that. (ADR-1175)
+
+--- a/mDNSCore/mDNS.c
++++ b/mDNSCore/mDNS.c
+@@ -10261,7 +10261,9 @@
+                     if (IdenticalSameNameRecord(&m->rec.r.resrec, &rr->resrec))
+                     {
+                         // If the RR in the packet is identical to ours, just check they're not trying to lower the TTL on us
+-                        if (m->rec.r.resrec.rroriginalttl >= rr->resrec.rroriginalttl/2 || m->SleepState)
++                        // (GetLargeResourceRecord gives no record more than the maximum, and so neither our own packet that we hear)
++                        const mDNSu32 ourttl = (rr->resrec.rroriginalttl < mDNSMaximumMulticastTTLSeconds) ? rr->resrec.rroriginalttl : mDNSMaximumMulticastTTLSeconds;
++                        if (m->rec.r.resrec.rroriginalttl >= ourttl/2 || m->SleepState)
+                         {
+                             // If we were planning to send on this -- and only this -- interface, then we don't need to any more
+                             if      (rr->ImmedAnswer == InterfaceID) { rr->ImmedAnswer = mDNSNULL; rr->ImmedUnicast = mDNSfalse; }

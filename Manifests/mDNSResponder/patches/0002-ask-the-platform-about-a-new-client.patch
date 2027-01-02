@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the daemon's platform layer says who the client of a new connection is, from the
+# kernel, and whether it may stay under the limit for its user. (ADR-1175, ADR-1178, ADR-1179)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -5038,7 +5038,14 @@
+     }
+     else
+     {
++        mDNSu32 uid;
++        if (!udsSupportAcceptClient(sd, &uid))
++        {
++            dnssd_close(sd);
++            return;
++        }
+         request_state *request = NewRequest();
++        request->uid   = uid;
+         request->ts    = t_morecoming;
+         request->sd    = sd;
+         request->errsd = sd;
+--- a/mDNSShared/uds_daemon.h
++++ b/mDNSShared/uds_daemon.h
+@@ -245,6 +245,8 @@
+ /* Routines that uds_daemon expects to link against: */
+ 
+ typedef void (*udsEventCallback)(int fd, void *context);
++// Whether the client of an accepted connection may stay, and its effective user id.
++extern mDNSBool udsSupportAcceptClient(dnssd_sock_t fd, mDNSu32 *uid);
+ extern mStatus udsSupportAddFDToEventLoop(dnssd_sock_t fd, udsEventCallback callback, void *context, void **platform_data);
+ extern ssize_t udsSupportReadFD(dnssd_sock_t fd, char* buf, mDNSu32 len, int flags, void *platform_data);
+ extern mStatus udsSupportRemoveFDFromEventLoop(dnssd_sock_t fd, void *platform_data); // Note: This also CLOSES the file descriptor as well

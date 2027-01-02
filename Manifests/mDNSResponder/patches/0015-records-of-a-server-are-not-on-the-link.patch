@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a record that only a DNS server has is not on the link. A packet of the link neither
+# conflicts with it nor makes it answer there. (ADR-1175)
+
+--- a/mDNSCore/mDNS.c
++++ b/mDNSCore/mDNS.c
+@@ -10240,6 +10240,8 @@
+             {
+                 AuthRecord *rr = m->CurrentRecord;
+                 m->CurrentRecord = rr->next;
++                // A record that only a DNS server has is not on this link, and neither defends itself here nor gives way
++                if (AuthRecord_uDNS(rr)) continue;
+                 // We accept all multicast responses, and unicast responses resulting from queries we issued
+                 // For other unicast responses, this code accepts them only for responses with an
+                 // (apparently) local source address that pertain to a record of our own that's in probing state
