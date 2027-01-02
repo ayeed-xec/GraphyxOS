@@ -7,7 +7,7 @@
 
 #if defined(__aarch64__)
 
-#include <arm_neon.h>
+#include "neon_div255.h"
 
 static uint8x16_t repeat(const uint8_t four[4])
 {
@@ -15,12 +15,6 @@ static uint8x16_t repeat(const uint8_t four[4])
     for (int i = 0; i < 16; i++)
         all[i] = four[i & 3];
     return vld1q_u8(all);
-}
-
-// blend_div255, as a narrowing add of the high halves.
-static uint8x8_t div255(uint16x8_t x)
-{
-    return vaddhn_u16(vaddq_u16(x, vdupq_n_u16(1)), vshrq_n_u16(x, 8));
 }
 
 // (a b + c) / 255
