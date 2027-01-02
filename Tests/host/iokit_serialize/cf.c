@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { NONE, NULL_TYPE, BOOLEAN, NUMBER, STRING, DATA, ARRAY, SET, DICTIONARY, DATE, UUID };
+enum { NONE, NULL_TYPE, BOOLEAN, NUMBER, STRING, DATA, ARRAY, SET, DICTIONARY };
 
 struct cf {
     CFTypeID type;
@@ -17,7 +17,6 @@ struct cf {
     union {
         int64_t integer;
         double real;
-        CFSInt128Struct wide;
     } value;
     char *bytes; // a zero follows
     CFIndex length;
@@ -33,8 +32,6 @@ unsigned long cf_comparisons, cf_most_comparisons = ~0UL;
 
 static const struct cf yes = {.type = BOOLEAN, .references = -1, .value.integer = 1};
 static const struct cf no = {.type = BOOLEAN, .references = -1};
-static const struct cf null = {.type = NULL_TYPE, .references = -1};
-const CFNullRef kCFNull = &null;
 const CFBooleanRef kCFBooleanTrue = &yes, kCFBooleanFalse = &no;
 const CFDictionaryKeyCallBacks kCFTypeDictionaryKeyCallBacks = {0, "", "", "", "", ""};
 const CFDictionaryValueCallBacks kCFTypeDictionaryValueCallBacks = {0, "", "", "", ""};
@@ -120,9 +117,6 @@ Boolean CFEqual(CFTypeRef p, CFTypeRef q)
     case NUMBER: {
         // by value: the size is not part of it, whether it is real is
         double x = 0, y = 0;
-        if (a->number_type == kCFNumberSInt128Type || b->number_type == kCFNumberSInt128Type)
-            return a->number_type == b->number_type && a->value.wide.high == b->value.wide.high &&
-                   a->value.wide.low == b->value.wide.low;
         bool real =
             a->number_type == kCFNumberFloat32Type || a->number_type == kCFNumberFloat64Type;
         if (real !=
@@ -133,11 +127,8 @@ Boolean CFEqual(CFTypeRef p, CFTypeRef q)
         x = a->value.real, y = b->value.real;
         return x == y || (x != x && y != y);
     }
-    case DATE:
-        return a->value.real == b->value.real;
     case STRING:
     case DATA:
-    case UUID:
         return !a->length || !memcmp(a->bytes, b->bytes, (size_t)a->length);
     case ARRAY:
         for (CFIndex i = 0; i < a->count; i++)
@@ -197,15 +188,6 @@ CFTypeID CFDictionaryGetTypeID(void)
     return DICTIONARY;
 }
 
-CFTypeID CFDateGetTypeID(void)
-{
-    return DATE;
-}
-CFTypeID CFUUIDGetTypeID(void)
-{
-    return UUID;
-}
-
 Boolean CFBooleanGetValue(CFBooleanRef o)
 {
     return check(o, BOOLEAN)->value.integer != 0;
@@ -237,13 +219,6 @@ CFNumberRef CFNumberCreate(CFAllocatorRef a, CFNumberType type, const void *valu
     case kCFNumberFloat64Type:
         o->value.real = *(const double *)value;
         break;
-    case kCFNumberDoubleType:
-        o->number_type = kCFNumberFloat64Type;
-        o->value.real = *(const double *)value;
-        break;
-    case kCFNumberSInt128Type:
-        o->value.wide = *(const CFSInt128Struct *)value;
-        break;
     default:
         stop("number type not in this stand-in");
     }
@@ -259,15 +234,6 @@ Boolean CFNumberGetValue(CFNumberRef p, CFNumberType type, void *value)
 {
     const struct cf *o = check(p, NUMBER);
     bool real = o->number_type == kCFNumberFloat32Type || o->number_type == kCFNumberFloat64Type;
-    if (type == kCFNumberSInt128Type && !real) {
-        *(CFSInt128Struct *)value =
-            o->number_type == type
-                ? o->value.wide
-                : (CFSInt128Struct){o->value.integer < 0 ? -1 : 0, (uint64_t)o->value.integer};
-        return true;
-    }
-    if (o->number_type == kCFNumberSInt128Type)
-        stop("a wide number read as a narrow one");
     switch (type) {
     case kCFNumberDoubleType:
         *(double *)value = real ? o->value.real : (double)o->value.integer;
@@ -282,24 +248,6 @@ Boolean CFNumberGetValue(CFNumberRef p, CFNumberType type, void *value)
         return *(int *)value == o->value.integer;
     }
     stop("number type not in this stand-in");
-}
-
-Boolean CFNumberIsFloatType(CFNumberRef o)
-{
-    const CFNumberType type = check(o, NUMBER)->number_type;
-    return type == kCFNumberFloat32Type || type == kCFNumberFloat64Type;
-}
-
-CFDateRef CFDateCreate(CFAllocatorRef a, CFAbsoluteTime at)
-{
-    (void)a;
-    struct cf *o = create(DATE);
-    o->value.real = at;
-    return o;
-}
-CFAbsoluteTime CFDateGetAbsoluteTime(CFDateRef o)
-{
-    return check(o, DATE)->value.real;
 }
 
 static struct cf *bytes(CFTypeID type, const void *from, CFIndex length)
@@ -373,7 +321,7 @@ CFStringRef cf_constant(const char *text)
     static struct {
         const char *text;
         struct cf object;
-    } table[128];
+    } table[8];
     for (size_t i = 0; i < sizeof(table) / sizeof(*table); i++) {
         if (!table[i].text) {
             table[i].text = text;
@@ -417,34 +365,6 @@ CFIndex CFStringGetLength(CFStringRef p)
         units += (c & 0xC0) == 0x80 ? 0 : c >= 0xF0 ? 2 : 1;
     }
     return units;
-}
-
-// The whole string alone, as UTF-8.
-CFIndex CFStringGetBytes(CFStringRef p, CFRange range, CFStringEncoding e, UInt8 loss,
-                         Boolean external, UInt8 *buffer, CFIndex size, CFIndex *used)
-{
-    const struct cf *o = check(p, STRING);
-    (void)loss, (void)external;
-    if (range.location != 0 || range.length != CFStringGetLength(p) || e != kCFStringEncodingUTF8)
-        stop("part of a string, or an encoding not in this stand-in");
-    *used = o->length;
-    if (buffer && size < o->length)
-        stop("a buffer too small for the string");
-    if (buffer && o->length)
-        memcpy(buffer, o->bytes, (size_t)o->length);
-    return range.length;
-}
-
-CFUUIDRef CFUUIDCreateFromUUIDBytes(CFAllocatorRef a, CFUUIDBytes from)
-{
-    (void)a;
-    return bytes(UUID, &from, sizeof(from));
-}
-CFUUIDBytes CFUUIDGetUUIDBytes(CFUUIDRef o)
-{
-    CFUUIDBytes to;
-    memcpy(&to, check(o, UUID)->bytes, sizeof(to));
-    return to;
 }
 
 CFDataRef CFDataCreate(CFAllocatorRef a, const UInt8 *from, CFIndex length)

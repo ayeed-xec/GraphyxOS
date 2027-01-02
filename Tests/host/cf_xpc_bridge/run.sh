@@ -5,8 +5,8 @@
 # The way of a message from another program into CoreFoundation objects: libxpc's own
 # reader, the bridge of CoreFoundation (ADR-1284), and powerd's checks of what came out
 # (ADR-1288), with the address and undefined sanitizers and a fuzzer. Mach, dispatch and
-# launchd are the model of Tests/host/libxpc_behaviour, CoreFoundation the strict stand-in
-# of Tests/host/iokit_serialize. FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzer
+# launchd are the model of Tests/host/libxpc_behaviour, CoreFoundation is the strict stand-in
+# beside this script. FUZZ_SECONDS, FUZZ_JOBS and FUZZ_CORPUS make the fuzzer
 # run longer, on more cores and from a corpus that is kept.
 set -euo pipefail
 
@@ -19,7 +19,6 @@ fi
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../../.." && pwd)"
 model="$root/Tests/host/libxpc_behaviour"
-standin="$root/Tests/host/iokit_serialize"
 library="$root/Libraries/libxpc"
 cc=${BLOCKS_CC:-clang}
 base="${BUILD_DIR:-${TMPDIR:-/tmp}}"
@@ -63,7 +62,7 @@ cp "$out/Sources/CoreFoundation/internalInclude/CFXPCBridge.h" "$inc/"
 # shellcheck disable=SC2054 # the commas belong to the flag
 flags=(-std=gnu11 -O1 -g -fblocks -Wall -Wextra -Werror -Wshadow -D_GNU_SOURCE
     -fsanitize=address,undefined -fno-sanitize-recover=all
-    -I"$here" -I"$model" -I"$model/include" -I"$inc" -isystem "$standin/include" -I"$library/src" -I"$library/include"
+    -I"$here" -I"$model" -I"$model/include" -I"$inc" -isystem "$here/include" -I"$library/src" -I"$library/include"
     -I"$root/Manifests/PowerManagement/src"
     '-DCF_ASSUME_NONNULL_BEGIN=' '-DCF_ASSUME_NONNULL_END=' '-DCF_EXTERN_C_BEGIN='
     '-DCF_EXTERN_C_END=' '-DCF_EXPORT=extern')
@@ -81,7 +80,7 @@ build() {
             -Drealloc=library_realloc -Dstrdup=library_strdup -c -o "$object" "$file"
         objects+=("$object")
     done
-    for file in "$model"/{mach,dispatch,launchd,dyld}.c "$standin/cf.c" "$here/read.c" "$main" \
+    for file in "$model"/{mach,dispatch,launchd,dyld}.c "$here/cf.c" "$here/read.c" "$main" \
         "$root/Manifests/PowerManagement/src/MessageShape.c" \
         "$root/Manifests/CoreFoundation/src/CFXPCBridge.m"; do
         object="$output.d/${file##*/}.o"

@@ -21,7 +21,6 @@ typedef long CFIndex;
 typedef unsigned long CFTypeID, CFOptionFlags, CFHashCode;
 typedef uint32_t CFStringEncoding;
 typedef CFIndex CFNumberType;
-typedef double CFAbsoluteTime;
 typedef struct {
     CFIndex location, length;
 } CFRange;
@@ -29,7 +28,6 @@ typedef struct {
 // CoreFoundation's own types let one pointer stand for another in the same way.
 typedef const void *CFTypeRef;
 typedef const struct cf *CFAllocatorRef, *CFBooleanRef, *CFNumberRef, *CFStringRef;
-typedef const struct cf *CFDateRef, *CFUUIDRef, *CFNullRef;
 typedef const struct cf *CFDataRef, *CFArrayRef, *CFSetRef, *CFDictionaryRef;
 typedef struct cf *CFMutableDataRef, *CFMutableArrayRef, *CFMutableSetRef, *CFMutableDictionaryRef;
 
@@ -63,20 +61,10 @@ enum {
     kCFNumberCFIndexType,
     kCFNumberNSIntegerType,
     kCFNumberCGFloatType,
-    kCFNumberSInt128Type, // private in CoreFoundation
 };
-typedef struct {
-    int64_t high;
-    uint64_t low;
-} CFSInt128Struct;
-typedef struct {
-    UInt8 byte[16];
-} CFUUIDBytes;
 enum { kCFStringEncodingMacRoman = 0, kCFStringEncodingUTF8 = 0x08000100 };
 
 #define kCFAllocatorDefault ((CFAllocatorRef)0)
-#define kCFAbsoluteTimeIntervalSince1970 978307200.0
-extern const CFNullRef kCFNull;
 extern const CFBooleanRef kCFBooleanTrue, kCFBooleanFalse;
 extern const CFDictionaryKeyCallBacks kCFTypeDictionaryKeyCallBacks;
 extern const CFDictionaryValueCallBacks kCFTypeDictionaryValueCallBacks;
@@ -92,18 +80,11 @@ CFTypeID CFGetTypeID(CFTypeRef o);
 CFTypeID CFNullGetTypeID(void), CFBooleanGetTypeID(void), CFNumberGetTypeID(void);
 CFTypeID CFStringGetTypeID(void), CFDataGetTypeID(void), CFArrayGetTypeID(void);
 CFTypeID CFSetGetTypeID(void), CFDictionaryGetTypeID(void);
-CFTypeID CFDateGetTypeID(void), CFUUIDGetTypeID(void);
 
 Boolean CFBooleanGetValue(CFBooleanRef o);
 CFNumberRef CFNumberCreate(CFAllocatorRef a, CFNumberType type, const void *value);
 CFNumberType CFNumberGetType(CFNumberRef o);
 Boolean CFNumberGetValue(CFNumberRef o, CFNumberType type, void *value);
-Boolean CFNumberIsFloatType(CFNumberRef o);
-
-CFDateRef CFDateCreate(CFAllocatorRef a, CFAbsoluteTime at);
-CFAbsoluteTime CFDateGetAbsoluteTime(CFDateRef o);
-CFUUIDRef CFUUIDCreateFromUUIDBytes(CFAllocatorRef a, CFUUIDBytes bytes);
-CFUUIDBytes CFUUIDGetUUIDBytes(CFUUIDRef o);
 
 CFStringRef CFStringCreateWithBytes(CFAllocatorRef a, const UInt8 *bytes, CFIndex length,
                                     CFStringEncoding e, Boolean external);
@@ -114,8 +95,6 @@ CFDataRef CFStringCreateExternalRepresentation(CFAllocatorRef a, CFStringRef o, 
                                                UInt8 loss);
 const char *CFStringGetCStringPtr(CFStringRef o, CFStringEncoding e);
 CFIndex CFStringGetLength(CFStringRef o);
-CFIndex CFStringGetBytes(CFStringRef o, CFRange range, CFStringEncoding e, UInt8 loss,
-                         Boolean external, UInt8 *buffer, CFIndex size, CFIndex *used);
 
 CFDataRef CFDataCreate(CFAllocatorRef a, const UInt8 *bytes, CFIndex length);
 CFMutableDataRef CFDataCreateMutable(CFAllocatorRef a, CFIndex capacity);
