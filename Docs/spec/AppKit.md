@@ -72,6 +72,13 @@ Intrinsic size (-1 is "no intrinsic size on that axis"), and first baseline from
 last baseline from the bottom, for the title "Button" in the system font of the size.
 Alignment rectangle insets are 0 on all sides but where noted.
 
+A lead on where these widths come from (worked through for the push button and the checkbox
+only, by the CoreText session): the title's own width is the same on 26.3 and 27.3.1
+(29.2104, 34.8638 and 40.2886 points for the three font sizes); 26.3 rounds it up to a whole
+point before the margins are added, 27.3.1 to a half point. If the `width` lines of a macOS
+26 run agree, the button's width is that rule and the table below keeps only the margins.
+Not measured yet.
+
 | Control | mini | small | regular | large |
 |---|---|---|---|---|
 | push button | 46x16, 12/4 | 55x20, 14/6 | 65x24, 17/7 | 69x28, 19/9 |
@@ -558,6 +565,30 @@ attributed strings, formatters; 9 predicates; 11 XPC, distributed notifications)
 Inside a phase, classes are taken in the census's order (C1). The Swift overlay of AppKit
 and what SwiftUI needs of AppKit are not in these phases; they are planned when the Swift
 runtime's phase asks (`Docs/SWIFTUI-FEASIBILITY.md`).
+
+### Proposed order after the import counts
+
+A proposal, not decided: the table above stays the plan until the coordinating session
+accepts this. It comes from the counts of `Docs/spec/census/appkit-demand.md`, which are a
+lead from macOS 27.3.1 (78 programs), and is checked again when the probe has run on macOS 26.
+
+What moves, and why it can:
+
+| Step | Contains | Moved from | Needs | Count (of 78) |
+|---|---|---|---|---|
+| A1 | as above, and `NSApplicationMain` for a program without a main nib, `NSBeep` as a call that is there (sound comes with the audio work) | A6 | as A1 | `NSApplicationMain` 41, `NSBeep` 30 |
+| A2, A3, A4 | unchanged | | | |
+| A4b alerts | `NSPanel`, modal sessions, sheets, `NSAlert` with its standard layout, `NSHelpManager`'s entry points | A10 | A4 only: an alert is buttons, labels and an image in a panel | `NSAlert` 49, `NSPanel` 30 |
+| A3w workspace | `NSWorkspace`: open a URL or file, open an application with `NSWorkspaceOpenConfiguration`, the running applications and `NSRunningApplication` of others, its notification centre, icons for files, file kinds; `NSApplication`'s check-in | A10 and S2 | A2 for icons; CoreServices' phases C5 to C7 (types, open, running list); the server's word on who is in front. Starts when those are on `main`, and waits for no AppKit phase after A3 | `NSWorkspace` 55, `NSRunningApplication` 24 |
+| A5, S1, A6, A7, A8, A9 | unchanged | | | |
+| A10a open and save | `NSOpenPanel`, `NSSavePanel` and the service that runs them | A10 | A7 to A9 (the file list is an outline view with a text field and scrolling); F 4, F 11 | 38, 34 |
+| A10b documents and the other panels | `NSDocument`, `NSDocumentController`, `NSColorPanel`, `NSFontPanel`, printing panels' entry points | A10 | A10a; F 7 | `NSDocument` 14, `NSColorPanel` 11 |
+| A11 to A13, S2, S3 | unchanged; S2 now needs A3w, not A10 | | | |
+
+The open and save panels cannot come before A9 without a second, smaller file list that
+would be thrown away afterwards, so they stay behind the data views and only lose the
+documents in front of them. A7 to A9 are the longest stretch; if programs wait on the panels
+then, the answer is more hands on A7 to A9, not a stand-in panel.
 
 ### What "done" means for a class
 
