@@ -110,6 +110,13 @@ for arch in "$@"; do
 			'^init: 0 of 1 programs failed$' \
 			'initproc failed to start .*\(signal 0, exit status 42 \)$'
 	fi
+	# On arm64 `vectors` runs among the others.
+	vectors=()
+	programs=29
+	if [[ $arch = arm64 ]]; then
+		vectors=('^vectors: 22 checks, 0 failed$' '^init: vectors exited with 0$')
+		programs=30
+	fi
 	boot "$arch" all \
 		'^BSD root: md0,' \
 		'^init: begin, process 1$' \
@@ -120,8 +127,7 @@ for arch in "$@"; do
 		'^init: hello-cli exited with 0$' \
 		'^memory: 14 checks, 0 failed$' \
 		'^init: memory exited with 0$' \
-		'^vectors: 22 checks, 0 failed$' \
-		'^init: vectors exited with 0$' \
+		"${vectors[@]}" \
 		'^threads: 16 checks, 0 failed$' \
 		'^init: threads exited with 0$' \
 		'^queues: 10 checks, 0 failed$' \
@@ -177,7 +183,7 @@ for arch in "$@"; do
 		'^version-file: Version 26\.5 \(Build 25F71\)$' \
 		'^version-file: 11 checks, 0 failed$' \
 		'^init: version-file exited with 0$' \
-		'^init: 0 of 30 programs failed$' \
+		"^init: 0 of $programs programs failed\$" \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
 echo "smoke-userland: dynamically linked programs ran on xnu ($*)"

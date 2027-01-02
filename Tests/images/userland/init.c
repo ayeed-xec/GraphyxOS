@@ -16,20 +16,14 @@
 #include <unistd.h>
 
 static const char *const programs[] = {
-    "hello",          "hello-cli",
-    "memory",         "vectors",
-    "threads",        "queues",
-    "images",         "processes",
-    "tmpfs",          "sh",
-    "shell-edit",     "job-control",
-    "sh-suite",       "locale",
-    "commands",       "commoncrypto",
-    "corefoundation", "objc",
-    "bridge",         "foundation-cf",
-    "foundation",     "en0",
-    "en0-denied",     "collections",
-    "security",       "system-version",
-    "signposts",      "kernel-version",
+    "hello",          "hello-cli",    "memory",
+#if !defined(__x86_64__)
+    "vectors", /* on x86_64 in a boot of its own: smoke-userland.sh says why */
+#endif
+    "threads",        "queues",       "images",   "processes",      "tmpfs",      "sh",
+    "shell-edit",     "job-control",  "sh-suite", "locale",         "commands",   "commoncrypto",
+    "corefoundation", "objc",         "bridge",   "foundation-cf",  "foundation", "en0",
+    "en0-denied",     "collections",  "security", "system-version", "signposts",  "kernel-version",
     "quartzcore",     "version-file",
 };
 
