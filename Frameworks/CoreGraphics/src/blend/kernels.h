@@ -108,8 +108,8 @@ static inline void blend_row_rest(uint8_t *bytes, size_t i, size_t count, const 
 {
     for (; i < count; i++) {
         uint32_t a = alpha[i], k = mask[i];
-        bytes[i] =
-            blend_div255(source[i] * k + bytes[i] * (255 - blend_mul(a, k)) + (a < 255 ? 127 : 0));
+        bytes[i] = blend_div255(source[i] * k + bytes[i] * (255u - blend_mul(a, k)) +
+                                (a < 255 ? 127u : 0u));
     }
 }
 
