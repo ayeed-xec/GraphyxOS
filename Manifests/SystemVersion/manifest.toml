@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /System/Library/CoreServices/SystemVersion.plist, where programs look up the
+# product name, version and build (ADR-841). forge writes it from the version it
+# stamps into every binary; each image.toml puts it in place.
+name    = "SystemVersion"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "data"
+sources = []
+source_root = "Tools/forge"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["SystemVersion.plist"]
+inputs  = ["deployment-version", "src/hostinfo.rs", "src/system_version.rs"]
+tool    = "forge"
+argv    = ["system-version", "$out"]

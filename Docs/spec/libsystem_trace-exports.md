@@ -9,8 +9,8 @@ clean-room `Libraries/libsystem_trace/src` (`Docs/spec/libsystem_trace.md`,
 and runs the same sources on the build host for the behaviour checks. Mach-O
 names carry a leading underscore. The built dylib exports **15** symbols on
 `x86_64-graphyx` and **15** on `arm64-graphyx`, the same set on both targets.
-Install name `/usr/lib/system/libsystem_trace.dylib`, current version and
-compatibility version `1.0.0`, umbrella `System`.
+Install name `/usr/lib/system/libsystem_trace.dylib`, current version
+`1861.120.4`, compatibility version `1.0.0`, umbrella `System`.
 
 ## Exports
 

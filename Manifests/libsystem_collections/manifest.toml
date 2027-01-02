@@ -19,7 +19,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libsystem_collections.dylib"
-current_version       = "1.0.0"
+current_version       = "1752.120.2"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
