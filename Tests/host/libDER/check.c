@@ -844,7 +844,8 @@ static void check_certificate(void)
     CHECK(body.issuer.length > 0 && body.subject.length > 0 && body.issuerID.data == NULL);
     CHECK(PARSE_CONTENT_AS(DERValidity, Validity, &body.validity, &validity) == DR_Success);
     CHECK(validity.notBefore.length == 15 && validity.notAfter.length == 17);
-    CHECK(PARSE_AS(DERSubjPubKeyInfo, SubjPubKeyInfo, &body.subjectPubKey, &key) == DR_Success);
+    CHECK(PARSE_CONTENT_AS(DERSubjPubKeyInfo, SubjPubKeyInfo, &body.subjectPubKey, &key) ==
+          DR_Success);
     CHECK(PARSE_CONTENT_AS(DERAlgorithmId, AlgorithmId, &key.algId, &algorithm) == DR_Success);
     CHECK(DEROidCompare(&algorithm.oid, &oidEcPubKey));
     CHECK(algorithm.params.length == oidEcPrime256v1.length + 2);

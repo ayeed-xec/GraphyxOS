@@ -3,8 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # What the kernel writes to APFS is there after a restart, and after a power cut (ADR-223).
-# An NVMe disk has two partitions: the root, which mkapfs made, and a volume of our own
-# newfs_apfs. xnu boots five times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
+# An NVMe disk has three partitions: the root, which mkapfs made, a volume of our own newfs_apfs,
+# and the first half of another, which no mount may take. xnu boots five times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
 # operation and shuts down; finds its files again, measures, lets several processes work on the
 # same names and writes until the machine is stopped without a word; checks what is left; has a
 # disk that does not take block 0 of the volume's container, which an unmount alone writes; and one
@@ -88,7 +88,11 @@ boot() {
 	if [[ "$start" = 1 ]]; then
 		truncate -s 512M "$BUILD/$arch-new.raw"
 		"$BUILD/newfs_apfs" -v Written "$BUILD/$arch-new.raw"
-		"$BUILD/image" join "$BUILD/$arch.raw" "$from/apfs/write.img" "$BUILD/$arch-new.raw"
+		truncate -s 64M "$BUILD/$arch-short.raw"
+		"$BUILD/newfs_apfs" -v Short "$BUILD/$arch-short.raw"
+		truncate -s 32M "$BUILD/$arch-short.raw"
+		"$BUILD/image" join "$BUILD/$arch.raw" "$from/apfs/write.img" "$BUILD/$arch-new.raw" \
+			"$BUILD/$arch-short.raw"
 	fi
 	local disk=(--disk "$BUILD/$arch.raw") broken=""
 	local fault=""
@@ -138,6 +142,8 @@ tool inspected "$ROOT/Tests/host/apfs_tools/inspected.c" "$ROOT/Tests/host/apfs_
 for arch in "$@"; do
 	boot "$arch" 1 'MACH Reboot' \
 		'^apfswrite: start 1$' \
+		'apfs: the container has 16384 blocks and its device ends before them' \
+		'^apfswrite: and for writing: ok$' \
 		'^apfswrite: all checks passed$' \
 		'^MACH Reboot$'
 	boot "$arch" 2 'apfswrite: now the power goes' \

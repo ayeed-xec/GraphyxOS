@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The current and compatibility versions in a library's manifest are a pair that a Mac
+# recorded for the same install name (Tests/probes/results).
+name = "manifest_versions"
+kind = "script"
+run = "bash run.sh"
+expect = "manifest_versions: every recorded version matches"

@@ -2,12 +2,17 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 #include "FoundationPrivate.h"
+#include "NSStringNumber.h"
 
 #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
 
+#include <errno.h>
+#include <float.h>
 #include <limits.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include <xlocale.h>
 
 #pragma mark Strings for CoreFoundation
 
@@ -647,6 +652,110 @@ static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string
     return length > 0 && length <= own &&
            [self compare:str options:NSLiteralSearch
                    range:NSMakeRange(own - length, length)] == NSOrderedSame;
+}
+
+#pragma mark Numbers
+
+/* The start of the string as UTF-16, as much as a number can be read from: `room` when it
+   fits, else memory that the caller frees. A number is never cut: only a text of more than
+   NUMBER_ROOM units is copied whole. */
+#define NUMBER_ROOM 96
+
+static const uint16_t *NumberUnits(NSString *self, unichar *room, NSUInteger *length,
+                                   unichar **taken)
+{
+    NSUInteger const count = [self length];
+    unichar *units = room;
+
+    *taken = NULL;
+    *length = 0;
+    if (count > NUMBER_ROOM) {
+        units = count <= SIZE_MAX / sizeof(*units) ? malloc(count * sizeof(*units)) : NULL;
+        if (units == NULL)
+            return room;
+        *taken = units;
+    }
+    if (count != 0)
+        [self getCharacters:units range:NSMakeRange(0, count)];
+    *length = count;
+    return units;
+}
+
+static long long IntegerValue(NSString *self, long long least, long long most)
+{
+    unichar room[NUMBER_ROOM], *taken;
+    NSUInteger length;
+    const uint16_t *const units = NumberUnits(self, room, &length, &taken);
+    long long const value = string_number_integer(units, length, least, most);
+
+    free(taken);
+    return value;
+}
+
+- (int)intValue
+{
+    return (int)IntegerValue(self, INT_MIN, INT_MAX);
+}
+
+- (NSInteger)integerValue
+{
+    return (NSInteger)IntegerValue(self, NSIntegerMin, NSIntegerMax);
+}
+
+- (long long)longLongValue
+{
+    return IntegerValue(self, LLONG_MIN, LLONG_MAX);
+}
+
+- (double)doubleValue
+{
+    unichar room[NUMBER_ROOM], *taken;
+    NSUInteger length;
+    const uint16_t *const units = NumberUnits(self, room, &length, &taken);
+    size_t start;
+    size_t const count = string_number_real_extent(units, length, &start);
+    char small[NUMBER_ROOM + 1];
+    char *const text = count < sizeof(small) ? small : malloc(count + 1);
+    double value = 0;
+
+    if (count != 0 && text != NULL) {
+        for (size_t i = 0; i < count; i++)
+            text[i] = (char)units[start + i];
+        text[count] = 0;
+        errno = 0;
+        /* Not for the user's locale (documented). */
+        value = strtod_l(text, NULL, NULL);
+        /* Documented: 0 on underflow; the C library may give the smallest number instead. */
+        if (errno == ERANGE && fabs(value) < 1)
+            value = 0;
+    }
+    if (text != small)
+        free(text);
+    free(taken);
+    return value;
+}
+
+- (float)floatValue
+{
+    double const value = [self doubleValue];
+
+    /* Documented: HUGE_VAL with its sign on overflow. */
+    if (value > FLT_MAX)
+        return HUGE_VALF;
+    if (value < -FLT_MAX)
+        return -HUGE_VALF;
+    return (float)value;
+}
+
+- (BOOL)boolValue
+{
+    unichar room[NUMBER_ROOM], *taken;
+    NSUInteger length;
+    const uint16_t *const units = NumberUnits(self, room, &length, &taken);
+    BOOL const value = string_number_bool(units, length);
+
+    free(taken);
+    return value;
 }
 
 #pragma mark Searching

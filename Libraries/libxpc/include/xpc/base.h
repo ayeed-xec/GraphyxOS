@@ -19,6 +19,10 @@
 
 #define XPC_EXPORT __attribute__((visibility("default")))
 
+/* The caller releases what such a function returns. Our objects are not Objective-C
+   objects, so ARC has nothing to be told. */
+#define XPC_RETURNS_RETAINED
+
 XPC_BEGIN_DECLS
 
 typedef void *xpc_object_t;

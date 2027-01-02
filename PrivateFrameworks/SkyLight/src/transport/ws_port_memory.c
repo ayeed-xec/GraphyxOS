@@ -2,6 +2,7 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 #include "ws_port_memory.h"
+#include "ws_port_mapping.h"
 
 #include <mach/mach_vm.h>
 #include <mach_debug/ipc_info.h>

@@ -58,8 +58,7 @@ static int attribute_size(struct apfs_node *node, const char *name, uint64_t *si
     return error == APFS_ERR_NOTFOUND ? ENOATTR : apfs_errno(error);
 }
 
-static int own_name(struct apfs_node *node, const struct apfs_file_info *info,
-                    struct vnode_attr *vap)
+static int own_name(struct apfs_node *node, struct vnode_attr *vap)
 {
     struct apfs_mounted *m = node->mounted;
     size_t length = 0;
@@ -72,9 +71,6 @@ static int own_name(struct apfs_node *node, const struct apfs_file_info *info,
         VATTR_SET_SUPPORTED(vap, va_name);
         return 0;
     }
-    /* Which of its names a file with several was reached by is for the VFS to say. */
-    if (!S_ISDIR(info->mode) && info->links > 1)
-        return 0;
     lck_mtx_lock(m->core_lock);
     error =
         apfs_volume_name(&m->volume, node->ino, (uint8_t *)vap->va_name, MAXPATHLEN - 1, &length);
@@ -84,6 +80,35 @@ static int own_name(struct apfs_node *node, const struct apfs_file_info *info,
     vap->va_name[length] = 0;
     VATTR_SET_SUPPORTED(vap, va_name);
     return 0;
+}
+
+/* Of a file with several names: the one it was reached by, where that is, and its number. */
+static int link_attributes(struct apfs_node *node, struct vnode_attr *vap)
+{
+    const size_t size = MAXPATHLEN;
+    struct apfs_link link;
+    uint8_t *name = IOMallocZeroData(size);
+    int rc;
+
+    if (name == NULL)
+        return ENOMEM;
+    lck_mtx_lock(node->mounted->core_lock);
+    rc = apfs_node_link(node, &link, name, size - 1);
+    lck_mtx_unlock(node->mounted->core_lock);
+    if (rc == APFS_ERR_OK) {
+        VATTR_RETURN(vap, va_linkid, link.id);
+        VATTR_RETURN(vap, va_parentid, link.parent_id);
+        if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL) {
+            memcpy(vap->va_name, name, link.name_len);
+            vap->va_name[link.name_len] = 0;
+            VATTR_SET_SUPPORTED(vap, va_name);
+        }
+    }
+    IOFreeData(name, size);
+    /* Only damage leaves it without the record of a link: then the inode has to do. */
+    if (rc == APFS_ERR_NOTFOUND)
+        return VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL ? own_name(node, vap) : 0;
+    return apfs_errno(rc);
 }
 
 int apfs_vnop_getattr(struct vnop_getattr_args *ap)
@@ -143,8 +168,12 @@ int apfs_vnop_getattr(struct vnop_getattr_args *ap)
         if (time_added(node, info->parent_id, &added) == 0)
             VATTR_RETURN(vap, va_addedtime, added);
     }
+    if (!dir && info->links > 1 &&
+        (VATTR_IS_ACTIVE(vap, va_linkid) || VATTR_IS_ACTIVE(vap, va_parentid) ||
+         VATTR_IS_ACTIVE(vap, va_name)))
+        return link_attributes(node, vap);
     if (VATTR_IS_ACTIVE(vap, va_name) && vap->va_name != NULL)
-        return own_name(node, info, vap);
+        return own_name(node, vap);
     return 0;
 }
 

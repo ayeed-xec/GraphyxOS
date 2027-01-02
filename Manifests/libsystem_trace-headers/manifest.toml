@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# The headers libsystem_trace installs: <os/log.h> and <os/log_private.h>,
-# ours, written from Docs/spec/os-log.md (ADR-95). libsyscall, libpthread,
+# The headers libsystem_trace installs: <os/log.h>, <os/log_private.h> and
+# <os/signpost.h>, ours, written from Docs/spec/os-log.md and os-signpost.md (ADR-95). libsyscall, libpthread,
 # libmalloc, Libc and the libSystem projects compile against them, so they are
 # a component of their own and not a step of the `libsystem_trace` build
 # (ADR-90): the dylib links libplatform, libmalloc and Libc, which would

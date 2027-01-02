@@ -16,6 +16,7 @@
 #define CLIENT_QUEUE 256u // messages of the server that wait in the kernel
 #define RETRY_FIRST_NS UINT64_C(50000000)
 #define RETRY_LAST_NS UINT64_C(5000000000)
+#define AGAIN_NS UINT64_C(10000000)    // until what had no room is tried again
 #define WORKED_NS UINT64_C(1000000000) // a connection READY for so long was a good one
 
 enum state {
@@ -29,6 +30,13 @@ enum state {
 struct unsent {
     struct ws_link link;
     mach_port_t memory; // a right of its own
+    size_t length;
+    uint8_t bytes[];
+};
+
+// What a run loop received while there was no room.
+struct kept {
+    struct ws_link link;
     size_t length;
     uint8_t bytes[];
 };
@@ -47,6 +55,10 @@ struct ws_port_client {
     uint64_t ready_at;    // when this connection became READY, or 0
     size_t held;          // bytes of a message in `in` that the client half had no room for
     const uint8_t *held_at;
+    struct ws_link kept; // of struct kept: what came after that
+    size_t kept_count;
+    bool ended; // NO_SENDERS came after those
+    uint64_t again_at;
     union ws_port_buffer in;
     union ws_port_buffer out;
 };
@@ -63,6 +75,13 @@ static void queue_clear(struct ws_port_client *c)
     }
 }
 
+static void kept_remove(struct ws_port_client *c, struct kept *kept)
+{
+    ws_list_remove(&kept->link);
+    c->kept_count--;
+    free(kept);
+}
+
 // Lets the connection go. The client half hears of it with NO_SENDERS, and nothing before.
 static void leave(struct ws_port_client *c)
 {
@@ -71,6 +90,8 @@ static void leave(struct ws_port_client *c)
     c->state = STATE_ENDING;
     c->full = false;
     c->held = 0;
+    while (!ws_list_empty(&c->kept))
+        kept_remove(c, WS_LINK_OWNER(c->kept.next, struct kept, link));
     queue_clear(c);
     ws_port_forget(c->server);
     c->server = MACH_PORT_NULL;
@@ -256,6 +277,7 @@ static bool hand_on(struct ws_port_client *c, const uint8_t *bytes, size_t lengt
     if (status == WS_ERR_NO_MEMORY || status == WS_ERR_LIMIT) {
         c->held = length;
         c->held_at = bytes;
+        c->again_at = ws_port_now() + AGAIN_NS;
         return false;
     }
     if (status != WS_OK)
@@ -263,6 +285,42 @@ static bool hand_on(struct ws_port_client *c, const uint8_t *bytes, size_t lengt
     else if (c->ready_at == 0 && ws_client_state(c->logic) == WS_CLIENT_READY)
         c->ready_at = ws_port_now();
     return true;
+}
+
+static bool waiting(const struct ws_port_client *c)
+{
+    return c->held != 0 || !ws_list_empty(&c->kept) || c->ended;
+}
+
+// The first thing that waits. false: still no room for it.
+static bool waiting_turn(struct ws_port_client *c)
+{
+    if (c->held != 0)
+        return hand_on(c, c->held_at, c->held);
+    if (!ws_list_empty(&c->kept)) {
+        struct kept *first = WS_LINK_OWNER(c->kept.next, struct kept, link);
+        const size_t length = first->length;
+        memcpy(c->in.bytes, first->bytes, length);
+        kept_remove(c, first);
+        return hand_on(c, c->in.bytes, length);
+    }
+    c->ended = false;
+    connection_ended(c);
+    return true;
+}
+
+// Without memory to keep it, or with as many as a port would have, the connection is lost.
+static void keep(struct ws_port_client *c, const uint8_t *bytes, size_t length)
+{
+    struct kept *kept = c->kept_count < CLIENT_QUEUE ? malloc(sizeof *kept + length) : NULL;
+    if (kept == NULL) {
+        leave(c);
+        return;
+    }
+    kept->length = length;
+    memcpy(kept->bytes, bytes, length);
+    ws_list_append(&c->kept, &kept->link);
+    c->kept_count++;
 }
 
 static bool message_read(struct ws_port_client *c, mach_msg_header_t *message)
@@ -274,11 +332,18 @@ static bool message_read(struct ws_port_client *c, mach_msg_header_t *message)
         connection_accepted(c, message, &content);
         break;
     case WS_PORT_MESSAGE:
-        if (c->state == STATE_OPEN)
+        if (c->state != STATE_OPEN)
+            break;
+        if (waiting(c))
+            keep(c, content.bytes, content.length);
+        else
             room = hand_on(c, content.bytes, content.length);
         break;
-    case WS_PORT_NO_SENDERS:
-        connection_ended(c);
+    case WS_PORT_NO_SENDERS: // behind all messages; the other notices wait for none
+        if (waiting(c))
+            c->ended = true;
+        else
+            connection_ended(c);
         break;
     case WS_PORT_SEND_POSSIBLE:
         if (c->state != STATE_OPEN || content.name != c->server)
@@ -296,8 +361,8 @@ static bool message_read(struct ws_port_client *c, mach_msg_header_t *message)
 
 bool ws_port_client_turn(struct ws_port_client *client)
 {
-    if (client->held != 0)
-        return hand_on(client, client->held_at, client->held);
+    if (waiting(client))
+        return waiting_turn(client);
     if (client->state == STATE_IDLE && ws_port_now() >= client->retry_at)
         connect_try(client);
     mach_msg_header_t *message = &client->in.header;
@@ -321,6 +386,20 @@ bool ws_port_client_turn(struct ws_port_client *client)
     }
 }
 
+bool ws_port_client_take(struct ws_port_client *client, mach_msg_header_t *message)
+{
+    while (waiting(client) && waiting_turn(client)) // there may be room by now
+        ;
+    // A longer one is not from our server.
+    const bool room = message->msgh_size > sizeof client->in || message_read(client, message);
+    mach_msg_destroy(message);
+    if (!room) { // what is held must not stay in the run loop's memory
+        memcpy(client->in.bytes, client->held_at, client->held);
+        client->held_at = client->in.bytes;
+    }
+    return !waiting(client);
+}
+
 // ---- the whole ----
 
 struct ws_port_client *ws_port_client_create(const struct ws_port_client_config *config)
@@ -330,7 +409,9 @@ struct ws_port_client *ws_port_client_create(const struct ws_port_client_config 
         return NULL;
     c->config = *config;
     c->status = WS_ERR_OFFLINE;
+    c->retry_at = ws_port_now();
     ws_list_init(&c->queue);
+    ws_list_init(&c->kept);
     mach_port_options_t options = {.flags = MPO_CONTEXT_AS_GUARD | MPO_QLIMIT,
                                    .mpl = {.mpl_qlimit = CLIENT_QUEUE}};
     c->logic = ws_client_create(&(struct ws_client_host){c, client_send, client_forget_memory});
@@ -366,6 +447,8 @@ mach_port_t ws_port_client_port(const struct ws_port_client *client)
 
 uint64_t ws_port_client_wake_time(const struct ws_port_client *client)
 {
+    if (waiting(client))
+        return client->again_at;
     return client->state == STATE_IDLE ? client->retry_at : 0;
 }
 

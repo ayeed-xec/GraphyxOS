@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The source of 2018 gave the public key info of a certificate with its tag and length.
+# The Security release we build reads it without them (SecCertificate.c: "SPKI (without
+# tag/length)"), so no certificate could be made. The header does not say; its reader does.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_CertCrl.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_CertCrl.c
+@@ -76,7 +76,7 @@
+ 			DER_DEC_NO_OPTS },	
+ 	{ DER_OFFSET(DERTBSCert, subjectPubKey),
+ 			ASN1_CONSTR_SEQUENCE, 
+-			DER_DEC_NO_OPTS | DER_DEC_SAVE_DER | DER_ENC_WRITE_DER },
++			DER_DEC_NO_OPTS },
+ 	/* libsecurity_asn1 has these two as CONSTRUCTED, but the ASN.1 spec
+ 	 * doesn't look that way to me. I don't have any certs that have these
+ 	 * fields.... */

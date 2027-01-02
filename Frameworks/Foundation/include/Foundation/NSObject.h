@@ -19,6 +19,20 @@ NS_ASSUME_NONNULL_BEGIN
 - (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
 
+/* Content that can be released when no one is using it, and restored on demand. */
+@protocol NSDiscardableContent
+@required
+- (BOOL)beginContentAccess;
+- (void)endContentAccess;
+- (void)discardContentIfPossible;
+- (BOOL)isContentDiscarded;
+@end
+
+@interface NSObject (NSDiscardableContentProxy)
+/* A proxy that keeps the content of a discardable object accessed while it is used. */
+@property(readonly, retain) id autoContentAccessingProxy API_AVAILABLE(macos(10.6));
+@end
+
 @interface NSObject (NSObject)
 + (void)load;
 + (void)initialize;
