@@ -44,7 +44,7 @@ patched() {
 mkdir -p "$dir/cf/Sources" "$dir/include" "$dir/cfinclude/_foundation_unicode"
 cp -R "$root/Frameworks/CoreFoundation/Sources/CoreFoundation" "$dir/cf/Sources/"
 chmod -R u+w "$dir/cf"
-patched "$dir/cf" "$root/Manifests/CoreFoundation/patches" 0009-start-up.patch
+patched "$dir/cf" "$root/Manifests/CoreFoundation/patches" 0018-text-at-any-address.patch
 cf=$dir/cf/Sources/CoreFoundation
 for folder in common i18n; do
 	cp "$root/Libraries/ICU/icu/icu4c/source/$folder/unicode"/*.h "$dir/cfinclude/_foundation_unicode/"
@@ -113,9 +113,9 @@ security_flags=("${plain[@]}" "${strict[@]}" "${no_swift[@]}" -DNDEBUG -DSEC_IOS
 	-I"$security/OSX/sec" -I"$security/OSX/sec/Security" -I"$security/OSX/utilities" -I"$security"
 	-I"$cf/BlockRuntime/include" -include security.h)
 
-# Block and callback types differ on purpose in CoreFoundation; x86 reads any address.
-quiet=-fno-sanitize=function,alignment
-cf_quiet=("$quiet" '-fno-sanitize=pointer-overflow,nonnull-attribute')
+# Block and callback types differ on purpose in CoreFoundation.
+quiet=-fno-sanitize=function
+cf_quiet=("$quiet" '-fno-sanitize=pointer-overflow,nonnull-attribute' -fno-sanitize-recover=alignment)
 
 # build <output> <sanitizers for a program> <program's flags and sources>...
 build() {

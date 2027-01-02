@@ -230,10 +230,8 @@ jobs:
             compiler: clang
             clang_link: ""
             require_tools: "1"
-            # x86 asm suites and the cross lanes belong to the x86_64 jobs. Security's
-            # suite reads what lies at any address, which only x86 always allows.
+            # x86 asm suites and the cross lanes belong to the x86_64 jobs.
             skip: >-
-              Security
               libcc_kext_arch libcc_kext_arm64 libcc_kext_arm64_chacha
               libcc_kext_arm64_sha3 libcc_kext_riscv64 libcc_kext_riscv64_ghash
               libcc_kext_sha1_shani libcc_kext_ghash libcc_kext_rsa_sign

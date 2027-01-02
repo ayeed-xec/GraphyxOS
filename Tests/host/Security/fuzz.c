@@ -386,6 +386,52 @@ static uint64_t next(void)
     return z ^ (z >> 31);
 }
 
+/*
+ * A string of a certificate starts where the one before it ends, and a caller's buffer is
+ * bytes, so CoreFoundation has to read and write UTF-16 and UTF-32 at every address; UBSan
+ * sees an access that claims to be aligned. The text is longer than the pieces it is written in.
+ */
+static void text_at_any_address(void)
+{
+    static const UniChar plain[] = {'G', 'r', 'a', 'p', 'h'};
+    static const UniChar wide[] = {'G', 0x00E9, 0x4E2D, 0xD83D, 0xDE00};
+    static const CFStringEncoding encodings[] = {
+        kCFStringEncodingUTF16, kCFStringEncodingUTF16BE, kCFStringEncodingUTF16LE,
+        kCFStringEncodingUTF32, kCFStringEncodingUTF32BE, kCFStringEncodingUTF32LE,
+    };
+    UniChar characters[700];
+    const CFIndex length = sizeof(characters) / sizeof(characters[0]);
+
+    for (size_t i = 0; i < 2 * sizeof(encodings) / sizeof(encodings[0]); i++) {
+        CFStringEncoding encoding = encodings[i / 2];
+        CFStringRef text;
+        CFDataRef bytes;
+        size_t size;
+
+        for (CFIndex c = 0; c < length; c++) {
+            characters[c] = (i % 2 == 0 ? plain : wide)[c % 5];
+        }
+        text = CFStringCreateWithCharacters(NULL, characters, length);
+        bytes = CFStringCreateExternalRepresentation(NULL, text, encoding, 0);
+        size = (size_t)CFDataGetLength(bytes);
+        for (size_t offset = 0; offset < 4; offset++) {
+            _Alignas(4) uint8_t room[4 * (700 + 1) + 4];
+            CFIndex used = 0;
+            CFStringRef read;
+
+            MUST(offset + size <= sizeof(room));
+            MUST(CFStringGetBytes(text, CFRangeMake(0, length), encoding, 0, true, room + offset,
+                                  (CFIndex)(sizeof(room) - offset), &used) == length);
+            MUST((size_t)used == size && memcmp(room + offset, CFDataGetBytePtr(bytes), size) == 0);
+            read = CFStringCreateWithBytes(NULL, room + offset, (CFIndex)size, encoding, true);
+            MUST(read != NULL && CFEqual(read, text));
+            CFRelease(read);
+        }
+        CFRelease(bytes);
+        CFRelease(text);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const uint8_t telling[] = {0x00, 0x01, 0x1F, 0x30, 0x7F, 0x80, 0x81, 0x82, 0x88, 0xFF};
@@ -394,6 +440,7 @@ int main(int argc, char **argv)
     unsigned long rounds = rounds_text != NULL ? strtoul(rounds_text, NULL, 10) : 1000;
     unsigned long inputs = 0;
 
+    text_at_any_address();
     state = seed_text != NULL ? strtoull(seed_text, NULL, 10) : 1;
     for (int i = 1; i < argc; i++) {
         uint8_t seed[8192], changed[8192];
