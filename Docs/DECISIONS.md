@@ -10594,3 +10594,23 @@ image, LLVM, build tools, forge), so sixteen jobs spend about 30 of the 393 on t
 
 *Open.* The `userland` boot group (46 minutes) is now the longest job. The second arm64 pass with
 `BOOT_CPUS=4` is kept.
+
+### ADR-876 — A failed boot test shows its first panic and keeps its serial logs
+
+*Seen.* A kernel panicked early in a boot test in CI. `Tools/ci/boot-group.sh` printed the last 40
+lines of the serial log, which held only the end of the panic report; the line with the reason, the
+registers and the backtrace were above them, and the log was gone with the machine.
+
+*Decided.* When a boot test fails, `boot-group.sh` shows of each serial log the first line with
+`panic(`, from 10 lines before it for 150 lines, and then the last 40 lines as before. Only the
+first panic is looked for, so a log with many stays short. A panic that says `initproc failed to
+start` is the expected end of a boot without a process 1 and is not looked for. Where a test wrote
+`serial.log` and the cleaned `serial.txt` beside it, the text is shown once, from `serial.txt`.
+
+The serial logs of the failed test are also copied into `BOOT_KEEP_DIR`, and the boot job uploads
+that folder as an artifact kept for 5 days; a log above 8 MiB is kept as its first and last 4 MiB.
+This holds for the tests that print their own log too. A serial log is what the guest wrote to its
+console; the scripts that start QEMU write nothing of the environment of the job into it.
+
+*Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
+long logs.

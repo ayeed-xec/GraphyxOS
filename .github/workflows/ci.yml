@@ -288,6 +288,7 @@ jobs:
       - name: The boot tests of this group
         env:
           GROUP: ${{ matrix.group }}
+          BOOT_KEEP_DIR: .scratch/boot-logs/${{ github.run_id }}-${{ github.run_attempt }}
           LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
           XNU_KERNEL: build/xnu-boot/kernel
           XNU_KERNELCACHE: build/xnu-boot/boot.kc
@@ -297,10 +298,21 @@ jobs:
           XNU_ARM64_RAMDISK: build/xnu-boot-arm64/launchd
           XNU_ARM64_TRUSTCACHE: build/xnu-boot-arm64/trustcache.img
         run: |
-          docker run --rm -v "$PWD:/src" -w /src -e GROUP -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK -e XNU_TRUSTCACHE -e XNU_ARM64_KERNELCACHE -e XNU_ARM64_RAMDISK -e XNU_ARM64_TRUSTCACHE graphyx-gates bash -eu -c '
+          docker run --rm -v "$PWD:/src" -w /src -e GROUP -e BOOT_KEEP_DIR -e LLVM -e XNU_KERNEL -e XNU_KERNELCACHE -e XNU_RAMDISK -e XNU_TRUSTCACHE -e XNU_ARM64_KERNELCACHE -e XNU_ARM64_RAMDISK -e XNU_ARM64_TRUSTCACHE graphyx-gates bash -eu -c '
             PATH="$(Tools/ci/stage1-llvm-bin.sh "$LLVM"):$PATH"
             Tools/ci/boot-group.sh "$GROUP"
           '
+
+      # The whole serial logs of the test that failed (Tools/ci/boot-group.sh):
+      # the job log shows only the panic and the end of each.
+      - name: Keep the serial logs of the failed test
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-serial-logs-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: .scratch/boot-logs/
+          retention-days: 5
+          if-no-files-found: ignore
 
       # Tests/boot/smoke-apfs-write.sh, in the devices group, wrote them.
       - name: Keep the volumes the kernel wrote for macOS to judge

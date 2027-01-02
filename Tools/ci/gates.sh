@@ -143,6 +143,7 @@ Tools/ci/check-ci-parts.sh
 bash Tests/gates/check-ci-parts-test.sh
 bash Tests/gates/run-plan-test.sh
 bash Tests/gates/test-shards-test.sh
+bash Tests/gates/boot-group-test.sh
 
 step "host-tool, SPDX, format, layout and commit-subject gates"
 Tools/ci/check-host-tools.sh
