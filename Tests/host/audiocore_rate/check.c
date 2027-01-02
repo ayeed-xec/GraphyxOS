@@ -107,7 +107,8 @@ static struct measure measure(double from, double to, enum audio_quality quality
     free(target);
     free(rate);
     return (struct measure){decibels(hypot(s, k) / 0.5),
-                            decibels(sqrt(rest / RESULTS) / (0.5 * M_SQRT1_2)), atan2(k, s)};
+                            decibels(sqrt(rest / (double)RESULTS) / (0.5 * M_SQRT1_2)),
+                            atan2(k, s)};
 }
 
 // How much comes out, on average, for a sine that the lower rate cannot hold.
@@ -241,7 +242,7 @@ static void check_calls(void)
         for (uint32_t channels = 1; channels <= 3; channels++) {
             enum { FRAMES = 9000 };
             struct audio_rate *rate = make(from, to, AUDIO_QUALITY_LOW, channels);
-            const size_t room = (size_t)(FRAMES * to / from) + 2;
+            const size_t room = (size_t)((double)FRAMES * to / from) + 2;
             float *source = memory(FRAMES * channels * sizeof *source);
             float *one = memory(room * channels * sizeof *one);
             float *two = memory(room * channels * sizeof *two);
