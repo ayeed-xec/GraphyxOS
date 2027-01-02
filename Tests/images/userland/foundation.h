@@ -31,6 +31,9 @@ struct tally {
     int failures;
 };
 
+/* The case that runs now, for the line a crash prints; NULL between cases. */
+extern const char *foundation_case;
+
 struct tally string_checks(void);
 struct tally string_bridge_checks(void);
 struct tally number_checks(void);
@@ -39,6 +42,14 @@ struct tally error_checks(void);
 struct tally uuid_checks(void);
 struct tally decimal_checks(void);
 struct tally transform_checks(void);
+struct tally f1d_checks(void);
+struct tally invocation_checks(void);
+struct tally signature_checks(void);
+struct tally undo_checks(void);
+struct tally notification_checks(void);
+struct tally kvc_checks(void);
+struct tally kvc_arc_checks(void);
+void hot_path_times(void);
 
 /* A string class of a program's own, with the two methods that NSString asks for. */
 @interface ProbeString : NSString {

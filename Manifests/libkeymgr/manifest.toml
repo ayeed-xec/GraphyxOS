@@ -43,9 +43,3 @@ internal = [
     "libmalloc",
     "Libc",
 ]
-
-[flags.x86_64-graphyx]
-cflags = ["-Os"]
-
-[flags.arm64-graphyx]
-cflags = ["-Os"]

@@ -142,6 +142,8 @@ static void node_free(struct apfs_node *node)
     apfs_ranges_remove(&node->dirty, 0, UINT64_MAX);
     if (node->data != NULL)
         lck_rw_free(node->data, apfs_lock_group);
+    if (node->origins != NULL)
+        IOFreeType(node->origins, struct apfs_origins);
     lck_mtx_free(node->leaf, apfs_lock_group);
     IOFreeType(node, struct apfs_node);
 }
@@ -189,8 +191,11 @@ static int node_attach(struct apfs_node *node)
     if (type == VFIFO)
         param.vnfs_vops = apfs_fifoop_p;
     error = vnode_create(VNCREATE_FLAVOR, VCREATESIZE, &param, &node->vp);
-    if (error == 0)
+    if (error == 0) {
         vnode_settag(node->vp, VT_APFS);
+        if (type != VDIR && node->info.links > 1)
+            apfs_node_linked(node);
+    }
     return error;
 }
 
@@ -288,6 +293,135 @@ int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
     return 0;
 }
 
+/* ---- The names of a file that has several ---- */
+
+void apfs_node_linked(struct apfs_node *node)
+{
+    node->linked = true;
+    vnode_setmultipath(node->vp);
+}
+
+void apfs_node_reached(struct apfs_node *node, uint64_t link)
+{
+    const thread_t thread = current_thread();
+    struct apfs_origins *fresh = NULL;
+    struct apfs_origins *o;
+    int i = 0;
+
+    lck_mtx_lock(node->leaf);
+    if (node->origins == NULL) {
+        lck_mtx_unlock(node->leaf);
+        fresh = IOMallocType(struct apfs_origins);
+        lck_mtx_lock(node->leaf);
+        if (node->origins == NULL) {
+            node->origins = fresh;
+            fresh = NULL;
+        }
+    }
+    o = node->origins;
+    while (i < APFS_ORIGINS - 1 && o->last[i].thread != thread && o->last[i].link != 0)
+        i++;
+    for (; i > 0; i--)
+        o->last[i] = o->last[i - 1];
+    o->last[0].thread = thread;
+    o->last[0].link = link;
+    lck_mtx_unlock(node->leaf);
+    if (fresh != NULL)
+        IOFreeType(fresh, struct apfs_origins);
+}
+
+/* The link this thread came by, or else the one somebody came by last; 0 if nobody did. */
+static uint64_t node_origin(struct apfs_node *node)
+{
+    const thread_t thread = current_thread();
+    uint64_t link = 0;
+    int i;
+
+    lck_mtx_lock(node->leaf);
+    if (node->origins != NULL) {
+        link = node->origins->last[0].link;
+        for (i = 0; i < APFS_ORIGINS; i++) {
+            if (node->origins->last[i].thread == thread) {
+                link = node->origins->last[i].link;
+                break;
+            }
+        }
+    }
+    lck_mtx_unlock(node->leaf);
+    return link;
+}
+
+int apfs_node_link(struct apfs_node *node, struct apfs_link *link, uint8_t *name, size_t cap)
+{
+    const struct apfs_volume *vol = &node->mounted->volume;
+    const uint64_t origin = node_origin(node);
+    int rc = APFS_ERR_NOTFOUND;
+
+    if (origin != 0)
+        rc = apfs_volume_link_from(vol, node->ino, origin, link, name, cap);
+    /* Without that name any more it has the one that its inode gets then: the first. */
+    if (rc == APFS_ERR_NOTFOUND || (rc == APFS_ERR_OK && link->id != origin))
+        rc = apfs_volume_link_from(vol, node->ino, 0, link, name, cap);
+    return rc;
+}
+
+int apfs_next_link(struct apfs_mounted *m, uint64_t *id)
+{
+    struct apfs_file_info info;
+    struct apfs_link link;
+    uint64_t from = *id + 1;
+    uint64_t ino;
+    uint8_t *name;
+    int rc;
+
+    if (*id == 0 || *id == UINT64_MAX)
+        return ENOENT;
+    name = IOMallocZeroData(APFS_NAME_BYTES);
+    if (name == NULL)
+        return ENOMEM;
+    lck_mtx_lock(m->core_lock);
+    rc = apfs_volume_link_file(&m->volume, *id, &ino);
+    if (rc == APFS_ERR_NOTFOUND) {
+        /* It is the file's own number, and the first link comes next. With one name left the file
+         * has no links to go through, though the record of that one is there (probes Q.6). */
+        ino = *id;
+        from = 0;
+        rc = apfs_volume_stat(&m->volume, ino, &info);
+        if (rc == APFS_ERR_OK && (S_ISDIR(info.mode) || info.links <= 1))
+            from = UINT64_MAX;
+    }
+    if (rc == APFS_ERR_OK) {
+        rc = apfs_volume_link_from(&m->volume, ino, from, &link, name, APFS_NAME_BYTES);
+        if (rc == APFS_ERR_NOTFOUND) {
+            link.id = 0;
+            rc = APFS_ERR_OK;
+        }
+    }
+    lck_mtx_unlock(m->core_lock);
+    IOFreeData(name, APFS_NAME_BYTES);
+    if (rc == APFS_ERR_OK)
+        *id = link.id;
+    return apfs_errno(rc);
+}
+
+/* The file that a link's number belongs to, as if it had been looked up by that name. */
+static int node_by_link(struct apfs_mounted *m, uint64_t link, vnode_t *vpp)
+{
+    uint64_t ino = 0;
+    int error;
+
+    lck_mtx_lock(m->core_lock);
+    error = apfs_errno(apfs_volume_link_file(&m->volume, link, &ino));
+    lck_mtx_unlock(m->core_lock);
+    if (error == 0 && (ino <= APFS_ROOT_INODE || ino == APFS_PRIVATE_INODE))
+        error = EIO;
+    if (error == 0)
+        error = apfs_node_get(m, ino, vpp);
+    if (error == 0)
+        apfs_node_reached(apfs_node_of(*vpp), link);
+    return error;
+}
+
 int apfs_node_by_number(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
 {
     struct apfs_node *node;
@@ -299,6 +433,8 @@ int apfs_node_by_number(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
     if (ino < APFS_ROOT_INODE || ino == APFS_PRIVATE_INODE)
         return ENOENT;
     error = apfs_node_get(m, ino, vpp);
+    if (error == ENOENT)
+        error = node_by_link(m, ino, vpp);
     if (error != 0 || ino == APFS_ROOT_INODE)
         return error;
     node = apfs_node_of(*vpp);
@@ -314,9 +450,11 @@ int apfs_node_by_number(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp)
         lck_mtx_lock(m->core_lock);
         if (node->hidden || node->gone || info.parent_id == APFS_PRIVATE_INODE)
             error = APFS_ERR_NOTFOUND;
+        else if (S_ISDIR(info.mode) || info.links <= 1)
+            error = apfs_volume_name(&m->volume, node->ino, name, APFS_NAME_BYTES, &length);
         else
-            error = apfs_volume_name(&m->volume, ino, name, APFS_NAME_BYTES, &length);
-        if (error == APFS_ERR_OK)
+            error = APFS_ERR_OK; /* the VFS asks for its name, by which it was reached */
+        if (length != 0)
             vnode_update_identity(*vpp, NULLVP, (const char *)name, (int)length, 0,
                                   VNODE_UPDATE_NAME);
         lck_mtx_unlock(m->core_lock);

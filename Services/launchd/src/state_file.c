@@ -7,10 +7,16 @@
  * after it the new one, and the new one was complete before. Nothing here relies on the
  * order in which a disk without a sync keeps changes.
  *
- * New files are called "<name>.new-" and 16 random hexadecimal digits. A write that was
- * killed leaves one behind; the next write removes it. The name is random not against
- * others, who cannot write in root's directory, but so that a writer which somebody took
- * for dead can never rename the half-written file of the next one.
+ * Before the rename the old file, which the caller read and found good, gets the second
+ * name "<name>.previous", and that is synced first. So the name and the previous copy are
+ * two files that were good at every step, and a file that is not good never becomes the
+ * copy: it is set aside as "<name>.damaged" and the copy stays.
+ *
+ * New files are called "<name>.new-" and 16 random hexadecimal digits, and so is the second
+ * name of the old file on its way. A write that was killed leaves them behind; the next
+ * write removes them. The name is random not against others, who cannot write in root's
+ * directory, but so that a writer which somebody took for dead can never rename the
+ * half-written file of the next one.
  */
 
 #include "state_file.h"
@@ -34,6 +40,7 @@
 #define NAME_BYTES 256 /* NAME_MAX and the zero byte */
 #define NEW_MARK ".new-"
 #define DAMAGED_MARK ".damaged"
+#define PREVIOUS_MARK ".previous"
 #define DIGITS 16
 #define TRIES 4
 #define INTERRUPTS_MAX 100
@@ -53,7 +60,7 @@ static bool name_valid(const char *name)
 {
     size_t length = strlen(name);
 
-    /* The longest name made of it is that of rename_damaged. */
+    /* The longest name made of it is that of rename_damaged, longer than the previous copy's. */
     return length != 0 && length + strlen(DAMAGED_MARK "-") + DIGITS < NAME_BYTES &&
            name[0] != '.' && strchr(name, '/') == NULL;
 }
@@ -225,9 +232,11 @@ static int read_all(const struct state_files *files, int fd, unsigned char *byte
     }
 }
 
-int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
-                    unsigned char **bytes, size_t *length)
+/* file: the file of the name. previous: its previous copy, alone or when there is no file. */
+static int read_copy(const struct state_files *files, int directory, const char *name, size_t cap,
+                     bool file, bool previous, unsigned char **bytes, size_t *length)
 {
+    char copy[NAME_BYTES];
     unsigned char *buffer;
     struct stat st;
     int fd = -1;
@@ -239,8 +248,14 @@ int state_file_read(const struct state_files *files, int directory, const char *
         return EINVAL;
     }
     error = directory_check(files, directory);
-    if (error == 0) {
-        error = open_checked(files, directory, name, cap, &fd, &st);
+    if (error != 0) {
+        return error;
+    }
+    error = file ? open_checked(files, directory, name, cap, &fd, &st) : ENOENT;
+    /* Only for a name without a file: one that is there and refused is not passed over. */
+    if (error == ENOENT && previous) {
+        snprintf(copy, sizeof(copy), "%s" PREVIOUS_MARK, name);
+        error = open_checked(files, directory, copy, cap, &fd, &st);
     }
     if (error != 0) {
         return error;
@@ -255,6 +270,18 @@ int state_file_read(const struct state_files *files, int directory, const char *
     *bytes = buffer;
     *length = (size_t)st.st_size;
     return 0;
+}
+
+int state_file_read(const struct state_files *files, int directory, const char *name, size_t cap,
+                    unsigned char **bytes, size_t *length)
+{
+    return read_copy(files, directory, name, cap, true, true, bytes, length);
+}
+
+int state_file_read_previous(const struct state_files *files, int directory, const char *name,
+                             size_t cap, unsigned char **bytes, size_t *length)
+{
+    return read_copy(files, directory, name, cap, false, true, bytes, length);
 }
 
 /* ---- writing ---- */
@@ -368,6 +395,34 @@ static int keep_damaged(const struct state_files *files, int directory, const ch
     return state_file_sync(files, directory);
 }
 
+/*
+ * Gives the old file the name of the previous copy, in place of the older copy and in one
+ * step, so that there is a good copy at any time. No old file, a file system without links,
+ * no room for one or a directory in the way: the older copy stays and the save goes on.
+ * Fails only when the sync does.
+ */
+static int keep_previous(const struct state_files *files, int directory, const char *name)
+{
+    char previous[NAME_BYTES];
+    char link[NAME_BYTES];
+    int error = EEXIST;
+
+    for (int i = 0; i < TRIES && error == EEXIST; i++) {
+        error = random_name(files, name, NEW_MARK, link);
+        if (error == 0) {
+            UNINTERRUPTED(error, files->link(files->ctx, directory, name, link));
+        }
+    }
+    if (error != 0) {
+        return 0;
+    }
+    snprintf(previous, sizeof(previous), "%s" PREVIOUS_MARK, name);
+    UNINTERRUPTED(error, files->rename(files->ctx, directory, link, previous));
+    /* rename(2) does nothing when both are one file, after a write that did not end. */
+    forget(files, directory, link);
+    return error != 0 ? 0 : state_file_sync(files, directory);
+}
+
 int state_file_write(const struct state_files *files, int directory, const char *name,
                      const unsigned char *bytes, size_t length, bool set_aside)
 {
@@ -387,9 +442,8 @@ int state_file_write(const struct state_files *files, int directory, const char 
     if (error != 0) {
         return error;
     }
-    if (set_aside) {
-        error = keep_damaged(files, directory, name);
-    }
+    error =
+        set_aside ? keep_damaged(files, directory, name) : keep_previous(files, directory, name);
     if (error == 0) {
         UNINTERRUPTED(error, files->rename(files->ctx, directory, made, name));
     }

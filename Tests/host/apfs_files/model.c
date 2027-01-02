@@ -471,6 +471,31 @@ static int volume_parts(const struct apfs_volume *vol, uint64_t ino, struct part
     return rc;
 }
 
+/* The links of a file, each of them by its number and by its name. */
+static int links_sound(const struct apfs_volume *vol, uint64_t ino, uint32_t links)
+{
+    uint8_t name[APFS_NAME_BYTES];
+    struct apfs_link link;
+    struct apfs_drec d;
+    uint64_t from = 0;
+    uint64_t file = 0;
+    uint32_t n = 0;
+    int rc;
+
+    while ((rc = apfs_volume_link_from(vol, ino, from, &link, name, sizeof(name))) == APFS_ERR_OK) {
+        if (link.id < from || apfs_volume_link_file(vol, link.id, &file) != APFS_ERR_OK ||
+            file != ino ||
+            apfs_volume_lookup(vol, link.parent_id, name, link.name_len, &d) != APFS_ERR_OK ||
+            d.file_id != ino || d.link != link.id)
+            return 0;
+        from = link.id + 1;
+        n++;
+    }
+    /* One that never had a second name has no numbers for them. */
+    return rc == APFS_ERR_NOTFOUND && (n == links || (n == 0 && links == 1)) &&
+           apfs_volume_link_file(vol, ino, &file) == APFS_ERR_NOTFOUND;
+}
+
 static uint64_t parts_digest(const struct parts *p)
 {
     return mix(START, p, sizeof(*p));
@@ -629,6 +654,8 @@ void model_compare(const struct model *m, const struct apfs_volume *vol, char *t
             snprintf(text, cap, "inode %llu: error %d", (unsigned long long)n->ino, rc);
         else if (n->kind == DIRECTORY && c.n != model_entries(m, i))
             snprintf(text, cap, "directory %llu: %u entries", (unsigned long long)n->ino, c.n);
+        else if (n->kind != DIRECTORY && !links_sound(vol, n->ino, n->links))
+            snprintf(text, cap, "inode %llu: links", (unsigned long long)n->ino);
         else if (want.fields != got.fields)
             snprintf(text, cap, "inode %llu: fields", (unsigned long long)n->ino);
         else if (want.size != got.size)

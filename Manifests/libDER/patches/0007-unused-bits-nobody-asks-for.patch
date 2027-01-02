@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A caller that does not need the number of unused bits may pass NULL. Security does
+# (SecCertificateCopyComponentAttributes), and the source of 2018 wrote through it: a
+# crafted certificate ended the program that read it. Found by
+# Tests/host/Security/fuzz.sh.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
+@@ -299,12 +299,16 @@
+ {
+ 	if(contents->length < 2) {
+ 		/* not enough room for actual bits after the unused bits field */
+-		*numUnusedBits = 0;
++		if(numUnusedBits != NULL) {
++			*numUnusedBits = 0;
++		}
+ 		bitStringBytes->data = NULL;
+ 		bitStringBytes->length = 0;
+ 		return DR_Success;
+ 	}
+-	*numUnusedBits = contents->data[0];
++	if(numUnusedBits != NULL) {
++		*numUnusedBits = contents->data[0];
++	}
+ 	bitStringBytes->data = contents->data + 1;
+ 	bitStringBytes->length = contents->length - 1;
+ 	return DR_Success;

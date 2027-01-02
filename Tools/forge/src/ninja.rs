@@ -20,6 +20,25 @@ pub struct Emitted {
     pub text: String,
     /// (component, output relative to `build/<target>/`) for every link edge.
     pub links: Vec<(String, String)>,
+    /// Every compile edge, for `forge flags`.
+    pub compiles: Vec<Compile>,
+}
+
+/// One compile edge: what is compiled and the flags that are its own, after
+/// those every compile for the target starts with.
+pub struct Compile {
+    pub component: String,
+    /// The ninja rule: `cc`, `cxx`, `objc`, `objcxx`, `as` or `ascpp`.
+    pub rule: &'static str,
+    /// The source as the manifest's patterns see it; empty for a file a
+    /// generator wrote.
+    pub source: String,
+    /// The object's path, which tells a variant's compile from the plain one.
+    pub object: String,
+    /// The flag of the `optimize` level, or empty where the target takes none.
+    pub optimize: &'static str,
+    /// The manifest's flags for this file, one word each.
+    pub cflags: Vec<String>,
 }
 
 /// What a component has put into its part of the sysroot.
@@ -45,12 +64,19 @@ pub fn emit(
     let gaps = crate::links::load_gaps(tree)?;
     let mut out = String::new();
     let mut links = Vec::new();
+    let mut compiled = Vec::new();
     out.push_str(&format!("target = {}\n", target.name));
     let base = target.compile_flags(SYSROOT);
     let base = if base.is_empty() {
         base
     } else {
         format!("{base} ")
+    };
+    // The component's level, which each compile edge sets (ADR-760).
+    let level = if target.takes_optimize() {
+        "$optimize "
+    } else {
+        ""
     };
     out.push_str(&format!("rule lib\n  command = {}\n", flags::archive(ar)));
     for (rule, dialect) in [
@@ -64,7 +90,7 @@ pub fn emit(
         ("ascpp", "-x assembler-with-cpp "),
     ] {
         out.push_str(&format!(
-            "rule {rule}\n  command = clang {base}{dialect}-MD -MF $out.d $includes $cflags -c $in -o $out\n  depfile = $out.d\n  deps = gcc\n"
+            "rule {rule}\n  command = clang {base}{level}{dialect}-MD -MF $out.d $includes $cflags -c $in -o $out\n  depfile = $out.d\n  deps = gcc\n"
         ));
     }
     // `forge stage` leaves a copy whose bytes did not change alone, and restat
@@ -177,7 +203,15 @@ pub fn emit(
             files: &files,
             generated: &generated,
         };
-        let objs = compile_edges(manifests, m, &from, &staged, target, &mut edges)?;
+        let objs = compile_edges(
+            manifests,
+            m,
+            &from,
+            &staged,
+            target,
+            &mut edges,
+            &mut compiled,
+        )?;
         // A component that links with nothing to link would leave its output
         // unwritten and the build green. A component declared `incomplete`
         // that names no source at all is a carried tree (SYSTEM-DESIGN.md 3.2
@@ -292,7 +326,32 @@ pub fn emit(
     }
     out.push('\n');
     out.push_str(&edges);
-    Ok(Emitted { text: out, links })
+    Ok(Emitted {
+        text: out,
+        links,
+        compiles: compiled,
+    })
+}
+
+/// The compile edges of one component for `target`, without building
+/// anything else (`forge flags`). What a file is compiled with does not depend
+/// on what the component links, so it is taken alone, with no dependencies:
+/// its header search path is then short, and that is not among the flags asked
+/// for.
+pub fn compiles(
+    tree: &Path,
+    manifests: &BTreeMap<String, Manifest>,
+    name: &str,
+    target: &Target,
+    source_dirs: &BTreeMap<String, PathBuf>,
+) -> Result<Vec<Compile>, String> {
+    let mut alone = BTreeMap::new();
+    let mut m = manifests[name].clone();
+    m.deps = Default::default();
+    m.reexports.clear();
+    alone.insert(name.to_string(), m);
+    let order = [name.to_string()];
+    Ok(emit(tree, &alone, &order, target, source_dirs, "ar")?.compiles)
 }
 
 /// The language a source file is built as, by extension (S01).
@@ -319,6 +378,10 @@ fn language(src: &str) -> Option<Lang> {
     })
 }
 
+/// A compile to write: (object, rule, input, the source's name for
+/// `file_flags`, a variant's flags).
+type Planned<'a> = (String, &'static str, String, String, Option<&'a [String]>);
+
 /// What a component compiles from: its source directory, the files in it, and
 /// what its `generate` steps write.
 struct Sources<'a> {
@@ -338,6 +401,7 @@ fn compile_edges(
     staged: &BTreeMap<&str, Staged>,
     target: &Target,
     edges: &mut String,
+    compiled: &mut Vec<Compile>,
 ) -> Result<Vec<String>, String> {
     let Sources {
         dir: src_dir,
@@ -374,8 +438,7 @@ fn compile_edges(
         ));
     }
     let gen = format!("{comp}/gen");
-    // (object, rule, input, the source's name for `file_flags`, variant flags)
-    let mut compiles: Vec<(String, &'static str, String, String, Option<String>)> = Vec::new();
+    let mut compiles: Vec<Planned> = Vec::new();
     // (rule, outputs, implicit header output, input)
     let mut generators: Vec<(&'static str, Vec<String>, String, String)> = Vec::new();
     for src in &srcs {
@@ -435,7 +498,6 @@ fn compile_edges(
         }
         let mut matched = false;
         let mut seen = BTreeSet::new();
-        let variant_flags = shell_words(&variant.cflags)?;
         // Apple's variant archives compile their own include-filtered source
         // list, so a variant may also name a file the normal archives never
         // compile (Libc's sys/getgroups.c is only in the $DARWIN_EXTSN one).
@@ -465,7 +527,7 @@ fn compile_edges(
                 rule,
                 from_build(&src_dir.join(src)),
                 src.to_string(),
-                Some(variant_flags.clone()),
+                Some(variant.cflags.as_slice()),
             ));
         }
         if !matched {
@@ -499,8 +561,17 @@ fn compile_edges(
     // A dependency that stages a framework's headers is searched as a
     // framework directory, so `<IOKit/IOReturn.h>` finds IOKit.framework.
     let mut framework_deps = Vec::new();
-    for dep in &m.deps.internal {
-        let frameworks = sysroot_path(dep, "System/Library/Frameworks");
+    let dirs = [
+        "System/Library/Frameworks",
+        "System/Library/PrivateFrameworks",
+    ];
+    for (dep, dir) in m
+        .deps
+        .internal
+        .iter()
+        .flat_map(|dep| dirs.map(|dir| (dep, dir)))
+    {
+        let frameworks = sysroot_path(dep, dir);
         let headers: Vec<(&String, &str)> = staged
             .get(dep.as_str())
             .map(|s| {
@@ -602,11 +673,10 @@ fn compile_edges(
             .collect::<Result<Vec<_>, _>>()?;
         format!(" || {}", waits.join(" "))
     };
-    let cflags = m
+    let cflags: &[String] = m
         .flags
         .get(target.name)
-        .map(|f| shell_words(&f.cflags))
-        .transpose()?
+        .map(|f| f.cflags.as_slice())
         .unwrap_or_default();
     let mut objs = Vec::new();
     let mut used = vec![false; m.file_flags.len()];
@@ -616,27 +686,43 @@ fn compile_edges(
             esc(&obj)?,
             esc(&input)?
         ));
-        let mut flags = cflags.clone();
+        let mut words: Vec<String> = cflags.to_vec();
+        // The component's level, or that of the last entry for this file
+        // that names one.
+        let mut level = m.optimize.as_str();
         for (group, used) in m.file_flags.iter().zip(&mut used) {
             if !name.is_empty() && group.files.iter().any(|p| glob(p, &name)) {
                 *used = true;
-                if !flags.is_empty() {
-                    flags.push(' ');
+                if !group.optimize.is_empty() {
+                    level = &group.optimize;
                 }
-                flags.push_str(&shell_words(&group.cflags)?);
+                words.extend(group.cflags.iter().cloned());
             }
         }
         if let Some(extra) = variant_flags {
-            if !extra.is_empty() {
-                if !flags.is_empty() {
-                    flags.push(' ');
-                }
-                flags.push_str(&extra);
-            }
+            words.extend(extra.iter().cloned());
         }
-        if !flags.is_empty() {
-            edges.push_str(&format!("  cflags = {flags}\n"));
+        let optimize = if target.takes_optimize() {
+            flags::optimize_flag(level).ok_or_else(|| {
+                format!("error: E-SCHEMA: {comp}: optimize = {level:?} is not a level")
+            })?
+        } else {
+            ""
+        };
+        if !optimize.is_empty() {
+            edges.push_str(&format!("  optimize = {optimize}\n"));
         }
+        if !words.is_empty() {
+            edges.push_str(&format!("  cflags = {}\n", shell_words(&words)?));
+        }
+        compiled.push(Compile {
+            component: comp.clone(),
+            rule,
+            source: name,
+            object: obj.clone(),
+            optimize,
+            cflags: words,
+        });
         objs.push(obj);
     }
     // A pattern that matches nothing would drop its flags without a word.
@@ -653,8 +739,12 @@ fn compile_edges(
 /// relative to `build/<target>/`. Each output lies under `<name>/gen/`. A file
 /// an argument names as `$tree/<path>` is an input of the step, so an edit to
 /// it runs the step again; so is everything below a directory named that way
-/// (`tree_inputs`). `-I$tree/<dir>` is a search path, not such an argument: it
-/// may name a tree of thousands of files of which the step reads a few.
+/// (`tree_inputs`). The same holds for a directory of the component's own
+/// sources, named in `inputs` or as `$src/<path>`: without the listing a file
+/// added below it changed no date the step looked at, and a reused build
+/// directory kept the old set. `-I$tree/<dir>` is a search path, not such an
+/// argument: it may name a tree of thousands of files of which the step reads
+/// a few.
 fn generate_edges(
     root: &Path,
     m: &Manifest,
@@ -691,6 +781,30 @@ fn generate_edges(
         let own = g.tool == "forge";
         let mut implicit: Vec<String> = Vec::new();
         let mut reads_dir = false;
+        // The directory itself is named already where it is an input.
+        let own_dirs = g
+            .inputs
+            .iter()
+            .filter(|i| !i.starts_with("gen:"))
+            .map(|i| (i.as_str(), true))
+            .chain(
+                g.argv
+                    .iter()
+                    .filter_map(|w| w.strip_prefix("$src/"))
+                    .map(|path| (path, false)),
+            );
+        for (path, named) in own_dirs {
+            let path = path.trim_end_matches('/');
+            if !root.join(src_dir).join(path).is_dir() {
+                continue;
+            }
+            reads_dir = true;
+            for input in tree_inputs(&root.join(src_dir), path)? {
+                if !(named && input == path) {
+                    implicit.push(esc(&format!("{src}/{input}"))?);
+                }
+            }
+        }
         for word in &g.argv {
             if let Some(path) = word.strip_prefix("$tree/") {
                 let path = path.trim_end_matches('/');
@@ -2046,6 +2160,79 @@ mod tests {
         assert!(!ninja.contains("-nostdinc"), "{ninja}");
     }
 
+    /// ADR-760: each compile for a Darwin target names the component's level
+    /// once, a file with a level of its own names that one, and a target
+    /// forge gives no level has none.
+    #[test]
+    fn each_compile_names_the_components_level_once() {
+        let m = manifest(DYLIB);
+        let size = build_ninja(std::slice::from_ref(&m), "x86_64-graphyx");
+        assert!(
+            size.contains("-fblocks $optimize -MD -MF $out.d $includes $cflags -c $in -o $out\n"),
+            "{size}"
+        );
+        assert!(size.contains("  optimize = -Os\n"), "{size}");
+        assert!(!size.contains("-fno-builtin -Os"), "{size}");
+
+        let mut speed = m.clone();
+        speed.optimize = String::from("speed");
+        let text = build_ninja(std::slice::from_ref(&speed), "arm64-graphyx");
+        assert!(text.contains("  optimize = -O2\n"), "{text}");
+        assert!(!text.contains("-Os"), "{text}");
+
+        speed.file_flags.push(crate::manifest::FileFlags {
+            files: vec![String::from("src/main.c")],
+            cflags: Vec::new(),
+            optimize: String::from("fastest"),
+        });
+        let text = build_ninja(std::slice::from_ref(&speed), "arm64-graphyx");
+        assert!(text.contains("  optimize = -O3\n"), "{text}");
+        assert!(
+            !text.contains("-O2") && !text.contains("cflags ="),
+            "{text}"
+        );
+
+        let mut tool = manifest(&DYLIB.replace("libhello", "prefs"));
+        tool.kind = String::from("executable");
+        tool.optimize = String::from("speed");
+        let host = build_ninja(&[tool], "host");
+        assert!(!host.contains("optimize"), "{host}");
+    }
+
+    /// What `forge flags` reads: one record a compile, with the level and the
+    /// words of the manifest.
+    #[test]
+    fn the_compiles_of_a_component_are_recorded() {
+        let mut m = manifest(DYLIB);
+        m.optimize = String::from("speed");
+        m.deps.internal.push(String::from("nothing-that-exists"));
+        m.flags.insert(
+            String::from("x86_64-graphyx"),
+            crate::manifest::Flags {
+                cflags: vec![String::from("-DX=1"), String::from("-mno-red-zone")],
+                ldflags: Vec::new(),
+                sources: Vec::new(),
+            },
+        );
+        let mut manifests = BTreeMap::new();
+        manifests.insert(m.name.clone(), m);
+        let target = flags::target("x86_64-graphyx").unwrap();
+        let found = compiles(
+            Path::new("/"),
+            &manifests,
+            "libhello",
+            target,
+            &BTreeMap::new(),
+        )
+        .expect("a component is taken alone, whatever it depends on");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].component, "libhello");
+        assert_eq!(found[0].rule, "cc");
+        assert_eq!(found[0].source, "src/main.c");
+        assert_eq!(found[0].optimize, "-O2");
+        assert_eq!(found[0].cflags, ["-DX=1", "-mno-red-zone"]);
+    }
+
     /// `[flags.<target>]` reaches only that target's edges, each flag as one
     /// shell word.
     #[test]
@@ -2146,8 +2333,11 @@ mod tests {
         fs::remove_dir_all(&tree).ok();
         for line in [
             "rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n",
-            "build hdrs/gen/sys/g.h: generate ../../Libraries/hdrs/make.sh\n  \
-             argv = sh ../../Libraries/hdrs/make.sh ../../Libraries/hdrs/bsd hdrs/gen/sys/g.h\n",
+            "build hdrs/gen/sys/g.h: generate ../../Libraries/hdrs/make.sh | \
+             ../../Libraries/hdrs/bsd ../../Libraries/hdrs/bsd/sys \
+             ../../Libraries/hdrs/bsd/sys/a.h\n  \
+             argv = sh ../../Libraries/hdrs/make.sh ../../Libraries/hdrs/bsd hdrs/gen/sys/g.h\n  \
+             restat = 1\n",
             "build hdrs/unifdef/usr/include/sys/a.h: unifdef ../../Libraries/hdrs/bsd/sys/a.h\n  \
              flags = -UKERNEL -DA=1\n\
              build sysroot/hdrs/usr/include/sys/a.h: stage hdrs/unifdef/usr/include/sys/a.h\n",
@@ -2281,6 +2471,36 @@ mod tests {
              ../../Tests/plists/sub/empty $forge\n  \
              argv = $forge stage ../../Tests/plists hdrs/gen/plists\n  restat = 1\n",
             "build hdrs/gen/d.h: generate \n  argv = mig -I../../Tests/plists hdrs/gen/d.h\n",
+        ] {
+            assert!(ninja.contains(line), "missing {line:?} in {ninja}");
+        }
+    }
+
+    /// A directory of the component's own sources, named as an input or as
+    /// `$src/<dir>`, is an input with everything below it as well: a file added
+    /// two levels down changes no date the step would otherwise look at.
+    #[test]
+    fn a_source_directory_is_an_input_with_everything_below_it() {
+        let (tree, manifests) = install_fixture(
+            "gensrcdir",
+            "* - usr/include/b.h include/b.h\n",
+            "[[generate]]\noutputs = [\"staged\"]\ninputs = [\"bsd\"]\ntool = \"forge\"\n\
+             argv = [\"stage\", \"$in\", \"$out\"]\n\
+             [[generate]]\noutputs = [\"e.h\"]\n\
+             argv = [\"sh\", \"$src/include\", \"-I$src/bsd\", \"$out\"]\n",
+        );
+        let ninja = emit_fixture(&tree, &manifests, "x86_64-graphyx");
+        fs::remove_dir_all(&tree).ok();
+        let ninja = ninja.unwrap().text;
+        for line in [
+            "build hdrs/gen/staged: generate ../../Libraries/hdrs/bsd | \
+             ../../Libraries/hdrs/bsd/sys ../../Libraries/hdrs/bsd/sys/a.h $forge\n  \
+             argv = $forge stage ../../Libraries/hdrs/bsd hdrs/gen/staged\n  restat = 1\n",
+            "build hdrs/gen/e.h: generate  | ../../Libraries/hdrs/include \
+             ../../Libraries/hdrs/include/b.h ../../Libraries/hdrs/include/os \
+             ../../Libraries/hdrs/include/os/c.h\n  \
+             argv = sh ../../Libraries/hdrs/include -I../../Libraries/hdrs/bsd hdrs/gen/e.h\n  \
+             restat = 1\n",
         ] {
             assert!(ninja.contains(line), "missing {line:?} in {ninja}");
         }
@@ -2421,6 +2641,20 @@ mod tests {
             assert!(ninja.contains(line), "missing {line:?} in {ninja}");
         }
         assert!(!ninja.contains("-iframework sysroot/"), "{ninja}");
+        // A private framework is found as a public one is.
+        let ninja = merged(
+            "private",
+            "* - System/Library/PrivateFrameworks/P.framework/PrivateHeaders/sub/c.h include/os/c.h\n",
+        )
+        .unwrap();
+        for line in [
+            "build libuser/frameworks/K.framework/Headers/b.h: stage \
+             sysroot/hdrs/System/Library/Frameworks/K.framework/Headers/b.h\n",
+            "build libuser/frameworks/P.framework/PrivateHeaders/sub/c.h: stage \
+             sysroot/more/System/Library/PrivateFrameworks/P.framework/PrivateHeaders/sub/c.h\n",
+        ] {
+            assert!(ninja.contains(line), "missing {line:?} in {ninja}");
+        }
         let clash = merged(
             "clash",
             "* - System/Library/Frameworks/K.framework/Headers/b.h include/b.h\n",
@@ -2451,7 +2685,7 @@ mod tests {
                  state = \"working\"\nkind = \"dylib\"\nsources = [\"src/*.c\", \"src/*.s\"]\n\
                  source_root = \"Libraries/libuser\"\ninclude_dirs = [\"src/inc\"]\n\
                  private_headers = true\ndeps.internal = [\"hdrs\"]\n\
-                 [flags.x86_64-graphyx]\ncflags = [\"-Os\"]\n\
+                 [flags.x86_64-graphyx]\ncflags = [\"-g\"]\n\
                  [[file_flags]]\nfiles = [\"{flagged}\"]\ncflags = [\"-fno-builtin\"]\n"
             ))
             .unwrap();
@@ -2476,10 +2710,10 @@ mod tests {
                         -isystem sysroot/hdrs/usr/local/include -isystem sysroot/hdrs/usr/include \
                         -iframework sysroot/hdrs/System/Library/Frameworks\n";
         for line in [
-            format!("build libuser/src_u.c.o: cc ../../Libraries/libuser/src/u.c || {waits}\n  {includes}  cflags = -Os -fno-builtin\n"),
-            format!("build libuser/src_v.c.o: cc ../../Libraries/libuser/src/v.c || {waits}\n  {includes}  cflags = -Os\n"),
-            format!("build libuser/src_a.s.o: ascpp ../../Libraries/libuser/src/a.s || {waits}\n  {includes}  cflags = -Os\n"),
-            String::from("-x assembler-with-cpp -MD -MF $out.d $includes $cflags -c $in -o $out\n"),
+            format!("build libuser/src_u.c.o: cc ../../Libraries/libuser/src/u.c || {waits}\n  {includes}  optimize = -Os\n  cflags = -g -fno-builtin\n"),
+            format!("build libuser/src_v.c.o: cc ../../Libraries/libuser/src/v.c || {waits}\n  {includes}  optimize = -Os\n  cflags = -g\n"),
+            format!("build libuser/src_a.s.o: ascpp ../../Libraries/libuser/src/a.s || {waits}\n  {includes}  optimize = -Os\n  cflags = -g\n"),
+            String::from("-fblocks $optimize -x assembler-with-cpp -MD -MF $out.d $includes $cflags -c $in -o $out\n"),
         ] {
             assert!(ninja.contains(&line), "missing {line:?} in {ninja}");
         }

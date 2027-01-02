@@ -1103,6 +1103,357 @@ static void test_system_file(void)
     close_world();
 }
 
+/* ---- the previous copy of a file ---- */
+
+#define STATE_PATH "/private/var/db/com.apple.xpc.launchd/"
+#define COPY "<plist><dict><key>off</key><true/></dict></plist>"
+
+/* The file of user 501 is read and is no set, in one of these ways. */
+static void read_unusable(struct answer *a, int way)
+{
+    static const int errors[] = {EPERM, EFBIG, 0, 0};
+    static const char *const texts[] = {NULL, NULL, "<plist><di", "<plist><array/></plist>"};
+
+    CHECK_INT(create("gui/501", a), 0);
+    turn();
+    CHECK(f.state_running && !f.state_write && !f.state_previous);
+    CHECK_INT(strcmp(f.state_name, "disabled.501.plist"), 0);
+    fake_state_end(&f, errors[way % 4], texts[way % 4]);
+    turn();
+}
+
+/* A good previous copy is the set; the file that was not good is kept by the next write. */
+static void test_previous_copy_used(void)
+{
+    for (int way = 0; way < 4; way++) {
+        struct domain *gui;
+        struct service *svc;
+        struct answer a;
+        struct saved s;
+        int error = -1;
+
+        open_world();
+        read_unusable(&a, way);
+        /* Nothing counts, and nobody is told, before the answer about the copy. */
+        CHECK_INT(a.calls, 0);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist"), 0);
+        CHECK(f.state_running && !f.state_write && f.state_previous);
+        CHECK_INT(strcmp(f.state_name, "disabled.501.plist"), 0);
+        CHECK_INT(f.state_runs, 2);
+        CHECK_INT(manage_set_enabled(&rt, domain("gui/501"), "j", false, ask_saved(&s)), EAGAIN);
+        fake_state_end(&f, 0, COPY);
+        turn();
+        CHECK(a.calls == 1 && a.error == 0);
+        CHECK(!f.state_running);
+        CHECK_INT(f.state_runs, 2);
+        gui = domain("gui/501");
+        svc = load(gui, LABEL("off") "<key>RunAtLoad</key><true/>");
+        CHECK_INT(svc->state, STATE_DISABLED);
+
+        /* One line, under the user's name. */
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist"), 1);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist: cannot be used: "), 1);
+        CHECK_INT(fake_log_count_with(&f, "; disabled.501.plist.previous is used, the last change "
+                                          "may be missing, and the next change keeps the file as "
+                                          "disabled.501.plist.damaged"),
+                  1);
+        CHECK(strstr(overrides_problem(manage_overrides(&rt, gui), &error), "copy") != NULL);
+        CHECK_INT(error, 0);
+
+        /* No write before there is a change. Then one that keeps the file. */
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(manage_set_enabled(&rt, gui, "j", false, ask_saved(&s)), 0);
+        turn();
+        CHECK(f.state_running && f.state_write && f.state_aside && !f.state_previous);
+        CHECK(strstr(f.state_bytes, "<key>off</key>") != NULL);
+        CHECK(strstr(f.state_bytes, "<key>j</key>") != NULL);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s.calls == 1 && s.error == 0);
+        CHECK_INT(manage_set_enabled(&rt, gui, "k", false, ask_saved(&s)), 0);
+        turn();
+        CHECK(f.state_running && f.state_write && !f.state_aside && !f.state_previous);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s.calls == 1 && s.error == 0);
+        CHECK_INT(f.state_runs, 4);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist"), 1);
+        close_world();
+    }
+}
+
+/* No previous copy, or one that is no set: an empty set, as without the second question. */
+static void test_previous_copy_of_no_use(void)
+{
+    static const int errors[] = {ENOENT, EPERM, EFBIG, 0, 0};
+    static const char *const texts[] = {NULL, NULL, NULL, "", "<plist><true/></plist>"};
+
+    for (int way = 0; way < 4 * 5; way++) {
+        struct domain *gui;
+        struct service *svc;
+        struct answer a;
+        struct saved s;
+
+        open_world();
+        read_unusable(&a, way);
+        CHECK_INT(a.calls, 0);
+        CHECK(f.state_running && f.state_previous);
+        fake_state_end(&f, errors[way / 4], texts[way / 4]);
+        turn();
+        CHECK(a.calls == 1 && a.error == 0);
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(f.state_runs, 2);
+        gui = domain("gui/501");
+        svc = load(gui, LABEL("off") "<key>RunAtLoad</key><true/>");
+        CHECK_INT(svc->state, STATE_RUNNING);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist"), 1);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist: cannot be used: "), 1);
+        CHECK_INT(fake_log_count_with(&f, "; what it disables is not disabled, and the next change "
+                                          "keeps it as disabled.501.plist.damaged"),
+                  1);
+        CHECK_INT(fake_log_count_with(&f, "previous"), 0);
+        CHECK_INT(manage_set_enabled(&rt, gui, "j", false, ask_saved(&s)), 0);
+        turn();
+        CHECK(f.state_running && f.state_write && f.state_aside);
+        CHECK(strstr(f.state_bytes, "<key>off</key>") == NULL);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s.calls == 1 && s.error == 0);
+        CHECK_INT(f.state_runs, 3);
+        close_world();
+    }
+}
+
+/*
+ * The previous copy could not be read: that says nothing about it. Nothing is written, and
+ * the next change reads the file and then the copy again. Each one who waits hears once.
+ */
+static void test_previous_copy_not_read(void)
+{
+    enum { AN_ERROR, NO_START, TOO_LATE, WAYS };
+
+    for (int way = 0; way < 4 * WAYS; way++) {
+        struct domain *gui;
+        struct answer a;
+        struct saved s[3];
+        int want = way / 4 == AN_ERROR ? EIO : way / 4 == NO_START ? EMFILE : ETIMEDOUT;
+        char line[96];
+
+        open_world();
+        if (way / 4 == NO_START) {
+            CHECK_INT(create("gui/501", &a), 0);
+            turn();
+            f.state_error = EMFILE;
+            fake_state_end(&f, EPERM, NULL);
+            turn();
+            CHECK_INT(f.state_runs, 1);
+        }
+        else {
+            read_unusable(&a, way);
+            CHECK(f.state_running && f.state_previous);
+            if (way / 4 == TOO_LATE) {
+                f.now_ms += STORE_TIMEOUT_MS;
+                turn();
+                CHECK(f.state_killed);
+                fake_state_end(&f, 0, COPY); /* the kernel lets it go; its result is nobody's */
+            }
+            else {
+                fake_state_end(&f, EIO, NULL);
+            }
+            turn();
+            CHECK_INT(f.state_runs, 2);
+        }
+        CHECK(a.calls == 1 && a.error == 0); /* it stops no log-in */
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        snprintf(line, sizeof(line), "disabled.501.plist.previous: cannot be read: error %d;",
+                 want);
+        CHECK_INT(fake_log_count_with(&f, line), 1);
+        CHECK_INT(fake_log_count_with(&f, "cannot be used"), 0);
+        CHECK_INT(fake_log_count_with(&f, "damaged"), 0);
+        gui = domain("gui/501");
+        f.state_runs = 0;
+
+        /* The copy cannot be read a second time: who waits hears it, and nothing is written. */
+        CHECK_INT(manage_set_enabled(&rt, gui, "one", false, ask_saved(&s[0])), 0);
+        CHECK_INT(manage_set_enabled(&rt, gui, "two", true, ask_saved(&s[1])), 0);
+        turn();
+        CHECK(f.state_running && !f.state_write && !f.state_previous);
+        fake_state_end(&f, EFBIG, NULL);
+        turn();
+        CHECK(f.state_running && !f.state_write && f.state_previous);
+        CHECK(s[0].calls == 0 && s[1].calls == 0);
+        fake_state_end(&f, EIO, NULL);
+        turn();
+        CHECK(s[0].calls == 1 && s[0].error == EIO);
+        CHECK(s[1].calls == 1 && s[1].error == EIO);
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(f.state_runs, 2);
+
+        /* Then it can: the file first, the copy, and one write with all of it. */
+        CHECK_INT(manage_set_enabled(&rt, gui, "three", false, ask_saved(&s[2])), 0);
+        turn();
+        CHECK(f.state_running && !f.state_write && !f.state_previous);
+        fake_state_end(&f, EPERM, NULL);
+        turn();
+        CHECK(f.state_running && !f.state_write && f.state_previous);
+        CHECK_INT(manage_set_enabled(&rt, gui, "two", false, ask_saved(&s[1])), 0);
+        fake_state_end(&f, 0, COPY);
+        turn();
+        CHECK(f.state_running && f.state_write && f.state_aside);
+        CHECK(strstr(f.state_bytes, "<key>off</key>") != NULL);
+        CHECK(strstr(f.state_bytes, "<key>one</key>") != NULL);
+        CHECK(strstr(f.state_bytes, "<key>two</key>") != NULL);
+        CHECK(strstr(f.state_bytes, "<key>three</key>") != NULL);
+        CHECK(s[1].calls == 0 && s[2].calls == 0);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s[1].calls == 1 && s[1].error == 0);
+        CHECK(s[2].calls == 1 && s[2].error == 0);
+        CHECK_INT(s[0].calls, 1);
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(f.state_runs, 5);
+        CHECK_INT(fake_log_count_with(&f, "disabled.501.plist.previous is used"), 1);
+        CHECK_INT(load_text(gui, LABEL("off"), NULL), 0);
+        CHECK_INT(service("gui/501/off")->state, STATE_DISABLED);
+        close_world();
+    }
+}
+
+/* A file that is missing, good or not read is the answer: nothing asks for a copy. */
+static void test_no_previous_copy_wanted(void)
+{
+    static const int errors[] = {ENOENT, 0, EIO, ETIMEDOUT, ENOMEM};
+
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        struct answer a;
+
+        open_world();
+        CHECK_INT(create("gui/501", &a), 0);
+        turn();
+        CHECK(f.state_running && !f.state_previous);
+        fake_state_end(&f, errors[i], errors[i] == 0 ? COPY : NULL);
+        turn();
+        CHECK(a.calls == 1 && a.error == 0);
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(f.state_runs, 1);
+        CHECK_INT(fake_log_count_with(&f, "previous"), 0);
+        close_world();
+    }
+}
+
+/* The last domain goes while the copy is asked for, or before it is. */
+static void test_end_while_previous_copy(void)
+{
+    for (int way = 0; way < 3; way++) {
+        struct answer a;
+        struct answer b;
+
+        open_world();
+        CHECK_INT(create("user/501", &a), 0);
+        turn();
+        CHECK(f.state_running && !f.state_previous);
+        if (way == 0) {
+            /* Before the program for the copy starts: it is not started for nobody. */
+            CHECK_INT(manage_end_domain(&rt, domain("user/501"), ask(&b)), 0);
+            fake_state_end(&f, EPERM, NULL);
+            turn();
+            CHECK(!f.state_running);
+            CHECK_INT(f.state_runs, 1);
+        }
+        else {
+            fake_state_end(&f, EPERM, NULL);
+            turn();
+            CHECK(f.state_running && f.state_previous);
+            CHECK_INT(manage_end_domain(&rt, domain("user/501"), ask(&b)), 0);
+            if (way == 2) {
+                /* And a new one comes: the answer is for it. */
+                CHECK_INT(create("user/501", &a), 0);
+            }
+            fake_state_end(&f, 0, COPY);
+            turn();
+            CHECK_INT(f.state_runs, 2);
+            if (way == 2) {
+                CHECK(a.calls == 1 && a.error == 0);
+                CHECK_INT(overrides_get(manage_overrides(&rt, domain("user/501")), "off"),
+                          OVERRIDE_DISABLED);
+                CHECK_INT(manage_end_domain(&rt, domain("user/501"), ask(&b)), 0);
+            }
+        }
+        CHECK_INT(b.calls, 1);
+        turn();
+        CHECK(!f.state_running && !store_busy(&rt));
+        CHECK_INT(rt.store.users.count, 0);
+        CHECK_INT(fake_live(&f, &rt), live);
+        close_world();
+    }
+}
+
+/* The system's file is read before the first job: so is its previous copy. */
+static void test_system_previous_copy(void)
+{
+    static const char *const paths[] = {"/jobs"};
+    static const char job[] =
+        "<plist><dict><key>Label</key><string>j</string><key>Program</key><string>/bin/j</string>"
+        "<key>RunAtLoad</key><true/></dict></plist>";
+    enum { GOOD, MISSING, NO_SET, NOT_READ, ONLY_COPY, WAYS };
+
+    for (int way = 0; way < WAYS; way++) {
+        bool used = way == GOOD || way == ONLY_COPY;
+        struct saved s;
+
+        fake_platform_init(&f);
+        fake_add_root_entry(&f, "/jobs", "j.plist", ENTRY_FILE, 0644, sizeof(job) - 1);
+        fake_add_file(&f, "/jobs/j.plist", job);
+        if (way != ONLY_COPY) {
+            fake_add_file(&f, STATE_PATH "disabled.plist", "<plist><di");
+        }
+        if (way != MISSING) {
+            fake_add_file(&f, STATE_PATH "disabled.plist.previous",
+                          way == NO_SET ? "<plist><array/></plist>"
+                                        : "<plist><dict><key>j</key><true/></dict></plist>");
+            f.files[f.nfiles - 1].read_error = way == NOT_READ ? EIO : 0;
+        }
+        CHECK_INT(runtime_init(&rt, &f.p, paths, 1), 0);
+        CHECK_INT(runtime_load(&rt), 1);
+        CHECK_INT(service("system/j")->state, used ? STATE_DISABLED : STATE_RUNNING);
+        CHECK_INT(f.spawn_calls, used ? 0 : 1);
+        CHECK_INT(f.state_runs, 0);
+        CHECK_INT(fake_log_count_with(&f, "disabled.plist.previous is used, the last change may "
+                                          "be missing"),
+                  way == GOOD);
+        CHECK_INT(fake_log_count_with(&f, "keeps it as disabled.plist.damaged"),
+                  way == MISSING || way == NO_SET);
+        CHECK_INT(fake_log_count_with(&f, "disabled.plist.previous: cannot be read: error 5;"),
+                  way == NOT_READ);
+        CHECK_INT(fake_log_count_with(&f, "disabled.plist"), way != ONLY_COPY);
+
+        CHECK_INT(manage_set_enabled(&rt, &rt.system, "other", false, ask_saved(&s)), 0);
+        turn();
+        if (way == NOT_READ) {
+            /* Nothing is written over a file that may be good: both are read again. */
+            CHECK(f.state_running && !f.state_write && !f.state_previous);
+            fake_state_end(&f, EPERM, NULL);
+            turn();
+            CHECK(f.state_running && !f.state_write && f.state_previous);
+            fake_state_end(&f, 0, "<plist><dict><key>j</key><true/></dict></plist>");
+            turn();
+        }
+        CHECK(f.state_running && f.state_write);
+        CHECK_INT(f.state_aside, way != ONLY_COPY);
+        CHECK_INT(strcmp(f.state_name, "disabled.plist"), 0);
+        CHECK_INT(strstr(f.state_bytes, "<key>j</key>") != NULL, used || way == NOT_READ);
+        fake_state_end(&f, 0, NULL);
+        turn();
+        CHECK(s.calls == 1 && s.error == 0);
+        close_world();
+    }
+}
+
 /* A disk that does not answer holds up nobody but those who ask for it. */
 static void test_slow_disk(void)
 {
@@ -1355,6 +1706,23 @@ static void test_client_domain(void)
 /* ---- many times, and with every allocation refused ---- */
 
 /* A user comes, works and goes. Every step may fail; nothing may be left. */
+static bool visit_previous; /* the file is no set, and its previous copy is */
+
+/* What the program gives for a read in a visit. */
+static void visit_read(void)
+{
+    if (!visit_previous) {
+        fake_state_end(&f, ENOENT, NULL);
+    }
+    else if (f.state_previous) {
+        fake_state_end(&f, 0, "<plist><dict><key>before</key><true/></dict></plist>");
+    }
+    else {
+        fake_state_end(&f, EFBIG, NULL);
+    }
+    turn();
+}
+
 static void visit(bool may_fail)
 {
     struct answer made;
@@ -1377,9 +1745,8 @@ static void visit(bool may_fail)
         return;
     }
     turn();
-    if (f.state_running) {
-        fake_state_end(&f, ENOENT, NULL);
-        turn();
+    while (f.state_running) {
+        visit_read();
     }
     CHECK_INT(made.calls, 1);
     gui = domain("gui/501");
@@ -1397,7 +1764,13 @@ static void visit(bool may_fail)
     error = manage_set_enabled(&rt, gui, "other", false, ask_saved(&saved));
     CHECK(error == 0 || may_fail);
     turn();
+    /* A file that no memory was there to take is read again before the write. */
+    while (f.state_running && !f.state_write) {
+        visit_read();
+    }
     if (f.state_running) {
+        CHECK_INT(f.state_aside, visit_previous);
+        CHECK(!visit_previous || strstr(f.state_bytes, "<key>before</key>") != NULL);
         fake_state_end(&f, 0, NULL);
         turn();
     }
@@ -1416,21 +1789,27 @@ static void visit(bool may_fail)
 
 static void test_no_memory(void)
 {
-    bool failed = true;
+    /* The second time with a file whose previous copy is the set. */
+    for (int pass = 0; pass < 2; pass++) {
+        bool failed = true;
 
-    for (long at = 1; failed; at++) {
-        open_world();
-        f.fail_at = f.alloc_calls + at;
-        visit(true);
-        failed = f.failed_allocs != 0;
-        f.fail_at = 0;
-        CHECK_INT(fake_live(&f, &rt), live);
-        CHECK_INT(fake_live_ports(&f), ports);
-        CHECK_INT(rt.services_by_id.count + rt.services_by_pid.count + rt.domains_by_uid.count, 0);
-        visit(false);
-        CHECK_INT(fake_live(&f, &rt), live);
-        close_world();
+        visit_previous = pass != 0;
+        for (long at = 1; failed; at++) {
+            open_world();
+            f.fail_at = f.alloc_calls + at;
+            visit(true);
+            failed = f.failed_allocs != 0;
+            f.fail_at = 0;
+            CHECK_INT(fake_live(&f, &rt), live);
+            CHECK_INT(fake_live_ports(&f), ports);
+            CHECK_INT(rt.services_by_id.count + rt.services_by_pid.count + rt.domains_by_uid.count,
+                      0);
+            visit(false);
+            CHECK_INT(fake_live(&f, &rt), live);
+            close_world();
+        }
     }
+    visit_previous = false;
 }
 
 static void test_many_visits(void)
@@ -2066,6 +2445,12 @@ void run_manage_tests(void)
     test_enable_system();
     test_queue();
     test_system_file();
+    test_previous_copy_used();
+    test_previous_copy_of_no_use();
+    test_previous_copy_not_read();
+    test_no_previous_copy_wanted();
+    test_end_while_previous_copy();
+    test_system_previous_copy();
     test_slow_disk();
     test_log_of_users();
     test_too_large();

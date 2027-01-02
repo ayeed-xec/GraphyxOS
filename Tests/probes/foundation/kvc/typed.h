@@ -30,7 +30,7 @@ typedef struct {
 typedef union {
     int a;
     float b;
-} Either;
+} KvcEither;
 
 #define TYPED_FIELDS(FIELD)                                                                        \
     FIELD(char, aChar, -5)                                                                         \
@@ -54,7 +54,7 @@ typedef union {
     FIELD(NSSize, aSize, ((NSSize){1, 2}))                                                         \
     FIELD(Custom, aCustom, ((Custom){1, 2, 3}))                                                    \
     FIELD(SmallStruct, aSmallStruct, ((SmallStruct){1}))                                           \
-    FIELD(Either, aUnion, ((Either){1}))                                                           \
+    FIELD(KvcEither, aUnion, ((KvcEither){1}))                                                     \
     FIELD(void *, aPointer, NULL)                                                                  \
     FIELD(char *, aString, NULL)                                                                   \
     FIELD(SEL, aSelector, @selector(self))                                                         \
