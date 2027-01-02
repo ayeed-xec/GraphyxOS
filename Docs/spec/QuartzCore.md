@@ -354,6 +354,8 @@ Each claim has its source.
 46. `+lock` and `+unlock` take a recursive lock that Core Animation itself holds while it
     reads or changes layers (D2). Whether it holds it during `layoutSublayers` and `display`,
     and what becomes of a commit that an exception from there ends, is not measured (R363).
+    On 26.6.2 an exception from the layout of an AppKit view ended the program by a trap; that
+    check had no run without the exception to compare with, so it is likely and not proved.
 
 ### Contents and the window server
 
@@ -454,7 +456,9 @@ the model, as `CGFloat` is, and `float` in the draw list.
   another thread that uses layers. A layer that its last owner has let go of on another thread
   is passed over.
 - An exception from layout or display goes on to whoever asked for the commit. The transaction
-  ends, and what was not sent goes with the next commit.
+  ends, and what was not sent goes with the next commit. **Open:** a Mac probably ends the
+  program here (claim 46). Nothing in the commit holds the exception back, so what follows
+  is decided by who calls; the rule is set when R363 is answered.
 
 ### The commit, and where the render tree lives
 

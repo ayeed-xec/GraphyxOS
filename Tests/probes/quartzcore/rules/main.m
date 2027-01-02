@@ -484,11 +484,13 @@ static void busy(void)
     [layer setNeedsLayout];
     [layer layoutIfNeeded];
     tell("in-window", "layout-if-needed", layer);
-    // Last, because a Mac may be left unable to commit.
+    // Last, because a Mac may end the program here: then a case has its first line only. The flush
+    // above is the same without an exception.
     for (int commit = 0; commit < 2; commit++) {
         const char *caught = "nothing";
         int before = other.laidOut;
         layer.throws = YES;
+        probe_note("layout-throws", "case=%s begins", commit ? "commit" : "commit-and-flush");
         @try {
             [CATransaction begin];
             [layer setNeedsLayout];
