@@ -541,6 +541,8 @@ int main(void)
     run_model_tests();
     run_whole_tests();
     run_activity_tests();
+    run_control_plain_tests();
+    run_events_tests();
     printf("launchd: %d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }
