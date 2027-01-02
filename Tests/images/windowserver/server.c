@@ -95,6 +95,17 @@ static void control_ready(void *context, mach_msg_header_t *message)
         input.down = what->down != 0;
         CHECK(ws_server_input(S.logic, &input) == WS_OK);
         break;
+    case CONTROL_KEY:
+        input.type = WS_INPUT_KEY;
+        input.key_code = (uint16_t)what->x;
+        input.modifiers = (uint32_t)what->y;
+        input.repeat = what->button != 0;
+        input.down = what->down != 0;
+        CHECK(ws_server_input(S.logic, &input) == WS_OK);
+        break;
+    case CONTROL_DIE:
+        kill(getpid(), SIGKILL);
+        break;
     case CONTROL_ASK: // answered after the turn, for this may be within a frame
         if (S.asker != MACH_PORT_NULL)
             ws_port_release(S.asker);

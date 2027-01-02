@@ -6,6 +6,7 @@
 // SHA-512 and Ed25519 sources as Image4.kext, plus the host-only signer.
 //
 //   tcsign build --out <image> --key-header <header.h> --cdhash <40 hex>...
+//                [--user-cdhash <40 hex>...]
 //       Signs with a key generated for this one build (key id 2). The private
 //       half lives only in this process; the public half is written as a C
 //       header that Image4 is compiled with, so the kext of this build
@@ -13,6 +14,9 @@
 //   tcsign build --out <image> --seed <file> --cdhash <40 hex>...
 //       Signs with the production key (key id 1): <file> holds its 32-byte
 //       Ed25519 seed, raw or as 64 hex digits. The key is kept off the tree.
+//       --cdhash names system code (a platform binary, TC_FLAG_PLATFORM) and
+//       --user-cdhash a program that is trusted and is not part of the
+//       system (no flag); both kinds may be given in either form of build.
 //   tcsign verify <image> [--key-header <header.h>]
 //       Validates as the kext does; exit 0 only for an image it would load.
 //
@@ -38,7 +42,7 @@
 static int usage(void)
 {
     fprintf(stderr, "usage: tcsign build --out <image> (--key-header <h> | --seed <file>) "
-                    "--cdhash <40 hex>...\n"
+                    "--cdhash <40 hex>... [--user-cdhash <40 hex>...]\n"
                     "       tcsign verify <image> [--key-header <h>]\n");
     return 2;
 }
@@ -246,6 +250,7 @@ static int cmd_build(int argc, char **argv)
 {
     const char *out = NULL, *key_header = NULL, *seed_path = NULL;
     static uint8_t hashes[TC_MAX_CDHASHES][TC_HASH_SIZE];
+    static uint8_t flags[TC_MAX_CDHASHES];
     uint32_t count = 0;
 
     for (int i = 0; i < argc; i++) {
@@ -260,7 +265,9 @@ static int cmd_build(int argc, char **argv)
         else if (strcmp(argv[i], "--seed") == 0) {
             seed_path = argv[++i];
         }
-        else if (strcmp(argv[i], "--cdhash") == 0) {
+        else if (strcmp(argv[i], "--cdhash") == 0 || strcmp(argv[i], "--user-cdhash") == 0) {
+            uint8_t flag = strcmp(argv[i], "--cdhash") == 0 ? TC_FLAG_PLATFORM : 0;
+
             if (count == TC_MAX_CDHASHES) {
                 fprintf(stderr, "tcsign: more than %u cdhashes\n", TC_MAX_CDHASHES);
                 return 1;
@@ -275,6 +282,7 @@ static int cmd_build(int argc, char **argv)
                     return 2;
                 }
             }
+            flags[count] = flag;
             count++;
         }
         else {
@@ -325,7 +333,7 @@ static int cmd_build(int argc, char **argv)
         uint8_t *entry = image + TC_HEADER_SIZE + (size_t)i * TC_ENTRY_SIZE;
         memcpy(entry, hashes[i], TC_HASH_SIZE);
         entry[20] = TC_HASH_SHA256;
-        entry[21] = TC_FLAG_PLATFORM;
+        entry[21] = flags[i];
     }
     // The UUID names the content: the key and the entries.
     sha512_ctx_t ctx;

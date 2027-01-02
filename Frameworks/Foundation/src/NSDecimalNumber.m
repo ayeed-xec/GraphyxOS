@@ -898,3 +898,12 @@ static void MakeStandardHandler(void)
 }
 
 @end
+
+@implementation NSString (NSDecimalNumberExtensions)
+
+- (NSDecimal)decimalValue
+{
+    return Public(Parse(self, nil));
+}
+
+@end

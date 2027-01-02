@@ -60,6 +60,7 @@ enum control_kind {
     CONTROL_END,
     CONTROL_MODE, // the display's size is to be x by y
     CONTROL_DIE,  // the server ends at once
+    CONTROL_KEY,  // x is the key's code, y the modifiers then; `button` is 1 for a repeat
 };
 
 struct control {

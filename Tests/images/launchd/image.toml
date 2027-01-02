@@ -8,7 +8,11 @@ volume     = "Launchd"
 compress   = true
 # libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so no
 # program here names either.
-components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd-leave", "shutdown", "reboot", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "objc4", "objc4-trampolines"]
+components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "launchd-service", "launchd-control", "launchd-demand", "launchd-leave", "shutdown", "reboot", "launchd_state", "launchd_watch", "launchd_sockets", "launchd_unmount", "launchctl", "kernelmanagerd", "objc4", "objc4-trampolines"]
+
+# A user's own program, which takes dyld's variables from its job (ADR-794): a
+# trust cache entry without the platform flag.
+user = ["/bin/launchd-agent"]
 
 [programs]
 "/sbin/launchd"    = "launchd"
@@ -19,7 +23,9 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 "/usr/libexec/launchd_sockets" = "launchd_sockets"
 "/usr/libexec/launchd_unmount" = "launchd_unmount"
 "/bin/launchctl" = "launchctl"
+"/usr/libexec/kernelmanagerd" = "kernelmanagerd"
 "/bin/launchd-control" = "launchd-control"
+"/bin/launchd-agent" = "launchd-control"
 "/bin/launchd-demand" = "launchd-demand"
 "/bin/launchd-leave" = "launchd-leave"
 "/sbin/shutdown" = "shutdown"
@@ -42,6 +48,11 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 [entitlements]
 # A reply port that may have a send right, to show that launchd does not answer to one.
 "/bin/launchd-control" = "Tests/images/launchd/control/control.plist"
+# launchd-job, launchd-demand and the client measure launchd through its task port (ADR-795).
+"/bin/launchd-job" = "Tests/images/launchd/task-port.plist"
+"/bin/launchd-demand" = "Tests/images/launchd/task-port.plist"
+"/Applications/BundleClient.app/Contents/MacOS/client" = "Tests/images/launchd/task-port.plist"
+"/usr/libexec/kernelmanagerd" = "Services/kernelmanagerd/entitlements.plist"
 
 [directories]
 "/dev"               = "755"
@@ -68,6 +79,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchd-job", "launchd-client", "l
 
 [files]
 "/System/Library/LaunchDaemons" = "launchd-job:gen/plists"
+"/System/Library/LaunchDaemons/org.graphyx.kernelmanagerd.plist" = "kernelmanagerd:gen/org.graphyx.kernelmanagerd.plist"
 "/System/Library/LaunchAgents" = "launchd-job:gen/agents"
 "/private/etc/passwd" = "launchd-job:gen/etc/passwd"
 "/private/etc/master.passwd" = "launchd-job:gen/etc/master.passwd"

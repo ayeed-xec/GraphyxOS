@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-31T15:54:08Z
+commit: a5c7230cee6440c637b6578f83c6e2aa555f93cd
+probes-modified-locally: yes
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe foundation/simple-string arch=arm64 translated=0
+class NSSimpleCString found=1 super=NSString size=24 meta-super=NSString
+method instance=isEqualToString:
+method instance=length
+method instance=getCharacters:range:
+method instance=smallestEncoding
+method instance=cStringLength
+method instance=fastestEncoding
+method instance=getBytes:maxLength:usedLength:encoding:options:range:remainingRange:
+method instance=dealloc
+method instance=copyWithZone:
+method instance=_newSubstringWithRange:zone:
+method instance=isEqual:
+method instance=characterAtIndex:
+method instance=hash
+method instance=_fastCStringContents:
+method instance=hasPrefix:
+method instance=hasSuffix:
+method instance=compare:options:range:
+method instance=stringByAppendingString:
+method instance=canBeConvertedToEncoding:
+method instance=initWithCStringNoCopy:length:
+make case=literal class=__NSCFConstantString len=11 value=<simple text>
+make case=stringWithUTF8String class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithUTF8String class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithCString-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringWithCString-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytes-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytesNoCopy-free class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytesNoCopy-keep class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithCharacters class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringWithCharacters class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithString class=__NSCFConstantString len=11 value=<simple text>
+make case=stringWithString class=__NSCFConstantString len=11 value=<simple text>
+make case=literal-copy class=__NSCFConstantString len=11 value=<simple text>
+make case=literal-mutableCopy class=__NSCFString len=11 value=<simple text>
+make case=mutable-copy class=NSTaggedPointerString len=11 value=<simple text>
+make case=mutable-copy-twice class=NSTaggedPointerString len=11 value=<simple text>
+make case=mutable-stringWithCapacity class=__NSCFString len=0 value=<>
+make case=stringWithFormat class=NSTaggedPointerString len=2 value=<42>
+make case=substring class=NSTaggedPointerString len=11 value=<simple text>
+make case=append-empty class=__NSCFConstantString len=11 value=<simple text>
+make case=append-char class=__NSCFString len=12 value=<simple text!>
+make case=components class=NSTaggedPointerString len=6 value=<simple>
+make case=initWithData class=NSTaggedPointerString len=11 value=<simple text>
+make case=empty-string class=__NSCFConstantString len=0 value=<>
+make case=empty-init class=__NSCFConstantString len=0 value=<>
+make case=stringWithString-empty class=__NSCFConstantString len=0 value=<>
+make case=short-utf8 class=NSTaggedPointerString len=2 value=<ab>
+make case=long-utf8 class=__NSCFString len=40 value=<0123456789012345678901234567890123456789>
+make case=uppercaseString class=__NSCFString len=11 value=<SIMPLE TEXT>
+make case=lowercaseString class=__NSCFString len=6 value=<simple>
+make case=stringByReplacing class=__NSCFString len=11 value=<simplE tExt>
+make case=stringByTrimming class=NSTaggedPointerString len=6 value=<simple>
+make case=capitalized class=__NSCFString len=11 value=<Simple Text>
+make case=copy-substring class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithFormat class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringByAppendingFormat class=__NSCFString len=11 value=<simple text>
+make case=pathExtension class=NSPathStore2 len=3 value=<txt>
+make case=lastPathComponent class=NSPathStore2 len=11 value=<simple text>
+make case=deletingPathExtension class=NSPathStore2 len=6 value=<simple>
+make case=description class=__NSCFConstantString len=11 value=<simple text>
+alloc init class=NSSimpleCString len=0
+== exit 0
+== probe foundation/simple-string arch=x86_64 translated=1
+class NSSimpleCString found=1 super=NSString size=24 meta-super=NSString
+method instance=dealloc
+method instance=copyWithZone:
+method instance=hash
+method instance=isEqual:
+method instance=_fastCStringContents:
+method instance=getBytes:maxLength:usedLength:encoding:options:range:remainingRange:
+method instance=length
+method instance=fastestEncoding
+method instance=_newSubstringWithRange:zone:
+method instance=cStringLength
+method instance=characterAtIndex:
+method instance=getCharacters:range:
+method instance=hasPrefix:
+method instance=hasSuffix:
+method instance=isEqualToString:
+method instance=smallestEncoding
+method instance=compare:options:range:
+method instance=stringByAppendingString:
+method instance=canBeConvertedToEncoding:
+method instance=initWithCStringNoCopy:length:
+make case=literal class=__NSCFConstantString len=11 value=<simple text>
+make case=stringWithUTF8String class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithUTF8String class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithCString-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringWithCString-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytes-encoding class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytesNoCopy-free class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithBytesNoCopy-keep class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithCharacters class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringWithCharacters class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithString class=__NSCFConstantString len=11 value=<simple text>
+make case=stringWithString class=__NSCFConstantString len=11 value=<simple text>
+make case=literal-copy class=__NSCFConstantString len=11 value=<simple text>
+make case=literal-mutableCopy class=__NSCFString len=11 value=<simple text>
+make case=mutable-copy class=NSTaggedPointerString len=11 value=<simple text>
+make case=mutable-copy-twice class=NSTaggedPointerString len=11 value=<simple text>
+make case=mutable-stringWithCapacity class=__NSCFString len=0 value=<>
+make case=stringWithFormat class=NSTaggedPointerString len=2 value=<42>
+make case=substring class=NSTaggedPointerString len=11 value=<simple text>
+make case=append-empty class=__NSCFConstantString len=11 value=<simple text>
+make case=append-char class=__NSCFString len=12 value=<simple text!>
+make case=components class=NSTaggedPointerString len=6 value=<simple>
+make case=initWithData class=NSTaggedPointerString len=11 value=<simple text>
+make case=empty-string class=__NSCFConstantString len=0 value=<>
+make case=empty-init class=__NSCFConstantString len=0 value=<>
+make case=stringWithString-empty class=__NSCFConstantString len=0 value=<>
+make case=short-utf8 class=NSTaggedPointerString len=2 value=<ab>
+make case=long-utf8 class=__NSCFString len=40 value=<0123456789012345678901234567890123456789>
+make case=uppercaseString class=__NSCFString len=11 value=<SIMPLE TEXT>
+make case=lowercaseString class=__NSCFString len=6 value=<simple>
+make case=stringByReplacing class=__NSCFString len=11 value=<simplE tExt>
+make case=stringByTrimming class=NSTaggedPointerString len=6 value=<simple>
+make case=capitalized class=__NSCFString len=11 value=<Simple Text>
+make case=copy-substring class=NSTaggedPointerString len=11 value=<simple text>
+make case=initWithFormat class=NSTaggedPointerString len=11 value=<simple text>
+make case=stringByAppendingFormat class=__NSCFString len=11 value=<simple text>
+make case=pathExtension class=NSPathStore2 len=3 value=<txt>
+make case=lastPathComponent class=NSPathStore2 len=11 value=<simple text>
+make case=deletingPathExtension class=NSPathStore2 len=6 value=<simple>
+make case=description class=__NSCFConstantString len=11 value=<simple text>
+alloc init class=NSSimpleCString len=0
+== exit 0

@@ -63,8 +63,9 @@ attach.
                                              display       the framebuffer
 ```
 
-- The code of both halves is in the SkyLight framework; `Services/WindowServer` is a `main`
-  that calls it (claims 1 to 3).
+- The client half is SkyLight.framework. The server half has its source beside it and is built into
+  `Services/WindowServer`, so that no program loads it (ADR-662). macOS has both in the framework,
+  and its server is a `main` that calls it (claims 1 to 3).
 - The server runs as its own user without privileges. launchd starts it, keeps it alive, and
   holds its Mach service, which clients cannot find before it is ready. macOS hides seven of
   its services so, but not the main one (claim 5), and its job file has no `KeepAlive`

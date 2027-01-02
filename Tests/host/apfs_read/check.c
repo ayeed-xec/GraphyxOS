@@ -558,6 +558,30 @@ struct list_ctx {
     int depth;
 };
 
+/* The number of a link leads to its file, and to this name of it. */
+static int link_same(const struct apfs_volume *vol, const struct apfs_drec *d, uint64_t dir_id,
+                     const uint8_t *name, uint32_t name_len, uint32_t links)
+{
+    uint8_t stored[APFS_NAME_BYTES];
+    struct apfs_link link;
+    uint64_t file = 0;
+    uint64_t from = 0;
+    uint32_t n = 0;
+
+    if (d->link == 0)
+        return links == 1;
+    if (apfs_volume_link_file(vol, d->link, &file) != APFS_ERR_OK || file != d->file_id ||
+        apfs_volume_link_from(vol, file, d->link, &link, stored, sizeof(stored)) != APFS_ERR_OK ||
+        link.id != d->link || link.parent_id != dir_id || link.name_len != name_len ||
+        memcmp(stored, name, name_len) != 0)
+        return 0;
+    while (apfs_volume_link_from(vol, file, from, &link, stored, sizeof(stored)) == APFS_ERR_OK) {
+        from = link.id + 1;
+        n++;
+    }
+    return n == links;
+}
+
 /* A name finds its own entry, in either case only where the volume ignores case. */
 static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uint8_t *name,
                        uint32_t name_len, uint64_t file_id)
@@ -575,6 +599,8 @@ static int lookup_same(const struct apfs_volume *vol, uint64_t dir_id, const uin
         return 0;
     if (apfs_volume_stat(vol, file_id, &info) != APFS_ERR_OK ||
         apfs_volume_name(vol, file_id, stored, sizeof(stored), &stored_len) != APFS_ERR_OK)
+        return 0;
+    if (!S_ISDIR(info.mode) && !link_same(vol, &d, dir_id, name, name_len, info.links))
         return 0;
     /* A file with several links carries the name of one of them. */
     if ((S_ISDIR(info.mode) || info.links == 1) &&

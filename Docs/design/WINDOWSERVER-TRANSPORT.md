@@ -16,14 +16,15 @@ includes system headers.
 | File | What |
 |---|---|
 | `ws_port_message` | the three messages below: written, and read with every check. No calls |
-| `ws_port_memory` | the memory of a surface: made by a client, mapped and unmapped by the server |
+| `ws_port_memory` | the memory of a surface: made by a client. `ws_port_mapping.h`: mapped and unmapped by the server |
 | `ws_port_iosurface` | the same for an IOSurface (WS-21, [IOSURFACE.md](IOSURFACE.md)); the server's half only |
 | `ws_port_server` | `struct ws_server_host`'s `send`, `map_surface`, `unmap_surface`, `during_frame`; connections; the loop |
-| `ws_port_client` | `struct ws_client_host`; connecting, and connecting again |
+| `ws_port_client` | `struct ws_client_host`; connecting, and connecting again; a turn for a program that waits by itself and one for its run loop |
 | `ws_port_displays` | the other callbacks: which buffer a frame is drawn in, when it is sent, displays that come, change and go (ADR-656, ADR-657) |
 | `ws_port_device` | what `ws_port_displays` asks of one display, by IOKit's messages |
 
-The program, `Services/WindowServer` (ADR-658), joins them.
+The program, `Services/WindowServer` (ADR-658), joins the server's parts. `ws_port_client`,
+`ws_port_memory`, `ws_port_message` and the client half are SkyLight.framework (ADR-662).
 
 ## A connection
 
@@ -112,6 +113,19 @@ The kernel takes from a port set in turn: a port that gave a message goes behind
 `during_frame` takes from the set of input alone, for nothing else may be handed on then. The wait ends by an `mk_timer` in the urgent set
 and not by a timeout of the receive, which counts whole milliseconds.
 
+## A program's run loop
+
+`ws_port_client.h` says what a program does: a CFRunLoop source of version 1 for the port, and a timer
+for `ws_port_client_wake_time`. The run loop takes each message from the port and gives it to
+`ws_port_client_take`.
+
+| | message in the port | the client half has no room |
+|---|---|---|
+| `ws_port_client_turn` | received here | the message is held; nothing more is received |
+| `ws_port_client_take` | the run loop has received it | it is held, and up to 256 that come later are kept behind it; the wake time is 10 ms away |
+
+Events, and then the end of a connection, are handed on in the order in which they came.
+
 ## Limits
 
 | What | Limit | Where |
@@ -122,6 +136,7 @@ and not by a timeout of the receive, which counts whole milliseconds.
 | Surfaces: one program over all connections, one user, all | 12288, 24576, 32768 | `ws_server` |
 | Windows in lists not yet all sent, one user | 262144 | `ws_server` |
 | Messages waiting to be read | 16 a connection | the kernel |
+| Messages a run loop took that wait for room | 256, then the connection ends | `ws_port_client` |
 
 A program is a pid with its pid version: a pid that is used again, and a process after `exec`, is
 another program. A connection that was not greeted yet counts. One whose place a HELLO took counts no
@@ -157,12 +172,15 @@ IOSurface's port (WS-21). What follows is about the first; for the second, see
 - `Tests/host/skylight_transport`: this code against a model of the kernel's ports and of the surface
   driver, with every
   allocation and every kernel call failing in turn, hostile messages, and fuzzing. The model counts
-  rights, so each test ends by proving that none is left.
+  rights, so each test ends by proving that none is left. All of it runs twice, the second time with
+  programs that receive as a run loop does.
 - `Tests/images/windowserver`: the script of `skylight_joined` with the server and the programs in
   processes of a booted GRAPHYX. It is run with each side killed, compares pictures, counts ports and
   memory before and after, and prints the times. Each server's death is over before the end is
   compared: the programs tell process 1 that they are there. It also checks the points marked **[K]**,
   so that a new xnu that differs is found there and not in the field.
+  A second program there has SkyLight.framework and a CFRunLoop: a window, keys in two modes of the run
+  loop, answers in hundreds, and a server that dies.
 - `Tests/host/skylight_swap`: `src/server/ws_swap`, against a device that answers in every order and
   a model of what each buffer has.
 - `Tests/host/skylight_displays`: `ws_port_displays` with the real server and transport, and devices

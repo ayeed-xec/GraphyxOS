@@ -296,6 +296,12 @@ static bool look_until_next(const struct look *looks, unsigned count, struct scr
         }
         bad += !right;
     }
+    if (dumps == 0) {
+        printf("look: picture %u: NOT LOOKED AT, the program went on before the host took a "
+               "screenshot\n",
+               looks[0].picture);
+        return false;
+    }
     if (count == 1) {
         printf("look: picture %u, %u x %u: %s\n", looks[0].picture, looks[0].width, looks[0].height,
                seen[0] ? "seen" : "NOT SEEN");

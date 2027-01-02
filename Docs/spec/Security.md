@@ -3,10 +3,16 @@
 
 # Spec: Security.framework
 
-**Status: design, nothing built.** `Manifests/Security/manifest.toml` says `incomplete` with
-`sources = []`. This page says what macOS does, what the published source needs, and in which order
-it can be built. The decisions are ADR-520 to ADR-527, and ADR-640 to ADR-648 for the cryptography. On
-2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522; the others are proposed.
+**Status: S1 and S2 are built.** The framework has certificates and their values, six policies, random bytes
+and the error texts ([exports](../../Manifests/Security/exports.txt),
+[missing](../../Manifests/Security/missing.txt)). A second person checked the S2 inventory. The certificates
+were fuzzed for 24.2 process-hours with ASan and UBSan, in six runs that each took the corpus of earlier ones
+(a restart of the machine cut two of them short, and the first ran before the last of the reading functions were
+in the target): 102.9 million inputs, no finding. CoreFoundation's text conversion then changed (patch 0018), and
+1.3 process-hours on that build, 6.7 million inputs, found nothing. This page says what macOS does, what the published source needs, and in which order it can be built. The
+decisions are ADR-520 to ADR-527, ADR-690 to ADR-696, and ADR-640 to ADR-648 for the cryptography. On
+2026-12-31 the owner accepted 521, 523, 525 and item 5 of 522, and on 2027-01-01 the rest of ADR-520 to
+ADR-527.
 
 Certificate parsing and trust come first. The keychain comes later and gets its own design.
 
@@ -68,7 +74,7 @@ Which function talks to which service was not measured.
   byte (`fields`).
 - Two certificates from the same data are equal and have the same hash (`equal`).
 - In `SecCertificateCopyValues` the entry `IPADDRESSES` holds the DNS names (`value case=rich`). This
-  looks like a defect; compare with 26.5 before copying it.
+  looks like a defect; ours does the same, until it has been compared with 26.5.
 - The SSL server policy asks for RSA of at least 2048 bits and EC of at least 256, refuses MD2, MD4,
   MD5 and SHA-1, and limits validity: 825 days (71283600 s with one hour of slack) for other anchors
   from 2019-06-30 23:00 UTC; for system anchors 825 days from 2018-03-01 and 398 days (34387200 s) from
@@ -744,8 +750,7 @@ S1 can begin at once. S2 needs only parts that are close. No phase up to S7 wait
 - Until S3, because they need a key or a signature: `SecCertificateIsSignedBy`, `SecCertificateCopyKey`,
   `SecCertificateCopyPublicKey`, `SecCertificateIsSelfSigned`, `SecCertificateIsSelfSignedCA`, the key's
   algorithm and size, and the property lists that show them (`SecCertificateCopyProperties`,
-  `SecCertificateCopyLegacyProperties`). `SecCertificateCopyValues` waits with them; it is in the older
-  `OSX/libsecurity_keychain/lib/SecCertificate.cpp` and has to be taken out of it.
+  `SecCertificateCopyLegacyProperties`).
 - Until S5a, because they need XPC: the four functions that move certificates in and out of XPC arrays
   (lines 7094 to 7160).
 - Until the CT decision: `CopyTrustedCTLogs` and `CopyCTLogForKeyID` (7241 to 7300) with their two exported
@@ -756,6 +761,27 @@ S1 can begin at once. S2 needs only parts that are close. No phase up to S7 wait
 patch removes those includes, their cases in `SecKeyCreateWithData` and the functions that exist only for
 them; asking for such a type gives the error for an unknown type. P-192 and P-224 are refused too, although
 macOS has them. All of this is on the missing list.
+
+### What S2 refuses and macOS accepts
+
+Each is a known difference on purpose ([ADR-693](../DECISIONS.md)). The programs of the census were searched:
+Keynote calls no policy function, Gemini only `SecPolicyCreateBasicX509` and `SecPolicyCreateSSL`, and the
+Firefox list names none.
+
+| Call | macOS | Ours | Why |
+|---|---|---|---|
+| `SecPolicySetProperties` with one good and one bad property | keeps the good one, `errSecParam` | `errSecParam`, nothing changes | half a change is a policy nobody asked for |
+| `SecPolicySetProperties`, a key usage that is no Boolean | ignores it | `errSecParam` | the caller believes that the usage is checked |
+| `SecPolicySetProperties`, client turned into server | the rules of a client stay | the rules of a server | key size, hashes and dates would go unchecked |
+| `SecPolicySetSSLHostname` with a value that is no string, or an empty one | true | false, nothing changes | the name would never be compared |
+| `SecPolicySetATSPinning` with a pin that cannot be read | true, the pin is left out | false, nothing changes | a list of only such pins would pin nothing |
+| `SecPolicyCreateSSLWithATSPinning` with such a pin | the pin is left out | the pin stays, and no key matches it | the same; this call cannot report an error |
+| `SecPolicyCreateWithProperties` for any but the six policies | a policy | NULL | trustd could not check it (ADR-526) |
+| `SecPolicySetOptionsValue` | takes checks away on request | absent | rule d |
+
+Two more differences. A system without a preferred language, as ours is today, finds no localised label, because
+Apple's property list names the language "English" and the folder is `en.lproj`; a Mac has a preferred language.
+And a marker extension that does not decode is never a marker (ADR-696).
 
 ### Could a phase give false safety?
 

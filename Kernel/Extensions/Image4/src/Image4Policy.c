@@ -1,37 +1,85 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 //
-// The code signature check against the trust caches (ADR-165). xnu asks every
-// MAC policy about a Mach-O's code signature when it adds the signature blob
-// to the vnode (bsd/kern/ubc_subr.c, ubc_cs_blob_add ->
-// mac_vnode_check_signature), which exec does for the main binary
-// (bsd/kern/mach_loader.c, load_code_signature). This policy looks the blob's
-// cdhash up in the trust caches Image4 holds: a cdhash in a static cache
-// is a platform binary, one in a loaded cache is accepted as it is, and one in
-// no cache is refused. xnu does not fail an exec on that refusal alone (no
-// process-wide enforcement on x86_64), so a second hook, run once the image is
-// loaded, refuses an exec whose image has no accepted signature or whose
-// cdhash is in no trust cache; that covers unsigned images too.
+// The code signing policy (Docs/design/CODESIGN-ENFORCEMENT.md, ADR-790 to
+// ADR-797). xnu leaves these decisions to a MAC policy:
+//
+//   which signatures are accepted and which flags their code runs with
+//     (mpo_vnode_check_signature, called from ubc_cs_blob_add);
+//   whether an exec proceeds (mpo_cred_label_update_execve);
+//   which files a process may map executable (mpo_file_check_mmap,
+//     mpo_file_check_library_validation, mpo_proc_check_map_anon,
+//     mpo_proc_check_mprotect);
+//   who may debug or read a process, and whether a process may go on with
+//     pages that fail their hash (mpo_proc_check_debug and the task port
+//     hooks, mpo_proc_check_run_cs_invalid, mpo_proc_check_dump_core,
+//     mpo_proc_check_set_cs_info);
+//   what dyld may do in a process (mpo_policy_syscall, dyld_policy.h).
+//
+// An accepted signature is one whose cdhash is in a trust cache. Its code
+// runs with CS_ENFORCEMENT, CS_KILL and CS_HARD whatever the signer wrote, so
+// a page that its hashes do not cover, or that fails its hash, ends the
+// process (osfmk/vm/vm_fault.c, bsd/kern/kern_cs.c cs_invalid_page).
 
 #include <libkern/libkern.h>
 
 /* mac_policy.h names these types without including their headers. */
 #include <mach/mach_types.h>
+#include <mach/vm_prot.h>
 #include <sys/codesign.h>
 #include <sys/errno.h>
 #include <sys/event.h>
 #include <sys/fcntl.h>
+#include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/param.h>
 #include <sys/proc.h>
 #include <sys/socket.h>
 #include <sys/types.h>
+#include <sys/vm.h>
 #include <sys/vnode.h>
 
 // After the headers above (a separate block, so include sorting keeps it last).
 #include <security/mac_policy.h>
 
+#include "../include/dyld_policy.h"
 #include "Image4Internal.h"
 
+/* Entitlements.cpp. */
+extern kern_return_t image4_entitlement_boolean(proc_t proc, const char *name);
+extern bool image4_blob_entitlement_boolean(struct cs_blob *signature, const char *name);
+extern bool image4_blob_has_entitlements(struct cs_blob *signature);
+
+/* Leave to be debugged, under the name macOS signs with and the older one. */
+#define ENTITLEMENT_GET_TASK_ALLOW "com.apple.security.get-task-allow"
+#define ENTITLEMENT_GET_TASK_ALLOW_SHORT "get-task-allow"
+#define ENTITLEMENT_DISABLE_LIBRARY_VALIDATION "com.apple.security.cs.disable-library-validation"
+#define ENTITLEMENT_ALLOW_JIT "com.apple.security.cs.allow-jit"
+#define ENTITLEMENT_ALLOW_DYLD_ENVIRONMENT "com.apple.security.cs.allow-dyld-environment-variables"
+#define ENTITLEMENT_DEBUGGER "com.apple.private.cs.debugger"
+#define ENTITLEMENT_TASK_FOR_PID "task_for_pid-allow"
+
+static uint64_t process_flags(struct proc *p)
+{
+    uint64_t flags = 0;
+
+    if (p == NULL || proc_csflags(p, &flags) != 0) {
+        return 0;
+    }
+    return flags;
+}
+
+/*
+ * The signature check. *cs_flags comes in as the code directory's flags and
+ * CS_VALID; what is left in it becomes the flags of the blob
+ * (bsd/kern/ubc_subr.c, ubc_cs_blob_add) and, for a main binary, of the
+ * process (bsd/kern/kern_exec.c, exec_mach_imgact).
+ *
+ * exec passes the image's CPU type; a signature added with fcntl, which is
+ * how dyld adds a library's, has CPU_TYPE_ANY. Only there is an ad hoc
+ * signature in no trust cache attached: its pages are then checked like any
+ * other, and it can never be the signature of a process (check_exec).
+ */
 static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu_type,
                            struct cs_blob *cs_blob, unsigned int *cs_flags,
                            unsigned int *signer_type, int flags, unsigned int platform,
@@ -39,13 +87,12 @@ static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu
 {
     const uint8_t *cdhash;
     char hex[2 * TC_HASH_SIZE + 1];
-    TCType_t type;
+    struct signature_facts facts;
+    uint32_t result = 0;
 
     (void)vp;
     (void)label;
-    (void)cpu_type;
     (void)signer_type;
-    (void)flags;
     (void)platform;
     (void)fatal_failure_desc;
     (void)fatal_failure_desc_len;
@@ -56,29 +103,42 @@ static int check_signature(struct vnode *vp, struct label *label, cpu_type_t cpu
         return EPERM;
     }
     image4_hex(hex, cdhash, TC_HASH_SIZE);
-    type = image4_lookup(cdhash);
-    if (type == kTCTypeStatic || type == kTCTypeEngineering || type == kTCTypeLegacy) {
-        *cs_flags |= CS_PLATFORM_BINARY;
+    facts.trust = image4_trust(cdhash);
+    facts.signed_flags = *cs_flags;
+    facts.for_library = cpu_type == CPU_TYPE_ANY && flags == 0;
+    facts.entitlements = false;
+    facts.disable_library_validation = false;
+    facts.get_task_allow = false;
+    if (facts.trust == SIGNATURE_TRUST_USER) {
+        facts.entitlements = image4_blob_has_entitlements(cs_blob);
+        facts.disable_library_validation =
+            image4_blob_entitlement_boolean(cs_blob, ENTITLEMENT_DISABLE_LIBRARY_VALIDATION);
+        facts.get_task_allow =
+            image4_blob_entitlement_boolean(cs_blob, ENTITLEMENT_GET_TASK_ALLOW) ||
+            image4_blob_entitlement_boolean(cs_blob, ENTITLEMENT_GET_TASK_ALLOW_SHORT);
+    }
+    if (!signature_policy_flags(&facts, &result)) {
+        printf("Image4: cdhash %s is in no trust cache: refused\n", hex);
+        return EPERM;
+    }
+    *cs_flags = result;
+    if (facts.trust == SIGNATURE_TRUST_PLATFORM) {
         printf("Image4: cdhash %s is in the static trust cache: platform binary\n", hex);
-        return 0;
     }
-    if (type != kTCTypeInvalid) {
-        printf("Image4: cdhash %s is in a loaded trust cache\n", hex);
-        return 0;
+    else if (facts.trust == SIGNATURE_TRUST_USER) {
+        printf("Image4: cdhash %s is in a trust cache\n", hex);
     }
-    printf("Image4: cdhash %s is in no trust cache: refused\n", hex);
-    return EPERM;
+    return 0;
 }
 
 /*
  * The exec-time check. Without process-wide code signing enforcement (off on
- * x86_64 by default, bsd/kern/kern_cs.c) load_machfile ignores a refused or
- * missing signature (bsd/kern/mach_loader.c, "load code signature error"),
- * so the refusal above alone does not stop the exec. Asking for a label
- * update makes xnu call check_exec after the image is loaded
+ * macOS, bsd/kern/kern_cs.c) load_machfile ignores a refused or missing
+ * signature (bsd/kern/mach_loader.c, "load code signature error"), so the
+ * refusal above alone does not stop the exec. Asking for a label update
+ * makes xnu call check_exec after the image is loaded
  * (bsd/kern/kern_exec.c, exec_handle_sugid); an error there fails the exec
- * (imgp->ip_mac_return). It refuses an image with no accepted signature,
- * unsigned or refused above, and one whose cdhash is in no trust cache.
+ * (imgp->ip_mac_return).
  */
 static int wants_exec_check(kauth_cred_t old, struct vnode *vp, off_t offset,
                             struct vnode *scriptvp, struct label *vnodelabel,
@@ -98,6 +158,13 @@ static int wants_exec_check(kauth_cred_t old, struct vnode *vp, off_t offset,
     return 1;
 }
 
+/*
+ * The image runs only when the slice being run (offset) starts a signature
+ * that a trust cache accepts, and when the flags exec took from the loaded
+ * signature (*csflags) are the ones check_signature gives an accepted one:
+ * the process is then under enforcement from its first page. For a script,
+ * vp is the interpreter.
+ */
 static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc *p,
                       struct vnode *vp, off_t offset, struct vnode *scriptvp,
                       struct label *vnodelabel, struct label *scriptvnodelabel,
@@ -107,7 +174,7 @@ static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc 
     struct cs_blob *blob;
     const uint8_t *cdhash;
     const char *name;
-    int error = 0;
+    const char *why = NULL;
 
     (void)old_cred;
     (void)new_cred;
@@ -116,40 +183,403 @@ static int check_exec(kauth_cred_t old_cred, kauth_cred_t new_cred, struct proc 
     (void)vnodelabel;
     (void)scriptvnodelabel;
     (void)execlabel;
-    (void)csflags;
     (void)macpolicyattr;
     (void)macpolicyattrlen;
     (void)disjointp;
 
     blob = vp != NULL ? csvnode_get_blob(vp, offset) : NULL;
     cdhash = blob != NULL ? csblob_get_cdhash(blob) : NULL;
-    if (cdhash == NULL || image4_lookup(cdhash) == kTCTypeInvalid) {
+    if (cdhash == NULL) {
+        why = "no accepted code signature";
+    }
+    else if (csblob_get_base_offset(blob) != offset) {
+        why = "the code signature is not the one of this slice";
+    }
+    else if (image4_trust(cdhash) == SIGNATURE_TRUST_NONE) {
+        why = "cdhash in no trust cache";
+    }
+    else if (csflags == NULL || (*csflags & SIGNATURE_CS_ACCEPTED) != SIGNATURE_CS_ACCEPTED) {
+        why = "the image was not loaded under its code signature";
+    }
+    if (why != NULL) {
         name = vp != NULL ? vnode_getname(vp) : NULL;
-        printf("Image4: exec of %s refused: %s\n", name != NULL ? name : "(unnamed)",
-               cdhash == NULL ? "no accepted code signature" : "cdhash in no trust cache");
+        printf("Image4: exec of %s refused: %s\n", name != NULL ? name : "(unnamed)", why);
         if (name != NULL) {
             vnode_putname(name);
         }
-        error = EPERM;
+        return EPERM;
     }
+    return 0;
+}
+
+/*
+ * Library validation (ADR-792): whether the current process may have the
+ * file at this offset as code. Every process needs a signature there, since
+ * a page without a hash ends a process under enforcement; a process with
+ * library validation needs an accepted one, and a platform binary a platform
+ * one (signature_policy.h).
+ */
+static library_answer_t library_answer(struct proc *p, struct fileglob *fg, off_t offset)
+{
+    uint64_t flags = process_flags(p);
+    struct vnode *vp;
+    struct cs_blob *blob;
+    const uint8_t *cdhash = NULL;
+    signature_trust_t trust = SIGNATURE_TRUST_NONE;
+
+    if ((flags & CS_SIGNED) == 0) {
+        return LIBRARY_ALLOWED;
+    }
+    vp = fg != NULL ? fg_get_vnode(fg) : NULL;
+    if (vp != NULL && vnode_getwithref(vp) == 0) {
+        blob = csvnode_get_blob(vp, offset);
+        cdhash = blob != NULL ? csblob_get_cdhash(blob) : NULL;
+        if (cdhash != NULL) {
+            trust = image4_trust(cdhash);
+        }
+        vnode_put(vp);
+    }
+    return signature_policy_library((uint32_t)flags, csproc_get_platform_binary(p) != 0,
+                                    cdhash != NULL, trust);
+}
+
+/*
+ * Every file mapping passes here (bsd/kern/kern_mman.c, bsd/vm/vm_unix.c). A
+ * mapping that asks for execution is refused when the file may not be code
+ * in this process; one that does not ask loses the right to be made
+ * executable later, so mprotect cannot turn it into code.
+ */
+static int check_mmap(kauth_cred_t cred, struct fileglob *fg, struct label *label, int prot,
+                      int flags, uint64_t file_pos, int *maxprot)
+{
+    (void)cred;
+    (void)label;
+    (void)flags;
+
+    if ((prot & PROT_EXEC) == 0 && (maxprot == NULL || (*maxprot & VM_PROT_EXECUTE) == 0)) {
+        return 0;
+    }
+    if (library_answer(current_proc(), fg, (off_t)file_pos) == LIBRARY_ALLOWED) {
+        return 0;
+    }
+    if ((prot & PROT_EXEC) != 0) {
+        return EPERM;
+    }
+    *maxprot &= ~VM_PROT_EXECUTE;
+    return 0;
+}
+
+/* fcntl(F_CHECK_LV): dyld asks before it maps an image, and prints the answer. */
+static int check_library_validation(struct proc *p, struct fileglob *fg, off_t slice_offset,
+                                    user_long_t error_message, size_t error_message_size)
+{
+    library_answer_t answer = library_answer(p, fg, slice_offset);
+    const char *why;
+    size_t length;
+
+    if (answer == LIBRARY_ALLOWED) {
+        return 0;
+    }
+    why = signature_policy_library_message(answer);
+    length = strlen(why) + 1;
+    if (error_message != 0 && error_message_size != 0) {
+        if (length > error_message_size) {
+            length = error_message_size;
+        }
+        /* The message is a courtesy; the refusal does not depend on it. */
+        (void)copyout(why, (user_addr_t)error_message, length);
+    }
+    return EPERM;
+}
+
+/*
+ * MAP_JIT memory is exempt from page checks (osfmk/vm/vm_fault.c,
+ * cs_bypass), so only a program signed for it gets any.
+ */
+static int check_map_anon(struct proc *proc, kauth_cred_t cred, user_addr_t u_addr,
+                          user_size_t u_size, int prot, int flags, int *maxprot)
+{
+    (void)cred;
+    (void)u_addr;
+    (void)u_size;
+    (void)prot;
+    (void)maxprot;
+
+    if ((flags & MAP_JIT) != 0 && (process_flags(proc) & CS_SIGNED) != 0 &&
+        image4_entitlement_boolean(proc, ENTITLEMENT_ALLOW_JIT) != KERN_SUCCESS) {
+        return EPERM;
+    }
+    return 0;
+}
+
+/* VM_PROT_TRUSTED would mark pages as validated without a hash. */
+static int check_mprotect(kauth_cred_t cred, struct proc *proc, user_addr_t addr, user_size_t size,
+                          int prot)
+{
+    (void)cred;
+    (void)proc;
+    (void)addr;
+    (void)size;
+    return (prot & VM_PROT_TRUSTED) != 0 ? EPERM : 0;
+}
+
+/*
+ * Whether the current process may control, read or debug target (ADR-795):
+ * itself always; another only when that one is signed for it
+ * (CS_GET_TASK_ALLOW), or when the caller is a platform binary signed as a
+ * debugger. The kernel's own requests are not a process's.
+ */
+static int check_control(struct proc *target)
+{
+    struct proc *caller = current_proc();
+
+    if (target == NULL || caller == NULL) {
+        return EPERM;
+    }
+    if (caller == target || caller == kernproc) {
+        return 0;
+    }
+    if ((process_flags(target) & CS_GET_TASK_ALLOW) != 0) {
+        return 0;
+    }
+    if (csproc_get_platform_binary(caller) &&
+        (image4_entitlement_boolean(caller, ENTITLEMENT_DEBUGGER) == KERN_SUCCESS ||
+         image4_entitlement_boolean(caller, ENTITLEMENT_TASK_FOR_PID) == KERN_SUCCESS)) {
+        return 0;
+    }
+    return EPERM;
+}
+
+static int check_control_ident(struct proc_ident *pident)
+{
+    struct proc *target;
+    int error;
+
+    if (pident == NULL) {
+        return EPERM;
+    }
+    target = proc_find_ident(pident);
+    if (target == NULL) {
+        return ESRCH;
+    }
+    error = check_control(target);
+    proc_rele(target);
     return error;
+}
+
+static int check_debug(kauth_cred_t cred, struct proc_ident *pident)
+{
+    (void)cred;
+    return check_control_ident(pident);
+}
+
+/* The name and inspect flavors give no access to the task's memory or threads. */
+static int check_task_flavor(kauth_cred_t cred, struct proc_ident *pident,
+                             mach_task_flavor_t flavor)
+{
+    (void)cred;
+    if (flavor == TASK_FLAVOR_NAME || flavor == TASK_FLAVOR_INSPECT) {
+        return 0;
+    }
+    return check_control_ident(pident);
+}
+
+/* A token without a process names a corpse; that has no code to protect. */
+static int check_task_id_token(kauth_cred_t cred, struct proc_ident *pident,
+                               mach_task_flavor_t flavor)
+{
+    if (pident == NULL) {
+        return 0;
+    }
+    return check_task_flavor(cred, pident, flavor);
+}
+
+static int check_remote_thread(kauth_cred_t cred, struct proc *proc, int flavor,
+                               thread_state_t new_state, mach_msg_type_number_t new_state_count)
+{
+    (void)cred;
+    (void)flavor;
+    (void)new_state;
+    (void)new_state_count;
+    return check_control(proc);
+}
+
+/*
+ * ptrace asks whether the process may lose CS_KILL and CS_HARD and run with
+ * invalid pages (bsd/kern/kern_cs.c, cs_allow_invalid). Only one signed to
+ * be debugged may; it is then no longer valid for entitlement queries once
+ * a page fails (Entitlements.cpp).
+ */
+static int check_run_cs_invalid(struct proc *p)
+{
+    return (process_flags(p) & CS_GET_TASK_ALLOW) != 0 ? 0 : EPERM;
+}
+
+/* A core holds the memory of the process: as for reading its task. */
+static int check_dump_core(struct proc *proc)
+{
+    uint64_t flags = process_flags(proc);
+    struct cs_blob *blob;
+
+    if ((flags & CS_GET_TASK_ALLOW) != 0) {
+        return 0;
+    }
+    if ((flags & CS_SIGNED) == 0) {
+        return 0;
+    }
+    if (csproc_get_platform_binary(proc)) {
+        return EPERM;
+    }
+    blob = csproc_get_blob(proc);
+    return blob == NULL || image4_blob_has_entitlements(blob) ? EPERM : 0;
+}
+
+/*
+ * csops operations that change flags (bsd/kern/kern_proc.c). Those that only
+ * restrict the process are its own business; xnu asks for an entitlement
+ * before CS_OPS_CLEAR_LV, and a platform binary does not lose library
+ * validation even then. Nothing takes platform status away.
+ */
+static int check_set_cs_info(kauth_cred_t cred, struct proc *target, unsigned int op)
+{
+    (void)cred;
+
+    switch (op) {
+    case CS_OPS_MARKINVALID:
+    case CS_OPS_MARKHARD:
+    case CS_OPS_MARKKILL:
+    case CS_OPS_MARKRESTRICT:
+    case CS_OPS_SET_STATUS:
+    case CS_OPS_CLEARINSTALLER:
+        return 0;
+    case CS_OPS_CLEAR_LV:
+        return target != NULL && csproc_get_platform_binary(target) ? EPERM : 0;
+    default:
+        return EPERM;
+    }
+}
+
+/*
+ * Exception messages (ADR-799). xnu keeps a label with every exception port
+ * a task, thread or host has, filled from the process that set it, and asks
+ * before it sends the message of a process there (osfmk/kern/exception.c,
+ * security/mac_mach.c). Receiving them is a way of debugging, so they follow
+ * the rule of check_control, with the process that set the port as the
+ * caller.
+ */
+static int label_slot;
+
+static uint64_t exception_party(struct proc *p)
+{
+    bool debugger;
+
+    if (p == NULL) {
+        return 0;
+    }
+    if (p == kernproc) {
+        return signature_policy_exception_party(NULL, false, true);
+    }
+    debugger = csproc_get_platform_binary(p) &&
+               (image4_entitlement_boolean(p, ENTITLEMENT_DEBUGGER) == KERN_SUCCESS ||
+                image4_entitlement_boolean(p, ENTITLEMENT_TASK_FOR_PID) == KERN_SUCCESS);
+    return signature_policy_exception_party(cs_get_cdhash(p),
+                                            (process_flags(p) & CS_GET_TASK_ALLOW) != 0, debugger);
+}
+
+static int exception_label_init(struct label *label)
+{
+    mac_label_set(label, label_slot, 0);
+    return 0;
+}
+
+static void exception_label_populate(struct label *label, struct proc *p)
+{
+    mac_label_set(label, label_slot, (intptr_t)exception_party(p));
+}
+
+/* Under the locks of the task or thread: it only copies the word. */
+static int exception_label_update(struct exception_action *action, struct label *label,
+                                  struct label *newlabel)
+{
+    (void)action;
+    mac_label_set(label, label_slot, mac_label_get(newlabel, label_slot));
+    return 0;
+}
+
+static int check_exception_send(struct label *crashlabel, struct exception_action *action,
+                                struct label *exclabel)
+{
+    (void)action;
+    if (crashlabel == NULL || exclabel == NULL) {
+        return EPERM;
+    }
+    return signature_policy_exception((uint64_t)mac_label_get(crashlabel, label_slot),
+                                      (uint64_t)mac_label_get(exclabel, label_slot))
+               ? 0
+               : EPERM;
+}
+
+/*
+ * __mac_syscall("Image4", DYLD_POLICY_CALL, &call): what dyld may do in the
+ * calling process (libamfi, amfi_check_dyld_policy_self).
+ */
+static int policy_syscall(struct proc *p, int call, user_addr_t arg)
+{
+    struct dyld_policy_call request;
+    struct dyld_policy_process process;
+    uint64_t flags;
+    int error;
+
+    if (call != DYLD_POLICY_CALL) {
+        return ENOSYS;
+    }
+    error = copyin(arg, &request, sizeof(request));
+    if (error != 0) {
+        return error;
+    }
+    flags = process_flags(p);
+    process.cs_flags = (uint32_t)flags;
+    process.valid = (flags & (CS_VALID | CS_SIGNED)) == (CS_VALID | CS_SIGNED);
+    process.setugid = proc_issetugid(p) != 0;
+    process.platform = csproc_get_platform_binary(p) != 0;
+    process.allow_environment =
+        image4_entitlement_boolean(p, ENTITLEMENT_ALLOW_DYLD_ENVIRONMENT) == KERN_SUCCESS;
+    request.output_flags = dyld_policy_flags(&process, request.input_flags);
+    return copyout(&request, arg, sizeof(request));
 }
 
 static const struct mac_policy_ops policy_ops = {
     .mpo_cred_check_label_update_execve = wants_exec_check,
+    .mpo_exc_action_check_exception_send = check_exception_send,
+    .mpo_exc_action_label_init = exception_label_init,
+    .mpo_exc_action_label_populate = exception_label_populate,
+    .mpo_exc_action_label_update = exception_label_update,
     .mpo_cred_label_update_execve = check_exec,
+    .mpo_file_check_library_validation = check_library_validation,
+    .mpo_file_check_mmap = check_mmap,
+    .mpo_policy_syscall = policy_syscall,
+    .mpo_proc_check_debug = check_debug,
+    .mpo_proc_check_dump_core = check_dump_core,
+    .mpo_proc_check_expose_task_with_flavor = check_task_flavor,
+    .mpo_proc_check_get_task_with_flavor = check_task_flavor,
+    .mpo_proc_check_map_anon = check_map_anon,
+    .mpo_proc_check_mprotect = check_mprotect,
+    .mpo_proc_check_remote_thread_create = check_remote_thread,
+    .mpo_proc_check_run_cs_invalid = check_run_cs_invalid,
+    .mpo_proc_check_set_cs_info = check_set_cs_info,
+    .mpo_proc_check_task_id_token_get_task = check_task_id_token,
     .mpo_vnode_check_signature = check_signature,
 };
 
 static struct mac_policy_conf policy_conf = {
-    .mpc_name = "Image4",
+    .mpc_name = DYLD_POLICY_NAME,
     .mpc_fullname = "GRAPHYX trust cache code signature policy",
     .mpc_labelnames = NULL,
     .mpc_labelname_count = 0,
     .mpc_ops = &policy_ops,
     /* Registered before mac_policy_initmach, and never unloaded. */
     .mpc_loadtime_flags = 0,
-    .mpc_field_off = NULL,
+    .mpc_field_off = &label_slot,
     .mpc_runtime_flags = 0,
 };
 

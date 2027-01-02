@@ -714,6 +714,47 @@ they do on macOS (ADR-300). Decoders never allocate from an untrusted length
 without checking the remaining input. Fuzzers cover every parser and unarchiver,
 and ASan/UBSan runs are part of the phase gates.
 
+## Order of the remaining work
+
+The phase of a class in the table says what it belongs to; the work goes in this order, one
+pull request per step, because of what depends on what and of what AppKit, CFNetwork,
+QuartzCore and Swift need first.
+
+1. Key-value observing (F2, rest).
+2. Threads and the run loop (F6): the locks, `NSCondition`, `NSThread`, `NSRunLoop`, `NSTimer`,
+   `NSPort`, `NSMachPort`, `NSProcessInfo`.
+3. Dates and character sets (F3): `NSDate`, `NSTimeZone`, `NSCharacterSet`, `NSLocale`,
+   `NSCalendar`, `NSDateComponents`, `NSScanner`. Files, URLs, property lists and archiving
+   need them.
+4. URLs, files and bundles (F4): `NSURL`, `NSURLComponents`, `NSURLQueryItem`, `NSFileManager`,
+   `NSFileHandle`, `NSDirectoryEnumerator`, `NSBundle`, `NSPropertyListSerialization`,
+   `NSJSONSerialization`, the streams, and the file methods of the collections.
+   Then, before step 5, `NSAttributedString` and `NSMutableAttributedString` (F3) without the
+   formatters: string drawing in AppKit and CoreText's bridge to `CFAttributedString` wait for
+   them.
+5. Operations and the other collections (F6): `NSOperation` and its queue, `NSHashTable`,
+   `NSMapTable`, `NSPointerArray`, `NSPointerFunctions`, `NSCache`, `NSProgress`, `NSPipe`,
+   `NSTask`.
+6. Archiving (F5), with `initWithCoder:` and `encodeWithCoder:` on every class so far.
+7. `NSUserDefaults` (F8), and Foundation's side of CFNetwork: the plain link to it and the
+   re-export of its names one by one, so that a program built with `-framework Foundation`
+   binds `NSURLSession` (ADR-530).
+8. Text and formatting (F3): `NSRegularExpression`, the formatters,
+   measurements and units, `NSSortDescriptor`, text checking, linguistic tagging, morphology.
+9. Predicates and expressions (F7), and the predicate methods of the collections.
+10. XML, metadata and file coordination (F4, F8).
+11. Ports between processes and XPC (F6 rest, F8): message and socket ports, name servers,
+    distributed lock and notifications, the XPC classes, user activity, item providers,
+    extensions, background activity, the ubiquitous store, user notifications.
+12. `NSURLHandle` (F9), the one class of that phase that is Foundation's.
+13. Scripting and distributed objects (F7 rest).
+
+The networking classes are not in this order: the class table gives CFNetwork as the library
+of every F9 class but `NSURLHandle` (requests, responses, cookies, credentials, caches,
+sessions, connections, `NSHost`, `NSNetService`), and they are built in `Frameworks/CFNetwork`
+(ADR-313, ADR-530). Foundation gives that work `NSURL` and the streams (step 4) and
+`NSOperationQueue` (step 5).
+
 ## Test plan
 
 The Mac probes ran on macOS 26.3 (O1 to O10). They run again on macOS 26.5 with:
@@ -1184,6 +1225,400 @@ half the instructions, and appending to it a seventh less. Reading one element t
 | `...UsingDescriptors:` | F3 |
 | `addObserver:...`, `removeObserver:...` on collections, collection operators in key paths | F2 |
 | `initWithCoder:`, `encodeWithCoder:`, and the methods of `NSCoder` for points, sizes and rectangles | F5 |
-| `differenceFrom...`, `...ApplyingDifference:`, `applyDifference:` | F1c |
 | `compressed...`, `decompress...` of data | when the system has a compression library |
 | `shuffledArray`, `shuffledArrayWithRandomSource:` (GameplayKit), OBEX headers (IOBluetooth), `section`, `row`, `item` and collection views (AppKit) | with those frameworks |
+
+## F1d ordered differences, purgeable data and simple strings
+
+The class table assigns `NSOrderedCollectionChange` and `NSOrderedCollectionDifference` to
+Foundation (F1), and `NSPurgeableData` is an `NSMutableData` subclass conforming to
+`NSDiscardableContent`; `NSSimpleCString` is the plain 8-bit `NSString` storage class.
+
+### Ordered collection differences
+
+`differenceFromArray:...`, `orderedSetByApplyingDifference:` and their mutating counterparts
+work on the same core in `Frameworks/Foundation/src/NSCollectionDifferenceCore.c`, written in C
+so it can be compared with macOS in one process (`Tests/host/foundation_difference`, 1,000,000
+fixed and random cases in both trace builds, 0 failed on macOS 26.3). The direction is
+Apple's (measured, R200): `[receiver differenceFromArray:other]` holds removals at indexes of
+`other` and insertions at indexes of `receiver`, and applied to `other` gives `receiver`.
+Removals are listed ascending, insertions ascending; enumeration yields removals from the
+highest index down and then insertions from the lowest index up; apply removes from the
+highest index down and inserts from the lowest index up.
+
+The diff is Myers' shortest edit script over the objects' hashes with `-hash`/`-isEqual:`
+(or the caller's block). Up to an edit distance of 1024 the trace is recorded; deeper diffs
+fall back to the linear-space middle-snake recursion, so memory is O(N+M) plus a trace of at
+most 4 MiB for any input. With the objects' own equality each object is hashed once, equal
+objects get one number, and objects with no equal on the other side are set aside before the
+search, which then compares integers. A
+million equal objects and a million different ones both finish (suite linear build,
+`-DDIFFERENCE_TRACE_DEPTH=0UL`).
+
+Moves with `NSOrderedCollectionDifferenceCalculationInferMoves` are inferred only for an
+object that appears exactly once among removals and exactly once among insertions; with a
+duplicate on either side no move is reported, as macOS 26.3 does (R200 `duplicate-infer`).
+A difference built with a custom equivalence block and `InferMoves` raises
+`NSInvalidArgumentException` "Inferring moves is not supported when using a custom
+equivalence test"; a nil `other` raises "Cannot diff nil parameter"; mismatched counts in
+`initWithInsertIndexes:...` raise "Count of inserted objects does not match count of inserted
+indexes" (and the removed variant). `arrayByApplyingDifference:` returns nil when a removal
+index is out of range, an insertion index is past the end or an inserted object is nil, each
+step taken in turn; the removed objects are not compared. `applyDifference:` checks nothing
+first: it does the steps, and what raises is the collection's own method (R200
+`mutable-after-failure`, `reverse-omit`). Applying to an ordered set skips an insertion whose
+object is already a member.
+
+Differences from macOS 26.3 (each deliberate):
+- A nil equivalence block or nil transform block raises `NSInvalidArgumentException`; macOS
+  crashes (signal 11, R200 `equivalence nil-block`, `shape transform-nil-block`).
+- `debugDescription` is `description` followed by ` ()`.
+- `NSOrderedCollectionDifference` is not `NSCopying` or `NSSecureCoding`, matching macOS
+  (R200 `shape difference copying=0 coding=0`).
+- A change's `debugDescription` (`<NSOrderedCollectionChange: 0x...>(insertion of object ...
+  at index N associated with index M)`) follows the measured R200 spelling; addresses differ
+  and are not compared.
+
+### NSPurgeableData
+
+`NSPurgeableData` is Foundation's (`Frameworks/Foundation/src/NSPurgeableData.m`). Its bytes
+are a purgeable region of the VM (`vm_allocate` with `VM_FLAGS_PURGABLE`,
+`vm_purgable_control`). It starts with one content access; `beginContentAccess` increments
+and `endContentAccess` decrements. While an access is held the region is nonvolatile,
+`discardContentIfPossible` does nothing, `isContentDiscarded` is NO and the bytes stay, for
+every size (R201, all of whose lines were taken with an access held). When the last access
+ends the region becomes volatile and the kernel may empty it; `beginContentAccess` makes it
+nonvolatile again and returns NO, for good, when the kernel says it was emptied, and
+`isContentDiscarded` asks the kernel. One unfair lock guards the count and the state, as a
+cache discards from any thread. `setLength:` above `LONG_MAX` raises `NSMallocException`.
+
+Not measured, and asked of a Mac (R243): everything with the access count at zero. Until then
+a read or a write without an access raises `NSGenericException`, `endContentAccess` without
+one raises it too, and `discardContentIfPossible` at zero frees the region.
+
+`autoContentAccessingProxy` of an object that adopts `NSDiscardableContent` returns an
+`NSAutoContentAccessingProxy`, an `NSProxy` subclass (`isProxy=1`, `isKindOfClass:` the
+target's, R201) that holds one content access for as long as it lives and passes every
+message on; it is nil when the access is refused, and nil for any other object (R201 `plain
+class=(nil)`).
+
+### The numbers a string starts with
+
+`intValue`, `integerValue`, `longLongValue`, `floatValue`, `doubleValue` and `boolValue` are
+methods of `NSString`, so every kind of string has them; key-value coding asks a string for them
+when it sets a number (measured, R68). The reader is plain C (`src/NSStringNumber.c`, host suite
+`foundation_string_number`) and does what the documentation says: it skips the white space set,
+takes one sign and ASCII digits, a full stop and an exponent for the real numbers, gives the end
+of the width beyond it, HUGE_VAL on overflow and 0 on underflow, and never reads for the user's
+locale. What the documentation leaves open (line breaks, other digits, `inf`, `nan`,
+hexadecimal, a sign before `Y`) waits for R250.
+
+### NSSimpleCString
+
+`NSSimpleCString` and its subclass `NSConstantString` have the public layout of `NSString.h`:
+a class pointer, the bytes and their count, which a compiler writes for a string literal
+under `-fconstant-string-class=NSConstantString`. Foundation makes none itself; it gives
+them `length`, `characterAtIndex:` and `getCharacters:range:` (a byte is one character), and
+an `NSConstantString` is never counted or freed. macOS 26.3 no longer creates an `NSSimpleCString` from
+any public constructor (R202: tagged pointers and `__NSCFString`), so its existence is
+compatibility with the class table. Index and range errors raise `NSRangeException` with
+macOS's text.
+
+## F2 runtime services
+
+F2 is in progress on `wp/foundation-2-runtime`. Done so far: `NSNotification` (abstract class
+and its concrete `NSConcreteNotification`) in `Frameworks/Foundation/src/NSNotification.m`,
+and `NSNotificationCenter` (selector and block observers) in
+`Frameworks/Foundation/src/NSNotification.m` and `NSNotificationCenter.m`, compared with
+Apple's Foundation in one process by `Tests/host/foundation_notification` (61 cases from R66,
+0 failed on macOS 26.3). Names are copied and userInfo/object retained;
+object equality is pointer identity, userInfo is compared with `-isEqual:`, the hash is the
+name's hash, `-copy` returns the same object, description is `Class address {name = ...}`.
+Center behaviour measured and matched (R66): registration order delivery; snapshot at post
+start, so an observer added during a post is first called by the next post; removal during a
+post takes effect before the removed observer is reached; object matching is pointer identity
+and nil is a wildcard; name matching is `-isEqual:`; a duplicated registration is called
+twice and removing by name and object removes all matches; a deallocated observer is skipped
+through zeroing weak storage (`-fobjc-weak` in `Manifests/Foundation/manifest.toml`); an
+observer is retained during its call and released after; an exception from an observer
+propagates and stops delivery; the recursive lock is not held during callbacks. Differences
+from macOS 26.3 (deliberate): the center is not toll-free bridged to `CFNotificationCenter`
+(vendored CoreFoundation has the header but no implementation), so description is
+`<NSNotificationCenter: 0x...>`; posting on a non-nil `NSOperationQueue` raises
+`NSGenericException` until F6 provides the queue; the block token's class is a plain-named
+Foundation class.
+`NSNotificationQueue` is in `Frameworks/Foundation/src/NSNotificationQueue.m`, compared in the
+same suite (102 cases: 61 notification/center, 41 queue, 0 failed on macOS 26.3). Measured and
+matched (R66): `+defaultQueue` is one queue per thread (pthread thread-specific data, weak on
+the thread); `-init` uses the default center and `initWithNotificationCenter:nil` is accepted;
+description is `<NSNotificationQueue: 0x...>`; the queue posts from the run loop of the thread
+that enqueued each notification, through two `CFRunLoopObserver`s (`kCFRunLoopBeforeSources`
+for `NSPostASAP`, `kCFRunLoopBeforeWaiting` for `NSPostWhenIdle`, neither on a zero-timeout
+poll pass) registered in the entry's modes on the current run loop; nil or empty modes mean
+the default mode, `NSRunLoopCommonModes` matches the common modes, a mode with no sources
+never runs so nothing is posted; an entry is posted once, the first time its mode runs;
+`NSPostNow`, `NSPostASAP`, `NSPostWhenIdle` are 3, 2, 1, styles 0, 4 and 5 enqueue and are
+never posted; a nil notification raises `NSInvalidArgumentException` (reason text differs:
+ours names the queue, macOS names `__NSArrayM`). Coalescing (OnName = 1, OnSender = 2, sender
+by pointer identity, names by `-isEqual:`): a matching new notification is dropped in favour
+of the oldest match (which keeps its place), newer waiting duplicates of that match are
+removed too, a new ASAP notification replaces waiting idle matches, and matching ignores
+modes; `NSPostNow` first removes the waiting matches; `dequeueNotificationsMatching:` with
+mask 0 removes nothing, with both bits requires name and sender to match; the short form uses
+both bits and nil modes. Observers are owned by the run loop and retain the queue, so a queue
+released while it has waiting notifications still posts them; observers are removed when both
+lists empty. Differences from macOS 26.3 (deliberate): the `forModes:` parameter is typed
+`NSArray<NSString *> *` until F6 adds `NSRunLoop.h` and the `NSRunLoopMode` typedef (the same
+type underneath); the queue is a plain Foundation class, not a toll-free bridge.
+`NSMethodSignature` is in `Frameworks/Foundation/src/NSMethodSignature.m`, compared against
+Apple in `Tests/host/foundation_signature` (587 cases over signatures, invocation,
+forwarding, `NSProxy` and `NSProtocolChecker`, 0 failed on macOS 26.3 arm64).
+Measured and matched (R66 and the follow-up probe): `signatureWithObjCTypes:` returns nil
+for NULL and ""; the same type string returns the same instance; offsets between types
+(`16`, `+0`) are skipped and are not part of the stored type, so `v@:` equals `v16@0:8`
+with the same hash; class info in an object type (`@"NSString"`) is kept in the stored type
+and in the hash but ignored by `-isEqual:`; qualifiers `r n N o O R V` are kept in the
+stored type and take part in equality; `[[NSMethodSignature alloc] init]` is nil; the class
+is `NSMethodSignature` and its superclass `NSObject`. Type text is normalised the way
+macOS does: struct field names and bitfields collapse a struct to `{name}` (the size still
+comes from the fields), a struct written without `=` stores `{}` and lays its content out
+as fields (0 when a field is not a type), an incomplete struct field collapses its parent,
+an array count outside 1..65536 collapses a struct that holds it and raises for a top-level
+argument, and an overflowing array count raises "malformed array spec". Errors match
+macOS's names and reasons: `NSGetSizeAndAlignment(): ...` for a bad type char or a
+malformed struct, union, array, extended class info or extended block spec, and
+`+[NSMethodSignature signatureWithObjCTypes:]: ...` for a dangling qualifier or pointer, a
+union, a leading quote or digit, return arrays and array counts.
+`frameLength` is 224 on arm64 when there are arguments (0 when there are none) plus the
+bytes spilled past 8 integer and 8 vector registers, following AAPCS64: scalars and
+non-homogeneous structs up to 16 bytes take 1 or 2 integer registers, larger structs one
+register by reference, a homogeneous float aggregate of 1 to 4 same-type `f`/`d` members
+takes that many vector registers, arrays take none, empty and bitfield-only structs take a
+zero-size vector slot at 80 + 16·fpr and no register, and spilled arguments are stacked from
+224 with natural alignment capped at 16 bytes, advancing by the memory size, rounded up to
+8. Once an argument spills from a register bank (integer or vector) that bank closes for
+the arguments after it while the other bank stays open, as the compiler lays them out; a
+top-level union error reports the offset digits in front of the `(` Apple includes. `debugDescription` reproduces macOS's frame, memory, flags and modifiers lines: register
+offsets 0, 8, ...; vector offsets 80, 96, ...; a struct on the stack or in integer registers
+prints its fields at its own offset plus the field offset with adjust 0; a homogeneous
+aggregate in vector registers prints each member at a 16-byte slot (size 16, adjust = size
+− 16 for floats); a struct passed or returned by reference prints as an `out` pointer
+`^{...}` with `modifiers {out}` in front of the struct at frame 0/0 whose fields print at
+their memory offsets; below an explicit pointer every node prints frame 0/0 and memory
+offsets only (an array that is the direct pointee also prints `isPointer`); a pointer to
+void has no child and no flags; qualifiers stay part of the stored type text; characters
+sit at the front of a struct's text. `is special struct return?` is always NO on arm64.
+On x86_64 the places follow the System V standard (`MethodFrame.c`): the six general
+registers at 0, the count of vector registers in `rax` at 48, the eight vector registers
+from 64, the stack from 192 in words of 8 bytes; a structure is passed by its eightbytes
+in general or vector registers, in memory above 16 bytes, a `long double` on the stack and
+returned on the x87 stack, and a result in memory has its address in the first register
+(`is special struct return?` is YES). These offsets are this project's own and are not
+compared with macOS (request R240); what a program can see of them is `frameLength` and
+`debugDescription`. Differences from macOS 26.3 (deliberate): macOS lets a homogeneous float aggregate whose vector
+registers run past the eighth still take vector slots past the end of the save area
+(`v@:dddddd{a=ddd}` ends at 176 + 48 with frame size 224); we place it on the stack per
+AAPCS64 (frame 248), because a real callee reads the stack copy. `_typeString` and other
+private methods are not provided.
+`NSInvocation` is in `Frameworks/Foundation/src/NSInvocation.m`, its call and the entries
+of forwarding for arm64 and x86_64 in `NSInvocationTrampoline.c`, where each argument is in
+`MethodFrame.c` (plain C, tested on any host by `Tests/host/foundation_frame`), and the
+forwarding half in `NSForwarding.m` (`+methodSignatureForSelector:`,
+`+instanceMethodSignatureForSelector:`, `-methodSignatureForSelector:` and the process-wide
+forward handlers installed with `objc_setForwardHandler`: one, and on x86_64 a second for a
+result in memory; `-doesNotRecognizeSelector:` is CoreFoundation's); the header is
+`NSInvocation.h`. Measured and matched on macOS 26.3 arm64: `invocationWithMethodSignature:`
+returns nil for nil and raises `NSInvalidArgumentException` from the private frame initializer;
+`alloc`/`init` is nil; `methodSignature` is the same object; arguments and the return value
+live in the call frame after `invoke` so a callee may change them for the caller; returns
+are read from the saved registers (vectors at 80 + 16·index) or the indirect buffer;
+`getReturnValue:` before `invoke` gives zeros for scalar and struct returns and traps
+(SIGTRAP) for a void return as macOS does; `retainArguments` retains object, block and
+copied C-string arguments whether it is called before or after `setArgument:`, can be called
+again, and retains an object return value when called after `invoke`; the target is not
+retained by `setTarget:` (`argumentsRetained` stays NO; after `retainArguments` it is
+retained like any argument, and the value an argument had is let go when it is set again,
+request R241); an integer narrower than a register is passed widened by its sign; an
+invocation made for a forwarded message has its own copy of what the sender passed by
+address, so it may be kept; `invokeUsingIMP:` with a nil target
+passes nil as the receiver and a NULL implementation ends the process (SIGSEGV) as on macOS;
+`description` is `<NSInvocation: 0x…>` and `debugDescription` lists `return value`, `target`,
+`selector` and one `argument N` line per argument with the same layout; `copy` returns the
+same object. Forwarding follows the measured order: the runtime resolves with
+`+resolveInstanceMethod:`, then `forwardingTargetForSelector:`, then
+`methodSignatureForSelector:` (which resolves again through `class_getInstanceMethod`), then
+`forwardInvocation:` and finally `doesNotRecognizeSelector:`; the invocation handed to
+`forwardInvocation:` has target self, `argumentsRetained` NO and `numberOfArguments` from the
+signature; `forwardingTargetForSelector:` returning another object skips the signature and
+invocation steps; `resolveInstanceMethod:` adding a method answers the first send,
+`resolveClassMethod:` covers class objects, and `respondsToSelector:` and
+`methodSignatureForSelector:` both trigger resolution; unrecognized selectors name the
+receiver's class (subclass included) or the class object. The signature closes a register
+bank after an argument spills from it, so stacked aggregates that follow a spilled struct
+land at the ABI offsets (`takeStructs:` with eight aggregates). Differences from macOS 26.3
+(deliberate): `invoke` on an invocation whose selector is NULL raises
+`NSInvalidArgumentException` with the `(null selector)` message instead of crashing, and
+`getReturnValue:` before `invoke` on an indirect struct return gives zeros instead of
+crashing (the suite skips that case on macOS and checks the nil selector under `OURS`).
+`NSProxy` is in `Frameworks/Foundation/src/NSProxy.m` and `NSProtocolChecker` in
+`Frameworks/Foundation/src/NSProtocolChecker.m`, compared against Apple in
+`Tests/host/foundation_signature` (587 cases with the proxy and checker cases, 0 failed on
+macOS 26.3 arm64). Measured and matched: `NSProxy` is a root class; `+alloc` allocates and
+`+class` returns the class; a missing instance message goes to `methodSignatureForSelector:`
+and then `forwardInvocation:` after `forwardingTargetForSelector:`, and the class's defaults
+raise `NSInvalidArgumentException` with the measured `*** -[NSProxy ...] called!` texts;
+class-side `+init`, `+dealloc` and `+finalize` raise their measured messages, class-side
+`isKindOfClass:` and `isMemberOfClass:` are NO, `isSubclassOfClass:` walks superclasses,
+`+retainCount` is `ULONG_MAX`, `+release`/`+autorelease`/`+retain`/`+copy` return self, and
+`+performSelector:` variants check a NULL selector first and send the message.
+`isKindOfClass:`, `isMemberOfClass:`, `conformsToProtocol:` and `respondsToSelector:` forward
+through the signature and invocation when the subclass leaves them to `NSProxy`. `copy` and
+`mutableCopy` return self. `NSProtocolChecker` is abstract: `+alloc` on the base returns the
+private `NSConcreteProtocolChecker`, whose `-initWithTarget:protocol:` retains the target
+(released in `-dealloc`); the base `-initWithTarget:protocol:` and a subclass's raise
+`NSInvalidArgumentException` "abstract object ... Create a concrete instance!";
+`+protocolCheckerWithTarget:protocol:` returns an autoreleased concrete instance. A required
+protocol selector is always allowed, an optional one only when the target responds;
+`respondsToSelector:` is target responds and allowed; `methodSignatureForSelector:` takes the
+types from the protocol's method descriptions; `forwardingTargetForSelector:` returns the
+target when allowed; a refused selector raises `*** NSProtocolChecker: target protocol does
+not recognize selector: %s` (with the selector's trailing colon); a nil target answers with
+zeros, a nil protocol refuses every selector, and the base `protocol`/`target` return nil.
+Differences from macOS 26.3 (deliberate): `methodDescriptionForSelector:` is private and not
+provided; on a checker `isKindOfClass:` and `isMemberOfClass:` abort by signal on macOS
+(the suite reports `value=crash` on both) while ours raises `NSInvalidArgumentException`
+with the protocol's refusal text. When `forwardingTargetForSelector:` returns another
+object, the forward handler now places that object in the receiver register, so the
+trampoline calls the method on the target, not on the original receiver.
+`NSObject` key-value coding is in `Frameworks/Foundation/src/NSKeyValueCoding.m` with the
+declarations in `include/Foundation/NSKeyValueCoding.h` (included from `Foundation.h`),
+compared against Apple in `Tests/host/foundation_signature` (902 cases in all; the 315
+NSObject cases of probe `foundation/kvc` now run against our category loaded on top of
+Apple's Foundation in the same process, 0 failed on macOS 26.3 arm64). Measured and matched
+(R66): a getter is the first zero-argument instance method found as `get<Key>`, `key`,
+`is<Key>`, `_get<Key>` or `_key` (capitalising the key's first letter where shown) whose
+return type KVC can box; a void getter is invoked and answers nil; a getter taking arguments
+or returning an unsupported type is ignored. A setter is the first three-argument method
+named `set<Key>:`, `_set<Key>:` or `setIs<Key>:`, its return type is ignored. Without an
+accessor, the direct instance variables `_key`, `_is<Key>`, `key` and `is<Key>` are searched
+in that order, only when `+accessInstanceVariablesDirectly` is YES, and an ivar of an
+unsupported type is skipped. Who owns the object in such a variable is the runtime's answer
+(`_class_getIvarMemoryManagement`, the rule of `object_setIvarWithStrongDefault`): strong or
+weak as the class's layouts record, unretained only in a class compiled with ARC, and strong
+where nothing is recorded, which is every class compiled without ARC and every class made at
+run time; a set retains the new object and releases the old one there. Boxing follows the measured table: `c` → `numberWithChar:`,
+`C` and `s` → `numberWithShort:`, `S` and `i` → `numberWithInt:`, `I`, `l` and `q` →
+`numberWithLongLong:`, `L` and `Q` → `numberWithUnsignedLongLong:`, `f` → `numberWithFloat:`,
+`d` → `numberWithDouble:`, `B` → `numberWithBool:`, `@`/`#` pass through, `{` → `NSValue`
+whose `objCType` is the canonical struct type with field names removed
+(`{CGPoint="x"d"y"d}` → `{CGPoint=dd}`). `D`, `(`, `^`, `*` and `:` are unsupported and
+both the accessor and ivar searches skip them, ending in the undefined-key methods.
+Unboxing a set value sends the kind's conversion selector (`charValue`, `intValue`,
+`longLongValue`, `unsignedLongLongValue`, `floatValue`, `doubleValue`, `boolValue`) to the
+object, so a wrong object raises `NSInvalidArgumentException` from the unrecognised selector,
+and a struct is copied with `getValue:`; nil for a non-object raises `setValue:nil` via
+`setNilValueForKey:`, whose default raises `NSInvalidArgumentException` with
+`[<Class address> setNilValueForKey]: could not set nil as the value for the key <key>.`,
+while nil for an object or Class store nil. `valueForUndefinedKey:` and
+`setValue:forUndefinedKey:` raise `NSUnknownKeyException` (the `NSUndefinedKeyException`
+constant) with the measured reason and a userInfo holding the receiver under
+`NSTargetObjectUserInfoKey` and the key under `NSUnknownUserInfoKey`; a nil key raises
+`NSInvalidArgumentException` naming the method. Key paths split on `.` (the empty path is the
+single key `""`, `.` is two empty keys), reading navigates with `valueForKey:` at every
+component and stops at a nil intermediate value, writing uses `valueForKey:` for every
+component but the last and `setValue:forKey:` on the last, and a nil path raises naming the
+path method. `valueForKey:` finds `self` and `class` as ordinary methods, so `self` answers
+the receiver. `dictionaryWithValuesForKeys:` stores `NSNull` for nil values;
+`setValuesForKeysWithDictionary:` sets each key. `validateValue:forKey:error:` calls
+`validate<Key>:error:` when the receiver has it (four arguments) and answers YES when it
+does not; `validateValue:forKeyPath:error:` navigates the path as a write does. `NSNull`
+answers every key with itself.
+Collection-get and mutable proxies live in `Frameworks/Foundation/src/NSKeyValueProxy.m`
+(private header `NSKeyValueProxy.h`); the host suite's `collection-get`, `array-proxy`,
+`set-proxy`, `mutable-array`, `mutable-set` and `mutable-ordered-set` sections run against
+them (1106 cases in all, 0 failed). `valueForKey:` returns a cached proxy after the getter
+search and before the ivar search: with `countOf<Key>` and `objectIn<Key>AtIndex:` or
+`<key>AtIndexes:` it answers an `NSKeyValueArray` (or an `NSKeyValueOrderedSet` when
+`indexIn<Key>OfObject:` is also present), with `countOf<Key>`, `enumeratorOf<Key>` and
+`memberOf<Key>:` an `NSKeyValueSet`; otherwise it falls through to the getter and ivar
+lookup (`countOf<Key>` alone, or only with `enumeratorOf<Key>`, then raises
+`valueForUndefinedKey:`; when both array and set reading accessors exist the array proxy
+wins; a normal getter `<key>` or `_<key>` wins over any proxy).
+`mutableArrayValueForKey:`, `mutableSetValueForKey:` and
+`mutableOrderedSetValueForKey:` (nil key raises `NSInvalidArgumentException` naming the
+method; the `...ForKeyPath:` forms navigate with `valueForKey:` and ask the last object)
+answer a cached mutable proxy on the receiver. A fast proxy needs both the insert and the
+remove accessor: `insertObject:in<Key>AtIndex:` or `insert<Key>:atIndexes:`, and
+`removeObjectFrom<Key>AtIndex:` or `remove<Key>AtIndexes:`; the array and ordered-set
+proxies choose Fast1 when the reading accessors are also present (`countOf<Key>` and
+`objectIn<Key>AtIndex:` or `<key>AtIndexes:`, plus `indexIn<Key>OfObject:` for ordered
+sets) and Fast2 otherwise. Set proxies fast-path `add<Key>Object:` or `add<Key>:` with
+`remove<Key>Object:` or `remove<Key>:`; without them they read
+`[container valueForKey:key]`, copy it, mutate the copy and write it back with
+`setValue:forKey:` (Slow). Without fast accessors, an instance variable found by the
+KVC ivar search (only when the receiver has neither a getter nor a setter for the key and
+answers YES to `accessInstanceVariablesDirectly`) is read and written directly (Ivar);
+otherwise the Slow proxy is used. Measured call orders matched on macOS 26.3 arm64:
+Fast1 reads with `countOf<Key>` and `objectIn<Key>AtIndex:` (or `<key>AtIndexes:` / range),
+Fast2 reads with `valueForKey:`; a mutation sends the one-by-one selector when the receiver
+has it and otherwise the bulk selector with a one-element index set; `addObjectsFromArray:`
+and `insertObjects:atIndexes:` validate object count against index count
+(`NSInvalidArgumentException`) and index bounds (`NSRangeException`); `removeObject:`
+walks from the last index down and removes every equal object; `replaceObjectAtIndex:`
+prefers `replaceObjectIn<Key>AtIndex:withObject:`, then a bulk replace
+`replace<Key>AtIndexes:with<Key>:`, and otherwise removes and inserts; `setArray:` empties
+by `removeAllObjects` and then adds. A Slow proxy reads `valueForKey:` on every access,
+raising `NSInternalInconsistencyException` ("value for key ... is nil") when that answers
+nil; its `setSet:` and `removeAllObjects` read the value only when the getter exists and
+then write through `setValue:forKey:`, so a receiver with neither accessor raises
+`setValue:forUndefinedKey` (measured). An Ivar proxy writes a nil mutable ivar as a new
+empty mutable collection and leaves an existing ivar object in place, so mutating an
+immutable value stored there raises the value's unrecognised selector.
+Differences from macOS 26.3 (deliberate): the Notifying proxies that key-value observing
+installs are not implemented yet; the private proxy classes carry their own initialisers
+and helpers and their method lists are not compared; `NSOrderedSet` uses the same KVC
+categories as the others.
+Checkpoints when the run loop groups: the two measured lines with the watchers on
+(`event/register-opens-group`, `event/explicit-group-inside`) ask the state after each step,
+and the state asks `canRedo`, which posts a Checkpoint (measured, `notification/queries`). So
+in those lines the Checkpoint in front of each state is read as the one of `canRedo`: the
+group of the pass posts DidOpen alone, a begin posts Checkpoint then DidOpen, a close posts
+Checkpoint, WillClose, DidClose and nothing after. Not measured apart: the same lines also fit
+a `canRedo` that is silent with `groupsByEvent` and opens and closes that post one more
+Checkpoint; R247 asks (`by-event-unasked`, `canRedo-by-event`).
+
+`NSUndoManager` is in `Frameworks/Foundation/src/NSUndoManager.m`. Each of its two stacks is
+a tree of groups; registering, opening and closing a group are constant time and
+`removeAllActionsWithTarget:` is linear in both stacks. The group of a run loop pass is closed
+by a run loop observer before the timers, in the order `NSUndoCloseGroupingRunLoopOrdering`
+(macOS uses an ordered perform of `NSRunLoop`, which F6 brings). Targets are not retained,
+`prepareWithInvocationTarget:` gives an `NSUndoManagerProxy` that records one message, and
+the notifications, their order, the exceptions and their texts are the lines of R67. What no
+line settles is request R247. Checked by `Tests/images/userland/foundation-undo.m` in the
+booted system and, on a Mac, beside Apple's class by `Tests/host/foundation_undo`.
+
+After the review of January 2027 (ADR-722, ADR-723): the notification center is a hash table
+by name and object in plain C (`NotificationTable.c`, host suite
+`foundation_notification_table`), so a post costs in proportion to the observers that match
+and no lock is held while an observer runs; key-value coding finds the accessor or variable
+of a key once for a class and keeps it in a table that is read without a lock, calls scalar
+accessors through typed function pointers, and reads and writes object variables by their
+ownership (strong, weak, unretained); a mutable proxy retains its container and not the
+other way. `addObserverForName:object:queue:usingBlock:` with a queue raises until
+`NSOperationQueue` exists (F6). Open questions are requests R243 to R248. Every F2 class has
+a part in the `foundation` image program (`Tests/images/userland/foundation-*.m`), and
+`Tests/host/foundation_headers` compiles each public header alone.
+
+Known cost: the table of key-value coding only grows. An entry (a key's text and what was
+found for it, under 100 bytes) is kept for every pair of class and key that was ever used, and
+the entries of a class that was disposed of are unlinked, not freed, because a reader may
+hold one without a lock. A program that makes and disposes classes without end, each used
+with key-value coding, therefore grows by those entries; freeing them safely needs readers to
+announce themselves, which is an open item and not done.
+
+Open item: macOS's `NSSimpleCString` also answers `initWithCStringNoCopy:length:` (measured
+method list, probe `simple-string`); who then owns the bytes is not measured, so the class
+here has no such method yet.
+
+Open in F2: key-value observing with shared observers and notifying proxies.
+
