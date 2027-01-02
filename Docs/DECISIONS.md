@@ -10867,11 +10867,13 @@ cache would change for no gain.
 
 ### ADR-799 — Exception messages follow the debugging rule
 
-**Accepted.** The policy labels every exception port with the process that set it: the first
-bytes of its cdhash, whether it may be debugged and whether it is a debugger (ADR-795). xnu asks
+**Accepted.** The policy labels every exception port with the process that set it: a hash of its
+cdhash under a key drawn at boot, whether it may be debugged, whether it is a debugger (ADR-795),
+and whether it is local code and has the runtime flag (ADR-800). xnu asks
 the policy before it sends the exception message of a process to such a port
 (`mpo_exc_action_check_exception_send`); it is sent when both run the same program, when the
-process it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger. The label is one
+process it is about has `CS_GET_TASK_ALLOW` or is local code without the runtime flag, or when the
+setter is a debugger. The label is one
 word in the policy's label slot and needs no memory of its own.
 
 *Consequences.* A crash handler a program sets for itself and for the copies of itself it starts
@@ -10881,6 +10883,40 @@ a crash reporter for every program is a platform program signed as a debugger.
 *Alternatives considered.* Resetting the ports at exec (`mpo_proc_check_inherit_ipc_ports`): it
 does not cover the ports that `posix_spawn` sets on the child. The process
 identifier instead of the cdhash: a program would stop hearing the children it forks.
+
+### ADR-800 — A program runs under the signature it carries
+
+**Accepted**, with four points marked *proposed* until probes R266 to R269 are answered. A trust
+cache says which code is part of the system and which the owner of the build trusts. Any other
+code is *local*: its signature says what its pages are, and nothing about who made it.
+
+1. *Flags.* With the runtime flag, local code runs with `CS_VALID CS_SIGNED CS_KILL CS_HARD
+   CS_ENFORCEMENT` and validates its libraries, on both architectures. Without it, arm64 gives the
+   same five flags and x86_64 gives `CS_VALID CS_SIGNED CS_KILL` (`CS_KILL` *proposed*, R268).
+   An unsigned program runs on x86_64 only, with none of them, and is never valid.
+2. *Memory and libraries.* `MAP_JIT` needs `com.apple.security.cs.allow-jit` only with the runtime
+   flag. Under enforcement a file without a signature is not code; without it, it is. Library
+   validation takes libraries that a trust cache names.
+3. *Entitlements.* Local code may carry the keys that Apple documents for anyone to sign with. One
+   table lists them (`entitlements_gate.c`; *proposed*, R266). A signature with any other key, a
+   key given twice, a blob that is malformed or too long, or an XML and a DER form that differ is
+   not accepted. XML alone, as older signers wrote it, is judged by the same table (*proposed*,
+   R269).
+4. A signature made with a certificate follows the same rules until certificates are evaluated.
+5. *Exception messages* (ADR-799). Local code without the runtime flag is heard by any port, as on
+   macOS (R265); that no other pair beyond ADR-799 is heard is *proposed* (R267). Local code is
+   never a debugger.
+
+The gate of 3 is in `mpo_vnode_check_signature`, which every signature passes, from exec or from
+`fcntl`. So it holds for `posix_spawn`, the interpreter of a script, a set-ID file and a signature
+added later. It reads the blobs that `csops` and the kernel's queries read, with the same parser.
+
+*Consequences.* A program built on the machine runs without an entry in a trust cache. Differences
+from macOS: arm64 shows `CS_HARD` and `CS_ENFORCEMENT` where macOS has a code signing monitor
+instead, and a program signed with a certificate has no more than an ad hoc one.
+
+*Alternatives considered.* Running the program without the keys it may not have: `csops` would
+still show them to whoever asks about the process.
 
 ### ADR-420 — One engine turns every start condition into the events of the state table
 

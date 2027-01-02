@@ -5,13 +5,13 @@
 
 What the code signing policy of GRAPHYX decides, where it decides it, and why. The policy is
 `Kernel/Extensions/Image4` (a MAC policy and the AMFI interface of xnu), its user half is
-`Libraries/libamfi`, and the signer is `forge codesign`. Decisions: ADR-790 to ADR-799.
+`Libraries/libamfi`, and the signer is `forge codesign`. Decisions: ADR-790 to ADR-800.
 
 Sources: xnu's public source (`bsd/kern/kern_cs.c`, `ubc_subr.c`, `mach_loader.c`, `kern_exec.c`,
 `kern_descrip.c`, `kern_mman.c`, `kern_proc.c`, `mach_process.c`, `kern_core.c`,
 `osfmk/vm/vm_fault.c`, `security/mac_policy.h`), dyld's public source (`dyld/DyldProcessConfig.cpp`,
 `DyldDelegates.cpp`, `Loader.cpp`), and what macOS shows from outside (`Tests/probes/REQUESTS.md`,
-R260 to R262). Nothing here comes from Apple's AMFI binary.
+R260 to R269). Nothing here comes from Apple's AMFI binary.
 
 ## 1. What xnu does and what it leaves to the policy
 
@@ -35,13 +35,13 @@ validation: `cs_require_lv` has no caller in xnu); who may debug or read a proce
 process may keep running with invalid pages (`mpo_proc_check_run_cs_invalid`); and every answer
 about entitlements (xnu checks neither `CS_VALID` nor `CS_SIGNED` before it asks).
 
-## 2. Signatures (ADR-790, ADR-791)
+## 2. Signatures (ADR-790, ADR-791, ADR-800)
 
-A signature is *accepted* when its cdhash is in a trust cache. An entry of a trust cache says
-whether its code is part of the system (`TC_FLAG_PLATFORM`) or a program the owner of the build
-trusts without making it part of the system (no flag). A third kind exists only for libraries: an
-ad hoc signature in no trust cache is *attached* so that its pages are checked, and is not
-accepted; it can never be the signature of a process.
+An entry of a trust cache says whether its code is part of the system (`TC_FLAG_PLATFORM`) or a
+program the owner of the build trusts without making it part of the system (no flag). A signature
+in no trust cache is *local*: it is accepted when its entitlements pass the gate of section 4, and
+its code is never part of the system. A library and a program with one signature get the same
+flags, because a file can be both and the kernel keeps one blob for it.
 
 `mpo_vnode_check_signature` answers with the flags of the blob:
 
@@ -49,12 +49,15 @@ accepted; it can never be the signature of a process.
 |---|---|
 | trust cache, platform | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD CS_REQUIRE_LV CS_PLATFORM_BINARY` |
 | trust cache, not platform | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD`, and `CS_REQUIRE_LV` when it has the runtime flag or entitlements and not `com.apple.security.cs.disable-library-validation` |
-| ad hoc, in no trust cache, added for a library | `CS_VALID CS_SIGNED CS_ADHOC`; the signer type is left as xnu set it, unknown |
-| anything else | refused |
+| local, with the runtime flag | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD`, and `CS_REQUIRE_LV` without `com.apple.security.cs.disable-library-validation` |
+| local, without it, arm64 | `CS_VALID CS_SIGNED CS_ENFORCEMENT CS_KILL CS_HARD` |
+| local, without it, x86_64 | `CS_VALID CS_SIGNED CS_KILL` |
+| local, with entitlements that do not pass the gate | refused |
 
 `CS_GET_TASK_ALLOW` is added when the signature carries `com.apple.security.get-task-allow` and
 is not a platform one. Bits of the code directory that would weaken the result are dropped, and
-`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD` are never left to the signer.
+`CS_ENFORCEMENT`, `CS_KILL` and `CS_HARD` are never left to the signer. The rows for the two
+architectures are what macOS 26 showed (R263); its x86_64 was Rosetta.
 
 Why all three: `CS_ENFORCEMENT` makes an unsigned executable page a violation, `CS_KILL` makes a
 violation final, and `CS_HARD` refuses the page before the signal is delivered and turns on
@@ -62,39 +65,48 @@ violation final, and `CS_HARD` refuses the page before the signal is delivered a
 signature of an attached library, does not cover; and a process is `CS_VALID` for as long as it
 lives, except one that a debugger was allowed to attach to (section 6).
 
-Exec (`mpo_cred_label_update_execve`) proceeds only when the image has a blob at the offset of
-the slice being run, that blob is an accepted one and is the blob exec loaded. An unsigned image,
-an attached-only signature, and a signature at another offset are refused. Scripts: the image is
-the interpreter; a script is data of the interpreter, as on macOS.
+Exec (`mpo_cred_label_update_execve`) proceeds when the image has an accepted blob at the offset
+of the slice being run and the process is about to get the flags of that blob. On x86_64 it also
+proceeds for an image that names no signature in its load commands; one that names a signature
+which was refused is not such an image. A signature at another offset is refused. Scripts: the
+image is the interpreter; a script is data of the interpreter, as on macOS.
 
 ## 3. Library validation (ADR-792)
 
 `mpo_file_check_mmap` is the one place every executable file mapping passes, whoever asks
 (`mmap`, dyld, `map_with_linking_np`, the shared region). For a mapping with `PROT_EXEC`:
 
-- every process under this policy: the file must have a signature covering the offset. Without
+- a process under enforcement: the file must have a signature covering the offset. Without
   one its pages have no hashes and the first of them would end the process, so the mapping is
   refused instead and `dlopen` fails as it should;
-- a process with `CS_REQUIRE_LV`: that signature must be an accepted one;
+- a process with `CS_REQUIRE_LV`: a trust cache must name that signature;
 - a platform process: it must be a platform one;
-- any other process: an ad hoc signature in no trust cache is enough, and its pages are checked
-  at every fault like all others.
+- any other process: a local signature is enough, and its pages are checked at every fault like
+  all others.
 
 A mapping without `PROT_EXEC` of a file that fails these loses `VM_PROT_EXECUTE` from its
 maximum protection, so `mprotect` cannot make it code later.
 
 `mpo_file_check_library_validation` (`F_CHECK_LV`, which dyld calls for every image before it
 maps it) gives the same answer early, with the message dyld prints. `mpo_proc_check_map_anon`
-refuses `MAP_JIT`, which xnu exempts from page checks, without `com.apple.security.cs.allow-jit`;
+refuses `MAP_JIT`, which xnu exempts from page checks, without `com.apple.security.cs.allow-jit`,
+except to local code without the runtime flag and to an unsigned program;
 `mpo_proc_check_mprotect` refuses `VM_PROT_TRUSTED`.
 
-## 4. Entitlements (ADR-793)
+## 4. Entitlements (ADR-793, ADR-800)
 
 Every query by process answers only when the process is `CS_VALID` and `CS_SIGNED`, and reads
 the blob exec attached to it (`csproc_get_blob`), checked against the executable vnode held
 with an iocount. The validity is read again after the parse. Queries by vnode or by blob
 (`OSEntitlements_asdict`, the copy functions without a process) stay unanswered: nothing in
 GRAPHYX needs them, and a blob alone says nothing about what runs.
+
+A local signature passes a gate before it is accepted (`entitlements_gate.c`): every top-level key
+is in the table of keys that anyone may sign with, every value is a boolean, a string, an integer
+or an array of these, and the DER form, when there is one, has the same keys with the same values.
+DER without XML is refused; XML without DER, as older signers wrote it, is judged by the same
+table, which keeps a restricted key out either way (what macOS 26 does is open, R269). The XML is read by the parser of the queries, which refuses a key given
+twice. Both blobs are checked against their hashes in the code directory first.
 
 Paths that end here: `IOTaskHasEntitlement`, `IOCurrentTaskHasEntitlement`,
 `IOTaskHasStringEntitlement`, `IOTaskGetIntegerEntitlement`, `IOTaskGetEntitlement`,
@@ -138,10 +150,12 @@ A failing call gives no flags. dyld removes `DYLD_*` from the environment of a p
 - Exception messages (`mpo_exc_action_*`): xnu keeps a label with every exception port of a task,
   a thread or the host, filled from the process that set it, and asks before it sends the message
   of a process there. Receiving them is a way of debugging, so the same rule decides. The
-  label is one word: the first bytes of the setter's cdhash, whether it may be debugged and
-  whether it is a debugger. A message is sent when both processes run the same program, when the
-  one it is about has `CS_GET_TASK_ALLOW`, or when the setter is a debugger as above; otherwise
-  xnu goes on to the next port and in the end to the signal.
+  label is one word: 60 bits of the HMAC-SHA-256 of the setter's cdhash under a key drawn at boot,
+  and whether it may be debugged, is a debugger, is local code (ADR-800) and has the runtime flag.
+  A message is sent when both processes run the same program, when the one it is about has
+  `CS_GET_TASK_ALLOW` or is local code without the runtime flag, or when the setter is a debugger
+  as above, which local code never is; otherwise xnu goes on to the next port and in the end to
+  the signal. An unsigned process is local code that equals no other program.
 
 ## 7. Files that change, slices, trust caches (ADR-796, ADR-797)
 
@@ -179,11 +193,16 @@ compared in the same emulator; the numbers of this change are in its pull reques
 ## 10. Tests
 
 Host: `Tests/host/image4` (the dyld policy function, one case per flag; the signature and library
-decision tables), `Tests/host/libamfi`, `Tests/host/tcsign`, `Tests/forge/codesign`. Guest:
+decision tables, exec, and the entitlement gate: each kind of key, form
+and value, and every changed byte of a DER blob that `codesign` wrote), `Tests/host/libamfi`, `Tests/host/tcsign`, `Tests/forge/codesign`. Guest:
 `Tests/images/codesign` and `Tests/boot/smoke-codesign.sh`, on x86_64 and arm64 with 1 and 4
 processors: one program under several signatures, copies of it with changed pages, libraries of
 each kind loaded through dyld and by hand, the debugging calls between them, and exception ports
 that one sets and another inherits.
+Local programs run there too, and a signature with a restricted key comes to the kernel by exec,
+`posix_spawn`, a script, a set-ID file and `F_ADDSIGS`; it runs in none of these ways.
+The test also signs the program itself (`resign.c`), with XML and DER forms that agree, that
+differ and that are malformed; only the ones that agree run.
 
 Programs that need more than their signature gives say so in it. The launchd tests that count
 launchd's ports and memory carry `task_for_pid-allow`; the Objective-C suite, which starts its
