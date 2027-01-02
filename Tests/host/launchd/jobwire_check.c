@@ -9,6 +9,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -478,6 +479,113 @@ static void test_bundle_no_memory(void)
     CHECK_INT(f.live, 0);
 }
 
+/* Each has a frame of its own that says yes, once. */
+static void test_flags(void)
+{
+    enum { FIRST = 21, COUNT = 2, UNKNOWN = 24 };
+    static const size_t offsets[COUNT] = {
+        offsetof(struct jobwire_spec, low_priority_io),
+        offsetof(struct jobwire_spec, low_priority_background_io),
+    };
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t size;
+
+    for (unsigned set = 0; set < 1u << COUNT; set++) {
+        for (int bundle = 0; bundle < 2; bundle++) {
+            if (bundle != 0) {
+                make_bundle_spec(&spec);
+            }
+            else {
+                make_spec(&spec);
+            }
+            for (int i = 0; i < COUNT; i++) {
+                *((bool *)((char *)&spec + offsets[i])) = (set >> i & 1) != 0;
+            }
+            CHECK_INT(recode(&spec, &out), 0);
+            for (int i = 0; i < COUNT; i++) {
+                CHECK_INT(*((bool *)((char *)&out + offsets[i])), set >> i & 1);
+            }
+            jobwire_spec_free(&test_mem, &out);
+        }
+    }
+
+    make_spec(&spec);
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes == NULL) {
+        return;
+    }
+    for (unsigned char tag = FIRST; tag < FIRST + COUNT; tag++) {
+        CHECK(find_frame(bytes, length, tag, &size) == length);
+        CHECK_INT(decode_with(bytes, length, tag, "\1", 1), 0);
+        CHECK_INT(decode_with(bytes, length, tag, "\0", 1), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "\2", 1), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "", 0), EPROTO);
+        CHECK_INT(decode_with(bytes, length, tag, "\1\1", 2), EPROTO);
+    }
+    CHECK_INT(decode_with(bytes, length, UNKNOWN, "\1", 1), EPROTO);
+    free(bytes);
+    bytes = NULL;
+    spec.low_priority_io = true;
+    spec.low_priority_background_io = true;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    for (unsigned char tag = FIRST; bytes != NULL && tag < FIRST + COUNT; tag++) {
+        CHECK_INT(decode_with(bytes, length, tag, "\1", 1), EPROTO);
+    }
+    free(bytes);
+}
+
+/* What the kernel and libxpc are told: both numbers, or no frame. */
+static void test_transactions(void)
+{
+    enum { TAG = 23 };
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    size_t length = 0;
+    size_t size;
+
+    for (int bundle = 0; bundle < 2; bundle++) {
+        if (bundle != 0) {
+            make_bundle_spec(&spec);
+        }
+        else {
+            make_spec(&spec);
+        }
+        spec.track_flags = 0x80000003u;
+        spec.idle_s = UINT32_MAX;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK_INT(out.track_flags, 0x80000003u);
+        CHECK_INT(out.idle_s, UINT32_MAX);
+        jobwire_spec_free(&test_mem, &out);
+        /* Without transactions nobody can say when it is idle. */
+        spec.track_flags = 0;
+        CHECK_INT(recode(&spec, &out), 0);
+        CHECK(out.track_flags == 0 && out.idle_s == 0);
+        jobwire_spec_free(&test_mem, &out);
+    }
+
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes == NULL) {
+        return;
+    }
+    CHECK(find_frame(bytes, length, TAG, &size) == length);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), 0);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\0\0\0\0\0", 8), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0", 7), EPROTO);
+    CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0\0", 9), EPROTO);
+    free(bytes);
+    bytes = NULL;
+    spec.track_flags = 1;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    if (bytes != NULL) {
+        CHECK_INT(decode_with(bytes, length, TAG, "\0\0\0\1\0\0\0\0", 8), EPROTO);
+    }
+    free(bytes);
+}
+
 static void test_failure_record(void)
 {
     static const char *const bad[] = {
@@ -532,6 +640,7 @@ static void test_failure_record(void)
     CHECK(jobwire_format_failure(JOBWIRE_STEP_USER, EPERM, NULL, rec, 4) < 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_ROOT), "root") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_EXEC), "exec") == 0);
+    CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_IO), "io") == 0);
     CHECK(strcmp(jobwire_step_name(JOBWIRE_STEP_STDERR), "stderr") == 0);
 }
 
@@ -620,6 +729,11 @@ static void test_fuzz(void)
     struct jobwire_spec spec;
 
     make_spec(&spec);
+    fuzz_request(&spec);
+    spec.low_priority_io = true;
+    spec.low_priority_background_io = true;
+    spec.track_flags = 3;
+    spec.idle_s = 60;
     fuzz_request(&spec);
     make_bundle_spec(&spec);
     fuzz_request(&spec);
@@ -827,16 +941,120 @@ static void test_largest(bool many)
     fake_platform_free(&f);
 }
 
+/* The place of a frame's bytes in a request: the frame that holds `text` and nothing else. */
+static unsigned char *frame_of(unsigned char *bytes, size_t length, const char *text)
+{
+    size_t size = strlen(text);
+
+    for (size_t at = 9; at + size <= length; at++) {
+        const unsigned char *n = bytes + at - 4;
+
+        if (memcmp(bytes + at, text, size) == 0 &&
+            ((uint32_t)n[0] | (uint32_t)n[1] << 8 | (uint32_t)n[2] << 16 | (uint32_t)n[3] << 24) ==
+                size) {
+            return bytes + at;
+        }
+    }
+    return NULL;
+}
+
+/* Each limit of the wire: what is at it passes, and one more does not. */
+static void test_at_the_limits(void)
+{
+    static const char *many[JOBWIRE_MAX_ARGS + 2];
+    static char text[JOBWIRE_MAX_STRING + 2];
+    struct jobwire_spec spec;
+    struct jobwire_spec out;
+    unsigned char *bytes = NULL;
+    unsigned char *more;
+    unsigned char *frame;
+    size_t length = 0;
+    size_t count;
+
+    /* Arguments. */
+    make_spec(&spec);
+    for (size_t i = 0; i < JOBWIRE_MAX_ARGS + 1; i++) {
+        many[i] = i == 0 ? "first-argument" : "a";
+    }
+    spec.argv = many;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), E2BIG);
+    many[JOBWIRE_MAX_ARGS] = NULL;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    CHECK_INT(jobwire_decode(&test_mem, bytes, length, &out), 0);
+    for (count = 0; out.argv != NULL && out.argv[count] != NULL; count++) {
+    }
+    CHECK_INT(count, JOBWIRE_MAX_ARGS);
+    jobwire_spec_free(&test_mem, &out);
+    /* One more than the encoder writes: the first argument's frame twice. */
+    frame = frame_of(bytes, length, "first-argument");
+    CHECK(frame != NULL);
+    if (frame != NULL) {
+        size_t size = 5 + strlen("first-argument");
+        size_t at = (size_t)(frame - bytes) - 5;
+
+        more = malloc(length + size);
+        memcpy(more, bytes, at + size);
+        memcpy(more + at + size, bytes + at, length - at);
+        CHECK(jobwire_decode(&test_mem, more, length + size, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+
+    /* A string. */
+    make_spec(&spec);
+    memset(text, 'w', JOBWIRE_MAX_STRING + 1);
+    text[0] = '/';
+    spec.working_directory = text;
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), E2BIG);
+    text[JOBWIRE_MAX_STRING] = '\0';
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    CHECK_INT(jobwire_decode(&test_mem, bytes, length, &out), 0);
+    CHECK(out.working_directory != NULL && strlen(out.working_directory) == JOBWIRE_MAX_STRING);
+    jobwire_spec_free(&test_mem, &out);
+    frame = frame_of(bytes, length, text);
+    CHECK(frame != NULL);
+    if (frame != NULL) {
+        size_t at = (size_t)(frame - bytes);
+        uint32_t size = JOBWIRE_MAX_STRING + 1;
+
+        more = malloc(length + 1);
+        memcpy(more, bytes, at);
+        more[at] = 'w';
+        memcpy(more + at + 1, bytes + at, length - at);
+        more[at - 4] = (unsigned char)size;
+        more[at - 3] = (unsigned char)(size >> 8);
+        more[at - 2] = (unsigned char)(size >> 16);
+        more[at - 1] = (unsigned char)(size >> 24);
+        CHECK(jobwire_decode(&test_mem, more, length + 1, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+
+    /* A request cut anywhere, in a block of just its size: no byte after it is read. */
+    make_spec(&spec);
+    CHECK_INT(jobwire_encode(&test_mem, &spec, &bytes, &length), 0);
+    for (size_t cut = 0; cut < length; cut++) {
+        more = malloc(cut != 0 ? cut : 1);
+        memcpy(more, bytes, cut);
+        CHECK(jobwire_decode(&test_mem, more, cut, &out) != 0);
+        free(more);
+    }
+    test_free(NULL, bytes);
+}
+
 void run_jobwire_tests(void)
 {
     test_largest(false);
     test_largest(true);
     test_roundtrip();
     test_rejections();
+    test_at_the_limits();
     test_bundle_roundtrip();
     test_bundle_encode_rejections();
     test_bundle_decode_rejections();
     test_bundle_no_memory();
+    test_flags();
+    test_transactions();
     test_failure_record();
     test_write_deadline();
     test_pipe();

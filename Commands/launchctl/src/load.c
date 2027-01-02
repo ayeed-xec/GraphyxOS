@@ -200,8 +200,12 @@ static int visit_paths(struct context *c, int count, char **paths, job_visitor v
 
         if (c->euid == 0 && target != NULL &&
             (target->kind == DOMAIN_USER || target->kind == DOMAIN_GUI)) {
-            /* What the user may load into the domain root may load there for them. */
-            source.for_user = true;
+            /*
+             * Root loads for the user what the user could load: the path is opened with the
+             * user's rights, as the standard directories are. With root's rights a name that
+             * the user put in a directory of theirs would show them a file only root may read.
+             */
+            source.as_user = true;
             source.user = target->uid;
         }
         status = files_visit(c, &source, visit, work, &found);

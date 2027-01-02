@@ -19,8 +19,11 @@ sources = [
     "PrivateFrameworks/SkyLight/src/server/*.c",
     "PrivateFrameworks/SkyLight/src/shared/*.c",
     "PrivateFrameworks/SkyLight/src/transport/*.c",
+    "Frameworks/IOSurface/src/IOSurfaceConnection.c",
+    "Frameworks/IOSurface/src/trap.S",
 ]
 include_dirs = [
+    "Frameworks/IOSurface/src",
     "Tests/images/windowserver",
     "Tests/host/skylight_joined",
     "Tests/host/skylight_server",
@@ -58,6 +61,22 @@ argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily/IOGraphicsFamily/I
 outputs = ["IOFramebufferSwap.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/Extensions/IOGraphicsFamily-support/include/IOFramebufferSwap.h", "$out"]
+
+# The connection to IOSurface.kext, which its framework has too (ADR-660).
+[[generate]]
+outputs = ["IOSurfaceShared.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/Extensions/IOSurface-kext/include/IOSurfaceShared.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/asm_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/asm_help.h", "$out"]
+
+[[generate]]
+outputs = ["architecture/i386/reg_help.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DUNTIL_TURNS=2000", "-DIOKIT=1"]

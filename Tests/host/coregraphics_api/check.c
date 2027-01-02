@@ -197,6 +197,52 @@ static void caller_memory(void)
 
 // First use of every type and shared object from several threads, one context each, one path for
 // all.
+// A crop of a crop of a crop, and so on, is as good as the first.
+static void many_crops(void)
+{
+    enum { ROWS = 100000 };
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    uint8_t *bytes = malloc(2 * ROWS);
+    CGDataProviderRef provider, part, inner;
+    CGImageRef image;
+    CFDataRef data;
+    struct provider_bytes got;
+
+    CHECK(bytes != NULL);
+    for (size_t i = 0; i < 2 * ROWS; i++)
+        bytes[i] = (uint8_t)(i * 7 + i / 256);
+    provider = CGDataProviderCreateWithData(NULL, bytes, 2 * ROWS, NULL);
+    image = CGImageCreate(2, ROWS, 8, 8, 2, gray, (CGBitmapInfo)kCGImageAlphaNone, provider, NULL,
+                          false, kCGRenderingIntentDefault);
+    for (size_t left = ROWS - 1; left > 0; left--) {
+        CGImageRef less = CGImageCreateWithImageInRect(image, CGRectMake(0, 1, 2, (CGFloat)left));
+
+        CGImageRelease(image);
+        image = less;
+    }
+    CHECK(CGImageGetHeight(image) == 1);
+    data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    CHECK(CFDataGetLength(data) == 2 &&
+          memcmp(CFDataGetBytePtr(data), bytes + 2 * (ROWS - 1), 2) == 0);
+    CFRelease(data);
+    CGImageRelease(image);
+
+    // A part never gives what lies behind the part it was made of.
+    part = provider_create_part(provider, 10, 20);
+    inner = provider_create_part(part, 15, 20);
+    CHECK(provider_bytes_get(inner, &got) && got.size == 5 && got.bytes == bytes + 25);
+    provider_bytes_release(inner, &got);
+    CGDataProviderRelease(inner);
+    inner = provider_create_part(part, SIZE_MAX, 20);
+    CHECK(provider_bytes_get(inner, &got) && got.size == 0);
+    provider_bytes_release(inner, &got);
+    CGDataProviderRelease(part);
+    CGDataProviderRelease(inner);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(gray);
+    free(bytes);
+}
+
 static void *draw_in_thread(void *argument)
 {
     CGPathRef shared = argument;
@@ -379,6 +425,7 @@ int main(void)
     deep_states();
     lifetimes();
     caller_memory();
+    many_crops();
     functions();
     gradients();
     // Colour spaces and the constant colours live as long as the process.

@@ -1179,12 +1179,57 @@ test_layout_gate() {
 	expect_caught "$p/$gate" "layout gate catches a table entry the prose never names" \
 		"3.2 never names 'extra'"
 }
+# ADR-840: a kext that stands in for one of macOS has Apple's identifier and
+# our origin text; one macOS does not have keeps ours.
+test_kext_id_gate() {
+	local d p gate=Tools/ci/check-kext-ids.sh
+	d=$(fresh kext-ids check-kext-ids.sh)
+	mkdir -p "$d/Kernel/Extensions/stand-in" "$d/Kernel/Extensions/own"
+	printf 'stand-in\tcom.apple.example\tapple\ta source\nown\torg.graphyx.own\tours\tno counterpart\n' \
+		>"$d/Tools/ci/mac-kext-ids.txt"
+	printf '%s\n' '<!-- SPDX-License-Identifier: BSD-2-Clause -->' '<key>CFBundleIdentifier</key>' \
+		'<string>com.apple.example</string>' '<key>CFBundleGetInfoString</key>' \
+		'<string>GRAPHYX implementation of an example</string>' \
+		>"$d/Kernel/Extensions/stand-in/Info.plist"
+	printf '%s\n' '<!-- SPDX-License-Identifier: BSD-2-Clause -->' '<key>CFBundleIdentifier</key>' \
+		'<string>org.graphyx.own</string>' >"$d/Kernel/Extensions/own/Info.plist"
+	commit_all "$d"
+	expect_clean "$d/$gate" "kext-id gate passes a tree that agrees with its list"
+
+	p=$(copy_of "$d" kext-ids-project-id)
+	printf '%s\n' '<!-- SPDX-License-Identifier: BSD-2-Clause -->' '<key>CFBundleIdentifier</key>' \
+		'<string>org.graphyx.example</string>' '<key>CFBundleGetInfoString</key>' \
+		'<string>GRAPHYX implementation of an example</string>' \
+		>"$p/Kernel/Extensions/stand-in/Info.plist"
+	expect_caught "$p/$gate" "kext-id gate catches a stand-in under our own identifier" \
+		"CFBundleIdentifier org.graphyx.example"
+
+	p=$(copy_of "$d" kext-ids-no-origin)
+	printf '%s\n' '<!-- SPDX-License-Identifier: BSD-2-Clause -->' '<key>CFBundleIdentifier</key>' \
+		'<string>com.apple.example</string>' >"$p/Kernel/Extensions/stand-in/Info.plist"
+	expect_caught "$p/$gate" "kext-id gate catches Apple's identifier without our origin text" \
+		"CFBundleGetInfoString must say that GRAPHYX"
+
+	p=$(copy_of "$d" kext-ids-taken)
+	printf 'stand-in\tcom.apple.example\tapple\ta source\nown\tcom.apple.own\tours\tno counterpart\n' \
+		>"$p/Tools/ci/mac-kext-ids.txt"
+	expect_caught "$p/$gate" "kext-id gate refuses com.apple for a kext macOS does not have" \
+		"own is ours, and com.apple.own is under com.apple"
+
+	p=$(copy_of "$d" kext-ids-unlisted)
+	mkdir -p "$p/Kernel/Extensions/new"
+	printf '%s\n' '<!-- SPDX-License-Identifier: BSD-2-Clause -->' '<key>CFBundleIdentifier</key>' \
+		'<string>org.graphyx.new</string>' >"$p/Kernel/Extensions/new/Info.plist"
+	expect_caught "$p/$gate" "kext-id gate catches a kext that is not in the list" \
+		"new is not in"
+}
 test_crate_licence_gate
 test_vendored_licence_gate
 test_licence_notice_gate
 test_commit_gate
 test_pristine_gate
 test_layout_gate
+test_kext_id_gate
 
 echo "planted gate tests: $passed passed, $failed failed, $notice notice"
 [[ $failed -eq 0 ]]

@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 The GRAPHYX Authors */
 
 /*
- * Writes to an APFS volume, over three restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
+ * Writes to an APFS volume, over four restarts and a power cut (Tests/boot/smoke-apfs-write.sh).
  *
  * It is /sbin/launchd on a volume in the first partition of the disk and mounts that of the second
  * in /mnt. A file there tells it which start this is:
@@ -11,7 +11,9 @@
  * 2. The files are all there. Processes work on the same names at once, and others write until
  *    the machine loses its power.
  * 3. What was synced before that is there, what is there is whole, and nothing else is.
- * 4. The disk fails every flush: the volume says so, and stops where its last checkpoint is.
+ * 4. The disk does not take the block that an unmount writes last: the unmount says so, and the
+ *    volume is there still.
+ * 5. The disk fails every flush: the volume says so, and stops where its last checkpoint is.
  *
  * It runs on Tests/boot/t0/start.S, prints a line per check and exits 42, or 44 if one failed.
  *
@@ -446,6 +448,22 @@ static void check_contents(void)
     check("and is gone", get_status(VOLUME "/contents"), -NOENT);
 }
 
+static long bad_memory;
+
+/* In a process of its own, which is not root's after this. */
+static long writes_as_the_owner(int me)
+{
+    long fd;
+    long got;
+
+    (void)me;
+    if (trap(SYS_setuid, 501, 0, 0, 0, 0, 0) != 0)
+        return 1;
+    fd = open_file(VOLUME "/sparse", O_RDWR);
+    got = write_at(fd, (const void *)bad_memory, MIB, 0);
+    return got == 65536 || got == -FAULT ? 0 : 2;
+}
+
 /* A write whose memory ends early takes no blocks for what it did not write. */
 static void check_bad_memory(void)
 {
@@ -467,6 +485,12 @@ static void check_bad_memory(void)
         check("and what it reached is a change", st.modify.seconds > when[0], 1);
     if (got > 0)
         check("and has what was there", read_range(fd, 7, 0, (u64)got), 0);
+    /* The bytes that it reached are in a program then, which nobody may run as another for it. */
+    bad_memory = at;
+    trap(SYS_chown, P(VOLUME "/sparse"), 501, 20, 0, 0, 0);
+    check("a program that runs as its owner", call2(SYS_chmod, VOLUME "/sparse", (void *)06755), 0);
+    check("is written to the same way", in_parallel(1, writes_as_the_owner), 0);
+    check("and does not run so any more", get_status(VOLUME "/sparse") == 0 ? st.mode : 0, 0100755);
     trap(SYS_munmap, at, 65536, 0, 0, 0, 0);
     close_file(fd);
     check("that file goes", call1(SYS_unlink, VOLUME "/sparse"), 0);
@@ -485,6 +509,67 @@ static long remount(void)
     const long error = unmount_volume();
 
     return error != 0 ? error : mount_volume(0);
+}
+
+/*
+ * A file that leaves memory with contents that could not be written has nobody to tell of it. Who
+ * asks the volume next hears of it, once. xnu takes a vnode away for a new one when it has as many
+ * as it wants, the one that was used longest ago first, and a folder in /dev costs nothing else.
+ */
+static void check_left(void)
+{
+    char name[64];
+    unsigned long size = sizeof(int);
+    int wanted = 1;
+    int before = 0;
+    int vnodes = 0;
+    long fd = open_file(VOLUME "/tight/leaves", O_RDWR);
+    u8 *map = (u8 *)trap(SYS_mmap, 0, MIB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+
+    if (P(map) > 0) {
+        fill(map, 11, 0, MIB);
+        trap(SYS_munmap, P(map), MIB, 0, 0, 0, 0);
+    }
+    close_file(fd);
+    trap(SYS_sysctlbyname, P("kern.num_vnodes"), 15, P(&vnodes), P(&size), 0, 0);
+    check("fewer vnodes are wanted",
+          trap(SYS_sysctlbyname, P("kern.maxvnodes"), 14, P(&before), P(&size), P(&wanted),
+               sizeof(wanted)),
+          0);
+    vnodes += 1000;
+    for (int i = 0; i < vnodes; i++)
+        call2(SYS_mkdir, path(name, "/dev/", "", (u64)i), (void *)0700);
+    rest(2000000);
+    check("a file left memory with what it could not write: a sync of the volume says so",
+          sync_volume(VOLUME), -NOSPC);
+    check("once", sync_volume(VOLUME), 0);
+    trap(SYS_sysctlbyname, P("kern.maxvnodes"), 14, 0, 0, P(&before), sizeof(before));
+    for (int i = 0; i < vnodes; i++)
+        call1(SYS_rmdir, path(name, "/dev/", "", (u64)i));
+    check("that file goes", call1(SYS_unlink, VOLUME "/tight/leaves"), 0);
+}
+
+/*
+ * A page can be four blocks. The one with the end of a file has more of them in the file once it
+ * has grown past that page. A mapping wrote to it, which nobody was told: it is written before the
+ * size passes it, and needs none of the new ones then.
+ */
+static void check_end(void)
+{
+    long fd = open_file(VOLUME "/tight/end", O_RDWR);
+    u8 *map = (u8 *)trap(SYS_mmap, 0, 5000, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    long got = 1;
+
+    if (P(map) > 0) {
+        fill(map, 12, 0, 5000);
+        trap(SYS_munmap, P(map), 5000, 0, 0, 0, 0);
+    }
+    for (u64 i = 1; got == 1 && i < 4096; i++)
+        got = write_at(fd, "x", 1, i * MIB);
+    check("bytes far behind a mapped end, until there is no room", got, -NOSPC);
+    check("what they were told they have, they get", trap(SYS_fsync, fd, 0, 0, 0, 0, 0), 0);
+    close_file(fd);
+    check("that file goes", call1(SYS_unlink, VOLUME "/tight/end"), 0);
 }
 
 /*
@@ -508,6 +593,10 @@ static void check_promises(void)
     fd = open_file(VOLUME "/tight/hole", O_RDWR | O_CREAT);
     check("a hole", trap(SYS_ftruncate, fd, MIB, 0, 0, 0, 0), 0);
     close_file(fd);
+    fd = open_file(VOLUME "/tight/leaves", O_RDWR | O_CREAT);
+    check("and another", trap(SYS_ftruncate, fd, MIB, 0, 0, 0, 0), 0);
+    close_file(fd);
+    check("a file that ends inside a page", make_file(VOLUME "/tight/end", 12, 5000), 0);
     check("most of the space is taken", make_file(VOLUME "/tight/most", 8, (before - 5000) * 4096),
           0);
     fd = open_file(VOLUME "/tight/pieces", O_RDWR | O_CREAT);
@@ -545,6 +634,8 @@ static void check_promises(void)
         wrong += read_range(fd, 9, i * 32768, i * 32768 + 4096) != 0;
     close_file(fd);
     check("and has all of them", wrong, 0);
+    check_left();
+    check_end();
 
     say("apfswrite: free blocks then: ");
     say_number((long long)free_blocks());
@@ -803,6 +894,16 @@ static void check_attributes(void)
           trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 1000, 200000, 0),
           1000);
     check("with its contents", (long long)differences(buffer, 22, 200000, 1000), 0);
+    /* A fork has no holes: what lies before a byte far behind its end is zeros. */
+    check("a byte far behind the end of a fork",
+          trap(SYS_setxattr, P(name), P("com.apple.ResourceFork"), P("x"), 1, 3000000, 0), 0);
+    check("makes it that long",
+          trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), 0, 0, 0, 0), 3000001);
+    buffer[0] = buffer[999] = buffer[1000] = 1;
+    check("with zeros before it",
+          trap(SYS_getxattr, P(name), P("com.apple.ResourceFork"), P(buffer), 1001, 2999000, 0),
+          1001);
+    check("and the byte", buffer[0] == 0 && buffer[999] == 0 && buffer[1000] == 'x', 1);
 
     for (int i = 0; i < 32; i++)
         buffer[i] = i == 8 ? 0x40 : 0;
@@ -1069,6 +1170,41 @@ static long grow_and_look(int me)
  * Two make a folder that two others remove at once. Whoever makes one may be told that it is there,
  * but not that it is missing. The VFS tries again by itself when open() makes a file, not here.
  */
+/*
+ * One makes holes in a file, one writes to the same place through a mapping and sends the pages
+ * on their way, and two sync the volume. A page that comes while its blocks are being given back
+ * has to come again, which is nobody's error, however often it happens.
+ */
+static long holes_pages_and_syncs(int me)
+{
+    const long fd = open_file(SHARED "/holes", O_RDWR | O_CREAT);
+    struct hole hole = {.offset = 0, .length = MIB};
+    long wrong = 0;
+    u8 *map;
+
+    if (fd < 0 || trap(SYS_ftruncate, fd, MIB, 0, 0, 0, 0) != 0)
+        return 1;
+    map = (u8 *)trap(SYS_mmap, 0, MIB, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (P(map) <= 0)
+        return 2;
+    for (u64 i = 0; i < 600; i++) {
+        if (me == 0) {
+            wrong += control(fd, F_PUNCHHOLE, &hole) != 0;
+        }
+        else if (me == 1) {
+            for (u64 at = 0; at < MIB; at += 16384)
+                map[at] = (u8)i;
+            wrong += trap(SYS_msync, P(map), MIB, MS_ASYNC, 0, 0, 0) != 0;
+        }
+        else {
+            wrong += sync_volume(VOLUME) != 0;
+        }
+    }
+    trap(SYS_munmap, P(map), MIB, 0, 0, 0, 0);
+    close_file(fd);
+    return wrong;
+}
+
 static long make_and_remove(int me)
 {
     long missing = 0;
@@ -1094,6 +1230,7 @@ static void check_together(void)
     check("four replace one file", in_parallel(4, replace_one), 0);
     check("three look for holes in a file that grows", in_parallel(4, grow_and_look), 0);
     check("a folder is made and removed at once", in_parallel(4, make_and_remove), 0);
+    check("holes, pages of a mapping and syncs at once", in_parallel(4, holes_pages_and_syncs), 0);
 }
 
 /* ---- Speed ---- */
@@ -1484,6 +1621,20 @@ static void check_broken(void)
     check("nothing is written to it after that",
           open_file(VOLUME "/after the fault", O_RDWR | O_CREAT), -ROFS);
     check("what is there can be read", check_file(KEEP "/large", 30, 20 * MIB + 77), 0);
+    check("and the volume can go", unmount_volume(), 0);
+}
+
+/*
+ * Block 0 of the container is written by an unmount alone, and this disk does not take it. Who
+ * unmounts hears of that while the volume is still there; nothing more can be done for it then.
+ */
+static void check_last(void)
+{
+    check("a mark for the next start", make_file(VOLUME "/started four times", 0, 0), 0);
+    check("which is on the disk", sync_volume(VOLUME), 0);
+    check("an unmount that cannot leave its last block says so", unmount_volume(), -IOFAILED);
+    check("the volume is there still", check_file(KEEP "/large", 30, 20 * MIB + 77), 0);
+    check("and goes when it is asked again", unmount_volume(), 0);
 }
 
 static int finish(void)
@@ -1532,15 +1683,19 @@ int t0_main(long *stack)
         check("the volume is mounted", 0, 1);
         return 44;
     }
-    started = get_status(VOLUME "/started three times") == 0 ? 4
-              : get_status(VOLUME "/started twice") == 0     ? 3
-              : get_status(VOLUME "/started once") == 0      ? 2
-                                                             : 1;
+    started = get_status(VOLUME "/started four times") == 0    ? 5
+              : get_status(VOLUME "/started three times") == 0 ? 4
+              : get_status(VOLUME "/started twice") == 0       ? 3
+              : get_status(VOLUME "/started once") == 0        ? 2
+                                                               : 1;
     say("apfswrite: start ");
     say_number(started);
     say("\n");
-    if (started == 4) {
-        check_broken();
+    if (started >= 4) {
+        if (started == 4)
+            check_last();
+        else
+            check_broken();
         return restart();
     }
     check_root(started == 1);

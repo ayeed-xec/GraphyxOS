@@ -241,7 +241,14 @@ int acpi_parse(acpi_map_fn map, uint64_t rsdp_phys, uint32_t boot_apic_id,
             xsdt ? acpi_read64(root.base + off) : (uint64_t)acpi_read32(root.base + off);
         if (phys == 0)
             continue;
-        struct acpi_map table;
+        /* Only the tables that are read have to be whole and sound: one
+         * wrong checksum in a table of no concern here (firmware has them)
+         * must not cost the machine its processors and its reset register. */
+        struct acpi_map header, table;
+        if (acpi_map_checked(map, phys, SDT_HEADER_LEN, &header) != ACPI_OK)
+            continue;
+        if (!acpi_signature_is(header.base, "APIC") && !acpi_signature_is(header.base, "FACP"))
+            continue;
         rc = acpi_map_table(map, phys, &table);
         if (rc != ACPI_OK)
             return rc;

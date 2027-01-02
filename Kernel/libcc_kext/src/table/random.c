@@ -7,10 +7,15 @@
  * random_kmem_*() provide a DRBG context that lives entirely in the memory the
  * kernel's KMEM allocator hands to random_kmem_init(); nothing is allocated
  * here. The entropy is the caller's: init draws a 32-byte seed from the
- * already-seeded ccrng_get() singleton, and if that singleton is not seeded the
- * context stays unseeded. An unseeded or merely seeded-once DRBG is not a
- * kernel CSPRNG until the kernel seeds it; random_generate() therefore fails
- * closed (clears the caller's buffer) rather than emit predictable bytes.
+ * already-seeded ccrng_get() singleton.
+ *
+ * None of these functions can report an error, and what they give places
+ * things in memory so that they cannot be guessed. Bytes that are always zero
+ * would be taken for random ones and nobody would see it; so a context that
+ * cannot be seeded, and a draw from one that was not, stop the system through
+ * cc_abort(). The kernel registers its generator before the first init
+ * (PE_init_iokit before the EARLY_BOOT startup phase), so neither happens in a
+ * system that is put together right.
  */
 
 #include <corecrypto/ccmem.h>
@@ -65,24 +70,18 @@ void random_kmem_init(crypto_random_ctx_t ctx)
     cc_clear(sizeof(*rng), rng);
     rng->state.generate = cck_rng_generate;
 
-    /* The caller's entropy source: nothing is seeded here unless the kernel
-     * has already seeded the singleton. */
+    /* The entropy is the kernel's: the generator it registered. */
     system = ccrng_get();
-    if (system == NULL) {
-        return;
-    }
-    if (ccrng_generate(system, sizeof(seed), seed) != 0) {
+    if (system == NULL || ccrng_generate(system, sizeof(seed), seed) != 0) {
         cc_clear(sizeof(seed), seed);
-        return;
+        cc_abort("random_kmem_init: the system generator gave no seed");
     }
     ccdrbg_init_info(&rng->info, ccsha256_di());
     status = ccdrbg_init(&rng->info, &rng->drbg, sizeof(seed), seed, 0, NULL, 0, NULL);
     cc_clear(sizeof(seed), seed);
     if (status != CCDRBG_STATUS_OK) {
-        ccdrbg_uninstantiate(&rng->drbg);
         cc_clear(sizeof(*rng), rng);
-        rng->state.generate = cck_rng_generate;
-        return;
+        cc_abort("random_kmem_init: the generator took no seed");
     }
     rng->magic = CCK_RNG_MAGIC;
 }
@@ -97,6 +96,7 @@ void random_generate(crypto_random_ctx_t ctx, void *random, size_t random_size)
     if (rng == NULL || rng->magic != CCK_RNG_MAGIC ||
         ccrng_generate(&rng->state, random_size, random) != 0) {
         cc_clear(random_size, random);
+        cc_abort("random_generate: the generator has no seed");
     }
 }
 
@@ -107,8 +107,13 @@ void random_uniform(crypto_random_ctx_t ctx, uint64_t bound, uint64_t *random)
     if (random == NULL) {
         return;
     }
-    if (rng == NULL || rng->magic != CCK_RNG_MAGIC ||
-        ccrng_uniform(&rng->state, bound, random) != 0) {
+    *random = 0;
+    if (rng == NULL || rng->magic != CCK_RNG_MAGIC) {
+        cc_abort("random_uniform: the generator has no seed");
+    }
+    /* No number is below 0; that is the caller's mistake, and stays 0. */
+    if (bound != 0 && ccrng_uniform(&rng->state, bound, random) != 0) {
         *random = 0;
+        cc_abort("random_uniform: the generator failed");
     }
 }

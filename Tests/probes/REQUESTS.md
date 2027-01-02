@@ -463,6 +463,22 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
 - State: open.
 
+### R105 to R107 launchd: whose rights open a daemon's streams; `ExitTimeOut` and `ThrottleInterval` 0
+- Needed by: launchd L4 (`xpcproxy`, ADR-416) and L5 (shutdown).
+- Spec: `Docs/spec/launchd.md`, the order of the proxy's steps; "Shutdown".
+- Probe: not in `Tests/probes/launchd-probe.sh` yet: both need root on the Mac (a daemon in the
+  system's domain), and the script runs as an ordinary user. `pending-probe`.
+- Asks:
+  - R105: a daemon with `UserName` and `StandardOutPath`: the owner of a file that launchd makes
+    for it; whether the job starts when the path is in a directory that only root may write;
+    whether a symbolic link at the path is followed, and with whose rights; what a FIFO at the
+    path does; the same for `WorkingDirectory` in a directory closed to the user.
+  - R106: `ExitTimeOut` 0 on a job that ignores SIGTERM: `launchd.plist(5)` says that 0 is
+    infinity and can stall shutdown; whether shutdown of macOS 26.5 still waits without end.
+  - R107: `ThrottleInterval` 0 and 1 with `KeepAlive` on a program that ends at once: the
+    number of starts in 30 seconds. This one needs no root and goes into the script.
+- State: open.
+
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
@@ -615,6 +631,24 @@ windows they open themselves, take no picture and ask for no permission.
   (whether leading zero bytes are kept, and which keys are refused); `rsa-exponent`,
   `rsa-crypt`, `rsa-decrypt-padding`, `rsa-containers`, `rsa-from-data`, `rsa-generate`;
   `checksum`. Keys are made for the run, and none is printed.
+- Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: observed in `results/20261231T112923Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta
+  only). `number-random` ended by its alarm and settles nothing: R51. The other rows of
+  `Docs/spec/commoncrypto.md` are settled for 26.3, and `Tests/host/libcommonCrypto/run.sh`
+  holds our library to the same lines, less the undefined ones of `checksum` (ADR-357).
+
+### R51 commoncrypto/publickey: what R50 left open
+- Needed by: `libcommonCrypto` Group C (ADR-357).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/publickey`
+- Asks: `number-random` (each request in a child of its own, so one that never ends takes
+  only its own answer); `no-answer` (whether a division without an answer sets its result or
+  leaves it, also for `CCBigNumMulMod`, `CCBigNumModI` and a negative modulus); `dh-edge`
+  (peer values around the prime); `rsa-modulus` (even and short moduli); `rsa-lengths` (how
+  far apart the lengths of two primes may be); `rsa-size` (the smallest key that is made).
+  The other lines are those of R50 and have to come out the same.
 - Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
   into a new folder under `.scratch/probes`.
 - State: open
@@ -1481,3 +1515,146 @@ coretext/manager coretext/speed`.
   CTFont for advances only; it opens no font file and reads no table.
 - Run: `Tests/probes/run.sh coretext/widths`. It is not one of the ten above.
 - State: open
+
+The next requests are for the names and versions that software looks up (ADR-840).
+
+### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for
+- Needed by: ADR-840 and `Tools/ci/mac-kext-ids.txt`. Our `Image4`, `tmpfs`, `ACPIPlatform` and
+  `IO82574L` keep an identifier of ours until a Mac shows the one macOS has, and every kext of
+  ours has version `1.0.0` until a Mac shows Apple's. xnu loads early only identifiers under
+  `com.apple.kec.`; Apple's Image4 is not under it, and no public source says how it is loaded
+  before the trust caches.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/kernel/kexts`
+- Asks: `disk` (how many kexts `/System/Library/Extensions` has); `kext` (identifier, bundle,
+  versions, `OSBundleRequired`, whether it is a kernel external component or a security
+  extension); `needs` (its `OSBundleLibraries`); `user` (every kext of Apple that names Image4 or
+  AMFI as a library); `loaded` (the order in which the running kernel loaded its first sixty
+  kexts and ours, with versions and dependencies).
+- Run: `Tests/probes/run.sh kernel/kexts`, on each Mac, and on an Intel Mac if there is one (the
+  ACPI and Intel network kexts are only there). It reads `Info.plist` files and asks IOKit for the
+  list of loaded kexts. It prints only kexts whose identifier is under `com.apple.`, loads and
+  changes nothing, and needs no permission.
+- State: open
+
+### R281 libsystem/dylib-ids: the versions macOS's dynamic libraries state about themselves
+- Needed by: ADR-840 and the host suite `manifest_versions`, which compares each manifest with the
+  `kind=id` lines of the results. Most of the 45 libraries we build have no such line yet; what
+  the results have comes from load commands of other programs. This reads each library's own
+  `LC_ID_DYLIB` and prints it in that form.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/libsystem/dylib-ids`
+- Asks: `link kind=id` (for each install name: current and compatibility version, or
+  `loaded=no` when macOS has no such library).
+- Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
+  far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
+- State: open
+
+### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
+- Needed by: tmpfs, ADR-860.
+- Spec: `Docs/spec/tmpfs.md`, Behavior 9.
+- Probe: `Tests/probes/vfs/tmpfs-limit`
+- Asks: `volume` (what `statfs` says of a 4 MiB volume), `hole-made` and `hole-made-space` (a hole
+  twice the volume), `hole-read-call`, `hole-read-map` and `hole-read-map-space` (what reading it
+  costs, and whether a read through a mapping is ever refused), `hole-write-map`,
+  `hole-write-map-space` and `hole-write-map-kept` (how a writer through a mapping is told that
+  there is no room, and which pages stay), `full-write`, `full-hole-read-map`,
+  `full-hole-write-map` (the same on a volume that `write(2)` filled), `end-space`.
+- Run: the probe runs as the normal user, and macOS mounts tmpfs for root only, so the volume is
+  made first and removed afterwards:
+
+  ```
+  mnt="$(mktemp -d)"
+  sudo mount_tmpfs -s 4m "$mnt"
+  sudo chmod 1777 "$mnt"
+  Tests/probes/run.sh --workdir "$mnt" vfs/tmpfs-limit
+  sudo umount "$mnt"
+  ```
+
+  In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
+  what it found, and asks nothing.
+- State: open
+
+### R27 syscall/files: a name that is there, in a spelling that is too long for a new one
+- Needed by: APFS (`Docs/design/apfs/probes.md`, section P).
+- Spec: `Docs/spec/syscall/files.md`
+- Probe: `Tests/probes/syscall/files`, on APFS.
+- Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
+  `long-apart-unlink`.
+- State: open
+
+### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
+- Needed by: CoreServices C1, and the order of all phases.
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/library`
+- Asks: `id`, `link` and `link-count` (CoreServices and every part inside it); `export`, `reexport` and
+  `export-total` (their export lists); `home` (the image of each name that measured programs bind);
+  `service` and `mach-service` (the jobs of macOS that belong to it).
+- State: open
+
+### R481 coreservices/events: what FSEventStream reports, and what a slow client gets
+- Needed by: CoreServices C1 and C2 (ADR-1111).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/events`
+- Asks: `event` and `events` by case (each kind of change slowly and at once, with and without `NoDefer`, in
+  three path forms; a missing path; `WatchRoot`; past and future ids; `IgnoreSelf`, `MarkSelf`, an
+  excluded folder); `current-id`, `latest-id`, `device-uuid`; `delivery-time`; `burst` (10,000 files,
+  also with a callback that stands still); `hidden` (counts only, no path).
+- State: open
+
+### R482 coreservices/files: what an FSRef follows, and the errors of the File Manager calls
+- Needed by: CoreServices C3 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/files`
+- Asks: `make`, `path`, `compare`, `bytes`, `small-buffer` (rename, move, delete, links, damaged references);
+  `make-options`, `iterator-open`, `iterator-bulk`, `iterator-close`, `status-comment`;
+  `folder` (15 folder types in five domains; nothing is created).
+- State: open
+
+### R483 coreservices/text: encodings, conversion, sniffing, and UCKeyTranslate
+- Needed by: CoreServices C3 and C4 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/text`
+- Asks: `encoding`, `encoding-list`; `convert`, `convert-flush` (19 inputs, with bad and cut ones); `sniff`,
+  `sniff-rank`; `key` (a keyboard table built by the probe: modifiers, dead keys, sequences).
+- State: open
+
+### R484 coreservices/types: the types macOS declares, and which type a tag gives
+- Needed by: CoreServices C5 (ADR-1113).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/types`
+- Asks: `type`, `conforms`, `tag`, `preferred-tag` for each type that a bundle under `/System/` declares;
+  `for-tag`, `all-for-tag`; `dynamic` (names for tags that no type has); `compare`, `ostype-string`, `time`.
+  A type that another application declares is never named.
+- State: open
+
+### R485 coreservices/launch: answers of the Launch Services queries, and Apple event data
+- Needed by: CoreServices C6, C8 and C9 (ADR-1114, ADR-1115).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/launch`
+- Asks: `by-identifier`, `default-for-url`, `all-for-url`, `default-for-type`, `handler`, `role-handlers`,
+  `scheme-handlers`, `display-name`, `time`; `constant`
+  (quarantine keys); `flatten`, `unflatten`, `coerce`, `attribute`, `permission`. Applications that are
+  not part of macOS are never named.
+- State: open
+
+### R160 windowserver/drawing: what makes a surface "in use"
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "State").
+- Spec: `Docs/spec/windowserver.md`, claim 30 (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: `IOSurfaceIsInUse` in the maker after each of these steps alone: a Mach port is made; that
+  right is deallocated; another process has looked the surface up and has no count; that process
+  raises its count; it lowers it; it raises it again and is killed. Also whether
+  `IOSurfaceDecrementUseCount` below 0 changes anything.
+- State: pending-probe. GRAPHYX says in use while any process has a count or a right exists.
+
+### R161 windowserver/drawing: IOSurface's keys, limits and components
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "The framework").
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: the string of every public `kIOSurface...` key; `IOSurfaceGetPropertyMaximum` and
+  `IOSurfaceGetPropertyAlignment` for each; for surfaces of BGRA, 420v and an unknown format, made with
+  and without component information, what the functions about components and subsampling answer;
+  whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
+  `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
+- State: pending-probe. The key strings here are the names without the leading k.
