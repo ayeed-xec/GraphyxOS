@@ -63,13 +63,13 @@ argv    = ["stage", "$tree/Libraries/libCrashReporterClient/include/CrashReporte
 # INTERNAL_BUILD=0 for Release and turns libc++ hardening off.
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++20", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++20", "-fno-exceptions", "-fno-rtti",
     "-DINTERNAL_BUILD=0", "-D_LIBCPP_HARDENING_MODE_NONE",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++20", "-Os", "-fno-exceptions", "-fno-rtti",
+    "-std=c++20", "-fno-exceptions", "-fno-rtti",
     "-DINTERNAL_BUILD=0", "-D_LIBCPP_HARDENING_MODE_NONE",
 ]
 

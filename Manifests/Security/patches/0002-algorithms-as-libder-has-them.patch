@@ -1,0 +1,269 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# An algorithm and its parameters were SecAsn1Oid, SecAsn1Item and SecAsn1AlgId
+# of the NSS header that is not in the tree. They are libDER's DERItem and
+# DERAlgorithmId, which the certificate code already holds them in, and
+# SecDigestCreate() compares with libDER's identifiers.
+--- a/OSX/sec/Security/SecDigest.c
++++ b/OSX/sec/Security/SecDigest.c
+@@ -31,8 +31,7 @@
+ #include <dispatch/dispatch.h>
+ #include <CommonCrypto/CommonDigest.h>
+ #include <CommonCrypto/CommonDigestSPI.h>
+-#include <Security/SecAsn1Coder.h>
+-#include <Security/oidsalg.h>
++#include <libDER/oids.h>
+ #include <utilities/SecCFWrappers.h>
+ #include <Security/SecBase.h>
+ #include <inttypes.h>
+@@ -71,7 +70,7 @@
+ }
+ 
+ CFDataRef SecDigestCreate(CFAllocatorRef allocator,
+-                          const SecAsn1Oid *algorithm, const SecAsn1Item *params,
++                          const DERItem *algorithm, const DERItem *params,
+                           const UInt8 *data, CFIndex length) {
+     unsigned char *(*digestFcn)(const void *data, CC_LONG len, unsigned char *md);
+     CFIndex digestLen;
+@@ -79,19 +78,19 @@
+     if (length < 0 || length > INT32_MAX || data == NULL)
+         return NULL; /* guard against passing bad values to digest function */
+ 
+-    if (SecAsn1OidCompare(algorithm, &CSSMOID_SHA1)) {
++    if (DEROidCompare(algorithm, &oidSha1)) {
+         digestFcn = CC_SHA1;
+         digestLen = CC_SHA1_DIGEST_LENGTH;
+-    } else if (SecAsn1OidCompare(algorithm, &CSSMOID_SHA224)) {
++    } else if (DEROidCompare(algorithm, &oidSha224)) {
+         digestFcn = CC_SHA224;
+         digestLen = CC_SHA224_DIGEST_LENGTH;
+-    } else if (SecAsn1OidCompare(algorithm, &CSSMOID_SHA256)) {
++    } else if (DEROidCompare(algorithm, &oidSha256)) {
+         digestFcn = CC_SHA256;
+         digestLen = CC_SHA256_DIGEST_LENGTH;
+-    } else if (SecAsn1OidCompare(algorithm, &CSSMOID_SHA384)) {
++    } else if (DEROidCompare(algorithm, &oidSha384)) {
+         digestFcn = CC_SHA384;
+         digestLen = CC_SHA384_DIGEST_LENGTH;
+-    } else if (SecAsn1OidCompare(algorithm, &CSSMOID_SHA512)) {
++    } else if (DEROidCompare(algorithm, &oidSha512)) {
+         digestFcn = CC_SHA512;
+         digestLen = CC_SHA512_DIGEST_LENGTH;
+     } else {
+--- a/OSX/sec/Security/SecFramework.h
++++ b/OSX/sec/Security/SecFramework.h
+@@ -33,7 +33,7 @@
+ #include <CoreFoundation/CFString.h>
+ #include <CoreFoundation/CFURL.h>
+ #include <CoreFoundation/CFBundle.h>
+-#include <Security/SecAsn1Types.h>
++#include <libDER/DER_Keys.h>
+ 
+ __BEGIN_DECLS
+ 
+@@ -64,7 +64,7 @@
+ /* Return the digest of a chunk of data as newly allocated CFDataRef, the
+    algorithm is selected based on the algorithm and params passed in. */
+ CFDataRef SecDigestCreate(CFAllocatorRef allocator,
+-    const SecAsn1Oid *algorithm, const SecAsn1Item *params,
++    const DERItem *algorithm, const DERItem *params,
+ 	const UInt8 *data, CFIndex length);
+ 
+ #pragma clang diagnostic pop
+--- a/OSX/sec/Security/SecSignatureVerificationSupport.h
++++ b/OSX/sec/Security/SecSignatureVerificationSupport.h
+@@ -9,7 +9,6 @@
+ #include <Availability.h>
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <Security/SecKey.h>
+-#include <Security/SecAsn1Types.h>
+ #include <libDER/DER_Keys.h>
+ 
+ SecKeyAlgorithm SecKeyAlgorithmCopyFromDERAlgorithmId(SecKeyRef publicKey, const DERAlgorithmId *sigAlgId)
+--- a/header_symlinks/Security/SecFramework.h
++++ b/header_symlinks/Security/SecFramework.h
+@@ -33,7 +33,7 @@
+ #include <CoreFoundation/CFString.h>
+ #include <CoreFoundation/CFURL.h>
+ #include <CoreFoundation/CFBundle.h>
+-#include <Security/SecAsn1Types.h>
++#include <libDER/DER_Keys.h>
+ 
+ __BEGIN_DECLS
+ 
+@@ -64,7 +64,7 @@
+ /* Return the digest of a chunk of data as newly allocated CFDataRef, the
+    algorithm is selected based on the algorithm and params passed in. */
+ CFDataRef SecDigestCreate(CFAllocatorRef allocator,
+-    const SecAsn1Oid *algorithm, const SecAsn1Item *params,
++    const DERItem *algorithm, const DERItem *params,
+ 	const UInt8 *data, CFIndex length);
+ 
+ #pragma clang diagnostic pop
+--- a/header_symlinks/Security/SecKeyPriv.h
++++ b/header_symlinks/Security/SecKeyPriv.h
+@@ -35,7 +35,7 @@
+ 
+ #include <Security/SecBase.h>
+ #include <Security/SecKey.h>
+-#include <Security/SecAsn1Types.h>
++#include <libDER/DER_Keys.h>
+ #include <CoreFoundation/CFRuntime.h>
+ 
+ #if SEC_OS_OSX_INCLUDES
+@@ -263,8 +263,8 @@
+ 
+ /* Create a public key from an oid, params and keyData all in DER format. */
+ SecKeyRef SecKeyCreatePublicFromDER(CFAllocatorRef allocator,
+-    const SecAsn1Oid *oid1, const SecAsn1Item *params,
+-    const SecAsn1Item *keyData);
++    const DERItem *oid1, const DERItem *params,
++    const DERItem *keyData);
+ 
+ #pragma clang diagnostic pop
+ 
+@@ -284,13 +284,13 @@
+  in a keychain. */
+ SecKeyRef SecKeyCreateFromAttributeDictionary(CFDictionaryRef refAttributes);
+ 
+-// SecAsn1AlgId is deprecated, but we still need to use it.
++// An algorithm and its parameters are libDER's pair, since SecAsn1AlgId is not in the tree.
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+ 
+ OSStatus SecKeyDigestAndVerify(
+                                SecKeyRef           key,            /* Public key */
+-                               const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++                               const DERAlgorithmId *algId,         /* algorithm oid/params */
+                                const uint8_t       *dataToDigest,     /* signature over this data */
+                                size_t              dataToDigestLen,/* length of dataToDigest */
+                                const uint8_t       *sig,               /* signature to verify */
+@@ -301,7 +301,7 @@
+ 
+ OSStatus SecKeyDigestAndSign(
+     SecKeyRef           key,            /* Private key */
+-     const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++     const DERAlgorithmId *algId,         /* algorithm oid/params */
+      const uint8_t       *dataToDigest,     /* signature over this data */
+      size_t              dataToDigestLen,/* length of dataToDigest */
+      uint8_t             *sig,               /* signature, RETURNED */
+@@ -309,7 +309,7 @@
+ 
+ OSStatus SecKeyVerifyDigest(
+     SecKeyRef           key,            /* Private key */
+-    const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++    const DERAlgorithmId *algId,         /* algorithm oid/params */
+     const uint8_t       *digestData,     /* signature over this digest */
+     size_t              digestDataLen,/* length of dataToDigest */
+     const uint8_t       *sig,               /* signature to verify */
+@@ -317,7 +317,7 @@
+ 
+ OSStatus SecKeySignDigest(
+     SecKeyRef           key,            /* Private key */
+-    const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++    const DERAlgorithmId *algId,         /* algorithm oid/params */
+     const uint8_t       *digestData,     /* signature over this digest */
+     size_t              digestDataLen,/* length of digestData */
+     uint8_t             *sig,               /* signature, RETURNED */
+@@ -665,7 +665,7 @@
+ 
+ OSStatus SecKeyVerifyDigest(
+        SecKeyRef           key,            /* Private key */
+-       const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++       const DERAlgorithmId *algId,         /* algorithm oid/params */
+        const uint8_t       *digestData,       /* signature over this digest */
+        size_t              digestDataLen,  /* length of dataToDigest */
+        const uint8_t       *sig,           /* signature to verify */
+@@ -674,7 +674,7 @@
+ 
+ OSStatus SecKeySignDigest(
+        SecKeyRef           key,            /* Private key */
+-       const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++       const DERAlgorithmId *algId,         /* algorithm oid/params */
+        const uint8_t       *digestData,    /* signature over this digest */
+        size_t              digestDataLen,  /* length of digestData */
+        uint8_t             *sig,           /* signature, RETURNED */
+--- a/keychain/headers/SecKeyPriv.h
++++ b/keychain/headers/SecKeyPriv.h
+@@ -35,7 +35,7 @@
+ 
+ #include <Security/SecBase.h>
+ #include <Security/SecKey.h>
+-#include <Security/SecAsn1Types.h>
++#include <libDER/DER_Keys.h>
+ #include <CoreFoundation/CFRuntime.h>
+ 
+ #if SEC_OS_OSX_INCLUDES
+@@ -263,8 +263,8 @@
+ 
+ /* Create a public key from an oid, params and keyData all in DER format. */
+ SecKeyRef SecKeyCreatePublicFromDER(CFAllocatorRef allocator,
+-    const SecAsn1Oid *oid1, const SecAsn1Item *params,
+-    const SecAsn1Item *keyData);
++    const DERItem *oid1, const DERItem *params,
++    const DERItem *keyData);
+ 
+ #pragma clang diagnostic pop
+ 
+@@ -284,13 +284,13 @@
+  in a keychain. */
+ SecKeyRef SecKeyCreateFromAttributeDictionary(CFDictionaryRef refAttributes);
+ 
+-// SecAsn1AlgId is deprecated, but we still need to use it.
++// An algorithm and its parameters are libDER's pair, since SecAsn1AlgId is not in the tree.
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+ 
+ OSStatus SecKeyDigestAndVerify(
+                                SecKeyRef           key,            /* Public key */
+-                               const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++                               const DERAlgorithmId *algId,         /* algorithm oid/params */
+                                const uint8_t       *dataToDigest,     /* signature over this data */
+                                size_t              dataToDigestLen,/* length of dataToDigest */
+                                const uint8_t       *sig,               /* signature to verify */
+@@ -301,7 +301,7 @@
+ 
+ OSStatus SecKeyDigestAndSign(
+     SecKeyRef           key,            /* Private key */
+-     const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++     const DERAlgorithmId *algId,         /* algorithm oid/params */
+      const uint8_t       *dataToDigest,     /* signature over this data */
+      size_t              dataToDigestLen,/* length of dataToDigest */
+      uint8_t             *sig,               /* signature, RETURNED */
+@@ -309,7 +309,7 @@
+ 
+ OSStatus SecKeyVerifyDigest(
+     SecKeyRef           key,            /* Private key */
+-    const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++    const DERAlgorithmId *algId,         /* algorithm oid/params */
+     const uint8_t       *digestData,     /* signature over this digest */
+     size_t              digestDataLen,/* length of dataToDigest */
+     const uint8_t       *sig,               /* signature to verify */
+@@ -317,7 +317,7 @@
+ 
+ OSStatus SecKeySignDigest(
+     SecKeyRef           key,            /* Private key */
+-    const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++    const DERAlgorithmId *algId,         /* algorithm oid/params */
+     const uint8_t       *digestData,     /* signature over this digest */
+     size_t              digestDataLen,/* length of digestData */
+     uint8_t             *sig,               /* signature, RETURNED */
+@@ -665,7 +665,7 @@
+ 
+ OSStatus SecKeyVerifyDigest(
+        SecKeyRef           key,            /* Private key */
+-       const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++       const DERAlgorithmId *algId,         /* algorithm oid/params */
+        const uint8_t       *digestData,       /* signature over this digest */
+        size_t              digestDataLen,  /* length of dataToDigest */
+        const uint8_t       *sig,           /* signature to verify */
+@@ -674,7 +674,7 @@
+ 
+ OSStatus SecKeySignDigest(
+        SecKeyRef           key,            /* Private key */
+-       const SecAsn1AlgId  *algId,         /* algorithm oid/params */
++       const DERAlgorithmId *algId,         /* algorithm oid/params */
+        const uint8_t       *digestData,    /* signature over this digest */
+        size_t              digestDataLen,  /* length of digestData */
+        uint8_t             *sig,           /* signature, RETURNED */

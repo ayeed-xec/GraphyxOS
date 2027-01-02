@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# SecAsn1Types.h came from NSS and is not in the tree (ADR-17). The four CSSM names
+# that were defined through it are defined here as CDSA 2.3 has them: a length and
+# a pointer, an algorithm with its parameters, and a key with its algorithm.
+--- a/OSX/libsecurity_cssm/lib/cssmtype.h
++++ b/OSX/libsecurity_cssm/lib/cssmtype.h
+@@ -27,7 +27,6 @@
+ #define _CSSMTYPE_H_  1
+ 
+ #include <Security/cssmconfig.h>
+-#include <Security/SecAsn1Types.h>
+ #include <Availability.h>
+ 
+ /* ==========================================================================
+@@ -91,8 +90,11 @@
+ };
+ typedef char CSSM_STRING [CSSM_MODULE_STRING_SIZE + 4];
+ 
+-#define CSSM_DATA SecAsn1Item
+-typedef SecAsn1Item *CSSM_DATA_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++/* As CDSA 2.3 defines it; SecAsn1Types.h, which had the same layout under other names, is not in the tree. */
++typedef struct cssm_data {
++    CSSM_SIZE Length; /* in bytes */
++    uint8 *Data;
++} CSSM_DATA, *CSSM_DATA_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct cssm_guid {
+     uint32 Data1;
+@@ -1275,8 +1277,7 @@
+ 	 CSSM_DATA_PTR VerifiedCert) DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* From CL */
+-#define CSSM_OID SecAsn1Oid
+-typedef SecAsn1Oid *CSSM_OID_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef CSSM_DATA CSSM_OID, *CSSM_OID_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_field {
+     CSSM_OID FieldOid;
+--- a/OSX/libsecurity_cssm/lib/x509defs.h
++++ b/OSX/libsecurity_cssm/lib/x509defs.h
+@@ -69,8 +69,10 @@
+ 
+ 
+ /* Data Structures for X.509 Certificates */
+-#define CSSM_X509_ALGORITHM_IDENTIFIER SecAsn1AlgId
+-typedef SecAsn1AlgId *CSSM_X509_ALGORITHM_IDENTIFIER_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_algorithm_identifier {
++    CSSM_OID algorithm;
++    CSSM_DATA parameters;
++} CSSM_X509_ALGORITHM_IDENTIFIER DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_ALGORITHM_IDENTIFIER_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* X509 Distinguished name structure */
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_type_value_pair {
+@@ -91,8 +93,10 @@
+ } CSSM_X509_NAME DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_NAME_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* Public key info struct */
+-#define CSSM_X509_SUBJECT_PUBLIC_KEY_INFO SecAsn1PubKeyInfo
+-typedef SecAsn1PubKeyInfo *CSSM_X509_SUBJECT_PUBLIC_KEY_INFO_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_subject_public_key_info {
++    CSSM_X509_ALGORITHM_IDENTIFIER algorithm;
++    CSSM_DATA subjectPublicKey;
++} CSSM_X509_SUBJECT_PUBLIC_KEY_INFO DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_SUBJECT_PUBLIC_KEY_INFO_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_time {
+     CSSM_BER_TAG timeType;
+--- a/header_symlinks/macOS/Security/cssmtype.h
++++ b/header_symlinks/macOS/Security/cssmtype.h
+@@ -27,7 +27,6 @@
+ #define _CSSMTYPE_H_  1
+ 
+ #include <Security/cssmconfig.h>
+-#include <Security/SecAsn1Types.h>
+ #include <Availability.h>
+ 
+ /* ==========================================================================
+@@ -91,8 +90,11 @@
+ };
+ typedef char CSSM_STRING [CSSM_MODULE_STRING_SIZE + 4];
+ 
+-#define CSSM_DATA SecAsn1Item
+-typedef SecAsn1Item *CSSM_DATA_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++/* As CDSA 2.3 defines it; SecAsn1Types.h, which had the same layout under other names, is not in the tree. */
++typedef struct cssm_data {
++    CSSM_SIZE Length; /* in bytes */
++    uint8 *Data;
++} CSSM_DATA, *CSSM_DATA_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct cssm_guid {
+     uint32 Data1;
+@@ -1275,8 +1277,7 @@
+ 	 CSSM_DATA_PTR VerifiedCert) DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* From CL */
+-#define CSSM_OID SecAsn1Oid
+-typedef SecAsn1Oid *CSSM_OID_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef CSSM_DATA CSSM_OID, *CSSM_OID_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_field {
+     CSSM_OID FieldOid;
+--- a/header_symlinks/macOS/Security/x509defs.h
++++ b/header_symlinks/macOS/Security/x509defs.h
+@@ -69,8 +69,10 @@
+ 
+ 
+ /* Data Structures for X.509 Certificates */
+-#define CSSM_X509_ALGORITHM_IDENTIFIER SecAsn1AlgId
+-typedef SecAsn1AlgId *CSSM_X509_ALGORITHM_IDENTIFIER_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_algorithm_identifier {
++    CSSM_OID algorithm;
++    CSSM_DATA parameters;
++} CSSM_X509_ALGORITHM_IDENTIFIER DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_ALGORITHM_IDENTIFIER_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* X509 Distinguished name structure */
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_type_value_pair {
+@@ -91,8 +93,10 @@
+ } CSSM_X509_NAME DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_NAME_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ /* Public key info struct */
+-#define CSSM_X509_SUBJECT_PUBLIC_KEY_INFO SecAsn1PubKeyInfo
+-typedef SecAsn1PubKeyInfo *CSSM_X509_SUBJECT_PUBLIC_KEY_INFO_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
++typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_subject_public_key_info {
++    CSSM_X509_ALGORITHM_IDENTIFIER algorithm;
++    CSSM_DATA subjectPublicKey;
++} CSSM_X509_SUBJECT_PUBLIC_KEY_INFO DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER, *CSSM_X509_SUBJECT_PUBLIC_KEY_INFO_PTR DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER;
+ 
+ typedef struct DEPRECATED_IN_MAC_OS_X_VERSION_10_7_AND_LATER cssm_x509_time {
+     CSSM_BER_TAG timeType;

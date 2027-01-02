@@ -6,8 +6,9 @@
 `libsystem_trace.dylib` implements the `<os/log.h>` interface of
 `Docs/spec/os-log.md` and its private `os/log_private.h` entry points for
 GRAPHYX. Apple does not publish its source (ADR-160), so the implementation is
-ours: `Libraries/libsystem_trace/src/trace.c`, written from `os-log.md` and
-this spec (ADR-139). It is not a stub: messages are formatted and handed to
+ours: `Libraries/libsystem_trace/src`, written from `os-log.md` and
+this spec (ADR-139). `signpost.c` has the signposts of `Docs/spec/os-signpost.md`,
+which leave through the same sink. It is not a stub: messages are formatted and handed to
 libsystem_platform's simple ASL transport, the path Apple's own `syslog`
 shim uses.
 
@@ -67,23 +68,25 @@ shim uses.
    with no return address. **`os_log_with_args_4syslog(oslog, type, format,
    args, addr)`** formats `format` with `args` and sends with `oslog`'s
    subsystem and `type`, ignoring `addr`; it returns void. (T1, T3)
-9. **Thread safety.** The library keeps no mutable globals; each call uses
-   only its stack buffers and its own allocation. (T1)
+9. **Thread safety.** Each call uses only its stack buffers and its own
+   allocation. The one mutable global is the atomic counter of signpost identifiers
+   (`os-signpost.md` behaviour 4). (T1)
 10. **Start-up and fork.** libSystem's `init.c` calls `_libtrace_init` and
-   `_libtrace_fork_child`. With no state to build or to drop (behaviour 9),
-   both return at once. `_os_trace_basesystem_storage_available`, which Libc's
+   `_libtrace_fork_child`. There is nothing to build or to drop: a forked child
+   goes on counting signpost identifiers from its copy of the counter. Both return
+   at once. `_os_trace_basesystem_storage_available`, which Libc's
    `libdarwin/variant.c` calls, says whether a base system keeps the messages
    logged in it. It is false: no message is stored. (ADR-184)
 
 ## Exports
 
-`Docs/spec/libsystem_trace-exports.md` lists the 11 exported symbols
-(`__os_log_default` and the 10 functions); internal helpers are `static`.
+`Docs/spec/libsystem_trace-exports.md` lists the 15 exported symbols
+(`__os_log_default` and the 14 functions); internal helpers are `static` or hidden.
 The Manifest links `libplatform`, `libmalloc`, Libc, `libpthread`, `libsyscall`
 and `compiler-rt`.
 
 ## Open points
 
-- `os_activity`, `os_signpost` and `os_trace` are not built.
+- `os_activity` and `os_trace` are not built.
 - No in-memory log store or log daemon exists yet; messages reach the simple
   ASL transport only. Apple's full 196-symbol interface is not covered.

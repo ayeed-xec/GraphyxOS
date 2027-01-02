@@ -604,6 +604,19 @@ static void reserve(void)
     fw.query_remaining = 0;
     fw.used = fw.capacity;
     check(efi_variable_room(&services, 8, 1) == EFI_VAR_OUT_OF_RESOURCES, "reserve: a full store");
+
+    /* A replace takes a new record; the old one stays until the firmware reclaims. */
+    memset(&fw, 0, sizeof(fw));
+    fw.capacity = 0x40000;
+    check(program_write(&services, program, bytes, 3000) == EFI_VAR_SUCCESS, "reserve: a value");
+    fw.used = fw.capacity - 16384 - 3000 - 2 * 8 - EFI_VAR_RECORD_OVERHEAD + 1;
+    fw.set_calls = 0;
+    check(program_write(&services, program, bytes, 3000) == EFI_VAR_OUT_OF_RESOURCES &&
+              program_write(&services, program, bytes, 2000) == EFI_VAR_SUCCESS &&
+              program_write(&services, program, NULL, 0) == EFI_VAR_SUCCESS &&
+              program_write(&services, program, bytes, 3000) == EFI_VAR_OUT_OF_RESOURCES &&
+              fw.set_calls == 2,
+          "reserve: a replace counts in full, also after a delete");
 }
 
 struct noted {

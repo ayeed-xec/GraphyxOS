@@ -52,6 +52,16 @@ int disk_find(const struct disk *disk, const char *name)
     return NO_NODE;
 }
 
+int disk_synced(const struct disk *disk, const char *name)
+{
+    for (size_t i = 0; i < DISK_NAMES; i++) {
+        if (disk->names[i].n != 0 && strcmp(disk->names[i].text, name) == 0) {
+            return disk->names[i].node[0];
+        }
+    }
+    return NO_NODE;
+}
+
 static void name_change(struct disk *disk, const char *text, int node, unsigned when)
 {
     struct disk_name *name = name_of(disk, text);

@@ -76,9 +76,15 @@ struct ws_server_config {
     // function. The input is made by the server and begins with a byte that names its kind:
     //   1, u32 epoch, u32 client, u32 pid, u32 version    the token of a connection
     //   2, u32 window, u32 pid, u32 version               the ticket of a window
+    //   3                                                 the round of the book
     // with the numbers little-endian. `context` is the host's. It may not be NULL.
     void (*seal)(void *context, const uint8_t *bytes, size_t length,
                  uint8_t out[WS_WIRE_TOKEN_SIZE]);
+    // sizeof(struct ws_book) bytes that the next server gets as this one leaves them, whenever and
+    // however it ends, so that windows of different programs keep their order (ADR-666). Anything
+    // may be in them at first. They must outlive the server. NULL: after a restart, the windows of
+    // who comes back last are in front.
+    void *book;
     struct ws_router_config router;
 };
 

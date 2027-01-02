@@ -19,7 +19,6 @@
 
 #include "../shared/ws_table.h"
 #include "ws_port_iosurface.h"
-#include "ws_port_memory.h"
 
 #define CONNECTION_QUEUE 16u // messages of a client that wait in the kernel
 #define SOURCE_TURNS_MAX 64  // messages of sources before a client has its turn again

@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers of Security.framework that phase S2 of Docs/spec/Security.md stands for.
+# They declare only what the library has (ADR-520). installhdrs.txt is the list.
+name    = "Security-headers"
+layer   = "frameworks"
+license = "APSL-2.0"
+state   = "incomplete"
+kind    = "data"
+sources = []
+source_root  = "Frameworks/Security"
+install_list = "Manifests/Security-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "CarbonHeaders-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

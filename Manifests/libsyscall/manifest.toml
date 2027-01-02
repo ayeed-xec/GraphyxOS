@@ -257,7 +257,7 @@ libs = ["libsystem_kernel.dylib"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=gnu11", "-Os",
+    "-std=gnu11",
     "-fno-common", "-fno-stack-protector", "-fno-stack-check",
     "-fno-builtin-calloc", "-momit-leaf-frame-pointer",
     "-DLIBSYSCALL_INTERFACE", "-D__DARWIN_VERS_1050=1", "-DNO_SYSCALL_LEGACY", "-DSYSCALL_PRE1050",
@@ -268,7 +268,7 @@ ldflags = ["-dead_strip"]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=gnu11", "-Os",
+    "-std=gnu11",
     "-fno-common", "-fno-stack-protector", "-fno-stack-check",
     "-fno-builtin-calloc", "-momit-leaf-frame-pointer",
     "-DLIBSYSCALL_INTERFACE", "-D__DARWIN_VERS_1050=1", "-DNO_SYSCALL_LEGACY",

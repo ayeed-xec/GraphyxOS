@@ -76,6 +76,7 @@ static int programs_play(void)
 {
     CHECK(setgid(USER) == 0 && setuid(USER) == 0 && geteuid() == USER);
     CHECK(open(DIRECTORY "/epoch", O_RDONLY) < 0 && errno == EACCES); // the key is the server's
+    CHECK(open(DIRECTORY "/order", O_RDONLY) < 0 && errno == EACCES);
     service_find = look_up;
     memory_other = memory_of_surface;
     programs_wait();
@@ -93,6 +94,15 @@ static int programs_play(void)
     printf("display: the windows were back %llu ms after the server was killed\n",
            (unsigned long long)(ws_port_now() - start) / 1000000);
     scene_look(1, screen, 2);
+
+    // Whoever comes back first, the small window stays in front of the large one.
+    for (size_t late = 0; late < PROGRAMS; late++) {
+        const size_t restores = P[0].restores + 1;
+        program_hold(late);
+        server_kill();
+        UNTIL(P[0].restores == restores && P[1].restores == restores && all_ended());
+        scene_look(1, screen, 2);
+    }
 
     // Under load: both programs draw all the time. Three of four servers are killed with frames of
     // theirs on the way, and the fourth as soon as it is there, perhaps before it is one.

@@ -67,14 +67,14 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
+    "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
+    "-fexceptions", "-fno-builtin", "-fblocks", "-DMDNS_NO_STRICT=1",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format",
 ]

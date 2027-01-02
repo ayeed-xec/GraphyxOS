@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A field that is absent is an item at NULL of no length, and its end is NULL + 0. That
+# is a number every compiler agrees on, and nothing reads there: ASan would say so.
+[pointer-overflow]
+fun:DERDecodeSeqContentInit
