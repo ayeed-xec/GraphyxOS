@@ -23,6 +23,11 @@ static pthread_mutex_t mutex;
 static pthread_key_t thread_key;
 static double seconds_of_tick;
 
+/* Under the lock: how often it is taken, and what is to be released after it. */
+static unsigned lock_depth;
+static id *let_go;
+static size_t let_go_count, let_go_room;
+
 /* The layers that have animations. They are not kept: each takes itself out. */
 static CFMutableSetRef animated;
 static CFRunLoopTimerRef end_timer;
@@ -54,11 +59,43 @@ void lock_layers(void)
 {
     pthread_once(&once, set_up);
     pthread_mutex_lock(&mutex);
+    lock_depth++;
 }
 
 void unlock_layers(void)
 {
+    id few[8];
+    id *list = few;
+    size_t count = 0;
+
+    if (--lock_depth == 0 && let_go_count > 0) {
+        count = let_go_count;
+        let_go_count = 0;
+        if (count <= sizeof(few) / sizeof(few[0])) {
+            memcpy(few, let_go, count * sizeof(few[0]));
+        }
+        else {
+            list = let_go;
+            let_go = NULL;
+            let_go_room = 0;
+        }
+    }
     pthread_mutex_unlock(&mutex);
+    for (size_t i = 0; i < count; i++)
+        [list[i] release];
+    if (list != few)
+        free(list);
+}
+
+@protocol Leaving
+- (BOOL)retainWeakReference; /* of NSObject, whose header keeps it from programs */
+@end
+
+CALayer *retain_layer(const struct ca_layer *core)
+{
+    CALayer *layer = layer_of(core);
+
+    return [(id<Leaving>)layer retainWeakReference] ? layer : nil;
 }
 
 void raise_no_memory(void)
@@ -104,18 +141,39 @@ void end_turn(void)
     [old release];
 }
 
+enum ca_status commit_layers(struct ca_thread *thread, bool flush)
+{
+    enum ca_status status = CA_OK;
+
+    lock_layers();
+    @try {
+        if (flush)
+            ca_flush(thread, CACurrentMediaTime());
+        else
+            status = ca_commit(thread, CACurrentMediaTime());
+    }
+    @catch (...) {
+        /* It comes from a call that is made without the lock. */
+        lock_layers();
+        ca_abandon(thread);
+        unlock_layers();
+        @throw;
+    }
+    unlock_layers();
+    return status;
+}
+
 static void commit_turn(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
     struct thread_state *state = info;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
     (void)observer;
     (void)activity;
-    if (state->core.implicit) {
-        lock_layers();
-        ca_flush(&state->core, CACurrentMediaTime());
-        unlock_layers();
-    }
+    if (state->core.implicit)
+        commit_layers(&state->core, true);
     end_turn();
+    [pool drain];
 }
 
 struct ca_thread *this_thread(void)
@@ -143,10 +201,10 @@ static void end_thread(void *value)
 
     /* Layout and drawing may use transactions of their own. */
     pthread_setspecific(thread_key, state);
-    lock_layers();
-    while (ca_commit(&state->core, CACurrentMediaTime()) == CA_OK)
+    while (commit_layers(&state->core, false) == CA_OK)
         ;
-    ca_flush(&state->core, CACurrentMediaTime());
+    commit_layers(&state->core, true);
+    lock_layers();
     ca_thread_destroy(&state->core);
     unlock_layers();
     pthread_setspecific(thread_key, NULL);
@@ -200,19 +258,42 @@ static void host_retain(void *context, const void *object)
 static void host_release(void *context, const void *object)
 {
     (void)context;
-    [(id)object release];
+    if (let_go_count == let_go_room) {
+        size_t room = let_go_room == 0 ? 16 : let_go_room * 2;
+        id *more = realloc(let_go, room * sizeof(*more));
+        if (more == NULL) {
+            [(id)object autorelease];
+            return;
+        }
+        let_go = more;
+        let_go_room = room;
+    }
+    let_go[let_go_count++] = (id)object;
+}
+
+static bool host_keep(void *context, const void *owner)
+{
+    CALayer *layer = retain_layer(&state_of((CALayer *)owner)->core);
+
+    (void)context;
+    [layer autorelease];
+    return layer != nil;
 }
 
 static void host_layout(void *context, const void *owner)
 {
     (void)context;
+    unlock_layers();
     [(CALayer *)owner layoutSublayers];
+    lock_layers();
 }
 
 static void host_display(void *context, const void *owner)
 {
     (void)context;
+    unlock_layers();
     [(CALayer *)owner display];
+    lock_layers();
 }
 
 static void host_send(void *context, struct ca_layer *const *layers, size_t count, double now)
@@ -259,6 +340,7 @@ const struct ca_host quartz_host = {
     .resize = host_resize,
     .retain = host_retain,
     .release = host_release,
+    .keep = host_keep,
     .arm = host_arm,
     .layout = host_layout,
     .display = host_display,

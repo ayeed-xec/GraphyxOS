@@ -61,11 +61,17 @@ struct ca_host {
     // As realloc, with the size the block had; a size of 0 frees.
     void *(*resize)(void *context, void *block, size_t old_size, size_t size);
     void (*retain)(void *context, const void *object);
+    // What nobody keeps any more goes away after the core has returned, or during the next call of
+    // layout or display, and not before.
     void (*release)(void *context, const void *object);
+    // Keeps a layer's owner until some time after the core has returned. False for one that is
+    // going away, of which only the memory is left.
+    bool (*keep)(void *context, const void *owner);
 
     // A thread has changes waiting: its next turn of the run loop, or its end, is to flush them.
     void (*arm)(void *context, struct ca_thread *thread);
-    // The owner lays its sublayers out, or draws its contents.
+    // The owner lays its sublayers out, or draws its contents. Both run the program's code, which
+    // may change layers on any thread meanwhile, and may leave the core for good: see ca_abandon.
     void (*layout)(void *context, const void *owner);
     void (*display)(void *context, const void *owner);
     // The changes of some layers, all at once. Nothing may be changed during the call.

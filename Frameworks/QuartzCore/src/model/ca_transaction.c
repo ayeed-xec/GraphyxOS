@@ -114,13 +114,13 @@ void ca_thread_destroy(struct ca_thread *thread)
 
 // Layout and display.
 
+// Nothing for one that is going away.
 static void call_owner(struct ca_layer *layer, void (*call)(void *, const void *))
 {
     const struct ca_host *host = layer->host;
     const void *owner = layer->owner;
-    host->retain(host->context, owner);
-    call(host->context, owner);
-    host->release(host->context, owner);
+    if (host->keep(host->context, owner))
+        call(host->context, owner);
 }
 
 static struct ca_layer *topmost_in_need(struct ca_layer *layer)
@@ -133,34 +133,48 @@ static struct ca_layer *topmost_in_need(struct ca_layer *layer)
     return top;
 }
 
-// Lays out what needs it in the tree below. Whether that was anything.
-static bool layout_tree(struct ca_layer *layer)
+// The layers from the one being laid out up to where that began. A call may take any of them out
+// of the tree, so they are kept before one is made.
+struct path {
+    const struct ca_layer *layer;
+    struct path *up;
+    bool kept;
+};
+
+static void keep_path(struct path *path)
 {
-    const struct ca_host *host = layer->host;
-    const void *owner = layer->owner;
+    for (; path != NULL && !path->kept; path = path->up)
+        path->kept = path->layer->host->keep(path->layer->host->context, path->layer->owner);
+}
+
+// Lays out what needs it in the tree below. Whether that was anything.
+static bool layout_tree(struct ca_layer *layer, struct path *up)
+{
+    struct path path = {layer, up, false};
     bool any = layer->needs_layout;
-    host->retain(host->context, owner);
     if (any) {
         layer->needs_layout = false;
-        host->layout(host->context, owner);
+        keep_path(&path);
+        layer->host->layout(layer->host->context, layer->owner);
     }
     for (uint32_t i = 0; i < layer->child_count; i++)
-        any = layout_tree(layer->children[i]) || any;
-    host->release(host->context, owner);
+        any = layout_tree(layer->children[i], &path) || any;
     return any;
 }
 
 void ca_layout_if_needed(struct ca_layer *layer)
 {
     const struct ca_host *host = layer->host;
-    const void *owner = layer->owner;
-    host->retain(host->context, owner);
+    if (!host->keep(host->context, layer->owner))
+        return;
     for (int round = 0; round < ROUNDS; round++) {
         struct ca_layer *top = topmost_in_need(layer);
-        if (!layout_tree(top != NULL ? top : layer))
+        // A superlayer that is going away is laid out no more; its sublayers are.
+        if (top != NULL && !host->keep(host->context, top->owner))
+            top->needs_layout = false;
+        else if (!layout_tree(top != NULL ? top : layer, NULL))
             break;
     }
-    host->release(host->context, owner);
 }
 
 // Each round does every layer that is in need at its turn. Calls may add layers and take any away,
@@ -209,12 +223,13 @@ static void start_animations(struct ca_layer *layer, double now)
     }
 }
 
-static void send(struct ca_thread *thread, double now)
+static void send(struct ca_thread *thread, double now, uint32_t outer)
 {
     if (thread->committing || thread->layer_count == 0)
         return;
     const struct ca_host *host = thread->host;
     thread->committing = true;
+    thread->outer = outer;
     settle(thread);
     for (uint32_t i = 0; i < thread->layer_count; i++)
         start_animations(thread->layers[i], now);
@@ -257,7 +272,7 @@ enum ca_status ca_commit(struct ca_thread *thread, double now)
     // The transaction is still the current one while its layers are laid out and drawn.
     bool outermost = explicit_depth(thread) == 1;
     if (outermost && !thread->waiting)
-        send(thread, now);
+        send(thread, now, thread->depth - 1);
     struct ca_completion *group = pop(thread);
     if (outermost && thread->flush)
         ca_flush(thread, now);
@@ -276,11 +291,23 @@ void ca_flush(struct ca_thread *thread, double now)
     if (thread->committing)
         return;
     thread->flush = false;
-    send(thread, now);
+    send(thread, now, thread->depth);
     struct ca_completion *group = thread->implicit ? pop(thread) : NULL;
     thread->implicit = false;
     leave(group);
     // What layout could not settle is done in a turn of its own.
+    if (thread->layer_count > 0)
+        open_implicit(thread);
+}
+
+void ca_abandon(struct ca_thread *thread)
+{
+    if (!thread->committing)
+        return;
+    thread->committing = false;
+    thread->flush = false;
+    while (thread->depth > thread->outer)
+        leave(pop(thread));
     if (thread->layer_count > 0)
         open_implicit(thread);
 }
