@@ -1215,7 +1215,8 @@ windows they open themselves, take no picture and ask for no permission.
   system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
   `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
   and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
-  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  `CTFontGetAscent` return for it, and `CTFontGetGlyphsForCharacters` and
+  `CTFontCopyPostScriptName` since the second version, with the count of calls each override saw, each in a process
   of its own with that process's exit status and signal).
 - State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
   architectures) up to `systemFontOfSize:`, which ends the

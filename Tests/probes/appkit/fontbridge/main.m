@@ -183,6 +183,20 @@ static int subclass_child(const char *made, const char *step)
         probe_note("subclass", "made=%s step=ascent value=%g pointSize-calls=%d ascender-calls=%d",
                    made, ascent, size_calls, ascent_calls);
     }
+    else if (strcmp(step, "glyphs") == 0) {
+        UniChar characters[2] = {'A', 'g'};
+        CGGlyph glyphs[2] = {0, 0};
+        bool all = CTFontGetGlyphsForCharacters((__bridge CTFontRef)font, characters, glyphs, 2);
+        probe_note("subclass",
+                   "made=%s step=glyphs all=%d both-found=%d pointSize-calls=%d ascender-calls=%d",
+                   made, all, glyphs[0] != 0 && glyphs[1] != 0, size_calls, ascent_calls);
+    }
+    else if (strcmp(step, "name") == 0) {
+        CFStringRef name = CTFontCopyPostScriptName((__bridge CTFontRef)font);
+        probe_note("subclass", "made=%s step=name length=%ld pointSize-calls=%d ascender-calls=%d",
+                   made, name != NULL ? (long)CFStringGetLength(name) : -1L, size_calls,
+                   ascent_calls);
+    }
     // No release of an object that may never have been set up.
     _exit(0);
 }
@@ -196,7 +210,7 @@ static void subclass(const char *work)
         return;
     }
     static const char *const makes[] = {"alloc", "named"};
-    static const char *const steps[] = {"class", "size", "ascent"};
+    static const char *const steps[] = {"class", "size", "ascent", "glyphs", "name"};
     for (size_t m = 0; m < sizeof(makes) / sizeof(makes[0]); m++) {
         for (size_t s = 0; s < sizeof(steps) / sizeof(steps[0]); s++) {
             char *const arguments[] = {self,

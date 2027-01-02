@@ -352,6 +352,15 @@ components in sRGB, generic, device and grey spaces, conversion between them, HS
 and the constant colours. Conversions are C and host-tested against the published formulas
 (IEC 61966-2-1 for sRGB).
 
+**`NSFont` and `CTFont` are one object** (agreed with CoreText; macOS 26.6.2, `appkit/fontbridge`).
+CoreText reads its own objects and sends no message to an `NSFont` (shown for `CTFontGetSize` and
+`CTFontGetAscent`). So every `NSFont` UIFoundation gives out is an object CoreText made, of the class
+that UIFoundation registers for `CTFont`'s type when it loads; macOS calls it `NSCTFont`. An
+`NSFont` subclass that a program only allocates cannot be read by CoreText's functions, there as here.
+Fonts made before UIFoundation was loaded keep their class, as on macOS. CoreText must then not give one
+of them, from a cache, for a font asked for later: on macOS `systemFontOfSize:` ends the program in that
+order, and we do not copy that.
+
 ### The text system
 
 TextKit 1 is built first, TextKit 2 second, both over one storage and one CoreText
