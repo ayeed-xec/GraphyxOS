@@ -5,7 +5,7 @@
 
 This spec covers sound in GRAPHYX: the frameworks CoreAudioTypes, CoreAudio, AudioToolbox and
 AudioUnit, the service `coreaudiod`, the driver for Intel High Definition Audio, and the C code they
-share. The decisions are ADR-1230 to ADR-1253 in [../DECISIONS.md](../DECISIONS.md). What is
+share. The decisions are ADR-1230 to ADR-1257 in [../DECISIONS.md](../DECISIONS.md). What is
 finished, what is next and what is not verified is in [audio-progress.md](audio-progress.md).
 
 Target: macOS 26.5, x86_64 and arm64. Nothing below has run yet. A claim about what macOS does is
@@ -24,6 +24,7 @@ Target: macOS 26.5, x86_64 and arm64. Nothing below has run yet. A claim about w
 | F2 | `github.com/ietf-wg-cellar/flac-test-files` | CC0-1.0: test files |
 | F3 | Microsoft RIFF/WAVE and `WAVEFORMATEXTENSIBLE` documentation; EBU Tech 3306 (RF64) and ITU-R BS.2088 (BW64) | read only |
 | F4 | Apple's AIFF 1.3 and AIFF-C specifications | read only |
+| N1 | `objc2-core-audio` and `objc2-core-audio-types` 0.3.2, `crates.io` | Zlib, Apache-2.0 or MIT: the numbers of constants only (ADR-1257) |
 
 ### What Apple publishes, and what not
 
@@ -209,9 +210,8 @@ works (as ADR-900).
 | device time, nearest start, translation of times | MIDI |
 | exclusive use (`kAudioDevicePropertyHogMode`) | input with sound in it |
 
-The numbers behind the names, which the web pages do not show, come from probe R540, which prints
-them on a Mac. Until it has run, each constant that no public page shows is marked in
-`audio-progress.md`.
+The numbers behind the names, which the web pages do not show, come from N1 (ADR-1257). Probe R540
+prints them on a Mac; until it has run, each is `pending-probe`, except those that D2 shows.
 
 When the service restarts, the framework connects again, makes the program's streams anew, goes on
 calling the callbacks, and tells listeners of `kAudioHardwarePropertyServiceRestarted`.

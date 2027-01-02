@@ -1647,3 +1647,10 @@ The next requests are for the names and versions that software looks up (ADR-840
   whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
   `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
 - State: pending-probe. The key strings here are the names without the leading k.
+
+### R540 audio/constants: the numbers behind the public names of CoreAudio and CoreAudioTypes
+- Needed by: the headers of both frameworks (ADR-1257), and libaudiocore's layouts, which refuse tags whose number is not published.
+- Spec: `Docs/spec/audio.md`, "CoreAudio.framework" (`pending-probe`).
+- Probe: `Tests/probes/audio/constants`
+- Asks: `constant` (851 numbers), `string` (34 keys), `size` and `offset` of 16 structures.
+- State: open

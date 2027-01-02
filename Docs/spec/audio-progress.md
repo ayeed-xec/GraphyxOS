@@ -66,6 +66,9 @@ break. It is updated in the same commit as the work.
 - **Phase 2, step 10**: the texts of ID3 tags, versions 1 and 2.2 to 2.4, in MP3 and ADTS files; part of
   `Tests/host/audiofile_streams`. They are given as the file has them, with how their letters are stored.
   Not read: tags in chunks of WAV and AIFF files, tags of APE, and genres that are numbers.
+- **Phase 3, step 1**: the public headers of CoreAudioTypes and CoreAudio, 885 constants with their numbers
+  (ADR-1257), and probe R540, which prints them on a Mac; `Tests/host/coreaudio_headers`. Not declared yet:
+  `AudioServerPlugIn.h`, `AudioDriverPlugIn.h`, `CATapDescription.h` and the two functions for taps.
 
 ## Next
 
@@ -88,7 +91,7 @@ break. It is updated in the same commit as the work.
 - How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
 - The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
   document that was found (R540).
-- Every claim about macOS marked `pending-probe`. No probe of R540 to R555 is written or has run.
+- Every claim about macOS marked `pending-probe`. R540 is written; none of R540 to R555 has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.
 - Real sound hardware: none is available to this work.

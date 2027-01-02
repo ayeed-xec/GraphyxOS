@@ -12420,3 +12420,16 @@ given. The project has no releases, so the pin names a commit that holds the rep
 
 *Alternative.* A decoder of our own: months of work for the same samples. minimp3 is within half a step of
 16 bits of the reference output in every regular recording that its project tests with.
+
+### ADR-1257 — The numbers of public constants are facts from a published table, and a probe checks them
+
+**Accepted (2027-01-02).** Apple's documentation gives the names and types of CoreAudio's constants and structures, and not the
+numbers, without which no program runs. Our headers are written by us: the names and types are those of
+the documentation, the words in the comments are ours, and the numbers are those that the crates
+`objc2-core-audio` and `objc2-core-audio-types` 0.3.2 publish (Zlib, Apache-2.0 or MIT). Nothing else of these crates is
+in the tree. Where Apple's Core Audio Format Specification prints a number too, a test compares both.
+
+Probe R540 prints all 885 on a Mac. Until it has run, they are `pending-probe`, and a number that it
+shows to be different is changed in the header.
+
+*Alternative.* To wait for the probe: nothing of phases 3 to 7 could be built or tested until then.

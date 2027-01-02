@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreAudio.framework: devices, their properties and the callbacks of programs
+# (Docs/spec/audio.md). It exports what works (ADR-1252); so far that is the host time.
+name    = "CoreAudio"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Frameworks/CoreAudio"
+sources               = ["src/*.c"]
+include_dirs          = ["include"]
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/CoreAudio.framework/Versions/A/CoreAudio"
+exported_symbols      = ["Manifests/CoreAudio/exports.txt"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "CoreAudio-headers",
+    "CoreAudioTypes-headers",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]

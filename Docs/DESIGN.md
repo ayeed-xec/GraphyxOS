@@ -203,9 +203,11 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── CoreAudio/  CoreAudioTypes/   devices for sound, and its types, ours (Docs/spec/audio.md)
 │   ├── IOSurface/                pixels that processes share (ADR-660)
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers,
+│                                 CoreAudio-headers, CoreAudioTypes-headers,
 │                                 IOSurface-headers and IOKitUser-headers stage
 │                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)

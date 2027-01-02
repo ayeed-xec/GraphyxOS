@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreAudioTypes.framework's public headers: the types that all frameworks for sound share (ADR-1252, ADR-1257).
+# Headers only (ADR-96).
+name    = "CoreAudioTypes-headers"
+layer   = "foundation"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "data"
+sources = []
+source_root  = "Frameworks/CoreAudioTypes"
+install_list = "Manifests/CoreAudioTypes-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "CarbonHeaders-headers", "TargetConditionals", "Libc-headers"]
