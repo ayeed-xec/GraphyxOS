@@ -239,7 +239,7 @@ pub fn emit(
         }
         artifact
             .flags
-            .push(format!("-L {}", sysroot_path("reexports", "")));
+            .push(format!("-L {0} -F {0}", sysroot_path("reexports", "")));
         artifact.implicit.extend(alias_inputs(m, manifests));
         let mut libs = Vec::new();
         for dep in &m.deps.internal {
@@ -1113,10 +1113,11 @@ pub(crate) fn stub_output(m: &Manifest) -> Option<String> {
 /// the `-L` directories. A component's stub is staged under its own
 /// `.stub.dylib` name, so expose a link in `sysroot/reexports/<basename>`
 /// pointing at it; that lets a dependent of a re-exporting library resolve
-/// the re-exports without a second copy of the stub.
+/// the re-exports without a second copy of the stub. lld looks for a framework in
+/// the `-F` directories instead, by all of its install name from `<name>.framework/` on.
 fn alias_source(m: &Manifest) -> Option<String> {
     stub_output(m).or_else(|| {
-        if stages_lib(m) && m.kind == "dylib" {
+        if stages_lib(m) && matches!(m.kind.as_str(), "dylib" | "framework") {
             Some(staged_lib(m))
         } else {
             None
@@ -1129,13 +1130,18 @@ fn stub_alias(m: &Manifest) -> Option<(String, String)> {
         return None;
     }
     let source = alias_source(m)?;
-    let base = m
-        .install_name
-        .rsplit('/')
-        .next()
-        .filter(|b| !b.is_empty())?;
-    let alias = sysroot_path("reexports", base);
-    let link = format!("../{}", source.trim_start_matches("sysroot/"));
+    let within = if m.kind == "framework" {
+        let at = m.install_name.rfind(&format!("/{}.framework/", m.name))?;
+        &m.install_name[at + 1..]
+    } else {
+        m.install_name
+            .rsplit('/')
+            .next()
+            .filter(|b| !b.is_empty())?
+    };
+    let alias = sysroot_path("reexports", within);
+    let up = "../".repeat(1 + within.matches('/').count());
+    let link = format!("{up}{}", source.trim_start_matches("sysroot/"));
     Some((alias, link))
 }
 
@@ -2949,6 +2955,45 @@ mod tests {
             );
             assert_eq!(ninja.matches(&alias).count() > 0, wanted, "{ninja}");
         }
+    }
+
+    /// The umbrella of a program links a framework that is inside another one.
+    #[test]
+    fn a_reexported_framework_has_an_alias_where_lld_looks_for_it() {
+        let framework = |name: &str, dir: &str| {
+            let mut m = manifest(&DYLIB.replace("libhello", name));
+            m.kind = String::from("framework");
+            m.framework_version = String::from("A");
+            m.install_name = format!("{dir}/{name}.framework/Versions/A/{name}");
+            m
+        };
+        let outer = "/System/Library/Frameworks/Outer.framework/Versions/A/Frameworks";
+        let mut umbrella = framework("Outer", "/System/Library/Frameworks");
+        umbrella.deps.internal = vec![String::from("Inner")];
+        umbrella.reexports = vec![String::from("Inner")];
+        let mut client = manifest(&DYLIB.replace("libhello", "libclient"));
+        client.deps.internal = vec![String::from("Outer")];
+        let manifests: BTreeMap<String, Manifest> = [umbrella, framework("Inner", outer), client]
+            .into_iter()
+            .map(|m| (m.name.clone(), m))
+            .collect();
+        let order = ["Inner", "Outer", "libclient"].map(String::from);
+        let ninja = emit_for(&manifests, &order, "x86_64-graphyx");
+        let alias = "sysroot/reexports/Inner.framework/Versions/A/Inner";
+        assert!(
+            ninja.contains(&format!("build {alias}: symlink\n")),
+            "{ninja}"
+        );
+        assert!(
+            ninja.contains("link = ../../../../Inner/System/Library/Frameworks/Outer.framework/"),
+            "{ninja}"
+        );
+        let edge = ninja
+            .split("\nbuild ")
+            .find(|edge| edge.starts_with("libclient/libclient.dylib:"))
+            .unwrap();
+        assert!(edge.contains(alias), "{edge}");
+        assert!(edge.contains("-F sysroot/reexports"), "{edge}");
     }
 
     /// S01 and 2.6: an upward link goes against the producer's `.tbd`, so the
