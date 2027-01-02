@@ -9961,17 +9961,17 @@ with personalities and no executable, which is what xnu expects
 (`OSKext::initWithPrelinkedInfoDict`). Its libraries are checked like those of any other.
 
 *When it starts.* The personalities for keyboards and mice say `IOMatchDefer`. The kernel then
-waits until every personality has arrived, so that a better driver can win, and learns that
-from `kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the
-request `loadfilesetkc` with an empty list, since all our personalities are in the boot
-collection, and ends. The kernel takes it only from root with the entitlement
-`com.apple.private.security.kext-collection-management`. A second request does no harm.
-Without this program there is no keyboard; launchd has to start it early.
+waits until every personality has arrived, so that a better driver can win, and learns that from
+`kernelmanagerd`. `Services/kernelmanagerd` is the first piece of ours: it sends the request
+`loadfilesetkc` with an empty list, since all our personalities are in the boot collection, and
+ends. The kernel takes it only from root with the entitlement
+`com.apple.private.security.kext-collection-management`. A second request does no harm. Without
+this program there is no keyboard: launchd starts it once at boot, as the job
+`org.graphyx.kernelmanagerd`; the root of `Tests/boot/smoke-launchd.sh` has it.
 
-*Open.* Only the image of the input test starts `kernelmanagerd` and signs it with its
-entitlement. A system image needs a job for launchd and the entitlement from the signing
-authority (ADR-381). Later requests of the kernel, for an extension that is not in the boot
-collection, have nobody who answers.
+*Open.* The label that the program has on macOS has to come from a probe (ADR-840). A system image
+needs the entitlement from the signing authority (ADR-381). Later requests of the kernel, for an
+extension that is not in the boot collection, have nobody who answers.
 
 *Alternatives considered.* To delete `IOMatchDefer` from Apple's lists: a driver outside of the
 kernel could then never win, and every other deferred driver would still wait. To send the
