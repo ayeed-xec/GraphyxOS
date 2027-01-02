@@ -3,8 +3,8 @@
 
 /*
  * Timing benchmark for the software compositor: 1710x1112 points at scale 2, median
- * and worst of 100 runs beside the design's budgets. It reports numbers and never
- * fails the test.
+ * and worst of 100 runs beside the design's budgets. It reports numbers, and fails
+ * only when something that it times does.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -36,7 +36,7 @@ static void *xalloc(size_t bytes)
     void *p = malloc(bytes);
     if (p == NULL) {
         printf("bench: out of memory\n");
-        exit(0);
+        exit(1);
     }
     return p;
 }
@@ -61,7 +61,6 @@ static void bench_scene_runs(const char *name, const struct ws_image *target,
 {
     struct ws_region region = {damage, damage_count, damage_count};
     double times[RUNS];
-    bool failed = false;
     struct ws_composite_stats stats = {0, 0};
     if (runs > RUNS)
         runs = RUNS;
@@ -71,17 +70,19 @@ static void bench_scene_runs(const char *name, const struct ws_image *target,
         enum ws_status status = ws_composite(target, display, scale, layers, layer_count, &region,
                                              background, &stats, NULL);
         double end = now_ms();
-        if (status != WS_OK)
-            failed = true;
+        if (status != WS_OK) {
+            printf("bench %s: status %d\n", name, (int)status);
+            exit(1);
+        }
         times[i] = end - start;
     }
     sort_times(times, runs);
     double median = (times[runs / 2u - 1u] + times[runs / 2u]) / 2.0;
     double worst = times[runs - 1u];
     printf("bench %-42s median %8.3f ms  worst %8.3f ms  goal %.1f ms  "
-           "written %llu blended %llu%s\n",
+           "written %llu blended %llu\n",
            name, median, worst, goal_ms, (unsigned long long)stats.pixels_written,
-           (unsigned long long)stats.pixels_blended, failed ? "  (status error)" : "");
+           (unsigned long long)stats.pixels_blended);
 }
 
 static void bench_scene(const char *name, const struct ws_image *target, struct ws_rect display,

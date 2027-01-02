@@ -2160,6 +2160,21 @@ static void test_hostile(uint64_t rounds)
     reseal(bad, bytes);
     CHECK(reload(&host, blocks, &opt, sm, bad, bytes, &t) == APFS_ERR_UNSUPPORTED,
           "a second device");
+    /* Queues that are to be shorter than a container of this size has them. */
+    for (k = 0; k < 2; k++) {
+        const uint32_t at = k == 0 ? 264 : 224;
+
+        if (get(obj + at, 2) < 2)
+            continue;
+        memcpy(bad, obj, bytes);
+        put(bad + at, get(obj + at, 2) - 1u, 2);
+        reseal(bad, bytes);
+        CHECK(reload(&host, blocks, &opt, sm, bad, bytes, &t) == APFS_ERR_UNSUPPORTED,
+              "a node limit below the container's, at %u", at);
+        apfs_spaceman_destroy(t);
+        t = NULL;
+        CHECK(k == 1 || get(obj + at, 2) >= 2, "the limit of the main queue is more than one");
+    }
 
     /* The first CAB, its first CIB, the first chunk's bitmap and a block of the pool bitmap. */
     where[0] = get(obj + addr, 8);

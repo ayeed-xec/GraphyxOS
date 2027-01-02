@@ -116,20 +116,19 @@ typedef struct {
 typedef struct {
     mach_port_t name;
     unsigned int pad1;
-    unsigned int pad2;
+    unsigned int pad2 : 16;
     unsigned int disposition : 8;
     unsigned int type : 8;
-    unsigned int pad : 16;
 } mach_msg_port_descriptor_t;
 
 #pragma pack(push, 4) /* as in <mach/message.h> */
 typedef struct {
     void *address;
-    mach_msg_size_t size;
-    unsigned int copy : 8;
-    unsigned int type : 8; /* where every kind of descriptor has it */
     unsigned int deallocate : 8;
-    unsigned int pad : 8;
+    unsigned int copy : 8;
+    unsigned int pad1 : 8;
+    unsigned int type : 8; /* where every kind of descriptor has it */
+    mach_msg_size_t size;
 } mach_msg_ool_descriptor_t;
 #pragma pack(pop)
 
@@ -352,5 +351,11 @@ mach_msg_return_t mach_msg(mach_msg_header_t *msg, mach_msg_option_t option,
                            mach_port_t receive_name, mach_msg_timeout_t timeout,
                            mach_port_t notify);
 void mach_msg_destroy(mach_msg_header_t *msg);
+
+#define HOST_NOTIFY_CALENDAR_CHANGE 0
+#define HOST_CALENDAR_CHANGED_REPLYID 950
+
+mach_port_t mach_host_self(void);
+kern_return_t host_request_notification(mach_port_t host, int type, mach_port_t port);
 
 #endif

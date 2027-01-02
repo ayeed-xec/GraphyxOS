@@ -3,8 +3,9 @@
 
 # The parts of tmpfs.kext that know no vnode: the charge of a volume, sparse
 # contents and directories, each against a model, with limits and a host that
-# runs out of memory.
+# runs out of memory. The store is held to ADR-860: the charge is what the
+# chunks hold, and no memory is taken or mapped that is not charged.
 name   = "tmpfs_core"
 kind   = "script"
 run    = "bash run.sh"
-expect = "tmpfs_core: 407793 checks, 0 failed"
+expect = "tmpfs_core: 1475553 checks, 0 failed"

@@ -21,10 +21,12 @@ enum wake {
     WAKE_SOCKET = 1u << 3,
     WAKE_MESSAGE = 1u << 4,
     WAKE_CLIENT = 1u << 5, /* a watched client ended */
+    WAKE_HELPER = 1u << 6, /* next_helper_ready has something */
+    WAKE_DEMAND = 1u << 7, /* next_socket_ready, clock_changed or mounted has */
 };
 
 /* A bootstrap port handle. 0 is none. The backend owns the real right. */
-typedef uint32_t bootstrap_port_t;
+typedef uint64_t bootstrap_port_t;
 
 enum bootstrap_event_kind {
     BOOTSTRAP_EVENT_MESSAGE = 1, /* a message is queued on a service port */
@@ -57,6 +59,7 @@ struct dir_entry {
 
 struct endpoint_domain;
 struct control_request;
+struct exit_reason;
 
 /* One run of the program that reads or writes a file with enabled and disabled labels. */
 struct state_request {
@@ -87,7 +90,10 @@ struct platform {
     void *(*realloc)(void *ctx, void *ptr, size_t size);
     void (*free)(void *ctx, void *ptr);
 
+    /* Stands still while the machine sleeps: for every deadline. */
     uint64_t (*clock_monotonic_ms)(void *ctx);
+    /* Goes on in sleep. NULL: the machine never sleeps. */
+    uint64_t (*clock_continuous_ms)(void *ctx);
     uint64_t (*clock_realtime_ms)(void *ctx);
 
     /* Writes one already-formed line (no trailing newline). */
@@ -145,6 +151,12 @@ struct platform {
     int (*next_set_up)(void *ctx, pid_t *pid);
     int (*kill_pid)(void *ctx, pid_t pid, int signal);
     int (*kill_group)(void *ctx, pid_t pgid, int signal);
+    /*
+     * A child that has ended and is not reaped (1, its pid set), or none (0). Until reap, which
+     * gives this child next, the pid and the group of that number are still its own, so this
+     * is when what is left of its group is ended. NULL: nothing is known before reap.
+     */
+    int (*ended)(void *ctx, pid_t *pid);
     /* WNOHANG: 1 when a child was reaped (its pid and wait status set), 0 none, -1 error. */
     int (*reap)(void *ctx, pid_t *pid, int *status);
     int (*set_pgid)(void *ctx, pid_t pid, pid_t pgid);
@@ -168,7 +180,50 @@ struct platform {
     void (*state_cancel)(void *ctx);
 
     /*
-     * One of launchd's own resource limits, which its jobs inherit; -1 is no limit.
+     * Helpers: programs of launchd that do for it what can wait for a disk or a network.
+     * helper_start runs one of /usr/libexec as root, with the uid as its argument, which
+     * it takes on itself, and a socket as its descriptor 3; launchd's end is the channel.
+     * reap reports its end like that of every child. Nothing here waits.
+     */
+    int (*helper_start)(void *ctx, const char *name, uid_t uid, int *channel, pid_t *pid);
+    /*
+     * 0 and how many bytes were taken, which may be none: then next_helper_ready gives
+     * the channel when it takes more. EPIPE when the helper is gone.
+     */
+    int (*helper_send)(void *ctx, int channel, const void *bytes, size_t length, size_t *sent);
+    /*
+     * 0 with the bytes that are there and the descriptors that came with them, up to *count
+     * of them, which are the caller's to close; EAGAIN when there is nothing, EPIPE
+     * at the end. EPROTO when more descriptors came than *count, which were closed; the ones
+     * in the list are still the caller's.
+     */
+    int (*helper_receive)(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
+                          int *descriptors, size_t *count);
+    void (*helper_close)(void *ctx, int channel);
+    /* A channel that has something to read, its end included, or takes bytes again (1), or
+     * none (0). The same one comes again as long as that is so. */
+    int (*next_helper_ready)(void *ctx, int *channel);
+
+    /*
+     * Sockets. socket_watch asks for one report by next_socket_ready, with the id, as soon as
+     * there is something to read or accept; socket_unwatch takes that back. socket_port
+     * makes a send right that stands for the descriptor, for bootstrap_port_release_send.
+     */
+    int (*socket_watch)(void *ctx, int descriptor, uint64_t id);
+    void (*socket_unwatch)(void *ctx, int descriptor);
+    int (*next_socket_ready)(void *ctx, uint64_t *id);
+    int (*socket_port)(void *ctx, int descriptor, bootstrap_port_t *port);
+    void (*descriptor_close)(void *ctx, int descriptor);
+
+    /* True once after the wall clock was set or the machine woke up. */
+    bool (*clock_changed)(void *ctx);
+    /* Whether anybody wants to know of mounts; and true once after there were some. */
+    void (*mounts_watch)(void *ctx, bool on);
+    bool (*mounted)(void *ctx);
+
+    /*
+     * One of launchd's resource limits as they were at its start, which its jobs inherit; -1 is
+     * no limit.
      * 0 or an errno value.
      */
     int (*limit_get)(void *ctx, enum rlimit_key key, struct limit *limit);
@@ -245,6 +300,34 @@ struct platform {
     void (*control_attach)(void *ctx,
                            void (*handle)(void *handler, const struct control_request *request),
                            void *handler);
+    /*
+     * L5. Any of these may be NULL: the machine does not have it.
+     *
+     * proc_terminate(3): SIGKILL for a process that is tracked and clean, else SIGTERM. The
+     * kernel looks and sends in one step, so a job that becomes busy in between is not killed.
+     */
+    int (*process_end)(void *ctx, pid_t pid, int *sig);
+    /* PROC_DIRTY_* of a process that is not reaped yet. */
+    int (*process_dirty)(void *ctx, pid_t pid, uint32_t *flags);
+    /* What the kernel knew of the end of the child that reap gave last. */
+    int (*exit_reason)(void *ctx, pid_t pid, struct exit_reason *reason);
+    /*
+     * Every process but the kernel's, launchd itself and those that have ended and wait for
+     * their parent, up to cap; *count can be more than that. ENOTSUP when the kernel does not say.
+     */
+    int (*process_list)(void *ctx, pid_t *pids, size_t cap, size_t *count);
+    /* For the log; always ended with NUL when it is 0. */
+    int (*process_name)(void *ctx, pid_t pid, char *name, size_t size);
+    int (*coalition_create)(void *ctx, uint64_t *id);
+    /* No process can be started in it any more. EALREADY when that was so. */
+    int (*coalition_close)(void *ctx, uint64_t id);
+    /* EBUSY while a process is in it. */
+    int (*coalition_reap)(void *ctx, uint64_t id);
+    /*
+     * reboot(2). Does not return when it works. With `quick` the kernel does not write or
+     * unmount: only for disks that hang.
+     */
+    int (*machine_end)(void *ctx, bool halt, bool quick);
     /* Gives the Mach layer launchd's rate-limited log; may be NULL. */
     void (*bootstrap_set_log)(void *ctx, struct log *log);
 };

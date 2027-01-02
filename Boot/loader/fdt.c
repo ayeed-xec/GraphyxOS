@@ -155,10 +155,13 @@ const uint8_t *fdt_prop(const struct fdt *fdt, int node, const char *name, uint3
         }
         if (tok != FDT_PROP)
             return NULL;
+        // skip() is what says the property is inside the block, header and all.
+        uint32_t next = skip(fdt, off);
+        if (next == 0)
+            return NULL;
         const uint8_t *p = fdt->blob + fdt->off_struct + off;
         const char *pname = prop_name(fdt, fdt_be32(p + 8));
-        uint32_t next = skip(fdt, off);
-        if (pname == NULL || next == 0)
+        if (pname == NULL)
             return NULL;
         if (streq(pname, name)) {
             if (length != NULL)

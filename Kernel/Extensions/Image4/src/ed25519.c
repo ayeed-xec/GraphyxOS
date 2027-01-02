@@ -456,6 +456,10 @@ static void scalar_mod_l(uint8_t out[32], const uint8_t hash[64])
     for (unsigned i = 0; i < 32; i++) {
         out[i] = r[i];
     }
+#ifdef ED25519_ENABLE_SIGN
+    /* The signer reduces its nonce here. */
+    ed25519_wipe(r, sizeof(r));
+#endif
 }
 
 bool ed25519_verify(const uint8_t signature[64], const uint8_t *message, size_t message_length,
@@ -505,6 +509,16 @@ bool ed25519_verify(const uint8_t signature[64], const uint8_t *message, size_t 
  * Host-only Ed25519 signing (RFC 8032), for the host suite and Tools/tcsign.
  * Never compiled into the kext.
  */
+
+void ed25519_wipe(void *memory, size_t length)
+{
+    volatile uint8_t *p = memory;
+
+    while (length-- > 0) {
+        *p++ = 0;
+    }
+}
+
 static void scalar_add_l(uint8_t out[32], const uint8_t a[32], const uint8_t b[32])
 {
     uint8_t r[33];
@@ -534,6 +548,7 @@ static void scalar_add_l(uint8_t out[32], const uint8_t a[32], const uint8_t b[3
     for (unsigned i = 0; i < 32; i++) {
         out[i] = r[i];
     }
+    ed25519_wipe(r, sizeof(r));
 }
 
 static void scalar_muladd_l(uint8_t out[32], const uint8_t k[32], const uint8_t a[32],
@@ -557,6 +572,8 @@ static void scalar_muladd_l(uint8_t out[32], const uint8_t k[32], const uint8_t 
         }
     }
     scalar_add_l(out, acc, r);
+    ed25519_wipe(acc, sizeof(acc));
+    ed25519_wipe(tmp, sizeof(tmp));
 }
 
 static void point_compress(uint8_t out[32], const point *p)
@@ -583,7 +600,12 @@ void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message
     fe d, sqrtm1;
     point base, aB, rB;
     sha512_ctx_t sha;
-    uint8_t h[64], prefix[32], a[32], k[32], r[32];
+    /* The seed's hash is used where it is: the scalar in its first half, once
+       clamped, and the nonce prefix in the second. A copy would be one more
+       place to clear, and one the compiler may keep in a place of its own. */
+    uint8_t expanded[64], nonce[64], h[64], k[32], r[32];
+    uint8_t *const a = expanded;
+    const uint8_t *const prefix = expanded + 32;
 
     fe_frombytes(&d, const_d);
     fe_frombytes(&sqrtm1, const_sqrtm1);
@@ -594,12 +616,8 @@ void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message
 
     sha512_init(&sha);
     sha512_update(&sha, seed, 32);
-    sha512_final(&sha, h);
+    sha512_final(&sha, expanded);
 
-    for (unsigned i = 0; i < 32; i++) {
-        a[i] = h[i];
-        prefix[i] = h[32 + i];
-    }
     a[0] &= 248;
     a[31] &= 127;
     a[31] |= 64;
@@ -610,8 +628,8 @@ void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message
     sha512_init(&sha);
     sha512_update(&sha, prefix, 32);
     sha512_update(&sha, message, message_length);
-    sha512_final(&sha, h);
-    scalar_mod_l(r, h);
+    sha512_final(&sha, nonce);
+    scalar_mod_l(r, nonce);
 
     scalarmult(&rB, &base, r, &d);
     point_compress(signature, &rB);
@@ -625,5 +643,11 @@ void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message
 
     scalar_muladd_l(signature + 32, k, a, r);
     (void)sqrtm1;
+
+    /* Everything that came from the seed: its hash, the scalar, the nonce. */
+    ed25519_wipe(&sha, sizeof(sha));
+    ed25519_wipe(expanded, sizeof(expanded));
+    ed25519_wipe(nonce, sizeof(nonce));
+    ed25519_wipe(r, sizeof(r));
 }
 #endif

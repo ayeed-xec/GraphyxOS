@@ -19,6 +19,9 @@ enum { kCreateDevice = 0, kTerminateDevice = 1, kHandleReport = 2, kReportResult
 enum { kDeviceConnect = 0x00484944, kOpenDevice = 1, kCloseDevice = 2, kCreateQueue = 3 };
 enum { kDisposeQueue = 4, kAddElement = 5, kStartQueue = 8, kUpdateValues = 10 };
 enum { kResumeReports = 18, kNoDroppedReports = 0x10000 };
+enum { kPostValues = 11, kGetReport = 12, kMaxQueues = 256 };
+/* The keyboards of the program that opens each as early as it can. */
+enum { kEarlyProduct = 400, kEarlyRounds = 32 };
 
 /* IOHIDEventServiceUserClient.h */
 enum { kOpenEvents = 0, kCloseEvents = 1 };
@@ -57,6 +60,10 @@ kern_return_t report(struct device *device, const uint8_t *bytes, uint32_t size)
 
 /* clients.c: programs that use a device in ways no honest one does; 0 when all is well. */
 int hostile_clients(mach_port_t resource);
+/* The parts of it that the user at the console runs without entitlements, beside the test. Each
+   reads a byte from `go` when it may go on and writes one to `ready` when it has come so far. */
+int refused_listener(int go, int ready);
+int early_opener(int go, int ready);
 
 /* usb.c: the keyboard and the mouse of Tests/boot/smoke-usb.sh. */
 void usb(uint32_t events, uint32_t plugs);

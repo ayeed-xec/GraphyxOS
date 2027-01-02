@@ -246,6 +246,63 @@ static void test_tag_rejection(void)
                 cc_cmp_safe(CCGCM_TAG_SIZE, got_tag, want_tag) == 0);
 }
 
+/* Decryption compares no tag shorter than 64 bits, right or wrong, through
+ * either entry, and decrypts nothing for one; from 64 bits on the prefix
+ * of the genuine tag is accepted. */
+static void test_short_tag(void)
+{
+    const struct ccmode_gcm *enc = ccaes_gcm_encrypt_mode();
+    const struct ccmode_gcm *dec = ccaes_gcm_decrypt_mode();
+    unsigned char key[MAXBYTES], iv[MAXBYTES], pt[MAXBYTES], ct[MAXBYTES], plain[MAXBYTES];
+    unsigned char want_tag[CCGCM_TAG_SIZE], got_tag[CCGCM_TAG_SIZE];
+    size_t key_len = unhex(tc3_key, key);
+    size_t iv_len = unhex(tc3_iv, iv);
+    size_t pt_len = unhex(tc3_pt, pt);
+    int refused = 1, silent = 1, stream_refused = 1, accepted = 1, handed = 1;
+
+    expect_true("short tag: encrypt", ccgcm_one_shot(enc, key_len, key, iv_len, iv, 0, NULL, pt_len,
+                                                     pt, ct, CCGCM_TAG_SIZE, want_tag) == 0);
+    for (size_t tag_len = 1; tag_len <= CCGCM_TAG_SIZE; tag_len++) {
+        ccgcm_ctx_decl(ccgcm_context_size(dec), ctx);
+        int one_shot, stream;
+
+        memset(plain, 0x5a, sizeof(plain));
+        memcpy(got_tag, want_tag, sizeof(got_tag));
+        one_shot = ccgcm_one_shot(dec, key_len, key, iv_len, iv, 0, NULL, pt_len, ct, plain,
+                                  tag_len, got_tag);
+        memcpy(got_tag, want_tag, sizeof(got_tag));
+        stream = ccgcm_init(dec, ctx, key_len, key);
+        stream |= ccgcm_set_iv(dec, ctx, iv_len, iv);
+        stream |= ccgcm_update(dec, ctx, pt_len, ct, pt);
+        expect_true("short tag: the stream up to the tag", stream == 0);
+        stream = ccgcm_finalize(dec, ctx, tag_len, got_tag);
+        if (tag_len < 8) {
+            refused &= one_shot == CCERR_PARAMETER;
+            for (size_t i = 0; i < pt_len; i++) {
+                silent &= plain[i] == 0x5a;
+            }
+            stream_refused &= stream == CCERR_PARAMETER;
+            handed &= memcmp(got_tag, want_tag, tag_len) == 0;
+            /* A wrong tag of that length gets the same answer, and the right tag. */
+            memset(got_tag, 0xee, sizeof(got_tag));
+            stream = ccgcm_init(dec, ctx, key_len, key);
+            stream |= ccgcm_set_iv(dec, ctx, iv_len, iv);
+            stream |= ccgcm_update(dec, ctx, pt_len, ct, pt);
+            stream_refused &= stream == 0;
+            stream_refused &= ccgcm_finalize(dec, ctx, tag_len, got_tag) == CCERR_PARAMETER;
+            handed &= memcmp(got_tag, want_tag, tag_len) == 0;
+        }
+        else {
+            accepted &= one_shot == 0 && stream == 0;
+        }
+    }
+    expect_true("short tag: one call refuses a tag under 64 bits", refused);
+    expect_true("short tag: and writes no plaintext", silent);
+    expect_true("short tag: the stream refuses a tag under 64 bits", stream_refused);
+    expect_true("short tag: and still hands over the computed tag", handed);
+    expect_true("short tag: 64 bits and more are compared", accepted);
+}
+
 /* Decryption through streaming calls: the partial keystream block left by one
  * call has to be consumed by the next, and the GHASH must see the ciphertext
  * as it arrives. Test case 4 again, in pieces that straddle block edges. */
@@ -753,11 +810,12 @@ int main(void)
     test_streaming_chunk_edges();
     test_truncated_tag();
     test_tag_rejection();
+    test_short_tag();
     test_long_message();
     test_reset_without_key();
     test_text_limit();
-    if (passed + failed != 71) {
-        fprintf(stderr, "  expected 71 checks, ran %d\n", passed + failed);
+    if (passed + failed != 93) {
+        fprintf(stderr, "  expected 93 checks, ran %d\n", passed + failed);
         failed++;
     }
     printf("libcc_kext_gcm: %d passed, %d failed\n", passed, failed);

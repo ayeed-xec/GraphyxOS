@@ -44,7 +44,7 @@
 #define TEXT_BAD_SEARCH_DOMAIN                                                                     \
     TEXT_PROGRAM "%s: no such search domain; use system, local, network, all, or user with -S\n"
 #define TEXT_BAD_REBOOT                                                                            \
-    TEXT_PROGRAM "%s: cannot reboot that; use system, userspace, halt, logout or apps\n"
+    TEXT_PROGRAM "%s: cannot reboot that; use system, halt, userspace, logout or apps\n"
 #define TEXT_BAD_ERROR_CODE TEXT_PROGRAM "%s: not an error number\n"
 #define TEXT_BAD_ARGUMENT                                                                          \
     TEXT_PROGRAM "%s: has control characters or is not UTF-8, so no property list can hold it\n"
@@ -108,6 +108,7 @@
 /* How print names the values of a domain or service; others keep their key. */
 #define TEXT_PRINT_NAMES(X)                                                                        \
     X("last_exit_status", "last exit code", "")                                                    \
+    X("last_exit", "last exit reason", "")                                                         \
     X("last_exit_signal", "last exit signal", "")                                                  \
     X("because", "last start reason", "")                                                          \
     X("throttle_ms", "throttle interval", " ms")                                                   \
@@ -134,7 +135,8 @@
     X(unsetenv, "unsetenv", "<name>", "Removes a variable that setenv set.")                       \
     X(limit, "limit", "[name [both-limits | soft-limit hard-limit]]",                              \
       "Prints or sets launchd's resource limits.")                                                 \
-    X(reboot, "reboot", "[system | userspace | halt | logout | apps]", "Restarts the system.")     \
+    X(reboot, "reboot", "[system | halt | userspace | logout | apps]",                             \
+      "Restarts or halts the system.")                                                             \
     X(error, "error", "[posix | mach | bootstrap] <code>", "Explains an error number.")            \
     X(load, "load", "[-w] [-F] [-S type] [-D domain] [path ...]",                                  \
       "Loads property lists. -w enables the services first.")                                      \
