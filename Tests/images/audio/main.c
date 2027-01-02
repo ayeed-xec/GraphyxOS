@@ -65,7 +65,7 @@ static AudioObjectID get_default(void)
 }
 
 static struct {
-    uint32_t program;
+    _Atomic uint32_t program;
     uint64_t frame;
     _Atomic uint32_t calls;
     Float64 last;
@@ -137,6 +137,46 @@ static OSStatus hang(AudioObjectID device, const AudioTimeStamp *now, const Audi
     for (;;) {
         pause();
     }
+}
+
+// The service is killed while this plays. It does nothing about that itself.
+static OSStatus hear_restart(AudioObjectID object, UInt32 count,
+                             const AudioObjectPropertyAddress *changed, void *data)
+{
+    (void)object;
+    (void)count;
+    (void)data;
+    CHECK(changed[0].mSelector == kAudioHardwarePropertyServiceRestarted);
+    player.program = 11; // from now on, so that the card can tell
+    return noErr;
+}
+
+static void play_through(void)
+{
+    const AudioObjectPropertyAddress restarted = {kAudioHardwarePropertyServiceRestarted,
+                                                  kAudioObjectPropertyScopeGlobal,
+                                                  kAudioObjectPropertyElementMain};
+    const AudioObjectID device = get_default();
+    CHECK(AudioObjectAddPropertyListener(kAudioObjectSystemObject, &restarted, hear_restart,
+                                         NULL) == noErr);
+    AudioDeviceIOProcID id = NULL;
+    player.program = 10;
+    CHECK(AudioDeviceCreateIOProcID(device, play, NULL, &id) == noErr);
+    CHECK(AudioDeviceStart(device, id) == noErr);
+    while (atomic_load(&player.calls) < 50) {
+        usleep(10000);
+    }
+    const double begin = seconds();
+    kill(getppid(), SIGUSR2);
+    while (player.program != 11 && seconds() < begin + 60) {
+        usleep(10000);
+    }
+    CHECK(player.program == 11);
+    printf("audio: the program goes on %.2f s after the service was killed\n", seconds() - begin);
+    sleep(2);
+    CHECK(AudioDeviceStop(device, id) == noErr);
+    CHECK(AudioDeviceDestroyIOProcID(device, id) == noErr);
+    CHECK(get_default() == device);
 }
 
 static _Atomic unsigned moved;
@@ -374,6 +414,12 @@ static void pull_out(int nothing)
     kill(service_find(), SIGUSR1);
 }
 
+static void end_service(int nothing)
+{
+    (void)nothing;
+    kill(service_find(), SIGKILL);
+}
+
 static void wait_for_file(void)
 {
     struct stat about;
@@ -393,6 +439,7 @@ static void do_all(void)
     finish(child);
     CHECK(mkdir(PLACE, 0700) == 0 && chown(PLACE, SERVICE_USER, SERVICE_USER) == 0);
     signal(SIGUSR1, pull_out);
+    signal(SIGUSR2, end_service);
 
     run("look");
     run("play 1");
@@ -421,6 +468,7 @@ static void do_all(void)
     CHECK(service_find() != first);
     run("play 6");
 
+    run("through");
     run("wake");
     run("move");
 }
@@ -472,6 +520,9 @@ int main(int count, char **arguments)
         while (!measured) {
             usleep(100000);
         }
+    }
+    else if (strcmp(what, "through") == 0) {
+        play_through();
     }
     else if (strcmp(what, "move") == 0) {
         play_and_move();

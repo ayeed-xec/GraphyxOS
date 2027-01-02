@@ -25,6 +25,9 @@ bool io_audible(void);
 OSStatus io_usage(AudioObjectID device, AudioDeviceIOProcID proc, bool input, bool set,
                   UInt32 count, UInt32 *on);
 
+// The service was restarted: what plays goes on with the new one.
+void io_renew(void);
+
 // Stops everything and gives the streams back.
 void io_unload(void);
 

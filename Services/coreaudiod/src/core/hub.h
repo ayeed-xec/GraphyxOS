@@ -20,6 +20,7 @@
 #define HUB_RATES 16u
 #define HUB_FORMATS 8u
 #define HUB_CLIENTS 256u
+#define HUB_GONE 64u
 #define HUB_TEXT 128u // bytes, with the 0
 #define HUB_LEAST_FRAMES 32u
 #define HUB_MOST_FRAMES 4096u
@@ -55,6 +56,7 @@ struct hub_device_info {
 struct hub_device {
     bool there;
     uint32_t key;     // what the world outside calls it
+    uint64_t turn;    // devices are counted as they come
     AudioObjectID id; // its streams follow, then the volume, then the mute
     struct hub_device_info info;
     double rate;
@@ -99,7 +101,9 @@ struct hub {
     struct hub_calls calls;
     struct hub_device devices[HUB_DEVICES];
     struct hub_client clients[HUB_CLIENTS];
-    AudioObjectID next_id;
+    AudioObjectID gone[HUB_GONE]; // the last ones, not used again
+    uint32_t gone_count;
+    uint64_t turns;
     char wished[3][HUB_TEXT]; // the UIDs of what the user chose: output, input, system sounds
     AudioObjectID defaults[3];
     bool mono;

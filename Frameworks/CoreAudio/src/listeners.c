@@ -246,7 +246,10 @@ static void tell_all(AudioObjectID object, UInt32 count, const AudioObjectProper
     for (size_t i = 0; i < listeners; i++) {
         const struct listener *to = &all[i].listener;
         if (count == 0) {
-            tell(&all[i], to->object, 1, &to->address);
+            // That is told by itself, and only when it is so.
+            if (to->address.mSelector != kAudioHardwarePropertyServiceRestarted) {
+                tell(&all[i], to->object, 1, &to->address);
+            }
         }
         else if (to->object == object) {
             AudioObjectPropertyAddress found[MOST];
@@ -277,6 +280,7 @@ static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct notice *first_notice;
 static struct notice **last_notice = &first_notice;
 static bool lost; // there was no memory for one
+static bool restarted;
 static struct system_event event;
 
 void notices_wake(void)
@@ -305,6 +309,14 @@ void notices_take(const void *message, size_t size)
         last_notice = &new->next;
     }
     lost |= new == NULL;
+    pthread_mutex_unlock(&notice_lock);
+    notices_wake();
+}
+
+void notices_restarted(void)
+{
+    pthread_mutex_lock(&notice_lock);
+    restarted = lost = true;
     pthread_mutex_unlock(&notice_lock);
     notices_wake();
 }
@@ -350,9 +362,17 @@ void notices_tell(void)
         }
         const bool some_lost = one == NULL && lost;
         lost = one != NULL && lost;
+        const bool is_new = some_lost && restarted;
+        restarted = restarted && !is_new;
         pthread_mutex_unlock(&notice_lock);
         if (one == NULL && !some_lost) {
             return;
+        }
+        if (is_new) {
+            const AudioObjectPropertyAddress what = {kAudioHardwarePropertyServiceRestarted,
+                                                     kAudioObjectPropertyScopeGlobal,
+                                                     kAudioObjectPropertyElementMain};
+            tell_all(kAudioObjectSystemObject, 1, &what);
         }
         const struct notice everything = {0};
         tell_notice(one != NULL ? one : &everything);

@@ -12473,3 +12473,20 @@ called either, except that one which runs already ends. What macOS does is `pend
 
 *Alternative.* XPC or MIG: the memory and the limits would still be ours to check, and a message could then
 have any number of parts.
+
+### ADR-1261 — A program goes on when the service was restarted
+
+**Accepted (2027-01-02).** The kernel tells the framework that its connection is dead. It connects again, which waits for
+launchd to start the next service, makes the program's streams anew with the same size of buffers, and starts
+those that ran. Callbacks stay as they are; their time begins anew, as the card's does. Then listeners
+of `kAudioHardwarePropertyServiceRestarted` are told, and all others that their property may have changed.
+
+- The numbers of a device come from a hash of its UID, so the ones that a program has are still right. A device that
+  was pulled out and comes back while the service runs gets others, as programs were told that it is gone;
+  after a restart such a device has its first number again, and a program with the later one finds no device.
+- The thread of the sound takes no lock for this. It says which stream it uses, and the old one is given back when it
+  uses another. A callback that hangs keeps its old stream.
+- Exclusive use ends with the service.
+
+*Alternative.* To tell the program and leave the rest to it: most programs do not listen, and would be silent until
+they are started again.

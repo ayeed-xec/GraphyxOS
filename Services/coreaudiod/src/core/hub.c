@@ -10,6 +10,7 @@
 
 // The numbers of a device's own objects, counted from its own number.
 enum { STREAM = 1, VOLUME = STREAM + HUB_STREAMS, MUTE, NUMBERS };
+#define PLACES (1u << 27) // for the numbers of devices
 
 _Static_assert(AUDIO_MESSAGE_MOST_VALUE >=
                    HUB_FORMATS * HUB_RATES * sizeof(AudioStreamRangedDescription),
@@ -21,7 +22,6 @@ void hub_init(struct hub *hub, const struct hub_calls *calls)
 {
     memset(hub, 0, sizeof *hub);
     hub->calls = *calls;
-    hub->next_id = kAudioObjectSystemObject + 1;
 }
 
 static struct hub_device *device_of_key(struct hub *hub, uint32_t key)
@@ -110,7 +110,8 @@ static bool can_be_default(const struct hub_device *device, uint32_t way)
 static void choose_defaults(struct hub *hub, struct news *news)
 {
     for (size_t k = 0; k < 3; k++) {
-        AudioObjectID found = kAudioObjectUnknown, first = UINT32_MAX;
+        AudioObjectID found = kAudioObjectUnknown, first = kAudioObjectUnknown;
+        uint64_t oldest = UINT64_MAX;
         for (size_t d = 0; d < HUB_DEVICES; d++) {
             const struct hub_device *device = &hub->devices[d];
             if (!can_be_default(device, default_ways[k])) {
@@ -119,9 +120,12 @@ static void choose_defaults(struct hub *hub, struct news *news)
             if (strcmp(device->info.uid, hub->wished[k]) == 0) {
                 found = device->id;
             }
-            first = device->id < first ? device->id : first;
+            if (device->turn < oldest) {
+                oldest = device->turn;
+                first = device->id;
+            }
         }
-        found = found != kAudioObjectUnknown || first == UINT32_MAX ? found : first;
+        found = found != kAudioObjectUnknown ? found : first;
         if (found != hub->defaults[k]) {
             hub->defaults[k] = found;
             add_news(news, kAudioObjectSystemObject, default_selectors[k],
@@ -162,19 +166,24 @@ static bool is_sound(const struct hub_device_info *info, double rate, uint32_t f
     return has_rate;
 }
 
-// Numbers are not used twice until all have been, so that an old one finds nothing.
-static AudioObjectID new_numbers(struct hub *hub)
+// The numbers of a device come from its UID, so that a program still has the right ones when the
+// service was restarted (ADR-1261). A device that comes back while the service runs gets others, as
+// programs were told that the old ones are gone.
+static AudioObjectID new_numbers(struct hub *hub, const char *uid)
 {
-    for (;;) {
-        if (hub->next_id > UINT32_MAX - 2 * NUMBERS) {
-            hub->next_id = kAudioObjectSystemObject + 1;
-        }
-        const AudioObjectID id = hub->next_id;
-        hub->next_id += NUMBERS;
+    uint32_t hash = 2166136261u; // FNV-1a
+    for (; *uid != 0; uid++) {
+        hash = (hash ^ (uint8_t)*uid) * 16777619u;
+    }
+    for (uint32_t try = 0;; try++) {
+        const AudioObjectID id = kAudioObjectSystemObject + 1 + (hash + try) % PLACES * NUMBERS;
         bool free = true;
         for (size_t d = 0; d < HUB_DEVICES; d++) {
             const struct hub_device *device = &hub->devices[d];
-            free &= !device->there || id >= device->id + NUMBERS || device->id >= id + NUMBERS;
+            free &= !device->there || id != device->id;
+        }
+        for (size_t i = 0; i < HUB_GONE; i++) {
+            free &= hub->gone[i] != id;
         }
         if (free) {
             return id;
@@ -202,7 +211,8 @@ AudioObjectID hub_device_add(struct hub *hub, uint32_t key, const struct hub_dev
     }
     *free = (struct hub_device){.there = true,
                                 .key = key,
-                                .id = new_numbers(hub),
+                                .id = new_numbers(hub, info->uid),
+                                .turn = ++hub->turns,
                                 .info = *info,
                                 .rate = rate,
                                 .actual_rate = rate,
@@ -236,6 +246,7 @@ void hub_device_remove(struct hub *hub, uint32_t key)
     }
     const AudioObjectID id = device->id;
     device->there = false;
+    hub->gone[hub->gone_count++ % HUB_GONE] = id;
     struct news news = {0};
     add_news(&news, id, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal);
     add_news(&news, kAudioObjectSystemObject, kAudioHardwarePropertyDevices,
@@ -503,19 +514,20 @@ static OSStatus get_system(struct asked *asked)
     case kAudioHardwarePropertyDevices: {
         // In the order in which they came.
         nothing(asked, sizeof(AudioObjectID));
-        for (AudioObjectID after = 0;;) {
-            AudioObjectID next = UINT32_MAX;
+        for (uint64_t after = 0;;) {
+            const struct hub_device *next = NULL;
             for (size_t d = 0; d < HUB_DEVICES; d++) {
                 const struct hub_device *device = &hub->devices[d];
-                if (device->there && device->id > after && device->id < next) {
-                    next = device->id;
+                if (device->there && device->turn > after &&
+                    (next == NULL || device->turn < next->turn)) {
+                    next = device;
                 }
             }
-            if (next == UINT32_MAX) {
+            if (next == NULL) {
                 return kAudioHardwareNoError;
             }
-            number(asked, next);
-            after = next;
+            number(asked, next->id);
+            after = next->turn;
         }
     }
     case kAudioHardwarePropertyPlugInList:

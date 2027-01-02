@@ -863,6 +863,57 @@ static void check_refusals(void)
     end_player(one);
 }
 
+// The service ends while two cards play, and the next one has only one of them.
+static void check_restarted(void)
+{
+    const AudioObjectPropertyAddress restarted = at(kAudioHardwarePropertyServiceRestarted, global);
+    struct player *one = new_player(0, 1), *other = new_player(1, 1), *rests = new_player(2, 1);
+    OK(set_number(one->device, kAudioDevicePropertyBufferFrameSize, global, 256));
+    OK(AudioDeviceStart(one->device, one->id));
+    OK(AudioDeviceStart(other->device, other->id));
+    OK(AudioDeviceStart(rests->device, rests->id));
+    OK(AudioDeviceStop(rests->device, rests->id));
+    run(0, played(0) + 5000);
+    CHECK(one->calls > 0 && one->frames == 256, "it plays");
+    OK(AudioObjectAddPropertyListener(kAudioObjectSystemObject, &restarted, listen, NULL));
+    notices_tell();
+    const unsigned before = heard.calls;
+    world_cards[1].there = false;
+    const AudioObjectID first = world_cards[0].id;
+    world_restart();
+    CHECK(world_cards[0].id == first, "the same number");
+    CHECK(heard.calls == before, "not on that thread");
+    notices_tell();
+    CHECK(heard.calls == before + 1 && heard.object == kAudioObjectSystemObject &&
+              heard.last.mSelector == restarted.mSelector,
+          "it is told once");
+    CHECK(io_device(other->device) == NULL, "a device that is not there any more");
+
+    // The time of the card began anew, and everything else is as before.
+    one->calls = 0;
+    one->last = 0;
+    run(0, 12000);
+    CHECK(one->calls > 30 && one->frames == 256, "%u calls of %u", one->calls, one->frames);
+    CHECK(one->first < 2000 && wrong(0, one->first, 11000, 1) == 0, "it plays again");
+    CHECK(number(first, kAudioDevicePropertyBufferFrameSize, global) == 256, "its size");
+    CHECK(!world_cards[2].plays && rests->calls == 0, "what was stopped stays so");
+    OK(AudioDeviceStart(rests->device, rests->id));
+    run(2, 8000);
+    CHECK(rests->calls > 0 && wrong(2, rests->first, 7000, 1) == 0, "and can be started");
+
+    // Another end, in which the program stops its callback before it knows.
+    world_restart();
+    OK(AudioDeviceStop(one->device, one->id));
+    notices_tell();
+    CHECK(heard.calls == before + 2, "told again");
+    CHECK(!world_cards[0].plays, "it has stopped");
+    OK(AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &restarted, listen, NULL));
+    end_player(rests);
+    end_player(other);
+    end_player(one);
+    world_plug(1);
+}
+
 static void check_unplugged(void)
 {
     struct player *one = new_player(0, 1);
@@ -919,6 +970,7 @@ int main(void)
     check_listeners();
     check_overload();
     check_refusals();
+    check_restarted();
     check_unplugged();
     AudioObjectShow(world_cards[1].id);
     world_end();

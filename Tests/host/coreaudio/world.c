@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "../coreaudiod_hub/world.h"
+#include "client.h"
 #include "listeners.h"
 #include "service.h"
 #include "system.h"
@@ -126,16 +127,34 @@ static void settings(void *context)
     (void)context;
 }
 
+static void begin_hub(void)
+{
+    const struct hub_calls calls = {NULL,      notice,     set_rate, set_format, set_gain,
+                                    open_ring, close_ring, start,    stop,       settings};
+    hub_init(&world_hub, &calls);
+    me = hub_client_add(&world_hub, 42, true);
+}
+
+void world_restart(void)
+{
+    pthread_mutex_lock(&lock);
+    begin_hub();
+    for (unsigned k = 0; k < CARDS; k++) {
+        if (world_cards[k].there) {
+            world_plug(k);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    client_lost();
+}
+
 void world_begin(void)
 {
     pthread_mutexattr_t recursive;
     pthread_mutexattr_init(&recursive);
     pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
     pthread_mutex_init(&lock, &recursive);
-    const struct hub_calls calls = {NULL,      notice,     set_rate, set_format, set_gain,
-                                    open_ring, close_ring, start,    stop,       settings};
-    hub_init(&world_hub, &calls);
-    me = hub_client_add(&world_hub, 42, true);
+    begin_hub();
 }
 
 void world_end(void)

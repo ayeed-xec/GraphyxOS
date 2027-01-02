@@ -112,6 +112,12 @@ static void *serve(void *nothing)
         for (unsigned k = 0; k < CARDS; k++) {
             world_turn(k, system_now());
         }
+        if (turn % 1000 == 0) { // once in a second
+            world_restart();
+            for (unsigned k = 0; k < CARDS; k++) {
+                atomic_store(&ids[k], world_cards[k].id);
+            }
+        }
         if (turn % 300 == 0) { // about three times in a second
             const unsigned k = turn / 300 % 2;
             atomic_store(&ids[k], 0);

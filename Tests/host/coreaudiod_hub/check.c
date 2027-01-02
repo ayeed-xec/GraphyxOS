@@ -467,7 +467,11 @@ static void check_all(void)
         'lcds', 'bcvl', 'name', 'makr', 'sfm#', '****'};
     static const uint32_t scopes[] = {GLOBAL, OUTPUT, INPUT, 'ptru', '****'};
     unsigned there = 0, settable = 0;
-    for (AudioObjectID object = 1; object < two + 12; object++) {
+    for (AudioObjectID n = 0; n < 1 + 3 * 12; n++) {
+        const AudioObjectID object = n == 0    ? 1
+                                     : n <= 12 ? one + n - 1
+                                     : n <= 24 ? two + n - 13
+                                               : world.hub.gone[0] + n - 25;
         for (size_t s = 0; s < sizeof selectors / sizeof *selectors; s++) {
             for (size_t c = 0; c < 5; c++) {
                 const float value = 0.25f;
@@ -523,12 +527,18 @@ static void check_limits(void)
     for (uint32_t key = 0; key < HUB_DEVICES; key++) {
         hub_device_remove(&world.hub, key + 100);
     }
-    // When the numbers begin again, those of devices that are there are left out.
-    world.hub.next_id = UINT32_MAX - 10;
+    // A device that comes back has other numbers, but the same ones after the service was
+    // restarted.
+    static struct hub next;
     const struct hub_device_info info = world_card("late", false);
     const AudioObjectID id = hub_device_add(&world.hub, 9, &info, 48000, 0);
-    CHECK(id > one + 10 && (id + 10 < two || id > two + 10) && id < 1000, "the number %u", id);
     hub_device_remove(&world.hub, 9);
+    const AudioObjectID again = hub_device_add(&world.hub, 9, &info, 48000, 0);
+    hub_device_remove(&world.hub, 9);
+    CHECK(id > 1 && id < INT32_MAX && again > 1 && (again > id + 10 || id > again + 10),
+          "the numbers %u and %u", id, again);
+    hub_init(&next, &world.hub.calls);
+    CHECK(hub_device_add(&next, 9, &info, 48000, 0) == id, "the same number");
 }
 
 int main(void)

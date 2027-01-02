@@ -13,6 +13,7 @@
 
 #include "../coreaudio/world.h"
 #include "../coreaudiod_hub/world.h"
+#include "client.h"
 #include "control.h"
 #include "listeners.h"
 #include "service.h"
@@ -197,7 +198,7 @@ static void lost(void *context, uint32_t key)
 
 // ---- the world
 
-void world_begin(void)
+static void begin_control(void)
 {
     const struct control_calls calls = {.now = get_now,
                                         .ticks_per_second = 1e9,
@@ -216,6 +217,25 @@ void world_begin(void)
                                         .lost = lost};
     control = control_make(&calls, "", 0);
     me = control_join(control, 42, true);
+}
+
+void world_begin(void)
+{
+    begin_control();
+}
+
+void world_restart(void)
+{
+    pthread_mutex_lock(&lock);
+    control_end(control);
+    begin_control();
+    pthread_mutex_unlock(&lock);
+    for (unsigned k = 0; k < CARDS; k++) {
+        if (world_cards[k].there) {
+            world_plug(k);
+        }
+    }
+    client_lost();
 }
 
 void world_end(void)
@@ -262,6 +282,7 @@ void world_plug(unsigned k)
     if (world_cards[k].id == 0) {
         abort();
     }
+    world_cards[k].there = true;
     pthread_mutex_unlock(&lock);
 }
 
@@ -269,6 +290,7 @@ void world_unplug(unsigned k)
 {
     pthread_mutex_lock(&lock);
     control_unplug(control, keys[k]);
+    world_cards[k].there = false;
     pthread_mutex_unlock(&lock);
 }
 

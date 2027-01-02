@@ -4,4 +4,4 @@
 name   = "coreaudio_framework"
 kind   = "script"
 run    = "bash run.sh"
-expect = "coreaudio_framework: 309 checks, 0 failed"
+expect = "coreaudio_framework: 344 checks, 0 failed"

@@ -85,7 +85,7 @@ break. It is updated in the same commit as the work.
   through the service's core on a clock that the test turns; `coreaudio_threads` runs the real threads under the
   thread sanitizer while cards are pulled out; `Tests/userland/CoreAudio` compares the exports. Until phase 4
   every question on GRAPHYX is answered with `kAudioHardwareNotRunningError`. Not there: `AudioDeviceRead`, the
-  two functions for sources of a run loop, aggregate devices, and going on after the service restarted.
+  two functions for sources of a run loop, aggregate devices.
 - **Phase 4, step 1**: the rest of the service's core: `engine.c`, the clock and the mixer of one card with its
   own thread, which takes orders from a queue; `control.c`, which answers programs, starts a card for the first
   and stops it after the last, starts one again that stands still, and gives up one that does not come back;
@@ -96,12 +96,16 @@ break. It is updated in the same commit as the work.
   two cards that exist only in the test, and compares what reaches them frame by frame: programs one after the
   other and at once, one that hangs, a user who is not at the screen, 5,000 strange messages, the service killed,
   a card pulled out. The service has no real card until phase 6.
+- **Phase 4, step 3**: programs go on when the service was restarted (ADR-1261): devices keep their numbers, and the
+  framework connects again, opens its streams and tells listeners. `Tests/host/coreaudio_framework` and
+  `coreaudiod_hub` check it with a service that begins anew, and the boot test kills the service under a program.
 
 ## Next
 
 - **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
   requests is merged.
-- **Phase 4, step 3**: programs go on when the service was restarted.
+- **Phase 5**: AudioToolbox.framework: first its headers and the converters, then files, audio units, queues and
+  system sounds.
 
 ## Rules to remember
 

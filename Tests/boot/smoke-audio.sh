@@ -42,12 +42,12 @@ heard() {
 		length=${BASH_REMATCH[2]}
 		[[ $length -le ${longest[$program]:-0} ]] || longest[$program]=$length
 	done <"$1"
-	for program in 1 3 4 5 6 8 9; do
+	for program in 1 3 4 5 6 8 9 10 11; do
 		echo "smoke-audio: program $program: ${longest[$program]:-0} frames in order"
 		[[ ${longest[$program]:-0} -ge $ENOUGH ]] || status=1
 	done
 	# Nobody else: not program 2, whose user is not at the screen.
-	[[ ${#longest[@]} -eq 7 ]] || status=1
+	[[ ${#longest[@]} -eq 9 ]] || status=1
 	return "$status"
 }
 

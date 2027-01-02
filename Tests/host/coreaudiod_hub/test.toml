@@ -4,4 +4,4 @@
 name   = "coreaudiod_hub"
 kind   = "script"
 run    = "bash run.sh"
-expect = "coreaudiod_hub: 14732 checks, 0 failed"
+expect = "coreaudiod_hub: 15563 checks, 0 failed"

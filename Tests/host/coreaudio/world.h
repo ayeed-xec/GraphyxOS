@@ -39,6 +39,8 @@ extern bool world_refuse; // it cannot open or start anything
 
 void world_begin(void);
 void world_end(void);
+// The service ends, and another one has the same cards.
+void world_restart(void);
 // Cards 0 and 1 have two channels, 0 has a microphone too; 2 has streams of 2 and 1.
 void world_plug(unsigned card);
 void world_unplug(unsigned card);

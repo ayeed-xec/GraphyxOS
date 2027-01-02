@@ -7,6 +7,7 @@
 #include <stdatomic.h>
 #include <string.h>
 
+#include "io.h"
 #include "listeners.h"
 #include "service.h"
 
@@ -45,24 +46,41 @@ static OSStatus exchange(enum audio_message_kind kind, AudioObjectID object,
 }
 
 // The first question of a program says that it is there. Without a service it is asked again.
-static bool is_connected(void)
+static pthread_mutex_t life_lock = PTHREAD_MUTEX_INITIALIZER;
+static _Atomic uint32_t life;
+static uint32_t lives;
+
+uint32_t client_life(void)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static _Atomic bool connected;
-    if (atomic_load_explicit(&connected, memory_order_acquire)) {
-        return true;
+    uint32_t now = atomic_load_explicit(&life, memory_order_acquire);
+    if (now != 0) {
+        return now;
     }
-    pthread_mutex_lock(&lock);
-    bool done = atomic_load_explicit(&connected, memory_order_relaxed);
-    if (!done && notices_begin()) {
+    pthread_mutex_lock(&life_lock);
+    now = atomic_load_explicit(&life, memory_order_relaxed);
+    if (now == 0 && notices_begin()) {
         const AudioObjectPropertyAddress address = {0, 0, 0};
         UInt32 size = 0;
-        done = exchange(AUDIO_MESSAGE_HELLO, 0, &address, 0, NULL, 0, NULL, &size, NULL) ==
-               kAudioHardwareNoError;
-        atomic_store_explicit(&connected, done, memory_order_release);
+        if (exchange(AUDIO_MESSAGE_HELLO, 0, &address, 0, NULL, 0, NULL, &size, NULL) ==
+            kAudioHardwareNoError) {
+            now = ++lives;
+            atomic_store_explicit(&life, now, memory_order_release);
+        }
     }
-    pthread_mutex_unlock(&lock);
-    return done;
+    pthread_mutex_unlock(&life_lock);
+    return now;
+}
+
+void client_lost(void)
+{
+    pthread_mutex_lock(&life_lock);
+    atomic_store_explicit(&life, 0, memory_order_release);
+    pthread_mutex_unlock(&life_lock);
+    // launchd starts the next service. Nobody else has to wait for that here.
+    if (client_life() != 0) {
+        io_renew();
+        notices_restarted();
+    }
 }
 
 OSStatus client_ask(enum audio_message_kind kind, AudioObjectID object,
@@ -70,7 +88,7 @@ OSStatus client_ask(enum audio_message_kind kind, AudioObjectID object,
                     const void *qualifier, UInt32 given_size, const void *given, UInt32 *size,
                     void *value)
 {
-    if (!is_connected()) {
+    if (client_life() == 0) {
         return kAudioHardwareNotRunningError;
     }
     return exchange(kind, object, address, qualifier_size, qualifier, given_size, given, size,
