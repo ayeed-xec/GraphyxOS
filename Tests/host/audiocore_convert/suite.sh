@@ -2,14 +2,16 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 # shellcheck shell=bash
 #
-# Builds and runs one check of libaudiocore, for the run.sh of each suite, which
-# sources this file: on the host under the address and undefined behaviour sanitizers, and
-# for arm64 under qemu at the same time. Both have to pass, and to do the same checks.
+# Builds and runs one check of libaudiocore, and of code that uses it, for the run.sh of
+# each suite, which sources this file: on the host under the address and undefined
+# behaviour sanitizers, and for arm64 under qemu at the same time. Both have to pass, and
+# to do the same checks.
 #
-#   audiocore_suite <name>
+#   audiocore_suite <name> [<another library, from the root>]...
 
 audiocore_suite() {
-	local name=$1 root dir library cross qemu
+	local name=$1 root dir library cross qemu more
+	shift
 	root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 	dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/$name.XXXXXX")}
 	mkdir -p "$dir"
@@ -17,6 +19,10 @@ audiocore_suite() {
 	local sources=("$root/Tests/host/$name/check.c" "$library"/src/*.c)
 	local flags=(-std=gnu11 -g -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes
 		-Wmissing-prototypes -ffp-contract=off -I"$library/include" -I"$library/src")
+	for more in "$@"; do
+		sources+=("$root/$more"/src/*.c)
+		flags+=(-I"$root/$more/include" -I"$root/$more/src")
+	done
 
 	clang "${flags[@]}" -O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all \
 		-o "$dir/check" "${sources[@]}" -lm

@@ -60,7 +60,8 @@ Target: macOS 26.5, x86_64 and arm64. Nothing below has run yet. A claim about w
 | `libaudiocore` | `Libraries/libaudiocore` | plain C11, static, hidden names: formats, layouts, conversion, rates, mixing, volume, the clock filter, rings, messages |
 | CoreAudioTypes | `Frameworks/CoreAudioTypes` | headers, and a library with almost nothing in it |
 | CoreAudio | `Frameworks/CoreAudio` | the public interface to devices, and the program's half of the service |
-| AudioToolbox | `Frameworks/AudioToolbox` | `src/file` reads and writes files in plain C; the rest is the public interface |
+| `libaudiofile` | `Libraries/libaudiofile` | plain C11, static, hidden names: reads and writes sound files |
+| AudioToolbox | `Frameworks/AudioToolbox` | the public interface to queues, converters, files and units |
 | AudioUnit | `Frameworks/AudioUnit` | re-exports AudioToolbox, for programs that link the older name |
 | `coreaudiod` | `Services/coreaudiod` | the service: `src/core` in plain C without Mach, `src/platform` with it |
 | IOAudioFamily | `Kernel/Extensions/IOAudioFamily` | Apple's, pinned |
@@ -263,7 +264,7 @@ is one decision of its own, with the service that asks the user.
 
 - **Converters**: PCM to PCM with all of the core, `AudioConverterFillComplexBuffer` with its rules about
   packets, priming and the end of input.
-- **Files**: `AudioFile`, `ExtAudioFile`, `AudioFileStream` over `src/file`.
+- **Files**: `AudioFile`, `ExtAudioFile`, `AudioFileStream` over `libaudiofile`.
 - **Queues**: output, on an output unit; timelines; volume, rate and levels. Input refuses as above.
 - **Audio units**: the component registry, and `auou/ahal`, `auou/def `, `auou/sys `, `auou/genr`,
   `aumx/mcmx`, `aumx/mxmx`, `aufc/conv`. Components of others are not loaded in these phases.

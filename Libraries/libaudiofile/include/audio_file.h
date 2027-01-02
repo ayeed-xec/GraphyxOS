@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// Sound files, read and written in plain C (ADR-1242). Nothing here takes memory or waits for
+// anything but the two functions that the caller gives, and every length in a file is checked
+// against the file before it is believed.
+
+#ifndef AUDIO_FILE_H
+#define AUDIO_FILE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "audio_format.h"
+#include "audio_layout.h"
+
+#define AUDIO_CODE(a, b, c, d)                                                                     \
+    ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
+
+// The kinds of files, with the numbers of AudioFileTypeID.
+enum {
+    AUDIO_FILE_WAVE = AUDIO_CODE('W', 'A', 'V', 'E'),
+    AUDIO_FILE_RF64 = AUDIO_CODE('R', 'F', '6', '4'),
+    AUDIO_FILE_BW64 = AUDIO_CODE('B', 'W', '6', '4'),
+};
+
+enum audio_file_error {
+    AUDIO_FILE_OK,
+    AUDIO_FILE_READ_FAILED,
+    AUDIO_FILE_WRITE_FAILED,
+    AUDIO_FILE_UNKNOWN_TYPE,
+    AUDIO_FILE_INVALID,    // of a known type, and broken
+    AUDIO_FILE_BAD_FORMAT, // the type cannot hold the format or the layout, or we cannot read it
+    AUDIO_FILE_FULL,       // more than the type can hold
+    AUDIO_FILE_NOT_LAST,   // something lies behind the samples, so they cannot grow
+};
+
+// No file with more chunks is read.
+#define AUDIO_FILE_CHUNKS 65536u
+
+// The bytes that a file is in. A file that is only read has no `write`.
+struct audio_store {
+    void *context;
+    // How many bytes it read: fewer than `count` only at the end, and less than 0 when it failed.
+    ptrdiff_t (*read)(void *context, uint64_t place, void *bytes, size_t count);
+    bool (*write)(void *context, uint64_t place, const void *bytes, size_t count);
+};
+
+// A piece of a file with a name. `place` is that of its contents.
+struct audio_chunk {
+    uint32_t id;
+    uint64_t place;
+    uint64_t bytes;
+};
+
+struct audio_file {
+    struct audio_store store;
+    uint64_t size; // of the whole file
+    uint32_t type;
+    struct audio_description description;
+    bool has_layout;
+    struct audio_layout layout;
+    struct audio_chunk data; // the samples
+    uint64_t first_chunk;    // where the first one begins
+    uint64_t end;            // behind the last chunk
+    uint64_t frame_count_at; // where the count of frames is written, or 0
+    bool changed;            // the sizes in the file are not yet those here
+};
+
+// Finds out what a file of `size` bytes is, and where its samples are.
+enum audio_file_error audio_file_open(struct audio_file *file, struct audio_store store,
+                                      uint64_t size);
+
+// Begins a file without samples in an empty store. `layout` may be NULL.
+enum audio_file_error audio_file_create(struct audio_file *file, struct audio_store store,
+                                        uint32_t type, const struct audio_description *description,
+                                        const struct audio_layout *layout);
+
+// Reads or writes samples; `place` counts bytes from the first one. Reading returns in `done` how
+// many there were before the end. Writing makes the file longer where it has to, and may not leave
+// a hole.
+enum audio_file_error audio_file_read(const struct audio_file *file, uint64_t place, void *bytes,
+                                      size_t count, size_t *done);
+enum audio_file_error audio_file_write(struct audio_file *file, uint64_t place, const void *bytes,
+                                       size_t count);
+
+// Adds a chunk behind everything else. Samples cannot be added after that.
+enum audio_file_error audio_file_add_chunk(struct audio_file *file, uint32_t id, const void *bytes,
+                                           size_t count);
+
+// Writes the sizes into the file, which is then whole. Until then a reader finds the samples up to
+// the end of the file.
+enum audio_file_error audio_file_finish(struct audio_file *file);
+
+// Goes through the chunks: `chunk` is the one before, or {0} for the first. False behind the last.
+bool audio_file_next_chunk(const struct audio_file *file, struct audio_chunk *chunk);
+
+#endif

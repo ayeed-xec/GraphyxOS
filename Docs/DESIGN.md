@@ -180,6 +180,7 @@ graphyx/
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
 │   ├── libaudiocore/             samples, formats, mixing and rates, libaudiocore.a, ours (ADR-1232)
+│   ├── libaudiofile/             sound files, libaudiofile.a, ours (ADR-1242)
 │   ├── libDER/                   Apple's DER reader of 2018 and our patches, libDER.a (ADR-521)
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)
