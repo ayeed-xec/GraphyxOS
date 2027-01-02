@@ -12297,3 +12297,51 @@ and never waits for it.
 **Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
 has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
 window server says which application is in front; LaunchServices says which are running.
+
+### ADR-874 — Shards by measured time, the SMP boots by architecture
+
+**Accepted.** Three changes to the jobs of ADR-871 and ADR-872, after their first run (114 minutes).
+
+The shards of `forge test` are filled by the time each test took (`Tools/ci/test-weights.txt`,
+`Tools/ci/test-shards.sh`): the tests are taken heaviest first, and each goes to the shard that is
+lightest so far. By name order, shard 0 took 39 minutes (CoreFoundation alone is 13) and the others
+12 to 23. Six shards of about 27 minutes each replace eight: the arm64 kernel part takes 31
+minutes, so two more jobs would not end the gates sooner. A weight decides only which job runs a
+test. Every name gets one shard whatever the file says, a test without a line counts as 30 seconds,
+and `Tests/gates/test-shards-test.sh` holds that for one to nine shards.
+
+`smoke-xnu-smp.sh` runs as two commands, one an architecture, in two jobs. Without an argument it
+did x86_64 and then arm64 in one job of 49 minutes, the longest of the run; it loops over its
+arguments and nothing in it spans both. The boots are the same ones, with `SMP_REPEATS=3` each.
+
+`smoke-macho-arm64.sh` runs in the `arm64-smp4` group. No job ran it before.
+
+*Measured.* In the first run jobs started at once when runners were free, and the boot jobs waited
+7 to 24 minutes when other branches held them; jobs of other branches waited up to 65 minutes that
+evening. The limit is on jobs running at once for the whole account, so under load what counts is
+the runner minutes a head costs: 393 in the first run of the parallel jobs, against about 640 for
+the two runs a head cost before. A job costs about 2 minutes before its first gate (checkout,
+image, LLVM, build tools, forge), so sixteen jobs spend about 30 of the 393 on that.
+
+*Open.* The `userland` boot group (46 minutes) is now the longest job. The second arm64 pass with
+`BOOT_CPUS=4` is kept.
+
+### ADR-876 — A failed boot test shows its first panic and keeps its serial logs
+
+*Seen.* A kernel panicked early in a boot test in CI. `Tools/ci/boot-group.sh` printed the last 40
+lines of the serial log, which held only the end of the panic report; the line with the reason, the
+registers and the backtrace were above them, and the log was gone with the machine.
+
+*Decided.* When a boot test fails, `boot-group.sh` shows of each serial log the first line with
+`panic(`, from 10 lines before it for 150 lines, and then the last 40 lines as before. Only the
+first panic is looked for, so a log with many stays short. A panic that says `initproc failed to
+start` is the expected end of a boot without a process 1 and is not looked for. Where a test wrote
+`serial.log` and the cleaned `serial.txt` beside it, the text is shown once, from `serial.txt`.
+
+The serial logs of the failed test are also copied into `BOOT_KEEP_DIR`, and the boot job uploads
+that folder as an artifact kept for 5 days; a log above 8 MiB is kept as its first and last 4 MiB.
+This holds for the tests that print their own log too. A serial log is what the guest wrote to its
+console; the scripts that start QEMU write nothing of the environment of the job into it.
+
+*Checked by.* `Tests/gates/boot-group-test.sh`, run by the gates, with made-up tests that write
+long logs.

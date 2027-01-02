@@ -43,6 +43,8 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64
 arm64-smp4 Tests/boot/smoke-xnu-arm64-cpus.sh
 arm64-smp4 Tests/boot/smoke-arm64.sh
+# No job ran this one before ADR-874.
+arm64-smp4 Tests/boot/smoke-macho-arm64.sh
 arm64-smp4 Tests/boot/smoke-xnu-arm64.sh
 arm64-smp4 Tests/boot/smoke-riscv64.sh
 
@@ -50,8 +52,7 @@ userland Tests/boot/smoke-userland.sh
 userland Tests/boot/smoke-launchd.sh
 userland Tests/boot/smoke-objc.sh
 
-smp SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
-
-# No job ran this one before the groups either; it is listed so that the fact is
-# written down and not the silence of a list.
-none Tests/boot/smoke-macho-arm64.sh
+# One job an architecture (ADR-874). Without an argument the script does the
+# two one after the other, and nothing in it spans both.
+smp-x86_64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh x86_64
+smp-arm64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh arm64
