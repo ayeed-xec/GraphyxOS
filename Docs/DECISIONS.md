@@ -11443,6 +11443,9 @@ AppKit's screen coordinates count from the bottom left of the primary screen wit
 fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
 frame to whole points of the server; nothing else in AppKit knows the server's direction.
 
+Each edge is rounded to the nearest point, a half upwards and to the right, and not the origin and
+the size, so that two windows that share an edge still share it.
+
 *Open.* How macOS rounds a fractional window frame is not measured.
 
 ### ADR-995 — Views are layer-backed by default, and a window owns its surfaces

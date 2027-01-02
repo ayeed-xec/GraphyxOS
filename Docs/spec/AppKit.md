@@ -241,7 +241,13 @@ Rules that hold for every part:
 - **Coordinates** (ADR-994). The server counts whole points from the top left of the main
   display, y down. AppKit counts from the bottom left of the primary screen, y up, in
   fractions. `src/server` converts, with the primary screen's height; nothing else knows the
-  server's direction.
+  server's direction. `src/server/convert` holds it, with the event types and the scroll
+  phases, whose bits are numbered differently by the device and by `NSEventPhase`.
+- **The queue** is `src/core/eventqueue`. It joins moves, drags and scrolls by the window
+  server's own rule (`ws_router.h`), so a slow program sees the same whichever queue its
+  events waited in. `discardEventsMatchingMask:beforeEvent:` goes by the order of arrival
+  and not by the time stamp, which a program may set as it likes; what macOS goes by is not
+  measured. Clicks are counted by the server alone.
 - **Characters are made in the program** (O1 claim 45; ADR-996): the key code and the
   modifiers of that event go through the current key layout. `characters`,
   `charactersIgnoringModifiers` and `charactersByApplyingModifiers:` come from it. Dead keys
