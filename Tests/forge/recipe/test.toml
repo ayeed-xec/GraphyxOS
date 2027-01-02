@@ -6,4 +6,4 @@
 name   = "recipe"
 kind   = "script"
 run    = "bash run.sh"
-expect = "recipe: 2 targets built, 3 reruns, 2 rebuilds idle, 5 refusals"
+expect = "recipe: 2 targets built, 5 reruns, 1 without it, 2 rebuilds idle, 10 refusals"

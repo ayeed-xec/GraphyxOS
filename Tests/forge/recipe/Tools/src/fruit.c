@@ -4,8 +4,13 @@
 #if __has_include(<other.h>)
 #error "a component that fruit does not depend on is in its SDK"
 #endif
+int seed(void);
+int absent(void);
 int FRUIT(void);
 int FRUIT(void)
 {
-    return BASE_VALUE;
+#ifdef ABSENT
+    return absent();
+#endif
+    return BASE_VALUE + seed();
 }

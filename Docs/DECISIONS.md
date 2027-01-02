@@ -9068,12 +9068,36 @@ library is then staged, signed, put in the trust cache and found by its install 
 a library forge linked itself. The recipe's inputs are declared, so the build graph knows
 when to run it again.
 
-The kind is `libraries`, and its keys are `recipe`, `recipe_inputs`, `libraries` and
-`installs` (`Tools/forge/src/recipe.rs`). The SDK a recipe gets is merged from the component's
-dependencies alone, so a missing dependency is an error and not an accident. Each run has a
-new directory. A recipe may take many minutes, so `forge build` without names leaves these
-components out and says so, as it does for the stage-1 tools (ADR-36); an image or a component
-that needs one builds it. `Tests/forge/recipe` covers this on both architectures.
+The kind is `upstream`: upstream's build system builds it. `Tools/forge/src/recipe.rs` has
+the contract. In short:
+
+| Key | Meaning |
+|---|---|
+| `recipe` | the script, relative to the tree |
+| `recipe_inputs` | files and directories of the tree that it reads |
+| `recipe_vendors` | entries of `VENDORS` that it reads |
+| `libraries` | dylibs it installs: the path from the volume's root is the install name |
+| `installs` | other files it installs; `$arch` is the architecture |
+
+- The script runs in a copy of its declared inputs, with a small fixed environment, so an
+  undeclared file is absent. A link that leads out of the copy is refused. This is no
+  sandbox: an absolute path or the network is still open, and review covers that.
+- Its SDK has the headers that its dependencies stage, and for each of their dylibs a text
+  stub that `llvm-readtapi` writes from the built library. The dylibs are not there. So a
+  change in the code of a dependency builds nothing again; a change of its interface does.
+  `libswiftCore` for arm64, linked against such stubs, has the same bytes as the one linked
+  against the libraries. The link needs `-syslibroot` with the SDK, or the linker does not
+  find the libraries that a stub re-exports. A name that no dependency exports fails there.
+- forge hashes the target, the copied inputs and the SDK, and gives the script this key;
+  ninja's edge has the same inputs. The script keeps its result in `build/toolchain` under a
+  key made from this one and its host tools.
+- With `FORGE_RECIPE_MODE=restore-only` the script must find its result there and may not
+  build it. With `FORGE_RECIPE_MODE=verify`, `forge recipe -t <target> <component>` has it
+  build again and compare.
+- Each run has a new directory and prints its size. `forge build` without names leaves these
+  components out and says so, as it does for the stage-1 tools (ADR-36).
+
+`Tests/forge/recipe` covers each point on both architectures or on arm64.
 
 *Alternatives considered.* Building Swift outside forge and adding the files to an image
 with `--add`: the image would not know which component a program's library comes from, and

@@ -92,10 +92,13 @@ pub struct Manifest {
     /// builds a stage-1 tool (S02, ADR-36) or a target's libraries (ADR-565).
     #[serde(default)]
     pub recipe: String,
-    /// For kind `libraries`: the files and directories of the tree that the recipe
-    /// reads, the dylibs it installs and its other files (`recipe.rs`).
+    /// For kind `upstream`: the files and directories of the tree that the recipe
+    /// reads, the VENDORS entries it reads, the dylibs it installs and its other
+    /// files (`recipe.rs`).
     #[serde(default)]
     pub recipe_inputs: Vec<String>,
+    #[serde(default)]
+    pub recipe_vendors: Vec<String>,
     #[serde(default)]
     pub libraries: Vec<String>,
     #[serde(default)]
@@ -483,7 +486,7 @@ pub fn validate(m: &Manifest) -> Result<(), String> {
     if !m.recipe.is_empty() {
         if m.kind != "host-tool" && m.kind != crate::recipe::KIND {
             return Err(format!(
-                "E-SCHEMA: component '{}' sets recipe but kind is '{}'; a recipe builds a host-tool or libraries",
+                "E-SCHEMA: component '{}' sets recipe but kind is '{}'; a recipe builds a host-tool or an upstream component",
                 m.name, m.kind
             ));
         }

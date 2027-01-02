@@ -91,12 +91,14 @@ pub fn emit(
          rule generate\n  command = $argv\n\
          rule recipe\n  command = $forge --root {} recipe -t $target $component\n  \
          pool = console\n  restat = 1\n\
+         rule interface\n  command = $forge interface $in $out\n  restat = 1\n\
          rule unifdef\n  command = unifdef -x 2 $flags -o $out $in\n",
         shell_words(&[tree.display().to_string()])?
     ));
     let mut rules = BTreeSet::new();
     let mut upward_stubs: BTreeSet<String> = BTreeSet::new();
     let mut edges = String::new();
+    let mut interfaces = BTreeSet::new();
     let mut staged: BTreeMap<&str, Staged> = BTreeMap::new();
     let mut aliases: BTreeSet<String> = BTreeSet::new();
     let mut buildable: BTreeSet<String> = order.iter().cloned().collect();
@@ -131,7 +133,15 @@ pub fn emit(
     for name in order {
         let m = &manifests[name];
         if m.kind == crate::recipe::KIND {
-            let made = recipe_edges(tree, manifests, m, target, &staged, &mut edges)?;
+            let made = recipe_edges(
+                tree,
+                manifests,
+                m,
+                target,
+                &staged,
+                &mut interfaces,
+                &mut edges,
+            )?;
             staged.insert(name, made);
             continue;
         }
@@ -765,14 +775,16 @@ fn generate_edges(
     Ok(written)
 }
 
-/// The run of a `libraries` component's recipe, which waits for all that its dependencies
-/// stage, and the copy of each file it installs into the sysroot (ADR-565).
+/// The run of an `upstream` component's recipe, which waits for all that its dependencies
+/// stage for a compile or a link, and the copy of each file it installs into the sysroot
+/// (ADR-565).
 fn recipe_edges(
     root: &Path,
     manifests: &BTreeMap<String, Manifest>,
     m: &Manifest,
     target: &Target,
     staged: &BTreeMap<&str, Staged>,
+    interfaces: &mut BTreeSet<String>,
     edges: &mut String,
 ) -> Result<Staged, String> {
     let mut inputs = vec![from_build(Path::new(&m.recipe))];
@@ -787,9 +799,22 @@ fn recipe_edges(
     }
     for name in crate::recipe::closure(m, manifests) {
         if let Some(from) = staged.get(name) {
-            inputs.extend(from.headers.iter().chain(&from.libs).cloned());
+            inputs.extend(from.headers.iter().cloned());
+            for lib in from.libs.iter().filter(|lib| !lib.ends_with(".a")) {
+                let stub = crate::recipe::interface(lib);
+                if interfaces.insert(stub.clone()) {
+                    edges.push_str(&format!(
+                        "build {}: interface {} | $forge\n",
+                        esc(&stub)?,
+                        esc(lib)?
+                    ));
+                }
+                inputs.push(stub);
+            }
         }
-        inputs.extend(stub_output(&manifests[name]));
+    }
+    if !m.recipe_vendors.is_empty() {
+        inputs.push(from_build(Path::new("VENDORS")));
     }
     inputs.sort();
     inputs.dedup();
