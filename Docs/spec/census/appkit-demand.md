@@ -50,9 +50,75 @@ classes (181 of 694), and a small Swift program about a seventh (106). Which one
 measured. R377 asks for it: the class, function and constant names that a set of programs
 imports from AppKit, whole, with the count of programs for each name.
 
+## Lead from a newer release: what 78 programs import (R377)
+
+Not a measurement of our target. The Mac was updated between two rounds, so this run is of
+macOS 27.3.1 (`Tests/probes/results/20270101T203131Z-Mac15,6-26C91-disk.txt`,
+`appkit/imports`). It stays a lead until the probe runs on macOS 26, and no phase is reordered
+on it alone.
+
+The probe read 107 programs under `/Applications` and `/System/Applications`; 78 import from
+AppKit, 1531 distinct names: 313 classes and 1218 other symbols. 109 classes are imported by ten
+programs or more, 72 by one only. The 80 most imported classes:
+
+| Programs (of 78) | Classes |
+|---:|---|
+| 55 | `NSWorkspace` |
+| 53 | `NSView` |
+| 52 | `NSColor` |
+| 51 | `NSApplication`, `NSImage` |
+| 50 | `NSWindow` |
+| 49 | `NSAlert` |
+| 48 | `NSMenuItem` |
+| 46 | `NSFont` |
+| 45 | `NSMenu`, `NSViewController`, `NSWindowController` |
+| 43 | `NSMutableParagraphStyle` |
+| 42 | `NSEvent` |
+| 41 | `NSButton`, `NSScreen`, `NSTextField` |
+| 40 | `NSBezierPath` |
+| 38 | `NSOpenPanel` |
+| 37 | `NSImageView`, `NSParagraphStyle` |
+| 36 | `NSTextView` |
+| 35 | `NSCursor`, `NSGraphicsContext` |
+| 34 | `NSAppearance`, `NSPasteboard`, `NSSavePanel`, `NSToolbarItem` |
+| 32 | `NSAnimationContext`, `NSToolbar`, `NSTrackingArea` |
+| 30 | `NSBitmapImageRep`, `NSPanel`, `NSPopUpButton` |
+| 29 | `NSScrollView`, `NSTableView` |
+| 27 | `NSButtonCell`, `NSPrintInfo`, `NSStackView`, `NSTableCellView`, `NSVisualEffectView` |
+| 26 | `NSColorSpace`, `NSSegmentedControl`, `NSTextAttachment` |
+| 25 | `NSTextFieldCell` |
+| 24 | `NSImageSymbolConfiguration`, `NSPrintOperation`, `NSProgressIndicator`, `NSRunningApplication`, `NSScroller` |
+| 23 | `NSFontManager`, `NSSplitViewController`, `NSTextContainer`, `NSTouchBar` |
+| 22 | `NSClickGestureRecognizer`, `NSOutlineView` |
+| 21 | `NSPopUpButtonCell`, `NSPopover`, `NSSplitViewItem` |
+| 20 | `NSBox`, `NSClipView`, `NSCollectionViewItem`, `NSControl`, `NSCustomTouchBarItem`, `NSLayoutManager`, `NSPasteboardItem`, `NSSearchField`, `NSTableColumn` |
+| 19 | `NSCell`, `NSResponder`, `NSShadow`, `NSSplitView`, `NSWorkspaceOpenConfiguration` |
+| 18 | `NSDocumentController`, `NSGradient`, `NSHelpManager`, `NSTableRowView` |
+| 17 | `NSNib`, `NSPressGestureRecognizer`, `NSTextStorage` |
+
+Most imported other symbols: `NSApp` (61), `NSFontAttributeName` (52),
+`NSForegroundColorAttributeName` (50), `NSParagraphStyleAttributeName` (45),
+`NSApplicationMain` (41), `NSPasteboardTypeString` (34), `NSBeep` (30), `NSRectFill` (28).
+
+What the lead says against the judged rank below:
+
+- `NSWorkspace` is the most imported class (55) and `NSRunningApplication` has 24; the rank
+  puts `NSWorkspace` in A10. Its small calls (open a URL, the running applications, the
+  notification centre) are wanted long before documents are.
+- `NSAlert` (49) and `NSOpenPanel` (38), `NSSavePanel` (34) stand far above rank 10.
+- `NSImage` (51), `NSFont` (46), `NSBezierPath` (40) and the paragraph styles (43, 37) confirm
+  A2 directly after A1.
+- `NSViewController` and `NSWindowController` (45 each) confirm A3.
+- `NSMenu` and `NSMenuItem` (45, 48) stand above every control; `NSButton` and `NSTextField`
+  have 41 each.
+- No program imports `NSLayoutConstraint` or `NSLayoutAnchor` from AppKit, and AppKit's load
+  commands there hand on `UIFoundation`, `CollectionViewCore`, `ApplicationServices` and
+  `Foundation`, but only load `CoreAutoLayout`. Which image programs bind the constraint
+  classes through is asked by the probe's new `handed-on` lines.
+
 ## Rank used until R377 answers
 
-Not measured. This order is a judgement from the documentation's structure (what a program
+Not measured for macOS 26 (the section above is a lead from a newer release). This order is a judgement from the documentation's structure (what a program
 cannot start without comes first; what every window contains next) and from the 14 names
 above. It is replaced by counts when R377 has them, and the phases are reordered then if
 they disagree.

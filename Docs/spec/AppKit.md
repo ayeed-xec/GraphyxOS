@@ -410,6 +410,13 @@ accessibility server and its permission) is a later phase with the window server
   vibrant ones. `effectiveAppearance` is inherited down the view tree from the application's,
   which follows the user's setting and the accent and highlight colours (`NSUserDefaults`,
   Foundation's step 7; until then the default is aqua with the blue accent).
+- **Measured numbers sit in one table per release.** Control sizes, insets, baselines,
+  frame heights and colours differ between releases of macOS: a run on 27.3.1 gave other
+  numbers than 26.3 for about 400 lines of `appkit/metrics` (a regular push button 64.5 wide
+  and not 65, a stepper 24 high and not 26) and for two colours. So the theme reads every
+  such number from one table, named for the release it was measured on, and no number stands
+  in a class. The table of our target is filled from the 26.3 file and a later 26.5 run only;
+  results of another release are leads and fill nothing.
 - **The theme** is one internal part that draws every standard piece: window frames,
   buttons in each bezel style, text field bezels, sliders, steppers, scrollers, progress
   bars, segmented controls, pop-up arrows, menu backgrounds and highlights, focus rings,

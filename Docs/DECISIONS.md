@@ -12218,6 +12218,12 @@ macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7
 *Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
 re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
 
+*Open.* A run on macOS 27.3.1 (a lead, not our target;
+`Tests/probes/results/20270101T203131Z-Mac15,6-26C91-disk.txt`, `appkit/imports:link`) shows AppKit
+handing on `UIFoundation` and `CollectionViewCore` but only loading `CoreAutoLayout`, and no program
+importing the constraint classes from AppKit. Which image hands `CoreAutoLayout` on is asked by
+`appkit/imports:handed-on`; the answer on macOS 26 decides who re-exports it here.
+
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
 
