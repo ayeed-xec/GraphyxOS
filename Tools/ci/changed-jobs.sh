@@ -9,7 +9,7 @@
 # changed, as `suites=true|false` and `probes=true|false` in GITHUB_OUTPUT:
 #
 #   probes  when a file under Tests/probes/ changed;
-#   suites  when a file changed that is not under Tests/probes/, or is a probe
+#   suites  when a file changed that Tools/ci/host-suite-paths.txt names, or a probe
 #           that a build or a test reads: Tools/ci/doc-readers.sh finds those
 #           in the tree (two host suites compile a probe, one compares with a
 #           stored result), and Tests/probes/keymgr/ started the suites before
@@ -21,8 +21,10 @@
 # run owes what that one owed. A push to main and a pull request are compared
 # with their own base.
 #
-# The workflow's own path filter has already decided that the run starts; this
-# only divides it. When the changed files are not known (a run by hand, a new
+# The workflow has no path filter (ADR-883): every push and pull request
+# starts its plan job, and this alone decides. A file that is not a probe owes
+# the suites when it meets a pattern of Tools/ci/host-suite-paths.txt; a run
+# may owe neither. When the changed files are not known (a run by hand, a new
 # branch, a commit that is not there, an empty list) both are owed: more is
 # run, never less.
 #
@@ -42,6 +44,7 @@ here=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
 . "$here/doc-readers.sh"
 
 answer() { # answer <suites> <probes> <why>
+	local said
 	echo "changed-jobs: suites=$1 probes=$2: $3"
 	if [ -n "${GITHUB_OUTPUT:-}" ]; then
 		{
@@ -49,6 +52,15 @@ answer() { # answer <suites> <probes> <why>
 			echo "probes=$2"
 		} >>"$GITHUB_OUTPUT"
 	fi
+	# The last line: what this run does and what it leaves out.
+	case $1$2 in
+	truetrue) said="this run does the host suites and compiles the Mac probes; it leaves out nothing" ;;
+	truefalse) said="this run does the host suites; it leaves out the compile of the Mac probes, as no probe differs" ;;
+	falsetrue) said="this run compiles the Mac probes; it leaves out the host suites, as no file of theirs differs" ;;
+	*) said="this run does neither the host suites nor the compile of the Mac probes: no file of theirs differs" ;;
+	esac
+	echo "corecrypto plan: $said"
+	[ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "$said ($3)." >>"$GITHUB_STEP_SUMMARY"
 	exit 0
 }
 
@@ -99,6 +111,12 @@ fi
 doc_use "$doc_probes"
 DOC_PATTERNS=$(doc_patterns "${CHANGED_ROOT:-$(CDPATH="" cd -- "$here/../.." && pwd)}") ||
 	answer true true "the search for readers of the probes failed"
+suite_paths=()
+while IFS= read -r pattern || [ -n "$pattern" ]; do
+	case $pattern in "" | \#*) continue ;; esac
+	suite_paths+=("$pattern")
+done <"$here/host-suite-paths.txt" || answer true true "the list of the suites' paths cannot be read"
+[ "${#suite_paths[@]}" -ne 0 ] || answer true true "the list of the suites' paths is empty"
 suites=false
 probes=false
 why="by the changed files"
@@ -112,7 +130,17 @@ while IFS= read -r path; do
 			why="$path is read by a build or a test (it is named as $doc_read_by)"
 		fi
 		;;
-	*) suites=true ;;
+	*)
+		for pattern in "${suite_paths[@]}"; do
+			# shellcheck disable=SC2254 # a pattern is meant
+			case $path in
+			$pattern)
+				suites=true
+				break
+				;;
+			esac
+		done
+		;;
 	esac
 done <<<"$files"
 answer "$suites" "$probes" "$why"
