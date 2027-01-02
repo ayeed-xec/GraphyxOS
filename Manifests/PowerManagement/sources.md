@@ -58,3 +58,4 @@ back with its library.
 | `0004` | the rest of `powerd` without closed libraries |
 | `0005` | `pmset` without closed libraries |
 | `0006` | messages have to have the form that `powerd` reads |
+| `0007` | requests are answered in every state, and nothing of a process is kept after its end |

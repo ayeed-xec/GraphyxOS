@@ -8,6 +8,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPSKeysPrivate.h>
 #include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/ps/IOPowerSourcesPrivate.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
@@ -167,7 +168,7 @@ static CFIndex sources(void)
     return count;
 }
 
-static CFDictionaryRef supply(int percent)
+static CFDictionaryRef source_of(CFStringRef type, CFStringRef transport, int percent)
 {
     const int full = 100;
     CFNumberRef now = CFNumberCreate(NULL, kCFNumberIntType, &percent);
@@ -180,14 +181,9 @@ static CFDictionaryRef supply(int percent)
                           CFSTR(kIOPSIsChargingKey),
                           CFSTR(kIOPSCurrentCapacityKey),
                           CFSTR(kIOPSMaxCapacityKey)};
-    const void *values[] = {CFSTR("Test supply"),
-                            CFSTR(kIOPSUPSType),
-                            CFSTR(kIOPSUSBTransportType),
-                            CFSTR(kIOPSACPowerValue),
-                            kCFBooleanTrue,
-                            kCFBooleanTrue,
-                            now,
-                            most};
+    const void *values[] = {
+        CFSTR("Test supply"), type,           transport, CFSTR(kIOPSACPowerValue),
+        kCFBooleanTrue,       kCFBooleanTrue, now,       most};
     CFDictionaryRef details =
         CFDictionaryCreate(NULL, keys, values, sizeof(keys) / sizeof(keys[0]),
                            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -195,6 +191,11 @@ static CFDictionaryRef supply(int percent)
     CFRelease(now);
     CFRelease(most);
     return details;
+}
+
+static CFDictionaryRef supply(int percent)
+{
+    return source_of(CFSTR(kIOPSUPSType), CFSTR(kIOPSUSBTransportType), percent);
 }
 
 // A program says that there is a supply for when the power fails.
@@ -433,6 +434,34 @@ static void other_types(void)
     CFRelease(number);
 }
 
+// What powers the machine comes from root, and any program may tell of an accessory (ADR-1289).
+static void sources_of_a_user(void)
+{
+    IOPSPowerSourceID source = NULL;
+    CFDictionaryRef accessory =
+        source_of(CFSTR(kIOPSAccessoryType), CFSTR(kIOPSUSBTransportType), 40);
+    CFDictionaryRef inside = source_of(CFSTR(kIOPSAccessoryType), CFSTR(kIOPSInternalType), 40);
+    CFDictionaryRef battery =
+        source_of(CFSTR(kIOPSInternalBatteryType), CFSTR(kIOPSInternalType), 40);
+    CFDictionaryRef ups = supply(40);
+
+    CHECK_IS(IOPSCreatePowerSource(&source), kIOReturnSuccess);
+    if (source != NULL) {
+        CHECK_IS(IOPSSetPowerSourceDetails(source, ups), kIOReturnNotPrivileged);
+        CHECK_IS(IOPSSetPowerSourceDetails(source, battery), kIOReturnNotPrivileged);
+        CHECK_IS(IOPSSetPowerSourceDetails(source, inside), kIOReturnNotPrivileged);
+        CHECK_IS(IOPSSetPowerSourceDetails(source, accessory), kIOReturnSuccess);
+        // An accessory does not become something else.
+        CHECK_IS(IOPSSetPowerSourceDetails(source, ups), kIOReturnNotPrivileged);
+        CHECK_IS(sources(), 0);
+        CHECK_IS(IOPSReleasePowerSource(source), kIOReturnSuccess);
+    }
+    CFRelease(accessory);
+    CFRelease(inside);
+    CFRelease(battery);
+    CFRelease(ups);
+}
+
 static int user(void)
 {
     IOPMAssertionID assertion = kIOPMNullAssertionID;
@@ -447,6 +476,7 @@ static int user(void)
                                          kIOPMAssertionLevelOn, CFSTR("a user's"), &assertion),
              kIOReturnSuccess);
     CHECK_IS(IOPMAssertionRelease(assertion), kIOReturnSuccess);
+    sources_of_a_user();
     // Settings and times to wake are root's.
     CHECK(settings != NULL);
     CHECK_IS(IOPMSetPMPreferences(settings), kIOReturnNotPrivileged);

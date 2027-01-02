@@ -5,8 +5,9 @@
 # (MessageShape.h), and a request with another type is refused as a bad argument.
 # Serialized properties are read with their length. A second connection of a process
 # replaces the first instead of losing it. Whether an accessory is charging is a
-# boolean, as IOPSKeys.h has it.
-# fate: stays. (ADR-1288)
+# boolean, as IOPSKeys.h has it. Root says what powers the machine, and any program what
+# accessories it has.
+# fate: stays. (ADR-1288, ADR-1289)
 
 --- a/pmconfigd/PMAssertions.c
 +++ b/pmconfigd/PMAssertions.c
@@ -199,7 +200,18 @@
  
          if ((percentRemaining >= 95) && externalConnected && (!is_charging))
              fully_charged = true;
-@@ -4989,9 +4990,9 @@
+@@ -4980,18 +4981,19 @@
+     dispatch_sync(batteryTimeRemainingQ, ^() {
+         CFMutableDictionaryRef     details = NULL;
+         int                 callerPID;
++        uid_t               callerUID;
+         CFStringRef         psTypeStr = NULL;
+         CFNumberRef         psIDKey = NULL;
+         int                 psID = 0;
+ 
+-        audit_token_to_au32(token, NULL, NULL, NULL, NULL, NULL,
++        audit_token_to_au32(token, NULL, &callerUID, NULL, NULL, NULL,
+                             &callerPID, NULL, NULL);
  
          *return_code = kIOReturnError;
  
@@ -211,7 +223,22 @@
              *return_code = kIOReturnBadArgument;
              if (details) {
                  CFRelease(details);
-@@ -5281,15 +5282,9 @@
+@@ -4999,6 +5001,14 @@
+             goto exit;
+         }
+ 
++        // What powers the machine itself is for root to say.
++        if (!callerIsRoot(callerUID) && !is_accessory(details)) {
++            ERROR_LOG("pid %d is not privileged to publish a power source of the machine\n", callerPID);
++            *return_code = kIOReturnNotPrivileged;
++            CFRelease(details);
++            goto exit;
++        }
++
+         PSStruct *next = iopsFromPSID(callerPID, psid);
+         if (!next) {
+             ERROR_LOG("Failed to find the power source for psid 0x%x from pid %d\n", psid, callerPID);
+@@ -5281,15 +5291,9 @@
          // notify if kIOPSIsChargingKey changes
          int old_is_charging = 0;
          int new_is_charging = 0;

@@ -86,6 +86,15 @@ bool is_power_source(CFTypeRef details)
            ALL_HAVE(all, CFDictionaryGetTypeID, CFSTR(kIOPSDebugInformationKey));
 }
 
+bool is_accessory(CFDictionaryRef details)
+{
+    CFTypeRef type = CFDictionaryGetValue(details, CFSTR(kIOPSTypeKey));
+    CFTypeRef transport = CFDictionaryGetValue(details, CFSTR(kIOPSTransportTypeKey));
+
+    return type != NULL && CFEqual(type, CFSTR(kIOPSAccessoryType)) &&
+           (transport == NULL || !CFEqual(transport, CFSTR(kIOPSInternalType)));
+}
+
 bool is_power_event(CFTypeRef event)
 {
     CFDictionaryRef all = event;
@@ -96,4 +105,11 @@ bool is_power_event(CFTypeRef event)
            ALL_HAVE(all, CFDateGetTypeID, CFSTR(kIOPMPowerEventTimeKey)) &&
            ALL_HAVE(all, CFNumberGetTypeID, CFSTR(kIOPMPowerEventLeewayKey)) &&
            ALL_HAVE(all, CFBooleanGetTypeID, CFSTR(kIOPMPowerEventUserVisible));
+}
+
+uint64_t whole_seconds(CFTimeInterval seconds)
+{
+    if (!(seconds > 0))
+        return 0;
+    return seconds < INT32_MAX ? (uint64_t)seconds : INT32_MAX;
 }
