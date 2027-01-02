@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers the macOS target SystemConfiguration.framework of
+# Services/configd/configd.xcodeproj installs, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Every row is a plain copy.
+
+# ATTRIBUTES = (Public, ): the framework's Headers
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/CaptiveNetwork.h SystemConfiguration.fproj/CaptiveNetwork.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/DHCPClientPreferences.h SystemConfiguration.fproj/DHCPClientPreferences.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCDynamicStore.h SystemConfiguration.fproj/SCDynamicStore.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCDynamicStoreCopyDHCPInfo.h SystemConfiguration.fproj/SCDynamicStoreCopyDHCPInfo.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCDynamicStoreCopySpecific.h SystemConfiguration.fproj/SCDynamicStoreCopySpecific.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCDynamicStoreKey.h SystemConfiguration.fproj/SCDynamicStoreKey.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCNetwork.h SystemConfiguration.fproj/SCNetwork.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCNetworkConfiguration.h SystemConfiguration.fproj/SCNetworkConfiguration.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCNetworkConnection.h SystemConfiguration.fproj/SCNetworkConnection.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCNetworkReachability.h SystemConfiguration.fproj/SCNetworkReachability.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCPreferences.h SystemConfiguration.fproj/SCPreferences.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCPreferencesPath.h SystemConfiguration.fproj/SCPreferencesPath.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCPreferencesSetSpecific.h SystemConfiguration.fproj/SCPreferencesSetSpecific.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SCSchemaDefinitions.h SystemConfiguration.fproj/SCSchemaDefinitions.h
+* - System/Library/Frameworks/SystemConfiguration.framework/Headers/SystemConfiguration.h SystemConfiguration.fproj/SystemConfiguration.h
+
+# ATTRIBUTES = (Private, ): the framework's PrivateHeaders
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCControlPrefs.h SystemConfiguration.fproj/SCControlPrefs.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCDPlugin.h SystemConfiguration.fproj/SCDPlugin.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCDynamicStoreCopySpecificPrivate.h SystemConfiguration.fproj/SCDynamicStoreCopySpecificPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCDynamicStorePrivate.h SystemConfiguration.fproj/SCDynamicStorePrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCDynamicStoreSetSpecificPrivate.h SystemConfiguration.fproj/SCDynamicStoreSetSpecificPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkCategory.h SystemConfiguration.fproj/SCNetworkCategory.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkCategoryManager.h SystemConfiguration.fproj/SCNetworkCategoryManager.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkCategoryTypes.h SystemConfiguration.fproj/SCNetworkCategoryTypes.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkConfigurationPrivate.h SystemConfiguration.fproj/SCNetworkConfigurationPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkConnectionPrivate.h SystemConfiguration.fproj/SCNetworkConnectionPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkInterfaceProvider.h SystemConfiguration.fproj/SCNetworkInterfaceProvider.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkSettingsManager.h SystemConfiguration.fproj/SCNetworkSettingsManager.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkSignature.h SystemConfiguration.fproj/SCNetworkSignature.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCNetworkSignaturePrivate.h SystemConfiguration.fproj/SCNetworkSignaturePrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPreferencesGetSpecificPrivate.h SystemConfiguration.fproj/SCPreferencesGetSpecificPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPreferencesKeychainPrivate.h SystemConfiguration.fproj/SCPreferencesKeychainPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPreferencesPathKey.h SystemConfiguration.fproj/SCPreferencesPathKey.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPreferencesPrivate.h SystemConfiguration.fproj/SCPreferencesPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPreferencesSetSpecificPrivate.h SystemConfiguration.fproj/SCPreferencesSetSpecificPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCPrivate.h SystemConfiguration.fproj/SCPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCSchemaDefinitionsPrivate.h SystemConfiguration.fproj/SCSchemaDefinitionsPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/SCValidation.h SystemConfiguration.fproj/SCValidation.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/VPNConfiguration.h SystemConfiguration.fproj/VPNConfiguration.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/VPNTunnel.h SystemConfiguration.fproj/VPNTunnel.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/VPNTunnelPrivate.h SystemConfiguration.fproj/VPNTunnelPrivate.h
+* - System/Library/Frameworks/SystemConfiguration.framework/PrivateHeaders/scprefs_observer.h SystemConfiguration.fproj/scprefs_observer.h

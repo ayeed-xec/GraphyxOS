@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SystemConfiguration.framework from the pinned configd-1405.120.5 tree
+# (Services/configd, APSL-2.0): the dynamic store, the preferences and our
+# reachability (Docs/spec/system-configuration.md, ADR-1143 to ADR-1148).
+name    = "SystemConfiguration"
+layer   = "frameworks"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Services/configd"
+install_name          = "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration"
+current_version       = "1405.120.5"
+compatibility_version = "1.0.0"
+private_headers       = true
+optimize              = "size"
+
+# Apple's files of the dynamic store and the preferences include
+# SystemConfiguration/SCPreferences.h, which includes Security/Security.h.
+# They join this list when Security's headers are staged.
+sources = []
+
+include_dirs = [
+    "SystemConfiguration.fproj",
+    "common",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+
+[flags.arm64-graphyx]
+cflags = ["-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+
+[deps]
+internal = [
+    "SystemConfiguration-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libsystem_trace-headers",
+    "libxpc-headers",
+    "libxpc",
+    "libdispatch",
+    "libsystem_trace",
+    "liblaunch-headers",
+    "dyld-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]
+
+# Reachability, written here from the public header (ADR-1148).
+[[generate]]
+outputs = ["reachability_core.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_core.h", "$out"]
+
+[[generate]]
+outputs = ["reachability_core.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_core.c", "$out"]
+
+[[generate]]
+outputs = ["reachability_route.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_route.h", "$out"]
+
+[[generate]]
+outputs = ["reachability_route.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/reachability_route.c", "$out"]
+
+[[generate]]
+outputs = ["SCNetworkReachability.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/SystemConfiguration/src/SCNetworkReachability.c", "$out"]
