@@ -90,3 +90,33 @@ int reach_answer_read(const uint8_t *message, size_t length, struct reach_answer
     }
     return 0;
 }
+
+size_t reach_request_write(uint8_t *out, size_t room, const uint8_t *address, size_t address_length,
+                           int32_t sequence)
+{
+    enum { HOST = 0x4, DESTINATION = 0x1 }; /* RTF_HOST, RTA_DST */
+    uint16_t size;
+    int32_t field;
+
+    if (address_length < 2 || address[0] != address_length) {
+        return 0;
+    }
+    if (!(address_length == 16 && address[1] == 2) && !(address_length == 28 && address[1] == 30)) {
+        return 0;
+    }
+    if (room < REACH_MESSAGE_HEADER + address_length) {
+        return 0;
+    }
+    size = (uint16_t)(REACH_MESSAGE_HEADER + address_length);
+    memset(out, 0, REACH_MESSAGE_HEADER);
+    memcpy(out, &size, sizeof(size));
+    out[2] = REACH_MESSAGE_VERSION;
+    out[3] = REACH_MESSAGE_GET;
+    field = ROUTE_UP | HOST;
+    memcpy(out + 8, &field, sizeof(field));
+    field = DESTINATION;
+    memcpy(out + 12, &field, sizeof(field));
+    memcpy(out + 20, &sequence, sizeof(sequence));
+    memcpy(out + REACH_MESSAGE_HEADER, address, address_length);
+    return size;
+}

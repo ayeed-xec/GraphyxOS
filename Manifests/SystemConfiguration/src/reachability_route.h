@@ -36,4 +36,15 @@ struct reach_answer {
  */
 int reach_answer_read(const uint8_t *message, size_t length, struct reach_answer *answer);
 
+/*
+ * The request for the route to one address. address is a sockaddr_in (16 bytes, family 2) or a
+ * sockaddr_in6 (28 bytes, family 30) in the target's layout, with its own length in its first
+ * byte. Returns the size of the request written to out, or 0 when the address is neither or
+ * room is too small; then out is untouched.
+ */
+enum { REACH_REQUEST_MAX = REACH_MESSAGE_HEADER + 28 };
+
+size_t reach_request_write(uint8_t *out, size_t room, const uint8_t *address, size_t address_length,
+                           int32_t sequence);
+
 #endif

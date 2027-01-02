@@ -179,6 +179,47 @@ int main(void)
     CHECK(answer.route_flags == 0);
     free(bytes);
 
+    /* Requests: one for each address family, read back by the reader of answers. */
+    {
+        uint8_t four[16] = {16, 2, 0, 0, 192, 0, 2, 1};
+        uint8_t six[28] = {28, 30};
+        uint8_t request[REACH_REQUEST_MAX + 1];
+        size_t room;
+
+        memset(request, 0xee, sizeof(request));
+        CHECK(reach_request_write(request, sizeof(request) - 1, four, 16, 41) == 92 + 16);
+        CHECK(request[0] == 108 && request[1] == 0 && request[2] == 5 && request[3] == 4);
+        CHECK(memcmp(request + 92, four, 16) == 0);
+        CHECK(request[92 + 16] == 0xee);
+        CHECK(read_exact(request, 92 + 16, &answer) == 0);
+        CHECK(answer.sequence == 41 && answer.pid == 0 && answer.error == 0);
+        CHECK(answer.route_flags == REACH_ROUTE_UP);
+
+        memset(request, 0xee, sizeof(request));
+        CHECK(reach_request_write(request, sizeof(request) - 1, six, 28, -5) == 92 + 28);
+        CHECK(request[REACH_REQUEST_MAX] == 0xee);
+        CHECK(read_exact(request, 92 + 28, &answer) == 0);
+        CHECK(answer.sequence == -5);
+
+        /* Too little room, by every amount: nothing is written. */
+        for (room = 0; room < 92 + 28; room++) {
+            memset(request, 0xee, sizeof(request));
+            CHECK(reach_request_write(request, room, six, 28, 1) == 0);
+            CHECK(request[0] == 0xee && request[91] == 0xee);
+        }
+
+        /* Addresses that are neither: a wrong length byte, a wrong family, a wrong size. */
+        four[0] = 15;
+        CHECK(reach_request_write(request, sizeof(request), four, 16, 1) == 0);
+        four[0] = 16;
+        four[1] = 30;
+        CHECK(reach_request_write(request, sizeof(request), four, 16, 1) == 0);
+        six[1] = 2;
+        CHECK(reach_request_write(request, sizeof(request), six, 28, 1) == 0);
+        CHECK(reach_request_write(request, sizeof(request), four, 0, 1) == 0);
+        CHECK(reach_request_write(request, sizeof(request), four, 1, 1) == 0);
+    }
+
     if (failures) {
         printf("systemconfiguration_reachability: route: %d of %u checks failed\n", failures,
                checks);
