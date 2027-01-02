@@ -355,12 +355,20 @@ static uint64_t sum_of(const unsigned char *bytes, size_t length)
     return sum;
 }
 
-static void was_told(struct events_publisher_waiter *waiter, int error,
+/* The next answers that cannot be sent. */
+static unsigned unsent;
+
+static bool was_told(struct events_publisher_waiter *waiter, int error,
                      const struct events_change *changes, size_t count, bool barrier)
 {
     struct told *t = (void *)waiter;
 
     t->calls++;
+    if (error == 0 && unsent > 0) {
+        unsent--;
+        t->error = ENOMEM;
+        return false;
+    }
     t->error = error;
     t->count = count;
     t->barrier = barrier;
@@ -388,14 +396,20 @@ static void was_told(struct events_publisher_waiter *waiter, int error,
                c->length < sizeof(c->bytes) ? c->length : sizeof(c->bytes));
         c->sum = sum_of(changes[i].descriptor, c->length);
     }
+    return true;
 }
 
-static void was_taken(struct events_subscriber_waiter *waiter, int error, const char *name,
+static bool was_taken(struct events_subscriber_waiter *waiter, int error, const char *name,
                       const unsigned char *payload, size_t length)
 {
     struct taken *t = (void *)waiter;
 
     t->calls++;
+    if (error == 0 && unsent > 0) {
+        unsent--;
+        t->error = ENOMEM;
+        return false;
+    }
     t->error = error;
     CHECK((error == 0) == (name != NULL));
     CHECK(length <= EVENT_VALUE_MAX);
@@ -406,6 +420,7 @@ static void was_taken(struct events_subscriber_waiter *waiter, int error, const 
     if (payload != NULL && length <= sizeof(t->bytes)) {
         memcpy(t->bytes, payload, length);
     }
+    return true;
 }
 
 static struct events_caller of(const struct service *svc)
@@ -1023,6 +1038,68 @@ static void test_barrier(void)
     unload(a);
     unload(p);
     CHECK(is_cancelled_told(&t));
+    close_world();
+}
+
+/* An answer that cannot be sent tells nothing: the next request gets the same. */
+static void test_unsent(void)
+{
+    static struct told t;
+    static struct taken k;
+    struct service *p;
+    struct service *a;
+    struct told *now;
+    uint64_t token;
+    uint64_t second;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    start(a);
+    unsent = 1;
+    CHECK_INT(next(p, "s.one", &t), 0);
+    CHECK(t.calls == 1 && t.error == ENOMEM);
+    now = ask(p, "s.one");
+    CHECK(now->count == 1 && now->changes[0].add && now->barrier);
+    token = now->changes[0].token;
+
+    /* A removal, and a request that waited. */
+    CHECK_INT(set(a, "s.one", "e2", 2), 0);
+    now = ask(p, "s.one");
+    CHECK(now->count == 1 && now->changes[0].add && !now->barrier);
+    second = now->changes[0].token;
+    CHECK_INT(next(p, "s.one", &t), 0);
+    CHECK_INT(t.calls, 0);
+    unsent = 1;
+    CHECK_INT(unset(a, "s.one", "e2"), 0);
+    CHECK(t.calls == 1 && t.error == ENOMEM);
+    now = ask(p, "s.one");
+    CHECK(now->count == 1 && !now->changes[0].add && now->changes[0].token == second);
+    CHECK(!now->barrier);
+    CHECK_INT(next(p, "s.one", &t), 0);
+    CHECK_INT(t.calls, 0);
+
+    /* An event stays the oldest one, not handed out. */
+    CHECK_INT(fire(p, "s.one", token, 100), 0);
+    unsent = 1;
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(k.calls == 1 && k.error == ENOMEM);
+    CHECK(events_wanted(&rt, a));
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 100));
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK_INT(k.calls, 0);
+    CHECK(!events_wanted(&rt, a));
+    unsent = 1;
+    CHECK_INT(fire(p, "s.one", token, 101), 0);
+    CHECK(k.calls == 1 && k.error == ENOMEM);
+    CHECK(events_wanted(&rt, a));
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 101));
+    CHECK_INT(unsent, 0);
+    unload(a);
+    unload(p);
     close_world();
 }
 
@@ -2751,6 +2828,7 @@ void run_events_tests(void)
     test_parse();
     test_publisher();
     test_barrier();
+    test_unsent();
     test_events();
     test_queue();
     test_at_least_once();

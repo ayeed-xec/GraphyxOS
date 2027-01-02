@@ -56,8 +56,12 @@ struct events_publisher_waiter {
     struct events_publisher_waiter *next;
     struct events_publisher_waiter **link;
     pid_t pid;
-    /* error 0: count changes, and barrier when the publisher now knows all that were there. */
-    void (*done)(struct events_publisher_waiter *waiter, int error,
+    /*
+     * error 0: count changes, and barrier when the publisher now knows all that were there.
+     * False when the answer could not be sent: then the process was told nothing, and the
+     * next request gets the same. With an error the result is not looked at.
+     */
+    bool (*done)(struct events_publisher_waiter *waiter, int error,
                  const struct events_change *changes, size_t count, bool barrier);
 };
 
@@ -66,7 +70,8 @@ struct events_subscriber_waiter {
     struct events_subscriber_waiter *next;
     struct events_subscriber_waiter **link;
     pid_t pid;
-    void (*done)(struct events_subscriber_waiter *waiter, int error, const char *name,
+    /* False when the answer could not be sent: the event waits for the next request. */
+    bool (*done)(struct events_subscriber_waiter *waiter, int error, const char *name,
                  const unsigned char *payload, size_t payload_length);
 };
 

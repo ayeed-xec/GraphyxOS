@@ -829,58 +829,59 @@ static void end_publisher_waiter(struct stream *stream, int error)
 
     if (waiter != NULL) {
         stream->waiter = NULL;
-        waiter->done(waiter, error, NULL, 0, false);
+        (void)waiter->done(waiter, error, NULL, 0, false);
     }
 }
 
-/* Answers the request that waits, when there is something the process has not been told. */
+/*
+ * Answers the request that waits, when there is something the process has not been told.
+ * Nothing counts as told before the answer is on its way.
+ */
 static void tell(struct runtime *rt, struct stream *stream)
 {
     struct events_publisher_waiter *waiter = stream->waiter;
     struct events_change changes[EVENT_CHANGES_MAX];
-    struct scrap *told = NULL;
+    struct scrap *gone = stream->gone;
+    struct subscription *cursor = stream->cursor;
+    uint64_t seen = stream->seen;
     size_t count = 0;
     bool barrier;
 
-    if (waiter == NULL || (stream->gone == NULL && stream->cursor == NULL && stream->barrier)) {
+    if (waiter == NULL || (gone == NULL && cursor == NULL && stream->barrier)) {
         return;
     }
     memset(changes, 0, sizeof(changes));
-    while (count < EVENT_CHANGES_MAX && stream->gone != NULL) {
-        struct scrap *scrap = stream->gone;
-        const struct subscription *sub = (const struct subscription *)(const void *)scrap;
-
-        stream->gone = scrap->next;
-        if (stream->gone == NULL) {
-            stream->gone_end = &stream->gone;
-        }
-        changes[count++].token = sub->token;
-        scrap->next = told;
-        told = scrap;
+    for (; count < EVENT_CHANGES_MAX && gone != NULL; gone = gone->next) {
+        changes[count++].token = ((const struct subscription *)(const void *)gone)->token;
     }
-    while (count < EVENT_CHANGES_MAX && stream->cursor != NULL) {
-        const struct subscription *sub = stream->cursor;
+    for (; count < EVENT_CHANGES_MAX && cursor != NULL; cursor = cursor->next) {
         struct events_change *change = &changes[count++];
 
         change->add = true;
-        change->token = sub->token;
-        change->descriptor = sub->descriptor;
-        change->descriptor_length = sub->descriptor_length;
-        change->uid = owner_uid(sub->feed->job->svc);
-        change->asid = owner_session(sub->feed->job->svc);
-        stream->seen = sub->token;
-        stream->cursor = sub->next;
+        change->token = cursor->token;
+        change->descriptor = cursor->descriptor;
+        change->descriptor_length = cursor->descriptor_length;
+        change->uid = owner_uid(cursor->feed->job->svc);
+        change->asid = owner_session(cursor->feed->job->svc);
+        seen = cursor->token;
     }
-    barrier = !stream->barrier && stream->cursor == NULL;
-    stream->barrier = stream->barrier || barrier;
+    barrier = !stream->barrier && cursor == NULL;
     stream->waiter = NULL;
-    waiter->done(waiter, 0, changes, count, barrier);
-    while (told != NULL) {
-        struct scrap *scrap = told;
+    if (!waiter->done(waiter, 0, changes, count, barrier)) {
+        return;
+    }
+    while (stream->gone != gone) {
+        struct scrap *scrap = stream->gone;
 
-        told = scrap->next;
+        stream->gone = scrap->next;
         rt->mem.free(rt->mem.ctx, scrap);
     }
+    if (stream->gone == NULL) {
+        stream->gone_end = &stream->gone;
+    }
+    stream->cursor = cursor;
+    stream->seen = seen;
+    stream->barrier = stream->barrier || barrier;
 }
 
 /* No process knows anything of the stream any more. */
@@ -942,7 +943,7 @@ static void end_subscriber_waiter(struct feed *feed, int error)
 
     if (waiter != NULL) {
         feed->waiter = NULL;
-        waiter->done(waiter, error, NULL, NULL, 0);
+        (void)waiter->done(waiter, error, NULL, NULL, 0);
     }
 }
 
@@ -955,9 +956,8 @@ static void hand(struct feed *feed)
     if (waiter == NULL || event == NULL || feed->handed) {
         return;
     }
-    feed->handed = true;
     feed->waiter = NULL;
-    waiter->done(waiter, 0, event->name, event->payload, event->payload_length);
+    feed->handed = waiter->done(waiter, 0, event->name, event->payload, event->payload_length);
 }
 
 /* ---- processes ---- */
