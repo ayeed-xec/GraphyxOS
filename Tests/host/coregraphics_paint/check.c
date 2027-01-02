@@ -275,7 +275,7 @@ static void check_reference(void)
     }
 }
 
-// Any part of a row has the values of the whole row, bit for bit.
+// Any part of a row has the values of the whole row, bit for bit, and so has the plain form.
 static void check_parts(void)
 {
     static const struct scene scenes[] = {
@@ -294,6 +294,9 @@ static void check_parts(void)
             double whole[WIDTH], part[WIDTH];
 
             place_row(&p, y, -5, WIDTH, whole);
+            place_row_plain(&p, y, -5, WIDTH, part);
+            for (size_t x = 0; x < WIDTH; x++)
+                right = right && same(part[x], whole[x]);
             for (size_t from = 0; from < WIDTH; from++)
                 for (size_t count = 0; count <= WIDTH - from; count++) {
                     place_row(&p, y, (int32_t)from - 5, count, part);

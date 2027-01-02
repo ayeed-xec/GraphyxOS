@@ -3,7 +3,12 @@
 
 #include "place.h"
 
+#include <float.h>
 #include <math.h>
+
+#include "../blend/kernels.h"
+
+#define ALWAYS __attribute__((always_inline))
 
 static const double whole_turn = 6.283185307179586; // 2 pi
 
@@ -122,15 +127,10 @@ bool place_around(struct place *place, const struct affine *matrix, struct point
     return is_usable(&p);
 }
 
-// A place beyond an end is the end's, or none. NaN stays NaN.
-static double within(const struct place *p, double t)
-{
-    double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
+// A place beyond an end is the end's, or none: `low` and `high` below. NaN stays NaN.
 
-    return t < 0 ? low : t > 1 ? high : t;
-}
-
-static void linear(const struct place *p, double row, double x, size_t count, double *places)
+static inline ALWAYS void linear(const struct place *p, double row, double x, size_t count,
+                                 double *places)
 {
     double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
 
@@ -141,8 +141,8 @@ static void linear(const struct place *p, double row, double x, size_t count, do
 }
 
 // Circles around one point: one circle with a radius of 0 or more goes through each pixel.
-static void rings(const struct place *p, double row_a, double row_b, double x, size_t count,
-                  double *places)
+static inline ALWAYS void rings(const struct place *p, double row_a, double row_b, double x,
+                                size_t count, double *places)
 {
     double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
 
@@ -154,58 +154,127 @@ static void rings(const struct place *p, double row_a, double row_b, double x, s
     }
 }
 
-// The place of a circle that is there: its radius is not negative, and it is inside the ends or
-// they go on.
-static double circle(const struct place *p, double t)
+// The loops below have no branches, so that a compiler can make several pixels at once of them.
+// Each operation is rounded by itself: the bytes are the same either way, on every processor.
+
+static inline ALWAYS double circle(const struct place *p, double low, double high, double t)
 {
-    return isfinite(t) && p->r0 + t * p->dr >= 0 ? within(p, t) : (double)NAN;
+    double place = t < 0 ? low : t > 1 ? high : t;
+
+    // Its radius is not negative. An infinite place is none, also where the ends go on.
+    bool there = (p->r0 + t * p->dr >= 0) & (fabs(t) <= DBL_MAX);
+
+    return there ? place : (double)NAN;
 }
 
 // The circles through (u, v) have the places t with
 //   (u - t dx)^2 + (v - t dy)^2 = (r0 + t dr)^2,  that is  square t^2 - 2 b t + c = 0.
 // The later circle covers the earlier one.
-static double through(const struct place *p, double u, double v)
+static inline ALWAYS void circles(const struct place *p, double row_a, double row_b, double x,
+                                  size_t count, double *places)
 {
-    double b = u * p->dx + v * p->dy + p->r0 * p->dr;
-    double c = u * u + v * v - p->r0 * p->r0;
-    double inside = b * b - p->square * c, q, first, second, t;
+    double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
+    double if_zero = p->square != 0 ? 0 : (double)NAN, if_all = p->square != 0 ? 0 : 1;
 
-    if (!(inside >= 0))
-        return (double)NAN;
-    // The two roots without a difference of numbers that are nearly the same. Where `square` is
-    // 0 there is one, and the division gives an infinite value for the other.
-    q = b < 0 ? b - sqrt(inside) : b + sqrt(inside);
-    first = q / p->square;
-    second = c / q;
-    if (q == 0) // the root is 0; or all circles go through the point, or none
-        first = second = p->square != 0 ? 0 : c == 0 ? 1 : (double)NAN;
-    t = circle(p, first > second || isnan(second) ? first : second);
-    return isnan(t) ? circle(p, first > second || isnan(second) ? second : first) : t;
+    for (size_t i = 0; i < count; i++) {
+        double column = x + (double)(int32_t)i;
+        double u = p->ax * column + row_a, v = p->bx * column + row_b;
+        double b = u * p->dx + v * p->dy + p->r0 * p->dr;
+        double c = u * u + v * v - p->r0 * p->r0;
+        double inside = b * b - p->square * c, root = sqrt(inside >= 0 ? inside : 0);
+        // The two roots without a difference of numbers that are nearly the same. Where `square`
+        // is 0 there is one, and the division gives an infinite value for the other.
+        double q = b < 0 ? b - root : b + root;
+        double first = q / p->square, second = c / q;
+        // With q = 0 the root is 0; or all circles go through the point, or none.
+        double zero = c == 0 ? if_all : if_zero;
+        double one = q == 0 ? zero : first, other = q == 0 ? zero : second;
+        bool ordered = (one > other) | (other != other);
+        double later = circle(p, low, high, ordered ? one : other);
+        double earlier = circle(p, low, high, ordered ? other : one);
+        double t = later == later ? later : earlier;
+        places[i] = inside >= 0 ? t : (double)NAN;
+    }
 }
 
-static double around(const struct place *p, double u, double v)
+// The angle of (u, v) in turns, -1/2 to 1/2. The C library's atan2 has other last digits on
+// other systems. atan(z) / (2 pi z) is a polynomial in z^2 for |z| up to tan(pi / 8), with the
+// least largest error, 5.5e-18, at Chebyshev's points; the rest are mirrors of that.
+static inline ALWAYS double angle_of(double u, double v)
 {
-    double t = atan2(v, u) / whole_turn - p->turn;
+    double across = fabs(u), up = fabs(v);
+    double less = across < up ? across : up, more = across < up ? up : across;
+    // From 1/16 to 1/8 of a turn: atan(l / m) = pi / 4 + atan((l - m) / (l + m)). Halves, as the
+    // sum could overflow.
+    bool wide = less > 0.41421356237309503 * more;
+    double over = wide ? less / 2 - more / 2 : less, under = wide ? less / 2 + more / 2 : more;
+    double z = over / (under == 0 ? 1 : under), w = z * z;
+    double sum = 0x1.b8e65e5a99193p-9;
 
-    t -= floor(t);
-    return t < 1 ? t : 0; // a little below 0 was rounded to a whole turn
+    sum = sum * w - 0x1.c584af1c4e465p-8;
+    sum = sum * w + 0x1.28a87e08b3caep-7;
+    sum = sum * w - 0x1.5a4cfeaec7608p-7;
+    sum = sum * w + 0x1.910bade784720p-7;
+    sum = sum * w - 0x1.da19dc02aaf4ep-7;
+    sum = sum * w + 0x1.21bb8be53fdffp-6;
+    sum = sum * w - 0x1.74837560979a9p-6;
+    sum = sum * w + 0x1.04c26be370508p-5;
+    sum = sum * w - 0x1.b2995e7b7b1a1p-5;
+    sum = sum * w + 0x1.45f306dc9c882p-3;
+    sum = sum * z + (wide ? 0.125 : 0);
+    sum = across < up ? 0.25 - sum : sum;
+    sum = u < 0 ? 0.5 - sum : sum;
+    return v < 0 ? -sum : sum;
 }
 
-void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places)
+static inline ALWAYS void around(const struct place *p, double row_a, double row_b, double x,
+                                 size_t count, double *places)
+{
+    for (size_t i = 0; i < count; i++) {
+        double column = x + (double)(int32_t)i;
+        double t = angle_of(p->ax * column + row_a, p->bx * column + row_b) - p->turn;
+
+        t = t < 0 ? t + 1 : t; // it was between -1 and 1
+        places[i] = t < 1 ? t : 0;
+    }
+}
+
+static inline ALWAYS void row(const struct place *place, int32_t y, int32_t x, size_t count,
+                              double *places)
 {
     double row_a = place->ay * y + place->a0, row_b = place->by * y + place->b0;
 
-    if (place->kind == PLACE_LINEAR) {
+    if (place->kind == PLACE_LINEAR)
         linear(place, row_a, x, count, places);
-        return;
-    }
-    if (place->kind == PLACE_CIRCLES && place->dx == 0 && place->dy == 0) {
+    else if (place->kind == PLACE_AROUND)
+        around(place, row_a, row_b, x, count, places);
+    else if (place->dx == 0 && place->dy == 0)
         rings(place, row_a, row_b, x, count, places);
+    else
+        circles(place, row_a, row_b, x, count, places);
+}
+
+void place_row_plain(const struct place *place, int32_t y, int32_t x, size_t count, double *places)
+{
+    row(place, y, x, count, places);
+}
+
+#if defined(__x86_64__)
+// The same loops with registers of twice the width. There is no fused operation in them.
+__attribute__((target("avx2"))) static void row_avx2(const struct place *place, int32_t y,
+                                                     int32_t x, size_t count, double *places)
+{
+    row(place, y, x, count, places);
+}
+#endif
+
+void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places)
+{
+#if defined(__x86_64__)
+    if (blend_kernels_best() == &blend_kernels_avx2) {
+        row_avx2(place, y, x, count, places);
         return;
     }
-    for (size_t i = 0; i < count; i++) {
-        double column = (double)x + (double)i;
-        double u = place->ax * column + row_a, v = place->bx * column + row_b;
-        places[i] = place->kind == PLACE_AROUND ? around(place, u, v) : through(place, u, v);
-    }
+#endif
+    place_row_plain(place, y, x, count, places);
 }

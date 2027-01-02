@@ -452,9 +452,11 @@ scenes, and the boot program a small picture with its checksum.
 
 **Order.** The blend source, the places and the objects do not wait for R319 and are written. The
 ramp, the drawing calls and the lists of `coregraphics_measured` come after its lines. Places for
-1024 by 1024 pixels take 0.8 ms along a line, 1.5 ms in rings, 9 ms between two circles apart and
-13 ms around a point. The last two go one pixel at a time and need a SIMD form; the Mac's times for
-them are not measured.
+1024 by 1024 pixels take 0.4 ms along a line, 1.4 ms in rings, 4.3 ms between two circles apart and
+3.5 ms around a point (Xeon at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused
+operations, so the compiler's vectors give the scalar bytes; x86_64 has a second copy for AVX2. The
+angle is a polynomial of our own, because the C library's `atan2` has other last digits on other
+systems. The Mac's times for the last two are not measured.
 
 ## What the other sessions can rely on
 

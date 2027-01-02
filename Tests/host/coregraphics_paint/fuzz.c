@@ -15,7 +15,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     enum { COUNT = 40 };
-    double n[13], whole[COUNT], part[COUNT];
+    double n[13], whole[COUNT], part[COUNT], plain[COUNT];
     int32_t x, y;
     struct place place;
     bool made;
@@ -45,8 +45,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t from = data[1] % COUNT, count = COUNT - from;
     place_row(&place, y, x, COUNT, whole);
     place_row(&place, y, x + (int32_t)from, count, part);
+    place_row_plain(&place, y, x, COUNT, plain);
     for (size_t i = 0; i < COUNT; i++)
         if (!isnan(whole[i]) && !(whole[i] >= 0 && whole[i] <= 1))
+            abort();
+    for (size_t i = 0; i < COUNT; i++)
+        if (isnan(plain[i]) != isnan(whole[i]) || (!isnan(plain[i]) && plain[i] != whole[i]))
             abort();
     for (size_t i = 0; i < count; i++)
         if (isnan(part[i]) != isnan(whole[from + i]) ||

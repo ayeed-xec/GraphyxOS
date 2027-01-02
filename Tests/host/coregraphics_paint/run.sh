@@ -12,7 +12,7 @@ out="${BUILD_DIR:-$(mktemp -d)}"
 mkdir -p "$out"
 
 name=coregraphics_paint
-engine=("$source/paint/place.c")
+engine=("$source/paint/place.c" "$source"/blend/*.c)
 warn=(-std=c11 -g -ffp-contract=off -Wall -Wextra -Werror -Wshadow -Wconversion
       -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes -I "$source")
 san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)

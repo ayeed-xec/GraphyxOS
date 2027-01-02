@@ -47,5 +47,7 @@ bool place_around(struct place *place, const struct affine *matrix, struct point
 // The places of `count` pixels of row y from column x on: 0 to 1, or NaN for a pixel that has no
 // colour.
 void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places);
+// The same bytes without what only some processors have.
+void place_row_plain(const struct place *place, int32_t y, int32_t x, size_t count, double *places);
 
 #endif
