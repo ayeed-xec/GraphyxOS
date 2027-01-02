@@ -668,13 +668,9 @@ static bool raster_fill(CGContextRef c, const struct path *path, const struct af
            path_flatten(path, &rows, tolerance(c->state), &sink);
 }
 
-// Sends the stroke of the current path, mapped by `to` after the matrix, to `sink`: its outline
-// (path_stroke) or its middle (path_stroke_center).
-static bool stroke_current(CGContextRef c, const struct affine *to, double width,
-                           const struct path_sink *sink, bool center)
+static struct stroke_style current_style(const struct state *state, double width)
 {
-    const struct state *state = c->state;
-    struct stroke_style style = {
+    return (struct stroke_style){
         .width = width,
         .cap = stroke_cap_from(state->cap),
         .join = stroke_join_from(state->join),
@@ -683,6 +679,15 @@ static bool stroke_current(CGContextRef c, const struct affine *to, double width
         .dash_count = state->dash != NULL ? state->dash->count : 0,
         .dash_phase = state->dash_phase,
     };
+}
+
+// Sends the stroke of the current path, mapped by `to` after the matrix, to `sink`: its outline
+// (path_stroke) or its middle (path_stroke_center).
+static bool stroke_current(CGContextRef c, const struct affine *to, double width,
+                           const struct path_sink *sink, bool center)
+{
+    const struct state *state = c->state;
+    struct stroke_style style = current_style(state, width);
     struct affine m = to != NULL ? affine_concat(&state->ctm, to) : state->ctm;
     struct path path;
     bool sent;
@@ -708,8 +713,11 @@ static void paint_stroke(CGContextRef c, double width)
     struct path_sink sink = raster_sink(c->raster);
 
     if (thin_applies(&m, width) && (c->thin != NULL || (c->thin = thin_create()) != NULL)) {
+        struct stroke_style style = current_style(c->state, width);
+        struct thin_pen pen = {width, path_stroke_share(&style, &m), style.cap != STROKE_CAP_BUTT};
+
         sink = thin_sink(c->thin);
-        if (thin_begin(c->thin, &m, width, clip_box(c->state->clip), context_antialiases(c)) &&
+        if (thin_begin(c->thin, &m, &pen, clip_box(c->state->clip), context_antialiases(c)) &&
             stroke_current(c, &rows, width, &sink, true))
             c->ops->paint_thin(c, &c->state->stroke);
         return;

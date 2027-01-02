@@ -145,11 +145,16 @@ static void send(const struct point *p, int count)
     }
 }
 
+static bool begin(const struct affine *m, double width, struct pixel_box box, bool antialias)
+{
+    return thin_begin(thin, m, &(struct thin_pen){width, 1, false}, box, antialias);
+}
+
 static void draw(struct canvas *c, struct pixel_box box, const struct affine *m, double width,
                  bool antialias, const struct point *p, int count)
 {
     REQUIRE(thin_applies(m, width));
-    REQUIRE(thin_begin(thin, m, width, box, antialias));
+    REQUIRE(begin(m, width, box, antialias));
     send(p, count);
     canvas_init(c, box);
     REQUIRE(thin_sweep(thin, canvas_span, c));
@@ -188,26 +193,54 @@ static int whole(double v)
     return (int)floor(v + 1e-6);
 }
 
-// Adds a line to `sums`. Everything is turned so that the line runs more along x.
-static void slow_line(int sums[SIDE][SIDE], struct pixel_box box, struct point p, struct point q,
+// What the line before was: where it ended, and whether it ran more along x. Only when `goes_on`.
+struct before {
+    bool is_there, along_x;
+    struct point end;
+};
+
+static void slow_put(struct canvas *c, int x, int y, int value, bool end)
+{
+    if (x < c->box.x0 || y < c->box.y0 || x >= c->box.x1 || y >= c->box.y1)
+        return;
+    uint8_t *at = &c->bytes[y - c->box.y0][x - c->box.x0];
+    int large = value > *at ? value : *at, small = value > *at ? *at : value;
+    int both = end ? large + small : large + small / 4;
+    *at = (uint8_t)(both < 255 ? both : 255);
+}
+
+// Adds a line to the canvas. Everything is turned so that the line runs more along x.
+static void slow_line(struct canvas *c, struct before *before, struct point p, struct point q,
                       double across, bool antialias)
 {
-    bool along_x = fabs(q.x - p.x) > fabs(q.y - p.y);
+    bool along_x = (float)fabs(q.x - p.x) > (float)fabs(q.y - p.y);
+    bool level = p.x == q.x || p.y == q.y;
+    bool goes_on = before->is_there && before->end.x == p.x && before->end.y == p.y;
+    bool early = goes_on && !level && before->along_x != along_x;
+    *before = (struct before){!level, along_x, q};
     if (!along_x) {
         p = (struct point){p.y, p.x};
         q = (struct point){q.y, q.x};
+    }
+    double slope = (q.y - p.y) / (q.x - p.x), height = hypot(1, slope);
+    // The ink of a short line, for each pixel along x.
+    double length = hypot(q.x - p.x, q.y - p.y), run = fabs(q.x - p.x), ink = run;
+    if (length < 0.75)
+        ink += run * (0.75 / fmax(length, 1 / 65536.0) - 1) / (goes_on ? 8 : 4);
+    if (early) {
+        double back = q.x > p.x ? -0.5 : 0.5;
+        p = (struct point){p.x + back, p.y + slope * back};
+        ink += 0.5;
+        run += 0.5;
     }
     if (p.x > q.x) {
         struct point swap = p;
         p = q;
         q = swap;
     }
-    double slope = (q.y - p.y) / (q.x - p.x), height = hypot(1, slope);
-    // The nearest 255th of the width, the lower one of two.
-    int strength = across > 0.999999 ? 256 : (int)floor(across * 255 + 0.5);
-    if (strength < 256 && strength - across * 255 > 0.5 - 1e-6)
-        strength--;
-    for (int column = (int)floor(p.x); column < q.x; column++) {
+    int strength = whole(across * 65536);
+    int first = (int)floor(p.x), last = (int)ceil(q.x) - 1;
+    for (int column = first; column <= last; column++) {
         // The middle pixel, and the corners' reach beyond it in whole 256ths.
         double left = p.y + slope * (column - p.x), right = left + slope;
         int middle = (int)floor((left + right) / 2 + 1e-9), part[9] = {0};
@@ -231,19 +264,21 @@ static void slow_line(int sums[SIDE][SIDE], struct pixel_box box, struct point p
             part[4 + k] = whole(area(two, n) * 256);
             rest -= part[4 - k] + part[4 + k];
         }
-        part[4] = rest < 256 ? rest : 256;
-        int weight = whole((fmin(q.x, column + 1) - fmax(p.x, column)) * 256);
+        part[4] = rest;
+        bool end = column == first || column == last;
+        int weight = whole((fmin(q.x, column + 1) - fmax(p.x, column)) * (ink / run) * 256);
         for (int k = 0; k < 9; k++) {
-            int value = part[k] * weight / 256 * strength / 256, b = middle + k - 4;
+            int value = part[k], b = middle + k - 4;
+            if (end)
+                value = value * weight / 256;
+            value = (int)((long)value * strength / 65536);
             if (!antialias) {
                 double at = p.y + slope * (column + 0.5 - p.x);
                 bool inside = along_x ? at - 1e-9 > b && at - 1e-9 <= b + 1
                                       : at + 1e-9 >= b && at + 1e-9 < b + 1;
-                value = inside && p.x <= column + 0.5 && column + 0.5 < q.x ? 255 : 0;
+                value = inside ? 255 : 0;
             }
-            int x = (along_x ? column : b) - box.x0, y = (along_x ? b : column) - box.y0;
-            if (x >= 0 && y >= 0 && x < box.x1 - box.x0 && y < box.y1 - box.y0)
-                sums[y][x] += value;
+            slow_put(c, along_x ? column : b, along_x ? b : column, value, end);
         }
     }
 }
@@ -251,34 +286,33 @@ static void slow_line(int sums[SIDE][SIDE], struct pixel_box box, struct point p
 static void slow_draw(struct canvas *c, struct pixel_box box, const struct affine *m, double width,
                       bool antialias, const struct point *p, int count)
 {
-    double determinant = m->a * m->d - m->b * m->c;
+    const double across = width * hypot(m->a, m->b);
     struct point start = {0, 0}, at = {0, 0};
-    int sums[SIDE][SIDE] = {{0}};
+    struct before before = {false, false, {0, 0}};
+    double x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
     bool starts = true;
     canvas_init(c, box);
-    for (int i = 0; i <= count; i++) {
-        bool ends = i == count || p[i].x == BREAK;
-        if (!ends && starts)
-            start = at = p[i];
-        else if (!ends) {
-            struct point to = p[i].x == CLOSE ? start : p[i];
-            struct point d = {to.x - at.x, to.y - at.y};
-            // The area of the parallelogram on a unit of the line, which the matrix multiplies.
-            struct point u = {(m->d * d.x - m->c * d.y) / determinant,
-                              (m->a * d.y - m->b * d.x) / determinant};
-            if (d.x != 0 || d.y != 0)
-                slow_line(sums, box, at, to,
-                          fabs(determinant) * width * hypot(u.x, u.y) / hypot(d.x, d.y), antialias);
-            at = to;
+    for (int i = 0; i < count; i++) {
+        if (p[i].x == BREAK) {
+            starts = true;
+            continue;
         }
-        starts = ends;
-        for (int y = 0; ends && y < SIDE; y++)
-            for (int x = 0; x < SIDE; x++) {
-                int v = sums[y][x] < 255 ? sums[y][x] : 255;
-                c->bytes[y][x] = (uint8_t)(v + c->bytes[y][x] * (255 - v) / 255);
-                sums[y][x] = 0;
-            }
+        struct point to = p[i].x == CLOSE ? start : p[i];
+        if (starts)
+            start = at = to;
+        else if (to.x != at.x || to.y != at.y) {
+            slow_line(c, &before, at, to, across, antialias);
+            x0 = fmin(x0, fmin(at.x, to.x)), x1 = fmax(x1, fmax(at.x, to.x));
+            y0 = fmin(y0, fmin(at.y, to.y)), y1 = fmax(y1, fmax(at.y, to.y));
+        }
+        at = to;
+        starts = false;
     }
+    for (int y = box.y0; y < box.y1; y++)
+        for (int x = box.x0; x < box.x1; x++)
+            if (x + 1 <= x0 - across / 2 + 1e-9 || x >= x1 + across / 2 - 1e-9 ||
+                y + 1 <= y0 - across / 2 + 1e-9 || y >= y1 + across / 2 - 1e-9)
+                c->bytes[y - box.y0][x - box.x0] = 0;
 }
 
 // ---- macOS ----
@@ -343,8 +377,7 @@ static void test_measured_shapes(void)
     compare(&c, measured_corner, 16, &by_one, &by_more);
     CHECK(by_one <= 6 && by_more == 0);
 
-    // The circle as 32 lines, equal steps of four cubics. Where a line along x meets one along y
-    // macOS adds something that is not known: 20 bytes, by up to 39.
+    // The circle as 32 lines, equal steps of four cubics.
     static const struct point quarter[4] = {{8, 0}, {8, 4.4182779984}, {4.4182779984, 8}, {0, 8}};
     struct point circle[32];
     for (int i = 0; i < 32; i++) {
@@ -361,13 +394,13 @@ static void test_measured_shapes(void)
         }
         circle[i] = (struct point){12 + x, 12 - y};
     }
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     send(circle, 32);
     REQUIRE(sink.close(sink.context));
     canvas_init(&c, box);
     REQUIRE(thin_sweep(thin, canvas_span, &c));
     compare(&c, measured_circle, 24, &by_one, &by_more);
-    CHECK(by_one <= 18 && by_more <= 20);
+    CHECK(by_one <= 26 && by_more <= 2);
 
     struct point triangle[] = {{2, 6}, {6, 6}, {4, 2}};
     struct point square[] = {{7, 4}, {4, 1}, {1, 4}, {4, 7}, {CLOSE, 0}};
@@ -411,7 +444,7 @@ static void test_measured_scene(void)
     struct pixel_box box = {0, 0, 1024, 1024};
     struct total total = {0, 0};
     scene_state = 12345;
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     for (int i = 0; i < 2000; i++) {
         double x = 100 + scene_spread(824), y = 100 + scene_spread(824);
         double dx = scene_spread(200) - 100, dy = scene_spread(200) - 100;
@@ -420,31 +453,18 @@ static void test_measured_scene(void)
     }
     REQUIRE(thin_sweep(thin, total_span, &total));
     CHECK(labs(total.pixels - MEASURED_PIXELS) <= 1);
-    // 0.25 % more than macOS: how subpaths are united is not measured pixel by pixel.
-    CHECK(labs(total.sum - MEASURED_SUM) < MEASURED_SUM / 300);
+    CHECK(labs(total.sum - MEASURED_SUM) < MEASURED_SUM / 1000);
 }
 
 // ---- the slow rule ----
 
+// Turns, mirrors and scales.
 static struct affine random_matrix(void)
 {
-    struct affine m = {1, 0, 0, 1, 0, 0};
     if (next_u32() % 2 == 0)
-        m = (struct affine){
-            anywhere(-2, 2), anywhere(-2, 2), anywhere(-2, 2), anywhere(-2, 2), 0, 0};
-    return m;
-}
-
-// The widest pen that is still thin, by turning a unit vector: independent of thin_applies.
-static double widest(const struct affine *m)
-{
-    double longest = 0;
-    for (int i = 0; i < 2000; i++) {
-        double angle = i * 3.14159265358979323846 / 2000;
-        double x = cos(angle), y = sin(angle);
-        longest = fmax(longest, hypot(m->a * x + m->c * y, m->b * x + m->d * y));
-    }
-    return 1 / longest;
+        return unit;
+    double x = anywhere(-2, 2), y = anywhere(-2, 2), side = next_u32() % 2 == 0 ? 1 : -1;
+    return (struct affine){x, y, -y * side, x * side, 0, 0};
 }
 
 static int random_points(struct point *p, int most, double low, double high)
@@ -465,9 +485,24 @@ static int random_points(struct point *p, int most, double low, double high)
     return count;
 }
 
+// One line along an axis, and no other with a length.
 static bool one_rectangle(const struct point *p, int count)
 {
-    return count == 2 && (p[0].x == p[1].x || p[0].y == p[1].y);
+    struct point start = {0, 0}, at = {0, 0};
+    int lines = 0, level = 0;
+    bool starts = true;
+    for (int i = 0; i < count; i++) {
+        struct point to = p[i].x == CLOSE ? start : p[i];
+        if (!starts && to.x != BREAK && (to.x != at.x || to.y != at.y)) {
+            lines++;
+            level += to.x == at.x || to.y == at.y;
+        }
+        if (starts)
+            start = to;
+        at = to;
+        starts = to.x == BREAK;
+    }
+    return lines == 1 && level == 1;
 }
 
 static bool canvas_same(const struct canvas *a, const struct canvas *b)
@@ -481,9 +516,9 @@ static void test_rule(void)
     for (int round = 0; round < 3000; round++) {
         struct point p[12];
         struct affine m = random_matrix();
-        double most = widest(&m);
+        double size = hypot(m.a, m.b), most = 1 / size;
         int count = random_points(p, 12, -4, SIDE + 4);
-        if (fabs(m.a * m.d - m.b * m.c) < 1e-3 || one_rectangle(p, count) || p[1].x >= BREAK)
+        if (size < 1e-2 || one_rectangle(p, count) || p[1].x >= BREAK)
             continue;
         double width = most * anywhere(0.01, 0.9999);
         struct pixel_box box = {between(0, 20), between(0, 20), between(30, SIDE),
@@ -554,7 +589,7 @@ static void test_wide(void)
         int count = random_points(p, 60, -30, WIDE + 30);
         bool antialias = round % 4 != 0;
         double width = round % 3 == 0 ? anywhere(0.01, 1) : 1;
-        REQUIRE(thin_begin(thin, &unit, width, box, antialias));
+        REQUIRE(begin(&unit, width, box, antialias));
         send(p, count);
         memset(&wide, 0, sizeof wide);
         wide.y = wide.x = -1;
@@ -584,19 +619,74 @@ static void test_alone(void)
     CHECK(c.bytes[3][2] == 128 && c.bytes[4][2] == 128);
 }
 
-// Matrices that press everything onto a line, with a determinant that cannot be divided by.
-static void test_flat_matrix(void)
+// What caps make of one line along an axis and of one point, and that other lines have none.
+static void test_rectangles(void)
 {
-    static struct canvas flat, nearly;
-    struct pixel_box box = {0, 0, 12, 12};
-    struct point p[] = {{1, 2}, {9, 7}, {3, 10}};
-    for (int i = 0; i < 2; i++) {
-        struct affine m = {0.5, i ? 0.5 : 0, i ? 0 : 0.5, 1e-310, 0, 0}, other = m;
-        other.d = 1e-30;
-        CHECK(thin_applies(&m, 1) && thin_applies(&other, 1));
-        draw(&flat, box, &m, 1, true, p, 3);
-        draw(&nearly, box, &other, 1, true, p, 3);
-        CHECK(canvas_same(&flat, &nearly));
+    static struct canvas c, flat;
+    struct pixel_box box = {0, 0, 8, 8};
+    struct point level[] = {{2.5, 3.5}, {5.5, 3.5}}, slope[] = {{1, 1}, {6, 4}};
+    struct point points[] = {{2.3, 2.8}, {2.3, 2.8}, {BREAK, 0}, {5.5, 5.5}, {5.5, 5.5}};
+    struct thin_pen pen = {1, 1, true};
+#define DRAW(what, count)                                                                          \
+    do {                                                                                           \
+        REQUIRE(thin_begin(thin, &unit, &pen, box, true));                                         \
+        send(what, count);                                                                         \
+        canvas_init(&c, box);                                                                      \
+        REQUIRE(thin_sweep(thin, canvas_span, &c));                                                \
+    } while (0)
+    DRAW(level, 2);
+    CHECK(c.bytes[3][1] == 0 && c.bytes[3][2] == 255 && c.bytes[3][5] == 255 && c.bytes[3][6] == 0);
+    draw(&flat, box, &unit, 1, true, level, 2);
+    CHECK(flat.bytes[3][2] == 127 && flat.bytes[3][3] == 255 && flat.bytes[3][5] == 127);
+    DRAW(slope, 2);
+    draw(&flat, box, &unit, 1, true, slope, 2);
+    CHECK(canvas_same(&c, &flat));
+    // coregraphics/hairline:ends, the point (2.3,8.2) on 48 rows, moved.
+    DRAW(points, 2);
+    for (int i = 0; i < 4; i++)
+        CHECK(c.bytes[2 + i / 2][1 + i % 2] == hex_at(measured_point, i));
+    draw(&flat, box, &unit, 1, true, points, 2);
+    CHECK(flat.bytes[3][2] == 0);
+    DRAW(points, 5);
+    CHECK(c.bytes[3][2] == 0 && c.bytes[5][5] == 0);
+#undef DRAW
+}
+
+// Gaps too fine to see make the line as weak as a narrower pen does, but for a rectangle.
+static void test_share(void)
+{
+    static struct canvas half, narrow;
+    struct pixel_box box = {0, 0, SIDE, SIDE};
+    struct point line[] = {{5, 9}, {50, 31}, {20, 44}};
+    REQUIRE(thin_begin(thin, &unit, &(struct thin_pen){1, 0.5, true}, box, true));
+    send(line, 3);
+    canvas_init(&half, box);
+    REQUIRE(thin_sweep(thin, canvas_span, &half));
+    draw(&narrow, box, &unit, 0.5, true, line, 3);
+    long by_half = 0, by_pen = 0;
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        by_half += half.bytes[i / SIDE][i % SIDE];
+        by_pen += narrow.bytes[i / SIDE][i % SIDE];
+    }
+    // The narrower pen reaches less far outside the box.
+    CHECK(by_half >= by_pen && by_half - by_pen < 200 &&
+          half.bytes[20][27] == narrow.bytes[20][27]);
+}
+
+// A line too short to see that turns paints half a pixel at most, whatever its length.
+static void test_shortest(void)
+{
+    static struct canvas with, without;
+    struct pixel_box box = {0, 0, SIDE, SIDE};
+    static const double lengths[] = {1e-320, 1e-300, 1e-12, 1e-9, 1e-5, 1e-3};
+    for (size_t i = 0; i < sizeof lengths / sizeof *lengths; i++) {
+        struct point p[] = {{0, 0}, {10.25, 5.5}, {10.25 + lengths[i], 5.5 + 2 * lengths[i]}};
+        long sum = 0;
+        draw(&without, box, &unit, 1, true, p, 2);
+        draw(&with, box, &unit, 1, true, p, 3);
+        for (int k = 0; k < SIDE * SIDE; k++)
+            sum += with.bytes[k / SIDE][k % SIDE] - without.bytes[k / SIDE][k % SIDE];
+        CHECK(sum >= 0 && sum < 256);
     }
 }
 
@@ -605,13 +695,15 @@ static void test_flat_matrix(void)
 static void test_applies(void)
 {
     struct affine tenth = {0.1, 0, 0, 0.1, 5, 5}, flat = {1, 0, 0, 0.25, 0, 0};
+    struct affine skewed = {1, 0, 0.5, 1, 0, 0};
     struct affine turned = {0.6, 0.8, -0.8, 0.6, 0, 0}, singular = {1, 1, 1, 1, 0, 0};
     struct affine not_finite = {INFINITY, 0, 0, 1, 0, 0}, nan_matrix = {NAN, 0, 0, 1, 0, 0};
     struct affine huge = {1e200, 0, 0, 1e200, 0, 0};
     CHECK(thin_applies(&unit, 1) && thin_applies(&unit, -1) && thin_applies(&unit, 0.01));
     CHECK(!thin_applies(&unit, 1.00001) && !thin_applies(&unit, 0));
     CHECK(thin_applies(&tenth, 10) && !thin_applies(&tenth, 10.01));
-    CHECK(thin_applies(&flat, 1) && !thin_applies(&flat, 2));
+    // An ellipse of a pen, by a scale or a skew, is not thin however narrow it is.
+    CHECK(!thin_applies(&flat, 1) && !thin_applies(&flat, 0.1) && !thin_applies(&skewed, 0.1));
     CHECK(thin_applies(&turned, 1) && !thin_applies(&turned, 1.001));
     CHECK(!thin_applies(&singular, 0.1) && !thin_applies(&not_finite, 0.1));
     CHECK(!thin_applies(&nan_matrix, 0.1) && !thin_applies(&huge, 0.1));
@@ -637,7 +729,7 @@ static void test_far(void)
     draw(&near_canvas, box, &unit, 1, true, near_line, 2);
     CHECK(canvas_same(&c, &near_canvas) && c.bytes[5][10] > 0);
     struct point far_level[] = {{-1e300, 9.5}, {1e300, 9.5}};
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     send(far_level, 1);
     REQUIRE(sink.line(sink.context, (struct point){1e299, 9.5}));
     canvas_init(&c, box);
@@ -649,7 +741,7 @@ static void test_far(void)
     enum { ODD = sizeof odd / sizeof *odd };
     for (int i = 0; i < ODD * ODD * ODD; i++) {
         struct point p = {odd[i % ODD], odd[i / ODD % ODD]}, q = {odd[i / ODD / ODD], 12};
-        REQUIRE(thin_begin(thin, &unit, 1, box, i % 2 == 0));
+        REQUIRE(begin(&unit, 1, box, i % 2 == 0));
         REQUIRE(sink.move(sink.context, p) && sink.line(sink.context, q) &&
                 sink.line(sink.context, p) && sink.close(sink.context));
         canvas_init(&c, box);
@@ -659,7 +751,7 @@ static void test_far(void)
 
     // Lines that are not finite are left out, the others stay.
     struct point some[] = {{2, 2}, {20, 9}};
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     REQUIRE(sink.move(sink.context, (struct point){NAN, 1}) &&
             sink.line(sink.context, (struct point){30, 30}));
     send(some, 2);
@@ -676,15 +768,15 @@ static void test_boxes(void)
     struct pixel_box empty = {5, 5, 5, 9}, backwards = {9, 9, 1, 1};
     struct point line[] = {{-3e6, -2e6}, {3e6, 2e6}};
     unsigned long pixels = 0;
-    CHECK(!thin_begin(thin, &unit, 1, over, true));
-    CHECK(thin_begin(thin, &unit, 1, empty, true));
+    CHECK(!begin(&unit, 1, over, true));
+    CHECK(begin(&unit, 1, empty, true));
     send(line, 2);
     CHECK(thin_sweep(thin, count_span, &pixels) && pixels == 0);
-    CHECK(thin_begin(thin, &unit, 1, backwards, true));
+    CHECK(begin(&unit, 1, backwards, true));
     send(line, 2);
     CHECK(thin_sweep(thin, count_span, &pixels) && pixels == 0);
     // Across the largest box: two or three pixels for each of 2^21 columns.
-    CHECK(thin_begin(thin, &unit, 1, all, true));
+    CHECK(begin(&unit, 1, all, true));
     send(line, 2);
     CHECK(thin_sweep(thin, count_span, &pixels));
     CHECK(pixels > 2ul << 21 && pixels < 3ul << 21);
@@ -708,8 +800,7 @@ static void test_memory(void)
     thin = thin_create();
     sink = thin_sink(thin);
     struct pixel_box little = {0, 0, 3, 3};
-    REQUIRE(thin_begin(thin, &unit, 1, little, true) &&
-            sink.move(sink.context, (struct point){0, 1}));
+    REQUIRE(begin(&unit, 1, little, true) && sink.move(sink.context, (struct point){0, 1}));
     for (int i = 1; i < 5000; i++)
         REQUIRE(sink.line(sink.context, (struct point){i % 2 * 3, 1}));
     canvas_init(&got, little);
@@ -725,7 +816,7 @@ static void test_memory(void)
         if (thin == NULL)
             continue;
         sink = thin_sink(thin);
-        REQUIRE(thin_begin(thin, &unit, 1, box, true));
+        REQUIRE(begin(&unit, 1, box, true));
         bool taken = sink.move(sink.context, p[0]);
         for (int i = 1; i < 200 && taken; i++)
             taken = sink.line(sink.context, p[i]);
@@ -754,7 +845,7 @@ static void test_limit(void)
     struct pixel_box box = {0, 0, 4, 4};
     unsigned long pixels = 0;
     bool taken = true;
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     REQUIRE(sink.move(sink.context, (struct point){1, 0}));
     for (int i = 0; i < THIN_MAX_LINES && taken; i++)
         taken = sink.line(sink.context, (struct point){1, i % 2 == 0 ? 4 : 0});
@@ -762,7 +853,7 @@ static void test_limit(void)
     CHECK(!sink.line(sink.context, (struct point){2, 4}));
     CHECK(!thin_sweep(thin, count_span, &pixels) && pixels == 0);
     struct point line[] = {{0, 1.5}, {4, 1.5}};
-    REQUIRE(thin_begin(thin, &unit, 1, box, true));
+    REQUIRE(begin(&unit, 1, box, true));
     send(line, 2);
     CHECK(thin_sweep(thin, count_span, &pixels) && pixels == 4);
 }
@@ -811,8 +902,9 @@ static int fuzz_one(const uint8_t *data, size_t size)
     inner.x1 = inner.x0 + 1 + (int32_t)(take(&in, 1) % (uint32_t)(SIDE - inner.x0));
     inner.y1 = inner.y0 + 1 + (int32_t)(take(&in, 1) % (uint32_t)(SIDE - inner.y0));
     if (flags & 1)
-        m = (struct affine){
-            take_number(&in), take_number(&in), take_number(&in), take_number(&in), 0, 0};
+        m = (struct affine){.a = take_number(&in), .b = take_number(&in)};
+    if (flags & 1)
+        m.c = -m.b, m.d = m.a;
     double width = take(&in, 2) / 65535.0;
     if (!thin_applies(&m, width))
         return 0;
@@ -820,7 +912,8 @@ static int fuzz_one(const uint8_t *data, size_t size)
     for (int pass = 0; pass < 2; pass++) {
         struct canvas *c = pass == 0 ? &all : &part;
         in = lines;
-        REQUIRE(thin_begin(thin, &m, width, pass == 0 ? box : inner, (flags & 2) != 0));
+        struct thin_pen pen = {width, (flags & 8) != 0 ? width : 1, (flags & 4) != 0};
+        REQUIRE(thin_begin(thin, &m, &pen, pass == 0 ? box : inner, (flags & 2) != 0));
         while (in.size > 0) {
             uint32_t what = take(&in, 1) % 8;
             struct point p = {take_number(&in), take_number(&in)};
@@ -873,7 +966,9 @@ int main(void)
     test_clip_box();
     test_wide();
     test_alone();
-    test_flat_matrix();
+    test_rectangles();
+    test_share();
+    test_shortest();
     test_applies();
     test_far();
     test_boxes();

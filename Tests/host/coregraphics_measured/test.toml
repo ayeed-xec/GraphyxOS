@@ -5,4 +5,4 @@
 name = "coregraphics_measured"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_measured: 13 probes as on the Mac but for the differences listed"
+expect = "coregraphics_measured: 14 probes as on the Mac but for the differences listed"

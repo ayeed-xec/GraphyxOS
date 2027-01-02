@@ -484,11 +484,15 @@ static bool stroke_end(void *context)
 // and gaps of 1/200 pixel and less are on macOS (coregraphics/dashes:stroke, fine). Where between
 // that and a whole pixel it ends there is not measured.
 static const double fine_period = 0.01;
+// The same for a stroke at most one pixel wide: 1/50 is a line with its share of the ink, and with
+// a whole pixel each dash is painted (coregraphics/hairline:dash, 0.01-0.01 and 0.5-0.5). Between
+// the two it is not measured.
+static const double thin_period = 0.045;
 
 // The dashes of a line that is painted through `m`. Without a matrix nothing says how large a pixel
 // is, and the pattern stays; so it does in a dashed copy of a path.
 static enum dash_kind pattern_on(const struct affine *m, const struct stroke_style *style,
-                                 struct dash_pattern *pattern)
+                                 double finest, struct dash_pattern *pattern)
 {
     enum dash_kind kind =
         dash_pattern_init(pattern, style->dash, style->dash_count, style->dash_phase);
@@ -501,7 +505,27 @@ static enum dash_kind pattern_on(const struct affine *m, const struct stroke_sty
 
     for (size_t i = 0; i < pattern->count; i++)
         period += fabs(pattern->lengths[i]) * scale;
-    return period <= fine_period * (1 + 1e-9) ? DASH_SOLID : kind;
+    // With an odd number of lengths it begins again only after the second time through them.
+    period *= pattern->count % 2 == 0 ? 1 : 2;
+    return period <= finest * (1 + 1e-9) ? DASH_SOLID : kind;
+}
+
+double path_stroke_share(const struct stroke_style *style, const struct affine *m)
+{
+    struct dash_pattern pattern;
+    double on = 0, period = 0;
+
+    if (dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase) !=
+            DASH_PATTERN ||
+        pattern_on(m, style, thin_period, &pattern) != DASH_SOLID)
+        return 1;
+    if (pattern.count % 2 != 0)
+        return 0.5;
+    for (size_t i = 0; i < pattern.count; i++) {
+        on += i % 2 == 0 ? fabs(pattern.lengths[i]) : 0;
+        period += fabs(pattern.lengths[i]);
+    }
+    return on / period;
 }
 
 bool path_stroke(const struct path *path, const struct stroke_style *style, const struct affine *m,
@@ -522,7 +546,7 @@ bool path_stroke(const struct path *path, const struct stroke_style *style, cons
     s.right_capacity = FIRST_CAPACITY;
 
     struct dash_pattern pattern;
-    enum dash_kind kind = pattern_on(m, style, &pattern);
+    enum dash_kind kind = pattern_on(m, style, fine_period, &pattern);
     struct path_pen pen = {&s, stroke_begin, stroke_piece, stroke_end, stroke_dot};
     bool sent =
         kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
@@ -570,9 +594,9 @@ static bool follow_end(void *context)
 
 static bool follow_dot(void *context, struct point p)
 {
-    (void)context;
-    (void)p;
-    return true;
+    struct follower *f = context;
+    struct point at = f->m != NULL ? affine_apply(f->m, p) : p;
+    return f->sink->move(f->sink->context, at) && f->sink->line(f->sink->context, at);
 }
 
 bool path_stroke_center(const struct path *path, const struct stroke_style *style,
@@ -580,7 +604,7 @@ bool path_stroke_center(const struct path *path, const struct stroke_style *styl
 {
     struct follower f = {.m = m, .sink = sink, .tolerance = tolerance};
     struct dash_pattern pattern;
-    enum dash_kind kind = pattern_on(m, style, &pattern);
+    enum dash_kind kind = pattern_on(m, style, thin_period, &pattern);
     struct path_pen pen = {&f, follow_begin, follow_piece, follow_end, follow_dot};
     return kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
 }

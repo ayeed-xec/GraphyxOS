@@ -486,15 +486,14 @@ static void test_center(void)
     style.dash_count = 2;
     CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
     CHECK(seen.moves == 3 && seen.lines == 3 && seen.last.x == 15);
-    // A pattern of 1/100 pixel, in pixels and not in units, is a solid line; a coarser one is not,
-    // and a dashed copy always has its dashes (coregraphics/dashes).
+    // A pattern of 1/100 pixel, in pixels and not in units, is a solid outline; a coarser one is
+    // not. For the line alone that is 0.045, and what the gaps would take is its share. A dashed
+    // copy always has its dashes (coregraphics/dashes, coregraphics/hairline).
     struct path dashed;
     path_init(&dashed);
     for (int fine = 0; fine < 2; fine++) {
         dash[0] = dash[1] = fine ? 0.0025 : 0.0026;
         seen = (struct seen_line){0};
-        CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
-        CHECK(fine ? seen.moves == 1 && seen.lines == 1 && seen.last.x == 15 : seen.moves > 1000);
         path_reset(&dashed);
         CHECK(path_stroke(
             &p, &style, &twice, 0.1,
@@ -504,18 +503,32 @@ static void test_center(void)
         CHECK(path_dash(&dashed, &p, dash, 2, 0, NULL) && dashed.element_count > 2000);
     }
     path_destroy(&dashed);
+    for (int fine = 0; fine < 2; fine++) {
+        dash[0] = 0.015;
+        dash[1] = fine ? 0.005 : 0.01;
+        seen = (struct seen_line){0};
+        CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+        CHECK(fine ? seen.moves == 1 && seen.lines == 1 && seen.last.x == 15 : seen.moves > 200);
+        CHECK(fabs(path_stroke_share(&style, &twice) - (fine ? 0.75 : 1)) < 1e-12);
+    }
+    style.dash_count = 1; // as long a gap as a dash, whatever the length
+    CHECK(path_stroke_share(&style, &twice) == 1);
+    dash[0] = 0.01;
+    CHECK(path_stroke_share(&style, &twice) == 0.5);
     style.dash_count = 0;
+    CHECK(path_stroke_share(&style, &twice) == 1);
     path_reset(&p);
     seen = (struct seen_line){0};
     CHECK(path_move(&p, NULL, 0, 0) && path_line(&p, NULL, 4, 0) && path_line(&p, NULL, 4, 4) &&
           path_close(&p));
     CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
     CHECK(seen.moves == 1 && seen.closes == 1);
-    // A point has no line.
+    // A point has a line to itself.
     path_reset(&p);
     seen = (struct seen_line){0};
     CHECK(path_move(&p, NULL, 3, 3) && path_line(&p, NULL, 3, 3));
-    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink) && seen.moves == 0);
+    CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+    CHECK(seen.moves == 1 && seen.lines == 1 && seen.last.x == 7 && seen.last.y == 6);
     path_destroy(&p);
 }
 

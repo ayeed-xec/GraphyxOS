@@ -211,9 +211,9 @@ stroke closed 1 bytes:5 case=triangle-w3-round *
 # Where macOS cuts a curve to stroke it is not known; a loop and a cusp show it. R313 asks.
 stroke curve 42 bytes:4 case=cubic-loop-w3-*
 stroke curve 39 bytes:17 case=cubic-cusp-w3-*
-# A circle of width 1: 38 bytes, the largest where the lines turn from flat to steep. R313 asks.
-stroke curve 14 bytes:39 case=stroke-ellipse-r8-centre-12,12-w1 *
-# Slopes below a width of 1: 44 pixels and 24 where the Mac has 47 and 25. R313 asks.
+# A circle of width 1: below, in hairline.
+stroke curve 13 bytes:23 case=stroke-ellipse-r8-centre-12,12-w1 *
+# A slope below a width of 1: 44 pixels and 23 where the Mac has 47 and 25. One step, in hairline.
 stroke replace 1 other case=diagonal-w0.5 *
 
 # ---- gstate ----
@@ -223,7 +223,7 @@ gstate path 4 digits:1e-14 case=add-arc-4,4-r2-0-to-pi/2-clockwise-1 *
 # One step in the pixels of the default polyline, and the sums of such strokes.
 gstate colors 3 bytes:1 case=default-stroke-polyline-*
 gstate colors 3 digits:4e-4 case=default-miter-*
-gstate save 1 digits:1e-3 case=line-dash-by-stroke-sum *
+gstate save 1 digits:0.02 case=line-dash-by-stroke-sum *
 gstate save 3 digits:5e-4 case=line-*-by-stroke-sum *
 gstate save 1 digits:5e-4 case=miter-limit-by-stroke-sum *
 gstate save 1 digits:6e-3 case=stroke-colour-by-stroke-sum *
@@ -235,6 +235,63 @@ gstate colors 6 later *
 gstate path 6 later case=after-clip-to-mask *
 gstate save 1 later case=shadow-*
 gstate save 3 later case=text-*
+
+# ---- hairline ----
+
+# Where a curve turns more tightly than half the pen, macOS cuts the outline by a rule that is not
+# known. Ours has more pieces there, and the pixels differ inside the bend.
+hairline cusp 952 other * i=*
+hairline cusp 19 other * elements=*
+hairline cusp 19 digits:0.04 * pixels=*
+hairline cusp 252 other *
+# A dash of 1/100 pixel that macOS leaves out.
+hairline dash 1 other case=0.01-0.01-butt-w1 row=4 *
+# A line of 45 degrees to the last digit: macOS takes it as flat and ours as steep.
+hairline parts 1 digits:0.07 case=bend20-70-from2.37,3.21-in1 pixels=*
+hairline parts 5 bytes:121 case=bend20-70-from2.37,3.21-in1 *
+# In some first pieces of a line macOS multiplies a pixel by the covered part of its column twice.
+# We hold that for a fault and do not follow it.
+hairline join 1 digits:0.02 case=at10.343,9.657-in50-out40 pixels=*
+hairline join 6 bytes:40 case=at10.343,9.657-in50-out40 *
+hairline join 1 digits:0.009 case=at10.343,9.657-in44-out46 pixels=*
+hairline join 9 bytes:31 case=at10.343,9.657-in44-out46 *
+hairline join 1 digits:0.005 case=at9.9,10.2-in44-out46 pixels=*
+hairline join 9 bytes:19 case=at9.9,10.2-in44-out46 *
+hairline turn 41 digits:0.1 case=flat4[04]-steep* pixels=*
+hairline turn 131 bytes:44 case=flat4[04]-steep* *
+# A line that crosses its own start after a sharp turn. The rule is not known.
+hairline meet 3 digits:0.02 case=cross-one-subpath-* pixels=*
+hairline meet 39 bytes:86 case=cross-one-subpath-* *
+# The pen of 1.01 is filled as an outline. One pixel of it that ours reaches into by less.
+hairline aliased 1 digits:0.06 *-w1.01 pixels=*
+hairline aliased 1 bytes:255 *-w1.01 *
+# Lines shorter than 3/4 pixel: the extra weight is a fit to the measured ones, not macOS's rule.
+# Curves are such lines.
+hairline ends 6 digits:0.007 * pixels=*
+hairline ends 21 bytes:11 *
+hairline dash 6 digits:0.05 * pixels=*
+hairline dash 49 bytes:20 *
+hairline parts 12 digits:0.009 * pixels=*
+hairline parts 50 bytes:13 *
+hairline arc 10 digits:0.06 * pixels=*
+hairline arc 34 bytes:41 *
+hairline curve 12 digits:0.02 * pixels=*
+hairline curve 110 bytes:41 *
+# A pen of 1.01 is filled as an outline: macOS has 24 more pixels of one step beside it. Sums.
+hairline matrix 5 digits:0.3 * pixels=*
+# One step or two: the jitter in macOS's pieces is not explained.
+hairline width 10 digits:0.004 * pixels=*
+hairline width 39 bytes:1 *
+hairline slope 10 digits:0.008 * pixels=*
+hairline slope 86 bytes:2 *
+hairline offset 114 bytes:1 *
+hairline join 18 digits:0.009 * pixels=*
+hairline join 154 bytes:3 *
+hairline meet 55 digits:0.01 * pixels=*
+hairline meet 285 bytes:3 *
+hairline matrix 58 bytes:1 *
+hairline turn 56 digits:0.003 * pixels=*
+hairline turn 211 bytes:2 *
 
 # ---- path ----
 

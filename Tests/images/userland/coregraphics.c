@@ -757,7 +757,7 @@ static void pictures(void)
     } all[] = {
         {"fills", fills, 0x7a1f65b9},
         {"wide strokes", wide_strokes, 0xbb4d3149},
-        {"thin strokes", thin_strokes, 0xc8cafd70},
+        {"thin strokes", thin_strokes, 0xc3e39780},
         {"dashes", dashes, 0x5bddafb5},
         {"blends", blends, 0xe3b61575},
         {"everything", picture, 0x5f4f737a},

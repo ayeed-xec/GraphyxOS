@@ -11793,8 +11793,8 @@ overlaps itself only on the inner side of sharp corners.
 
 *Strokes at most one pixel wide* do not take this way: macOS paints each line by itself
 (`coregraphics/stroke:line`), and so does `src/raster/thin.c`. It is also six times as fast for
-the lines that most interfaces consist of. The rule is measured at a width of 1; below it, on a
-slope, one line supports it, and `coregraphics/hairline` (R313) asks for more.
+the lines that most interfaces consist of. The rule is measured by `coregraphics/hairline` (R313);
+claim 65 of the spec has it, with what is left.
 
 ### ADR-898 — Colour is converted by our own engine, from published numbers
 

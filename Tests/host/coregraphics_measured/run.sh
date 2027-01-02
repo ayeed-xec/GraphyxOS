@@ -9,7 +9,7 @@
 # The Mac printed the lines once as arm64 and once as x86_64, and each processor has its own.
 # PROCESSOR=arm64 on an x86_64 host builds static programs for arm64 and runs them under qemu-user.
 #
-# The lines of clip, dashes and gradient come from macOS 26.6.2, those of all others from
+# The lines of clip, dashes, gradient and hairline come from macOS 26.6.2, those of all others from
 # 26.3.
 #
 # Three probes are left out: library asks
@@ -23,7 +23,7 @@ framework="$root/Frameworks/CoreGraphics"
 standin="$root/Tests/host/corefoundation"
 results="${RESULTS:-$root/Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt}"
 newer="$root/Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt"
-probes=(bitmap blend clip color dashes data fill geometry gradient gstate image path stroke)
+probes=(bitmap blend clip color dashes data fill geometry gradient gstate hairline image path stroke)
 base="${BUILD_DIR:-${TMPDIR:-/tmp}}"
 mkdir -p "$base"
 out="$(mktemp -d "$base/coregraphics_measured.XXXXXX")"
@@ -80,7 +80,7 @@ failed=0
 for name in "${probes[@]}"; do
     lines=$results
     case $name in
-    clip | dashes | gradient) lines=$newer ;;
+    clip | dashes | gradient | hairline) lines=$newer ;;
     esac
     "$out/compare" "$name" "$lines" "$out/$name.lines" "$here/differences.txt" \
         "$processor" || failed=1

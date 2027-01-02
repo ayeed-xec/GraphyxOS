@@ -48,7 +48,6 @@ Apple source that is not published under an open licence, or from the old deskto
 | M1 | `Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`: what the libraries on a Mac with macOS 26.5 say of themselves |
 | M2 | `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`: the probes R300 to R312 and R318 (`Tests/probes/REQUESTS.md`) on a Mac15,6 (Apple M3 Pro) with macOS 26.3 (25D125), built with the SDK 26.5 (25F70). Cited with probe and check. Its x86_64 lines ran under Rosetta on the same Mac |
 | M3 | `Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`: R309, R313, R319 and R329 on a Mac16,12 (Apple M4) with macOS 26.6.2 (25G83), both architectures |
-| O- | open: R309, `coregraphics/clip`, and R313, `coregraphics/hairline`, which have no lines yet |
 
 ## What Apple ships
 
@@ -528,20 +527,43 @@ matched by geometry: the cuts that macOS makes in them are not all known.
     - Filling the path of `CGContextReplacePathWithStrokedPath` paints what the stroke would, in
       every case asked but a diagonal of width 0.5 (`replace`).
 
-    **Strokes at most 1 pixel wide** are painted another way than by filling their outline: caps
-    and joins have no effect (`coregraphics/gstate:save`, `line-cap-by-stroke-sum`), and a width of
-    0 paints nothing (`line`). The rule that we use (`src/raster/thin.h`) paints each line as a
-    parallelogram 1 pixel wide, cut along the axis that it runs less along, and adds up the lines of
-    a subpath to at most 255. Without anti-aliasing a line paints one pixel for each column, or
-    row if it is steeper (`line`). At a width of 1 it gives every measured line but for steps of 1 in
-    sloped ones, and but for a circle, where up to 39 of 255 differ where its lines turn from flat
-    to steep (`curve`). Narrower strokes are the same pixels times the width; on a slope only one
-    line shows that, `diagonal-w0.5` of `replace`, where 47 pixels differ from the filled outline
-    by up to 25 on macOS and 44 by up to 24 in ours. Pending-probe `coregraphics/hairline` (R313):
-    slopes below a width of 1, widths just above 1, and corners.
+    **Strokes at most 1 pixel wide** are painted another way than by filling their outline.
+    Measured by `coregraphics/hairline` (M3), the pixels the same on both architectures:
+    - Each line is a parallelogram 1 pixel wide, cut along the axis that it runs less along. A
+      narrower pen paints the same pixels times its width (`width`, `slope`, `offset`). A width of 0
+      paints nothing.
+    - Where a line goes on from another and the two run more along different axes, the second
+      starts half a pixel earlier (`turn`).
+    - A line adds its first and its last piece to what the lines before it left, to at most 255.
+      Of its other pieces a pixel gets the larger of old and new and a quarter of the smaller.
+      Subpaths make no difference; two strokes are blended (`meet`).
+    - Nothing is painted half a pen outside the box of the lines (`ends`).
+    - A stroke that is one line along an axis is a rectangle. Round and square caps make it longer
+      by half the pen, and one point with such caps is a square. Everywhere else caps and joins
+      have no effect (`ends`, `join`).
+    - A matrix that makes the pen an ellipse, by a scale or a skew, gets the filled outline, and so
+      does a width above 1, if only by 0.001 (`matrix`, `width`).
+    - Without anti-aliasing a line paints one pixel for each column, or row if it is steeper, that it
+      touches (`aliased`).
+    - Dashes of 1/100 pixel with gaps as long give a line of half the coverage, and those of 1/2
+      are painted one by one (`dash`). We change at a period of 0.045; where macOS does is not
+      measured.
 
-    Ours also differs from macOS where a curve has a cusp or a loop (`curve`): the rule by which
-    macOS cuts such curves is not known.
+    `src/raster/thin.h` has the rule in full. What it does not give, each listed in
+    `Tests/host/coregraphics_measured/differences.txt`:
+    - Steps of 1, seldom 2, in sloped lines.
+    - Lines shorter than about 3/4 pixel paint more than their length. Ours has a formula fitted to
+      the measured ones, which leaves up to 41 of 255 in curves of many short pieces (`parts`,
+      `arc`, `curve`).
+    - In some first pieces of a line macOS multiplies one pixel by the covered part of its column
+      twice, which leaves it too light by up to 44. We do not follow that.
+    - A sharp turn that crosses its own start differs in three pixels (`meet`).
+    - Several points with round caps in one stroke, or a point beside lines: not asked. Ours paints
+      none of those points.
+
+    Ours also differs from macOS where a curve has a cusp or a loop (`curve`; `cusp` of `hairline`):
+    the rule by which macOS cuts the outline of such curves is not known. Ours has up to 60
+    elements where macOS has 14 to 30, and the sum of the pixels differs by at most 4 %.
 
 ## Clipping
 
@@ -776,8 +798,9 @@ What is marked pending-probe above, or open, and what it waits for:
 
 1. Gradients: a shorter line after a longer one under each kind of matrix, circles under a matrix that
    scales, and the space that colours are mixed in when none is given: a changed probe.
-2. `coregraphics/hairline` (claim 65): strokes narrower than 1 pixel on a slope, their corners, and
-   where macOS cuts curves with a cusp or a loop. Measured (M3), not yet followed.
+2. Strokes (claim 65): where macOS cuts the outline of a curve with a cusp or a loop, what a line
+   shorter than 3/4 pixel paints, several points in one thin stroke, and from which length on
+   fine dashes are painted one by one: a changed probe.
 3. Conversions to and from CMYK (claim 44): the probe ended with a signal. They belong to phase 6.
 4. The filter that enlarges images (claim 75) and images on a provider that only reads at a
    position (claim 77): a changed probe, before phase 5.

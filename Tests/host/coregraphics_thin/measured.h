@@ -2,8 +2,8 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // What macOS 26.3 on an M3 Pro stored for strokes at most one pixel wide, copied from the output of
-// Tests/probes/coregraphics/stroke, gstate (default-stroke-polyline) and speed. Rows are
-// hexadecimal, top row first.
+// Tests/probes/coregraphics/stroke, gstate (default-stroke-polyline), speed and, on macOS 26.6.2,
+// hairline. Rows are hexadecimal, top row first.
 
 #ifndef MEASURED_H
 #define MEASURED_H
@@ -15,11 +15,14 @@ static const struct {
     bool antialias;
     const char *across_y, *across_x;
 } measured_lines[] = {
-    {4, 1, true, "007f7f00", "007f7f00"},     {4.5, 1, true, "00ff0000", "0000ff00"},
-    {4.25, 1, true, "00bf3f00", "003fbf00"},  {4.5, 0.5, true, "007f0000", "00007f00"},
-    {4.5, 0.1, true, "00190000", "00001900"}, {4.5, 0.01, true, "00030000", "00000300"},
-    {4, 1, false, "00ff0000", "0000ff00"},    {4.5, 1, false, "00ff0000", "0000ff00"},
-    {4.25, 1, false, "00ff0000", "0000ff00"},
+    {4, 1, true, "007f7f00", "007f7f00"},       {4.5, 1, true, "00ff0000", "0000ff00"},
+    {4.25, 1, true, "00bf3f00", "003fbf00"},    {4.5, 0.5, true, "007f0000", "00007f00"},
+    {4.5, 0.1, true, "00190000", "00001900"},   {4.5, 0.01, true, "00030000", "00000300"},
+    {4, 1, false, "00ff0000", "0000ff00"},      {4.5, 1, false, "00ff0000", "0000ff00"},
+    {4.25, 1, false, "00ff0000", "0000ff00"},   {4, 0.01, true, "00010100", "00010100"},
+    {4.5, 0.001, true, "00010000", "00000100"}, {4, 0.25, true, "001f1f00", "001f1f00"},
+    {4.5, 0.25, true, "003f0000", "00003f00"},  {4.3, 0.25, true, "00400000", "00004000"},
+    {4.3, 0.7, true, "00a60c00", "000ca600"},   {4.3, 1, true, "00cc3300", "0033cc00"},
 };
 
 // line: (2,2) to (20,14), width 1.
@@ -94,6 +97,9 @@ static const char measured_corner[] = "00000000000000000000000000000000"
 
 // speed, stroke-lines: pixels that 2000 lines reached, and the sum of their alphas.
 enum { MEASURED_PIXELS = 270770, MEASURED_SUM = 34726689 };
+
+// ends: the point (2.3,8.2), width 1, with a round or a square cap: two rows of two pixels.
+static const char measured_point[] = "238f0f3c";
 
 // save: the sums of (2,2), (6,2), (4,6), and of the circle of radius 3 as four lines.
 enum { MEASURED_TRIANGLE = 2087, MEASURED_SQUARE = 4168 };

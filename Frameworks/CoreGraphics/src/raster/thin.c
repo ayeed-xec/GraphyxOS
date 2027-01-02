@@ -15,7 +15,8 @@ enum {
     CHUNK = 64,  // columns
     PIECES = 16, // that are made together
     FULL = 256,
-    REACH = 3, // a piece covers no pixel further than this from its middle
+    STRONG = 1 << 16, // the strength of a pen one pixel wide
+    REACH = 3,        // a piece covers no pixel further than this from its middle
 };
 
 // Lines are cut here, beyond every clip box. What is left is exact to 2^-30.
@@ -23,6 +24,12 @@ enum {
 
 // A matrix or a division may end this much below a whole number of 256ths.
 #define ROUNDING 0x1p-20
+// A line that runs more along the other axis than the one it goes on from starts this much earlier.
+#define EARLY 0.5
+// Lines shorter than SHORT paint more than their length: a quarter of what is missing to it, and
+// half of that where they go on from another line. Below SHORTEST that goes to nothing.
+#define SHORT 0.75
+#define SHORTEST 0x1p-16
 // A middle this close to an edge between pixels is on it.
 #define NEAR 0x1p-28
 
@@ -32,36 +39,40 @@ struct line {
     double slope;
     double half;        // of the parallelogram's extent along b, in 256ths
     int32_t height;     // the same, both halves, without the fraction
-    int32_t strength;   // in 256ths
+    int32_t strength;   // in 65536ths
     int32_t row0, row1; // the rows it can touch, inside the clip
-    uint32_t subpath;   // rises
     bool along_x;
+    bool level;    // along an axis
+    double weight; // of a piece as long as a column, in 256ths
 };
 
 struct thin {
-    // The length of the image of a vector of length 1 along a line is the stroke's width across it.
-    struct affine across;
+    double width; // of the pen, in pixels
+    double share; // of it that paints
+    bool caps;
     struct pixel_box clip, extent;
+    struct box box; // of the centre lines
+    struct pixel_box painted;
     bool antialias, failed;
 
     struct point start, at;
-    uint32_t subpath;
+    // Where the last line ended, and along what it ran. NAN after one along an axis.
+    struct point ended;
+    bool ended_along_x;
 
     struct line *lines;
     size_t count, capacity;
-    size_t taken;         // lines with a length, also those outside the clip
-    struct point only[2]; // the first of them
+    // Lines with a length and lines without one, also those outside the clip; 2 stands for more.
+    int taken, points;
+    struct point only[2]; // the last one taken, or the last point while there is none
 
-    // For a sweep. `mask`, `sums` and `touched` are zero between bands.
+    // For a sweep. `mask` and `touched` are zero between bands.
     uint32_t *order, *active, *merged;
     size_t order_capacity, active_capacity, merged_capacity;
     size_t *first; // into `order`, for each band
     size_t first_capacity;
-    // BAND rows of the extent with a margin on each side, of all subpaths and of one.
-    uint8_t *mask, *sums;
-    size_t mask_capacity, sum_capacity;
-    uint32_t *added; // the places of `sums` that are not 0
-    size_t added_capacity, added_count;
+    uint8_t *mask; // BAND rows of the extent with a margin on each side
+    size_t mask_capacity;
     bool *touched; // for each CHUNK of columns of `mask`: lines of the band can have written there
     size_t touched_capacity;
     struct run {
@@ -70,7 +81,6 @@ struct thin {
     size_t runs_capacity;
     size_t stride, chunks; // of a row of `mask`
     int32_t row;           // the first of the band
-    bool alone;            // one line of its subpath is in the band
 };
 
 struct thin *thin_create(void)
@@ -88,8 +98,6 @@ void thin_destroy(struct thin *thin)
     free(thin->merged);
     free(thin->first);
     free(thin->mask);
-    free(thin->sums);
-    free(thin->added);
     free(thin->touched);
     free(thin->runs);
     free(thin);
@@ -120,27 +128,28 @@ bool thin_applies(const struct affine *m, double width)
     double w = fabs(width);
     if (!(w > 0) || !isfinite(w) || !(determinant > 0) || !isfinite(squares))
         return false;
-    // The larger of the matrix's two stretches.
-    double root = sqrt(fmax((squares - 2 * determinant) * (squares + 2 * determinant), 0));
-    return w * sqrt((squares + root) / 2) <= 1 + ROUNDING;
+    // Both columns of the matrix are as long and at right angles: the pen stays a circle.
+    double x = m->a * m->a + m->b * m->b, y = m->c * m->c + m->d * m->d;
+    if (fabs(x - y) > ROUNDING * squares || fabs(m->a * m->c + m->b * m->d) > ROUNDING * squares)
+        return false;
+    return w * sqrt(squares / 2) <= 1 + ROUNDING;
 }
 
-bool thin_begin(struct thin *thin, const struct affine *m, double width, struct pixel_box clip,
-                bool antialias)
+bool thin_begin(struct thin *thin, const struct affine *m, const struct thin_pen *pen,
+                struct pixel_box clip, bool antialias)
 {
     thin->count = 0;
-    thin->taken = 0;
-    thin->subpath = 0;
+    thin->taken = thin->points = 0;
     thin->failed = false;
-    thin->start = thin->at = (struct point){NAN, NAN};
+    thin->start = thin->at = thin->ended = (struct point){NAN, NAN};
+    thin->box = (struct box){INFINITY, INFINITY, -INFINITY, -INFINITY};
     thin->extent = (struct pixel_box){INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     if (clip.x0 < -RASTER_MAX_SIZE || clip.y0 < -RASTER_MAX_SIZE || clip.x1 > RASTER_MAX_SIZE ||
         clip.y1 > RASTER_MAX_SIZE)
         return false;
-    // No element is above 1 when the stroke is thin, and nothing is divided by the determinant,
-    // which can be too small for that.
-    double w = fabs(width);
-    thin->across = (struct affine){w * m->d, -w * m->b, -w * m->c, w * m->a, 0, 0};
+    thin->width = fmin(fabs(pen->width) * sqrt(fabs(m->a * m->d - m->b * m->c)), 1);
+    thin->share = pen->share;
+    thin->caps = pen->caps;
     thin->clip = clip;
     thin->antialias = antialias;
     return true;
@@ -153,13 +162,6 @@ static inline int32_t floor_small(double v)
 {
     int32_t n = (int32_t)v;
     return n - (v < n);
-}
-
-// The stroke's width in pixels at right angles to a line along `d`.
-static double width_across(const struct thin *thin, struct point d)
-{
-    struct point u = affine_apply(&thin->across, d);
-    return sqrt(u.x * u.x + u.y * u.y) / sqrt(d.x * d.x + d.y * d.y);
 }
 
 static double clamp(double v, double low, double high)
@@ -197,24 +199,48 @@ static bool pixels_near(double from, double to, int32_t *low, int32_t *high)
 static bool add_line(struct thin *thin, struct point p, struct point q)
 {
     struct point d = {q.x - p.x, q.y - p.y};
-    if (!isfinite(d.x) || !isfinite(d.y) || (d.x == 0 && d.y == 0))
+    if (!isfinite(d.x) || !isfinite(d.y))
         return true;
-    if (thin->taken++ == 0) {
+    const bool point = d.x == 0 && d.y == 0;
+    if (!point || thin->taken == 0) {
         thin->only[0] = p;
         thin->only[1] = q;
     }
-    struct line line = {.along_x = fabs(d.x) > fabs(d.y), .subpath = thin->subpath};
+    if (point) {
+        thin->points += thin->points < 2;
+        return true;
+    }
+    thin->taken += thin->taken < 2;
+    thin->box =
+        (struct box){fmin(thin->box.x0, fmin(p.x, q.x)), fmin(thin->box.y0, fmin(p.y, q.y)),
+                     fmax(thin->box.x1, fmax(p.x, q.x)), fmax(thin->box.y1, fmax(p.y, q.y))};
+    // Decided in single precision, as on macOS; the same both ways counts as steep.
+    const float run = (float)fabs(d.x), rise = (float)fabs(d.y);
+    struct line line = {.along_x = d.y == 0 || (d.x != 0 && run > rise),
+                        .level = d.x == 0 || d.y == 0};
     double b1;
     if (line.along_x)
         line.a0 = p.x, line.b0 = p.y, line.a1 = q.x, b1 = q.y;
     else
         line.a0 = p.y, line.b0 = p.x, line.a1 = q.y, b1 = q.x;
-    // Of unit size along its axis, so that no square overflows or is lost.
-    double length = fabs(line.a1 - line.a0);
-    double across = width_across(thin, (struct point){d.x / length, d.y / length});
     line.slope = (b1 - line.b0) / (line.a1 - line.a0);
-    line.strength = across >= 1 - ROUNDING ? FULL : (int32_t)ceil(across * 255 - 0.5 - ROUNDING);
+    line.strength = (int32_t)(thin->width * thin->share * (double)STRONG + ROUNDING);
     line.half = sqrt(1 + line.slope * line.slope) * ((double)FULL / 2);
+    const bool goes_on = p.x == thin->ended.x && p.y == thin->ended.y;
+    const double length = fmax(sqrt(d.x * d.x + d.y * d.y), SHORTEST),
+                 reach = fabs(line.a1 - line.a0);
+    double more = length < SHORT ? (SHORT / length - 1) / 4 : 0;
+    double early = 0;
+    if (!line.level && goes_on && line.along_x != thin->ended_along_x) {
+        early = line.a0 < line.a1 ? -EARLY : EARLY;
+        line.a0 += early;
+        line.b0 += line.slope * early;
+    }
+    // The early part has no more weight than any other line.
+    more *= (goes_on ? 0.5 : 1) * reach / (reach + fabs(early));
+    line.weight = (double)FULL * (1 + more);
+    thin->ended = line.level ? (struct point){NAN, NAN} : q;
+    thin->ended_along_x = line.along_x;
     if (line.a0 > line.a1) {
         double a = line.a0;
         line.a0 = line.a1;
@@ -258,7 +284,6 @@ static bool add_line(struct thin *thin, struct point p, struct point q)
 static bool sink_move(void *context, struct point p)
 {
     struct thin *thin = context;
-    thin->subpath += thin->subpath < UINT32_MAX;
     thin->start = thin->at = p;
     return true;
 }
@@ -283,50 +308,33 @@ struct path_sink thin_sink(struct thin *thin)
 
 // ---- coverage ----
 
-// a + b - a b / 255, rounded down.
-static inline uint8_t unite(uint32_t a, uint32_t b)
-{
-    uint32_t x = a * (255 - b);
-    return (uint8_t)(b + ((x + 1 + (x >> 8)) >> 8));
-}
-
-// The place in `mask` and `sums` of a pixel, in the margins too.
+// The place in `mask` of a pixel, in the margins too.
 static inline size_t place_of(const struct thin *thin, int32_t x, int32_t y)
 {
     return (size_t)(y - thin->row + MARGIN) * thin->stride + (size_t)(x - thin->extent.x0 + MARGIN);
 }
 
-// Coverage, 0 or more, of a line that is alone in its subpath.
-static inline void put_mask(uint8_t *at, int32_t coverage)
+// Coverage, 0 or more, of a piece at an end of its line: it is added to what is there.
+static inline void add(uint8_t *at, int32_t coverage)
 {
-    *at = unite(*at, coverage > 255 ? 255 : (uint32_t)coverage);
+    int32_t sum = *at + coverage;
+    *at = (uint8_t)(sum > 255 ? 255 : sum);
 }
 
-// The same of one that is not.
-static inline void put_sum(struct thin *thin, size_t place, int32_t coverage)
+// Of a piece between the ends: the larger of the two and a quarter of the other.
+static inline void merge(uint8_t *at, int32_t coverage)
 {
-    uint32_t old = thin->sums[place], sum = old + (uint32_t)coverage;
-    thin->added[thin->added_count] = (uint32_t)place;
-    thin->added_count += old == 0 && coverage != 0;
-    thin->sums[place] = (uint8_t)(sum > 255 ? 255 : sum);
+    int32_t old = *at, large = old > coverage ? old : coverage, small = old + coverage - large;
+    int32_t both = large + (small >> 2);
+    *at = (uint8_t)(both > 255 ? 255 : both);
 }
 
-static void put(struct thin *thin, size_t place, int32_t coverage)
+static void put(struct thin *thin, size_t place, int32_t coverage, bool end)
 {
-    if (thin->alone)
-        put_mask(thin->mask + place, coverage);
+    if (end)
+        add(&thin->mask[place], coverage);
     else
-        put_sum(thin, place, coverage);
-}
-
-static void unite_subpath(struct thin *thin)
-{
-    for (size_t i = 0; i < thin->added_count; i++) {
-        size_t place = thin->added[i];
-        thin->mask[place] = unite(thin->mask[place], thin->sums[place]);
-        thin->sums[place] = 0;
-    }
-    thin->added_count = 0;
+        merge(&thin->mask[place], coverage);
 }
 
 // Twice the area between 0 and a side that goes from height `high` to height `low` over one pixel,
@@ -337,11 +345,17 @@ static inline int32_t area_above(int32_t high, int32_t low, int32_t *below)
     return low >= 0 ? high + low : high > 0 ? high * high : 0;
 }
 
+// At most 2^15 in 256ths, by a strength in 65536ths.
+static inline int32_t weaken(int32_t coverage, int32_t strength)
+{
+    return (int32_t)((uint32_t)coverage * (uint32_t)strength >> 16);
+}
+
 // What a line covers beyond the pixel of its middle, on one side, where it reaches `high` and `low`
 // 256ths beyond that pixel's edge at the two ends of the piece. Paints those pixels, which are
 // `step` apart, and returns what they have together.
 static int32_t put_beyond(struct thin *thin, size_t place, ptrdiff_t step, int32_t high,
-                          int32_t low, int32_t weight, int32_t strength)
+                          int32_t low, int32_t weight, int32_t strength, bool end)
 {
     int32_t sum = 0;
     while (high > 0) {
@@ -356,7 +370,7 @@ static int32_t put_beyond(struct thin *thin, size_t place, ptrdiff_t step, int32
         int32_t here = (int32_t)(((double)area * next_below - (double)next * below) /
                                  (2.0 * below * next_below));
         place += (size_t)step;
-        put(thin, place, here * weight / FULL * strength / FULL);
+        put(thin, place, weaken(here * weight / FULL, strength), end);
         sum += here;
     }
     return sum;
@@ -409,31 +423,32 @@ static inline void make_pieces(const struct line *line, int32_t from, int32_t co
             middle[i] -= area;
         }
     }
-    if (strength == FULL)
+    if (strength == STRONG)
         return;
     for (int32_t i = 0; i < count; i++) {
-        out->beyond[0][i] = out->beyond[0][i] * strength >> 8;
-        out->beyond[1][i] = out->beyond[1][i] * strength >> 8;
-        out->middle[i] = out->middle[i] * strength >> 8;
+        out->beyond[0][i] = weaken(out->beyond[0][i], strength);
+        out->beyond[1][i] = weaken(out->beyond[1][i], strength);
+        out->middle[i] = weaken(out->middle[i], strength);
     }
 }
 
 // The same for piece `i` of `p` at `a`, when the line starts or ends in it or it reaches further.
 static void put_odd_piece(struct thin *thin, const struct line *line, const struct pieces *p,
-                          int32_t i, int32_t a, size_t place, ptrdiff_t up)
+                          int32_t i, int32_t a, size_t place, ptrdiff_t up, bool end_piece)
 {
     double begin = line->a0 > a ? line->a0 : a, end = line->a1 < a + 1 ? line->a1 : a + 1;
-    int32_t weight = (int32_t)((end - begin) * (double)FULL + ROUNDING), rest = line->height;
-    rest -= put_beyond(thin, place, -up, p->high[0][i], p->low[0][i], weight, line->strength);
-    rest -= put_beyond(thin, place, up, p->high[1][i], p->low[1][i], weight, line->strength);
-    put(thin, place, rest * weight / FULL * line->strength / FULL);
+    int32_t weight = (int32_t)((end - begin) * line->weight + ROUNDING), rest = line->height;
+    rest -= put_beyond(thin, place, -up, p->high[0][i], p->low[0][i], weight, line->strength,
+                       end_piece);
+    rest -=
+        put_beyond(thin, place, up, p->high[1][i], p->low[1][i], weight, line->strength, end_piece);
+    put(thin, place, weaken(rest * weight / FULL, line->strength), end_piece);
 }
 
 // The pieces with a in from .. to - 1, which the line reaches.
 static void cover(struct thin *thin, const struct line *line, int32_t from, int32_t to)
 {
-    const bool alone = thin->alone;
-    const int32_t whole0 = -floor_small(-line->a0), whole1 = floor_small(line->a1);
+    const int32_t first = floor_small(line->a0), last = -floor_small(-line->a1) - 1;
     const ptrdiff_t stride = (ptrdiff_t)thin->stride;
     const ptrdiff_t along = line->along_x ? 1 : stride, up = line->along_x ? stride : 1;
     const ptrdiff_t origin = (MARGIN - (ptrdiff_t)thin->row) * stride + MARGIN - thin->extent.x0;
@@ -445,18 +460,14 @@ static void cover(struct thin *thin, const struct line *line, int32_t from, int3
         for (int32_t i = 0; i < count; i++) {
             int32_t a = from + i;
             size_t place = (size_t)(origin + a * along + p.b[i] * up);
-            if (a < whole0 || a >= whole1 || p.high[0][i] > FULL || p.high[1][i] > FULL)
-                put_odd_piece(thin, line, &p, i, a, place, up);
-            else if (alone) {
-                put_mask(mask + place - up, p.beyond[0][i]);
-                put_mask(mask + place, p.middle[i]);
-                put_mask(mask + place + up, p.beyond[1][i]);
+            bool end = a == first || a == last;
+            if (end || p.high[0][i] > FULL || p.high[1][i] > FULL) {
+                put_odd_piece(thin, line, &p, i, a, place, up, end);
+                continue;
             }
-            else {
-                put_sum(thin, place - (size_t)up, p.beyond[0][i]);
-                put_sum(thin, place, p.middle[i]);
-                put_sum(thin, place + (size_t)up, p.beyond[1][i]);
-            }
+            merge(mask + place - up, p.beyond[0][i]);
+            merge(mask + place, p.middle[i]);
+            merge(mask + place + up, p.beyond[1][i]);
         }
     }
 }
@@ -464,13 +475,10 @@ static void cover(struct thin *thin, const struct line *line, int32_t from, int3
 static void cover_aliased(struct thin *thin, const struct line *line, int32_t from, int32_t to)
 {
     for (int32_t a = from; a < to; a++) {
-        double middle = a + 0.5;
-        if (middle < line->a0 || middle >= line->a1)
-            continue;
-        double c = line->b0 + line->slope * (middle - line->a0);
+        double c = line->b0 + line->slope * (a + 0.5 - line->a0);
         size_t place = line->along_x ? place_of(thin, a, -floor_small(-(c - NEAR)) - 1)
                                      : place_of(thin, floor_small(c + NEAR), a);
-        put(thin, place, 255);
+        thin->mask[place] = 255;
     }
 }
 
@@ -533,20 +541,35 @@ static inline uint64_t chunk_bits(const uint8_t *chunk)
     return bits;
 }
 
+// The pixels less than half the pen outside the box of the lines: no others are painted.
+static struct pixel_box painted_box(const struct thin *thin)
+{
+    const struct pixel_box *e = &thin->extent;
+    const struct box *b = &thin->box;
+    const double half = thin->width / 2;
+    return (struct pixel_box){
+        (int32_t)clamp(floor(b->x0 - half + NEAR), e->x0, e->x1),
+        (int32_t)clamp(floor(b->y0 - half + NEAR), e->y0, e->y1),
+        (int32_t)clamp(ceil(b->x1 + half - NEAR), e->x0, e->x1),
+        (int32_t)clamp(ceil(b->y1 + half - NEAR), e->y0, e->y1),
+    };
+}
+
 // Sends what the chunks from .. to - 1 of a row have. Their last column is empty, because what a
 // line touches is counted one column further than it writes.
 static void send_chunks(const struct thin *thin, size_t row, size_t from, size_t to,
                         span_function function, void *context)
 {
     const uint8_t *mask = &thin->mask[(row + MARGIN) * thin->stride];
-    const size_t last = MARGIN + (size_t)(thin->extent.x1 - thin->extent.x0);
+    const size_t first = MARGIN + (size_t)(thin->painted.x0 - thin->extent.x0);
+    const size_t last = MARGIN + (size_t)(thin->painted.x1 - thin->extent.x0);
     struct span span = {.y = thin->row + (int32_t)row, .coverage = 255};
     size_t start = 0;
     uint64_t before = 0; // 1 inside a span
     for (size_t chunk = from; chunk < to; chunk++) {
         uint64_t bits = chunk_bits(mask + chunk * CHUNK);
-        if (chunk == 0)
-            bits &= ~(uint64_t)0 << MARGIN;
+        if (chunk * CHUNK < first)
+            bits &= first >= (chunk + 1) * CHUNK ? 0 : ~(uint64_t)0 << (first - chunk * CHUNK);
         if ((chunk + 1) * CHUNK > last)
             bits &= last <= chunk * CHUNK ? 0 : ~(uint64_t)0 >> ((chunk + 1) * CHUNK - last);
         // Where spans start and end, in turn.
@@ -583,7 +606,10 @@ static size_t find_runs(struct thin *thin)
 static void send_band(struct thin *thin, span_function function, void *context)
 {
     const size_t runs = find_runs(thin);
-    for (size_t row = 0; row < BAND && thin->row + (int32_t)row < thin->extent.y1; row++) {
+    for (size_t row = 0; row < BAND; row++) {
+        int32_t y = thin->row + (int32_t)row;
+        if (y < thin->painted.y0 || y >= thin->painted.y1)
+            continue;
         for (size_t i = 0; i < runs; i++)
             send_chunks(thin, row, thin->runs[i].from, thin->runs[i].to, function, context);
     }
@@ -612,7 +638,7 @@ static void sort_lines(struct thin *thin, size_t bands)
 }
 
 // The `active` lines that reach the band and the `count` new ones, both in rising order, become
-// the active ones in rising order, so that the lines of a subpath stay together.
+// the active ones in rising order, because what lines give together depends on their order.
 static size_t merge_lines(struct thin *thin, size_t active, const uint32_t *fresh, size_t count)
 {
     size_t i = 0, j = 0, n = 0;
@@ -634,23 +660,52 @@ static size_t merge_lines(struct thin *thin, size_t active, const uint32_t *fres
     return n;
 }
 
-// One line along an axis, one pixel wide.
+// How much of the pixel `p` lies between `from` and `to`, in 255ths: the lower edge rounded down to
+// a 256th and the upper one to the 256th before it.
+static int32_t part_of(int32_t p, double from, double to)
+{
+    double low = clamp(from - p, 0, 1), high = clamp(to - p, 0, 1);
+    int32_t part =
+        (int32_t)ceil(high * (double)FULL - NEAR) - 1 - (int32_t)floor(low * (double)FULL + NEAR);
+    return high > low && part > 0 ? part : 0;
+}
+
+// The stroke that is one line along an axis, or one point: a rectangle. Caps that are not flat
+// make it longer at both ends.
 static bool is_rectangle(const struct thin *thin)
 {
     struct point p = thin->only[0], q = thin->only[1];
-    if (thin->taken != 1 || !thin->antialias || (p.x != q.x && p.y != q.y))
+    if (!thin->antialias || thin->share < 1)
         return false;
-    struct point d = {p.y == q.y ? 1 : 0, p.y == q.y ? 0 : 1};
-    return width_across(thin, d) >= 1 - ROUNDING;
+    return thin->taken == 0 ? thin->points == 1 && thin->caps
+                            : thin->taken == 1 && (p.x == q.x || p.y == q.y);
 }
 
 static void send_rectangle(const struct thin *thin, span_function function, void *context)
 {
-    struct point p = thin->only[0], q = thin->only[1];
-    double x = p.y == q.y ? 0 : 0.5, y = 0.5 - x;
+    const struct point p = thin->only[0], q = thin->only[1];
+    const double half = thin->width / 2, cap = thin->caps ? half : 0;
+    const double x = p.x == q.x && p.y != q.y ? half : cap,
+                 y = p.y == q.y && p.x != q.x ? half : cap;
     struct box box = {fmin(p.x, q.x) - x, fmin(p.y, q.y) - y, fmax(p.x, q.x) + x,
                       fmax(p.y, q.y) + y};
-    raster_rect(box, thin->clip, true, function, context);
+    const struct pixel_box *c = &thin->clip;
+    struct pixel_box in = {
+        (int32_t)clamp(floor(box.x0), c->x0, c->x1), (int32_t)clamp(floor(box.y0), c->y0, c->y1),
+        (int32_t)clamp(ceil(box.x1), c->x0, c->x1), (int32_t)clamp(ceil(box.y1), c->y0, c->y1)};
+
+    for (int32_t row = in.y0; row < in.y1; row++) {
+        const int32_t part = part_of(row, box.y0, box.y1);
+        for (int32_t at = in.x0; part > 0 && at < in.x1;) {
+            const int32_t across = part_of(at, box.x0, box.x1);
+            // Every pixel between the first and the last one is whole.
+            const int32_t next = across == 255 && in.x1 - 1 > at + 1 ? in.x1 - 1 : at + 1;
+            struct span span = {row, at, next - at, (uint8_t)(across * part / 255), NULL};
+            if (span.coverage > 0)
+                function(context, &span);
+            at = next;
+        }
+    }
 }
 
 bool thin_sweep(struct thin *thin, span_function function, void *context)
@@ -674,28 +729,19 @@ bool thin_sweep(struct thin *thin, span_function function, void *context)
         !NEED(thin->merged, thin->merged_capacity, thin->count) ||
         !NEED(thin->first, thin->first_capacity, bands + 1) ||
         !NEED(thin->mask, thin->mask_capacity, places) ||
-        !NEED(thin->sums, thin->sum_capacity, places) ||
-        !NEED(thin->added, thin->added_capacity, places + 1) ||
         !NEED(thin->touched, thin->touched_capacity, thin->chunks) ||
         !NEED(thin->runs, thin->runs_capacity, thin->chunks))
         return false;
     sort_lines(thin, bands);
+    thin->painted = painted_box(thin);
 
     size_t active = 0;
     for (size_t band = 0; band < bands; band++) {
         thin->row = e.y0 + (int32_t)(band * BAND);
         active = merge_lines(thin, active, thin->order + thin->first[band],
                              thin->first[band + 1] - thin->first[band]);
-        for (size_t i = 0, next; i < active; i = next) {
-            uint32_t subpath = thin->lines[thin->active[i]].subpath;
-            for (next = i + 1; next < active; next++)
-                if (thin->lines[thin->active[next]].subpath != subpath)
-                    break;
-            thin->alone = next == i + 1;
-            for (size_t k = i; k < next; k++)
-                cover_band(thin, &thin->lines[thin->active[k]]);
-            unite_subpath(thin);
-        }
+        for (size_t i = 0; i < active; i++)
+            cover_band(thin, &thin->lines[thin->active[i]]);
         if (active > 0)
             send_band(thin, function, context);
     }
