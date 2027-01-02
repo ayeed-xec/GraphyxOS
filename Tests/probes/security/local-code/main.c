@@ -4,7 +4,7 @@
 // What macOS lets a program do that no one but its author signed: its flags, the
 // memory it may make executable, which entitlement keys stop it or reach it, which
 // libraries it may load, and what a set-user-ID copy and a script get.
-// Spec: Docs/design/CODESIGN-ENFORCEMENT.md (R263, R264, R265).
+// Spec: Docs/design/CODESIGN-ENFORCEMENT.md (R263 to R268).
 //
 // The probe copies its own file, signs the copies with codesign(1) in several ways
 // and starts each with a question. It needs no password and changes no setting.
@@ -15,7 +15,9 @@
 
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <libkern/OSCacheControl.h>
 #include <mach-o/dyld.h>
+#include <mach-o/ldsyms.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <spawn.h>
@@ -114,6 +116,45 @@ __attribute__((noinline, used, section("__TEXT,__probe"), aligned(16384))) stati
 after_text(void)
 {
     return 8;
+}
+
+// Writes a function that only returns into memory of its own, makes the memory
+// executable and calls it. The line printed last says how far it came.
+static int answer_run_made(const char *check)
+{
+#if defined(__x86_64__)
+    static const unsigned char code[] = {0xc3};
+#else
+    static const unsigned char code[] = {0xc0, 0x03, 0x5f, 0xd6};
+#endif
+    void *page = mmap(NULL, 0x4000, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    void (*function)(void);
+    char name[96];
+
+    must(page != MAP_FAILED, "mmap");
+    memcpy(page, code, sizeof(code));
+    snprintf(name, sizeof(name), "%s.executable", check);
+    CHECK(name, mprotect(page, 0x4000, PROT_READ | PROT_EXEC));
+    fflush(stdout);
+    sys_icache_invalidate(page, sizeof(code));
+    memcpy(&function, &page, sizeof(function));
+    function();
+    snprintf(name, sizeof(name), "%s.ran", check);
+    probe_note(name, "done");
+    return 0;
+}
+
+// Calls a function whose page was changed in the file after it was signed.
+static int answer_changed(const char *check)
+{
+    char name[96];
+
+    probe_note(check, "started");
+    fflush(stdout);
+    snprintf(name, sizeof(name), "%s.ran", check);
+    probe_note(name, "value=%d", after_text());
+    snprintf(name, sizeof(name), "%s.flags-after", check);
+    return answer_flags(name);
 }
 
 // Makes a page of its own code writable, writes the byte that is there already,
@@ -270,11 +311,59 @@ static void note_child(const char *check, mach_port_t port, pid_t pid)
 {
     int message = arrives(port);
     int status = 0;
+    pid_t ended = waitpid(pid, &status, WNOHANG);
 
-    (void)kill(pid, SIGKILL);
-    must(waitpid(pid, &status, 0) == pid, "waitpid");
-    probe_note(check, "delivered=%d message=%d child-signal=%d", message != 0, message,
-               signal_of(status));
+    // Whether it still waits tells a message that went elsewhere from none.
+    if (ended != pid) {
+        (void)kill(pid, SIGKILL);
+        must(waitpid(pid, &status, 0) == pid, "waitpid");
+    }
+    probe_note(check, "delivered=%d message=%d still-there=%d child-signal=%d", message != 0,
+               message, ended != pid, signal_of(status));
+}
+
+// Sets the port and becomes another program, which then faults; and starts that
+// program with the port given to posix_spawn.
+static int answer_exceptions_of(const char *check, const char *program)
+{
+    char name[96];
+    char *argv[] = {(char *)program, "--answer", "fault", (char *)check, NULL};
+    mach_port_t port = new_port();
+    mach_port_t given = MACH_PORT_NULL;
+    posix_spawnattr_t attributes;
+    pid_t pid;
+    int error;
+
+    if (task_set_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, port) == KERN_SUCCESS) {
+        snprintf(name, sizeof(name), "%s.before-exec", check);
+        fflush(stdout);
+        pid = fork();
+        must(pid >= 0, "fork");
+        if (pid == 0) {
+            if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &given) !=
+                    KERN_SUCCESS ||
+                set_port(name, given) != KERN_SUCCESS)
+                _exit(3);
+            fflush(stdout);
+            execv(program, argv);
+            _exit(4);
+        }
+        note_child(name, port, pid);
+    }
+
+    snprintf(name, sizeof(name), "%s.at-spawn", check);
+    must(posix_spawnattr_init(&attributes) == 0, "posix_spawnattr_init");
+    error = posix_spawnattr_setexceptionports_np(
+        &attributes, EXC_MASK_BAD_ACCESS, port,
+        (exception_behavior_t)(EXCEPTION_DEFAULT | MACH_EXCEPTION_CODES), THREAD_STATE_NONE);
+    if (error == 0)
+        error = posix_spawn(&pid, program, NULL, &attributes, argv, environ);
+    posix_spawnattr_destroy(&attributes);
+    if (error != 0)
+        probe_note(name, "started=0 errno=%s(%d)", probe_errno_name(error), error);
+    else
+        note_child(name, port, pid);
+    return 0;
 }
 
 // The four ways a program comes to an exception port, each for a bad access:
@@ -369,6 +458,12 @@ static int answer(int argc, char **argv)
         return answer_inserted(check);
     if (strcmp(what, "exceptions") == 0)
         return answer_exceptions(check, argv[0]);
+    if (strcmp(what, "exceptions-of") == 0)
+        return answer_exceptions_of(check, more);
+    if (strcmp(what, "run-made") == 0)
+        return answer_run_made(check);
+    if (strcmp(what, "changed") == 0)
+        return answer_changed(check);
     if (strcmp(what, "fault") == 0)
         return fault();
     return 2;
@@ -477,8 +572,9 @@ static void codesign(const char *check, const char *file, const char *a, const c
     probe_note(name, "status=0x%x", run(argv, environ, 1));
 }
 
-// A copy signed ad hoc with one entitlement key set to true.
-static void entitled_copy(const char *self, const char *program, const char *key)
+// A copy signed ad hoc with one entitlement key and its value, in the words of a
+// property list.
+static void entitled_copy(const char *self, const char *program, const char *key, const char *value)
 {
     char plist[64], text[512], name[96];
     char *argv[] = {"/usr/bin/codesign", "-f", "-s", "-", "--entitlements", plist,
@@ -487,8 +583,8 @@ static void entitled_copy(const char *self, const char *program, const char *key
     snprintf(plist, sizeof(plist), "%s.plist", program);
     snprintf(text, sizeof(text),
              "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-             "<plist version=\"1.0\"><dict><key>%s</key><true/></dict></plist>\n",
-             key);
+             "<plist version=\"1.0\"><dict><key>%s</key>%s</dict></plist>\n",
+             key, value);
     write_text(plist, text);
     copy_file(self, program, 0700);
     snprintf(name, sizeof(name), "%s.codesign", program);
@@ -552,7 +648,7 @@ static void keys(const char *self)
     char check[96];
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        entitled_copy(self, cases[i].program, cases[i].key);
+        entitled_copy(self, cases[i].program, cases[i].key, "<true/>");
         snprintf(check, sizeof(check), "%s.flags", cases[i].program);
         ask(cases[i].program, "flags", check, "");
         snprintf(check, sizeof(check), "%s.entitlements", cases[i].program);
@@ -649,6 +745,80 @@ static void loading(void)
     ask("script-plain", "flags", "script.interpreter-without-x", "");
 }
 
+// R266: what decides whether a key stops the program: its name or its value.
+static void values(const char *self)
+{
+    static const struct {
+        const char *program;
+        const char *key;
+        const char *value;
+    } cases[] = {
+        {"value-other-false", "org.graphyx.probe.key", "<false/>"},
+        {"value-other-empty", "org.graphyx.probe.key", "<string></string>"},
+        {"value-long-id-empty", "com.apple.application-identifier", "<string></string>"},
+        {"value-long-id", "com.apple.application-identifier", "<string>org.graphyx.probe</string>"},
+        {"value-id", "application-identifier", "<string>org.graphyx.probe</string>"},
+        {"value-groups", "keychain-access-groups",
+         "<array><string>org.graphyx.probe</string></array>"},
+        {"value-team", "com.apple.developer.team-identifier", "<string>GRAPHYX000</string>"},
+        {"value-security-made-up", "com.apple.security.graphyx-probe", "<true/>"},
+        {"value-app-groups", "com.apple.security.application-groups",
+         "<array><string>org.graphyx.probe</string></array>"},
+        {"value-debugger", "com.apple.security.cs.debugger", "<true/>"},
+        {"value-unsigned-memory", "com.apple.security.cs.allow-unsigned-executable-memory",
+         "<true/>"},
+        {"value-dyld", "com.apple.security.cs.allow-dyld-environment-variables", "<true/>"},
+        {"value-page-protection", "com.apple.security.cs.disable-executable-page-protection",
+         "<true/>"},
+    };
+    char check[96];
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        entitled_copy(self, cases[i].program, cases[i].key, cases[i].value);
+        snprintf(check, sizeof(check), "%s.flags", cases[i].program);
+        ask(cases[i].program, "flags", check, "");
+    }
+}
+
+// R267: whether another program receives the exception message.
+static void other_programs(const char *self)
+{
+    char *adhoc[] = {"/usr/bin/codesign",       "-f",          "-s", "-", "-i",
+                     "org.graphyx.probe.other", "adhoc-other", NULL};
+    char *runtime[] = {
+        "/usr/bin/codesign", "-f", "-s", "-", "-o", "runtime", "-i", "org.graphyx.probe.other",
+        "runtime-other",     NULL};
+
+    copy_file(self, "adhoc-other", 0700);
+    probe_note("adhoc-other.codesign", "status=0x%x", run(adhoc, environ, 1));
+    copy_file(self, "runtime-other", 0700);
+    probe_note("runtime-other.codesign", "status=0x%x", run(runtime, environ, 1));
+    ask("adhoc", "exceptions-of", "adhoc.exception-of-adhoc", "./adhoc-other");
+    ask("adhoc", "exceptions-of", "adhoc.exception-of-runtime", "./runtime-other");
+    ask("runtime", "exceptions-of", "runtime.exception-of-runtime", "./runtime-other");
+}
+
+// R268: code made while it runs, and a page changed in the file after signing.
+static void pages(const char *self)
+{
+    off_t place = (off_t)((uintptr_t)after_text - (uintptr_t)&_mh_execute_header) + 256;
+    unsigned char byte = 0;
+    int file;
+
+    ask("adhoc", "run-made", "adhoc.run-made", "");
+    ask("runtime", "run-made", "runtime.run-made", "");
+
+    // The function is a few bytes at the start of its page; the byte changed is
+    // filling behind it, so what the function does stays the same.
+    copy_file(self, "changed", 0700);
+    codesign("changed", "changed", "-f", "-s", "-", NULL);
+    file = open("changed", O_RDWR);
+    must(file >= 0 && pread(file, &byte, 1, place) == 1, "read the copy");
+    byte ^= 1;
+    must(pwrite(file, &byte, 1, place) == 1 && close(file) == 0, "change the copy");
+    ask("changed", "changed", "changed.page", "");
+}
+
 int main(int argc, char **argv)
 {
     static const int signals[] = {SIGINT,  SIGTERM, SIGHUP, SIGQUIT, SIGPIPE,
@@ -681,5 +851,8 @@ int main(int argc, char **argv)
     exceptions();
     keys(self);
     loading();
+    values(self);
+    other_programs(self);
+    pages(self);
     return 0;
 }

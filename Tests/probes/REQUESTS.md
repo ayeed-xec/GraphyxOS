@@ -1145,6 +1145,86 @@ windows they open themselves, take no picture and ask for no permission.
   in a program without the entitlement).
 - State: open
 
+### R263 security/local-code: the flags and the memory of a program only its author signed
+- Needed by: ADR-800 (the kinds of code, point 1).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (`Tests/probes/run.sh security/local-code`, as an
+  ordinary user; no password, no setting changed). The Mac is Apple silicon, so the x86_64
+  lines come from Rosetta and are marked so where they are used.
+- Asks, for a copy as the linker wrote it (`linker`), one signed ad hoc (`adhoc`), one signed ad
+  hoc with the runtime flag (`runtime`) and one with its signature removed (`unsigned`):
+  `flags` (`csops` with `CS_OPS_STATUS`), `mmap-rwx`, `mmap-jit`, `mprotect-x`, `write-text`
+  (its own code made writable, written, made executable, run: the last line says how far it
+  came), and for each `.end` how the copy ended. On arm64 the unsigned copy is started once.
+  For `adhoc` and `runtime` also `exception.*`, each for a bad access and a port the program
+  sets with `task_set_exception_ports` (`.set`: what the call answered, plain and, if that was
+  refused, with `EXCEPTION_IDENTITY_PROTECTED`; `.hand-on`: whether the port could be handed to
+  a child): `on-itself`, `other-holds` (set by the one that faults, the
+  receive right in its parent), `before-fork` (set by the parent, the child faults),
+  `before-exec` (set, then exec of the same copy, which faults): whether the message arrived.
+- Leaves: nothing in its work directory. A copy that macOS ends may leave a crash report in
+  `~/Library/Logs/DiagnosticReports`; there are few such copies.
+- State: open
+
+### R264 security/local-code: entitlement keys of a program signed ad hoc
+- Needed by: ADR-800 (points 6 and 7). No copy asks for a sandbox: it would leave a container
+  directory in the user's Library, so point 3 is not asked of the Mac.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines that start with `key-`.
+- Asks, for a copy signed ad hoc with one key each (`com.apple.security.cs.allow-jit`,
+  `com.apple.security.get-task-allow`, `com.apple.security.cs.disable-library-validation`,
+  `com.apple.private.security.no-sandbox`, the made-up
+  `com.apple.private.graphyx-probe`, `task_for_pid-allow`, `org.graphyx.probe.key`): `.codesign`
+  (whether codesign(1) signed it), `.flags`, `.entitlements` (the length of what `csops` with
+  `CS_OPS_ENTITLEMENTS_BLOB` hands out and whether the key is in it), `.end` (started or not,
+  status, signal); and `key-jit.runtime.mmap-jit` (MAP_JIT under the runtime flag with the key).
+- State: open
+
+### R265 security/local-code: libraries, a set-user-ID copy and scripts
+- Needed by: ADR-800 (points 2, 4 and 5).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: the same run, the lines `*.dlopen-*`, `*.dyld-insert`, `setuid-self.*`, `setgid.*` and `script.*`. It
+  compiles a one-line library with the Mac's clang.
+- Asks: `dlopen-adhoc` and `dlopen-unsigned` from the `adhoc` and the `runtime` copy (opened or
+  not, the flags after, how the copy ended); `dyld-insert` (whether `DYLD_INSERT_LIBRARIES`
+  brought the library in); `setuid-self.dyld-insert` (mode 4700, owner the user who runs the
+  probe: the kernel changes no identity, so it shows only whether the bit alone matters) and
+  `setgid.dyld-insert` (mode 2700 in another group of the same user, where the group does
+  change: `issetugid`, the IDs, the variable); both are for the owner alone and are removed as
+  soon as they have answered, also after a signal; `script.adhoc-interpreter` and
+  `script.interpreter-without-x`.
+- State: open
+
+### R266 security/local-code: whether the name of an entitlement key or its value stops the program
+- Needed by: ADR-800 (the entitlements of such a program).
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263; about ten more copies that
+  macOS may end, each with a crash report)
+- Asks: `value-*.flags`, for a copy signed ad hoc with one key: an invented key that is false or
+  an empty string, the application identifier under both names (one also empty), the keychain
+  groups, the team, an invented `com.apple.security` key, the application groups, and the four
+  documented `com.apple.security.cs` keys that R264 does not ask.
+- State: open
+
+### R267 security/local-code: who receives the exception message of another program
+- Needed by: ADR-799, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `*.exception-of-*`, for a port set before exec of another program (`before-exec`) and one
+  given to `posix_spawn` (`at-spawn`): from ad hoc to ad hoc, to one with the runtime flag, and
+  between two with the runtime flag. `still-there=1` with `delivered=0` means that the program
+  had not ended after two seconds; the lines of R263 now say it too.
+- State: open
+
+### R268 security/local-code: code made while it runs, and a page changed after signing
+- Needed by: ADR-791, ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `adhoc.run-made` and `runtime.run-made` (memory written, then made executable with
+  `mprotect`, then called), `changed.page` (a function whose page was changed in the file after it
+  was signed ad hoc: whether it runs, and the flags after).
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
