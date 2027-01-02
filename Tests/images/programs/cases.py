@@ -4,7 +4,7 @@
 """The cases of the image "programs" (Tests/images/programs/init.c): what each of the programs is
 given and what it has to write.
 
-    cases.py <new directory>
+    cases.py <new directory> <Homebrew's prefix>
 
 No expected output is a copy of what a program wrote in our system. Each follows from the input
 here, from Python's own zlib and bz2, or from the format strings in the program's source: pngfix.c
@@ -20,7 +20,7 @@ import zlib
 
 OUT = sys.argv[1]
 os.mkdir(OUT)
-H = '@@HOMEBREW_PREFIX@@/opt/'
+H = sys.argv[2] + '/opt/'
 
 
 def case(n, run, inp=None, out=b'', status=None):

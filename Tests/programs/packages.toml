@@ -4,7 +4,8 @@
 # Open-source macOS programs built elsewhere, as test subjects (ADR-1090). They are
 # Homebrew's bottles: fetched by digest, never committed, and run only inside the
 # guest. `licence` is what the formula states; a package under the GPL is run as a
-# subject and no part of it enters this tree.
+# subject and no part of it enters this tree. `needs` names the packages whose libraries
+# a program of Tests/images/programs/cases.py loads.
 
 [[package]]
 name    = "bzip2"
@@ -75,6 +76,7 @@ arm64   = { url = "https://ghcr.io/v2/homebrew/core/pcre2/blobs/sha256:502f474e6
 [[package]]
 name    = "jq"
 version = "1.8.2"
+needs   = ["oniguruma"]
 licence = "MIT"
 source  = "https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-1.8.2.tar.gz"
 arm64   = { url = "https://ghcr.io/v2/homebrew/core/jq/blobs/sha256:ca67c64d0aaf1e5472790ec2cc081ff7972316f27095d8a8aab81b3321247036", sha256 = "ca67c64d0aaf1e5472790ec2cc081ff7972316f27095d8a8aab81b3321247036" }
@@ -119,6 +121,7 @@ arm64   = { url = "https://ghcr.io/v2/homebrew/core/ninja/blobs/sha256:7bb261a70
 [[package]]
 name    = "leveldb"
 version = "1.23"
+needs   = ["snappy"]
 licence = "BSD-3-Clause"
 source  = "https://github.com/google/leveldb/archive/refs/tags/1.23.tar.gz"
 arm64   = { url = "https://ghcr.io/v2/homebrew/core/leveldb/blobs/sha256:3a3373ff147b1d86903e34ffbb189d010826bf7acfeae4de3481fabd01e156e4", sha256 = "3a3373ff147b1d86903e34ffbb189d010826bf7acfeae4de3481fabd01e156e4" }

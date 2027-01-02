@@ -55,3 +55,6 @@ smp SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
 # No job ran this one before the groups either; it is listed so that the fact is
 # written down and not the silence of a list.
 none Tests/boot/smoke-macho-arm64.sh
+# Its programs are others' and not ours to store, so the one who runs it names a
+# directory that has them (ADR-1091).
+none Tests/boot/smoke-programs.sh

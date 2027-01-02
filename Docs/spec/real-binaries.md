@@ -5,8 +5,7 @@
 
 What unmodified macOS programs need from this system, measured on the programs
 themselves with `forge census` (ADR-1090). `Tests/programs/packages.toml` names the
-packages by URL and digest, each with its licence. None is committed, and none has been
-run here yet.
+packages by URL and digest, each with its licence. None is committed.
 
 ## The stack probe
 
@@ -33,15 +32,17 @@ The name differs by architecture, and only in its underscores: x86_64 programs b
 `Tests/images/userland/stack-probe.c` calls each name as clang's code does, and with a frame
 larger than what is left of a small stack: that must fault in the guard page.
 
-## How the first programs ran
+## Running them
 
-On 2027-01-02, 12 of 12 cases passed on arm64 (bzip2, cmark, expat, jq, leveldb, libpng, lua)
-and 8 of 8 on x86_64 (bzip2, cmark, jq, lua), in QEMU. This is not yet an unmodified Mac
-program under the final rule:
+`Tests/boot/smoke-programs.sh` boots a volume with the packages below and gives each program a
+known input (ADR-1091). The caller names a
+directory with the programs. x86_64 has fewer because
+not every bottle is pinned for it.
 
-- They ran in the form an installation leaves: Homebrew's path placeholders replaced and the
-  changed files signed again ad hoc.
-- They ran because the test image's trust list names their hashes, not under the signing rule
-  for programs that others built.
+| Architecture | Packages that run | Cases |
+|---|---|---|
+| arm64 | bzip2, cmark, expat, jq, leveldb, libpng, lua | 12 |
+| x86_64 | bzip2, cmark, jq, lua | 8 |
 
-No test in the tree repeats this run yet.
+This is not yet an unmodified Mac program under the final rule: they run because the trust cache
+of the test lists their hashes, not by the rule for programs that others signed.

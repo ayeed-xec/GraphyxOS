@@ -12141,6 +12141,29 @@ binaries are not read with this tool.
 formats that a script would have to join, and cannot follow a re-export into another
 file. Reading Apple's `.tbd` files would bring SDK files into the tree.
 
+### ADR-1091 — Programs that others built are tested from a directory the caller names
+
+**Accepted.** `Tests/boot/smoke-programs.sh` runs programs that Homebrew built, each with a
+known input, and compares all they write and their exit status with what follows from the
+input and the program's source, never with what they once wrote here.
+
+The programs are not in the tree and no CI job fetches them. Who runs the test downloads the
+bottles. `Tests/programs/install.py` takes a file only if its SHA-256 is one that
+`Tests/programs/packages.toml` pins, and a pinned one that is not there is an error. It is run
+by hand, since no build step runs Python, and writes the directory that `REAL_PROGRAMS` names
+for the gates and the test. Without it the test is a SKIP, exit 77, never a pass.
+
+`install.py` does to a program what an installation by Homebrew does: it puts the prefix in the
+place of the placeholders in the load commands and brings the ad hoc signature up to date.
+The programs run on no host, only in the guest. They are on a volume of their own and their
+hashes are in the trust cache that a gates run with `REAL_PROGRAMS` makes, in no other. So the
+test shows that the programs load, bind and compute, and not that the system admits a program
+by its own signature; that comes with the rule for programs that others signed.
+
+*Alternatives considered.* The bottles in the tree: other people's binaries under many licences.
+Their download in CI: a test that fails with another's server. Programs rebuilt here: what this
+test is about, the output of Apple's toolchain, would be missing.
+
 ### ADR-1110 — CoreServices is an umbrella without code over one library for each part
 
 **Accepted (2027-01-01).** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.

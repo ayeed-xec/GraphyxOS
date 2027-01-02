@@ -7,9 +7,7 @@
  * expected. A case is the files NAME.run, a line an argument, and if they are there NAME.in, its
  * standard input, NAME.out and NAME.status.
  *
- * The bottles name their own libraries below "@@HOMEBREW_PREFIX@@", which Homebrew replaces when
- * it installs them. Here that is a directory of the volume: dyld takes a path that does not begin
- * with a slash from the working directory, which is the root, so no byte of a program changes.
+ * The programs are on the volume as Homebrew installs them (Tests/programs/install.py).
  */
 
 #include <dirent.h>
