@@ -278,8 +278,8 @@ jobs:
               skylight_wire
               corefoundation_standin coregraphics_api coregraphics_bench
               coregraphics_blend coregraphics_color coregraphics_headers
-              coregraphics_measured coregraphics_path coregraphics_raster
-              coregraphics_thin
+              coregraphics_measured coregraphics_paint coregraphics_path
+              coregraphics_raster coregraphics_thin
               quartzcore_animation quartzcore_measured quartzcore_model
               quartzcore_timing quartzcore_transform
             bench: "0"
