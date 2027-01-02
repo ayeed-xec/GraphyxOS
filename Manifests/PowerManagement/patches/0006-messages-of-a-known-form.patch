@@ -1,0 +1,253 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a property list in a message may hold a value of another type than powerd takes
+# it for. What powerd reads by name is checked where the message comes in
+# (MessageShape.h), and a request with another type is refused as a bad argument.
+# Serialized properties are read with their length. A second connection of a process
+# replaces the first instead of losing it. Whether an accessory is charging is a
+# boolean, as IOPSKeys.h has it.
+# fate: stays. (ADR-1288)
+
+--- a/pmconfigd/PMAssertions.c
++++ b/pmconfigd/PMAssertions.c
+@@ -33,6 +33,7 @@
+ #include <servers/bootstrap.h>
+ #include <dispatch/dispatch.h>
+ #include "audit_token.h"
++#include "MessageShape.h"
+ #include <libproc.h>
+ #include "OptionalSecurity.h"
+ #if !TARGET_OS_SIMULATOR
+@@ -256,7 +257,7 @@
+     }
+ 
+     props = (CFMutableDictionaryRef)_CFXPCCreateCFObjectFromXPCMessage(msgDictionary);
+-    if (!isA_CFDictionary(props)) {
++    if (!is_assertion(props)) {
+         ERROR_LOG("Received unexpected data type for assertion creation\n");
+         return_code = kIOReturnBadArgument;
+         goto exit;
+@@ -297,6 +298,8 @@
+     DEBUG_LOG("Created async assertion with props %@", mutableProps);
+ #ifndef XCTEST
+     if (pinfo && remoteConnection) {
++        if (pinfo->remoteConnection)
++            xpc_release(pinfo->remoteConnection);
+         pinfo->remoteConnection = xpc_retain(remoteConnection);
+     }
+ #endif
+@@ -308,7 +311,8 @@
+         assertionActivityLog = _CFXPCCreateCFObjectFromXPCObject(logging);
+         if (assertionActivityLog) {
+             ProcessInfo *pinfo = processInfoGet(callerPID);
+-            logAsyncAssertionActivity(pinfo, assertionActivityLog);
++            if (is_list_of_assertions(assertionActivityLog))
++                logAsyncAssertionActivity(pinfo, assertionActivityLog);
+             CFRelease(assertionActivityLog);
+         }
+     }
+@@ -363,7 +367,8 @@
+     if (assertionActivityLog) {
+         ProcessInfo *pinfo = processInfoGet(callerPID);
+         if (pinfo) {
+-            logAsyncAssertionActivity(pinfo, assertionActivityLog);
++            if (is_list_of_assertions(assertionActivityLog))
++                logAsyncAssertionActivity(pinfo, assertionActivityLog);
+             CFRelease(assertionActivityLog);
+         } else {
+             ERROR_LOG("No pinfo for pid %d while releasing assertion 0x%x", callerPID, assertionId);
+@@ -412,7 +417,7 @@
+         goto exit;
+     }
+     newAssertionProperties = _CFXPCCreateCFObjectFromXPCMessage(msgDictionary);
+-    if (!isA_CFDictionary(newAssertionProperties)) {
++    if (!is_assertion(newAssertionProperties)) {
+         ERROR_LOG("Received unexpected data type for assertion creation\n");
+         rc = kIOReturnBadArgument;
+         goto exit;
+@@ -469,6 +474,11 @@
+     CFArrayRef assertionActivityLog = NULL;
+     assertionActivityLog = _CFXPCCreateCFObjectFromXPCObject(activity_log);
+     if (assertionActivityLog) {
++        if (!is_list_of_assertions(assertionActivityLog)) {
++            ERROR_LOG("Ignoring activity of an unknown form from pid %d", pinfo->pid);
++            CFRelease(assertionActivityLog);
++            return;
++        }
+         DEBUG_LOG("Only logging data : Received logging data of length %ld %@ for pid %d", CFArrayGetCount(assertionActivityLog), assertionActivityLog, pinfo->pid);
+ 
+         logAsyncAssertionActivity(pinfo, assertionActivityLog);
+@@ -501,6 +511,8 @@
+         pinfo = processInfoCreate(callerPID);
+     }
+     if (pinfo) {
++        if (pinfo->remoteConnection)
++            xpc_release(pinfo->remoteConnection);
+         pinfo->remoteConnection = xpc_retain(peer);
+     } else {
+         ERROR_LOG("Process lookup failed for %d", callerPID);
+@@ -845,7 +857,8 @@
+             CFArrayRef active_assertions_cf = _CFXPCCreateCFObjectFromXPCObject(active_assertions);
+             if (active_assertions_cf) {
+                 CFStringRef pid_cf = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%d"), pid);
+-                CFDictionarySetValue(gAsyncActiveAssertions, pid_cf, active_assertions_cf);
++                if (is_list_of_assertions(active_assertions_cf))
++                    CFDictionarySetValue(gAsyncActiveAssertions, pid_cf, active_assertions_cf);
+                 CFRelease(active_assertions_cf);
+                 CFRelease(pid_cf);
+             }
+@@ -1106,7 +1119,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if (!newAssertionProperties || !isA_CFDictionary(newAssertionProperties)) {
++    if (!is_assertion(newAssertionProperties)) {
+         ERROR_LOG("_io_pm_assertion_create: Could not create properties dictionary for PID %d", callerPID);
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+@@ -1179,7 +1192,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if (!setProperties || !isA_CFDictionary(setProperties)) {
++    if (!is_assertion(setProperties)) {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+@@ -1292,7 +1305,7 @@
+             assertionType = (CFStringRef)CFPropertyListCreateWithData(0, unfolder, 0, NULL, NULL);
+             CFRelease(unfolder);
+         }
+-        theCollection = copyAssertionsByType(assertionType);
++        theCollection = isA_CFString(assertionType) ? copyAssertionsByType(assertionType) : NULL;
+ 
+         if (assertionType) {
+             CFRelease(assertionType);
+@@ -3432,7 +3445,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if (!assertionProperties) {
++    if (!is_assertion(assertionProperties)) {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+@@ -3510,7 +3523,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if (!assertionProperties || !isA_CFDictionary(assertionProperties)) {
++    if (!is_assertion(assertionProperties)) {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+@@ -3583,7 +3596,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if ((!assertionProperties) || (!isA_CFDictionary(assertionProperties)) || (assertion_id == NULL)) {
++    if ((!is_assertion(assertionProperties)) || (assertion_id == NULL)) {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+@@ -3682,7 +3695,7 @@
+         CFRelease(unfolder);
+     }
+ 
+-    if ((!assertionProperties) || (!isA_CFDictionary(assertionProperties)) || (assertion_id == NULL))  {
++    if ((!is_assertion(assertionProperties)) || (assertion_id == NULL))  {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+--- a/pmconfigd/AutoWakeScheduler.c
++++ b/pmconfigd/AutoWakeScheduler.c
+@@ -33,6 +33,7 @@
+ #include <syslog.h>
+ #include <notify.h>
+ #include "audit_token.h"
++#include "MessageShape.h"
+ #include "PrivateLib.h"
+ #include "AutoWakeScheduler.h"
+ #include "RepeatingAutoWake.h"
+@@ -1236,7 +1237,7 @@
+         
+     }
+ 
+-    if (!event || !isA_CFDictionary(event)) {
++    if (!is_power_event(event)) {
+         *return_code = kIOReturnBadArgument;
+         goto exit;
+     }
+--- a/pmconfigd/BatteryTimeRemaining.m
++++ b/pmconfigd/BatteryTimeRemaining.m
+@@ -40,6 +40,7 @@
+ #include <servers/bootstrap.h>
+ #include <asl.h>
+ #include "audit_token.h"
++#include "MessageShape.h"
+ #include <sys/time.h>
+ #include <IOKit/ps/IOPowerSourcesPrivate.h>
+ #include <Foundation/Foundation.h>
+@@ -1710,8 +1711,8 @@
+         if (mcap_cf)
+             CFNumberGetValue(mcap_cf, kCFNumberIntType, &mcap);
+ 
+-        if (ccap && mcap)
+-            percentRemaining = (ccap*100)/mcap;
++        if (ccap > 0 && mcap > 0)
++            percentRemaining = (int)MIN((int64_t)ccap * 100 / mcap, 100);
+ 
+         if ((percentRemaining >= 95) && externalConnected && (!is_charging))
+             fully_charged = true;
+@@ -4989,9 +4990,9 @@
+ 
+         *return_code = kIOReturnError;
+ 
+-        details = (CFMutableDictionaryRef)IOCFUnserialize((const char *)details_ptr, NULL, 0, NULL);
++        details = (CFMutableDictionaryRef)IOCFUnserializeWithSize((const char *)details_ptr, details_len, NULL, 0, NULL);
+ 
+-        if (!isA_CFDictionary(details)) {
++        if (!is_power_source(details)) {
+             *return_code = kIOReturnBadArgument;
+             if (details) {
+                 CFRelease(details);
+@@ -5281,15 +5282,9 @@
+         // notify if kIOPSIsChargingKey changes
+         int old_is_charging = 0;
+         int new_is_charging = 0;
+-        n = CFDictionaryGetValue(ps->description, CFSTR(kIOPSIsChargingKey));
+-        if (n) {
+-            CFNumberGetValue(n, kCFNumberIntType, &old_is_charging);
+-        }
++        old_is_charging = CFDictionaryGetValue(ps->description, CFSTR(kIOPSIsChargingKey)) == kCFBooleanTrue;
+ 
+-        n = CFDictionaryGetValue(update, CFSTR(kIOPSIsChargingKey));
+-        if (n) {
+-            CFNumberGetValue(n, kCFNumberIntType, &new_is_charging);
+-        }
++        new_is_charging = CFDictionaryGetValue(update, CFSTR(kIOPSIsChargingKey)) == kCFBooleanTrue;
+ 
+         if (old_is_charging != new_is_charging) {
+             do_notify_ps = true;
+--- a/pmconfigd/UPSLowPower.c
++++ b/pmconfigd/UPSLowPower.c
+@@ -217,7 +217,7 @@
+         if(n1 && n2)
+         {
+             if( CFNumberGetValue(n1, kCFNumberIntType, &t1) &&
+-                CFNumberGetValue(n2, kCFNumberIntType, &t2)) {
++                CFNumberGetValue(n2, kCFNumberIntType, &t2) && t2 > 0) {
+                 percent_remaining = (int)(100.0* ((double)t1) / ((double)t2) );
+     
+                 if( _thresh->haltpercent[kHaltEnabled] ) {
+--- a/pmconfigd/pmconfigd.m
++++ b/pmconfigd/pmconfigd.m
+@@ -1086,7 +1086,7 @@
+         // Caller must be root
+         *result = kIOReturnNotPrivileged;
+     } else {
+-        force_settings = (CFDictionaryRef)IOCFUnserialize(settings_buf, 0, 0, 0);
++        force_settings = (CFDictionaryRef)IOCFUnserializeWithSize(settings_buf, settings_len, 0, 0, 0);
+ 
+         if(isA_CFDictionary(force_settings))
+         {

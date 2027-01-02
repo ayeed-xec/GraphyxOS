@@ -1,0 +1,181 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: powerd asks the window server to dim and wake displays through SkyLight, which
+# Apple does not publish. Without it the state of the displays stays unknown, as before
+# a window server checks in.
+# fate: the window server here gets its own way to be asked. (ADR-1276)
+
+--- a/pmconfigd/PMDisplay.m
++++ b/pmconfigd/PMDisplay.m
+@@ -25,12 +25,16 @@
+ #include <Availability.h>
+ 
+ // Hack out availability macros...
++#if HAVE_SKYLIGHT
+ #import <SkyLight/SkyLight.h>
++#endif
+ #undef SL_AVAILABLE_STARTING
+ #define SL_AVAILABLE_STARTING(_mac) __AVAILABILITY_INTERNAL__MAC_10_15
+ 
++#if HAVE_SKYLIGHT
+ #import <SkyLight/SLSDisplayControlClient.h>
+ #import <SkyLight/SLSDisplayPowerControl.h>
++#endif
+ 
+ #include <libproc.h>
+ #include <notify.h>
+@@ -79,17 +83,21 @@
+ IOPMAssertionID gDisplayOnAssertionID = kIOPMNullAssertionID;
+ IOPMAssertionID gLidOpenAssertionID = kIOPMNullAssertionID;
+ IOPMAssertionID gSLInitializeAssertionID = kIOPMNullAssertionID;
++#if HAVE_SKYLIGHT
+ SLSDisplayPowerControlClient *gSLPowerClient = nil;
++#endif
+ 
+ int clamshellNotifyToken = 0;
+ 
++#if HAVE_SKYLIGHT
+ struct request_entry {
+     SLSDisplayControlRequestUUID uuid;
+     bool valid;
+     STAILQ_ENTRY(request_entry) entries;
+ };
++#endif
+ 
+-SLSDisplayControlRequestUUID gDimRequest = 0;
++uint64_t gDimRequest = 0;
+ 
+ #if XCTEST
+ void xctSetDesktopMode(bool value) {
+@@ -105,8 +113,10 @@
+ }
+ #endif
+ 
++#if HAVE_SKYLIGHT
+ // list for storing display requests to WindowServer
+ STAILQ_HEAD( , request_entry) gRequestUUIDs = STAILQ_HEAD_INITIALIZER(gRequestUUIDs);
++#endif
+ 
+ __private_extern__ void dimDisplay(void)
+ {
+@@ -149,6 +159,7 @@
+ }
+ 
+ 
++#if HAVE_SKYLIGHT
+ __private_extern__ void updateDesktopMode(xpc_object_t connection, xpc_object_t msg) 
+ {
+     // set DesktopMode
+@@ -176,8 +187,9 @@
+                                                 });
+ 
+ }
++#endif
+ 
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_SKYLIGHT
+ __private_extern__ void skylightCheckIn(xpc_object_t connection, xpc_object_t msg)
+ {
+     // set up logging
+@@ -297,6 +309,7 @@
+ }
+ 
+ 
++#if HAVE_SKYLIGHT
+ void validateRequestUUID(uint64_t uuid)
+ {
+     // Called only for display state changes
+@@ -488,8 +501,9 @@
+             break;
+     }
+ }
++#endif
+ 
+-#if (TARGET_OS_OSX && TARGET_CPU_ARM64)
++#if (TARGET_OS_OSX && TARGET_CPU_ARM64) && HAVE_SKYLIGHT
+ void handleSkylightCheckIn(void)
+ {
+     // monitor gSLPid for process exit
+@@ -506,6 +520,7 @@
+     }
+     dispatch_resume(gSLExit);
+ 
++#if HAVE_SKYLIGHT
+     // create ws power control client
+     NSError *err = nil;
+     gSLPowerClient = [[SLSDisplayPowerControlClient alloc] initAsyncPowerControlClient:&err notifyQueue:_getPMMainQueue() notificationType:kSLDCNotificationTypeNone notificationBlock:^(void *dict) {
+@@ -521,10 +536,13 @@
+     } else {
+         INFO_LOG("Registered for WindowServer callbacks");
+     }
++#endif
+     initializeClamshellState();
++#if HAVE_SKYLIGHT
+     if (err) {
+         [err release];
+     }
++#endif
+     return;
+ }
+ #endif
+@@ -535,6 +553,7 @@
+         ERROR_LOG("WindowServer has not checked in or connection not initialized. Refusing to change display state");
+         return;
+     }
++#if HAVE_SKYLIGHT
+     /* This function always targets all displays.
+      Clamshell state is requested through requestClamshellState*/
+     
+@@ -572,6 +591,7 @@
+     if (err) {
+         [err release];
+     }
++#endif
+ }
+ 
+ void requestClamshellState(SLSClamshellState state)
+@@ -586,6 +606,7 @@
+         return;
+     }
+ 
++#if HAVE_SKYLIGHT
+     NSError *err = nil;
+     NSMutableDictionary *request = [[NSMutableDictionary alloc] initWithCapacity:1];
+     NSNumber *ns_state = [[NSNumber alloc] initWithUnsignedChar:state];
+@@ -607,6 +628,7 @@
+     if (err) {
+         [err release];
+     }
++#endif
+ }
+ 
+ void createProxyAssertion(void)
+--- a/pmconfigd/PMDisplay.h
++++ b/pmconfigd/PMDisplay.h
+@@ -23,9 +23,15 @@
+ 
+ #ifndef PMDisplay_h
+ #define PMDisplay_h
++#if HAVE_SKYLIGHT
+ #include <SkyLight/SLSLegacy.h>
+ #include <CoreGraphics/CGError.h>
+ #include <CoreGraphics/CGSDisplay.h>
++#else
++/* What this file asks of the window server, when there is none to ask. */
++enum { kDisplaysUnpowered, kDisplaysDim, kDisplaysUnblank, kDisplaysPowered };
++typedef enum { kClamshellNotPresent, kClamshellOpen, kClamshellClosed } SLSClamshellState;
++#endif
+ #include <IOKit/pwr_mgt/powermanagement_mig.h>
+ #include <sys/queue.h>
+ #include "PrivateLib.h"
+--- a/pmconfigd/adaptiveDisplay.h
++++ b/pmconfigd/adaptiveDisplay.h
+@@ -24,5 +24,8 @@
+ #ifndef adaptiveDisplay_h
+ #define adaptiveDisplay_h
+ 
++void ads_prime(void);
++void evaluateADS(void);
++
+ 
+ #endif /* adaptiveDisplay_h */

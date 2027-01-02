@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/bin/pmset from apple-oss-distributions/PowerManagement-1846.120.8.0.1: shows and changes the
+# settings of power management.
+name    = "pmset"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Services/PowerManagement"
+sources = ["pmset/pmset.m", "common/CommonLib.c"]
+include_dirs    = ["common", "pmconfigd", "pmset"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The requests of the library to powerd, which pmset makes itself too.
+[[generate]]
+outputs = ["powermanagement.h", "powermanagement.c"]
+argv = [
+    "mig", "-arch", "x86_64", "-novouchers", "-DIOKIT=1", "-D__MigTypeCheck=1",
+    "-header", "$gen/powermanagement.h",
+    "-user", "$gen/powermanagement.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Frameworks/IOKitUser/pwr_mgt.subproj/powermanagement.defs",
+]
+
+# What pmset asks a framework that may be absent (ADR-1288).
+[[generate]]
+outputs = ["OptionalSystemConfiguration.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSystemConfiguration.h", "$out"]
+
+[[generate]]
+outputs = ["OptionalSystemConfiguration.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSystemConfiguration.c", "$out"]
+
+[[generate]]
+outputs = ["OptionalSecurity.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSecurity.h", "$out"]
+
+[[generate]]
+outputs = ["ObjectLog.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/ObjectLog.h", "$out"]
+
+[[generate]]
+outputs = ["ObjectLog.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/ObjectLog.c", "$out"]
+
+# isA_CFString() and its like, which need CoreFoundation alone.
+[[generate]]
+outputs = ["SystemConfiguration/SCValidation.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/configd/SystemConfiguration.fproj/SCValidation.h", "$out"]
+
+# The whole of it; Libc-headers has the older, shorter one.
+[[generate]]
+outputs = ["asl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_asl/libsystem_asl.tproj/include/asl.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[deps]
+internal = [
+    "Foundation",
+    "Foundation-headers",
+    "IOKit",
+    "IOKitUser-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "objc4-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libxpc",
+    "libxpc-headers",
+    "liblaunch-headers",
+    "libsystem_trace-headers",
+    "AppleFeatures",
+    "libcorecrypto",
+    "dyld-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libsyscall-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libplatform-headers",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
+    "libSystem",
+]

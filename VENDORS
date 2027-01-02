@@ -406,6 +406,17 @@ license    = "APSL-2.0"
 provenance = "Manifests/misc_cmds/PROVENANCE"
 
 [[vendor]]
+name       = "powermanagement"
+path       = "Services/PowerManagement"
+upstream   = "https://github.com/apple-oss-distributions/PowerManagement"
+tag        = "PowerManagement-1846.120.8.0.1"
+commit     = "dc081c6cca8184bd1f49987ac70a800f2b19b0de"
+tree       = "4a6fae0fb5cd117a1341e0bd8bb89e1a90b37937"
+license    = "APSL-2.0"
+provenance = "Manifests/PowerManagement/PROVENANCE"
+patches    = "Manifests/PowerManagement/patches"
+
+[[vendor]]
 name       = "iokittools"
 path       = "Commands/IOKitTools"
 upstream   = "https://github.com/apple-oss-distributions/IOKitTools"

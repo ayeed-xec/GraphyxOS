@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: pmset shows statistics of the kernel with IOReport, which Apple does not publish,
+# and asks MobileGestalt whether the machine can start when power is connected. The four
+# commands that need the statistics (powerstate, powerstatelog, rdstats, sleepblockers)
+# and that one setting are left out, so pmset refuses them as unknown. Resetting the
+# ambient light of displays needs DisplayServices, and pmset answers with Apple's own
+# message for a machine without it.
+# fate: the commands come back with a reader for the statistics. (ADR-1276)
+
+--- a/pmset/pmset.m
++++ b/pmset/pmset.m
+@@ -21,12 +21,11 @@
+  * @APPLE_LICENSE_HEADER_END@
+  */
+ 
++#include "OptionalSystemConfiguration.h"
+ #include <CoreFoundation/CoreFoundation.h>
+ #include <Foundation/Foundation.h>
+ #include <CoreFoundation/CFDateFormatter.h>
+ 
+-#include <SystemConfiguration/SystemConfiguration.h>
+-#include <SystemConfiguration/SCValidation.h>
+ 
+ #include <sys/types.h>
+ #include <sys/sysctl.h>
+@@ -41,12 +40,13 @@
+ #include <IOKit/ps/IOPowerSourcesPrivate.h>
+ #include <IOKit/IOCFSerialize.h>
+ #if (TARGET_OS_OSX && TARGET_CPU_ARM64)
+-#include <LockdownMode/LockdownMode.h>
+ #endif
++#ifdef HAVE_DISPLAYSERVICES
+     #define PLATFORM_HAS_DISPLAYSERVICES    1
+     // ResentAmbientLightAll is defined in <DisplayServices/DisplayServices.h>
+     // and implemented by DisplayServices.framework
+     IOReturn DisplayServicesResetAmbientLightAll( void );
++#endif
+ 
+ #include "CommonLib.h"
+ 
+@@ -54,8 +54,6 @@
+ #include "powermanagement.h"
+ 
+ #include <IOKit/IOHibernatePrivate.h>
+-#include <IOKit/IOReportTypes.h>
+-#include <IOReport.h>
+ 
+ #include <servers/bootstrap.h>
+ #include <bootstrap_priv.h>
+@@ -76,7 +74,6 @@
+ #define SLSDISPLAYMANAGER   0
+ #endif
+ 
+-#include <MobileGestalt.h>
+ 
+ /*
+  * This is the command line interface to Energy Saver Preferences in
+@@ -440,11 +437,15 @@
+ static bool is_display_dim_captured(void);
+ static void show_power_adapter(void);
+ static void show_getters(void);
++#if HAVE_IOREPORT
+ static void show_power_state(char **argv);
+ static void show_power_statelog(char **argv);
+ static void show_rdStats(char **argv);
++#endif
+ static void show_sysstate(char **argv);
++#if HAVE_IOREPORT
+ static void show_sleep_blockers(char **argv);
++#endif
+ static void print_fba(char **argv);
+ static void show_NULL_HID_events(void);
+ static void show_everything(char **);
+@@ -633,11 +634,15 @@
+     	{kActionGetLog,         ARG_UUID_LOG,       ^(char **arg){ show_uuid(kActionGetLog); }},
+         {kActionGetOnceNoArgs,  ARG_PRINT_GETTERS,  ^(char **arg){ show_getters(); }},
+         {kActionGetLog,         ARG_SEARCH,         ^(char **arg){show_details_for_UUID(arg); }},
++#if HAVE_IOREPORT
+         {kActionGetOnceNoArgs,  ARG_POWERSTATE,     ^(char **arg){show_power_state(arg); }},
+         {kActionGetLog,         ARG_POWERSTATELOG,  ^(char **arg){show_power_statelog(arg); }},
+         {kActionGetOnceNoArgs,  ARG_RDSTATS,        ^(char **arg){show_rdStats(arg); }},
++#endif
+         {kActionGetOnceNoArgs,  ARG_SYSSTATE,       ^(char **arg){show_sysstate(arg); }},
++#if HAVE_IOREPORT
+         {kActionGetLog,         ARG_SLEEPBLOCKERS,  ^(char **arg){show_sleep_blockers(arg); }},
++#endif
+         {kActionNotForEverything,   ARG_EVERYTHING, ^(char **arg){show_everything(arg); }}
+ 	};
+ 
+@@ -2563,8 +2568,7 @@
+             (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertInternalPreventDisplaySleep, 0)) ||
+             (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertDisplayWake, 0)) ||
+             (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertPreventDiskIdle, 0)) ||
+-            (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertInteractivePushServiceTask, 0)) ||
+-            (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertionTypeDisableRealPowerSources_Debug, 0)))
++            (kCFCompareEqualTo == CFStringCompare(assertionNames[i], kIOPMAssertInteractivePushServiceTask, 0)))
+         {
+             /* These are rarely used. So, print only if they are set */
+             if (val == 0)
+@@ -4526,7 +4530,7 @@
+      return -1;
+  }
+ 
+-#if TARGET_OS_OSX && TARGET_CPU_ARM64
++#if TARGET_OS_OSX && TARGET_CPU_ARM64 && HAVE_LOCKDOWN_MODE
+ static void updateLDMHibernationStatus(uint32_t status)
+ {
+     // are we in LDM
+@@ -5205,7 +5209,7 @@
+         #endif
+ 
+         return kIOReturnSuccess;
+-#if TARGET_OS_OSX && TARGET_CPU_ARM64
++#if TARGET_OS_OSX && TARGET_CPU_ARM64 && HAVE_LOCKDOWN_MODE
+     } else if (0 ==strncmp(argv[1], ARG_LDMHIBERNATE, kMaxArgStringLength)) {
+         if ((getuid() != 0) && (geteuid() != 0)) {
+             fprintf(stderr, "pmset: Must be run as root.\n");
+@@ -5736,6 +5740,7 @@
+                 }
+                 modified |= kModSettings;
+                 i+=2;
++#if HAVE_MOBILE_GESTALT
+             } else if(0 == strncmp(argv[i], ARG_AUTORESTARTCONNECT, kMaxArgStringLength) &&
+                       MGGetBoolAnswer(kMGQDeviceSupportsActionAfterPowerConnect))
+             {
+@@ -5754,6 +5759,7 @@
+                 }
+                 modified |= kModSettings;
+                 i+=2;
++#endif
+             } else if(0 == strncmp(argv[i], ARG_WAKEONACCHANGE, kMaxArgStringLength))
+             {
+                 if(-1 == checkAndSetIntValue(argv[i+1], CFSTR(kIOPMWakeOnACChangeKey),
+@@ -7919,6 +7925,7 @@
+ #endif
+ 
+ 
++#if HAVE_IOREPORT
+ void fetchChannelData( char     *object,
+     uint64_t                channel_id,
+     bool                    print_error,
+@@ -8451,6 +8458,7 @@
+ 
+     dispatch_main();
+ }
++#endif
+ 
+ #define kIOPMSystemCapabilitiesKey  "System Capabilities"
+ #define kPwrMgtKey                  "IOPowerManagement"

@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/bin/caffeinate from apple-oss-distributions/PowerManagement-1846.120.8.0.1: keeps the machine
+# awake while a program runs.
+name    = "caffeinate"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Services/PowerManagement"
+sources = ["caffeinate/caffeinate.c"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[deps]
+internal = [
+    "IOKit",
+    "IOKitUser-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "objc4-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libxpc",
+    "libxpc-headers",
+    "liblaunch-headers",
+    "libsystem_trace-headers",
+    "AppleFeatures",
+    "libcorecrypto",
+    "dyld-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libsyscall-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libplatform-headers",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
+    "libSystem",
+]

@@ -1,0 +1,195 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# powerd from apple-oss-distributions/PowerManagement-1846.120.8.0.1: assertions, settings, power
+# sources and sleep (ADR-1276). sources.md says what of it is in and out.
+name    = "powerd"
+layer   = "server"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Services/PowerManagement"
+sources = [
+    "pmconfigd/pmconfigd.m",
+    "pmconfigd/PMAssertions.c",
+    "pmconfigd/PMAssertionLog.c",
+    "pmconfigd/PMConnection.m",
+    "pmconfigd/PMSettings.m",
+    "pmconfigd/PMStore.c",
+    "pmconfigd/PMSystemEvents.c",
+    "pmconfigd/PMDisplay.m",
+    "pmconfigd/AutoWakeScheduler.c",
+    "pmconfigd/RepeatingAutoWake.c",
+    "pmconfigd/BatteryTimeRemaining.m",
+    "pmconfigd/HIDEventWatcher.c",
+    "pmconfigd/Platform.c",
+    "pmconfigd/PrivateLib.m",
+    "pmconfigd/StandbyTimer.c",
+    "pmconfigd/SystemLoad.c",
+    "pmconfigd/TTYKeepAwake.c",
+    "pmconfigd/UPSLowPower.c",
+    "pmconfigd/adaptiveDisplay.m",
+    "common/CommonLib.c",
+    "ioupsd/IOUPSPrivate.c",
+]
+include_dirs    = ["pmconfigd", "common", "ioupsd"]
+private_headers = true
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The requests of the library to powerd, which powerd answers.
+[[generate]]
+outputs = ["powermanagementServer.h", "powermanagementServer.c"]
+argv = [
+    "mig", "-arch", "x86_64", "-novouchers", "-DIOKIT=1", "-D__MigTypeCheck=1",
+    "-header", "/dev/null",
+    "-user", "/dev/null",
+    "-sheader", "$gen/powermanagementServer.h",
+    "-server", "$gen/powermanagementServer.c",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Frameworks/IOKitUser/pwr_mgt.subproj/powermanagement.defs",
+]
+
+# The requests of powerd to the service for external batteries.
+[[generate]]
+inputs  = ["ioupsd/ioupspluginmig.defs"]
+outputs = ["ioupspluginmig.h", "ioupspluginmig.c"]
+argv = [
+    "mig", "-arch", "x86_64", "-novouchers", "-D__MigTypeCheck=1",
+    "-header", "$gen/ioupspluginmig.h",
+    "-user", "$gen/ioupspluginmig.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$in",
+]
+
+# What powerd asks frameworks that may be absent (ADR-1288), and who sent a message.
+[[generate]]
+outputs = ["OptionalSystemConfiguration.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSystemConfiguration.h", "$out"]
+
+[[generate]]
+outputs = ["OptionalSystemConfiguration.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSystemConfiguration.c", "$out"]
+
+[[generate]]
+outputs = ["OptionalSecurity.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSecurity.h", "$out"]
+
+[[generate]]
+outputs = ["OptionalSecurity.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/OptionalSecurity.c", "$out"]
+
+[[generate]]
+outputs = ["audit_token.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/audit_token.h", "$out"]
+
+[[generate]]
+outputs = ["MessageShape.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/MessageShape.h", "$out"]
+
+[[generate]]
+outputs = ["MessageShape.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/MessageShape.c", "$out"]
+
+[[generate]]
+outputs = ["ObjectLog.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/ObjectLog.h", "$out"]
+
+[[generate]]
+outputs = ["ObjectLog.c"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/ObjectLog.c", "$out"]
+
+# isA_CFString() and its like, which need CoreFoundation alone.
+[[generate]]
+outputs = ["SystemConfiguration/SCValidation.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/configd/SystemConfiguration.fproj/SCValidation.h", "$out"]
+
+# The whole of it; Libc-headers has the older, shorter one.
+[[generate]]
+outputs = ["asl.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Libraries/libsystem_asl/libsystem_asl.tproj/include/asl.h", "$out"]
+
+# What stands beside it: its launchd job, and its bundle.
+[[generate]]
+outputs = ["com.apple.powerd.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/PowerManagement/pmconfigd/com.apple.powerd.plist", "$out"]
+
+[[generate]]
+outputs = ["Info.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/PowerManagement/src/Info.plist", "$out"]
+
+[[generate]]
+outputs = ["com.apple.powerd.assertiontimeouts.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/PowerManagement/pmconfigd/Resources/com.apple.powerd.assertiontimeouts.plist", "$out"]
+
+[[generate]]
+outputs = ["com.apple.powerd.assertioncategories.plist"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/PowerManagement/pmconfigd/Resources/com.apple.powerd.assertioncategories.plist", "$out"]
+
+# As Apple's project compiles them.
+[[file_flags]]
+files  = [
+    "pmconfigd/PMAssertionLog.c",
+    "pmconfigd/PMAssertions.c",
+    "pmconfigd/SystemLoad.c",
+]
+cflags = ["-x", "objective-c"]
+
+[[file_flags]]
+files  = ["pmconfigd/BatteryTimeRemaining.m", "pmconfigd/PrivateLib.m"]
+cflags = ["-fobjc-arc"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-std=gnu11", "-fblocks", "-fconstant-cfstrings", "-D__MigTypeCheck=1", "-Wno-deprecated-declarations"]
+
+[deps]
+internal = [
+    "Foundation",
+    "Foundation-headers",
+    "IOKit",
+    "IOKitUser-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "objc4-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libxpc",
+    "libxpc-headers",
+    "liblaunch-headers",
+    "libsystem_trace-headers",
+    "AppleFeatures",
+    "libcorecrypto",
+    "dyld-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libsyscall-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libplatform-headers",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
+    "libSystem",
+]
