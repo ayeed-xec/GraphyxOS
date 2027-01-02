@@ -27,6 +27,7 @@ probe() {
 }
 probe a/plain main.c '// a probe' 'int main(void) { return 0; }'
 probe a/objc main.m '// a probe' 'int main(void) { return 0; }'
+probe a/swift main.swift '// a probe' 'print(0)'
 probe b/newer main.c '// probe-sdk: 26.4' 'int main(void) { return 0; }'
 probe b/older main.c '/* probe-sdk: 15.0 */' 'int main(void) { return 0; }'
 probe b/same main.c '// probe-sdk: 26.2' 'int main(void) { return 0; }'
@@ -55,7 +56,9 @@ echo "Xcode 26.2"
 EOF
 cat >"$work/bin/plutil" <<'EOF'
 #!/bin/sh
-echo arm64-apple-macosx
+# It reads what it is given first: the runner stops on a pipe whose writer was cut off.
+cat >/dev/null
+echo arm64-vendor-system
 EOF
 cat >"$work/bin/arch" <<'EOF'
 #!/bin/sh
@@ -132,7 +135,7 @@ lacks() {
 
 run 0 "compile-only passes when every probe builds or is skipped for the SDK" --compile-only
 holds "it says which SDK the machine has" "$text" "compile-only: SDK 26.2 (25C57)"
-holds "it counts what it did" "$text" "compile-only: 8 compiled, 2 skipped for the SDK, 0 failed"
+holds "it counts what it did" "$text" "compile-only: 10 compiled, 2 skipped for the SDK, 0 failed"
 holds "a probe that needs a newer SDK is skipped with the reason" "$text" \
 	"skipped b/newer (arm64): needs SDK 26.4, this machine has 26.2"
 holds "a probe that needs this SDK is built" "$text" "ok      b/same (x86_64)"
@@ -140,6 +143,9 @@ holds "a probe that needs an older SDK is built" "$text" "ok      b/older (arm64
 holds "both architectures are built without being asked" "$asked" "-arch x86_64 -std=gnu11 -O1 -Wall -Wextra -Werror"
 holds "an Objective-C probe gets its own line" "$asked" \
 	"clang -arch arm64 -fobjc-arc -framework Foundation -O1 -Wall -Wextra -Werror"
+holds "a Swift probe gets the machine's platform behind the architecture asked for" "$asked" \
+	"swiftc -target x86_64-vendor-system26.0 -swift-version 5 -O -warnings-as-errors"
+holds "and so for the other architecture" "$asked" "swiftc -target arm64-vendor-system26.0 "
 lacks "the skipped probe was not given to the compiler" "$asked" "b/newer"
 # shellcheck disable=SC2016
 holds "the skipped probe is in the job summary" "$(<"$work/summary.$runs")" '`b/newer` (x86_64): needs SDK 26.4'
