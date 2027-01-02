@@ -12,7 +12,8 @@
 #
 # It needs what Kernel/make.sh needs (FORGE, the toolchain on PATH), the
 # collection tool (KERNELCACHE), and the kexts, T0 ramdisk and trust cache of
-# the gates' x86_64 boot directory (XNU_BOOT, default build/xnu-boot).
+# the gates' x86_64 boot directory (XNU_BOOT, default build/xnu-boot), with the
+# family kexts they link against (XNU_FAMILIES).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -33,6 +34,10 @@ for f in launchd trustcache.img; do
 		exit 1
 	}
 done
+[[ -d "${XNU_FAMILIES:-}" ]] || {
+	echo "smoke-xnu-commpage: XNU_FAMILIES does not name the folder of the family kexts" >&2
+	exit 1
+}
 [[ -x "${KERNELCACHE:-}" ]] || {
 	echo "smoke-xnu-commpage: KERNELCACHE does not name the collection tool" >&2
 	exit 1
@@ -55,7 +60,7 @@ done <"$RUN/x86_64-graphyx/link-facts.txt"
 kernel=$(dirname "$unstripped")/$(basename "$unstripped" .unstripped)
 [[ -f "$kernel" ]] || kernel=$unstripped
 pseudo=$(find "$RUN/x86_64-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
-"$KERNELCACHE" -o "$BUILD/boot.kc" --kernel "$kernel" --pseudo "$pseudo" "$XNU_BOOT"/*.kext
+"$KERNELCACHE" -o "$BUILD/boot.kc" --kernel "$kernel" --pseudo "$pseudo" "$XNU_BOOT"/*.kext "$XNU_FAMILIES"/*.kext
 
 OUT=$BUILD/run
 "$BOOT/run-xnu.sh" --kernel "$BUILD/boot.kc" --ramdisk "$XNU_BOOT/launchd" --trustcache "$XNU_BOOT/trustcache.img" \

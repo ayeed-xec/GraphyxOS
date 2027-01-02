@@ -56,6 +56,7 @@ smp SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
 # written down and not the silence of a list.
 none Tests/boot/smoke-macho-arm64.sh
 
-# It builds a kernel of its own (Kernel/make.sh with a test patch), which no
+# They build a kernel of their own (Kernel/make.sh with a test patch), which no
 # boot job has the toolchain or the time for; it is for the nightly run.
 none Tests/boot/smoke-xnu-commpage.sh
+none Tests/boot/smoke-xnu-cpu-first.sh
