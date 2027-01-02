@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-codesign.sh. helper.c is there under
+# several names: what differs is the signature, so what the kernel lets each do
+# (codesign.c, Docs/design/CODESIGN-ENFORCEMENT.md).
+volume     = "Codesign"
+compress   = true
+components = ["dyld", "objc4", "objc4-trampolines", "libcs-platform", "libcs-user", "libcs-untrusted"]
+# Trusted without being part of the system: a trust cache entry without the
+# platform flag.
+user = [
+    "/bin/cs-entitled",
+    "/bin/cs-debuggable",
+    "/bin/cs-environment",
+    "/bin/cs-unvalidated",
+    "/bin/cs-jit",
+    "/bin/cs-runtime",
+    "/bin/cs-plain",
+    "/usr/lib/cs/user.dylib",
+]
+# Signed, and in no trust cache.
+untrusted = ["/usr/lib/cs/untrusted.dylib"]
+runtime   = ["/bin/cs-runtime"]
+
+[programs]
+"/sbin/launchd"       = "test-codesign"
+"/sbin/mount_tmpfs"   = "mount_tmpfs"
+"/bin/cs-platform"    = "test-cs-helper"
+"/bin/cs-debugger"    = "test-cs-helper"
+"/bin/cs-entitled"    = "test-cs-helper"
+"/bin/cs-debuggable"  = "test-cs-helper"
+"/bin/cs-environment" = "test-cs-helper"
+"/bin/cs-unvalidated" = "test-cs-helper"
+"/bin/cs-jit"         = "test-cs-helper"
+"/bin/cs-runtime"     = "test-cs-helper"
+"/bin/cs-plain"       = "test-cs-helper"
+"/bin/cs-other"       = "test-cs-other"
+
+[entitlements]
+"/bin/cs-platform"    = "Tests/images/codesign/entitled.plist"
+"/bin/cs-debugger"    = "Tests/images/codesign/debugger.plist"
+"/bin/cs-entitled"    = "Tests/images/codesign/entitled.plist"
+"/bin/cs-debuggable"  = "Tests/images/codesign/debuggable.plist"
+"/bin/cs-environment" = "Tests/images/codesign/environment.plist"
+"/bin/cs-unvalidated" = "Tests/images/codesign/unvalidated.plist"
+"/bin/cs-jit"         = "Tests/images/codesign/jit.plist"
+
+[directories]
+"/dev"         = "755"
+"/private/tmp" = "1777"
+
+[links]
+"/tmp" = "private/tmp"
+
+[files]
+# The library as the linker wrote it: copied, so without a signature.
+"/usr/lib/cs/unsigned.dylib" = "libcs-platform:libcs-platform.dylib"

@@ -542,7 +542,7 @@ argv    = ["stage", "$tree/Manifests/libmalloc/include/os/feature_private.h", "$
 cflags = [
     # A program's environment, not forge's default of a kernel's: <limits.h> has PATH_MAX.
     "-fhosted", "-fbuiltin",
-    "-std=c++17", "-Os", "-fno-exceptions", "-fvisibility=hidden", "-fvisibility-inlines-hidden",
+    "-std=c++17", "-fno-exceptions", "-fvisibility=hidden", "-fvisibility-inlines-hidden",
     "-ftrivial-auto-var-init=zero", "-DU_ALL_IMPLEMENTATION", "-DU_ATTRIBUTE_DEPRECATED=",
     "-DU_SHOW_CPLUSPLUS_API=1", "-DU_SHOW_INTERNAL_API=1",
     "-DU_HAVE_STRTOD_L=1", "-DU_HAVE_XLOCALE_H=1", "-DU_TIMEZONE=timezone", "-DSTD_INSPIRED",
@@ -556,7 +556,7 @@ ldflags = ["-dead_strip"]
 cflags = [
     # A program's environment, not forge's default of a kernel's: <limits.h> has PATH_MAX.
     "-fhosted", "-fbuiltin",
-    "-std=c++17", "-Os", "-fno-exceptions", "-fvisibility=hidden", "-fvisibility-inlines-hidden",
+    "-std=c++17", "-fno-exceptions", "-fvisibility=hidden", "-fvisibility-inlines-hidden",
     "-ftrivial-auto-var-init=zero", "-DU_ALL_IMPLEMENTATION", "-DU_ATTRIBUTE_DEPRECATED=",
     "-DU_SHOW_CPLUSPLUS_API=1", "-DU_SHOW_INTERNAL_API=1",
     "-DU_HAVE_STRTOD_L=1", "-DU_HAVE_XLOCALE_H=1", "-DU_TIMEZONE=timezone", "-DSTD_INSPIRED",

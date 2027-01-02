@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: test only, never in the series. Tests/boot/smoke-xnu-cpu-first.sh builds
+#      a kernel whose processor drivers start three seconds late, so that on a
+#      platform that published its devices beside its processors a disk
+#      controller would be started, and interrupt, before the boot processor
+#      has the interrupt handler.
+# fate: keep while ACPIPlatform publishes the processors before the devices.
+--- a/iokit/Kernel/IOCPU.cpp
++++ b/iokit/Kernel/IOCPU.cpp
+@@ -392,6 +392,9 @@
+ 		return false;
+ 	}
+ 
++	printf("IOCPU: test wait before the processor driver starts\n");
++	IOSleep(3000);
++
+ 	_cpuGroup = gIOCPUs;
+ 	cpuNub = provider;
+ 

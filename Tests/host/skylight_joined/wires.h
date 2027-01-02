@@ -44,4 +44,9 @@ extern size_t script_messages; // those of the last script, until its end
 
 struct peer *program_peer(const struct program *p);
 
+// The server dies and the next one starts, which no program knows of yet but that it has none.
+void server_ends(void);
+void program_returns(struct program *p); // it connects again
+void carry_most(size_t messages);        // as carry, and it may stop before
+
 #endif

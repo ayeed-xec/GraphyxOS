@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# What NSMethodSignature's reader makes of good, malformed, deep and huge type strings, and
+# that it leaves no memory behind, on any host.
+name    = "foundation_signature_parse"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 300
+expect  = "foundation_signature_parse: 92 strings, 0 failed"
