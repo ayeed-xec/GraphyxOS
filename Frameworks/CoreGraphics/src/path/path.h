@@ -109,9 +109,13 @@ struct path_sink {
     bool (*close)(void *context);
 };
 
+// Nothing is drawn where a coordinate is larger than this.
+#define PATH_REACH 0x1p20
+
 // Sends the path, mapped by `m` (may be NULL), as lines for drawing. A curve, as a cubic, is
 // halved until no coordinate of its control points' second differences is above `tolerance`; then
-// it is at most 1.07 times that from its line. Allocates nothing. A curve makes at most
+// it is at most 1.07 times that from its line, but for parts that are wholly on one side of what
+// can be drawn: those are one line. Allocates nothing. A curve makes at most
 // PATH_MAX_SEGMENTS lines; a curve with a point that is not finite is one line to its end.
 enum { PATH_MAX_SEGMENTS = 1024 };
 bool path_flatten(const struct path *path, const struct affine *m, double tolerance,

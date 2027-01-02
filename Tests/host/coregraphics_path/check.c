@@ -800,6 +800,25 @@ static void test_flatten(void)
     CHECK(path_flatten_evenly(&p, 0, &sink) && l.count == 1 + PATH_MAX_SEGMENTS);
     sink = lines_sink(&l);
     CHECK(path_flatten(&p, NULL, NAN, &sink) && l.count == 2);
+
+    // Nothing overflows on the way: a curve between ends of both signs stays finite, and a small
+    // circle far away, where its points round to one, is not cut at all.
+    for (int evenly = 0; evenly < 2; evenly++) {
+        path_reset(&p);
+        CHECK(path_move(&p, NULL, 0, 0) && path_quad(&p, NULL, 1.7e308, 1.7e308, -1.7e308, 0));
+        sink = lines_sink(&l);
+        CHECK(evenly ? path_flatten_evenly(&p, 1, &sink) : path_flatten(&p, NULL, 1, &sink));
+        bool finite = true;
+        for (size_t i = 0; i < l.count; i++)
+            finite = finite && isfinite(l.p[i].x) && isfinite(l.p[i].y);
+        CHECK(finite);
+        struct affine away = {1, 0, 0, 1, 1e308, -1e308};
+        path_reset(&p);
+        CHECK(path_ellipse(&p, &away, 0, 0, 50, 50));
+        sink = lines_sink(&l);
+        CHECK(evenly ? path_flatten_evenly(&p, 1, &sink) : path_flatten(&p, NULL, 1, &sink));
+        CHECK(l.count == 5);
+    }
     path_reset(&p);
     CHECK(path_move(&p, NULL, 0, 0) && path_cubic(&p, NULL, 1, 1, 2, 2, 3, 3));
     CHECK(path_cubic(&p, NULL, NAN, 1, 2, 2, 3, 3) && path_quad(&p, NULL, INFINITY, 1, 7, 7));
@@ -814,9 +833,26 @@ static void test_flatten(void)
     for (int evenly = 0; evenly < 2; evenly++) {
         sink = lines_sink(&l);
         CHECK(evenly ? path_flatten_evenly(&p, 0.1, &sink) : path_flatten(&p, NULL, 0.1, &sink));
-        CHECK(l.finite && l.count == 1 + PATH_MAX_SEGMENTS);
-        // The middle is at y = DBL_MAX / 2.
-        CHECK(near(l.p[512].y / DBL_MAX, 0.5, 1e-9));
+        CHECK(l.finite && l.p[l.count - 1].x == -DBL_MAX && l.p[l.count - 1].y == -DBL_MAX);
+        // For drawing, only the parts near x = 0 and y = 0 are worth cutting. The middle is at
+        // y = DBL_MAX / 2.
+        CHECK(evenly ? l.count == 1 + PATH_MAX_SEGMENTS : l.count > 4 && l.count < 100);
+        CHECK(!evenly || near(l.p[512].y / DBL_MAX, 0.5, 1e-9));
+    }
+
+    // What is wholly on one side of the reach is not cut for drawing, whichever side it is. One
+    // that only touches it is cut as ever.
+    static const struct point sides[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    for (size_t i = 0; i < COUNT(sides); i++) {
+        for (int inside = 0; inside < 2; inside++) {
+            const double away = PATH_REACH + (inside ? 0 : 101);
+            path_reset(&p);
+            CHECK(
+                path_ellipse(&p, NULL, sides[i].x * away - 100, sides[i].y * away - 100, 200, 200));
+            sink = lines_sink(&l);
+            CHECK(path_flatten(&p, NULL, 0.0625, &sink));
+            CHECK(inside ? l.count > 40 : l.count == 5);
+        }
     }
 
     // The sink stops the sender.

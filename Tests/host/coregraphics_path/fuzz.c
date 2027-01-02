@@ -309,7 +309,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 }
 
 #ifdef FUZZ_STANDALONE
-// Without libFuzzer: random inputs for about three seconds' worth of runs.
+// Without libFuzzer: random inputs, always the same ones. With the sanitizers it takes minutes.
 int main(int argc, char **argv)
 {
     uint64_t state = 0x123456789ABCDEF0ULL;

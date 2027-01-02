@@ -40,10 +40,17 @@ void curve_split(const struct curve *curve, double t, struct curve *first, struc
     }
 }
 
+static double third_of(double end, double control)
+{
+    const double between = control - end;
+    if (isfinite(between))
+        return end + 2.0 / 3.0 * between;
+    return end / 3 + 2.0 / 3.0 * control; // of both signs and too far apart for a difference
+}
+
 static struct point third_to(struct point end, struct point control)
 {
-    return (struct point){end.x + 2.0 / 3.0 * (control.x - end.x),
-                          end.y + 2.0 / 3.0 * (control.y - end.y)};
+    return (struct point){third_of(end.x, control.x), third_of(end.y, control.y)};
 }
 
 struct curve curve_as_cubic(const struct curve *curve)
@@ -63,10 +70,10 @@ static bool curve_is_finite(const struct curve *curve)
     return true;
 }
 
-static struct point second_difference(struct point a, struct point b, struct point c)
+// A quarter of a - 2 b + c, which no finite points make overflow. Its digits are the same.
+static inline struct point bend(struct point a, struct point b, struct point c)
 {
-    // Infinite where it overflows, and never NaN: only the middle term can be infinite.
-    return (struct point){a.x - 2 * b.x + c.x, a.y - 2 * b.y + c.y};
+    return (struct point){a.x / 4 - b.x / 2 + c.x / 4, a.y / 4 - b.y / 2 + c.y / 4};
 }
 
 // ---- for drawing ----
@@ -79,10 +86,20 @@ struct part {
 
 static inline bool is_flat(const struct point p[4], double tolerance)
 {
-    struct point a = second_difference(p[0], p[1], p[2]);
-    struct point b = second_difference(p[1], p[2], p[3]);
+    struct point a = bend(p[0], p[1], p[2]), b = bend(p[1], p[2], p[3]);
+    tolerance /= 4;
     return !(fabs(a.x) > tolerance || fabs(a.y) > tolerance || fabs(b.x) > tolerance ||
              fabs(b.y) > tolerance);
+}
+
+// Whether all of it is on one side of what can be drawn: then its chord is as good.
+static inline bool is_out_of_reach(const struct point p[4])
+{
+    const double far = PATH_REACH;
+    return (p[0].x > far && p[1].x > far && p[2].x > far && p[3].x > far) ||
+           (p[0].x < -far && p[1].x < -far && p[2].x < -far && p[3].x < -far) ||
+           (p[0].y > far && p[1].y > far && p[2].y > far && p[3].y > far) ||
+           (p[0].y < -far && p[1].y < -far && p[2].y < -far && p[3].y < -far);
 }
 
 static inline struct point middle(struct point a, struct point b)
@@ -99,7 +116,10 @@ static bool send_halves(const struct curve *cubic, double tolerance,
     struct point p0 = cubic->p[0], p1 = cubic->p[1], p2 = cubic->p[2], p3 = cubic->p[3];
     int depth = 0;
     for (;;) {
-        while (depth < MAX_DEPTH && !is_flat((const struct point[4]){p0, p1, p2, p3}, tolerance)) {
+        while (depth < MAX_DEPTH) {
+            const struct point p[4] = {p0, p1, p2, p3};
+            if (is_flat(p, tolerance) || is_out_of_reach(p))
+                break;
             struct point a = middle(p0, p1), b = middle(p1, p2), c = middle(p2, p3);
             struct point ab = middle(a, b), bc = middle(b, c), m = middle(ab, bc);
             waiting[count++] = (struct part){{m, bc, c, p3}, ++depth};
@@ -135,11 +155,11 @@ bool curve_lines(const struct curve *curve, double tolerance,
 static int even_count(const struct curve *curve, double threshold)
 {
     struct curve cubic = curve_as_cubic(curve);
-    struct point a = second_difference(cubic.p[0], cubic.p[1], cubic.p[2]);
-    struct point b = second_difference(cubic.p[1], cubic.p[2], cubic.p[3]);
+    struct point a = bend(cubic.p[0], cubic.p[1], cubic.p[2]);
+    struct point b = bend(cubic.p[1], cubic.p[2], cubic.p[3]);
     double far = 0.75 * fmax(hypot(a.x, a.y), hypot(b.x, b.y));
     int count = 1;
-    threshold = fabs(threshold);
+    threshold = fabs(threshold) / 4; // as the bends are
     while (count < PATH_MAX_SEGMENTS && far > threshold) {
         count *= 2;
         far /= 4;

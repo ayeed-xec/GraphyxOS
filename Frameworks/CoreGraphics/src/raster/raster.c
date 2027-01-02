@@ -69,6 +69,7 @@ enum {
     SAMPLES = 1 << SAMPLE_BITS,
 };
 
+_Static_assert((double)RASTER_MAX_SIZE <= PATH_REACH, "curves are cut wherever a clip box may be");
 _Static_assert(BITS >= 6 && BITS <= 14, "the running sum of a pixel must fit in 31 bits");
 
 // From (x0, y0) down to (x1, y0 + |height|), on the subpixel grid. The height is negative when
