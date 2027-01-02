@@ -23,6 +23,7 @@ sources = [
     "src/bundles.c",
     "src/connection.c",
     "src/container.c",
+    "src/events.c",
     "src/files.c",
     "src/image.c",
     "src/launch.c",

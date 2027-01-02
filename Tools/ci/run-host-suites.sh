@@ -7,6 +7,7 @@
 # Tests/host/apfs_read/,
 # Tests/host/apfs_codec/, Tests/host/mkapfs/,
 # Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/,
+# Tests/host/libxpc_events/,
 # Tests/host/libxpc_plist/, Tests/host/libxpc_transaction/, Tests/host/launchd/, Tests/host/launchd_bundle/,
 # Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_exits/, Tests/host/launchd_rules/,
 # Tests/host/launchd_shutdown/, Tests/host/launchd_sockets/, Tests/host/launchd_state/,
@@ -86,7 +87,7 @@ for suite in "$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/
 	"$root"/Tests/host/mkapfs/ \
 	"$root"/Tests/host/apfs_read/ "$root"/Tests/host/apfs_codec/ \
 	"$root"/Tests/host/libkeymgr_behaviour/ "$root"/Tests/host/libxpc_activity/ \
-	"$root"/Tests/host/libxpc_behaviour/ \
+	"$root"/Tests/host/libxpc_behaviour/ "$root"/Tests/host/libxpc_events/ \
 	"$root"/Tests/host/libxpc_plist/ "$root"/Tests/host/libxpc_transaction/ \
 	"$root"/Tests/host/launchd/ \
 	"$root"/Tests/host/launchd_bundle/ "$root"/Tests/host/launchd_calendar/ \
