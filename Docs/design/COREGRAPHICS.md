@@ -461,7 +461,59 @@ pixel where macOS's are 226 and 151 less. Places for
 3.5 ms around a point (Xeon at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused
 operations, so the compiler's vectors give the scalar bytes; x86_64 has a second copy for AVX2. The
 angle is a polynomial of our own, because the C library's `atan2` has other last digits on other
-systems. The Mac's times for the last two are not measured.
+systems. The Mac's times for the last two are not measured. The drawn scenes take
+2.3 ms (linear, inside the target) and 3.3 ms (radial, a tenth over it) on that machine; a gradient
+over 32 by 32 pixels takes 10 to 40 microseconds in the context's space.
+
+## Phase 3: patterns
+
+One pull request: the 10 names of phase 3. What is marked R320 waits for the lines of
+`coregraphics/pattern`.
+
+- **Objects.** `CGPattern` keeps its bounds, matrix, steps, tiling, whether it is coloured, and the
+  callbacks; `releaseInfo` is called once. A pattern colour space keeps its base space, NULL for
+  coloured patterns. A `CGColor` of such a space holds the pattern and the components of the base
+  colour, and two are equal when both are.
+- **State.** `struct paint` gets a pattern, which it retains, and its phase. The matrix of a pattern
+  goes to the context's base space and not to the user space of the moment (S1 8.7.3.1), so that
+  tiles of two shapes meet. The phase moves the tiles in that space.
+- **Cell.** One cell is drawn once for a drawing call, before the first pixel of it is painted,
+  because the callback is the program's code and may draw into the same context or change it. It is
+  drawn by the callback into a bitmap context of our own: of the destination's format for a coloured
+  pattern; of coverage alone for a stencil, which takes its colour afterwards. The callback sees a
+  fresh state with the pattern's matrix and a clip of its bounds.
+- **Tiling.** The steps in pixels are rounded, or not, as the tiling says; which, and how a cell
+  between pixels is placed, is R320 `tiling`. With steps on whole pixels and no rotation a row of the
+  destination is made of copied pieces of cell rows and goes to `blend_row`, as a gradient's does.
+  Everything else, which is a rotated matrix, or a cell larger than its steps so that cells overlap,
+  draws the cell again for each tile through the clip: slower, and right.
+- **Painting.** `context_ops` needs no new entry: `struct paint` names the pattern, and the bitmap
+  context turns spans into rows. Fills, strokes, rectangles and thin strokes get patterns that way.
+- **Untrusted input.** Bounds and steps can be anything. Nothing is painted for a step of 0 or one
+  that is not finite, and for a matrix without an inverse. The bitmap of a cell is never larger than
+  the clip's box: of a larger cell only the part in it is drawn. Tiles are counted before they are
+  drawn; cells far below a pixel are drawn into one tile of whole pixels first, so that the work
+  is bounded by the pixels of the clip. A pattern whose callback fills with the same pattern stops at
+  a fixed depth, where nothing is painted.
+
+## Clipping to a mask
+
+`CGContextClipToMask` is listed in phase 5, but its clip does not wait for image drawing.
+
+- **Result.** The clip times the mask, as `clip_intersect_raster` does for a shape: a new `struct
+  clip`, coverages multiplied to the nearest 1/255. An image mask gives `1 - sample` and a grey image
+  the sample itself: so they are when an image is drawn (`image:mask`); for a clip it is not measured
+  (claim 68, R309), nor is what an image with alpha or of another colour model does.
+- **Structure.** `clip_intersect_rows(clip, box, function, context)` in `src/raster/clip.c` asks
+  `function` for the coverage of a row of the box, one row at a time, and makes the runs. It knows no
+  images. The front end gives it a sampler that goes from the pixel's middle through the inverse of
+  the matrix and the rectangle to the mask. Rows that are equal share their runs, as now.
+- **Memory.** Runs suit shapes; a soft mask changes at every pixel and would need four bytes for
+  each. A row whose runs need more room than its bytes is kept as bytes, and `clip_span` passes them
+  on as a mask span, which the kernels already take.
+- **Samples.** At 1:1 the samples are the coverage. How a mask is scaled is the sampler of phase 5,
+  and its measured rules (R311) hold for both; until they are there `CGContextClipToMask` is not
+  exported, because a wrong picture would be worse than a missing name.
 
 ## What the other sessions can rely on
 
