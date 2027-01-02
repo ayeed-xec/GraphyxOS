@@ -654,6 +654,37 @@ static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string
                    range:NSMakeRange(own - length, length)] == NSOrderedSame;
 }
 
+#pragma mark Normal forms
+
+/* Unicode's four normal forms (documented), by CoreFoundation's normaliser. */
+static NSString *Normalized(NSString *self, CFStringNormalizationForm form)
+{
+    CFMutableStringRef const result = CreateMutableCopy(self);
+
+    CFStringNormalize(result, form);
+    return Finish(result);
+}
+
+- (NSString *)decomposedStringWithCanonicalMapping
+{
+    return Normalized(self, kCFStringNormalizationFormD);
+}
+
+- (NSString *)precomposedStringWithCanonicalMapping
+{
+    return Normalized(self, kCFStringNormalizationFormC);
+}
+
+- (NSString *)decomposedStringWithCompatibilityMapping
+{
+    return Normalized(self, kCFStringNormalizationFormKD);
+}
+
+- (NSString *)precomposedStringWithCompatibilityMapping
+{
+    return Normalized(self, kCFStringNormalizationFormKC);
+}
+
 #pragma mark Numbers
 
 /* The start of the string as UTF-16, as much as a number can be read from: `room` when it

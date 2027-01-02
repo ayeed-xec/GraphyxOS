@@ -950,6 +950,172 @@ static void numbers(void)
     }
 }
 
+#pragma mark Normal forms
+
+/* One field of a line of NormalizationTest.txt: code points in hexadecimal with spaces
+   between, up to a semicolon. Answers the string and moves *at behind the semicolon; nil when
+   the field is not one. */
+static NSString *normal_field(const char **at)
+{
+    unichar units[64];
+    NSUInteger count = 0;
+    const char *p = *at;
+
+    for (;;) {
+        char *end;
+        unsigned long const point = strtoul(p, &end, 16);
+
+        if (end == p || point > 0x10ffff || count + 2 > sizeof(units) / sizeof(units[0]))
+            return nil;
+        if (point >= 0x10000) {
+            units[count++] = (unichar)(0xd800 + ((point - 0x10000) >> 10));
+            units[count++] = (unichar)(0xdc00 + ((point - 0x10000) & 0x3ff));
+        }
+        else
+            units[count++] = (unichar)point;
+        p = end;
+        if (*p == ';')
+            break;
+        if (*p != ' ')
+            return nil;
+    }
+    *at = p + 1;
+    return [NSString stringWithCharacters:units length:count];
+}
+
+/* Unicode's own conformance data (documented: UAX #15, "Conformance"), every line: for the
+   columns c1 to c5, NFC of c1, c2 and c3 is c2 and of c4 and c5 is c4; NFD of c1, c2 and c3 is
+   c3 and of c4 and c5 is c5; NFKC of all five is c4; NFKD of all five is c5. */
+static void normal_data(void)
+{
+    FILE *const file = fopen("/usr/share/unicode/NormalizationTest.txt", "r");
+    char line[1024];
+    int lines = 0, wrong = 0;
+
+    CHECK(file != NULL);
+    if (file == NULL)
+        return;
+    while (fgets(line, sizeof line, file) != NULL) {
+        NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+        const char *at = line;
+        NSString *c[5];
+        BOOL right = YES;
+
+        if (line[0] == '#' || line[0] == '@' || line[0] == '\n') {
+            [pool drain];
+            continue;
+        }
+        for (int i = 0; i < 5 && right; i++)
+            right = (c[i] = normal_field(&at)) != nil;
+        CHECK(right);
+        for (int i = 0; i < 5 && right; i++) {
+            right =
+                [[c[i] precomposedStringWithCanonicalMapping] isEqualToString:c[i < 3 ? 1 : 3]] &&
+                [[c[i] decomposedStringWithCanonicalMapping] isEqualToString:c[i < 3 ? 2 : 4]] &&
+                [[c[i] precomposedStringWithCompatibilityMapping] isEqualToString:c[3]] &&
+                [[c[i] decomposedStringWithCompatibilityMapping] isEqualToString:c[4]];
+        }
+        lines++;
+        if (!right && wrong++ < 20)
+            printf("strings: normal forms differ for the line %.40s\n", line);
+        [pool drain];
+    }
+    fclose(file);
+    printf("strings: %d lines of normalization data, %d differ\n", lines, wrong);
+    CHECK(lines > 19000);
+    CHECK(wrong == 0);
+}
+
+static void normal_forms(void)
+{
+    /* documented: e with acute, and the ligature fi, which only the compatibility forms take
+       apart. */
+    static const unichar composed[] = {0x00e9, 0xfb01}, apart[] = {'e', 0x0301, 0xfb01},
+                         plain[] = {'e', 0x0301, 'f', 'i'}, joined[] = {0x00e9, 'f', 'i'};
+    NSString *const text = [NSString stringWithCharacters:composed length:2];
+    NSString *const d = [text decomposedStringWithCanonicalMapping];
+    NSString *const kd = [text decomposedStringWithCompatibilityMapping];
+
+    CHECK([d isEqualToString:[NSString stringWithCharacters:apart length:3]]);
+    CHECK([kd isEqualToString:[NSString stringWithCharacters:plain length:4]]);
+    CHECK([[d precomposedStringWithCanonicalMapping] isEqualToString:text]);
+    CHECK([[d precomposedStringWithCompatibilityMapping]
+        isEqualToString:[NSString stringWithCharacters:joined length:3]]);
+
+    /* An empty string and one that is normal already come back equal, in every form and for
+       every kind of string. Whether a Mac answers the same object is not measured (R251), and
+       nothing here depends on it. */
+    SEL const forms[] = {
+        @selector(decomposedStringWithCanonicalMapping),
+        @selector(precomposedStringWithCanonicalMapping),
+        @selector(decomposedStringWithCompatibilityMapping),
+        @selector(precomposedStringWithCompatibilityMapping)
+    };
+    for (int form = 0; form < 4; form++) {
+        NSMutableString *const changing = [NSMutableString stringWithString:@"plain text"];
+        NSString *normal;
+
+        CHECK([[@"" performSelector:forms[form]] length] == 0);
+        CHECK([[@"abc" performSelector:forms[form]] isEqualToString:@"abc"]);
+        /* The answer of a mutable string does not change with it. */
+        normal = [changing performSelector:forms[form]];
+        [changing appendString:@"!"];
+        CHECK([normal isEqualToString:@"plain text"]);
+    }
+
+    /* Unicode gives a surrogate that stands alone no mapping (documented: UAX #15); it stays
+       where it is and what is around it is still mapped. Assumed against a Mac (R251). */
+    static const unichar lone[] = {0xd800, 0x00e9, 0xdc00, 'e', 0x0301, 0xdbff};
+    static const unichar lone_d[] = {0xd800, 'e', 0x0301, 0xdc00, 'e', 0x0301, 0xdbff};
+    static const unichar lone_c[] = {0xd800, 0x00e9, 0xdc00, 0x00e9, 0xdbff};
+    NSString *const broken = [NSString stringWithCharacters:lone length:6];
+    CHECK([[broken decomposedStringWithCanonicalMapping]
+        isEqualToString:[NSString stringWithCharacters:lone_d length:7]]);
+    CHECK([[broken precomposedStringWithCanonicalMapping]
+        isEqualToString:[NSString stringWithCharacters:lone_c length:5]]);
+
+    /* documented (UAX #15): marks are put in the order of their combining classes however
+       many there are, and a precomposed Hangul syllable is three letters apart. */
+    static const unichar marks[] = {'a', 0x0315, 0x0300, 0x05ae, 0x0062};
+    static const unichar ordered[] = {'a', 0x05ae, 0x0300, 0x0315, 0x0062};
+    static const unichar syllable[] = {0xd4db}, letters[] = {0x1111, 0x1171, 0x11b6};
+    CHECK([[[NSString stringWithCharacters:marks length:5] decomposedStringWithCanonicalMapping]
+        isEqualToString:[NSString stringWithCharacters:ordered length:5]]);
+    CHECK([[[NSString stringWithCharacters:syllable length:1] decomposedStringWithCanonicalMapping]
+        isEqualToString:[NSString stringWithCharacters:letters length:3]]);
+    CHECK([[[NSString stringWithCharacters:letters length:3] precomposedStringWithCanonicalMapping]
+        isEqualToString:[NSString stringWithCharacters:syllable length:1]]);
+
+    /* A very long string: a million composed letters, and one letter under 5000 marks. */
+    enum { LONG = 1000000, MARKS = 5000 };
+    unichar *const units = malloc(LONG * 2 * sizeof(unichar));
+    NSString *many, *back;
+    BOOL right = YES;
+
+    for (int i = 0; i < LONG; i++)
+        units[i] = 0x00e9;
+    many = [[NSString stringWithCharacters:units length:LONG] decomposedStringWithCanonicalMapping];
+    CHECK([many length] == LONG * 2);
+    for (NSUInteger i = 0; i < LONG * 2 && right; i++)
+        right = [many characterAtIndex:i] == (i % 2 == 0 ? 'e' : 0x0301);
+    CHECK(right);
+    back = [many precomposedStringWithCanonicalMapping];
+    CHECK([back length] == LONG && [back characterAtIndex:LONG - 1] == 0x00e9);
+    units[0] = 'a';
+    for (int i = 1; i <= MARKS; i++)
+        units[i] = i % 2 != 0 ? 0x0315 : 0x0300;
+    many = [[NSString stringWithCharacters:units
+                                    length:MARKS + 1] decomposedStringWithCanonicalMapping];
+    CHECK([many length] == MARKS + 1);
+    /* Class 230 (U+0300) before class 232 (U+0315), each kind in the order it came. */
+    right = [many characterAtIndex:0] == 'a';
+    for (NSUInteger i = 1; i <= MARKS && right; i++)
+        right = [many characterAtIndex:i] == (i <= MARKS / 2 ? 0x0300 : 0x0315);
+    CHECK(right);
+    free(units);
+    normal_data();
+}
+
 struct tally string_checks(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -978,6 +1144,7 @@ struct tally string_checks(void)
     making();
     searching();
     numbers();
+    normal_forms();
     [pool drain];
     return (struct tally){checks, failures};
 }
