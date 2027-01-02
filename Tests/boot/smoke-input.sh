@@ -69,6 +69,7 @@ boot() {
 		'^early opener: [1-9][0-9]* checks, 0 failed$' \
 		'^clients: [1-9][0-9]* checks, 0 failed$' \
 		'^input: 20000 key events in order$' \
+		'^input: a pen that leaves lets go$' \
 		'^input: [1-9][0-9]* checks, 0 failed$'; do
 		grep -aqE "$want" "$out/serial.txt" || fail "$arch: the serial log lacks: $want"
 	done
