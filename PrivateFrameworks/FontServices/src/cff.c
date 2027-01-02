@@ -554,12 +554,12 @@ static bool arithmetic(struct machine *m, uint32_t op)
     case 18:
         return true;
     case 20:
-        if (!(s[1] >= 0 && s[1] < MAX_TRANSIENT))
+        if (!(s[1] >= 0 && s[1] < (double)MAX_TRANSIENT))
             return false;
         m->transient[(uint32_t)s[1]] = s[0];
         return true;
     case 21:
-        return s[0] >= 0 && s[0] < MAX_TRANSIENT && push(m, m->transient[(uint32_t)s[0]]);
+        return s[0] >= 0 && s[0] < (double)MAX_TRANSIENT && push(m, m->transient[(uint32_t)s[0]]);
     case 22:
         return push(m, s[2] <= s[3] ? s[0] : s[1]);
     case 23: /* random: the same outline every time matters more */
@@ -623,7 +623,7 @@ static bool blend(struct machine *m)
     if ((!m->regions_known && !regions_read(m)) || m->count == 0)
         return false;
     const double wanted = m->stack[--m->count];
-    if (!(wanted >= 0 && wanted <= MAX_CFF2_STACK))
+    if (!(wanted >= 0 && wanted <= (double)MAX_CFF2_STACK))
         return false;
     const uint32_t n = (uint32_t)wanted;
     if ((uint64_t)n * (m->regions + 1) > m->count)
