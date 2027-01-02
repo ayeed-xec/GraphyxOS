@@ -48,6 +48,10 @@ extern struct os_log_s _os_log_default;
 #endif
 
 /* 4 */
+/* The caller owns the handle, which is how code with ARC knows to release it. */
+#ifdef OS_OBJECT_RETURNS_RETAINED
+OS_OBJECT_RETURNS_RETAINED
+#endif
 os_log_t os_log_create(const char *subsystem, const char *category);
 bool os_log_type_enabled(os_log_t log, os_log_type_t type);
 #define os_log_info_enabled(log) os_log_type_enabled(log, OS_LOG_TYPE_INFO)

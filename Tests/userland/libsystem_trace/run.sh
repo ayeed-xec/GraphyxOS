@@ -41,11 +41,11 @@ check() {
 host_harness() {
     mkdir -p "$out/hostinc"
     : > "$out/hostinc/Availability.h"
-    clang -std=gnu11 -O1 -Wall -Wextra \
-        -I "$root/Libraries/libsystem_trace/include" -I "$out/hostinc" \
+    clang -std=gnu11 -O1 -Wall -Wextra -pthread \
+        -I "$root/Libraries/libsystem_trace/include" -I "$root/Libraries/libsystem_trace/src" -I "$out/hostinc" \
         "-D__osloglike(a,b)=" \
         -o "$out/harness" \
-        "$here/harness.c" "$here/signposts.c" \
+        "$here/harness.c" "$here/signposts.c" "$here/log_object.c" \
         "$root/Libraries/libsystem_trace/src/trace.c" \
         "$root/Libraries/libsystem_trace/src/signpost.c" &&
         "$out/harness"
@@ -143,7 +143,7 @@ for arch in x86_64 arm64; do
     check "$arch: export list matches Docs/spec/libsystem_trace-exports.md" \
         export_list "$root/Docs/spec/libsystem_trace-exports.md" "$arch" "$dylib"
     check "$arch: logging entry points" exports "$dylib" \
-        __os_log_default _os_log_create _os_log_type_enabled __os_log_internal \
+        "_OBJC_CLASS_\$_OS_os_log" __os_log_default _os_log_create _os_log_type_enabled __os_log_internal \
         _os_log_send_and_compose _os_log_pack_send_and_compose \
         _os_log_shim_enabled _os_log_with_args_4syslog \
         _os_signpost_enabled _os_signpost_id_generate _os_signpost_id_make_with_pointer \

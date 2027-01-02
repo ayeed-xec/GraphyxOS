@@ -11,7 +11,9 @@
 #include <os/log.h>
 #include <os/log_private.h>
 
+#include <pthread.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -41,6 +43,42 @@ static void call_4syslog(os_log_t log, os_log_type_t type, const char *fmt, ...)
     va_start(ap, fmt);
     os_log_with_args_4syslog(log, type, fmt, ap, (void *)0x1000);
     va_end(ap);
+}
+
+/* Threads that ask for the same 64 pairs in another order each get the same handles. */
+enum { THREADS = 8, PAIRS = 64 };
+static os_log_t seen[THREADS][PAIRS];
+
+static void *ask(void *number)
+{
+    size_t const thread = (size_t)(uintptr_t)number;
+
+    for (size_t i = 0; i < PAIRS; i++) {
+        size_t const pair = (i * (2 * thread + 1)) % PAIRS;
+        char category[16];
+
+        snprintf(category, sizeof(category), "%zu", pair);
+        seen[thread][pair] = os_log_create("org.graphyx.threads", category);
+    }
+    return NULL;
+}
+
+static void at_once(void)
+{
+    pthread_t threads[THREADS];
+
+    for (size_t i = 0; i < THREADS; i++) {
+        CHECK(pthread_create(&threads[i], NULL, ask, (void *)(uintptr_t)i) == 0);
+    }
+    for (size_t i = 0; i < THREADS; i++) {
+        CHECK(pthread_join(threads[i], NULL) == 0);
+    }
+    for (size_t i = 0; i < PAIRS; i++) {
+        for (size_t thread = 1; thread < THREADS; thread++) {
+            CHECK(seen[thread][i] != NULL && seen[thread][i] == seen[0][i]);
+        }
+        CHECK(i == 0 || seen[0][i] != seen[0][i - 1]);
+    }
 }
 
 void reset(void)
@@ -73,6 +111,12 @@ int main(void)
     }
     CHECK(log != OS_LOG_DISABLED && log != OS_LOG_DEFAULT);
     CHECK(os_log_type_enabled(log, OS_LOG_TYPE_DEBUG));
+    CHECK(os_log_create("org.graphyx.test", "unit") == log);
+    CHECK(os_log_create("org.graphyx.test", "other") != log);
+    CHECK(os_log_create("org.graphyx.other", "unit") != log);
+    CHECK(os_log_create(NULL, "unit") != log);
+    CHECK(os_log_create(NULL, NULL) == os_log_create(NULL, NULL));
+    at_once();
 
     reset();
     _os_log_internal(NULL, log, OS_LOG_TYPE_ERROR, "value %d %s", 42, "ok");

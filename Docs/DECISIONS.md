@@ -8330,6 +8330,29 @@ ASan and UBSan and again with MSan: only MSan sees a value that was never set.
 
 *Consequences.* A damaged certificate that ends a program built from the published source gives an answer here. No
 such certificate was tried on macOS.
+### ADR-700 — A log handle is an Objective-C object
+
+**Accepted** as an engineering decision: macOS's published interface is followed. Reviewed by the coordinating
+session on 2027-01-02, not put to the owner on its own.
+
+*Context.* `os/log.h` declares `os_log_t` as an os object. libsystem_trace returned plain memory. C code never
+sees the difference; code with automatic reference counting retains the handle, which ended the program in
+`objc_msgSend`. Security's `SecKey.m` was the first such code in the booted system.
+
+*Decision.* libsystem_trace has the class `OS_os_log`, a subclass of libdispatch's `OS_object`, and
+`_os_log_default` is an object of it. It links libdispatch, and libobjc upward, as libdispatch does.
+The class is in a file of its own, so that `trace.c` stays C and still runs on the build host.
+
+*Consequences.* As Apple's manual says, there is one handle for a pair of subsystem and category, and none is ever
+freed; a program that asks again and again no longer grows. A program that makes up
+names without end does grow, by an object and two strings for each pair, and its searches get slower. macOS's
+manual calls that use "generally inappropriate" and names no limit; neither do we. Without memory the result is
+`OS_LOG_DEFAULT`, as the manual promises a valid object. The census of programs names
+`_OBJC_CLASS_$_OS_os_log`, which now exists.
+
+*Alternatives considered.* Security without its log handle: every later program would meet the fault again.
+
+*Riskiest assumption first.* That nothing makes a handle before libobjc is ready. The boot test shows it.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 

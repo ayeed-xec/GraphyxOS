@@ -12,10 +12,12 @@
 #include <os/log_private.h>
 
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "log_object.h"
 #include "trace.h"
 
 /* The exported private sink of libsystem_platform (log_simple_private_impl.h). */
@@ -25,17 +27,10 @@ extern void _libtrace_init(void);
 extern void _libtrace_fork_child(void);
 extern bool _os_trace_basesystem_storage_available(void);
 
-struct os_log_s {
-    char *subsystem;
-    char *category;
-};
-
-TRACE_EXPORT struct os_log_s _os_log_default = {NULL, NULL};
-
 /*
  * libSystem's hooks. A message is formatted on the caller's stack and leaves in
- * the same call, so the library has no state of the process to set up at
- * launch or to mend in a forked child.
+ * the same call, and the list of handles needs no lock, so there is nothing to
+ * set up at launch or to mend in a forked child.
  */
 TRACE_EXPORT void _libtrace_init(void) {}
 
@@ -95,22 +90,58 @@ void trace_send(os_log_t log, os_log_type_t type, const char *message)
     _os_log_simple_shim((uint8_t)type, log->subsystem, message);
 }
 
+/*
+ * Every handle that os_log_create() made, the newest first. Handles are added and never
+ * removed, so the list is read without a lock, and a forked child finds it whole. A search
+ * takes time in proportion to the number of different names the program has used.
+ */
+static struct os_log_s *_Atomic handles;
+
+static bool same_name(const char *a, const char *b)
+{
+    return a == b || (a != NULL && b != NULL && strcmp(a, b) == 0);
+}
+
+/* The handle with these names from first on, before the handle end. */
+static struct os_log_s *find_handle(struct os_log_s *first, const struct os_log_s *end,
+                                    const char *subsystem, const char *category)
+{
+    while (first != end &&
+           !(same_name(first->subsystem, subsystem) && same_name(first->category, category))) {
+        first = first->next;
+    }
+    return first == end ? NULL : first;
+}
+
 TRACE_EXPORT os_log_t os_log_create(const char *subsystem, const char *category)
 {
-    struct os_log_s *log = calloc(1, sizeof(*log));
+    struct os_log_s *newest = atomic_load_explicit(&handles, memory_order_acquire);
+    struct os_log_s *searched = newest;
+    struct os_log_s *log = find_handle(newest, NULL, subsystem, category);
 
+    if (log != NULL) {
+        return log;
+    }
+    log = log_object_create();
     if (log == NULL) {
-        return OS_LOG_DISABLED;
+        return OS_LOG_DEFAULT;
     }
-    if (subsystem != NULL && (log->subsystem = trace_strdup(subsystem)) == NULL) {
-        free(log);
-        return OS_LOG_DISABLED;
+    if ((subsystem != NULL && (log->subsystem = trace_strdup(subsystem)) == NULL) ||
+        (category != NULL && (log->category = trace_strdup(category)) == NULL)) {
+        log_object_destroy(log);
+        return OS_LOG_DEFAULT;
     }
-    if (category != NULL && (log->category = trace_strdup(category)) == NULL) {
-        free(log->subsystem);
-        free(log);
-        return OS_LOG_DISABLED;
-    }
+    do {
+        /* Another thread may have added the same names since the last look. */
+        struct os_log_s *other = find_handle(newest, searched, subsystem, category);
+
+        if (other != NULL) {
+            log_object_destroy(log);
+            return other;
+        }
+        log->next = searched = newest;
+    } while (!atomic_compare_exchange_weak_explicit(&handles, &newest, log, memory_order_release,
+                                                    memory_order_acquire));
     return log;
 }
 

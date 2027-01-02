@@ -30,7 +30,7 @@ first user is libsyscall (`os/os_log_coprocessor.c` through xnu's
    are, and otherwise a pointer to the incomplete `struct os_log_s`. (O1, O3)
 3. `OS_LOG_DISABLED` is a null log object; `OS_LOG_DEFAULT` is the address of the
    global `_os_log_default`, cast to `os_log_t`. (O1)
-4. `os_log_create(subsystem, category)` returns a log object;
+4. `os_log_create(subsystem, category)` returns a log object that its caller owns (ADR-700);
    `os_log_type_enabled(log, type)`, `os_log_info_enabled(log)` and
    `os_log_debug_enabled(log)` say whether a message of that type would be kept. (O1)
 5. `os_log_with_type(log, type, format, ...)` requires a constant format string,

@@ -7,14 +7,15 @@ Expected symbol list for `libsystem_trace.dylib`, built by forge from the
 clean-room `Libraries/libsystem_trace/src` (`Docs/spec/libsystem_trace.md`,
 `Docs/spec/os-signpost.md`, ADR-139, ADR-557). The component test enforces it against the built dylib and compiles
 and runs the same sources on the build host for the behaviour checks. Mach-O
-names carry a leading underscore. The built dylib exports **15** symbols on
-`x86_64-graphyx` and **15** on `arm64-graphyx`, the same set on both targets.
+names carry a leading underscore. The built dylib exports **17** symbols on
+`x86_64-graphyx` and **17** on `arm64-graphyx`, the same set on both targets.
 Install name `/usr/lib/system/libsystem_trace.dylib`, current version
 `1861.120.4`, compatibility version `1.0.0`, umbrella `System`.
 
 ## Exports
 
-Both targets: `__libtrace_fork_child`, `__libtrace_init`, `__os_log_default`,
+Both targets: `_OBJC_CLASS_$_OS_os_log`, `_OBJC_METACLASS_$_OS_os_log`,
+  `__libtrace_fork_child`, `__libtrace_init`, `__os_log_default`,
   `__os_log_internal`, `__os_signpost_emit_with_name_impl`,
   `__os_trace_basesystem_storage_available`,
   `_os_log_create`, `_os_log_pack_send_and_compose`,

@@ -36,6 +36,7 @@ internal = [
     "libclosure-headers",
     "dyld-headers",
     "libSystem-headers",
+    "libsystem_trace-headers",
     "objc4-headers",
     "libcxxabi",
     "objc4",

@@ -14,7 +14,8 @@ kind    = "dylib"
 
 source_root = "Libraries/libsystem_trace"
 
-sources = ["src/trace.c", "src/signpost.c"]
+sources = ["src/trace.c", "src/signpost.c", "src/log_object.m"]
+private_headers = true
 
 stub                  = "libsystem_trace.tbd"
 install_name          = "/usr/lib/system/libsystem_trace.dylib"
@@ -28,8 +29,12 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 libs = ["libsystem_trace.dylib"]
 
 [deps]
+# libobjc links libSystem, which re-exports this library.
+upward = ["objc4"]
 internal = [
     "libsystem_trace-headers",
+    "libdispatch-headers",
+    "objc4-headers",
     "xnu-headers",
     "AvailabilityVersions",
     "TargetConditionals",
@@ -38,6 +43,8 @@ internal = [
     "libmalloc-headers",
     "libsyscall-headers",
     "AppleFeatures",
+    # The class of log handles is a subclass of OS_object (ADR-700).
+    "libdispatch",
     "libplatform",
     "libpthread",
     "libmalloc",
