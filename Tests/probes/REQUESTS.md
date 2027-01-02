@@ -24,6 +24,13 @@ its probe once. A claim that only restates a definition in Apple's open-source c
 what macOS does at run time is `pending-probe` until a results file shows it, even when
 the source or the manual page says the same.
 
+The target is macOS 26.5. The head of a results file names the version it ran on. A
+result from another release of macOS 26 counts until a run on 26.5 says otherwise. A
+result from macOS 27 does not settle a claim about 26.5 by itself: sizes, colors, text
+widths and library versions changed between the two (compare `appkit/metrics` in the
+files of 2027-01-01). It counts where a macOS 26 run or the 26.5 SDK says the same; a
+claim that rests on it alone stays `pending-probe` and says so.
+
 Each request is one entry below:
 
 ```
@@ -1168,9 +1175,11 @@ windows they open themselves, take no picture and ask for no permission.
   padding follow by difference), `width` (titles of four lengths beside the text's own width;
   what a key equivalent with one and with all modifiers, a submenu, a state mark, no state
   column, three indentation levels, images of 16 and 32 points and a minimum width add),
-  `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
-  button's menu for each control size). No menu is opened.
-- State: open
+  `font`, `bar` (the menu bar's height asked of a loose menu, of the same menu as this
+  program's main menu, and as what the main screen keeps free at its top; the status bar's
+  thickness), `pop-up` (a pop-up button's menu for each control size). No menu is opened.
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only; its `bar` line asked a loose menu and read 0, so the question was changed after it.
 
 ### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1210,13 +1219,35 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/census/appkit-demand.md`, `Docs/spec/AppKit.md`
 - Probe: `Tests/probes/appkit/imports`
 - Asks: `appkit`, `link` and `link-count` (the libraries AppKit's loaded image links, and which
-  it re-exports, from its load commands by public dyld calls), `tool` (whether the Mac has
+  it re-exports, from its load commands by public dyld calls), `handed-on` (which loaded
+  image re-exports `UIFoundation`, `CoreAutoLayout` and `CollectionViewCore`; added after the
+  first run), `tool` (whether the Mac has
   `nm`), `scanned` (how many programs under `/Applications` and `/System/Applications` were
   read and how many import from AppKit), `class` and `symbol` (each imported name with the
   number of programs that import it, most used first), `total`. It reads each program's own
   list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
   for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
+- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
+  lead only, written as such into the census; a run on macOS 26 is needed.
+
+### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
+- Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
+  ADR-1006), and QuartzCore's commit observer.
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/exceptions`
+- Asks: for an exception raised from `sendEvent:`, a timer, a repeating timer, a delayed
+  perform, an action, a view's `layout`, a block on the main queue and a run loop observer,
+  each in a process of its own, once as the Mac is set and once with
+  `NSApplicationCrashOnExceptions` as YES in the child's own arguments (nothing is written to
+  any defaults file): `start` (the `NSApplicationCrashOnExceptions` setting),
+  `report` (whether `reportException:` was called), `case` (whether the loop went on, and
+  whether the raising timer, layout or observer was called again), `child` (exit status and
+  signal). The layout case orders in one borderless, fully transparent window of 120 by 80
+  points for a second; nothing else is shown and no setting is changed. It needs a session
+  with a window server and takes about half a minute; a child ends by itself after eight
+  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  the very most.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
@@ -1592,6 +1623,16 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/syscall/files`, on APFS.
 - Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
   `long-apart-unlink`.
+- State: open
+
+### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
+- Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
+- Spec: `Docs/design/apfs/xnu-integration.md`
+- Probe: `Tests/probes/syscall/links`, on APFS. `Tools/apfs/probe-tools.sh` runs it in CI too.
+- Asks: `single`, `single-next`, `first`, `second`, `third`, `first-again`, `path-first`,
+  `path-second`, `path-third`, `path-file`, `next-from-first`, `next-from-second`,
+  `next-from-third`, `next-from-file`, `path-removed`, `next-from-removed`, `path-file-after`,
+  `second-after`, `last`, `next-from-last`.
 - State: open
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
