@@ -10,6 +10,7 @@
 #define TARGET
 #define LANES 4u
 typedef float32x4_t vf;
+typedef float64x2_t vd;
 typedef uint32x4_t vi;
 
 static inline vf load_f(const float *p)
@@ -31,6 +32,35 @@ static inline vi splat_i(uint32_t x)
 static inline vf mul_f(vf a, vf b)
 {
     return vmulq_f32(a, b);
+}
+static inline vf add_f(vf a, vf b)
+{
+    return vaddq_f32(a, b);
+}
+static inline float sum_f(vf v)
+{
+    const float32x2_t two = vadd_f32(vget_low_f32(v), vget_high_f32(v));
+    return vget_lane_f32(two, 0) + vget_lane_f32(two, 1);
+}
+static inline vd zero_d(void)
+{
+    return vdupq_n_f64(0);
+}
+static inline vd load_d(const float *p)
+{
+    return vcvt_f64_f32(vld1_f32(p));
+}
+static inline vd mul_d(vd a, vd b)
+{
+    return vmulq_f64(a, b);
+}
+static inline vd add_d(vd a, vd b)
+{
+    return vaddq_f64(a, b);
+}
+static inline double sum_d(vd v)
+{
+    return vgetq_lane_f64(v, 0) + vgetq_lane_f64(v, 1);
 }
 static inline vi add_i(vi a, vi b)
 {

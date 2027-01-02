@@ -27,6 +27,27 @@ SCALAR(16, 2)
 SCALAR(24, 3)
 SCALAR(32, 4)
 
+#define FILTER(name, number)                                                                       \
+    static void name(const float *history, size_t stride, uint32_t channels, const float *row,     \
+                     size_t taps, float *target)                                                   \
+    {                                                                                              \
+        for (uint32_t c = 0; c < channels; c++, history += stride) {                               \
+            number sums[AUDIO_PARTIAL] = {0};                                                      \
+            for (size_t i = 0; i < taps; i++) {                                                    \
+                sums[i % AUDIO_PARTIAL] += (number)history[i] * (number)row[i];                    \
+            }                                                                                      \
+            for (size_t half = AUDIO_PARTIAL / 2; half > 0; half /= 2) {                           \
+                for (size_t i = 0; i < half; i++) {                                                \
+                    sums[i] += sums[i + half];                                                     \
+                }                                                                                  \
+            }                                                                                      \
+            target[c] = (float)sums[0];                                                            \
+        }                                                                                          \
+    }
+
+FILTER(filter, float)
+FILTER(filter_fine, double)
+
 const struct audio_kernels audio_kernels_scalar = {
     .name = "scalar",
     .load16 = load16,
@@ -35,6 +56,8 @@ const struct audio_kernels audio_kernels_scalar = {
     .store16 = store16,
     .store24 = store24,
     .store32 = store32,
+    .filter = filter,
+    .filter_fine = filter_fine,
 };
 
 #if defined(__x86_64__)

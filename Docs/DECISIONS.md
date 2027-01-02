@@ -12305,8 +12305,9 @@ reach the stop band, or have no vector code for both processors.
 multiply-add, so that SSE2, AVX2 and NEON agree to the last bit and one set of expected values serves
 every machine.
 
-*Cost.* Fused operations would be faster on both processors. The benchmark of phase 1 says by how much;
-over a quarter reopens this decision.
+*Cost.* Fused operations would be faster on both processors. The limit for reopening this decision was
+a quarter; measured with AVX2 they save 11 to 18 %, so it stays. NEON is not measured: the machine at
+hand emulates it.
 
 ### ADR-1242 — Our own readers for sound files, FLAC included
 

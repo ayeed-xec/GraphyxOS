@@ -172,12 +172,15 @@ may be called "as fast as Apple's" (as ADR-902).
   | high | 0.4535 | 120 dB | 0.001 dB |
   | max | 0.4583 | 140 dB | 0.001 dB |
 
-  Measured with sine sweeps, two tones and impulses, against the same filter in double precision.
+  `Tests/host/audiocore_rate` measures it: sines over the whole pass band, and above the lower rate's
+  half, go through the converter, and what comes out is taken apart into the sine and the rest. The
+  sums of max are of double precision, because those of floats have a noise of about -140 dB.
 - **Mixing and volume.** Floats are added. Volume moves in a straight line over 10 ms, so that no step
   is heard.
 - **Vectors.** SSE2 and AVX2, chosen when the program starts, and NEON. Each has the same result as
   the scalar code, to the last bit, for every length and alignment (as ADR-895). Sums of a filter are
-  defined as sixteen partial sums without fused operations, so this holds for them as well.
+  defined as sixteen partial sums without fused operations, so this holds for them as well. Fused ones would
+  be 11 to 18 % faster (ADR-1241).
 
 ## Files
 

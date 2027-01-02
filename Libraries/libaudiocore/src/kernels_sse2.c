@@ -10,6 +10,7 @@
 #define TARGET
 #define LANES 4u
 typedef __m128 vf;
+typedef __m128d vd;
 typedef __m128i vi;
 
 static inline vf load_f(const float *p)
@@ -31,6 +32,35 @@ static inline vi splat_i(uint32_t x)
 static inline vf mul_f(vf a, vf b)
 {
     return _mm_mul_ps(a, b);
+}
+static inline vf add_f(vf a, vf b)
+{
+    return _mm_add_ps(a, b);
+}
+static inline float sum_f(vf v)
+{
+    const __m128 two = _mm_add_ps(v, _mm_movehl_ps(v, v));
+    return _mm_cvtss_f32(_mm_add_ss(two, _mm_shuffle_ps(two, two, 1)));
+}
+static inline vd zero_d(void)
+{
+    return _mm_setzero_pd();
+}
+static inline vd load_d(const float *p)
+{
+    return _mm_cvtps_pd(_mm_loadl_pi(_mm_setzero_ps(), (const __m64 *)(const void *)p));
+}
+static inline vd mul_d(vd a, vd b)
+{
+    return _mm_mul_pd(a, b);
+}
+static inline vd add_d(vd a, vd b)
+{
+    return _mm_add_pd(a, b);
+}
+static inline double sum_d(vd v)
+{
+    return _mm_cvtsd_f64(_mm_add_sd(v, _mm_unpackhi_pd(v, v)));
 }
 static inline vi add_i(vi a, vi b)
 {

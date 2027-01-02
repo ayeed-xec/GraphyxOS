@@ -11,6 +11,7 @@
 #include "audio_convert.h"
 #include "audio_layout.h"
 #include "audio_mix.h"
+#include "audio_rate.h"
 #include "kernels.h"
 
 enum { SAMPLES = 1024, TIMES = 200, ROUNDS = 200 };
@@ -110,6 +111,22 @@ static const struct {
     {"6 channels to 2", six_to_two, false},
 };
 
+// The rates and qualities of the converter, in how many times faster than the sound it is.
+static const struct {
+    const char *name;
+    double from;
+    double to;
+    enum audio_quality quality;
+} rates[] = {
+    {"44.1 to 48, low", 44100, 48000, AUDIO_QUALITY_LOW},
+    {"44.1 to 48, medium", 44100, 48000, AUDIO_QUALITY_MEDIUM},
+    {"44.1 to 48, high", 44100, 48000, AUDIO_QUALITY_HIGH},
+    {"44.1 to 48, max", 44100, 48000, AUDIO_QUALITY_MAX},
+    {"48 to 44.1, medium", 48000, 44100, AUDIO_QUALITY_MEDIUM},
+    {"96 to 48, medium", 96000, 48000, AUDIO_QUALITY_MEDIUM},
+    {"44.1 to 47.999, medium", 44100, 47999, AUDIO_QUALITY_MEDIUM},
+};
+
 static double now(void)
 {
     struct timespec time;
@@ -155,6 +172,32 @@ int main(void)
             printf("%10.0f", (double)SAMPLES * TIMES * 1e3 / best);
         }
         printf("\n");
+    }
+    printf("\nstereo, times as fast as the sound\n");
+    for (size_t row = 0; row < sizeof rates / sizeof *rates; row++) {
+        const double from = rates[row].from, to = rates[row].to;
+        const size_t size = audio_rate_size(from, to, rates[row].quality, 2);
+        void *memory = aligned_alloc(64, size);
+        if (memory == NULL) {
+            return 1;
+        }
+        struct audio_rate *rate = audio_rate_init(memory, from, to, rates[row].quality, 2);
+        double best = 1e30;
+        for (int round = 0; round < ROUNDS; round++) {
+            size_t used, made = 0;
+            const double start = now();
+            for (int k = 0; k < 20; k++) {
+                const size_t needs = audio_rate_needs(rate, SAMPLES / 2);
+                for (size_t left = needs; left > 0; left -= used) {
+                    made += audio_rate_run(rate, other, left < SAMPLES ? left : SAMPLES, &used,
+                                           floats, SAMPLES / 2);
+                }
+            }
+            const double took = (now() - start) / ((double)made / to * 1e9);
+            best = took < best ? took : best;
+        }
+        printf("%-26s%10.0f%10zu KiB\n", rates[row].name, 1 / best, size / 1024);
+        free(memory);
     }
     printf("audiocore_bench: done\n");
     return 0;

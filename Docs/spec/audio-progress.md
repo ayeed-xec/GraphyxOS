@@ -18,11 +18,21 @@ break. It is updated in the same commit as the work.
 - **Phase 1, step 3**: channel layouts and matrices; `Tests/host/audiocore_layout`. Tags 100 to 146 have
   the numbers of Apple's published Core Audio Format Specification. Later ones have published names and
   orders but no published numbers, so they are refused until R540 has printed them.
+- **Phase 1, step 4**: rates; `Tests/host/audiocore_rate`, and more rows in `audiocore_bench`. Worst
+  values of seven pairs of rates, and the speed of 44.1 to 48 kHz stereo with AVX2 on a shared x86_64
+  machine, in times as fast as the sound:
+
+  | Quality | Ripple | Distortion and noise | Leak from above | Speed |
+  |---|---|---|---|---|
+  | low | 0.0007 dB | -93 dB | -85 dB | 2,170 |
+  | medium | 0.0001 dB | -115 dB | -104 dB | 1,100 |
+  | high | 0.00001 dB | -137 dB | -125 dB | 960 |
+  | max | 0.000001 dB | -144 dB | -144 dB | 330 |
+
+  Rates without a small ratio run at about a third of that: 360 at medium.
 
 ## Next
 
-- **Phase 1**, each a pull request on the one before:
-  4. rates, with the measurements of quality and speed.
 - **Phase 2**: files.
 
 ## Rules to remember

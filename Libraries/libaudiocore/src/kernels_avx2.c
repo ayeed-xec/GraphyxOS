@@ -11,6 +11,7 @@
 #define INLINE TARGET static inline
 #define LANES 8u
 typedef __m256 vf;
+typedef __m256d vd;
 typedef __m256i vi;
 
 INLINE vf load_f(const float *p)
@@ -32,6 +33,37 @@ INLINE vi splat_i(uint32_t x)
 INLINE vf mul_f(vf a, vf b)
 {
     return _mm256_mul_ps(a, b);
+}
+INLINE vf add_f(vf a, vf b)
+{
+    return _mm256_add_ps(a, b);
+}
+INLINE float sum_f(vf v)
+{
+    const __m128 four = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
+    const __m128 two = _mm_add_ps(four, _mm_movehl_ps(four, four));
+    return _mm_cvtss_f32(_mm_add_ss(two, _mm_shuffle_ps(two, two, 1)));
+}
+INLINE vd zero_d(void)
+{
+    return _mm256_setzero_pd();
+}
+INLINE vd load_d(const float *p)
+{
+    return _mm256_cvtps_pd(_mm_loadu_ps(p));
+}
+INLINE vd mul_d(vd a, vd b)
+{
+    return _mm256_mul_pd(a, b);
+}
+INLINE vd add_d(vd a, vd b)
+{
+    return _mm256_add_pd(a, b);
+}
+INLINE double sum_d(vd v)
+{
+    const __m128d two = _mm_add_pd(_mm256_castpd256_pd128(v), _mm256_extractf128_pd(v, 1));
+    return _mm_cvtsd_f64(_mm_add_sd(two, _mm_unpackhi_pd(two, two)));
 }
 INLINE vi add_i(vi a, vi b)
 {

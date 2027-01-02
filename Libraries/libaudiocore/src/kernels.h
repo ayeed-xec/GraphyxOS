@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define AUDIO_PARTIAL 16u
+
 // How an integer becomes a float: (((bits << shift) & mask) ^ flip) * scale.
 struct audio_reader {
     uint32_t shift;
@@ -43,6 +45,15 @@ struct audio_kernels {
                     const struct audio_quantizer *quantizer);
     void (*store32)(const float *source, uint8_t *target, size_t count,
                     const struct audio_quantizer *quantizer);
+    // For each channel c, the sum of history[c * stride + i] * row[i] over `taps`, a multiple of
+    // AUDIO_PARTIAL. It is AUDIO_PARTIAL sums side by side, of which the upper half is then added
+    // to the lower until one is left, so that every form rounds in the same places.
+    void (*filter)(const float *history, size_t stride, uint32_t channels, const float *row,
+                   size_t taps, float *target);
+    // The same with products and sums of double precision: those of floats have a noise of their
+    // own near -140 dB.
+    void (*filter_fine)(const float *history, size_t stride, uint32_t channels, const float *row,
+                        size_t taps, float *target);
 };
 
 extern const struct audio_kernels audio_kernels_scalar;
