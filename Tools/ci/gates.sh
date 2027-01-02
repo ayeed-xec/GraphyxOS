@@ -625,8 +625,8 @@ build_userland() {
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
-# ADR-624, and smoke-usb.sh, ADR-634), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
-# window server as launchd's job
+# ADR-624, and smoke-usb.sh, ADR-634), one that stores variables (Tests/boot/smoke-nvram.sh,
+# ADR-770) and one with the window server as launchd's job
 # (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
