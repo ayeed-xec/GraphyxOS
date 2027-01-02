@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The headers configd installs into SystemConfiguration.framework: the 15
+# public and the 26 private ones of Apple's macOS target.
+#
+# Headers only (ADR-96); installhdrs.txt says where each row comes from.
+name    = "SystemConfiguration-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Services/configd"
+install_list = "Manifests/SystemConfiguration-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

@@ -16,6 +16,9 @@ source_root = "Services/configd"
 
 sources = [
     "libSystemConfiguration/libSystemConfiguration_client.c",
+    "dnsinfo/dnsinfo_copy.c",
+    "nwi/network_information.c",
+    "config-agent-info/config_agent_info.c",
 ]
 
 install_name          = "/usr/lib/system/libsystem_configuration.dylib"
@@ -25,6 +28,11 @@ umbrella              = "System"
 
 include_dirs = [
     "libSystemConfiguration",
+    "dnsinfo",
+    "nwi",
+    "config-agent-info",
+    "common",
+    "Plugins/IPMonitor",
 ]
 
 private_headers = true
@@ -46,6 +54,12 @@ internal = [
     "dyld-headers",
     "libsystem_trace-headers",
     "liblaunch-headers",
+    "libcommonCrypto-headers",
+    "SystemConfiguration-headers",
+    "CoreFoundation-headers",
+    "libsystem_m-headers",
+    "CarbonHeaders-headers",
+    "libSystem-headers",
     "libxpc",
     "libdispatch",
     "libsystem_trace",

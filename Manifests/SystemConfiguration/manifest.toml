@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# SystemConfiguration.framework from the pinned configd-1405.120.5 tree
+# (Services/configd, APSL-2.0): the dynamic store, the preferences and our
+# reachability (Docs/spec/system-configuration.md, ADR-1143 to ADR-1148).
+# Manifests/SystemConfiguration/sources.md says what each file of Apple's
+# target is here: built, waiting or cut.
+name    = "SystemConfiguration"
+layer   = "frameworks"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Services/configd"
+install_name          = "/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration"
+current_version       = "1405.120.5"
+compatibility_version = "1.0.0"
+private_headers       = true
+
+sources = [
+    "SystemConfiguration.fproj/config.defs",
+    "SystemConfiguration.fproj/SCD.c",
+    "SystemConfiguration.fproj/SCDAdd.c",
+    "SystemConfiguration.fproj/SCDCache.c",
+    "SystemConfiguration.fproj/SCDGet.c",
+    "SystemConfiguration.fproj/SCDKeys.c",
+    "SystemConfiguration.fproj/SCDList.c",
+    "SystemConfiguration.fproj/SCDNotifierAdd.c",
+    "SystemConfiguration.fproj/SCDNotifierCancel.c",
+    "SystemConfiguration.fproj/SCDNotifierGetChanges.c",
+    "SystemConfiguration.fproj/SCDNotifierInformViaCallback.c",
+    "SystemConfiguration.fproj/SCDNotifierInformViaFD.c",
+    "SystemConfiguration.fproj/SCDNotifierRemove.c",
+    "SystemConfiguration.fproj/SCDNotifierSetKeys.c",
+    "SystemConfiguration.fproj/SCDNotifierWait.c",
+    "SystemConfiguration.fproj/SCDNotify.c",
+    "SystemConfiguration.fproj/SCDOpen.c",
+    "SystemConfiguration.fproj/SCDPrivate.c",
+    "SystemConfiguration.fproj/SCDRemove.c",
+    "SystemConfiguration.fproj/SCDSet.c",
+    "SystemConfiguration.fproj/SCDSnapshot.c",
+    "SystemConfiguration.fproj/SCSchemaDefinitions.c",
+    "SystemConfiguration.fproj/SCValidation.c",
+]
+
+include_dirs = [
+    "SystemConfiguration.fproj",
+    "common",
+]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-Os", "-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+
+[flags.arm64-graphyx]
+cflags = ["-Os", "-fblocks", "-fexceptions", "-Wno-availability", "-Wno-deprecated-declarations"]
+
+[deps]
+internal = [
+    "SystemConfiguration-headers",
+    "CoreFoundation",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libsystem_trace-headers",
+    "libxpc-headers",
+    "libxpc",
+    "libdispatch",
+    "libsystem_trace",
+    "liblaunch-headers",
+    "dyld-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]
