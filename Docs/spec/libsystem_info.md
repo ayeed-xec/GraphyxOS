@@ -20,8 +20,8 @@ client the BSD sources provide.
 ## Constants
 
 - Install name `/usr/lib/system/libsystem_info.dylib`, compatibility version
-  `1.0.0`. Current version `600.0.0`: taken from the Libinfo-600 tag as our
-  own version (`Manifests/libsystem_info/manifest.toml`).
+  `1.0.0`. Current version `1.0.0`, as in the 26.5 SDK (ADR-840); the source is
+  Libinfo-600 (`Manifests/libsystem_info/manifest.toml`).
 - Umbrella `System`. Built for `x86_64-graphyx` and `arm64-graphyx`.
 
 ## Behavior
