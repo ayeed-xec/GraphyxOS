@@ -29,6 +29,7 @@ components = ["dyld", "launchd", "xpcproxy", "WindowServer", "test-windowserver-
 "/var" = "private/var"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 "/System/Library/LaunchDaemons/org.graphyx.windowserver.plist" = "WindowServer:gen/org.graphyx.windowserver.plist"
 "/System/Library/LaunchDaemons/org.graphyx.windows.plist" = "test-windowserver-service:gen/plists/org.graphyx.windows.plist"
 "/private/etc/passwd" = "test-windowserver-service:gen/etc/passwd"

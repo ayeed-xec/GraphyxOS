@@ -162,6 +162,8 @@ graphyx/
 │   ├── libkeymgr/                keymgr, ours, clean-room (Docs/spec/keymgr.md)
 │   ├── msun/                     FreeBSD msun, vendored for libsystem_m
 │   ├── TargetConditionals/       TargetConditionals.h, ours (Docs/spec)
+│   ├── SystemVersion/            SystemVersion.plist, which forge writes (ADR-841):
+│   │                             a manifest only, no folder
 │   │                             (a project's installed headers are a component built
 │   │                             from its tree: Libc-headers, libcxx-headers,
 │   │                             libsystem_m-headers, liblaunch-headers, dyld-headers,

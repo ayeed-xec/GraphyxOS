@@ -12,16 +12,16 @@
 #   ours   macOS has no such kext, so the identifier is ours.
 #   open   not decided: "why" names what is waited for. The identifier stays
 #          ours until then.
-ACPIPlatform	org.graphyx.driver.ACPIPlatform	open	R280 kernel/kexts: Apple's identifier only if 26.x has a counterpart that others name and ours fills its role
+ACPIPlatform	org.graphyx.driver.ACPIPlatform	ours	macOS 26's AppleACPIPlatform is a library to other kexts (AppleACPIEC, AppleACPIButtons), whose classes ours does not have
 AppleUSBXHCI	com.apple.driver.usb.AppleUSBXHCI	apple	Tests/probes/results/20261231T105334Z-Mac15,6-25D125-disk.txt (class name=AppleUSBXHCI ... bundle=)
 ECAMHostBridge	org.graphyx.driver.ECAMHostBridge	ours	the PCI host bridge of the arm64 virtual board
 GOPFramebuffer	org.graphyx.driver.GOPFramebuffer	ours	the framebuffer that the firmware's GOP leaves
-IO82574L	org.graphyx.driver.IO82574L	open	R280 kernel/kexts: Apple's identifier only if 26.x has a counterpart that others name and ours fills its role
-IONVMeFamily	com.apple.iokit.IONVMeFamily	apple	Tests/probes/results/20261231T105334Z-Mac15,6-25D125-disk.txt (found ... bundle=)
-Image4	org.graphyx.kec.Image4	open	R280 kernel/kexts: how macOS loads AppleImage4 before the trust caches; the kext also has AMFI's interface and may be split (code signing work)
+IO82574L	org.graphyx.driver.IO82574L	ours	macOS 26.6.2 has no kext with 82574 or 8254 in its name (R280)
+IONVMeFamily	com.apple.iokit.IONVMeFamily	apple	Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt (kext)
+Image4	org.graphyx.kec.Image4	open	macOS 26 has two kexts here, com.apple.security.AppleImage4 and com.apple.driver.AppleMobileFileIntegrity, both loaded as AppleSecurityExtension; ours is to be split first (code signing work)
 Pthread	com.apple.kec.pthread	apple	Libraries/libpthread/xcodescripts/kext.xcconfig (MODULE_NAME)
 VirtBoardPlatform	org.graphyx.driver.VirtBoardPlatform	ours	the platform expert of the arm64 virtual board
 VirtIOGPU	org.graphyx.driver.VirtIOGPU	ours	the virtio display of a virtual machine
-apfs	com.apple.filesystems.apfs	apple	published kextstat listings of macOS; not yet in a results file: R280 kernel/kexts confirms it
-tmpfs	org.graphyx.driver.tmpfs	open	R280 kernel/kexts: the identifier of macOS's tmpfs kext
+apfs	com.apple.filesystems.apfs	apple	Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt (kext)
+tmpfs	com.apple.filesystems.tmpfs	apple	Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt (kext)
 IOSurface-kext	com.apple.iokit.IOSurface	apple	Kernel/xnu/libkern/c++/OSKext.cpp (gIOSurfaceIdentifier)
