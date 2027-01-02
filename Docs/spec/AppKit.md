@@ -566,10 +566,11 @@ Inside a phase, classes are taken in the census's order (C1). The Swift overlay 
 and what SwiftUI needs of AppKit are not in these phases; they are planned when the Swift
 runtime's phase asks (`Docs/SWIFTUI-FEASIBILITY.md`).
 
-### Proposed order after the import counts
+### The order after the import counts
 
-A proposal, not decided: the table above stays the plan until the coordinating session
-accepts this. It comes from the counts of `Docs/spec/census/appkit-demand.md`, which are a
+Accepted as the plan by the coordinating session on 2027-01-02: where this table and the one
+above differ, this one holds. It keeps the owner's decisions (TextKit 1 first, the menu bar a
+program of its own). It comes from the counts of `Docs/spec/census/appkit-demand.md`, which are a
 lead from macOS 27.3.1 (78 programs), and is checked again when the probe has run on macOS 26.
 
 What moves, and why it can:
