@@ -1072,6 +1072,7 @@ static void test_clip_box(void)
 // ---- without anti-aliasing ----
 
 __extension__ typedef __int128 wide_int;
+__extension__ typedef unsigned __int128 unsigned_wide_int;
 
 // A pixel is painted when any of its area is inside.
 static void test_aliased(void)
@@ -1240,7 +1241,10 @@ static void test_far_lines(void)
         const wide_int dx = (int64_t)b.x - ax, dy = (int64_t)b.y - ay;
         struct point near[4] = {{0, -100}, {0, 100}, {1000, 100}, {1000, -100}};
         for (int i = 0; i < 2; i++) {
-            const wide_int n = ((wide_int)near[i].y - ay) * dx;
+            // Below 2^127. Without a sign, as the check of a signed product needs a function that
+            // not every clang has a library for.
+            const unsigned_wide_int up_to = (unsigned_wide_int)((wide_int)near[i].y - ay);
+            const wide_int n = (wide_int)(up_to * (unsigned_wide_int)dx);
             near[i].x = (double)(ax + n / dy) + (double)(n % dy) / (double)dy;
         }
         const struct point p[4] = {a, b, {4e18, b.y}, {4e18, a.y}};
