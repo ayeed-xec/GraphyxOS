@@ -33,12 +33,29 @@
 #define EVENT_USER_DROPPED 0x2U
 #define EVENT_KERNEL_DROPPED 0x4U
 #define EVENT_HISTORY_DONE 0x10U
+#define EVENT_ROOT_CHANGED 0x20U
+#define EVENT_CREATED 0x100U
+#define EVENT_REMOVED 0x200U
+#define EVENT_INODE_META 0x400U
+#define EVENT_RENAMED 0x800U
+#define EVENT_MODIFIED 0x1000U
+#define EVENT_FINDER_INFO 0x2000U
+#define EVENT_CHANGE_OWNER 0x4000U
+#define EVENT_XATTR 0x8000U
+#define EVENT_IS_FILE 0x10000U
+#define EVENT_IS_DIR 0x20000U
+#define EVENT_IS_SYMLINK 0x40000U
+#define EVENT_OWN 0x80000U
+#define EVENT_HARD_LINK 0x100000U
+#define EVENT_LAST_HARD_LINK 0x200000U
+#define EVENT_CLONED 0x400000U
 
 #define SINCE_NOW UINT64_MAX
 
 #define STREAMS_MAX 4096
 #define STREAMS_USER_MAX 512
-#define STORE_EVENTS 1024 /* of one stream; a power of 2 */
+#define ROOTS_USER_MAX 4096 /* paths of streams with CREATE_WATCH_ROOT */
+#define STORE_EVENTS 1024   /* of one stream; a power of 2 */
 #define STORE_TEXT 49152
 #define RETRY_TIME 1000000 /* until a client whose port was full is tried again */
 
@@ -55,14 +72,16 @@ struct client {
 };
 
 enum sight {
-    SIGHT_YES, /* the client may look up names in the directory */
+    SIGHT_YES,
     SIGHT_NO,
     SIGHT_GONE, /* there is no such directory */
 };
 
 struct stream_ops {
     void *context;
-    enum sight (*look)(void *context, const struct client *client, const char *directory);
+    /* Whether the client may look up names in the directory, and list it if `list`. */
+    enum sight (*look)(void *context, const struct client *client, const char *directory,
+                       bool list);
     /* Never waits. False: the message was not taken. */
     bool (*send)(void *context, void *port, const void *batch, size_t length);
     /* Everything from before the flush is in the batches up to this number. */

@@ -12,6 +12,7 @@
 
 #include "map.h"
 
+#include <stdbool.h>
 #include <stddef.h>
 
 struct alloc;
@@ -22,6 +23,7 @@ struct route {
     struct route *next;
     struct route_node *node; /* NULL: not in a table */
     void *stream;
+    bool root; /* also wants to hear when the path itself changes; the caller sets it first */
 };
 
 /* All zero but mem is an empty table. */
@@ -45,5 +47,12 @@ void route_remove(struct routes *table, struct route *route);
  */
 void route_find(const struct routes *table, const char *path, size_t length,
                 void (*found)(void *context, struct route *route), void *context);
+
+/*
+ * Calls found for each route with root at the path or below it. It looks at no part of the tree
+ * that has none of them.
+ */
+void route_below(const struct routes *table, const char *path, size_t length,
+                 void (*found)(void *context, struct route *route), void *context);
 
 #endif

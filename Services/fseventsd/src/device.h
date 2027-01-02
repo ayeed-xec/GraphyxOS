@@ -18,9 +18,23 @@
 
 /* From <sys/fsevents.h>, which the host does not have. */
 enum {
+    DEVICE_CREATE_FILE = 0,
+    DEVICE_DELETE = 1,
+    DEVICE_STAT_CHANGED = 2,
+    DEVICE_RENAME = 3,
+    DEVICE_CONTENT_MODIFIED = 4,
+    DEVICE_EXCHANGE = 5,
+    DEVICE_FINDER_INFO_CHANGED = 6,
+    DEVICE_CREATE_DIR = 7,
+    DEVICE_CHOWN = 8, /* chmod too */
+    DEVICE_XATTR_MODIFIED = 9,
+    DEVICE_XATTR_REMOVED = 10,
+    DEVICE_CLONE = 14,          /* file[0] is the source */
     DEVICE_DROPPED = 999,       /* type: FSE_EVENTS_DROPPED */
     DEVICE_DROPPED_BELOW = 0x2, /* flag: FSE_CONTAINS_DROPPED_EVENTS */
 };
+#define DEVICE_HARD_LINK 0x80000000U /* in mode: FSE_MODE_HLINK */
+#define DEVICE_LAST_LINK 0x40000000U /* in mode: FSE_MODE_LAST_HLINK */
 #define DEVICE_TRUNCATED 0x10000000U /* in mode: FSE_TRUNCATED_PATH */
 
 /* The kernel gives no information of a place that a rename takes for the first time. */

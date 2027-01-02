@@ -16,8 +16,8 @@
 #include <mach/mach.h>
 #include <stdint.h>
 
-/* To be the name that probe R480 finds on the Mac. */
-#define FSEVENTS_SERVICE "org.graphyx.fseventsd"
+/* The name on macOS (probe R480), because sandbox profiles of programs allow it by name. */
+#define FSEVENTS_SERVICE "com.apple.FSEvents"
 
 /* No number of a kernel interface: the daemon sends to rights that a client gave it. */
 enum {

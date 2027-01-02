@@ -329,6 +329,14 @@ static int found_at(const struct routes *table, const char *path)
     return n;
 }
 
+static int below(const struct routes *table, const char *path)
+{
+    int n = 0;
+
+    route_below(table, path, strlen(path), count, &n);
+    return n;
+}
+
 static void test_routes(void)
 {
     static const char *const bad[] = {"",     "a",     "a/b", "//", "/a/",   "/a//b",
@@ -365,6 +373,27 @@ static void test_routes(void)
     CHECK_INT(found_at(&table, "/a/b/c"), 2);
     route_remove(&table, &all);
     route_remove(&table, &two);
+    CHECK_INT(alive, 0);
+
+    /* Those that want to hear of a change above them. */
+    CHECK_INT(below(&table, "/"), 0);
+    one.root = two.root = true;
+    CHECK_INT(route_add(&table, &one, "/a/b"), 0);
+    CHECK_INT(route_add(&table, &two, "/a/b/c/d"), 0);
+    CHECK_INT(route_add(&table, &all, "/a/c"), 0);
+    CHECK_INT(below(&table, "/"), 2);
+    CHECK_INT(below(&table, "/a"), 2);
+    CHECK_INT(below(&table, "/a/b"), 2);
+    CHECK_INT(below(&table, "/a/b/c"), 1);
+    CHECK_INT(below(&table, "/a/b/c/d"), 1);
+    CHECK_INT(below(&table, "/a/b/c/d/e"), 0);
+    CHECK_INT(below(&table, "/a/c"), 0);
+    route_remove(&table, &one);
+    CHECK_INT(below(&table, "/a"), 1);
+    route_remove(&table, &two);
+    CHECK_INT(below(&table, "/a"), 0);
+    route_remove(&table, &all);
+    one.root = two.root = false;
     CHECK_INT(alive, 0);
 
     /* Memory ends at each place; nothing of a path that did not fit stays. */
@@ -424,6 +453,7 @@ static void model_routes(void)
         }
         else {
             random_path(paths[n], 4);
+            routes[n].root = random_below(4) == 0;
             wrong += route_add(&table, &routes[n], paths[n]) != 0;
         }
         if (i % 20 == 0) {
@@ -434,6 +464,12 @@ static void model_routes(void)
                 want += routes[s].node != NULL && is_below(path, paths[s]);
             }
             wrong += found_at(&table, path) != want;
+            want = 0;
+            random_path(path, 4);
+            for (int s = 0; s < STREAMS; s++) {
+                want += routes[s].node != NULL && routes[s].root && is_below(paths[s], path);
+            }
+            wrong += below(&table, path) != want;
         }
     }
     CHECK_INT(wrong, 0);
@@ -689,8 +725,12 @@ struct peer {
     uint64_t last; /* batch that it has not answered */
     unsigned batches, events, flushes;
     uint32_t flags; /* all of them */
-    uint64_t last_id;
-    bool stale[16]; /* the model: directory n changed and the client was not told */
+    uint32_t last_flags;
+    uint64_t last_id, last_ino;
+    unsigned roots; /* so many were told */
+    bool wants_roots;
+    bool root_stale; /* the model: a watched path changed and the client was not told */
+    bool stale[16];  /* the model: directory n changed and the client was not told */
     char path[WIRE_PATH_BYTES];
     bool disorder;
 };
@@ -698,7 +738,7 @@ struct peer {
 static struct {
     struct streams all;
     struct ids ids;
-    char hidden[64], gone[64];
+    char hidden[64], unlisted[64], gone[64];
     uint64_t now;
 } D;
 
@@ -709,13 +749,18 @@ static bool under(const char *prefix, const char *path)
     return n > 0 && strncmp(prefix, path, n) == 0 && (path[n] == 0 || path[n] == '/');
 }
 
-static enum sight host_look(void *context, const struct client *client, const char *directory)
+static enum sight host_look(void *context, const struct client *client, const char *directory,
+                            bool list)
 {
     (void)context;
     if (under(D.gone, directory)) {
         return SIGHT_GONE;
     }
-    return client->uid != 0 && under(D.hidden, directory) ? SIGHT_NO : SIGHT_YES;
+    if (client->uid != 0 &&
+        (under(D.hidden, directory) || (list && under(D.unlisted, directory)))) {
+        return SIGHT_NO;
+    }
+    return SIGHT_YES;
 }
 
 static bool host_send(void *context, void *port, const void *bytes, size_t length)
@@ -737,6 +782,15 @@ static bool host_send(void *context, void *port, const void *bytes, size_t lengt
     while (batch_next(&reader, &event, &path)) {
         peer->events++;
         peer->flags |= event.flags;
+        peer->last_flags = event.flags;
+        peer->last_ino = event.ino;
+        if (event.id == 0) { /* a root has no number */
+            peer->disorder |= event.flags != EVENT_ROOT_CHANGED;
+            peer->roots++;
+            peer->root_stale = false;
+            snprintf(peer->path, sizeof(peer->path), "%s", path);
+            continue;
+        }
         peer->disorder |= event.id < peer->last_id;
         peer->last_id = event.id;
         snprintf(peer->path, sizeof(peer->path), "%s", path);
@@ -800,6 +854,19 @@ static void change(const char *path, int32_t pid, uint32_t uid)
     const struct device_event event = {
         .pid = pid, .files = 1, .file[0] = {path, strlen(path), true, 1, 1, 0, uid}};
 
+    streams_event(&D.all, &event, D.now);
+}
+
+static void item(uint32_t type, const char *path, const char *to, uint32_t mode, uint64_t ino)
+{
+    struct device_event event = {.type = type,
+                                 .pid = 1,
+                                 .files = to != NULL ? 2 : 1,
+                                 .file[0] = {path, strlen(path), true, ino, 1, mode, 501}};
+
+    if (to != NULL) {
+        event.file[1] = (struct device_file){.path = to, .length = strlen(to)};
+    }
     streams_event(&D.all, &event, D.now);
 }
 
@@ -936,6 +1003,174 @@ static void test_rights(void)
     streams_end();
 }
 
+/* Runs, and answers if there was a batch. Returns the flags of the last event of it. */
+static uint32_t told(struct peer *peer)
+{
+    peer->last_flags = 0;
+    peer->events = 0;
+    streams_run(&D.all, D.now);
+    if (peer->last != 0) {
+        answer(peer);
+    }
+    return peer->last_flags;
+}
+
+/* The values are those of the Mac (probe R481). */
+static void test_items(void)
+{
+    enum { FILE_MODE = 0100644, FOLDER = 0040755, LINK = 0120755 };
+    struct peer a, b;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), 0);
+    item(DEVICE_CREATE_FILE, "/w/a", NULL, FILE_MODE, 7);
+    item(DEVICE_CONTENT_MODIFIED, "/w/a", NULL, FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x11100);
+    CHECK_INT(a.events, 1);
+    CHECK_INT(a.last_ino, 7);
+    CHECK(strcmp(a.path, "/w/a") == 0);
+    item(DEVICE_CHOWN, "/w/a", NULL, FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x14000);
+    item(DEVICE_XATTR_MODIFIED, "/w/a", NULL, FILE_MODE, 7);
+    item(DEVICE_XATTR_REMOVED, "/w/a", NULL, FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x18000);
+    item(DEVICE_RENAME, "/w/a", "/w/b", FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x10800);
+    CHECK_INT(a.events, 2);
+    CHECK_INT(a.last_ino, 7);
+    CHECK(strcmp(a.path, "/w/b") == 0);
+    item(DEVICE_CREATE_DIR, "/w/sub", NULL, FOLDER, 8);
+    CHECK_INT(told(&a), 0x20100);
+    item(DEVICE_CREATE_FILE, "/w/sub/symbolic", NULL, LINK, 9);
+    CHECK_INT(told(&a), 0x40100);
+    item(DEVICE_STAT_CHANGED, "/w/sub", NULL, FOLDER, 8);
+    CHECK_INT(told(&a), 0x20400);
+    item(DEVICE_CREATE_FILE, "/w/sub/hard", NULL, FILE_MODE | DEVICE_HARD_LINK, 7);
+    item(DEVICE_DELETE, "/w/sub/hard", NULL, FILE_MODE | DEVICE_HARD_LINK, 7);
+    CHECK_INT(told(&a), 0x110300);
+    item(DEVICE_CLONE, "/w/b", "/w/clone", FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x410000);
+    CHECK_INT(a.last_ino, 0); /* the kernel does not say that of the copy */
+    item(DEVICE_FINDER_INFO_CHANGED, "/w/b", NULL, FILE_MODE, 7);
+    CHECK_INT(told(&a), 0x12000);
+    /* A name that was a file and is a directory: two things. */
+    item(DEVICE_DELETE, "/w/b", NULL, FILE_MODE, 7);
+    item(DEVICE_CREATE_DIR, "/w/b", NULL, FOLDER, 10);
+    CHECK_INT(told(&a), 0x20100);
+    CHECK_INT(a.events, 2);
+
+    /* A watched path itself is told by its name also to one who may not list its directory. */
+    snprintf(D.unlisted, sizeof(D.unlisted), "/v");
+    CHECK_INT(watch(&b, "/v/p", 5, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), 0);
+    item(DEVICE_RENAME, "/v/p", "/v/q", FOLDER, 11);
+    CHECK_INT(told(&b), 0x20800);
+    CHECK(strcmp(b.path, "/v/p") == 0);
+    stream_remove(&D.all, b.stream);
+    /* Another name of such a directory is not told, but that there is something is. */
+    CHECK_INT(watch(&b, "/v", 3, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), 0);
+    item(DEVICE_CREATE_FILE, "/v/private-name", NULL, FILE_MODE, 12);
+    CHECK_INT(told(&b), EVENT_MUST_SCAN);
+    CHECK_INT(b.last_ino, 0);
+    CHECK(strcmp(b.path, "/v") == 0);
+    snprintf(D.hidden, sizeof(D.hidden), "/v");
+    item(DEVICE_CREATE_FILE, "/v/private-name", NULL, FILE_MODE, 12);
+    (void)told(&b);
+    CHECK_INT(b.events, 0);
+    /* Gone, and it was somebody else's. */
+    snprintf(D.gone, sizeof(D.gone), "/w/sub");
+    change("/w/sub/theirs", 1, 0);
+    CHECK_INT(told(&a), EVENT_MUST_SCAN);
+    CHECK(strcmp(a.path, "/w") == 0);
+    change("/w/sub/mine", 1, 501);
+    CHECK_INT(told(&a), EVENT_CREATED);
+    CHECK(strcmp(a.path, "/w/sub/mine") == 0);
+    streams_end();
+
+    /* Its own are marked, unless another program did something to the same file. */
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS | CREATE_MARK_SELF, 0, SINCE_NOW), 0);
+    change("/w/f", 50, 501);
+    CHECK_INT(told(&a), EVENT_CREATED | EVENT_OWN);
+    change("/w/f", 50, 501);
+    change("/w/f", 1, 501);
+    CHECK_INT(told(&a), EVENT_CREATED);
+    change("/w/f", 1, 501);
+    change("/w/f", 50, 501);
+    CHECK_INT(told(&a), EVENT_CREATED);
+    streams_end();
+}
+
+static void test_roots(void)
+{
+    static struct peer many[5]; /* as many paths as a user may have, and one stream more */
+    static char paths[WIRE_REQUEST_MAX];
+    size_t bytes = 0;
+    struct peer a, b;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w/x/y\0/w/z", 12, 2, CREATE_WATCH_ROOT, 1000, SINCE_NOW), 0);
+    CHECK_INT(watch(&b, "/w/x/y\0/w/z", 12, 2, 0, 0, SINCE_NOW), 0);
+    /* At once, whatever the latency; also when it happened above the path. */
+    item(DEVICE_RENAME, "/w/x", "/w/other", 0040755, 5);
+    CHECK_INT(told(&a), EVENT_ROOT_CHANGED);
+    CHECK_INT(a.events, 1);
+    CHECK(strcmp(a.path, "/w/x/y") == 0);
+    CHECK_INT(b.batches, 0);
+    item(DEVICE_RENAME, "/w/other", "/w/x", 0040755, 5);
+    CHECK_INT(told(&a), EVENT_ROOT_CHANGED);
+    /* A change in it, or of its attributes, is none of it. */
+    item(DEVICE_CREATE_FILE, "/w/z/f", NULL, 0100644, 6);
+    item(DEVICE_STAT_CHANGED, "/w/z", NULL, 0040755, 6);
+    D.now += 2000;
+    CHECK_INT(told(&a), 0);
+    CHECK_INT(a.roots, 2);
+    /* A port that takes nothing: what was not told is told later, by name. */
+    a.full = true;
+    item(DEVICE_DELETE, "/w/z", NULL, 0040755, 6);
+    (void)told(&a);
+    CHECK_INT(a.roots, 2);
+    a.full = false;
+    D.now += RETRY_TIME;
+    (void)told(&a);
+    CHECK_INT(a.roots, 3);
+    CHECK((a.flags & EVENT_USER_DROPPED) != 0);
+    /* Not for one who may not look there. */
+    snprintf(D.hidden, sizeof(D.hidden), "/w");
+    item(DEVICE_CREATE_DIR, "/w/z", NULL, 0040755, 6);
+    D.now += 2000;
+    (void)told(&a);
+    CHECK_INT(a.roots, 3);
+    CHECK(!a.disorder);
+    streams_end();
+
+    /* More than one batch of them, and the limit of one user. */
+    streams_begin();
+    for (int i = 0; i < 1000; i++) {
+        bytes += (size_t)snprintf(paths + bytes, sizeof(paths) - bytes, "/r/%0100d", i) + 1;
+    }
+    CHECK(bytes < sizeof(paths));
+    for (int i = 0; i < 4; i++) {
+        CHECK_INT(watch(&many[i], paths, bytes, 1000, CREATE_WATCH_ROOT, 0, SINCE_NOW), 0);
+    }
+    CHECK_INT(watch(&many[4], paths, bytes, 1000, CREATE_WATCH_ROOT, 0, SINCE_NOW), EAGAIN);
+    CHECK_INT(watch(&many[4], paths, bytes, 1000, 0, 0, SINCE_NOW), 0);
+    item(DEVICE_RENAME, "/r", "/s", 0040755, 5);
+    for (int turn = 0; turn < 10; turn++) {
+        streams_run(&D.all, D.now);
+        for (int i = 0; i < 4; i++) {
+            if (many[i].last != 0) {
+                answer(&many[i]);
+            }
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        CHECK_INT(many[i].roots, 1000);
+        CHECK(many[i].batches > 1);
+    }
+    CHECK_INT(many[4].roots, 0);
+    streams_end();
+}
+
 static void test_overflow(void)
 {
     static struct peer many[STREAMS_USER_MAX + 1];
@@ -1052,13 +1287,14 @@ static void test_overflow(void)
     CHECK_INT(watch(&many[7], "/w", 3, 1, 0, 0, SINCE_NOW), 0);
     stream_remove(&D.all, many[7].stream);
     CHECK_INT(watch(&a, "/w\0/w/../x", 11, 2, 0, 0, SINCE_NOW), EINVAL);
-    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), ENOTSUP);
+    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FULL_HISTORY, 0, SINCE_NOW), ENOTSUP);
     streams_end();
 }
 
 /*
  * Clients that answer, do not answer, flush, come and go. Whatever happens, when all is quiet
- * each of them was told of every directory that changed, by its name or by a scan.
+ * each of them was told of every directory that changed, by its name or by a scan, and of every
+ * change of the watched path itself if it asked for that.
  */
 static void fuzz_streams(unsigned ms)
 {
@@ -1087,10 +1323,23 @@ static void fuzz_streams(unsigned ms)
                     peers[i].stale[n] |= peers[i].stream != NULL;
                 }
             }
+            else if (what < 52) {
+                until_failure = random_below(10) == 0 ? 0 : -1;
+                item(DEVICE_DELETE, "/w/d3", NULL, 0040755, 3);
+                until_failure = -1;
+                for (int i = 0; i < CLIENTS; i++) {
+                    peers[i].root_stale |= peers[i].stream != NULL && peers[i].wants_roots;
+                }
+            }
             else if (peer->stream == NULL) {
-                CHECK_INT(watch(peer, "/w\0/w/d3", 9, 2, random_below(2) * CREATE_NO_DEFER,
-                                random_below(3) * 500, random_below(3) == 0 ? 7 : SINCE_NOW),
+                const uint32_t flags = random_below(2) * CREATE_NO_DEFER |
+                                       random_below(2) * CREATE_FILE_EVENTS |
+                                       random_below(2) * CREATE_WATCH_ROOT;
+
+                CHECK_INT(watch(peer, "/w\0/w/d3", 9, 2, flags, random_below(3) * 500,
+                                random_below(3) == 0 ? 7 : SINCE_NOW),
                           0);
+                peer->wants_roots = (flags & CREATE_WATCH_ROOT) != 0;
             }
             else if (what < 70 && peer->last != 0) {
                 answer(peer);
@@ -1129,6 +1378,7 @@ static void fuzz_streams(unsigned ms)
         CHECK(D.all.active == NULL);
         for (int i = 0; i < CLIENTS; i++) {
             disorder += peers[i].disorder;
+            untold += peers[i].root_stale;
             for (int n = 0; n < 16; n++) {
                 untold += peers[i].stale[n];
             }
@@ -1159,6 +1409,8 @@ int main(int argc, char **argv)
     test_batches();
     test_streams();
     test_rights();
+    test_items();
+    test_roots();
     test_overflow();
     fuzz_records((unsigned)strtoul(argv[1], NULL, 10));
     fuzz_messages((unsigned)strtoul(argv[1], NULL, 10));

@@ -18,7 +18,8 @@ struct route_node {
     struct map_node in_nodes; /* by the parent and the name */
     struct route_node *parent;
     struct route *routes;
-    size_t children;
+    struct route_node *children, *sibling, **link;
+    size_t roots; /* routes with root, here and below */
     char name[];
 };
 
@@ -84,7 +85,12 @@ static struct route_node *make(struct routes *table, struct route_node *parent, 
     memcpy(node->name, name, size);
     node->parent = parent;
     if (parent != NULL) {
-        parent->children++;
+        node->sibling = parent->children;
+        node->link = &parent->children;
+        if (node->sibling != NULL) {
+            node->sibling->link = &node->sibling;
+        }
+        parent->children = node;
         map_insert(&table->nodes, table->mem, &node->in_nodes, key_of(parent, name));
     }
     return node;
@@ -93,12 +99,15 @@ static struct route_node *make(struct routes *table, struct route_node *parent, 
 /* Frees the node and those above it that nothing needs any more. */
 static void drop(struct routes *table, struct route_node *node)
 {
-    while (node != NULL && node->routes == NULL && node->children == 0) {
+    while (node != NULL && node->routes == NULL && node->children == NULL) {
         struct route_node *const parent = node->parent;
 
         if (parent != NULL) {
             map_remove(&table->nodes, &node->in_nodes);
-            parent->children--;
+            *node->link = node->sibling;
+            if (node->sibling != NULL) {
+                node->sibling->link = node->link;
+            }
         }
         else {
             table->root = NULL;
@@ -132,6 +141,15 @@ static bool resolved(const char *path)
     return true;
 }
 
+static void count_root(const struct route *route, size_t by)
+{
+    if (route->root) {
+        for (struct route_node *node = route->node; node != NULL; node = node->parent) {
+            node->roots += by;
+        }
+    }
+}
+
 int route_add(struct routes *table, struct route *route, const char *path)
 {
     struct route_node *node;
@@ -158,6 +176,7 @@ int route_add(struct routes *table, struct route *route, const char *path)
     route->node = node;
     route->next = node->routes;
     node->routes = route;
+    count_root(route, 1);
     return 0;
 }
 
@@ -171,6 +190,7 @@ void route_remove(struct routes *table, struct route *route)
     for (link = &route->node->routes; *link != route; link = &(*link)->next) {
     }
     *link = route->next;
+    count_root(route, (size_t)-1);
     drop(table, route->node);
     route->node = NULL;
     route->next = NULL;
@@ -188,6 +208,40 @@ void route_find(const struct routes *table, const char *path, size_t length,
         for (struct route *route = node->routes; route != NULL; route = route->next) {
             found(context, route);
         }
-        node = node->children != 0 && step(&walk) ? child(table, node, walk.name) : NULL;
+        node = node->children != NULL && step(&walk) ? child(table, node, walk.name) : NULL;
+    }
+}
+
+void route_below(const struct routes *table, const char *path, size_t length,
+                 void (*found)(void *context, struct route *route), void *context)
+{
+    const struct route_node *top = table->root, *node;
+    struct walk walk;
+
+    walk.at = path;
+    walk.end = path + length;
+    while (top != NULL && top->roots != 0 && step(&walk)) {
+        top = child(table, top, walk.name);
+    }
+    if (top == NULL || top->roots == 0) {
+        return;
+    }
+    for (node = top;;) {
+        for (struct route *route = node->routes; route != NULL; route = route->next) {
+            if (route->root) {
+                found(context, route);
+            }
+        }
+        if (node->roots != 0 && node->children != NULL) {
+            node = node->children;
+            continue;
+        }
+        while (node != top && node->sibling == NULL) {
+            node = node->parent;
+        }
+        if (node == top) {
+            return;
+        }
+        node = node->sibling;
     }
 }

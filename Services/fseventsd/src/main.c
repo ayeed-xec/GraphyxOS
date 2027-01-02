@@ -142,13 +142,13 @@ static bool be(const struct client *client)
     return true;
 }
 
-static enum sight look(void *context, const struct client *client, const char *directory)
+static enum sight look(void *context, const struct client *client, const char *directory, bool list)
 {
     (void)context;
     if (!be(client)) {
         return SIGHT_NO;
     }
-    if (faccessat(AT_FDCWD, directory, X_OK, AT_EACCESS) == 0) {
+    if (faccessat(AT_FDCWD, directory, list ? R_OK | X_OK : X_OK, AT_EACCESS) == 0) {
         return SIGHT_YES;
     }
     return errno == ENOENT || errno == ENOTDIR ? SIGHT_GONE : SIGHT_NO;

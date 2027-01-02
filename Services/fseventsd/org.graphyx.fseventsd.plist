@@ -12,7 +12,7 @@
 	</array>
 	<key>MachServices</key>
 	<dict>
-		<key>org.graphyx.fseventsd</key>
+		<key>com.apple.FSEvents</key>
 		<true/>
 	</dict>
 	<key>StandardErrorPath</key>

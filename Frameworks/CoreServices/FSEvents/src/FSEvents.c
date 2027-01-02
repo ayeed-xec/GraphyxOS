@@ -306,14 +306,16 @@ static void handle_batch(struct __FSEventStream *stream, const struct batch_mess
     FSEventStreamEventId *ids, highest = 0;
     const char **paths, *path;
     uint64_t *inos;
+    char *text;
     size_t count = 0;
     void *memory;
 
     if (!batch_open(&reader, message->batch.address, message->batch.size, &head)) {
         return;
     }
-    memory =
-        malloc(head.count * (sizeof(*ids) + sizeof(*inos) + sizeof(*paths) + sizeof(*flags)) + 1);
+    /* The paths of the batch, each with one byte more, are shorter than the batch. */
+    memory = malloc(head.count * (sizeof(*ids) + sizeof(*inos) + sizeof(*paths) + sizeof(*flags)) +
+                    message->batch.size);
     if (memory == NULL) {
         abort(); /* as CoreFoundation does */
     }
@@ -321,6 +323,7 @@ static void handle_batch(struct __FSEventStream *stream, const struct batch_mess
     inos = ids + head.count;
     paths = (const char **)(inos + head.count);
     flags = (FSEventStreamEventFlags *)(paths + head.count);
+    text = (char *)(flags + head.count);
 
     (void)pthread_mutex_lock(&stream->lock);
     /* Another thread may have the message before this one still in its hands. */
@@ -340,8 +343,18 @@ static void handle_batch(struct __FSEventStream *stream, const struct batch_mess
             }
             stream->hide_done = true;
         }
-        else if (is_excluded(stream, path)) {
+        else if ((event.flags & kFSEventStreamEventFlagRootChanged) == 0 &&
+                 is_excluded(stream, path)) {
             continue;
+        }
+        if ((stream->flags & kFSEventStreamCreateFlagFileEvents) == 0 && event.id != 0 &&
+            event.path_bytes > 2) {
+            /* As on macOS (probe R481), the path of a directory ends with a slash. */
+            memcpy(text, path, event.path_bytes - 1);
+            path = text;
+            text += event.path_bytes - 1;
+            *text++ = '/';
+            *text++ = 0;
         }
         highest = event.id > highest ? event.id : highest;
         ids[count] = event.id;
@@ -354,7 +367,9 @@ static void handle_batch(struct __FSEventStream *stream, const struct batch_mess
     delivery.next = stream->deliveries;
     stream->deliveries = &delivery;
     if (count > 0) {
-        stream->since = highest;
+        if (highest != 0) { /* that a root changed has no number */
+            stream->since = highest;
+        }
         (void)pthread_mutex_unlock(&stream->lock);
         call_back(stream, count, paths, inos, flags, ids);
         (void)pthread_mutex_lock(&stream->lock);

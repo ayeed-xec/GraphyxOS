@@ -20,6 +20,8 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/xattr.h>
+#include <time.h>
 #include <unistd.h>
 
 #define WORK "/private/tmp/library"
@@ -55,7 +57,14 @@ struct seen {
     unsigned calls, events, retained, released;
     FSEventStreamEventFlags flags;
     FSEventStreamEventId highest;
-    bool disorder, wrong_latest, overlap, inside;
+    bool files; /* a stream of files, so directories do not end with a slash */
+    bool disorder, wrong_latest, wrong_slash, overlap, inside;
+    unsigned roots; /* so many times a watched path changed */
+    unsigned items;
+    struct item {
+        char path[128];
+        FSEventStreamEventFlags flags;
+    } item[64];
     unsigned sleep_ms;
     unsigned flush_inside; /* so many times */
     bool end_inside;
@@ -79,6 +88,22 @@ static bool saw(struct seen *seen, const char *path)
     good = strstr(seen->paths, word) != NULL;
     (void)pthread_mutex_unlock(&seen->lock);
     return good;
+}
+
+/* All flags that the path was told with, and forgets them. */
+static FSEventStreamEventFlags flags_of(struct seen *seen, const char *path)
+{
+    FSEventStreamEventFlags flags = 0;
+
+    (void)pthread_mutex_lock(&seen->lock);
+    for (unsigned i = 0; i < seen->items; i++) {
+        if (strcmp(seen->item[i].path, path) == 0) {
+            flags |= seen->item[i].flags;
+            seen->item[i].path[0] = 0;
+        }
+    }
+    (void)pthread_mutex_unlock(&seen->lock);
+    return flags;
 }
 
 static void touch(const char *path)
@@ -117,6 +142,23 @@ static void called(ConstFSEventStreamRef stream, void *info, size_t count, void 
         }
         seen->events++;
         seen->flags |= flags[i];
+        if (flags[i] == kFSEventStreamEventFlagRootChanged) {
+            check(ids[i] == 0, "a root with a number");
+            seen->roots++;
+            continue;
+        }
+        if (seen->files) {
+            if (seen->items < sizeof(seen->item) / sizeof(seen->item[0])) {
+                strlcpy(seen->item[seen->items].path, path, sizeof(seen->item[0].path));
+                seen->item[seen->items++].flags = flags[i];
+            }
+        }
+        else if (path[0] != 0 && path[strlen(path) - 1] == '/') {
+            path[strlen(path) - 1] = 0;
+        }
+        else {
+            seen->wrong_slash = true;
+        }
         seen->disorder |= ids[i] < seen->highest;
         highest = ids[i] > highest ? ids[i] : highest;
         snprintf(word, sizeof(word), " %s ", path);
@@ -124,8 +166,11 @@ static void called(ConstFSEventStreamRef stream, void *info, size_t count, void 
             strlcat(seen->paths, word, sizeof(seen->paths));
         }
     }
+    if (highest == 0) {
+        highest = seen->highest;
+    }
     seen->highest = highest;
-    seen->wrong_latest |= FSEventStreamGetLatestEventId(stream) != highest;
+    seen->wrong_latest |= highest != 0 && FSEventStreamGetLatestEventId(stream) != highest;
     if (seen->flush_inside > 0) {
         seen->flush_inside--;
         flush = true;
@@ -175,6 +220,7 @@ static FSEventStreamRef make(struct seen *seen, const char *path, FSEventStreamE
     seen->form = (flags & kFSEventStreamCreateFlagUseExtendedData) != 0 ? FORM_EXTENDED
                  : (flags & kFSEventStreamCreateFlagUseCFTypes) != 0    ? FORM_CF
                                                                         : FORM_C;
+    seen->files = (flags & kFSEventStreamCreateFlagFileEvents) != 0;
     stream = FSEventStreamCreate(NULL, called, &context, paths, since, latency, flags);
     check(stream != NULL, "%s: no stream", path);
     CFRelease(paths);
@@ -219,6 +265,7 @@ static void test_queue(FSEventStreamCreateFlags flags)
     touch(WORK "/b/1");
     FSEventStreamFlushSync(stream);
     check(saw(&seen, WORK "/a") && saw(&seen, WORK "/b"), "flags %#x: saw [%s]", flags, seen.paths);
+    check(!seen.wrong_slash, "the path of a directory without a slash");
     check(seen.flags == 0 && !seen.disorder && !seen.wrong_latest && !seen.overlap,
           "flags %#x, order %d, latest %d, overlap %d", seen.flags, seen.disorder,
           seen.wrong_latest, seen.overlap);
@@ -339,6 +386,162 @@ static void test_ignore_self(void)
     finish(stream);
 }
 
+#define IS_FILE kFSEventStreamEventFlagItemIsFile
+#define IS_DIR kFSEventStreamEventFlagItemIsDir
+#define CREATED kFSEventStreamEventFlagItemCreated
+#define REMOVED kFSEventStreamEventFlagItemRemoved
+#define RENAMED kFSEventStreamEventFlagItemRenamed
+#define MODIFIED kFSEventStreamEventFlagItemModified
+
+static void expect(struct seen *seen, FSEventStreamRef stream, const char *path,
+                   FSEventStreamEventFlags want)
+{
+    FSEventStreamEventFlags flags;
+
+    FSEventStreamFlushSync(stream);
+    flags = flags_of(seen, path);
+    check(flags == want, "%s: flags %#x, not %#x", path, flags, want);
+}
+
+static void fill(const char *path)
+{
+    const int fd = open(path, O_CREAT | O_WRONLY | O_APPEND, 0644);
+
+    check(fd >= 0 && write(fd, "1", 1) == 1, "%s: %s", path, strerror(errno));
+    close(fd);
+}
+
+/* Each kind of change with the flags that the Mac gives for it (probe R481, slow-files). */
+static void test_files(FSEventStreamCreateFlags flags)
+{
+    static struct seen seen;
+    FSEventStreamRef stream;
+
+    (void)mkdir(WORK "/files", 0755);
+    usleep(HELD);
+    seen_make(&seen);
+    stream = make(&seen, GIVEN "/files", NOW, 0, flags | kFSEventStreamCreateFlagFileEvents);
+    FSEventStreamSetDispatchQueue(stream, queue);
+    check(FSEventStreamStart(stream), "start");
+    fill(WORK "/files/a");
+    expect(&seen, stream, WORK "/files/a", IS_FILE | CREATED | MODIFIED);
+    fill(WORK "/files/a");
+    expect(&seen, stream, WORK "/files/a", IS_FILE | MODIFIED);
+    (void)chmod(WORK "/files/a", 0600);
+    expect(&seen, stream, WORK "/files/a", IS_FILE | kFSEventStreamEventFlagItemChangeOwner);
+    if (setxattr(WORK "/files/a", "test", "x", 1, 0, 0) == 0) {
+        expect(&seen, stream, WORK "/files/a", IS_FILE | kFSEventStreamEventFlagItemXattrMod);
+    }
+    (void)rename(WORK "/files/a", WORK "/files/b");
+    expect(&seen, stream, WORK "/files/a", IS_FILE | RENAMED);
+    expect(&seen, stream, WORK "/files/b", IS_FILE | RENAMED);
+    (void)mkdir(WORK "/files/sub", 0755);
+    expect(&seen, stream, WORK "/files/sub", IS_DIR | CREATED);
+    (void)symlink("b", WORK "/files/symbolic");
+    expect(&seen, stream, WORK "/files/symbolic", kFSEventStreamEventFlagItemIsSymlink | CREATED);
+    (void)unlink(WORK "/files/symbolic");
+    expect(&seen, stream, WORK "/files/symbolic", kFSEventStreamEventFlagItemIsSymlink | REMOVED);
+    (void)unlink(WORK "/files/b");
+    expect(&seen, stream, WORK "/files/b", IS_FILE | REMOVED);
+    (void)rmdir(WORK "/files/sub");
+    expect(&seen, stream, WORK "/files/sub", IS_DIR | REMOVED);
+    check(!seen.disorder && !seen.wrong_latest, "files: order %d, latest %d", seen.disorder,
+          seen.wrong_latest);
+    finish(stream);
+}
+
+static void test_root(void)
+{
+    static struct seen seen;
+    FSEventStreamRef stream;
+
+    (void)mkdir(WORK "/above", 0755);
+    (void)mkdir(WORK "/above/root", 0755);
+    usleep(HELD);
+    seen_make(&seen);
+    stream = make(&seen, GIVEN "/above/root", NOW, 60,
+                  kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFileEvents);
+    FSEventStreamSetDispatchQueue(stream, queue);
+    check(FSEventStreamStart(stream), "start");
+    (void)rename(WORK "/above", WORK "/away");
+    for (unsigned i = 0; i < 2000 && seen.roots == 0; i++) {
+        usleep(10000); /* it does not wait for the latency of a minute */
+    }
+    check(seen.roots == 1, "a root that went away: %u", seen.roots);
+    (void)rename(WORK "/away/root", WORK "/away/other");
+    (void)rename(WORK "/away", WORK "/above");
+    FSEventStreamFlushSync(stream);
+    check(seen.roots == 2, "a directory above the root: %u", seen.roots);
+    (void)rename(WORK "/above/other", WORK "/above/root");
+    FSEventStreamFlushSync(stream);
+    check(seen.roots == 3, "the root came back: %u", seen.roots);
+    check(flags_of(&seen, WORK "/above/root") == (IS_DIR | RENAMED), "the root itself");
+    finish(stream);
+}
+
+static void test_mark_self(void)
+{
+    static struct seen seen;
+    char *touch_it[] = {"fsevents-library", "touch", WORK "/b/theirs", NULL};
+    FSEventStreamRef stream;
+    int status = -1;
+    pid_t child;
+
+    seen_make(&seen);
+    stream = make(&seen, WORK "/b", NOW, 0,
+                  kFSEventStreamCreateFlagMarkSelf | kFSEventStreamCreateFlagFileEvents);
+    FSEventStreamSetDispatchQueue(stream, queue);
+    check(FSEventStreamStart(stream), "start");
+    touch(WORK "/b/mine");
+    expect(&seen, stream, WORK "/b/mine", IS_FILE | CREATED | kFSEventStreamEventFlagOwnEvent);
+    if (posix_spawn(&child, "/bin/fsevents-library", NULL, NULL, touch_it, NULL) == 0) {
+        (void)waitpid(child, &status, 0);
+    }
+    check(status == 0, "a child: %#x", (unsigned)status);
+    expect(&seen, stream, WORK "/b/theirs", IS_FILE | CREATED);
+    finish(stream);
+}
+
+static double now_ms(void)
+{
+    return (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e6;
+}
+
+/* Many files in a loop. Whatever is lost on the way is said; the numbers are for the record. */
+static void test_burst(unsigned files)
+{
+    static struct seen seen;
+    FSEventStreamRef stream;
+    double begin, made;
+    unsigned told;
+
+    (void)mkdir(WORK "/burst", 0755);
+    usleep(HELD);
+    seen_make(&seen);
+    stream = make(&seen, WORK "/burst", NOW, 0, kFSEventStreamCreateFlagFileEvents);
+    FSEventStreamSetDispatchQueue(stream, queue);
+    check(FSEventStreamStart(stream), "start");
+    begin = now_ms();
+    for (unsigned i = 0; i < files; i++) {
+        char path[64];
+
+        snprintf(path, sizeof(path), WORK "/burst/%u", i);
+        touch(path);
+    }
+    made = now_ms() - begin;
+    FSEventStreamFlushSync(stream);
+    told = seen.events;
+    check(told >= files || (seen.flags & kFSEventStreamEventFlagMustScanSubDirs) != 0,
+          "%u events for %u files, and no word of it", told, files);
+    check(!seen.disorder, "a burst out of order");
+    printf("fsevents: library: %u files made in %.0f ms, told in %.0f ms: %u events, %u calls, "
+           "user dropped %d, kernel dropped %d\n",
+           files, made, now_ms() - begin, told, seen.calls,
+           (seen.flags & kFSEventStreamEventFlagUserDropped) != 0,
+           (seen.flags & kFSEventStreamEventFlagKernelDropped) != 0);
+    finish(stream);
+}
+
 static void *flusher(void *stream)
 {
     for (unsigned i = 0; i < 20; i++) {
@@ -400,9 +603,9 @@ static void test_refused(void)
     check(FSEventStreamCreate(NULL, called, &context, empty, NOW, 0, 0) == NULL, "no paths");
     CFRelease(empty);
     /* What is not built says so at the start, and does not watch less than it was asked to. */
-    stream = make(&seen, WORK, NOW, 0, kFSEventStreamCreateFlagFileEvents);
+    stream = make(&seen, WORK, NOW, 0, kFSEventStreamCreateFlagFullHistory);
     FSEventStreamSetDispatchQueue(stream, queue);
-    check(!FSEventStreamStart(stream), "a stream of files has started");
+    check(!FSEventStreamStart(stream), "a stream with the full history has started");
     finish(stream);
     check(FSEventsCopyUUIDForDevice(0) == NULL, "a device with a history");
 }
@@ -525,10 +728,15 @@ int main(int argc, char **argv)
     RUN(test_run_loop());
     RUN(test_exclusions());
     RUN(test_ignore_self());
+    RUN(test_mark_self());
+    RUN(test_files(0));
+    RUN(test_files(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagUseExtendedData));
+    RUN(test_root());
     RUN(test_flushes());
     RUN(test_refused());
     RUN(test_missing());
     RUN(test_leaks());
+    RUN(test_burst(10000));
     RUN(test_restart());
     printf("fsevents: library: %u checks, %u failed\n", checks, failed);
     return failed == 0 ? 0 : 1;
