@@ -9,6 +9,7 @@
 # (--print-commands) and fails when one differs from forge.
 #
 #   BENCH_SHIPPED_FLAGS   another record, for the test's plant
+#   BENCH_TREE            another tree to build, with its own record
 #   BENCH_ARCH            another architecture than the host's, for printing
 #
 # shipped_load <lane>: lane "user" is libcorecrypto, the library of every
@@ -20,10 +21,13 @@
 # shipped_compile <objects dir> <common flags...>: every unit to an object.
 
 shipped_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-# BENCH_TREE names another tree to take the sources from (run.sh); the record
-# of flags stays this tree's.
-shipped_library=${BENCH_TREE:-$shipped_root}/Kernel/libcc_kext
-shipped_record=${BENCH_SHIPPED_FLAGS:-$shipped_root/Tests/host/libcc_kext_bench/shipped-flags.txt}
+# BENCH_TREE names another tree to build (run.sh, for the comparison of two
+# commits). It is compiled with its own record, so what shipped before is
+# compared with what ships now and a slowdown from the flags is seen. A tree
+# from before the record has none: it gets this tree's, and shipped_load says so.
+shipped_tree=${BENCH_TREE:-$shipped_root}
+shipped_library=$shipped_tree/Kernel/libcc_kext
+shipped_record=${BENCH_SHIPPED_FLAGS:-$shipped_tree/Tests/host/libcc_kext_bench/shipped-flags.txt}
 shipped_default=
 declare -A shipped_own=()
 shipped_units=()
@@ -46,6 +50,10 @@ shipped_load() {
 		return 77
 		;;
 	esac
+	if [ ! -f "$shipped_record" ]; then
+		echo "note: $shipped_tree has no record of its flags; it is built with the flags of $shipped_root" >&2
+		shipped_record=$shipped_root/Tests/host/libcc_kext_bench/shipped-flags.txt
+	fi
 	shipped_default=
 	shipped_own=()
 	while read -r row_component row_target row_file row_flags; do

@@ -39,8 +39,9 @@
 #
 # For the comparison of two commits:
 #   BENCH_TREE         the tree whose library and bench are built (default: this
-#                      one). The flags are always this tree's record, so that
-#                      both sides get the same flags.
+#                      one), with the flags of its own record: what shipped
+#                      then. A tree from before the record gets this tree's,
+#                      and a line says so.
 #   BENCH_LINK_ORDERS  N: link the same objects in N more orders, as
 #                      $BUILD_DIR/orders/1 to N. The order is a function of the
 #                      number alone.

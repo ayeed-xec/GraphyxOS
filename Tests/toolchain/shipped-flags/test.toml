@@ -7,5 +7,5 @@
 name    = "shipped-flags"
 kind    = "script"
 run     = "bash run.sh"
-expect  = "shipped-flags: 20 checks passed, 0 failed"
+expect  = "shipped-flags: 23 checks passed, 0 failed"
 timeout = 600

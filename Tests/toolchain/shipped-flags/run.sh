@@ -12,7 +12,8 @@
 #   - each suite, asked for its compile commands, compiles every unit of the
 #     library with those code-generation flags and no other, in both of its lanes;
 #   - a copy with another level is seen, so the comparison is not blind;
-#   - a lane is left out, and said to be, for a compiler that refuses its flags.
+#   - a lane is left out, and said to be, for a compiler that refuses its flags;
+#   - another tree (BENCH_TREE) is compiled with its own record when it has one.
 #
 # Each run works in a new directory (AGENTS.md).
 
@@ -155,6 +156,36 @@ check "the kernel lane is built by a compiler that refuses its flags" \
     test "$(lane_builds kernel && echo built)" = ""
 check "the user lane is not built by a compiler that takes its flags: $(cat "$work/lane-user.log" 2>/dev/null)" \
     lane_builds user
+
+# The comparison of two commits builds another tree (BENCH_TREE) with this
+# tree's script. That tree is compiled with its own record, so a change of the
+# shipped flags is a difference the comparison sees; a tree from before the
+# record gets this tree's, and the bench says so.
+mkdir -p "$work/before/Kernel/libcc_kext/src" "$work/before/Tests/host/libcc_kext_bench"
+echo 'int before;' >"$work/before/Kernel/libcc_kext/src/one.c"
+cp -R "$work/before" "$work/earlier"
+echo 'libcorecrypto x86_64-graphyx * -ffreestanding -fno-builtin -Os' \
+    >"$work/before/Tests/host/libcc_kext_bench/shipped-flags.txt"
+# tree_commands <tree>: the bench's compile commands for that tree's sources.
+tree_commands() {
+    BENCH_TREE=$1 BENCH_ARCH=x86_64 BENCH_LANE=user \
+        bash "$root/Tests/host/libcc_kext_bench/run.sh" --print-commands 2>"$work/tree.log"
+}
+# codegen_of <command line>: its code-generation flags, without the unit.
+codegen_of() {
+    local unit words
+    read -r unit words <<<"$1"
+    # shellcheck disable=SC2086 # the words of a command line
+    "$FORGE" flags --codegen $words
+}
+out=$(tree_commands "$work/before")
+check "a tree with a record of its own is not compiled with it: $out" \
+    test "$(codegen_of "$out")" = "-ffreestanding -fno-builtin -Os"
+out=$(tree_commands "$work/earlier")
+check "a tree without a record is not compiled with this tree's: $out" \
+    test "$(codegen_of "$out")" = "$(flags_of "$(recorded "$record" libcorecrypto x86_64-graphyx)" src/one.c)"
+check "the bench does not say that a tree without a record got this tree's: $(cat "$work/tree.log")" \
+    grep -q "has no record of its flags" "$work/tree.log"
 
 echo "shipped-flags: $pass checks passed, $fail failed"
 [ "$fail" -eq 0 ]
