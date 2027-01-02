@@ -30,6 +30,7 @@ const struct audio_kind *audio_kind_of(uint32_t type);
 
 extern const struct audio_kind audio_kind_wave;
 extern const struct audio_kind audio_kind_wave64; // RF64 and BW64
+extern const struct audio_kind audio_kind_aiff;
 
 // Exactly `count` bytes, or false.
 bool audio_get(const struct audio_file *file, uint64_t place, void *bytes, size_t count);

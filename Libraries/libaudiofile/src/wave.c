@@ -46,8 +46,7 @@ static bool recognise(struct audio_file *file, const uint8_t *head, size_t count
 static bool read_ds64(const struct audio_file *file, uint8_t ds64[8 + DS64])
 {
     return file->type != AUDIO_FILE_WAVE && audio_get(file, HEAD, ds64, 8 + DS64) &&
-           big32(ds64) == ID_DS64 && little32(ds64 + 4) >= DS64 &&
-           little32(ds64 + 4) != ELSEWHERE;
+           big32(ds64) == ID_DS64 && little32(ds64 + 4) >= DS64 && little32(ds64 + 4) != ELSEWHERE;
 }
 
 // The size of the samples, or of another chunk, that did not fit into its header.
@@ -212,7 +211,7 @@ static enum audio_file_error open(struct audio_file *file)
             format = true;
         }
         else if (chunk.id == ID_DATA && file->data.place == 0) {
-            file->data = chunk;
+            file->holder = file->data = chunk;
         }
         else if (chunk.id == ID_FACT && chunk.bytes >= 4) {
             file->frame_count_at = chunk.place;
@@ -323,7 +322,7 @@ static enum audio_file_error create(struct audio_file *file)
         return AUDIO_FILE_WRITE_FAILED;
     }
     file->first_chunk = HEAD;
-    file->data = (struct audio_chunk){ID_DATA, at, 0};
+    file->holder = file->data = (struct audio_chunk){ID_DATA, at, 0};
     file->end = file->size = at;
     file->changed = true;
     return AUDIO_FILE_OK;
@@ -341,16 +340,16 @@ static enum audio_file_error finish(struct audio_file *file)
             return AUDIO_FILE_INVALID;
         }
         put_little(size, riff, 8);
-        put_little(size + 8, file->data.bytes, 8);
+        put_little(size + 8, file->holder.bytes, 8);
         put_little(size + 16, frames, 8);
         if (!audio_put(file, HEAD + 8, size, sizeof size)) {
             return AUDIO_FILE_WRITE_FAILED;
         }
     }
     put_little(size, wide ? ELSEWHERE : riff, 4);
-    put_little(size + 4, wide ? ELSEWHERE : file->data.bytes, 4);
+    put_little(size + 4, wide ? ELSEWHERE : file->holder.bytes, 4);
     put_little(size + 8, frames < ELSEWHERE ? frames : ELSEWHERE, 4);
-    return audio_put(file, 4, size, 4) && audio_put(file, file->data.place - 4, size + 4, 4) &&
+    return audio_put(file, 4, size, 4) && audio_put(file, file->holder.place - 4, size + 4, 4) &&
                    (file->frame_count_at == 0 || audio_put(file, file->frame_count_at, size + 8, 4))
                ? AUDIO_FILE_OK
                : AUDIO_FILE_WRITE_FAILED;

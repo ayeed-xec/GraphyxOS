@@ -43,10 +43,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
     struct audio_file file, back;
     if (memory_open(&m, &file) == AUDIO_FILE_OK) {
         look(&file);
+        static const uint8_t frame[AUDIO_MAX_CHANNELS * 8];
+        const size_t count = file.description.bytes_per_frame;
         const uint64_t before = file.data.bytes;
-        const bool last = file.end == file.data.place + before;
-        const enum audio_file_error wrote = audio_file_write(&file, before, "more", 4);
-        HAVE(wrote == (last ? AUDIO_FILE_OK : AUDIO_FILE_NOT_LAST));
+        const uint64_t whole = before / count * count;
+        const enum audio_file_error wrote = audio_file_write(&file, whole, frame, count);
+        HAVE(wrote == AUDIO_FILE_OK || wrote == AUDIO_FILE_NOT_LAST);
+        const bool longer = wrote == AUDIO_FILE_OK;
+        HAVE(file.data.bytes == (longer ? whole + count : before));
         HAVE(audio_file_add_chunk(&file, AUDIO_CODE('M', 'i', 'n', 'e'), "chunk", 5) ==
              AUDIO_FILE_OK);
         if (audio_file_finish(&file) == AUDIO_FILE_OK) {
@@ -54,7 +58,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
             look(&back);
             HAVE(memcmp(&back.description, &file.description, sizeof back.description) == 0);
             HAVE(back.data.place == file.data.place);
-            HAVE(back.data.bytes == before + (last ? 4 : 0));
+            HAVE(back.data.bytes == file.data.bytes);
         }
     }
     free(m.bytes);

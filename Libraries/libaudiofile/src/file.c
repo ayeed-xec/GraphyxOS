@@ -7,7 +7,7 @@
 
 #include "parts.h"
 
-static const struct audio_kind *const kinds[] = {&audio_kind_wave};
+static const struct audio_kind *const kinds[] = {&audio_kind_wave, &audio_kind_aiff};
 
 const struct audio_kind *audio_kind_of(uint32_t type)
 {
@@ -17,6 +17,9 @@ const struct audio_kind *audio_kind_of(uint32_t type)
     case AUDIO_FILE_RF64:
     case AUDIO_FILE_BW64:
         return &audio_kind_wave64;
+    case AUDIO_FILE_AIFF:
+    case AUDIO_FILE_AIFC:
+        return &audio_kind_aiff;
     default:
         return NULL;
     }
@@ -93,17 +96,21 @@ enum audio_file_error audio_file_write(struct audio_file *file, uint64_t place, 
     if (begin > most || count > most - begin) {
         return AUDIO_FILE_FULL;
     }
-    const bool longer = count > file->data.bytes - place;
-    if (longer && file->end != file->data.place + file->data.bytes) {
+    const uint64_t end = begin + count;
+    const uint64_t room = file->holder.place + file->holder.bytes;
+    if (end > room && file->end != room) {
         return AUDIO_FILE_NOT_LAST;
     }
     if (!audio_put(file, begin, bytes, count)) {
         return AUDIO_FILE_WRITE_FAILED;
     }
-    if (longer) {
-        file->data.bytes = place + count;
-        file->end = begin + count;
-        file->size = file->end > file->size ? file->end : file->size;
+    if (end > room) {
+        file->holder.bytes = end - file->holder.place;
+        file->end = end;
+        file->size = end > file->size ? end : file->size;
+    }
+    if (end - file->data.place > file->data.bytes) {
+        file->data.bytes = end - file->data.place;
         file->changed = true;
     }
     return AUDIO_FILE_OK;
@@ -137,12 +144,12 @@ enum audio_file_error audio_file_finish(struct audio_file *file)
         return AUDIO_FILE_OK;
     }
     const uint64_t pad = file->end % audio_kind_of(file->type)->align;
-    if (pad != 0 && file->end == file->size) {
-        if (!audio_put(file, file->end, "", 1)) {
-            return AUDIO_FILE_WRITE_FAILED;
-        }
-        file->size++;
+    const uint64_t size = file->end + pad;
+    if ((pad != 0 && !audio_put(file, file->end, "", 1)) ||
+        (file->size > size && !file->store.cut(file->store.context, size))) {
+        return AUDIO_FILE_WRITE_FAILED;
     }
+    file->size = size;
     const enum audio_file_error error = audio_kind_of(file->type)->finish(file);
     file->changed = error != AUDIO_FILE_OK;
     return error;

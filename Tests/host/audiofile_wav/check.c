@@ -6,13 +6,6 @@
 
 #include "memory.h"
 
-static size_t put(uint8_t *to, size_t at, const char *text, size_t count)
-{
-    memcpy(to + at, text, count);
-    return at + count;
-}
-#define PUT(text) at = put(bytes, at, text, sizeof(text) - 1)
-
 // 16 bits, two channels, 44,100 Hz; a chunk of an odd size in front, and one behind.
 static size_t plain(uint8_t *bytes)
 {
@@ -141,33 +134,6 @@ static void check_by_hand(void)
         CHECK(memory_open(&m, &file) == wrong[i].error, "%s", wrong[i].what);
         free(m.bytes);
     }
-}
-
-// The same format, as far as a file can say it.
-static bool same_format(const struct audio_description *a, const struct audio_description *b)
-{
-    return a->sample_rate == b->sample_rate && a->format_id == b->format_id &&
-           a->format_flags == b->format_flags && a->bytes_per_packet == b->bytes_per_packet &&
-           a->frames_per_packet == b->frames_per_packet &&
-           a->bytes_per_frame == b->bytes_per_frame &&
-           a->channels_per_frame == b->channels_per_frame &&
-           a->bits_per_channel == b->bits_per_channel;
-}
-
-static struct audio_description describe(enum audio_encoding encoding, uint32_t bytes,
-                                         uint32_t bits, uint32_t channels, double rate)
-{
-    const struct audio_format format = {
-        .encoding = encoding,
-        .bytes = (uint8_t)bytes,
-        .bits = (uint8_t)bits,
-        .aligned_high = bits != bytes * 8,
-        .interleaved = true,
-        .channels = channels,
-        .frame_bytes = bytes * channels,
-        .rate = rate,
-    };
-    return audio_format_describe(&format);
 }
 
 static const uint32_t types[] = {AUDIO_FILE_WAVE, AUDIO_FILE_RF64, AUDIO_FILE_BW64};
@@ -314,7 +280,7 @@ static void check_large(void)
 {
     enum { MEGA = 1 << 20 };
     const struct audio_description d = describe(AUDIO_SIGNED, 4, 32, 2, 192000);
-    const struct audio_store store = {NULL, start_read, start_write};
+    const struct audio_store store = {NULL, start_read, start_write, NULL};
     uint8_t *some = calloc(MEGA, 1);
     for (size_t t = 0; t < 2; t++) {
         struct audio_file file, back;
