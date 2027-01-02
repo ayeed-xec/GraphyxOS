@@ -66,6 +66,7 @@ struct state_request {
     const char *name;
     bool write;
     bool set_aside;             /* keep the old file under another name */
+    bool previous;              /* of a read: the copy before the last write, not the file */
     const unsigned char *bytes; /* of a write; borrowed */
     size_t length;
 };

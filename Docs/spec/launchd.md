@@ -908,8 +908,8 @@ The program has 20 s. Then it is killed and who waits hears `ETIMEDOUT`. A proce
 for a broken disk can outlive that signal and still change its file, so until it is reaped no
 other one starts, and every request that needs the disk fails at once.
 
-`launchd_state read <name>` and `launchd_state write <name> [aside]` take a name without a
-path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
+`launchd_state read <name>`, `launchd_state read-previous <name>` and
+`launchd_state write <name> [aside]` take a name without a path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
 input is never written. The new file is `<name>.new-<16 hex digits>`.
 
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
@@ -921,6 +921,24 @@ the user asked for counts more than a file that nobody can use. A file with entr
 without a valid label, is kept in the same way, and its other entries count. A second link to the file is
 no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
 the reason as long as settings of the file do not count.
+
+Two copies are kept, so that one bad file does not enable everything that was disabled. A write
+of a set that was read from a good file first gives that file a second name, `<name>.previous`,
+with `link(2)` and one `rename(2)` over the older copy, and only then renames the new file to
+`<name>`. After a crash at any step `<name>` is the old or the new file and `<name>.previous` is a
+file that was good. A file that was not good never becomes the previous copy: it is kept as
+`<name>.damaged`, as above, and the previous copy stays. A file system without links, or without
+room for one, keeps the older copy, and the write goes on.
+
+When `<name>` is there and cannot be used, launchd asks once for `<name>.previous`, which is
+checked like the file itself. A good one is the set, the log says that the last change may be
+missing, and the next write puts a good file under `<name>` again and keeps the bad one as
+`<name>.damaged`. When both are bad, or there is no previous copy, the set is empty, as above.
+When only `<name>` is missing, `launchd_state read` gives the previous copy in the same run: a
+start without any file costs no second program, and nothing in the log says that the copy was
+used. Who wants a set to be empty removes both files. The system's own file is read by launchd
+itself at its start, and so is its previous copy. Keeping the copy costs each write one more
+sync of the directory.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
