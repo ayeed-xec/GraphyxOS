@@ -58,7 +58,8 @@ struct scrap {
 
 struct fired {
     struct scrap scrap; /* first */
-    unsigned runs;      /* that ended while it was handed out */
+    unsigned runs;      /* that ended with it, handed out or there from their start */
+    bool late;          /* it came while the job had a process, which may not have seen it */
     const unsigned char *payload;
     size_t payload_length;
     char name[];
@@ -136,7 +137,8 @@ struct service_events {
     size_t bare; /* feeds without a subscription */
     size_t nsubscriptions;
     size_t waiting;     /* events in all its feeds */
-    struct timer start; /* armed while events wait and it has no process */
+    struct timer start; /* armed until the next turn, which tells the service that events wait */
+    bool asked;         /* it was told, and has had no process since */
     struct stream *streams[PUBLISHER_STREAMS_MAX];
     size_t nstreams;
 };
@@ -910,7 +912,10 @@ static void wanted_changed(struct runtime *rt, struct service *svc)
     if (job == NULL) {
         return;
     }
-    if (job->waiting != 0 && svc->pid <= 0 && !rt->shutting_down) {
+    if (svc->pid > 0) {
+        job->asked = false;
+    }
+    if (job->waiting != 0 && svc->pid <= 0 && !job->asked && !rt->shutting_down) {
         if (!job->start.armed) {
             job->start.event = TIMER_EVENTS;
             timer_arm(&rt->timers, &job->start,
@@ -930,10 +935,16 @@ void events_timer(struct runtime *rt, struct timer *timer, uint64_t now_ms)
     if (rt->shutting_down || job->waiting == 0 || job->svc->pid > 0) {
         return;
     }
+    /*
+     * Once for each time that it is without a process: the service keeps this as a demand
+     * through its throttle, a program that does not start and the time that it is disabled.
+     * Asking again in every turn would keep launchd from sleeping.
+     */
+    job->asked = true;
     memset(&arg, 0, sizeof(arg));
     arg.now_ms = now_ms;
     /* It may be freed by this, and the job with it. */
-    (void)runtime_event(rt, job->svc, EV_TIMER, &arg);
+    (void)runtime_event(rt, job->svc, EV_STREAM, &arg);
 }
 
 static void count_event(struct runtime *rt, struct feed *feed, bool more)
@@ -1003,11 +1014,18 @@ static void process_ended(struct runtime *rt, struct service_events *job)
     for (struct feed *feed = job->feeds; feed != NULL; feed = next) {
         next = feed->next;
         end_subscriber_waiter(feed, ECANCELED);
-        if (feed->handed) {
+        /*
+         * A run that was handed the first event counts, and so does one that had it from
+         * its start and never asked: such a job would be started for the same event for
+         * ever. One that came while the process was ending is no fault of the job.
+         */
+        if (feed->events != NULL) {
             struct fired *event = (struct fired *)(void *)feed->events;
+            bool counts = feed->handed || !event->late;
 
             feed->handed = false;
-            if (++event->runs >= EVENT_DELIVERIES_MAX) {
+            event->late = false;
+            if (counts && ++event->runs >= EVENT_DELIVERIES_MAX) {
                 log_message_for(&rt->log, owner_uid(job->svc), LOG_ERROR,
                                 "%s: an event of the stream %s is dropped: the job ended %u "
                                 "times without asking for the next one",
@@ -1353,6 +1371,7 @@ int events_fire(struct runtime *rt, const struct events_caller *caller, const ch
     if (event == NULL) {
         return finish(rt, svc, ENOMEM);
     }
+    event->late = feed->job->pid != 0;
     *feed->end = &event->scrap;
     feed->end = &event->scrap.next;
     count_event(rt, feed, true);

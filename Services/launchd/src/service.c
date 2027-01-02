@@ -39,6 +39,7 @@ static const char *event_names[] = {
     [EV_SOCKET] = "socket",
     [EV_TIMER] = "timer",
     [EV_PATH] = "path",
+    [EV_STREAM] = "stream",
     [EV_KEEPALIVE] = "keepalive",
     [EV_JOB_ENABLE] = "enable",
     [EV_JOB_DISABLE] = "disable",
@@ -1329,6 +1330,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
     case EV_SOCKET:
     case EV_TIMER:
     case EV_PATH:
+    case EV_STREAM:
         return handle_demand(svc, event, arg, log);
     case EV_KEEPALIVE:
         svc->condition_holds = arg->holds;

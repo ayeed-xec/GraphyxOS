@@ -80,6 +80,7 @@ enum event {
     EV_SOCKET,
     EV_TIMER,
     EV_PATH,
+    EV_STREAM, /* an event of a stream waits for the job */
     EV_KEEPALIVE,
     EV_JOB_ENABLE,
     EV_JOB_DISABLE,

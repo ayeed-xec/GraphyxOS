@@ -1189,6 +1189,147 @@ static void test_starts(void)
     close_world();
 }
 
+/* How many lines of the log have this text. */
+static int logged(const char *text)
+{
+    int count = 0;
+
+    for (size_t i = 0; i < (size_t)f.nlogs; i++) {
+        count += strstr(f.logs[i].line, text) != NULL;
+    }
+    return count;
+}
+
+/* Turns in which no time passes and after which a timer is due: launchd would not sleep. */
+static unsigned busy_turns(int turns, uint64_t step_ms)
+{
+    unsigned due = 0;
+
+    for (int i = 0; i < turns; i++) {
+        f.now_ms += step_ms;
+        runtime_turn(&rt, 0);
+        runtime_turn(&rt, 0);
+        due += rt.timers.first != NULL && rt.timers.first->deadline_ms <= f.now_ms;
+    }
+    return due;
+}
+
+/* An event that waits for a job that cannot be started now costs nothing until it can. */
+static void test_waits(void)
+{
+    static struct taken k;
+    struct service *p;
+    struct service *a;
+    struct event_arg arg;
+    uint64_t token;
+    int spawns;
+
+    memset(&arg, 0, sizeof(arg));
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    token = ask(p, "s.one")->changes[0].token;
+
+    /* Throttled: its process ended at once, and the event is still there. */
+    CHECK_INT(fire(p, "s.one", token, 7), 0);
+    settle();
+    CHECK(a->pid > 0);
+    fake_exit_child(&f, a->pid, 1);
+    settle();
+    CHECK(a->pid <= 0);
+    spawns = f.spawn_calls;
+    CHECK_INT(busy_turns(100, 0), 0);
+    CHECK_INT(f.spawn_calls, spawns);
+    /* The throttle is what starts it again, once. */
+    f.now_ms += THROTTLE;
+    settle();
+    CHECK(a->pid > 0);
+    CHECK_INT(f.spawn_calls, spawns + 1);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 7));
+    CHECK_INT(take(a, "s.one", &k), 0);
+    f.now_ms += THROTTLE;
+    fake_exit_child(&f, a->pid, 0);
+    settle();
+    CHECK(a->pid <= 0);
+
+    /* Disabled: nothing, for as long as it is, and the start when it is enabled. */
+    arg.now_ms = f.now_ms;
+    (void)runtime_event(&rt, a, EV_JOB_DISABLE, &arg);
+    settle();
+    CHECK_INT(fire(p, "s.one", token, 8), 0);
+    spawns = f.spawn_calls;
+    CHECK_INT(busy_turns(100, 60000), 0);
+    CHECK_INT(f.spawn_calls, spawns);
+    CHECK(a->pid <= 0);
+    arg.now_ms = f.now_ms;
+    (void)runtime_event(&rt, a, EV_JOB_ENABLE, &arg);
+    settle();
+    CHECK(a->pid > 0);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 8));
+    CHECK_INT(take(a, "s.one", &k), 0);
+    f.now_ms += THROTTLE;
+    fake_exit_child(&f, a->pid, 0);
+    settle();
+
+    /* A program that cannot be started: launchd's own pauses, and no turn without sleep. */
+    hold(a, true);
+    CHECK_INT(fire(p, "s.one", token, 9), 0);
+    settle();
+    CHECK_INT(busy_turns(100, 0), 0);
+    CHECK(a->pid <= 0);
+    start(a);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 9));
+    unload(a);
+    unload(p);
+    close_world();
+}
+
+/* A job that never asks for its event is not started for it for ever. */
+static void test_never_taken(void)
+{
+    static struct taken k;
+    struct service *p;
+    struct service *a;
+    uint64_t token;
+    int spawns;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    token = ask(p, "s.one")->changes[0].token;
+    CHECK_INT(fire(p, "s.one", token, 7), 0);
+    settle();
+    spawns = f.spawn_calls;
+    for (unsigned i = 0; i < EVENT_DELIVERIES_MAX; i++) {
+        CHECK(a->pid > 0);
+        CHECK_INT(f.spawn_calls, spawns + (int)i);
+        CHECK_INT(logged("an event of the stream s.one is dropped"), 0);
+        f.now_ms += THROTTLE;
+        fake_exit_child(&f, a->pid, 0);
+        settle();
+    }
+    CHECK(a->pid <= 0);
+    CHECK_INT(logged("an event of the stream s.one is dropped"), 1);
+    f.now_ms += 10 * THROTTLE;
+    settle();
+    CHECK(a->pid <= 0);
+    CHECK_INT(f.spawn_calls, spawns + (int)EVENT_DELIVERIES_MAX - 1);
+    /* The next event is one like any other. */
+    CHECK_INT(fire(p, "s.one", token, 8), 0);
+    settle();
+    CHECK(a->pid > 0);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 8));
+    unload(a);
+    unload(p);
+    close_world();
+}
+
 /* ---- events ---- */
 
 static void test_events(void)
@@ -1421,15 +1562,14 @@ static void test_at_least_once(void)
     a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
     start(p);
     token = ask(p, "s.one")->changes[0].token;
+    start(a);
     CHECK_INT(fire(p, "s.one", token, 1), 0);
     CHECK_INT(fire(p, "s.one", token, 2), 0);
     CHECK_INT(fire(p, "s.one", token, 3), 0);
     f.nlogs = 0;
-    /* Runs that end before the job asks count for nothing. */
-    for (int i = 0; i < 5; i++) {
-        start(a);
-        end(a);
-    }
+    /* They came while it ran: that this run ends without asking counts for nothing. */
+    end(a);
+    CHECK_INT(fake_log_count_with(&f, DROPPED), 0);
     for (unsigned run = 1; run <= EVENT_DELIVERIES_MAX; run++) {
         start(a);
         CHECK_INT(take(a, "s.one", &k), 0);
@@ -2008,6 +2148,7 @@ struct model_event {
     enum plain_kind kind;
     uint64_t n;
     unsigned runs;
+    bool late;
 };
 
 struct model_entry {
@@ -2351,9 +2492,12 @@ static void model_process_ended(int j)
             }
         }
         expect_cancelled_taken(&feed->waiter);
-        if (feed->handed) {
+        if (feed->count != 0) {
+            bool counts = feed->handed || !feed->events[0].late;
+
             feed->handed = false;
-            if (++feed->events[0].runs >= EVENT_DELIVERIES_MAX) {
+            feed->events[0].late = false;
+            if (counts && ++feed->events[0].runs >= EVENT_DELIVERIES_MAX) {
                 model_pop(feed);
                 m.drops++;
             }
@@ -2668,6 +2812,12 @@ static void op_fire(int j, enum who who, int s, enum name_kind stream_kind, uint
         event->kind = kind;
         event->n = number;
         event->runs = 0;
+        event->late = false;
+        for (int k = 0; k < JOBS; k++) {
+            if (feed == &m.jobs[k].feeds[s]) {
+                event->late = model_running(k);
+            }
+        }
     }
     CHECK_INT(events_fire(&rt, &caller, stream_arg(s, stream_kind), token,
                           kind == PLAIN_NONE ? NULL : value, length),
@@ -2916,6 +3066,8 @@ void run_events_tests(void)
     test_barrier();
     test_unsent();
     test_starts();
+    test_waits();
+    test_never_taken();
     test_events();
     test_queue();
     test_at_least_once();
