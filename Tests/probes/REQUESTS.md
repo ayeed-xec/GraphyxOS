@@ -1408,6 +1408,41 @@ windows they open themselves, take no picture and ask for no permission.
   clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
 - State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
+### R314 coregraphics/table: how large the table of a gradient is, and which space is generic
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/table`
+- Asks: `size` (how often a shading calls its function, for 14 lengths under 14 matrices), `again` (one
+  shading drawn with several scales), `generic` (gradients without a colour space beside those in
+  named ones).
+- State: open
+
+### R315 coregraphics/outline: what the probes `stroke` and `hairline` left open
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/outline`
+- Asks: `outline` (the elements of stroked curves that go from gentle to a cusp, a loop or a way back),
+  `short` (lines shorter than a pixel), `points` (several points, and points beside lines), `fine`
+  (dashes from 1/100 pixel to two).
+- State: open
+
+### R316 coregraphics/enlarge: how images are enlarged
+- Needed by: CoreGraphics, phases 3 (masks) and 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/enlarge`
+- Asks: `seen` (why the images of `coregraphics/image:scale-up` left nothing: size, format and data one at
+  a time), `filter` (a pixel, an edge and a ramp by seven factors and every quality), `moved`, `direct`
+  (an image whose provider only reads at a position).
+- State: open
+
+### R317 coregraphics/partial: pixels that a shape covers in part
+- Needed by: CoreGraphics, phases 1 and 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/partial`
+- Asks: `color` and `gradient` (16 coverages in five formats, three modes, over four destinations), `clear`
+  (`CGContextClearRect` through a clip inside a pixel).
+- State: open
+
 ### R320 coregraphics/pattern: how patterns become pixels
 - Needed by: CoreGraphics, phase 3.
 - Spec: `Docs/spec/CoreGraphics.md`

@@ -810,18 +810,19 @@ phase.
 What is marked pending-probe above, or open, and what it waits for:
 
 1. Gradients: a shorter line after a longer one under each kind of matrix, circles under a matrix that
-   scales, and the space that colours are mixed in when none is given: a changed probe.
+   scales, and the space that colours are mixed in when none is given: R314 `coregraphics/table`.
 2. Strokes (claim 65): where macOS cuts the outline of a curve with a cusp or a loop, what a line
    shorter than 3/4 pixel paints, several points in one thin stroke, and from which length on
-   fine dashes are painted one by one: a changed probe.
+   fine dashes are painted one by one: R315 `coregraphics/outline`.
 3. Conversions to and from CMYK (claim 44): the probe ended with a signal. They belong to phase 6.
 4. The filter that enlarges images (claim 75) and images on a provider that only reads at a
-   position (claim 77): a changed probe, before phase 5.
+   position (claim 77): R316 `coregraphics/enlarge`, before phase 5 and before mask clips.
 5. What code decodes PNG and JPEG (claim 5), before phase 6, and which header defines `CGVector`
    and the transform types (claim 7): the probe's search has to see a macro before the name.
 6. The values of `kCGEncodingFontSpecific` and `kCGEncodingMacRoman`, and the layouts of
    `CGContentToneMappingInfo` and `CGBitmapParameters`: not asked ("Headers").
-7. Partial coverage in grey, and copy in one byte (claim 71): not asked.
+7. Partial coverage in grey, copy in one byte (claim 71), and the pixels of a gradient under partial
+   coverage: R317 `coregraphics/partial`.
 8. All of it on 26.5 itself, and on an Intel Mac. The lines are of 26.3 on arm64; the x86_64 ones
    come from Rosetta and settle no claim about an Intel Mac.
 
