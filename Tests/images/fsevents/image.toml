@@ -34,6 +34,7 @@ components = ["dyld", "launchd", "xpcproxy", "launchctl", "fseventsd", "test-fse
 "/var" = "private/var"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 "/System/Library/LaunchDaemons/org.graphyx.fseventsd.plist" = "fseventsd:gen/org.graphyx.fseventsd.plist"
 "/System/Library/LaunchDaemons/org.graphyx.fsevents-test.plist" = "test-fsevents:gen/plists/org.graphyx.fsevents-test.plist"
 "/private/etc/passwd" = "test-fsevents:gen/etc/passwd"
