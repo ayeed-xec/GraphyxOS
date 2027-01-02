@@ -304,7 +304,7 @@ static void check_hands(void)
               AUDIO_FILE_OK,
           "names");
     struct audio_label label = {0};
-    CHECK(audio_file_next_label(&file, &label) && label.id == 1 && label.utf8 &&
+    CHECK(audio_file_next_label(&file, &label) && label.id == 1 && label.coding == AUDIO_UTF8 &&
               is(&file, label.place, label.bytes, "cde"),
           "the first name");
     CHECK(audio_file_next_label(&file, &label) && is(&file, label.place, label.bytes, "abcde"),

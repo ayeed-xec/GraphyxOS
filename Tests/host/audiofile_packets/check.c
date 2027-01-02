@@ -81,7 +81,7 @@ static void check_movies(void)
         struct audio_text text = {0};
         char letters[8] = {0};
         CHECK(audio_file_next_text(&file, &text) && text.key != NULL &&
-                  strcmp(text.key, "title") == 0 && text.bytes == 4 && text.utf8 &&
+                  strcmp(text.key, "title") == 0 && text.bytes == 4 && text.coding == AUDIO_UTF8 &&
                   audio_file_copy(&file, text.place, letters, 4) && strcmp(letters, "Song") == 0,
               "the title of %zu", i);
         CHECK(audio_file_next_text(&file, &text) && text.key != NULL &&

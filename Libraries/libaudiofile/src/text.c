@@ -6,6 +6,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "id3.h"
 #include "parts.h"
 
 enum {
@@ -35,7 +36,7 @@ enum {
     CAF_STRING = 12,
 };
 
-enum family { WAVE, AIFF, CAF, FLAC, MPEG4, NO_FAMILY };
+enum family { WAVE, AIFF, CAF, FLAC, MPEG4, TAGGED, NO_FAMILY };
 
 static enum family family_of(uint32_t type)
 {
@@ -55,6 +56,11 @@ static enum family family_of(uint32_t type)
     case AUDIO_FILE_M4A:
     case AUDIO_FILE_M4B:
         return MPEG4;
+    case AUDIO_FILE_MP1:
+    case AUDIO_FILE_MP2:
+    case AUDIO_FILE_MP3:
+    case AUDIO_FILE_ADTS:
+        return TAGGED;
     default:
         return NO_FAMILY;
     }
@@ -371,14 +377,16 @@ bool audio_file_next_text(const struct audio_file *file, struct audio_text *text
     case AIFF:
         return next_aiff_text(file, text);
     case CAF:
-        text->utf8 = true;
+        text->coding = AUDIO_UTF8;
         return next_caf_text(file, text);
     case FLAC:
-        text->utf8 = true;
+        text->coding = AUDIO_UTF8;
         return next_flac_text(file, text);
     case MPEG4:
-        text->utf8 = true;
+        text->coding = AUDIO_UTF8;
         return next_mpeg4_text(file, text);
+    case TAGGED:
+        return audio_id3_next(file, text);
     default:
         return false;
     }
@@ -482,7 +490,7 @@ bool audio_file_next_label(const struct audio_file *file, struct audio_label *la
     case AIFF:
         return next_aiff_marker(file, walk, &marker, label);
     case CAF: {
-        label->utf8 = true;
+        label->coding = AUDIO_UTF8;
         if (!enter(file, walk, ID_CAF_STRINGS, 4, CAF) || !take(file, walk, bytes, CAF_STRING)) {
             return false;
         }
