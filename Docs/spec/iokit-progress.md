@@ -51,7 +51,7 @@ Each reader needs 24 process-hours under ASan and UBSan before it is merged.
 | data queues | `Tests/host/iokit_messages`, `fuzz_queue` | 2.2, goes on in GitHub's runners |
 | circular data queues | `Tests/host/iokit_circular` | 1.1, goes on in GitHub's runners |
 | messages of XPC, their CoreFoundation objects, `powerd`'s checks of them | `Tests/host/cf_xpc_bridge` | 1.5; the long run is to come |
-| the request handlers of `powerd` | `Tests/userland/powerd` | 0.1 since the last change, 1.4 before; the long run is to come |
+| the request handlers of `powerd` | `Tests/userland/powerd` | 0.5 since the last change, 1.4 before; the long run is to come |
 
 ## Not verified
 
