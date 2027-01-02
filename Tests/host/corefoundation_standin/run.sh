@@ -61,6 +61,10 @@ fi
 thread=1
 if ! echo 'int main(void) { return 0; }' |
     clang -x c -fsanitize=thread -o "$out/thread-probe" - >/dev/null 2>&1; then
+    if [ "${LIBCC_REQUIRE_TOOLCHAIN:-0}" = 1 ]; then
+        echo "$name: clang must link a ThreadSanitizer runtime here" >&2
+        exit 1
+    fi
     echo "$name: PARTIAL SKIP thread sanitizer: clang cannot link it here"
     thread=0
 fi
