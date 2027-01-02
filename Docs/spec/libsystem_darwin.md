@@ -25,7 +25,18 @@ Structure:
   **dirstat.c** reports directory statistics (APFS passthrough dropped by
   patch `0008`, fallback path kept).
 
-Build: twelve sources from the pinned tree, one Libc patch
+- **system_version.c** is ours (`Manifests/libsystem_darwin/src`, BSD-2-Clause):
+  `int os_system_version_get_current_version(struct os_system_version_s *)`. The
+  signature and the three `unsigned int` members `major`, `minor` and `patch` are
+  those the Swift runtime declares (`stdlib/public/stubs/Availability.mm`,
+  swift-6.3.2-RELEASE, Apache-2.0). It reads `kern.osproductversion` and returns 0;
+  a number that is not in the text is 0. If the kernel has no version yet, because
+  process 1 has not set one, or the text is not a version, it returns -1 with
+  `errno` set and leaves the structure as it was. The return values, and that the
+  function belongs to this library, are `pending-probe`
+  (`libsystem/signposts:version`, `libsystem/signposts:owner`).
+
+Build: twelve sources from the pinned tree and ours, one Libc patch
 (`Manifests/Libc/patches/0008-libdarwin-drop-apfs-dirstat.patch`) and a small
 clean-room include set (`Manifests/libsystem_darwin/include`). No
 `-undefined dynamic_lookup`. It links libplatform, libclosure, Libc,
@@ -33,5 +44,5 @@ libsyscall, libpthread, libmalloc, libdispatch, libxpc, libunwind,
 libsystem_trace, libdyld, libmacho and libcompiler_rt.
 Install name `/usr/lib/system/libsystem_darwin.dylib`, version 1.0.0.
 
-Expected exports are in `Docs/spec/libsystem_darwin-exports.md` (75 names,
+Expected exports are in `Docs/spec/libsystem_darwin-exports.md` (76 names,
 both targets). The component test is `Tests/userland/libsystem_darwin/`.

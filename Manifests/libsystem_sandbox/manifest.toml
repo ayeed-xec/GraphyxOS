@@ -19,17 +19,17 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libsystem_sandbox.dylib"
-current_version       = "1.0.0"
+current_version       = "2680.120.12"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability"]
 
 [exports]
 # include/sandbox/private.h is dyld's, and dyld-headers stages it.

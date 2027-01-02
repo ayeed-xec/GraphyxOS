@@ -113,10 +113,20 @@ static void fonts_and_bar(void)
                menu.pointSize, menu.ascender, menu.descender, menu.leading);
     probe_note("font", "kind=menu-bar point-size=%g ascender=%g descender=%g leading=%g",
                bar.pointSize, bar.ascender, bar.descender, bar.leading);
+    // menuBarHeight is documented to be 0 for a menu that is not the main menu, so it is
+    // asked three ways: of a loose menu, of that menu once it is this program's main menu,
+    // and as what the main screen keeps free at its top.
     NSMenu *main_menu = menu_of(@[ item(@"Item", @"") ]);
-    probe_note("bar", "menu-bar-height=%g status-bar-thickness=%g main-menu-set=%d",
-               main_menu.menuBarHeight, NSStatusBar.systemStatusBar.thickness,
-               NSApp.mainMenu != nil);
+    CGFloat loose = main_menu.menuBarHeight;
+    bool had_main = NSApp.mainMenu != nil;
+    NSApp.mainMenu = main_menu;
+    NSScreen *screen = NSScreen.screens.firstObject;
+    probe_note("bar",
+               "loose-menu=%g as-main-menu=%g main-menu-before=%d status-bar-thickness=%g "
+               "screen-top-kept=%g safe-area-top=%g",
+               loose, NSApp.mainMenu.menuBarHeight, had_main, NSStatusBar.systemStatusBar.thickness,
+               screen != nil ? NSMaxY(screen.frame) - NSMaxY(screen.visibleFrame) : -1,
+               screen != nil ? screen.safeAreaInsets.top : -1);
     for (NSControlSize size = NSControlSizeRegular; size <= NSControlSizeLarge; size++) {
         NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
         popup.controlSize = size;

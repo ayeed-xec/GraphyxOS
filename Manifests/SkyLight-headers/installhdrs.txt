@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# SkyLight.framework's private headers, in the folders they have in the source, by which they find
+# each other.
+#
+# flags  owner  to  from
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/SkyLight.h include/SkyLight.h
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/client/ws_client.h src/client/ws_client.h
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/shared/ws_types.h src/shared/ws_types.h
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/shared/ws_wire.h src/shared/ws_wire.h
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/transport/ws_port_client.h src/transport/ws_port_client.h
+* - System/Library/PrivateFrameworks/SkyLight.framework/PrivateHeaders/transport/ws_port_memory.h src/transport/ws_port_memory.h

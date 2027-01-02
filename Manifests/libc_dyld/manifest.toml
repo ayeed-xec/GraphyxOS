@@ -293,7 +293,7 @@ cflags = ["-UVARIANT_CANCELABLE", "-U__DARWIN_NON_CANCELABLE",
 # -D__DARWIN_NON_CANCELABLE=0 win over the base definition.
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-momit-leaf-frame-pointer",
+    "-momit-leaf-frame-pointer",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__DARWIN_UNIX03=1",
@@ -308,7 +308,6 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os",
     "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-D__LIBC__", "-D__DARWIN_UNIX03=1",

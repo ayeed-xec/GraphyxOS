@@ -30,6 +30,8 @@ devices Tests/boot/smoke-windowserver-display.sh
 devices Tests/boot/smoke-input.sh
 devices Tests/boot/smoke-nvram.sh x86_64
 devices BOOT_CPUS=2 Tests/boot/smoke-nvram.sh x86_64
+devices Tests/boot/smoke-codesign.sh
+devices BOOT_CPUS=4 Tests/boot/smoke-codesign.sh x86_64
 
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-apfs.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-disk.sh arm64
@@ -41,8 +43,11 @@ arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-iosurface.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-windowserver-display.sh arm64
 arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-nvram.sh arm64
+arm64-smp4 BOOT_CPUS=4 Tests/boot/smoke-codesign.sh arm64
 arm64-smp4 Tests/boot/smoke-xnu-arm64-cpus.sh
 arm64-smp4 Tests/boot/smoke-arm64.sh
+# No job ran this one before ADR-874.
+arm64-smp4 Tests/boot/smoke-macho-arm64.sh
 arm64-smp4 Tests/boot/smoke-xnu-arm64.sh
 arm64-smp4 Tests/boot/smoke-riscv64.sh
 
@@ -50,8 +55,12 @@ userland Tests/boot/smoke-userland.sh
 userland Tests/boot/smoke-launchd.sh
 userland Tests/boot/smoke-objc.sh
 
-smp SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh
+# One job an architecture (ADR-874). Without an argument the script does the
+# two one after the other, and nothing in it spans both.
+smp-x86_64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh x86_64
+smp-arm64 SMP_REPEATS=3 Tests/boot/smoke-xnu-smp.sh arm64
 
-# No job ran this one before the groups either; it is listed so that the fact is
-# written down and not the silence of a list.
-none Tests/boot/smoke-macho-arm64.sh
+# They build a kernel of their own (Kernel/make.sh with a test patch), which no
+# boot job has the toolchain or the time for; it is for the nightly run.
+none Tests/boot/smoke-xnu-commpage.sh
+none Tests/boot/smoke-xnu-cpu-first.sh

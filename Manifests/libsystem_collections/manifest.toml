@@ -19,7 +19,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libsystem_collections.dylib"
-current_version       = "1.0.0"
+current_version       = "1752.120.2"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
@@ -98,14 +98,14 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin",
+    "-fexceptions", "-fno-builtin",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin",
+    "-fexceptions", "-fno-builtin",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function",
 ]

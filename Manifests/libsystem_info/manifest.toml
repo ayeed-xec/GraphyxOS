@@ -27,7 +27,7 @@ sources = [
 
 stub                  = "libsystem_info.tbd"
 install_name          = "/usr/lib/system/libsystem_info.dylib"
-current_version       = "600.0.0"
+current_version       = "1.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 targets               = ["x86_64-graphyx", "arm64-graphyx"]
@@ -227,7 +227,7 @@ cflags = ["-fvisibility=default"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-DINET6=1",
+    "-fno-builtin", "-fno-common", "-DINET6=1",
     "-fno-stack-protector", "-fvisibility=hidden",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-format-nonliteral", "-Wno-unused-parameter",
@@ -236,7 +236,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-DINET6=1",
+    "-fno-builtin", "-fno-common", "-DINET6=1",
     "-fno-stack-protector", "-fvisibility=hidden",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-format-nonliteral", "-Wno-unused-parameter",

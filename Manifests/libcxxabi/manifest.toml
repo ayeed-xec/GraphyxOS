@@ -38,7 +38,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/libc++abi.dylib"
-current_version       = "1.0.0"
+current_version       = "2100.43.0"
 compatibility_version = "1.0.0"
 
 exported_symbols = [
@@ -76,14 +76,14 @@ argv = ["stage", "$tree/Libraries/libcxx/src/include/refstring.h", "$out"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fsized-deallocation", "-fstrict-aliasing",
+    "-std=c++23", "-fexceptions", "-funwind-tables", "-fsized-deallocation", "-fstrict-aliasing",
     "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
     "-D_LIBCXXABI_FORGIVING_DYNAMIC_CAST", "-DNDEBUG",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fsized-deallocation", "-fstrict-aliasing",
+    "-std=c++23", "-fexceptions", "-funwind-tables", "-fsized-deallocation", "-fstrict-aliasing",
     "-D_LIBCXXABI_BUILDING_LIBRARY", "-D_LIBCPP_BUILDING_LIBRARY",
     "-D_LIBCXXABI_FORGIVING_DYNAMIC_CAST", "-DNDEBUG",
 ]

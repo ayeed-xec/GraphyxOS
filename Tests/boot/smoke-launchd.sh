@@ -37,6 +37,7 @@
 #   org.graphyx.demand       makes jobs and what starts them: sockets, paths, queues, times,
 #                            mounts, other jobs, and a thousand at once
 #                            (Tests/images/launchd/demand/demand.c)
+#   org.graphyx.kernelmanagerd  tells the kernel that all drivers are there, and ends
 #   org.graphyx.leave        jobs that are idle, clean and busy when they are ended
 #                            (Tests/images/launchd/leave/leave.c)
 #   org.graphyx.events-publisher   owns an event stream and fires at every subscription

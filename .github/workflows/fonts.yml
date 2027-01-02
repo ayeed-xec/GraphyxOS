@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The way to start .github/workflows/fuzz.yml by hand while main does not have
+# that file yet (ADR-881): GitHub starts a run by hand only for a workflow file
+# that main has, which this one is, and takes the content from the ref, so the
+# fuzz.yml and the list of targets are those of the branch given as the ref.
+# Once fuzz.yml is on main this file can go. The fonts have no workflow of
+# their own any more: the parser's branch adds its line to
+# Tests/host/fuzz-targets.txt.
+name: fonts-nightly
+
+on:
+  workflow_dispatch:
+    inputs:
+      targets:
+        description: "Targets, with commas or spaces; patterns such as iokit_* are taken; empty for all"
+        default: ""
+      seconds:
+        description: "Seconds for each process"
+        default: "10800"
+      replay:
+        description: "Run no fuzzer: try the kept failing inputs on this ref"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      targets: ${{ inputs.targets }}
+      seconds: ${{ inputs.seconds }}
+      replay: ${{ inputs.replay }}

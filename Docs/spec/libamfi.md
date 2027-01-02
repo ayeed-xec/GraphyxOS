@@ -3,11 +3,11 @@
 
 # dyld: amfi_check_dyld_policy_self
 
-How dyld learns which library-loading policies the platform allows, and what
-GRAPHYX's replacement for Apple's AMFI answers. dyld calls the query when it is
-built with `BUILDING_DYLD` and is not on a simulator; GRAPHYX has no AMFI
-service, so an unrestricted process allows every policy and a restricted one
-allows only what cannot redirect a library load.
+How dyld learns which library-loading policies the platform allows. dyld calls
+the query when it is built with `BUILDING_DYLD` and is not on a simulator. The
+answer is the kernel's: `Libraries/libamfi` passes the question to the code
+signing policy (`Kernel/Extensions/Image4`, ADR-794), which knows the flags of
+the process, its entitlements and whether it is part of the system.
 
 ## Sources
 
@@ -16,9 +16,9 @@ allows only what cannot redirect a library load.
 | D1 | `Libraries/dyld/dyld/DyldDelegates.cpp:84-98, 200-219` | input/output flag names, the `extern "C"` prototype, and the call contract: a nonzero return means no flags |
 | D2 | `Libraries/dyld/dyld/DyldProcessConfig.cpp:67-84, 893-903` | the two extra output flags dyld-1378 tests, and every flag's use |
 | D3 | `Libraries/dyld/dyld/DyldProcessConfig.cpp:63-65`, `DyldDelegates.cpp:75-77`, `dyldMain.cpp:61`, `DyldRuntimeState.cpp:53` | the `<libamfi.h>` include and the compile guards that need it |
-| D4 | `Kernel/xnu/bsd/sys/codesign.h:41, 72`, `Kernel/xnu/osfmk/kern/cs_blobs.h:47` | `csops(CS_OPS_STATUS)` returns the process's code-signing flags; `CS_RESTRICT` = 0x800 tells dyld to treat the process as restricted |
-| D5 | `Kernel/xnu/bsd/kern/kern_cs.c:1739-1742`, `Kernel/xnu/bsd/kern/kern_exec.c:8627` | restricted means `CS_RESTRICT` or `issetugid`; setuid/setgid processes are treated as restricted |
-| D6 | `Libraries/libmalloc/src/malloc_common.c:195`, `Libraries/Libc/include/unistd.h:835` | how GRAPHYX code calls `csops` and `issetugid` |
+| D4 | `Kernel/xnu/bsd/sys/codesign.h`, `Kernel/xnu/osfmk/kern/cs_blobs.h` | the code-signing flags of a process |
+| D5 | `Kernel/xnu/security/mac_policy.h` (`mpo_policy_syscall`), `Kernel/xnu/bsd/kern/syscalls.master` (`__mac_syscall`) | how a process calls a policy by name |
+| D6 | `Kernel/Extensions/Image4/include/dyld_policy.h` | the name of the policy, the call number and the structure both sides use |
 
 D1 gives the output flag values 1<<0 to 1<<7. D2 gives 1<<8 and 1<<9. D1
 gives `AMFI_DYLD_INPUT_PROC_IN_SIMULATOR` = 1<<0; the other two input flags
@@ -30,41 +30,36 @@ gives `AMFI_DYLD_INPUT_PROC_IN_SIMULATOR` = 1<<0; the other two input flags
 and stores a mask of `AMFI_DYLD_OUTPUT_*` flags in `*output_flags`; a nonzero
 return makes dyld use zero flags (D1).
 
-The process is restricted when any of these holds:
+The function calls `__mac_syscall("Image4", 1, &call)` with `input_flags` in
+`call.input_flags` and stores `call.output_flags`. If the call fails (no
+policy, a fault), it returns -1 and stores zero: a process whose policy cannot
+be asked is allowed nothing.
 
-- `input_flags` has `AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG` (the main
-  executable has a `__RESTRICT` segment; D1 sets this bit);
-- `issetugid()` is nonzero (setuid or setgid; D5, D6);
-- `csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags))` succeeds and `flags`
-  has `CS_RESTRICT` (D4, D5).
+The kernel answers from one table (`Kernel/Extensions/Image4/src/dyld_policy.c`,
+`Docs/design/CODESIGN-ENFORCEMENT.md` section 5):
 
-If `csops` fails, the query fails closed: the function returns -1 and stores
-zero in `*output_flags` when `output_flags` is not null. It fails closed for a
-restricted process too, because a process whose status cannot be read is not
-treated as unrestricted.
+| process | flags |
+| --- | --- |
+| not valid | none |
+| setuid or setgid, `AMFI_DYLD_INPUT_PROC_HAS_RESTRICT_SEG`, `CS_RESTRICT` | none |
+| platform binary | `AT_PATH` |
+| library validation or the runtime flag | `AT_PATH`, `EMBEDDED_VARS` |
+| the same with `com.apple.security.cs.allow-dyld-environment-variables` | also `PATH_VARS`, `PRINT_VARS`, `FALLBACK_PATHS`, `DEVELOPMENT_VARS` |
+| any other accepted program | all ten |
 
-For an unrestricted process the result is every `ALLOW_*` bit: at-path
-libraries, `DYLD_LIBRARY_PATH`-style variables, custom shared cache, classic
-fallback paths, `DYLD_PRINT_*`, failed library insertion, library interposing,
-embedded env vars, development env vars and libSystem overrides (D2 names each
-flag).
+What dyld does without a flag:
 
-For a restricted process the answer is zero flags. dyld then withholds path
-variables, insertion failures, interposing, the custom shared cache, embedded
-env vars, development env vars and libSystem overrides, and it also:
+- it prunes `DYLD_*` from the environment unless `PRINT_VARS`, `PATH_VARS` or
+  `CUSTOM_SHARED_CACHE` is set (`DyldProcessConfig.cpp:950-955`), so the
+  children of such a process do not see them either;
+- `DYLD_INSERT_LIBRARIES` and the path variables need `PATH_VARS`;
+- without `FALLBACK_PATHS` it uses the restricted fallback list (`/usr/lib`,
+  `/System/Library/Frameworks`);
+- without `FAILED_LIBRARY_INSERTION` a library that cannot be inserted stops
+  the program, and without `LIBRARY_INTERPOSING` nothing is interposed.
 
-- prunes `DYLD_*` from the environment: dyld skips `pruneEnvVars` when
-  `PRINT_VARS`, `PATH_VARS` or `CUSTOM_SHARED_CACHE` is set
-  (`DyldProcessConfig.cpp:950-955`), so `ALLOW_PRINT_VARS` must be clear for
-  the pruning the restricted case exists to provide;
-- uses the restricted fallback path list (`/usr/lib`,
-  `/System/Library/Frameworks`) instead of the classic list, which adds
-  writable locations such as `/usr/local/lib`;
-- does not expand `@` paths in embedded `LC_DYLD_ENVIRONMENT` entries
-  (`ALLOW_AT_PATH`), which are already disabled without `ALLOW_EMBEDDED_VARS`.
-
-Returning zero flags also matches `SyscallDelegate::amfiFlags`, which uses
-zero when the query fails (`DyldDelegates.cpp:212-214`).
+Zero flags is also what `SyscallDelegate::amfiFlags` uses when the query
+fails (`DyldDelegates.cpp:212-214`).
 
 `output_flags` may be null; nothing is written then.
 
@@ -82,15 +77,18 @@ Output flags are `1 << 0` through `1 << 9` as listed in
 - dyld and libdyld compile against `<libamfi.h>`.
 - A build of dyld resolves `_amfi_check_dyld_policy_self` from `libamfi.a`
   with no known gap.
-- `Tests/host/libamfi` (Linux host) checks an unrestricted process, each
-  restriction source (issetugid, `__RESTRICT` input flag, `CS_RESTRICT`), and
-  a failing `csops` query failing closed.
+- `Tests/host/libamfi` (Linux host) checks that the input flags reach the
+  call unchanged, that each output flag comes back as the policy gave it, and
+  that a failing call allows nothing.
+- `Tests/host/image4` checks the table, with a case for each flag.
+- `Tests/boot/smoke-codesign.sh` starts programs with `DYLD_INSERT_LIBRARIES`
+  under each kind of signature.
 
 ## Open points
 
-- When GRAPHYX gains a code-signing or policy service, this implementation
-  should consult it instead of computing the restricted mask locally.
 - The values of the two input flags 1<<1 and 1<<2 are inferred (no published
   header is in the pinned trees); 1<<1 is used as the `__RESTRICT` flag.
+- What macOS answers for a program of the system: R261 (`pending-probe`,
+  `security/codesign:system-program-variables`).
 - Apple's libamfi is not open source; this is a clean-room model of the
   contract dyld relies on.

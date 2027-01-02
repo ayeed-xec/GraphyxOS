@@ -142,6 +142,7 @@ comp  Libraries/architecture
 comp  Libraries/CarbonHeaders
 comp  Libraries/CarbonHeaders-headers
 comp  Libraries/TargetConditionals
+comp  Libraries/SystemVersion
 comp  Libraries/libsystem_trace
 comp  Libraries/libsystem_trace-headers
 comp  Libraries/libcache
@@ -190,10 +191,14 @@ comp  Frameworks/IOSurface-headers
 comp  Frameworks/CoreText
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
+comp  Frameworks/QuartzCore
+comp  Frameworks/QuartzCore-headers
 comp  Frameworks/Security
+comp  Frameworks/Security-headers
 
 dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
+comp  PrivateFrameworks/SkyLight-headers
 dir   Services
 comp  Services/configd
 comp  Services/kernelmanagerd

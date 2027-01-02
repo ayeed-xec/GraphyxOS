@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: commpage_allocate() ends with vm_protect(), which leaves the pages
+#      without write access in the hardware mapping until a first write faults
+#      it back. The caller publishes the address before it writes anything, and
+#      the timer interrupt writes the approximate time through that address at
+#      quantum expiry; a fault in an interrupt cannot be resolved, so a start
+#      could end in a panic when a quantum expired in between.
+# fate: delete when x86 xnu writes the comm page before it publishes its address.
+--- a/osfmk/i386/commpage/commpage.c
++++ b/osfmk/i386/commpage/commpage.c
+@@ -217,6 +217,19 @@
+ 	kr = vm_protect(kernel_map, kernel_addr, area_used, FALSE, VM_PROT_READ | VM_PROT_WRITE);
+ 	assert(kr == KERN_SUCCESS);
+ 
++	/*
++	 * vm_protect() does not give write access back to the hardware mapping:
++	 * the first write to each page faults, and the fault restores it. The
++	 * timer interrupt writes the approximate time through the address
++	 * returned here, and a fault taken in an interrupt cannot be resolved.
++	 * So every page is written once now, in thread context, before the
++	 * caller publishes the address.
++	 */
++	for (vm_size_t offset = 0; offset < area_used; offset += PAGE_SIZE) {
++		volatile char *page = (volatile char *)(uintptr_t)(kernel_addr + offset);
++		*page = *page;
++	}
++
+ 	return (void*)(intptr_t)kernel_addr;                     // return address in kernel map
+ }
+ 

@@ -21,17 +21,17 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libsystem_coreservices.dylib"
-current_version       = "1.0.0"
+current_version       = "129.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fno-builtin", "-fno-common", "-Wno-availability"]
+cflags = ["-fno-builtin", "-fno-common", "-Wno-availability"]
 
 [exports]
 libs = ["libsystem_coreservices.dylib"]

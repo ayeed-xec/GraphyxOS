@@ -7,6 +7,7 @@
 #include <Foundation/NSEnumerator.h>
 #include <Foundation/NSObjCRuntime.h>
 #include <Foundation/NSObject.h>
+#include <Foundation/NSOrderedCollectionDifference.h>
 #include <Foundation/NSRange.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -170,6 +171,24 @@ typedef NS_OPTIONS(NSUInteger, NSBinarySearchingOptions) {
 - (void)insertObjects:(NSArray<ObjectType> *)objects atIndexes:(NSIndexSet *)indexes;
 - (void)removeObjectsAtIndexes:(NSIndexSet *)indexes;
 - (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray<ObjectType> *)objects;
+@end
+
+/* The difference turns the other array into the receiver. */
+@interface NSArray <ObjectType>(NSArrayDiffing)
+- (NSOrderedCollectionDifference<ObjectType> *)
+     differenceFromArray:(NSArray<ObjectType> *)other
+             withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
+    usingEquivalenceTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj1, ObjectType obj2))block;
+- (NSOrderedCollectionDifference<ObjectType> *)
+    differenceFromArray:(NSArray<ObjectType> *)other
+            withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options;
+- (NSOrderedCollectionDifference<ObjectType> *)differenceFromArray:(NSArray<ObjectType> *)other;
+- (nullable NSArray<ObjectType> *)arrayByApplyingDifference:
+    (NSOrderedCollectionDifference<ObjectType> *)difference;
+@end
+
+@interface NSMutableArray <ObjectType>(NSMutableArrayDiffing)
+- (void)applyDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
 @end
 
 NS_ASSUME_NONNULL_END

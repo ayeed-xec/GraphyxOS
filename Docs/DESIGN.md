@@ -159,6 +159,8 @@ graphyx/
 │   ├── libkeymgr/                keymgr, ours, clean-room (Docs/spec/keymgr.md)
 │   ├── msun/                     FreeBSD msun, vendored for libsystem_m
 │   ├── TargetConditionals/       TargetConditionals.h, ours (Docs/spec)
+│   ├── SystemVersion/            SystemVersion.plist, which forge writes (ADR-841):
+│   │                             a manifest only, no folder
 │   │                             (a project's installed headers are a component built
 │   │                             from its tree: Libc-headers, libcxx-headers,
 │   │                             libsystem_m-headers, liblaunch-headers, dyld-headers,
@@ -205,11 +207,15 @@ graphyx/
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
 │   ├── IOSurface/                pixels that processes share (ADR-660)
+│   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers,
-│                                 IOSurface-headers and IOKitUser-headers stage
+│                                 IOSurface-headers, Security-headers,
+│                                 IOKitUser-headers and QuartzCore-headers stage
 │                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
+│   └── SkyLight/                 the window server: SkyLight.framework is its client half
+│                                 (SkyLight-headers stages its headers)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 │   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there

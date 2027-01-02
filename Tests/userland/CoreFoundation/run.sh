@@ -7,7 +7,8 @@
 #
 #   1. is an MH_DYLIB with install name
 #      /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
-#      and version 150.0.0 (current and compatibility);
+#      and the current and compatibility versions of the manifest (which
+#      Tests/host/manifest_versions compares with the versions recorded on macOS);
 #   2. links libicucore and libSystem.B, re-exports libobjc and links Foundation upward,
 #      and nothing else;
 #   3. links completely: a staged sysroot dylib exports every undefined symbol;
@@ -46,16 +47,34 @@ check() {
     fi
 }
 
+# manifest_value <key>: the quoted value of a `key = "value"` line of CoreFoundation's manifest,
+# so that this test and the build read the versions from one place.
+manifest_value() {
+    local line key=$1
+    while IFS= read -r line; do
+        case $line in
+        "$key"[\ =]*)
+            line=${line#*\"}
+            printf '%s\n' "${line%%\"*}"
+            return 0
+            ;;
+        esac
+    done <"$root/Manifests/CoreFoundation/manifest.toml"
+    return 1
+}
+
 identity() {
-    local headers dylib_id mh ftype
+    local headers dylib_id mh ftype current compatibility
+    current=$(manifest_value current_version) || return 1
+    compatibility=$(manifest_value compatibility_version) || return 1
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     dylib_id=$(grep -A5 'cmd LC_ID_DYLIB' <<<"$headers") || return 1
     mh=$(grep -m1 '^MH_MAGIC' <<<"$headers") || return 1
     read -r _ _ _ _ ftype _ <<<"$mh"
     [ "$ftype" = DYLIB ] &&
         grep -q 'name /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation ' <<<"$dylib_id" &&
-        grep -q 'current version 150.0.0' <<<"$dylib_id" &&
-        grep -q 'compatibility version 150.0.0' <<<"$dylib_id"
+        grep -qF "current version $current" <<<"$dylib_id" &&
+        grep -qF "compatibility version $compatibility" <<<"$dylib_id"
 }
 
 # loads <dylib>: what it links and how, as dyld_info reports on macOS (ADR-327) for the

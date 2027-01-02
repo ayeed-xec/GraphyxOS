@@ -14,7 +14,7 @@ framework_version     = "C"
 source_root           = "Frameworks/Foundation"
 sources               = ["src/**.m", "src/**.c"]
 include_dirs          = ["include", "src"]
-current_version       = "4302.0.0"
+current_version       = "5026.5.4"
 compatibility_version = "300.0.0"
 install_name          = "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
 stub                  = "Foundation.tbd"
@@ -26,7 +26,7 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-fblocks", "-fobjc-weak", "-fexceptions", "-fobjc-exceptions",
     "-Wno-deprecated-declarations",
     "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
     "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",
@@ -35,7 +35,7 @@ ldflags = []
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fblocks", "-fexceptions", "-fobjc-exceptions",
+    "-fblocks", "-fobjc-weak", "-fexceptions", "-fobjc-exceptions",
     "-Wno-deprecated-declarations",
     "-DDEPLOYMENT_TARGET_MACOSX=1", "-DTARGET_OS_OSX=1", "-DTARGET_OS_MAC=1",
     "-DTARGET_OS_DARWIN=1", "-DTARGET_OS_WASI=0",

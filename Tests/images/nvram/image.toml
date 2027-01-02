@@ -12,6 +12,14 @@ components = ["dyld", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd" = "test-nvram"
+# The same program with entitlements: process 1 has none.
+"/bin/entitled" = "test-nvram"
+
+[entitlements]
+"/bin/entitled" = "Tests/images/nvram/entitled.plist"
 
 [directories]
 "/dev" = "755"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

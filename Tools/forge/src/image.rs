@@ -8,7 +8,9 @@
 //! libraries and the dynamic linker from the components that provide them, to
 //! the paths of their install names, so a volume cannot lack a library that one
 //! of its files needs. Every Mach-O file is signed where it lies, and `cdhashes`
-//! lists the result for the trust cache, without which the kernel runs none.
+//! lists the result for the trust cache, without which the kernel runs none;
+//! `user-cdhashes` lists the programs `user` names, which a trust cache
+//! accepts without making them part of the system.
 
 use crate::codesign;
 use crate::flags::Target;
@@ -52,6 +54,18 @@ pub struct Spec {
     /// and covered by its code directory (ADR-381), relative to the tree.
     #[serde(default)]
     pub entitlements: BTreeMap<String, String>,
+    /// Mach-O files that are trusted without being part of the system
+    /// (ADR-790): their hashes are listed in `user-cdhashes`, for a trust
+    /// cache entry without the platform flag. A program, or the install name
+    /// of a library in the volume. Every other Mach-O file is system code.
+    #[serde(default)]
+    pub user: Vec<String>,
+    /// Mach-O files that are signed and in no list, so in no trust cache.
+    #[serde(default)]
+    pub untrusted: Vec<String>,
+    /// Programs signed with the runtime flag (ADR-798).
+    #[serde(default)]
+    pub runtime: Vec<String>,
 }
 
 impl Spec {
@@ -85,6 +99,22 @@ impl Spec {
             if file_source(value).is_none() {
                 return Err(format!(
                     "error: E-SCHEMA: '{value}', the file at '{path}', is not '<component>:<relative path>'"
+                ));
+            }
+        }
+        for path in &spec.runtime {
+            if !spec.programs.contains_key(path) {
+                return Err(format!(
+                    "error: E-SCHEMA: '{path}' is in runtime but is not a program"
+                ));
+            }
+        }
+        let mut trust = BTreeSet::new();
+        for path in spec.user.iter().chain(&spec.untrusted) {
+            check_path(path).map_err(|e| format!("error: E-SCHEMA: {e}"))?;
+            if !trust.insert(path) {
+                return Err(format!(
+                    "error: E-SCHEMA: '{path}' is named twice in user and untrusted"
                 ));
             }
         }
@@ -319,7 +349,15 @@ pub fn make(
             mode_of(mode).expect("the schema checked it"),
         )?;
     }
+    for path in spec.user.iter().chain(&spec.untrusted) {
+        if !files.contains_key(path) {
+            return Err(format!(
+                "error: E-IMAGE: '{path}' is in user or untrusted but is no Mach-O file of the image"
+            ));
+        }
+    }
     let mut hashes = String::new();
+    let mut user_hashes = String::new();
     for (path, source) in &files {
         let file = below(&root, path);
         if let Some((parent, _)) = path.rsplit_once('/') {
@@ -345,8 +383,17 @@ pub fn make(
             ),
             None => None,
         };
-        let cdhash = codesign::sign_and_hash_entitled(&file, &identifier, entitlements.as_deref())?;
-        hashes.push_str(&format!("{cdhash} {path}\n"));
+        let options = codesign::Options {
+            runtime: spec.runtime.contains(path),
+            library_validation: false,
+        };
+        let cdhash =
+            codesign::sign_and_hash_with(&file, &identifier, entitlements.as_deref(), options)?;
+        if spec.user.contains(path) {
+            user_hashes.push_str(&format!("{cdhash} {path}\n"));
+        } else if !spec.untrusted.contains(path) {
+            hashes.push_str(&format!("{cdhash} {path}\n"));
+        }
     }
     for (path, value) in &spec.files {
         if files.contains_key(path) {
@@ -371,10 +418,13 @@ pub fn make(
     }
     let mut added = 0;
     if let Some(from) = add {
-        added = add_tree(from, from, &root, &mut hashes)?;
+        added = add_tree(from, from, &root, &mut user_hashes)?;
     }
     let list = out.join("cdhashes");
     std::fs::write(&list, hashes).map_err(|e| format!("error: write {}: {e}", list.display()))?;
+    let list = out.join("user-cdhashes");
+    std::fs::write(&list, user_hashes)
+        .map_err(|e| format!("error: write {}: {e}", list.display()))?;
     write_volume(tree, &out, &root, spec)?;
     println!(
         "image: {name}: {} Mach-O files, {}",
@@ -422,7 +472,9 @@ fn copy_data(from: &Path, to: &Path) -> Result<(), String> {
 
 /// Copies what is below `dir`, a part of `top`, to the same place below `root`:
 /// files that something other than forge built, such as a test suite with a build
-/// of its own. A Mach-O file is signed and listed in `hashes` like the others.
+/// of its own. A Mach-O file is signed and listed in `hashes`, which the caller
+/// keeps for code that is trusted without being part of the system (ADR-790):
+/// such a suite starts its programs as a developer does, dyld variables included.
 /// Returns how many there were. Nothing that is there already is written over.
 fn add_tree(top: &Path, dir: &Path, root: &Path, hashes: &mut String) -> Result<usize, String> {
     let mut count = 0;
@@ -557,6 +609,30 @@ mod tests {
         assert_eq!(spec.components(), vec!["dyld", "init"]);
         assert_eq!(mode_of(&spec.directories["/private/tmp"]), Some(0o1777));
         assert!(spec.compress);
+    }
+
+    #[test]
+    fn user_untrusted_and_runtime_name_files() {
+        let good = format!(
+            "user = [\"/sbin/launchd\", \"/usr/lib/a.dylib\"]\nuntrusted = [\"/usr/lib/b.dylib\"]\n\
+             runtime = [\"/sbin/launchd\"]\n{USERLAND}"
+        );
+        let spec = Spec::parse(&good).expect("parses");
+        assert_eq!(spec.user, vec!["/sbin/launchd", "/usr/lib/a.dylib"]);
+        assert_eq!(spec.untrusted, vec!["/usr/lib/b.dylib"]);
+        assert_eq!(spec.runtime, vec!["/sbin/launchd"]);
+        let err = Spec::parse(&format!("runtime = [\"/usr/lib/dyld\"]\n{USERLAND}")).unwrap_err();
+        assert!(err.contains("is not a program"), "{err}");
+        for bad in [
+            "user = [\"/bin/a\"]\nuntrusted = [\"/bin/a\"]\n",
+            "user = [\"/bin/a\", \"/bin/a\"]\n",
+        ] {
+            let err = Spec::parse(&format!("{bad}{USERLAND}")).unwrap_err();
+            assert!(err.contains("is named twice"), "{err}");
+        }
+        assert!(Spec::parse(&format!("untrusted = [\"bin/a\"]\n{USERLAND}")).is_err());
+        let spec = Spec::parse(USERLAND).expect("parses");
+        assert!(spec.user.is_empty() && spec.untrusted.is_empty());
     }
 
     #[test]
@@ -715,6 +791,33 @@ mod tests {
         std::fs::write(dir.join("private/file"), "").unwrap();
         assert!(directory(&dir, "/private/file").is_err());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_image_of_the_tree_says_which_system_it_is() {
+        let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut seen = 0;
+        for base in ["Tests/images", "Images"] {
+            let Ok(entries) = std::fs::read_dir(tree.join(base)) else {
+                continue;
+            };
+            for entry in entries {
+                let name = entry.unwrap().file_name().into_string().unwrap();
+                if !tree.join(base).join(&name).join("image.toml").is_file() {
+                    continue;
+                }
+                let spec = load(&tree, &name).expect("parses");
+                assert_eq!(
+                    spec.files
+                        .get("/System/Library/CoreServices/SystemVersion.plist")
+                        .map(String::as_str),
+                    Some("SystemVersion:gen/SystemVersion.plist"),
+                    "{base}/{name}/image.toml"
+                );
+                seen += 1;
+            }
+        }
+        assert!(seen > 0, "no image in the tree");
     }
 
     #[test]
