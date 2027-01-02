@@ -39,6 +39,17 @@ unverified way to load a kernel.
 - No production key exists. Every key in the tree and in CI is a **test key**, and the
   loader shows that (section 4).
 
+### Known gaps in the start order
+
+- arm64, `VirtBoardPlatform`: the devices are published beside the interrupt
+  controller, not after it. Message interrupts are safe, because `IOPCIFamily` waits for
+  the `GICv3` service, which registers once it is attached to the platform's interrupt
+  controller. `GICv3` gives out its name (`registerInterruptController`) a few steps
+  before that, so a device with an interrupt line, whose driver finds it by name and
+  raises an interrupt within those steps, would come before the handler. Read from the
+  source, not seen in a run. On x86_64 `ACPIPlatform` publishes no device before the
+  boot processor takes interrupts.
+
 ## 2. The chain
 
 | Step | Who checks | What is checked | With what |
