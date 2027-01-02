@@ -12363,18 +12363,19 @@ Apple's own switches, and then the check denies where it cannot tell.
 
 ### ADR-1155 — configd asks Security for a caller's entitlements
 
-**Proposed (2027-01-02); awaiting the project owner.**
+**Accepted (2027-01-02)**; the owner chose it.
 
 *Context.* The access checks call four `SecTask` functions of Security.framework. Security is pinned and
 not built, and is the work of `wp/security-*`. The kernel already answers the question behind them:
 `csops_audittoken` returns a process's entitlement blob and signing status.
 
-*Decision proposed.* configd calls the `SecTask` functions, as the source does, and links
-Security.framework. Step 2 waits for Security to export them.
+*Decision.* configd calls the `SecTask` functions, as the source does, and links Security.framework.
+Step 2 waits for Security to export them. Entitlements have one reader in user space.
 
-*Alternative.* The four functions, written here from their public documentation over `csops_audittoken`,
-in a static library that only configd links until Security has them. It unblocks step 2, at the cost of
-a second reader of entitlements that has to agree with Security's later one.
+*Alternatives.* The four functions, written here from their public documentation over
+`csops_audittoken`, in a static library that only configd links until Security has them: it would
+unblock step 2, at the cost of a second reader of entitlements that has to agree with Security's later
+one.
 
 ### ADR-1156 — Preferences are written by root; the helper waits for Security
 

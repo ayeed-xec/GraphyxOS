@@ -192,7 +192,8 @@ the source cannot settle are in "Open points" with their probe.
    (S1)
 9. On GRAPHYX an entitlement is granted only by the signing step of the image build and read
    only by the kernel (`Docs/spec/entitlements.md`); user id 0 does not stand in for one. The
-   rules of claims 5 to 8 are kept as they are (ADR-1153, ADR-1154, ADR-1156).
+   rules of claims 5 to 8 are kept as they are (ADR-1153 to ADR-1156). Step 2 waits for
+   Security.framework to export the functions of claim 7 (ADR-1155).
 
 ### The address of en0
 
