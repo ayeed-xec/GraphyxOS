@@ -19,3 +19,6 @@ components = ["dyld", "objc4", "objc4-trampolines", "Foundation"]
 
 [directories]
 "/dev" = "755"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

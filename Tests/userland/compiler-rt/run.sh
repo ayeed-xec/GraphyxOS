@@ -6,7 +6,7 @@
 # that libcompiler_rt.dylib:
 #
 #   1. has Apple's identity: LC_ID_DYLIB /usr/lib/system/libcompiler_rt.dylib,
-#      current version 21.1.6, compatibility version 1.0.0, and LC_SUB_FRAMEWORK
+#      current version 103.3.0, compatibility version 1.0.0, and LC_SUB_FRAMEWORK
 #      naming its umbrella, System;
 #   2. links libsystem_platform;
 #   3. exports the compiler builtins for integer arithmetic, floating point,
@@ -41,7 +41,7 @@ identity() {
     local headers
     headers=$(llvm-objdump --macho --private-headers "$1")
     grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'name /usr/lib/system/libcompiler_rt.dylib ' &&
-        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 21.1.6' &&
+        grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'current version 103.3.0' &&
         grep -A5 'cmd LC_ID_DYLIB' <<<"$headers" | grep -q 'compatibility version 1.0.0' &&
         grep -A3 'cmd LC_SUB_FRAMEWORK' <<<"$headers" | grep -q 'umbrella System '
 }

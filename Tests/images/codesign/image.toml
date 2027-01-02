@@ -69,5 +69,6 @@ runtime = ["/bin/cs-runtime", "/bin/cs-local-jit", "/bin/cs-local-runtime"]
 "/tmp" = "private/tmp"
 
 [files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
 # The library as the linker wrote it: copied, so without a signature.
 "/usr/lib/cs/unsigned.dylib" = "libcs-platform:libcs-platform.dylib"
