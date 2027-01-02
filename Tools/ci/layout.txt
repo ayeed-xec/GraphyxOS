@@ -190,6 +190,7 @@ comp  Frameworks/Security
 
 dir   PrivateFrameworks
 comp  PrivateFrameworks/SkyLight
+comp  PrivateFrameworks/SkyLight-headers
 dir   Services
 comp  Services/configd
 comp  Services/kernelmanagerd

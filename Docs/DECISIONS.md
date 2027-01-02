@@ -10618,6 +10618,31 @@ ordinary users get in only where something else does, as in the boot test. Conne
 when the owner changes stay; ending them is for the session's end. Which programs may take the focus
 by themselves, and secure entry of passwords, are open points of `Docs/design/WINDOWSERVER.md`.
 
+### ADR-662 — SkyLight.framework has the client half, and a program's run loop receives for it
+
+**Accepted.** `/System/Library/PrivateFrameworks/SkyLight.framework` is the client half and its
+transport, as a library. The server half is built into `/usr/libexec/WindowServer` and nowhere else, so
+no program has its code in its memory. The framework exports what frameworks of this system need of it,
+and not the calls that only the transport may make of the client half. Its headers are private, and keep
+their folders. The names that macOS exports come with WS-25, each for a program that needs it.
+
+A program has one run loop, and it receives by itself: a source of version 1 hands its callback a message
+that it has already taken from the port. So `ws_port_client_take` reads a message that somebody else
+received. The transport makes no CoreFoundation call and no thread; the program makes the source, and a
+timer for `ws_port_client_wake_time`, which connects again when a server has died.
+
+`ws_port_client_turn` leaves a message in the port when the program does not read its events. A run loop
+does not ask first. So what it took while there was no room is copied and kept, in order and behind what
+waited already, and the end of the connection waits behind that. As many are kept as the port would
+have held, 256; with more, or without memory for one, the connection ends and the client connects anew,
+which restores its windows.
+
+*Alternatives.* A port set or a dispatch source as a wake-up alone, with `ws_port_client_turn` behind it:
+a run loop's version 1 source takes the message in any case, and a second port to wake it would cost a
+message for each message. A thread that receives: every call of the client half would need a lock, and
+events would reach the main thread through one more queue. Dropping what there is no room for: a key's
+release would be lost.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
