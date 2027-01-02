@@ -6,13 +6,13 @@
 # Tests/host/apfs_crash/, Tests/host/apfs_files/, Tests/host/apfs_tools/,
 # Tests/host/apfs_read/,
 # Tests/host/apfs_codec/, Tests/host/mkapfs/,
-# Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/,
+# Tests/host/Security/, Tests/host/libkeymgr_behaviour/, Tests/host/libxpc_activity/, Tests/host/libxpc_behaviour/,
 # Tests/host/libxpc_plist/, Tests/host/libxpc_transaction/, Tests/host/launchd/, Tests/host/launchd_bundle/,
 # Tests/host/launchd_calendar/, Tests/host/launchd_control/, Tests/host/launchd_exits/, Tests/host/launchd_rules/,
 # Tests/host/launchd_shutdown/, Tests/host/launchd_sockets/, Tests/host/launchd_state/,
 # Tests/host/launchd_transaction/, Tests/host/launchd_watch/,
-# Tests/host/launchctl/, Tests/host/shutdown_cmds/, Tests/host/foundation_decimal/ and
-# Tests/host/skylight_*/ run.sh suites,
+# Tests/host/launchctl/, Tests/host/shutdown_cmds/, Tests/host/foundation_decimal/,
+# Tests/host/skylight_*/, Tests/host/appkit_*/ and Tests/host/quartzcore_*/ run.sh suites,
 # each in its own build directory, and fail if any suite fails. The last line
 # a passing suite printed is repeated here. Used by the corecrypto CI matrix.
 #
@@ -89,6 +89,7 @@ stated_verdict()
 }
 
 suites=("$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
+	"$root"/Tests/host/Security/ \
 	"$root"/Tests/host/apfs_core/ \
 	"$root"/Tests/host/apfs_crash/ "$root"/Tests/host/apfs_files/ \
 	"$root"/Tests/host/apfs_tools/ \
@@ -106,7 +107,8 @@ suites=("$root"/Tests/host/libcc_kext*/ "$root"/Tests/host/libcommonCrypto/ \
 	"$root"/Tests/host/launchd_watch/ \
 	"$root"/Tests/host/launchctl/ "$root"/Tests/host/shutdown_cmds/ \
 	"$root"/Tests/host/foundation_decimal/ \
-	"$root"/Tests/host/skylight_*/)
+	"$root"/Tests/host/skylight_*/ "$root"/Tests/host/quartzcore_*/ \
+	"$root"/Tests/host/appkit_*/)
 
 # wanted NAME SUITE: the suite is there and neither SUITE_ONLY nor SUITE_SKIP leaves it out.
 wanted()

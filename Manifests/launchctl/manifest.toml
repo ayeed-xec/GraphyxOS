@@ -50,10 +50,10 @@ tool    = "forge"
 argv    = ["stage", "$tree/Services/launchd/src/alloc.h", "$out"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks"]
+cflags = ["-fblocks"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks"]
+cflags = ["-fblocks"]
 
 [deps]
 internal = [

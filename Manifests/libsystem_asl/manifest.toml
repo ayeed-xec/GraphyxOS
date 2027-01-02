@@ -141,14 +141,14 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fno-common",
+    "-fexceptions", "-fno-builtin", "-fno-common",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format", "-Wno-unused-variable",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fno-common",
+    "-fexceptions", "-fno-builtin", "-fno-common",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format", "-Wno-unused-variable",
 ]

@@ -133,10 +133,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/host/libcc_kext_bench/*.sh Tests/host/libcc_kext_ct/run.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "say whether this clang has the libFuzzer runtime"
 Tools/ci/fuzzer-runtime.sh
@@ -606,6 +606,12 @@ build_userland() {
     while read -r hash _; do
         userland_cdhashes+=("$hash")
     done <"$userland/cdhashes"
+    # What an image trusts without making it part of the system (ADR-790): this
+    # function starts the list, and the ones after it add to it.
+    user_cdhash_args=()
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$userland/user-cdhashes"
     cp "$userland/root.img" "$boot_out/userland.img"
 
     report=$("$FORGE" image -t "$arch-graphyx" launchd 2>&1) || {
@@ -624,19 +630,24 @@ build_userland() {
     while read -r hash _; do
         launchd_cdhashes+=("$hash")
     done <"$launchd_root/cdhashes"
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$launchd_root/user-cdhashes"
     cp "$launchd_root/root.img" "$boot_out/launchd.img"
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
-# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
-# window server as launchd's job
-# (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
+# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one with the
+# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh) and one that runs
+# a program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790). Sets
+# test_cdhashes, and adds to user_cdhash_args the --user-cdhash options for what an image
+# trusts without making it part of the system.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input nvram; do
+    for name in display iosurface windowserver windowserver-service input nvram codesign; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
@@ -652,6 +663,9 @@ build_test_roots() {
         while read -r hash _; do
             test_cdhashes+=("$hash")
         done <"$root/cdhashes"
+        while read -r hash _; do
+            user_cdhash_args+=(--user-cdhash "$hash")
+        done <"$root/user-cdhashes"
         cp "$root/root.img" "$boot_out/$name.img"
     done
 }
@@ -699,6 +713,11 @@ build_objc_suite() {
         [ -z "${seen[$hash]:-}" ] || continue
         userland_cdhashes+=("$hash")
     done <"$suite/cdhashes"
+    # The tests themselves are not system code: the suite starts them with dyld
+    # variables, which a program of the system does not take (ADR-794).
+    while read -r hash _; do
+        user_cdhash_args+=(--user-cdhash "$hash")
+    done <"$suite/user-cdhashes"
     cp "$suite/root.img" "$boot_out/objc-suite.img"
 }
 
@@ -814,7 +833,7 @@ FACTS
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"
@@ -940,7 +959,7 @@ FACTS
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
             "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
-            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}"
+            --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
         "$tc_run/tcsign" verify "$tc_run/trustcache.img" --key-header "$tc_run/key/tc_build_key.h"
         cp "$tc_run/trustcache.img" "$tc_run/trustcache-tampered.img"

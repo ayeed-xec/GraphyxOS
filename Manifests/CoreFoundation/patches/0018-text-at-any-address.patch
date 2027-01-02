@@ -1,0 +1,102 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Encoded text may be at any address: a string inside a certificate, or the bytes a caller of
+# CFStringGetBytes gives. UTF-16 and UTF-32 were read and written there through pointers to 2
+# and 4 byte characters, which the compiler may take to be aligned. The pointers now say that
+# they are not. CFStringGetCharacters, whose buffer is characters, still writes straight into an
+# aligned buffer, and into any other by way of a small one.
+--- a/Sources/CoreFoundation/CFStringEncodings.c
++++ b/Sources/CoreFoundation/CFStringEncodings.c
+@@ -297,8 +297,8 @@
+     buffer->allocator = (buffer->allocator ? buffer->allocator : __CFGetDefaultAllocator());
+ 
+     if ((encoding == kCFStringEncodingUTF16) || (encoding == kCFStringEncodingUTF16BE) || (encoding == kCFStringEncodingUTF16LE)) { // UTF-16
+-        const UTF16Char *src = (const UTF16Char *)bytes;
+-        const UTF16Char *limit = src + (len / sizeof(UTF16Char)); // <rdar://problem/7854378> avoiding odd len issue
++        const CFUnalignedUTF16Char *src = (const CFUnalignedUTF16Char *)bytes;
++        const CFUnalignedUTF16Char *limit = src + (len / sizeof(UTF16Char)); // <rdar://problem/7854378> avoiding odd len issue
+         if (src == limit) {
+             // There weren't enough bytes to make a single UTF16Char, i.e., the encoding we were given is invalid.
+             // We've already checked `0 == len` above, so the buffer is not empty.
+@@ -335,7 +335,7 @@
+             buffer->isASCII = false;
+         } else {
+             if (buffer->isASCII) {	// Let's see if we can reduce the Unicode down to ASCII...
+-                const UTF16Char *characters = src;
++                const CFUnalignedUTF16Char *characters = src;
+                 UTF16Char mask = (swap ? 0x80FF : 0xFF80);
+     
+                 while (characters < limit) {
+@@ -386,8 +386,8 @@
+             }
+         }
+     } else if ((encoding == kCFStringEncodingUTF32) || (encoding == kCFStringEncodingUTF32BE) || (encoding == kCFStringEncodingUTF32LE)) {
+-        const UTF32Char *src = (const UTF32Char *)bytes;
+-        const UTF32Char *limit =  src + (len / sizeof(UTF32Char)); // <rdar://problem/7854378> avoiding odd len issue
++        const CFUnalignedUTF32Char *src = (const CFUnalignedUTF32Char *)bytes;
++        const CFUnalignedUTF32Char *limit =  src + (len / sizeof(UTF32Char)); // <rdar://problem/7854378> avoiding odd len issue
+         if (src == limit) {
+             // There weren't enough bytes to make a single UTF32Char, i.e., the encoding we were given is invalid.
+             // We've already checked `0 == len` above, so the buffer is not empty.
+@@ -422,7 +422,7 @@
+ 
+         {
+             // Let's see if we have non-ASCII or non-BMP
+-            const UTF32Char *characters = src;
++            const CFUnalignedUTF32Char *characters = src;
+             UTF32Char asciiMask = (swap ? 0x80FFFFFF : 0xFFFFFF80);
+             UTF32Char bmpMask = (swap ? 0x0000FFFF : 0xFFFF0000);
+     
+@@ -746,10 +746,22 @@
+ 		*buffer++ = 0xff; *buffer++ = 0xfe;
+ #endif
+ 	    }
+-	    CFStringGetCharacters(string, CFRangeMake(rangeLoc, numCharsProcessed), (UniChar *)buffer);
++            if (0 == (uintptr_t)buffer % _Alignof(UniChar)) {
++                CFStringGetCharacters(string, CFRangeMake(rangeLoc, numCharsProcessed), (UniChar *)buffer);
++            } else { // CFStringGetCharacters writes aligned characters only
++                UniChar some[256];
++                CFIndex numDone = 0;
++
++                while (numDone < numCharsProcessed) {
++                    CFIndex count = __CFMin(numCharsProcessed - numDone, (CFIndex)(sizeof(some) / sizeof(some[0])));
++                    CFStringGetCharacters(string, CFRangeMake(rangeLoc + numDone, count), some);
++                    memmove(buffer + numDone * sizeof(UniChar), some, count * sizeof(UniChar));
++                    numDone += count;
++                }
++            }
+             if ((__CF_BIG_ENDIAN__ ?  kCFStringEncodingUTF16LE : kCFStringEncodingUTF16BE) == encoding) { // Need to swap
+-                UTF16Char *characters = (UTF16Char *)buffer;
+-                const UTF16Char *limit = characters + numCharsProcessed;
++                CFUnalignedUTF16Char *characters = (CFUnalignedUTF16Char *)buffer;
++                const CFUnalignedUTF16Char *limit = characters + numCharsProcessed;
+ 
+                 while (characters < limit) {
+                     *characters = CFSwapInt16(*characters);
+@@ -760,7 +772,7 @@
+     } else if ((encoding == kCFStringEncodingUTF32) || (encoding == kCFStringEncodingUTF32BE) || (encoding == kCFStringEncodingUTF32LE)) {
+         UTF32Char character;
+         CFStringInlineBuffer buf;
+-        UTF32Char *characters = (UTF32Char *)buffer;
++        CFUnalignedUTF32Char *characters = (CFUnalignedUTF32Char *)buffer;
+ 
+         bool swap = (encoding == (__CF_BIG_ENDIAN__ ? kCFStringEncodingUTF32LE : kCFStringEncodingUTF32BE) ? true : false);
+         if (generatingExternalFile && (encoding == kCFStringEncodingUTF32)) {
+--- a/Sources/CoreFoundation/include/CFUniChar.h
++++ b/Sources/CoreFoundation/include/CFUniChar.h
+@@ -194,8 +194,12 @@
+     return true;
+ }
+ 
+-CF_INLINE bool CFUniCharFromUTF32(const UTF32Char *src, CFIndex length, UTF16Char *dst, bool allowLossy, bool isBigEndian) {
+-    const UTF32Char *limit = src + length;
++// Encoded text may start at any address, so the compiler must not take it to be aligned.
++typedef UTF16Char CFUnalignedUTF16Char __attribute__((aligned(1)));
++typedef UTF32Char CFUnalignedUTF32Char __attribute__((aligned(1)));
++
++CF_INLINE bool CFUniCharFromUTF32(const CFUnalignedUTF32Char *src, CFIndex length, UTF16Char *dst, bool allowLossy, bool isBigEndian) {
++    const CFUnalignedUTF32Char *limit = src + length;
+     UTF32Char character;
+ 
+     while (src < limit) {

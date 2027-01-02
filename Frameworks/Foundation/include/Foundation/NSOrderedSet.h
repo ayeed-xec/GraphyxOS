@@ -168,6 +168,25 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)moveObjectsAtIndexes:(NSIndexSet *)indexes toIndex:(NSUInteger)idx;
 @end
 
+/* The difference turns the other ordered set into the receiver. */
+@interface NSOrderedSet <ObjectType>(NSOrderedSetDiffing)
+- (NSOrderedCollectionDifference<ObjectType> *)
+    differenceFromOrderedSet:(NSOrderedSet<ObjectType> *)other
+                 withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
+        usingEquivalenceTest:(BOOL(NS_NOESCAPE ^)(ObjectType obj1, ObjectType obj2))block;
+- (NSOrderedCollectionDifference<ObjectType> *)
+    differenceFromOrderedSet:(NSOrderedSet<ObjectType> *)other
+                 withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options;
+- (NSOrderedCollectionDifference<ObjectType> *)differenceFromOrderedSet:
+    (NSOrderedSet<ObjectType> *)other;
+- (nullable NSOrderedSet<ObjectType> *)orderedSetByApplyingDifference:
+    (NSOrderedCollectionDifference<ObjectType> *)difference;
+@end
+
+@interface NSMutableOrderedSet <ObjectType>(NSMutableOrderedSetDiffing)
+- (void)applyDifference:(NSOrderedCollectionDifference<ObjectType> *)difference;
+@end
+
 NS_ASSUME_NONNULL_END
 
 #endif

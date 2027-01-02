@@ -2,11 +2,14 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause -->
 <!-- Copyright (c) 2026 The GRAPHYX Authors -->
 <!-- Entitlements of /bin/launchd-control: a reply port that may have a send right, to show
-     that launchd does not answer to one (ADR-418). forge signs them into the signature. -->
+     that launchd does not answer to one (ADR-418), and launchd's task port, to count its
+     ports and memory (ADR-795). forge signs them into the signature. -->
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
 	<key>com.apple.private.allow-weak-reply-port</key>
+	<true/>
+	<key>task_for_pid-allow</key>
 	<true/>
 </dict>
 </plist>

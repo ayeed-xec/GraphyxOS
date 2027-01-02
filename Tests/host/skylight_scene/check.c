@@ -27,6 +27,7 @@ static void *test_realloc(void *ptr, size_t size);
 // chosen allocation can fail.
 #define malloc test_malloc
 #define realloc test_realloc
+#include "ws_book.c"
 #include "ws_cover.c"
 #include "ws_region.c"
 #include "ws_scene.c"
@@ -1843,8 +1844,240 @@ static void test_cost_after_many(void)
     ws_scene_destroy(s);
 }
 
+// ---- what the book of the last server says (ADR-666) ----
+
+static const uint8_t ROUND[WS_WIRE_TOKEN_SIZE] = {1, 2, 3};
+
+#define N(count) ((ws_window_id)(1u << WS_EPOCH_SHIFT | (count))) // a window of the server before
+
+static struct ws_book *book_of(const ws_window_id *places, size_t count)
+{
+    static struct ws_book memory;
+    memset(&memory, 0xA5, sizeof memory);
+    struct ws_book *book = ws_book_open(&memory, ROUND);
+    const ws_window_id *none;
+    CHECK(ws_book_read(book, &none) == 0);
+    ws_book_write(book, places, count);
+    return book;
+}
+
+static struct ws_scene *scene_after(struct ws_book *book)
+{
+    struct ws_scene *s = make_scene(2, D1);
+    CHECK(ws_scene_keep_order(s, book) == WS_OK);
+    return s;
+}
+
+static void book_says(const struct ws_book *book, const ws_window_id *places, size_t count)
+{
+    const ws_window_id *has;
+    CHECK(ws_book_read(book, &has) == count);
+    CHECK(count == 0 || memcmp(has, places, count * sizeof *places) == 0);
+}
+
+static void screen_says(const struct ws_scene *s, const ws_window_id *places, size_t count)
+{
+    const struct ws_window *shown[16];
+    CHECK(ws_scene_front_to_back(s, shown, 16) == count);
+    for (size_t i = 0; i < count; i++)
+        CHECK(shown[i]->id == places[i]);
+}
+
+static void comes_back(struct ws_scene *s, ws_client_id client, const ws_window_id *back_to_front,
+                       size_t count)
+{
+    struct ws_op ops[16];
+    for (size_t i = 0; i < count; i++) {
+        CHECK(ws_scene_window_restore(s, client, back_to_front[i]) == WS_OK);
+        ops[i] = op_order(back_to_front[i], WS_PLACE_ABOVE, 0);
+    }
+    ok(s, client, ops, count);
+}
+
+#define LIST(...) (const ws_window_id[]){__VA_ARGS__}, sizeof((ws_window_id[]){__VA_ARGS__}) / 4
+
+static void test_book(void)
+{
+    // Two servers, one after the other, and what the second leaves is what the first did.
+    struct ws_book *book = book_of(LIST(N(1), N(2), N(3), N(4), N(5)));
+    struct ws_scene *s = scene_after(book);
+    CHECK(ws_scene_keep_order(s, book) == WS_ERR_INVALID);
+    screen_says(s, NULL, 0);
+    comes_back(s, 20, LIST(N(4), N(2)));
+    screen_says(s, LIST(N(2), N(4)));
+    book_says(book, LIST(N(1), N(2), N(3), N(4), N(5)));
+    comes_back(s, 10, LIST(N(5), N(3), N(1)));
+    screen_says(s, LIST(N(1), N(2), N(3), N(4), N(5)));
+    book_says(book, LIST(N(1), N(2), N(3), N(4), N(5)));
+    // From then on ABOVE 0 is the front.
+    ok1(s, 10, op_order(N(5), WS_PLACE_ABOVE, 0));
+    book_says(book, LIST(N(5), N(1), N(2), N(3), N(4)));
+    ws_scene_client_gone(s, 20);
+    book_says(book, LIST(N(5), N(1), N(3)));
+    ok1(s, 10, op_destroy(N(1)));
+    ok1(s, 10, op_order(N(3), WS_PLACE_OUT, 0));
+    book_says(book, LIST(N(5)));
+    ws_scene_destroy(s);
+    book_says(book, LIST(N(5)));
+
+    // What others do meanwhile goes around the places that wait.
+    book = book_of(LIST(N(1), N(2), N(3), N(4)));
+    s = scene_after(book);
+    comes_back(s, 10, LIST(N(3)));
+    const ws_window_id front = new_window(s, 30, R(0, 0, 5, 5));
+    const ws_window_id beside = new_window(s, 30, R(0, 0, 5, 5));
+    const ws_window_id back = new_window(s, 30, R(0, 0, 5, 5));
+    ok1(s, 30, op_order(beside, WS_PLACE_BELOW, N(3)));
+    ok1(s, 30, op_order(back, WS_PLACE_BELOW, 0));
+    book_says(book, LIST(front, N(1), N(2), N(3), beside, N(4), back));
+    comes_back(s, 20, LIST(N(4), N(2), N(1)));
+    screen_says(s, LIST(front, N(1), N(2), N(3), beside, N(4), back));
+    ws_scene_destroy(s);
+
+    // The client's own order holds where the book has another, and only as far as it must.
+    book = book_of(LIST(N(1), N(2), N(3), N(4), N(5)));
+    s = scene_after(book);
+    comes_back(s, 10, LIST(N(2), N(5), N(4), N(1)));
+    screen_says(s, LIST(N(1), N(4), N(5), N(2)));
+    book_says(book, LIST(N(1), N(4), N(5), N(2), N(3)));
+    ws_scene_destroy(s);
+
+    // So it does over two commits, and for a window without a place in the middle.
+    book = book_of(LIST(N(1), N(2), N(3)));
+    s = scene_after(book);
+    comes_back(s, 10, LIST(N(3)));
+    comes_back(s, 10, LIST(N(7)));
+    comes_back(s, 10, LIST(N(1)));
+    screen_says(s, LIST(N(1), N(7), N(3)));
+    book_says(book, LIST(N(1), N(7), N(2), N(3)));
+    ws_scene_destroy(s);
+
+    // Restored ones lose their places by the first ORDER that is another, by DESTROY, and by
+    // nothing else: also not when their client goes before it has ordered them.
+    book = book_of(LIST(N(1), N(2), N(3), N(4), N(5), N(6)));
+    s = scene_after(book);
+    for (uint32_t i = 1; i <= 5; i++)
+        CHECK(ws_scene_window_restore(s, 10, N(i)) == WS_OK);
+    ok1(s, 10, op_level(N(5), 0));
+    book_says(book, LIST(N(1), N(2), N(3), N(4), N(5), N(6)));
+    ok1(s, 10, op_order(N(1), WS_PLACE_OUT, 0));
+    ok1(s, 10, op_destroy(N(2)));
+    ok1(s, 10, op_order(N(3), WS_PLACE_BELOW, 0));
+    ok1(s, 10, op_order(N(4), WS_PLACE_ABOVE, 0));
+    ok1(s, 10, op_order(N(4), WS_PLACE_OUT, 0));
+    book_says(book, LIST(N(5), N(6), N(3)));
+    ws_scene_client_gone(s, 10);
+    book_says(book, LIST(N(5), N(6)));
+    comes_back(s, 11, LIST(N(6), N(5)));
+    screen_says(s, LIST(N(5), N(6)));
+    ws_scene_destroy(s);
+
+    // Levels hold over the book.
+    book = book_of(LIST(N(1), N(2)));
+    s = scene_after(book);
+    CHECK(ws_scene_window_restore(s, 10, N(2)) == WS_OK);
+    ok1(s, 10, op_level(N(2), 5));
+    ok1(s, 10, op_order(N(2), WS_PLACE_ABOVE, 0));
+    comes_back(s, 20, LIST(N(1)));
+    screen_says(s, LIST(N(2), N(1)));
+    ok1(s, 10, op_level(N(2), 0));
+    screen_says(s, LIST(N(1), N(2)));
+    ws_scene_destroy(s);
+}
+
+// A commit that fails, for a wrong op or for memory, leaves all as it was, the book too.
+static void test_book_failures(void)
+{
+    for (unsigned long fail = 0; fail < 40; fail++) {
+        struct ws_book *book = book_of(LIST(N(1), N(2), N(3), N(4)));
+        struct ws_scene *s = make_scene(2, D1);
+        size_t at = 0;
+        enum ws_status status;
+        alloc_fail_at = alloc_calls + fail;
+        while ((status = ws_scene_keep_order(s, book)) == WS_ERR_NO_MEMORY)
+            alloc_fail_at = ~0UL;
+        CHECK(status == WS_OK);
+        alloc_fail_at = ~0UL;
+        comes_back(s, 20, LIST(N(3)));
+        for (uint32_t i = 1; i <= 4; i += i == 2 ? 2 : 1)
+            CHECK(ws_scene_window_restore(s, 10, N(i)) == WS_OK);
+        struct ws_op ops[5] = {op_order(N(4), WS_PLACE_ABOVE, 0), op_order(N(2), WS_PLACE_ABOVE, 0),
+                               op_order(N(1), WS_PLACE_ABOVE, 0), op_order(N(4), WS_PLACE_OUT, 0),
+                               op_order(N(2), WS_PLACE_ABOVE, N(4))};
+        CHECK(ws_scene_apply(s, 10, ops, 5, &at) == WS_ERR_INVALID && at == 4);
+        alloc_fail_at = alloc_calls + fail;
+        status = ws_scene_apply(s, 10, ops, 3, &at);
+        alloc_fail_at = ~0UL;
+        if (status != WS_OK) {
+            CHECK(status == WS_ERR_NO_MEMORY);
+            screen_says(s, LIST(N(3)));
+            book_says(book, LIST(N(1), N(2), N(3), N(4)));
+            ok(s, 10, ops, 3);
+        }
+        screen_says(s, LIST(N(1), N(2), N(3), N(4)));
+        book_says(book, LIST(N(1), N(2), N(3), N(4)));
+        ws_scene_destroy(s);
+    }
+}
+
+static void test_book_contents(void)
+{
+    // What no server can have written is no order.
+    static const ws_window_id bad[][3] = {
+        {N(1), 0, N(2)}, {N(1), N(2), N(1)}, {N(1), 5, N(2)}, {N(1), 2u << 24 | 1, N(2)}};
+    for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
+        struct ws_book *book = book_of(bad[i], 3);
+        struct ws_scene *s = scene_after(book);
+        comes_back(s, 10, LIST(N(1)));
+        comes_back(s, 20, LIST(N(2)));
+        screen_says(s, LIST(N(2), N(1)));
+        book_says(book, LIST(N(2), N(1)));
+        ws_scene_destroy(s);
+    }
+    // Nor is one of another round, or a count that cannot be.
+    struct ws_book *book = book_of(LIST(N(1), N(2)));
+    uint8_t other[WS_WIRE_TOKEN_SIZE] = {9};
+    CHECK(ws_book_open(book, ROUND) == book);
+    book_says(book, LIST(N(1), N(2)));
+    ws_book_open(book, other);
+    book_says(book, NULL, 0);
+    ws_book_open(book, ROUND);
+    book_says(book, NULL, 0);
+    atomic_store(&book->state, (uint64_t)(WS_BOOK_PLACES + 1) << 1);
+    book_says(book, NULL, 0);
+    // A server that dies while it writes leaves the order before: only the other bank changes.
+    ws_book_write(book, LIST(N(1), N(2)));
+    const uint64_t state = atomic_load(&book->state);
+    ws_book_write(book, LIST(N(3)));
+    atomic_store(&book->state, state);
+    book_says(book, LIST(N(1), N(2)));
+}
+
+// Windows that never come back: their places are not kept without end, and the front ones longest.
+static void test_book_limit(void)
+{
+    static ws_window_id places[WS_BOOK_PLACES];
+    for (uint32_t i = 0; i < WS_BOOK_PLACES; i++)
+        places[i] = N(i + 1);
+    struct ws_book *book = book_of(places, WS_BOOK_PLACES);
+    struct ws_scene *s = scene_after(book);
+    comes_back(s, 10, LIST(places[WS_BOOK_PLACES - 2]));
+    const ws_window_id a = new_window(s, 30, R(0, 0, 5, 5)), b = new_window(s, 30, R(0, 0, 5, 5));
+    const ws_window_id *has;
+    CHECK(ws_book_read(book, &has) == WS_BOOK_PLACES);
+    CHECK(has[0] == b && has[1] == a && has[2] == places[0]);
+    CHECK(has[WS_BOOK_PLACES - 1] == places[WS_BOOK_PLACES - 2]);
+    CHECK(has[WS_BOOK_PLACES - 2] == places[WS_BOOK_PLACES - 4]);
+    screen_says(s, LIST(b, a, places[WS_BOOK_PLACES - 2]));
+    ws_scene_destroy(s);
+}
+
 int main(void)
 {
+    test_book();
+    test_book_failures();
+    test_book_contents();
+    test_book_limit();
     test_cost_beside_others();
     test_cost_after_many();
     test_numbers_and_epochs();

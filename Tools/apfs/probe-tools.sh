@@ -4,6 +4,8 @@
 #
 # What Apple's newfs_apfs and fsck_apfs print and how they exit: options, wrong uses, and a new
 # container. It works on disk images that it makes in a new folder, and needs no password.
+# What Apple's tools answer is recorded, whatever it is. A program of ours that does not build or
+# does not come to its end has asked nothing, so that is an error, told at the end.
 #
 #   probe-tools.sh <new folder>
 set -uo pipefail
@@ -19,12 +21,18 @@ fi
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 mkdir -p "$1" && cd "$1" || exit 1
 disk=
+lost=0
 
 run() {
 	local status=0
 	echo "\$ $*"
 	"$@" </dev/null 2>&1 || status=$?
 	echo "= exit $status"
+}
+
+lose() { # <what did not happen>
+	lost=$((lost + 1))
+	echo "::error title=probe-tools::$1"
 }
 
 number() { # <image> <offset> <bytes>
@@ -203,6 +211,50 @@ done <<'SIZES'
 65536 20480
 SIZES
 
+echo "== the hard links of a file"
+if clang -std=gnu11 -O1 -o links "$root/Tests/probes/syscall/links/main.c"; then
+	mkdir links.dir
+	./links links.dir </dev/null 2>&1 || lose "syscall/links ended with $?"
+	# The way from link to link is refused to an ordinary user. CI's user needs no password.
+	if sudo -n true 2>/dev/null; then
+		echo "-- as root"
+		mkdir links-root.dir
+		sudo -n ./links "$PWD/links-root.dir" </dev/null 2>&1 ||
+			lose "syscall/links as root ended with $?"
+	fi
+else
+	lose "syscall/links did not build"
+fi
+
+# A container of 64 MiB on a device of 32.
+echo "== a container larger than its device"
+attach long 64
+run /sbin/newfs_apfs -v Long "$disk"
+mkdir short.mnt
+# The same mount with all of the device there, to compare with.
+run /sbin/mount_apfs -o rdonly "$disk" short.mnt
+/sbin/umount short.mnt 2>/dev/null
+detach
+head -c 33554432 long.raw >short.raw
+run hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount short.raw >short.devices
+cat short.devices
+volume=
+while read -r word type _; do
+	case $word in /dev/disk*) [ -n "$disk" ] || disk=$word ;; esac
+	case $type in 41504653-*) volume=$word ;; esac
+done <short.devices
+if [ -n "$disk" ]; then
+	run /sbin/fsck_apfs -n "$disk"
+	# Without a container of its own, the device itself is what a mount is asked for.
+	for options in rdonly rw; do
+		run /sbin/mount_apfs -o "$options" "${volume:-$disk}" short.mnt
+		/sbin/umount short.mnt 2>/dev/null
+	done
+	run /usr/bin/log show --last 1m --style compact --predicate \
+		'process == "kernel" AND eventMessage CONTAINS "apfs"' | tail -n 60
+	detach
+fi
+
 # The role that a letter stands for: the 16 bits at byte 964 of the volume superblock, whose
 # magic number is APSB.
 echo "== the letters of -R"
@@ -250,11 +302,15 @@ run /sbin/fsck_apfs -n -s "$disk"
 detach
 # The damage that Tests/host/apfs_tools compares, in every form of the output.
 clang -std=gnu11 -O1 -I"$root/Kernel/libapfs/include" -o damage \
-	"$root/Tests/host/apfs_tools/damage.c" "$root"/Kernel/libapfs/src/*.c
+	"$root/Tests/host/apfs_tools/damage.c" "$root"/Kernel/libapfs/src/*.c ||
+	lose "the tool that damages images did not build"
 for what in files extents volume-omap volume omap map superblock spaceman bitmap-set \
 	bitmap-clear field-files field-link-count field-extent-address field-reference-count; do
 	echo "== damage to $what"
-	./damage files.raw "$what" "damaged-$what.raw" || continue
+	./damage files.raw "$what" "damaged-$what.raw" || {
+		lose "no image with damage to $what"
+		continue
+	}
 	attached "damaged-$what.raw"
 	for options in "-n" "-n -x" "-n -g" "-q" "-y" "-n -E -"; do
 		# shellcheck disable=SC2086
@@ -264,4 +320,5 @@ for what in files extents volume-omap volume omap map superblock spaceman bitmap
 	/sbin/fsck_apfs -n "$disk" 2>/dev/null </dev/null
 	detach
 done
-exit 0
+echo "probe-tools: $lost probes did not build or run"
+[ "$lost" -eq 0 ]
