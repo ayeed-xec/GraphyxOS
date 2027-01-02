@@ -31,7 +31,7 @@ libder    libder    Libraries/libDER,Manifests/libDER,Tests/host/libDER,Kernel/x
 security  security  Frameworks/Security,Manifests/Security,Tests/host/Security,Libraries/libDER,Manifests/libDER,Tests/host/libDER,Tests/host/libcommonCrypto,Kernel/libcc_kext,Frameworks/CoreFoundation  BUILD_DIR="$FUZZ_OUT/security.build" bash Tests/host/Security/fuzz.sh
 apfs      apfs_core,apfs_patch  Kernel/libapfs,Tests/host/apfs_core,Tests/fixtures/apfs  BUILD_DIR="$FUZZ_OUT/apfs.build" bash Tests/host/apfs_core/fuzz.sh
 usb_descriptors  descriptors  Kernel/Extensions/IOUSBFamily,Manifests/IOUSBFamily/patches,Tests/host/usb_descriptors  BUILD_DIR="$FUZZ_OUT/usb_descriptors.build" bash Tests/host/usb_descriptors/run.sh
-xhci  xhci1,xhci3  Kernel/Extensions/AppleUSBXHCI,Tests/host/xhci  BUILD_DIR="$FUZZ_OUT/xhci.build" bash Tests/host/xhci/run.sh
+xhci  xhci1,xhci3  Kernel/Extensions/AppleUSBXHCI/src/xhci.c,Kernel/Extensions/AppleUSBXHCI/src/xhci.h,Kernel/Extensions/AppleUSBXHCI/src/devices.c,Kernel/Extensions/AppleUSBXHCI/src/devices.h,Kernel/Extensions/AppleUSBXHCI/src/roothub.c,Kernel/Extensions/AppleUSBXHCI/src/roothub.h,Tests/host/xhci  BUILD_DIR="$FUZZ_OUT/xhci.build" bash Tests/host/xhci/run.sh
 
 # Not a reader: a program that fails on purpose, to try on the runner that a
 # finding reaches neither the log nor an artifact and comes back in a replay.
