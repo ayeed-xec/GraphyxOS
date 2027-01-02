@@ -7,6 +7,7 @@
 
 int main(int count, char **words)
 {
+    enum { BIG = AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED | AUDIO_FLAG_BIG_ENDIAN };
     static const struct {
         const char *name;
         uint32_t type;
@@ -15,6 +16,8 @@ int main(int count, char **words)
     } files[] = {
         {"wave", AUDIO_FILE_WAVE, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 101u << 16 | 2},
         {"wave6", AUDIO_FILE_WAVE, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 121u << 16 | 6},
+        {"aiff", AUDIO_FILE_AIFF, BIG, 101u << 16 | 2},
+        {"aifc", AUDIO_FILE_AIFC, BIG, 147u << 16 | 3},
         {"rf64", AUDIO_FILE_RF64, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 101u << 16 | 2},
     };
     if (count != 2) {
@@ -30,7 +33,7 @@ int main(int count, char **words)
         struct audio_file file;
         if (!audio_layout_from_tag(&layout, files[i].tag) ||
             audio_file_create(&file, memory_store(&m), files[i].type, &d, &layout) != 0 ||
-            audio_file_write(&file, 0, "ten  bytes", 10) != 0 || audio_file_finish(&file) != 0) {
+            audio_file_write(&file, 0, "twelve bytes", 12) != 0 || audio_file_finish(&file) != 0) {
             return 1;
         }
         char path[1024];

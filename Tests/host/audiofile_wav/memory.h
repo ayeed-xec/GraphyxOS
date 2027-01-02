@@ -63,9 +63,24 @@ static inline bool memory_write(void *context, uint64_t place, const void *bytes
     return true;
 }
 
+static inline bool memory_cut(void *context, uint64_t size)
+{
+    struct memory *m = context;
+    if (m->left == 0) {
+        return false;
+    }
+    m->left--;
+    if (size > m->size) {
+        printf("a cut behind the end of the file\n");
+        abort();
+    }
+    m->size = (size_t)size;
+    return true;
+}
+
 static inline struct audio_store memory_store(struct memory *m)
 {
-    return (struct audio_store){m, memory_read, memory_write};
+    return (struct audio_store){m, memory_read, memory_write, memory_cut};
 }
 
 static inline struct memory memory_copy(const void *bytes, size_t size)
@@ -99,5 +114,40 @@ static unsigned long checks, failures;
             }                                                                                      \
         }                                                                                          \
     } while (0)
+
+static inline size_t put(uint8_t *to, size_t at, const char *text, size_t count)
+{
+    memcpy(to + at, text, count);
+    return at + count;
+}
+// Adds a text to `bytes`, of which `at` are filled.
+#define PUT(text) at = put(bytes, at, text, sizeof(text) - 1)
+
+// The same format, as far as a file can say it.
+static inline bool same_format(const struct audio_description *a, const struct audio_description *b)
+{
+    return a->sample_rate == b->sample_rate && a->format_id == b->format_id &&
+           a->format_flags == b->format_flags && a->bytes_per_packet == b->bytes_per_packet &&
+           a->frames_per_packet == b->frames_per_packet &&
+           a->bytes_per_frame == b->bytes_per_frame &&
+           a->channels_per_frame == b->channels_per_frame &&
+           a->bits_per_channel == b->bits_per_channel;
+}
+
+static inline struct audio_description describe(enum audio_encoding encoding, uint32_t bytes,
+                                                uint32_t bits, uint32_t channels, double rate)
+{
+    const struct audio_format format = {
+        .encoding = encoding,
+        .bytes = (uint8_t)bytes,
+        .bits = (uint8_t)bits,
+        .aligned_high = bits != bytes * 8,
+        .interleaved = true,
+        .channels = channels,
+        .frame_bytes = bytes * channels,
+        .rate = rate,
+    };
+    return audio_format_describe(&format);
+}
 
 #endif

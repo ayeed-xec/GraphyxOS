@@ -32,10 +32,12 @@ break. It is updated in the same commit as the work.
   Rates without a small ratio run at about a third of that: 360 at medium.
 - **Phase 2, step 1**: `Libraries/libaudiofile` with WAV, RF64 and BW64;
   `Tests/host/audiofile_wav`, and `audiofile_fuzz` for every type of file.
+- **Phase 2, step 2**: AIFF and AIFF-C; `Tests/host/audiofile_aiff`. Only mono and stereo layouts are
+  written: how macOS stores another one in these files is not published (R550).
 
 ## Next
 
-- **Phase 2**: AIFF; CAF; names and markers in files; FLAC; then 24 process-hours of the fuzzer over
+- **Phase 2**: CAF; names and markers in files; FLAC; then 24 process-hours of the fuzzer over
   all of them, before the first of these pull requests is merged.
 
 ## Rules to remember

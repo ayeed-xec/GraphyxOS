@@ -23,6 +23,8 @@ enum {
     AUDIO_FILE_WAVE = AUDIO_CODE('W', 'A', 'V', 'E'),
     AUDIO_FILE_RF64 = AUDIO_CODE('R', 'F', '6', '4'),
     AUDIO_FILE_BW64 = AUDIO_CODE('B', 'W', '6', '4'),
+    AUDIO_FILE_AIFF = AUDIO_CODE('A', 'I', 'F', 'F'),
+    AUDIO_FILE_AIFC = AUDIO_CODE('A', 'I', 'F', 'C'),
 };
 
 enum audio_file_error {
@@ -45,6 +47,8 @@ struct audio_store {
     // How many bytes it read: fewer than `count` only at the end, and less than 0 when it failed.
     ptrdiff_t (*read)(void *context, uint64_t place, void *bytes, size_t count);
     bool (*write)(void *context, uint64_t place, const void *bytes, size_t count);
+    // Cuts the file off.
+    bool (*cut)(void *context, uint64_t size);
 };
 
 // A piece of a file with a name. `place` is that of its contents.
@@ -61,11 +65,12 @@ struct audio_file {
     struct audio_description description;
     bool has_layout;
     struct audio_layout layout;
-    struct audio_chunk data; // the samples
-    uint64_t first_chunk;    // where the first one begins
-    uint64_t end;            // behind the last chunk
-    uint64_t frame_count_at; // where the count of frames is written, or 0
-    bool changed;            // the sizes in the file are not yet those here
+    struct audio_chunk holder; // the chunk that has the samples in it
+    struct audio_chunk data;   // the samples, which may begin later and end earlier
+    uint64_t first_chunk;      // where the first one begins
+    uint64_t end;              // behind the last chunk
+    uint64_t frame_count_at;   // where the count of frames is written, or 0
+    bool changed;              // the sizes in the file are not yet those here
 };
 
 // Finds out what a file of `size` bytes is, and where its samples are.
@@ -89,8 +94,9 @@ enum audio_file_error audio_file_write(struct audio_file *file, uint64_t place, 
 enum audio_file_error audio_file_add_chunk(struct audio_file *file, uint32_t id, const void *bytes,
                                            size_t count);
 
-// Writes the sizes into the file, which is then whole. Until then a reader finds the samples up to
-// the end of the file.
+// Writes the sizes into the file, which is then whole, and cuts off what was behind the last
+// chunk and could not be read, so that it is not taken for one now. Until then a reader finds the
+// samples up to the end of the file.
 enum audio_file_error audio_file_finish(struct audio_file *file);
 
 // Goes through the chunks: `chunk` is the one before, or {0} for the first. False behind the last.
