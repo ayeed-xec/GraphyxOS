@@ -366,11 +366,12 @@ static int ent_lookup_is(const char *xml, const char *name, int kind, const char
     return 1;
 }
 
+/* Of this process only: on a busy machine the clock also counts what others do. */
 static uint64_t ent_now_ns(void)
 {
     struct timespec ts;
 
-    clock_gettime(CLOCK_MONOTONIC, &ts);
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 }
 

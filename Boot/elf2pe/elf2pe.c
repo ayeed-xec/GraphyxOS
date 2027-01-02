@@ -14,6 +14,10 @@
 #define SCN_CODE 0x60000020u
 #define SCN_DATA 0x40000040u
 #define SCN_BSS 0xc0000080u
+#define SCN_RELOC 0x42000040u
+#define DIRECTORY_BASE_RELOCATION 5u
+#define REL_BASED_DIR64 10u
+#define RELOC_PAGE 0x1000u
 #define PE_MACHINE_AMD64 0x8664u
 #define PE_MACHINE_ARM64 0xaa64u
 #define PE_MACHINE_RISCV64 0x5064u
@@ -39,6 +43,12 @@
 #define SHT_REL 9
 #define SHT_RELA 4
 #define SHF_ALLOC 0x2u
+#define ELF64_RELA_SIZE 24u
+#define R_RISCV_32 1u
+#define R_RISCV_64 2u
+#define R_RISCV_HI20 26u
+#define R_RISCV_LO12_I 27u
+#define R_RISCV_LO12_S 28u
 
 struct sec {
     uint32_t va;
@@ -46,6 +56,7 @@ struct sec {
     uint64_t off;
     uint32_t raw;
     int nobits;
+    const uint8_t *data;
 };
 
 static uint8_t *elf;
@@ -130,7 +141,7 @@ static void read_input(const char *path)
     fclose(f);
 }
 
-static uint16_t collect_sections(struct sec *secs, uint64_t shoff, uint16_t shnum,
+static uint16_t collect_sections(struct sec *secs, uint16_t machine, uint64_t shoff, uint16_t shnum,
                                  uint16_t shentsize, uint32_t *image_end)
 {
     uint16_t count = 0;
@@ -143,7 +154,9 @@ static uint16_t collect_sections(struct sec *secs, uint64_t shoff, uint16_t shnu
         uint64_t off = erd64(s + 24);
         uint64_t size = erd64(s + 32);
 
-        if (type == SHT_REL || type == SHT_RELA)
+        if (type == SHT_REL)
+            die("input carries relocations of an unsupported form", input_path);
+        if (type == SHT_RELA && machine != PE_MACHINE_RISCV64)
             die("input carries relocations; link it without them first", input_path);
         if ((flags & SHF_ALLOC) == 0 || size == 0)
             continue;
@@ -163,6 +176,103 @@ static uint16_t collect_sections(struct sec *secs, uint64_t shoff, uint16_t shnu
             *image_end = sc->va + sc->size;
     }
     return count;
+}
+
+static int compare_sites(const void *a, const void *b)
+{
+    uint32_t x = *(const uint32_t *)a;
+    uint32_t y = *(const uint32_t *)b;
+    return x < y ? -1 : x > y;
+}
+
+// The image is linked at address zero and firmware loads it elsewhere, so every
+// absolute 64-bit address in it needs a base relocation. The linker leaves its
+// relocation records in the input (--emit-relocs); position-relative ones need
+// nothing, 64-bit absolute ones become DIR64 entries, and any other absolute
+// form cannot be expressed and is refused.
+static uint32_t collect_sites(uint32_t **sites_out, uint64_t shoff, uint16_t shnum,
+                              uint16_t shentsize, uint32_t image_end)
+{
+    uint32_t *sites = NULL;
+    uint32_t count = 0;
+    uint32_t room = 0;
+    for (uint16_t i = 0; i < shnum; i++) {
+        size_t s = (size_t)shoff + (size_t)i * shentsize;
+        if (erd32(s + 4) != SHT_RELA)
+            continue;
+        uint32_t target = erd32(s + 44);
+        if (target >= shnum)
+            die("relocation section names no section", input_path);
+        size_t t = (size_t)shoff + (size_t)target * shentsize;
+        if ((erd64(t + 8) & SHF_ALLOC) == 0)
+            continue;
+        uint64_t off = erd64(s + 24);
+        uint64_t size = erd64(s + 32);
+        if (!range_ok(off, size) || size % ELF64_RELA_SIZE != 0)
+            die("relocation data out of range", input_path);
+        for (uint64_t r = 0; r < size; r += ELF64_RELA_SIZE) {
+            uint64_t where = erd64((size_t)(off + r));
+            uint32_t kind = erd32((size_t)(off + r + 8));
+            if (kind == R_RISCV_32 || kind == R_RISCV_HI20 || kind == R_RISCV_LO12_I ||
+                kind == R_RISCV_LO12_S)
+                die("absolute relocation that a loaded image cannot carry", input_path);
+            if (kind != R_RISCV_64)
+                continue;
+            if (where > image_end || image_end - where < 8)
+                die("relocation outside the image", input_path);
+            if (count == room) {
+                room = room == 0 ? 64 : room * 2;
+                sites = realloc(sites, (size_t)room * sizeof(*sites));
+                if (sites == NULL)
+                    die("out of memory", input_path);
+            }
+            sites[count++] = (uint32_t)where;
+        }
+    }
+    if (count != 0)
+        qsort(sites, count, sizeof(*sites), compare_sites);
+    *sites_out = sites;
+    return count;
+}
+
+static void put16(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xff);
+    p[1] = (uint8_t)((v >> 8) & 0xff);
+}
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    put16(p, v & 0xffff);
+    put16(p + 2, v >> 16);
+}
+
+static uint8_t *build_reloc_table(const uint32_t *sites, uint32_t count, uint32_t *size_out)
+{
+    // Worst case: one block (8 bytes of header, one entry, one pad) per site.
+    uint8_t *table = calloc(count, 12);
+    if (table == NULL)
+        die("out of memory", input_path);
+    uint32_t used = 0;
+    uint32_t i = 0;
+    while (i < count) {
+        uint32_t page = sites[i] & ~(RELOC_PAGE - 1);
+        uint32_t block = used;
+        used += 8;
+        while (i < count && (sites[i] & ~(RELOC_PAGE - 1)) == page) {
+            if (i > 0 && sites[i] == sites[i - 1])
+                die("two relocations at one address", input_path);
+            put16(table + used, (REL_BASED_DIR64 << 12) | (sites[i] - page));
+            used += 2;
+            i++;
+        }
+        if ((used & 3) != 0)
+            used += 2;
+        put32(table + block, page);
+        put32(table + block + 4, used - block);
+    }
+    *size_out = used;
+    return table;
 }
 
 static void write_headers(uint16_t machine, uint16_t count, uint32_t entry, uint32_t size_of_image,
@@ -222,16 +332,33 @@ int main(int argc, char **argv)
     if (shnum == 0 || shentsize < ELF64_SHDR_SIZE || !range_ok(shoff, (uint64_t)shnum * shentsize))
         die("section table out of range", input_path);
 
-    struct sec *secs = calloc(shnum, sizeof(*secs));
+    struct sec *secs = calloc((size_t)shnum + 1, sizeof(*secs));
     if (secs == NULL)
         die("out of memory", input_path);
 
     uint32_t image_end = 0;
-    uint16_t count = collect_sections(secs, shoff, shnum, shentsize, &image_end);
+    uint16_t count = collect_sections(secs, machine, shoff, shnum, shentsize, &image_end);
     if (count == 0)
         die("no allocatable sections", input_path);
     if (image_end > UINT32_MAX - SECTION_ALIGNMENT)
         die("image does not fit a 32-bit image", input_path);
+
+    uint32_t *sites = NULL;
+    uint32_t site_count = collect_sites(&sites, shoff, shnum, shentsize, image_end);
+    uint8_t *reloc_table = NULL;
+    uint32_t reloc_va = 0;
+    uint32_t reloc_size = 0;
+    if (site_count != 0) {
+        reloc_table = build_reloc_table(sites, site_count, &reloc_size);
+        reloc_va = align_up(image_end, SECTION_ALIGNMENT);
+        if (reloc_va > UINT32_MAX - SECTION_ALIGNMENT - reloc_size)
+            die("image does not fit a 32-bit image", input_path);
+        struct sec *sc = &secs[count++];
+        sc->va = reloc_va;
+        sc->size = reloc_size;
+        sc->data = reloc_table;
+        image_end = reloc_va + reloc_size;
+    }
 
     uint32_t headers_end = DOS_HEADER_SIZE + PE_SIGNATURE_SIZE + COFF_HEADER_SIZE +
                            OPTIONAL_HEADER_SIZE + (uint32_t)count * SECTION_HEADER_SIZE;
@@ -256,17 +383,29 @@ int main(int argc, char **argv)
         die("out of memory", input_path);
 
     write_headers(machine, count, (uint32_t)entry, size_of_image, size_of_headers);
+    if (reloc_table != NULL) {
+        size_t dir = DOS_HEADER_SIZE + PE_SIGNATURE_SIZE + COFF_HEADER_SIZE + 112 +
+                     (size_t)DIRECTORY_BASE_RELOCATION * 8;
+        w32(dir, reloc_va);
+        w32(dir + 4, reloc_size);
+    }
 
     size_t st = DOS_HEADER_SIZE + PE_SIGNATURE_SIZE + COFF_HEADER_SIZE + OPTIONAL_HEADER_SIZE;
     for (uint16_t i = 0; i < count; i++) {
         size_t s = st + (size_t)i * SECTION_HEADER_SIZE;
         uint32_t chars = secs[i].nobits ? SCN_BSS : (i == 0 ? SCN_CODE : SCN_DATA);
+        if (secs[i].data != NULL) {
+            chars = SCN_RELOC;
+            memcpy(pe + s, ".reloc", 6);
+        }
         w32(s + 8, secs[i].size);
         w32(s + 12, secs[i].va);
         w32(s + 16, secs[i].nobits ? 0 : align_up(secs[i].size, FILE_ALIGNMENT));
         w32(s + 20, secs[i].raw);
         w32(s + 36, chars);
-        if (!secs[i].nobits)
+        if (secs[i].data != NULL)
+            memcpy(pe + secs[i].raw, secs[i].data, secs[i].size);
+        else if (!secs[i].nobits)
             memcpy(pe + secs[i].raw, elf + secs[i].off, secs[i].size);
     }
 
@@ -280,6 +419,8 @@ int main(int argc, char **argv)
 
     printf("elf2pe=%s machine=%#x sections=%u entry=%#x size_of_image=%#x size_of_headers=%#x\n",
            argv[2], machine, (unsigned)count, (uint32_t)entry, size_of_image, size_of_headers);
+    free(reloc_table);
+    free(sites);
     free(secs);
     free(pe);
     free(elf);

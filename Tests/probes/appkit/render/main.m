@@ -385,7 +385,7 @@ static void accents(const char *work)
                                    "--accent",
                                    (char *)(uintptr_t)numbers[i],
                                    "-AppleAccentColor",
-                                   (char *)(uintptr_t)numbers[i],
+                                   i == 0 ? "<integer>-1</integer>" : (char *)(uintptr_t)numbers[i],
                                    NULL};
         pid_t child;
         fflush(stdout);

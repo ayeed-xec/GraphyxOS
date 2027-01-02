@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The part of CoreGraphics's engine that turns paths into coverage, as a static library: for a
+# program that draws shapes and must not load the framework, as WindowServer (ADR-906). C11 and
+# <math.h>; the interface is src/path/path.h and src/raster/{raster,clip}.h.
+name    = "CoreGraphics-raster"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "static-lib"
+source_root  = "Frameworks/CoreGraphics"
+sources      = ["src/path/*.c", "src/raster/*.c"]
+include_dirs = ["src"]
+private_headers = true
+
+optimize = "speed"
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# As in the framework: the same bytes on both architectures (ADR-899).
+[flags.x86_64-graphyx]
+cflags = ["-fvisibility=hidden", "-ffp-contract=off"]
+
+[flags.arm64-graphyx]
+cflags = ["-fvisibility=hidden", "-ffp-contract=off"]
+
+[deps]
+internal = [
+    "libSystem-headers",
+    "Libc-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "xnu-headers",
+]

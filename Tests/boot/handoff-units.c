@@ -17,6 +17,7 @@
 #include "placement.h"
 #include "rng.h"
 #include "runtime.h"
+#include "slide.h"
 #include "tsc.h"
 #include "util.h"
 
@@ -149,19 +150,27 @@ static void test_arena(void)
     check("arena: layout",
           ok && a.base == 0x212000 && a.boot_args == 0x212000 && a.device_tree == 0x213000 &&
               a.device_tree_pages == 1 && a.memory_map == 0x214000 && a.memory_map_pages == 2 &&
-              a.ramdisk == 0x216000 && a.ramdisk_pages == 0 && a.trust_cache == 0x216000 &&
-              a.trust_cache_pages == 0 && a.runtime == 0x216000 && a.runtime_pages == 0x785 &&
+              a.runtime == 0x216000 && a.runtime_pages == 0x785 && a.ramdisk == 0x99b000 &&
+              a.ramdisk_pages == 0 && a.trust_cache == 0x99b000 && a.trust_cache_pages == 0 &&
               a.end == 0x99b000 && a.content_pages == 4);
     ok = arena_layout(0x212000, 0x1001, 0x1000, 0x2345, 0, 0, &a) == 0;
     check("arena: sized from content, no window",
           ok && a.base == 0x212000 && a.device_tree_pages == 2 && a.memory_map == 0x215000 &&
-              a.memory_map_pages == 1 && a.ramdisk == 0x216000 && a.ramdisk_pages == 3 &&
-              a.runtime == a.end && a.end == 0x219000 && a.content_pages == 7);
+              a.memory_map_pages == 1 && a.runtime == 0x216000 && a.ramdisk == 0x216000 &&
+              a.ramdisk_pages == 3 && a.end == 0x219000 && a.content_pages == 7);
     ok = arena_layout(0x212000, 0x1000, 0x1000, 0x1108, 0xc8, 0x10, &a) == 0;
-    check("arena: the trust cache follows the RAM disk, before the window",
-          ok && a.ramdisk == 0x215000 && a.ramdisk_pages == 2 && a.trust_cache == 0x217000 &&
-              a.trust_cache_pages == 1 && a.runtime == 0x218000 && a.end == 0x228000 &&
+    check("arena: the window, then the RAM disk, then the trust cache",
+          ok && a.runtime == 0x215000 && a.ramdisk == 0x225000 && a.ramdisk_pages == 2 &&
+              a.trust_cache == 0x227000 && a.trust_cache_pages == 1 && a.end == 0x228000 &&
               a.content_pages == 6);
+    // BOOT-TRUST.md section 14: the window's place does not depend on the
+    // size of the RAM disk.
+    struct boot_arena big;
+    ok = arena_layout(0x212000, 0x1000, 0x1000, 0x1108, 0xc8, 0x10, &a) == 0 &&
+         arena_layout(0x212000, 0x1000, 0x1000, 0x60000000, 0xc8, 0x10, &big) == 0;
+    check("arena: a large RAM disk leaves the window where it was",
+          ok && big.runtime == a.runtime && big.runtime_pages == a.runtime_pages &&
+              big.ramdisk == a.ramdisk && big.end > 0x60000000);
     check("arena: ends exactly at 4 GB",
           arena_layout(0xfffff000ull - 0x3000, 0x1000, 0x1000, 0, 0, 1, &a) == 0 &&
               a.end == 0x100000000ull);
@@ -177,8 +186,8 @@ static void test_arena(void)
               arena_layout(UINT64_MAX, 0x1000, 0x1000, 0, 0, 0, &a) != 0);
     ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0, 0, &a) == 0;
     check("arena: ramdisk in whole 16 KiB pages",
-          ok && a.memory_map == 0x214000 && a.memory_map_pages == 2 && a.ramdisk == 0x218000 &&
-              a.ramdisk_pages == 8 && a.runtime == 0x220000 && a.end == 0x220000 &&
+          ok && a.memory_map == 0x214000 && a.memory_map_pages == 2 && a.runtime == 0x216000 &&
+              a.ramdisk == 0x218000 && a.ramdisk_pages == 8 && a.end == 0x220000 &&
               a.content_pages == 14);
     ok = arena_layout_aligned(0x212000, 0x1001, 0x1000, 0x2345, 0x1000, 0, 0, &a) == 0;
     check("arena: 4 KiB alignment is the plain layout",
@@ -190,8 +199,30 @@ static void test_arena(void)
     ok = arena_layout_aligned(0x211234, 0xd10, 0x1800, 0x5000, 0x4000, 0xc8, 0, &a) == 0;
     check("arena: the trust cache follows a 16 KiB-page RAM disk",
           ok && a.ramdisk == 0x218000 && a.ramdisk_pages == 8 && a.trust_cache == 0x220000 &&
-              a.trust_cache_pages == 1 && a.runtime == 0x221000 && a.end == 0x221000 &&
+              a.trust_cache_pages == 1 && a.runtime == 0x216000 && a.end == 0x221000 &&
               a.content_pages == 15);
+}
+
+static void test_static_map(void)
+{
+    const uint64_t base = STATIC_MAP_BASE;
+    uint64_t pa = 1;
+    check("static map: an address is its offset from the base",
+          static_map_physical(base + 0x219000, 0x1000, &pa) == 0 && pa == 0x219000);
+    check("static map: the first byte", static_map_physical(base, 1, &pa) == 0 && pa == 0);
+    check("static map: a range may end at the limit",
+          static_map_physical(base + STATIC_MAP_BYTES - 0x1000, 0x1000, &pa) == 0 &&
+              pa == STATIC_MAP_BYTES - 0x1000);
+    pa = 7;
+    check("static map: a range past the limit is outside",
+          static_map_physical(base + STATIC_MAP_BYTES - 0x1000, 0x1001, &pa) != 0 && pa == 7);
+    check("static map: 1 GiB is outside", static_map_physical(base + 0x40000000, 1, &pa) != 0);
+    check("static map: an address below the base is outside",
+          static_map_physical(0x219000, 0x1000, &pa) != 0 &&
+              static_map_physical(base - 1, 1, &pa) != 0);
+    check("static map: a size that wraps is outside",
+          static_map_physical(base + 0x1000, UINT64_MAX, &pa) != 0 &&
+              static_map_physical(UINT64_MAX, 2, &pa) != 0);
 }
 
 // SetVirtualAddressMap as a firmware sees it: the arguments, in the order the
@@ -790,11 +821,171 @@ static void test_memory_window(void)
               memory_window_end(0x80000000, 0x50000000, 0x80000000) == 0x80000000);
 }
 
+// The kernel's slide (slide.h, BOOT-TRUST.md section 10).
+static void put_record(uint8_t *file, uint32_t index, int32_t address, uint32_t length,
+                       uint32_t other)
+{
+    uint32_t word = (length << 25) | other;
+    memcpy(file + 0x3000 + 8 * index, &address, 4);
+    memcpy(file + 0x3000 + 8 * index + 4, &word, 4);
+}
+
+static void slide_fixture(uint8_t *file, struct kernel_image *image)
+{
+    // Two segments of one page each at 1 MiB and 1 MiB + 8 KiB, file pages 1
+    // and 2, and the records in file page 3. The second is the writable one.
+    memset(file, 0, 0x4000);
+    memset(image, 0, sizeof(*image));
+    image->kind = KERNEL_MACHO;
+    image->segment_count = 2;
+    image->segments[0] = (struct image_segment){0x100000, 0x1000, 0x1000, 0x1000};
+    image->segments[1] = (struct image_segment){0x102000, 0x2000, 0x800, 0x1000};
+    image->base_paddr = 0x100000;
+    image->base_vaddr = KERNEL_BASE_X86_64 + 0x100000;
+    image->end_paddr = 0x103000;
+    image->entry_paddr = 0x100010;
+    image->records_offset = 0x3000;
+    image->records_count = 3;
+    image->records_base = KERNEL_BASE_X86_64 + 0x102000;
+    image->can_slide = 1;
+    // An address in the writable segment, one below it (a negative offset),
+    // and a 4-byte physical one.
+    uint64_t v0 = KERNEL_BASE_X86_64 + 0x100040;
+    uint64_t v1 = KERNEL_BASE_X86_64 + 0x102ff8;
+    uint32_t v2 = 0x100020;
+    memcpy(file + 0x2000 + 0x10, &v0, 8);
+    memcpy(file + 0x1000 + 0x20, &v1, 8);
+    memcpy(file + 0x1000 + 0x30, &v2, 4);
+    put_record(file, 0, 0x10, 3, 0);
+    put_record(file, 1, -0x2000 + 0x20, 3, 0);
+    put_record(file, 2, -0x2000 + 0x30, 2, 0);
+}
+
+static void test_slide(void)
+{
+    // Choosing. The OVMF map: free from 1 MiB to 8 MiB, firmware data the
+    // kernel may take after ExitBootServices from 9 MiB, free from 23.5 MiB
+    // for 256 MiB, and ACPI NVS at 8 MiB, which no kernel may lie on.
+    map_ovmf(EfiACPIMemoryNVS);
+    struct slide_request request = {.start = 0x100000, .end = 0x500000, .map_bytes = 500ull << 21};
+    uint64_t slide = 0;
+    // A 4 MiB kernel fits at 2 MiB (ends at 7 MiB), then not until it starts
+    // above the NVS page at 9 MiB: steps 1, then 4 (start 9 MiB) up to where
+    // the free memory ends at 0x11780000.
+    uint32_t count = slide_pick(&map, &request, 0, &slide);
+    uint32_t last_step = (uint32_t)((0x11780000ull - 0x500000) / SLIDE_STEP);
+    check("slide: every place that is the kernel's to take is a choice",
+          count == 1 + (last_step - 4 + 1));
+    check("slide: the first choice", slide == 1 * SLIDE_STEP);
+    slide_pick(&map, &request, 1, &slide);
+    check("slide: the second choice skips what the firmware keeps", slide == 4 * SLIDE_STEP);
+    slide_pick(&map, &request, count - 1, &slide);
+    check("slide: the last choice", slide == last_step * SLIDE_STEP);
+    slide_pick(&map, &request, (uint64_t)count * 7 + 2, &slide);
+    check("slide: the random word picks among the choices only", slide == 5 * SLIDE_STEP);
+    check("slide: never the address the image was linked for",
+          slide != 0 && (slide % SLIDE_STEP) == 0);
+
+    // arm64: the slide is virtual, so every step is a choice.
+    check("slide: arm64, the first step", slide_virtual(0) == SLIDE_STEP_ARM64);
+    check("slide: arm64, the last step", slide_virtual(254) == 255 * SLIDE_STEP_ARM64);
+    check("slide: arm64, never the linked address", slide_virtual(255) == SLIDE_STEP_ARM64);
+    check("slide: arm64, the kernel stays in the first 64 GiB of its address space",
+          0x7004000ull + slide_virtual(~0ull) + (1ull << 30) < (64ull << 30) &&
+              slide_virtual(~0ull) % SLIDE_STEP_ARM64 == 0);
+
+    // The kernel's first page tables bound it.
+    struct slide_request bounded = request;
+    bounded.map_bytes = 0x500000 + 4 * SLIDE_STEP;
+    check("slide: nothing beyond the early map is a choice",
+          slide_pick(&map, &bounded, 0, &slide) == 2);
+    slide_pick(&map, &bounded, 1, &slide);
+    check("slide: the last choice inside the early map", slide == 4 * SLIDE_STEP);
+    bounded.map_bytes = 0x500000;
+    slide = 0x1234;
+    check("slide: no place gives no slide",
+          slide_pick(&map, &bounded, 0, &slide) == 0 && slide == 0x1234);
+    struct slide_request huge = request;
+    huge.end = 0xfff00000;
+    check("slide: nothing at or above 4 GB", slide_pick(&map, &huge, 0, &slide) == 0);
+
+    // The records.
+    static uint8_t file[0x4000];
+    static uint8_t memory[0x3000];
+    struct kernel_image image;
+    slide_fixture(file, &image);
+    check("slide: the kernel's records are accepted",
+          slide_records_check(file, sizeof(file), &image) == 0);
+
+    slide_image(&image, 3 * SLIDE_STEP);
+    check("slide: the image's addresses move together",
+          image.slide == 3 * SLIDE_STEP && image.base_paddr == 0x700000 &&
+              image.end_paddr == 0x703000 && image.entry_paddr == 0x700010 &&
+              image.segments[0].paddr == 0x700000 && image.segments[1].paddr == 0x702000 &&
+              image.base_vaddr == KERNEL_BASE_X86_64 + 0x100000);
+    memset(memory, 0, sizeof(memory));
+    memcpy(memory, file + 0x1000, 0x1000);
+    memcpy(memory + 0x2000, file + 0x2000, 0x800);
+    uint8_t before[sizeof(memory)];
+    memcpy(before, memory, sizeof(memory));
+    slide_rebase(file, &image, memory, image.base_paddr);
+    uint64_t v0, v1;
+    uint32_t v2;
+    memcpy(&v0, memory + 0x2010, 8);
+    memcpy(&v1, memory + 0x20, 8);
+    memcpy(&v2, memory + 0x30, 4);
+    check("slide: each address has the slide added", v0 == KERNEL_BASE_X86_64 + 0x700040 &&
+                                                         v1 == KERNEL_BASE_X86_64 + 0x702ff8 &&
+                                                         v2 == 0x700020);
+    memcpy(memory + 0x2010, before + 0x2010, 8);
+    memcpy(memory + 0x20, before + 0x20, 8);
+    memcpy(memory + 0x30, before + 0x30, 4);
+    check("slide: and nothing else changes", memcmp(memory, before, sizeof(memory)) == 0);
+
+    // What is refused.
+    struct {
+        const char *name;
+        uint32_t index;
+        int32_t address;
+        uint32_t length;
+        uint32_t other;
+    } bad[] = {
+        {"slide: a record that names a symbol is refused", 0, 0x10, 3, 1u << 27},
+        {"slide: a relative record is refused", 0, 0x10, 3, 1u << 24},
+        {"slide: another kind of record is refused", 0, 0x10, 3, 1u << 28},
+        {"slide: a 2-byte place is refused", 0, 0x10, 1, 0},
+        {"slide: a place outside the image is refused", 0, 0x4000, 3, 0},
+        {"slide: a place below the image is refused", 0, -0x3000, 3, 0},
+        {"slide: a place in a segment's zero fill is refused", 0, 0x800, 3, 0},
+        {"slide: a place that runs off the file's bytes is refused", 0, 0x7fc, 3, 0},
+        {"slide: a place between segments is refused", 1, -0x1000, 3, 0},
+        {"slide: a place that holds no address of the image is refused", 0, 0x18, 3, 0},
+    };
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        slide_fixture(file, &image);
+        put_record(file, bad[i].index, bad[i].address, bad[i].length, bad[i].other);
+        check(bad[i].name, slide_records_check(file, sizeof(file), &image) != 0);
+    }
+    slide_fixture(file, &image);
+    uint32_t outside = 0x200000;
+    memcpy(file + 0x1030, &outside, 4);
+    check("slide: a 4-byte place that holds no address of the image is refused",
+          slide_records_check(file, sizeof(file), &image) != 0);
+    slide_fixture(file, &image);
+    check("slide: records that run off the file are refused",
+          slide_records_check(file, 0x3010, &image) != 0);
+    image.records_count = 0;
+    check("slide: an image without records is refused",
+          slide_records_check(file, sizeof(file), &image) != 0);
+}
+
 int main(void)
 {
     test_placement();
+    test_slide();
     test_memory_window();
     test_arena();
+    test_static_map();
     test_runtime();
     test_runtime_split();
     test_tsc();

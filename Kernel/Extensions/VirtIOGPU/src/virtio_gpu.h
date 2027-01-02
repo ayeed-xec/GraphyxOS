@@ -58,9 +58,10 @@ struct vgpu_host {
     /* Little-endian registers of size 1, 2 or 4, inside the region. */
     uint32_t (*read)(void *context, int region, uint32_t offset, uint32_t size);
     void (*write)(void *context, int region, uint32_t offset, uint32_t size, uint32_t value);
-    uint64_t (*microseconds)(void *context); /* never goes back */
-    void (*pause)(void *context);            /* a short wait, while polling */
-    void (*barrier)(void *context);          /* memory both sides see is in order */
+    /* Never goes back. It may jump ahead when the whole machine stood still. */
+    uint64_t (*microseconds)(void *context);
+    void (*pause)(void *context);   /* a short wait, while polling */
+    void (*barrier)(void *context); /* memory both sides see is in order */
     /*
      * An IOMMU is active and the addresses the core gets are not translated by it.
      * A device that keeps to one (VIRTIO_F_ACCESS_PLATFORM) is not supported then.
@@ -122,7 +123,7 @@ struct vgpu_slot {
     uint32_t answer_at; /* in the memory; the device can overwrite the descriptor */
     uint32_t answer_size;
     uint64_t fence;
-    uint64_t deadline;
+    uint64_t deadline; /* in waited time */
 };
 
 #define VGPU_SLOTS 21u
@@ -135,6 +136,8 @@ struct vgpu {
     uint32_t notify_length;
     uint16_t vector;
     bool running, failed, gone, has_edid;
+    uint64_t clock;  /* when the time was last asked for, */
+    uint64_t waited; /* and the sum of the steps between, each with a limit */
     uint32_t scanouts;
     uint32_t scanout;
     struct vgpu_queue control, pointer;

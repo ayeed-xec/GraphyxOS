@@ -28,10 +28,22 @@ static _Noreturn void fuzz_fail(int line, const char *what)
             fuzz_fail(__LINE__, #cond);                                                            \
     } while (0)
 
+static void release_count(const struct ws_input *in, unsigned long down_count[256])
+{
+    FZ_CHECK(in->type == WS_INPUT_KEY || in->type == WS_INPUT_MODIFIERS);
+    if (in->type != WS_INPUT_KEY)
+        return;
+    FZ_CHECK(in->down == 0 && in->repeat == 0 && in->key_code < 256);
+    FZ_CHECK(down_count[in->key_code] > 0);
+    down_count[in->key_code]--;
+}
+
 static void fuzz_case(const uint8_t *data, size_t size)
 {
     struct ws_keyboard kb;
+    struct ws_keyboard_device keys[2] = {0};
     struct ws_mouse mouse;
+    struct ws_mouse_device buttons[2] = {0};
     struct ws_rect displays[2];
     size_t display_count;
     unsigned long down_count[256];
@@ -67,7 +79,7 @@ static void fuzz_case(const uint8_t *data, size_t size)
             size_t len = size - offset < sizeof report ? size - offset : sizeof report;
             consumed = len;
             memcpy(report, data + offset, len);
-            size_t n = ws_keyboard_report(&kb, report, len, now, in);
+            size_t n = ws_keyboard_report(&kb, &keys[turn >> 1 & 1], report, len, now, in);
             FZ_CHECK(n <= WS_HID_INPUTS_MAX);
             for (size_t i = 0; i < n; i++) {
                 FZ_CHECK(in[i].type == WS_INPUT_KEY || in[i].type == WS_INPUT_MODIFIERS);
@@ -97,7 +109,7 @@ static void fuzz_case(const uint8_t *data, size_t size)
             size_t len = size - offset < sizeof report ? size - offset : sizeof report;
             consumed = len;
             memcpy(report, data + offset, len);
-            size_t n = ws_mouse_report(&mouse, report, len, now, 0,
+            size_t n = ws_mouse_report(&mouse, &buttons[turn >> 1 & 1], report, len, now, 0,
                                        display_count > 0 ? displays : NULL, display_count, in);
             FZ_CHECK(n <= WS_HID_INPUTS_MAX);
             for (size_t i = 0; i < n; i++) {
@@ -127,19 +139,17 @@ static void fuzz_case(const uint8_t *data, size_t size)
         turn++;
     }
 
+    // One lets go by a report, and the other is pulled.
     uint8_t empty[8] = {0};
     struct ws_input in[WS_HID_INPUTS_MAX];
-    size_t n = ws_keyboard_report(&kb, empty, sizeof empty, now, in);
+    size_t n = ws_keyboard_report(&kb, &keys[0], empty, sizeof empty, now, in);
     FZ_CHECK(n <= WS_HID_INPUTS_MAX);
-    for (size_t i = 0; i < n; i++) {
-        FZ_CHECK(in[i].type == WS_INPUT_KEY || in[i].type == WS_INPUT_MODIFIERS);
-        if (in[i].type == WS_INPUT_KEY) {
-            FZ_CHECK(in[i].down == 0 && in[i].repeat == 0);
-            FZ_CHECK(in[i].key_code < 256);
-            FZ_CHECK(down_count[in[i].key_code] > 0);
-            down_count[in[i].key_code]--;
-        }
-    }
+    for (size_t i = 0; i < n; i++)
+        release_count(&in[i], down_count);
+    while (ws_keyboard_release(&kb, &keys[1], now, in))
+        release_count(in, down_count);
+    FZ_CHECK((ws_keyboard_modifiers(&kb) & ~(uint32_t)WS_MOD_CAPS_LOCK) == 0);
+    FZ_CHECK(ws_keyboard_wake_time(&kb) == 0);
     for (size_t k = 0; k < 256; k++)
         FZ_CHECK(down_count[k] == 0);
 }

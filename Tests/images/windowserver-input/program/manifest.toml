@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# A program with a window that types, on keyboards that it makes (ADR-664).
+name    = "test-windowserver-input"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "."
+private_headers = true # mach/mk_timer.h
+sources = [
+    "Tests/images/windowserver-input/*.c",
+    "Tests/images/windowserver/shared.c",
+    "PrivateFrameworks/SkyLight/src/client/*.c",
+    "PrivateFrameworks/SkyLight/src/server/ws_hid.c", # the key codes
+    "PrivateFrameworks/SkyLight/src/shared/*.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_client.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_io.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_memory.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_message.c",
+]
+include_dirs = [
+    "Tests/images/windowserver",
+    "Tests/host/skylight_server",
+    "PrivateFrameworks/SkyLight/src/client",
+    "PrivateFrameworks/SkyLight/src/server",
+    "PrivateFrameworks/SkyLight/src/shared",
+    "PrivateFrameworks/SkyLight/src/transport",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+[[generate]]
+outputs = ["plists"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/windowserver-input/plists", "$out"]
+
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/windowserver-service/etc", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DIOKIT=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-DIOKIT=1"]
+
+[deps]
+internal = [
+    "libdispatch-headers",
+    "libclosure-headers",
+    "libplatform-headers",
+    "libSystem-headers",
+    "libsystem_m-headers",
+    "CarbonHeaders-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libsystem_m-headers",
+    "libSystem",
+]

@@ -1235,6 +1235,15 @@ windows they open themselves, take no picture and ask for no permission.
   a key that is not; in the `form-differ-*` ones the two forms name other keys or values.
 - State: open
 
+### R270 iokit/chosen-properties: the names and sizes of the properties under /chosen
+- Needed by: the verified boot chain, stage 4.
+- Spec: `Docs/design/BOOT-TRUST.md` section 8.
+- Probe: `Tests/probes/iokit/chosen-properties`
+- Asks: `chosen`, `asmb`, `boot-policy`, `manifest-properties` (for each node: whether it is there,
+  and for each property its name, type and length; no value is printed). Wanted from one Apple
+  silicon Mac and, if one is at hand, one Intel Mac.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
@@ -1258,7 +1267,9 @@ windows they open themselves, take no picture and ask for no permission.
   widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
   `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
-- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), and on 26.3 in
+  `results/20270101T193152Z-Mac15,6-25D125-disk.txt`.
 
 ### R372 appkit/colors: the system colours as numbers, for each appearance
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
@@ -1269,7 +1280,9 @@ windows they open themselves, take no picture and ask for no permission.
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
-- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), and on 26.3 in
+  `results/20270101T193152Z-Mac15,6-25D125-disk.txt`.
 
 ### R373 appkit/frames: window frames, title bar buttons, levels and screens
 - Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
@@ -1294,8 +1307,8 @@ windows they open themselves, take no picture and ask for no permission.
   `font`, `bar` (the menu bar's height asked of a loose menu, of the same menu as this
   program's main menu, and as what the main screen keeps free at its top; the status bar's
   thickness), `pop-up` (a pop-up button's menu for each control size). No menu is opened.
-- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
-  lead only; its `bar` line asked a loose menu and read 0, so the question was changed after it.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures).
 
 ### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1311,7 +1324,9 @@ windows they open themselves, take no picture and ask for no permission.
   its own argument domain). The control is drawn into a bitmap in memory, with empty titles, in
   a window that is never ordered in: no picture, no pixel and no file leaves the process, no
   screen is captured and no setting is changed.
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), but for the accent setting -1
+  (graphite): its argument was not taken. Changed after that run; open for that one value.
 
 ### R376 appkit/fontbridge: the class of a CTFont before and after AppKit is loaded, and of NSFont's objects
 - Needed by: S25 AppKit phase A2 and CoreText (`Docs/spec/AppKit.md`, "Drawing"; ADR-1005; the
@@ -1325,9 +1340,13 @@ windows they open themselves, take no picture and ask for no permission.
   system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
   `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
   and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
-  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  `CTFontGetAscent` return for it, and `CTFontGetGlyphsForCharacters` and
+  `CTFontCopyPostScriptName` since the second version, with the count of calls each override saw, each in a process
   of its own with that process's exit status and signal).
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures) up to `systemFontOfSize:`, which ends the
+  program when CoreText made a font before AppKit was loaded. `NSFont` and `cast` are now asked in
+  a child that loads AppKit first (`appkit-first`): open.
 
 ### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports
 - Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";
@@ -1344,8 +1363,8 @@ windows they open themselves, take no picture and ask for no permission.
   list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
   for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
-- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
-  lead only, written as such into the census; a run on macOS 26 is needed.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures).
 
 ### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
 - Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
@@ -1362,8 +1381,21 @@ windows they open themselves, take no picture and ask for no permission.
   signal). The layout case orders in one borderless, fully transparent window of 120 by 80
   points for a second; nothing else is shown and no setting is changed. It needs a session
   with a window server and takes about half a minute; a child ends by itself after eight
-  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  seconds. A child takes its own fatal signals, so no crash report is expected; eighteen at
   the very most.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures). The case `layout-control` (the same
+  window and pass, nothing raised) was added after that run: open.
+
+### R379 appkit/layoutlink: how Foundation and CoreAutoLayout name each other, and when the second is loaded
+- Needed by: S25 AppKit phase A7 and Foundation, which hands out the layout classes (ADR-1005).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/appkit/layoutlink`
+- Asks: in a program that links Foundation alone: `loaded` (whether `CoreAutoLayout`, `UIFoundation`
+  and AppKit are loaded in `main`, after the classes are asked for by name, and after their symbols
+  are looked up), `link` and `link-count` (the kind and flags of the load command by which
+  Foundation names `CoreAutoLayout`, and the other way), `class` (the image of the three layout
+  classes), `symbol` (whether Foundation gives their symbols). Nothing is shown or changed.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
@@ -1496,6 +1528,14 @@ windows they open themselves, take no picture and ask for no permission.
   property, the sublayers or the mask change, in a window and in none); `alone` (whether an
   animation of a layer in no window begins, ends and runs its completion block).
 - State: open.
+
+### R363 quartzcore/rules: other threads and exceptions during layout
+- Needed by: S24 Core Animation (`Docs/spec/QuartzCore.md`, claim 46, marked not measured).
+- Probe: `Tests/probes/quartzcore/rules` (opens one small window of its own).
+- Asks: `asked` (whether another thread can change a layer while `layoutSublayers` or `display`
+  runs); `layout-throws` (who gets an exception from `layoutSublayers`, and what is laid out after
+  it).
+- State: open.
 ### R300 coregraphics/library: what CoreGraphics links and exports, which headers it has and which image owns a function
 - Needed by: CoreGraphics, all phases; the export list (`Docs/spec/CoreGraphics-exports.md`) and ADR-891.
 - Spec: `Docs/spec/CoreGraphics.md`
@@ -1505,14 +1545,14 @@ windows they open themselves, take no picture and ask for no permission.
   events and the two image file functions); `sdk`, `header`, `type-home` (which header defines
   the base types); `export`, `export-count`, `export-total`, `private-family`, `swift-count`,
   `not-in-stub`, `stub-only`. It needs the command line tools for the SDK.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R301 coregraphics/types: layouts, enum values, constants and how the objects behave as Core Foundation types
 - Needed by: CoreGraphics, phase 1, before the headers merge (ADR-310).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/types`
 - Asks: `layout`, `enum`, `constant`, `type-id`, `description`, `equal-hash`, `retain`, `null`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R302 coregraphics/geometry: what every rectangle and transform function answers, also for NaN, infinity and null
 - Needed by: CoreGraphics, phase 1.
@@ -1523,7 +1563,7 @@ windows they open themselves, take no picture and ask for no permission.
   `rect-equal`, `rect-contains-point`, `rect-divide`; `point-equal`, `size-equal`;
   `dictionary`; `transform-make`, `transform-op`, `transform-invert`, `transform-is`,
   `transform-apply`, `transform-decompose`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R303 coregraphics/path: the elements that every path function makes, boxes, hit tests and copies
 - Needed by: CoreGraphics, phase 1.
@@ -1531,7 +1571,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/path`
 - Asks: `build`, `arc`, `transform`, `box`, `is-rect`, `contains`, `equal`, `copy`, `dash`,
   `stroke`, `flatten`, `nan`, `current`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R304 coregraphics/color: colour spaces, converted values and what an 8-bit context stores for a colour
 - Needed by: CoreGraphics, phase 1 and phase 6 (ADR-898).
@@ -1539,7 +1579,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/color`
 - Asks: `space-made`, `space`, `space-flags`, `space-icc` (a length, never the bytes); `color`;
   `match`; `ramp`; `draw8`; `intent`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R305 coregraphics/bitmap: which pixel formats a bitmap context accepts and how it lays them out
 - Needed by: CoreGraphics, phase 1 and phase 5.
@@ -1547,7 +1587,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/bitmap`
 - Asks: `format`, `format-count`, `row`, `row-given`, `size`, `initial`, `getters`, `defaults`,
   `image`, `orientation`, `with-data`, `pixel-formats`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R306 coregraphics/fill: the coverage of filled shapes, pixel by pixel
 - Needed by: CoreGraphics, phase 1 (ADR-894).
@@ -1555,7 +1595,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/fill`
 - Asks: `sweep-x`, `sweep-y`, `sweep-fine`, `sweep-width`, `diagonal`, `overlap`, `rule`,
   `aliased`, `circle`, `tiny`, `alpha`, `quantize`, `clear`, `ctm`, `mode`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R307 coregraphics/stroke: the pixels of strokes: caps, joins, dashes, thin lines and degenerate subpaths
 - Needed by: CoreGraphics, phase 1 (ADR-897).
@@ -1563,7 +1603,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/stroke`
 - Asks: `line`, `cap`, `join`, `closed`, `degenerate`, `dash`, `scale`, `curve`, `rect`,
   `segments`, `replace`, `alpha`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R308 coregraphics/blend: the arithmetic of source-over and of every blend mode
 - Needed by: CoreGraphics, phases 1 and 4 (ADR-895).
@@ -1571,21 +1611,22 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/blend`
 - Asks: `over-gray`, `over-rgba`, `over-table`, `mode`, `mode-gray`, `space`, `deep`,
   `global-alpha`, `cover-alpha`, `copy-clear`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R309 coregraphics/clip: the edges of clips, how clips combine, and clip masks
 - Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
-- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
-- State: open
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `mask-alpha`, `ctm`.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and in
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1
 
 ### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
 - Needed by: CoreGraphics, phase 1.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/gstate`
 - Asks: `ctm`, `save`, `path`, `no-point`, `fill-empty`, `colors`, `alpha`, `flush`, `type`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R311 coregraphics/image: which images can be made and the pixels that drawing them stores
 - Needed by: CoreGraphics, phases 1 and 5.
@@ -1594,22 +1635,101 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `create`, `create-count`, `provider-short`, `draw-exact`, `decode`, `mask`, `crop`, `copy`,
   `scale-up`, `scale-down`, `subpixel`, `edge`, `rotate`, `alpha`, `tiled`, `colorspace`,
   `from-context`, `getters`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R312 coregraphics/data: when data providers and consumers call their callbacks
 - Needed by: CoreGraphics, phase 1.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/data`
 - Asks: `sequential`, `direct`, `with-data`, `cfdata`, `file`, `info`, `consumer`, `typeid`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+
+### R313 coregraphics/hairline: strokes at most one pixel wide, and the stroke of a curve with a cusp or a loop
+- Needed by: CoreGraphics, phase 1 (ADR-897).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/hairline`
+- Asks: `width` (0.001 to 1.5), `slope`, `offset`, `ends`, `join`, `meet` (lines that share pixels,
+  in one subpath, two subpaths and two strokes), `aliased`, `matrix`, `dash`, `curve`; `turn` (a flat
+  line that meets a steep one), `parts` (one line or bend in 1 to 16 parts), `arc` (pieces of a circle
+  through 45 degrees); `cusp` (the elements of CGPathCreateCopyByStrokingPath and the pixels, for
+  curves that pass through a cusp).
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 ### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
 - Needed by: CoreGraphics, the benchmark comparison (ADR-902).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/speed`
-- Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
+- Asks: `machine`; `scene` (35 scenes, of which `pattern` and `pattern-turned` are new and open: best time, pixels and a checksum of the picture). Run it on
   an idle machine on mains power; the times differ from run to run.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+
+### R319 coregraphics/gradient: how gradients and shadings become pixels
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/gradient`
+- Asks: `steps` (how finely the place is divided), `stops` (out of order, twice at one place, beyond 0
+  to 1, alone), `ends` (the options, and ends between pixels), `alpha`, `space` and `colors` (what is
+  mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
+  clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+
+### R314 coregraphics/table: how large the table of a gradient is, and which space is generic
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/table`
+- Asks: `size` (how often a shading calls its function, for 14 lengths under 14 matrices), `again` (one
+  shading drawn with several scales), `generic` (gradients without a colour space beside those in
+  named ones).
 - State: open
+
+### R315 coregraphics/outline: what the probes `stroke` and `hairline` left open
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/outline`
+- Asks: `outline` (the elements of stroked curves that go from gentle to a cusp, a loop or a way back),
+  `short` (lines shorter than a pixel), `points` (several points, and points beside lines), `fine`
+  (dashes from 1/100 pixel to two).
+- State: open
+
+### R316 coregraphics/enlarge: how images are enlarged
+- Needed by: CoreGraphics, phases 3 (masks) and 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/enlarge`
+- Asks: `seen` (why the images of `coregraphics/image:scale-up` left nothing: size, format and data one at
+  a time), `filter` (a pixel, an edge and a ramp by seven factors and every quality), `moved`, `direct`
+  (an image whose provider only reads at a position).
+- State: open
+
+### R317 coregraphics/partial: pixels that a shape covers in part
+- Needed by: CoreGraphics, phases 1 and 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/partial`
+- Asks: `color` and `gradient` (16 coverages in five formats, three modes, over four destinations), `clear`
+  (`CGContextClearRect` through a clip inside a pixel).
+- State: open
+
+### R320 coregraphics/pattern: how patterns become pixels
+- Needed by: CoreGraphics, phase 3.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/pattern`
+- Asks: `create` (steps, bounds and callbacks that are not valid), `space` and `color` (pattern spaces
+  and the colours in them), `set` (spaces, patterns and numbers that do not belong together), `called`
+  (how often the code of a cell runs, and in what context), `nested` (a pattern in a pattern),
+  `matrix` (in which space cells and phase lie), `tiling` (the three tilings with steps that are not
+  whole, moved cells, gaps and overlaps), `turned`, `stencil`, `painted` (alpha, blend modes, shapes),
+  `formats` (gray and alpha alone).
+- State: open
+
+### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/dashes`
+- Asks: `stroke` with 10^5, 10^6 and 10^7 dashes: `fine` (each far below a pixel), `fine-round` (the
+  same with round caps), `folded` (dashes of a pixel, all in the picture), `long` (a line that leaves
+  the picture); `copy` (how many dashes a dashed copy has). Each case has its own process and 20
+  seconds, and prints `out-of-time` when that is not enough; the whole probe takes at most 5
+  minutes for each processor. Run it on an idle machine.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
@@ -1816,6 +1936,16 @@ The next requests are for the names and versions that software looks up (ADR-840
   `long-apart-unlink`.
 - State: open
 
+### R460 libsystem/stack-probe: which library holds the stack probe clang calls
+- Needed by: programs built by Apple's clang, whose large frames call it (ADR-1090).
+- Spec: `Docs/spec/real-binaries.md`, "The stack probe".
+- Probe: `Tests/probes/libsystem/stack-probe`
+- Asks: `___chkstk_darwin`, `____chkstk_darwin` and `_thread_chkstk_darwin`: the image that
+  holds each, and the nearest symbol there.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1: all three are in
+  `libsystem_pthread.dylib`, at one address.
+
 ### R28 syscall/links: the ids of a file's hard links, and the way from one to the next
 - Needed by: APFS (`APFSIOC_NEXT_LINK`, which xnu's file events ask for) and CoreServices.
 - Spec: `Docs/design/apfs/xnu-integration.md`
@@ -1910,7 +2040,9 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Probe: `Tests/probes/libsystem/signposts`
 - Asks: `owner` (the library of each of the five functions), `version` (the result and numbers of
   `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
-  the identifier functions give for a created, the default and a disabled log).
+  the identifier functions give for a created, the default and a disabled log), `privacy` and
+  `privacy-count` (how the log shows a text and a number that are unmarked, `{public}` and
+  `{private}`, in a signpost and in a message, read back by the process that wrote them).
 - State: open
 
 ### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
@@ -2120,3 +2252,62 @@ The next requests are for the names and versions that software looks up (ADR-840
   skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
   exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
   0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.
+
+### R251 foundation/normal-forms: the four normal forms of NSString
+- Needed by: Foundation (`Docs/spec/Foundation.md`): the Swift runtime asks a string for its
+  normal forms.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/normal-forms`
+- Asks: `normal-already` (for a constant, an empty, a made, a tagged and a mutable string that
+  is normal in every form: the result, its class, and whether it is the same object);
+  `normal-in-some` (the same for strings normal in only some forms); `surrogates` (a
+  surrogate that stands alone, in the middle, alone, and a pair the wrong way round); `data`
+  (with `NORMALIZATION_TEST` naming Unicode's `NormalizationTest.txt`, here
+  `Libraries/ICU/icu/icu4c/source/data/unidata/NormalizationTest.txt`: the lines whose result
+  is not the file's, which tells the Unicode version macOS normalises by, and the same through
+  `CFStringNormalize`, as `cf-differs`); `timing` (microseconds to take 10,000, 100,000 and
+  1,000,000 composed letters apart, by the method and by `CFStringNormalize`).
+  `NORMALIZATION_TEST=<file> Tests/probes/run.sh foundation/normal-forms`.
+- State: open. Until then the documented behaviour is implemented: the results are Unicode's
+  four normal forms; a surrogate that stands alone is kept as it is; nothing is promised or
+  tested about the identity of the result.
+
+### R500 windowserver/settings: what a user who changed nothing has for keys and pointer
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Input": the settings of the user).
+- Spec: `Docs/spec/windowserver.md`, claim 47, and claims to write when the results come
+  (`pending-probe`).
+- Probe: `Tests/probes/windowserver/settings`, which changes nothing. One run with
+  `WS_INTERACTIVE=1` answers this and R501 for the settings as they are; the defaults need a user
+  account that is new. What changes when a slider moves needs `WS_INTERACTIVE=change`, where the
+  person moves it: only in an account made for this.
+- Asks (`setting`): for the global domain the value, or that there is none, of `KeyRepeat`,
+  `InitialKeyRepeat`, `ApplePressAndHoldEnabled`, `com.apple.mouse.scaling`,
+  `com.apple.scrollwheel.scaling`, `com.apple.trackpad.scaling`, `com.apple.swipescrolldirection`
+  and `com.apple.keyboard.fnState`; beside them `HIDParameters` of `IOHIDSystem` and what
+  `NSEvent.keyRepeatDelay`, `NSEvent.keyRepeatInterval` and `NSEvent.doubleClickInterval` say.
+  Then the same after each slider of the Keyboard and Mouse settings was moved to each of its
+  ends, and whether a program that runs already sees the change.
+- State: pending-probe; the probe has not been built on a Mac yet. That the two repeat keys count
+  in steps of 15 ms is an assumption.
+
+### R501 windowserver/settings: the curve of pointer acceleration
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Later": pointer acceleration).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: `Tests/probes/windowserver/settings`, by a person with a wired mouse and
+  `WS_INTERACTIVE=1` for the speed that is set, or `WS_INTERACTIVE=change` for all speeds.
+- Asks (`moved`, `pointer`): for each pointer event over the probe's own window the time, `deltaX`
+  and `deltaY`, the place, and the fields `kCGEventUnacceleratedPointerMovementX` and `Y` of its
+  `CGEvent`: 30 s from very slow to very fast, at the lowest, the default and the highest speed of
+  the settings, and with pointer acceleration switched off. Also the mouse's resolution and report
+  rate in the registry (`HIDPointerResolution`, `ReportInterval`).
+- State: pending-probe; the probe has not been built on a Mac yet. GRAPHYX has one point for each
+  count until then.
+
+### R502 windowserver/observe: a tablet and several displays
+- Needed by: WS-23 (ADR-665).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: `Tests/probes/windowserver/observe`, its `event` lines, in a virtual machine of QEMU with
+  `-device usb-tablet`, or with a graphics tablet and two displays.
+- Asks: the pointer's place when the tablet says each corner and the middle, and which display
+  that is on when there are two.
+- State: pending-probe. GRAPHYX takes the main display.

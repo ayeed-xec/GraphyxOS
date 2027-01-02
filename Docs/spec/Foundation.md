@@ -1314,6 +1314,25 @@ of the width beyond it, HUGE_VAL on overflow and 0 on underflow, and never reads
 locale. What the documentation leaves open (line breaks, other digits, `inf`, `nan`,
 hexadecimal, a sign before `Y`) waits for R250.
 
+### The normal forms of a string
+
+`decomposedStringWithCanonicalMapping`, `precomposedStringWithCanonicalMapping`,
+`decomposedStringWithCompatibilityMapping` and `precomposedStringWithCompatibilityMapping` answer
+Unicode's forms D, C, KD and KC (documented). They are ICU's (`unorm2`, in `libicucore`, which
+Foundation links as macOS's does), not `CFStringNormalize`: measured in a boot against Unicode's
+conformance file `NormalizationTest.txt` (Unicode 17, 20034 lines), CoreFoundation's normaliser
+differs in 205 lines (Hangul sequences, U+01C4 with a mark below, characters newer than its
+data) and changes the string in place once a character, so its time grows with the square of
+the length; ICU's agrees with every line and takes time in proportion to the text. The text is
+looked at once first (`unorm2_spanQuickCheckYes`), so text that is in the form already costs
+that look and a copy. A surrogate that stands alone is kept. Only when ICU has no normaliser
+(its data file is missing for the compatibility forms) does CoreFoundation's answer. The image
+test runs the whole conformance file (`/usr/share/unicode/NormalizationTest.txt` in the userland
+image). Open, R251: whether a Mac answers the same object for text that is normal already
+(nothing here promises it), what it does with a surrogate that stands alone, which lines of the
+file it differs on, and the same and the times for `CFStringNormalize`, which is ours to bring
+to the Mac's behaviour later.
+
 ### NSSimpleCString
 
 `NSSimpleCString` and its subclass `NSConstantString` have the public layout of `NSString.h`:

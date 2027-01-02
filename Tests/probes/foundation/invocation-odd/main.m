@@ -74,6 +74,8 @@ static void child(const char *check, const char *name, void (^body)(void))
 
 static id first_thing(id self, SEL _cmd)
 {
+    (void)self;
+    (void)_cmd;
     return @"first";
 }
 

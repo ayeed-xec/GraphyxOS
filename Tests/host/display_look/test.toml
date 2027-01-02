@@ -3,4 +3,4 @@
 name = "display_look"
 kind = "script"
 run = "bash run.sh"
-expect = "display_look: 3 checks, 0 failed"
+expect = "display_look: 10 checks, 0 failed"

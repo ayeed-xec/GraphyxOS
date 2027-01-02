@@ -132,7 +132,7 @@ graphyx/
 │       ├── AppleUSBXHCI/         xHCI USB controllers, ours, from the specification (ADR-631)
 │       └── IOFireWireFamily/     Apple's, APSL, pinned; IOFireWireFamily-headers
 │                                 (their IOKit.framework headers only, so far)
-├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, testkernel, include
+├── Boot/                         loader, elf2pe, mkapfs, mkfat, mkkernel, mkmanifest, testkernel, include
 ├── Libraries/                    → /usr/lib
 │   ├── libSystem/  objc4/  libcorecrypto/  libhello/
 │   ├── dyld/  Libc/  libclosure/  compiler-rt/  libmalloc/  libplatform/  libpthread/
@@ -184,6 +184,7 @@ graphyx/
 │   ├── bzip2/                    Apple's bzip2-49, libbz2.1.0.dylib
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
+│   ├── libaudiocore/             samples, formats, mixing and rates, libaudiocore.a, ours (ADR-1232)
 │   ├── libDER/                   Apple's DER reader of 2018 and our patches, libDER.a (ADR-521)
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)
@@ -206,10 +207,12 @@ graphyx/
 │   ├── IOSurface/                pixels that processes share (ADR-660)
 │   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers,
-│                                 IOSurface-headers, Security-headers,
-│                                 IOKitUser-headers and QuartzCore-headers stage
-│                                 their framework headers)
+│                                 (CoreFoundation-headers, CoreGraphics-headers,
+│                                 Foundation-headers, IOSurface-headers,
+│                                 Security-headers, IOKitUser-headers and
+│                                 QuartzCore-headers stage their framework headers;
+│                                 CoreGraphics-raster is CoreGraphics's rasteriser
+│                                 as a static library)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 │   └── SkyLight/                 the window server: SkyLight.framework is its client half
 │                                 (SkyLight-headers stages its headers)
@@ -241,7 +244,7 @@ graphyx/
 ├── Tests/
 │   ├── conformance/<Framework>/  behavior tests run on macOS and on GRAPHYX
 │   ├── apps/                     the app corpus with launch scripts
-│   └── gates, host, kexts, forge, tools, boot, iig, probes, fixtures, images, toolchain, userland
+│   └── gates, host, kexts, forge, tools, boot, iig, probes, programs, fixtures, images, toolchain, userland
 └── Images/                       not created yet: assembled OS images
 ```
 

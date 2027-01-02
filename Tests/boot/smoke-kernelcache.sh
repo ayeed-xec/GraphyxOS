@@ -107,6 +107,12 @@ grep -aq 'LOADER fileset com.apple.kernel' "$BUILD/serial-kernelcache.log" || {
 	echo "smoke-kernelcache: the loader did not report walking the collection's fileset" >&2
 	exit 1
 }
+# The kext's pointers are chained in the file (BOOT-TRUST.md section 10): the
+# test kernel walks the chains as xnu does before it calls the kext.
+grep -aqE 'KCHAIN places=0x0*[1-9a-f][0-9a-f]*$' <(tr -d '\r' <"$BUILD/serial-kernelcache.log") || {
+	echo "smoke-kernelcache: the test kernel walked no chained place" >&2
+	exit 1
+}
 grep -aq 'TESTKERNEL kc kext-start-ok' "$BUILD/serial-kernelcache.log" || {
 	echo "smoke-kernelcache: the test kernel did not start the kext" >&2
 	exit 1

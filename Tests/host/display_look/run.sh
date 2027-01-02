@@ -3,7 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # What smoke-display looks at the screen with, on the host: it must keep up with
-# a kernel that says a lot just before the first picture.
+# a kernel that says a lot just before the first picture, and when something is
+# wrong it must save what the kernel said without hiding the error.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

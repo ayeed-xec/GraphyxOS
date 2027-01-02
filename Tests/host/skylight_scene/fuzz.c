@@ -1177,10 +1177,296 @@ static void fixed_checks(void)
     ws_scene_destroy(probe);
 }
 
+// ---- a book with anything in it (ADR-666) ----
+
+#define BOOK_EPOCH 3u
+#define BOOK_IDS 12u
+#define BOOK_MOST (WS_BOOK_PLACES + 64u)
+
+// The order as plainly as it can be kept: a list, front to back, also of what waits.
+struct list {
+    ws_window_id ids[BOOK_MOST];
+    size_t count;
+    ws_client_id owner[BOOK_IDS]; // of the windows that are there, 0 for none
+    bool shown[BOOK_IDS];
+    bool returned[BOOK_IDS]; // and not ordered since
+    ws_window_id top[3];     // of the clients 1 and 2
+};
+
+static ws_window_id book_id(uint32_t i) // of two epochs
+{
+    return (1 + i % 2) << WS_EPOCH_SHIFT | (1 + i / 2);
+}
+
+static size_t book_index(ws_window_id id)
+{
+    for (uint32_t i = 0; i < BOOK_IDS; i++) {
+        if (book_id(i) == id)
+            return i;
+    }
+    return BOOK_IDS;
+}
+
+static size_t list_at(const struct list *l, ws_window_id id)
+{
+    size_t at = 0;
+    while (at < l->count && l->ids[at] != id)
+        at++;
+    return at;
+}
+
+static void list_out(struct list *l, ws_window_id id)
+{
+    const size_t at = list_at(l, id);
+    if (at == l->count)
+        return;
+    l->count--;
+    memmove(&l->ids[at], &l->ids[at + 1], (l->count - at) * sizeof l->ids[0]);
+}
+
+static void list_in(struct list *l, ws_window_id id, size_t at)
+{
+    memmove(&l->ids[at + 1], &l->ids[at], (l->count - at) * sizeof l->ids[0]);
+    l->ids[at] = id;
+    l->count++;
+}
+
+// false: the commit is to be refused.
+static bool list_order(struct list *l, ws_client_id client, const struct ws_op *op)
+{
+    const size_t i = book_index(op->window), beside = book_index(op->u.order.relative);
+    const bool returned = l->returned[i];
+    const bool above = op->u.order.place == WS_PLACE_ABOVE;
+    // Beside one that is not there is as beside none.
+    const bool alone = beside == BOOK_IDS || !l->shown[beside];
+    if (beside != BOOK_IDS && l->owner[beside] == client && !l->shown[beside])
+        return false;
+    l->returned[i] = false;
+    if (op->u.order.place == WS_PLACE_OUT) {
+        list_out(l, op->window);
+        l->shown[i] = false;
+        return true;
+    }
+    if (returned && above && alone) {
+        const ws_window_id top = l->top[client];
+        const size_t t = book_index(top), at = list_at(l, op->window);
+        l->top[client] = op->window;
+        if (at == l->count) {
+            list_in(l, op->window, 0);
+        }
+        else if (t != BOOK_IDS && l->owner[t] == client && l->shown[t] && at > list_at(l, top)) {
+            list_out(l, op->window);
+            list_in(l, op->window, list_at(l, top));
+        }
+    }
+    else {
+        list_out(l, op->window);
+        const size_t at = alone ? 0 : list_at(l, op->u.order.relative);
+        list_in(l, op->window, above ? at : alone ? l->count : at + 1);
+    }
+    l->shown[i] = true;
+    return true;
+}
+
+static void list_destroy(struct list *l, ws_window_id id)
+{
+    const size_t i = book_index(id);
+    list_out(l, id);
+    l->owner[i] = 0;
+    l->shown[i] = l->returned[i] = false;
+}
+
+static void list_limit(struct list *l)
+{
+    for (size_t at = l->count; l->count > WS_BOOK_PLACES && at > 0; at--) {
+        const size_t i = book_index(l->ids[at - 1]);
+        if (i == BOOK_IDS || !l->shown[i])
+            list_out(l, l->ids[at - 1]);
+    }
+}
+
+// What the book says to a server of BOOK_EPOCH, by the rules of ws_scene_keep_order.
+static void list_read(struct list *l, const struct ws_book *book, bool same_round)
+{
+    static uint8_t seen[1u << 26]; // of the numbers that an earlier epoch may have given out
+    const uint64_t state = book->state;
+    const ws_window_id *places = book->places[state & 1];
+    bool good = same_round && state >> 1 <= WS_BOOK_PLACES;
+    size_t read = 0;
+    while (good && read < state >> 1) {
+        const ws_window_id id = places[read];
+        good = id >> WS_EPOCH_SHIFT >= 1 && id >> WS_EPOCH_SHIFT < BOOK_EPOCH &&
+               (id & WS_WINDOW_NUMBER_MAX) != 0 && seen[id] == 0;
+        if (good)
+            seen[id] = 1;
+        read += good;
+    }
+    for (size_t i = 0; i < read; i++)
+        seen[places[i]] = 0;
+    l->count = good ? read : 0;
+    memcpy(l->ids, places, l->count * sizeof l->ids[0]);
+}
+
+static void book_verify(const struct ws_scene *s, const struct list *l, const struct ws_book *book,
+                        bool written)
+{
+    const struct ws_window *shown[BOOK_IDS];
+    const size_t count = ws_scene_front_to_back(s, shown, BOOK_IDS);
+    size_t n = 0;
+    for (size_t i = 0; i < l->count; i++) {
+        const size_t k = book_index(l->ids[i]);
+        if (k != BOOK_IDS && l->shown[k])
+            REQUIRE(n < count && shown[n++]->id == l->ids[i]);
+    }
+    REQUIRE(n == count);
+    REQUIRE(s->order_count == l->count);
+    REQUIRE(l->count == 0 || memcmp(s->order, l->ids, l->count * sizeof l->ids[0]) == 0);
+    if (written) {
+        const ws_window_id *places;
+        REQUIRE(ws_book_read(book, &places) == l->count);
+        REQUIRE(l->count == 0 || memcmp(places, l->ids, l->count * sizeof l->ids[0]) == 0);
+    }
+}
+
+static void book_fill(struct ws_book *book, const uint8_t *data, size_t len)
+{
+    const uint32_t kind = pick(8);
+    uint8_t *bytes = (uint8_t *)book;
+    for (size_t i = 0; i < sizeof *book; i += 4) {
+        const uint32_t word = kind == 0 ? rnd() : 0;
+        memcpy(&bytes[i], &word, 4);
+    }
+    if (kind == 1) { // as the input has it
+        memcpy(bytes, data, len < sizeof *book ? len : sizeof *book);
+    }
+    else if (kind > 1) { // nearly right, or right, for both banks
+        const bool full = kind == 2;
+        for (uint32_t bank = 0; bank < 2; bank++) {
+            for (uint32_t i = 0; i < WS_BOOK_PLACES; i++)
+                book->places[bank][i] =
+                    full || i >= BOOK_IDS ? 1u << WS_EPOCH_SHIFT | (100 + i) : book_id(i);
+            for (uint32_t i = 0; i < BOOK_IDS; i++) {
+                const uint32_t other = pick(full ? WS_BOOK_PLACES : BOOK_IDS);
+                const ws_window_id id = full ? book_id(i) : book->places[bank][i];
+                if (!full)
+                    book->places[bank][i] = book->places[bank][other];
+                book->places[bank][other] = id;
+            }
+            if (pick(6) == 0)
+                book->places[bank][pick(BOOK_IDS)] = pick(2) == 0 ? rnd() : book_id(pick(BOOK_IDS));
+        }
+        book->state =
+            (uint64_t)(full ? WS_BOOK_PLACES - pick(3) : pick(BOOK_IDS + 1)) << 1 | pick(2);
+    }
+    if (pick(20) == 0)
+        book->state = (uint64_t)rnd() << 32 | rnd();
+}
+
+static void book_rounds(const uint8_t *data, size_t len)
+{
+    static struct ws_book book;
+    static struct list l, next;
+    uint8_t round[WS_WIRE_TOKEN_SIZE];
+    memset(&l, 0, sizeof l);
+    book_fill(&book, data, len);
+    memcpy(round, book.round, sizeof round);
+    const bool same_round = pick(10) != 0;
+    if (!same_round)
+        round[pick(sizeof round)] ^= 1;
+    list_read(&l, &book, same_round);
+
+    struct ws_scene *s = ws_scene_create(BOOK_EPOCH);
+    REQUIRE(s != NULL);
+    REQUIRE(ws_scene_keep_order(s, ws_book_open(&book, round)) == WS_OK);
+    book_verify(s, &l, &book, false);
+    bool written = false;
+    for (int step = 0; step < 40; step++) {
+        const ws_client_id client = 1 + pick(2);
+        const uint32_t i = pick(BOOK_IDS);
+        if (pick(3) == 0) {
+            const enum ws_status status = ws_scene_window_restore(s, client, book_id(i));
+            REQUIRE(status == (l.owner[i] == 0 ? WS_OK : WS_ERR_NOT_OWNER));
+            if (status == WS_OK) {
+                l.owner[i] = client;
+                l.returned[i] = true;
+            }
+        }
+        else if (pick(20) == 0) {
+            for (uint32_t k = 0; k < BOOK_IDS; k++) {
+                if (l.owner[k] != client)
+                    continue;
+                if (!l.returned[k]) {
+                    written = written || l.shown[k];
+                    list_out(&l, book_id(k));
+                }
+                l.owner[k] = 0;
+                l.shown[k] = l.returned[k] = false;
+            }
+            l.top[client] = 0;
+            ws_scene_client_gone(s, client);
+        }
+        else {
+            struct ws_op ops[4];
+            size_t n = 0;
+            bool good = true;
+            bool orders = false;
+            next = l;
+            for (uint32_t k = 1 + pick(4); k > 0 && good; k--) {
+                const uint32_t w = pick(BOOK_IDS);
+                if (next.owner[w] != client)
+                    continue;
+                struct ws_op op = mkop(pick(9) == 0 ? WS_OP_DESTROY : WS_OP_ORDER, book_id(w));
+                if (op.kind == WS_OP_DESTROY) {
+                    orders = orders || next.shown[w] || next.returned[w];
+                    list_destroy(&next, op.window);
+                }
+                else {
+                    op.u.order.place = pick(8) == 0   ? WS_PLACE_OUT
+                                       : pick(3) == 0 ? WS_PLACE_BELOW
+                                                      : WS_PLACE_ABOVE;
+                    op.u.order.relative = pick(3) == 0 ? book_id(pick(BOOK_IDS)) : 0;
+                    if (op.u.order.relative == op.window || op.u.order.place == WS_PLACE_OUT)
+                        op.u.order.relative = 0;
+                    orders = true;
+                    good = list_order(&next, client, &op);
+                }
+                ops[n++] = op;
+            }
+            if (n == 0)
+                continue;
+            size_t failed = 99;
+            if (pick(6) == 0)
+                alloc_fail_at = alloc_calls + pick(8);
+            const enum ws_status status = ws_scene_apply(s, client, ops, n, &failed);
+            alloc_fail_at = ~0UL;
+            if (status == WS_ERR_NO_MEMORY)
+                continue; // nothing changed, which is seen below and by what follows
+            REQUIRE(status == (good ? WS_OK : WS_ERR_INVALID));
+            REQUIRE(good || failed == n - 1);
+            if (good) {
+                list_limit(&next);
+                l = next;
+                written = written || orders;
+            }
+            // A client is forgotten with its last window, and what it ordered with it.
+            bool any = false;
+            for (uint32_t k = 0; k < BOOK_IDS; k++)
+                any = any || l.owner[k] == client;
+            if (!any)
+                l.top[client] = 0;
+        }
+        book_verify(s, &l, &book, written);
+    }
+    ws_scene_destroy(s);
+}
+
 #if defined(SKYLIGHT_FUZZ_STANDALONE)
 int main(void)
 {
     fixed_checks();
+    rng_state = 0x0b00c5u;
+    for (int i = 0; i < 3000; i++)
+        book_rounds((const uint8_t *)"", 0);
     run_rounds(0x5ce9e123u, 2000);
     for (int i = 0; i < 4; i++)
         run_rounds(0x13579bdu * (uint32_t)(i + 1), 250);
@@ -1201,6 +1487,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t len)
     for (size_t i = 0; i < len && i < 4; i++)
         seed = (seed << 8) ^ data[i] ^ 0x9e3779b9u;
     run_rounds(seed, 60);
+    for (int i = 0; i < 4; i++)
+        book_rounds(data, len);
     return 0;
 }
 #endif

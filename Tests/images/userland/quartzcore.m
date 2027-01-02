@@ -9,8 +9,10 @@
 
 #include <Foundation/Foundation.h>
 #include <QuartzCore/QuartzCore.h>
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include "check.h"
 
@@ -451,11 +453,254 @@ static void check_thread(void)
     CHECK([layer laidOut] == 1);
 }
 
+static void *touch_a_layer(void *done)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+    [[CALayer layer] setPosition:point(1, 1)];
+    dispatch_semaphore_signal(done);
+    [pool drain];
+    dispatch_release(done);
+    return NULL;
+}
+
+/* Whether another thread can change a layer now. */
+static BOOL others_go_on(void)
+{
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    pthread_t thread;
+    BOOL went_on;
+
+    dispatch_retain(done);
+    if (pthread_create(&thread, NULL, touch_a_layer, done) != 0)
+        return NO;
+    pthread_detach(thread);
+    went_on = dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0;
+    dispatch_release(done);
+    return went_on;
+}
+
+static int calls_made, calls_waited_for;
+
+/* A layer whose calls wait for another thread, or end in an exception. */
+@interface BusyLayer : ProbeLayer {
+  @public
+    BOOL throws;
+}
+@end
+
+@implementation BusyLayer
+
+- (void)call
+{
+    calls_made++;
+    if (throws) {
+        throws = NO;
+        [CATransaction begin];
+        [NSException raise:@"Probe" format:@"from a layer"];
+    }
+    calls_waited_for += others_go_on();
+}
+
+- (id)initWithLayer:(id)layer
+{
+    self = [super initWithLayer:layer];
+    [self call];
+    return self;
+}
+
+- (void)layoutSublayers
+{
+    [self call];
+}
+
+- (void)display
+{
+    [self call];
+}
+
+@end
+
+/* The program's code may wait for a thread that uses layers too. */
+static void check_waiting(void)
+{
+    BusyLayer *layer = [BusyLayer layer];
+    CALayer *below = [CALayer layer];
+
+    [CATransaction flush];
+    calls_made = calls_waited_for = 0;
+    [layer setNeedsLayout];
+    [layer setNeedsDisplay];
+    [CATransaction flush];
+    CHECK(calls_made == 2 && calls_waited_for == 2);
+    [layer setNeedsLayout];
+    [layer layoutIfNeeded];
+    CHECK(calls_made == 3 && calls_waited_for == 3);
+    [layer addSublayer:below];
+    [layer setHosted:YES];
+    [CATransaction flush];
+    calls_made = calls_waited_for = 0;
+    CHECK([[[below presentationLayer] superlayer] modelLayer] == layer);
+    CHECK(calls_made == 1 && calls_waited_for == 1);
+    [layer setHosted:NO];
+}
+
+static int ends_seen, ends_waited_for;
+
+@interface LastOwner : NSObject {
+  @public
+    CALayer *layer;
+}
+@end
+
+@implementation LastOwner
+
+- (void)dealloc
+{
+    ends_seen++;
+    ends_waited_for += others_go_on();
+    [layer release];
+    [super dealloc];
+}
+
+@end
+
+/* A layer that goes away with what its animation keeps. */
+static void check_last_owner(void)
+{
+    CFAbsoluteTime const end = CFAbsoluteTimeGetCurrent() + 5;
+    int const before = live;
+
+    @autoreleasepool {
+        LastOwner *owner = [[LastOwner alloc] init];
+        CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+
+        owner->layer = [[ProbeLayer alloc] init];
+        [fade setDuration:0.05];
+        [fade setValue:owner forKey:@"owner"];
+        [owner->layer addAnimation:fade forKey:@"fade"];
+        [CATransaction flush];
+        [owner release];
+    }
+    CHECK(live == before + 1 && ends_seen == 0);
+    while (ends_seen == 0 && CFAbsoluteTimeGetCurrent() < end)
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+    CHECK(ends_seen == 1 && ends_waited_for == 1);
+    CHECK(live == before);
+}
+
+static volatile BOOL leaving;
+static int calls_too_late;
+
+@interface LeavingLayer : CALayer
+@end
+
+@implementation LeavingLayer
+
+- (void)dealloc
+{
+    leaving = YES;
+    [super dealloc];
+}
+
+- (void)layoutSublayers
+{
+    calls_too_late += leaving;
+}
+
+- (void)display
+{
+    calls_too_late += leaving;
+}
+
+@end
+
+static void *release_it(void *layer)
+{
+    [(CALayer *)layer release];
+    return NULL;
+}
+
+/* A layer whose last owner lets it go on one thread while another commits. */
+static void check_leaving(void)
+{
+    LeavingLayer *layer = [[LeavingLayer alloc] init];
+    CALayer *below = [CALayer layer];
+    CALayer *above;
+    pthread_t thread;
+
+    [layer addSublayer:below];
+    [layer setNeedsLayout];
+    [layer setNeedsDisplay];
+    [below setNeedsLayout];
+    [CATransaction lock];
+    CHECK(pthread_create(&thread, NULL, release_it, layer) == 0);
+    while (!leaving)
+        usleep(1000);
+    usleep(20000);
+    above = [below superlayer];
+    CHECK(above == nil);
+    [below layoutIfNeeded];
+    [CATransaction flush];
+    [CATransaction unlock];
+    CHECK(pthread_join(thread, NULL) == 0);
+    CHECK(calls_too_late == 0);
+    CHECK([below superlayer] == nil && ![below needsLayout]);
+}
+
+/* An exception from layout goes to whoever asked for it, and the next commit works. */
+static void check_exceptions(void)
+{
+    BusyLayer *layer = [BusyLayer layer];
+    ProbeLayer *other = [ProbeLayer layer];
+
+    for (int way = 0; way < 4; way++) {
+        BOOL caught = NO;
+
+        [CATransaction flush];
+        [other setLaidOut:0];
+        calls_made = calls_waited_for = 0;
+        layer->throws = YES;
+        @try {
+            if (way == 0)
+                [CATransaction begin];
+            [layer setNeedsLayout];
+            [other setNeedsLayout];
+            if (way == 0)
+                [CATransaction commit];
+            else if (way == 1)
+                [CATransaction flush];
+            else if (way == 2)
+                [layer layoutIfNeeded];
+            else
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        }
+        @catch (NSException *exception) {
+            caught = [[exception name] isEqualToString:@"Probe"];
+        }
+        /* Its own begin is open still when no commit was under way. */
+        if (way == 2)
+            [CATransaction commit];
+        CHECK(caught && calls_made == 1);
+        CHECK(others_go_on());
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        CHECK([other laidOut] == 1);
+        [layer setNeedsLayout];
+        [CATransaction flush];
+        CHECK(calls_made == 2 && calls_waited_for == 1);
+        /* And so does the one that the run loop makes by itself. */
+        [layer setNeedsLayout];
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+        CHECK(calls_made == 3 && calls_waited_for == 2);
+    }
+}
+
 int main(void)
 {
-    void (*const parts[])(void) = {check_values,     check_tree,   check_transactions,
-                                   check_animations, check_layout, check_refusals,
-                                   check_thread};
+    void (*const parts[])(void) = {check_values,     check_tree,      check_transactions,
+                                   check_animations, check_layout,    check_refusals,
+                                   check_thread,     check_waiting,   check_last_owner,
+                                   check_leaving,    check_exceptions};
 
     for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++) {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
