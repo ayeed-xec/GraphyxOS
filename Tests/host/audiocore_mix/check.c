@@ -191,9 +191,9 @@ static void check_dither(void)
             next += error * before;
             before = error;
         }
-        mean /= COUNT;
-        square /= COUNT;
-        next /= COUNT;
+        mean /= (double)COUNT;
+        square /= (double)COUNT;
+        next /= (double)COUNT;
         // For any sound: no error in the mean, always a quarter of a step squared, and nothing that
         // ties one sample to the next. The limits are five deviations of this many samples.
         CHECK(fabs(mean) < 0.005, "%d/8 of a step: the mean is off by %g", part, mean);
