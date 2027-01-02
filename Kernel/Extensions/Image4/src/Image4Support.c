@@ -584,11 +584,14 @@ signature_trust_t image4_trust(const uint8_t cdhash[TC_HASH_SIZE])
 {
     TrustCacheQueryToken_t token;
     TCReturn_t result = tc_query(NULL, kTCQueryTypeAll, cdhash, &token);
-    const uint8_t *entry = token.trustCacheEntry;
+    const uint8_t *entry;
 
-    if (result.error != kTCReturnSuccess || token.trustCache == NULL || entry == NULL) {
+    /* A query that failed may have left the token as it was. */
+    if (result.error != kTCReturnSuccess || token.trustCache == NULL ||
+        token.trustCacheEntry == NULL) {
         return SIGNATURE_TRUST_NONE;
     }
+    entry = token.trustCacheEntry;
     return (entry[21] & TC_FLAG_PLATFORM) != 0 ? SIGNATURE_TRUST_PLATFORM : SIGNATURE_TRUST_USER;
 }
 
