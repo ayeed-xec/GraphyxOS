@@ -111,11 +111,13 @@ Tests/host/libxpc_plist/cases.bin
 Tests/images/launchd/plists/org.graphyx.badgroup.plist
 Tests/images/launchd/plists/org.graphyx.baduser.plist
 Tests/images/launchd/plists/org.graphyx.control.plist
+Tests/images/launchd/plists/org.graphyx.demand.plist
 Tests/images/launchd/agents/org.graphyx.agent.plist
 Tests/images/launchd/agents/org.graphyx.agent.background.plist
 Tests/images/launchd/agents/org.graphyx.agent.loud.plist
 Tests/images/launchd/plists/org.graphyx.init.plist
 Tests/images/launchd/plists/org.graphyx.job.plist
+Tests/images/launchd/plists/org.graphyx.loglink.plist
 Tests/images/launchd/plists/org.graphyx.mach-bad.plist
 Tests/images/launchd/plists/org.graphyx.mach-die-client.plist
 Tests/images/launchd/plists/org.graphyx.mach-die.plist
@@ -129,6 +131,7 @@ Tests/images/launchd/plists/org.graphyx.throttle.plist
 Tests/images/launchd/plists/org.graphyx.crash.plist
 Tests/images/launchd/plists/org.graphyx.disabled.plist
 Tests/images/launchd/plists/org.graphyx.keys.plist
+Tests/images/launchd/plists/org.graphyx.leave.plist
 Tests/images/launchd/plists/org.graphyx.once.plist
 Tests/images/launchd/plists/org.graphyx.orphan-abandon.plist
 Tests/images/launchd/plists/org.graphyx.orphan.plist

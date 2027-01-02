@@ -36,10 +36,18 @@
 #   run.sh --print-commands   one line a unit, its path and compile flags, and
 #                             nothing built; BENCH_ARCH chooses the architecture
 #                             (for Tests/toolchain/shipped-flags)
+#
+# For the comparison of two commits:
+#   BENCH_TREE         the tree whose library and bench are built (default: this
+#                      one). The flags are always this tree's record, so that
+#                      both sides get the same flags.
+#   BENCH_LINK_ORDERS  N: link the same objects in N more orders, as
+#                      $BUILD_DIR/orders/1 to N. The order is a function of the
+#                      number alone.
 set -euo pipefail
 
-root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-here=$root/Tests/host/libcc_kext_bench
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+root=${BENCH_TREE:-$(cd "$here/../../.." && pwd)}
 library="$root/Kernel/libcc_kext"
 # shellcheck source=Tests/host/libcc_kext_bench/shipped-flags.sh
 . "$here/shipped-flags.sh"
@@ -82,9 +90,11 @@ harness=(clang "${common[@]}" -O2)
 case $(uname -m) in
 x86_64 | amd64) harness+=(-falign-functions=64) ;;
 esac
+objects=("$dir"/objects/*.o)
+program=$dir/bench
 build() {
-	"${harness[@]}" -o "$dir/bench" \
-		"$dir"/objects/*.o "$here"/{bench,publickey}.c "$@"
+	"${harness[@]}" -o "$program" \
+		"${objects[@]}" "$root"/Tests/host/libcc_kext_bench/{bench,publickey}.c "$@"
 }
 
 ref_flags=(-DBENCH_OPENSSL=1)
@@ -105,6 +115,28 @@ if ! build "${ref_flags[@]}" 2>"$dir/ref.log"; then
 	echo "libcc_kext_bench: no OpenSSL libcrypto (set OPENSSL_PREFIX); the ratio column stays" >&2
 	echo "empty and Tools/ci/bench-compare.sh would refuse this run." >&2
 	build
+fi
+
+orders=${BENCH_LINK_ORDERS:-0}
+if [ "$orders" -gt 0 ]; then
+	flags=()
+	[ "$have_ref" -eq 0 ] || flags=("${ref_flags[@]}")
+	sorted=("${objects[@]}")
+	mkdir "$dir/orders"
+	for order in $(seq 1 "$orders"); do
+		objects=()
+		while IFS= read -r line; do objects+=("$line"); done < <(
+			printf '%s\n' "${sorted[@]}" | shuf --random-source=<(yes "order $order")
+		)
+		program=$dir/orders/$order
+		build ${flags[@]+"${flags[@]}"}
+		# The same bytes again would be one placement measured twice.
+		if cmp -s "$program" "$dir/bench"; then
+			echo "error: link order $order gave the program of the sorted order" >&2
+			exit 1
+		fi
+	done
+	echo "libcc_kext_bench: linked in $orders more orders"
 fi
 
 if [ -n "${BENCH_JSON:-}" ]; then

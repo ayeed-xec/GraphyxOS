@@ -43,6 +43,7 @@ struct program {
     size_t events;
     size_t clicks;
     size_t restores;           // times it was READY again
+    uint32_t offline;          // times it had no window because the server was gone
     struct ws_display display; // the main one, of the last list that was asked for
 };
 
@@ -56,11 +57,12 @@ void carry(void);   // until nothing is under way
 void refresh(void); // time goes on to the next refresh of the display
 void pointer(double x, double y);
 void button(uint16_t number, bool down);
-void *memory_new(size_t size, uint32_t **pixels); // zero
-void memory_free(void *memory);                   // NULL is allowed
-void trouble_over(void);       // whatever was to break has broken: what follows only looks
-bool server_idle(void);        // no frame is due
-uint64_t server_picture(void); // the sum of the last frame
+// Four bytes a pixel, no byte between the rows, all zero.
+void *memory_new(uint32_t width, uint32_t height, uint32_t **pixels);
+void memory_free(void *memory); // NULL is allowed
+void trouble_over(void);        // whatever was to break has broken: what follows only looks
+bool server_idle(void);         // no frame is due
+uint64_t server_picture(void);  // the sum of the last frame
 void server_check(const struct ws_cursor cursors[PROGRAMS]);
 
 // ---- what programs do ----
@@ -83,6 +85,9 @@ void server_check(const struct ws_cursor cursors[PROGRAMS]);
     } while (0)
 
 ws_window_id program_window(struct program *p);
+// The most `offline` of any program since the caller set this to 0. Each time takes a server that
+// ends, so it cannot be more than ended: a server that is never there must not pass.
+extern uint32_t programs_offline;
 struct program_surface *program_surface(struct program *p, uint32_t width, uint32_t height);
 void program_surface_end(struct program *p, struct program_surface *surface);
 void program_change(struct program *p, struct ws_op op);

@@ -15,8 +15,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-mkdir -p "$root/.scratch/launchd_control"
-dir=$(mktemp -d "$root/.scratch/launchd_control/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchd_control"
+	dir=$(mktemp -d "$root/.scratch/launchd_control/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 blocks_cc=${BLOCKS_CC:-clang}
 
@@ -29,8 +33,8 @@ xpc="$root/Libraries/libxpc"
 warnings=(-std=gnu11 -Wall -Wextra -Werror -Wshadow)
 sanitize=(-O1 -g -fno-omit-frame-pointer "-fsanitize=address,undefined"
 	-fno-sanitize-recover=undefined)
-core=("$tested/control.c" "$tested/control_wire.c" "$src/endpoint.c" "$src/map.c" "$src/hash.c" "$src/log.c"
-	"$launchd/fake_platform.c" "$here/fakes.c" "$here/samples.c"
+core=("$tested/control.c" "$tested/control_wire.c" "$src/endpoint.c" "$src/map.c" "$src/hash.c"
+	"$src/log.c" "$src/exits.c" "$launchd/fake_platform.c" "$here/fakes.c" "$here/samples.c"
 	"$here/message.c")
 check=("${core[@]}" "$here/check.c" "$here/wire_check.c" "$here/request_check.c"
 	"$here/waiting_check.c")

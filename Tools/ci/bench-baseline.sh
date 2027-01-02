@@ -16,13 +16,14 @@
 # accepted, and the comparison covers everything since.
 #
 # A merge is compared with a parent other than the first only when that parent
-# has the same Kernel/libcc_kext and Tests/host, which is all the bench is built
-# from, and is accepted. Then the two programs are the same one, and it was
+# has the same program, that is the directories the bench is built from, and is
+# accepted. Then the two programs are the same one, and it was
 # judged in that parent's own run: a branch that merges a queue of other
 # branches is not judged for the whole queue again. A merge cannot carry a
 # slowdown past this. If the parent with the same program was not accepted, it
 # is not chosen, and the first parents lead to a commit that has another
-# program; if it was, the slowdown would have failed its run.
+# program; if it was, the slowdown would have failed its run. The same holds for
+# a merge met on the way back: what came after it is judged, the queue is not.
 #
 # Whether a run was green is GitHub's to say. Without an answer (no network, no
 # token, no gh) a commit is not accepted, and the comparison reaches further
@@ -49,7 +50,10 @@ main=$(git rev-parse --verify --quiet "$main_ref^{commit}") || {
 }
 workflow=corecrypto.yml
 harness=Tests/host/libcc_kext_bench/run.sh
-program=(Kernel/libcc_kext Tests/host)
+# What the bench is built from, and no more: with all of Tests/host here, a branch
+# that only added a suite of its own was judged for the changes of the main branch.
+# Tests/gates/bench-baseline-test.sh compares this with the files' #include lines.
+program=(Kernel/libcc_kext Tests/host/libcc_kext_bench Tests/host/libcc_kext_rsa_openssl)
 # So many first parents without an accepted one mean a history this script was
 # not written for; the place where HEAD_REV left the main branch is then the answer.
 reach=200
@@ -104,12 +108,21 @@ while IFS= read -r line; do parents+=("$line"); done < <(git rev-parse "$head^@"
 }
 
 why=
-if [ "${#parents[@]}" -gt 1 ]; then
-	for parent in "${parents[@]}"; do
-		if same_program "$parent" "$head" && has_bench "$parent" && accepted "$parent"; then
-			chosen "$parent" "a parent of the merge with the same program, and $why"
+# same_parent COMMIT: for a merge, the accepted parent with its program, in $same.
+same_parent() {
+	local parent sides=()
+	while IFS= read -r parent; do sides+=("$parent"); done < <(git rev-parse "$1^@")
+	[ "${#sides[@]}" -gt 1 ] || return 1
+	for parent in "${sides[@]}"; do
+		if same_program "$parent" "$1" && has_bench "$parent" && accepted "$parent"; then
+			same=$parent
+			return 0
 		fi
 	done
+	return 1
+}
+if same_parent "$head"; then
+	chosen "$same" "a parent of the merge with the same program, and $why"
 fi
 
 # One side of a merge can predate the bench and has no numbers to compare.
@@ -133,6 +146,9 @@ while [ "$passed" -lt "$reach" ]; do
 			chosen "$commit" "the parent, and $why"
 		fi
 		chosen "$commit" "$passed commits before it were never accepted, and $why"
+	fi
+	if same_parent "$commit"; then
+		chosen "$same" "the program of the merge $commit, and $why"
 	fi
 	echo "bench-baseline: $commit was not accepted (no green corecrypto run, not in $main_ref)" >&2
 	commit=$(git rev-parse --verify --quiet "$commit^1") || break

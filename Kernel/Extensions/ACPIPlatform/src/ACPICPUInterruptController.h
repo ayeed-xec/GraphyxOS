@@ -7,12 +7,22 @@
 typedef void (*ipi_handler_t)(void);
 #include <IOKit/IOCPU.h>
 #include <IOKit/pci/IOPCIPrivate.h>
+#include <kern/thread_call.h>
 
 class ACPICPUInterruptController : public IOCPUInterruptController {
     OSDeclareDefaultStructors(ACPICPUInterruptController);
 
-    uint32_t _strays[256];
-    bool _strayLogged[256];
+    /*
+     * Vectors nobody registered for. The handler runs in the interrupt, where
+     * nothing may wait: it counts, and the first time a vector strays it asks
+     * a thread to log it and publish the counts as IOInterruptStrays.
+     */
+    volatile uint32_t _strays[256];
+    volatile bool _strayNew[256];
+    bool _strayLogged[256]; /* the reporting thread's own */
+    thread_call_t _strayReport;
+
+    static void reportStrays(thread_call_param_t self, thread_call_param_t unused);
     IOPCIMessagedInterruptController *_messaged;
 
   public:

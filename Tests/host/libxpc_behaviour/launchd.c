@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/codesign.h>
+#include <sys/fileport.h>
 
 #define MAX_SERVICES 32
 
@@ -209,6 +210,24 @@ kern_return_t bootstrap_send_check_in(mach_port_t bootstrap, mach_port_t *out, s
     service->owner = task_current();
     *out = task_move_receive(launchd, service->port, service->owner);
     return KERN_SUCCESS;
+}
+
+/* Nothing in this model has a socket; Tests/host/launchd_sockets has the tests of launch.c. */
+kern_return_t bootstrap_send_activate_socket(mach_port_t bootstrap, service_name_t name,
+                                             socket_ports_t sockets,
+                                             mach_msg_type_number_t *socketsCnt)
+{
+    (void)bootstrap;
+    (void)name;
+    (void)sockets;
+    *socketsCnt = 0;
+    return BOOTSTRAP_UNKNOWN_SERVICE;
+}
+
+int fileport_makefd(fileport_t port)
+{
+    (void)port;
+    return -1;
 }
 
 /* An answer about a service of the caller's own, also about its refusal. */

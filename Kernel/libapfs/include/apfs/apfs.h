@@ -40,6 +40,6 @@
 #define APFS_ERR_PERM (-20)
 #define APFS_ERR_LINKS (-21)  /* a file has all the links it can have */
 #define APFS_ERR_TOOBIG (-22) /* a file cannot be that long */
-#define APFS_ERR_RANGE (-23)  /* a value of this attribute has one length only */
+#define APFS_ERR_RANGE (-23)  /* a value of this attribute has one length only, or begins there */
 
 #endif

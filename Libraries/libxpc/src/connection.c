@@ -8,6 +8,7 @@
 #include "bundles.h"
 #include "internal.h"
 #include "message.h"
+#include "transaction.h"
 
 #define XPC_RECEIVE_POLL_MS 50
 /* How long a listener's side waits for a client that does not read. */
@@ -708,6 +709,7 @@ static void connection_accept(xpc_connection_t connection, const struct xpc_wire
     if ((wire->flags & XPC_MSG_FLAG_REPLY_EXPECTED) != 0) {
         ((struct _xpc_object_s *)message)->reply_message_id = wire->message_id;
     }
+    xpc_message_hold(message);
     connection_enqueue(connection, message);
 }
 
@@ -937,6 +939,7 @@ static void *connection_thread(void *argument)
         mach_msg_return_t kr;
         mach_port_t port;
         const audit_token_t *sender;
+        bool held = false;
         int cancelled;
 
         pthread_mutex_lock(&state->lock);
@@ -947,8 +950,17 @@ static void *connection_thread(void *argument)
             break;
         }
         memset(buffer, 0, sizeof(buffer));
-        kr = mach_msg(header, XPC_RECEIVE_OPTIONS, 0, sizeof(buffer), port, XPC_RECEIVE_POLL_MS,
-                      MACH_PORT_NULL);
+        if (state->is_listener && state->is_service) {
+            kr = xpc_transaction_receive(header, XPC_RECEIVE_OPTIONS, sizeof(buffer), port,
+                                         XPC_RECEIVE_POLL_MS, &held);
+        }
+        else {
+            kr = mach_msg(header, XPC_RECEIVE_OPTIONS, 0, sizeof(buffer), port, XPC_RECEIVE_POLL_MS,
+                          MACH_PORT_NULL);
+        }
+        if (held && kr != MACH_MSG_SUCCESS) {
+            xpc_transaction_end();
+        }
         if (kr == MACH_RCV_INVALID_NAME || kr == MACH_RCV_PORT_DIED ||
             kr == MACH_RCV_PORT_CHANGED || kr == MACH_RCV_IN_SET) {
             break;
@@ -963,6 +975,10 @@ static void *connection_thread(void *argument)
             connection_process_message(connection, header, buffer, sender);
         }
         mach_msg_destroy(header);
+        if (held) {
+            /* A message for a handler has one of its own by now. */
+            xpc_transaction_end();
+        }
     }
     connection_invalidate(connection, XPC_CLOSED_BY_REMOTE);
     if (state->is_listener) {
@@ -1377,6 +1393,7 @@ void xpc_connection_send_message(xpc_connection_t connection, xpc_object_t messa
     if ((dict->message_flags & XPC_MSG_FLAG_REPLY) != 0) {
         (void)connection_transmit(dict->reply_connection, message, dict->reply_message_id,
                                   XPC_MSG_FLAG_REPLY);
+        xpc_message_let_go(dict);
         return;
     }
     if (connection_state(connection) != NULL) {

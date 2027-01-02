@@ -82,7 +82,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/libc++.1.dylib"
-current_version       = "1.0.0"
+current_version       = "2000.67.0"
 compatibility_version = "1.0.0"
 reexports             = ["libcxxabi"]
 unexported_symbols    = ["Manifests/libcxx/unexports"]

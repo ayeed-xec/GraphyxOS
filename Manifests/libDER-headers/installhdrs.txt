@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Private on macOS, so under usr/local/include.
+* - usr/local/include/libDER/DERItem.h libDER/DERItem.h
+* - usr/local/include/libDER/DER_CertCrl.h libDER/DER_CertCrl.h
+* - usr/local/include/libDER/DER_CodecUtils.h libDER/DER_CodecUtils.h
+* - usr/local/include/libDER/DER_Decode.h libDER/DER_Decode.h
+* - usr/local/include/libDER/DER_Digest.h libDER/DER_Digest.h
+* - usr/local/include/libDER/DER_Encode.h libDER/DER_Encode.h
+* - usr/local/include/libDER/DER_Keys.h libDER/DER_Keys.h
+* - usr/local/include/libDER/asn1Types.h libDER/asn1Types.h
+* - usr/local/include/libDER/libDER.h libDER/libDER.h
+* - usr/local/include/libDER/libDER_config.h libDER/libDER_config.h
+* - usr/local/include/libDER/oids.h libDER/oids.h

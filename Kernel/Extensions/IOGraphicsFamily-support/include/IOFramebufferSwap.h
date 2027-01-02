@@ -12,9 +12,10 @@
  * programs and the kernel.
  *
  * IOServiceOpen(framebuffer, task, kIOFBSwapConnectType, &connect) gives the one
- * connection there is, to a process that is an administrator. A driver that cannot
- * swap answers kIOReturnBadArgument or kIOReturnUnsupported: then the picture is
- * drawn in the memory of the server connection.
+ * connection there is, to a process that was signed with kIOFBSwapEntitlement as true;
+ * any other gets kIOReturnNotPrivileged, root as well. A driver that cannot swap
+ * answers kIOReturnBadArgument or kIOReturnUnsupported: then the picture is drawn in
+ * the memory of the server connection.
  *
  *  1. kIOFBSwapGetInfo makes the buffers of the mode and describes them.
  *  2. IOConnectMapMemory64 with memory type n maps buffer n, cached.
@@ -28,6 +29,7 @@
  */
 
 enum { kIOFBSwapConnectType = 0x73776170 }; /* 'swap' */
+#define kIOFBSwapEntitlement "org.graphyx.iographics.swap"
 
 #define kIOFBSwapMaxBuffers 3
 #define kIOFBSwapMaxRects 16

@@ -112,6 +112,25 @@ memory map and the runtime window and name each in `/chosen/memory-map`
 | `KC_hdrs_vaddr` | 0 | a plain kernel has no collection header. A file-set collection is entered at its kernel's `LC_UNIXTHREAD` and this field must then hold the collection header's linked address; the collection stage sets it when XNU itself is linked into one |
 | `arv*`, `bsARV*` | 0 | no authenticated root volume |
 
+### What is not authenticated today
+
+The statement above that the loader has no authenticated place to read a relaxed
+configuration from holds for `csrActiveConfig` on x86_64 only. The rest of the hand-off
+does not meet it yet:
+
+- The kernel file, the trust cache, the RAM disk and the command line are used as they
+  are found on the boot volume; the loader checks none of them. Image4 checks the trust
+  cache's signature later, in the kernel.
+- The built-in command line carries `debug=0x14e`.
+- On arm64 the command line decides two properties of the device tree: `debug=` sets
+  `/chosen/debug-enabled`, and `authenticated-root=0` sets `/chosen/asmb` `lp-sip1`
+  (`CSR_ALLOW_UNAUTHENTICATED_ROOT`). So on arm64 a relaxed configuration is read from
+  a place that is not authenticated.
+
+`Docs/design/BOOT-TRUST.md` is the design that replaces this: a signed manifest names
+every file and the command line, and its policy word, not the command line, decides
+these properties.
+
 ### Device tree
 
 The tree is Apple's flattened format (`pexpert/pexpert/device_tree.h`), built by

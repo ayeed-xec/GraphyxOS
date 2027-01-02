@@ -20,7 +20,9 @@
 # shipped_compile <objects dir> <common flags...>: every unit to an object.
 
 shipped_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-shipped_library=$shipped_root/Kernel/libcc_kext
+# BENCH_TREE names another tree to take the sources from (run.sh); the record
+# of flags stays this tree's.
+shipped_library=${BENCH_TREE:-$shipped_root}/Kernel/libcc_kext
 shipped_record=${BENCH_SHIPPED_FLAGS:-$shipped_root/Tests/host/libcc_kext_bench/shipped-flags.txt}
 shipped_default=
 declare -A shipped_own=()

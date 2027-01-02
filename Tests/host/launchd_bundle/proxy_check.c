@@ -69,6 +69,9 @@ struct model {
     uid_t uids[3]; /* real, effective and saved, when the program starts */
     gid_t gids[3];
     short flags;
+    unsigned policies; /* one bit for each scope whose disk policy is IOPOL_THROTTLE */
+    int policy_error;
+    uid_t policy_user;
     unsigned inherited;
     int leaked;                 /* a descriptor that is not closed on exec, or -1 */
     struct rename swaps[SWAPS]; /* by another process, at each of these moments */
@@ -78,6 +81,21 @@ struct model {
 };
 
 static struct model *model;
+
+int setiopolicy_np(int type, int scope, int policy)
+{
+    if (model->policy_error != 0) {
+        errno = model->policy_error;
+        return -1;
+    }
+    if (type != IOPOL_TYPE_DISK || policy != IOPOL_THROTTLE) {
+        errno = EINVAL;
+        return -1;
+    }
+    model->policies |= 1u << scope;
+    model->policy_user = geteuid();
+    return 0;
+}
 
 static void swap_now(int moment)
 {
@@ -257,6 +275,7 @@ struct result {
     char reason[JOBWIRE_REASON_MAX];
     int status;
     char report[16384]; /* what service.c wrote */
+    pid_t pid;
 };
 
 static void *plain_alloc(void *ctx, size_t size)
@@ -284,7 +303,8 @@ static const char *service;
 static void run(const struct jobwire_spec *request, struct result *result)
 {
     static unsigned runs;
-    char output[TREE_PATH_MAX];
+    char made[TREE_PATH_MAX];
+    const char *output = made;
     struct jobwire_spec spec = *request;
     unsigned char *bytes = NULL;
     unsigned char record[JOBWIRE_FAILURE_MAX];
@@ -296,13 +316,19 @@ static void run(const struct jobwire_spec *request, struct result *result)
     pid_t pid;
 
     memset(result, 0, sizeof(*result));
-    snprintf(output, sizeof(output), "%s/report.%u", directory, runs++);
-    spec.stdout_path = output;
-    if (spec.for_user) {
-        /* xpcproxy opens it with the user's rights. */
-        fd = open(output, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-        CHECK(fd >= 0 && fchown(fd, (uid_t)spec.uid, (gid_t)-1) == 0);
-        (void)close(fd);
+    snprintf(made, sizeof(made), "%s/report.%u", directory, runs++);
+    if (spec.stdout_path != NULL) {
+        /* The test's own: what the job reports is read from there. */
+        output = spec.stdout_path;
+    }
+    else {
+        spec.stdout_path = made;
+        if (spec.user_set && spec.bundle_path == NULL) {
+            /* xpcproxy opens it with the rights of the job's user. */
+            fd = open(made, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+            CHECK(fd >= 0 && fchown(fd, (uid_t)spec.uid, (gid_t)-1) == 0);
+            (void)close(fd);
+        }
     }
     model->leaked = -1;
     model->login[0] = '\0';
@@ -324,6 +350,7 @@ static void run(const struct jobwire_spec *request, struct result *result)
         }
         _exit(xpcproxy_main(1, NULL));
     }
+    result->pid = pid;
     (void)close(sv[1]);
     CHECK_INT(jobwire_write_all(sv[0], bytes, length), 0);
     (void)shutdown(sv[0], SHUT_WR);
@@ -861,6 +888,7 @@ static void test_jobs(void)
     CHECK(reported(&result, "env A=1"));
     CHECK_INT(count_of(&result, "env "), 2);
     CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
+    CHECK_INT(model->policies, 0);
     CHECK_INT(model->inherited, 0);
     CHECK_INT(model->sessions_made, 0);
     CHECK_INT(model->login[0], '\0'); /* nobody logged in */
@@ -892,6 +920,143 @@ static void test_jobs(void)
     spec.program = "/nonexistent/job";
     run(&spec, &result);
     FAILS(&result, JOBWIRE_STEP_EXEC, ENOENT);
+}
+
+/* What is asked for the program and not for xpcproxy: its reads and writes, and transactions. */
+static void test_before_the_program(void)
+{
+    static const char *const envp[] = {"A=1", "XPC_TRANSACTIONS=1:2:3", NULL};
+    const char *argv[] = {"worker", NULL};
+    char program[TREE_PATH_MAX];
+    char line[64];
+    struct jobwire_spec spec;
+    struct result result;
+
+    memset(model, 0, sizeof(*model));
+    snprintf(program, sizeof(program), "%s/job", directory);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = program;
+    spec.argv = argv;
+    spec.envp = envp;
+    spec.user_set = true;
+    spec.uid = CLIENT_UID;
+    spec.track_flags = 3;
+    spec.idle_s = UINT32_MAX;
+    run(&spec, &result);
+    RUNS(&result);
+    CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
+    CHECK_INT(model->policies, 0);
+    /* For its own pid, and over what the property list says. */
+    snprintf(line, sizeof(line), "env XPC_TRANSACTIONS=%d:3:4294967295", (int)result.pid);
+    CHECK(reported(&result, line));
+    CHECK_INT(count_of(&result, "env XPC_TRANSACTIONS="), 1);
+    CHECK(reported(&result, "env A=1"));
+    spec.track_flags = 0;
+
+    for (unsigned set = 1; set <= 3; set++) {
+        model->policies = 0;
+        spec.low_priority_io = (set & 1) != 0;
+        spec.low_priority_background_io = (set & 2) != 0;
+        run(&spec, &result);
+        RUNS(&result);
+        CHECK_INT(model->flags, POSIX_SPAWN_SETEXEC);
+        CHECK_INT(model->policies, ((set & 1) != 0 ? 1u << IOPOL_SCOPE_PROCESS : 0) |
+                                       ((set & 2) != 0 ? 1u << IOPOL_SCOPE_DARWIN_BG : 0));
+        CHECK_INT(model->policy_user, CLIENT_UID);
+        model->policy_error = ENOTSUP;
+        model->flags = 0;
+        run(&spec, &result);
+        FAILS(&result, JOBWIRE_STEP_IO, ENOTSUP);
+        CHECK_INT(model->flags, 0);
+        model->policy_error = 0;
+    }
+}
+
+/*
+ * A job of the system with a user of its own. It is that user before its directory is entered
+ * and before its streams are opened, so the kernel checks each of those paths for the user.
+ */
+static void test_job_paths(void)
+{
+    const char *argv[] = {"worker", NULL};
+    char program[TREE_PATH_MAX];
+    char closed[TREE_PATH_MAX];
+    char secret[TREE_PATH_MAX + 16];
+    char fresh[TREE_PATH_MAX + 16];
+    char own[TREE_PATH_MAX];
+    char log[TREE_PATH_MAX + 16];
+    char link[TREE_PATH_MAX + 16];
+    char pipe[TREE_PATH_MAX + 16];
+    struct jobwire_spec spec;
+    struct result result;
+    struct stat st;
+
+    memset(model, 0, sizeof(*model));
+    snprintf(program, sizeof(program), "%s/pathjob", directory);
+    copy_service(program, 0);
+    memset(&spec, 0, sizeof(spec));
+    spec.program = program;
+    spec.argv = argv;
+    spec.user_set = true;
+    spec.uid = CLIENT_UID;
+    spec.group_set = true;
+    spec.gid = CLIENT_GID;
+    spec.umask_set = true;
+    spec.umask_value = 027;
+
+    /* A directory and a file of root, and a directory of the job's user. */
+    snprintf(closed, sizeof(closed), "%s/job-closed", directory);
+    snprintf(secret, sizeof(secret), "%s/job-secret", directory);
+    snprintf(fresh, sizeof(fresh), "%s/job-fresh", directory);
+    snprintf(own, sizeof(own), "%s/job-own", directory);
+    snprintf(log, sizeof(log), "%s/log", own);
+    snprintf(link, sizeof(link), "%s/link", own);
+    snprintf(pipe, sizeof(pipe), "%s/pipe", own);
+    CHECK_INT(mkdir(closed, 0700), 0);
+    CHECK_INT(mkdir(own, 0700), 0);
+    CHECK_INT(chown(own, CLIENT_UID, CLIENT_GID), 0);
+    make_file(secret, "root's\n", 7, 0644, 0);
+
+    spec.working_directory = closed;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_WORKING, EACCES);
+    spec.working_directory = NULL;
+    spec.stdout_path = secret;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDOUT, EACCES);
+    CHECK(stat(secret, &st) == 0 && st.st_size == 7);
+    spec.stdout_path = NULL;
+    spec.stderr_path = fresh;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDERR, EACCES);
+    CHECK(stat(fresh, &st) != 0 && errno == ENOENT);
+    /* A name in the user's directory for a file that is not there, in a directory of root. */
+    CHECK_INT(symlink(fresh, link), 0);
+    spec.stderr_path = link;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDERR, EACCES);
+    CHECK(stat(fresh, &st) != 0 && errno == ENOENT);
+    CHECK_INT(chmod(secret, 0600), 0);
+    spec.stderr_path = NULL;
+    spec.stdin_path = secret;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDIN, EACCES);
+    spec.stdin_path = NULL;
+
+    /* Its own file is made as the user, with the job's umask, and the directory is entered. */
+    spec.working_directory = own;
+    spec.stdout_path = log;
+    run(&spec, &result);
+    RUNS(&result);
+    check_dropped(CLIENT_UID, CLIENT_GID);
+    CHECK(stat(log, &st) == 0 && st.st_uid == CLIENT_UID && (st.st_mode & 0777) == 0640);
+
+    /* A pipe that nobody reads is an error of the step. The proxy does not wait at it. */
+    CHECK_INT(mkfifo(pipe, 0600), 0);
+    CHECK_INT(chown(pipe, CLIENT_UID, CLIENT_GID), 0);
+    spec.stdout_path = pipe;
+    run(&spec, &result);
+    FAILS(&result, JOBWIRE_STEP_STDOUT, ENXIO);
 }
 
 /*
@@ -1175,6 +1340,8 @@ void run_proxy_tests(const char *top, const char *program)
     test_replaced_bundle();
     test_shortage_and_exec();
     test_jobs();
+    test_before_the_program();
+    test_job_paths();
     test_user_jobs();
     test_limits();
 }

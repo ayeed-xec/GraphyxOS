@@ -5,6 +5,7 @@
 #include <time.h>
 
 #include "internal.h"
+#include "transaction.h"
 
 XPC_EXPORT const struct _xpc_type_s _xpc_type_null = {"null"};
 XPC_EXPORT const struct _xpc_type_s _xpc_type_bool = {"boolean"};
@@ -85,6 +86,20 @@ xpc_object_t xpc_retain(xpc_object_t object)
     return object;
 }
 
+void (*xpc_message_begin)(void);
+void (*xpc_message_end)(void);
+
+void xpc_message_let_go(struct _xpc_object_s *message)
+{
+    uint32_t flags =
+        __atomic_fetch_and(&message->message_flags, ~XPC_MESSAGE_HELD, __ATOMIC_RELAXED);
+
+    /* The parent of a fork still has its message, and ends the transaction itself. */
+    if ((flags & XPC_MESSAGE_HELD) != 0 && !xpc_object_is_foreign(message)) {
+        __atomic_load_n(&xpc_message_end, __ATOMIC_ACQUIRE)();
+    }
+}
+
 void xpc_release(xpc_object_t object)
 {
     struct _xpc_object_s *o = object;
@@ -137,6 +152,8 @@ void xpc_release(xpc_object_t object)
         /* Decoded from a message; the library's own errors are immortal. */
         free((void *)(uintptr_t)o->u.error_desc);
     }
+    /* Last: the process may end with it. */
+    xpc_message_let_go(o);
     free(o);
 }
 

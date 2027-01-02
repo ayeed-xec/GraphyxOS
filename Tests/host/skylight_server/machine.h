@@ -23,7 +23,7 @@
 #define BACKGROUND 0xFF204060u
 #define EPOCH 7u
 #define BUFFERS 3u
-#define SURFACES_MAX 12400u
+#define SURFACES_MAX 33000u
 
 struct mail {
     ws_client_id client;
@@ -72,9 +72,10 @@ struct peer {
     uint32_t last_answer; // its serial
     uint32_t commits_done;
     uint32_t commits_presented;
-    bool dead; // its next message is answered with WS_SEND_GONE
-    bool told; // it was, so nothing more may come
-    bool full; // it was told FULL, so nothing may come before writable
+    bool replaced; // the server says that another connection took its place
+    bool dead;     // its next message is answered with WS_SEND_GONE
+    bool told;     // it was, so nothing more may come
+    bool full;     // it was told FULL, so nothing may come before writable
     // When there is one, what the server sends goes here and not to the mailbox.
     void (*wire)(void *context, const void *bytes, size_t length);
     void *wire_context;
@@ -146,7 +147,8 @@ void seal_bytes(void *context, const uint8_t *bytes, size_t length,
 struct ws_program_id process(uint32_t pid);
 struct peer *peer_connect(uint32_t pid); // connected only
 struct peer *peer_connect_as(struct ws_program_id program);
-struct peer *peer_ready(uint32_t pid);         // and greeted
+struct peer *peer_ready(uint32_t pid); // and greeted
+struct peer *peer_ready_as(struct ws_program_id program);
 void peer_reads(struct peer *peer, long room); // it has room for so many messages now
 void peer_disconnect(struct peer *peer);
 

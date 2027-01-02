@@ -203,6 +203,131 @@ static int matches(const struct input *input)
     return same;
 }
 
+/* ---- lists that name one object many times ---- */
+
+struct shared {
+    unsigned char *bytes;
+    size_t used;
+    uint32_t offsets[4];
+    size_t objects;
+};
+
+static void shared_open(struct shared *list, size_t room)
+{
+    memset(list, 0, sizeof(*list));
+    list->bytes = calloc(1, room);
+    memcpy(list->bytes, "bplist00", 8);
+    list->used = 8;
+}
+
+/* The marker of an object with a count in two bytes. */
+static void shared_object(struct shared *list, unsigned char kind, size_t count)
+{
+    list->offsets[list->objects++] = (uint32_t)list->used;
+    list->bytes[list->used++] = (unsigned char)(kind << 4 | 0x0f);
+    list->bytes[list->used++] = 0x11;
+    list->bytes[list->used++] = (unsigned char)(count >> 8);
+    list->bytes[list->used++] = (unsigned char)count;
+}
+
+static void shared_reference(struct shared *list, unsigned reference)
+{
+    list->bytes[list->used++] = 0;
+    list->bytes[list->used++] = (unsigned char)reference;
+}
+
+static void shared_fill(struct shared *list, size_t count)
+{
+    memset(list->bytes + list->used, 'k', count);
+    list->used += count;
+}
+
+static xpc_object_t shared_close(struct shared *list)
+{
+    size_t table = list->used;
+    xpc_object_t object;
+
+    for (size_t i = 0; i < list->objects; i++) {
+        for (int shift = 24; shift >= 0; shift -= 8) {
+            list->bytes[list->used++] = (unsigned char)(list->offsets[i] >> shift);
+        }
+    }
+    list->used += 6;
+    list->bytes[list->used++] = 4; /* bytes of an offset */
+    list->bytes[list->used++] = 2; /* bytes of a reference */
+    list->used += 7;
+    list->bytes[list->used++] = (unsigned char)list->objects;
+    list->used += 8; /* the top object is the first */
+    list->used += 4;
+    for (int shift = 24; shift >= 0; shift -= 8) {
+        list->bytes[list->used++] = (unsigned char)(table >> shift);
+    }
+    object = parse(list->bytes, list->used);
+    free(list->bytes);
+    return object;
+}
+
+/* An array of `count` references to one dictionary with one key of `key` bytes. */
+static xpc_object_t shared_keys(size_t count, size_t key)
+{
+    struct shared list;
+
+    shared_open(&list, 2 * count + key + 256);
+    shared_object(&list, 0xa, count);
+    for (size_t i = 0; i < count; i++) {
+        shared_reference(&list, 1);
+    }
+    shared_object(&list, 0xd, 1);
+    shared_reference(&list, 2);
+    shared_reference(&list, 3);
+    shared_object(&list, 0x5, key);
+    shared_fill(&list, key);
+    list.offsets[list.objects++] = (uint32_t)list.used;
+    list.bytes[list.used++] = 0x09;
+    return shared_close(&list);
+}
+
+/*
+ * What a list names many times is made once, and the keys of all its dictionaries together
+ * are held to a multiple of its size: a list does not grow to far more than it was.
+ */
+static size_t test_shared(void)
+{
+    struct shared list;
+    xpc_object_t object;
+    size_t failed = 0;
+
+    for (unsigned char kind = 0x4; kind <= 0x5; kind++) {
+        shared_open(&list, 16384);
+        shared_object(&list, 0xa, 2000);
+        for (size_t i = 0; i < 2000; i++) {
+            shared_reference(&list, 1);
+        }
+        shared_object(&list, kind, 4000);
+        shared_fill(&list, 4000);
+        object = shared_close(&list);
+        if (object == NULL || xpc_array_get_count(object) != 2000 ||
+            xpc_array_get_value(object, 0) != xpc_array_get_value(object, 1999)) {
+            printf("FAIL: an object of kind %u that is named 2000 times is made anew\n", kind);
+            failed++;
+        }
+        xpc_release(object);
+    }
+    object = shared_keys(100, 10);
+    if (object == NULL || xpc_array_get_count(object) != 100) {
+        printf("FAIL: 100 dictionaries with one short key\n");
+        failed++;
+    }
+    xpc_release(object);
+    object = shared_keys(3000, 20000);
+    if (object != NULL) {
+        printf("FAIL: 3000 copies of a key of 20000 bytes from a list of 26 KB\n");
+        failed++;
+    }
+    xpc_release(object);
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     static struct input inputs[4096];
@@ -233,6 +358,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < count; i++) {
         failed += !matches(&inputs[i]);
     }
+    failed += test_shared();
     fuzz(inputs, count, atof(argv[1]), strtoull(argv[2], NULL, 10));
     for (size_t i = 0; i < count; i++) {
         free(inputs[i].bytes);

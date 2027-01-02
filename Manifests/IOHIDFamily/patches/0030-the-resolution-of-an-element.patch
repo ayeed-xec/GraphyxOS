@@ -1,0 +1,133 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the device and the driver of its events each worked out the resolution of a pointer, and in
+#      both the quotient times 65536 could leave 64 bits for a descriptor with a logical range out
+#      of all proportion. One function does it for both now, without a step that overflows.
+--- a/IOHIDFamily/IOHIDDevice.cpp
++++ b/IOHIDFamily/IOHIDDevice.cpp
+@@ -1786,9 +1786,6 @@
+ {
+     for (unsigned int i = 0; i < _hierarchElements->getCount(); i++) {
+         IOHIDElementPrivate *element = NULL;
+-        SInt64 logicalDiff = 0;
+-        SInt64 physicalDiff = 0;
+-        SInt32 exponent = 0;
+         IOFixed resolution = 0;
+         
+         element = (IOHIDElementPrivate *)_hierarchElements->getObject(i);
+@@ -1803,24 +1800,9 @@
+             continue;
+         }
+         
+-        logicalDiff = (SInt64)(SInt32)element->getLogicalMax() - (SInt32)element->getLogicalMin();
+-        physicalDiff = (SInt64)(SInt32)element->getPhysicalMax() - (SInt32)element->getPhysicalMin();
+-        exponent = element->getUnitExponent() & 0x0F;
+-        
+-        if (exponent < 8) {
+-            for (unsigned int j = exponent; j > 0; j--) {
+-                physicalDiff *= 10;
+-            }
+-        } else {
+-            for (unsigned int j = 0x10 - exponent; j > 0; j--) {
+-                logicalDiff *= 10;
+-            }
+-        }
+-        
+-        if (!physicalDiff) {
++        if (!IOHIDElementResolution(element, &resolution)) {
+             continue;
+         }
+-        resolution = (IOFixed)((logicalDiff / physicalDiff) * 65536);
+         setProperty(kIOHIDPointerResolutionKey, resolution, 32);
+         break;
+     }
+--- a/IOHIDFamily/IOHIDElementPrivate.h
++++ b/IOHIDFamily/IOHIDElementPrivate.h
+@@ -317,4 +317,41 @@
+ 
+ };
+ 
++// The counts for each unit, in fixed point: the logical range by the physical range times ten
++// to the unit exponent. False when the ranges leave nothing to divide by. The result is the low
++// 32 bits of the sum, as it always was, and no step of it overflows: a difference of two 32-bit
++// numbers times ten to the eighth fits in 64 bits.
++static inline bool IOHIDResolution(SInt32 logicalMin, SInt32 logicalMax, SInt32 physicalMin,
++                                   SInt32 physicalMax, UInt32 unitExponent, IOFixed * resolution)
++{
++    SInt64 logicalDiff  = (SInt64)logicalMax - logicalMin;
++    SInt64 physicalDiff = (SInt64)physicalMax - physicalMin;
++    // The exponent is a signed nibble: below 8 it multiplies the unit, from 8 it divides it.
++    UInt32 exponent     = unitExponent & 0x0F;
++
++    if (exponent < 8) {
++        for (UInt32 i = exponent; i > 0; i--) {
++            physicalDiff *= 10;
++        }
++    } else {
++        for (UInt32 i = 0x10 - exponent; i > 0; i--) {
++            logicalDiff *= 10;
++        }
++    }
++
++    if (!physicalDiff) {
++        return false;
++    }
++
++    *resolution = (IOFixed)(UInt32)((UInt64)(logicalDiff / physicalDiff) * 65536);
++    return true;
++}
++
++static inline bool IOHIDElementResolution(IOHIDElement * element, IOFixed * resolution)
++{
++    return IOHIDResolution((SInt32)element->getLogicalMin(), (SInt32)element->getLogicalMax(),
++                           (SInt32)element->getPhysicalMin(), (SInt32)element->getPhysicalMax(),
++                           element->getUnitExponent(), resolution);
++}
++
+ #endif /* !_IOKIT_HID_IOHIDELEMENTPRIVATE_H */
+--- a/IOHIDFamily/IOHIDEventService.cpp
++++ b/IOHIDFamily/IOHIDEventService.cpp
+@@ -52,6 +52,7 @@
+ 
+ #include "IOHIDPrivate.h"
+ #include "IOHIDFamilyPrivate.h"
++#include "IOHIDElementPrivate.h"
+ #include "IOHIDevicePrivateKeys.h"
+ #include "ev_private.h"
+ #include "IOHIDFamilyTrace.h"
+@@ -996,34 +997,10 @@
+         if ((element->getPhysicalMin() != element->getLogicalMin()) &&
+             (element->getPhysicalMax() != element->getLogicalMax()))
+         {
+-            SInt64 logicalDiff = (SInt64)(SInt32)element->getLogicalMax() - (SInt32)element->getLogicalMin();
+-            SInt64 physicalDiff = (SInt64)(SInt32)element->getPhysicalMax() - (SInt32)element->getPhysicalMin();
+-
+             // Since IOFixedDivide truncated fractional part and can't use floating point
+             // within the kernel, have to convert equation when using negative exponents:
+             // _resolution = ((logMax -logMin) * 10 **(-exp))/(physMax -physMin)
+-
+-            // Even though unitExponent is stored as SInt32, The real values are only
+-            // a signed nibble that doesn't expand to the full 32 bits.
+-            SInt32 resExponent = element->getUnitExponent() & 0x0F;
+-
+-            if (resExponent < 8)
+-            {
+-                for (int i = resExponent; i > 0; i--)
+-                {
+-                    physicalDiff *=  10;
+-                }
+-            }
+-            else
+-            {
+-                for (int i = 0x10 - resExponent; i > 0; i--)
+-                {
+-                    logicalDiff *= 10;
+-                }
+-            }
+-            if (physicalDiff) {
+-                resolution = (IOFixed)((logicalDiff / physicalDiff) * 65536);
+-            }
++            IOHIDElementResolution(element, &resolution);
+         }
+     }
+ 

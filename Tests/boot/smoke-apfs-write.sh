@@ -4,11 +4,12 @@
 #
 # What the kernel writes to APFS is there after a restart, and after a power cut (ADR-223).
 # An NVMe disk has two partitions: the root, which mkapfs made, and a volume of our own
-# newfs_apfs. xnu boots four times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
+# newfs_apfs. xnu boots five times with it. Tests/boot/apfswrite, as /sbin/launchd, tries every
 # operation and shuts down; finds its files again, measures, lets several processes work on the
-# same names and writes until the machine is stopped without a word; checks what is left; and has a
-# disk that fails every flush, for which QEMU's blkdebug stands before the image. QEMU passes a
-# flush on only when something was written since the last one.
+# same names and writes until the machine is stopped without a word; checks what is left; has a
+# disk that does not take block 0 of the volume's container, which an unmount alone writes; and one
+# that fails every flush. QEMU's blkdebug stands before the image for these. QEMU passes a flush
+# on only when something was written since the last one.
 # After each start the volumes are read here, outside of the machine: fsck_apfs -n and the
 # inspector of the crash tests, which shares no code with it, have to accept them.
 #
@@ -90,10 +91,16 @@ boot() {
 		"$BUILD/image" join "$BUILD/$arch.raw" "$from/apfs/write.img" "$BUILD/$arch-new.raw"
 	fi
 	local disk=(--disk "$BUILD/$arch.raw") broken=""
-	if [[ "$start" = 4 ]]; then
-		printf '[inject-error]\nevent = "none"\niotype = "flush"\nerrno = "5"\n' >"$BUILD/$arch.blkdebug"
+	local fault=""
+	case $start in
+	# The second entry of the partition table says where its container begins, in sectors.
+	4) fault="iotype = \"write\"\nsector = \"$(od -An -tu8 -j $((2 * 512 + 128 + 32)) -N8 "$BUILD/$arch.raw" | tr -d ' ')\"" ;;
+	5) fault='iotype = "flush"' ;;
+	esac
+	if [[ -n "$fault" ]]; then
+		printf '[inject-error]\nevent = "none"\n%b\nerrno = "5"\n' "$fault" >"$BUILD/$arch-$start.blkdebug"
 		disk=()
-		broken="-drive if=none,id=nvme0,format=raw,file=blkdebug:$BUILD/$arch.blkdebug:$BUILD/$arch.raw"
+		broken="-drive if=none,id=nvme0,format=raw,file=blkdebug:$BUILD/$arch-$start.blkdebug:$BUILD/$arch.raw"
 		broken+=" -device nvme,drive=nvme0,serial=nvme0"
 	fi
 	QEMU_ARGS="${QEMU_ARGS:-} $broken" bash "$ROOT/Boot/$run" \
@@ -140,9 +147,11 @@ for arch in "$@"; do
 		'^apfswrite: start 3$' \
 		'^apfswrite: all checks passed$' \
 		'^MACH Reboot$'
-	boot "$arch" 4 'MACH Reboot' \
-		'^apfswrite: start 4$' \
-		'^apfswrite: all checks passed$' \
-		'^MACH Reboot$'
+	for start in 4 5; do
+		boot "$arch" "$start" 'MACH Reboot' \
+			"^apfswrite: start $start\$" \
+			'^apfswrite: all checks passed$' \
+			'^MACH Reboot$'
+	done
 done
 echo "smoke-apfs-write: files outlived a restart and a power cut ($*)"

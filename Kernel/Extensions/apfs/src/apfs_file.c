@@ -345,20 +345,21 @@ static void push_dirty(struct apfs_node *node)
  */
 static int push_wait(struct apfs_node *node)
 {
-    for (unsigned round = 0; round < APFS_PUSH_ROUNDS; round++) {
+    for (;;) {
         const unsigned before = atomic_load(&node->turned_away);
         int error;
 
+        apfs_write_again(node);
         push_dirty(node);
         apfs_write_wait(node);
         error = atomic_load(&node->write_error);
         if (error != 0 || atomic_load(&node->turned_away) == before)
             return error;
+        /* What turned them away ends by itself, so this does not give up: pages in front of
+         * them have their blocks now, a hole is made, or `mount -u` is over soon. */
         if (vfs_isrdonly(node->mounted->mp))
             IOSleep(APFS_PUSH_SLEEP);
     }
-    atomic_store(&node->write_error, EIO);
-    return EIO;
 }
 
 /* The size on the disk is that of the file once all of it is there. A write that failed, or a hole
@@ -1483,6 +1484,9 @@ int apfs_vnop_fsync(struct vnop_fsync_args *ap)
     /* What was written before that may be in blocks that no checkpoint knows of. */
     if (error == 0 && atomic_load(&node->mounted->stopped))
         error = EIO;
+    /* The VFS asks too before it takes a vnode away, and does not hand the answer on. */
+    if (error != 0 && vnode_isrecycled(ap->a_vp))
+        atomic_store(&node->write_error, error);
     return error;
 }
 
@@ -1529,7 +1533,7 @@ int apfs_vnop_ioctl(struct vnop_ioctl_args *ap)
     case F_FULLFSYNC:
         /* The end of fsync_volume_np(3), and the only part whose error the VFS hands on. */
         if (node->ino == APFS_ROOT_INODE)
-            return apfs_sync_all(node->mounted);
+            return apfs_sync_volume(node->mounted);
         return sync_fully(node);
     case F_BARRIERFSYNC:
         return sync_fully(node);

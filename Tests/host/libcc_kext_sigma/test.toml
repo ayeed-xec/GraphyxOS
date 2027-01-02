@@ -6,4 +6,4 @@
 name   = "libcc_kext_sigma"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_sigma: 43 passed, 0 failed"
+expect = "libcc_kext_sigma: 44 passed, 0 failed"

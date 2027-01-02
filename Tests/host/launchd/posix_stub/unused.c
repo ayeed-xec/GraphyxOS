@@ -3,6 +3,7 @@
 
 /* What src/posix.c is linked with and setup_check.c never gets to. */
 
+#include "helper.h"
 #include "mach.h"
 #include "state_program.h"
 
@@ -220,4 +221,129 @@ int mach_next_bootstrap_event(void *ctx, struct bootstrap_event *event)
     (void)ctx;
     (void)event;
     return 0;
+}
+
+bool mach_clock_changed(void *ctx)
+{
+    (void)ctx;
+    return false;
+}
+
+int mach_descriptor_port(void *ctx, int descriptor, bootstrap_port_t *port)
+{
+    (void)ctx;
+    (void)descriptor;
+    (void)port;
+    return ENOTSUP;
+}
+
+int helper_start(int kq, const struct alloc *mem, const char *name, uid_t uid, int *channel,
+                 pid_t *pid)
+{
+    (void)kq;
+    (void)mem;
+    (void)name;
+    (void)uid;
+    (void)channel;
+    (void)pid;
+    return ENOTSUP;
+}
+
+bool helper_event(const struct kevent *event)
+{
+    (void)event;
+    return false;
+}
+
+int helper_send(void *ctx, int channel, const void *bytes, size_t length, size_t *sent)
+{
+    (void)ctx;
+    (void)channel;
+    (void)bytes;
+    (void)length;
+    (void)sent;
+    return ENOTSUP;
+}
+
+int helper_receive(void *ctx, int channel, void *bytes, size_t cap, size_t *length,
+                   int *descriptors, size_t *count)
+{
+    (void)ctx;
+    (void)channel;
+    (void)bytes;
+    (void)cap;
+    (void)length;
+    (void)descriptors;
+    (void)count;
+    return ENOTSUP;
+}
+
+void helper_close(void *ctx, int channel)
+{
+    (void)ctx;
+    (void)channel;
+}
+
+int helper_next_ready(void *ctx, int *channel)
+{
+    (void)ctx;
+    (void)channel;
+    return 0;
+}
+
+int coalition_terminate(uint64_t id, uint32_t flags)
+{
+    (void)id;
+    (void)flags;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int coalition_reap(uint64_t id, uint32_t flags)
+{
+    (void)id;
+    (void)flags;
+    errno = ENOTSUP;
+    return -1;
+}
+
+/* Takes the place of the host's reboot(2), which no test may call. */
+int reboot(int how)
+{
+    (void)how;
+    errno = ENOTSUP;
+    return -1;
+}
+
+int proc_name(int pid, void *buffer, uint32_t size)
+{
+    (void)pid;
+    (void)buffer;
+    (void)size;
+    errno = ENOTSUP;
+    return 0;
+}
+
+int proc_listpids(uint32_t type, uint32_t info, void *buffer, int size)
+{
+    (void)type;
+    (void)info;
+    (void)buffer;
+    (void)size;
+    errno = ENOSYS;
+    return -1;
+}
+
+int proc_terminate(pid_t pid, int *sig)
+{
+    (void)pid;
+    (void)sig;
+    return ENOTSUP;
+}
+
+int proc_get_dirty(pid_t pid, uint32_t *flags)
+{
+    (void)pid;
+    (void)flags;
+    return ENOTSUP;
 }
