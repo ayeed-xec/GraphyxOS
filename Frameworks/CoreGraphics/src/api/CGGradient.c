@@ -10,7 +10,10 @@
 
 static void gradient_finalize(CFTypeRef cf)
 {
-    CGColorSpaceRelease(((const struct CGGradient *)cf)->space);
+    struct CGGradient *gradient = (struct CGGradient *)cf;
+
+    ramp_store_empty(&gradient->ramps);
+    CGColorSpaceRelease(gradient->space);
 }
 
 static const CFRuntimeClass gradient_class = {
@@ -51,7 +54,9 @@ bool headroom_is_valid(float headroom)
 }
 
 // With the places and room for the colours, which the caller fills in. Without places the colours
-// have the same distance from each other, and one alone is at 0.
+// have the same distance from each other, and one alone is refused, as is a place outside 0 to 1.
+// One that is not a number is kept, and such a gradient paints nothing
+// (coregraphics/gradient:stops, wrong).
 static struct CGGradient *gradient_create(float headroom, CGColorSpaceRef space,
                                           const CGFloat *places, size_t count)
 {
@@ -61,19 +66,40 @@ static struct CGGradient *gradient_create(float headroom, CGColorSpaceRef space,
     if (space == NULL || count == 0 || !headroom_is_valid(headroom) ||
         count > (SIZE_MAX / 2 - sizeof(*gradient)) / ((parts + 1) * sizeof(CGFloat)))
         return NULL;
+    if (places == NULL && count == 1)
+        return NULL;
+    for (size_t i = 0; places != NULL && i < count; i++)
+        if (places[i] < 0 || places[i] > 1)
+            return NULL;
     gradient = object_create(CGGradientGetTypeID(),
                              sizeof(*gradient) + count * (parts + 1) * sizeof(CGFloat));
     if (gradient == NULL)
         return NULL;
     gradient->space = CGColorSpaceRetain(space);
+    ramp_store_init(&gradient->ramps);
     gradient->headroom = headroom;
     gradient->count = count;
     gradient->parts = parts;
     for (size_t i = 0; i < count; i++)
-        gradient->values[i] = places != NULL ? places[i]
-                              : count > 1    ? (CGFloat)i / (CGFloat)(count - 1)
-                                             : 0;
+        gradient->values[i] = places != NULL ? places[i] : (CGFloat)i / (CGFloat)(count - 1);
     return gradient;
+}
+
+static CGFloat limit_to_unit(CGFloat x)
+{
+    return x > 0 ? x < 1 ? x : 1 : 0; // NaN too is 0
+}
+
+// A colour beyond its space is limited before it is mixed (coregraphics/gradient:alpha, beyond1).
+static void gradient_limit_colors(struct CGGradient *gradient)
+{
+    bool extended = gradient->space->space->extended;
+    CGFloat *color = gradient->values + gradient->count;
+
+    for (size_t i = 0; i < gradient->count; i++, color += gradient->parts)
+        for (size_t part = 0; part < gradient->parts; part++)
+            if (!extended || part == gradient->parts - 1)
+                color[part] = limit_to_unit(color[part]);
 }
 
 CGGradientRef CGGradientCreateWithContentHeadroom(float headroom, CGColorSpaceRef space,
@@ -85,8 +111,10 @@ CGGradientRef CGGradientCreateWithContentHeadroom(float headroom, CGColorSpaceRe
     if (components == NULL)
         return NULL;
     gradient = gradient_create(headroom, space, locations, count);
-    if (gradient != NULL)
+    if (gradient != NULL) {
         memcpy(gradient->values + count, components, count * gradient->parts * sizeof(CGFloat));
+        gradient_limit_colors(gradient);
+    }
     return gradient;
 }
 
@@ -124,6 +152,8 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef space, CFArrayRef color
                gradient->parts * sizeof(CGFloat));
         CGColorRelease(color);
     }
+    if (gradient != NULL)
+        gradient_limit_colors(gradient);
     return gradient;
 }
 

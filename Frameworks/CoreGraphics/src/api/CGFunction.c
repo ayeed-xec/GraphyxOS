@@ -98,11 +98,20 @@ static CGFloat limit_to(CGFloat value, const CGFloat pair[2])
     return value > pair[0] ? value < pair[1] ? value : pair[1] : pair[0];
 }
 
-void function_evaluate(CGFunctionRef function, CGFloat in, CGFloat *out)
+size_t function_outputs(CGFunctionRef function)
 {
+    return function->outputs;
+}
+
+void function_evaluate(CGFunctionRef function, CGFloat place, CGFloat *out)
+{
+    CGFloat in = place;
+
     memset(out, 0, function->outputs * sizeof(CGFloat));
     if (function->has_domain)
-        in = limit_to(in, function->limits);
+        in = limit_to(
+            (float)(function->limits[0] + place * (function->limits[1] - function->limits[0])),
+            function->limits);
     function->callbacks.evaluate(function->info, &in, out);
     if (function->has_range)
         for (size_t i = 0; i < function->outputs; i++)

@@ -67,6 +67,13 @@ struct blend_source {
 struct blend_source blend_source_make(const struct surface *surface, const double *color,
                                       double alpha);
 
+// The same colour with 16 bits a channel, 255 * 256 for 1, in the order of a pixel's bytes; for
+// PIXEL_GRAY8 the second is the alpha. None is above the alpha.
+struct blend_deep {
+    uint16_t channel[4];
+};
+struct blend_deep blend_deep_make(const struct surface *surface, const double *color, double alpha);
+
 // With k = coverage, s and a = the source's byte and alpha, and / without the fraction:
 //   normal, a < 255:  d = (s k + d (255 - mul(a, k)) + 127) / 255
 //   normal, a = 255:  d = (s k + d (255 - k)) / 255

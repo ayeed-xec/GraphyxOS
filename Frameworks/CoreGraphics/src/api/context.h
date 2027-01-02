@@ -48,10 +48,11 @@ struct state {
 struct shader {
     struct place place;    // of rows and columns
     CGColorSpaceRef space; // of the colours
-    // Gives the components and the alpha at `place`. The places rise from 0 to 1. It may run a
-    // program's code, which may do anything, also draw into the same context.
-    void (*color)(void *info, double place, CGFloat *components);
+    // Gives the components and the alpha at a place. It may run a program's code, which may do
+    // anything, also draw into the same context.
+    ramp_color color;
     void *info;
+    struct ramp_store *store; // where its colours are kept; NULL: nowhere
 };
 
 // How a kind of context draws, with the state on top of the stack.

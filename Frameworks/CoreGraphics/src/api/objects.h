@@ -15,6 +15,7 @@
 
 #include "../color/color.h"
 #include "../geometry/affine.h"
+#include "../paint/ramp.h"
 #include "../path/path.h"
 
 // ---- making objects ----
@@ -86,6 +87,7 @@ struct CGGradient {
     CFRuntimeBase base;
     CGColorSpaceRef space;
     float headroom;
+    struct ramp_store ramps;
     size_t count, parts; // colours, and the numbers of each: its components and the alpha
     CGFloat values[];    // `count` places, in the order they were given, and then the colours
 };
@@ -95,15 +97,18 @@ struct CGShading {
     CGColorSpaceRef space;
     CGFunctionRef function;
     float headroom;
+    struct ramp_store ramps;
     bool radial, before, after;
     struct point start, end;
     double start_radius, end_radius;
 };
 
+size_t function_outputs(CGFunctionRef function);
 bool function_maps(CGFunctionRef function, size_t inputs, size_t outputs);
-// Of a function with one input. `in` is limited to the domain and `out` to the range; what the
-// program's code does not write is 0.
-void function_evaluate(CGFunctionRef function, CGFloat in, CGFloat *out);
+// Of a function with one input. `place`, 0 to 1, is a part of the domain's length and is limited
+// to it, in single precision (coregraphics/gradient:function); without a domain it is given as it
+// is. `out` is limited to the range; what the program's code does not write is 0.
+void function_evaluate(CGFunctionRef function, CGFloat place, CGFloat *out);
 
 // ---- pixels ----
 

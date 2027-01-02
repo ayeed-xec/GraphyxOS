@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Fuzzer for src/paint: whatever the numbers are, a place is between 0 and 1 or NaN, and a part
-// of a row is the same as the whole.
+// Fuzzer for src/paint: whatever the numbers are, a place is between 0 and 1, beyond an end
+// that goes on, or NaN; its colour is inside the table; and a part of a row is the same as the
+// whole.
 
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "paint/place.h"
+#include "paint/ramp.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
@@ -42,12 +44,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (!made)
         return 0;
 
+    size_t colors = ramp_size(place.length);
+    if (colors < 16 || colors > RAMP_MOST)
+        abort();
+
     size_t from = data[1] % COUNT, count = COUNT - from;
     place_row(&place, y, x, COUNT, whole);
     place_row(&place, y, x + (int32_t)from, count, part);
     place_row_plain(&place, y, x, COUNT, plain);
     for (size_t i = 0; i < COUNT; i++)
-        if (!isnan(whole[i]) && !(whole[i] >= 0 && whole[i] <= 1))
+        if (!isnan(whole[i]) && !(place.before && whole[i] == PLACE_BEFORE) &&
+            !(place.after && whole[i] == PLACE_AFTER) &&
+            !(whole[i] >= 0 && whole[i] <= 1 && ramp_step(whole[i], colors) < (int32_t)colors))
             abort();
     for (size_t i = 0; i < COUNT; i++)
         if (isnan(plain[i]) != isnan(whole[i]) || (!isnan(plain[i]) && plain[i] != whole[i]))

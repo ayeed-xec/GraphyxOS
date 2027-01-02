@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "paint/dither.h"
 #include "paint/place.h"
 #include "paint/ramp.h"
 
@@ -81,9 +82,9 @@ static bool above(long double value, long double edge, long double *margin)
 static long double limit(const struct scene *s, long double t, long double *margin)
 {
     if (!above(t, 0, margin))
-        return s->before ? 0 : (long double)NAN;
+        return s->before ? PLACE_BEFORE : (long double)NAN;
     if (above(t, 1, margin) && t != 1)
-        return s->after ? 1 : (long double)NAN;
+        return s->after ? PLACE_AFTER : (long double)NAN;
     return t;
 }
 
@@ -170,9 +171,9 @@ static void check_known(void)
         CHECK(one(&p, x, 5) == (x + 0.5) / 8);
     CHECK(isnan(one(&p, -1, 0)) && isnan(one(&p, 8, 0)));
     CHECK(place_linear(&p, &affine_identity, at(0, 0), at(8, 0), true, false));
-    CHECK(one(&p, -1, 0) == 0 && isnan(one(&p, 8, 0)));
+    CHECK(one(&p, -1, 0) == PLACE_BEFORE && isnan(one(&p, 8, 0)));
     CHECK(place_linear(&p, &affine_identity, at(0, 0), at(8, 0), false, true));
-    CHECK(isnan(one(&p, -1, 0)) && one(&p, 8, 0) == 1);
+    CHECK(isnan(one(&p, -1, 0)) && one(&p, 8, 0) == PLACE_AFTER);
     // A pixel whose middle is at an end has the end's colour.
     CHECK(place_linear(&p, &affine_identity, at(0.5, 0), at(4.5, 0), false, false));
     CHECK(one(&p, 0, 0) == 0 && one(&p, 4, 0) == 1 && one(&p, 2, 9) == 0.5);
@@ -182,7 +183,8 @@ static void check_known(void)
     CHECK(isnan(one(&p, 10, 10)) && one(&p, 11, 10) == 0 && one(&p, 10, 7) == 0.5);
     CHECK(one(&p, 13, 14) == 1 && isnan(one(&p, 16, 10)));
     CHECK(place_circles(&p, &affine_identity, at(10.5, 10.5), 5, at(10.5, 10.5), 1, true, true));
-    CHECK(one(&p, 10, 10) == 1 && one(&p, 13, 14) == 0 && one(&p, 16, 10) == 0);
+    CHECK(one(&p, 10, 10) == PLACE_AFTER && one(&p, 13, 14) == 0 &&
+          one(&p, 16, 10) == PLACE_BEFORE);
 
     // Circles of one size that move to the right: the later one is on top.
     CHECK(place_circles(&p, &affine_identity, at(10.5, 10.5), 5, at(20.5, 10.5), 5, false, false));
@@ -208,6 +210,40 @@ static void check_known(void)
     // So little before the first colour that it rounds to a whole turn.
     CHECK(place_around(&p, &affine_identity, at(4.5, 4.5), 1e-18));
     CHECK(one(&p, 6, 4) == 0);
+
+    // A line without a length is one unit long, to the right.
+    CHECK(place_linear(&p, &affine_identity, at(3, 4), at(3, 4), true, true));
+    CHECK(one(&p, 2, 9) == PLACE_BEFORE && one(&p, 3, 0) == 0.5 && one(&p, 4, 0) == PLACE_AFTER);
+    // Two equal circles part the plane, and the sign of a radius does not count.
+    CHECK(place_circles(&p, &affine_identity, at(5, 5), 3, at(5, 5), 3, true, true));
+    CHECK(one(&p, 5, 5) == PLACE_BEFORE && one(&p, 9, 5) == PLACE_AFTER);
+    CHECK(place_circles(&p, &affine_identity, at(5, 5), 3, at(5, 5), 3, false, false));
+    CHECK(isnan(one(&p, 5, 5)) && isnan(one(&p, 9, 5)));
+    CHECK(
+        place_circles(&p, &affine_identity, at(10.5, 10.5), -1, at(10.5, 10.5), -5, false, false));
+    CHECK(isnan(one(&p, 10, 10)) && one(&p, 11, 10) == 0 && one(&p, 10, 7) == 0.5);
+}
+
+// Lengths in pixels, which decide how many colours there are.
+static void check_length(void)
+{
+    const struct affine twice = {2, 0, 0, 2, 9, 9}, aside = {0, 2, -2, 0, 0, 0};
+    const struct affine turned = {0.8, 0.6, -0.6, 0.8, 6, -4};
+    struct place p;
+
+    CHECK(place_linear(&p, &affine_identity, at(1, 1), at(4, 5), 0, 0) && p.length == 5);
+    CHECK(place_linear(&p, &twice, at(1, 1), at(4, 5), 0, 0) && p.length == 10);
+    CHECK(place_linear(&p, &aside, at(1, 1), at(4, 5), 0, 0) && p.length == 10);
+    CHECK(place_linear(&p, &turned, at(1, 1), at(4, 5), 0, 0) && p.length == 128);
+    CHECK(place_linear(&p, &turned, at(0, 0), at(300, 400), 0, 0) && fabs(p.length - 500) < 1e-9);
+    CHECK(place_circles(&p, &affine_identity, at(1, 1), 7, at(4, 5), 1, 0, 0) && p.length == 11);
+    CHECK(place_circles(&p, &twice, at(1, 1), 7, at(4, 5), 1, 0, 0) && p.length == 22);
+    // What coregraphics/gradient saw: 80 calls for 64 pixels, and so on.
+    CHECK(ramp_size(0) == 16 && ramp_size(8) == 16 && ramp_size(14) == 16 && ramp_size(16) == 32);
+    CHECK(ramp_size(14.0000000000001) == 16 && ramp_size(64) == 80 && ramp_size(128) == 144);
+    CHECK(ramp_size(255) == 272 && ramp_size(1000) == 1008 && ramp_size(1024) == 1040);
+    CHECK(ramp_size(4079) == 4096 && ramp_size(4096) == 4096 && ramp_size(65536) == 4096);
+    CHECK(ramp_size(INFINITY) == 4096 && ramp_size(NAN) == 4096);
 }
 
 // What coregraphics/speed:gradient-radial counted on macOS.
@@ -332,10 +368,7 @@ static void check_wrong(void)
         CHECK(!place_circles(&p, m, at(0, 0), 1, at(8, 0), v, true, true));
         CHECK(i == 3 || !place_around(&p, m, at(0, 0), v));
     }
-    CHECK(!place_linear(&p, m, at(3, 4), at(3, 4), true, true));
-    CHECK(!place_circles(&p, m, at(3, 4), 5, at(3, 4), 5, true, true));
-    CHECK(!place_circles(&p, m, at(3, 4), -1, at(3, 4), 5, true, true));
-    CHECK(!place_circles(&p, m, at(3, 4), 1, at(3, 4), -5, true, true));
+    CHECK(!place_circles(&p, m, at(3, 4), 0, at(3, 4), 0, true, true));
     // Very large and very small are fine where the result is a number.
     CHECK(place_linear(&p, m, at(-1e200, 0), at(1e200, 0), false, false));
     CHECK(one(&p, 7, 7) == 0.5);
@@ -346,12 +379,11 @@ static void check_wrong(void)
 // The colours between stops, by hand.
 static void check_ramp(void)
 {
-    static const double places[5] = {0.75, 0.25, 0.5, 0.5, NAN};
+    static const double places[5] = {0.75, 0.25, 0.5, 0.5, 0};
     static const double colors[10] = {8, 1, 4, 0, 10, 1, 20, 0.5, 2, 0};
-    static const double want[7][3] = {{0, 2, 0},       {0.125, 3, 0},  {0.25, 4, 0},
-                                      {0.375, 7, 0.5}, {0.5, 20, 0.5}, {0.625, 14, 0.75},
-                                      {1, 8, 1}};
-    static const double outside[3] = {2, -1, INFINITY};
+    static const double want[8][3] = {{-0.1, 2, 0},      {0, 2, 0},       {0.125, 3, 0},
+                                      {0.25, 4, 0},      {0.375, 7, 0.5}, {0.5, 10, 1},
+                                      {0.625, 14, 0.75}, {1, 8, 1}};
     struct ramp_stop stops[5];
     double mixed[2];
     size_t next = 0;
@@ -359,7 +391,7 @@ static void check_ramp(void)
     ramp_sort(places, 5, stops);
     CHECK(stops[0].index == 4 && stops[0].place == 0 && stops[1].index == 1);
     CHECK(stops[2].index == 2 && stops[3].index == 3 && stops[4].index == 0);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         ramp_mix(stops, 5, colors, 2, want[i][0], &next, mixed);
         CHECK(mixed[0] == want[i][1] && mixed[1] == want[i][2]);
     }
@@ -369,18 +401,91 @@ static void check_ramp(void)
         ramp_mix(stops + 4, 1, colors, 2, i / 2.0, &next, mixed);
         CHECK(mixed[0] == 8 && mixed[1] == 1);
     }
-    ramp_sort(outside, 3, stops);
-    CHECK(stops[0].index == 1 && stops[0].place == 0);
-    CHECK(stops[1].index == 0 && stops[1].place == 1 && stops[2].index == 2);
-    for (size_t i = 0; i < RAMP_STEPS; i++)
-        CHECK(ramp_step(ramp_place(i)) == i);
-    CHECK(ramp_place(0) == 0 && ramp_place(RAMP_STEPS - 1) == 1);
+    for (size_t size = 16; size <= RAMP_MOST; size += 16) {
+        size_t wrong = 0;
+
+        for (size_t i = 1; i + 1 < size; i++)
+            wrong += ramp_step(ramp_place(i, size), size) != (int32_t)i;
+        CHECK(wrong == 0);
+        CHECK(ramp_step(0, size) == 0 && ramp_step(1, size) == (int32_t)size - 2);
+        CHECK(ramp_place(0, size) < 0 && ramp_place(size - 1, size) > 1);
+    }
+    // The numbers that macOS gives a function.
+    CHECK(ramp_place(1, 80) == 0.0064102564938366413 && ramp_place(2, 16) == 0.1071428656578064);
+    CHECK(ramp_place(3, 4096) == 0.00061064970213919878);
+}
+
+static void count_places(void *info, double place, double *numbers)
+{
+    ++*(size_t *)info;
+    numbers[0] = place;
+    numbers[1] = 1;
+}
+
+// A store keeps its longest ramp.
+static void check_store(void)
+{
+    struct ramp_store store;
+    struct ramp_table *a, *b, *c;
+    size_t calls = 0;
+
+    ramp_store_init(&store);
+    a = ramp_table_get(&store, 32, 2, count_places, &calls);
+    b = ramp_table_get(&store, 16, 2, count_places, &calls);
+    CHECK(a != NULL && a == b && calls == 32 && a->size == 32);
+    c = ramp_table_get(&store, 48, 2, count_places, &calls);
+    CHECK(c != a && calls == 80 && c->size == 48 && a->numbers[2] == (float)ramp_place(1, 32));
+    ramp_table_release(a);
+    ramp_table_release(b);
+    a = ramp_table_get(NULL, 16, 2, count_places, &calls);
+    CHECK(a != c && a->size == 16 && calls == 96);
+    ramp_table_release(a);
+    ramp_store_empty(&store);
+    CHECK(c->numbers[3] == 1); // it is still in use
+    ramp_table_release(c);
+    ramp_table_release(NULL);
+}
+
+// Each threshold once; what is full or empty stays so, and the mean is kept.
+static void check_dither(void)
+{
+    bool seen[256] = {false};
+    unsigned sum = 0;
+
+    for (int y = 0; y < DITHER_SIDE; y++)
+        for (int x = 0; x < DITHER_SIDE; x++) {
+            uint8_t threshold = dither_matrix[y][x];
+
+            CHECK(!seen[threshold]);
+            seen[threshold] = true;
+            CHECK(dither_byte(DITHER_ONE, threshold) == 255 && dither_byte(0, threshold) == 0);
+            sum += dither_byte(100 * 256 + 64, threshold);
+        }
+    CHECK(sum == 100 * 256 + 64);
+    // Many pixels at once are the same as one byte after another.
+    uint16_t values[4 * 200];
+    uint8_t pixels[4 * 200];
+
+    for (size_t i = 0; i < 4 * 200; i++)
+        values[i] = (uint16_t)next_random(0, DITHER_ONE + 0.9);
+    for (size_t x = 0; x < 20; x++) {
+        size_t count = 200 - 7 * x;
+
+        dither_pixels(values, dither_matrix[3], (int32_t)x, count, pixels);
+        for (size_t i = 0; i < 4 * count; i++)
+            CHECK(pixels[i] == dither_byte(values[i], dither_matrix[3][(x + i / 4) % DITHER_SIDE]));
+    }
+    CHECK(dither_byte(100 * 256 + 127, DITHER_NEAREST) == 100);
+    CHECK(dither_byte(100 * 256 + 128, DITHER_NEAREST) == 101);
 }
 
 int main(void)
 {
     check_ramp();
+    check_store();
+    check_dither();
     check_known();
+    check_length();
     check_count();
     check_reference();
     check_parts();

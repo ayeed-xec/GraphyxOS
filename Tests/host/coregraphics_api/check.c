@@ -386,8 +386,17 @@ static void gradients(void)
     CHECK(gradient->values[0] == 0 && gradient->values[1] == 0.5 && gradient->values[2] == 1 &&
           CGGradientGetContentHeadroom(gradient) == 2);
     CGGradientRelease(gradient);
-    gradient = CGGradientCreateWithColorComponents(srgb, parts, NULL, 1);
-    CHECK(gradient->values[0] == 0 && gradient->values[1] == 1);
+    // One colour needs a place, and no place is outside 0 to 1.
+    CHECK(CGGradientCreateWithColorComponents(srgb, parts, NULL, 1) == NULL);
+    gradient = CGGradientCreateWithColorComponents(srgb, parts, places + 1, 1);
+    CHECK(gradient->values[0] == 0.25 && gradient->values[1] == 1);
+    CGGradientRelease(gradient);
+    CHECK(CGGradientCreateWithColorComponents(srgb, parts, (CGFloat[2]){-0.5, 1}, 2) == NULL);
+    CHECK(CGGradientCreateWithColorComponents(srgb, parts, (CGFloat[2]){0, 1.5}, 2) == NULL);
+    // Colours beyond the space are limited at once.
+    gradient = CGGradientCreateWithColorComponents(srgb, (CGFloat[4]){1.5, -1, NAN, 2}, places, 1);
+    CHECK(gradient->values[1] == 1 && gradient->values[2] == 0 && gradient->values[3] == 0 &&
+          gradient->values[4] == 1);
     CGGradientRelease(gradient);
 
     // Colours of other spaces are converted; without a space all are.
@@ -444,6 +453,50 @@ static void intrude(void *info, const CGFloat *in, CGFloat *out)
     out[3] = 1;
 }
 
+// A place that is not a number is kept, and the gradient paints nothing.
+static void gradient_without_numbers(CGContextRef c, CGColorSpaceRef rgb)
+{
+    static const CGFloat colors[8] = {1, 0, 0, 1, 0, 0, 1, 1}, places[2] = {0, NAN};
+    CGGradientRef gradient = CGGradientCreateWithColorComponents(rgb, colors, places, 2);
+
+    CHECK(gradient != NULL);
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(0, 0), CGPointMake(64, 0), 3);
+    CGGradientRelease(gradient);
+}
+
+static void count_evaluate(void *info, const CGFloat *in, CGFloat *out)
+{
+    ++*(size_t *)info;
+    out[0] = out[1] = out[2] = in[0];
+}
+
+// A function may leave the alpha out, which is then 1, and a shading calls it for one drawing and
+// not again for a second one of the same length.
+static void draw_shading_twice(void)
+{
+    static uint8_t pixels[64 * 64 * 4];
+    const CGFunctionCallbacks calls = {0, count_evaluate, NULL};
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(pixels, 64, 64, 8, 256, rgb,
+                                           (uint32_t)kCGImageAlphaPremultipliedLast);
+    size_t count = 0;
+    CGFunctionRef function = CGFunctionCreate(&count, 1, NULL, 3, NULL, &calls);
+    CGShadingRef shading =
+        CGShadingCreateAxial(rgb, CGPointMake(0, 0), CGPointMake(64, 0), function, false, false);
+
+    CGContextDrawShading(c, shading);
+    CHECK(count == 80 && byte_at(pixels, 63, 5, 3) == 255 && byte_at(pixels, 63, 5, 1) >= 252);
+    CGContextDrawShading(c, shading);
+    CHECK(count == 80);
+    CGContextScaleCTM(c, 2, 2);
+    CGContextDrawShading(c, shading);
+    CHECK(count == 80 + 144);
+    CGShadingRelease(shading);
+    CGFunctionRelease(function);
+    CGContextRelease(c);
+    CGColorSpaceRelease(rgb);
+}
+
 static void draw_gradients(void)
 {
     static const CGFloat red_blue[8] = {1, 0, 0, 1, 0, 0, 1, 1};
@@ -457,14 +510,15 @@ static void draw_gradients(void)
     void *volatile none = NULL;
     CGFunctionRef function;
 
-    // Across: pixel x has the place (x + 0.5 - 16) / 32, and outside nothing is painted.
+    // Across: pixel x has the place (x + 0.5 - 16) / 32, and outside nothing is painted. 32 pixels
+    // have 46 colours between the ends, and dithering moves a byte by less than a step.
     CGContextDrawLinearGradient(c, gradient, CGPointMake(16, 0), CGPointMake(48, 0), 0);
     CHECK(byte_at(pixels, 15, 9, 3) == 0 && byte_at(pixels, 48, 9, 3) == 0);
     for (int x = 16; x < 48; x++) {
-        double place = (x + 0.5 - 16) / 32;
+        double place = (ceil((x + 0.5 - 16) / 32 * 46) - 0.5) / 46;
 
-        CHECK(fabs(byte_at(pixels, x, 9, 0) - 255 * (1 - place)) <= 0.6);
-        CHECK(fabs(byte_at(pixels, x, 9, 2) - 255 * place) <= 0.6);
+        CHECK(fabs(byte_at(pixels, x, 9, 0) - 255 * (1 - place)) < 1);
+        CHECK(fabs(byte_at(pixels, x, 9, 2) - 255 * place) < 1);
         CHECK(byte_at(pixels, x, 9, 1) == 0 && byte_at(pixels, x, 9, 3) == 255);
     }
     CGContextDrawLinearGradient(c, gradient, CGPointMake(16, 0), CGPointMake(48, 0),
@@ -503,13 +557,16 @@ static void draw_gradients(void)
 
     // Nothing to paint, and nothing at all.
     memcpy(whole, pixels, sizeof whole);
-    CGContextDrawLinearGradient(c, gradient, CGPointMake(1, 1), CGPointMake(1, 1), 3);
+    CGContextDrawLinearGradient(c, gradient, CGPointMake(70, 1), CGPointMake(70, 1), 0);
     CGContextDrawLinearGradient(c, gradient, CGPointMake(NAN, 1), CGPointMake(1, 1), 3);
-    CGContextDrawRadialGradient(c, gradient, CGPointMake(9, 9), -1, CGPointMake(9, 9), 9, 3);
+    CGContextDrawRadialGradient(c, gradient, CGPointMake(9, 9), 0, CGPointMake(9, 9), 0, 3);
     CGContextDrawLinearGradient(c, none, CGPointMake(0, 0), CGPointMake(64, 0), 3);
     CGContextDrawShading(c, none);
     CGContextDrawLinearGradient(none, gradient, CGPointMake(0, 0), CGPointMake(64, 0), 3);
     CGContextDrawShading(none, none);
+    CHECK(memcmp(whole, pixels, sizeof whole) == 0);
+
+    gradient_without_numbers(c, rgb);
     CHECK(memcmp(whole, pixels, sizeof whole) == 0);
 
     // What the function of a shading does to the context is not undone, and does not matter.
@@ -537,6 +594,7 @@ int main(void)
     functions();
     gradients();
     draw_gradients();
+    draw_shading_twice();
     // Colour spaces and the constant colours live as long as the process.
     CHECK(cf_live_objects(CGContextGetTypeID()) == 0);
     CHECK(cf_live_objects(CGPathGetTypeID()) == 0);

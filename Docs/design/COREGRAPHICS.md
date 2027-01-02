@@ -405,8 +405,8 @@ those two may move forward if the AppKit session asks.
 ## Phase 2: gradients and shadings
 
 One pull request: the 23 functions that `Docs/spec/CoreGraphics-exports.md` has for phase 2. What
-is marked R319 is decided by the lines of `coregraphics/gradient` and by nothing else; each such
-point is one function or one constant, so an answer changes that and its test.
+macOS does is decided by the lines of `coregraphics/gradient` (R319) and by nothing else; each such
+point is one function or one constant.
 
 ```
  CGGradient ─┐   ramp: place -> colour     place: pixel -> t          blend: row of pixels
@@ -420,19 +420,20 @@ point is one function or one constant, so an answer changes that and its test.
   `stops`, `function`, `wrong`.
 - **Ramp.** From a place between 0 and 1 to a colour of the surface. Made for one drawing call, and
   complete before the first pixel is painted, because a `CGFunction` is the program's code and may
-  draw into the same context. Until R319 it is a table of 4096 colours (`RAMP_STEPS`), mixed in the
-  gradient's space, with the alpha not multiplied in, and then converted; an area of at most 16384
-  pixels has only the colours made that it uses. Open, R319: a table, and of how many entries, or
-  exact stops (`steps`); mixed in the gradient's space or the context's (`space`); alpha mixed
-  before or after it is multiplied in (`alpha`); where a function is evaluated (`function`).
+  draw into the same context. It is a table as long as the gradient is in pixels (spec, "Gradients
+  and shadings"), mixed in the gradient's space, with the alpha not multiplied in. The object keeps its
+  longest table in a `ramp_store`; no lock is held while a function runs, and a table that
+  another thread replaces lives until its last user is done. The colours converted for the
+  surface have 16 bits a channel and live for one call.
+- **Dithering** (`src/paint/dither.c`, ADR-907). The bytes are made row by row with 16 thresholds.
 - **Place.** For each row the clip's spans are walked, and the place of each pixel's middle is
-  computed through the inverse of the matrix, in doubles. A matrix without an inverse paints nothing
-  until R319 `matrix` says otherwise.
+  computed through the inverse of the matrix, in doubles. A matrix without an inverse paints
+  nothing.
   - Linear: a sum that is linear in x; for each pixel it is computed from x and never by adding up,
     so that a clip or a band does not change a byte.
   - Radial: the circles of S1 8.7.4.5.4. The place is the larger root of the quadratic whose radius
     is not negative and that is inside the ends or extended; no such root is no colour.
-  - Conic: the angle around the centre as a part of a turn. Direction and seam: R319 `conic`.
+  - Conic: the angle around the centre as a part of a turn.
 - **Compositing.** `src/blend` gets a second kind of source, a row of premultiplied pixels, for
   normal, copy and clear, with coverage and the state's alpha. Phase 4's layers and phase 5's images
   need the same kernel. Scalar first, which is the definition, then SSE2, AVX2 and NEON with the same
@@ -454,17 +455,13 @@ against the formula, every clip box against the whole. `coregraphics_blend`: the
 against scalar. `coregraphics_measured` gets the probe `gradient`, `coregraphics_bench` its two
 scenes, and the boot program a small picture with its checksum.
 
-**Order.** All of it is written except the lists of `coregraphics_measured`, which come with the
-lines of R319, and so does every change those lines ask for. With the two sums of
-`coregraphics/speed` the choices do not agree to the last byte: ours are 0 less than 510 for each
-pixel where macOS's are 226 and 151 less. Places for
-1024 by 1024 pixels take 0.4 ms along a line, 1.4 ms in rings, 4.3 ms between two circles apart and
-3.5 ms around a point (Xeon at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused
-operations, so the compiler's vectors give the scalar bytes; x86_64 has a second copy for AVX2. The
-angle is a polynomial of our own, because the C library's `atan2` has other last digits on other
-systems. The Mac's times for the last two are not measured. The drawn scenes take
-2.3 ms (linear, inside the target) and 3.3 ms (radial, a tenth over it) on that machine; a gradient
-over 32 by 32 pixels takes 10 to 40 microseconds in the context's space.
+**State.** All of it is written and follows the lines of R319. Places for 1024 by 1024 pixels take
+0.4 ms along a line, 1.4 ms in rings, 4.3 ms between two circles apart and 3.5 ms around a point (Xeon
+at 2.3 GHz, AVX2, clang 18). Their loops have no branches and no fused operations, so the compiler's
+vectors give the scalar bytes; x86_64 has a second copy for AVX2. The angle is a polynomial of our own,
+because the C library's `atan2` has other last digits on other systems. The Mac's times for the last
+two are not measured. The drawn scenes take 2.6 ms (linear, inside the target) and 3.5 ms (radial, a
+sixth over it) on that machine.
 
 ## Phase 3: patterns
 

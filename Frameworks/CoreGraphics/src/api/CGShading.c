@@ -9,6 +9,7 @@ static void shading_finalize(CFTypeRef cf)
 {
     const struct CGShading *shading = cf;
 
+    ramp_store_empty(&((struct CGShading *)cf)->ramps);
     CGFunctionRelease(shading->function);
     CGColorSpaceRelease(shading->space);
 }
@@ -45,20 +46,23 @@ void CGShadingRelease(CGShadingRef shading)
         CFRelease(shading);
 }
 
-// The function takes the place and gives the components and the alpha; no other fits (D1).
+// The function takes the place and gives the components, and the alpha or not
+// (coregraphics/gradient:function, outputs).
 static struct CGShading *shading_create(float headroom, CGColorSpaceRef space,
                                         CGFunctionRef function, bool before, bool after)
 {
     struct CGShading *shading;
 
     if (space == NULL || function == NULL || !headroom_is_valid(headroom) ||
-        !function_maps(function, 1, CGColorSpaceGetNumberOfComponents(space) + 1))
+        (!function_maps(function, 1, CGColorSpaceGetNumberOfComponents(space) + 1) &&
+         !function_maps(function, 1, CGColorSpaceGetNumberOfComponents(space))))
         return NULL;
     shading = object_create(CGShadingGetTypeID(), sizeof(*shading));
     if (shading == NULL)
         return NULL;
     shading->space = CGColorSpaceRetain(space);
     shading->function = CGFunctionRetain(function);
+    ramp_store_init(&shading->ramps);
     shading->headroom = headroom;
     shading->before = before;
     shading->after = after;

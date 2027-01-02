@@ -11930,6 +11930,17 @@ by that limit or by stopping and going on.
 *Limit.* These names are ours. No program from macOS looks them up, and they may change with both
 users in one commit.
 
+### ADR-907 — Gradients are dithered with thresholds of our own
+
+**Accepted (2027-01-02).** macOS adds one of 16 by 16 thresholds to each pixel of a gradient before it
+drops the fraction (`coregraphics/gradient:steps`). Ours does the same with a matrix that we made by the
+published void-and-cluster method. A byte can then be one step from macOS's, and the colour, its mean and the
+absence of bands are the same.
+
+*Alternatives.* Rounding to the nearest: bands in long gradients, and bytes one step off as well.
+The thresholds of macOS: they can be estimated from the probe's bytes, but only half of the rows are
+fixed closely, and the table is data of Apple's, which ADR-890's rules keep out unless the owner decides otherwise.
+
 ### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
 
 **Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.

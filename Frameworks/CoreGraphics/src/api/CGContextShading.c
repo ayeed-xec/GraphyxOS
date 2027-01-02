@@ -3,6 +3,7 @@
 
 // The calls that paint a gradient or a shading over the clip.
 
+#include <math.h>
 #include <stdlib.h>
 
 #include "../paint/ramp.h"
@@ -20,7 +21,12 @@ struct gradient_info {
     const struct CGGradient *gradient;
     struct ramp_stop *stops;
     size_t next;
+    bool around;
 };
+
+// Around a point the last colour goes over into the first one on the last 1/142 of the turn,
+// which smooths the edge between them (coregraphics/gradient:conic, centre-3,5 and matrix).
+static const double seam = 1.0 / 142;
 
 static void gradient_color(void *info, double place, CGFloat *components)
 {
@@ -29,14 +35,26 @@ static void gradient_color(void *info, double place, CGFloat *components)
 
     ramp_mix(from->stops, gradient->count, gradient->values + gradient->count, gradient->parts,
              place, &from->next, components);
+    if (from->around && place > 1 - seam) {
+        const CGFloat *first =
+            gradient->values + gradient->count + gradient->parts * from->stops[0].index;
+        double part = (place < 1 ? place - (1 - seam) : seam) / seam;
+
+        for (size_t i = 0; i < gradient->parts; i++)
+            components[i] += (first[i] - components[i]) * part;
+    }
 }
 
-static void paint_gradient(CGContextRef c, const struct CGGradient *gradient,
-                           const struct place *place)
+static void paint_gradient(CGContextRef c, struct CGGradient *gradient, const struct place *place)
 {
-    struct gradient_info info = {gradient, NULL, 0};
-    struct shader shader = {*place, gradient->space, gradient_color, &info};
+    struct gradient_info info = {gradient, NULL, 0, place->kind == PLACE_AROUND};
+    struct shader shader = {*place, gradient->space, gradient_color, &info,
+                            place->kind == PLACE_AROUND ? NULL : &gradient->ramps};
 
+    // A place that is not a number (coregraphics/gradient:wrong, place-nan).
+    for (size_t i = 0; i < gradient->count; i++)
+        if (isnan(gradient->values[i]))
+            return;
     info.stops = malloc(gradient->count * sizeof(*info.stops));
     if (info.stops == NULL) {
         REPORT_MISUSE("no memory for the gradient");
@@ -103,7 +121,12 @@ void CGContextDrawConicGradient(CGContextRef c, CGGradientRef gradient, CGPoint 
 
 static void shading_color(void *info, double place, CGFloat *components)
 {
-    function_evaluate(info, place, components);
+    const struct CGShading *shading = info;
+    size_t parts = color_component_count(shading->space->space) + 1;
+
+    if (function_outputs(shading->function) < parts)
+        components[parts - 1] = 1;
+    function_evaluate(shading->function, place, components);
 }
 
 void CGContextDrawShading(CGContextRef c, CGShadingRef shading)
@@ -124,7 +147,8 @@ void CGContextDrawShading(CGContextRef c, CGShadingRef shading)
         return;
     shader.space = shading->space;
     shader.color = shading_color;
-    shader.info = shading->function;
+    shader.info = shading;
+    shader.store = &shading->ramps;
     // The function may give back what the caller holds of both.
     CFRetain(c);
     CFRetain(shading);

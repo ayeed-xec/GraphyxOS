@@ -45,6 +45,37 @@ struct blend_source blend_source_make(const struct surface *surface, const doubl
     return source;
 }
 
+static uint16_t to_deep(double x)
+{
+    return (uint16_t)round(x * (255 * 256));
+}
+
+struct blend_deep blend_deep_make(const struct surface *surface, const double *color, double alpha)
+{
+    struct blend_deep deep = {{0}};
+    double a = limit(alpha);
+
+    switch (surface->format) {
+    case PIXEL_ALPHA8:
+        deep.channel[0] = to_deep(a);
+        break;
+    case PIXEL_GRAY8:
+        deep.channel[0] = to_deep(limit(color[0]) * a);
+        deep.channel[1] = to_deep(a);
+        break;
+    case PIXEL_GRAYA8:
+        deep.channel[surface->position[0] & 1] = to_deep(limit(color[0]) * a);
+        deep.channel[surface->position[3] & 1] = to_deep(a);
+        break;
+    case PIXEL_RGBA8:
+        for (int c = 0; c < 3; c++)
+            deep.channel[surface->position[c] & 3] = to_deep(limit(color[c]) * a);
+        deep.channel[surface->position[3] & 3] = to_deep(a);
+        break;
+    }
+    return deep;
+}
+
 static uint8_t *first_pixel(const struct surface *surface, const struct span *span)
 {
     size_t size = blend_pixel_size(surface->format);

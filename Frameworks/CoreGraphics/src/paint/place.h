@@ -22,6 +22,7 @@ enum place_kind { PLACE_LINEAR, PLACE_CIRCLES, PLACE_AROUND };
 struct place {
     enum place_kind kind;
     bool before, after; // whether the end colours go on outside
+    double length;      // in pixels, which decides how many colours there are (ramp_size)
     // Linear: the place is ax x + ay y + a0 for the middle of column x and row y.
     // Around: the same in turns with the angle of (ax x + ay y + a0, bx x + by y + b0).
     // Circles: that vector goes from the middle of the first circle to the pixel. All lengths are
@@ -33,19 +34,22 @@ struct place {
 };
 
 // Each returns false when there is nothing to paint: a number that is not finite or too large, a
-// matrix without an inverse, or ends that are the same. `matrix` takes the gradient's space to
-// columns and rows, where the middle of the first pixel is (0.5, 0.5).
+// matrix without an inverse, or two circles that are one point. `matrix` takes the gradient's space
+// to columns and rows, where the middle of the first pixel is (0.5, 0.5).
 bool place_linear(struct place *place, const struct affine *matrix, struct point start,
                   struct point end, bool before, bool after);
-// False also for a radius below 0.
 bool place_circles(struct place *place, const struct affine *matrix, struct point start, double r0,
                    struct point end, double r1, bool before, bool after);
 // `angle` is where the first colour starts, in radians from the x axis towards the y axis.
 bool place_around(struct place *place, const struct affine *matrix, struct point center,
                   double angle);
 
-// The places of `count` pixels of row y from column x on: 0 to 1, or NaN for a pixel that has no
-// colour.
+// What place_row gives for a pixel beyond an end, when the end colours go on there.
+#define PLACE_BEFORE (-1.0)
+#define PLACE_AFTER 2.0
+
+// The places of `count` pixels of row y from column x on: 0 to 1, one of the two above, or NaN
+// for a pixel that has no colour.
 void place_row(const struct place *place, int32_t y, int32_t x, size_t count, double *places);
 // The same bytes without what only some processors have.
 void place_row_plain(const struct place *place, int32_t y, int32_t x, size_t count, double *places);

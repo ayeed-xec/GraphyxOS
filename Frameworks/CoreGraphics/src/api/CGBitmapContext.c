@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../blend/blend.h"
+#include "../paint/dither.h"
 #include "../paint/ramp.h"
 #include "context.h"
 
@@ -207,19 +208,13 @@ static void bitmap_paint_box(CGContextRef context, struct box box, const struct 
         raster_rect(box, limits, context_antialiases(context), paint_clipped, &painting);
 }
 
-enum {
-    SHADED_MOST = 256, // pixels of a row that are made at once
-    // Of an area with at most this many pixels it is first found out which colours it has: a
-    // button has few of them, and to make one may take a program's code.
-    SHADED_SMALL = 4 * RAMP_STEPS,
-};
+enum { SHADED_MOST = 256 }; // pixels of a row that are made at once
 
-// The colours of a shader as the surface has them: `size` bytes each.
-struct ramp {
+// The colours of a ramp as the surface has them, with 16 bits a channel.
+struct shades {
+    size_t size;
     bool opaque;
-    bool used[RAMP_STEPS];
-    uint8_t alpha[RAMP_STEPS];
-    uint8_t pixels[RAMP_STEPS * 4];
+    struct blend_deep colors[RAMP_MOST];
 };
 
 // One shading on its way to the pixels.
@@ -228,62 +223,30 @@ struct shaded {
     const struct place *place;
     const struct clip *clip;
     enum blend_mode mode;
-    const struct ramp *ramp;
+    const struct shades *shades;
     uint8_t *scratch;
     // The pixels that are painted now.
     int32_t x; // of the first
     struct blend_row row;
 };
 
-// The steps of a part of a row; -1 for a pixel without a colour.
-static void row_steps(const struct place *place, int32_t y, int32_t x, int32_t count,
-                      int32_t steps[SHADED_MOST])
+// The colours are mixed in their own space and then converted (coregraphics/gradient:space).
+static void shades_fill(struct shades *shades, const struct ramp_table *ramp,
+                        const struct bitmap *bitmap, const struct color_space *from, double alpha)
 {
-    double places[SHADED_MOST];
+    shades->size = ramp->size;
+    shades->opaque = true;
+    for (size_t i = 0; i < ramp->size; i++) {
+        const float *numbers = ramp->numbers + i * ramp->parts;
+        double components[COLOR_MAX_COMPONENTS] = {0}, color[COLOR_MAX_COMPONENTS] = {0};
+        double own = numbers[ramp->parts - 1] * alpha;
 
-    place_row(place, y, x, (size_t)count, places);
-    for (int32_t i = 0; i < count; i++)
-        steps[i] = places[i] >= 0 ? (int32_t)ramp_step(places[i]) : -1;
-}
-
-static void ramp_mark(struct ramp *ramp, const struct place *place, struct pixel_box box)
-{
-    int32_t steps[SHADED_MOST];
-
-    for (int32_t y = box.y0; y < box.y1; y++)
-        for (int32_t x = box.x0; x < box.x1; x += SHADED_MOST) {
-            int32_t count = box.x1 - x < SHADED_MOST ? box.x1 - x : SHADED_MOST;
-
-            row_steps(place, y, x, count, steps);
-            for (int32_t i = 0; i < count; i++)
-                if (steps[i] >= 0)
-                    ramp->used[steps[i]] = true;
-        }
-}
-
-// A choice (R319, `space`): the colours are mixed in their own space and then converted.
-static void ramp_fill(struct ramp *ramp, const struct bitmap *bitmap, const struct shader *shader,
-                      double alpha)
-{
-    const struct color_space *from = shader->space->space;
-    const size_t size = blend_pixel_size(bitmap->surface.format);
-
-    ramp->opaque = true;
-    for (size_t i = 0; i < RAMP_STEPS; i++) {
-        CGFloat components[COLOR_MAX_COMPONENTS + 1] = {0};
-        double color[COLOR_MAX_COMPONENTS] = {0};
-        struct blend_source source;
-
-        if (!ramp->used[i])
-            continue;
-        shader->color(shader->info, ramp_place(i), components);
+        for (size_t part = 0; part + 1 < ramp->parts; part++)
+            components[part] = numbers[part];
         if (bitmap->space != NULL)
             color_convert(from, components, bitmap->space->space, color);
-        source = blend_source_make(&bitmap->surface, color,
-                                   components[color_component_count(from)] * alpha);
-        memcpy(ramp->pixels + i * size, source.pixel, size);
-        ramp->alpha[i] = source.alpha;
-        ramp->opaque = ramp->opaque && source.alpha == 255;
+        shades->colors[i] = blend_deep_make(&bitmap->surface, color, own);
+        shades->opaque = shades->opaque && own >= 1;
     }
 }
 
@@ -298,36 +261,62 @@ static void paint_shaded(void *context, const struct span *span)
     blend_row(shaded->surface, shaded->mode, span, &row);
 }
 
-// The colours of `count` steps, none of them -1.
-static void ramp_take(const struct ramp *ramp, enum pixel_format format, const int32_t *steps,
-                      int32_t count, uint8_t *pixels, uint8_t *alpha)
+// Which of the colours the pixels of a part of a row have; -1 for none.
+static void row_steps(const struct shaded *shaded, int32_t y, int32_t x, int32_t count,
+                      int32_t steps[SHADED_MOST])
 {
-    switch (blend_pixel_size(format)) {
-    case 4:
-        for (int32_t i = 0; i < count; i++)
-            memcpy(pixels + 4 * i, ramp->pixels + 4 * steps[i], 4);
-        break;
-    case 2:
-        for (int32_t i = 0; i < count; i++)
-            memcpy(pixels + 2 * i, ramp->pixels + 2 * steps[i], 2);
-        break;
-    default:
-        for (int32_t i = 0; i < count; i++)
-            pixels[i] = ramp->pixels[steps[i]];
-        break;
+    const size_t size = shaded->shades->size;
+    double places[SHADED_MOST];
+
+    place_row(shaded->place, y, x, (size_t)count, places);
+    // Without branches, so that a compiler can take several at once.
+    for (int32_t i = 0; i < count; i++) {
+        double t = places[i];
+        double inside = t <= 1 ? t : 0;
+        int32_t step = ramp_step(inside >= 0 ? inside : 0, size);
+
+        step = t == PLACE_BEFORE ? 0 : step;
+        step = t == PLACE_AFTER ? (int32_t)size - 1 : step;
+        steps[i] = t == t ? step : -1;
     }
-    if (format == PIXEL_GRAY8)
+}
+
+// The pixels of `count` steps, none of them -1, the first in column x. `thresholds` has one for
+// each of DITHER_SIDE columns.
+static void shades_take(const struct shades *shades, enum pixel_format format, const int32_t *steps,
+                        const uint8_t *thresholds, int32_t x, int32_t count, uint8_t *pixels,
+                        uint8_t *alpha)
+{
+    const size_t size = blend_pixel_size(format);
+
+    if (size == 4) {
+        uint16_t deep[SHADED_MOST * 4];
+
         for (int32_t i = 0; i < count; i++)
-            alpha[i] = ramp->alpha[steps[i]];
+            memcpy(deep + 4 * i, &shades->colors[steps[i]], sizeof(shades->colors[0]));
+        dither_pixels(deep, thresholds, x, (size_t)count, pixels);
+        return;
+    }
+    for (int32_t i = 0; i < count; i++) {
+        const uint16_t *color = shades->colors[steps[i]].channel;
+        const uint8_t threshold = thresholds[(x + i) % DITHER_SIDE];
+
+        for (size_t c = 0; c < size; c++)
+            pixels[size * (size_t)i + c] = dither_byte(color[c], threshold);
+        alpha[i] = format == PIXEL_GRAY8 ? dither_byte(color[1], threshold) : 0;
+    }
 }
 
 static void shade_part(struct shaded *shaded, int32_t y, int32_t x, int32_t count)
 {
     int32_t steps[SHADED_MOST];
     uint8_t pixels[SHADED_MOST * 4], alpha[SHADED_MOST];
+    const uint8_t *thresholds;
 
-    shaded->row = (struct blend_row){pixels, alpha, shaded->ramp->opaque};
-    row_steps(shaded->place, y, x, count, steps);
+    shaded->row = (struct blend_row){pixels, alpha, shaded->shades->opaque};
+    // Around a point macOS does not dither (coregraphics/gradient:conic).
+    thresholds = shaded->place->kind == PLACE_AROUND ? dither_none : dither_matrix[y % DITHER_SIDE];
+    row_steps(shaded, y, x, count, steps);
     for (int32_t at = 0, end; at < count; at = end) {
         struct span span;
 
@@ -339,7 +328,8 @@ static void shade_part(struct shaded *shaded, int32_t y, int32_t x, int32_t coun
         }
         shaded->x = x + at;
         span = (struct span){y, x + at, end - at, 255, NULL};
-        ramp_take(shaded->ramp, shaded->surface->format, steps + at, end - at, pixels, alpha);
+        shades_take(shaded->shades, shaded->surface->format, steps + at, thresholds, x + at,
+                    end - at, pixels, alpha);
         if (clip_is_box(shaded->clip))
             paint_shaded(shaded, &span);
         else
@@ -355,26 +345,26 @@ static void bitmap_paint_shading(CGContextRef context, const struct shader *shad
     const enum blend_mode mode = mode_of(context->state);
     const double alpha = context->state->alpha;
     const struct pixel_box box = clip_box(clip);
-    struct ramp *ramp = NULL;
+    const struct color_space *space = shader->space->space;
+    struct shades *shades = NULL;
+    struct ramp_table *ramp = NULL;
 
     if (pixel_box_is_empty(box))
         goto done;
-    ramp = calloc(1, sizeof(*ramp));
-    if (ramp == NULL) {
+    ramp = ramp_table_get(shader->store, ramp_size(shader->place.length),
+                          color_component_count(space) + 1, shader->color, shader->info);
+    shades = malloc(sizeof(*shades));
+    if (ramp == NULL || shades == NULL) {
         REPORT_MISUSE("no memory for the colours");
         goto done;
     }
-    if ((int64_t)(box.x1 - box.x0) * (box.y1 - box.y0) <= SHADED_SMALL)
-        ramp_mark(ramp, &shader->place, box);
-    else
-        memset(ramp->used, true, sizeof(ramp->used));
-    ramp_fill(ramp, bitmap, shader, alpha);
+    shades_fill(shades, ramp, bitmap, space, alpha);
     if (bitmap_make_writable(bitmap)) {
         struct shaded shaded = {.surface = &bitmap->surface,
                                 .place = &shader->place,
                                 .clip = clip,
                                 .mode = mode,
-                                .ramp = ramp,
+                                .shades = shades,
                                 .scratch = bitmap->scratch};
 
         for (int32_t y = box.y0; y < box.y1; y++)
@@ -382,7 +372,8 @@ static void bitmap_paint_shading(CGContextRef context, const struct shader *shad
                 shade_part(&shaded, y, x, box.x1 - x < SHADED_MOST ? box.x1 - x : SHADED_MOST);
     }
 done:
-    free(ramp);
+    free(shades);
+    ramp_table_release(ramp);
     clip_release(clip);
 }
 

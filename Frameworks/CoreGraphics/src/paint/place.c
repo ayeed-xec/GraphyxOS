@@ -68,16 +68,40 @@ static void set_vector(struct place *p, const struct affine *inverse, struct poi
     p->b0 = (inverse->ty - origin.y) * unit;
 }
 
+// The larger of the lengths that the matrix gives to the two unit vectors.
+static double scale_of(const struct affine *m)
+{
+    return larger(sqrt(m->a * m->a + m->b * m->b), sqrt(m->c * m->c + m->d * m->d));
+}
+
+// Under a matrix that turns or slants there are as many colours as for a length of 128 at least
+// (coregraphics/gradient:matrix). Measured with short gradients; for a longer one its own length
+// is a choice.
+static double length_under(const struct affine *m, double length)
+{
+    bool straight = (m->b == 0 && m->c == 0) || (m->a == 0 && m->d == 0);
+
+    return straight ? length : larger(length, 128);
+}
+
 bool place_linear(struct place *place, const struct affine *matrix, struct point start,
                   struct point end, bool before, bool after)
 {
     struct place p = {.kind = PLACE_LINEAR, .before = before, .after = after};
     double dx = end.x - start.x, dy = end.y - start.y;
-    double unit = unit_for(larger(fabs(dx), fabs(dy))), square;
+    double unit, square, across, up;
     struct affine inverse;
 
+    // A line without a length is as one from there to one unit further right
+    // (coregraphics/gradient:ends, one-point).
+    if (dx == 0 && dy == 0)
+        dx = 1;
+    unit = unit_for(larger(fabs(dx), fabs(dy)));
     if (unit == 0 || !from_pixels(matrix, &inverse))
         return false;
+    across = matrix->a * dx + matrix->c * dy;
+    up = matrix->b * dx + matrix->d * dy;
+    p.length = length_under(matrix, sqrt(across * across + up * up));
     dx *= unit;
     dy *= unit;
     square = dx * dx + dy * dy;
@@ -96,13 +120,17 @@ bool place_circles(struct place *place, const struct affine *matrix, struct poin
                    struct point end, double r1, bool before, bool after)
 {
     struct place p = {.kind = PLACE_CIRCLES, .before = before, .after = after};
-    double dx = end.x - start.x, dy = end.y - start.y, dr = r1 - r0;
-    double unit = unit_for(larger(larger(fabs(dx), fabs(dy)), larger(r0, r1)));
+    double dx = end.x - start.x, dy = end.y - start.y, dr, unit;
     struct affine inverse;
 
-    if (!(r0 >= 0) || !(r1 >= 0) || unit == 0 || (dx == 0 && dy == 0 && dr == 0) ||
-        !from_pixels(matrix, &inverse))
+    // The sign of a radius does not count (coregraphics/gradient:wrong, negative-radius).
+    r0 = fabs(r0);
+    r1 = fabs(r1);
+    dr = r1 - r0;
+    unit = unit_for(larger(larger(fabs(dx), fabs(dy)), larger(r0, r1)));
+    if (!isfinite(dr) || unit == 0 || !from_pixels(matrix, &inverse))
         return false;
+    p.length = length_under(matrix, (sqrt(dx * dx + dy * dy) + fabs(dr)) * scale_of(matrix));
     set_vector(&p, &inverse, start, unit);
     p.dx = dx * unit;
     p.dy = dy * unit;
@@ -116,7 +144,7 @@ bool place_circles(struct place *place, const struct affine *matrix, struct poin
 bool place_around(struct place *place, const struct affine *matrix, struct point center,
                   double angle)
 {
-    struct place p = {.kind = PLACE_AROUND};
+    struct place p = {.kind = PLACE_AROUND, .length = HUGE_VAL};
     struct affine inverse;
 
     if (!isfinite(angle) || !from_pixels(matrix, &inverse))
@@ -127,12 +155,13 @@ bool place_around(struct place *place, const struct affine *matrix, struct point
     return is_usable(&p);
 }
 
-// A place beyond an end is the end's, or none: `low` and `high` below. NaN stays NaN.
+// A place beyond an end is `low` or `high` below. NaN stays NaN.
 
 static inline ALWAYS void linear(const struct place *p, double row, double x, size_t count,
                                  double *places)
 {
-    double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
+    double low = p->before ? PLACE_BEFORE : (double)NAN;
+    double high = p->after ? PLACE_AFTER : (double)NAN;
 
     for (size_t i = 0; i < count; i++) {
         double t = p->ax * (x + (double)(int32_t)i) + row;
@@ -140,11 +169,14 @@ static inline ALWAYS void linear(const struct place *p, double row, double x, si
     }
 }
 
-// Circles around one point: one circle with a radius of 0 or more goes through each pixel.
+// Circles around one point: one circle with a radius of 0 or more goes through each pixel. Where
+// the two circles are one, what is inside lies before the start and what is outside after the end
+// (coregraphics/gradient:circles, same-circle): a division by 0 gives that.
 static inline ALWAYS void rings(const struct place *p, double row_a, double row_b, double x,
                                 size_t count, double *places)
 {
-    double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
+    double low = p->before ? PLACE_BEFORE : (double)NAN;
+    double high = p->after ? PLACE_AFTER : (double)NAN;
 
     for (size_t i = 0; i < count; i++) {
         double column = x + (double)(int32_t)i;
@@ -173,7 +205,8 @@ static inline ALWAYS double circle(const struct place *p, double low, double hig
 static inline ALWAYS void circles(const struct place *p, double row_a, double row_b, double x,
                                   size_t count, double *places)
 {
-    double low = p->before ? 0 : (double)NAN, high = p->after ? 1 : (double)NAN;
+    double low = p->before ? PLACE_BEFORE : (double)NAN;
+    double high = p->after ? PLACE_AFTER : (double)NAN;
     double if_zero = p->square != 0 ? 0 : (double)NAN, if_all = p->square != 0 ? 0 : 1;
 
     for (size_t i = 0; i < count; i++) {
