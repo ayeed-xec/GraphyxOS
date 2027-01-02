@@ -8,6 +8,7 @@
 
 #include <string.h>
 
+#include "audio_text.h"
 #include "parts.h"
 
 enum {
@@ -50,6 +51,34 @@ static bool read_info(const struct audio_file *file, struct audio_flac_info *inf
     return audio_get(file, MARK, bytes, sizeof bytes) &&
            (big32(bytes) & 0x7fffffff) == AUDIO_FLAC_INFO &&
            audio_flac_read_info(bytes + HEAD, info);
+}
+
+// Another layout is in a comment: the mask of a WAV file, in hexadecimal (RFC 9639, 8.6.2).
+static void read_mask(struct audio_file *file)
+{
+    static const char name[] = "WAVEFORMATEXTENSIBLE_CHANNEL_MASK=0x";
+    enum { NAME = sizeof name - 1 };
+    struct audio_text text = {0};
+    while (audio_file_next_text(file, &text)) {
+        char found[NAME + 8];
+        const uint64_t digits = (uint64_t)text.name_bytes + text.bytes - (NAME - 1);
+        if (text.name_bytes != NAME - 3 || digits == 0 || digits > 8 ||
+            !audio_get(file, text.name_place, found, NAME + (size_t)digits) ||
+            memcmp(found, name, NAME) != 0) {
+            continue;
+        }
+        uint32_t mask = 0;
+        bool good = true;
+        for (size_t i = NAME; i < NAME + digits; i++) {
+            const char c = found[i], low = (char)(c | 32);
+            good = good && ((c >= '0' && c <= '9') || (low >= 'a' && low <= 'f'));
+            mask = mask << 4 | (uint32_t)(c <= '9' ? c - '0' : low - 'a' + 10);
+        }
+        if (good && (uint32_t)__builtin_popcount(mask) == file->description.channels_per_frame) {
+            audio_read_mask(file, mask);
+        }
+        return;
+    }
 }
 
 static enum audio_file_error open(struct audio_file *file)
@@ -102,6 +131,7 @@ static enum audio_file_error open(struct audio_file *file)
         wide[i] = labels[info.channels - 1][i];
     }
     file->has_layout = audio_layout_from_labels(&file->layout, wide, info.channels);
+    read_mask(file);
     return AUDIO_FILE_OK;
 }
 

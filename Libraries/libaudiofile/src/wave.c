@@ -88,7 +88,7 @@ static bool chunk_at(const struct audio_file *file, uint64_t place, struct audio
         chunk->id != ID_DATA) {
         return false;
     }
-    if (chunk->id == ID_DATA && chunk->bytes > left) {
+    if (chunk->id == ID_DATA && chunk->bytes > left && is_holder(file, chunk)) {
         chunk->bytes = left;
     }
     return true;
@@ -102,8 +102,7 @@ static size_t chunk_head(const struct audio_file *file, uint32_t id, uint64_t by
     return 8;
 }
 
-// The labels of the lowest bits go to the first channels, and channels without a bit have none.
-static void read_mask(struct audio_file *file, uint32_t mask)
+void audio_read_mask(struct audio_file *file, uint32_t mask)
 {
     uint32_t labels[AUDIO_LAYOUT_CHANNELS];
     const uint32_t channels = file->description.channels_per_frame;
@@ -189,7 +188,7 @@ static enum audio_file_error read_format(struct audio_file *file, const struct a
     if (!audio_format_read(d, &format)) {
         return AUDIO_FILE_BAD_FORMAT;
     }
-    read_mask(file, mask);
+    audio_read_mask(file, mask);
     return AUDIO_FILE_OK;
 }
 
@@ -199,7 +198,7 @@ static enum audio_file_error open(struct audio_file *file)
     struct audio_chunk chunk = {0};
     bool format = false;
     uint32_t count = 0;
-    while (audio_file_next_chunk(file, &chunk)) {
+    while (audio_chunk_next(file, file->size, &chunk)) {
         if (++count > AUDIO_FILE_CHUNKS) {
             return AUDIO_FILE_INVALID;
         }

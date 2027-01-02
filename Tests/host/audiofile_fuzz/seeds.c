@@ -4,6 +4,7 @@
 // Writes a small file of every type into a directory, for the fuzzer to begin with.
 
 #include "../audiofile_flac/encoder.h"
+#include "audio_text.h"
 
 static bool save(const char *directory, const char *name, const void *bytes, size_t size)
 {
@@ -29,6 +30,8 @@ int main(int count, char **words)
         {"caf", AUDIO_FILE_CAF, BIG, 101u << 16 | 2},
         {"rf64", AUDIO_FILE_RF64, AUDIO_FLAG_SIGNED_INTEGER | AUDIO_FLAG_PACKED, 101u << 16 | 2},
     };
+    static const struct audio_text_item texts[] = {{"title", "Song"}, {"comments", "odd"}};
+    static const struct audio_marker_item markers[] = {{0, 1, 0, "begin"}, {2, 2, 0, NULL}};
     if (count != 2) {
         return 1;
     }
@@ -42,7 +45,9 @@ int main(int count, char **words)
         struct audio_file file;
         if (!audio_layout_from_tag(&layout, files[i].tag) ||
             audio_file_create(&file, memory_store(&m), files[i].type, &d, &layout) != 0 ||
-            audio_file_write(&file, 0, "twelve bytes", 12) != 0 || audio_file_finish(&file) != 0) {
+            audio_file_write(&file, 0, "twelve bytes", 12) != 0 ||
+            audio_file_set_texts(&file, texts, 2) != 0 ||
+            audio_file_set_markers(&file, markers, 2) != 0 || audio_file_finish(&file) != 0) {
             return 1;
         }
         if (!save(words[1], files[i].name, m.bytes, m.size)) {
