@@ -527,6 +527,7 @@ sign_disk() {
     disk_cdhash=$("$FORGE" codesign --cdhash "$tc_run/disk")
 }
 build_disk() {
+    local name
     build_families
     family_kext ECAMHostBridge
     family_kext IONVMeFamily
@@ -534,6 +535,11 @@ build_disk() {
     family_kext GOPFramebuffer
     family_kext VirtIOGPU
     family_kext IOSurface-kext # its framework has the name (ADR-660)
+    family_kext AppleUSBXHCI
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" --private-first \
+        --src Tests/kexts/usbstop/src --plist Tests/kexts/usbstop/Info.plist \
+        --out "$boot_out/USBStop.kext"
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
@@ -541,7 +547,11 @@ build_disk() {
         "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
         "$boot_out/IOSurface.kext"
         "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
-        "$families/IOHIDEventDriverSafeBoot.kext")
+        "$families/IOHIDEventDriverSafeBoot.kext" "$boot_out/AppleUSBXHCI.kext")
+    for name in IOUSBFamily AppleUSBHub IOUSBCompositeDriver IOUSBHIDDriver \
+        IOUSBHIDDriverSafeBoot AppleUSBMergeNub IOUSBUserClient; do
+        disk_kexts+=("$families/$name.kext")
+    done
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
     bash Tests/boot/disk/build.sh image "$tc_run/disk" "$tc_run/mkapfs" "$boot_out/disk.img"
 }
@@ -640,10 +650,10 @@ build_userland() {
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
-# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one with the
-# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh) and one that runs
-# a program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790). Sets
-# test_cdhashes, and adds to user_cdhash_args the --user-cdhash options for what an image
+# ADR-624, and smoke-usb.sh, ADR-634), one that stores variables (Tests/boot/smoke-nvram.sh,
+# ADR-770), one with the window server as launchd's job (Tests/boot/smoke-windowserver-display.sh)
+# and one that runs a program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790).
+# Sets test_cdhashes, and adds to user_cdhash_args the --user-cdhash options for what an image
 # trusts without making it part of the system.
 build_test_roots() {
     local name report root hash _
@@ -879,6 +889,11 @@ FACTS
         "$KC" -o "$boot_out/boot.kc" --arch arm64 --kernel "$boot_out/kernel" \
             --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
             "${disk_kexts[@]}"
+        # The same with a kext that stops a driver, for smoke-usb.sh alone.
+        "$KC" -o "$boot_out/usb.kc" --arch arm64 --kernel "$boot_out/kernel" \
+            --pseudo "$pseudo" "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
+            "${disk_kexts[@]}" "$boot_out/USBStop.kext"
+        Tools/ci/check-test-kexts.sh "$boot_out/boot.kc"
     fi
     if [ "$arch" = x86_64 ]; then
         # Wave 2 lane A: the linked x86_64 image must be what the loader and
@@ -1000,6 +1015,10 @@ FACTS
         }
         "$KC" -o "$boot_out/boot.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
             "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}"
+        "$KC" -o "$boot_out/usb.kc" --kernel "$boot_out/kernel" --pseudo "$pseudo" \
+            "$kext_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" "${disk_kexts[@]}" \
+            "$boot_out/USBStop.kext"
+        Tools/ci/check-test-kexts.sh "$boot_out/boot.kc"
     fi
     step "iig: the DriverKit headers it generates compile for $arch (WP1.9)"
     FORGE="$FORGE" KERNEL_EXPORT_HDRS="$xnu_run/$arch-graphyx/xnu/obj/EXPORT_HDRS" Tests/iig/driverkit-headers.sh

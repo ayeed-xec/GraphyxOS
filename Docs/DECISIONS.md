@@ -10169,6 +10169,283 @@ moment is too short to meet from a program; 0026, 0028 and 0029.
 The parameter calls of `IOHIDSystem` and the report handlers of the event driver were not part of
 that review and have no fuzzer.
 
+### ADR-630 — USB: Apple's published family above a controller driver of ours
+
+**Accepted (2027-01-01).** A USB keyboard needs four things under the input family: a driver for
+the controller, a hub driver that finds and numbers devices, the objects a driver matches on,
+and a driver that turns an interface of class 3 into an `IOHIDDevice`. macOS 26.5 has them in
+IOUSBHostFamily, which Apple does not publish. What Apple does publish is IOUSBFamily-560.4.2
+(OS X 10.8, APSL 2.0), already pinned here for its headers (ADR-96).
+
+- **The family is Apple's, by patch series.** `IOUSBFamily`, `AppleUSBHub`,
+  `IOUSBCompositeDriver`, `IOUSBHIDDriver`, `AppleUSBMergeNub` and `IOUSBUserClient` are built
+  from the pinned tree: 29 files, 49,019 lines, every one with the APSL notice. A trial with the
+  flags of `Kernel/kext.sh` compiled 17 of them unchanged for both architectures; the rest stop
+  at five type errors and at include paths. Changes are patches in
+  `Manifests/IOUSBFamily/patches`, as for the input family (ADR-622). This gives programs the
+  published `IOUSBLib` interfaces with Apple's own code on both sides of the call.
+- **The controller driver is ours.** `AppleUSBXHCI`, `AppleUSBEHCI`, `AppleUSBOHCI` and
+  `AppleUSBUHCI` in that tree are not built. `AppleUSBXHCI` is not read, and no build copy of
+  the tree has it (`unused` in `VENDORS`). Our driver is
+  written from the xHCI specification as a subclass of `IOUSBControllerV3`, the class Apple's
+  family gives a controller: the family already has what a controller of this kind needs (two
+  root hubs, one per speed; an address the controller chooses; endpoints for SuperSpeed). Its
+  core knows no kernel and is tested on the host against a hostile controller (ADR-631).
+- **The names are those of macOS 26.** A program finds a device by class name, and IOKitUser's
+  HID code asks for `IOUSBHostDevice` and `IOUSBHostInterface` (`IOHIDDevice.c:2692`). On macOS
+  26.3 these are `IOUSBHostDevice : IOUSBDevice : IOService` and
+  `IOUSBHostInterface : IOUSBInterface : IOService` (probe S5). Our objects get these names as
+  subclasses of the family's `IOUSBDevice` and `IOUSBInterface`, with the properties macOS
+  shows on them. Which properties a USB keyboard has there is open: the probe ran with no USB
+  device connected (R131).
+- **A device is hostile input.** Descriptors, hub status and every transfer come from a device
+  anyone can plug in. The family's parsing of them gets a host suite and a fuzzer before the
+  first device is read in a boot test, as the report descriptor did (ADR-623).
+- **Left out.** `IOUSBAppleIDs.h` has no licence notice and nothing we build includes it. ACPI
+  is used by the family to learn which ports are inside the machine; we have no ACPI family, and
+  the patch that takes this out says what is lost.
+
+*Rejected:* a family of our own after the documentation of IOUSBHostFamily (no published code
+above the controller would be Apple's, and programs would need a second implementation of
+`IOUSBLib`); Apple's controller drivers (the owner's decision: "Do not use, build or read
+AppleUSBXHCI"; the three older ones drive hardware QEMU's `qemu-xhci` does not present);
+a keyboard driver that talks to the controller without the family (a workaround: a hub, a
+second device or a program that opens the device would each need another one).
+
+*Open:* the in-kernel interface of IOUSBHostFamily (`IOUSBHostDevice::deviceRequest`,
+`IOUSBHostPipe::io`) that a kext built for macOS 26 calls is not provided by this decision; the
+classes have the names but the family's own methods.
+
+### ADR-631 — USB: the xHCI controller core knows nothing of the kernel
+
+**Accepted (2027-01-01).** The driver for the controller is ours, from the public xHCI
+specification (revision 1.2) and nothing else (ADR-630). Its hardware half is one C file,
+`Kernel/Extensions/AppleUSBXHCI/src/xhci.c`, that includes no kernel header. It reaches the
+machine through nine calls that its owner gives it (`struct xhci_host`): read and write a
+register, wait, let the controller reach memory or not, take and give back a page of memory with
+its bus address, take and give back plain memory, and the two answers, "a transfer is done" and "a port changed". In the kernel the
+owner is a subclass of `IOUSBControllerV3`; on the host it is the test. So the same code that
+runs in the kernel runs under the sanitizers against a controller that lies, before it first
+sees a machine (`Tests/host/xhci`).
+
+*What the core trusts.* The registers and the events are written by the controller, and a
+controller can be a broken or a hostile device on a bus that takes cards. The core reads from
+memory the controller can write only what it must: the events. Nothing else comes back from
+there: the addresses of the scratchpad pages, the rings and the contexts are kept in the core's
+own memory, so a controller that overwrites its copy changes nothing the core frees or follows.
+
+*Rings.* A ring that the core fills has up to four segments of one page, joined by Link blocks
+that hold bus addresses; only the last of them toggles the cycle. A block belongs to the
+controller from the moment its cycle bit is written, so that bit is written last, with a
+barrier before and after, and for a transfer of several blocks the first block's bit is written
+after all the others. The event ring is the controller's to fill: one segment, named by the
+Event Ring Segment Table, with no Link blocks, and every block in it is an event.
+
+*What a transfer is.* A transfer on a bulk or interrupt endpoint is a chain of Normal blocks
+and one Event Data block that carries a serial number of 64 bits. The controller answers with
+that number, and the core looks it up among at most 32 transfers that wait on the ring; a number
+that fits none is counted and dropped. A control transfer is matched by the address of its
+blocks, which must lie in the ring and on a block that was given out. The length that came back
+is never more than what was asked for. So no event, in any order or twice, makes the core free
+or complete something it did not start.
+
+*Commands.* One command at a time. The core waits for its answer through the owner's wait, five
+seconds; then it asks the controller to abort the command, and a controller that does not
+answer that either is stopped and called failed. Every call after that fails, every transfer
+that waited ends as lost, and the owner is told once.
+
+*Memory goes back when nobody writes there any more.* A transfer ends as "aborted", and a ring or
+a context is given back, only after the controller has confirmed that it stopped. Without that
+answer the controller has failed: it is halted, or reset when it does not halt, its way to memory
+is switched off at the bus, and only then do the transfers end, as lost.
+
+*Order of reading.* The cycle bit of an event is read first and the rest of it after a barrier. A
+processor may read ahead, and would otherwise find a new bit beside old words. The model of the
+host suite shows memory in just that order.
+
+*An endpoint that is being stopped or reset* still takes transfers; they begin afterwards. So
+does endpoint 0 after a stall, which is over with the next request. Other endpoints refuse until
+they are cleared. Clearing makes both sides count packets from the start, which takes the
+endpoint out and puts it back when it was not halted; an abort leaves the count alone.
+
+*A device that is pulled.* A call from
+inside one of the two answers may start transfers; it may not close the endpoint or the slot it
+is being told about, and is refused if it tries.
+
+*Limits.* As many slots as the controller has, at most 255; 31 endpoints each; 32 waiting
+transfers on an endpoint. A block of data stays inside 64 KiB of addresses, so a piece that
+crosses such an edge goes in two blocks, and each block says how many packets of the transfer
+come after it. A transfer has at most 64 blocks and less than 16 MiB. Only bulk and interrupt
+endpoints open, beside the control endpoint of each device: a keyboard, a mouse and a hub need
+no other kind, and to open an isochronous endpoint is an error and not a guess.
+
+*Proof.* The host suite builds the core with clang and gcc-14, warnings as errors, with the
+address and undefined-behaviour sanitizers, for rings of one and of three segments. Its
+controller answers out of order, twice, with addresses outside the ring, with lengths that are
+too long, not at all, and with 1,024 port changes at once; every allocation fails in turn.
+Forty-five changed copies of the code, each with one of these rules taken out, all fail the
+suite.
+In `fuzz.c` a fuzzer chooses what the same controller says and when, also while the driver waits
+for a command; every transfer still ends once, by an event that names it and no other, with no
+more bytes than it asked for, and all memory comes back.
+
+*Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
+controller, interrupts and the work loop) comes with the step that first boots it.
+
+*Alternatives considered.* The core in C++ inside the driver class: it could not be built
+without xnu's headers, and the hostile controller would have had to be a QEMU device. A port of
+another system's driver: the ones with a licence we could take are written against their own
+kernel's bus layer, and the rules above (what is trusted, what an event may cause) are the part
+that matters and would have had to be checked line by line anyway.
+
+### ADR-632 — USB: what Apple's family needs to build here
+
+**Accepted (2027-01-01).** The six kexts of ADR-630 build for x86_64 and arm64 in
+`Kernel/families.sh` from the pinned tree, with four patches. None changes what the code does:
+`NULL` where a number belongs, a negative `case` of an unsigned number, an unused header of the
+EHCI driver, and the next point.
+
+*ACPI.* The family asks the firmware which ports are inside the machine, through the class
+`IOACPIPlatformDevice`. Apple publishes that class in IOACPIFamily-8 (APSL 1.1, accepted by
+ADR-22). Two of its headers are pinned in `Kernel/Extensions/IOACPIFamily` and nothing of it is
+built. The code finds the object by its name in the registry; on our machines there is none, so
+each of these questions gets the answer "not known" and a port counts as one on the outside. The
+code stays as it is and works on the day a driver publishes such objects.
+
+The two headers are seen by the USB family only. IOPCIFamily turns on its own use of ACPI, which
+needs more than the headers, as soon as it can include them. So the public header of a
+controller names the class and does not include it (patch 0004), and a controller driver needs
+no ACPI header either.
+
+*Rejected:* a header of our own with the same class name (it would have to guess the layout of
+Apple's class); to take the questions out by patch (150 lines of patch for code that already
+copes with having no answer).
+
+### ADR-633 — USB: a table between the family's addresses and the controller's slots
+
+**Accepted (2027-01-01).** Apple's USB family (ADR-630) names a device by an address from 1 to
+127 that it picks itself, and speaks to a new device at address 0. An xHCI controller picks the
+addresses and names a device by its slot; it wants to be told where the device hangs. The two
+meet in `Kernel/Extensions/AppleUSBXHCI/src/devices.c`, which, like the core, includes no
+kernel header and is tested on the host (`Tests/host/xhci`).
+
+- *A new device* is announced by the family with the hub and the port it answers on. It gets a
+  slot and its address on the bus there and then, and is address 0 in the table. The family's
+  own SET_ADDRESS is not sent: it moves the entry from 0 to the address the family picked.
+- *One device at a place.* The controller refuses a second device at the same place, so
+  whatever was there goes first. A device that is reset therefore gets a fresh slot under its
+  old address, and its endpoints are opened anew.
+- *A hub that goes takes along what is behind it*, whatever order the family closes things in.
+  The tree is at most five hubs deep, as the specification says, and a sixth is refused before
+  the controller is asked.
+- *Hubs.* The family describes only high speed hubs to a controller. The others are told of
+  when the first device behind them appears, with as many ports as that needs. A low or full
+  speed device behind a high speed hub carries the slot and the port of the hub that speaks for
+  it, which is where the speed changes and not always the hub it is plugged into.
+- *The two root hubs* have up to 15 ports each, the ports of each protocol in the order of the
+  controller's own numbers; the family keeps the changes of a root hub in 16 bits.
+- *Endpoints.* The packet size, the interval and the burst of an endpoint are worked out from
+  the device's descriptor in one function that refuses what the specification does not allow. A
+  low or full speed interval is rounded down to a power of two, so that no report comes late.
+
+The calls that change the table wait for the controller, so their caller runs one at a time.
+
+*Proof.* The model of a controller refuses a second device at a place, and the suite fails
+when a device comes behind a hub that has not said it is one. In 40,000 random steps the table,
+the core and the model hold the same slots after each. Twelve changed copies of the two files
+fail the suite.
+
+*Alternatives considered.* To let the family's address be the slot number: the family reuses
+addresses in its own order, and the controller gives out the slots. To keep the endpoints of a
+device over its reset: the family closes and opens them itself when the driver asks it to
+(`UIMDeviceToBeReset`), and then there is one way to open an endpoint and not two.
+
+### ADR-634 — USB: the controller as Apple's family sees it, and keys from a real keyboard
+
+**Accepted (2027-01-01).** `AppleUSBXHCI` is an `IOUSBControllerV3`, the class that the published
+family expects of a controller. It joins the core (ADR-631) and the table (ADR-633) to IOKit and
+decides nothing that they can decide.
+
+- *One at a time.* Everything runs on the family's work loop. A call that waits for the
+  controller gives the gate back while it waits, so the other calls that wait take turns.
+- *An answer never comes from inside the question.* A request that ends, for whatever reason, is
+  put on a list, and its completion is called later, from the work loop, where the family refuses
+  a request that waits for its answer. The one exception is the next point. Drivers ask for the
+  next transfer inside a completion, and some hold a lock while they ask.
+- *Who aborts may forget.* A call that ends transfers answers those itself and returns after that,
+  also when another thread is at it: the answer may go to a place on the caller's stack. Only a
+  call from inside an answer cannot wait for that, and what it ended is answered next.
+- *A known limit.* If an answer that an aborting thread gives goes to sleep, the work loop may
+  give the next one of the same endpoint before the first has returned. No driver here does that.
+  To hold the later one back would be worse: an answer that sleeps until it comes would sleep for
+  ever.
+- *Both root hubs are made up* from the ports of each protocol, as the family wants them. They keep
+  their ports when the controller is gone, to report every device as unplugged.
+- *The way to memory opens after the reset.* The family would open it before it starts the
+  controller; the driver leaves that out and does it once the controller has forgotten the past.
+  What the firmware left open is closed once the controller is taken over and halted. It is
+  closed as well when the driver gives a controller up that it never started, and the controller
+  may not call the firmware any more.
+- *Nothing starts after the stop has begun,* whoever was waiting to do so, and what the driver
+  holds is released inside the gate.
+
+*What stays out, and says so with `kIOReturnUnsupported`:* isochronous transfers (sound, video),
+streams, and the suspending of ports and of the controller. One transfer has at most 62 pieces of
+memory, and an endpoint that has 32 transfers waiting answers the next with "no resources".
+
+*Who may open a device.* Any program: the published family asks for no right, and a driver that
+holds an interface keeps others from it.
+
+*Apple's code needed more patches* (0005 to 0013). Three functions are declared and were not
+published; each is written from what its callers and its neighbours do. A root hub says of which
+controller it is and answers within the length that was asked for, the registry names no object
+of the kernel, and the copy of a device's name has the size of its buffer. A controller that
+cannot suspend stays on while its hubs start.
+
+*What a device says of itself* is checked once, where it comes in (patch 0012,
+`USBDescriptorCheck.h`): what the family then goes through, in many places, has whole descriptors
+only. `Tests/host/usb_descriptors` walks them as the family does, with a fuzzer.
+
+*Which HID devices get a driver.* `IOUSBHIDDriver` names boot keyboards only. Apple's second list,
+`IOUSBHIDDriverSafeBoot`, a bundle without code, has the mice and all others. We ship both, for the
+reason of ADR-624.
+
+*Proof.* `Tests/boot/smoke-usb.sh` types on a USB keyboard of QEMU and moves its mouse. A program
+reads the events through `IOHIDEventServiceUserClient`, as a window server would: 10,000 keys have
+to come in order, and the mouse has to end where it was moved. Then the plug of the keyboard is
+pulled while it types, and put back, 40 times, in a port of the controller and in one of a hub by
+turns; every fourth time the hub goes with it, and the mouse moves all the while. After the first
+twelve, no zone of the kernel may grow with the plugs. The use of a zone is counted after every
+four plugs, as the least of a few looks. In a set of counts a zone has grown when the least of the
+last third is more than the most of the first. Uses come and go by a few, so that alone is no
+leak; one is a zone that grows in four sets in turn and ends each higher than the one before. A
+block of 700 bytes lost with every fourth plug is found so, with one processor and with four. The
+same is asked of opening and closing the events of a device that stays. One zone is left out,
+`zcc_magazine_zone`, the allocator's own, for what each processor keeps of the others.
+The pmap of x86_64 takes its spare entries first
+(`Manifests/xnu/patches/x86-spare-mapping-entries`), so that its zone is counted too.
+
+*The driver stops and starts.* `Tests/kexts/usbstop` ends the driver while a key is typed, as
+often as plugs were pulled, and has the PCI device matched again; it is in a collection of its
+own, `usb.kc`, that nothing else starts. `Tools/ci/check-test-kexts.sh` fails when another
+collection has it. The table of power states of a controller goes with it (patch 0014 of
+IOUSBFamily). The PCI family resets a device that its driver has left
+before the next match; the controller of QEMU has no such reset, so its first match fails and the
+second does not.
+
+*A tablet* of QEMU says where the pointer is. Eight places, the corners among them, come out as
+they went in, to three parts in 65,536. IOHIDEventDriver can take a part off each end of such a
+range, but only where a personality asks for it.
+
+*Time.* From the interrupt of the controller, which gives an event its time, to the program, half
+of 20,000 events took 0.6 to 0.9 ms on both architectures, and 99 of 100 at most 1.1 to 1.8 ms in
+several runs. That is QEMU without hardware help on a shared server with four processors: it says
+that nothing waits, not how fast a Mac would be.
+
+*Alternatives considered.* A family of our own with the newer class names of macOS
+(`IOUSBHostFamily`): nothing of it is published but headers, and the HID drivers stand on the
+older one. Those names come as a layer above this one when a program asks for them.
+
 ### ADR-640 — Security's corecrypto calls: the published callers are the contract, and a test holds it
 
 **Proposed.** Built with this change; the owner has not decided yet.

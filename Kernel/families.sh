@@ -4,15 +4,18 @@
 #
 # Build the I/O Kit families the disk, network and display stacks stand on
 # (ADR-201, ADR-380, ADR-610), from Apple's published sources: IOPCIFamily.kext,
-# IOStorageFamily.kext, IONetworkingFamily.kext, IOGraphicsFamily.kext and
-# IOHIDFamily.kext (ADR-622). A family has two products, the kext and the headers
+# IOStorageFamily.kext, IONetworkingFamily.kext, IOGraphicsFamily.kext,
+# IOHIDFamily.kext (ADR-622) and IOUSBFamily.kext (ADR-630). A family has two products, the kext and the headers
 # its drivers include, so <out> holds
 #
 #   IOPCIFamily.kext  IOStorageFamily.kext  IONetworkingFamily.kext
 #   IOGraphicsFamily.kext  IOHIDFamily.kext  IOHIDEventDriver.kext
 #   IOHIDEventDriverSafeBoot.kext
+#   IOUSBFamily.kext  AppleUSBHub.kext  IOUSBCompositeDriver.kext
+#   IOUSBHIDDriver.kext  IOUSBHIDDriverSafeBoot.kext  AppleUSBMergeNub.kext
+#   IOUSBUserClient.kext
 #   include/          IOKit/pci, IOKit/storage, IOKit/network, IOKit/graphics,
-#                     IOKit/i2c and what iig writes of the DriverKit classes; a
+#                     IOKit/i2c, IOKit/usb and what iig writes of the DriverKit classes; a
 #                     driver passes it as --include-first
 #
 # <out> is new for each run.
@@ -44,13 +47,16 @@ FORGE=${FORGE:?set FORGE to the forge binary}
 mkdir -p "$out"
 out=$(cd "$out" && pwd -P)
 
-# The build works on copies: IOPCIFamily, IOGraphicsFamily and IOHIDFamily take a patch series.
+# The build works on copies: IOPCIFamily, IOGraphicsFamily,
+# IOHIDFamily and IOUSBFamily take a patch series.
 pci=$out/src/IOPCIFamily
 storage=$out/src/IOStorageFamily
 networking=$out/src/IONetworkingFamily
 graphics=$out/src/IOGraphicsFamily
 hid=$out/src/IOHIDFamily
 hid_events=$out/src/IOHIDEventHeaders
+usb=$out/src/IOUSBFamily
+usb_drivers=(AppleUSBHub IOUSBCompositeDriver IOUSBHIDDriver AppleUSBMergeNub IOUSBUserClient)
 mkdir -p "$out/src"
 cp -R Kernel/Extensions/IOPCIFamily "$pci"
 cp -R Kernel/Extensions/IOStorageFamily "$storage"
@@ -58,6 +64,13 @@ cp -R Kernel/Extensions/IONetworkingFamily "$networking"
 cp -R Kernel/Extensions/IOGraphicsFamily "$graphics"
 cp -R Kernel/Extensions/IOHIDFamily "$hid"
 cp -R Kernel/Extensions/IOHIDEventHeaders "$hid_events"
+# Of the USB tree only what is built: its controller drivers are left where they are (ADR-630).
+mkdir -p "$usb"
+cp Kernel/Extensions/IOUSBFamily/IOUSBFamilyInfoPlist.pch "$usb/"
+for name in IOUSBFamily "${usb_drivers[@]}"; do
+    cp -R "Kernel/Extensions/IOUSBFamily/$name" "$usb/$name"
+done
+
 patch_series() { # <component> <copy>
     local entry
     while read -r entry; do
@@ -71,6 +84,7 @@ patch_series IOPCIFamily "$pci"
 patch_series IOGraphicsFamily "$graphics"
 patch_series IOHIDFamily "$hid"
 patch_series IOHIDEventHeaders "$hid_events"
+patch_series IOUSBFamily "$usb"
 
 # The headers, under the names Apple's projects install them.
 include=$out/include
@@ -91,6 +105,13 @@ done
 cp "$hid"/IOHIDSystem/IOKit/hidsystem/*.h "$hid"/IOHIDSystem/*.h \
     "$hid/IOHIDFamily/IOHIDUsageTables.h" "$include/IOKit/hidsystem/"
 cp "$hid"/IOHIDFamily/IOHID{Device,EventService}Types.h "$include/HIDDriverKit/"
+mkdir -p "$include/IOKit/usb"
+cp "$usb"/*/Headers/*.h "$include/IOKit/usb/"
+# Two headers of the ACPI family, for the USB family alone: the PCI family turns its own use of
+# ACPI on when it can include them (ADR-632).
+acpi=$out/src/acpi
+mkdir -p "$acpi/IOKit/acpi"
+cp Kernel/Extensions/IOACPIFamily/*.h "$acpi/IOKit/acpi/"
 # xnu exports this one to families only, not in Kernel.framework.
 cp "$xnu_src/iokit/IOKit/perfcontrol/IOPerfControl.h" "$include/IOKit/perfcontrol/"
 # Apple's Kernel.framework has AvailabilityVersions' headers too
@@ -203,3 +224,24 @@ for name in IOHIDEventDriver IOHIDEventDriverSafeBoot; do
     cp "$out/src/$name.plist" "$out/$name.kext/Contents/Info.plist"
     echo "kext: $out/$name.kext"
 done
+
+# The USB family and the drivers above it. Their property lists take the versions from the
+# file that Xcode would include first.
+for name in IOUSBFamily "${usb_drivers[@]}"; do
+    clang -E -P -undef -traditional-cpp -x c -imacros "$usb/IOUSBFamilyInfoPlist.pch" \
+        -DIOUSBLIB_PATH=IOUSBFamily.kext/Contents/PlugIns/IOUSBLib.bundle \
+        "$usb/$name/$name.plist" -o "$out/src/$name.plist"
+    FORGE=$FORGE bash Kernel/kext.sh "${common[@]}" --src "$usb/$name/Classes" \
+        --include-first "$usb/$name/Headers" --include-first "$usb/IOUSBFamily/Headers" \
+        --include-first "$usb/IOUSBUserClient/Headers" --include-first "$usb" \
+        --include-first "$acpi" \
+        --plist "$out/src/$name.plist" --out "$out/$name.kext"
+done
+
+# The list of IOUSBHIDDriver has boot keyboards alone. This bundle without code has the mice
+# and every other HID interface.
+mkdir -p "$out/IOUSBHIDDriverSafeBoot.kext/Contents"
+clang -E -P -undef -traditional-cpp -x c -imacros "$usb/IOUSBFamilyInfoPlist.pch" \
+    "$usb/IOUSBHIDDriver/IOUSBHIDDriverSafeBoot.plist" \
+    -o "$out/IOUSBHIDDriverSafeBoot.kext/Contents/Info.plist"
+echo "kext: $out/IOUSBHIDDriverSafeBoot.kext"

@@ -224,7 +224,7 @@ static void lamps(mach_port_t resource)
             usleep(1000);
             continue;
         }
-        if (next(&device, request, sizeof(request)) < 24)
+        if (next(&device, request, sizeof(request), 10000) < 24)
             break;
         requests++;
         memcpy(&answer[1], request + 16, sizeof(answer[1])); /* the token of the request */

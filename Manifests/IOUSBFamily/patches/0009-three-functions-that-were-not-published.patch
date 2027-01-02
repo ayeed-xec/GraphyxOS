@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the source that is published calls these and has them in its headers, and nowhere says what they do.
+#      They are written here from their callers and from the USB specifications.
+--- a/AppleUSBHub/Classes/AppleUSBHub.cpp
++++ b/AppleUSBHub/Classes/AppleUSBHub.cpp
+@@ -3156,6 +3156,15 @@
+ 	
+ }
+ 
++IOReturn
++AppleUSBHub::SetPortPower(UInt16 port, UInt32 on)
++{
++	// USB 2.0 11.24.2.13 and 11.24.2.2, and the same in USB 3.2 10.16.2
++	return on == kHubPortPowerOff ? ClearPortFeature(kUSBHubPortPowerFeature, port) : SetPortFeature(kUSBHubPortPowerFeature, port);
++}
++
++
++
+ //================================================================================================
+ //
+ //   SetPortLinkState
+--- a/AppleUSBHub/Classes/AppleUSBHubPort.cpp
++++ b/AppleUSBHub/Classes/AppleUSBHubPort.cpp
+@@ -3148,6 +3148,18 @@
+ }
+ 
+ 
++IOReturn
++AppleUSBHubPort::HandleLinkState(UInt16 changeFlags, UInt16 statusFlags)
++{
++#pragma unused (changeFlags)
++	// A link in this state stays there until its port has a warm reset (USB 3.2 7.5.2.2). The other
++	// states are passed through or are left by themselves.
++	if (GETLINKSTATE(statusFlags) != kSSHubPortLinkStateSSInactive)
++		return kIOReturnSuccess;
++	return _hub->SetPortFeature(kUSBHubPortBHPortResetFeature, _portNum);
++}
++
++
+ IOReturn 
+ AppleUSBHubPort::DefaultPortLinkStateChangeHandler(UInt16 changeFlags, UInt16 statusFlags)
+ {
+--- a/IOUSBFamily/Classes/IOUSBControllerV3.cpp
++++ b/IOUSBFamily/Classes/IOUSBControllerV3.cpp
+@@ -1494,6 +1494,15 @@
+ 	}
+ }
+ 
++UInt32
++IOUSBControllerV3::GetErrataBits(UInt16 vendorID, UInt16 deviceID, UInt16 revisionID)
++{
++	// Everything that is known of a controller is in the one table.
++	return IOUSBControllerV2::GetErrataBits(vendorID, deviceID, revisionID);
++}
++
++
++
+ IOReturn
+ IOUSBControllerV3::CheckForRootHubChanges(void)
+ {

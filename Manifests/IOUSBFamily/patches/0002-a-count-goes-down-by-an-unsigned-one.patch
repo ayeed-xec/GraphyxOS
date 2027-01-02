@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the direction of a count is an unsigned number, and a case of it cannot be negative in C++11.
+#      The value is the same.
+--- a/AppleUSBHub/Classes/AppleUSBHub.cpp
++++ b/AppleUSBHub/Classes/AppleUSBHub.cpp
+@@ -5429,7 +5429,7 @@
+ 			USBLog(6, "AppleUSBHub[%p]::ChangeOutstandingIO(+) now (%d) fromPowerChange(%s)", me, (int)me->_outstandingIO, me->_outstandingIOFromPowerChange ? "true" : "false");
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			--me->_outstandingIO;
+             if (fromPowerChange)
+                 me->_outstandingIOFromPowerChange = false;
+@@ -5525,7 +5525,7 @@
+ 			USBLog(3, "AppleUSBHub[%p]::ChangeRaisedPowerState(+) now (%d)", me, (int)me->_raisedPowerStateCount);
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			--me->_raisedPowerStateCount;
+ 			USBLog(3, "AppleUSBHub[%p]::ChangeRaisedPowerState(-) now (%d)", me, (int)me->_raisedPowerStateCount);
+ 			break;
+@@ -5616,7 +5616,7 @@
+ 			USBLog(3, "AppleUSBHub[%p]::ChangeOutstandingResumes(+) now (%d)", me, (int)me->_outstandingResumes);
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			--me->_outstandingResumes;
+ 			USBLog(3, "AppleUSBHub[%p]::ChangeOutstandingResumes(-) now (%d)", me, (int)me->_outstandingResumes);
+ 			break;
+--- a/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
++++ b/IOUSBHIDDriver/Classes/IOUSBHIDDriver.cpp
+@@ -2769,7 +2769,7 @@
+ 			me->_outstandingIO++;
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			if (!--me->_outstandingIO && me->_needToClose)
+ 			{
+ 				USBLog(3, "IOUSBHIDDriver(%s)[%p]::ChangeOutstandingIO isInactive = %d, outstandingIO = %d - closing device", me->getName(), me, me->isInactive(), (uint32_t)me->_outstandingIO);
+--- a/IOUSBUserClient/Classes/IOUSBDeviceUserClient.cpp
++++ b/IOUSBUserClient/Classes/IOUSBDeviceUserClient.cpp
+@@ -2421,7 +2421,7 @@
+ 			me->fOutstandingIO++;
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			if (!--me->fOutstandingIO && me->fNeedToClose && !me->FOWNER_WAS_RELEASED)
+ 			{
+ 				USBLog(6, "IOUSBDeviceUserClientV2[%p]::ChangeOutstandingIO isInactive = %d, outstandingIO = %d - closing device", me, me->isInactive(), me->fOutstandingIO);
+--- a/IOUSBUserClient/Classes/IOUSBInterfaceUserClient.cpp
++++ b/IOUSBUserClient/Classes/IOUSBInterfaceUserClient.cpp
+@@ -4274,7 +4274,7 @@
+ 			me->fOutstandingIO++;
+ 			break;
+ 			
+-		case -1:
++		case (UInt32)-1:
+ 			if (!--me->fOutstandingIO && me->fNeedToClose && !me->FOWNER_WAS_RELEASED)
+             {
+                 USBLog(6, "IOUSBInterfaceUserClientV2[%p]::ChangeOutstandingIO isInactive = %d, outstandingIO = %d - closing device",  me, me->isInactive(), me->fOutstandingIO);

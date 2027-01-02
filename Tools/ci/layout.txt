@@ -62,6 +62,8 @@ comp  Kernel/Extensions/IOHIDFamily-support
 comp  Kernel/Extensions/IOHIDEventHeaders
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
+comp  Kernel/Extensions/IOACPIFamily
+comp  Kernel/Extensions/AppleUSBXHCI
 comp  Kernel/Extensions/IONetworkingFamily
 comp  Kernel/Extensions/IO82574L
 comp  Kernel/Extensions/IOGraphicsFamily
