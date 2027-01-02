@@ -66,6 +66,7 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/bin/foundation-cf" = "test-foundation-cf"
 "/bin/foundation" = "test-foundation"
 "/bin/quartzcore" = "test-quartzcore"
+"/bin/reachability" = "test-reachability"
 "/bin/collections" = "test-collections"
 "/bin/system-version" = "test-system-version"
 "/bin/signposts" = "test-signposts"
@@ -103,6 +104,8 @@ components = ["dyld", "libplugin", "libobjcplugin", "objc4-trampolines"]
 "/System/Library/Frameworks/Foundation.framework/Versions/Current" = "C"
 "/System/Library/Frameworks/QuartzCore.framework/QuartzCore" = "Versions/Current/QuartzCore"
 "/System/Library/Frameworks/QuartzCore.framework/Versions/Current" = "A"
+"/System/Library/Frameworks/SystemConfiguration.framework/SystemConfiguration" = "Versions/Current/SystemConfiguration"
+"/System/Library/Frameworks/SystemConfiguration.framework/Versions/Current" = "A"
 
 [files]
 "/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

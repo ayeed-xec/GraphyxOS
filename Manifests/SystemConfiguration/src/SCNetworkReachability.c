@@ -64,6 +64,12 @@ struct __SCNetworkReachability {
 static CFTypeID type_id = _kCFRuntimeNotATypeID;
 static pthread_once_t type_once = PTHREAD_ONCE_INIT;
 
+/*
+ * The kernel answers a route request at once. A process is not held longer than this when the
+ * answer does not come; the caller is then told that the flags are not known.
+ */
+enum { ANSWER_LIMIT_MS = 2000 };
+
 /* --- judging ----------------------------------------------------------------------------- */
 
 /*
@@ -74,7 +80,6 @@ static int route_look_up(const struct sockaddr *address, struct reach_route *rou
 {
     static _Atomic int32_t sequences;
     uint8_t request[REACH_REQUEST_MAX];
-    uint8_t message[2048];
     struct reach_answer answer;
     int32_t sequence = atomic_fetch_add(&sequences, 1) + 1;
     pid_t self = getpid();
@@ -101,20 +106,8 @@ static int route_look_up(const struct sockaddr *address, struct reach_route *rou
         }
         goto done;
     }
-    for (;;) {
-        ssize_t got = read(fd, message, sizeof(message));
-
-        if (got == -1) {
-            if (errno == EINTR) {
-                continue;
-            }
-            goto done;
-        }
-        /* The socket also hears what others change; only the answer to this request counts. */
-        if (reach_answer_read(message, (size_t)got, &answer) == 0 && answer.sequence == sequence &&
-            answer.pid == self) {
-            break;
-        }
+    if (reach_answer_wait(fd, sequence, self, ANSWER_LIMIT_MS, &answer) == -1) {
+        goto done;
     }
     result = 0;
     if (answer.error != 0) {
@@ -616,7 +609,12 @@ Boolean SCNetworkReachabilityScheduleWithRunLoop(SCNetworkReachabilityRef const_
         goto out;
     }
     if (target->run_loop_source == NULL) {
-        CFRunLoopSourceContext source = {.version = 0, .info = target, .perform = run_loop_perform};
+        /* The source keeps the target for as long as the source itself lives. */
+        CFRunLoopSourceContext source = {.version = 0,
+                                         .info = target,
+                                         .retain = CFRetain,
+                                         .release = CFRelease,
+                                         .perform = run_loop_perform};
 
         target->run_loop_source = CFRunLoopSourceCreate(CFGetAllocator(target), 0, &source);
         if (target->run_loop_source == NULL) {

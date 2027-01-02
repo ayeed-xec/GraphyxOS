@@ -112,10 +112,10 @@ for arch in "$@"; do
 	fi
 	# On arm64 `vectors` runs among the others.
 	vectors=()
-	programs=29
+	programs=30
 	if [[ $arch = arm64 ]]; then
 		vectors=('^vectors: 22 checks, 0 failed$' '^init: vectors exited with 0$')
-		programs=30
+		programs=31
 	fi
 	boot "$arch" all \
 		'^BSD root: md0,' \
@@ -183,6 +183,8 @@ for arch in "$@"; do
 		'^version-file: Version 26\.5 \(Build 25F71\)$' \
 		'^version-file: 11 checks, 0 failed$' \
 		'^init: version-file exited with 0$' \
+		'^reachability: [0-9]+ checks, 0 failed$' \
+		'^init: reachability exited with 0$' \
 		"^init: 0 of $programs programs failed\$" \
 		'initproc failed to start .*\(signal 0, exit status 42 \)$'
 done
