@@ -3,7 +3,8 @@
 
 /*
  * damage <image> <what> <new image>: copies an APFS image and spoils one thing in the copy.
- * Without arguments: lists what it can spoil, and what our fsck_apfs exits with after it.
+ * Without arguments: lists what it can spoil, and what our fsck_apfs exits with after it. It can
+ * also spoil `field-pool-offset`, and `long-keys` in an image with blocks of 16384 bytes.
  *
  * Damage to an object breaks its checksum, as a bad disk does. Damage to a field gives the object
  * a new checksum, as a mistake in a file system does: only a check of what the field means can
@@ -497,6 +498,67 @@ static void f_reference_owner(void)
     add(extents(), extent_value() + 8, 8, 1000);
 }
 
+/* An offset of a table in the space manager that wraps when the length of the table is added. */
+static void f_pool_offset(void)
+{
+    uint8_t b[BLOCK];
+
+    get(spaceman(), b);
+    apfs_put_le32(b + 328, 0xfffffffeu);
+    put_sealed(spaceman(), b);
+}
+
+/*
+ * A key that is longer than any key is, in an image with blocks of LONG bytes: the newest root of
+ * a file-system tree that is one leaf becomes a leaf with two such keys, which differ at their end.
+ */
+#define LONG 16384u
+#define LONG_KEY 6000u
+static void long_keys(void)
+{
+    static uint8_t b[LONG];
+    static uint8_t node[LONG];
+    uint64_t at = 0;
+    uint64_t newest = 0;
+    uint8_t head[8];
+    const uint32_t keys = 56u + 16u; /* the table of contents has two entries of 8 bytes */
+    const uint32_t end = LONG - 40u; /* the tree's information is behind the values */
+
+    for (uint64_t i = 1; i < blocks * BLOCK / LONG; i++) {
+        need(pread(image, b, LONG, (off_t)(i * LONG)) == (ssize_t)LONG, "cannot read");
+        if (apfs_le64(b) == apfs_fletcher64(b, LONG) &&
+            (apfs_le32(b + 24) & APFS_OBJ_TYPE_MASK) == APFS_TYPE_BTREE &&
+            apfs_le32(b + 28) == APFS_TYPE_FSTREE && apfs_le16(b + 32) == 3 &&
+            apfs_le32(b + 36) != 0 && apfs_le64(b + 16) >= newest) {
+            newest = apfs_le64(b + 16);
+            at = i;
+            memcpy(node, b, LONG);
+        }
+    }
+    need(at != 0, "no file-system tree of one leaf");
+    memcpy(head, node + 56 + apfs_le16(node + 42) + apfs_le16(node + 56), 8);
+    memset(node + 56, 0, end - 56u);
+    apfs_put_le32(node + 36, 2);
+    apfs_put_le16(node + 40, 0);
+    apfs_put_le16(node + 42, 16);
+    apfs_put_le16(node + 44, 2u * LONG_KEY);
+    apfs_put_le16(node + 46, (uint16_t)(end - keys - 2u * LONG_KEY - 16u));
+    apfs_put_le16(node + 48, 0xffff);
+    apfs_put_le16(node + 52, 0xffff);
+    for (uint32_t i = 0; i < 2; i++) {
+        uint8_t *entry = node + 56 + 8u * i;
+
+        apfs_put_le16(entry, (uint16_t)(i * LONG_KEY));
+        apfs_put_le16(entry + 2, LONG_KEY);
+        apfs_put_le16(entry + 4, (uint16_t)(8u * (i + 1u)));
+        apfs_put_le16(entry + 6, 8);
+        memcpy(node + keys + i * LONG_KEY, head, 8);
+        node[keys + i * LONG_KEY + LONG_KEY - 1u] = (uint8_t)i;
+    }
+    apfs_put_le64(node, apfs_fletcher64(node, LONG));
+    need(pwrite(image, node, LONG, (off_t)(at * LONG)) == (ssize_t)LONG, "cannot write");
+}
+
 /* After each: what our fsck_apfs exits with. */
 static const struct {
     const char *name;
@@ -591,12 +653,18 @@ int main(int argc, char **argv)
     }
     need(argc == 4, "usage: damage [<image> <what> <new image>]");
     copy_image(argv[1], argv[3]);
+    /* These two are not in the list: nobody knows what Apple's tool makes of them. */
+    if (strcmp(argv[2], "long-keys") == 0) {
+        long_keys();
+        return close(image) == 0 ? 0 : 2;
+    }
     host.block_size = BLOCK;
     host.read_blocks = host_read;
     host.alloc = host_alloc;
     host.free = host_free;
     need(apfs_nx_open(&host, &nx) == APFS_ERR_OK, "no container");
-    need(apfs_omap_open(&host, BLOCK, nx.omap_oid, &map) == APFS_ERR_OK, "no object map");
+    need(apfs_omap_open(&host, BLOCK, nx.block_count, nx.omap_oid, &map) == APFS_ERR_OK,
+         "no object map");
     need(apfs_omap_lookup(&map, nx.fs_oid[0], nx.xid, &val) == APFS_ERR_OK, "no volume");
     volume_block = val.ov_paddr;
     need(apfs_volume_open(&host, &nx, nx.fs_oid[0], &volume) == APFS_ERR_OK, "no volume");
@@ -606,6 +674,11 @@ int main(int argc, char **argv)
             apfs_volume_close(&volume);
             return close(image) == 0 ? 0 : 2;
         }
+    }
+    if (strcmp(argv[2], "field-pool-offset") == 0) {
+        f_pool_offset();
+        apfs_volume_close(&volume);
+        return close(image) == 0 ? 0 : 2;
     }
     need(0, "nothing of that name");
     return 2;

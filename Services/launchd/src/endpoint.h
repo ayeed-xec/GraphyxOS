@@ -98,6 +98,7 @@ enum endpoint_routine {
     ENDPOINT_ROUTINE_SWAP_INTEGER,
     ENDPOINT_ROUTINE_SWITCH_SESSION,
     ENDPOINT_ROUTINE_LOOK_UP_BUNDLE,
+    ENDPOINT_ROUTINE_ACTIVATE_SOCKET, /* endpoint_activate_socket alone */
 };
 
 struct endpoint_request {
@@ -148,6 +149,9 @@ void endpoint_domain_destroy(struct endpoint_domain *d);
 /* The domains between a caller's private one and the system: gui and user. */
 #define ENDPOINT_DOMAINS_MAX 2
 
+/* The rights in one answer to launch_activate_socket. */
+#define ENDPOINT_SOCKETS_MAX 64
+
 /*
  * What the names of other domains than the system's need from the runtime. scope_of
  * returns the scope of the caller's private domain, 0 when it has none. domains_of
@@ -156,7 +160,8 @@ void endpoint_domain_destroy(struct endpoint_domain *d);
  * that domain. parent_port and session_port give the bootstrap port of the parent
  * domain, and of the user's background domain. look_up_bundle makes
  * sure that the domain has the service and sets *scope, or returns a bootstrap
- * error; the look-up itself is then done here.
+ * error; the look-up itself is then done here. activate_socket gives up to
+ * ENDPOINT_SOCKETS_MAX send rights, or a bootstrap error and none.
  */
 struct endpoint_clients {
     void *ctx;
@@ -166,6 +171,8 @@ struct endpoint_clients {
                          uint64_t scopes[ENDPOINT_DOMAINS_MAX]);
     int (*parent_port)(void *ctx, const struct endpoint_request *req, bootstrap_port_t *port);
     int (*session_port)(void *ctx, const struct endpoint_request *req, bootstrap_port_t *port);
+    int (*activate_socket)(void *ctx, const struct endpoint_request *req,
+                           bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count);
 };
 
 void endpoint_set_clients(struct endpoint_domain *d, const struct endpoint_clients *clients);
@@ -193,6 +200,9 @@ void endpoint_reply_sent(struct endpoint_domain *d, bootstrap_port_t port);
 
 int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *req,
                      struct endpoint_reply *rep);
+/* The sockets of the caller's job under req->name; the rights are the caller's of this. */
+int endpoint_activate_socket(struct endpoint_domain *d, const struct endpoint_request *req,
+                             bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count);
 bool endpoint_next_action(struct endpoint_domain *d, struct endpoint_action *out);
 /* A name in the system's scope, and in any scope. */
 struct endpoint *endpoint_find(struct endpoint_domain *d, const char *name);

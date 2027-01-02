@@ -462,7 +462,7 @@ static int make_tree(struct harness *h, const struct config *c, uint32_t usable)
     free(buf);
     if (rc != 0)
         return APFS_ERR_IO;
-    rc = apfs_btree_open_at(&h->host, BLOCK, root_oid, b, SUBTYPE, &h->tree);
+    rc = apfs_btree_open_at(&h->host, BLOCK, UINT64_MAX, root_oid, b, SUBTYPE, &h->tree);
     if (rc != APFS_ERR_OK)
         return rc;
     if (c->virt)
@@ -1771,7 +1771,8 @@ static void test_build(void)
             CHECK(t.node_count <= (sizes[i] + 143u) / 144u + 7u, "%u: packed in %llu nodes",
                   sizes[i], (unsigned long long)t.node_count);
             q.at = 0;
-            CHECK(apfs_btree_open(&h.host, BLOCK, t.root_oid, SUBTYPE, &again) == APFS_ERR_OK &&
+            CHECK(apfs_btree_open(&h.host, BLOCK, UINT64_MAX, t.root_oid, SUBTYPE, &again) ==
+                          APFS_ERR_OK &&
                       again.key_count == sizes[i] && again.node_count == t.node_count,
                   "open built tree");
             CHECK(apfs_btree_walk(&again, seq_check, &q) == APFS_ERR_OK && q.at == sizes[i],
@@ -1784,6 +1785,76 @@ static void test_build(void)
         }
         disk_free(&h.d);
     }
+}
+
+static int count_cb(const struct apfs_btree_entry *e, void *arg)
+{
+    (void)e;
+    ++*(uint64_t *)arg;
+    return APFS_ERR_OK;
+}
+
+/* Makes every entry of an index node name the child of its first entry. */
+static uint64_t name_one_child(struct harness *h, uint64_t paddr, int is_root)
+{
+    uint8_t b[BLOCK];
+    const uint32_t end = BLOCK - (is_root ? INFO : 0u);
+    uint64_t child;
+    uint32_t i;
+
+    if (read_block(h, paddr, b) != APFS_ERR_OK || apfs_le16(b + 34) == 0)
+        return 0;
+    child = raw_child(h, b, 0, is_root);
+    for (i = 1; i < apfs_le32(b + 36); i++)
+        put64(b + end - apfs_le16(b + HDR + (size_t)i * 4u + 2u), child);
+    put64(b, apfs_fletcher64(b, BLOCK));
+    memcpy(h->d.data + (size_t)paddr * BLOCK, b, BLOCK);
+    return child;
+}
+
+/*
+ * A tree reaches each of its nodes once. One whose nodes name a child many times has as many
+ * places to go as the image likes, and a walk reads no more nodes than the tree has.
+ */
+static void test_repeats(void)
+{
+    struct harness h;
+    struct apfs_btree t;
+    struct apfs_btree again;
+    struct seq q = {0};
+    uint64_t seen = 0;
+    uint64_t child;
+    uint8_t key[16] = {0};
+    int rc;
+
+    CHECK(make_tree(&h, &g_configs[3], 1000) == APFS_ERR_OK, "make tree");
+    rc = apfs_btree_build(&h.host, BLOCK, APFS_OBJ_PHYSICAL, SUBTYPE, 0x14, 16, 8, 0, &h.txn, 30000,
+                          seq_next, &q, &t);
+    CHECK(rc == APFS_ERR_OK && t.root_level == 2, "build rc %d, level %u", rc, t.root_level);
+    h.tree = t;
+    CHECK(apfs_btree_open(&h.host, BLOCK, t.node_count - 1u, t.root_oid, SUBTYPE, &again) ==
+              APFS_ERR_CORRUPT,
+          "more nodes than blocks");
+    CHECK(apfs_btree_open(&h.host, BLOCK, t.node_count, t.root_oid, SUBTYPE, &again) == APFS_ERR_OK,
+          "as many nodes as blocks");
+    h.d.reads = 0;
+    CHECK(apfs_btree_walk(&again, count_cb, &seen) == APFS_ERR_OK && seen == 30000 &&
+              h.d.reads == t.node_count,
+          "a walk reads each node once: %u of %llu", h.d.reads, (unsigned long long)t.node_count);
+    child = name_one_child(&h, t.root_oid, 1);
+    CHECK(child != 0 && name_one_child(&h, child, 0) != 0, "nodes that name one child");
+    h.d.reads = 0;
+    seen = 0;
+    rc = apfs_btree_walk(&again, count_cb, &seen);
+    CHECK(rc == APFS_ERR_CORRUPT && h.d.reads <= t.node_count,
+          "a walk of such a tree ends: rc %d after %u reads for %llu nodes", rc, h.d.reads,
+          (unsigned long long)t.node_count);
+    h.d.reads = 0;
+    seen = 0;
+    put64(key, 1);
+    rc = apfs_btree_walk_from(&again, cmp_key, key, 16, count_cb, &seen);
+    CHECK(rc == APFS_ERR_CORRUPT && h.d.reads <= t.node_count, "and one from a key: rc %d", rc);
+    disk_free(&h.d);
 }
 
 /* What an update must refuse: a node newer than the checkpoint, a tree with flags it would lose,
@@ -1844,6 +1915,7 @@ int main(int argc, char **argv)
         test_model(&g_configs[i], ops);
     test_in_place();
     test_build();
+    test_repeats();
     test_refusals();
     for (i = 0; i < 6; i++)
         test_wide(i & 1u, i >= 2u, i >= 4u, ops / 20u);

@@ -166,6 +166,12 @@ static void test_odd_calls(void)
     CHECK_INT(sink.lines, 0);
     log_message_for(&sink.log, 501, LOG_ERROR, "%s", "a\nb\x1b[2J\x7f");
     CHECK(strcmp(sink.last, "launchd: a?b?[2J?") == 0);
+    /* Nor a byte over 0x7e: the controls of an 8-bit terminal, and marks that turn a line. */
+    log_message_for(&sink.log, 501, LOG_ERROR, "%s",
+                    "c\x9b"
+                    "2Jd\xe2\x80\xae"
+                    "e\xff");
+    CHECK(strcmp(sink.last, "launchd: c?2Jd???e?") == 0);
     log_message_for(&sink.log, 501, LOG_ERROR, "%1000d", 7);
     CHECK_INT(strlen(sink.last), LOG_LINE_MAX);
     /* A clock that goes back starts a new second and does not stop the log. */

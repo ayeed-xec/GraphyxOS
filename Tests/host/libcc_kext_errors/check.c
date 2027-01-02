@@ -16,8 +16,12 @@
 
 #include "../libcc_kext_rsa/keys.h"
 
+#include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 static int passed;
 static int failed;
@@ -47,6 +51,52 @@ static int decode_len(const unsigned char *b, size_t n)
     const uint8_t *p = b;
 
     return cck_der_decode_len(&len, &p, b + n);
+}
+
+/* True when `fn` ends its process through cc_abort(). */
+static int stops(void (*fn)(void))
+{
+    const pid_t pid = fork();
+    int status = 0;
+
+    if (pid < 0) {
+        abort();
+    }
+    if (pid == 0) {
+        fclose(stderr);
+        fn();
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    return WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT;
+}
+
+static unsigned char unseeded_ctx[512];
+
+static void draw_unseeded(void)
+{
+    unsigned char out[16];
+
+    random_generate(unseeded_ctx, out, sizeof(out));
+}
+
+static void uniform_unseeded(void)
+{
+    uint64_t u;
+
+    random_uniform(unseeded_ctx, 100, &u);
+}
+
+static void draw_no_context(void)
+{
+    unsigned char out[16];
+
+    random_generate(NULL, out, sizeof(out));
+}
+
+static void init_unseeded(void)
+{
+    random_kmem_init(unseeded_ctx);
 }
 
 int main(void)
@@ -569,12 +619,12 @@ int main(void)
         ok(n > 0 && n <= sizeof(ctx_bytes), "random: context size is usable");
         memset(ctx_bytes, 0, sizeof(ctx_bytes));
         memset(out, 0xa5, sizeof(out));
-        random_generate(ctx_bytes, out, sizeof(out));
-        ok(out[0] == 0 && out[15] == 0, "random: an unseeded generator fails closed");
-        random_uniform(ctx_bytes, 100, &u);
-        ok(u == 0, "random: an unseeded generator yields zero, not a guess");
-        random_generate(NULL, out, sizeof(out));
-        ok(1, "random: a NULL context is refused without writing");
+        (void)u;
+        /* Zeros would pass for random bytes, so a draw without a seed stops. */
+        ok(stops(draw_unseeded), "random: a draw from an unseeded generator stops");
+        ok(stops(uniform_unseeded), "random: a number from an unseeded generator stops");
+        ok(stops(draw_no_context), "random: a draw without a context stops");
+        ok(stops(init_unseeded), "random: a context that cannot be seeded stops");
         random_generate(ctx_bytes, NULL, sizeof(out));
         ok(1, "random: a missing destination is refused");
         random_uniform(ctx_bytes, 10, NULL);

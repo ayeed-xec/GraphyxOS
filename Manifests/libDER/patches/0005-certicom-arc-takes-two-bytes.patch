@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# 1.3.132 was written as the one byte 132, which X.690 8.19 reads as the beginning of
+# a longer number, so oidAnsip384r1 and oidAnsip521r1 matched no key on P-384 or P-521.
+--- a/OSX/libsecurity_keychain/libDER/libDER/oids.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/oids.c
+@@ -70,7 +70,7 @@
+ #define OID_ECDSA_WITH_SHA2                 OID_EC_SIG_TYPE, 3
+ 
+ /* Certicom */
+-#define OID_CERTICOM						OID_ISO_IDENTIFIED_ORG, 132
++#define OID_CERTICOM						OID_ISO_IDENTIFIED_ORG, 129, 4
+ #define OID_CERTICOM_EC_CURVE				OID_CERTICOM, 0
+ 
+ /* ANSI X9.42 */

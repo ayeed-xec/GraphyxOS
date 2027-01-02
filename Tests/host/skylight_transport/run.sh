@@ -15,14 +15,15 @@ mkdir -p "$out"
 
 testing="$here/../skylight_server"
 inc=(-isystem "$here/include" -I "$src/transport" -I "$src/client" -I "$src/server"
-    -I "$src/shared" -I "$testing" -I "$here")
+    -I "$src/shared" -I "$testing" -I "$here" -I "$root/Frameworks/IOSurface/src"
+    -I "$root/Kernel/Extensions/IOSurface-kext/include")
 warn=(-std=c11 -g -Wall -Wextra -Werror -Wshadow -Wconversion
     -Wpointer-arith -Wstrict-prototypes -Wmissing-prototypes)
 san=(-O1 "-fsanitize=address,undefined" -fno-sanitize-recover=all)
 # testing.c needs the allocations to go through it.
 wrap=("-Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc")
 library=("$here/kernel.c" "$testing/testing.c" "$src/client/ws_client.c" "$src/shared/ws_wire.c")
-for part in message memory server client; do
+for part in message memory iosurface server client; do
     library+=("$src/transport/ws_port_$part.c")
 done
 for part in server screen scene cover router pacer region composite shadow; do

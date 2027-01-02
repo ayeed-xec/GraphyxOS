@@ -29,12 +29,17 @@ struct ws_server_host {
     void *context;
     enum ws_send_result (*send)(void *context, ws_client_id client, const void *bytes,
                                 size_t length);
+    // The server disconnected the client by itself, because a HELLO took its place, and forgot it
+    // before this call. What the host has of that connection it must let go soon: it counts against
+    // no limit any more.
+    void (*replaced)(void *context, ws_client_id client);
     // Makes the memory that came with an ADD_SURFACE readable and says where it is. Called
     // only from within the ws_server_receive of that message, for which the host keeps the
     // right that came with it; a right that is not mapped when ws_server_receive returns is
     // dropped by the host. The host checks that the memory holds height * row_bytes; false
     // refuses the surface. The server counts surfaces and not their bytes, up to WS_SURFACES_MAX
-    // for a client: the host must keep the bytes mapped for one program, over all its connections,
+    // for a program, WS_SERVER_USER_SURFACES_MAX for a user and WS_SERVER_SURFACES_MAX in all: the
+    // host must keep the bytes mapped for one program, over all its connections,
     // under a limit of its own, and refuse the surface that goes past it.
     bool (*map_surface)(void *context, ws_client_id client, const struct ws_surface_info *info,
                         struct ws_image *out);
@@ -133,14 +138,25 @@ void ws_server_disconnect(struct ws_server *server, ws_client_id client, uint64_
 // or change that memory), and the server must read the ops to the end and check that the
 // number read equals the commit's count before it applies any of them.
 // One message takes a bounded time, up to about 15 ms for a COMMIT that destroys WS_WIRE_MAX_OPS
-// windows, refused or not, and next to nothing more for what other clients have. But nothing here
-// bounds how many a client sends. So the host takes one message of each client in turn, and between
-// two of them looks for input and for ws_server_wake_time.
+// windows, refused or not. New contents for a window, its bounds, opacity and flags cost the same
+// whatever other clients have. What changes the order of the windows costs something for each one
+// on screen, and a frame does; the limits below bound how many there are. But nothing here bounds
+// how many messages a client sends. So the host takes one message of each client in turn, and
+// between two of them looks for input and for ws_server_wake_time.
 #define WS_SERVER_OPEN_REQUESTS_MAX 1024u
 // CREATE_WINDOW past this many by one program in this epoch, over all its connections, is
 // WS_ERR_LIMIT; RESTORE_WINDOW does not count (ADR-403, ADR-591). Both are WS_ERR_LIMIT when the
-// program has WS_SCENE_MAX_WINDOWS_PER_CLIENT windows over all its connections.
+// program has WS_SCENE_MAX_WINDOWS_PER_CLIENT windows over all its connections, its user
+// WS_SERVER_USER_WINDOWS_MAX or the server WS_SERVER_WINDOWS_MAX. ADD_SURFACE is WS_ERR_LIMIT past
+// the numbers of map_surface, two for each of those windows. LIST_WINDOWS is WS_ERR_LIMIT when what
+// other lists of the user have not sent yet and this one are more than WS_SERVER_USER_LISTED_MAX
+// windows; one list alone never is. One user alone never reaches what is for all (ADR-659).
 #define WS_SERVER_CREATED_WINDOWS_MAX 1048576u
+#define WS_SERVER_USER_WINDOWS_MAX 12288u
+#define WS_SERVER_WINDOWS_MAX 16384u
+#define WS_SERVER_USER_SURFACES_MAX 24576u
+#define WS_SERVER_SURFACES_MAX 32768u
+#define WS_SERVER_USER_LISTED_MAX 262144u
 enum ws_status ws_server_receive(struct ws_server *server, ws_client_id client, const void *bytes,
                                  size_t length, uint64_t now);
 
@@ -167,6 +183,11 @@ bool ws_server_wants_vsync(const struct ws_server *server, uint32_t display);
 
 // When to call ws_server_compose: 0 for no need.
 uint64_t ws_server_wake_time(const struct ws_server *server);
+
+// How many more windows this epoch has numbers for. A host whose server is started again when it
+// ends lets it end when WS_SERVER_CREATED_WINDOWS_MAX are not left: the next one has all numbers,
+// and no program loses a window by it.
+uint32_t ws_server_numbers_left(const struct ws_server *server);
 
 // Draws every display whose time has come, and tells the clients which of their windows are seen.
 // In one frame the see-through layers of one program, those not opaque and shadows, take at most

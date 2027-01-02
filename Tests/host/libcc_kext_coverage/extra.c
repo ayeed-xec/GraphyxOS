@@ -1725,15 +1725,20 @@ static void check_ec_refusals(ccec_const_cp_t cp, ccec_full_ctx_t key, struct cc
     uint8_t x[EC_BYTES], y[EC_BYTES], k[EC_BYTES], digest[32] = {1}, sig[160];
     uint8_t file[1 + 3 * EC_BYTES];
     size_t nbits, x_len = sizeof(x), y_len = sizeof(y), k_len = sizeof(k), sig_len = sizeof(sig);
-    size_t len;
+    size_t len, x_short;
     bool valid = true;
 
     memset(room, 0, sizeof(room));
     if (ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, &k_len) != CCERR_OK ||
-        x_len != bytes || y_len != bytes || k_len != bytes) {
+        x_len > bytes || y_len > bytes || k_len > bytes) {
         failures++;
         return;
     }
+    x_short = x_len;
+    memmove(x + bytes - x_len, x, x_len); /* back to the bytes of the field */
+    memset(x, 0, bytes - x_len);
+    memmove(y + bytes - y_len, y, y_len);
+    memset(y, 0, bytes - y_len);
     if (ccec_get_pubkey_components(NULL, &nbits, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
         ccec_get_pubkey_components(pub, NULL, x, &x_len, y, &y_len) != CCERR_PARAMETER ||
         ccec_get_pubkey_components(pub, &nbits, NULL, &x_len, y, &y_len) != CCERR_PARAMETER ||
@@ -1750,9 +1755,10 @@ static void check_ec_refusals(ccec_const_cp_t cp, ccec_full_ctx_t key, struct cc
             CCERR_PARAMETER) {
         failures++;
     }
-    len = bytes - 1;
-    if (ccec_get_pubkey_components(pub, &nbits, x, &len, y, &y_len) != CCERR_BUFFER_TOO_SMALL ||
-        len != bytes) {
+    len = x_short - 1;
+    y_len = sizeof(file);
+    if (ccec_get_pubkey_components(pub, &nbits, x, &len, file, &y_len) != CCERR_BUFFER_TOO_SMALL ||
+        len != x_short) {
         failures++;
     }
 

@@ -31,7 +31,7 @@ parser="$out/src/IOHIDSystem/IOHIDDescriptorParser"
 mkdir -p "$out/code" "$out/include"/{IOKit/graphics,libkern/c++,os,mach,device}
 cp "$family"/IOHIDElement{Private,Container}.{h,cpp} "$family"/IOHID{Element,LibUserClient}.h \
     "$family"/IOHID{DescriptorParserPrivate,PrivateKeys,UsageTables}.h \
-    "$family/AppleHIDUsageTables.h" "$out/code"
+    "$family"/{AppleHIDUsageTables,IOHIDUsagePairSet}.h "$out/code"
 ln -s "$family" "$out/include/IOKit/hid"
 ln -s "$out/src/IOHIDSystem/IOKit/hidsystem" "$out/include/IOKit/hidsystem"
 for header in AssertMacros.h os/overflow.h device/device_types.h \

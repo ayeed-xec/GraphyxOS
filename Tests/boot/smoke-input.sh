@@ -65,6 +65,8 @@ boot() {
 	fi
 	for want in '^denied: [1-9][0-9]* checks, 0 failed$' \
 		'^console user: [1-9][0-9]* checks, 0 failed$' \
+		'^refused listener: [1-9][0-9]* checks, 0 failed$' \
+		'^early opener: [1-9][0-9]* checks, 0 failed$' \
 		'^clients: [1-9][0-9]* checks, 0 failed$' \
 		'^input: 20000 key events in order$' \
 		'^input: [1-9][0-9]* checks, 0 failed$'; do

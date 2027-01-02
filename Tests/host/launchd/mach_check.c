@@ -94,10 +94,10 @@ static uint64_t test_clock(void *ctx)
 static struct platform pf;
 static struct endpoint_domain *dom;
 static struct log test_log;
-static uint32_t boot_token;
+static bootstrap_port_t boot_token;
 static int base_rights;
 
-static void wake(uint32_t token)
+static void wake(bootstrap_port_t token)
 {
     struct kevent ev;
     uint32_t woken = 0;
@@ -514,6 +514,33 @@ static void test_domain_port(void)
     stop_launchd();
 }
 
+/* A handle of a port that was released names no later port, however often its place is used. */
+static void test_old_handle_stays_dead(void)
+{
+    bootstrap_port_t old = 0;
+    bootstrap_port_t next = 0;
+    int wrong = 0;
+
+    start_launchd();
+    check_int(pf.domain_port_create(NULL, "domain.user.501", 80, &old), 0, "domain port");
+    pf.bootstrap_port_release(NULL, old);
+    /* More often than a handle of 32 bits had generations. */
+    for (int i = 0; i < 5000; i++) {
+        int error = pf.domain_port_create(NULL, "domain.user.501", 80, &next);
+
+        if (error != 0) {
+            check_int(error, 0, "a domain port once more");
+            check_int(i, -1, "which time");
+            wrong = -1;
+            break;
+        }
+        wrong += mach_domain_port_name(old) != MACH_PORT_NULL || next == old;
+        pf.bootstrap_port_release(NULL, next);
+    }
+    check_int(wrong, 0, "an old handle that names a later port");
+    stop_launchd();
+}
+
 /* ---- look_up_bundle (407) ---- */
 
 static mach_port_name_t look_up(const char *name, int *code);
@@ -880,7 +907,7 @@ static void test_alias_keeps_service_reachable(void)
         check_int(register_port("alias.a", port, 200), KERN_SUCCESS, "alias accepted");
         check_int(look_up("alias.a", &code), port, "alias names the service port");
         mk_client_destroy_receive(port);
-        wake((uint32_t)endpoint_find(dom, "svc.a")->notify_port);
+        wake(endpoint_find(dom, "svc.a")->notify_port);
         drain_events();
         endpoint_drop_child(dom, 200);
         check_true(endpoint_find(dom, "alias.a") == NULL, "alias goes with the job");
@@ -961,7 +988,7 @@ static void test_returned_port_is_watched_again(void)
     mk_client_destroy_receive(port);
     before = logs;
     mk_fail_watches(3);
-    wake((uint32_t)ep->notify_port);
+    wake(ep->notify_port);
     check_int(logs, before + 1, "the refusal is logged");
     drain_events();
     drain_events();
@@ -970,7 +997,7 @@ static void test_returned_port_is_watched_again(void)
     ping.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
     check_int(mk_client_send(client, 0, &ping, sizeof(ping)), 0, "client message");
     drain_events();
-    wake((uint32_t)ep->port);
+    wake(ep->port);
     drain_events();
     check_int(take_actions(acts, 4), 1, "the message starts the job");
     stop_launchd();
@@ -1103,7 +1130,7 @@ static void test_dead_name_reference_is_released(void)
     reg = endpoint_find(dom, "reg.d");
     check_true(reg != NULL, "registered endpoint exists");
     mk_client_destroy_receive(owned);
-    wake((uint32_t)reg->notify_port);
+    wake(reg->notify_port);
     drain_events();
     check_true(endpoint_find(dom, "reg.d") == NULL, "a dead port loses its name");
     check_int(mk_launchd_right_count(), base_rights, "no leaked dead reference");
@@ -1112,6 +1139,133 @@ static void test_dead_name_reference_is_released(void)
 
 /* A failed check-in reply must not mark the live child dead, which
  * would cause an extra START. */
+/* A port dies and its job goes before launchd has read what the kernel said: nothing is kept. */
+static void test_dead_port_of_a_job_that_went(void)
+{
+    mach_port_name_t reply;
+    mach_port_name_t owned;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    for (int i = 0; i < 100; i++) {
+        owned = mk_client_reply_port();
+        reply = mk_client_reply_port();
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        check_int(endpoint_add_child(dom, 8, 201, true), 0, "add child");
+        send_register(reply, "gone.a", owned, 0, 201);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "register accepted");
+        mk_client_destroy_receive(owned);
+        endpoint_drop_child(dom, 201);
+        endpoint_remove_owner(dom, 8);
+        drain_events();
+        mk_client_destroy_receive(reply);
+        check_true(endpoint_find(dom, "gone.a") == NULL, "the name of a job that went");
+    }
+    check_int(mk_launchd_right_count(), base_rights, "no right of a dead port is kept");
+    stop_launchd();
+}
+
+/* One port under two names: when it dies, both names go. The kernel keeps one request a name. */
+static void test_dead_port_with_two_names(void)
+{
+    mach_port_name_t reply;
+    mach_port_name_t owned;
+    unsigned char rbuf[512];
+    size_t rsize = 0;
+    struct endpoint *first;
+    struct endpoint *second;
+
+    start_launchd();
+    check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+    base_rights = mk_launchd_right_count();
+    owned = mk_client_reply_port();
+    reply = mk_client_reply_port();
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    send_register(reply, "two.a", owned, 0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the first name");
+    check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+    send_register(reply, "two.b", owned, 0, 200);
+    wake(boot_token);
+    check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+    check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the second name");
+    first = endpoint_find(dom, "two.a");
+    second = endpoint_find(dom, "two.b");
+    check_true(first != NULL && second != NULL, "both names");
+    if (first != NULL && second != NULL) {
+        bootstrap_port_t notify[2] = {first->notify_port, second->notify_port};
+
+        mk_client_destroy_receive(owned);
+        wake(notify[0]);
+        wake(notify[1]);
+        drain_events();
+    }
+    check_true(endpoint_find(dom, "two.a") == NULL, "the first name of a dead port goes");
+    check_true(endpoint_find(dom, "two.b") == NULL, "the second name of a dead port goes");
+    check_int(mk_launchd_right_count(), base_rights, "no right of the dead port is kept");
+    stop_launchd();
+}
+
+/*
+ * One port under the names of two jobs, and the job whose name the kernel's request was
+ * made for last goes first: the other name still goes when the port dies. Then the same
+ * with a port that dies before the first job has gone.
+ */
+static void test_dead_port_after_a_name_went(void)
+{
+    for (int late = 0; late < 2; late++) {
+        mach_port_name_t reply;
+        mach_port_name_t owned;
+        unsigned char rbuf[512];
+        size_t rsize = 0;
+        struct endpoint *first;
+
+        start_launchd();
+        check_int(endpoint_add_child(dom, 7, 200, true), 0, "add child");
+        check_int(endpoint_add_child(dom, 8, 201, true), 0, "add child");
+        base_rights = mk_launchd_right_count();
+        owned = mk_client_reply_port();
+        reply = mk_client_reply_port();
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        send_register(reply, "two.a", owned, 0, 200);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(mk_client_make_send(owned), KERN_SUCCESS, "client send right");
+        send_register(reply, "two.b", owned, 0, 201);
+        wake(boot_token);
+        check_int(mk_client_recv(reply, rbuf, sizeof(rbuf), &rsize), 0, "recv register reply");
+        check_int(((mig_reply_error_t *)rbuf)->RetCode, KERN_SUCCESS, "the second name");
+        first = endpoint_find(dom, "two.a");
+        check_true(first != NULL && endpoint_find(dom, "two.b") != NULL, "both names");
+        if (first != NULL) {
+            bootstrap_port_t notify = first->notify_port;
+
+            if (late != 0) {
+                mk_client_destroy_receive(owned); /* said to the second name's port */
+            }
+            endpoint_drop_child(dom, 201);
+            endpoint_remove_owner(dom, 8);
+            drain_events();
+            check_true(endpoint_find(dom, "two.b") == NULL, "the name of a job that went");
+            check_true(late != 0 || endpoint_find(dom, "two.a") != NULL, "the other one stays");
+            if (late == 0) {
+                mk_client_destroy_receive(owned);
+            }
+            wake(notify);
+            drain_events();
+        }
+        check_true(endpoint_find(dom, "two.a") == NULL, "the name that was left goes too");
+        check_int(mk_launchd_right_count(), base_rights, "no right of the dead port is kept");
+        stop_launchd();
+    }
+}
+
 static void test_failed_check_in_reply_keeps_child_alive(void)
 {
     mach_port_name_t reply;
@@ -1125,7 +1279,7 @@ static void test_failed_check_in_reply_keeps_child_alive(void)
     send_check_in(reply, "svc.d", 200);
     mk_client_destroy_receive(reply);
     wake(boot_token);
-    wake((uint32_t)endpoint_find(dom, "svc.d")->notify_port);
+    wake(endpoint_find(dom, "svc.d")->notify_port);
     drain_events();
     check_int(take_actions(acts, 4), 0, "no extra START after failed reply");
     check_int(mk_launchd_right_count(), base_rights, "rights reclaimed");
@@ -1182,7 +1336,7 @@ static void test_check_in_then_job_message(void)
         check_int(mk_client_send(ci->service.name, 0, &ping, sizeof(ping)), 0,
                   "job pings its own port");
     }
-    wake((uint32_t)endpoint_find(dom, "svc.e")->port);
+    wake(endpoint_find(dom, "svc.e")->port);
     check_int(take_actions(acts, 4), 0, "no start for a checked-in service");
     stop_launchd();
 }
@@ -1335,6 +1489,193 @@ static void test_fuzz_malformed_complex_messages(void)
     stop_launchd();
 }
 
+static void test_clock_changes(void)
+{
+    bootstrap_port_t token;
+    int rights;
+
+    start_launchd();
+    mk_fail_watches(1);
+    check_true(!mach_clock_changed(NULL), "no watch, no report");
+    check_int(mk_launchd_right_count(), base_rights, "and no port kept");
+    mk_fail_clock_request();
+    check_true(!mach_clock_changed(NULL), "no answer from the kernel, no report");
+    check_true(mach_clock_changed(NULL), "asked again, and the first look is one");
+    token = mk_last_watch();
+    rights = mk_launchd_right_count();
+    check_true(!mach_clock_changed(NULL), "one report");
+    for (int i = 0; i < 1000; i++) {
+        check_int(mk_set_clock(), 1, "asked exactly once");
+        wake(token);
+        check_true(mach_clock_changed(NULL), "a change is reported");
+        check_true(!mach_clock_changed(NULL), "once");
+        /* Asked again before the report: this one is not lost either. */
+        check_int(mk_set_clock(), 1, "asked before it was reported");
+        wake(token);
+        check_true(mach_clock_changed(NULL), "the next one too");
+    }
+    check_int(mk_launchd_right_count(), rights, "no right per change");
+    stop_launchd();
+}
+
+static void test_descriptor_ports(void)
+{
+    bootstrap_port_t ports[64];
+    bootstrap_port_t none = 0;
+
+    start_launchd();
+    check_int(mach_descriptor_port(NULL, -1, &none), EBADF, "no descriptor, no port");
+    for (int round = 0; round < 10; round++) {
+        for (int i = 0; i < 64; i++) {
+            check_int(mach_descriptor_port(NULL, i, &ports[i]), 0, "a port for a descriptor");
+        }
+        for (int i = 0; i < 64; i++) {
+            mach_port_release_send(NULL, ports[i]);
+        }
+        check_int(mk_launchd_right_count(), base_rights, "all given back");
+    }
+    stop_launchd();
+}
+
+/* ---- activate_socket (409) ---- */
+
+static int activate_error;
+static size_t activate_count;
+static int activate_calls;
+
+static int test_activate_socket(void *ctx, const struct endpoint_request *req,
+                                bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count)
+{
+    (void)ctx;
+    seen = *req;
+    snprintf(seen_name, sizeof(seen_name), "%s", req->name);
+    activate_calls++;
+    *count = 0;
+    if (activate_error != 0) {
+        return activate_error;
+    }
+    for (size_t i = 0; i < activate_count; i++) {
+        check_int(mach_descriptor_port(NULL, (int)i, &ports[i]), 0, "port of a socket");
+    }
+    *count = activate_count;
+    return 0;
+}
+
+static void start_with_sockets(void)
+{
+    static const struct endpoint_clients clients = {.activate_socket = test_activate_socket};
+
+    start_launchd();
+    endpoint_set_clients(dom, &clients);
+    base_rights = mk_launchd_right_count();
+    activate_error = 0;
+    activate_count = 1;
+    activate_calls = 0;
+}
+
+static void activate_request(__Request__activate_socket_t *req, mach_port_name_t reply)
+{
+    memset(req, 0, sizeof(*req));
+    req->Head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    req->Head.msgh_remote_port = mk_client_send_right_for_launchd_name(mk_service_recv_name(0));
+    req->Head.msgh_local_port = reply;
+    req->Head.msgh_id = 409;
+    req->NDR = NDR_record;
+    snprintf(req->name, sizeof(req->name), "Listeners");
+}
+
+/* The code of the answer, and how many rights came with it. */
+static int send_activate(void *message, size_t size, mach_port_name_t reply, size_t *rights)
+{
+    unsigned char bytes[2048];
+    const __Reply__activate_socket_t *answer = (const void *)bytes;
+    mach_msg_header_t *head = message;
+    size_t length = 0;
+
+    *rights = 0;
+    check_int(mk_client_send(head->msgh_remote_port, reply, message, size), 0, "send activate");
+    wake(boot_token);
+    check_int(mk_client_recv(reply, bytes, sizeof(bytes), &length), 0, "recv activate reply");
+    check_int(answer->Head.msgh_id, 509, "reply id");
+    if ((answer->Head.msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
+        return ((const mig_reply_error_t *)(const void *)bytes)->RetCode;
+    }
+    /* What MIG makes for LP64 (Docs/spec/libxpc.md). */
+    check_int((long long)sizeof(*answer), 808, "layout");
+    check_int((long long)length, sizeof(*answer), "reply size");
+    for (size_t i = 0; i < SOCKET_PORTS_MAX; i++) {
+        bool given = answer->sockets[i].name != MACH_PORT_NULL;
+
+        check_true(given == (i < answer->socketsCnt), "the rights come first");
+        *rights += given;
+    }
+    return 0;
+}
+
+static void test_activate_reply(void)
+{
+    static const size_t counts[] = {1, 2, 63, 64};
+    static const int errors[] = {BOOTSTRAP_NOT_PRIVILEGED, BOOTSTRAP_UNKNOWN_SERVICE,
+                                 BOOTSTRAP_SERVICE_ACTIVE, BOOTSTRAP_NO_MEMORY};
+    __Request__activate_socket_t req;
+    mach_port_name_t reply;
+    size_t rights;
+
+    start_with_sockets();
+    reply = mk_client_reply_port();
+    mk_set_client_identity(502, 777);
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++) {
+        activate_count = counts[i];
+        activate_request(&req, reply);
+        check_int(send_activate(&req, sizeof(req), reply, &rights), 0, "activate_socket");
+        check_int((long long)rights, (long long)counts[i], "every right arrives");
+        check_int(mk_launchd_right_count(), base_rights, "launchd keeps none");
+    }
+    check_int(strcmp(seen_name, "Listeners"), 0, "name");
+    check_token(502, 777);
+    for (size_t i = 0; i < sizeof(errors) / sizeof(errors[0]); i++) {
+        activate_error = errors[i];
+        activate_request(&req, reply);
+        check_int(send_activate(&req, sizeof(req), reply, &rights), errors[i], "an error");
+        check_int((long long)rights, 0, "no right with it");
+    }
+    activate_error = 0;
+
+    /* A name without an end, an empty one, a wrong size, and rights that nobody asked for. */
+    activate_calls = 0;
+    activate_request(&req, reply);
+    memset(req.name, 'a', sizeof(req.name));
+    check_int(send_activate(&req, sizeof(req), reply, &rights), MIG_BAD_ARGUMENTS, "no end");
+    activate_request(&req, reply);
+    memset(req.name, 0, sizeof(req.name));
+    check_true(send_activate(&req, sizeof(req), reply, &rights) != 0, "an empty name");
+    activate_request(&req, reply);
+    check_int(send_activate(&req, sizeof(req) - 4, reply, &rights), MIG_BAD_ARGUMENTS, "short");
+    check_int(activate_calls, 0, "none of them was served");
+    check_int(mk_launchd_right_count(), base_rights, "nor left a right");
+    stop_launchd();
+}
+
+/* The caller is gone: the rights must not stay with launchd. */
+static void test_activate_reply_failure(void)
+{
+    __Request__activate_socket_t req;
+
+    start_with_sockets();
+    activate_count = 64;
+    for (int i = 0; i < 20; i++) {
+        mach_port_name_t reply = mk_client_reply_port();
+
+        activate_request(&req, reply);
+        check_int(mk_client_send(req.Head.msgh_remote_port, reply, &req, sizeof(req)), 0, "send");
+        mk_client_destroy_receive(reply);
+        wake(boot_token);
+        check_int(activate_calls, i + 1, "served");
+        check_int(mk_launchd_right_count(), base_rights, "rights after a reply nobody gets");
+    }
+    stop_launchd();
+}
+
 int main(void)
 {
     memset(&pf, 0, sizeof(pf));
@@ -1379,6 +1720,9 @@ int main(void)
     test_look_up_bundle_reply();
     test_look_up_bundle_complex();
     test_look_up_bundle_reply_failure();
+    test_activate_reply();
+    test_old_handle_stays_dead();
+    test_activate_reply_failure();
     test_registered_name_is_served();
     test_immovable_right_is_refused();
     test_alias_keeps_service_reachable();
@@ -1389,7 +1733,12 @@ int main(void)
     test_oversized_flood_is_rate_limited();
     test_stranger_check_in_after_move();
     test_dead_name_reference_is_released();
+    test_dead_port_of_a_job_that_went();
+    test_dead_port_with_two_names();
+    test_dead_port_after_a_name_went();
     test_failed_check_in_reply_keeps_child_alive();
+    test_clock_changes();
+    test_descriptor_ports();
     test_reply_right_is_send_once();
     test_reply_to_timer_port();
     test_fuzz_malformed_complex_messages();

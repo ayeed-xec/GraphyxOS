@@ -206,8 +206,9 @@ are not built. No NSS header or template is brought back or retyped.
 ### libDER
 
 The certificate code stands on **libDER**, Apple's small DER reader. Its 11 headers are in
-`Kernel/xnu/EXTERNAL_HEADERS/libDER`. Its implementation is **not in the tree**, not in release
-61901.120.67, and not published as a project of its own. It was last published in D5.
+`Kernel/xnu/EXTERNAL_HEADERS/libDER`. Its implementation is not in release
+61901.120.67 and not published as a project of its own. It was last published in D5, from where it is in
+`Libraries/libDER` with five patches (ADR-690).
 
 | Check | Result |
 |---|---|
@@ -215,16 +216,16 @@ The certificate code stands on **libDER**, Apple's small DER reader. Its 11 head
 | The six D5 sources compiled alone with `-Wall -Wextra`, arm64 and x86_64 | exit 0, no warning |
 | The same sources against the newer xnu headers | five of six exit 0; `oids.c` fails, it wants `oidsPriv.h` |
 | libDER functions used by our certificate, policy, trust and key files | 25, of which 5 are not in D5 |
-| Object identifiers used | 127, of which 55 are not in D5 |
+| Object identifiers declared by the headers | 173, of which 40 are not in D5 (counted from the object file; ADR-690) |
 
 The five: `DERDecodeSequenceWithBlock`, `DERDecodeSequenceContentWithBlock`,
 `DERParseSequenceContentToObject`, `DEREncodeSequenceFromObject` and
 `DERLengthOfEncodedSequenceFromObject`. The published headers declare them. `DEROidCompare` is in D5
 (`oids.c` line 841) but returns `bool`; the newer header says `DERBool`, so a patch changes it.
 
-**One known weakness.** `DER_Decode.c` (lines 145 and 241) refuses a length that starts with a zero byte
-but accepts the long form where the short one is required, such as `81 05` for five. X.690 section 10.1
-forbids that. Our patch refuses it everywhere; see [strictness](#hostile-certificates).
+**Two weaknesses.** The identifiers of P-384 and P-521 were wrong in D5 (ADR-690). And `DER_Decode.c`
+(lines 145 and 241) refuses a length that starts with a zero byte but accepted the long form where the short
+one is required, such as `81 05` for five. X.690 section 10.1 forbids that. Our patch refuses it everywhere; see [strictness](#hostile-certificates).
 
 Compiling proves that the declarations fit. It does not prove that code published in
 February 2018 behaves like the version in macOS 26.
@@ -415,7 +416,7 @@ search in keychains, no extended validation, and the size and work limits below.
 
 | Option | For | Against | Verdict |
 |---|---|---|---|
-| A. Vendor D5's libDER, add the five functions and 55 identifiers | Apple's code; compiles today | Old; the additions are ours | **Chosen** (ADR-521), if the fuzzing in S1 holds |
+| A. Vendor D5's libDER, add the five functions and the identifiers | Apple's code; compiles today | Old; the additions are ours | **Chosen** (ADR-521), if the fuzzing in S1 holds |
 | B. Write it new from the published headers | Small, BSD, bounds checked our way | Edge cases of DER are where parsers differ | Fallback if A fails |
 | C. Put our `cck_der_*` reader under libDER's names | Exists | Other model; an adapter for every template | Rejected |
 
@@ -704,7 +705,7 @@ compiled-in roots are not kept.
 | Needed | For | State |
 |---|---|---|
 | CoreFoundation | all | built; the runtime header is in the tree |
-| libDER | S1 on | to be vendored |
+| libDER | S1 on | built: `Manifests/libDER`, `forge test libDER`; fuzzed for 24 hours and 55 minutes with ASan and UBSan, in 13 runs of two processes that each took the corpus of the one before: 121 million inputs, no finding |
 | CommonCrypto dylib, Groups A to C | S2 (digests, random), S3 | built and tested, see [commoncrypto.md](commoncrypto.md) |
 | The corecrypto names of the [list above](#cryptography), RSA up to 8192 bits | S3, S7 | ADR-640 to ADR-648 |
 | Foundation F1b (`NSData`, `NSMutableData`, strings, collections) | S3: `SecKey.m` 1364 to 1371, `SecECKey.m` 266 to 280, `SecKeyAdaptors.m` 450 to 454 and 943 to 984 | F1b in work |
@@ -722,7 +723,7 @@ One pull request each. No phase starts before what it needs is on main.
 
 | Phase | Content | Needs | Proves | Rollback |
 |---|---|---|---|---|
-| **S1** libDER | Vendored implementation, the five functions, 55 identifiers, strict lengths, fuzzer | nothing | The reader survives hostile input and agrees with the published headers | Revert; nothing links it |
+| **S1** libDER | Vendored implementation, the functions and 38 identifiers it lacked, strict lengths, fuzzer | nothing | The reader survives hostile input and agrees with the published headers | Revert; nothing links it |
 | **S2** Certificates | Framework with the certificate functions that need no key and no XPC, six kinds of [policy](Security-inventory.md#policies-without-the-basic-checks), no compiled-in certificate, `SecRandomCopyBytes`, error texts; export and missing lists | S1, a libcommonCrypto that builds, with digests and random, its [inventory](#rules-that-hold-for-every-path) | R76 line by line, except the lines that wait for S3 | Revert; the framework goes away |
 | **S3** Signatures | Public `SecKey` for the types below; the certificate functions that need a key | The [cryptography](#cryptography) above, which is there; Foundation F1b | R75 verify lines, the rest of R76, published vectors | Revert; S2 stands |
 | **S4a** Trust data | The resource, its digest and version, the loader with strict types and constraints; no roots in it | S2, its [inventory](#rules-that-hold-for-every-path) | Missing, cut, damaged, unknown or badly constrained data is an error | Revert; nothing reads it |

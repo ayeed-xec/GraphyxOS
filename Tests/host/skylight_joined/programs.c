@@ -108,6 +108,14 @@ uint64_t picture_sum(const uint32_t *pixels, size_t count)
 
 // ---- what a program does ----
 
+uint32_t programs_offline;
+
+static void offline_count(struct program *p)
+{
+    if (++p->offline > programs_offline)
+        programs_offline = p->offline;
+}
+
 ws_window_id program_window(struct program *p)
 {
     for (int tries = 0; tries < 10; tries++) {
@@ -115,14 +123,17 @@ ws_window_id program_window(struct program *p)
         struct ws_message answer = {0};
         UNTIL(ws_client_state(p->client) == WS_CLIENT_READY);
         const enum ws_status sent = ws_client_request(p->client, WS_MSG_CREATE_WINDOW, 0, &serial);
-        if (sent == WS_ERR_OFFLINE)
-            continue; // the server died just now, and the sending found it out
+        if (sent == WS_ERR_OFFLINE) { // the server died just now, and the sending found it out
+            offline_count(p);
+            continue;
+        }
         CHECK(sent == WS_OK);
         UNTIL(ws_client_take_reply(p->client, serial, &answer));
         CHECK(answer.type == WS_MSG_REPLY);
         if (answer.u.reply.status == WS_OK)
             return answer.u.reply.value;
         CHECK(answer.u.reply.status == WS_ERR_OFFLINE); // then again
+        offline_count(p);
     }
     check_failed(__FILE__, __LINE__, "no window");
     return 0;
@@ -135,7 +146,7 @@ struct program_surface *program_surface(struct program *p, uint32_t width, uint3
         surface++;
     memory_free(surface->memory);
     *surface = (struct program_surface){.width = width, .height = height};
-    surface->memory = memory_new((size_t)width * height * 4, &surface->pixels);
+    surface->memory = memory_new(width, height, &surface->pixels);
     CHECK(ws_client_add_surface(p->client, surface->memory, width, height, width * 4,
                                 &surface->number) == WS_OK);
     return surface;
