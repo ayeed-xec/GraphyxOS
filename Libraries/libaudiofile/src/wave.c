@@ -46,8 +46,7 @@ static bool recognise(struct audio_file *file, const uint8_t *head, size_t count
 static bool read_ds64(const struct audio_file *file, uint8_t ds64[8 + DS64])
 {
     return file->type != AUDIO_FILE_WAVE && audio_get(file, HEAD, ds64, 8 + DS64) &&
-           big32(ds64) == ID_DS64 && little32(ds64 + 4) >= DS64 &&
-           little32(ds64 + 4) != ELSEWHERE;
+           big32(ds64) == ID_DS64 && little32(ds64 + 4) >= DS64 && little32(ds64 + 4) != ELSEWHERE;
 }
 
 // The size of the samples, or of another chunk, that did not fit into its header.
