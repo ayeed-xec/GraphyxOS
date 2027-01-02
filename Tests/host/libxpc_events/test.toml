@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+name    = "libxpc_events"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 600
+expect  = "libxpc_events: all builds passed"

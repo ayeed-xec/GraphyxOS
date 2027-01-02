@@ -39,6 +39,8 @@ static const struct expected table[] = {
     {OP_DISABLE, SERVICE, {"F--", "FF-", "FF-", "n--"}},
     {OP_KICKSTART, DOMAIN, {"F--", "FF-", "FF-", "n--"}},
     {OP_KICKSTART, SERVICE, {"F--", "FF-", "FF-", "n--"}},
+    {OP_WAIT_EXIT, DOMAIN, {"F--", "FF-", "FF-", "n--"}},
+    {OP_WAIT_EXIT, SERVICE, {"F--", "FF-", "FF-", "n--"}},
     {OP_KILL, DOMAIN, {"F--", "FF-", "FF-", "n--"}},
     {OP_KILL, SERVICE, {"F--", "FF-", "FF-", "n--"}},
     {OP_PRINT, DOMAIN, {"FRR", "FF-", "FF-", "F--"}},

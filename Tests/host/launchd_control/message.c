@@ -132,6 +132,13 @@ void message_add(struct message *m, ...)
             put_counted(m, bytes, va_arg(args, size_t));
             break;
         }
+        case 'p': {
+            /* A value that is made already, as its bytes. */
+            const void *bytes = va_arg(args, const void *);
+
+            message_raw(m, bytes, va_arg(args, size_t));
+            break;
+        }
         default:
             abort();
         }

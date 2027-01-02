@@ -211,6 +211,17 @@ static const enum state expected[EV_COUNT][8] = {
             STATE_DISABLED,
             STATE_REMOVED,
         },
+    [EV_STREAM] =
+        {
+            STATE_WAITING,
+            STATE_WAITING,
+            STATE_SPAWNING,
+            STATE_RUNNING,
+            STATE_EXITING,
+            STATE_THROTTLED,
+            STATE_DISABLED,
+            STATE_REMOVED,
+        },
     [EV_KEEPALIVE] =
         {
             STATE_LOADED,
@@ -598,6 +609,20 @@ static void test_stop_exit_remove(void)
     CHECK(actions == ACT_NONE);
     CHECK(svc.state == STATE_LOADED);
 
+    /* RemoveAfterExit: gone after one process, whatever else would start it again. */
+    base_def(&def);
+    def.remove_after_exit = true;
+    def.keep_alive = true;
+    setup_state(&svc, &def, STATE_RUNNING, 0);
+    svc.pending_start = true;
+    memset(&arg, 0, sizeof(arg));
+    arg.now_ms = 3000;
+    actions = service_event(&svc, EV_EXIT, &arg, &log);
+    CHECK((actions & ACT_SPAWN) == 0);
+    CHECK((actions & ACT_FREE) != 0);
+    CHECK((actions & ACT_KILL_GROUP) != 0);
+    CHECK(svc.state == STATE_REMOVED);
+
     /* AbandonProcessGroup leaves the group alone on exit. */
     base_def(&def);
     def.abandon_process_group = true;
@@ -822,7 +847,8 @@ static void test_start_burst(void)
  */
 static void test_failure_pause(void)
 {
-    static const enum event events[] = {EV_MESSAGE, EV_SOCKET, EV_PATH, EV_TIMER, EV_KEEPALIVE};
+    static const enum event events[] = {EV_MESSAGE, EV_SOCKET, EV_PATH,
+                                        EV_STREAM,  EV_TIMER,  EV_KEEPALIVE};
     struct fake_platform f;
     struct log log;
     struct definition def;

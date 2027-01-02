@@ -120,6 +120,7 @@ int proc_pidinfo(int pid, int flavor, uint64_t arg, void *buffer, int size);
 /* libproc.h: what the shutdown asks about processes. */
 #define PROC_PIDT_SHORTBSDINFO 13
 #define PROC_ALL_PIDS 1
+#define PROC_PPID_ONLY 6
 
 struct proc_bsdshortinfo {
     uint32_t pbsi_pid;

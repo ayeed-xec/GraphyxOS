@@ -66,6 +66,7 @@ struct state_request {
     const char *name;
     bool write;
     bool set_aside;             /* keep the old file under another name */
+    bool previous;              /* of a read: the copy before the last write, not the file */
     const unsigned char *bytes; /* of a write; borrowed */
     size_t length;
 };
@@ -293,9 +294,10 @@ struct platform {
     unsigned (*user_process_limit)(void *ctx);
     /*
      * Answers a control request, once, without waiting; the reply right is gone after
-     * it. NULL bytes: there is no answer. The bytes are copied.
+     * it, whatever comes back. NULL bytes: there is no answer. The bytes are copied. 0, or
+     * an error when the answer is not on its way: no memory, or the send failed.
      */
-    void (*control_reply)(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
+    int (*control_reply)(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length);
     /* Who gets the control requests from now on; NULL: nobody, they are dropped. */
     void (*control_attach)(void *ctx,
                            void (*handle)(void *handler, const struct control_request *request),

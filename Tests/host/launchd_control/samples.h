@@ -10,7 +10,7 @@
 #include "message.h"
 
 /* How many requests there are. */
-#define SAMPLES 28
+#define SAMPLES 29
 
 /*
  * system: "a", which runs and has everything, and "b"; user/501: "u"; gui/501: "g";

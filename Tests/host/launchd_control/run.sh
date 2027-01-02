@@ -10,7 +10,7 @@
 #
 # LAUNCHD_SRC names another source directory for the two files. BLOCKS_CC names the
 # compiler of `agree`: libxpc's interface is made of Blocks, which GCC has not.
-# FUZZ_SECONDS above 0 also runs fuzz.c with libFuzzer for that long.
+# FUZZ_SECONDS above 0 also runs fuzz.c and fuzz_plist.c with libFuzzer, each for that long.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -69,5 +69,14 @@ if [ "${FUZZ_SECONDS:-0}" -gt 0 ]; then
 		"${core[@]}" "$here/fuzz.c"
 	"$dir/check-opt" --seeds "$dir/corpus"
 	(cd "$dir" && ./fuzz -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1 corpus)
+	mkdir "$dir/corpus-plist"
+	for file in "$root"/Tests/images/launchd/plists/*.plist; do
+		{ printf ' ' && cat "$file"; } >"$dir/corpus-plist/${file##*/}"
+	done
+	"$blocks_cc" "${warnings[@]}" -O1 -g -fsanitize=fuzzer,address,undefined \
+		-fno-sanitize-recover=undefined -I"$src" -o "$dir/fuzz-plist" \
+		"$tested/control_wire.c" "$src/plist.c" "$src/hash.c" "$here/fuzz_plist.c"
+	(cd "$dir" && ./fuzz-plist -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1 \
+		corpus-plist)
 fi
 echo "launchd_control: both builds passed"
