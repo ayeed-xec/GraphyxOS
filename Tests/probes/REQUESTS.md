@@ -1495,6 +1495,17 @@ coretext/manager coretext/speed`.
 - Run: `Tests/probes/run.sh coretext/widths`. It is not one of the ten above.
 - State: open
 
+### R341 coretext/encodings: which character map of a font is used when it has several
+- Needed by: the order in `PrivateFrameworks/FontServices/src/cmap.c`. HarfBuzz takes a symbol map
+  (3.0) before the Unicode ones; we take it after them.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/encodings`
+- Asks: `map` (56 lines: each of nine encodings alone, each pair, and all), the glyphs of U+0061 and
+  U+F061.
+- Run: `Tests/probes/run.sh coretext/encodings`. It is not one of the ten above. It uses fonts of
+  ours from memory only and registers none.
+- State: open
+
 The next requests are for the names and versions that software looks up (ADR-840).
 
 ### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for

@@ -282,6 +282,9 @@ All measured (`coretext/font`), and work for phase 1b, above the parser:
 - Ascent, descent, leading and the y of the font's box are first rounded to
   1/65536 of an em: 800 of 1000 units at size 1000 is 800.0030517578125. The
   underline, cap height, x-height and the x of the box are not.
+- Of several character maps the one used is, best first, 3.10, 0.4 and 0.6, 3.1,
+  0.3 to 0.0, 3.0, 1.0. That a symbol map (3.0) comes after the Unicode ones is
+  `pending-probe` (`coretext/encodings:map`); HarfBuzz takes it first.
 - The vertical origin stands over half the advance in whole font units, rounded
   towards 0: 614 for an advance of 1229.
 - The space has its horizontal advance as its vertical one, and no vertical
