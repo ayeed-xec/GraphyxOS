@@ -137,6 +137,7 @@ comp  Libraries/architecture
 comp  Libraries/CarbonHeaders
 comp  Libraries/CarbonHeaders-headers
 comp  Libraries/TargetConditionals
+comp  Libraries/SystemVersion
 comp  Libraries/libsystem_trace
 comp  Libraries/libsystem_trace-headers
 comp  Libraries/libcache
