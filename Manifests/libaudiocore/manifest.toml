@@ -14,13 +14,15 @@ sources      = ["src/*.c"]
 include_dirs = ["include", "src"]
 targets      = ["x86_64-graphyx", "arm64-graphyx"]
 
-# -O2: these loops are what the processor does while sound plays. Without contraction every
+# For speed: these loops are what the processor does while sound plays. Without contraction every
 # processor gives the same bits (ADR-1241).
+optimize = "speed"
+
 [flags.x86_64-graphyx]
-cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+cflags = ["-std=c11", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
 
 [flags.arm64-graphyx]
-cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
+cflags = ["-std=c11", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
 
 [exports]
 libs = ["libaudiocore.a"]
