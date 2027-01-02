@@ -1674,7 +1674,6 @@ The next requests are for the names and versions that software looks up (ADR-840
 - Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
 - Probe: `Tests/probes/windowserver/observe`, its `event` lines, in a virtual machine of QEMU with
   `-device usb-tablet`, or with a graphics tablet and two displays.
-- Asks: the pointer's place when the tablet says each corner and the middle, which display that is
-  on when there are two, and whether `AbsoluteAxisBoundsRemovalPercentage` is in the registry
-  above the tablet's event driver.
+- Asks: the pointer's place when the tablet says each corner and the middle, and which display
+  that is on when there are two.
 - State: pending-probe. GRAPHYX takes the main display.

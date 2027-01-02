@@ -10687,12 +10687,8 @@ The device rounds its place down to a 32767th, and the kernel does so twice more
 click on a point of the display lands on the one before it. So three 32767ths are added, which is less
 than a point up to 10,000 points.
 
-*Limits.* IOHIDFamily's driver takes 15 % off an absolute axis, half at each end, unless the device or a
-driver's personality has `AbsoluteAxisBoundsRemovalPercentage`. That is for the edges of a real tablet. A
-virtual machine's tablet needs 0, for its edges are those of the window; without it the pointer is not
-under the host's. The place for it is a personality of the driver, and not the window server, which
-cannot know which device it is. A pen that is lifted out of reach with the tip still down sends no
-release. Pressure and tilt are not passed on.
+*Limits.* A pen that is lifted out of reach with the tip still down sends no release. Pressure and tilt
+are not passed on.
 
 *Assumes.* Which display macOS takes when there are several is not known (R502).
 

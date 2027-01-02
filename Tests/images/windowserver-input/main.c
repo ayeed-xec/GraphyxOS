@@ -50,8 +50,6 @@ static const uint8_t tablet_descriptor[] = {
     0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x15, 0x00, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81,
     0x02, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x06, 0xc0, 0xc0,
 };
-// The driver cuts 15 % off such axes, half at each end, unless the device says otherwise.
-#define WHOLE_AXES "<key>AbsoluteAxisBoundsRemovalPercentage</key><integer>0</integer>"
 
 // ---- the window ----
 
@@ -207,16 +205,15 @@ static kern_return_t maker_call(mach_port_t maker, uint32_t selector, uint32_t s
                              0, &none);
 }
 
-static mach_port_t device_new(uint32_t product, const uint8_t *descriptor, size_t size,
-                              const char *more)
+static mach_port_t device_new(uint32_t product, const uint8_t *descriptor, size_t size)
 {
     char text[1024];
     mach_port_t maker = MACH_PORT_NULL;
     size_t at = (size_t)snprintf(text, sizeof text,
                                  "<dict><key>VendorID</key><integer>%u</integer>"
-                                 "<key>ProductID</key><integer>%u</integer>%s"
+                                 "<key>ProductID</key><integer>%u</integer>"
                                  "<key>ReportDescriptor</key><data format=\"hex\">",
-                                 VENDOR, product, more);
+                                 VENDOR, product);
     for (size_t i = 0; i < size; i++)
         at += (size_t)snprintf(text + at, sizeof text - at, "%02x", descriptor[i]);
     at += (size_t)snprintf(text + at, sizeof text - at, "</data></dict>");
@@ -337,7 +334,7 @@ static bool mouse_heard(size_t *from, enum ws_event_type type, double x, double 
 
 static mach_port_t mouse_test(void)
 {
-    const mach_port_t mouse = device_new(3, mouse_descriptor, sizeof mouse_descriptor, "");
+    const mach_port_t mouse = device_new(3, mouse_descriptor, sizeof mouse_descriptor);
     size_t before = W.heard;
     for (int i = 0; i < 300 && W.heard == before; i++) {
         mouse_say(mouse, 0, -100, -100, 0); // to the corner
@@ -385,8 +382,7 @@ static bool tablet_heard(size_t *from, enum ws_event_type type, unsigned x, unsi
 
 static void tablet_test(mach_port_t mouse)
 {
-    const mach_port_t tablet =
-        device_new(4, tablet_descriptor, sizeof tablet_descriptor, WHOLE_AXES);
+    const mach_port_t tablet = device_new(4, tablet_descriptor, sizeof tablet_descriptor);
     size_t from = W.heard;
     for (unsigned i = 0; i < 300 && W.heard == from; i++) {
         tablet_say(tablet, 0, 10 + i % 2, 10, 0);
@@ -537,11 +533,10 @@ int main(void)
     if (failures == 0) {
         W.logic = ws_port_client_logic(W.port);
         window_open();
-        const mach_port_t one = device_new(1, keyboard_descriptor, sizeof keyboard_descriptor, "");
+        const mach_port_t one = device_new(1, keyboard_descriptor, sizeof keyboard_descriptor);
         keyboard_wait(one);
         ten_thousand(one);
-        const mach_port_t other =
-            device_new(2, keyboard_descriptor, sizeof keyboard_descriptor, "");
+        const mach_port_t other = device_new(2, keyboard_descriptor, sizeof keyboard_descriptor);
         keyboard_wait(other);
         two_keyboards(one, other);
         repeat(one);
