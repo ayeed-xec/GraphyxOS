@@ -19,6 +19,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
+    /* Counted for each input: over a long run the sum does not fit. */
+    checks = 0;
     run_events_input(data, size);
     if (failures != 0) {
         fflush(stdout);
