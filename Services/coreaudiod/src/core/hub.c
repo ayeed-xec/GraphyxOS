@@ -315,6 +315,16 @@ float hub_gain(const struct hub_device *device)
     return powf(10, decibels_of(device, device->scalar) / 20);
 }
 
+void hub_device_volume(struct hub *hub, uint32_t key, float scalar, bool mute)
+{
+    struct hub_device *device = device_of_key(hub, key);
+    if (device != NULL && device->info.volume) {
+        device->scalar = scalar > 0 ? (scalar < 1 ? scalar : 1) : 0;
+        device->mute = mute;
+        hub->calls.set_gain(hub->calls.context, key, hub_gain(device));
+    }
+}
+
 static void new_gain(struct hub *hub, struct hub_device *device, bool mute)
 {
     hub->calls.set_gain(hub->calls.context, device->key, hub_gain(device));

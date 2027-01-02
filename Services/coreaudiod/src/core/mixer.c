@@ -12,26 +12,35 @@ static uint64_t on_grid(uint64_t frame) // not after it
     return frame - frame % AUDIO_GRID;
 }
 
-bool mixer_init(struct mixer *mixer, const struct audio_format *format, void *card,
-                uint32_t card_frames, uint32_t margin, float gain)
+bool mixer_set_card(struct mixer *mixer, const struct audio_format *format, void *card,
+                    uint32_t card_frames, uint32_t margin)
 {
     if (format->channels == 0 || format->channels > MIXER_CHANNELS || !format->interleaved ||
         card_frames < 4 * MIXER_BLOCK || (card_frames & (card_frames - 1)) != 0 ||
-        margin > card_frames / 4) {
+        margin > card_frames / 4 ||
+        (mixer->streams_end > 0 && format->channels != mixer->format.channels)) {
         return false;
     }
-    memset(mixer, 0, sizeof *mixer);
     mixer->format = *format;
     mixer->card = card;
     mixer->card_frames = card_frames;
     mixer->margin = margin;
-    audio_gain_init(&mixer->gain, gain);
+    mixer_restart(mixer);
     return true;
+}
+
+bool mixer_init(struct mixer *mixer, const struct audio_format *format, void *card,
+                uint32_t card_frames, uint32_t margin, float gain)
+{
+    memset(mixer, 0, sizeof *mixer);
+    audio_gain_init(&mixer->gain, gain);
+    return mixer_set_card(mixer, format, card, card_frames, margin);
 }
 
 void mixer_restart(struct mixer *mixer)
 {
     mixer->jumps = 0; // no line has this number
+    mixer->next = 0;  // and a program that starts now has no frame to wait for
 }
 
 uint64_t mixer_add(struct mixer *mixer, uint32_t stream, const struct audio_ring *ring,

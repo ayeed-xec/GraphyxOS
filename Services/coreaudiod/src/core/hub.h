@@ -113,6 +113,8 @@ AudioObjectID hub_device_add(struct hub *hub, uint32_t key, const struct hub_dev
 void hub_device_remove(struct hub *hub, uint32_t key);
 void hub_device_rate(struct hub *hub, uint32_t key, double rate);
 void hub_device_format(struct hub *hub, uint32_t key, uint32_t format);
+// What was kept of it. It is not news that has to be kept again.
+void hub_device_volume(struct hub *hub, uint32_t key, float scalar, bool mute);
 // What the clock measured. Nobody is told, as it is never the same twice.
 void hub_device_actual_rate(struct hub *hub, uint32_t key, double rate);
 

@@ -86,13 +86,18 @@ break. It is updated in the same commit as the work.
   thread sanitizer while cards are pulled out; `Tests/userland/CoreAudio` compares the exports. Until phase 4
   every question on GRAPHYX is answered with `kAudioHardwareNotRunningError`. Not there: `AudioDeviceRead`, the
   two functions for sources of a run loop, aggregate devices, and going on after the service restarted.
+- **Phase 4, step 1**: the rest of the service's core: `engine.c`, the clock and the mixer of one card with its
+  own thread, which takes orders from a queue; `control.c`, which answers programs, starts a card for the first
+  and stops it after the last, starts one again that stands still, and gives up one that does not come back;
+  `settings.c`. `Tests/host/coreaudiod_control` on a clock that the test turns, `coreaudiod_threads` with the real
+  threads under the thread sanitizer, and `coreaudiod_settings_fuzz`.
 
 ## Next
 
 - **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
   requests is merged.
-- **Phase 4**: the messages travel in Mach messages; the real-time threads; settings on disk; the framework
-  connects again when the service was restarted.
+- **Phase 4**: the program around the core: Mach messages, real-time threads, the file of the settings, the user
+  at the screen, launchd, and a boot test; then the framework connects again when the service was restarted.
 
 ## Rules to remember
 

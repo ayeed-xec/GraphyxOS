@@ -246,8 +246,10 @@ their sandbox rules ask for (`pending-probe`, R541); by ADR-840 we take them.
   default output" move there, in about 100 ms. With no device left, there is no default, queues pause.
 - **A card that stops moving.** When the position stands still for 200 ms, the driver is asked to start
   the stream again; after three times within ten seconds the device counts as gone.
-- **Settings.** The default devices, and volume and rate by the UID of a device, in one small file that
-  is replaced whole. A file that cannot be read means defaults.
+- **A card that nobody uses** runs on for a second, so that a program that starts again soon finds it
+  running, and is stopped then.
+- **Settings.** The default devices, and the rate, format, volume and mute of the last 64 devices by their
+  UID, in one small file that is replaced whole. A file that cannot be read means defaults.
 - **Limits.** 32 devices and 256 programs. A program has one stream to a device, in which the framework has
   added up all its callbacks (ADR-1258), so it can take no more than 32 rings. Above that, an error and nothing else.
 
