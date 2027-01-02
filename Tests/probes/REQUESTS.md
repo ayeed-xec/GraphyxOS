@@ -1353,8 +1353,8 @@ windows they open themselves, take no picture and ask for no permission.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
 - Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `mask-alpha`, `ctm`.
-- State: observed on macOS 27.3.1 in `results/20270101T203131Z-Mac15,6-26C91-disk.txt`; open for
-  macOS 26
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and in
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1
 
 ### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
 - Needed by: CoreGraphics, phase 1.
@@ -1388,7 +1388,7 @@ windows they open themselves, take no picture and ask for no permission.
   line that meets a steep one), `parts` (one line or bend in 1 to 16 parts), `arc` (pieces of a circle
   through 45 degrees); `cusp` (the elements of CGPathCreateCopyByStrokingPath and the pixels, for
   curves that pass through a cusp).
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 ### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
 - Needed by: CoreGraphics, the benchmark comparison (ADR-902).
@@ -1406,7 +1406,7 @@ windows they open themselves, take no picture and ask for no permission.
   to 1, alone), `ends` (the options, and ends between pixels), `alpha`, `space` and `colors` (what is
   mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
   clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 ### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
 - Needed by: CoreGraphics, phase 2.
@@ -1417,7 +1417,7 @@ windows they open themselves, take no picture and ask for no permission.
   the picture); `copy` (how many dashes a dashed copy has). Each case has its own process and 20
   seconds, and prints `out-of-time` when that is not enough; the whole probe takes at most 5
   minutes for each processor. Run it on an idle machine.
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
