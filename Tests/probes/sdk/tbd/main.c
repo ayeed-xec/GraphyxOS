@@ -23,6 +23,8 @@ static const char umbrella[] = "/usr/lib/libSystem.B.dylib";
     "/System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout"
 #define COLLECTION_VIEW                                                                            \
     "/System/Library/PrivateFrameworks/CollectionViewCore.framework/Versions/A/CollectionViewCore"
+#define CHARSET "/usr/lib/libcharset.1.dylib"
+#define ICONV "/usr/lib/libiconv.2.dylib"
 #define UI_FOUNDATION                                                                              \
     "/System/Library/PrivateFrameworks/UIFoundation.framework/Versions/A/UIFoundation"
 
@@ -76,6 +78,9 @@ static const char *const libraries[] = {
     AUTO_LAYOUT,
     COLLECTION_VIEW,
     UI_FOUNDATION,
+    CHARSET,
+    ICONV,
+    "/usr/lib/libresolv.9.dylib",
 };
 
 // The symbol is written as the linker sees it, with its leading underscore. Every
@@ -130,6 +135,17 @@ static const struct {
     {APPKIT, "_OBJC_CLASS_$_NSWorkspace"},
     {APPKIT, "_NSApp"},
     {APPKIT, "_NSApplicationMain"},
+    {ICONV, "_iconv"},
+    {ICONV, "_iconv_open"},
+    {ICONV, "_iconv_close"},
+    {ICONV, "_iconvctl"},
+    {ICONV, "_iconv_open_into"},
+    {ICONV, "_libiconv_open"},
+    {ICONV, "__libiconv_version"},
+    {ICONV, "__citrus_db_open"},
+    {ICONV, "_locale_charset"},
+    {CHARSET, "_locale_charset"},
+    {CHARSET, "_libcharset_set_relocation_prefix"},
 };
 
 enum { MAX_STUB = 64 * 1024 * 1024 };
