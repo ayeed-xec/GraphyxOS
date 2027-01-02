@@ -28,3 +28,4 @@
 
 libder    libder    Libraries/libDER,Manifests/libDER,Tests/host/libDER,Kernel/xnu/EXTERNAL_HEADERS/libDER    BUILD_DIR="$FUZZ_OUT/libder.build" bash Tests/host/libDER/fuzz.sh
 security  security  Frameworks/Security,Manifests/Security,Tests/host/Security,Libraries/libDER,Manifests/libDER,Tests/host/libDER,Tests/host/libcommonCrypto,Kernel/libcc_kext,Frameworks/CoreFoundation  BUILD_DIR="$FUZZ_OUT/security.build" bash Tests/host/Security/fuzz.sh
+entitlements  entitlements  Kernel/Extensions/Image4/src/entitlements_xml.c,Kernel/Extensions/Image4/src/entitlements_gate.c,Kernel/Extensions/Image4/include/entitlements_xml.h,Kernel/Extensions/Image4/include/entitlements_gate.h,Tests/host/image4/fuzz.c,Tests/host/image4/fuzz.dict,Tests/host/image4/run.sh  BUILD_DIR="$FUZZ_OUT/entitlements.build" bash Tests/host/image4/run.sh
