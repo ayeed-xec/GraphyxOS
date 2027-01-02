@@ -40,3 +40,6 @@ alac  alac  Libraries/libalac,Libraries/libaudiocore,Tests/host/alac_fuzz  BUILD
 mp3  mp3  Libraries/libmp3,Libraries/minimp3,Libraries/libaudiofile,Libraries/libaudiocore,Tests/host/mp3_fuzz  BUILD_DIR="$FUZZ_OUT/mp3.build" bash Tests/host/mp3_fuzz/run.sh
 usb_descriptors  descriptors  Kernel/Extensions/IOUSBFamily,Manifests/IOUSBFamily/patches,Tests/host/usb_descriptors  BUILD_DIR="$FUZZ_OUT/usb_descriptors.build" bash Tests/host/usb_descriptors/run.sh
 xhci  xhci1,xhci3  Kernel/Extensions/AppleUSBXHCI,Tests/host/xhci  BUILD_DIR="$FUZZ_OUT/xhci.build" bash Tests/host/xhci/run.sh
+mdns_packet  packet  Services/mDNSResponder,Manifests/mDNSResponder/patches,Tests/host/mdns_core  BUILD_DIR="$FUZZ_OUT/mdns_packet.build" bash Tests/host/mdns_core/fuzz.sh packet
+mdns_client  client  Services/mDNSResponder,Manifests/mDNSResponder/patches,Tests/host/mdns_core  BUILD_DIR="$FUZZ_OUT/mdns_client.build" bash Tests/host/mdns_core/fuzz.sh client
+mdns_routes  routes  Services/mDNSResponder,Manifests/mDNSResponder/patches,Tests/host/mdns_core,Manifests/mDNSResponder/src,Tests/host/mdns_platform,Services/configd/dnsinfo  BUILD_DIR="$FUZZ_OUT/mdns_routes.build" bash Tests/host/mdns_platform/fuzz.sh

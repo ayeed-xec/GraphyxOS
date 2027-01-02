@@ -34,6 +34,14 @@ program "$dir/objects" "$check" clang "${clang_sanitizers[@]}"
 "$dir/objects/$check" seeds "$dir/seeds"
 program "$dir/objects" "fuzz_$target" clang -fsanitize=fuzzer "${clang_sanitizers[@]}"
 
+# For Tools/ci/fuzz-run.sh: the program and its seeds, which that script runs.
+if [ -n "${FUZZ_OUT:-}" ]; then
+	cp "$dir/objects/fuzz_$target" "$FUZZ_OUT/$target"
+	cp -R "$dir/seeds" "$FUZZ_OUT/$target.seeds"
+	echo "-max_len=4096 -timeout=10" >"$FUZZ_OUT/$target.flags"
+	exit 0
+fi
+
 jobs=()
 for ((i = 1; i <= ${FUZZ_JOBS:-1}; i++)); do
 	"$dir/objects/fuzz_$target" -max_total_time="${FUZZ_SECONDS:-30}" -max_len=4096 \

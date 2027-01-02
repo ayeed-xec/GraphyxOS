@@ -19,5 +19,11 @@ mkdir "$dir/corpus"
 mine+=("$here/fuzz_routes.c")
 objects "$dir/objects" clang -O1 -fsanitize=fuzzer-no-link "${clang_sanitizers[@]}"
 platform_program "$dir/objects" fuzz_routes clang -fsanitize=fuzzer "${clang_sanitizers[@]}"
+# For Tools/ci/fuzz-run.sh: the program, which that script runs.
+if [ -n "${FUZZ_OUT:-}" ]; then
+	cp "$dir/objects/fuzz_routes" "$FUZZ_OUT/routes"
+	echo "-max_len=2048 -timeout=10" >"$FUZZ_OUT/routes.flags"
+	exit 0
+fi
 "$dir/objects/fuzz_routes" -max_total_time="${FUZZ_SECONDS:-30}" -max_len=2048 -timeout=10 \
 	-print_final_stats=1 -artifact_prefix="$dir/" "$dir/corpus" "$@"
