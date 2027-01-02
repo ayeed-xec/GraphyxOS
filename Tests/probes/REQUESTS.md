@@ -1235,6 +1235,15 @@ windows they open themselves, take no picture and ask for no permission.
   a key that is not; in the `form-differ-*` ones the two forms name other keys or values.
 - State: open
 
+### R270 iokit/chosen-properties: the names and sizes of the properties under /chosen
+- Needed by: the verified boot chain, stage 4.
+- Spec: `Docs/design/BOOT-TRUST.md` section 8.
+- Probe: `Tests/probes/iokit/chosen-properties`
+- Asks: `chosen`, `asmb`, `boot-policy`, `manifest-properties` (for each node: whether it is there,
+  and for each property its name, type and length; no value is printed). Wanted from one Apple
+  silicon Mac and, if one is at hand, one Intel Mac.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`

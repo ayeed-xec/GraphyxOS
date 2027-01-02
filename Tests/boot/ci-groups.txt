@@ -14,9 +14,13 @@ devices Tests/boot/smoke.sh
 devices Tests/boot/smoke-macho.sh
 devices Tests/boot/smoke-kernelcache.sh
 devices Tests/boot/smoke-xnu-handoff.sh
+devices Tests/boot/smoke-trust.sh
+devices Tests/boot/smoke-trust-arm64.sh
 devices Tests/boot/smoke-xnu.sh
 devices Tests/boot/smoke-machipc.sh
 devices Tests/boot/smoke-xnu-trustcache.sh
+devices Tests/boot/smoke-xnu-strict.sh
+devices Tests/boot/smoke-xnu-slide.sh
 devices Tests/boot/smoke-acpiplatform.sh
 devices Tests/boot/smoke-apfs.sh
 devices Tests/boot/smoke-disk.sh

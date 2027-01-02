@@ -11625,6 +11625,70 @@ not change. The two guard patches are deleted, as their `fate:` lines say.
 the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
 the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.
 
+### ADR-820 — The x86_64 slide: 255 places of 2 MiB, chosen by the loader, applied from the kernel's own records
+
+**Proposed (2027-01-02).** Carries out ADR-817 for x86_64. Amends ADR-85 and ADR-86.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes the kexts' addresses of an x86_64 collection as chained fixups
+   (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_X86_64_KERNEL_CACHE`), and lists the kernel's
+   lowest segment, `__HIB`, among the collection's top-level segments, because xnu counts a
+   chained address from the lowest of them. The kernel proper keeps its relocation records.
+   `kmod_info.address` stays a plain address: xnu moves it by hand.
+2. The loader chooses a slide of 1 to 255 steps of 2 MiB among the places where the kernel, its
+   arena and xnu's first page tables are memory the kernel may have and end inside the first
+   1000 MiB (`NKPT` page tables of 4 KiB pages). Each such place is as likely as any other.
+   The random bits are drawn for this alone, from the sources of the random seed; without a
+   source there is no boot.
+3. The loader adds the slide to every address the kernel proper holds, from the kernel's local
+   relocation records, after checking every record: 8 bytes for a virtual address, 4 bytes for
+   a physical one in the entry code. xnu does the same for the kexts from the chains.
+4. Slide 0 is used only with policy bit 3, and a kernel that cannot be moved starts only with
+   it. The bound of 1000 MiB holds at slide 0 as well.
+5. Without developer mode the loader prints no address of a kernel it has moved.
+
+*Why these numbers.* xnu maps its text with the page tables its link address was laid out for,
+so a slide is a whole number of 2 MiB pages; and xnu fills its first page tables for everything
+below its first free page, with 500 tables, so nothing the loader hands over may end above
+1000 MiB. 255 steps keep a kernel of today's size (about 22 MiB with its kexts) and a RAM disk
+of several hundred MiB inside that bound at every step.
+
+*Cost.* 3.5 to 3.9 ms a boot under QEMU TCG for the 66118 records of today's kernel
+(`Docs/design/BOOT-TRUST.md` section 10). arm64 is ADR-821.
+
+*Alternative considered:* chains for the kernel proper too, applied by the loader. xnu's x86_64
+code expects the booter to have moved the kernel from its records and hides them afterwards;
+following that keeps the kernel unpatched.
+
+### ADR-821 — The arm64 slide: the loader chooses `virtBase`, xnu moves the collection from its chains
+
+**Proposed (2027-01-02).** Carries out ADR-817 for arm64. Amends ADR-85.
+
+*Decision.*
+
+1. `Tools/kernelcache` writes every address of an arm64 collection, the kernel's and the
+   kexts', as chained fixups (`LC_DYLD_CHAINED_FIXUPS`, `DYLD_CHAINED_PTR_64_KERNEL_CACHE`),
+   counted from the collection's header. `kmod_info.address` stays a plain address, as on
+   x86_64. The checker walks the chains as xnu does before it checks the collection.
+2. The loader loads the collection at the physical address it always had and sets `virtBase`
+   to the linked address plus 1 to 255 steps of 32 MiB, each as likely as any other, from a
+   random draw of its own. xnu finds the slide from its own header and moves every address
+   (`arm_slide_rebase_and_sign_image`).
+3. The linked address is used only with policy bit 3, and a collection without chains starts
+   only with it.
+
+*Why these numbers.* xnu's first mapping is made of 32 MiB blocks (16 KiB pages), and a
+virtual address must keep its offset inside a block. 255 steps are just under 8 GiB: the
+kernel stays inside the first 64 GiB of the kernel's address space, which one first-level
+entry of the bootstrap tables covers.
+
+*Why xnu moves it and not the loader.* That is what xnu's arm64 code does, and it leaves the
+kernel unpatched; on x86_64 xnu's code expects the opposite for the kernel proper (ADR-820).
+
+*Cost.* One random draw in the loader. Not measured: xnu's walk of the chains against
+reading plain addresses.
+
 ### ADR-860 — tmpfs: the limit of a volume is a limit of kernel memory
 
 **Accepted (2027-01-01).** The byte limit of a tmpfs volume (`-s`, by default half of the memory of

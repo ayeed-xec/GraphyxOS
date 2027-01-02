@@ -45,6 +45,10 @@ Commands/apfs_cmds/*
 Tests/host/apfs_tools/*
 Tests/host/apfs_read/*
 Tests/host/apfs_codec/*
+Boot/loader/manifest.*
+Boot/loader/policy.*
+Boot/mkmanifest/*
+Tests/host/boot_manifest/*
 Boot/mkapfs/*
 Tests/host/mkapfs/*
 Tests/fixtures/apfs/*

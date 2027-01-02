@@ -21,7 +21,7 @@ WHO=$2
 
 # The optional fourth argument names what the kernel had to validate beyond
 # boot_args, because the hand-offs differ (Docs/BootArgs.md):
-#   tree        the three-node device tree of the arm64 and riscv64 loaders
+#   tree        the device tree of the arm64 and riscv64 loaders
 #               and of the host tests (the default);
 #   x86_64-elf  the x86_64 tree and the measured /efi/platform frequencies;
 #   x86_64-xnu  the same for a kernel entered the way XNU is, which must also
@@ -29,7 +29,7 @@ WHO=$2
 #               addresses the loader gave them.
 case "${4:-tree}" in
 tree)
-	handoff="TESTKERNEL dt-ok nodes=0x00000005 props=0x0000000e"
+	handoff="TESTKERNEL dt-ok nodes=0x00000006 props=0x00000017"
 	;;
 x86_64-elf)
 	handoff="TESTKERNEL dt-ok x86_64

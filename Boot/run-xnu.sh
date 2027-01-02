@@ -33,15 +33,15 @@
 #                    good, in the middle of that range, and the loader
 #                    refuses the placement (Docs/BootArgs.md, "Placement").
 #
-# The kernel's command line is the `boot-args` line of \boot.cfg on the
-# boot volume, which this script writes. The default is the smoke line of the
+# The kernel's command line is the line the image's boot manifest signs
+# (--boot-args). The default is the smoke line of the
 # boot design: debug=0x4e (DB_PRT, DB_NMI, DB_KPRT and DB_ARP of
 # osfmk/kern/debug.h: panics and kprintf go to the serial port), serial=3
 # (serial console, output and input), -v (verbose boot), keepsyms=1 (symbol
 # names in backtraces). --boot-args replaces all of it.
 #
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
-#                   [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]
+#                   [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]
 #                   [--timeout SECONDS] [--until TEXT [--restarts N]] [--ovmf-dir DIR]
 #                   [--disk IMAGE]... [--vars FILE] [--may-restart]
 #
@@ -81,12 +81,21 @@ MEM=2G
 SMP=1
 TIMEOUT=120
 UNTIL=""
+# The policy word of the image's boot manifest (Docs/design/BOOT-TRUST.md):
+# developer mode with the kernel debugger, which the default line asks for.
+# A root that is not sealed needs 0x15. A kernel that cannot be moved, such as
+# the loader's test kernel, needs bit 3 as well, a fixed address: 0xd.
+POLICY=0x5
+# --manifest FILE puts a manifest that was signed elsewhere on the image, in
+# place of one made here from --boot-args and --policy: a test signs once and
+# then changes a file.
+MANIFEST=""
 OVMF_DIR=${OVMF_DIR:-/usr/share/OVMF}
 
 usage() {
 	echo "usage: run-xnu.sh --kernel PATH --out NEWDIR [--ramdisk PATH] [--trustcache PATH]" >&2
 	echo "                  [--loader BOOTX64.EFI]" >&2
-	echo "                  [--boot-args LINE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
+	echo "                  [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
 	echo "                  [--vars FILE] [--may-restart]" >&2
 	echo "                  [--until TEXT [--restarts N]] [--ovmf-dir DIR]" >&2
@@ -106,6 +115,8 @@ while [[ $# -gt 0 ]]; do
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
+	--policy) POLICY="$2" ;;
+	--manifest) MANIFEST="$2" ;;
 	--cpu) CPU="$2" ;;
 	--mem) MEM="$2" ;;
 	--smp) SMP="$2" ;;
@@ -195,7 +206,6 @@ fi
 	exit 1
 }
 
-printf 'boot-args=%s\n' "$BOOT_ARGS" >"$OUT/boot.cfg"
 # The volume holds the loader, the kernel and the configuration; sized in MiB
 # from the kernel, with room for the file system's own tables.
 kernel_bytes=$(wc -c <"$KERNEL")
@@ -209,11 +219,15 @@ if [[ -n "$TRUSTCACHE" ]]; then
 	ramdisk_opt+=(--trustcache "$TRUSTCACHE")
 fi
 image_mib=$(((kernel_bytes + ramdisk_bytes) / 1048576 + 34))
+manifest_opt=()
+[[ -z "$MANIFEST" ]] || manifest_opt=(--manifest "$MANIFEST")
 bash "$ROOT/image.sh" \
 	--loader "$LOADER" \
 	--kernel "$KERNEL" \
 	"${ramdisk_opt[@]}" \
-	--config "$OUT/boot.cfg" \
+	--command-line "$BOOT_ARGS" \
+	--policy "$POLICY" \
+	"${manifest_opt[@]+"${manifest_opt[@]}"}" \
 	--size "$image_mib" \
 	--ovmf-dir "$OVMF_DIR" \
 	--output "$OUT/esp.img" >/dev/null
@@ -244,6 +258,12 @@ QEMU_DATA=()
 if [[ -n "${QEMU_DATA_DIR:-}" ]]; then
 	QEMU_DATA=(-L "$QEMU_DATA_DIR")
 fi
+
+# QEMU's monitor reads from a pipe this script holds, so that a machine that
+# runs into the time limit can be asked where its processors are before it is
+# ended ($OUT/monitor.log).
+mkfifo "$OUT/monitor.in"
+started=$SECONDS
 timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	${QEMU_DATA[@]+"${QEMU_DATA[@]}"} \
 	-machine q35 \
@@ -256,7 +276,7 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-display none \
 	-vga none \
 	-serial "file:$LOG" \
-	-monitor none \
+	-monitor stdio \
 	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
@@ -264,8 +284,9 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-drive "format=raw,file=$OUT/esp.img,if=ide" \
 	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" \
-	"${nic_opt[@]}" &
+	"${nic_opt[@]}" <"$OUT/monitor.in" >"$OUT/monitor.log" &
 QEMU=$!
+exec 9>"$OUT/monitor.in"
 
 # The text is there, once for each start of the machine (--restarts), and the line of the last
 # one has come to its end: the kernel writes a line in pieces, and whoever reads the log wants
@@ -278,6 +299,7 @@ seen() {
 }
 
 found=0
+asked=0
 if [[ -n "$UNTIL" ]]; then
 	# Stop the machine as soon as the text is on the serial port; the
 	# timeout above still ends a machine that never prints it.
@@ -287,11 +309,29 @@ if [[ -n "$UNTIL" ]]; then
 			kill "$QEMU" 2>/dev/null || true
 			break
 		fi
+		# Five seconds before the limit: every processor's registers.
+		if [[ $asked == 0 && $((SECONDS - started)) -ge $((TIMEOUT - 5)) ]]; then
+			asked=1
+			printf 'stop\ninfo status\ninfo registers -a\ncont\n' >&9 || true
+		fi
+		# A refusal the loader explains is final: there is nothing to wait for.
+		if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
+			kill "$QEMU" 2>/dev/null || true
+			break
+		fi
 		sleep 1
 	done
 fi
 STATUS=0
 wait "$QEMU" || STATUS=$?
+# The loader draws the kernel's address at every boot and refuses a kernel that
+# cannot be moved (Docs/design/BOOT-TRUST.md section 10). xnu's collection can
+# be; the loader's test kernels cannot. Say what to do about it.
+if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
+	echo "run-xnu.sh: the loader refused this kernel: it cannot be moved (no relocation records, or kexts without chained fixups) and the policy does not fix its address." >&2
+	echo "run-xnu.sh: boot it with --policy 0xd: this script's policy 0x5 (developer mode, kernel debugger) plus bit 3, a fixed address. Boot/image.sh signs with 0xf by default, which is the same plus bit 1, the operator's arguments from boot.cfg." >&2
+	exit 1
+fi
 if [[ -n "$UNTIL" && "$found" == 0 ]] && seen; then
 	found=1
 fi
@@ -308,6 +348,10 @@ if [[ -n "$UNTIL" ]]; then
 	fi
 	echo "run-xnu.sh: '$UNTIL' not reached within $TIMEOUT s; last lines of $LOG:" >&2
 	tail -n 40 "$LOG" >&2
+	if [[ $asked == 1 ]]; then
+		echo "run-xnu.sh: the processors at the time limit ($OUT/monitor.log):" >&2
+		tr -d '\r' <"$OUT/monitor.log" | tail -n 200 >&2
+	fi
 	exit 1
 fi
 echo "run-xnu.sh: machine ran for its $TIMEOUT s (qemu status $STATUS)"

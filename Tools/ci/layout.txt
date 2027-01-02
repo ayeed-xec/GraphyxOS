@@ -81,6 +81,7 @@ part  Boot/loader
 part  Boot/mkapfs
 part  Boot/mkfat
 part  Boot/mkkernel
+part  Boot/mkmanifest
 part  Boot/testkernel
 
 group Libraries
