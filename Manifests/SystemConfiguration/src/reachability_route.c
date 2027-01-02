@@ -3,7 +3,12 @@
 
 #include "reachability_route.h"
 
+#include <errno.h>
+#include <poll.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
 
 /* Flags of a route in the pinned xnu's bsd/net/route.h. */
 enum {
@@ -119,4 +124,60 @@ size_t reach_request_write(uint8_t *out, size_t room, const uint8_t *address, si
     memcpy(out + 20, &sequence, sizeof(sequence));
     memcpy(out + REACH_MESSAGE_HEADER, address, address_length);
     return size;
+}
+
+static int64_t now_ms(void)
+{
+    struct timespec now;
+
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+int reach_answer_wait(int fd, int32_t sequence, int32_t pid, int limit_ms,
+                      struct reach_answer *answer)
+{
+    uint8_t message[2048];
+    struct reach_answer read_answer;
+    int64_t end = now_ms() + limit_ms;
+
+    for (;;) {
+        struct pollfd wait = {.fd = fd, .events = POLLIN};
+        int64_t left = end - now_ms();
+        ssize_t got;
+        int ready;
+
+        if (left <= 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        ready = poll(&wait, 1, (int)left);
+        if (ready == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        if (ready == 0) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
+        got = recv(fd, message, sizeof(message), MSG_DONTWAIT);
+        if (got == -1) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
+                continue;
+            }
+            return -1;
+        }
+        if (got == 0) {
+            errno = ECONNRESET;
+            return -1;
+        }
+        /* The socket also hears what others change; only the answer to this request counts. */
+        if (reach_answer_read(message, (size_t)got, &read_answer) == 0 &&
+            read_answer.sequence == sequence && read_answer.pid == pid) {
+            *answer = read_answer;
+            return 0;
+        }
+    }
 }

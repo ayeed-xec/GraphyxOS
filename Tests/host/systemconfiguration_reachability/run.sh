@@ -4,7 +4,7 @@
 #
 # The reachability decision (Manifests/SystemConfiguration/src/reachability_core.c) for every
 # combination of its inputs (check.c), and the reader of the kernel's route answer on whole,
-# shortened and changed messages (route.c), with clang and gcc under -Werror, ASan and UBSan.
+# shortened and changed messages (route.c), and the time limit of the wait for an answer (wait.c), with clang and gcc under -Werror, ASan and UBSan.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -26,6 +26,9 @@ for compiler in clang gcc-14; do
 	"$compiler" "${flags[@]}" -o "$dir/route-$compiler" "$source/reachability_core.c" \
 		"$source/reachability_route.c" "$here/route.c"
 	"$dir/route-$compiler"
+	"$compiler" "${flags[@]}" -pthread -o "$dir/wait-$compiler" "$source/reachability_core.c" \
+		"$source/reachability_route.c" "$here/wait.c"
+	"$dir/wait-$compiler"
 	last=$("$dir/check-$compiler")
 done
 [ -n "$last" ] || { echo "systemconfiguration_reachability: SKIP: no compiler"; exit 77; }

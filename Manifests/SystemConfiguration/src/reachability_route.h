@@ -50,4 +50,13 @@ __attribute__((visibility("hidden"))) size_t reach_request_write(uint8_t *out, s
                                                                  size_t address_length,
                                                                  int32_t sequence);
 
+/*
+ * Waits on fd, a routing socket, for the answer to the request with this sequence number from
+ * this process, and skips every other message. The wait ends after limit_ms milliseconds in all,
+ * however many other messages arrive in that time. 0 with *answer filled; -1 with errno set, and
+ * ETIMEDOUT when the time is up.
+ */
+__attribute__((visibility("hidden"))) int
+reach_answer_wait(int fd, int32_t sequence, int32_t pid, int limit_ms, struct reach_answer *answer);
+
 #endif
