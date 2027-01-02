@@ -12050,6 +12050,11 @@ process, and publishes one read-only index: names, traits, coverage summary, pat
 face. Processes map it. Session and user registrations go to the daemon; process registrations
 stay in the library. The registered-fonts notification follows what R338 measures.
 
+The library is `FontServices`: reading the index, the list of fonts the process registered, and
+the lookup from a PostScript or full name to a file and a face in it. CoreText's font manager and
+`CGFontCreateWithFontName` both call it, because CoreGraphics may not link CoreText. Matching by
+traits, the name map's policy and every `CT` object stay in CoreText.
+
 *Why.* Starting a program must not parse hundreds of fonts, and a bad font file should fail in one
 small process.
 

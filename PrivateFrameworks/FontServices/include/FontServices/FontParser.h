@@ -70,6 +70,8 @@ enum font_status font_face_create(font_source_t source, uint32_t index, font_fac
  * The same face at another place of its design space. `values` has one number
  * for each axis, in the order of font_face_axis(), in the axis' own units; a
  * number outside the axis is moved to its nearer end.
+ * An axis past `count`, or whose value is not a number, is at its initial value. The
+ * place of `face` itself, when that is a variation too, does not count.
  */
 enum font_status font_face_create_variation(font_face_t face, const double *values, size_t count,
                                             font_face_t *variation);
@@ -132,9 +134,10 @@ bool font_face_name_at(font_face_t face, uint32_t index, struct font_name *name)
 
 /*
  * Name `id` as UTF-8: the English one of Windows or Unicode, else the Roman one
- * of the Macintosh, else the first that can be read. Returns the length without the 0 at
- * the end, and writes at most `size` bytes with the 0; a name that does not fit
- * is cut between characters. Returns 0 when there is none.
+ * of the Macintosh, else the first that can be read. Returns the length of the whole name
+ * without the 0 at the end, also when it does not fit, so that NULL and 0 ask for the size.
+ * At most `size` bytes are written with the 0; a name that does not fit is cut between
+ * characters. Returns 0 when there is none.
  */
 size_t font_face_copy_name(font_face_t face, uint16_t id, char *buffer, size_t size);
 
