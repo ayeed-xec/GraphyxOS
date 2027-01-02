@@ -241,6 +241,7 @@ struct definition {
     bool keep_alive_crash_set; /* KeepAlive has Crashed, */
     bool keep_alive_crash;     /* and this is its value */
     struct demand_def *demand; /* what else starts it (demand.h), or NULL */
+    struct events_def *events; /* its streams and subscriptions (events.h), or NULL */
     struct transaction_def transactions;
     bool low_priority_io;
     bool low_priority_background_io;
@@ -391,6 +392,7 @@ struct service {
     struct demand *conditions;   /* these three belong to the files with their names */
     struct service_sockets *sockets;
     struct service_activities *activities;
+    struct service_events *events; /* events.c */
 
     enum event ignore_event;
     enum state ignore_state;
@@ -490,6 +492,8 @@ struct service_activities;
 struct watchers;
 struct socket_engine;
 struct activity_engine;
+struct service_events;
+struct events_engine;
 
 struct domain {
     enum domain_kind kind;
@@ -582,6 +586,7 @@ struct runtime {
     struct watchers *watchers;
     struct socket_engine *sockets;
     struct activity_engine *activities;
+    struct events_engine *events;
     uint64_t asleep_ms; /* how long the machine has slept since its start */
     bool shutting_down;
     struct shutdown shutdown;
