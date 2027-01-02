@@ -312,7 +312,7 @@ jobs:
       - name: The boot tests of this group
         env:
           GROUP: ${{ matrix.group }}
-          BOOT_KEEP_DIR: .scratch/boot-logs/${{ github.run_id }}-${{ github.run_attempt }}
+          BOOT_KEEP_DIR: build/boot-logs/${{ github.run_id }}-${{ github.run_attempt }}
           LLVM: build/toolchain/${{ needs.llvm.outputs.key }}
           XNU_KERNEL: build/xnu-boot/kernel
           XNU_KERNELCACHE: build/xnu-boot/boot.kc
@@ -327,16 +327,23 @@ jobs:
             Tools/ci/boot-group.sh "$GROUP"
           '
 
-      # The whole serial logs of the test that failed (Tools/ci/boot-group.sh):
-      # the job log shows only the panic and the end of each.
+      # The whole serial logs of the test that failed, and the pictures of a
+      # screen that stayed wrong (Tools/ci/boot-group.sh): the job log shows
+      # only the panic and the end of each log. The folder has no dot in its
+      # path, so the upload does not lean on how hidden files are judged.
       - name: Keep the serial logs of the failed test
+        id: keep
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: boot-serial-logs-${{ matrix.group }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: .scratch/boot-logs/
+          path: build/boot-logs/
           retention-days: 5
           if-no-files-found: ignore
+
+      - name: Say so when a failed group kept no log
+        if: failure() && steps.keep.outputs.artifact-id == ''
+        run: echo "::warning::boot group ${{ matrix.group }} failed and no serial log was kept for it (build/boot-logs is missing or empty)"
 
       # Tests/boot/smoke-apfs-write.sh, in the devices group, wrote them.
       - name: Keep the volumes the kernel wrote for macOS to judge

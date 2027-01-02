@@ -12307,3 +12307,24 @@ same as before. The Linux jobs set `SUITE_JOBS` to 3; the macOS job, whose bash 
 runs one at a time.
 
 *Expected.* About 20 minutes less for each of the three jobs. *Not verified* before the first run.
+
+### ADR-879 — Small things a failed or a partial run must show
+
+*The wrong screen.* A display test leaves the picture of a screen that never became right as
+`<shot>.wrong.ppm`. `Tools/ci/boot-group.sh` copies the newest four of them, none above 16 MiB,
+into the folder of kept logs of a failed group; they are not printed.
+
+*The kept logs.* The folder is `build/boot-logs/<run>-<attempt>`, a path without a dot, so the
+upload does not depend on how the upload action judges hidden files. (It did upload from
+`.scratch/` in run 53228295299; the path without a dot needs no such knowledge.) A boot group that
+fails and keeps no log now gives a warning on the run.
+
+*The fuzzer runtime.* The stage-1 LLVM is built without libFuzzer
+(`COMPILER_RT_BUILD_LIBFUZZER=OFF` in `Tools/toolchain/llvm/build.sh`), so in the gates the host
+suites that use libFuzzer where it is there run their fixed loop instead, or skip that part.
+`Tools/ci/fuzzer-runtime.sh`, in the checks part, says so in the log and as a notice on the run,
+with the number of suites. It judges nothing.
+
+*Open.* Turning the runtime on moves the stage-1 LLVM key, which costs one build and one verify of
+hours. It is to go with the next change that moves the key anyway; before that, whether the pruned
+LLVM tree still holds what libFuzzer builds from (its own libc++) must be checked.
