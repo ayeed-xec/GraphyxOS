@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreAudioTypes.framework: the types of sound (ADR-1257). The library is almost empty, as all of it is in
+# the headers; programs link it by name.
+name    = "CoreAudioTypes"
+layer   = "frameworks"
+license = "BSD-2-Clause"
+state   = "experimental"
+kind    = "framework"
+framework_version     = "A"
+source_root           = "Frameworks/CoreAudioTypes"
+sources               = ["src/*.c"]
+include_dirs          = ["include"]
+current_version       = "1.0.0"
+compatibility_version = "1.0.0"
+install_name          = "/System/Library/Frameworks/CoreAudioTypes.framework/Versions/A/CoreAudioTypes"
+exported_symbols      = ["Manifests/CoreAudioTypes/exports.txt"]
+
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "CoreAudioTypes-headers",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]

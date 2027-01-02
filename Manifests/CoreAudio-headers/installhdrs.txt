@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# CoreAudio.framework's public headers.
+#
+# flags  owner  to  from
+* - System/Library/Frameworks/CoreAudio.framework/Headers include/CoreAudio/*.h

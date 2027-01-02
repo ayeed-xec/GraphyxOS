@@ -179,6 +179,10 @@ comp  Libraries/libunwind-headers
 
 group Frameworks
 comp  Frameworks/AppKit
+comp  Frameworks/CoreAudio
+comp  Frameworks/CoreAudio-headers
+comp  Frameworks/CoreAudioTypes
+comp  Frameworks/CoreAudioTypes-headers
 comp  Frameworks/CoreFoundation
 comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
