@@ -1536,14 +1536,14 @@ windows they open themselves, take no picture and ask for no permission.
   events and the two image file functions); `sdk`, `header`, `type-home` (which header defines
   the base types); `export`, `export-count`, `export-total`, `private-family`, `swift-count`,
   `not-in-stub`, `stub-only`. It needs the command line tools for the SDK.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R301 coregraphics/types: layouts, enum values, constants and how the objects behave as Core Foundation types
 - Needed by: CoreGraphics, phase 1, before the headers merge (ADR-310).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/types`
 - Asks: `layout`, `enum`, `constant`, `type-id`, `description`, `equal-hash`, `retain`, `null`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R302 coregraphics/geometry: what every rectangle and transform function answers, also for NaN, infinity and null
 - Needed by: CoreGraphics, phase 1.
@@ -1554,7 +1554,7 @@ windows they open themselves, take no picture and ask for no permission.
   `rect-equal`, `rect-contains-point`, `rect-divide`; `point-equal`, `size-equal`;
   `dictionary`; `transform-make`, `transform-op`, `transform-invert`, `transform-is`,
   `transform-apply`, `transform-decompose`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R303 coregraphics/path: the elements that every path function makes, boxes, hit tests and copies
 - Needed by: CoreGraphics, phase 1.
@@ -1562,7 +1562,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/path`
 - Asks: `build`, `arc`, `transform`, `box`, `is-rect`, `contains`, `equal`, `copy`, `dash`,
   `stroke`, `flatten`, `nan`, `current`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R304 coregraphics/color: colour spaces, converted values and what an 8-bit context stores for a colour
 - Needed by: CoreGraphics, phase 1 and phase 6 (ADR-898).
@@ -1570,7 +1570,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/color`
 - Asks: `space-made`, `space`, `space-flags`, `space-icc` (a length, never the bytes); `color`;
   `match`; `ramp`; `draw8`; `intent`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R305 coregraphics/bitmap: which pixel formats a bitmap context accepts and how it lays them out
 - Needed by: CoreGraphics, phase 1 and phase 5.
@@ -1578,7 +1578,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/bitmap`
 - Asks: `format`, `format-count`, `row`, `row-given`, `size`, `initial`, `getters`, `defaults`,
   `image`, `orientation`, `with-data`, `pixel-formats`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R306 coregraphics/fill: the coverage of filled shapes, pixel by pixel
 - Needed by: CoreGraphics, phase 1 (ADR-894).
@@ -1586,7 +1586,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/fill`
 - Asks: `sweep-x`, `sweep-y`, `sweep-fine`, `sweep-width`, `diagonal`, `overlap`, `rule`,
   `aliased`, `circle`, `tiny`, `alpha`, `quantize`, `clear`, `ctm`, `mode`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R307 coregraphics/stroke: the pixels of strokes: caps, joins, dashes, thin lines and degenerate subpaths
 - Needed by: CoreGraphics, phase 1 (ADR-897).
@@ -1594,7 +1594,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/stroke`
 - Asks: `line`, `cap`, `join`, `closed`, `degenerate`, `dash`, `scale`, `curve`, `rect`,
   `segments`, `replace`, `alpha`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R308 coregraphics/blend: the arithmetic of source-over and of every blend mode
 - Needed by: CoreGraphics, phases 1 and 4 (ADR-895).
@@ -1602,21 +1602,22 @@ windows they open themselves, take no picture and ask for no permission.
 - Probe: `Tests/probes/coregraphics/blend`
 - Asks: `over-gray`, `over-rgba`, `over-table`, `mode`, `mode-gray`, `space`, `deep`,
   `global-alpha`, `cover-alpha`, `copy-clear`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R309 coregraphics/clip: the edges of clips, how clips combine, and clip masks
 - Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
-- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
-- State: open
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `mask-alpha`, `ctm`.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2, and in
+  `results/20270101T203131Z-Mac15,6-26C91-disk.txt`, macOS 27.3.1
 
 ### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
 - Needed by: CoreGraphics, phase 1.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/gstate`
 - Asks: `ctm`, `save`, `path`, `no-point`, `fill-empty`, `colors`, `alpha`, `flush`, `type`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R311 coregraphics/image: which images can be made and the pixels that drawing them stores
 - Needed by: CoreGraphics, phases 1 and 5.
@@ -1625,22 +1626,101 @@ windows they open themselves, take no picture and ask for no permission.
 - Asks: `create`, `create-count`, `provider-short`, `draw-exact`, `decode`, `mask`, `crop`, `copy`,
   `scale-up`, `scale-down`, `subpixel`, `edge`, `rotate`, `alpha`, `tiled`, `colorspace`,
   `from-context`, `getters`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
 ### R312 coregraphics/data: when data providers and consumers call their callbacks
 - Needed by: CoreGraphics, phase 1.
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/data`
 - Asks: `sequential`, `direct`, `with-data`, `cfdata`, `file`, `info`, `consumer`, `typeid`.
-- State: open
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+
+### R313 coregraphics/hairline: strokes at most one pixel wide, and the stroke of a curve with a cusp or a loop
+- Needed by: CoreGraphics, phase 1 (ADR-897).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/hairline`
+- Asks: `width` (0.001 to 1.5), `slope`, `offset`, `ends`, `join`, `meet` (lines that share pixels,
+  in one subpath, two subpaths and two strokes), `aliased`, `matrix`, `dash`, `curve`; `turn` (a flat
+  line that meets a steep one), `parts` (one line or bend in 1 to 16 parts), `arc` (pieces of a circle
+  through 45 degrees); `cusp` (the elements of CGPathCreateCopyByStrokingPath and the pixels, for
+  curves that pass through a cusp).
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 ### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
 - Needed by: CoreGraphics, the benchmark comparison (ADR-902).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/speed`
-- Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
+- Asks: `machine`; `scene` (35 scenes, of which `pattern` and `pattern-turned` are new and open: best time, pixels and a checksum of the picture). Run it on
   an idle machine on mains power; the times differ from run to run.
+- State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+
+### R319 coregraphics/gradient: how gradients and shadings become pixels
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/gradient`
+- Asks: `steps` (how finely the place is divided), `stops` (out of order, twice at one place, beyond 0
+  to 1, alone), `ends` (the options, and ends between pixels), `alpha`, `space` and `colors` (what is
+  mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
+  clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+
+### R314 coregraphics/table: how large the table of a gradient is, and which space is generic
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/table`
+- Asks: `size` (how often a shading calls its function, for 14 lengths under 14 matrices), `again` (one
+  shading drawn with several scales), `generic` (gradients without a colour space beside those in
+  named ones).
 - State: open
+
+### R315 coregraphics/outline: what the probes `stroke` and `hairline` left open
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/outline`
+- Asks: `outline` (the elements of stroked curves that go from gentle to a cusp, a loop or a way back),
+  `short` (lines shorter than a pixel), `points` (several points, and points beside lines), `fine`
+  (dashes from 1/100 pixel to two).
+- State: open
+
+### R316 coregraphics/enlarge: how images are enlarged
+- Needed by: CoreGraphics, phases 3 (masks) and 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/enlarge`
+- Asks: `seen` (why the images of `coregraphics/image:scale-up` left nothing: size, format and data one at
+  a time), `filter` (a pixel, an edge and a ramp by seven factors and every quality), `moved`, `direct`
+  (an image whose provider only reads at a position).
+- State: open
+
+### R317 coregraphics/partial: pixels that a shape covers in part
+- Needed by: CoreGraphics, phases 1 and 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/partial`
+- Asks: `color` and `gradient` (16 coverages in five formats, three modes, over four destinations), `clear`
+  (`CGContextClearRect` through a clip inside a pixel).
+- State: open
+
+### R320 coregraphics/pattern: how patterns become pixels
+- Needed by: CoreGraphics, phase 3.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/pattern`
+- Asks: `create` (steps, bounds and callbacks that are not valid), `space` and `color` (pattern spaces
+  and the colours in them), `set` (spaces, patterns and numbers that do not belong together), `called`
+  (how often the code of a cell runs, and in what context), `nested` (a pattern in a pattern),
+  `matrix` (in which space cells and phase lie), `tiling` (the three tilings with steps that are not
+  whole, moved cells, gaps and overlaps), `turned`, `stencil`, `painted` (alpha, blend modes, shapes),
+  `formats` (gray and alpha alone).
+- State: open
+
+### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
+- Needed by: CoreGraphics, phase 2.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/dashes`
+- Asks: `stroke` with 10^5, 10^6 and 10^7 dashes: `fine` (each far below a pixel), `fine-round` (the
+  same with round caps), `folded` (dashes of a pixel, all in the picture), `long` (a line that leaves
+  the picture); `copy` (how many dashes a dashed copy has). Each case has its own process and 20
+  seconds, and prints `out-of-time` when that is not enough; the whole probe takes at most 5
+  minutes for each processor. Run it on an idle machine.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
 
 The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
 in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an

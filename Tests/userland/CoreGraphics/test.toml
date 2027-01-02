@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# CoreGraphics.framework, built by forge for x86_64 and arm64. It builds CoreFoundation and ICU
+# on the way, like Tests/userland/CoreFoundation.
+name    = "CoreGraphics"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 1800
+expect  = "CoreGraphics: 10 passed, 0 failed"

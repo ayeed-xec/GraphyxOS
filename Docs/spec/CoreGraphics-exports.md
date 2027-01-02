@@ -8,15 +8,14 @@ The C names that `CoreGraphics.framework` has to export, by public header and by
 not before (ADR-900); `Tests/userland/CoreGraphics` compares the built library with this file.
 
 Where the list comes from: Apple's public documentation of Core Graphics (D1 of
-`Docs/spec/CoreGraphics.md`), header by header. It is not yet the measured list. The probe
-`coregraphics/library` (R300) prints every exported name that a header of the 26.5 SDK
-declares, and the differences from the SDK's stub; its result replaces this list, and a name
-found there and missing here is a gap to close, not a name to drop.
+`Docs/spec/CoreGraphics.md`), header by header, and the probe `coregraphics/library` (M2 there),
+which printed the 862 names that a header of the 26.5 SDK declares and macOS 26.3 exports. All of
+them are below. `CGImageCreateWithEDRHeadroom` is documented and was not among them.
 
-803 names: 274 in phase 1, 22 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 76 in
-phase 6, 55 in phase 7, 145 in phase 8, 9 in phase 10 and 196 in phase 11. Functions that
-the headers define inline (`CGPointMake`, `CGSizeMake`, `CGVectorMake`, `CGRectMake`) are not
-exports and are not listed.
+863 names of macOS: 272 in phase 1, 23 in phase 2, 10 in phase 3, 13 in phase 4, 3 in phase 5, 78 in
+phase 6, 55 in phase 7, 145 in phase 8, 9 in phase 10, 221 in phase 11 and 34 not placed yet.
+Functions that the headers define inline (`CGPointMake`, `CGSizeMake`, `CGVectorMake`,
+`CGRectMake`) are not exports and are not listed.
 
 A mark after a name says which program of the census imports it: K for Keynote 14.4
 (`Docs/spec/census/com-apple-iwork-keynote-demand.md`, which lists the first 200 of its 343),
@@ -33,6 +32,28 @@ show, 258 are below.
   `CGPath.union(_:using:)`): phase 12.
 - Names beginning `CGS` and `SLS` that Firefox calls (`Docs/spec/census/firefox-seed.md`) are
   SkyLight's and are in `Docs/spec/windowserver.md`.
+
+## Measured names that are not placed yet
+
+The probe found these 34 names, which a header of the SDK declares and the documentation that was
+read for the list does not show. Each moves to its header's section, with its declaration, in the
+phase that implements it; the host suite compares those sections with our headers.
+
+Functions: `CGColorSpaceCopyBaseColorSpace`, `CGContextSynchronizeAttributes`,
+`CGEXRToneMappingGammaGetDefaultOptions`, `CGRenderingBufferLockBytePtr`,
+`CGRenderingBufferProviderCreate`, `CGRenderingBufferProviderCreateWithCFData`,
+`CGRenderingBufferProviderGetSize`, `CGRenderingBufferProviderGetTypeID`,
+`CGRenderingBufferUnlockBytePtr`.
+
+Data: `kCGAdaptiveMaximumBitDepth`, `kCGColorSpaceDisplayP3_PQ_EOTF`, `kCGColorSpaceExtendedRange`,
+`kCGColorSpaceITUR_2020_HLG`, `kCGColorSpaceITUR_2020_PQ`, `kCGColorSpaceITUR_2020_PQ_EOTF`,
+`kCGContentAverageLightLevel`, `kCGContentAverageLightLevelNits`,
+`kCGDefaultHDRImageContentHeadroom`, `kCGDynamicRangeConstrained`, `kCGDynamicRangeHigh`,
+`kCGDynamicRangeStandard`, `kCGEXRToneMappingGammaDefog`, `kCGEXRToneMappingGammaExposure`,
+`kCGEXRToneMappingGammaKneeHigh`, `kCGEXRToneMappingGammaKneeLow`, `kCGPDFTagPropertyActualText`,
+`kCGPDFTagPropertyAlternativeText`, `kCGPDFTagPropertyLanguageText`, `kCGPDFTagPropertyTitleText`,
+`kCGPreferredDynamicRange`, `kCGSkipBoostToHDR`, `kCGUse100nitsHLGOOTF`,
+`kCGUseBT1886ForCoreVideoGamma`, `kCGUseLegacyHDREcosystem`.
 
 ## By header
 
@@ -110,8 +131,7 @@ Data: `kCGColorSpaceGenericGray`, `kCGColorSpaceGenericRGB`, `kCGColorSpaceGener
 ### `CGColor.h` — phase 1
 
 Functions: `CGColorGetTypeID` (GK), `CGColorRetain` (K), `CGColorRelease` (GK), `CGColorCreate`
-(GK), `CGColorCreateGenericGray` (GK), `CGColorCreateGenericRGB` (GK),
-`CGColorCreateGenericGrayGamma2_2`, `CGColorCreateSRGB` (G), `CGColorGetConstantColor` (K),
+(GK), `CGColorCreateGenericGrayGamma2_2`, `CGColorCreateSRGB` (G), `CGColorGetConstantColor` (K),
 `CGColorCreateCopy` (K), `CGColorCreateCopyWithAlpha` (GK),
 `CGColorCreateCopyByMatchingToColorSpace` (K), `CGColorEqualToColor` (GK),
 `CGColorGetNumberOfComponents` (GK), `CGColorGetComponents` (GK), `CGColorGetAlpha` (GK),
@@ -127,8 +147,11 @@ Functions: `CGColorCreateWithPattern` (K), `CGColorGetPattern` (K).
 
 ### `CGColor.h` — phase 6
 
-Functions: `CGColorCreateGenericCMYK`, `CGColorCreateWithContentHeadroom`,
-`CGColorGetContentHeadroom`.
+Functions: `CGColorCreateGenericCMYK`, `CGColorCreateGenericGray` (GK), `CGColorCreateGenericRGB`
+(GK), `CGColorCreateWithContentHeadroom`, `CGColorGetContentHeadroom`.
+
+The three `Generic` functions make colours in the generic colour spaces, which are defined by
+profiles and come with the other spaces of phase 6.
 
 
 ### `CGColorConversionInfo.h` — phase 6
@@ -252,6 +275,12 @@ Functions: `CGContextGetTypeID`, `CGContextRetain` (K), `CGContextRelease` (GK),
 `CGContextConvertRectToUserSpace` (K), `CGContextFlush` (K), `CGContextSynchronize`.
 
 
+### `CGRasterPrivate.h` — phase 1
+
+Ours, for QuartzCore (ADR-906); macOS does not have them. 4 names.
+
+`CGRasterCreate`, `CGRasterDestroy`, `CGRasterFillPath`, `CGRasterStrokePath`
+
 ### `CGContext.h` — phase 2
 
 Functions: `CGContextDrawLinearGradient` (GK), `CGContextDrawRadialGradient` (GK),
@@ -312,7 +341,7 @@ Functions: `CGGradientGetTypeID`, `CGGradientRetain`, `CGGradientRelease` (K),
 
 Functions: `CGShadingGetTypeID`, `CGShadingRetain`, `CGShadingRelease`, `CGShadingCreateAxial`,
 `CGShadingCreateRadial`, `CGShadingCreateAxialWithContentHeadroom`,
-`CGShadingCreateRadialWithContentHeadroom`.
+`CGShadingCreateRadialWithContentHeadroom`, `CGShadingGetContentHeadroom`.
 
 
 ### `CGFunction.h` — phase 2
@@ -450,12 +479,17 @@ Functions: `CGMainDisplayID`, `CGGetDisplaysWithPoint` (G), `CGGetDisplaysWithRe
 `CGDisplayStreamStart`, `CGDisplayStreamStop`, `CGDisplayStreamGetRunLoopSource`,
 `CGDisplayStreamUpdateGetTypeID`, `CGDisplayStreamUpdateGetRects`,
 `CGDisplayStreamUpdateCreateMergedUpdate`, `CGDisplayStreamUpdateGetMovedRectsDelta`,
-`CGDisplayStreamUpdateGetDropCount`, `CGDirectDisplayCopyCurrentMetalDevice` (K).
+`CGDisplayStreamUpdateGetDropCount`, `CGDirectDisplayCopyCurrentMetalDevice` (K),
+`CGConfigureDisplayMode`, `CGDisplayAvailableModes`, `CGDisplayBestModeForParameters`,
+`CGDisplayBestModeForParametersAndRefreshRate`, `CGDisplayCurrentMode`, `CGDisplayIOServicePort`,
+`CGDisplaySwitchToMode`, `CGErrorSetCallback`.
 
 Data: `kCGDisplayShowDuplicateLowResolutionModes`, `kCGDisplayStreamSourceRect`,
 `kCGDisplayStreamDestinationRect`, `kCGDisplayStreamPreserveAspectRatio`,
 `kCGDisplayStreamColorSpace`, `kCGDisplayStreamMinimumFrameTime`, `kCGDisplayStreamShowCursor`,
-`kCGDisplayStreamQueueDepth`, `kCGDisplayStreamYCbCrMatrix`.
+`kCGDisplayStreamQueueDepth`, `kCGDisplayStreamYCbCrMatrix`,
+`kCGDisplayStreamYCbCrMatrix_ITU_R_601_4`, `kCGDisplayStreamYCbCrMatrix_ITU_R_709_2`,
+`kCGDisplayStreamYCbCrMatrix_SMPTE_240M_1995`.
 
 
 ### `CGWindow.h`, `CGWindowLevel.h`, `CGSession.h` — phase 11
@@ -468,7 +502,8 @@ Functions: `CGWindowListCopyWindowInfo`, `CGWindowListCreate`,
 Data: `kCGWindowNumber`, `kCGWindowStoreType`, `kCGWindowLayer`, `kCGWindowBounds`,
 `kCGWindowSharingState`, `kCGWindowAlpha`, `kCGWindowOwnerPID`, `kCGWindowMemoryUsage`,
 `kCGWindowOwnerName`, `kCGWindowName`, `kCGWindowIsOnscreen`,
-`kCGWindowBackingLocationVideoMemory`.
+`kCGWindowBackingLocationVideoMemory`, `kCGSSessionConsoleSetKey`, `kCGSSessionOnConsoleKey`,
+`kCGSSessionUserIDKey`, `kCGSSessionUserNameKey`, `kCGWindowWorkspace`.
 
 
 ### `CGEvent.h`, `CGEventSource.h`, `CGRemoteOperation.h` — phase 11
@@ -480,23 +515,24 @@ Functions: `CGEventGetTypeID`, `CGEventCreate` (G), `CGEventCreateData`, `CGEven
 `CGEventSetTimestamp` (G), `CGEventGetLocation` (G), `CGEventGetUnflippedLocation`,
 `CGEventSetLocation` (G), `CGEventGetFlags` (G), `CGEventSetFlags` (G),
 `CGEventKeyboardGetUnicodeString`, `CGEventKeyboardSetUnicodeString` (G),
-`CGEventGetIntegerValueField` (G), `CGEventSetIntegerValueField` (G),
-`CGEventGetDoubleValueField`, `CGEventSetDoubleValueField` (G), `CGEventTapCreate`,
-`CGEventTapCreateForPSN`, `CGEventTapCreateForPid`, `CGEventTapEnable`, `CGEventTapIsEnabled`,
-`CGEventTapPostEvent`, `CGEventPost` (G), `CGEventPostToPSN`, `CGEventPostToPid` (G),
-`CGGetEventTapList`, `CGPreflightListenEventAccess`, `CGRequestListenEventAccess`,
-`CGPreflightPostEventAccess`, `CGRequestPostEventAccess`, `CGEventSourceGetTypeID`,
-`CGEventSourceCreate` (G), `CGEventSourceGetKeyboardType`, `CGEventSourceSetKeyboardType`,
-`CGEventSourceGetPixelsPerLine`, `CGEventSourceSetPixelsPerLine`, `CGEventSourceGetSourceStateID`,
-`CGEventSourceButtonState` (G), `CGEventSourceKeyState`, `CGEventSourceFlagsState`,
-`CGEventSourceSecondsSinceLastEventType` (G), `CGEventSourceCounterForEventType`,
-`CGEventSourceSetUserData`, `CGEventSourceGetUserData`,
+`CGEventGetIntegerValueField` (G), `CGEventSetIntegerValueField` (G), `CGEventGetDoubleValueField`,
+`CGEventSetDoubleValueField` (G), `CGEventTapCreate`, `CGEventTapCreateForPSN`,
+`CGEventTapCreateForPid`, `CGEventTapEnable`, `CGEventTapIsEnabled`, `CGEventTapPostEvent`,
+`CGEventPost` (G), `CGEventPostToPSN`, `CGEventPostToPid` (G), `CGGetEventTapList`,
+`CGPreflightListenEventAccess`, `CGRequestListenEventAccess`, `CGPreflightPostEventAccess`,
+`CGRequestPostEventAccess`, `CGEventSourceGetTypeID`, `CGEventSourceCreate` (G),
+`CGEventSourceGetKeyboardType`, `CGEventSourceSetKeyboardType`, `CGEventSourceGetPixelsPerLine`,
+`CGEventSourceSetPixelsPerLine`, `CGEventSourceGetSourceStateID`, `CGEventSourceButtonState` (G),
+`CGEventSourceKeyState`, `CGEventSourceFlagsState`, `CGEventSourceSecondsSinceLastEventType` (G),
+`CGEventSourceCounterForEventType`, `CGEventSourceSetUserData`, `CGEventSourceGetUserData`,
 `CGEventSourceSetLocalEventsFilterDuringSuppressionState`,
 `CGEventSourceGetLocalEventsFilterDuringSuppressionState`,
-`CGEventSourceSetLocalEventsSuppressionInterval`,
-`CGEventSourceGetLocalEventsSuppressionInterval`, `CGWarpMouseCursorPosition`,
-`CGAssociateMouseAndMouseCursorPosition`, `CGWindowServerCreateServerPort`,
-`CGRegisterScreenRefreshCallback`, `CGUnregisterScreenRefreshCallback`,
-`CGWaitForScreenRefreshRects`, `CGScreenRegisterMoveCallback`, `CGScreenUnregisterMoveCallback`,
-`CGWaitForScreenUpdateRects`, `CGReleaseScreenRefreshRects`, `CGCursorIsVisible`,
-`CGCursorIsDrawnInFramebuffer`.
+`CGEventSourceSetLocalEventsSuppressionInterval`, `CGEventSourceGetLocalEventsSuppressionInterval`,
+`CGWarpMouseCursorPosition`, `CGAssociateMouseAndMouseCursorPosition`,
+`CGWindowServerCreateServerPort`, `CGRegisterScreenRefreshCallback`,
+`CGUnregisterScreenRefreshCallback`, `CGWaitForScreenRefreshRects`, `CGScreenRegisterMoveCallback`,
+`CGScreenUnregisterMoveCallback`, `CGWaitForScreenUpdateRects`, `CGReleaseScreenRefreshRects`,
+`CGCursorIsVisible`, `CGCursorIsDrawnInFramebuffer`, `CGEnableEventStateCombining`,
+`CGInhibitLocalEvents`, `CGPostKeyboardEvent`, `CGPostMouseEvent`, `CGPostScrollWheelEvent`,
+`CGSetLocalEventsFilterDuringSuppressionState`, `CGSetLocalEventsFilterDuringSupressionState`,
+`CGSetLocalEventsSuppressionInterval`, `CGWindowServerCFMachPort`.

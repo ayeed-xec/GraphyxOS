@@ -89,6 +89,13 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Frameworks/AppKit/src/core/**"
       - "Frameworks/AppKit/src/server/**"
       - "Frameworks/AppKit/tools/**"
@@ -168,6 +175,13 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/CoreGraphics/**"
+      - "Docs/spec/CoreGraphics-exports.md"
+      - "Tests/host/corefoundation/**"
+      - "Tests/host/corefoundation_standin/**"
+      - "Tests/host/coregraphics_*/**"
+      - "Tests/images/userland/coregraphics.c"
+      - "Tests/probes/coregraphics/speed/**"
       - "Frameworks/AppKit/src/core/**"
       - "Frameworks/AppKit/src/server/**"
       - "Frameworks/AppKit/tools/**"
@@ -249,9 +263,9 @@ jobs:
             # GCC has no Blocks, so the libxpc suites name their own compiler.
             blocks_cc: clang-18
             require_tools: "1"
-            # The suites of the window server and QuartzCore build with gcc-14
-            # beside clang by themselves, in the clang jobs. The kernel is built with
-            # clang alone, and so is CoreFoundation, which has Blocks, under
+            # The suites of the window server, CoreGraphics and QuartzCore build with
+            # gcc-14 beside clang by themselves, in the clang jobs. The kernel is built
+            # with clang alone, and so is CoreFoundation, which has Blocks, under
             # Security's certificates.
             skip: >-
               Security
@@ -262,6 +276,10 @@ jobs:
               skylight_pacer skylight_region skylight_router skylight_scene
               skylight_server skylight_shadow skylight_swap skylight_transport
               skylight_wire
+              corefoundation_standin coregraphics_api coregraphics_bench
+              coregraphics_blend coregraphics_color coregraphics_headers
+              coregraphics_measured coregraphics_path coregraphics_raster
+              coregraphics_thin
               quartzcore_animation quartzcore_measured quartzcore_model
               quartzcore_timing quartzcore_transform
             bench: "0"

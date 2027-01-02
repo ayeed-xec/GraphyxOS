@@ -204,10 +204,12 @@ graphyx/
 │   ├── IOSurface/                pixels that processes share (ADR-660)
 │   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers,
-│                                 IOSurface-headers, Security-headers,
-│                                 IOKitUser-headers and QuartzCore-headers stage
-│                                 their framework headers)
+│                                 (CoreFoundation-headers, CoreGraphics-headers,
+│                                 Foundation-headers, IOSurface-headers,
+│                                 Security-headers, IOKitUser-headers and
+│                                 QuartzCore-headers stage their framework headers;
+│                                 CoreGraphics-raster is CoreGraphics's rasteriser
+│                                 as a static library)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 │   └── SkyLight/                 the window server: SkyLight.framework is its client half
 │                                 (SkyLight-headers stages its headers)

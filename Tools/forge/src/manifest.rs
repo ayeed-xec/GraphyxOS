@@ -794,6 +794,15 @@ fn collect(
                         }
                     };
                     m.dir = dir;
+                    // Only a build that links reads the stub, which is late to hear of it.
+                    if !m.stub.is_empty() && !path.join(&m.stub).is_file() {
+                        failures.push(format!(
+                            "E-STUB-MISSING: component '{}' names the stub '{}', which is not in {}",
+                            m.name,
+                            m.stub,
+                            m.dir.display()
+                        ));
+                    }
                     if let Some(prev) = found.get(&m.name) {
                         failures.push(format!(
                             "E-DUP-NAME: manifests {} and {} are both named '{}'",
