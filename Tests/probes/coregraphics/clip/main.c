@@ -555,6 +555,53 @@ static void mask(void)
     cg_child("mask", "null-image", mask_null);
 }
 
+// What of a pixel becomes the coverage of a mask that has alpha: four pixels of one row with the
+// alphas 255, 128, 1 and 0, in this order and backwards, with a colour of 0 or as large as its
+// alpha allows, premultiplied or not.
+static void mask_alpha(void)
+{
+    static const uint8_t alphas[4] = {255, 128, 1, 0};
+
+    for (int kind = 0; kind < 16; kind++) {
+        const bool gray = kind & 1, straight = kind & 2, light = kind & 4, backwards = kind & 8;
+        const size_t pixel = gray ? 2 : 4;
+        uint8_t bytes[16];
+        char name[160];
+
+        for (size_t i = 0; i < 4; i++) {
+            const uint8_t alpha = alphas[backwards ? 3 - i : i];
+
+            memset(bytes + i * pixel, !light ? 0 : straight ? 255 : alpha, pixel - 1);
+            bytes[i * pixel + pixel - 1] = alpha;
+        }
+        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, 4 * pixel, NULL);
+        CGColorSpaceRef space =
+            gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
+        CGImageRef image = CGImageCreate(
+            4, 1, 8, 8 * pixel, 4 * pixel, space,
+            (CGBitmapInfo)(straight ? kCGImageAlphaLast : kCGImageAlphaPremultipliedLast), provider,
+            NULL, false, kCGRenderingIntentDefault);
+
+        snprintf(name, sizeof(name), "%s-%s-%s-alpha-%s", gray ? "gray-alpha" : "rgba",
+                 straight ? "straight" : "premultiplied", light ? "light" : "black",
+                 backwards ? "0-1-128-255" : "255-128-1-0");
+        if (image == NULL) {
+            probe_note("mask-alpha", "case=%s image-created=0", name);
+        }
+        else {
+            struct cg_canvas c = canvas(8, 1);
+
+            CGContextClipToMask(c.context, CGRectMake(0, 0, 4, 1), image);
+            fill_all(&c);
+            cg_canvas_rows("mask-alpha", name, &c);
+            cg_canvas_free(&c);
+        }
+        CGImageRelease(image);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+    }
+}
+
 static void ctm(void)
 {
     struct cg_canvas c = canvas(12, 12);
@@ -602,6 +649,7 @@ int main(int argc, char **argv)
     box();
     empty();
     mask();
+    mask_alpha();
     ctm();
     return 0;
 }

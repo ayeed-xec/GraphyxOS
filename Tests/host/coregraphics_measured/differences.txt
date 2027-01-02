@@ -107,6 +107,8 @@ clip nest 2 bytes:1 *
 clip box 3 digits:1e-14 case=16x16-rotate-*
 # The mask of CGContextClipToMask needs the scaling of images.
 clip mask 32 later case=*-rect-*
+# Asked for after that run.
+clip mask-alpha 16 later *
 
 # ---- fill ----
 

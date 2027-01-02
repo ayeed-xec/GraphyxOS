@@ -1352,7 +1352,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/clip`
-- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `mask-alpha`, `ctm`.
 - State: observed on macOS 27.3.1 in `results/20270101T203131Z-Mac15,6-26C91-disk.txt`; open for
   macOS 26
 
