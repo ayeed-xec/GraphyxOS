@@ -51,9 +51,6 @@ enum {
     KVOwnStrong = 0,
     KVOwnWeak,
     KVOwnUnretained,
-    /* The class has no strong layout, so it is compiled without ARC or it has no strong instance
-       variable at all; only the runtime can tell which, and it is asked when a value is set. */
-    KVOwnRuntime,
 };
 
 /* The kind of collection a proxy stands for. The first three are what valueForKey: answers. */
@@ -77,7 +74,6 @@ struct kv_access {
     char code;
     SEL selector;
     IMP imp;
-    Ivar ivar;
     ptrdiff_t offset;
     /* The size and the encoding without field names, for a struct. */
     NSUInteger size;

@@ -446,59 +446,21 @@ static BOOL kv_find_setter(Class cls, const char *key, struct kv_access *found)
     return NO;
 }
 
-static BOOL kv_layout_has(const uint8_t *layout, ptrdiff_t word)
-{
-    ptrdiff_t index = 0;
-
-    if (layout == NULL || word < 0)
-        return NO;
-    /* Each byte is a count of words to skip and a count of words that hold an object. */
-    for (uint8_t byte; (byte = *layout) != 0; layout++) {
-        index += byte >> 4;
-        if (index > word)
-            return NO;
-        index += byte & 0x0F;
-        if (index > word)
-            return YES;
-    }
-    return NO;
-}
-
-/* Who owns the object in the instance variable, from the layouts the runtime publishes for the
-   class that declares it (class_getIvarLayout and class_getWeakIvarLayout). */
+/* Who owns the object in an instance variable is the runtime's answer, the one its own
+   object_setIvarWithStrongDefault works by: strong or weak where the class's layouts say so,
+   unretained only in a class compiled with ARC, and strong where nothing is recorded. A class
+   made at run time is of the last kind, and so is one compiled without ARC; what is set for
+   a key there is retained (documented). */
 static uint8_t kv_ivar_ownership(Class cls, Ivar ivar)
 {
-    const char *const name = ivar_getName(ivar);
-    Class owner = cls;
-    unsigned int count = 0;
-    Ivar *own;
-    ptrdiff_t start, word;
-    const uint8_t *strong;
-
-    for (Class up = class_getSuperclass(cls);
-         up != Nil && name != NULL && class_getInstanceVariable(up, name) == ivar;
-         up = class_getSuperclass(up))
-        owner = up;
-    /* A layout counts words from the class's first own instance variable, rounded up. */
-    own = class_copyIvarList(owner, &count);
-    start = ivar_getOffset(ivar);
-    for (unsigned int i = 0; i < count; i++) {
-        if (ivar_getOffset(own[i]) < start)
-            start = ivar_getOffset(own[i]);
-    }
-    free(own);
-    start = (ptrdiff_t)(((size_t)start + sizeof(id) - 1) & ~(sizeof(id) - 1));
-    if (ivar_getOffset(ivar) < start)
-        return KVOwnRuntime;
-    word = (ivar_getOffset(ivar) - start) / (ptrdiff_t)sizeof(id);
-    strong = class_getIvarLayout(owner);
-    if (kv_layout_has(strong, word))
-        return KVOwnStrong;
-    if (kv_layout_has(class_getWeakIvarLayout(owner), word))
+    switch (_class_getIvarMemoryManagement(cls, ivar)) {
+    case objc_ivar_memoryWeak:
         return KVOwnWeak;
-    /* Only a class compiled with ARC has a strong layout, and there an object that is in
-       neither layout is unretained. */
-    return strong != NULL ? KVOwnUnretained : KVOwnRuntime;
+    case objc_ivar_memoryUnretained:
+        return KVOwnUnretained;
+    default:
+        return KVOwnStrong;
+    }
 }
 
 static BOOL kv_find_ivar(Class cls, const char *key, struct kv_access *found)
@@ -539,7 +501,6 @@ static BOOL kv_find_ivar(Class cls, const char *key, struct kv_access *found)
         found->via = KVViaIvar;
         found->kind = (uint8_t)kind;
         found->code = type[0];
-        found->ivar = ivar;
         found->offset = ivar_getOffset(ivar);
         if (kind == KVObject)
             found->ownership = kv_ivar_ownership(cls, ivar);
@@ -910,13 +871,8 @@ void kv_write_object_ivar(id object, const struct kv_access *access, id value)
         [old release];
         return;
     }
-    case KVOwnUnretained:
-        *slot = value;
-        return;
     default:
-        /* The runtime knows whether the class is compiled with ARC: it retains where the
-           class would, and stores an unretained variable as it is. */
-        object_setIvarWithStrongDefault(object, access->ivar, value);
+        *slot = value;
         return;
     }
 }

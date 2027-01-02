@@ -1443,6 +1443,35 @@ static void variable_ownership(void)
     CHECK([read retainCount] == 1);
     [pool drain];
     CHECK(counted_gone == 2 && owner->held == nil);
+
+    /* A class made at run time records nothing about its variable; it is strong there too, as
+       the runtime's own object_setIvarWithStrongDefault has it (documented for both). */
+    Class const grown = objc_allocateClassPair([NSObject class], "KeyedGrown", 0);
+    class_addIvar(grown, "held", sizeof(id), 3, "@");
+    objc_registerClassPair(grown);
+    Ivar const variable = class_getInstanceVariable(grown, "held");
+    id const keeper = [[grown alloc] init];
+
+    pool = [[NSAutoreleasePool alloc] init];
+    first = [[KeyedCounted alloc] init];
+    second = [[KeyedCounted alloc] init];
+    counted_gone = 0;
+    [keeper setValue:first forKey:@"held"];
+    [first release];
+    [pool drain];
+    CHECK(counted_gone == 0 && object_getIvar(keeper, variable) == first);
+    /* The runtime's set releases what key-value coding stored, and the other way round. */
+    object_setIvarWithStrongDefault(keeper, variable, second);
+    [second release];
+    CHECK(counted_gone == 1 && object_getIvar(keeper, variable) == second);
+    pool = [[NSAutoreleasePool alloc] init];
+    CHECK([keeper valueForKey:@"held"] == second);
+    [keeper setValue:nil forKey:@"held"];
+    CHECK(counted_gone == 1);
+    [pool drain];
+    CHECK(counted_gone == 2 && object_getIvar(keeper, variable) == nil);
+    [keeper release];
+    objc_disposeClassPair(grown);
 }
 
 #pragma mark Collection proxies
