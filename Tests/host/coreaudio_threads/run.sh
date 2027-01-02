@@ -12,7 +12,7 @@ dir=${BUILD_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/coreaudio_threads.XXXXXX")}
 mkdir -p "$dir"
 cd "$root"
 clang -g -O1 -Wall -Wextra -Werror -Wshadow -Wconversion -ffp-contract=off \
-	-fsanitize=thread -ILibraries/libaudiocore/include -ILibraries/libaudiocore/src \
+	"${races[@]}" -ILibraries/libaudiocore/include -ILibraries/libaudiocore/src \
 	"${framework_parts[@]}" Tests/host/coreaudio_threads/check.c Libraries/libaudiocore/src/*.c \
 	-lm -o "$dir/check"
 "$dir/check"

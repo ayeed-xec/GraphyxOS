@@ -17,3 +17,12 @@ if [ -z "${CC_AARCH64:-}" ]; then
 	printf '#!/bin/sh\nexec clang --target=aarch64-linux-gnu "$@"\n' >"$CC_AARCH64"
 	chmod +x "$CC_AARCH64"
 fi
+
+# $races are the flags of the sanitizer that finds races. Without its runtime, as with CI's clang,
+# the same threads run under the other two sanitizers, which see what a race breaks and not the race.
+# shellcheck disable=SC2034,SC2054
+races=(-fsanitize=thread)
+if ! clang -x c "${races[@]}" -o /dev/null - <<<'int main(void) { return 0; }' >/dev/null 2>&1; then
+	echo "no thread sanitizer: address and undefined behaviour instead"
+	races=(-fsanitize=address,undefined -fno-sanitize-recover=all)
+fi
