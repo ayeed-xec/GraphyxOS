@@ -7,11 +7,14 @@
  * "Enabled and disabled", ADR-414). launchd starts it as root for one file and one step:
  *
  *   launchd_state read <name>            the bytes of the file go to standard output
+ *   launchd_state read-previous <name>   those of the copy that the last write kept
  *   launchd_state write <name> [aside]   the new content comes from standard input
  *
  * <name> is "disabled.plist" or "disabled.<uid>.plist" with a decimal uid without
  * leading zeros, in /private/var/db/com.apple.xpc.launchd. "aside" keeps the old file as
- * "<name>.damaged". A write makes the directory (mode 0755) when it is missing.
+ * "<name>.damaged"; without it the old file becomes "<name>.previous", which a read gives
+ * when the file itself is missing. A write makes the directory (mode 0755) when it is
+ * missing.
  *
  * Standard input is 8 bytes with the length, most significant first, then as many bytes,
  * then the end of the file. Fewer bytes are EPIPE and more are EINVAL, and nothing is
@@ -164,7 +167,7 @@ static int directory_open(bool make, int *directory)
     return error;
 }
 
-static int file_read(const char *name)
+static int file_read(const char *name, bool previous)
 {
     unsigned char *bytes = NULL;
     size_t length = 0;
@@ -172,8 +175,10 @@ static int file_read(const char *name)
     int error = directory_open(false, &directory);
 
     if (error == 0) {
-        error =
-            state_file_read(&state_files_system, directory, name, STATE_BYTES_MAX, &bytes, &length);
+        error = previous ? state_file_read_previous(&state_files_system, directory, name,
+                                                    STATE_BYTES_MAX, &bytes, &length)
+                         : state_file_read(&state_files_system, directory, name, STATE_BYTES_MAX,
+                                           &bytes, &length);
         (void)close(directory);
     }
     if (error == 0) {
@@ -210,7 +215,10 @@ int main(int argc, char **argv)
     (void)signal(SIGPIPE, SIG_IGN);
     if (argc >= 3 && name_allowed(argv[2])) {
         if (argc == 3 && strcmp(argv[1], "read") == 0) {
-            error = file_read(argv[2]);
+            error = file_read(argv[2], false);
+        }
+        else if (argc == 3 && strcmp(argv[1], "read-previous") == 0) {
+            error = file_read(argv[2], true);
         }
         else if (strcmp(argv[1], "write") == 0 &&
                  (argc == 3 || (argc == 4 && strcmp(argv[3], "aside") == 0))) {

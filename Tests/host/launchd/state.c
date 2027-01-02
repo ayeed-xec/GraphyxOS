@@ -211,6 +211,17 @@ static const enum state expected[EV_COUNT][8] = {
             STATE_DISABLED,
             STATE_REMOVED,
         },
+    [EV_STREAM] =
+        {
+            STATE_WAITING,
+            STATE_WAITING,
+            STATE_SPAWNING,
+            STATE_RUNNING,
+            STATE_EXITING,
+            STATE_THROTTLED,
+            STATE_DISABLED,
+            STATE_REMOVED,
+        },
     [EV_KEEPALIVE] =
         {
             STATE_LOADED,
@@ -822,7 +833,8 @@ static void test_start_burst(void)
  */
 static void test_failure_pause(void)
 {
-    static const enum event events[] = {EV_MESSAGE, EV_SOCKET, EV_PATH, EV_TIMER, EV_KEEPALIVE};
+    static const enum event events[] = {EV_MESSAGE, EV_SOCKET, EV_PATH,
+                                        EV_STREAM,  EV_TIMER,  EV_KEEPALIVE};
     struct fake_platform f;
     struct log log;
     struct definition def;

@@ -879,8 +879,9 @@ whenever a process of that user ends or is set up. The queue for a system withou
 two others, for the system and for users, and the system's goes first, so a user without room
 holds up nobody else. A start that comes from elsewhere, such as
 an expired throttle, goes behind those that wait. A start that fails is not tried again for at least
-a second, whatever `ThrottleInterval` says. xpcproxy has no deadline: a job whose
-`StandardInPath` is a FIFO without a writer waits for as long as it likes, in one of 16 places. The
+a second, whatever `ThrottleInterval` says. xpcproxy has no deadline. It opens the
+streams of a job without waiting, so a `StandardInPath` that is a FIFO without a writer does not
+hold it; a disk that does not answer can, and such a job stays in one of 16 places. The
 kernel's own limit does not help here, as launchd starts processes as root. Root's jobs have none of
 these limits.
 
@@ -907,8 +908,8 @@ The program has 20 s. Then it is killed and who waits hears `ETIMEDOUT`. A proce
 for a broken disk can outlive that signal and still change its file, so until it is reaped no
 other one starts, and every request that needs the disk fails at once.
 
-`launchd_state read <name>` and `launchd_state write <name> [aside]` take a name without a
-path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
+`launchd_state read <name>`, `launchd_state read-previous <name>` and
+`launchd_state write <name> [aside]` take a name without a path. The bytes go through a pipe, a length of 8 bytes (big-endian) before them, so that a cut
 input is never written. The new file is `<name>.new-<16 hex digits>`.
 
 A file is read once, when its set is first needed: `disabled.plist` at the start of launchd, a
@@ -920,6 +921,24 @@ the user asked for counts more than a file that nobody can use. A file with entr
 without a valid label, is kept in the same way, and its other entries count. A second link to the file is
 no reason to refuse it, as `link(2)` needs no right on the file. The log and `print-disabled` give
 the reason as long as settings of the file do not count.
+
+Two copies are kept, so that one bad file does not enable everything that was disabled. A write
+of a set that was read from a good file first gives that file a second name, `<name>.previous`,
+with `link(2)` and one `rename(2)` over the older copy, and only then renames the new file to
+`<name>`. After a crash at any step `<name>` is the old or the new file and `<name>.previous` is a
+file that was good. A file that was not good never becomes the previous copy: it is kept as
+`<name>.damaged`, as above, and the previous copy stays. A file system without links, or without
+room for one, keeps the older copy, and the write goes on.
+
+When `<name>` is there and cannot be used, launchd asks once for `<name>.previous`, which is
+checked like the file itself. A good one is the set, the log says that the last change may be
+missing, and the next write puts a good file under `<name>` again and keeps the bad one as
+`<name>.damaged`. When both are bad, or there is no previous copy, the set is empty, as above.
+When only `<name>` is missing, `launchd_state read` gives the previous copy in the same run: a
+start without any file costs no second program, and nothing in the log says that the copy was
+used. Who wants a set to be empty removes both files. The system's own file is read by launchd
+itself at its start, and so is its previous copy. Keeping the copy costs each write one more
+sync of the directory.
 
 Any other error (no process, descriptor or memory left, the 20 s, a disk that fails to read) says
 nothing about the file. It is reported, the domain takes services and none of its labels count,
@@ -1039,7 +1058,7 @@ somebody waits for are in a map, so a load or a disable looks at those that name
 else.
 
 `NetworkState` "is no longer implemented" on macOS either: it is logged as unsupported, and the job
-is loaded without it. So are `LaunchEvents` with other streams than activities, `Bonjour`,
+is loaded without it. So are `Bonjour`,
 `MulticastGroup`, `SecureSocketWithKey` and `inetdCompatibility`. `EnablePressuredExit` lets the
 kernel kill a job that has no open transaction. Without transactions every job would look idle in
 the middle of its work, so the key is logged as unsupported until L5 brings them.
@@ -1403,6 +1422,146 @@ crashes; `blame` stays the reason of the start.
 | `coalition.h`, `coalition.c` | coalitions, also the ones that wait for their last process |
 | `exits.h`, `exits.c` | the last exits of a job |
 
+## Event streams (ADR-435 to ADR-437)
+
+A job can be started by an event that another job publishes: a notification that was posted, a
+device that came. The subscriber's property list says which events (`LaunchEvents`), the
+publisher's says which stream it owns (`PublishesEvents`), and launchd stands between them, so
+that the subscriber does not have to run to be found and the publisher does not have to know how
+to start anybody. What `launchd.plist(5)` and `xpc_events(3)` say is the source; what they leave
+open is `pending-probe` (R108 to R111).
+
+### Keys and calls
+
+| Who | Says | Where |
+| --- | --- | --- |
+| publisher | `PublishesEvents`: a stream name, or an array of them | its property list |
+| subscriber | `LaunchEvents`: `{ stream = { event name = descriptor } }`, descriptor a dictionary | its property list |
+| subscriber | `xpc_set_event(stream, name, descriptor)`: adds or replaces its own entry; `NULL` removes it | at run time |
+| subscriber | `xpc_set_event_stream_handler(stream, queue, handler)`: takes its events | at run time |
+| publisher | `xpc_event_publisher_*`: learns the subscriptions and fires events | at run time |
+
+The publisher calls are not in Apple's public headers. Their names and types are those with which
+Apple's published daemons call them (`Services/Libnotify/notifyd/notifyd.c`), and they are in
+`Docs/spec/libxpc-exports.md` as such.
+
+### Who may do what
+
+- A stream has one publisher: a job of the `system` domain whose own property list names it.
+  A second property list that names a taken stream is not loaded, like one that names a taken Mach
+  name. `PublishesEvents` in a property list of a user is ignored with a line in the log, and the
+  job is loaded without it (`pending-probe` R108).
+- Only the running process of that job may ask for the subscriptions of the stream or fire an
+  event, and launchd knows it by the kernel's audit token: the pid of the job's process, and the pid
+  version with which that process asked first. A program that it executes later has another version
+  and gets `EPERM`, like every other caller.
+- `events-take` and `events-set` are for the main process of a job only: the one that launchd
+  started, known by the audit token. A child of it gets `EPERM` (`pending-probe` R111).
+- Any job of any domain may subscribe. A subscriber is told its own events and nothing of anybody
+  else's; the publisher is told, for each subscription, the descriptor, the uid of the subscriber's
+  domain and its audit session when it has one of its own (a pid domain), and not its label.
+- A stream without a publisher is not an error: its subscriptions are kept and nothing happens.
+  That is the case for the streams of Apple's daemons which GRAPHYX does not have.
+
+### Tokens
+
+Each subscription has a token of 64 bits. launchd counts them up and never gives one twice while
+it lives, so a token that the publisher still holds for a subscription that is gone can never mean
+a later one. Replacing an entry with `xpc_set_event` removes the old token and gives a new one.
+
+### The requests
+
+They are requests of the control protocol (ADR-412), each answered once through its send-once
+right, as `activity-next` is. launchd sends nothing unasked, keeps no connection and waits for
+nobody.
+
+| Request | From | Answer |
+| --- | --- | --- |
+| `events-next` (`stream`, `after` or none) | publisher | `changes` (array, at most 64: `add` with `token`, `descriptor`, `uid` and, for a pid domain, `asid`; or `remove` with `token`), `barrier` (bool) and `serial` |
+| `events-fire` (`stream`, `token`, `payload`) | publisher | none; `ESRCH`, `ENOBUFS`, `ESHUTDOWN` |
+| `events-take` (`stream`, `handled` or none) | subscriber | `name`, `payload`, `id` |
+| `events-set` (`stream`, `name`, `descriptor` or none) | subscriber | none; `ENOSPC` |
+| `events-limit` (`stream`, `queued`) | publisher | none |
+
+- `events-next` is answered at once while launchd has changes that this process has not seen, and
+  is kept otherwise: one waiting request for each stream. A process that asks for the first time
+  gets every subscription as `add`, in as many answers as that takes, and `barrier` true with the
+  last of them: the publisher now knows all that were there before it. With no subscription the
+  first answer is empty and has the barrier. An answer is given again, unchanged, until a request
+  names its `serial` in `after`, so that one that was lost on its way loses nothing.
+- `events-fire` puts the event in the queue of the subscriber's job. When that job does not run,
+  the event is a reason to start it, in the next turn of the loop and through the engine of L4. The
+  job remembers that reason while it is throttled, disabled or cannot be started, and launchd asks
+  once for each time that it has no process, not in every turn. `ESRCH`: no such token in a
+  stream of the caller: it was removed, or it is a token of another publisher's stream, and the
+  answer does not tell which. `ENOBUFS`: the queue of that job is full, or the user's bytes are used
+  up; the event is not kept, and the publisher decides what that means. When every answer to the
+  request is lost, the publisher can be told of a failure although the event is there: at least once
+  holds, at most once is not promised. `ESHUTDOWN`: the system refuses new starts.
+- `events-take` is answered with the next event of the caller's job for that stream, and is kept
+  when there is none. Only `handled` with the `id` of that event says that it was handled; any other
+  request gets the same event again. One that was not named as handled when the process ends is handed
+  to the next run of the job: an event is delivered at least once (`pending-probe` R109). An event
+  that three runs ended with is dropped, with one line in the log, so that an event which kills its
+  subscriber does not come back for ever. A run counts when it was handed the event, and also when
+  the event was there from its start and it never asked; not when the event came while it ran and it
+  ended before it was handed out. Between the runs the job's own throttle holds.
+- `events-set` without a `descriptor` removes the entry; one that is not there is no error.
+- `events-limit` sets how many events may wait for one subscriber of the stream, from 1 to launchd's
+  own number; a larger one counts as that, and 0 is `EINVAL`. It is forgotten when the publisher's
+  process ends. Events that already wait stay, also when they are more
+  than the new number; only a new one is refused.
+
+A descriptor and a payload are dictionaries of the control protocol's own values: dictionary,
+array, string, integers, double, bool, data, date, uuid and null, at most 8 levels deep. A Mach
+port, a descriptor of a file, shared memory, a connection or an endpoint in one of them is
+refused, and the whole request with it. A key twice in one dictionary, at any depth, is `EINVAL`: two
+readers could take a different one of the two. They are read by the bounded decoder of the control protocol (ADR-412),
+which has its fuzzer; there is no second parser.
+
+### Limits
+
+All of them count in what one user can take (ADR-417); root's jobs have the same limits here,
+because a publisher that loops would otherwise fill launchd.
+
+| What | Limit | Over it |
+| --- | --- | --- |
+| streams of one publisher | 8 | the property list is not loaded |
+| subscriptions of one job | 64 | `ENOSPC`; from a property list, the job is not loaded |
+| subscriptions of one uid | 1024 | the same |
+| name of a stream | 128 bytes | the same |
+| name of an event | 512 bytes | the same |
+| a descriptor, a payload, as sent | 4096 bytes | `E2BIG` |
+| events that wait for one job, of one stream | 64 | `ENOBUFS` to the publisher |
+| bytes of the subscriptions and waiting events of one uid | 16 MiB | `ENOBUFS` to the publisher; `ENOSPC` for a subscription |
+| requests of one uid that wait, `activity-next` with them | 512, not for root | `EAGAIN`; libxpc asks again for as long as it lasts |
+| waiting requests | one `events-next` for a stream, one `events-take` for a stream and process | the older one is answered with `ECANCELED` |
+| changes or events of one stream in one turn of the loop | 64 | the rest goes on in the next turn |
+
+The memory for an event is taken before anything is changed, so a failed allocation leaves the
+queues as they were and the publisher gets `ENOMEM`. Subscriptions of a stream are in a map by
+token and in a list of their job, so that adding, firing and removing one does not look at the
+others.
+
+### When one of them dies
+
+| What happens | What launchd does |
+| --- | --- |
+| the publisher's process ends | its waiting `events-next` goes with its send-once right. Subscriptions and events that wait stay. The next process of the job starts from the whole list and the barrier. Its `events-limit` and the answer that it had not named are forgotten. |
+| a subscription is added while no publisher runs | it is kept. The publisher is not started for it: its own start conditions start it. |
+| the subscriber's process ends | its subscriptions stay, those of `xpc_set_event` too, as long as the job is loaded (`pending-probe` R110). Events that wait stay, and the unacknowledged one comes again. |
+| the subscriber's job is unloaded, or its domain goes | each of its tokens is a `remove` for the publisher; its events are dropped. |
+| a subscription is removed or replaced | the events that wait for it are dropped, and the job is not started for them. The one that the process has in hand stays until it is handled or the process ends. |
+| the publisher's job is unloaded | the stream has no publisher. Subscriptions stay, events that wait stay, a later publisher sees the subscriptions. |
+| the system shuts down (L5) | `events-fire` gets `ESHUTDOWN` from the state that refuses new starts on. |
+
+### Files of the event streams
+
+| File | Holds |
+| --- | --- |
+| `events.h`, `events.c` | streams, subscriptions, tokens, queues and the requests |
+| `Libraries/libxpc/src/events.c` | `xpc_set_event`, `xpc_set_event_stream_handler`, `xpc_event_publisher_*` |
+
 ## Service state machine
 
 States:
@@ -1454,6 +1613,17 @@ Rules in the `exit` cell, in order:
    ended leader is still a process entry (it is found with `WNOWAIT` and reaped after):
    until the reap its pid is still the number of its group, and afterwards the kernel may
    give that number to another.
+   A job that a signal stopped has not ended, and nothing of this happens to it. The kernel
+   is built without `__DARWIN_UNIX03`, where `WSTOPPED` is 0177 (`bsd/sys/wait.h`), so its
+   `waitid` tells of a stopped child whatever options it was given, and with `WNOWAIT` of
+   the same one each time, with the ended ones behind it. launchd takes a child for ended
+   only when `si_code` is `CLD_EXITED`, `CLD_KILLED` or `CLD_DUMPED`. When `waitid(P_ALL)`
+   names another, it asks for each of its children alone (`proc_listpids` with
+   `PROC_PPID_ONLY`, then `waitid(P_PID)`), with one list for a run of ended children. A
+   list that is kept is dropped when `waitid(P_ALL)` answers by itself, and at its end a new
+   one is gone through before the answer is none. It
+   never calls `waitpid(-1)`, which would reap a leader before its group is ended.
+   Whether macOS tells the same is probe R112.
 3. If the state is `exiting` because of `remove`: go to `removed`, then free.
    If a start by hand came after the `stop`, go to `waiting`. After `shutdown`
    nothing starts the job again, go to `loaded`. Else the next rules hold for a
@@ -1537,7 +1707,7 @@ not.
 | `WaitForDebugger` | boolean | no | kernel wait-for-debugger on spawn is not in GRAPHYX xnu |
 | `OnDemand` | boolean | no | deprecated since 10.5; rejected with a log pointing at `KeepAlive` |
 | `UserEnvironmentVariables` | dict | no | Apple private/user-session feature; user domain environment comes from L3 |
-| `LaunchEvents` | dict | no | Apple event stream (ioKit, network) not present in GRAPHYX |
+| `LaunchEvents` | dict | L4, L6 | activities (L4); every other stream is an event stream ("Event streams"); a stream that nobody publishes is kept and does nothing |
 | `Disabled_MachineType`, `Disabled_ModelName`, `Disabled_User`, `Disabled_HostName` | string/array | no | host-specific overrides need machine identity and network |
 | `LimitLoadToHosts`, `LimitLoadFromHosts`, `LimitLoadFromHardware`, `LimitLoadToHardware` | array/string | no | no host name/network/hardware database yet |
 | `Bonjour`, `MulticastGroup`, `SecureSocketWithKey` (socket keys) | various | no | sockets with Bonjour need mDNSResponder and networking (L6) |

@@ -263,6 +263,7 @@ static void test_next(void)
     static const char due[] = "{version:1u error:0 identifier:\"due\" state:2u}";
     control_reply_t right;
     size_t waits = 0;
+    long live;
 
     sample_world(&w);
     CHECK_INT(w.answered[ask_next(501)], 1);
@@ -279,12 +280,46 @@ static void test_next(void)
     check_last(__LINE__, "{version:1u error:12}");
     w.f.fail_at = 0;
 
-    /* They take no place from the others, and leave some to root. */
+    /* The record that counts them for a user needs memory, too. */
     w.when = WAIT_LATER;
+    (void)ask_next(504);
+    world_answer(&w, 0, 1);
+    w.when = WAIT_NOW;
+    live = w.f.live;
+    w.f.fail_at = w.f.alloc_calls + 2;
+    CHECK_INT(w.answered[ask_next(501)], 1);
+    check_last(__LINE__, "{version:1u error:12}");
+    w.f.fail_at = 0;
+    CHECK_INT(w.f.live, live);
+
+    /* One user has a share of them and no more, whoever else has how many. */
+    w.when = WAIT_LATER;
+    for (waits = 0; waits < 512; waits++) {
+        (void)ask_next(503);
+    }
+    CHECK_INT(w.nnexts, 512);
+    CHECK_INT(w.answered[ask_next(503)], 1);
+    check_last(
+        __LINE__,
+        "{version:1u error:11 reason:\"too many requests of this user wait for an answer\"}");
+    CHECK_INT(w.nnexts, 512);
+    right = ask_next(504);
+    CHECK_INT(w.answered[right], 0);
+    /* One that is answered is none that waits. */
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.answered[right], 1);
+    CHECK_INT(w.nnexts, 0);
+    CHECK_INT(w.f.live, live);
+    right = ask_next(503);
+    CHECK_INT(w.answered[right], 0);
+    world_answer(&w, 0, 1);
+    CHECK_INT(w.f.live, live);
+
+    /* They take no place from the others, and leave some to root. */
     right = ask_next(501);
     CHECK_INT(w.answered[right], 0);
     for (waits = 1; waits < 3072; waits++) {
-        (void)ask_next(502);
+        (void)ask_next(600 + (uid_t)(waits / 512));
     }
     CHECK_INT(w.nnexts, waits);
     CHECK_INT(w.answered[ask_next(501)], 1);

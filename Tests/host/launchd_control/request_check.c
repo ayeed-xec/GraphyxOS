@@ -922,6 +922,215 @@ void write_seeds(const char *directory)
     message_free(&m);
 }
 
+/* The requests about event streams: what reaches events.c, and what its answers become. */
+static void test_events(void)
+{
+#define STREAM "stream", "s", "s.one"
+#define NO_STREAM "{version:1u error:22 reason:\"\"stream\" is no name of a stream\"}"
+#define NO_PLAIN "{version:1u error:22 reason:\"the value is no dictionary of plain values\"}"
+    static const char *const ops[] = {"events-next", "events-fire", "events-take", "events-set",
+                                      "events-limit"};
+    static struct message inner;
+    static char big[EVENT_VALUE_MAX + 64];
+    char name[EVENT_NAME_MAX + 2];
+    char stream[EVENT_STREAM_NAME_MAX + 2];
+    const unsigned char *plain;
+    size_t plain_length;
+
+    sample_world(&w);
+    message_init(&inner);
+    message_begin(&inner, 0);
+    message_add(&inner, "n", "u", (uint64_t)42, "text", "s", "x", NULL);
+    plain = inner.bytes + MESSAGE_VALUE_AT;
+    plain_length = inner.length - MESSAGE_VALUE_AT;
+
+    /* Every one needs the stream, as a string that fits. */
+    memset(stream, 's', sizeof(stream));
+    stream[EVENT_STREAM_NAME_MAX + 1] = '\0';
+    for (size_t i = 0; i < 5; i++) {
+        ASK(0, 0, NO_STREAM, "op", "s", ops[i]);
+        ASK(0, 0, NO_STREAM, "op", "s", ops[i], "stream", "u", (uint64_t)1);
+        ASK(0, 0, NO_STREAM, "op", "s", ops[i], "stream", "s", stream);
+        CHECK_CALL("");
+    }
+
+    /* A subscription: the descriptor reaches events.c as the bytes in which it came. */
+    ASK(501, 1, OK, "op", "s", "events-set", STREAM, "name", "s", "e1", "descriptor", "p", plain,
+        plain_length);
+    CHECK_CALL("set e1 in s.one of 4242.9, 501");
+    CHECK(w.plain_length == plain_length && memcmp(w.plain, plain, plain_length) == 0);
+    /* The words of the client about itself count for nothing. */
+    ASK(502, 0, OK, "op", "s", "events-set", STREAM, "name", "s", "e1", "pid", "i", (int64_t)1,
+        "descriptor", "p", plain, plain_length);
+    CHECK_CALL("set e1 in s.one of 4242.9, 502");
+    ASK(501, 1, OK, "op", "s", "events-set", STREAM, "name", "s", "e1");
+    CHECK_CALL("unset e1 in s.one of 4242.9, 501");
+    CHECK_INT(w.plain_length, 0);
+    w.call[0] = '\0';
+    ASK(0, 0, "{version:1u error:22 reason:\"\"name\" is no name of an event\"}", "op", "s",
+        "events-set", STREAM);
+    memset(name, 'n', sizeof(name));
+    name[EVENT_NAME_MAX + 1] = '\0';
+    ASK(0, 0, "{version:1u error:7 reason:\"\"name\" is no name of an event\"}", "op", "s",
+        "events-set", STREAM, "name", "s", name);
+    ASK(0, 0, NO_PLAIN, "op", "s", "events-set", STREAM, "name", "s", "e1", "descriptor", "s",
+        "text");
+    memset(big, 'b', sizeof(big) - 1);
+    message_begin(&inner, 0);
+    message_add(&inner, "text", "s", big, NULL);
+    ASK(0, 0, "{version:1u error:7 reason:\"the value is too long\"}", "op", "s", "events-set",
+        STREAM, "name", "s", "e1", "descriptor", "p", inner.bytes + MESSAGE_VALUE_AT,
+        inner.length - MESSAGE_VALUE_AT);
+    CHECK_CALL("");
+    w.error = ENOSPC;
+    message_begin(&inner, 0);
+    message_add(&inner, "n", "u", (uint64_t)42, "text", "s", "x", NULL);
+    ASK(0, 0, "{version:1u error:28 reason:\"too many subscriptions\"}", "op", "s", "events-set",
+        STREAM, "name", "s", "e1", "descriptor", "p", plain, plain_length);
+    w.error = 0;
+
+    /* An event, with a payload or without one. */
+    ASK(0, 0, OK, "op", "s", "events-fire", STREAM, "token", "u", (uint64_t)7, "payload", "p",
+        plain, plain_length);
+    CHECK_CALL("fire s.one of 4242.9, 0");
+    CHECK(w.event_token == 7 && w.plain_length == plain_length);
+    ASK(0, 0, OK, "op", "s", "events-fire", STREAM, "token", "u", (uint64_t)8);
+    CHECK(w.event_token == 8 && w.plain_length == 0);
+    w.call[0] = '\0';
+    ASK(0, 0, "{version:1u error:22 reason:\"\"token\" is no token\"}", "op", "s", "events-fire",
+        STREAM);
+    ASK(0, 0, "{version:1u error:22 reason:\"\"token\" is no token\"}", "op", "s", "events-fire",
+        STREAM, "token", "s", "7");
+    ASK(0, 0, NO_PLAIN, "op", "s", "events-fire", STREAM, "token", "u", (uint64_t)7, "payload", "u",
+        (uint64_t)1);
+    CHECK_CALL("");
+    for (size_t i = 0; i < 3; i++) {
+        static const int errors[] = {ESRCH, ENOBUFS, EPERM};
+
+        w.error = errors[i];
+        ASK_ERROR(0, 0, errors[i], "op", "s", "events-fire", STREAM, "token", "u", (uint64_t)7);
+    }
+    w.error = 0;
+
+    ASK(0, 0, OK, "op", "s", "events-limit", STREAM, "queued", "u", (uint64_t)9);
+    CHECK_CALL("limit s.one of 4242.9, 0");
+    CHECK_INT(w.event_limit, 9);
+    ASK(0, 0, "{version:1u error:22 reason:\"\"queued\" is no number\"}", "op", "s", "events-limit",
+        STREAM);
+
+    /* What the publisher is told, at once and after a wait. */
+    memcpy(w.plain, plain, plain_length);
+    w.plain_length = plain_length;
+    ASK(0, 0,
+        "{version:1u error:0 changes:[{add:true token:7u descriptor:{n:42u text:\"x\"} uid:501u "
+        "asid:100001} {add:false token:5u}] barrier:true serial:3u}",
+        "op", "s", "events-next", STREAM);
+    CHECK_CALL("next s.one of 4242.9, 0");
+    CHECK(!w.events_unsent);
+    CHECK_INT(w.event_seen, 0);
+    /* A subscription without an audit session is told without the key, not with 0. */
+    w.no_session = true;
+    ASK(0, 0,
+        "{version:1u error:0 changes:[{add:true token:7u descriptor:{n:42u text:\"x\"} uid:501u} "
+        "{add:false token:5u}] barrier:true serial:3u}",
+        "op", "s", "events-next", STREAM, "after", "u", (uint64_t)2);
+    w.no_session = false;
+    /* What the process acknowledges reaches events.c, and is a number or is not there. */
+    CHECK_INT(w.event_seen, 2);
+    w.call[0] = '\0';
+    ASK(0, 0, "{version:1u error:22 reason:\"\"after\" is no serial\"}", "op", "s", "events-next",
+        STREAM, "after", "s", "2");
+    ASK(0, 0, "{version:1u error:22 reason:\"\"after\" is no serial\"}", "op", "s", "events-next",
+        STREAM, "after", "i", (int64_t)2);
+    ASK(501, 1, "{version:1u error:22 reason:\"\"handled\" is no id of an event\"}", "op", "s",
+        "events-take", STREAM, "handled", "b", true);
+    CHECK_CALL("");
+    ASK(501, 1, "{version:1u error:0 name:\"e1\" id:11u payload:{n:42u text:\"x\"}}", "op", "s",
+        "events-take", STREAM);
+    CHECK_CALL("take s.one of 4242.9, 501");
+    CHECK(!w.events_unsent);
+    CHECK_INT(w.event_seen, 0);
+    w.plain_length = 0;
+    ASK(501, 1, "{version:1u error:0 name:\"e1\" id:11u}", "op", "s", "events-take", STREAM,
+        "handled", "u", (uint64_t)11);
+    CHECK_INT(w.event_seen, 11);
+    w.error = EPERM;
+    ASK_ERROR(0, 0, EPERM, "op", "s", "events-next", STREAM);
+    ASK_ERROR(0, 0, EPERM, "op", "s", "events-take", STREAM);
+    w.error = 0;
+
+    w.events_wait = true;
+    MAKE("op", "s", "events-next", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    CHECK(w.publisher != NULL);
+    world_tell(&w, ECANCELED);
+    {
+        char *text = w.bytes != NULL ? reply_text(w.bytes, w.length, ID) : NULL;
+
+        char want[64];
+
+        snprintf(want, sizeof(want), "{version:1u error:%d}", ECANCELED);
+        CHECK(text != NULL && strcmp(text, want) == 0);
+        free(text);
+    }
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    CHECK(w.subscriber != NULL);
+
+    /* No memory for an answer: the request gets ENOMEM, and events.c hears that nothing was said.
+     */
+    memcpy(w.plain, plain, plain_length);
+    w.plain_length = plain_length;
+    w.f.fail_at = w.f.alloc_calls + 1;
+    world_hand(&w, 0);
+    w.f.fail_at = 0;
+    CHECK(w.events_unsent);
+    {
+        char *text = w.bytes != NULL ? reply_text(w.bytes, w.length, ID) : NULL;
+
+        CHECK(text != NULL && strcmp(text, "{version:1u error:12}") == 0);
+        free(text);
+    }
+    MAKE("op", "s", "events-next", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    w.f.fail_at = w.f.alloc_calls + 1;
+    world_tell(&w, 0);
+    w.f.fail_at = 0;
+    CHECK(w.events_unsent);
+    /* An answer that launchd could not send is none: its right is gone, and nothing was said. */
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    w.reply_error = EIO;
+    world_hand(&w, 0);
+    CHECK_INT(w.nlost, 1);
+    CHECK(w.events_unsent);
+    MAKE("op", "s", "events-next", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    w.reply_error = ENOMEM;
+    world_tell(&w, 0);
+    CHECK_INT(w.nlost, 2);
+    CHECK(w.events_unsent);
+    /* An ordinary request whose answer is lost has none, and its right is not used again. */
+    w.reply_error = EIO;
+    MAKE("op", "s", "events-limit", STREAM, "queued", "u", (uint64_t)9);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    CHECK_INT(w.nlost, 3);
+    w.events_wait = false;
+    w.reply_error = EIO;
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    CHECK_INT(w.nlost, 4);
+    CHECK(w.events_unsent);
+    w.events_wait = true;
+    /* Requests that still wait when launchd's control goes are freed by their owner. */
+    MAKE("op", "s", "events-next", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    message_free(&inner);
+    world_end(&w);
+}
+
 void run_request_tests(void)
 {
     message_init(&m);
@@ -941,6 +1150,7 @@ void run_request_tests(void)
     test_allocations();
     test_bad_requests();
     test_activities();
+    test_events();
     test_random_requests();
     message_free(&m);
 }

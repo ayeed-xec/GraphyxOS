@@ -9,6 +9,7 @@
  */
 
 #include "demand.h"
+#include "events.h"
 #include "launchd.h"
 #include "platform.h"
 #include "target.h"
@@ -38,6 +39,7 @@ static const char *event_names[] = {
     [EV_SOCKET] = "socket",
     [EV_TIMER] = "timer",
     [EV_PATH] = "path",
+    [EV_STREAM] = "stream",
     [EV_KEEPALIVE] = "keepalive",
     [EV_JOB_ENABLE] = "enable",
     [EV_JOB_DISABLE] = "disable",
@@ -110,6 +112,7 @@ void definition_free(const struct alloc *mem, struct definition *def)
     mem->free(mem->ctx, def->mach_services);
     mem->free(mem->ctx, def->bundle_path);
     demand_def_free(mem, def->demand);
+    events_definition_free(mem, def);
     memset(def, 0, sizeof(*def));
 }
 
@@ -159,8 +162,9 @@ static const struct key_phase known_keys[] = {
     {"TimeOut", 1},
     {"LowPriorityIO", 1},
     {"LowPriorityBackgroundIO", 1},
-    /* Not supported, which demand.c says in the log. */
     {"LaunchEvents", 1},
+    {"PublishesEvents", 1},
+    /* Not supported, which demand.c says in the log. */
     {"inetdCompatibility", 1},
 };
 
@@ -475,6 +479,7 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     size_t i;
     int64_t value;
     bool oom = false;
+    int events_error;
 
     memset(def, 0, sizeof(*def));
     def->throttle_ms = DEFAULT_THROTTLE_MS;
@@ -695,6 +700,10 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
     if (demand_parse(platform, log, kind, plist, def) != 0) {
         oom = true;
     }
+    events_error = events_parse(platform, log, kind, plist, def);
+    if (events_error == ENOMEM) {
+        oom = true;
+    }
     mach_services_key(log, &mem, plist, def, &oom);
     transaction_parse(log, def->label, plist, &def->transactions);
     (void)bool_key(log, plist, "LowPriorityIO", &def->low_priority_io);
@@ -726,6 +735,11 @@ int definition_from_plist(const struct platform *platform, struct log *log, enum
         log_message(log, LOG_ERROR, "%s: out of memory", def->label);
         definition_free(&mem, def);
         return ENOMEM;
+    }
+    if (events_error != 0) {
+        /* events.c has said why. */
+        definition_free(&mem, def);
+        return events_error;
     }
     return 0;
 
@@ -1316,6 +1330,7 @@ uint32_t service_event(struct service *svc, enum event event, const struct event
     case EV_SOCKET:
     case EV_TIMER:
     case EV_PATH:
+    case EV_STREAM:
         return handle_demand(svc, event, arg, log);
     case EV_KEEPALIVE:
         svc->condition_holds = arg->holds;

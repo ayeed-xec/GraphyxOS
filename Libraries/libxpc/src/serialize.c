@@ -344,10 +344,19 @@ static xpc_object_t decode_tagged(struct xpc_reader *reader, uint8_t tag, int de
     case XPC_TAG_STRING: {
         uint32_t length = reader_u32(reader);
         const unsigned char *bytes = reader_take(reader, length);
+        char *string;
+        xpc_object_t made;
+
         if (bytes == NULL) {
             return NULL;
         }
-        return xpc_string_create_owned(xpc_strndup((const char *)bytes, length));
+        string = xpc_strndup((const char *)bytes, length);
+        made = xpc_string_create_owned(string);
+        if (made == NULL) {
+            /* Without the object nobody owns the copy. */
+            free(string);
+        }
+        return made;
     }
     case XPC_TAG_DATA: {
         uint32_t length = reader_u32(reader);
@@ -373,13 +382,15 @@ static xpc_object_t decode_tagged(struct xpc_reader *reader, uint8_t tag, int de
         for (uint32_t i = 0; i < count; i++) {
             uint8_t item_tag = reader_u8(reader);
             xpc_object_t item = reader->failed ? NULL : decode_tagged(reader, item_tag, depth + 1);
-            if (reader->failed) {
-                xpc_release(item);
+            /* Without memory for an item or for its place there is no array: not a shorter one. */
+            if (!reader->failed && item != NULL) {
+                xpc_array_append_value(array, item);
+            }
+            xpc_release(item);
+            if (reader->failed || item == NULL || xpc_array_get_count(array) != (size_t)i + 1) {
                 xpc_release(array);
                 return NULL;
             }
-            xpc_array_append_value(array, item);
-            xpc_release(item);
         }
         return array;
     }
@@ -400,15 +411,26 @@ static xpc_object_t decode_tagged(struct xpc_reader *reader, uint8_t tag, int de
             uint8_t value_tag = reader_u8(reader);
             xpc_object_t value =
                 reader->failed ? NULL : decode_tagged(reader, value_tag, depth + 1);
-            if (key == NULL || reader->failed) {
+            size_t before = xpc_dictionary_get_count(dict);
+            bool kept;
+
+            /* The same for an entry: one that cannot be kept is not left out. */
+            if (key == NULL || value == NULL || reader->failed) {
                 free(key);
                 xpc_release(value);
                 xpc_release(dict);
                 return NULL;
             }
             xpc_dictionary_set_value(dict, key, value);
+            /* One more, or a key that came twice and has the later value. */
+            kept = xpc_dictionary_get_count(dict) == before + 1 ||
+                   xpc_dictionary_get_value(dict, key) == value;
             free(key);
             xpc_release(value);
+            if (!kept) {
+                xpc_release(dict);
+                return NULL;
+            }
         }
         return dict;
     }

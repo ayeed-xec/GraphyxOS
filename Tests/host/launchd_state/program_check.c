@@ -3,7 +3,8 @@
 
 /*
  * launchd_state as a process with pipes, on real files in a directory of its own. The
- * umask, links, FIFOs, cut input, SIGKILL at any time and two writers at once.
+ * umask, links, FIFOs, cut input, the previous copy, SIGKILL at any time and two writers
+ * at once.
  */
 
 #include "check.h"
@@ -146,9 +147,9 @@ static int put(const char *name, const char *text)
     return run_write(name, text, strlen(text), strlen(text), false);
 }
 
-static int run_read(const char *name, char *bytes, size_t *length)
+static int run_command(const char *command, const char *name, char *bytes, size_t *length)
 {
-    struct process process = start((const char *[]){"read", name, NULL});
+    struct process process = start((const char *[]){command, name, NULL});
     ssize_t n;
 
     close(process.in);
@@ -161,7 +162,30 @@ static int run_read(const char *name, char *bytes, size_t *length)
     return finish(process);
 }
 
+static int run_read(const char *name, char *bytes, size_t *length)
+{
+    return run_command("read", name, bytes, length);
+}
+
 static char *big; /* FILE_MAX + 1 bytes */
+
+/* Whether the previous copy of the file is there, with this text. */
+static bool had(const char *name, const char *text)
+{
+    size_t length = 0;
+
+    return run_command("read-previous", name, big, &length) == 0 && length == strlen(text) &&
+           memcmp(big, text, length) == 0;
+}
+
+static int previous_status(const char *name)
+{
+    size_t length = 0;
+    int status = run_command("read-previous", name, big, &length);
+
+    CHECK(status == 0 || length == 0);
+    return status;
+}
 
 static bool has(const char *name, const char *text)
 {
@@ -229,6 +253,7 @@ static void test_arguments(void)
         "disabled.plist.",
         "disabled.plist/",
         "disabled.plist.damaged",
+        "disabled.plist.previous",
         "disabled.x.plist",
         "disabled.-1.plist",
         "disabled.+1.plist",
@@ -248,6 +273,10 @@ static void test_arguments(void)
         {NULL},
         {"read", NULL},
         {"read", NAME, "aside", NULL},
+        {"read-previous", NULL},
+        {"read-previous", NAME, "aside", NULL},
+        {"read-previous", NAME, NAME, NULL},
+        {"previous", NAME, NULL},
         {"remove", NAME, NULL},
         {"", NAME, NULL},
         {"write", NAME, "", NULL},
@@ -257,6 +286,7 @@ static void test_arguments(void)
 
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         CHECK_INT(read_status(names[i]), EINVAL);
+        CHECK_INT(previous_status(names[i]), EINVAL);
         CHECK_INT(put(names[i], "x"), EINVAL);
     }
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
@@ -476,6 +506,97 @@ static void test_second_name(void)
     }
 }
 
+static ino_t file_of(const char *name)
+{
+    struct stat st;
+
+    return lstat(path_of(name), &st) == 0 ? st.st_ino : 0;
+}
+
+/* The copy of the file before the last write, on a real file system. */
+static void test_previous(void)
+{
+    static const char name[] = "disabled.77.plist";
+    static const char copy[] = "disabled.77.plist.previous";
+    ino_t file;
+
+    CHECK_INT(previous_status(name), ENOENT);
+    CHECK_INT(put(name, "one"), 0);
+    CHECK_INT(previous_status(name), ENOENT);
+    CHECK(!exists(copy));
+    file = file_of(name);
+    CHECK_INT(put(name, "two"), 0);
+    CHECK(has(name, "two") && had(name, "one"));
+    CHECK(file_of(copy) == file);
+    CHECK_INT(mode_of(path_of(copy)), S_IFREG | 0644);
+    /* A file that is set aside does not become the copy. */
+    CHECK_INT(run_write(name, "three", 5, 5, true), 0);
+    CHECK(has(name, "three") && had(name, "one"));
+    CHECK(file_of(copy) == file);
+    CHECK(exists("disabled.77.plist.damaged"));
+    file = file_of(name);
+    CHECK_INT(put(name, "four"), 0);
+    CHECK(has(name, "four") && had(name, "three"));
+    CHECK(file_of(copy) == file);
+    CHECK_INT(leftovers(), 0);
+
+    /* Without the file the copy is read in its place, in the same run. */
+    CHECK_INT(unlink(path_of(name)), 0);
+    CHECK(has(name, "three") && had(name, "three"));
+    CHECK_INT(put(name, "five"), 0);
+    CHECK(has(name, "five") && had(name, "three"));
+
+    /* A directory in its place stays, and so does what is in it. */
+    CHECK_INT(unlink(path_of(copy)), 0);
+    CHECK_INT(mkdir(path_of(copy), 0755), 0);
+    CHECK_INT(previous_status(name), EPERM);
+    CHECK_INT(put(name, "six"), 0);
+    CHECK(has(name, "six"));
+    CHECK_INT(mode_of(path_of(copy)), S_IFDIR | 0755);
+    CHECK_INT(leftovers(), 0);
+    CHECK_INT(rmdir(path_of(copy)), 0);
+
+    /* It is believed when the file would be. */
+    for (int kind = 0; kind < 4; kind++) {
+        CHECK_INT(put(name, "seven"), 0);
+        CHECK_INT(put(name, "eight"), 0);
+        CHECK(had(name, "seven"));
+        switch (kind) {
+        case 0:
+            CHECK_INT(chmod(path_of(copy), 0664), 0);
+            break;
+        case 1:
+            CHECK_INT(unlink(path_of(copy)), 0);
+            CHECK_INT(symlink(name, path_of(copy)), 0);
+            break;
+        case 2:
+            CHECK_INT(unlink(path_of(copy)), 0);
+            CHECK_INT(mkfifo(path_of(copy), 0644), 0);
+            break;
+        default:
+            CHECK_INT(truncate(path_of(copy), FILE_MAX + 1), 0);
+            break;
+        }
+        CHECK_INT(previous_status(name), kind == 3 ? EFBIG : EPERM);
+        CHECK(has(name, "eight"));
+        /* Nor is it read for a file that is missing. */
+        CHECK_INT(rename(path_of(name), path_of("kept")), 0);
+        CHECK_INT(read_status(name), kind == 3 ? EFBIG : EPERM);
+        CHECK_INT(rename(path_of("kept"), path_of(name)), 0);
+        /* The next write puts a good one in its place. */
+        CHECK_INT(put(name, "nine"), 0);
+        CHECK(has(name, "nine") && had(name, "eight"));
+    }
+
+    /* A file that is there and not to be believed is not passed over for the copy. */
+    CHECK_INT(chmod(path_of(name), 0664), 0);
+    CHECK_INT(read_status(name), EPERM);
+    CHECK(had(name, "eight"));
+    CHECK_INT(run_write(name, "ten", 3, 3, true), 0);
+    CHECK(has(name, "ten") && had(name, "eight"));
+    CHECK_INT(leftovers(), 0);
+}
+
 static void test_killed(void)
 {
     uint32_t seed = 0x51ed270bu;
@@ -488,6 +609,7 @@ static void test_killed(void)
         texts[i][sizeof(texts[i]) - 1] = '\0';
     }
     CHECK_INT(put(NAME, texts[0]), 0);
+    CHECK_INT(put(NAME, texts[0]), 0); /* so that the copy is one of the two as well */
     for (int round = 0; round < 80; round++) {
         struct process process = start((const char *[]){"write", NAME, NULL});
         const size_t length = strlen(texts[0]);
@@ -508,7 +630,9 @@ static void test_killed(void)
         else {
             CHECK(status != 0 && has(NAME, texts[now]));
         }
-        CHECK(leftovers() <= 1);
+        /* The new file, and the second name of the old one on its way to the copy. */
+        CHECK(leftovers() <= 2);
+        CHECK(had(NAME, texts[0]) || had(NAME, texts[1]));
     }
     CHECK(killed > 0);
     CHECK_INT(put(NAME, "end"), 0);
@@ -565,6 +689,7 @@ void run_program_tests(const char *program_path, const char *parent)
     test_odd_files();
     test_links();
     test_second_name();
+    test_previous();
     test_killed();
     test_exit_status();
     test_two_writers();

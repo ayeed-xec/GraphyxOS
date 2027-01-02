@@ -436,7 +436,8 @@ static void test_control(void)
     (void)send_control(port, reply, 24, 0);
     wake(boot_token);
     (void)mk_client_destroy_receive(reply);
-    mach_control_reply(NULL, control.last.reply, (const unsigned char *)"x", 1);
+    check_true(mach_control_reply(NULL, control.last.reply, (const unsigned char *)"x", 1) != 0,
+               "an answer to nobody is known to be lost");
     check_int(mk_launchd_right_count(), base_rights, "an answer to nobody");
 
     /* One turn takes a bounded number of them. */
@@ -465,7 +466,8 @@ static void test_control(void)
         control.answer_later = true;
         (void)send_control(port, reply, 24, 0);
         wake(boot_token);
-        mach_control_reply(NULL, control.last.reply, answer, length);
+        check_int(mach_control_reply(NULL, control.last.reply, answer, length), 0,
+                  "an answer that was sent");
         check_int(mk_client_recv(reply, &got, sizeof(got), &size), 0, "an answer of any length");
         check_int(got.reply.payload.size, (long long)length, "its length");
         check_true(memcmp(got.reply.payload.address, answer, length) == 0, "its bytes");

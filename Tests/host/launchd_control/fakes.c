@@ -587,8 +587,10 @@ bool service_disabled(const struct service *service)
 
 /* ---- the world ---- */
 
-static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+static int take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
+    int error = bytes != NULL ? world->reply_error : 0;
+
     CHECK(ctx == &world->f);
     CHECK(reply != 0 && reply < world->next_right);
     if (reply >= WORLD_REPLIES) {
@@ -603,7 +605,13 @@ static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, si
     if (bytes == NULL) {
         CHECK_INT(length, 0);
         world->ndropped++;
-        return;
+        return 0;
+    }
+    if (error != 0) {
+        /* The right is gone, and nobody got the bytes. */
+        world->reply_error = 0;
+        world->nlost++;
+        return error;
     }
     CHECK(length <= 1024u * 1024u);
     world->bytes = malloc(length);
@@ -611,6 +619,7 @@ static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, si
         abort();
     }
     memcpy(world->bytes, bytes, length);
+    return 0;
 }
 
 static void domain_begin(struct domain *domain, enum domain_kind kind, int owner, uint64_t scope)
@@ -705,6 +714,123 @@ int activity_wait(struct runtime *rt, const struct activity_caller *caller,
     return 0;
 }
 
+/* ---- events.h ---- */
+
+static int events_change(const char *what, const struct events_caller *caller, const char *stream)
+{
+    return change("%s %s of %d.%u, %u", what, stream, (int)caller->pid, caller->pid_version,
+                  (unsigned)caller->uid);
+}
+
+static void keep_plain(const unsigned char *bytes, size_t length)
+{
+    if (length > sizeof(world->plain)) {
+        abort();
+    }
+    world->plain_length = bytes != NULL ? length : 0;
+    if (bytes != NULL) {
+        memcpy(world->plain, bytes, length);
+    }
+}
+
+/* Two changes: the subscription 7 with what came last as its descriptor, and 5 is gone. */
+void world_tell(struct world *w, int error)
+{
+    struct events_publisher_waiter *waiter = w->publisher;
+    struct events_change changes[2];
+
+    memset(changes, 0, sizeof(changes));
+    changes[0].add = true;
+    changes[0].token = 7;
+    changes[0].descriptor = w->plain;
+    changes[0].descriptor_length = w->plain_length;
+    changes[0].uid = 501;
+    changes[0].has_asid = !w->no_session;
+    changes[0].asid = 100001;
+    changes[1].token = 5;
+    w->publisher = NULL;
+    w->events_unsent = !waiter->done(waiter, error, error == 0 ? changes : NULL, error == 0 ? 2 : 0,
+                                     error == 0, error == 0 ? 3 : 0);
+}
+
+void world_hand(struct world *w, int error)
+{
+    struct events_subscriber_waiter *waiter = w->subscriber;
+
+    w->subscriber = NULL;
+    w->events_unsent = !waiter->done(waiter, error, error == 0 ? "e1" : NULL,
+                                     error == 0 && w->plain_length != 0 ? w->plain : NULL,
+                                     error == 0 ? w->plain_length : 0, error == 0 ? 11 : 0);
+}
+
+int events_next(struct runtime *rt, const struct events_caller *caller, const char *stream,
+                uint64_t after, struct events_publisher_waiter *waiter)
+{
+    int error = events_change("next", caller, stream);
+
+    (void)rt;
+    world->event_seen = after;
+    if (error != 0) {
+        return error;
+    }
+    if (world->publisher != NULL) {
+        abort();
+    }
+    world->publisher = waiter;
+    if (!world->events_wait) {
+        world_tell(world, 0);
+    }
+    return 0;
+}
+
+int events_take(struct runtime *rt, const struct events_caller *caller, const char *stream,
+                uint64_t handled, struct events_subscriber_waiter *waiter)
+{
+    int error = events_change("take", caller, stream);
+
+    (void)rt;
+    world->event_seen = handled;
+    if (error != 0) {
+        return error;
+    }
+    if (world->subscriber != NULL) {
+        abort();
+    }
+    world->subscriber = waiter;
+    if (!world->events_wait) {
+        world_hand(world, 0);
+    }
+    return 0;
+}
+
+int events_fire(struct runtime *rt, const struct events_caller *caller, const char *stream,
+                uint64_t token, const unsigned char *payload, size_t payload_length)
+{
+    (void)rt;
+    world->event_token = token;
+    keep_plain(payload, payload_length);
+    return events_change("fire", caller, stream);
+}
+
+int events_set(struct runtime *rt, const struct events_caller *caller, const char *stream,
+               const char *name, const unsigned char *descriptor, size_t descriptor_length)
+{
+    char what[EVENT_NAME_MAX + 8];
+
+    (void)rt;
+    keep_plain(descriptor, descriptor_length);
+    (void)snprintf(what, sizeof(what), "%s %s in", descriptor != NULL ? "set" : "unset", name);
+    return events_change(what, caller, stream);
+}
+
+int events_limit(struct runtime *rt, const struct events_caller *caller, const char *stream,
+                 uint64_t queued)
+{
+    (void)rt;
+    world->event_limit = queued;
+    return events_change("limit", caller, stream);
+}
+
 void world_begin(struct world *w)
 {
     memset(w, 0, sizeof(*w));
@@ -745,6 +871,12 @@ void world_end(struct world *w)
     w->f.fail_at = 0;
     control_destroy(w->control);
     world_answer(w, ECANCELED, 0);
+    if (w->publisher != NULL) {
+        world_tell(w, ECANCELED);
+    }
+    if (w->subscriber != NULL) {
+        world_hand(w, ECANCELED);
+    }
     for (size_t i = 0; i < 5; i++) {
         while (all[i]->services != NULL) {
             service_free(all[i]->services);

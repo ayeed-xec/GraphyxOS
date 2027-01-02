@@ -14,6 +14,8 @@
 #include <stdint.h>
 
 #define MESSAGE_ROOM (3u * 1024u * 1024u)
+/* Where the top dictionary of a message begins. */
+#define MESSAGE_VALUE_AT 24u
 
 struct message {
     unsigned char *bytes; /* MESSAGE_ROOM of them */
@@ -27,7 +29,8 @@ void message_begin(struct message *m, uint64_t id);
 /*
  * Adds to the top dictionary: a key, a type, a value, and so on up to NULL.
  * "s" string, "i" int64_t, "u" uint64_t, "b" int, "d" const void * and size_t,
- * "0" null (no value).
+ * "0" null (no value), "p" const void * and size_t: a value as its bytes, as the dictionary
+ * of another message from MESSAGE_VALUE_AT on.
  */
 void message_add(struct message *m, ...);
 /* Bytes at the end, with no change to any count. */

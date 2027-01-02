@@ -32,12 +32,12 @@ static unsigned answered;
 static unsigned dropped;
 static char *last; /* text of the last reply */
 
-static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+static int take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
     (void)ctx;
     if (reply == 0 || reply > sent || replied[reply - 1] != 0) {
         CHECK(!"a reply right is used once");
-        return;
+        return 0;
     }
     replied[reply - 1] = 1;
     answered++;
@@ -45,6 +45,7 @@ static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, si
     free(last);
     last = bytes != NULL ? reply_text(bytes, length, reply) : NULL;
     CHECK(bytes == NULL || last != NULL);
+    return 0;
 }
 
 static void attach(void *ctx, void (*to)(void *handler, const struct control_request *request),

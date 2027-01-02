@@ -1713,7 +1713,7 @@ static void *whole_pages(const unsigned char *bytes, size_t length)
     return pages;
 }
 
-void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+int mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
     struct {
         mach_msg_header_t head;
@@ -1722,20 +1722,22 @@ void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, s
     } out;
     mach_port_name_t remote = (mach_port_name_t)reply;
     void *pages;
+    bool sent;
 
     (void)ctx;
     if (remote == MACH_PORT_NULL || remote == MACH_PORT_DEAD) {
-        return;
+        /* Nobody waits for it any more. */
+        return bytes == NULL ? 0 : EPIPE;
     }
     if (bytes == NULL) {
         /* The kernel tells the client that its reply will not come. */
         (void)mach_port_deallocate(mach_task_self(), remote);
-        return;
+        return 0;
     }
     pages = whole_pages(bytes, length);
     if (pages == NULL) {
         (void)mach_port_deallocate(mach_task_self(), remote);
-        return;
+        return ENOMEM;
     }
     memset(&out, 0, sizeof(out));
     out.head.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0) | MACH_MSGH_BITS_COMPLEX;
@@ -1747,8 +1749,9 @@ void mach_control_reply(void *ctx, uint64_t reply, const unsigned char *bytes, s
     out.payload.size = (mach_msg_size_t)length;
     out.payload.copy = MACH_MSG_VIRTUAL_COPY;
     out.payload.type = MACH_MSG_OOL_DESCRIPTOR;
-    (void)send_reply(&out.head);
+    sent = send_reply(&out.head);
     free(pages);
+    return sent ? 0 : EIO;
 }
 
 int mach_port_notify_create(void *ctx, uint64_t guard, bootstrap_port_t *notify_port)
