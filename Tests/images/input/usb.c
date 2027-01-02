@@ -24,6 +24,7 @@ enum { kZones = 4096 };
 
 static uint32_t times[1 << 16];
 static uint32_t count;
+static mach_port_t slot; /* what the driver of the controller is on */
 
 static int by_size(const void *a, const void *b)
 {
@@ -152,6 +153,56 @@ static void how_long(void)
            times[count / 2], times[count - 1 - count / 100], times[count - 1]);
 }
 
+/* The PCI device that `service` is on, however many hubs are between them. */
+static mach_port_t slot_of(mach_port_t service)
+{
+    mach_port_t at = service;
+    boolean_t found = FALSE;
+
+    while (io_object_conforms_to(at, (char *)(uintptr_t) "IOPCIDevice", &found) == KERN_SUCCESS &&
+           !found) {
+        mach_port_t parents = MACH_PORT_NULL, above = MACH_PORT_NULL;
+
+        if (io_registry_entry_get_parent_iterator(at, (char *)(uintptr_t) "IOService", &parents) ==
+            KERN_SUCCESS) {
+            (void)io_iterator_next(parents, &above);
+            mach_port_deallocate(mach_task_self(), parents);
+        }
+        if (at != service)
+            mach_port_deallocate(mach_task_self(), at);
+        if (above == MACH_PORT_NULL)
+            return MACH_PORT_NULL;
+        at = above;
+    }
+    return found ? at : MACH_PORT_NULL;
+}
+
+/* The system has no such device any more, but its driver may still be at work on the last reports.
+   The port of a service dies when its end begins, and until that is over all that is above it is
+   busy, so the slot of the controller, which stays, says when nothing more can come. What did come
+   is here. Returns how many events that were. */
+static uint32_t last_events(struct device *device)
+{
+    const mach_timespec_t most = {.tv_sec = 30};
+    mach_port_type_t type = 0;
+    uint8_t event[512];
+    uint32_t events = 0;
+    int tries = 1000;
+    kern_return_t kr;
+
+    while (mach_port_type(mach_task_self(), device->service, &type) == KERN_SUCCESS &&
+           (type & MACH_PORT_TYPE_DEAD_NAME) == 0 && --tries > 0)
+        usleep(10000);
+    CHECK((type & MACH_PORT_TYPE_DEAD_NAME) != 0);
+    kr = io_service_wait_quiet(slot, most);
+    if (kr != KERN_SUCCESS)
+        printf("usb: the driver of a pulled device has not stopped: %#x\n", kr);
+    CHECK(kr == KERN_SUCCESS);
+    while (next(device, event, sizeof(event), 0) != 0)
+        events++;
+    return events;
+}
+
 static mach_port_t find_tablet(int tries)
 {
     return find("<dict><key>IOProviderClass</key><string>IOHIDEventService</string>"
@@ -205,8 +256,7 @@ static void point(void)
         usleep(10000);
     }
     CHECK(tries > 0);
-    while (next(&tablet, event, sizeof(event), 0) != 0)
-        ;
+    (void)last_events(&tablet);
     close_use(&tablet);
 }
 
@@ -349,7 +399,7 @@ static uint32_t gone(struct device *device, uint32_t use)
         mach_port_deallocate(mach_task_self(), left);
     }
     CHECK(tries > 0);
-    return events;
+    return events + last_events(device);
 }
 
 /* The plug of the keyboard is pulled while it types, and put back. The mouse moves before and after
@@ -448,6 +498,8 @@ void usb(uint32_t events, uint32_t plugs)
     struct device keyboard, mouse;
 
     if (open_use(&keyboard, kKeyboardUse) && open_use(&mouse, kMouseUse)) {
+        slot = slot_of(keyboard.service);
+        CHECK(slot != MACH_PORT_NULL);
         listen(&keyboard, &mouse, events);
         how_long();
         if (failures == 0)
