@@ -30,8 +30,9 @@ struct service_waiter {
     struct service_waiter **link;
     struct timer timer;
     enum service_condition {
-        SERVICE_RUNS, /* its program runs, or could not be started; a domain takes services */
-        SERVICE_GONE, /* removed and reaped */
+        SERVICE_RUNS,  /* its program runs, or could not be started; a domain takes services */
+        SERVICE_GONE,  /* removed and reaped */
+        SERVICE_READY, /* what starts it is looked at, and its sockets are there or failed */
     } condition;
     uint64_t after; /* set by manage.c; SERVICE_RUNS: a process later than this many */
     void (*done)(struct service_waiter *waiter, int error, pid_t pid);
@@ -40,6 +41,11 @@ struct service_waiter {
 /* A domain that is ending is not found. */
 struct domain *manage_find_domain(struct runtime *rt, const struct target *target);
 struct service *manage_find_service(struct runtime *rt, const struct target *target);
+/*
+ * The same, and in a domain that is ending too. Its jobs may still run, one without
+ * ExitTimeOut for as long as it likes, so print and kill have to reach them.
+ */
+struct service *manage_find_leaving(struct runtime *rt, const struct target *target);
 /* The domain whose bootstrap port has the scope, one that is ending too. */
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope);
 void manage_target_of(const struct domain *domain, struct target *target);
@@ -61,6 +67,15 @@ int manage_create_domain(struct runtime *rt, const struct target *target,
  */
 int manage_load(struct runtime *rt, struct domain *domain, const unsigned char *plist,
                 size_t length, bool force, struct service **out, const char **why);
+/*
+ * A loaded job is ready when no change of its paths can be missed any more and its sockets
+ * can be connected to. manage_wait_ready is for one that is not: it takes the waiter, and calls
+ * it with 0, or with EINPROGRESS after a while.
+ */
+bool manage_ready(const struct service *svc);
+void manage_wait_ready(struct runtime *rt, struct service *svc, struct service_waiter *waiter);
+/* Another part of it is. */
+void manage_service_ready(struct runtime *rt, struct service *svc);
 /* These take the waiter when they return 0, and then call it even within the call. */
 int manage_end_domain(struct runtime *rt, struct domain *domain, struct service_waiter *waiter);
 int manage_remove(struct runtime *rt, struct service *service, struct service_waiter *waiter);

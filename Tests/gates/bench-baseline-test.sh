@@ -41,10 +41,11 @@ new_repo() { # new_repo <name>: a main branch whose first commit "base" has a be
 	: >"$repo.green"
 }
 
-commit() { # commit <tag> code|docs|test <content>: one commit on the branch checked out
+commit() { # commit <tag> code|docs|test|bench <content>: one commit on the branch checked out
 	case $2 in
 	code) echo "$3" >"$repo/Kernel/libcc_kext/code.c" ;;
 	test) echo "$3" >"$repo/Tests/host/other.c" ;;
+	bench) echo "$3" >"$repo/Tests/host/libcc_kext_bench/bench.c" ;;
 	docs) echo "$3" >"$repo/Docs/notes.md" ;;
 	esac
 	git_in add -A
@@ -128,6 +129,8 @@ git_in checkout -q b-side
 merge main-into ahead
 expect "nor with its unjudged first parent" main-into base
 differs "so that slowdown is compared as well" main-into base
+commit after-both docs 'after the merge'
+expect "nor is a commit after that merge" after-both base
 
 # A branch without changes to the library merges a queue that was judged.
 new_repo queue
@@ -150,16 +153,47 @@ merge with-queue queued
 expect "a queue that was not accepted is judged in the merge" with-queue feature
 differs "against a commit without the queue" with-queue feature
 
-# Both sides changed the library: no parent has the program of the merge.
+# Both sides changed the program: no parent has the program of the merge.
 new_repo both
 git_in checkout -q -b b-queue
 commit queued code 'speed 96'
 green queued
 git_in checkout -q -b b-feature main
-commit feature test 'a test of the feature'
+commit feature bench 'another way to measure'
 green feature
 merge combined queued
 expect "a merge with a program of its own is compared with its first parent" combined feature
+
+# A branch that only adds a suite of its own takes in the main branch, which has
+# changed the library since: it is not judged for what the main branch did.
+new_repo suite
+git_in checkout -q -b b-suite
+commit suite test 'a suite of its own'
+git_in checkout -q main
+commit moved code 'speed 96'
+git_in checkout -q b-suite
+merge taken-in moved
+expect "a suite of its own leaves the program the same" taken-in moved
+commit later code 'speed 50'
+expect "nor is the commit after that merge judged for the main branch" later moved
+differs "but for what it slowed itself" later moved
+
+# What the gate takes for the program holds every file the bench includes.
+bench=$root/Tests/host/libcc_kext_bench
+program=$(grep '^program=' "$gate")
+suites=(libcc_kext_bench)
+while IFS= read -r line; do
+	suites+=("${line##*/}")
+done < <(grep -hoE '#include "\.\./[^/"]+' "$bench"/*.[ch] | sort -u)
+for suite in "${suites[@]}"; do
+	if grep -qE "Tests/host/${suite}[ )]" <<<"$program"; then
+		passed=$((passed + 1))
+		echo "ok: $suite is part of the program"
+	else
+		failed=$((failed + 1))
+		echo "FAIL: the bench is built from $suite, which $gate does not compare" >&2
+	fi
+done
 
 # The main branch itself: the merge commit of a pull request.
 new_repo landed

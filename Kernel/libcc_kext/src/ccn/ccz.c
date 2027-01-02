@@ -249,13 +249,13 @@ int ccz_read_radix(ccz *r, size_t data_size, const char *data, unsigned radix)
     if (radix < 2 || radix > 36) {
         return CCERR_PARAMETER;
     }
-    if (data_size != 0 && data[0] == '-') {
-        negative = 1;
+    if (data_size != 0 && (data[0] == '-' || data[0] == '+')) {
+        negative = data[0] == '-';
         data++;
         data_size--;
-        if (data_size == 0) {
-            return CCERR_PARAMETER;
-        }
+    }
+    if (data_size == 0) {
+        return CCERR_PARAMETER;
     }
     for (size_t i = 0; i < data_size; i++) {
         if (digit_value(data[i]) >= radix) {
@@ -301,7 +301,7 @@ int ccz_read_radix(ccz *r, size_t data_size, const char *data, unsigned radix)
    how many there are; 0 is for want of memory. */
 static size_t write_digits(const ccz *s, char *end, size_t limit, unsigned radix)
 {
-    static const char names[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    static const char names[] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
     const cc_size room = s->n + 1 + CCN_DIVMOD_WS(s->n, 1); /* one limb for a 0 */
     cc_unit *u = take(s->isa, room);
     size_t count = 0;
@@ -651,42 +651,19 @@ static int expmod_odd(ccz *r, const ccz *base, const ccz *e, const ccz *m)
     return status;
 }
 
-static int expmod_even(ccz *r, const ccz *base, const ccz *e, const ccz *m)
-{
-    ccz acc;
-    int status;
-
-    ccz_init(r->isa, &acc);
-    status = ccz_seti(&acc, 1);
-    for (size_t bit = ccz_bitlen(e); status == CCERR_OK && bit-- > 0;) {
-        status = ccz_mulmod(&acc, &acc, &acc, m);
-        if (status == CCERR_OK && ((e->u[bit / 64] >> (bit % 64)) & 1) != 0) {
-            status = ccz_mulmod(&acc, &acc, base, m);
-        }
-    }
-    if (status == CCERR_OK) {
-        status = ccz_set(r, &acc);
-    }
-    ccz_free(&acc);
-    return status;
-}
-
 int ccz_expmod(ccz *r, const ccz *s, const ccz *e, const ccz *m)
 {
     ccz base;
     int status;
 
-    if (m->n == 0 || m->negative || e->negative) {
+    if (m->n == 0 || m->negative || e->negative || (m->u[0] & 1) == 0 ||
+        (m->n == 1 && m->u[0] == 1)) {
         return CCERR_PARAMETER;
-    }
-    if (m->n == 1 && m->u[0] == 1) {
-        ccz_zero(r);
-        return CCERR_OK;
     }
     ccz_init(r->isa, &base);
     status = ccz_mod(&base, s, m);
     if (status == CCERR_OK) {
-        status = (m->u[0] & 1) != 0 ? expmod_odd(r, &base, e, m) : expmod_even(r, &base, e, m);
+        status = expmod_odd(r, &base, e, m);
     }
     ccz_free(&base);
     return status;

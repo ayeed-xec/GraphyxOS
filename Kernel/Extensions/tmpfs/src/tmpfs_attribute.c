@@ -283,9 +283,10 @@ static int fork_read(struct tmpfs_node *node, uio_t uio)
         const uint32_t part = (uint32_t)MIN(n, TMPFS_IO_SIZE);
 
         lck_mtx_lock(node->leaf);
-        tmpfs_store_read(&node->fork, offset, buffer, part);
+        error = tmpfs_store_read(&node->fork, offset, buffer, part);
         lck_mtx_unlock(node->leaf);
-        error = uiomove((const char *)buffer, (int)part, uio);
+        if (error == 0)
+            error = uiomove((const char *)buffer, (int)part, uio);
     }
     IOFreeData(buffer, TMPFS_IO_SIZE);
     return error;
@@ -306,8 +307,12 @@ static int fork_write(struct tmpfs_node *node, uio_t uio)
     if (buffer == NULL)
         return ENOMEM;
     lck_mtx_lock(node->leaf);
-    if (length != 0 && tmpfs_store_reserve(&node->fork, start, length) != length)
+    if (!tmpfs_store_reserve(&node->fork, start, length))
         error = ENOSPC;
+    else if (start > node->fork_size)
+        /* What the last page has behind the end is no part of what comes after it. */
+        error = tmpfs_store_zero(&node->fork, node->fork_size,
+                                 round_page_64(node->fork_size) - node->fork_size);
     lck_mtx_unlock(node->leaf);
     while (error == 0 && uio_resid(uio) > 0) {
         const uint64_t offset = (uint64_t)uio_offset(uio);

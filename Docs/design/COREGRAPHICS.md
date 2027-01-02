@@ -1,0 +1,417 @@
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+
+# CoreGraphics
+
+How GRAPHYX builds `CoreGraphics.framework` (S22 to S25, GAP-28). What macOS does is in
+[the spec](../spec/CoreGraphics.md), cited here as "claim n"; the decisions are ADR-890 to
+ADR-905. This is phase 0: no code exists yet. A rule marked **ours** is one that the
+documentation leaves open and no probe has measured; it is what the code does until a
+results file says otherwise.
+
+## What exists today
+
+| Part | State |
+|---|---|
+| `Frameworks/CoreGraphics` | four files of the C prototype of the UI runtime (DESIGN.md 2). They are not CoreGraphics's interface: `CGAffineTransformIdentity` is a function there and `CGImageCreate` takes two numbers. PR 1 moves them to `Docs/design/archive/c-prototype/` beside the rest of that prototype (ADR-890) |
+| `CoreFoundation/CFCGTypes.h` | `CGFloat`, `CGPoint`, `CGSize`, `CGRect` (ADR-328) |
+| SkyLight | the window server and its client half, in memory formats of 32 bits a pixel, `0xAARRGGBB` in a little-endian word, premultiplied (`ws_composite.h`) |
+| Probes | `Tests/probes/coregraphics`, R300 to R312 and R318, not yet run |
+
+## Goals
+
+1. A program built for macOS 26.5 finds every name it imports from CoreGraphics, with Apple's
+   types and layouts (claims 8 to 16).
+2. Drawing gives the pixels macOS gives wherever a probe measured them, and the values of the
+   public standards elsewhere.
+3. The same input gives the same bytes on arm64 and x86_64, with and without SIMD (ADR-899).
+4. No input ends the process or reads or writes outside its buffers: every file format is
+   parsed as untrusted bytes, with limits, and fuzzed (ADR-901).
+5. Each drawing operation has a benchmark; on the same Mac the engine is at least as fast
+   as macOS's own on the scenes of `coregraphics/speed`, and CI fails when a number gets
+   worse (ADR-902).
+
+## Layers
+
+```
+ AppKit, QuartzCore, CoreText, programs
+   |  public names: CG...                          private names, by agreement (ADR-903, 905)
+ CoreGraphics.framework
+   api/          the objects and the exported functions        Core Foundation objects
+   ------------------------------------------------------------------------------------
+   path/   raster/   paint/   blend/   color/   image/   font/   pdf/      plain C engine
+   ------------------------------------------------------------------------------------
+   window/       CGDisplay..., CGWindow..., CGEvent...   --->   SkyLight (client half)
+   |
+ CoreFoundation, libSystem (libm, libdispatch, libz through ImageIO only)
+```
+
+- **CoreGraphics proper** is Quartz 2D: everything a program can do without a window server.
+  It links CoreFoundation and libSystem and nothing else.
+- **The window side** (`CGDirectDisplay.h`, `CGWindow.h`, `CGEvent.h` and their relatives) is
+  a thin part of CoreGraphics that calls SkyLight's client half. SkyLight never calls
+  CoreGraphics: it needs only the geometry types, which are CoreFoundation's. So the link goes
+  one way, CoreGraphics to SkyLight, and the window server does not load a rasteriser
+  (ADR-891). If `coregraphics/library:owner` shows that macOS keeps those functions in
+  SkyLight and CoreGraphics passes them on, we do the same with the same names; the split of
+  the source does not change.
+- **ImageIO** is its own framework, `Frameworks/ImageIO`, built by this work package in phase
+  6 (ADR-904). It holds the decoders and encoders (PNG on `Libraries/zlib`, JPEG, then GIF,
+  TIFF and the rest), `CGImageSource` and `CGImageDestination`. CoreGraphics's two file
+  functions, `CGImageCreateWithPNGDataProvider` and `...JPEGDataProvider`, call it through an
+  upward link, as CoreFoundation calls Foundation (ADR-327).
+- **Colour management** is a module of CoreGraphics (`color/`) that knows nothing of
+  CoreGraphics's objects, so that it can become `ColorSync.framework` unchanged when a
+  program needs that library (ADR-898). No program of the census imports ColorSync today.
+- **Fonts.** One parser of font data lies below both frameworks: `libFontParser` in
+  `PrivateFrameworks/FontServices`, built by the CoreText work. CoreGraphics owns `CGFont` on
+  top of it, the glyph's pixels and the glyph cache; CoreText owns lookup, shaping and layout
+  and draws through public CoreGraphics functions (ADR-903).
+- **QuartzCore** composites layers; it draws their contents through a `CGContext` and reads
+  them as bitmaps or display lists (ADR-905, proposed).
+
+## Source tree
+
+```
+Frameworks/CoreGraphics/
+  include/CoreGraphics/      the public headers, one for each of Apple's (claim "Headers")
+  include/CoreGraphics/private/   names for CoreText, QuartzCore and AppKit only (ADR-903, 905)
+  src/
+    api/        CGColor.c, CGPath.c, CGContext.c, ...: one file for each public header
+    base/       object glue, once, checked arithmetic, arenas, logging
+    geometry/   rectangles and transforms
+    path/       storage, builders, flattening, bounds, hit test, stroker, dasher, set operations
+    raster/     edges, coverage, spans, clip
+    paint/      what a span is filled with: colour, gradient, image, pattern
+    blend/      span blenders and stores; blend/arm64 and blend/x86_64 for SIMD
+    color/      spaces, transfer functions, matrices, ICC, conversions
+    image/      pixel formats, unpacking, scaling filters
+    font/       phase 7: CGFont's side of libFontParser, glyph cache
+    pdf/        phase 8
+    window/     phase 11
+Manifests/CoreGraphics/manifest.toml
+Tests/host/coregraphics_<module>/     one suite for each engine module and one for the API
+Tests/userland/CoreGraphics/          the built framework: identity, links, exports
+Tests/images/userland/coregraphics.c  the program that runs on GRAPHYX
+Tests/probes/coregraphics/            what macOS does
+```
+
+Names follow ADR-161: Apple's public names where programs look them up, plain names inside
+(`path_flatten`, `raster_fill`, `blend_over_8888`), no project prefix.
+
+## Two strata
+
+The engine (everything under `src` except `api/` and `window/`) is C11 with `<math.h>` and no
+other dependency: no CoreFoundation, no system header. It takes plain structs and returns
+plain structs. So it builds and runs on any host under the address and undefined-behaviour
+sanitizers, is fuzzed there, and is benchmarked there, on Linux in CI and on the owner's Mac
+beside macOS's own CoreGraphics (ADR-893).
+
+`api/` makes the engine's structs into Core Foundation objects and is the only place that
+knows `CFRuntimeClass`, `CFData`, `CFString`, `CFURL` and the collections. It is built for the
+two GRAPHYX targets by forge. For the host, a small stand-in for the Core Foundation runtime
+(`Tests/host/coregraphics_api/cf`: retain counts, type registration, `CFData`, constant
+strings) lets the whole public interface of phases 1 to 5 run under sanitizers too. The
+stand-in is test equipment, never shipped, and a function that needs more of Core Foundation
+than it has (dictionaries, URLs) is tested on GRAPHYX instead. CoreText, QuartzCore and AppKit
+have the same need; the coordinating session decides whether one stand-in serves all.
+
+## Objects
+
+Each type of claim 13 is registered once with `_CFRuntimeRegisterClass`, on first use, and
+made with `_CFRuntimeCreateInstance`. The class supplies `finalize`, `equal`, `hash` and
+`copyDebugDesc`; their results follow the probe (`coregraphics/types`).
+
+| Object | Holds | Mutable |
+|---|---|---|
+| `CGColorSpace` | a `color_space` of the engine; named ones are made once and kept | no |
+| `CGColor` | a retained space, components and alpha inline, or a pattern | no |
+| `CGPath` | a `path`: element types, points, cached boxes | `CGMutablePath` only; an immutable copy of an immutable path is the same object retained (**ours**, `path:copy`) |
+| `CGDataProvider`, `CGDataConsumer` | callbacks and info, or the wrapped object | no |
+| `CGImage` | the description of claim 72, a retained provider and space, and a decoded-pixels cache that can be dropped | no |
+| `CGContext` | the state stack, the current path, and a table of functions of its kind: bitmap, layer, PDF, display list, window | yes, one thread |
+| `CGGradient`, `CGShading`, `CGFunction`, `CGPattern`, `CGLayer`, `CGFont`, PDF types | later phases | |
+
+A context's kind is a table (`struct context_ops`: draw path, draw image, draw glyphs, draw
+shading, begin and end layer, begin and end page, flush). The front end in `api/CGContext.c`
+keeps the state and the path and calls the table; the bitmap kind is the rasteriser, the PDF
+kind writes operators, the display-list kind records. So every kind gets the same state
+semantics (claims 55 to 60) from one piece of code.
+
+A bitmap context's pixels are a counted buffer. `CGBitmapContextCreateImage` shares it with
+the image and marks it shared; the next drawing call copies it first if the image still lives.
+That is claim 54 without copying when the image is released before the next draw, which is
+the common pattern.
+
+## Paths
+
+`path` keeps one byte an element and the points as doubles in one array, grown by doubling.
+The two boxes of claim 35 are computed on first request and kept; an immutable path computes
+them at most once, with an atomic flag.
+
+- **Builders.** An arc becomes one cubic for each part of at most a quarter turn, with
+  control distance `4/3 tan(sweep/4)` times the radius (**ours**, `path:arc`). Rectangles,
+  ellipses and rounded rectangles start where and run as the probe shows (`path:build`);
+  until then: a rectangle starts at its minimum corner and runs to maximum x first; an ellipse
+  starts at its maximum x and runs towards maximum y; each is closed (**ours**).
+- **Flattening** turns a curve into `n` lines, `n` from the bound on the second difference of
+  the control points (Wang's formula), evaluated at equal parameter steps. No recursion, no
+  allocation: lines go straight to whoever asked (the rasteriser, the stroker, a new path).
+  The tolerance for drawing is 0.1 device pixel, and at most the state's flatness (**ours**,
+  `fill:circle`).
+- **Tight box** from the roots of each curve's derivative. **Hit test** by the winding number
+  of a ray to the right, curves solved exactly, a point on an edge by the probe's rule
+  (`path:contains`; until then as claim 21: minimum edges inside, **ours**).
+- **Stroker.** Works in user space on flattened input, with the tolerance divided by the
+  matrix's largest scale and by the line width's effect, so that the outline is within 0.1
+  device pixel. For each subpath it walks the left side forwards and the right side
+  backwards and emits one closed outline (two for a closed subpath), with joins and caps as
+  lines and arcs. An inner join passes through the corner point, so the outline's winding is
+  right everywhere. The outline goes to a sink: the rasteriser fills it with the winding rule,
+  `CGPathCreateCopyByStrokingPath` records it with arcs as cubics (ADR-897).
+- **Dasher.** Cuts flattened subpaths by arc length in user space into open subpaths; on a
+  closed subpath whose start is inside a dash, the last and first pieces are one piece (S1
+  8.4.3.6).
+- **Set operations** (phase 10): all curves flattened to the tolerance the caller's threshold
+  implies, a sweep over the segments with exact predicates, output as lines. Designed in that
+  phase.
+
+## Rasteriser
+
+It turns a path in device space and a fill rule into spans of coverage, a band of rows at a
+time (ADR-894).
+
+1. **Edges.** The flattener's lines are clipped to the clip's box: a line above or below is
+   dropped; a part left of the box becomes a vertical line on the box's left side, so that
+   the winding to its right stays right; a part right of the box is dropped. Coordinates
+   become fixed point with 8 fractional bits (the number of bits is one constant; the probe
+   `fill:sweep-fine` decides it). NaN and infinite coordinates make the whole subpath empty;
+   anything beyond ±2^22 pixels is clipped in doubles first. Edges go into a list sorted by
+   the band they start in, from the context's arena.
+2. **Coverage.** For each band of 16 rows, every edge piece in it adds to two numbers of each
+   cell it crosses: `cover` (the signed height it spans in that cell's row) and `area` (the
+   signed area between it and the cell's left side). This is the exact-area method of the
+   FreeType and Blend2D family, in integers, so it has no drift and gives the same result on
+   every machine. A bit for each group of cells says which were touched.
+3. **Sweep.** For each row, a running sum of `cover` from the left gives each cell's winding
+   area; `area` corrects the cell where an edge passes. Non-zero: coverage is the absolute
+   value, limited to 1. Even-odd: the value is folded into 0 to 1 with period 2. The result
+   becomes 8 bits by rounding to nearest (**ours**, `fill:sweep-width`).
+4. **Spans.** A run of untouched cells with full coverage is one solid span; with none, it is
+   skipped; touched cells become a mask span with a byte a pixel. The compositor gets
+   `(y, x, length, coverage or mask)`.
+
+What this gives exactly: any shape whose edges do not overlap inside one pixel gets its true
+area, so a rectangle at a fractional position gets `w * h` to within 1/256 pixel of edge
+position. What it does not: where two edges of the same path lie in one pixel, the areas add
+instead of forming the union (`fill:overlap` measures what macOS does there). If macOS is
+exact there, cells that more than two edges touch are resolved by the winding at 16 by 16
+sample points instead; that path is specified then and not built on a guess.
+
+Without anti-aliasing a pixel is painted when its centre is inside, found from the edge
+crossings of the row through the centres; a centre exactly on an edge is inside when the
+interior is to its right or above (**ours**, `fill:aliased`).
+
+Rectangles that stay rectangles under the matrix do not go through edges: the four coverages
+of the sides are computed directly, by the same arithmetic, and a suite proves the two ways
+equal for every position of a 1/256 grid.
+
+### Clip
+
+A clip is a box and, when it is more than a box on pixel edges, a list of rows, each a list
+of runs `(length, coverage)`; equal rows following each other are stored once (ADR-896). It
+is never changed once made, so saving a state is a retain. Intersecting with a path walks the
+rasteriser's spans and the clip's runs together and multiplies (**ours**, `clip:product`). A
+rounded rectangle of any size costs a few runs for each corner row and one row for the
+middle. Filling through a clip walks the same two lists; a run of full clip coverage costs
+nothing for each pixel.
+
+## Compositing
+
+Pixels are premultiplied inside, and blending is done on the encoded values of the context's
+colour space (**ours**, `blend:space`). A drawing call becomes, for each span:
+
+```
+ source            solid colour | gradient | image sampler | pattern | layer
+ x coverage        span's value or mask, times the clip's run, times the state's alpha
+ blend             one of 28 modes (claims 69, 70)
+ store             the context's pixel format
+```
+
+- **Work formats.** 8-bit contexts (grey, alpha, RGB with any alpha position and byte order)
+  are blended in 8 bits, four channels at once, in the destination's own byte order: nothing
+  is unpacked. 16-bit and float contexts, and the PDF modes that are not separable, run in
+  32-bit float, premultiplied, a block of at most 256 pixels at a time in a buffer on the
+  stack: load, blend, store.
+- **Arithmetic in 8 bits** (**ours**, `blend:over-gray`, `over-rgba`, `over-table`): a
+  product of two bytes is `(a * b + 128 + ((a * b + 128) >> 8)) >> 8`, the rounded quotient
+  by 255, exact for all inputs; source-over is `s' + mul(d, 255 - sa')` with
+  `s' = mul(s, coverage)`; a colour becomes bytes by `round(component * alpha * 255)`.
+- **Kernels.** The combinations that programs use all the time have their own loops: solid
+  colour over, solid colour copy, mask over, image over and image copy at 1:1, each for 8888
+  and for 8-bit single channel. Everything else goes through the general path of three
+  function pointers a span (fetch, blend, store), never a call a pixel.
+- **SIMD.** Each kernel has a scalar form, which is the definition, a NEON form for arm64 and
+  an SSE2 form for x86_64, with an AVX2 form chosen once at start by `cpuid`. A SIMD form
+  must give the scalar form's bytes for every input; the suite proves it exhaustively for
+  single-channel kernels and on random and boundary inputs for the rest (ADR-895).
+
+## Colour
+
+A `color_space` is a model, a component count, and a way to and from the profile connection
+space, CIE XYZ at D50 (S2): three transfer functions (the seven-parameter curve of S2, or a
+table) and a 3 by 3 matrix, adapted from the space's white with the Bradford matrix. The
+numbers of each named space of claim 43 come from S3, S4, S5 and S9, not from a profile file.
+
+- **One colour** (`CGColorCreateCopyByMatchingToColorSpace`, a fill colour): in doubles:
+  decode, matrix to XYZ, matrix from XYZ (the two multiplied once and kept), encode. Spaces
+  that are not "extended" clamp to 0 to 1 at the end; extended ones use the mirrored curve
+  for negative values. Grey to RGB sets the three components from the grey's luminance; RGB
+  to grey is the Y of XYZ, encoded with the grey's curve.
+- **Pixels.** A conversion between two spaces is made once and kept in a small table by
+  (source, destination, intent). For 8-bit RGB: a table of 256 linear values for each source
+  channel, the matrix in 32-bit float in a fixed order with contraction off, and an encode
+  table of 4096 entries indexed by the rounded linear value; each table entry is the
+  correctly rounded value of the double formula. Grey to grey is one table of 256. The same
+  space on both sides, by identity or by equal numbers, is no conversion at all.
+- **Device spaces** are treated as sRGB and as grey with exponent 2.2 (**ours**,
+  `color:match`). Device CMYK converts by S1 10.3 (`r = 1 - min(1, c + k)`) until phase 6.
+- **ICC** (phase 6): a reader for version 2 and 4 profiles (matrix and curves, `lut8`,
+  `lut16`, `lutAtoB`, `lutBtoA`), bounded and fuzzed; a writer that makes the profile of a
+  named space for `CGColorSpaceCopyICCData`. Rendering intents select the profile's table;
+  for matrix profiles all four are the same conversion.
+
+How exact this is against macOS is only known when `color:match`, `ramp` and `draw8` and
+`image:colorspace` have run. The spec then states the largest difference found; the 8-bit
+tables are the part most likely to differ by one.
+
+## Images
+
+An image keeps its provider. To draw, the bitmap kind asks `image/` for rows in the work
+format: a fetcher made for the image's description (bits, alpha, byte order, decode, index)
+unpacks, premultiplies and converts colour, into a cache kept with the image and dropped
+under memory pressure. A direct provider's memory is read in place when the description is
+already the work format and no conversion is needed: drawing a window-sized image at 1:1 is
+then one blend kernel over the provider's bytes.
+
+Sampling (phase 5): none is nearest; low is bilinear; medium and high add a box reduction
+first when the image shrinks by more than two, and high uses a separable cubic. These are
+placeholders in the strict sense: `image:scale-up` and `scale-down` print macOS's response to
+a single bright pixel for each quality, which is the filter itself, and the filters are
+written from that.
+
+## Performance
+
+The rules (ADR-902):
+
+- **Nothing is allocated while a span is drawn.** A context owns an arena for edges, cells
+  and span buffers; it grows to the largest need seen and is reused. Flattening and stroking
+  stream into the rasteriser.
+- **Work follows the shape, not its box.** Bands of 16 rows keep the working memory
+  small; the touched bits skip empty space; solid runs skip the mask.
+- **The common case is one loop.** Rectangle on pixel edges, opaque colour, box clip: a fill
+  of rows with no rasteriser and no blend.
+- **Caches** where the same work returns: conversions, gradient tables, decoded images,
+  scaled images, glyphs. Each has a size limit and a test that it is dropped.
+- **Several cores** for operations above a pixel count that the benchmark sets: bands are
+  independent, so `dispatch_apply` over them gives the same bytes as one thread. Not before
+  phase 5, and only where the numbers show a gain.
+
+The numbers:
+
+| Suite | Measures | Compared with |
+|---|---|---|
+| `Tests/host/coregraphics_bench` | the scenes of `coregraphics/speed`, the same code, the same checksums, on the engine | `coregraphics/speed` on the same Mac: the engine builds with Apple's clang there |
+| the same, in CI on Linux | ns a pixel, ns an edge for each kernel and scene | the accepted commit before it (`Tools/ci/bench-compare.sh`): a slowdown beyond noise fails |
+| inside each suite | SIMD against scalar, a solid fill against `memset`, a 1:1 copy against `memcpy` | ratios, which do not depend on the machine |
+
+No speed is claimed in this document. The first numbers come with PR 1 and are written into
+STATUS.md with the machine they were measured on.
+
+## Tests
+
+- **Engine suites** (`Tests/host/coregraphics_geometry`, `_path`, `_raster`, `_blend`,
+  `_color`, `_image`): expected values from the documentation's rules and from the standards
+  (a transfer function's value from S3's formula, a blend from S1's), never from the code
+  under test.
+- **Reference comparison.** `Tests/host/coregraphics_raster` holds a second rasteriser that
+  is slow and obviously right: for each pixel it clips the polygon to the pixel's square and
+  takes the area, in doubles, and for overlapping edges it counts winding on a 64 by 64 grid.
+  Random paths, rectangles at every 1/256 position, circles and stars must agree with it to
+  the last bit where the method is exact and within 1/255 elsewhere. The blend suite does the
+  same against the formulas in doubles.
+- **API suite** (`Tests/host/coregraphics_api`): the public functions against the claims of
+  the spec, one check for each claim, on the host with the stand-in.
+- **Fuzzers** in the suites of every module that reads bytes or takes geometry from outside:
+  path building from random calls, the rasteriser with random and extreme coordinates, ICC,
+  and in their phases fonts, PDF and the image files. Each has a seed corpus under
+  `Tests/fixtures/coregraphics`.
+- **The built framework** (`Tests/userland/CoreGraphics`): install name, versions, links,
+  that every import is satisfied, and that the exports are exactly the list of
+  `Docs/spec/CoreGraphics-exports.md` for the phase.
+- **On GRAPHYX** (`Tests/images/userland/coregraphics.c`): the objects through real
+  CoreFoundation, a drawing whose checksum the host suite fixed, and the functions the
+  stand-in cannot run.
+- **Probes as tests**: the spec's "Tests".
+
+## Phases
+
+Each phase is one pull request on `wp/coregraphics`, merged before the next begins.
+
+| Phase | Contains | Needs probes |
+|---|---|---|
+| 0 | spec, this design, ADR-890 to 905, probes R300 to R312 and R318 | |
+| 1 | all public headers of phases 1 to 9; geometry and transforms; `CGColorSpace` and `CGColor` for the spaces of claim 43 and the device spaces; `CGPath` with builders, boxes, hit test, flattening, stroked and dashed copies; `CGDataProvider`, `CGDataConsumer`; `CGImage` as an object; `CGBitmapContext` for 8-bit grey, alpha and RGB; state stack, clip, fills and strokes with dashes, source-over, copy and clear; the framework built by forge for both targets; the prototype archived; suites, fuzzers, first benchmark, boot program | R300 to R310, R312 |
+| 2 | `CGGradient`, `CGShading`, `CGFunction`, linear, radial and conic drawing | R319 |
+| 3 | `CGPattern`, pattern colour spaces, tiling | R320 |
+| 4 | all 28 blend modes, transparency layers, shadows, `CGLayer` | R308, R321 |
+| 5 | image drawing with every interpolation quality, masks, `ClipToMask`, tiled images, 16-bit and float contexts, bands on several cores | R311 |
+| 6 | ICC reader and writer, the remaining colour spaces, `CGColorConversionInfo`, tone mapping; `Frameworks/ImageIO` with PNG and JPEG and CoreGraphics's two file functions | R325 |
+| 7 | `CGFont` on `libFontParser`: metrics, names, tables, variations; glyph drawing, glyph cache; `CGFontPrivate.h` for CoreText. It needs only fills, so it moves to directly after phase 1 as soon as the parser is in `main` | R322 |
+| 8 | `CGPDFDocument` and its object types, scanner and operator tables, `CGContextDrawPDFPage`; `CGPDFContext`; `CGPSConverter` | R323, R324 |
+| 9 | display lists: a context that records, and replay; the private header for QuartzCore | |
+| 10 | path set operations | R326 |
+| 11 | displays, windows, events on SkyLight | R327, R328 |
+| 12 | the Swift overlay's names, when the tree can build Swift libraries | R300 |
+
+Phases 2 to 5 follow the order the work was given in. AppKit can draw rectangles, paths and
+strokes from phase 1; it needs images (5) and glyphs (7) before a window looks like one, so
+those two may move forward if the AppKit session asks.
+
+## What the other sessions can rely on
+
+From PR 1, for CoreText (`wp/coretext`), QuartzCore (`wp/quartzcore`) and AppKit (`wp/appkit`):
+
+- `#include <CoreGraphics/CoreGraphics.h>` gives every public type and declaration of the
+  headers table, with Apple's names, values and layouts. A declared function that is not yet
+  exported fails at link time, never silently.
+- `CGFloat`, `CGPoint`, `CGSize`, `CGRect` stay in `CoreFoundation/CFCGTypes.h`. `CGVector`,
+  `CGRectEdge`, `CGAffineTransform` and `CGAffineTransformComponents` are defined in
+  CoreGraphics's headers under a guard, and move to `CFCGTypes.h` by a CoreFoundation patch
+  if `coregraphics/library:type-home` shows them there.
+- A bitmap context in the window server's format is
+  `CGBitmapContextCreate(data, w, h, 8, row, sRGB, kCGImageAlphaPremultipliedFirst |
+  kCGBitmapByteOrder32Little)`: its memory is exactly a `ws_image`.
+- Proposed private interfaces, to be agreed through the coordinating session before the
+  phase that builds them:
+  - for CoreText (phase 7, agreed in outline): `CoreGraphics/private/CGFontPrivate.h` with
+    `CGFontCreateWithParserFace` and `CGFontGetParserFace`. Everything else CoreText uses is
+    public: `CGContextSetFont`, `SetFontSize`, `SetTextMatrix`,
+    `CGContextShowGlyphsAtPositions`, paths and images. Colour glyphs are composed by
+    CoreText: layers as filled paths from phase 1, bitmaps as images from phases 5 and 6.
+  - for QuartzCore (phase 9): a context that records into a display list, replay of a list
+    into any context with a clip, and the list's bounds and opacity.
+  - for AppKit: nothing private is planned; it uses the public interface.
+
+## Risks
+
+1. **The probes run late.** The headers' enum values and the coverage rules rest on them.
+   Values stated by the documentation go in; the rest waits (ADR-310). Rules marked ours are
+   single constants or single functions, each behind one name, so a result changes a line
+   and its test.
+2. **macOS may resolve overlapping edges exactly.** Then the coverage step gets the sampled
+   path described above; the structure stays.
+3. **Colour tables may differ from ColorSync's by one.** The spec will state the measured
+   difference; matching a proprietary engine bit for bit on every input is not promised.
+4. **The stand-in for Core Foundation can hide a difference from the real one.** Every object
+   test also runs on GRAPHYX against the real one, in the boot program.

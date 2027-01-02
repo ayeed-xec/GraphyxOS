@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// A completion whose TYPE() names a message that no class has.
+
+#include <DriverKit/IOService.iig>
+#include <DriverKit/OSAction.iig>
+
+class KERNEL NoMessageDevice : public IOService
+{
+protected:
+	virtual void
+	CompleteReport(OSAction * action TARGET, IOReturn status) LOCAL = 0;
+
+	virtual void
+	_CompleteReport(OSAction * action, IOReturn status) TYPE(NoMessageDevice::CompleteRepord);
+};

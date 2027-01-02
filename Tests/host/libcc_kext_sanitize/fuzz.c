@@ -548,6 +548,7 @@ static void chacha_suite(void)
 
         ok("chacha20poly1305 encrypt", ccchacha20poly1305_one_shot(em, key, 32, nonce, aad, aad_len,
                                                                    in, nbytes, out, tag, 16) == 0);
+        memcpy(tag2, tag, 16);
         ok("chacha20poly1305 decrypt",
            ccchacha20poly1305_one_shot(dm, key, 32, nonce, aad, aad_len, out, nbytes, back, tag2,
                                        16) == 0);
@@ -558,12 +559,11 @@ static void chacha_suite(void)
             out[rnd(nbytes)] ^= 0x02;
         }
         else {
-            tag[0] ^= 0x02;
+            tag2[0] ^= 0x02;
         }
         ok("chacha20poly1305 tamper rejected",
            ccchacha20poly1305_one_shot(dm, key, 32, nonce, aad, aad_len, out, nbytes, back, tag2,
-                                       16) == 0 &&
-               cc_cmp_safe(16, tag, tag2) != 0);
+                                       16) == CCERR_INTEGRITY);
     }
 
     for (int iter = 0; iter < MODE_ITERS; iter++) {
@@ -673,6 +673,7 @@ static void alignment_suite(void)
 
             ok("unaligned aead enc", ccchacha20poly1305_one_shot(em, key, 32, nonce, in, 5, in,
                                                                  nbytes, out, tag, 16) == 0);
+            memcpy(tag2, tag, 16);
             ok("unaligned aead dec", ccchacha20poly1305_one_shot(dm, key, 32, nonce, in, 5, out,
                                                                  nbytes, back, tag2, 16) == 0);
             ok("unaligned aead round trip",

@@ -278,13 +278,14 @@ IOReturn VirtIOGPUFramebuffer::begin(void *, void *)
         IOLog("VirtIOGPU: the device does not start (%d)\n", result);
         return kIOReturnIOError;
     }
-    /* A picture has at most a sixteenth of the memory: with the three buffers of a
-     * swap client it is a quarter. What cannot be had now is no mode later. */
+    /* A picture has at most a sixteenth of the memory: with what the device reads and
+     * the three buffers of a swap client it is less than a third. What cannot be had now is no mode
+     * later. */
     if (sysctlbyname("hw.memsize", &_mostBytes, &length, NULL, 0) != 0)
         _mostBytes = 1ull << 30;
     _mostBytes /= 16;
     readModes();
-    while (!(_screen = PixelMemory::withSize(_modes[0].width, _modes[0].height))) {
+    while (!(_screen = PixelMemory::withSize(_modes[0].width, _modes[0].height, true))) {
         const UInt64 bytes = framebuffer_mode_bytes(_modes[0]);
 
         if (bytes > _mostBytes)
@@ -482,9 +483,38 @@ void VirtIOGPUFramebuffer::retire(PixelMemory *memory)
 /* What belongs on the screen now, all of it. */
 int VirtIOGPUFramebuffer::showScreen()
 {
-    PixelMemory *memory = _onScreen == kNoBuffer ? _screen : _swap[_onScreen];
+    struct vgpu_rect changed;
+    int result;
 
-    return _dark ? VGPU_OK : virtio_gpu_show(&_core, memory->device);
+    if (_dark)
+        return VGPU_OK;
+    if (_onScreen != kNoBuffer)
+        return virtio_gpu_show(&_core, _swap[_onScreen]->device);
+    (void)_screen->copyChanges(&changed);
+    result = virtio_gpu_show(&_core, _screen->device);
+    _behind = result != VGPU_OK;
+    return result;
+}
+
+/* Somebody may have drawn in the framebuffer, and nobody says so. No frame is on its
+ * way. */
+void VirtIOGPUFramebuffer::sendChanges()
+{
+    struct vgpu_rect rows = {0, 0, _screen->width, _screen->height}, changed;
+
+    _lastLook = microseconds(NULL);
+    if (_screen->copyChanges(&changed)) {
+        if (!_behind)
+            rows = changed;
+    }
+    else if (!_behind) {
+        if (_still < kStillFrames)
+            _still++;
+        return;
+    }
+    _still = 0;
+    _behind = true;
+    (void)checked(virtio_gpu_present(&_core, _screen->device, &rows, 1, 0));
 }
 
 bool VirtIOGPUFramebuffer::connected() const
@@ -511,15 +541,16 @@ bool VirtIOGPUFramebuffer::hasMode(IODisplayModeID mode)
 
 /* Time and interrupts. */
 
-void VirtIOGPUFramebuffer::wakeTimer()
+void VirtIOGPUFramebuffer::wakeTimer(UInt32 within)
 {
     UInt64 period, now = mach_absolute_time();
 
-    if (_off || _stopping || _nextTick > now)
+    clock_interval_to_absolutetime_interval(within, NSEC_PER_USEC, &period);
+    if (_off || _stopping || (_nextTick > now && _nextTick - now <= period))
         return;
-    clock_interval_to_absolutetime_interval(kFrameUS, NSEC_PER_USEC, &period);
     /* 60 times a second and not a little less; what was missed is not made up. */
-    _nextTick = _nextTick != 0 && now - _nextTick < period ? _nextTick + period : now + period;
+    _nextTick = _nextTick != 0 && _nextTick <= now && now - _nextTick < period ? _nextTick + period
+                                                                               : now + period;
     _timer->wakeAtTime(*(AbsoluteTime *)&_nextTick);
 }
 
@@ -531,7 +562,7 @@ void VirtIOGPUFramebuffer::interruptOccurred(IOInterruptEventSource *, int)
 void VirtIOGPUFramebuffer::timerFired(IOTimerEventSource *)
 {
     const Interrupt vbl = _interrupts[kVBLInterrupt];
-    bool direct;
+    bool direct, still;
 
     look();
     if (_off || _stopping)
@@ -544,16 +575,16 @@ void VirtIOGPUFramebuffer::timerFired(IOTimerEventSource *)
         if (_off)
             return;
     }
-    /* Somebody draws in the framebuffer, and nobody says when. */
     direct = !_dark && _onScreen == kNoBuffer && _inFlight == kNoBuffer;
-    if (direct && !_core.frame.active) {
-        const struct vgpu_rect all = {0, 0, _screen->width, _screen->height};
-
-        (void)checked(virtio_gpu_present(&_core, _screen->device, &all, 1, 0));
-    }
-    if (direct || _core.frame.active || _cursorLate || _displayLate || !_interrupt ||
-        (vbl.proc && vbl.enabled))
+    /* The timer may run for another reason, and is never quite on time. */
+    still = _still == kStillFrames && microseconds(NULL) - _lastLook < kStillUS - kFrameUS / 2;
+    if (direct && !_core.frame.active && !still)
+        sendChanges();
+    if ((direct && _still < kStillFrames) || _core.frame.active || _cursorLate || _displayLate ||
+        !_interrupt || (vbl.proc && vbl.enabled))
         wakeTimer();
+    else if (direct)
+        wakeTimer(kStillUS);
 }
 
 /* What the device says happened. */
@@ -602,8 +633,10 @@ void VirtIOGPUFramebuffer::frameDone(const struct vgpu_events *events)
 {
     const UInt32 buffer = _inFlight;
 
-    if (buffer == kNoBuffer)
+    if (buffer == kNoBuffer) {
+        _behind = events->frame_error != VGPU_OK;
         return;
+    }
     _inFlight = kNoBuffer;
     if (events->frame_error == VGPU_OK) {
         _onScreen = buffer;
@@ -768,7 +801,7 @@ IOReturn VirtIOGPUFramebuffer::changeMode(void *mode, void *)
         return kIOReturnSuccess;
     if (_off)
         return kIOReturnOffline;
-    memory = PixelMemory::withSize(size.width, size.height);
+    memory = PixelMemory::withSize(size.width, size.height, true);
     if (!memory)
         return kIOReturnNoMemory;
     settle();
@@ -1281,6 +1314,9 @@ void VirtIOGPUFramebuffer::panicBegin()
 
 void VirtIOGPUFramebuffer::panicShow()
 {
+    struct vgpu_rect changed;
+
+    (void)_screen->copyChanges(&changed);
     if (_panicBuffer != 0)
         (void)virtio_gpu_show(&_panicCore, _panicBuffer);
 }

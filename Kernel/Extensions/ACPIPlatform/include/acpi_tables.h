@@ -7,6 +7,7 @@
  * FADT (reset register, century byte, boot architecture flags). Every table is
  * found by physical address through the caller's map function and is checked
  * for bounds and checksum before a byte of it is trusted (ACPI 6.5 chapter 5).
+ * Tables of any other kind are passed over with only their signature read.
  */
 #ifndef ACPI_TABLES_H
 #define ACPI_TABLES_H

@@ -6,9 +6,14 @@
  *
  * The page cache holds the contents of a file while it is in use, and it is the only copy of a
  * page that was written there. When the system wants the page back, or the vnode, the contents go
- * to the node's store: pageable memory of the kernel, which the system compresses or swaps like
- * that of any program. So there is no device under the volume, and no copy of a page that is not
- * needed twice.
+ * to the node's store: pageable memory in no address space, which the system compresses or swaps
+ * like that of any program. So there is no device under the volume, and no copy of a page that is
+ * not needed twice.
+ *
+ * The limit of a volume is a limit of what it takes from the kernel (ADR-860). A page of a file is
+ * charged before the page cache has it: by write(2) before it copies, and by the pager before it
+ * gives out a page of a hole, which a mapping may write to without anybody asking again. The
+ * pager stores no page that is not charged.
  *
  * Locks, outermost first:
  *   volume.rename_lock   the shape of the tree: a rename between two directories
@@ -157,6 +162,11 @@ void tmpfs_node_touch_locked(struct tmpfs_node *node, uint32_t what); /* the lea
 /* ---- Contents, in tmpfs_file.c ---- */
 
 /* Both with the node's lock held exclusive. */
+/*
+ * Copies a page of a backing onto a page of memory, if the page of the backing is in memory now;
+ * false when it is not, and then it is read through a mapping, which brings it in.
+ */
+bool tmpfs_backing_page_out(void *backing, size_t offset, ppnum_t onto);
 int tmpfs_file_set_size(struct tmpfs_node *node, vnode_t vp, uint64_t size);
 void tmpfs_file_discard(struct tmpfs_node *node, vnode_t vp);
 

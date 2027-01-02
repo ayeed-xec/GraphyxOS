@@ -1182,8 +1182,9 @@ cache. Its init runs hello, hello-cli and the checks of memory, threads, queues,
 loaded images and processes (fork, exec, spawn, signals), then mounts tmpfs (ADR-200)
 with `mount_tmpfs` and checks files, names, renames, links, attributes, maps, holes and
 limits on it, with vnodes taken away and with more in files than the page cache keeps
-(240 checks). The root itself is read-only. There is no launchd, shell
-or shared cache yet, and no crash reporter reads the report of a program that dies.
+(240 checks). The root itself is read-only. This image has no launchd (process 1 is
+`Services/launchd`, which has its own image, `Tests/images/launchd`, and its spec,
+`Docs/spec/launchd.md`), no shell or shared cache yet, and no crash reporter reads the report of a program that dies.
 It runs on several processors since ADR-570. Open: after the init panic xnu
 panics again in `SavePanicInfo` ("Kernel data abort") and then
 "pe_init.c:722 Assertion failed: panic_info", up to "Nested panic count
@@ -1274,6 +1275,13 @@ arm64 real-kernel collection (plan step 11 MILESTONE 2) is not done.
   which made `OSUnserialize.y` reentrant against its own `yylex()` and gave both
   parsers the same `yyparse`; it is gone. The `IOPCIFamily` pciutils patches
   and `iig_shims.h` named in older text are no longer in the tree.
+- Names and versions that software looks up are macOS's (ADR-840): `Pthread`, `apfs` and
+  `IONVMeFamily` have Apple's bundle identifiers, the kernel is Darwin `25.5.0`, libc++
+  has the Mac's version number, and the SDK names the `macosx` platform. The xnu
+  patch `kext-version-five-digit-major` is gone. Open, waiting for probes R280 and R281:
+  the identifiers of `Image4` (and with it the patch `kec-project-prefix`), `tmpfs`,
+  `ACPIPlatform` and `IO82574L` (`Tools/ci/mac-kext-ids.txt`), Apple's kext version numbers,
+  and the versions of the libraries no Mac has shown yet.
 - GAP-52 Closed in the tree: the kexts that used `org.graphyx.*` bundle IDs where the
   macOS family's bundle ID is required for matching were removed with WP0.0. The rule
   stays for re-imports and rewrites: a kext uses its macOS family's bundle ID.
@@ -1344,7 +1352,23 @@ ADR-656, ADR-657). The service is a job of launchd, which brings the windows bac
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
 the server draws from surfaces too. Keyboards and mice of IOHIDFamily reach the key window (WS-23,
 `Tests/boot/smoke-windowserver-input.sh`, ADR-663 to ADR-665), tablets too, with the default repeat;
-the user's settings for repeat and speed are not read yet, and the pointer has no acceleration. The old-tree seeds
+the user's settings for repeat and speed are not read yet, and the pointer has no acceleration.
+AppKit is designed
+(`Docs/spec/AppKit.md`, ADR-990 to ADR-1004, probe requests R370 to R373) and has no code yet.
+QuartzCore (Core Animation) is designed and
+not written: `Docs/spec/QuartzCore.md` has the census, the behavior, the design and its phases
+(ADR-960 to ADR-967), and probes R350 to R357 wait for a Mac.
+CoreGraphics is designed and not
+written: `Docs/spec/CoreGraphics.md`, `Docs/spec/CoreGraphics-exports.md` (803 names in 12
+phases), `Docs/design/COREGRAPHICS.md`, ADR-890 to ADR-905; its probes (R300 to R312, R318)
+have not run on a Mac, so no drawing result of macOS is measured yet. The four files in
+`Frameworks/CoreGraphics` are the C prototype and leave with phase 1 (ADR-890).
+CoreText is designed and not coded
+(`Docs/spec/CoreText.md`, ADR-930 to ADR-945): the font file parser, the vendored shaper, layout,
+the font registry and the fonts we ship are set out there with their phases; its ten Mac probes
+(`Tests/probes/coretext`, R330 to R339) have not run, so every claim about macOS in that spec is
+still `pending-probe`. What `Frameworks/CoreText` builds today is a 5x7 bitmap face, which phase 1b
+removes. The old-tree seeds
 (read from history) — AppKit, Foundation, CoreGraphics and QuartzCore — are
 Cocotron-lineage (MIT), API about the 10.6 era; the old WindowServer targets FreeBSD
 devices and is not reusable (ADR-161 rules all of them out as seeds); the old `CoreGraphics/Makefile` linked with
@@ -1393,6 +1417,9 @@ no code at all.)
   macOS 26.3 (25D125), not the 26.5 target, in
   `Tests/probes/results/20261230T173430Z-Mac15,6-25D125-disk.txt` and
   `Tests/probes/results/20261230T184848Z-Mac15,6-25D125-disk.txt`.
+  2026-12-31, request R50: `commoncrypto/publickey` ran on macOS 26.3 (25D125), in
+  `Tests/probes/results/20261231T112923Z-Mac15,6-25D125-disk.txt`, and libcommonCrypto now
+  answers as it did (ADR-357). R51 asks for the rest; 26.5 and native x86_64 are open.
 
 **Repository-wide**
 - GAP-60 Closed. The tree is now the section 3.2 layout (ADR-30): the imported desktop
@@ -2307,6 +2334,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | `/usr/lib/libc++abi.dylib` for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/objc4 | foundation | objc4-951.7 | 417 | no | 0 (re-pinned, wave 1) |
 | Frameworks/Security | frameworks | Security-61901.120.67 | 15435 | no | 1 |
+| Libraries/libDER | foundation | Security-58286.41.2, one directory | 17 | `libDER.a` for both targets with five patches (ADR-521, ADR-690), headers from xnu; `forge test libDER` | 1 |
 | Services/configd | server | configd-1405.120.5 | 412 | no | 1 |
 | Services/Libnotify | server | Libnotify-348.120.4 | 102 | no | 1 |
 | Services/mDNSResponder | server | mDNSResponder-2881.120.11 | 550 | no | 1 |
@@ -2357,7 +2385,7 @@ the date given, and each claim below the table quotes the command and its exit s
 | 2 | Libc → `libsystem_c.dylib` | builds for both targets from 564 sources plus `x86_64/gen/mcount.s` and 31 variant sources (`Manifests/Libc/sources.md`; ADR-119), `libc-features.h` generated by `forge libc-features` (no Perl); links libsystem_kernel, libsystem_platform, libsystem_pthread, libsystem_malloc, libsystem_blocks, libcorecrypto and libsystem_m; no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 1348/1309 exports match `Docs/spec/libsystem_c-exports.md` (22 libsystem_platform re-exports and `__atexit_receipt` listed as gaps); `forge test libsystem_c` 12 checks |
 | 2 | `libsystem_m` → `libsystem_m.dylib` | working: builds for both targets from FreeBSD msun `release/14.5.0` (`Libraries/msun`, pinned) and the clean-room Darwin layer `Libraries/libsystem_m` (`Manifests/libsystem_m/sources.md`; ADR-121, ADR-122): 252 C sources on x86_64, 197 on arm64; links only `libsystem_platform.dylib` (`_memset`/`_bzero`); no `-undefined dynamic_lookup`; `forge check-links` passes on both targets with no gaps; 397/376 exports match `Docs/spec/libsystem_m-exports.md` (Apple's SIMD vector, matrix, `_Float16` and `$fenv_access_off` families listed as Gap, ADR-121); `forge test libsystem_m` 12 checks |
 | 2 | `libdispatch` → `libdispatch.dylib` | working: builds for both targets from apple-oss-distributions/libdispatch `1542.100.32` (`Libraries/libdispatch`, pinned; `Manifests/libdispatch/sources.md`; ADR-124, ADR-125, ADR-270), 24 C sources, `block.cpp`, the three Objective-C sources and 5 mig-generated C files; its objects are Objective-C objects; links libobjc upward and 8 siblings (`libsystem_platform`, `libsystem_pthread`, `libsystem_malloc`, `libsystem_c`, `libsystem_kernel`, `libsystem_blocks`, `libcompiler_rt`, `libdyld`); no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 755/757 exports match `Docs/spec/libdispatch-exports.md`; `forge test libdispatch` 12 checks |
-| 2 | `libxpc` → `libxpc.dylib` | working (clean-room subset): builds for both targets from `Libraries/libxpc` (BSD-2-Clause, `Manifests/libxpc/sources.md`; ADR-158, spec `Docs/spec/libxpc.md`), 6 C sources; links 8 siblings (`libsystem_platform`, `libsystem_pthread`, `libsystem_malloc`, `libsystem_c`, `libsystem_kernel`, `libsystem_blocks`, `libdispatch`, `libcompiler_rt`); no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 143/143 exports match `Docs/spec/libxpc-exports.md` (Apple's name record has 798; the rest are listed there by family, ADR-158); Mach services, pipes, property lists and the bootstrap calls are in (ADR-184), and launchd, their other end, is not; `forge test libxpc` 12 checks; `Tests/host/libxpc_behaviour` runs connections against a model of Mach ports, 27 cases under ASan/UBSan and TSan, `Tests/host/libxpc_plist` checks the property list reader, and `Tests/boot/smoke-machipc.sh` checks that model on the booted kernel (ADR-164); not yet run as a dylib on GRAPHYX |
+| 2 | `libxpc` → `libxpc.dylib` | working (clean-room subset): builds for both targets from `Libraries/libxpc` (BSD-2-Clause, `Manifests/libxpc/sources.md`; ADR-158, spec `Docs/spec/libxpc.md`), 6 C sources; links 8 siblings (`libsystem_platform`, `libsystem_pthread`, `libsystem_malloc`, `libsystem_c`, `libsystem_kernel`, `libsystem_blocks`, `libdispatch`, `libcompiler_rt`); no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 143/143 exports match `Docs/spec/libxpc-exports.md` (Apple's name record has 798; the rest are listed there by family, ADR-158); Mach services, pipes, property lists and the bootstrap calls are in (ADR-184), and launchd, their other end, is `Services/launchd` (ADR-250, `Docs/spec/launchd.md`); `forge test libxpc` 12 checks; `Tests/host/libxpc_behaviour` runs connections against a model of Mach ports, 27 cases under ASan/UBSan and TSan, `Tests/host/libxpc_plist` checks the property list reader, and `Tests/boot/smoke-machipc.sh` checks that model on the booted kernel (ADR-164); not yet run as a dylib on GRAPHYX |
 | 2 | `libsystem_notify` → `libsystem_notify.dylib` | working (client; no notifyd): builds for both targets from the pinned `Services/Libnotify` (`Libnotify-348.120.4`, APSL-2.0, `Manifests/libsystem_notify/sources.md`; one patch, ADR-138), 3 C sources plus `notify_ipc.defs` and `notify_old_ipc.defs`; probe header staged as no-ops; no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 23/23 exports match `Docs/spec/libsystem_notify-exports.md`; `forge test libsystem_notify` 10 checks |
 | 2 | `libsystem_trace` → `libsystem_trace.dylib` | working (clean-room log objects and send shims; no logd): builds for both targets from `Libraries/libsystem_trace/src/trace.c` (`Docs/spec/os-log.md`, `Docs/spec/libsystem_trace.md`; ADR-139); headers staged by `libsystem_trace-headers` so libsyscall, libpthread, libmalloc and Libc compile without a cycle; links libsystem_platform, libsystem_pthread, libsystem_malloc, libsystem_c, libsystem_kernel and libcompiler_rt; no `-undefined dynamic_lookup`; `forge check-links` passes on both targets with no gaps; 11/11 exports match `Docs/spec/libsystem_trace-exports.md`; `forge test libsystem_trace` 11 checks |
 | 2 | `libsystem_info` → `libsystem_info.dylib` | working (import; 3 private modules off): builds for both targets from the pinned `Libinfo-600` tree (`Libraries/libsystem_info`, APSL-2.0; `Manifests/libsystem_info/sources.md`; ADR-140); 4 local patches (private platform headers, configuration_profile includes, private mDNS failover attribute dropped, NIS type names aligned); clean-room `arpa/nameser.h`, `xpc/private.h` and `rpcsvc/yp*.h`/`yppasswd.h` staged; links libsystem_platform, libsystem_pthread, libsystem_malloc, libsystem_c, libsystem_kernel, libsystem_notify, libsystem_trace, libxpc, libdispatch, libsystem_blocks and libcompiler_rt; no `-undefined dynamic_lookup`; `forge check-links` passes on both targets; 422/422 exports on both targets (`Docs/spec/libsystem_info-exports.md`); `forge test libsystem_info` 10 checks |

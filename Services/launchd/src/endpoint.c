@@ -797,8 +797,23 @@ int endpoint_request(struct endpoint_domain *d, const struct endpoint_request *r
         return handle_domain_port(d, req, d->clients.session_port, rep);
     case ENDPOINT_ROUTINE_LOOK_UP_BUNDLE:
         return handle_look_up_bundle(d, req, rep);
+    case ENDPOINT_ROUTINE_ACTIVATE_SOCKET:
+        break;
     }
     return ENDPOINT_KERN_INVALID_ARGUMENT;
+}
+
+int endpoint_activate_socket(struct endpoint_domain *d, const struct endpoint_request *req,
+                             bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count)
+{
+    *count = 0;
+    if (d == NULL || req->kernel || req->pid <= 1 || d->clients.activate_socket == NULL) {
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+    if (!valid_name(req->name)) {
+        return ENDPOINT_KERN_INVALID_ARGUMENT;
+    }
+    return d->clients.activate_socket(d->clients.ctx, req, ports, count);
 }
 
 bool endpoint_next_action(struct endpoint_domain *d, struct endpoint_action *out)

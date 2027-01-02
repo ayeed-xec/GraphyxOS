@@ -450,7 +450,7 @@ static void finish(const char *what, int step)
         CHECK(!__asan_region_is_poisoned((void *)platform.video.v_baseAddr,
                                          platform.video.v_rowBytes * platform.video.v_height),
               "%s, step %d: the console's memory is gone", what, step);
-        kept += 3; /* that memory and the list of its pieces */
+        kept += 4; /* that memory, the device's copy and the list of its pieces */
     }
     CHECK(objects == kept, "%s, step %d: %d objects are left", what, step, objects - kept);
     CHECK(!model.broken, "%s, step %d: the driver broke a rule: %s", what, step, model.broken);
@@ -623,8 +623,11 @@ static void whole_life(void)
     void *registration = NULL;
     int plugged = 0, before;
 
-    fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
-    live(100);
+    for (uint32_t color = 0x180000; color >= 0x100000; color -= 0x10000) {
+        fill(framebuffer(), WIDTH * HEIGHT, color);
+        live(20);
+    }
+    live(40);
     CHECK(screen_has(0x100000, WIDTH * HEIGHT), "step %d: the framebuffer is shown", failing);
     (void)display->registerForInterruptType(kIOFBConnectInterruptType, changed, NULL, &plugged,
                                             &registration);
@@ -717,6 +720,80 @@ static void check_console(void)
     }
 }
 
+/* A framebuffer nobody draws in costs next to nothing, and what somebody draws after a
+ * pause is there soon. */
+static void check_still(void)
+{
+    const uint32_t last = WIDTH * HEIGHT - 1, places[] = {0, last, last / 2};
+    uint32_t flushes;
+    int ticks = 0;
+
+    prepare();
+    CHECK(start(), "it starts");
+    fill(framebuffer(), WIDTH * HEIGHT, 0x100000);
+    live(1000);
+    flushes = model.flushes;
+    for (int i = 0; i < 1000; i++) {
+        const UInt64 due = timer->due;
+
+        live(1);
+        ticks += timer->due != due;
+    }
+    CHECK(model.flushes == flushes, "%u pictures of the same", model.flushes - flushes);
+    CHECK(ticks <= 11, "the timer runs %d times in a second", ticks);
+    for (uint32_t at : places) {
+        flushes = model.flushes;
+        framebuffer()[at] = 0xabcdef;
+        live(120);
+        CHECK(model.screen[at] == 0xabcdef, "pixel %u is there", at);
+        CHECK(model.flushes == flushes + 1, "%u pictures of it", model.flushes - flushes);
+        live(1000);
+    }
+    /* One that is drawn and taken back, whatever the device reads in between. */
+    for (int wait = 0; wait < 40; wait++) {
+        framebuffer()[last] = 0x111111;
+        live(wait);
+        framebuffer()[last] = 0xabcdef;
+        live(120);
+        CHECK(model.screen[last] == 0xabcdef, "after %d ms: %x", wait, model.screen[last]);
+    }
+    /* A picture that was refused is sent again, though nobody draws. */
+    for (int after = 0; after < 2; after++) {
+        live(1000);
+        model.refuse_after = (int)model.commands + after;
+        framebuffer()[7] = 0x222222u + (uint32_t)after;
+        live(150);
+        CHECK(model.screen[7] == 0x222222u + (uint32_t)after, "command %d was refused", after);
+    }
+    finish("still", 0);
+}
+
+/* A picture that ends inside what is compared at once, and a program that draws in the
+ * rest of the last page. */
+static void check_odd_size(void)
+{
+    const uint32_t width = 161, height = 99, last = width * height - 1;
+    uint32_t flushes;
+
+    prepare();
+    model.width = width;
+    model.height = height;
+    CHECK(start() && platform.video.v_width == width && platform.video.v_height == height,
+          "it starts");
+    fill(framebuffer(), width * height, 0x100000);
+    live(1000);
+    CHECK(screen_has(0x100000, width * height), "the picture");
+    framebuffer()[last] = 0xabcdef;
+    live(120);
+    CHECK(model.screen[last] == 0xabcdef, "the last pixel");
+    framebuffer()[last + 1] = 0xabcdef;
+    live(1000);
+    flushes = model.flushes;
+    live(1000);
+    CHECK(model.flushes == flushes, "what is no pixel is not sent for ever");
+    finish("an odd size", 0);
+}
+
 /* The device takes the new buffer and refuses the rest of the frame. */
 static void check_refused(void)
 {
@@ -773,6 +850,7 @@ static void check_late_client(void)
     live(20);
     CHECK(!connect(), "and no other beside it");
     client->stop(display);
+    CHECK(screen_has(0x100000, WIDTH * HEIGHT), "what was drawn meanwhile is there at once");
     CHECK(get_info(client, &info) == kIOReturnNotOpen && !swap_pixels(client, 1) &&
               send(client, 1, info.generation) == kIOReturnNotOpen,
           "a client that is gone gets nothing");
@@ -872,6 +950,7 @@ static void check_changed_in_reset(void)
     model.lie = WRONG_FENCE;
     model.lie_after = (int)model.commands;
     model.watch = behave;
+    framebuffer()[0] = 0x123456;
     live(100);
     model.watch = NULL;
     CHECK(model.resets == 2 && plugged == 1, "%u resets, the family hears %d times", model.resets,
@@ -1035,9 +1114,11 @@ static void check_panic(void)
               "another mode");
         /* The family has its lock and has not told the console yet. */
         live(20);
+        find_console();
+        fill(framebuffer(), OTHER_WIDTH * OTHER_HEIGHT, 0x200000);
+        live(40);
         panics += commands_left < 0;
         model.watch = NULL;
-        find_console();
         finish("a panic", after);
     }
     CHECK(panics >= 8, "%d panics", panics);
@@ -1051,6 +1132,8 @@ int main(void)
     check_every_failure();
     check_eager();
     check_console();
+    check_still();
+    check_odd_size();
     check_refused();
     check_late_client();
     check_late_pointer();

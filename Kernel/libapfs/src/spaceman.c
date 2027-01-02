@@ -2175,6 +2175,10 @@ static int obj_check(const struct apfs_spaceman *sm, const uint8_t *obj)
         (apfs_le64(obj + 248) == 0 && apfs_le64(obj + 240) != 0) ||
         (apfs_le64(obj + 208) != 0 && apfs_le64(obj + 208) == apfs_le64(obj + 248)))
         return APFS_ERR_CORRUPT;
+    /* How much a transaction may free follows from these limits, so a container whose queues
+       are to be shorter than its size asks for is one that nothing here was measured on. */
+    if (apfs_le16(obj + 224) < g->pool_node_limit || apfs_le16(obj + 264) < g->main_node_limit)
+        return APFS_ERR_UNSUPPORTED;
     return APFS_ERR_OK;
 }
 

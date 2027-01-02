@@ -892,6 +892,92 @@ static int info_diffs(const char *image, const struct actual *act, const struct 
     return diffs;
 }
 
+/* ---- a name that no directory can hold ---- */
+
+struct first_name {
+    uint8_t key[4 + 64];
+    uint32_t len; /* of the name; 0 when none was found */
+};
+
+static int first_cb(const uint8_t *name, uint32_t name_len, const struct apfs_drec *drec, void *arg)
+{
+    struct first_name *f = arg;
+
+    if (name_len < 2 || name_len >= 64)
+        return 0;
+    apfs_put_le32(f->key, (drec->name_hash << 10) | (name_len + 1));
+    memcpy(f->key + 4, name, name_len);
+    f->key[4 + name_len] = 0;
+    f->len = name_len;
+    return 1;
+}
+
+static int count_cb(const uint8_t *name, uint32_t name_len, const struct apfs_drec *drec, void *arg)
+{
+    (void)name;
+    (void)name_len;
+    (void)drec;
+    (void)arg;
+    return 0;
+}
+
+/*
+ * A name is what a path is made of, so it has no '/' and no NUL in it. Every copy of one name of
+ * the root directory gets such a byte, with the checksum of its block put right, and the
+ * directory is then damaged and not listed: what reads it would take one name for two, or for
+ * another one.
+ */
+static int damaged_names(struct file_dev *dev, struct apfs_host *host, uint64_t fs_oid,
+                         const char *image_path)
+{
+    static const uint8_t bad[2] = {'/', 0};
+    struct first_name f = {.len = 0};
+    struct apfs_nx nx;
+    struct apfs_volume vol;
+    const uint32_t bs = dev->block_size;
+    size_t at;
+    size_t hits = 0;
+    unsigned b;
+    int failed = 0;
+    int rc;
+
+    if (apfs_nx_open(host, &nx) != APFS_ERR_OK ||
+        apfs_volume_open(host, &nx, fs_oid, &vol) != APFS_ERR_OK)
+        return 1;
+    rc = apfs_volume_listdir(&vol, ROOT_DIR_INO, first_cb, &f);
+    apfs_volume_close(&vol);
+    if (rc != APFS_ERR_OK || f.len == 0)
+        return 0; /* an empty volume has nothing to damage */
+    for (b = 0; b < 2; b++) {
+        hits = 0;
+        for (at = 0; at + 5 + f.len <= dev->len; at++) {
+            uint8_t *block = dev->img + at / bs * bs;
+
+            if (memcmp(dev->img + at, f.key, 5 + f.len) != 0 ||
+                apfs_obj_verify(block, bs) != APFS_ERR_OK)
+                continue;
+            dev->img[at + 5] = bad[b];
+            memset(block, 0, 8);
+            apfs_put_le64(block, apfs_fletcher64(block, bs));
+            hits++;
+        }
+        f.key[5] = bad[b];
+        rc = apfs_nx_open(host, &nx);
+        if (rc == APFS_ERR_OK)
+            rc = apfs_volume_open(host, &nx, fs_oid, &vol);
+        if (rc == APFS_ERR_OK) {
+            rc = apfs_volume_listdir(&vol, ROOT_DIR_INO, count_cb, NULL);
+            apfs_volume_close(&vol);
+        }
+        if (hits == 0 || rc != APFS_ERR_CORRUPT) {
+            printf("apfs_read: %s: a name with the byte %u in it: %zu changed, listing gives %d\n",
+                   image_path, bad[b], hits, rc);
+            failed = 1;
+        }
+    }
+    return failed;
+}
+
 int main(int argc, char **argv)
 {
     const char *manifest_path, *image_path;
@@ -1162,6 +1248,7 @@ int main(int argc, char **argv)
            image_path, tree.n, files_checked, sha_checked, xattrs_checked, diffs);
     printf("apfs_read: %s: not compared (reader lacks): xattr values\n", image_path);
     apfs_volume_close(&vol);
+    diffs += damaged_names(&dev, &host, nx.fs_oid[(size_t)volume_index], image_path);
     free(mtext);
     free(img);
     return diffs == 0 ? 0 : 1;
