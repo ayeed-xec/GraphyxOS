@@ -30,20 +30,28 @@ fail() {
 	exit 1
 }
 
-# boot ARCH PATTERN...: the serial log has to hold each pattern, in order.
+# boot ARCH PROGRAM PATTERN...: the serial log has to hold each pattern, in order. PROGRAM is
+# "all", or the one program that init starts.
 boot() {
-	local arch=$1 collection run timeout
+	local arch=$1 program=$2 collection run timeout
 	local machine=(--smp "${BOOT_CPUS:-1}")
-	shift
+	shift 2
 	case $arch in
 	x86_64)
 		collection=${XNU_KERNELCACHE:-$ROOT/build/xnu-boot/boot.kc}
 		run="run-xnu.sh"
 		# CI takes 600 s, most of it in the shell's tests.
 		timeout=1800
-		# run-xnu.sh's model has AVX2; with the SHA extensions as well, libcc_kext has
+		# run-xnu.sh's model has AVX2. With the SHA extensions as well, libcc_kext has
 		# vector code for every digest, and vectors.c sees whether the kernel runs it.
-		machine+=(--cpu "Skylake-Client,+sha-ni")
+		# Only that program gets them: QEMU (8.2 and 10.1, validate_vex) runs the SHA
+		# instructions with CR0.TS set, where a CPU takes the trap in which xnu gives a
+		# thread its registers back, so a program that hashes with them and is switched
+		# out gets a wrong digest now and then.
+		if [[ $program = vectors ]]; then
+			machine+=(--cpu "Skylake-Client,+sha-ni")
+			machine+=(--boot-args "debug=0x4e serial=3 -v keepsyms=1 $program")
+		fi
 		;;
 	arm64)
 		collection=${XNU_ARM64_KERNELCACHE:-$ROOT/build/xnu-boot-arm64/boot.kc}
@@ -56,7 +64,7 @@ boot() {
 		;;
 	*) fail "$arch: not x86_64 or arm64" ;;
 	esac
-	local from out=$BUILD/userland-$arch file
+	local from out=$BUILD/userland-$arch-$program file
 	from=$(dirname "$collection")
 	for file in "$collection" "$from/userland.img" "$from/trustcache.img"; do
 		[[ -f "$file" ]] || fail "no $file (Tools/ci/gates.sh builds it)"
@@ -94,7 +102,15 @@ boot() {
 
 [[ $# -gt 0 ]] || set -- x86_64 arm64
 for arch in "$@"; do
-	boot "$arch" \
+	if [[ $arch = x86_64 ]]; then
+		boot "$arch" vectors \
+			'^init: begin, process 1$' \
+			'^vectors: 22 checks, 0 failed$' \
+			'^init: vectors exited with 0$' \
+			'^init: 0 of 1 programs failed$' \
+			'initproc failed to start .*\(signal 0, exit status 42 \)$'
+	fi
+	boot "$arch" all \
 		'^BSD root: md0,' \
 		'^init: begin, process 1$' \
 		'^init: mount_tmpfs exited with 0$' \

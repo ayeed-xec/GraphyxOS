@@ -10438,9 +10438,12 @@ values in ymm0 and ymm1, left there by the kernel's encryption.
   algorithms between two looks at the registers. Before the change AES-CTR and both directions of
   AES-GCM changed four of them.
 - `Tests/images/userland/vectors.c` holds known values in all vector registers across faults on
-  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. The
-  x86_64 boot has a CPU with AVX2 and the SHA extensions. In a kernel built without the mask, a
-  fault on a signed page changed ymm0 to ymm2, and `getentropy` changed all sixteen.
+  signed pages, `getentropy`, interrupts, switches of threads, and `sendto` through IPsec. On x86_64
+  it runs in a boot of its own, with AVX2 and the SHA extensions. The boot of all the programs has
+  no SHA extensions: QEMU runs those instructions with CR0.TS set, without the trap that gives a
+  thread its registers back, and a program that hashed with them got a wrong digest. In a kernel
+  built without the mask, a fault on a signed page changed ymm0 to ymm2, and `getentropy` changed
+  all sixteen.
 
 *Alternatives considered.* Saving and restoring around the vector code, as Apple's checksum does: it
 needs a check that the FPU is up and that the CR0.TS trap is allowed where the caller is, and a save
