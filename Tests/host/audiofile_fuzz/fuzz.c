@@ -8,6 +8,7 @@
 
 #include "../audiofile_wav/memory.h"
 #include "audio_flac.h"
+#include "audio_text.h"
 
 #define HAVE(condition)                                                                            \
     do {                                                                                           \
@@ -37,6 +38,46 @@ static void look(const struct audio_file *file)
     size_t done;
     HAVE(audio_file_read(file, 0, bytes, sizeof bytes, &done) == AUDIO_FILE_OK);
     HAVE(done == (file->data.bytes < sizeof bytes ? file->data.bytes : sizeof bytes));
+}
+
+// All texts and markers. They have to end, and to lie in the file.
+static void read_words(const struct audio_file *file)
+{
+    struct audio_text text = {0};
+    while (audio_file_next_text(file, &text)) {
+        HAVE(text.place <= file->size && text.bytes <= file->size - text.place);
+        HAVE(text.name_place <= file->size && text.name_bytes <= file->size - text.name_place);
+    }
+    struct audio_marker marker = {0};
+    while (audio_file_next_marker(file, &marker)) {
+        HAVE(marker.frame >= 0);
+    }
+    struct audio_label label = {0};
+    while (audio_file_next_label(file, &label)) {
+        HAVE(label.place <= file->size && label.bytes <= file->size - label.place);
+    }
+}
+
+// Ours in place of those that the file had.
+static void write_words(struct audio_file *file)
+{
+    static const struct audio_text_item title = {"title", "Ours"};
+    static const struct audio_marker_item item = {5, 6, 0, "here"};
+    HAVE(audio_file_set_texts(file, &title, 1) == AUDIO_FILE_OK);
+    struct audio_text text = {0};
+    HAVE(audio_file_next_text(file, &text) && text.bytes == 4);
+    HAVE(!audio_file_next_text(file, &text));
+    const enum audio_file_error error = audio_file_set_markers(file, &item, 1);
+    HAVE(error == AUDIO_FILE_OK ||
+         (error == AUDIO_FILE_BAD_FORMAT && file->type == AUDIO_FILE_CAF));
+    if (error == AUDIO_FILE_OK) {
+        struct audio_marker marker = {0};
+        struct audio_label label = {0};
+        HAVE(audio_file_next_marker(file, &marker) && marker.frame == 5 && marker.label == 6);
+        HAVE(!audio_file_next_marker(file, &marker));
+        HAVE(audio_file_next_label(file, &label) && label.id == 6 && label.bytes == 4);
+        HAVE(!audio_file_next_label(file, &label));
+    }
 }
 
 static void decode(const struct audio_file *file)
@@ -79,10 +120,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
     struct audio_file file, back;
     const enum audio_file_error opened = memory_open(&m, &file);
     if (opened == AUDIO_FILE_OK && file.type == AUDIO_FILE_FLAC) {
+        read_words(&file);
         decode(&file);
     }
     else if (opened == AUDIO_FILE_OK) {
         look(&file);
+        read_words(&file);
         static const uint8_t frame[AUDIO_MAX_CHANNELS * 8];
         const size_t count = file.description.bytes_per_frame;
         const uint64_t before = file.data.bytes;
@@ -93,6 +136,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
         HAVE(file.data.bytes == (longer ? whole + count : before));
         HAVE(audio_file_add_chunk(&file, AUDIO_CODE('M', 'i', 'n', 'e'), "chunk", 5) ==
              AUDIO_FILE_OK);
+        write_words(&file);
         if (audio_file_finish(&file) == AUDIO_FILE_OK) {
             HAVE(memory_open(&m, &back) == AUDIO_FILE_OK);
             look(&back);

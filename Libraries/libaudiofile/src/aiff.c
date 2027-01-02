@@ -87,7 +87,7 @@ static bool chunk_at(const struct audio_file *file, uint64_t place, struct audio
     }
     *chunk = (struct audio_chunk){big32(head), place + sizeof head, big32(head + 4)};
     const uint64_t left = file->size - chunk->place;
-    if (chunk->id == ID_SOUND && chunk->bytes > left) {
+    if (chunk->id == ID_SOUND && chunk->bytes > left && is_holder(file, chunk)) {
         chunk->bytes = left;
     }
     return true;
@@ -156,7 +156,7 @@ static enum audio_file_error open(struct audio_file *file)
     struct audio_chunk chunk = {0};
     uint32_t frames = 0;
     uint32_t count = 0;
-    while (audio_file_next_chunk(file, &chunk)) {
+    while (audio_chunk_next(file, file->size, &chunk)) {
         if (++count > AUDIO_FILE_CHUNKS) {
             return AUDIO_FILE_INVALID;
         }

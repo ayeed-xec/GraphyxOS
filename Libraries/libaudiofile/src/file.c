@@ -123,25 +123,44 @@ enum audio_file_error audio_file_write(struct audio_file *file, uint64_t place, 
     return AUDIO_FILE_OK;
 }
 
-enum audio_file_error audio_file_add_chunk(struct audio_file *file, uint32_t id, const void *bytes,
-                                           size_t count)
+enum audio_file_error audio_chunk_begin(struct audio_file *file, uint32_t id, uint64_t bytes,
+                                        uint64_t *contents)
 {
     const struct audio_kind *kind = audio_kind_of(file->type);
     const uint64_t pad = file->end % kind->align;
     const uint64_t place = file->end + pad;
-    if (count > AUDIO_CHUNK_MOST || place > kind->most || count > kind->most - place ||
-        kind->most - place - count < AUDIO_CHUNK_HEAD + 1) {
+    if (bytes > AUDIO_CHUNK_MOST || place > kind->most || bytes > kind->most - place ||
+        kind->most - place - bytes < AUDIO_CHUNK_HEAD + 1) {
         return AUDIO_FILE_FULL;
     }
     uint8_t head[AUDIO_CHUNK_HEAD];
-    const size_t size = kind->chunk_head(file, id, count, head);
-    if ((pad != 0 && !audio_put(file, file->end, "", 1)) || !audio_put(file, place, head, size) ||
-        !audio_put(file, place + size, bytes, count)) {
+    const size_t size = kind->chunk_head(file, id, bytes, head);
+    if ((pad != 0 && !audio_put(file, file->end, "", 1)) || !audio_put(file, place, head, size)) {
         return AUDIO_FILE_WRITE_FAILED;
     }
-    file->end = place + size + count;
-    file->size = file->end > file->size ? file->end : file->size;
+    *contents = place + size;
+    return AUDIO_FILE_OK;
+}
+
+void audio_chunk_end(struct audio_file *file, uint64_t end)
+{
+    file->end = end;
+    file->size = end > file->size ? end : file->size;
     file->changed = true;
+}
+
+enum audio_file_error audio_file_add_chunk(struct audio_file *file, uint32_t id, const void *bytes,
+                                           size_t count)
+{
+    uint64_t place;
+    const enum audio_file_error error = audio_chunk_begin(file, id, count, &place);
+    if (error != AUDIO_FILE_OK) {
+        return error;
+    }
+    if (!audio_put(file, place, bytes, count)) {
+        return AUDIO_FILE_WRITE_FAILED;
+    }
+    audio_chunk_end(file, place + count);
     return AUDIO_FILE_OK;
 }
 
@@ -170,7 +189,7 @@ enum audio_file_error audio_file_finish(struct audio_file *file)
     return error;
 }
 
-bool audio_file_next_chunk(const struct audio_file *file, struct audio_chunk *chunk)
+bool audio_chunk_next(const struct audio_file *file, uint64_t end, struct audio_chunk *chunk)
 {
     const struct audio_kind *kind = audio_kind_of(file->type);
     uint64_t place = file->first_chunk;
@@ -179,12 +198,20 @@ bool audio_file_next_chunk(const struct audio_file *file, struct audio_chunk *ch
         place += place % kind->align;
     }
     struct audio_chunk next;
-    if (place >= file->size || !kind->chunk_at(file, place, &next)) {
+    if (place >= end || !kind->chunk_at(file, place, &next)) {
         return false;
+    }
+    if (next.place == file->holder.place) { // its size is not in a file that is not finished
+        next.bytes = file->holder.bytes;
     }
     if (next.bytes > file->size - next.place) {
         return false;
     }
     *chunk = next;
     return true;
+}
+
+bool audio_file_next_chunk(const struct audio_file *file, struct audio_chunk *chunk)
+{
+    return audio_chunk_next(file, file->end, chunk);
 }
