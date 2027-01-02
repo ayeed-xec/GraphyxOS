@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The programs of the sound test.
+name    = "test-audio"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "."
+sources = [
+    "Tests/images/audio/main.c",
+    "Frameworks/CoreAudio/src/system.c",
+    "Frameworks/CoreAudio/src/transport/port.c",
+]
+include_dirs = [
+    "Tests/images/audio",
+    "Frameworks/CoreAudio/src",
+    "Frameworks/CoreAudio/src/transport",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["plists"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/audio/plists", "$out"]
+
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/audio/etc", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "libaudiocore",
+    "CoreAudio",
+    "CoreFoundation",
+    "CoreAudio-headers",
+    "CoreAudioTypes-headers",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]

@@ -1,0 +1,54 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# coreaudiod as it is, but with a card that exists only in the test.
+name    = "test-coreaudiod"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "."
+sources = [
+    "Services/coreaudiod/src/core/*.c",
+    "Tests/images/audio/service/*.c",
+    "Services/coreaudiod/src/platform/*.c",
+    "Frameworks/CoreAudio/src/system.c",
+    "Frameworks/CoreAudio/src/transport/port.c",
+]
+include_dirs = [
+    "Services/coreaudiod/src/core",
+    "Services/coreaudiod/src/platform",
+    "Frameworks/CoreAudio/src",
+    "Frameworks/CoreAudio/src/transport",
+]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "libaudiocore",
+    "CoreAudio-headers",
+    "CoreAudioTypes-headers",
+    "CoreFoundation-headers",
+    "libSystem",
+    "libSystem-headers",
+    "Libc-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libpthread-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "dyld-headers",
+    "objc4-headers",
+    "libsystem_m-headers",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "CarbonHeaders-headers",
+    "xnu-headers",
+]
