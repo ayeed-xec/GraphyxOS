@@ -23,12 +23,16 @@ target=$arch-graphyx
 # Kit. It builds DEVELOPMENT: a RELEASE arm64 kernel refuses the static T0
 # (bsd/kern/mach_loader.c), so DEVELOPMENT is the configuration that boots.
 case "$arch" in
-    x86_64) configs=(ARCH_CONFIGS=X86_64 KERNEL_CONFIGS=RELEASE) ;;
+    x86_64)
+        configs=(ARCH_CONFIGS=X86_64 KERNEL_CONFIGS=RELEASE)
+        build_name=RELEASE_X86_64
+        ;;
     arm64)
         kdk=$run/$target/kdk
         kernel_configs=DEVELOPMENT
         configs=(ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=VIRTBOARD ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG=arm64
             KDKROOT="$kdk" KERNEL_CONFIGS="$kernel_configs")
+        build_name=DEVELOPMENT_ARM64_VIRTBOARD
         ;;
     *)
         echo "error: arch must be x86_64 or arm64, not $arch" >&2
@@ -131,6 +135,13 @@ BUILD_DIR=$run "$FORGE" build xnu -t "$target" --ninja-only
 "$FORGE" sdk -t "$target" >/dev/null
 
 src=$run/$target/xnu/src
+# A test kernel (Tests/boot/smoke-xnu-commpage.sh): KERNEL_TEST_PATCH names a
+# patch that goes onto this run's copy only, after the series. It is never a
+# way to change the kernel that ships: that is a series entry.
+if [ -n "${KERNEL_TEST_PATCH:-}" ]; then
+    test_patch=$(readlink -f "$KERNEL_TEST_PATCH")
+    (cd "$src" && patchseries -p1 "$test_patch")
+fi
 if [ "$arch" = arm64 ]; then
     # KernelSupport headers (start.s's tunables, pmap.c's SART) are on every
     # unit's include path through KDKROOT, so they are staged before any pass.
@@ -233,6 +244,15 @@ for w in "${demoted[@]}"; do
     extra+=("-Wno-error=$w")
 done
 
+# What the kernel says it is (ADR-840). `uname -r` and kern.osrelease give the
+# Darwin release of macOS 26.5, as programs expect, and that is also the
+# version of the kernel's com.apple.kpi.* symbol sets. The version of Apple's
+# source we build is in the build root, where a Mac has it
+# ("root:xnu-12377.81.4~5/RELEASE_ARM64_T6030" on macOS 26.3), and the builder
+# in front of it says who built this kernel.
+darwin_version=25.5.0
+xnu_version=12377.121.6
+
 # BUILD_LTO=0: ld64 is built without libLTO, and the units would be bitcode
 # it leaves out of the link (the LTO decision of the link tools). For a kext or
 # kernel link with LTO, clang's driver hands the linker
@@ -242,7 +262,8 @@ done
 # does not have.
 vars=(SRCROOT="$src" OBJROOT="$obj" DSTROOT="$run/$target/xnu/dst"
     "${configs[@]}" PLATFORM=MacOSX
-    RC_DARWIN_KERNEL_VERSION=12377.121.6
+    RC_DARWIN_KERNEL_VERSION="$darwin_version"
+    KERNEL_BUILDER=GRAPHYX KERNEL_BUILD_OBJROOT="xnu-$xnu_version~1/$build_name"
     MIGCC="$(type -P clang)" CC="clang --target=$target-macosx" CXX="clang++ --target=$target-macosx"
     OTHER_IIG_FLAGS="--target=$target-macosx"
     XCRUN="$FORGE sdk -t $target" HOST_SDKROOT_RESOLVED=/ HOST_OS_VERSION=26.0

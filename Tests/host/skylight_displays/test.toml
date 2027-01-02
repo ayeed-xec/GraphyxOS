@@ -3,4 +3,4 @@
 name = "skylight_displays"
 kind = "script"
 run = "bash run.sh"
-expect = "skylight_displays: 4508459 checks, 0 failed"
+expect = "skylight_displays: 4508937 checks, 0 failed"

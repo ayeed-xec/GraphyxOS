@@ -75,6 +75,10 @@ enum efi_memory_type {
 
 // UEFI 2.10, 7.2: memory the firmware needs mapped after ExitBootServices.
 #define EFI_MEMORY_RUNTIME 0x8000000000000000ull
+// UEFI 2.10, 4.6.4 (EFI_MEMORY_ATTRIBUTES_TABLE): what a page of a runtime
+// region may be used for.
+#define EFI_MEMORY_XP 0x0000000000004000ull // not executed
+#define EFI_MEMORY_RO 0x0000000000020000ull // not written
 #define EFI_MEMORY_DESCRIPTOR_VERSION 1u
 
 #define EFI_PAGE_SHIFT 12

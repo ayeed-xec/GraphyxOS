@@ -100,8 +100,10 @@ static void client_come(struct reader *in, uint32_t at)
         return;
     }
     memcpy(peer->token, welcome.u.welcome.token, WS_WIRE_TOKEN_SIZE);
-    if (hello.u.hello.former_client != 0 && former->pid == peer->pid)
+    if (hello.u.hello.former_client != 0 && former->pid == peer->pid) {
+        CHECK(former->replaced);
         peer_disconnect(former); // the server did it already
+    }
 }
 
 static struct ws_op some_op(struct reader *in, const struct peer *peer)

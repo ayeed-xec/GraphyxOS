@@ -42,8 +42,14 @@
 #
 # usage: run-xnu.sh --kernel PATH --out NEWDIR [--loader BOOTX64.EFI]
 #                   [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]
-#                   [--timeout SECONDS] [--until TEXT] [--ovmf-dir DIR]
-#                   [--disk IMAGE]...
+#                   [--timeout SECONDS] [--until TEXT [--restarts N]] [--ovmf-dir DIR]
+#                   [--disk IMAGE]... [--vars FILE] [--may-restart]
+#
+# --vars FILE is the firmware's variable store, used where it is: made from
+# the firmware's own when there is none yet and otherwise kept, so that a
+# later run finds what an earlier one stored. --may-restart lets the machine
+# restart itself and go on, and --until still waits for TEXT once; with
+# --restarts N it waits for TEXT once for each of the N + 1 starts.
 #
 # Everything is written into NEWDIR, which must not exist: the boot image,
 # the firmware's variable store and serial.log. Without --loader the loader
@@ -63,6 +69,9 @@ KERNEL=""
 RAMDISK=""
 DISKS=()
 NIC=0
+RESTARTS=0
+MAY_RESTART=0
+VARS=""
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -88,7 +97,8 @@ usage() {
 	echo "                  [--loader BOOTX64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
-	echo "                  [--until TEXT] [--ovmf-dir DIR]" >&2
+	echo "                  [--vars FILE] [--may-restart]" >&2
+	echo "                  [--until TEXT [--restarts N]] [--ovmf-dir DIR]" >&2
 	exit 2
 }
 
@@ -100,6 +110,8 @@ while [[ $# -gt 0 ]]; do
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
 	--nic) NIC=1; shift; continue ;;
+	--may-restart) MAY_RESTART=1; shift; continue ;;
+	--vars) VARS="$2" ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -110,6 +122,7 @@ while [[ $# -gt 0 ]]; do
 	--smp) SMP="$2" ;;
 	--timeout) TIMEOUT="$2" ;;
 	--until) UNTIL="$2" ;;
+	--restarts) RESTARTS="$2" ;;
 	--ovmf-dir) OVMF_DIR="$2" ;;
 	*)
 		echo "run-xnu.sh: unknown option $1" >&2
@@ -220,7 +233,11 @@ bash "$ROOT/image.sh" \
 	--output "$OUT/esp.img" >/dev/null
 
 LOG="$OUT/serial.log"
-cp "$OVMF_VARS" "$OUT/OVMF_VARS.fd"
+# The variable store: the run's own new copy, or the one --vars names, which
+# is made from the firmware's when it is not there yet and kept as it is
+# when it is.
+[[ -n "$VARS" ]] || VARS=$OUT/OVMF_VARS.fd
+[[ -f "$VARS" ]] || cp "$OVMF_VARS" "$VARS"
 : >"$LOG"
 echo "run-xnu.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu.sh: serial log $LOG"
@@ -229,12 +246,26 @@ echo "run-xnu.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
+# Without --restarts or --may-restart a machine that restarts stands still, so that a loop
+# is not missed.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 && "$MAY_RESTART" -eq 0 ]] || reboot_opt=()
+
+# A QEMU that is run from the tree it was built in looks for its ROMs (the
+# efi-virtio.rom of a virtio-net device, for one) where it would be installed, and
+# finds none. QEMU_DATA_DIR names the folder that holds them, as its -L does.
+QEMU_DATA=()
+if [[ -n "${QEMU_DATA_DIR:-}" ]]; then
+	QEMU_DATA=(-L "$QEMU_DATA_DIR")
+fi
+
 # QEMU's monitor reads from a pipe this script holds, so that a machine that
 # runs into the time limit can be asked where its processors are before it is
 # ended ($OUT/monitor.log).
 mkfifo "$OUT/monitor.in"
 started=$SECONDS
 timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
+	${QEMU_DATA[@]+"${QEMU_DATA[@]}"} \
 	-machine q35 \
 	-accel "$accel" \
 	-global ICH9-LPC.disable_s3=1 \
@@ -246,10 +277,10 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 	-vga none \
 	-serial "file:$LOG" \
 	-monitor stdio \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OVMF_CODE" \
-	-drive "if=pflash,format=raw,file=$OUT/OVMF_VARS.fd" \
+	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "format=raw,file=$OUT/esp.img,if=ide" \
 	${QEMU_ARGS:+$QEMU_ARGS} \
 	"${disk_opt[@]}" \
@@ -257,11 +288,13 @@ timeout --foreground "$TIMEOUT" qemu-system-x86_64 \
 QEMU=$!
 exec 9>"$OUT/monitor.in"
 
-# The text is there, and its line has come to its end: the kernel writes a line in pieces, and
-# whoever reads the log wants all of it.
+# The text is there, once for each start of the machine (--restarts), and the line of the last
+# one has come to its end: the kernel writes a line in pieces, and whoever reads the log wants
+# all of it.
 seen() {
 	local at
-	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	at=$(grep -a -b -o -F -- "$UNTIL" "$LOG" | tail -n "+$((RESTARTS + 1))" | head -n 1) || true
+	[[ -n "$at" ]] || return 1
 	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
 }
 
@@ -299,7 +332,7 @@ if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
 	echo "run-xnu.sh: boot it with --policy 0xd: this script's policy 0x5 (developer mode, kernel debugger) plus bit 3, a fixed address. Boot/image.sh signs with 0xf by default, which is the same plus bit 1, the operator's arguments from boot.cfg." >&2
 	exit 1
 fi
-if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+if [[ -n "$UNTIL" && "$found" == 0 ]] && seen; then
 	found=1
 fi
 

@@ -3,7 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The Boot scripts take each firmware folder from the environment (OVMF_DIR,
-# AAVMF_DIR, RISCV_EFI_DIR) with the system path as the default. A stub qemu
+# AAVMF_DIR, RISCV_EFI_DIR) with the system path as the default, and the folder
+# of QEMU's own ROMs (QEMU_DATA_DIR) when it is set. A stub qemu
 # records the arguments it is given, so this runs without qemu or firmware.
 set -euo pipefail
 
@@ -65,6 +66,20 @@ grep -q -F "file=$WORK/ovmf/OVMF_CODE.fd" "$QEMU_LOG" ||
 	fail "run.sh did not use OVMF_DIR: $out"
 [[ "$out" == *"run.sh: qemu status"* ]] ||
 	fail "run.sh did not report the qemu status: $out"
+grep -q -x -e '-L' "$QEMU_LOG" &&
+	fail "run.sh names a data folder for QEMU that nobody set"
+
+# run.sh: QEMU_DATA_DIR names the folder QEMU reads its ROMs from, for a QEMU
+# that runs from its build tree.
+mkdir -p "$WORK/r1d" "$WORK/roms"
+printf 'image\n' > "$WORK/r1d/esp.img"
+: > "$QEMU_LOG"
+out=$(OVMF_DIR="$WORK/ovmf" QEMU_DATA_DIR="$WORK/roms" BOOT_BUILD_DIR="$WORK/r1d" \
+	bash "$ROOT/Boot/run.sh" --no-probe 2>&1) ||
+	fail "run.sh with QEMU_DATA_DIR failed: $out"
+args=$'\n'$(<"$QEMU_LOG")$'\n'
+[[ $args == *$'\n'-L$'\n'"$WORK/roms"$'\n'* ]] ||
+	fail "run.sh did not give QEMU_DATA_DIR to qemu as -L: $out"
 
 # run.sh: with OVMF_DIR unset it looks under /usr/share/OVMF.
 mkdir -p "$WORK/r2"

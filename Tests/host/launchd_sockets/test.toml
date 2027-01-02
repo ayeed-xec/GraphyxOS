@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# Services/launchd: the sockets of jobs, from the property list over the program that makes
+# them to launch_activate_socket, and the helper processes of launchd.
+name = "launchd_sockets"
+kind   = "script"
+run    = "bash run.sh"
+expect = "launchd_sockets: both builds passed"

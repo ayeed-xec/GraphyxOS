@@ -17,6 +17,7 @@ kind    = "dylib"
 source_root = "Libraries/libxpc"
 
 sources = [
+    "src/activity.c",
     "src/bootstrap.c",
     "src/bootstrap_protocol.defs",
     "src/bundles.c",
@@ -24,6 +25,7 @@ sources = [
     "src/container.c",
     "src/files.c",
     "src/image.c",
+    "src/launch.c",
     "src/main.c",
     "src/message.c",
     "src/misc.c",
@@ -31,8 +33,10 @@ sources = [
     "src/pipe.c",
     "src/plist.c",
     "src/primitives.c",
+    "src/reboot.c",
     "src/runtime.c",
     "src/serialize.c",
+    "src/transaction.c",
 ]
 
 # The header MIG writes includes src/bootstrap_protocol_types.h.
@@ -58,6 +62,12 @@ cflags = [
     "-Os", "-fblocks", "-fno-builtin", "-fno-common",
     "-fno-stack-protector", "-fvisibility=hidden", "-Wno-availability",
 ]
+
+# Not a header of libxpc on macOS either, but libxpc implements what it declares.
+[[generate]]
+outputs = ["os/transaction_private.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/libsystem_darwin/include/os/transaction_private.h", "$out"]
 
 [exports]
 headers = ["include/**.h"]

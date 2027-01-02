@@ -25,7 +25,6 @@ x86-cpu-vendor
 mockfs-in-filesys-base
 x86-bare-kernel-kalloc-type
 kext-vtable-exports
-kext-version-five-digit-major
 kec-project-prefix
 mockfs-memdev-base-64
 mockfs-memdev-4k-pages
@@ -41,3 +40,4 @@ x86-smp-madt-parity
 x86-lockdown-after-processors
 panic-text-on-the-screen
 lldbmacros-without-arm-register-text
+x86-commpage-written-before-published

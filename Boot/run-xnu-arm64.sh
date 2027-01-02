@@ -31,6 +31,9 @@ KERNEL=""
 RAMDISK=""
 DISKS=()
 NIC=0
+RESTARTS=0
+MAY_RESTART=0
+VARS=""
 TRUSTCACHE=""
 OUT=""
 LOADER=""
@@ -61,7 +64,8 @@ usage() {
 	echo "                  [--loader BOOTAA64.EFI]" >&2
 	echo "                  [--boot-args LINE] [--policy WORD] [--manifest FILE] [--cpu MODEL] [--mem SIZE] [--smp N]" >&2
 	echo "                  [--dtb FILE] [--disk IMAGE]... [--nic] [--timeout SECONDS]" >&2
-	echo "                  [--until TEXT] [--aavmf-dir DIR]" >&2
+	echo "                  [--vars FILE] [--may-restart]" >&2
+	echo "                  [--until TEXT [--restarts N]] [--aavmf-dir DIR]" >&2
 	exit 2
 }
 
@@ -73,6 +77,8 @@ while [[ $# -gt 0 ]]; do
 	--trustcache) TRUSTCACHE="$2" ;;
 	--disk) DISKS+=("$2") ;;
 	--nic) NIC=1; shift; continue ;;
+	--may-restart) MAY_RESTART=1; shift; continue ;;
+	--vars) VARS="$2" ;;
 	--out) OUT="$2" ;;
 	--loader) LOADER="$2" ;;
 	--boot-args) BOOT_ARGS="$2" ;;
@@ -84,6 +90,7 @@ while [[ $# -gt 0 ]]; do
 	--dtb) DTB="$2" ;;
 	--timeout) TIMEOUT="$2" ;;
 	--until) UNTIL="$2" ;;
+	--restarts) RESTARTS="$2" ;;
 	--aavmf-dir) AAVMF_DIR="$2" ;;
 	*)
 		echo "run-xnu-arm64.sh: unknown option $1" >&2
@@ -211,8 +218,16 @@ bash "$ROOT/image.sh" \
 LOG="$OUT/serial.log"
 # Firmware copies in the run's own new directory, padded to the pflash size.
 cp "$AAVMF_CODE" "$OUT/AAVMF_CODE.fd"
-cp "$AAVMF_VARS" "$OUT/AAVMF_VARS.fd"
-truncate -s 64M "$OUT/AAVMF_CODE.fd" "$OUT/AAVMF_VARS.fd"
+truncate -s 64M "$OUT/AAVMF_CODE.fd"
+# The variable store: the run's own new copy, or the one --vars names, which
+# is made from the firmware's when it is not there yet and kept as it is
+# when it is. Behind the firmware's variables the same flash holds the
+# kernel's (Docs/design/platform-nvram.md).
+[[ -n "$VARS" ]] || VARS=$OUT/AAVMF_VARS.fd
+if [[ ! -f "$VARS" ]]; then
+	cp "$AAVMF_VARS" "$VARS"
+	truncate -s 64M "$VARS"
+fi
 : >"$LOG"
 echo "run-xnu-arm64.sh: cpu=$CPU mem=$MEM smp=$SMP boot-args='$BOOT_ARGS'"
 echo "run-xnu-arm64.sh: serial log $LOG"
@@ -221,12 +236,26 @@ echo "run-xnu-arm64.sh: serial log $LOG"
 accel=tcg
 [[ "$SMP" -eq 1 ]] || accel=tcg,thread=multi
 
+# Without --restarts or --may-restart a machine that restarts stands still, so that a loop
+# is not missed.
+reboot_opt=(-no-reboot)
+[[ "$RESTARTS" -eq 0 && "$MAY_RESTART" -eq 0 ]] || reboot_opt=()
+
+# A QEMU that is run from the tree it was built in looks for its ROMs (the
+# efi-virtio.rom of a virtio-net device, for one) where it would be installed, and
+# finds none. QEMU_DATA_DIR names the folder that holds them, as its -L does.
+QEMU_DATA=()
+if [[ -n "${QEMU_DATA_DIR:-}" ]]; then
+	QEMU_DATA=(-L "$QEMU_DATA_DIR")
+fi
+
 # QEMU's monitor reads from a pipe this script holds, so that a machine that
 # runs into the time limit can be asked where its processors are before it is
 # ended ($OUT/monitor.log).
 mkfifo "$OUT/monitor.in"
 started=$SECONDS
 timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
+	${QEMU_DATA[@]+"${QEMU_DATA[@]}"} \
 	-machine virt,gic-version=3,virtualization=off,secure=off,acpi=off \
 	-accel "$accel" \
 	-cpu "$CPU" \
@@ -235,10 +264,10 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 	-display none \
 	-serial "file:$LOG" \
 	-monitor stdio \
-	-no-reboot \
+	"${reboot_opt[@]}" \
 	-no-shutdown \
 	-drive "if=pflash,format=raw,readonly=on,file=$OUT/AAVMF_CODE.fd" \
-	-drive "if=pflash,format=raw,file=$OUT/AAVMF_VARS.fd" \
+	-drive "if=pflash,format=raw,file=$VARS" \
 	-drive "if=none,file=$OUT/esp.img,format=raw,id=hd0" \
 	-device virtio-blk-device,drive=hd0 \
 	-device virtio-rng-device \
@@ -249,11 +278,13 @@ timeout --foreground "$TIMEOUT" qemu-system-aarch64 \
 QEMU=$!
 exec 9>"$OUT/monitor.in"
 
-# The text is there, and its line has come to its end: the kernel writes a line in pieces, and
-# whoever reads the log wants all of it.
+# The text is there, once for each start of the machine (--restarts), and the line of the last
+# one has come to its end: the kernel writes a line in pieces, and whoever reads the log wants
+# all of it.
 seen() {
 	local at
-	at=$(grep -a -b -o -m 1 -F -- "$UNTIL" "$LOG") || return 1
+	at=$(grep -a -b -o -F -- "$UNTIL" "$LOG" | tail -n "+$((RESTARTS + 1))" | head -n 1) || true
+	[[ -n "$at" ]] || return 1
 	[[ $(tail -c "+$((${at%%:*} + 1))" "$LOG" | wc -l) -gt 0 ]]
 }
 
@@ -291,7 +322,7 @@ if grep -aq 'LOADER ERR slide fixed-kernel' "$LOG"; then
 	echo "run-xnu-arm64.sh: boot it with --policy 0xd: this script's policy 0x5 (developer mode, kernel debugger) plus bit 3, a fixed address. Boot/image.sh signs with 0xf by default, which is the same plus bit 1, the operator's arguments from boot.cfg." >&2
 	exit 1
 fi
-if [[ -n "$UNTIL" && "$found" == 0 ]] && grep -a -q -F -- "$UNTIL" "$LOG"; then
+if [[ -n "$UNTIL" && "$found" == 0 ]] && seen; then
 	found=1
 fi
 

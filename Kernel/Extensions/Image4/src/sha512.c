@@ -98,6 +98,11 @@ static void sha512_compress(uint64_t h[8], const uint8_t block[128])
     h[5] += f;
     h[6] += g;
     h[7] += hh;
+#ifdef ED25519_ENABLE_SIGN
+    /* The signer hashes its seed: the schedule is the seed and more. */
+    ed25519_wipe(w, sizeof(w));
+    a = b = c = d = e = f = g = hh = 0;
+#endif
 }
 
 void sha512_init(sha512_ctx_t *ctx)

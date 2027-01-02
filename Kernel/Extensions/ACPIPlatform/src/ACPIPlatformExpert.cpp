@@ -17,6 +17,7 @@
 #include "ACPICPU.h"
 #include "ACPICPUInterruptController.h"
 #include "ACPIPlatformExpert.h"
+#include "EFINVRAM.h"
 #include "x86_io.h"
 
 #define super IODTPlatformExpert
@@ -35,6 +36,10 @@ IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score)
     return result;
 }
 
+/* The mappings acpi_parse asked for, held until it has returned: it keeps no
+ * pointer into a table. Only start() uses it, before anything else runs. */
+static OSArray *gTableMaps;
+
 int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *out)
 {
     const uint64_t page_size = 4096;
@@ -51,11 +56,14 @@ int ACPIPlatformExpert::mapTable(uint64_t phys, uint64_t len, struct acpi_map *o
     map_len = (offset + len + page_size - 1) & ~(page_size - 1);
     desc = IOMemoryDescriptor::withAddressRange(page, map_len, kIODirectionIn | kIOMemoryMapperNone,
                                                 NULL);
-    if (!desc)
+    if (!desc || !gTableMaps)
         return -1;
     map = desc->map();
+    desc->release();
     if (!map)
         return -1;
+    gTableMaps->setObject(map);
+    map->release();
     out->base = (const uint8_t *)map->getVirtualAddress() + offset;
     out->phys = phys;
     out->len = len;
@@ -121,7 +129,9 @@ bool ACPIPlatformExpert::start(IOService *provider)
         return false;
     }
     _bootAPICID = bspAPICID();
+    gTableMaps = OSArray::withCapacity(8);
     err = acpi_parse(&ACPIPlatformExpert::mapTable, rsdp, _bootAPICID, &_acpi);
+    OSSafeReleaseNULL(gTableMaps);
     if (err != ACPI_OK) {
         /* xnu counts one processor for such a table too (ADR-364). */
         IOLog("ACPIPlatform: ACPI tables unreadable (%d); using the boot processor only\n", err);
@@ -287,6 +297,8 @@ void ACPIPlatformExpert::publishRTCNub(void)
 
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
+    IORegistryEntry *options;
+
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
 
@@ -297,13 +309,55 @@ bool ACPIPlatformExpert::configure(IOService *provider)
         else
             IOLog("ACPIPlatform: no message interrupts\n");
     }
-    if (!super::configure(provider))
+    /*
+     * NVRAM on this platform is the firmware's variable store, or memory when
+     * the firmware's services are not the kernel's to call. The object for
+     * /options has to be there before IODTPlatformExpert looks for one: it
+     * uses what it finds and only otherwise makes xnu's own, which on x86
+     * stands aside and stores nothing (IODTNVRAM::start, "x86Device").
+     */
+    options = IORegistryEntry::fromPath("/options", gIODTPlane);
+    if (options) {
+        _nvram = EFINVRAM::create(options, provider);
+        options->release();
+    }
+    /*
+     * The processors come before every device. xnu hands all device interrupts
+     * to one handler (PE_incoming_interrupt), and on x86 that handler is put in
+     * place when the boot processor is initialised (ACPICPU::initCPU). A device
+     * published before that can be started, and raise an interrupt, while there
+     * is no handler. So only the processor nubs are published here, and the
+     * device tree's nubs (IODTPlatformExpert::configure's other half) when the
+     * boot processor takes interrupts: publishDevices(), from startPhase2().
+     */
+    if (!IOPlatformExpert::configure(provider)) {
+        OSSafeReleaseNULL(_nvram);
         return false;
-
+    }
+    _root = provider;
+    _root->retain();
     for (uint32_t i = 0; i < _acpi.ncpus; i++)
         publishCPUNub(&_acpi.cpus[i], i == 0);
-    publishRTCNub();
     return true;
+}
+
+/*
+ * Everything but the processors, in the order it always had: the device tree's
+ * nubs (the PCI host bridge among them), NVRAM, the clock.
+ */
+void ACPIPlatformExpert::publishDevices(void)
+{
+    processTopLevel(_root);
+    if (_nvram) {
+        /* Publishes the IONVRAM resource IOKitInitializeTime waits for, and
+         * the platform UUID, which on x86 may come from a variable. */
+        registerNVRAMController(NULL);
+        OSSafeReleaseNULL(_nvram);
+    }
+    else {
+        IOLog("ACPIPlatform: no NVRAM; the kernel will wait for one and go on without\n");
+    }
+    publishRTCNub();
 }
 
 /*
@@ -385,6 +439,16 @@ void ACPIPlatformExpert::startPhase2(void)
         if (kr != KERN_SUCCESS)
             IOLog("ACPIPlatform: CPU apic %u failed to start (%d): continuing without it\n",
                   list[i]->apicID(), kr);
+        if (i == 0) {
+            /* xnu initialises the processor it runs on inside the call above
+             * (cpu_start), so the handler is there now. Devices send their
+             * messages to this processor only, and the handler is one for all
+             * processors: the others need not be up for the devices to come. */
+            if (!list[0]->isBootCPU() || !list[0]->takesInterrupts())
+                panic("ACPIPlatform: the boot processor (apic %u) did not take interrupts (%d)",
+                      list[0]->apicID(), kr);
+            publishDevices();
+        }
     }
 }
 
@@ -392,9 +456,15 @@ void ACPIPlatformExpert::timerFired(OSObject *owner, IOTimerEventSource *sender)
 {
     ACPIPlatformExpert *pe = OSDynamicCast(ACPIPlatformExpert, owner);
 
-    if (pe && !pe->_phase2)
+    if (pe && !pe->_phase2) {
+        /* No device is published before the boot processor is up, so there is
+         * nothing to go on to: after two minutes the machine stops and says why. */
+        if (++pe->_waited >= 12)
+            panic("ACPIPlatform: the processor drivers did not start (%u of %u registered)",
+                  pe->_registered, pe->_acpi.ncpus);
         IOLog("ACPIPlatform: waiting for CPU drivers (%u of %u registered)\n", pe->_registered,
               pe->_acpi.ncpus);
+    }
     sender->setTimeoutMS(10000);
 }
 
@@ -453,6 +523,19 @@ int ACPIPlatformExpert::haltRestart(unsigned int type)
     return super::haltRestart(type);
 }
 
+/*
+ * hw.machine, which uname(3) reports as the machine: "x86_64" on an Intel Mac. The device tree
+ * the loader builds has no "model" for IODTPlatformExpert to read, and without a name the sysctl
+ * fails and uname() with it.
+ */
+bool ACPIPlatformExpert::getMachineName(char *name, int maxLength)
+{
+    if (!name || maxLength <= 0)
+        return false;
+    strlcpy(name, "x86_64", (size_t)maxLength);
+    return true;
+}
+
 void ACPIPlatformExpert::free(void)
 {
     if (_timer) {
@@ -462,6 +545,8 @@ void ACPIPlatformExpert::free(void)
         _timer->release();
         _timer = NULL;
     }
+    OSSafeReleaseNULL(_root);
+    OSSafeReleaseNULL(_nvram);
     if (_cpuIC) {
         _cpuIC->release();
         _cpuIC = NULL;

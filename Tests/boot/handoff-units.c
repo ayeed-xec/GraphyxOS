@@ -312,6 +312,205 @@ static void test_runtime(void)
                                                              none.used == 0 && none.regions == 0);
 }
 
+// A memory attributes table with descriptors as long as the map's.
+static uint8_t mat_bytes[16 + 12 * DESC_SIZE];
+
+static struct efi_memory_attributes_table *mat_reset(void)
+{
+    struct efi_memory_attributes_table *t = (void *)mat_bytes;
+    memset(mat_bytes, 0x5a, sizeof(mat_bytes));
+    t->version = 1;
+    t->number_of_entries = 0;
+    t->descriptor_size = DESC_SIZE;
+    t->flags = 0;
+    return t;
+}
+
+static void mat_add(uint32_t type, uint64_t start, uint64_t pages, uint64_t attribute)
+{
+    struct efi_memory_attributes_table *t = (void *)mat_bytes;
+    struct efi_memory_descriptor *d =
+        (void *)(mat_bytes + 16 + (size_t)t->number_of_entries * DESC_SIZE);
+    d->type = type;
+    d->pad = 0;
+    d->physical_start = start;
+    d->virtual_start = 0;
+    d->number_of_pages = pages;
+    d->attribute = attribute;
+    t->number_of_entries++;
+}
+
+// Two runtime images in the firmware's one code region, as edk2 reports
+// them: headers and data not executed, text read-only.
+static struct efi_memory_attributes_table *mat_ovmf(void)
+{
+    struct efi_memory_attributes_table *t = mat_reset();
+    const uint64_t rt = EFI_MEMORY_RUNTIME;
+    mat_add(EfiRuntimeServicesData, 0x7f00e000, 0xc1, rt | EFI_MEMORY_XP);
+    mat_add(EfiRuntimeServicesCode, 0x7f9ed000, 0x1, rt | EFI_MEMORY_XP);
+    mat_add(EfiRuntimeServicesCode, 0x7f9ee000, 0x20, rt | EFI_MEMORY_RO);
+    mat_add(EfiRuntimeServicesCode, 0x7fa0e000, 0x8, rt | EFI_MEMORY_XP);
+    mat_add(EfiRuntimeServicesCode, 0x7fa16000, 0x1, rt | EFI_MEMORY_XP);
+    mat_add(EfiRuntimeServicesCode, 0x7fa17000, 0x30, rt | EFI_MEMORY_RO);
+    mat_add(EfiRuntimeServicesCode, 0x7fa47000, 0xa6, rt | EFI_MEMORY_XP);
+    return t;
+}
+
+static int desc_is(efi_uintn index, uint32_t type, uint64_t start, uint64_t pages, uint64_t virt)
+{
+    const struct efi_memory_descriptor *d = memory_map_at(&map, index);
+    return d->type == type && d->physical_start == start && d->number_of_pages == pages &&
+           d->virtual_start == virt;
+}
+
+static void test_runtime_split(void)
+{
+    struct efi_memory_attributes_table *t = mat_ovmf();
+    struct runtime_window w = {0x234000, 0xc1 + 0x100 + 0x400, KERNEL_BASE + 0x234000, 0, 0};
+    uint64_t code = 7, data = 7;
+    uint8_t before[sizeof(map_bytes)];
+    const uint64_t v = KERNEL_BASE + 0x234000 + 0xc1 * 0x1000ull;
+
+    map_ovmf(EfiBootServicesData);
+    runtime_assign(&map, &w);
+    check("split: code and data of the runtime images come apart",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK &&
+              memory_map_count(&map) == 12 &&
+              desc_is(5, EfiRuntimeServicesData, 0x7f00e000, 0xc1, KERNEL_BASE + 0x234000) &&
+              desc_is(6, EfiRuntimeServicesData, 0x7f9ed000, 0x1, v) &&
+              desc_is(7, EfiRuntimeServicesCode, 0x7f9ee000, 0x20, v + 0x1000) &&
+              desc_is(8, EfiRuntimeServicesData, 0x7fa0e000, 0x9, v + 0x21000) &&
+              desc_is(9, EfiRuntimeServicesCode, 0x7fa17000, 0x30, v + 0x2a000) &&
+              desc_is(10, EfiRuntimeServicesData, 0x7fa47000, 0xa6, v + 0x5a000) &&
+              desc_is(11, EfiMemoryMappedIO, 0xffc00000, 0x400, v + 0x100000));
+    check("split: the pages of each kind are counted", code == 0x50 && data == 0xb0);
+    int kept = 1;
+    for (efi_uintn i = 6; i <= 10; i++) {
+        const struct efi_memory_descriptor *d = memory_map_at(&map, i);
+        kept &= d->attribute == (EFI_MEMORY_RUNTIME | 0xf) && ((const uint8_t *)d)[47] == 0xa5;
+    }
+    check("split: every piece keeps the descriptor's attribute and the firmware's extra bytes",
+          kept && count_runtime_pages(&map) == 0xc1 + 0x100 + 0x400);
+    check("split: a table's address is the same before and after",
+          runtime_virtual(&map, 0x7f9ee018) == v + 0x1018 &&
+              runtime_virtual(&map, 0x7fa47000) == v + 0x5a000);
+    check("split: a second pass changes nothing",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK && memory_map_count(&map) == 12);
+
+#define REFUSED(result, what)                                                                      \
+    do {                                                                                           \
+        memcpy(before, map_bytes, sizeof(before));                                                 \
+        efi_uintn size_before = map.size;                                                          \
+        check(what, runtime_split(&map, t, &code, &data) == (result) &&                            \
+                        memcmp(before, map_bytes, sizeof(before)) == 0 &&                          \
+                        map.size == size_before && code == 0 && data == 0);                        \
+    } while (0)
+
+    map_ovmf(EfiBootServicesData);
+    runtime_assign(&map, &w);
+    t = 0;
+    REFUSED(RUNTIME_SPLIT_NO_TABLE, "split: no table, no split, map untouched");
+    // What the table leaves open is written, not executed: the unused part
+    // of edk2's code region comes that way.
+    t = mat_ovmf();
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 2 * DESC_SIZE))->attribute =
+        EFI_MEMORY_RUNTIME;
+    check("split: a page the table leaves open is data",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK &&
+              memory_map_count(&map) == 10 &&
+              desc_is(6, EfiRuntimeServicesData, 0x7f9ed000, 0x2a, v) &&
+              desc_is(7, EfiRuntimeServicesCode, 0x7fa17000, 0x30, v + 0x2a000) && code == 0x30);
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 5 * DESC_SIZE))->attribute =
+        EFI_MEMORY_RUNTIME | EFI_MEMORY_RO | EFI_MEMORY_XP;
+    map_ovmf(EfiBootServicesData);
+    runtime_assign(&map, &w);
+    check("split: read-only and not executed is data too",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK && memory_map_count(&map) == 8 &&
+              desc_is(6, EfiRuntimeServicesData, 0x7f9ed000, 0x100, v) && code == 0 &&
+              data == 0x100);
+    map_ovmf(EfiBootServicesData);
+    runtime_assign(&map, &w);
+    t = mat_ovmf();
+    t->number_of_entries = 6;
+    REFUSED(RUNTIME_SPLIT_UNCOVERED, "split: the end of a code region not in the table");
+    t = mat_reset();
+    mat_add(EfiRuntimeServicesCode, 0x7f9ee000, 0xff, EFI_MEMORY_RUNTIME | EFI_MEMORY_RO);
+    REFUSED(RUNTIME_SPLIT_UNCOVERED, "split: the first page of a code region not in the table");
+    t = mat_ovmf();
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 4 * DESC_SIZE))->physical_start =
+        0x7fa20000;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: two entries for one page");
+    t = mat_ovmf();
+    t->number_of_entries = 0;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: an empty table");
+    t->number_of_entries = 0xffffffffu;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: a table of 2^32-1 entries is not walked");
+    t = mat_ovmf();
+    t->descriptor_size = 8;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: descriptors shorter than a descriptor");
+    t->descriptor_size = 0xfffffff0u;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: descriptors of 4 GiB");
+    t = mat_ovmf();
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 2 * DESC_SIZE))->physical_start =
+        0x7f9ee800;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: an entry that is not whole pages");
+    t = mat_ovmf();
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 6 * DESC_SIZE))->number_of_pages =
+        0xfffffffffffff000ull;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: an entry whose end wraps");
+    t = mat_ovmf();
+    ((struct efi_memory_descriptor *)(void *)(mat_bytes + 16 + 2 * DESC_SIZE))->number_of_pages = 0;
+    REFUSED(RUNTIME_SPLIT_MALFORMED, "split: an entry of no pages");
+    t = mat_ovmf();
+    map.capacity = map.size + 3 * DESC_SIZE;
+    REFUSED(RUNTIME_SPLIT_NO_ROOM, "split: a buffer one descriptor short");
+    map.capacity = map.size + 4 * DESC_SIZE;
+    check("split: a buffer that just holds the pieces",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK && memory_map_count(&map) == 12);
+#undef REFUSED
+
+    // A region the table calls all code stays one descriptor.
+    map_ovmf(EfiBootServicesData);
+    runtime_assign(&map, &w);
+    t = mat_reset();
+    mat_add(EfiRuntimeServicesCode, 0x7f9ed000, 0x80, EFI_MEMORY_RUNTIME | EFI_MEMORY_RO);
+    mat_add(EfiRuntimeServicesCode, 0x7fa6d000, 0x80, EFI_MEMORY_RUNTIME | EFI_MEMORY_RO);
+    check("split: entries of one kind that touch are one piece",
+          runtime_split(&map, t, &code, &data) == RUNTIME_SPLIT_OK && memory_map_count(&map) == 8 &&
+              desc_is(6, EfiRuntimeServicesCode, 0x7f9ed000, 0x100, v) && code == 0x100 &&
+              data == 0);
+
+    t = mat_ovmf();
+    check("split: the table's entries for the log",
+          runtime_attributes_entry(t, 0)->physical_start == 0x7f00e000 &&
+              runtime_attributes_entry(t, 6)->number_of_pages == 0xa6 &&
+              runtime_attributes_entry(t, 7) == 0 && runtime_attributes_entry(0, 0) == 0);
+    t->descriptor_size = 8;
+    check("split: no entries of a table that does not read", runtime_attributes_entry(t, 0) == 0);
+
+    // The table's address among the configuration tables.
+    struct efi_configuration_table tables[3];
+    memset(tables, 0x11, sizeof(tables));
+    check("split: a firmware without the table", runtime_attributes(tables, 3) == 0 &&
+                                                     runtime_attributes(0, 3) == 0 &&
+                                                     runtime_attributes(tables, 0) == 0);
+    memcpy(tables[2].guid, efi_memory_attributes_guid, 16);
+    tables[2].table = mat_bytes;
+    check("split: the table is found by its GUID",
+          runtime_attributes(tables, 3) == (void *)mat_bytes);
+
+    // The system table without runtime services still passes the kernel's check.
+    struct efi_system_table st;
+    memset(&st, 0x33, sizeof(st));
+    st.hdr.header_size = sizeof(st);
+    runtime_withhold(&st);
+    uint32_t crc = st.hdr.crc32;
+    st.hdr.crc32 = 0;
+    check("split: a withheld system table has no runtime services and a right checksum",
+          st.runtime_services == 0 && crc == efi_crc32(&st, sizeof(st)) &&
+              efi_crc32("123456789", 9) == 0xcbf43926u);
+}
+
 static void test_tsc(void)
 {
     struct tsc_result r;
@@ -788,6 +987,7 @@ int main(void)
     test_arena();
     test_static_map();
     test_runtime();
+    test_runtime_split();
     test_tsc();
     test_rng();
     test_dtree();

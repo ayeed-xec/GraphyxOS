@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "IOSurfaceConnection.h"
 #include "roles.h"
 #include "ws_port_memory.h"
 #include "ws_port_message.h"
@@ -223,6 +224,47 @@ static uint32_t pieces(mach_port_t connection, mach_port_t port, uint32_t serial
     return serial;
 }
 
+static mach_port_t iosurface(uint32_t row_bytes, uint32_t format, uint32_t *number)
+{
+    const struct IOSurfaceCreateRequest request = {
+        .whole = {.width = 8, .height = 8, .bytesPerElement = 4, .bytesPerRow = row_bytes},
+        .pixelFormat = format};
+    struct IOSurfaceInfo info;
+    uint32_t right = MACH_PORT_NULL;
+    CHECK(connection_create(&request, &info) == KERN_SUCCESS &&
+          connection_call(kIOSurfaceMethodMakePort, info.identifier, 0, &right) == KERN_SUCCESS);
+    CHECK(object_of(right) == IPC_OTYPE_IOKIT_IDENT);
+    *number = info.identifier;
+    return right;
+}
+
+// The other kind of memory, whose maker says less than the message or takes it back.
+static uint32_t iosurfaces(mach_port_t connection, mach_port_t port, uint32_t serial)
+{
+    enum { BGRA = 0x42475241, VOLATILE = 1, KEEP_CURRENT = 3 };
+    const mach_port_t self = mach_task_self();
+    uint32_t number, before;
+    mach_port_t right = iosurface(32, BGRA, &number);
+    for (int i = 0; i < 20; i++) { // main.c counts the server's rights afterwards
+        CHECK(mach_port_mod_refs(self, right, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS);
+        surface_offer(connection, port, right, serial++, true);
+    }
+    // The server reads it, so its maker cannot let the kernel empty it.
+    CHECK(connection_call(kIOSurfaceMethodSetPurgeable, number, VOLATILE, &before) != KERN_SUCCESS);
+    CHECK(connection_call(kIOSurfaceMethodSetPurgeable, number, KEEP_CURRENT, &before) ==
+              KERN_SUCCESS &&
+          before == 0);
+    mach_port_deallocate(self, right);
+    CHECK(connection_call(kIOSurfaceMethodRelease, number, 0, NULL) == KERN_SUCCESS);
+
+    surface_offer(connection, port, iosurface(64, BGRA, &number), serial++, false);
+    surface_offer(connection, port, iosurface(32, 0x34323076, &number), serial++, false);
+    right = iosurface(32, BGRA, &number);
+    CHECK(connection_call(kIOSurfaceMethodSetPurgeable, number, VOLATILE, &before) == KERN_SUCCESS);
+    surface_offer(connection, port, right, serial++, false);
+    return serial;
+}
+
 static void surfaces(void)
 {
     const mach_port_t self = mach_task_self();
@@ -261,7 +303,8 @@ static void surfaces(void)
     mach_port_t clock = MACH_PORT_NULL;
     CHECK(host_get_clock_service(mach_host_self(), SYSTEM_CLOCK, &clock) == KERN_SUCCESS);
     surface_offer(connection, port, clock, serial++, false);
-    pieces(connection, port, serial);
+    serial = pieces(connection, port, serial);
+    iosurfaces(connection, port, serial);
     ws_port_release(connection);
     queue_end(port);
 }

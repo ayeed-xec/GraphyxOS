@@ -8,7 +8,6 @@
 
 #define LAPIC_DEFAULT_INTERRUPT_BASE 0xD0
 
-extern "C" int cpu_number(void);
 extern "C" void lapic_end_of_interrupt(void);
 
 #define super IOCPUInterruptController
@@ -20,13 +19,42 @@ bool ACPICPUInterruptController::init(void)
         return false;
     for (int i = 0; i < 256; i++) {
         _strays[i] = 0;
+        _strayNew[i] = false;
         _strayLogged[i] = false;
     }
-    return true;
+    _strayReport = thread_call_allocate(&ACPICPUInterruptController::reportStrays, this);
+    return _strayReport != NULL;
+}
+
+/* On a thread: what the handler may not do itself. */
+void ACPICPUInterruptController::reportStrays(thread_call_param_t self, thread_call_param_t unused)
+{
+    ACPICPUInterruptController *me = (ACPICPUInterruptController *)self;
+    uint32_t counts[256];
+    OSData *data;
+
+    (void)unused;
+    for (int vector = 0; vector < 256; vector++) {
+        counts[vector] = me->_strays[vector];
+        if (me->_strayNew[vector] && !me->_strayLogged[vector]) {
+            me->_strayLogged[vector] = true;
+            IOLog("ACPICPU: stray vector 0x%x\n", vector);
+        }
+    }
+    data = OSData::withBytes(counts, sizeof(counts));
+    if (data) {
+        me->setProperty("IOInterruptStrays", data);
+        data->release();
+    }
 }
 
 void ACPICPUInterruptController::free(void)
 {
+    if (_strayReport) {
+        thread_call_cancel_wait(_strayReport);
+        thread_call_free(_strayReport);
+        _strayReport = NULL;
+    }
     OSSafeReleaseNULL(_messaged);
     super::free();
 }
@@ -38,16 +66,8 @@ void ACPICPUInterruptController::setMessagedController(IOPCIMessagedInterruptCon
 
 IOReturn ACPICPUInterruptController::handleInterrupt(void *refCon, IOService *nub, int source)
 {
-    int cpu, vector;
-
-    if (source < 0x100) {
-        cpu = (int)cpu_number();
-        vector = source;
-    }
-    else {
-        cpu = (source >> 8) & 0xff;
-        vector = source & 0xff;
-    }
+    /* The vector alone, or the processor above it. */
+    const int vector = source & 0xff;
 
     if (_messaged && vector >= kMessagedBase && vector < kMessagedBase + kMessagedCount) {
         _messaged->handleInterrupt(refCon, nub, vector);
@@ -63,17 +83,12 @@ IOReturn ACPICPUInterruptController::handleInterrupt(void *refCon, IOService *nu
         }
     }
 
+    /* In the interrupt: count, and leave the rest to a thread. */
     if (vector >= 0 && vector < 256) {
         _strays[vector]++;
-        if (!_strayLogged[vector]) {
-            OSData *counts;
-            _strayLogged[vector] = true;
-            IOLog("ACPICPU: stray vector 0x%x on cpu %u\n", vector, (unsigned)cpu);
-            counts = OSData::withBytes(_strays, sizeof(_strays));
-            if (counts) {
-                setProperty("IOInterruptStrays", counts);
-                counts->release();
-            }
+        if (!_strayNew[vector]) {
+            _strayNew[vector] = true;
+            thread_call_enter(_strayReport);
         }
     }
 

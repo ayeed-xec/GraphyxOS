@@ -5,7 +5,7 @@
  * Timing benchmark for the window scene: the review's reproduction (1024 one-point
  * windows on a 3840x2160 display), a client leaving with 3000 windows, visibility
  * reports for 4096 windows, and one small change beside 4096 windows. It reports
- * numbers and never fails the test.
+ * numbers, and fails only when something that it times does.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -36,7 +36,7 @@ static void *xalloc(size_t bytes)
     void *p = malloc(bytes);
     if (p == NULL) {
         printf("bench: out of memory\n");
-        exit(0);
+        exit(1);
     }
     return p;
 }
@@ -84,7 +84,7 @@ static void apply(struct ws_scene *s, ws_client_id client, const struct ws_op *o
     enum ws_status st = ws_scene_apply(s, client, ops, n, &failed);
     if (st != WS_OK) {
         printf("bench: commit failed at %zu\n", failed);
-        exit(0);
+        exit(1);
     }
 }
 
@@ -93,11 +93,11 @@ static struct ws_scene *scene_with_rect(struct ws_rect display)
     struct ws_scene *s = ws_scene_create(1);
     if (s == NULL) {
         printf("bench: out of memory\n");
-        exit(0);
+        exit(1);
     }
     if (ws_scene_set_displays(s, &display, 1) != WS_OK) {
         printf("bench: displays refused\n");
-        exit(0);
+        exit(1);
     }
     return s;
 }
@@ -120,7 +120,7 @@ static void bench_crossing(void)
     for (int i = 0; i < N; i++) {
         if (ws_scene_window_create(s, 1, &ids[i]) != WS_OK) {
             printf("bench: create failed\n");
-            exit(0);
+            exit(1);
         }
     }
     for (int i = 0; i < ROWS; i++)
@@ -149,7 +149,7 @@ static void bench_crossing(void)
     start = now_ms();
     if (ws_scene_take_damage(s, &out) != WS_OK) {
         printf("bench: take damage failed\n");
-        exit(0);
+        exit(1);
     }
     end = now_ms();
     printf("bench scene: 1024 crossing windows, take damage            %9.3f ms  "
@@ -171,7 +171,7 @@ static void bench_client_gone(void)
     for (int i = 0; i < N; i++) {
         if (ws_scene_window_create(s, 2, &ids[i]) != WS_OK) {
             printf("bench: create failed\n");
-            exit(0);
+            exit(1);
         }
         ops[i] = op_bounds(ids[i], R((i % 60) * 10, (i / 60) * 10, 30, 30));
     }
@@ -202,7 +202,7 @@ static void bench_visibility(void)
     for (int i = 0; i < N; i++) {
         if (ws_scene_window_create(s, 1, &ids[i]) != WS_OK) {
             printf("bench: create failed\n");
-            exit(0);
+            exit(1);
         }
         ops[2 * i] = op_bounds(ids[i], R((i % 64) * 8, (i / 64) * 8, 1, 1));
         ops[2 * i + 1] = op_order(ids[i], WS_PLACE_ABOVE, 0);
@@ -237,7 +237,7 @@ static void bench_commit_beside(void)
     for (int i = 0; i < N; i++) {
         if (ws_scene_window_create(s, 1, &ids[i]) != WS_OK) {
             printf("bench: create failed\n");
-            exit(0);
+            exit(1);
         }
         ops[i] = op_bounds(ids[i], R((i % 64) * 8, (i / 64) * 8, 1, 1));
     }
@@ -248,7 +248,7 @@ static void bench_commit_beside(void)
     ws_window_id other = 0;
     if (ws_scene_window_create(s, 2, &other) != WS_OK) {
         printf("bench: create failed\n");
-        exit(0);
+        exit(1);
     }
     struct ws_op one = op_bounds(other, R(100, 100, 5, 5));
     apply(s, 2, &one, 1);
@@ -281,11 +281,52 @@ static void bench_commit_beside(void)
     free(ops);
 }
 
+// New contents for one window, as a program that draws does it in each frame, beside the
+// windows of 15 others.
+static void bench_frame_beside(void)
+{
+    enum { CLIENTS = 15, EACH = 1024 };
+    const int runs = 1000;
+    struct ws_op *ops = xalloc(EACH * 2 * sizeof *ops);
+    for (int others = 0; others < 2; others++) {
+        struct ws_scene *s = scene_with_rect(R(0, 0, 512, 512));
+        ws_window_id own = 0;
+        for (ws_client_id c = 2; others && c < 2 + CLIENTS; c++) {
+            for (int i = 0; i < EACH; i++) {
+                if (ws_scene_window_create(s, c, &own) != WS_OK)
+                    exit(1);
+                ops[2 * i] = op_bounds(own, R(i % 512, (int)c, 1, 1));
+                ops[2 * i + 1] = op_order(own, WS_PLACE_ABOVE, 0);
+            }
+            apply(s, c, ops, EACH * 2);
+        }
+        if (ws_scene_window_create(s, 1, &own) != WS_OK)
+            exit(1);
+        struct ws_op frame = {.kind = WS_OP_SET_SURFACE, .window = own};
+        frame.u.contents.width = frame.u.contents.height = 100;
+        double start = now_ms();
+        for (int i = 0; i < runs; i++) {
+            frame.u.contents.surface = 1 + (uint32_t)i % 2;
+            apply(s, 1, &frame, 1);
+            ws_client_id client;
+            uint32_t surface;
+            while (ws_scene_next_released(s, &client, &surface))
+                continue;
+        }
+        double end = now_ms();
+        printf("bench scene: a frame's commit beside %5d windows          %9.6f ms\n",
+               others ? CLIENTS * EACH : 0, (end - start) / runs);
+        ws_scene_destroy(s);
+    }
+    free(ops);
+}
+
 int main(void)
 {
     bench_crossing();
     bench_client_gone();
     bench_visibility();
     bench_commit_beside();
+    bench_frame_beside();
     return 0;
 }

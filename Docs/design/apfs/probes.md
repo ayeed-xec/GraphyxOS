@@ -1660,6 +1660,15 @@ string in the superblock), `Statistics`.
   bytes, deletion, mounting and reverting are not recorded.
 - **Encryption:** the cipher, the key derivation and the bytes of a recovery key (J).
 - **Seals, firmlinks:** their bytes (A-7, K.10).
+- **Long runs of combining marks:** L.2 tried runs of 2 to 6. Whether macOS takes a name with more
+  than 32 of them in a row, and what hash it gives it, is not known. Our reader lists such a name
+  and does not look it up or make one.
+- **A name that is there, spelled with more than 255 units:** L.4 and E tried long names that were
+  new. Where the composed form of 255 units exists, our lookup also finds it by its decomposed form
+  of 256 and above, and making that name gives `EEXIST`, not `ENAMETOOLONG`; nothing changes.
+  R27 in `Tests/probes/REQUESTS.md` asks a Mac.
+- **LZFSE blocks with the header `bvx1`:** no fixture has one, and Apple's published encoder writes
+  `bvx2`. A file with one is not read (`ENOTSUP`).
 - **Everything here is macOS 26.3**, not 26.5, on one Mac. Two parts depend on the machine: the
   16 KiB steps of K.2 match its page size, and the speeds of N.
 
@@ -1776,8 +1785,10 @@ for 8, a record of the pool queue for 8. That gives every row here and in B.7.
   data volumes with the contents, holes, owners, flags, times and attributes that were written.
 - **The time of the last read** moves when it is older than that of the last write, for a file and a
   folder. A file with a later one kept it, though it was from 2020 and the change time was new, and
-  so did one of 25 hours ago. A second read moved nothing. Two equal times were not tried; Apple's
-  reference says "older".
+  so did one of 25 hours ago. A second read moved nothing. A file whose two times are equal kept
+  its own as well (a later run, same macOS): "older" is meant strictly, as Apple's reference says.
 - **Setting `com.apple.ResourceFork` or `com.apple.decmpfs` on a compressed file** succeeds and
   decompresses it: the flag 0x20 is gone, the contents are the same, and the only attribute is then
   the one that was set.
+- Not tried: removing `com.apple.decmpfs` from a compressed file with `XATTR_SHOWCOMPRESSION`. Our
+  kernel refuses it (EPERM), because the size of the file is in that attribute.

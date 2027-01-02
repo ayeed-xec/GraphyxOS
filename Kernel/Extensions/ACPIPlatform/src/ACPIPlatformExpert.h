@@ -12,6 +12,7 @@
 
 class ACPICPU;
 class ACPICPUInterruptController;
+class EFINVRAM;
 class IORTC;
 class IOTimerEventSource;
 class IOWorkLoop;
@@ -28,6 +29,9 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     IOWorkLoop *_workLoop;
     IOTimerEventSource *_timer;
     bool _phase2;
+    uint32_t _waited; /* the timer's own: how often it fired */
+    IOService *_root;
+    EFINVRAM *_nvram;
 
     static int mapTable(uint64_t phys, uint64_t len, struct acpi_map *out);
     static uint64_t findRSDP(IOService *provider);
@@ -35,6 +39,7 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
     void publishCPUNub(const struct acpi_cpu *cpu, bool boot);
     void publishRTCNub(void);
+    void publishDevices(void);
 
   public:
     virtual IOService *probe(IOService *provider, SInt32 *score) override;
@@ -50,6 +55,7 @@ class ACPIPlatformExpert : public IODTPlatformExpert {
     virtual void getUTCTimeOfDay(clock_sec_t *secs, clock_nsec_t *nsecs) override;
     virtual void setUTCTimeOfDay(clock_sec_t secs, clock_nsec_t nsecs) override;
     virtual int haltRestart(unsigned int type) override;
+    virtual bool getMachineName(char *name, int maxLength) override;
 
     void cpuRegistered(ACPICPU *cpu);
     void startPhase2(void);

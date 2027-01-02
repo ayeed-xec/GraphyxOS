@@ -70,6 +70,7 @@ comp  Kernel/Extensions/GOPFramebuffer
 comp  Kernel/Extensions/VirtIOGPU
 comp  Kernel/Extensions/IOStorageFamily
 comp  Kernel/Extensions/IOPCIFamily
+comp  Kernel/Extensions/IOSurface-kext
 comp  Kernel/Extensions/IOFireWireFamily
 comp  Kernel/Extensions/IOFireWireFamily-headers
 
@@ -92,6 +93,8 @@ comp  Libraries/libxo
 comp  Libraries/zlib
 comp  Libraries/bzip2
 comp  Libraries/xz
+comp  Libraries/libDER
+comp  Libraries/libDER-headers
 comp  Libraries/libcorecrypto
 comp  Libraries/libcorecrypto_static
 comp  Libraries/libSystem
@@ -177,6 +180,8 @@ comp  Frameworks/CoreFoundation-headers
 comp  Frameworks/CoreGraphics
 comp  Frameworks/Foundation
 comp  Frameworks/Foundation-headers
+comp  Frameworks/IOSurface
+comp  Frameworks/IOSurface-headers
 comp  Frameworks/CoreText
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
@@ -190,6 +195,7 @@ comp  Services/kernelmanagerd
 comp  Services/launchd
 comp  Services/Libnotify
 comp  Services/mDNSResponder
+comp  Services/WindowServer
 dir   Commands
 comp  Commands/adv_cmds
 comp  Commands/apfs_cmds
