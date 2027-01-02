@@ -463,6 +463,22 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
 - State: open.
 
+### R105 to R107 launchd: whose rights open a daemon's streams; `ExitTimeOut` and `ThrottleInterval` 0
+- Needed by: launchd L4 (`xpcproxy`, ADR-416) and L5 (shutdown).
+- Spec: `Docs/spec/launchd.md`, the order of the proxy's steps; "Shutdown".
+- Probe: not in `Tests/probes/launchd-probe.sh` yet: both need root on the Mac (a daemon in the
+  system's domain), and the script runs as an ordinary user. `pending-probe`.
+- Asks:
+  - R105: a daemon with `UserName` and `StandardOutPath`: the owner of a file that launchd makes
+    for it; whether the job starts when the path is in a directory that only root may write;
+    whether a symbolic link at the path is followed, and with whose rights; what a FIFO at the
+    path does; the same for `WorkingDirectory` in a directory closed to the user.
+  - R106: `ExitTimeOut` 0 on a job that ignores SIGTERM: `launchd.plist(5)` says that 0 is
+    infinity and can stall shutdown; whether shutdown of macOS 26.5 still waits without end.
+  - R107: `ThrottleInterval` 0 and 1 with `KeepAlive` on a program that ends at once: the
+    number of starts in 30 seconds. This one needs no root and goes into the script.
+- State: open.
+
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
 answers so far are explained in `Tests/probes/windowserver/windowserver-study.md`. All
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
@@ -615,6 +631,24 @@ windows they open themselves, take no picture and ask for no permission.
   (whether leading zero bytes are kept, and which keys are refused); `rsa-exponent`,
   `rsa-crypt`, `rsa-decrypt-padding`, `rsa-containers`, `rsa-from-data`, `rsa-generate`;
   `checksum`. Keys are made for the run, and none is printed.
+- Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
+  into a new folder under `.scratch/probes`.
+- State: observed in `results/20261231T112923Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim (Rosetta
+  only). `number-random` ended by its alarm and settles nothing: R51. The other rows of
+  `Docs/spec/commoncrypto.md` are settled for 26.3, and `Tests/host/libcommonCrypto/run.sh`
+  holds our library to the same lines, less the undefined ones of `checksum` (ADR-357).
+
+### R51 commoncrypto/publickey: what R50 left open
+- Needed by: `libcommonCrypto` Group C (ADR-357).
+- Spec: `Docs/spec/commoncrypto.md`, "Answers only a Mac has"
+- Probe: `Tests/probes/commoncrypto/publickey`
+- Asks: `number-random` (each request in a child of its own, so one that never ends takes
+  only its own answer); `no-answer` (whether a division without an answer sets its result or
+  leaves it, also for `CCBigNumMulMod`, `CCBigNumModI` and a negative modulus); `dh-edge`
+  (peer values around the prime); `rsa-modulus` (even and short moduli); `rsa-lengths` (how
+  far apart the lengths of two primes may be); `rsa-size` (the smallest key that is made).
+  The other lines are those of R50 and have to come out the same.
 - Run: `Tests/probes/run.sh commoncrypto/publickey`. It needs no password and writes only
   into a new folder under `.scratch/probes`.
 - State: open
@@ -1077,6 +1111,532 @@ windows they open themselves, take no picture and ask for no permission.
   result and what is in the buffer), `gcm-order` (associated data, text and tag before the IV, and
   associated data after the text).
 - State: open
+
+### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
+- Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/classes`
+- Asks: `image` (the path AppKit's classes are loaded from, with its version letter), `owner`
+  (the image of 31 classes that AppKit's headers declare and another library may define),
+  `class` (each class of AppKit's image whose name has no leading underscore: superclass, the
+  superclass's image, instance size), `class-count`, `loaded` (the system libraries in a
+  process that uses AppKit). Names from the runtime's public functions only.
+- State: open
+
+### R371 appkit/metrics: the geometry of standard controls and the fonts they choose
+- Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/metrics`
+- Asks: for each control size, `control` (intrinsic and fitting size, alignment rectangle
+  insets, baselines of 11 button styles, checkbox, radio, label, text, secure, search and combo
+  fields, date picker, colour well, level indicator, stepper, switch, sliders, pop-up and
+  pull-down buttons, a segmented control, progress indicators), `fit`, `cell` (drawing, title
+  and image rectangles), `width` (five titles of different length: the text's width beside the
+  widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
+  `font` (point size and line metrics of the fonts the system chooses;
+  no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
+- State: open
+
+### R372 appkit/colors: the system colours as numbers, for each appearance
+- Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/colors`
+- Asks: `setting` (which accent is chosen on the Mac that ran it; `accent-set`, whether one is
+  set at all, was added after the first run), `system` (sRGB components of
+  57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
+  high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
+  pressed, disabled and rollover forms).
+- State: open
+
+### R373 appkit/frames: window frames, title bar buttons, levels and screens
+- Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/frames`
+- Asks: `frame` (what eight style masks add on each side of the content, and the least width
+  for a title), `window` (frame, layout rectangle, content view, least sizes, shadow, whether it
+  can be key or main, level), `button` (the standard buttons' rectangles in the window),
+  `cascade`, `level` (the numbers of the public levels), `screen` (frame, visible frame, scale,
+  safe area), `menu-bar` (the status bar's thickness). No window is ordered in.
+- State: open
+
+### R374 appkit/menus: the geometry of menus, from the sizes they ask for
+- Needed by: S25 AppKit, phase A5 (`Docs/spec/AppKit.md`, "Menus"; ADR-998, ADR-1001).
+- Spec: `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/menus`
+- Asks: `height` (the size of a menu with no item, with one to eight equal items, with one and
+  two separators, a separator alone, a section header: item and separator heights and the
+  padding follow by difference), `width` (titles of four lengths beside the text's own width;
+  what a key equivalent with one and with all modifiers, a submenu, a state mark, no state
+  column, three indentation levels, images of 16 and 32 points and a minimum width add),
+  `font`, `bar` (the menu bar's height, the status bar's thickness), `pop-up` (a pop-up
+  button's menu for each control size). No menu is opened.
+- State: open
+
+### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports
+- Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";
+  `Docs/spec/census/appkit-demand.md`; ADR-991, ADR-997, ADR-1005).
+- Spec: `Docs/spec/census/appkit-demand.md`, `Docs/spec/AppKit.md`
+- Probe: `Tests/probes/appkit/imports`
+- Asks: `appkit`, `link` and `link-count` (the libraries AppKit's loaded image links, and which
+  it re-exports, from its load commands by public dyld calls), `tool` (whether the Mac has
+  `nm`), `scanned` (how many programs under `/Applications` and `/System/Applications` were
+  read and how many import from AppKit), `class` and `symbol` (each imported name with the
+  number of programs that import it, most used first), `total`. It reads each program's own
+  list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
+  for some minutes.
+- Run: `Tests/probes/run.sh appkit/imports`
+- State: open
+
+### R350 quartzcore/census: what QuartzCore exports, and which classes it has
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
+  list of the framework's stub, and the class table.
+- Spec: `Docs/spec/QuartzCore.md`, "Census" (marked not measured).
+- Probe: `Tests/probes/quartzcore/census`.
+- Asks: `link` and `link-count` (the libraries it links); `export` and `export-count` (every
+  exported name); `class` and `class-count` (the classes its image registers, with
+  superclasses); `public-class` (image and instance size of each documented class);
+  `constant` (the text of every public string constant).
+- State: open.
+
+### R351 quartzcore/values: defaults, transform bits, key paths and hit testing
+- Needed by: S24 Core Animation, phase 1: the expected values of the host suites
+  `quartzcore_transform` and `quartzcore_model`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 11, 18, 20, 22, 23 and 27 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/values` (opens no window).
+- Asks: `default` (every property of a new layer, of each animation class and of a
+  transaction); `timing-function` (control points of the five named functions);
+  `transform` (each entry of what the `CATransform3D` functions give, as hexadecimal
+  doubles); `key-path` and `key-path-transform` (reading and setting fields of points,
+  sizes, rectangles and transforms); `frame`; `hit-test`.
+- State: open.
+
+### R352 quartzcore/animation: implicit actions
+- Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Actions and implicit
+  animation").
+- Spec: `Docs/spec/QuartzCore.md`, claims 4, 30 and 31 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation` (opens one small window of its own).
+- Asks: `implicit` (the action for each key, in a window and outside, its class, key path,
+  values, fill mode and timing function; the search order with a delegate, `actions` and
+  `style`); `keys` (the order of `animationKeys`, and whether an added animation can be
+  changed); `default-duration`.
+- State: open.
+
+### R353 quartzcore/animation: time, and the curve of a timing function
+- Needed by: S24 Core Animation, phase 1: the expected values of `quartzcore_timing`.
+- Spec: `Docs/spec/QuartzCore.md`, claims 5, 8 and 13 (`pending-probe`); ADR-963.
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `timing` (a ramp from 0 to 1 read at 18 times for each fill mode, for repeats,
+  autoreverse, `timeOffset`, speeds 2, 0.5, 0 and -1, groups, additive and cumulative);
+  `timing-function-values` (17 inputs for each named function and seven others);
+  `basic` (the seven ways to give from, to and by); `begin-time`.
+- State: open.
+
+### R354 quartzcore/animation: how each type of value is mixed
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`; ADR-964 for transforms.
+- Spec: `Docs/spec/QuartzCore.md`, claims 35, 38 and 39 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `interpolate` (colors of different alpha and color space, transforms a quarter, half,
+  three quarters and a full turn apart, with scale, mirror, shear and perspective, rectangles,
+  points, paths, `contents`, booleans, strings, a key of the program's own); `keyframe`
+  (each calculation mode for numbers, points and a path, with key times, segment timing
+  functions, tension, continuity and bias, rotation modes, and the value functions).
+- State: open.
+
+### R355 quartzcore/animation: springs
+- Needed by: S24 Core Animation, phase 1: `quartzcore_animation`.
+- Spec: `Docs/spec/QuartzCore.md`, claim 36 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `spring` (`settlingDuration` for 14 sets of mass, stiffness, damping and velocity;
+  the curve of each at 33 times; whether a duration cuts or stretches the curve; what a
+  perceptual duration and a bounce give as mass, stiffness and damping).
+- State: open.
+
+### R356 quartzcore/animation: presentation layers, delegates and completion blocks
+- Needed by: S24 Core Animation, phases 1 and 2 (`Docs/spec/QuartzCore.md`, "The three
+  trees", "Transactions").
+- Spec: `Docs/spec/QuartzCore.md`, claims 25, 32, 44 and 45 (`pending-probe`).
+- Probe: `Tests/probes/quartzcore/animation`.
+- Asks: `presentation` (for a layer in no window, before and after a commit; the same
+  object twice or not); `delegate` (thread and time of did-start and did-stop, and
+  `finished` for a removed animation); `completion` (nested transactions, an animation
+  removed early, a block set twice, a commit from a second thread); `transaction-values`
+  (what a nested transaction reads, and what is left after a commit).
+- State: open.
+
+### R357 quartzcore/speed: the program's side of Core Animation on a Mac
+- Needed by: S24 Core Animation, the goals of `Docs/spec/QuartzCore.md`, "Performance".
+- Spec: `Docs/spec/QuartzCore.md`, "Performance" (marked not measured).
+- Probe: `Tests/probes/quartzcore/speed` (opens one small window of its own).
+- Asks: `speed` lines, least, median, 95th percentile and worst of 30 runs over 1,000
+  layers: making a layer, setting a property with and without an implicit animation,
+  reading one, adding an animation, a presentation layer, a hit test, and whole commits.
+- State: open.
+### R300 coregraphics/library: what CoreGraphics links and exports, which headers it has and which image owns a function
+- Needed by: CoreGraphics, all phases; the export list (`Docs/spec/CoreGraphics-exports.md`) and ADR-891.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/library`
+- Asks: `library`, `link`, `dependency` (install name, versions, linked libraries and what they
+  re-export); `owner` (the image of sixteen public functions, among them displays, windows,
+  events and the two image file functions); `sdk`, `header`, `type-home` (which header defines
+  the base types); `export`, `export-count`, `export-total`, `private-family`, `swift-count`,
+  `not-in-stub`, `stub-only`. It needs the command line tools for the SDK.
+- State: open
+
+### R301 coregraphics/types: layouts, enum values, constants and how the objects behave as Core Foundation types
+- Needed by: CoreGraphics, phase 1, before the headers merge (ADR-310).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/types`
+- Asks: `layout`, `enum`, `constant`, `type-id`, `description`, `equal-hash`, `retain`, `null`.
+- State: open
+
+### R302 coregraphics/geometry: what every rectangle and transform function answers, also for NaN, infinity and null
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/geometry`
+- Asks: `make`; `rect-get`, `rect-standardize`, `rect-is`, `rect-integral`, `rect-inset`,
+  `rect-offset`, `rect-union`, `rect-intersection`, `rect-intersects`, `rect-contains-rect`,
+  `rect-equal`, `rect-contains-point`, `rect-divide`; `point-equal`, `size-equal`;
+  `dictionary`; `transform-make`, `transform-op`, `transform-invert`, `transform-is`,
+  `transform-apply`, `transform-decompose`.
+- State: open
+
+### R303 coregraphics/path: the elements that every path function makes, boxes, hit tests and copies
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/path`
+- Asks: `build`, `arc`, `transform`, `box`, `is-rect`, `contains`, `equal`, `copy`, `dash`,
+  `stroke`, `flatten`, `nan`, `current`.
+- State: open
+
+### R304 coregraphics/color: colour spaces, converted values and what an 8-bit context stores for a colour
+- Needed by: CoreGraphics, phase 1 and phase 6 (ADR-898).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/color`
+- Asks: `space-made`, `space`, `space-flags`, `space-icc` (a length, never the bytes); `color`;
+  `match`; `ramp`; `draw8`; `intent`.
+- State: open
+
+### R305 coregraphics/bitmap: which pixel formats a bitmap context accepts and how it lays them out
+- Needed by: CoreGraphics, phase 1 and phase 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/bitmap`
+- Asks: `format`, `format-count`, `row`, `row-given`, `size`, `initial`, `getters`, `defaults`,
+  `image`, `orientation`, `with-data`, `pixel-formats`.
+- State: open
+
+### R306 coregraphics/fill: the coverage of filled shapes, pixel by pixel
+- Needed by: CoreGraphics, phase 1 (ADR-894).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/fill`
+- Asks: `sweep-x`, `sweep-y`, `sweep-fine`, `sweep-width`, `diagonal`, `overlap`, `rule`,
+  `aliased`, `circle`, `tiny`, `alpha`, `quantize`, `clear`, `ctm`, `mode`.
+- State: open
+
+### R307 coregraphics/stroke: the pixels of strokes: caps, joins, dashes, thin lines and degenerate subpaths
+- Needed by: CoreGraphics, phase 1 (ADR-897).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/stroke`
+- Asks: `line`, `cap`, `join`, `closed`, `degenerate`, `dash`, `scale`, `curve`, `rect`,
+  `segments`, `replace`, `alpha`.
+- State: open
+
+### R308 coregraphics/blend: the arithmetic of source-over and of every blend mode
+- Needed by: CoreGraphics, phases 1 and 4 (ADR-895).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/blend`
+- Asks: `over-gray`, `over-rgba`, `over-table`, `mode`, `mode-gray`, `space`, `deep`,
+  `global-alpha`, `cover-alpha`, `copy-clear`.
+- State: open
+
+### R309 coregraphics/clip: the edges of clips, how clips combine, and clip masks
+- Needed by: CoreGraphics, phases 1 and 5 (ADR-896).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/clip`
+- Asks: `rect`, `product`, `path`, `rects`, `nest`, `box`, `empty`, `mask`, `ctm`.
+- State: open
+
+### R310 coregraphics/gstate: what the graphics state holds and what painting does to the path
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/gstate`
+- Asks: `ctm`, `save`, `path`, `no-point`, `fill-empty`, `colors`, `alpha`, `flush`, `type`.
+- State: open
+
+### R311 coregraphics/image: which images can be made and the pixels that drawing them stores
+- Needed by: CoreGraphics, phases 1 and 5.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/image`
+- Asks: `create`, `create-count`, `provider-short`, `draw-exact`, `decode`, `mask`, `crop`, `copy`,
+  `scale-up`, `scale-down`, `subpixel`, `edge`, `rotate`, `alpha`, `tiled`, `colorspace`,
+  `from-context`, `getters`.
+- State: open
+
+### R312 coregraphics/data: when data providers and consumers call their callbacks
+- Needed by: CoreGraphics, phase 1.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/data`
+- Asks: `sequential`, `direct`, `with-data`, `cfdata`, `file`, `info`, `consumer`, `typeid`.
+- State: open
+
+### R318 coregraphics/speed: how long Apple's software renderer takes for fixed scenes
+- Needed by: CoreGraphics, the benchmark comparison (ADR-902).
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/speed`
+- Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
+  an idle machine on mains power; the times differ from run to run.
+- State: open
+
+The ten `coretext` probes ask macOS about a small font of ours that `coretext/testfont.h` builds
+in memory (ADR-945), so their numbers can be compared exactly. No table, outline or metric of an
+Apple font is printed. All ten: `Tests/probes/run.sh coretext/library coretext/font coretext/outline
+coretext/line coretext/typesetter coretext/frame coretext/descriptor coretext/cascade
+coretext/manager coretext/speed`.
+
+### R330 coretext/library: what CoreText exports, loads and which class a `CTFont` has
+- Needed by: CoreText phase 1, AppKit (`NSFont`), ADR-930.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/library`
+- Asks: `version`, `type`, `class` (the Objective-C class and CF type of one object of each kind), `image`
+  (the font and text libraries that are loaded), `export` (every documented name, and the image that
+  has it), `constant` (values of the exported constants).
+- State: open
+
+### R331 coretext/font: the numbers, names and traits `CTFont` gives for a font whose tables are known
+- Needed by: CoreText phase 1 and ADR-934.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/font`
+- Asks: `metrics`, `bounding-box`, `matrix`, `name`, `name-key`, `traits` (weight and width classes to
+  trait values), `glyphs-for-characters`, `advance`, `bounding-rect`, `optical-bounds`,
+  `vertical-translation`, `ligature-carets`, `tables`, `character-set`, `features`,
+  `variation-axes`, `descriptor-from-data` (bytes that are no font), and copies of a font.
+- State: open
+
+### R332 coretext/outline: the shape of a glyph's path, and whether anything is fitted to the pixel grid
+- Needed by: CoreText phase 1 and ADR-934, CoreGraphics' glyph drawing.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/outline`
+- Asks: `path`, `path-bounds`, `element` (every path element of our own font's glyphs at three sizes),
+  `render` and `row` (one glyph drawn at quarter pixels with each text setting of the context).
+- State: open
+
+### R333 coretext/line: what `CTLine` measures, and how it maps positions to characters
+- Needed by: CoreText phase 2.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/line`
+- Asks: `line`, `line-run`, `bounds`, `image-bounds`, `offsets`, `hits`, `carets`, `flush`, `justified`,
+  `truncated`, each for 35 strings.
+- State: open
+
+### R334 coretext/typesetter: where lines break, what tabs do, and the order of bidirectional runs
+- Needed by: CoreText phase 3 and ADR-939.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/typesetter`
+- Asks: `whole`, `rest`, `break`, `break-offset`, `wrap`, `offsets`, `hits`.
+- State: open
+
+### R335 coretext/frame: where a frame puts its lines, for each paragraph setting and path
+- Needed by: CoreText phase 3.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/frame`
+- Asks: `frame`, `frame-line`, `style-value`, `suggest`, `delegate`, `attachment-line`, `vertical-line`.
+- State: open
+
+### R336 coretext/descriptor: how descriptors match, in which order, and what a missing font becomes
+- Needed by: CoreText phase 4 and ADR-937.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/descriptor`
+- Asks: `unmatched-attributes`, `attribute`, `localized`, `match-all`, `match-one`, `match-size`,
+  `descriptor-copy`, `create-with-descriptor`, `create-with-name`, `create-with-options`,
+  `font-copy-traits`, `font-copy-family`, `collection`, `collection-sorted`, `available-...`,
+  `system-name`, `ui-font`.
+- Note: registers nine fonts of ours in process scope only. Of Apple's fonts it prints names,
+  traits and paths.
+- State: open
+
+### R337 coretext/cascade: which font shows a character the chosen font lacks
+- Needed by: CoreText phase 4 and ADR-941.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/cascade`
+- Asks: `base`, `cascade-list`, `for-string`, `line-runs`, `for-string-language`, `line-language`,
+  `last-resort`.
+- Note: prints names of Apple's fonts only.
+- State: open
+
+### R338 coretext/manager: registration in process scope, its errors and its notification
+- Needed by: CoreText phase 4 and ADR-940.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/manager`
+- Asks: `constant`, `constant-string`, `supported`, `scope`, `descriptors-from-url`,
+  `descriptors-from-data`, `data-only`, `lists`, `register`, `unregister`, `lookup`, `held-font`,
+  `notification`, `register-graphics-font`, `register-urls`, `register-descriptors`,
+  `auto-activation`, `group`, `stopped`.
+- Note: each group of questions runs in a process of its own, because the first run (macOS 26.3)
+  ended with signal 6 part of the way; `stopped` names the group, the signal and the call.
+  Process scope only; the Mac's own fonts and settings are not changed. Temporary files are
+  removed at the end.
+- State: open
+
+### R339 coretext/speed: how long the calls of our benchmark plan take on a Mac
+- Needed by: CoreText's benchmark floors, ADR-942.
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/speed`
+- Asks: `speed` (one line a row of the plan, nanoseconds for one unit), `speed-frame`, `speed-breaks`.
+- Run: on a Mac that is otherwise idle; its rows under Rosetta settle nothing.
+- State: open
+
+### R340 coretext/widths: how wide the characters of the system font are
+- Needed by: the system font, ADR-936 and ADR-946 (the user's decision of 2027-01-01).
+- Spec: `Docs/spec/CoreText.md`
+- Probe: `Tests/probes/coretext/widths`
+- Asks: `font` (what each way to ask for a weight gives), `set` (one number over all widths of a
+  set), `widths` (the advances, sixteen characters a line): ASCII from 6 to 40 points and at larger
+  sizes in two weights, and Latin, Greek, Cyrillic and signs at nine weights and four sizes. It asks
+  CTFont for advances only; it opens no font file and reads no table.
+- Run: `Tests/probes/run.sh coretext/widths`. It is not one of the ten above.
+- State: open
+
+The next requests are for the names and versions that software looks up (ADR-840).
+
+### R280 kernel/kexts: the identity of the kexts that GRAPHYX has its own code for
+- Needed by: ADR-840 and `Tools/ci/mac-kext-ids.txt`. Our `Image4`, `tmpfs`, `ACPIPlatform` and
+  `IO82574L` keep an identifier of ours until a Mac shows the one macOS has, and every kext of
+  ours has version `1.0.0` until a Mac shows Apple's. xnu loads early only identifiers under
+  `com.apple.kec.`; Apple's Image4 is not under it, and no public source says how it is loaded
+  before the trust caches.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/kernel/kexts`
+- Asks: `disk` (how many kexts `/System/Library/Extensions` has); `kext` (identifier, bundle,
+  versions, `OSBundleRequired`, whether it is a kernel external component or a security
+  extension); `needs` (its `OSBundleLibraries`); `user` (every kext of Apple that names Image4 or
+  AMFI as a library); `loaded` (the order in which the running kernel loaded its first sixty
+  kexts and ours, with versions and dependencies).
+- Run: `Tests/probes/run.sh kernel/kexts`, on each Mac, and on an Intel Mac if there is one (the
+  ACPI and Intel network kexts are only there). It reads `Info.plist` files and asks IOKit for the
+  list of loaded kexts. It prints only kexts whose identifier is under `com.apple.`, loads and
+  changes nothing, and needs no permission.
+- State: open
+
+### R281 libsystem/dylib-ids: the versions macOS's dynamic libraries state about themselves
+- Needed by: ADR-840 and the host suite `manifest_versions`, which compares each manifest with the
+  `kind=id` lines of the results. Most of the 45 libraries we build have no such line yet; what
+  the results have comes from load commands of other programs. This reads each library's own
+  `LC_ID_DYLIB` and prints it in that form.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/libsystem/dylib-ids`
+- Asks: `link kind=id` (for each install name: current and compatibility version, or
+  `loaded=no` when macOS has no such library).
+- Run: `Tests/probes/run.sh libsystem/dylib-ids`. Most wanted on macOS 26.5, which no result so
+  far is from; 26.3 and 26.6.2 differ for CoreFoundation and libc++.
+- State: open
+
+### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
+- Needed by: tmpfs, ADR-860.
+- Spec: `Docs/spec/tmpfs.md`, Behavior 9.
+- Probe: `Tests/probes/vfs/tmpfs-limit`
+- Asks: `volume` (what `statfs` says of a 4 MiB volume), `hole-made` and `hole-made-space` (a hole
+  twice the volume), `hole-read-call`, `hole-read-map` and `hole-read-map-space` (what reading it
+  costs, and whether a read through a mapping is ever refused), `hole-write-map`,
+  `hole-write-map-space` and `hole-write-map-kept` (how a writer through a mapping is told that
+  there is no room, and which pages stay), `full-write`, `full-hole-read-map`,
+  `full-hole-write-map` (the same on a volume that `write(2)` filled), `end-space`.
+- Run: the probe runs as the normal user, and macOS mounts tmpfs for root only, so the volume is
+  made first and removed afterwards:
+
+  ```
+  mnt="$(mktemp -d)"
+  sudo mount_tmpfs -s 4m "$mnt"
+  sudo chmod 1777 "$mnt"
+  Tests/probes/run.sh --workdir "$mnt" vfs/tmpfs-limit
+  sudo umount "$mnt"
+  ```
+
+  In a directory that is not on a tmpfs volume of 1 to 8 MiB the probe prints `refused` with
+  what it found, and asks nothing.
+- State: open
+
+### R27 syscall/files: a name that is there, in a spelling that is too long for a new one
+- Needed by: APFS (`Docs/design/apfs/probes.md`, section P).
+- Spec: `Docs/spec/syscall/files.md`
+- Probe: `Tests/probes/syscall/files`, on APFS.
+- Asks: `long-apart-absent`, `long-apart-stat`, `long-apart-create`, `long-apart-mkdir`,
+  `long-apart-unlink`.
+- State: open
+
+### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
+- Needed by: CoreServices C1, and the order of all phases.
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/library`
+- Asks: `id`, `link` and `link-count` (CoreServices and every part inside it); `export`, `reexport` and
+  `export-total` (their export lists); `home` (the image of each name that measured programs bind);
+  `service` and `mach-service` (the jobs of macOS that belong to it).
+- State: open
+
+### R481 coreservices/events: what FSEventStream reports, and what a slow client gets
+- Needed by: CoreServices C1 and C2 (ADR-1111).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/events`
+- Asks: `event` and `events` by case (each kind of change slowly and at once, with and without `NoDefer`, in
+  three path forms; a missing path; `WatchRoot`; past and future ids; `IgnoreSelf`, `MarkSelf`, an
+  excluded folder); `current-id`, `latest-id`, `device-uuid`; `delivery-time`; `burst` (10,000 files,
+  also with a callback that stands still); `hidden` (counts only, no path).
+- State: open
+
+### R482 coreservices/files: what an FSRef follows, and the errors of the File Manager calls
+- Needed by: CoreServices C3 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/files`
+- Asks: `make`, `path`, `compare`, `bytes`, `small-buffer` (rename, move, delete, links, damaged references);
+  `make-options`, `iterator-open`, `iterator-bulk`, `iterator-close`, `status-comment`;
+  `folder` (15 folder types in five domains; nothing is created).
+- State: open
+
+### R483 coreservices/text: encodings, conversion, sniffing, and UCKeyTranslate
+- Needed by: CoreServices C3 and C4 (ADR-1112).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/text`
+- Asks: `encoding`, `encoding-list`; `convert`, `convert-flush` (19 inputs, with bad and cut ones); `sniff`,
+  `sniff-rank`; `key` (a keyboard table built by the probe: modifiers, dead keys, sequences).
+- State: open
+
+### R484 coreservices/types: the types macOS declares, and which type a tag gives
+- Needed by: CoreServices C5 (ADR-1113).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/types`
+- Asks: `type`, `conforms`, `tag`, `preferred-tag` for each type that a bundle under `/System/` declares;
+  `for-tag`, `all-for-tag`; `dynamic` (names for tags that no type has); `compare`, `ostype-string`, `time`.
+  A type that another application declares is never named.
+- State: open
+
+### R485 coreservices/launch: answers of the Launch Services queries, and Apple event data
+- Needed by: CoreServices C6, C8 and C9 (ADR-1114, ADR-1115).
+- Spec: `Docs/spec/coreservices.md`
+- Probe: `Tests/probes/coreservices/launch`
+- Asks: `by-identifier`, `default-for-url`, `all-for-url`, `default-for-type`, `handler`, `role-handlers`,
+  `scheme-handlers`, `display-name`, `time`; `constant`
+  (quarantine keys); `flatten`, `unflatten`, `coerce`, `attribute`, `permission`. Applications that are
+  not part of macOS are never named.
+- State: open
+
+### R160 windowserver/drawing: what makes a surface "in use"
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "State").
+- Spec: `Docs/spec/windowserver.md`, claim 30 (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: `IOSurfaceIsInUse` in the maker after each of these steps alone: a Mach port is made; that
+  right is deallocated; another process has looked the surface up and has no count; that process
+  raises its count; it lowers it; it raises it again and is killed. Also whether
+  `IOSurfaceDecrementUseCount` below 0 changes anything.
+- State: pending-probe. GRAPHYX says in use while any process has a count or a right exists.
+
+### R161 windowserver/drawing: IOSurface's keys, limits and components
+- Needed by: WS-21 (`Docs/design/IOSURFACE.md`, "The framework").
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: to write, in `Tests/probes/windowserver/drawing`.
+- Asks: the string of every public `kIOSurface...` key; `IOSurfaceGetPropertyMaximum` and
+  `IOSurfaceGetPropertyAlignment` for each; for surfaces of BGRA, 420v and an unknown format, made with
+  and without component information, what the functions about components and subsampling answer;
+  whether two lookups of one surface give one object; whether a value over 64 KiB is kept; what
+  `IOSurfaceGetWidthOfPlane` gives for plane 0 of a surface without planes, and for one too high.
+- State: pending-probe. The key strings here are the names without the leading k.
 
 ### R441 libsystem/signposts: who owns the signpost and system-version functions, and what they return
 - Needed by: S16 Swift, step 1 (`Docs/spec/Swift.md`; ADR-557).

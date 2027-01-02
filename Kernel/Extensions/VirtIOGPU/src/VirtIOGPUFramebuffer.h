@@ -18,17 +18,23 @@
 
 class VirtIOGPUFramebuffer;
 
-/* RAM the device reads pixels from, in as many pieces as there are. */
+/*
+ * A picture in RAM, in as many pieces as there are. What is drawn in place, with
+ * nobody saying when, has a second memory beside it that the device reads.
+ */
 class PixelMemory : public OSObject {
     OSDeclareDefaultStructors(PixelMemory);
 
   public:
-    static PixelMemory *withSize(UInt32 width, UInt32 height);
+    static PixelMemory *withSize(UInt32 width, UInt32 height, bool drawnInPlace = false);
+    /* Only for one drawn in place: false when nothing changed. */
+    bool copyChanges(struct vgpu_rect *changed);
     void free() override;
 
     UInt32 width, height;
     UInt32 device; /* what the device calls it, 0: it does not know it */
     IOBufferMemoryDescriptor *pixels;
+    IOBufferMemoryDescriptor *sent;    /* what the device reads, NULL: the pixels */
     IOBufferMemoryDescriptor *entries; /* struct vgpu_entry, contiguous */
     UInt64 entriesBus;
     UInt32 entryCount;
@@ -60,8 +66,9 @@ class VirtIOGPUSwapClient : public IOUserClient2022 {
 /*
  * A virtio-gpu device as an IOFramebuffer (ADR-614 to ADR-616). The device has no
  * memory of its own that is seen on the screen: the framebuffer the family maps is
- * RAM, which a timer sends to it 60 times a second while the kernel or a program
- * draws there. A swap client's buffers go when they are finished instead.
+ * RAM. A timer looks there 60 times a second while the kernel or a program draws,
+ * and less often when nobody does, and sends the rows that changed. A swap client's buffers go when
+ * they are finished instead.
  *
  * The family calls with its own locks held; everything that touches the device then
  * runs on this driver's work loop, which never calls into the family's locks.
@@ -129,6 +136,8 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
   private:
     enum {
         kFrameUS = 16667,            /* 60 pictures a second */
+        kStillUS = 6 * kFrameUS,     /* how often to look when nobody draws, */
+        kStillFrames = 30,           /* which is after so many looks without a change */
         kTrustUS = 10 * 1000 * 1000, /* a device that fails twice in this time is off */
         kNoBuffer = UINT32_MAX,
     };
@@ -183,7 +192,8 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     void turnOff();
     void displayChanged();
     void dropSwapBuffers();
-    void wakeTimer();
+    void wakeTimer(UInt32 within = kFrameUS);
+    void sendChanges();
     IOReturn takeModes(void *, void *);
     IOReturn readBlock(void *data, void *number);
     IOReturn sendCursor();
@@ -219,6 +229,9 @@ class VirtIOGPUFramebuffer : public IOFramebuffer {
     bool _translated; /* an IOMMU stands between this device and the memory */
     UInt64 _lastFailure;
     UInt64 _nextTick; /* absolute time, 0: the timer is not set */
+    UInt64 _lastLook; /* microseconds: when the framebuffer was compared */
+    UInt32 _still;    /* so many looks found no change, up to kStillFrames */
+    bool _behind;     /* the device may not have what was copied for it */
 
     struct framebuffer_mode _modes[FRAMEBUFFER_MODES];
     UInt32 _modeCount;

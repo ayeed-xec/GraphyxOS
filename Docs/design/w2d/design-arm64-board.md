@@ -276,6 +276,10 @@ GICv3 GICD 0x08000000/0x10000, GICR 0x080a0000/0xf60000; timer PPIs INTID 29, 30
 `virtualization=off`. SoC base 0x08000000 gives GIC offsets 0/0xa0000 and PL011
 0x1000000.
 
+Since `Docs/design/platform-nvram.md` the window starts at the second flash unit
+(0x04000000, size 0x3c000000) when the board has it, for the NVRAM banks; every offset
+below is then 0x04000000 larger. Without the flash it is as written here.
+
 ### 2.9 From IOKit to `bsd_init`: the CPU and interrupt contract
 
 This is the path the first version left "unknown". It is fixed by source. VERIFIED:

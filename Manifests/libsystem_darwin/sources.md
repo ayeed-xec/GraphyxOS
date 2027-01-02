@@ -47,8 +47,8 @@ libplatform), `os/log.h` and `os/log_private.h` (pinned libsystem_trace),
 `getsectdatafromheader_64`).
 
 Clean-room headers in `Manifests/libsystem_darwin/include`: `mach-o/ldsyms.h`
-(`_mh_execute_header`), `os/transaction_private.h` and `bsm/libbsm.h` (empty;
-the tree ships neither and libdarwin does not call them), and
+(`_mh_execute_header`), `os/transaction_private.h` (what `libxpc` implements; libdarwin does not
+call it), `bsm/libbsm.h` (empty; the tree does not ship it and libdarwin does not call it), and
 `darwin_internal_prefix.h`, force-included for every source, which sets
 `OS_CRASH_ENABLE_EXPERIMENTAL_LIBTRACE`, includes `<mach/kern_return.h>` for
 `os/assumes.h` and declares `_os_xbs_chrooted` (exported by

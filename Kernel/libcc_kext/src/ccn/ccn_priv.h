@@ -133,9 +133,19 @@ void cczp_one(cczp_const_t zp, cc_unit *r, cc_unit *ws);
 /* r = a mod p in Montgomery form, for any a < p R given as na <= 2n limbs. */
 void cczp_reduce_to_mont(cczp_const_t zp, cc_unit *r, cc_size na, const cc_unit *a, cc_unit *ws);
 
-/* r = a^e, base and result in Montgomery form. The time shows ebits only. */
-#define CCZP_WINDOW 5
-#define CCZP_POW_WS(_n_) (((cc_size)1 << CCZP_WINDOW) * (_n_) + 2 * (_n_) + CCZP_MUL_WS(_n_))
+/* r = a^e, base and result in Montgomery form. The time shows ebits only.
+   A window of w bits keeps 2^w powers of the base, 32 n limbs at w = 5. A
+   kernel thread has 16 KiB of stack, so there a modulus over 2048 bits takes
+   w = 3, which is 12 n limbs of working space in place of 36 n. RSA is not
+   touched by this: its private operation raises to a power modulo the two
+   primes, half as long. The length of the modulus is public. */
+#if defined(KERNEL) || defined(__KERNEL__)
+#define CCZP_WIDE_WINDOW_MAX_N ((cc_size)32)
+#else
+#define CCZP_WIDE_WINDOW_MAX_N ((cc_size)128)
+#endif
+#define CCZP_WINDOW(_n_) ((_n_) > CCZP_WIDE_WINDOW_MAX_N ? 3u : 5u)
+#define CCZP_POW_WS(_n_) (((cc_size)1 << CCZP_WINDOW(_n_)) * (_n_) + 2 * (_n_) + CCZP_MUL_WS(_n_))
 void cczp_pow_ws(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits, const cc_unit *e,
                  cc_unit *ws);
 

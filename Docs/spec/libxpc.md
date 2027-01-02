@@ -341,6 +341,7 @@ from `xpc_connection_set_finalizer_f` runs when the object is freed.
 | `swap_integer` | 405 | `vproc_swap_integer` (`Docs/spec/vproc-priv.md`) |
 | `switch_session` | 406 | `_vprocmgr_detach_from_console` (`Docs/spec/vproc-priv.md`) |
 | `look_up_bundle` | 407 | `xpc_connection_create` with the name of a bundle (`Docs/spec/launchd.md`) |
+| `activate_socket` | 409 | `launch_activate_socket` (`Docs/spec/launchd.md`, Sockets) |
 
 A name must be 1 to 127 bytes, else `BOOTSTRAP_BAD_COUNT`. `bootstrap_strerror` gives the text of
 a `BOOTSTRAP_*` code and `mach_error_string`'s for any other. With no server on the bootstrap

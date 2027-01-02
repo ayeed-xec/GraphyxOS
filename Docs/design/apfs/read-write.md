@@ -235,8 +235,21 @@ waits for the disk, so `F_BARRIERFSYNC` is as strong as `F_FULLFSYNC`.
 `sync` returns nothing. `fsync_volume_np` and `unmount` give an error if anything of any file did not get
 to the disk. The VFS drops what the file system says to the first; it ends with an `F_FULLFSYNC` of the
 root directory, which therefore speaks for the whole volume here. An `unmount` that would lose
-something fails while the files are still there, and `umount -f` does it anyway. A volume that has
-stopped (section 5) has said so already and can always go.
+something fails while the files are still there, and `umount -f` does it anyway. So it is with the
+last thing an unmount writes: when the checkpoint with the time of the unmount, or block 0, does not
+get to the disk, the unmount fails and the volume stays, stopped. A volume that has stopped
+(section 5) has said so already and can always go, also without `-f`: the VFS syncs before it
+unmounts and gives up after an error, so a sync of such a volume says nothing.
+
+What did not get to the disk stays in memory and is tried again, so the error of a file is that of
+the newest try: `fsync` after a failure that has passed says nothing. A file that leaves memory
+with such an error (the VFS asks before it takes a vnode away, and drops the answer) has nobody
+left to tell. The volume keeps that error for whoever asks it next, `fsync_volume_np` or `unmount`,
+and says it once.
+
+Pages can be turned away without a fault of theirs: the pages before them have no blocks yet, a
+hole is being made where they are, or `mount -u` is at work. A sync sends them again until none is
+turned away. It does not give up after a number of rounds: each of the causes ends by itself.
 
 ## 9. Deleting
 
@@ -261,6 +274,14 @@ stopped (section 5) has said so already and can always go.
 gives `EBUSY` while a file is open or mapped for writing. The VFS remembers who may write to a vnode, so those
 answers are forgotten then.
 
+### Who mounts, and with which flags
+
+The file system has no rule of its own for this, as Apple's has none: device nodes and set-id
+files of a volume are honoured unless the mount says `nodev` and `nosuid`. xnu's `mount(2)` adds
+both for a caller who is not root. Whatever mounts a disk that a user brought, as root and for
+them, has to pass both itself, as Apple's disk arbitration does for removable media. There is no
+such helper in the tree yet; this is the rule for it.
+
 ### A limit of the cluster layer
 
 A program can map a file and give that mapping to `write` for the same file. A fault on a page that
@@ -275,6 +296,28 @@ fault, and `VNOP_MMAP` cannot wait for the write, for it is called with the map 
 As in ADR-214: every count and size is held to the block or the tree that it is in. No
 recursion follows the disk; the depth of a tree is at most 16. The names of a directory that share
 a hash are at most what fits in the tree, and are searched in it, not collected.
+
+The work of an open is held to the container as well: a walk reads no more nodes than its tree
+counts, the objects of a checkpoint are no more than its data area, and the node limits of the free
+queues are at least what the size of the container gives. A writer reads the last block that the
+container counts before it makes room for the space manager, whose tables grow with that count. The
+mount, for reading too, and `fsck_apfs` compare the count with the size of the device before that.
+Such a mount gives `EIO`: an assumption, for what macOS gives has not been measured. A
+name from the disk has no `/` and no NUL, and the parent of a directory is another directory.
+
+### Looked at, and left as it is
+
+- **An inode whose attributes do not parse cannot be removed.** Only damage makes one; putting it
+  right is the work of `fsck_apfs`.
+- **The old form of `readdir` cuts a name at 255 bytes.** Its record has no room for more, and only
+  the call from before 64-bit inode numbers uses it.
+- **An error after a change has begun stops the container** (ADR-217). It says so once in the log
+  and every change gives `EROFS` from then on. The mount is not marked read-only under files that
+  are open for writing.
+- **Blocks that a transaction frees may be given back when it ends.** The next transaction is the
+  first that can use them, and the checkpoint that is then on the disk no longer refers to them.
+- **Two things stay refused** until something measures them (probes.md, section P): an LZFSE block
+  with the header `bvx1`, and a name with more than 32 combining marks in a row.
 
 ## 12. The tools
 

@@ -236,6 +236,33 @@ boolean_t bootstrap_protocol_server(mach_msg_header_t *in, mach_msg_header_t *ou
         }
         break;
     }
+    case 409: {
+        __Request__activate_socket_t *r = (__Request__activate_socket_t *)in;
+        __Reply__activate_socket_t *rep = (__Reply__activate_socket_t *)out;
+        mach_msg_type_number_t count = SOCKET_PORTS_MAX;
+        socket_ports_t sockets;
+
+        if ((in->msgh_bits & MACH_MSGH_BITS_COMPLEX) || in->msgh_size != sizeof(*r) ||
+            !name_ok(r->name)) {
+            kr = MIG_BAD_ARGUMENTS;
+            break;
+        }
+        kr = bootstrap_handle_activate_socket(bootstrap, r->name, sockets, &count);
+        if (kr != KERN_SUCCESS) {
+            break;
+        }
+        out->msgh_bits |= MACH_MSGH_BITS_COMPLEX;
+        out->msgh_size = (mach_msg_size_t)sizeof(*rep);
+        rep->msgh_body.msgh_descriptor_count = SOCKET_PORTS_MAX;
+        for (size_t i = 0; i < SOCKET_PORTS_MAX; i++) {
+            rep->sockets[i].name = sockets[i];
+            rep->sockets[i].disposition = MACH_MSG_TYPE_MOVE_SEND;
+            rep->sockets[i].type = MACH_MSG_PORT_DESCRIPTOR;
+        }
+        rep->NDR = NDR_record;
+        rep->socketsCnt = count;
+        return TRUE;
+    }
     default:
         kr = MIG_BAD_ID;
         break;

@@ -3,7 +3,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The stack that the RSA operations of Kernel/libcc_kext use, with clang and,
-# where it is installed, gcc 14: see check.c.
+# where it is installed, gcc 14: see check.c. kernel.c has the operations that
+# raise to a power modulo the whole modulus, in the kernel's build.
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
@@ -20,6 +21,11 @@ stack()
 		-I"$library/include" -o "$dir/$1" "${units[@]}" \
 		"$root/Tests/host/libcc_kext_stack/check.c"
 	"$dir/$1"
+	# The same sources as the kernel compiles them, for its longest modulus.
+	"$1" -std=gnu11 -O2 -Wall -Wextra -Werror -Wshadow -DKERNEL -D__KERNEL__ \
+		-I"$library/include" -o "$dir/$1-kernel" "${units[@]}" \
+		"$root/Tests/host/libcc_kext_stack/kernel.c"
+	"$dir/$1-kernel"
 }
 
 if command -v gcc-14 >/dev/null 2>&1; then

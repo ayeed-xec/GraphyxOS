@@ -247,7 +247,7 @@ static void check_refusals(struct ccrng_state *rng)
     CHECK(ccdh_import_pub(gp, BYTES + 1, bytes + 2, pub) != 0);
     CHECK(ccdh_import_pub(gp, 1, (const uint8_t *)"\x05", pub) == 0);
     CHECK(ccn_bitlen(24, ccdh_ctx_y(pub)) == 3);
-    CHECK(ccdh_import_pub(gp, 0, bytes, pub) != 0);
+    CHECK(ccdh_import_pub(gp, 0, bytes, pub) == 0 && ccn_zero(24, ccdh_ctx_y(pub)));
     CHECK(ccdh_import_pub(gp, 1, NULL, pub) != 0 && ccdh_import_pub(gp, 1, bytes, NULL) != 0 &&
           ccdh_import_pub(NULL, 1, bytes, pub) != 0);
 

@@ -29,9 +29,6 @@ static void check(int ok, const char *what)
     }
 }
 
-static const struct cckprng_funcs *funcs;
-static struct cckprng_ctx *ctx;
-
 static unsigned char seed[64];
 static const uint64_t nonce = 0x0123456789abcdefULL;
 
@@ -39,11 +36,22 @@ static int32_t source_samples;
 static unsigned char source_byte;
 static int source_calls;
 static size_t source_nbytes = 64;
+static int source_draws;
+
+static const struct cckprng_funcs *funcs;
+static struct cckprng_ctx *ctx;
 
 static int32_t source(size_t *nbytes, void *out, void *arg)
 {
     (void)arg;
     source_calls++;
+    /* An entropy source may sleep, and may itself want random bytes. */
+    if (source_draws) {
+        unsigned char drawn[8];
+
+        source_draws = 0;
+        funcs->generate(ctx, 0, sizeof(drawn), drawn);
+    }
     if (*nbytes < 64) {
         abort();
     }
@@ -276,13 +284,14 @@ static void test_large(void)
     funcs->generate(ctx, 0, n, a);
     model_boot(&info, &master);
     model_gen(&info, &master, &gen, 0);
-    for (size_t off = 0; off < n; off += CCCTRDRBG_MAX_REQUEST_BYTES) {
-        if (ccctrdrbg_generate(&info, &gen, CCCTRDRBG_MAX_REQUEST_BYTES, b + off, 0, NULL) != 0) {
+    /* One generator is held for 4 KiB at a time. */
+    for (size_t off = 0; off < n; off += 4096) {
+        if (ccctrdrbg_generate(&info, &gen, 4096, b + off, 0, NULL) != 0) {
             abort();
         }
     }
     same = memcmp(a, b, n) == 0;
-    check(same, "1 MiB is 16 requests of 64 KiB");
+    check(same, "1 MiB is 256 pieces of 4 KiB");
     free(a);
     free(b);
 }
@@ -510,6 +519,73 @@ static void test_master_renew(void)
     check(*master_counter() == near + 1, "no source leaves the master counter running");
 }
 
+static void drawing_source(void)
+{
+    unsigned char b[16];
+
+    boot(1, 0);
+    *master_counter() = CCCTRDRBG_MAX_RESEED_INTERVAL - 4096u;
+    source_draws = 1;
+    funcs->generate(ctx, 0, sizeof(b), b);
+}
+
+/* True when `fn` comes back, and does not wait for ever. */
+static int finishes(void (*fn)(void))
+{
+    const pid_t pid = fork();
+    int status = 0;
+
+    if (pid < 0) {
+        abort();
+    }
+    if (pid == 0) {
+        alarm(10);
+        fn();
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* With one generator, a source that is called while that one is held and
+   draws from it would wait for itself. */
+static void test_source_unheld(void)
+{
+    check(finishes(drawing_source), "the entropy source is called with no generator held");
+}
+
+static void draw_with_three_taken(void)
+{
+    unsigned char b[8192];
+
+    funcs->generate(ctx, 0, sizeof(b), b);
+}
+
+/*
+ * Generators whose holders are elsewhere are passed over, for every piece of a
+ * request: the one that is free serves all of it and is free again afterwards.
+ */
+static void test_others_taken(void)
+{
+    struct kprng_gen_view *gens = ((struct kprng_view *)(void *)ctx)->gens;
+    struct ccctrdrbg_info info;
+    struct ccctrdrbg_state master, gen;
+    unsigned char want[8192], got[8192];
+
+    boot(4, 0);
+    gens[0].lock = gens[1].lock = gens[2].lock = 1;
+    check(finishes(draw_with_three_taken), "a request finds the one generator that is free");
+    funcs->generate(ctx, 0, sizeof(got), got);
+    check(gens[3].lock == 0 && gens[3].ready == 1 && gens[0].ready == 0 && gens[0].lock == 1,
+          "the free generator is let go, and the taken ones are left alone");
+    gens[0].lock = gens[1].lock = gens[2].lock = 0;
+    model_boot(&info, &master);
+    model_gen(&info, &master, &gen, 3);
+    ccctrdrbg_generate(&info, &gen, 4096, want, 0, NULL);
+    ccctrdrbg_generate(&info, &gen, 4096, want + 4096, 0, NULL);
+    check(memcmp(want, got, sizeof(got)) == 0, "and gives both pieces of the request");
+}
+
 #define THREADS 8
 #define ROUNDS 400
 #define CHUNK 48
@@ -634,6 +710,8 @@ int main(void)
     test_initgen_taken();
     test_health();
     test_master_renew();
+    test_source_unheld();
+    test_others_taken();
     test_bad_lengths();
 
     printf("libcc_kext_kprng: %d passed, %d failed\n", passed, failed);

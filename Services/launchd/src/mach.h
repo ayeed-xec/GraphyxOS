@@ -18,6 +18,13 @@ int mach_init(int kq);
 void mach_shutdown(void);
 void mach_set_domain(void *ctx, struct endpoint_domain *domain);
 void mach_set_log(void *ctx, struct log *log);
+/*
+ * True once after the wall clock was set or the machine woke. The first call asks the kernel to
+ * say so, and is true as well: what the clock did before is not known.
+ */
+bool mach_clock_changed(void *ctx);
+/* A send right that stands for the descriptor, to be given back by mach_port_release_send. */
+int mach_descriptor_port(void *ctx, int descriptor, bootstrap_port_t *port);
 /* Handles an EVFILT_MACHPORT event; returns true when it consumed the event. */
 bool mach_kqueue_event(const struct kevent *ev, uint32_t *woken);
 

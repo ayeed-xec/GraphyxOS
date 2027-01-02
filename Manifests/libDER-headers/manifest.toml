@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# <libDER/...>: the headers of the pinned xnu, which are of the release we follow. The
+# source of libDER is older (ADR-521), and its own headers stay out of every build.
+# A component of their own (ADR-90), because libDER compiles against them.
+name    = "libDER-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/xnu/EXTERNAL_HEADERS"
+install_list = "Manifests/libDER-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
