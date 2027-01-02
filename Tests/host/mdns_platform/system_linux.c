@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/inotify.h>
 #include <sys/signalfd.h>
 #include <time.h>
 #include <unistd.h>
@@ -168,6 +169,35 @@ void machine_route(const void *bytes, size_t size)
 {
     if (send(route_ends[1], bytes, size, 0) != (ssize_t)size)
         abort();
+}
+
+/* ---- a file ---- */
+
+int system_file(const char *path)
+{
+    char folder[4096];
+    const char *slash = strrchr(path, '/');
+    const int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+
+    if (slash == NULL || (size_t)(slash - path) >= sizeof(folder))
+        abort();
+    memcpy(folder, path, (size_t)(slash - path));
+    folder[slash - path] = 0;
+    if (fd >= 0 && inotify_add_watch(fd, folder,
+                                     IN_MODIFY | IN_ATTRIB | IN_CREATE | IN_DELETE | IN_MOVE) < 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+void system_file_again(int fd, const char *path)
+{
+    char events[4096];
+
+    (void)path; /* the folder is watched, so a new file with the name is too */
+    while (read(fd, events, sizeof(events)) > 0)
+        ;
 }
 
 /* ---- packets ---- */

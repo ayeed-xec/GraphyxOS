@@ -632,15 +632,16 @@ build_userland() {
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
 # that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
-# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one with the
-# window server as launchd's job (Tests/boot/smoke-windowserver-display.sh) and one that runs
-# a program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790). Sets
-# test_cdhashes, and adds to user_cdhash_args the --user-cdhash options for what an image
-# trusts without making it part of the system.
+# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770), one that runs a
+# program under several signatures (Tests/boot/smoke-codesign.sh, ADR-790), and two with a job
+# of launchd: the window server (Tests/boot/smoke-windowserver-display.sh) and mDNSResponder
+# (Tests/boot/smoke-name-lookup.sh, ADR-1194). Sets test_cdhashes, and adds to
+# user_cdhash_args the --user-cdhash options for what an image trusts without making it part
+# of the system.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display iosurface windowserver windowserver-service input nvram codesign; do
+    for name in display iosurface windowserver windowserver-service input nvram codesign name-lookup; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1

@@ -10,8 +10,3 @@ void RecordUpdatedNiceLabel(mDNSs32 delay)
 {
     (void)delay;
 }
-
-void FreeEtcHosts(mDNS *m, AuthRecord *record, mStatus result)
-{
-    (void)m, (void)record, (void)result;
-}

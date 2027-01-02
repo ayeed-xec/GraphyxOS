@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+##
+# Group Database: the groups of the name lookup test root.
+##
+nobody:*:-2:
+nogroup:*:-1:
+wheel:*:0:root
+daemon:*:1:root
+staff:*:20:root
+_mdnsresponder:*:65:
+graphyx:*:1001:

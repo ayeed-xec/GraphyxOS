@@ -297,7 +297,7 @@ socket are read from root and the kernel, and parsed with the same care.
 | Whole program | `Tests/host/mdns_daemon`: the daemon with Apple's own client library against a DNS server in the test: found, not found, alias, truncated, silent, late, forged, search list, two servers, server changed while a question is open, `/etc/hosts`, two programs with one question, limits of a user | host |
 | On GRAPHYX | `Tests/boot/smoke-name-lookup.sh`: launchd starts the daemon at the first request; a service is registered, browsed and resolved over the loopback interface; the daemon is killed and comes back. From step 5: `getaddrinfo` of a name over `en0` with the emulator's DNS server | both architectures |
 | Fuzzing | one target for DNS messages, one for client messages, one for routing messages, one for `/etc/hosts` | 24 process-hours before the step that adds the code merges (ADR-1192) |
-| Speed | answers from the cache and through the network, in requests for each second and time for each; recorded, and CI fails on a regression | host and boot |
+| Speed | `Tests/host/mdns_daemon`, optimised: the time of a request for a name in the cache and of one that a DNS server answers, each with a new connection, in exchanges of one byte between two processes of the same machine. 4 and 8 were measured, 5 and 17 on a busy machine, on 2027-01-02; the suite fails above 15 and 40 | host; the booted system with step 5 |
 
 Host suites are built with clang and gcc, our files under `-Werror`: with the address and undefined
 behaviour sanitizers, and optimised without them. The suite of Apple's code also runs under the memory

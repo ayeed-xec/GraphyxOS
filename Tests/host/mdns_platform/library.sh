@@ -9,10 +9,11 @@
 . "$root/Tests/host/mdns_core/library.sh"
 platform=$root/Manifests/mDNSResponder/src
 here=$root/Tests/host/mdns_platform
-mine=("$suite"/{dns,release}.c "$here"/{system_linux,rest,config,loop_check,network_check,settings_check}.c)
+mine=("$suite"/{dns,release}.c "$here"/{system_linux,rest,config,loop_check,network_check,settings_check,hosts_check}.c)
 for file in "$platform"/*.c; do
-	# The one file for the kernel of the product; system_linux.c stands for it.
-	[ "$(basename "$file")" = system_darwin.c ] || mine+=("$file")
+	# system_linux.c stands for the one file that is for the kernel of the product, and
+	# each program here has a main() of its own.
+	case ${file##*/} in system_darwin.c | main.c) ;; *) mine+=("$file") ;; esac
 done
 flags+=(-I"$platform" -I"$here" -I"$here/include" -I"$suite" -I"$root/Services/configd/dnsinfo")
 

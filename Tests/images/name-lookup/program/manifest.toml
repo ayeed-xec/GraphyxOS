@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# A user who finds names, and root that ends the daemon in between.
+name    = "test-name-lookup"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "."
+sources = ["Tests/images/name-lookup/*.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["plists"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/name-lookup/plists", "$out"]
+
+[[generate]]
+outputs = ["etc"]
+tool    = "forge"
+argv    = ["stage", "$tree/Tests/images/name-lookup/etc", "$out"]
+
+[[generate]]
+outputs = ["dns_sd.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/mDNSResponder/mDNSShared/dns_sd.h", "$out"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libplatform-headers",
+    "libclosure-headers",
+    "libdispatch-headers",
+    "libSystem-headers",
+    "libSystem",
+]

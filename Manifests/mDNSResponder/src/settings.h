@@ -14,5 +14,7 @@
  * their generation says that nothing changed. When this returns the core uses them.
  */
 dns_config_t *settings_take(mDNS *m, dns_config_t *config);
+/* The settings in use, for the caller to free, once the core has ended. */
+dns_config_t *settings_close(void);
 
 #endif
