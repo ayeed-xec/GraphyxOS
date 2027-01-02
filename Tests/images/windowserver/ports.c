@@ -103,12 +103,23 @@ void button(uint16_t number, bool down)
                  (struct control){.kind = CONTROL_BUTTON, .button = number, .down = down});
 }
 
-void *memory_new(size_t size, uint32_t **pixels)
+struct ws_port_memory *(*memory_other)(uint32_t width, uint32_t height, uint32_t **pixels);
+
+void *memory_new(uint32_t width, uint32_t height, uint32_t **pixels)
 {
-    struct ws_port_memory *memory = ws_port_memory_create(size);
+    static bool other;
+    struct ws_port_memory *memory;
+    other = !other && memory_other != NULL;
+    if (other) {
+        memory = memory_other(width, height, pixels);
+    }
+    else {
+        memory = ws_port_memory_create((size_t)width * height * sizeof **pixels);
+        if (memory != NULL)
+            *pixels = ws_port_memory_address(memory);
+    }
     if (memory == NULL)
         abort();
-    *pixels = ws_port_memory_address(memory);
     return memory;
 }
 

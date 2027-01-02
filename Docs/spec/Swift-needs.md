@@ -264,31 +264,33 @@ libc++, because inline functions come from the headers. The link in CI is the fi
 
 ## libc++.1.dylib
 
-21 names. 20 are **not checked**: the tree has no export list for libc++.
+21 names. None is missing: each is in LLVM's list of libc++'s names for both architectures
+(`Libraries/libcxx/lib/abi/*.abilist`), and `Tools/ci/libcxx-exports.sh` compares our libc++
+with that list.
 
 | Name | Used by | Architectures | Import | Provided by |
 |---|---|---|---|---|
-| `__ZNSt3__112__next_primeEm` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKcm` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEmc` | Core | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKc` | Core | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm` | Core | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7reserveEm` | Core | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE9push_backEc` | Core | both | strong | not checked |
-| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEaSERKS5_` | Core | both | strong | not checked |
-| `__ZNSt3__16thread20hardware_concurrencyEv` | Core | both | strong | not checked |
-| `__ZNSt3__19to_stringEi` | Core | both | strong | not checked |
-| `__ZNSt3__19to_stringEj` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__19to_stringEm` | Core | both | strong | not checked |
-| `__ZNSt3__19to_stringEy` | Core, _Concurrency | both | strong | not checked |
-| `__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_` | Core | both | strong | not checked |
-| `___cxa_demangle` | Core | both | strong | not checked |
-| `___cxa_guard_acquire` | Core, _Concurrency | both | strong | not checked |
-| `___cxa_guard_release` | Core, _Concurrency | both | strong | not checked |
+| `__ZNSt3__112__next_primeEm` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKc` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEPKcm` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6appendEmc` | Core | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6assignEPKc` | Core | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKc` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE6insertEmPKcm` | Core | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE7reserveEm` | Core | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEE9push_backEc` | Core | both | strong | libc++ |
+| `__ZNSt3__112basic_stringIcNS_11char_traitsIcEENS_9allocatorIcEEEaSERKS5_` | Core | both | strong | libc++ |
+| `__ZNSt3__16thread20hardware_concurrencyEv` | Core | both | strong | libc++ |
+| `__ZNSt3__19to_stringEi` | Core | both | strong | libc++ |
+| `__ZNSt3__19to_stringEj` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__19to_stringEm` | Core | both | strong | libc++ |
+| `__ZNSt3__19to_stringEy` | Core, _Concurrency | both | strong | libc++ |
+| `__ZNSt3__1plIcNS_11char_traitsIcEENS_9allocatorIcEEEENS_12basic_stringIT_T0_T1_EEPKS6_RKS9_` | Core | both | strong | libc++ |
+| `___cxa_demangle` | Core | both | strong | libc++ |
+| `___cxa_guard_acquire` | Core, _Concurrency | both | strong | libc++ |
+| `___cxa_guard_release` | Core, _Concurrency | both | strong | libc++ |
 | `___cxa_pure_virtual` | _Concurrency | both | strong | libdyld |
-| `___gxx_personality_v0` | Core | both | strong | not checked |
+| `___gxx_personality_v0` | Core | both | strong | libc++ |
 
 ## Operators that a program may replace
 
@@ -327,7 +329,7 @@ compared with the tables above. These are added. All of them are in our export l
 | `_printf` | libsystem_c |
 | `_putchar` | libsystem_c |
 
-Two more come from libc++ and are not checked: `__ZNSt3__113__hash_memoryEPKvm` and
+Two more come from libc++, and both are in the same list: `__ZNSt3__113__hash_memoryEPKvm` and
 `__ZNSt3__122__libcpp_verbose_abortEPKcz`. The crash record `_gCRAnnotations` comes from the
 project's `libCrashReporterClient`. The 9 files that do not compile yet, all Swift files and
 x86_64 are not in this comparison.

@@ -74,6 +74,9 @@ XNU paths are in `Kernel/xnu`, Apple's open-source XNU at tag `xnu-12377.121.6`
     errno=ENOENT(2)`, `rename-file-over-dir ret=-1 errno=EISDIR(21)`,
     `rename-dir-over-file ret=-1 errno=ENOTDIR(20)`, `rename-dir-over-non-empty-dir
     ret=-1 errno=ENOTEMPTY(66)`)
+12. A file whose name has 255 UTF-16 units is found by the same name with a letter and its
+    accent apart, 256 units, and making that name fails with `EEXIST`. pending-probe
+    `long-apart-stat`, `long-apart-create` (APFS).
 
 ## State and formats
 

@@ -61,8 +61,11 @@ int apfs_container_promises(const struct apfs_container *c);
  * operations would not carry on correctly (snapshots, clones, encryption, a seal, statistics of
  * directories, or a feature that is not known here); it can still be opened for reading. */
 int apfs_volume_attach(struct apfs_container *c, uint64_t fs_oid, struct apfs_volume *vol);
-/* Commits, notes the time of the unmount when the volume was changed, and brings block 0 up to
- * date. The volume is closed even when that fails. */
+/* What an unmount leaves on the disk: commits, notes the time of the unmount when the volume was
+ * changed since the last time, and brings block 0 up to date. The volume stays attached, so that
+ * whoever hears of an error here still has it. */
+int apfs_volume_rest(struct apfs_volume *vol, uint64_t time);
+/* The same, and then the volume is closed, even when that failed. */
 int apfs_volume_detach(struct apfs_volume *vol, uint64_t time);
 /* The new name of the volume: up to 255 bytes of UTF-8. */
 int apfs_volume_set_name(struct apfs_volume *vol, const char *name, uint64_t time);
@@ -165,7 +168,8 @@ int apfs_volume_setattr(struct apfs_volume *vol, uint64_t ino,
 #define APFS_XATTR_BYTES_MAX (128u << 20)
 int apfs_volume_setxattr(struct apfs_volume *vol, uint64_t ino, const char *name, size_t name_len,
                          const void *value, size_t len, uint32_t flags, uint64_t time);
-/* Writes a part of the resource fork, which grows for it. */
+/* Writes a part of the resource fork, which grows for it. The part begins in the fork or at its
+ * end (APFS_ERR_RANGE): whoever wants it further on writes what lies between. */
 int apfs_volume_write_fork(struct apfs_volume *vol, uint64_t ino, uint64_t offset, const void *buf,
                            size_t len, uint64_t time);
 int apfs_volume_removexattr(struct apfs_volume *vol, uint64_t ino, const char *name,

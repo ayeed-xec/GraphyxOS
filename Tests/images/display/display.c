@@ -442,6 +442,43 @@ static void swap_quickly(struct swap *swap)
     printf("display: %u pictures in %u ms\n", count, (unsigned)((now - from) / 1000));
 }
 
+/* Only a program that was signed for it swaps, whoever it runs as (ADR-616). */
+#define WITHOUT_RIGHT "/bin/display-without-right"
+
+static int without_right(void)
+{
+    mach_port_t swap;
+
+    return find_display() && open_connection(kIOFBSwapConnectType, &swap) == kIOReturnNotPrivileged
+               ? 0
+               : 1;
+}
+
+static void rights(void)
+{
+    int status = -1;
+    mach_port_t swap;
+    pid_t child;
+
+    fflush(stdout);
+    child = fork();
+    if (child == 0) {
+        execl(WITHOUT_RIGHT, WITHOUT_RIGHT, "without-right", (char *)NULL);
+        _exit(2);
+    }
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0); /* 1: not refused, 2: not run */
+    child = fork();
+    if (child == 0) { /* as the window server */
+        service = MACH_PORT_NULL;
+        if (setgid(88) != 0 || setuid(88) != 0 || geteuid() != 88 || !find_display())
+            _exit(2);
+        _exit(open_connection(kIOFBSwapConnectType, &swap) != KERN_SUCCESS);
+    }
+    CHECK(waitpid(child, &status, 0) == child);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
 static void swapping(const struct picture *picture)
 {
     static struct swap swap, second;
@@ -449,12 +486,13 @@ static void swapping(const struct picture *picture)
     int status = 0;
     pid_t child;
 
+    rights();
     CHECK(swap_open(&swap));
     if (failures)
         return;
     CHECK(swap.info.width == picture->width && swap.info.height == picture->height);
     CHECK(swap.info.onScreen == kIOFBSwapNoBuffer);
-    CHECK(open_connection(kIOFBSwapConnectType, &second.connection) != KERN_SUCCESS);
+    CHECK(open_connection(kIOFBSwapConnectType, &second.connection) == kIOReturnExclusiveAccess);
 
     draw(&swap.buffers[1], 4, NULL);
     CHECK(flip(&swap, 1, NULL, 0));
@@ -745,12 +783,14 @@ static int open_console(void)
     return open("/dev/console", O_RDWR | O_NOCTTY) == 0 && dup(0) == 1 && dup(0) == 2;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static char args[1024];
     size_t size = sizeof(args) - 1;
     const char *plan;
 
+    if (argc == 2 && strcmp(argv[1], "without-right") == 0)
+        return without_right();
     if (!open_console() || sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0)
         return 1;
     plan = strstr(args, "display=");

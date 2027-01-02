@@ -141,18 +141,17 @@ int ccchacha20poly1305_decrypt_oneshot(const struct ccchacha20poly1305_info *inf
         (nbytes != 0 && (in == NULL || out == NULL))) {
         return CCERR_PARAMETER;
     }
+    /* A mode of the caller's gets the tag where it can write. */
+    memcpy(expected, tag, sizeof(expected));
     rc = ccchacha20poly1305_one_shot(mode, key, CCCHACHA20POLY1305_KEY_SIZE, iv, aad, aad_len, in,
                                      nbytes, out, expected, sizeof(expected));
-    if (rc == 0 && cc_cmp_safe(sizeof(expected), expected, tag) != 0) {
+    if (rc == CCERR_INTEGRITY || (rc == 0 && cc_cmp_safe(sizeof(expected), expected, tag) != 0)) {
         if (nbytes != 0) {
             cc_clear(nbytes, out);
         }
         rc = CCERR_INTEGRITY;
     }
-    else if (rc == 0) {
-        rc = CCERR_OK;
-    }
-    else {
+    else if (rc != 0) {
         rc = CCERR_PARAMETER;
     }
     cc_clear(sizeof(expected), expected);

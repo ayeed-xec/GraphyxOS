@@ -5,4 +5,4 @@
 name = "acpi-tables"
 kind = "script"
 run = "bash run.sh"
-expect = "acpi-tables: 62 passed, 0 failed"
+expect = "acpi-tables: 67 passed, 0 failed"

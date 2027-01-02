@@ -333,6 +333,26 @@ struct service *manage_find_service(struct runtime *rt, const struct target *tar
     return NULL;
 }
 
+struct service *manage_find_leaving(struct runtime *rt, const struct target *target)
+{
+    struct domain *all[] = {&world->user, &world->gui, &world->other};
+    struct service *found = manage_find_service(rt, target);
+
+    for (size_t i = 0; i < 3 && found == NULL; i++) {
+        struct domain *d = all[i];
+
+        if (!d->ended || d->kind != target->kind || d->owner.uid != target->uid) {
+            continue;
+        }
+        for (struct service *s = d->services; s != NULL; s = s->next) {
+            if (strcmp(s->def.label, target->label) == 0) {
+                found = s;
+            }
+        }
+    }
+    return found;
+}
+
 struct domain *manage_domain_of_scope(struct runtime *rt, uint64_t scope)
 {
     struct domain *all[] = {&world->system, &world->user, &world->gui, &world->other};
@@ -428,6 +448,19 @@ static void queue(struct service_waiter *waiter)
         abort();
     }
     world->services[world->nservices++] = waiter;
+}
+
+bool manage_ready(const struct service *service)
+{
+    (void)service;
+    return !world->unready;
+}
+
+void manage_wait_ready(struct runtime *rt, struct service *service, struct service_waiter *waiter)
+{
+    (void)rt;
+    CHECK(world->unready && service != NULL);
+    queue(waiter);
 }
 
 int manage_create_domain(struct runtime *rt, const struct target *target,
@@ -593,6 +626,85 @@ static void domain_begin(struct domain *domain, enum domain_kind kind, int owner
     domain->scope = scope;
 }
 
+/* ---- shutdown.h ---- */
+
+int shutdown_begin(struct runtime *rt, enum shutdown_mode mode, uint64_t now_ms)
+{
+    (void)rt;
+    (void)now_ms;
+    if (world->shutdown_error == 0) {
+        world->shutdowns++;
+        world->shutdown_mode = mode;
+    }
+    return world->shutdown_error;
+}
+
+/* ---- activity.h ---- */
+
+static int activity_change(const char *what, const struct activity_caller *caller, const char *name)
+{
+    int error = change("%s %s of %d.%u, %u", what, name, (int)caller->pid, caller->pid_version,
+                       (unsigned)caller->uid);
+
+    return error != 0 ? error : strcmp(name, "due") == 0 ? 0 : ENOENT;
+}
+
+int activity_set(struct runtime *rt, const struct activity_caller *caller, const char *name,
+                 const struct activity_criteria *criteria)
+{
+    (void)rt;
+    if (criteria != NULL) {
+        world->criteria = *criteria;
+    }
+    return activity_change(criteria != NULL ? "set" : "find", caller, name);
+}
+
+int activity_unset(struct runtime *rt, const struct activity_caller *caller, const char *name)
+{
+    (void)rt;
+    return activity_change("unset", caller, name);
+}
+
+int activity_report(struct runtime *rt, const struct activity_caller *caller, const char *name,
+                    enum activity_state state)
+{
+    (void)rt;
+    world->activity = state;
+    return activity_change("report", caller, name);
+}
+
+int activity_get(struct runtime *rt, const struct activity_caller *caller, const char *name,
+                 struct activity_criteria *criteria, enum activity_state *state)
+{
+    (void)rt;
+    (void)caller;
+    *criteria = world->criteria;
+    *state = world->activity;
+    return strcmp(name, "due") == 0 ? 0 : ENOENT;
+}
+
+int activity_wait(struct runtime *rt, const struct activity_caller *caller,
+                  struct activity_waiter *waiter)
+{
+    int error = activity_change("wait for", caller, "due");
+
+    (void)rt;
+    if (error != 0) {
+        return error;
+    }
+    if (world->when == WAIT_NOW) {
+        waiter->done(waiter, world->wait_error, world->wait_error == 0 ? "due" : NULL,
+                     ACTIVITY_RUN);
+    }
+    else if (world->nnexts == WORLD_NEXTS) {
+        abort();
+    }
+    else {
+        world->nexts[world->nnexts++] = waiter;
+    }
+    return 0;
+}
+
 void world_begin(struct world *w)
 {
     memset(w, 0, sizeof(*w));
@@ -600,6 +712,8 @@ void world_begin(struct world *w)
     fake_platform_init(&w->f);
     w->f.p.control_reply = take_reply;
     w->next_right = 1;
+    w->pid = 4242;
+    w->pid_version = 9;
     domain_begin(&w->system, DOMAIN_SYSTEM, 0, 0);
     domain_begin(&w->user, DOMAIN_USER, 501, 1);
     domain_begin(&w->gui, DOMAIN_GUI, 501, 2);
@@ -701,7 +815,8 @@ control_reply_t world_send(struct world *w, const unsigned char *bytes, size_t l
     struct control_request request = {.bytes = bytes,
                                       .length = length,
                                       .euid = euid,
-                                      .pid = 4242,
+                                      .pid = w->pid,
+                                      .token = {[7] = w->pid_version},
                                       .scope = scope,
                                       .reply = w->next_right++};
 
@@ -722,5 +837,10 @@ void world_answer(struct world *w, int error, pid_t pid)
         struct override_waiter *waiter = w->overrides[--w->noverrides];
 
         waiter->done(waiter, error);
+    }
+    while (w->nnexts > 0) {
+        struct activity_waiter *waiter = w->nexts[--w->nnexts];
+
+        waiter->done(waiter, error, error == 0 ? "due" : NULL, ACTIVITY_RUN);
     }
 }
