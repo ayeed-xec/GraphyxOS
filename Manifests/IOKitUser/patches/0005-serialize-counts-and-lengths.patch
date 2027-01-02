@@ -1,0 +1,60 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the writer of the binary form asked an array's count of a set, and let a
+# length or count of more than 24 bits run into the type beside it. A property
+# list the form cannot hold is refused now, as one that holds no property list
+# type would be. One path of the XML form lost memory. (ADR-1275)
+
+--- a/IOCFSerialize.c
++++ b/IOCFSerialize.c
+@@ -639,6 +639,8 @@
+ 			keys = (const void **)malloc(count * sizeof(void *));
+ 			values = (const void **)malloc(count * sizeof(void *));
+ 			if (!keys || !values) {
++				free(keys);
++				free(values);
+ 				return false;
+ 			}
+ 			CFDictionaryGetKeysAndValues(dict, keys, values);
+@@ -847,6 +849,9 @@
+ 								  CFTypeRef o, uint32_t key,
+ 								  const void * bits, size_t size, size_t zero)
+ {
++    // the form has 24 bits for a length, and for the number of an object
++    if ((size > kOSSerializeDataMask) || (state->tag > kOSSerializeDataMask)) return (false);
++
+     // add to tag dictionary
+ 	CFDictionarySetValue(state->tags, o, (const void *)state->tag);
+ 	state->tag++;
+@@ -930,7 +935,8 @@
+     if (type == CFDictionaryGetTypeID())
+ 	{
+ 		count = CFDictionaryGetCount(o);
+-		key = (kOSSerializeDictionary | count);
++		if (count > kOSSerializeDataMask) return (false);
++		key = (kOSSerializeDictionary | (uint32_t) count);
+ 		ok = IOCFSerializeBinaryAddObject(state, o, key, NULL, 0, 0);
+ 		if (ok)
+ 		{
+@@ -944,7 +950,8 @@
+     else if (type == CFArrayGetTypeID())
+ 	{
+ 		count = CFArrayGetCount(o);
+-		key = (kOSSerializeArray | count);
++		if (count > kOSSerializeDataMask) return (false);
++		key = (kOSSerializeArray | (uint32_t) count);
+ 		ok = IOCFSerializeBinaryAddObject(state, o, key, NULL, 0, 0);
+ 		if (ok)
+ 		{
+@@ -957,8 +964,9 @@
+ 	}
+     else if (type == CFSetGetTypeID())
+ 	{
+-		count = CFArrayGetCount(o);
+-		key = (kOSSerializeSet | count);
++		count = CFSetGetCount(o);
++		if (count > kOSSerializeDataMask) return (false);
++		key = (kOSSerializeSet | (uint32_t) count);
+ 		ok = IOCFSerializeBinaryAddObject(state, o, key, NULL, 0, 0);
+ 		if (ok)
+ 		{

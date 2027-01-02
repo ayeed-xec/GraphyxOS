@@ -115,8 +115,8 @@ No file is GPL or LGPL. Nothing comes from a closed part of macOS or from its SD
 
 ### The library
 
-One component, `IOKitUser`, builds the framework from Apple's files, file by file, with Apple's flags
-from the Xcode project (`-DIOKIT -D__MigTypeCheck=1 -ObjC` and the rest). `Manifests/IOKitUser/sources.md`
+One component, `IOKit`, builds the framework from Apple's files, file by file, with Apple's flags
+from the Xcode project (`-DIOKIT -D__MigTypeCheck=1 -ObjC` and the rest). `Manifests/IOKit/sources.md`
 lists each of the 110 files as in, patched or out, with the reason. Changes are patches in
 `Manifests/IOKitUser/patches`; the vendored tree stays as Apple published it.
 
@@ -150,12 +150,12 @@ bring the same file are an error of the build, so one file has one owner.
 
 | Step | What | Depends on |
 |---|---|---|
-| 1a | the core: registry, properties, matching, calls, memory, notifications, plug-in loader, family headers | CoreFoundation, libxpc |
-| 1b | a test driver, boot tests on both architectures, host tests of the readers | 1a |
+| 1a | the core: registry, properties, matching, calls, memory, notifications, data queues, family headers | CoreFoundation, libxpc |
+| 1b | a test driver, boot tests on both architectures, the circular data queue | 1a |
 | 2 | `ioreg`, `ioalloccount`, `ioclasscount`; then `iostat`, `zprint`, `nvram`, `iosim`, `shutdown`, `reboot`, `edt_fstab` | 1a |
-| 3a | power sources, assertions, sleep and wake clients | 1a, SystemConfiguration for the preferences |
+| 3a | power sources, assertions, sleep and wake clients | 1a; the thermal and battery warnings answer once SystemConfiguration exists |
 | 3b | `powerd`, then `pmset` and `caffeinate` | 3a |
-| 4 | HID manager and devices, `IOHIDLib.plugin` | 1a |
+| 4 | the plug-in loader, HID manager and devices, `IOHIDLib.plugin` | 1a, and the parts of `OSKext.c` that find a bundle |
 | 5 | USB, storage, network, serial, graphics, audio | 1a, the families' drivers |
 | 6 | `KextManager`, `OSKext` | 1a, `kernelmanagerd` |
 | 7 | speed, and the fuzzing of every reader | grows with each step |
@@ -200,7 +200,7 @@ Rules for all of them:
 - What does not parse gives the documented error. No partial object leaves the function.
 
 Errors found in Apple's files are fixed by patches with a test for each. The list of patches is in
-`Manifests/IOKitUser/sources.md`.
+`Manifests/IOKit/sources.md`.
 
 ### Calls and entitlements
 
@@ -219,10 +219,15 @@ platform driver of ours can put the machine to sleep, and nothing publishes a ba
 
 | Missing in the kernel | Where it belongs | Without it |
 |---|---|---|
-| Sleep state S3 or S0 idle on a PC: `_S3`, `_S4` and `_PTS` objects of ACPI, which need an AML interpreter | `ACPIPlatform` | `pmset sleepnow` is refused by the root domain. The reason is passed on |
+| Sleep state S3 or S0 idle on a PC: `_S3`, `_S4` and `_PTS` objects of ACPI, which need an AML interpreter | `ACPIPlatform` | Once the system has said that it has started, the root domain takes a request to sleep and tells the programs, which `smoke-iokit` tests. No machine has gone to sleep and come back |
 | Battery and power adapter: `_BST`, `_BIF`, `_PSR` | a driver over `ACPIPlatform` that publishes `IOPMPowerSource` | `IOPSCopyPowerSourcesInfo` says AC power and no battery, which is the truth on a desktop |
 | Lid and power button events | `ACPIPlatform` | no clamshell sleep |
-| Sleep on arm64 (`VirtBoard`): PSCI `SYSTEM_SUSPEND` | `VirtBoardPlatform` | the same refusal |
+| Sleep on arm64 (`VirtBoard`): PSCI `SYSTEM_SUSPEND` | `VirtBoardPlatform` | the same |
+
+Until a driver can do that, it has to say so: the root domain asks the platform with the function
+`IOPMSetSleepSupported`, and an error for an answer makes it refuse every sleep. Today no driver of ours
+knows the function, which the root domain takes for a yes. Nothing sets "System Boot Complete" yet, and
+before that the kernel never sleeps, so no machine is lost by it now.
 
 Phase 3 writes this out as a request for the owners of those drivers. It does not write the drivers.
 
@@ -247,7 +252,7 @@ Who may ask what:
 - Assertions of a process end when it ends; `powerd` watches it. The number for each process has a limit.
 
 `powerd` is started by launchd on demand of its Mach service and at boot. Preferences are written in the
-format of `com.apple.PowerManagement.plist`, through SystemConfiguration once that exists.
+format of `com.apple.PowerManagement.plist`, through CFPreferences, as the client side does.
 
 ## Phase 4: input devices
 
@@ -309,7 +314,7 @@ QEMU without hardware support measures ratios, not times. Times come from a mach
 
 | Kind | What | Where |
 |---|---|---|
-| Host | the two readers of properties, the writers, both queues, the notification reader: Apple's files as patched, compiled for Linux under ASan and UBSan | `Tests/host/iokit-*` |
+| Host | the two readers of properties, the writers, both queues, the notification reader: Apple's files as patched, compiled for Linux under ASan and UBSan | `Tests/host/iokit_*` |
 | Fuzz | each reader of the table above; 24 process-hours before its merge | `Tests/fuzz`, started by hand |
 | Build | exports against `Docs/spec/IOKit-exports.md`, install name, versions, both architectures, `forge check-links` | gates |
 | Userland | functions that need no driver, under the userland test runner | `Tests/userland/IOKit` |
@@ -320,8 +325,8 @@ The **test driver** is a kernel extension that only test images carry. It publis
 properties of every type, and a user client with: a scalar call, a structure call, one larger than a
 message (out of line), an asynchronous call, a memory to map, a data queue with a notification port, and
 a call that makes a child service appear and another that terminates it. It gives the boot test a known answer for
-each function of the core, which no real device does. It is written for its second purpose too: it can
-answer with wrong data.
+each function of the core, which no real device does. Shared memory with wrong contents needs no help of
+the driver: the program spoils it through its own mapping. Wrong messages are for the host suites.
 
 Two comparisons need no Mac: the property list that the library reads in the binary form must equal the
 one it reads in XML form, for every entry of the registry; and `ioreg -a` must be a property list that

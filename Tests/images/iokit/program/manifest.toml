@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOKit.framework in a booted system, against the registry and a test driver (ADR-1275).
+name    = "test-iokit"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests"
+sources = ["images/iokit/*.c"]
+include_dirs = ["images/iokit", "kexts/iokit"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=gnu11", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=gnu11", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+
+[deps]
+internal = [
+    "AppleFeatures",
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "libSystem-headers",
+    "CarbonHeaders-headers",
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "IOKitUser-headers",
+    "IOStorageFamily-headers",
+    "IOKit",
+    "libxpc-headers",
+    "liblaunch-headers",
+    "libSystem",
+]

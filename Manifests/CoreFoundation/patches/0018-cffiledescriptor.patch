@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The pin uses CFFileDescriptor and does not contain it. This adds its public header
+# and registers its class; Manifests/CoreFoundation/src/CFFileDescriptor.m has the code
+# (ADR-1286).
+--- a/Sources/CoreFoundation/CFRuntime.c
++++ b/Sources/CoreFoundation/CFRuntime.c
+@@ -228,6 +228,7 @@
+ 
+ #if TARGET_OS_MAC
+     [_kCFRuntimeIDCFMachPort] = &__CFMachPortClass,
++    [_kCFRuntimeIDCFFileDescriptor] = &__CFFileDescriptorClass,
+ #endif
+ 
+ 
+--- /dev/null
++++ b/Sources/CoreFoundation/include/CFFileDescriptor.h
+@@ -0,0 +1,71 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++
++/*
++ * CFFileDescriptor: tells a run loop that a file descriptor can be read or
++ * written. Apple documents it in "CFFileDescriptor" (Core Foundation); the
++ * published source of CoreFoundation uses it but does not contain it.
++ */
++
++#if !defined(__COREFOUNDATION_CFFILEDESCRIPTOR__)
++#define __COREFOUNDATION_CFFILEDESCRIPTOR__ 1
++
++#include "CFBase.h"
++#include "CFRunLoop.h"
++
++CF_IMPLICIT_BRIDGING_ENABLED
++CF_EXTERN_C_BEGIN
++
++typedef int CFFileDescriptorNativeDescriptor;
++
++typedef struct CF_BRIDGED_MUTABLE_TYPE(id) __CFFileDescriptor *CFFileDescriptorRef;
++
++/* The kinds of callback, for the functions below and for the callback itself. */
++CF_ENUM(CFOptionFlags) {
++    kCFFileDescriptorReadCallBack = 1UL << 0,
++    kCFFileDescriptorWriteCallBack = 1UL << 1
++};
++
++typedef void (*CFFileDescriptorCallBack)(CFFileDescriptorRef f, CFOptionFlags callBackTypes, void *info);
++
++typedef struct {
++    CFIndex version;
++    void *info;
++    void *(*retain)(void *info);
++    void (*release)(void *info);
++    CFStringRef (*copyDescription)(void *info);
++} CFFileDescriptorContext;
++
++CF_EXPORT CFTypeID CFFileDescriptorGetTypeID(void) API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++/* NULL if fd is no descriptor of this process or there is no callout. With
++ * closeOnInvalidate, CFFileDescriptorInvalidate() closes fd. */
++CF_EXPORT CFFileDescriptorRef CFFileDescriptorCreate(CFAllocatorRef allocator, CFFileDescriptorNativeDescriptor fd,
++    Boolean closeOnInvalidate, CFFileDescriptorCallBack callout, const CFFileDescriptorContext *context)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++CF_EXPORT CFFileDescriptorNativeDescriptor CFFileDescriptorGetNativeDescriptor(CFFileDescriptorRef f)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++/* context->version must be 0. */
++CF_EXPORT void CFFileDescriptorGetContext(CFFileDescriptorRef f, CFFileDescriptorContext *context)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++/* A callback comes once: the callout enables its kind again for the next. */
++CF_EXPORT void CFFileDescriptorEnableCallBacks(CFFileDescriptorRef f, CFOptionFlags callBackTypes)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++CF_EXPORT void CFFileDescriptorDisableCallBacks(CFFileDescriptorRef f, CFOptionFlags callBackTypes)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++CF_EXPORT void CFFileDescriptorInvalidate(CFFileDescriptorRef f)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++CF_EXPORT Boolean CFFileDescriptorIsValid(CFFileDescriptorRef f)
++    API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++CF_EXPORT CFRunLoopSourceRef CFFileDescriptorCreateRunLoopSource(CFAllocatorRef allocator, CFFileDescriptorRef f,
++    CFIndex order) API_AVAILABLE(macos(10.5), ios(2.0), watchos(2.0), tvos(9.0));
++
++CF_EXTERN_C_END
++CF_IMPLICIT_BRIDGING_DISABLED
++
++#endif /* ! __COREFOUNDATION_CFFILEDESCRIPTOR__ */
+--- a/Sources/CoreFoundation/include/CoreFoundation.h
++++ b/Sources/CoreFoundation/include/CoreFoundation.h
+@@ -86,6 +86,9 @@
+ #  if !TARGET_OS_WASI
+ #include "CFSocket.h"
+ #include "CFMachPort.h"
++#if TARGET_OS_MAC
++#include "CFFileDescriptor.h"
++#endif
+ #  endif
+ 
+ #include "CFAttributedString.h"
+--- a/Sources/CoreFoundation/internalInclude/CFRuntime_Internal.h
++++ b/Sources/CoreFoundation/internalInclude/CFRuntime_Internal.h
+@@ -158,6 +158,7 @@
+ CF_PRIVATE const CFRuntimeClass __CFPreferencesDomainClass;
+ 
+ CF_PRIVATE const CFRuntimeClass __CFMachPortClass;
++CF_PRIVATE const CFRuntimeClass __CFFileDescriptorClass;
+ 
+ 
+ CF_PRIVATE const CFRuntimeClass __CFRunLoopModeClass;

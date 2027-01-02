@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the other side writes the queue at the same time. A size is now read once
+# and that value is checked and used, no size is read where the queue has no
+# room for one, and the message that says "there is data" has the size and kind
+# IODataQueueSetNotificationPort gives it, whatever is in the memory. (ADR-1275)
+
+--- a/IODataQueueClient.c
++++ b/IODataQueueClient.c
+@@ -59,7 +59,10 @@
+         }
+         
+         head         = (IODataQueueEntry *)((char *)dataQueue->queue + headOffset);
+-        headSize     = head->size;
++        // Without room for a header there is no size to read.
++        if (queueSize - headOffset >= DATA_QUEUE_ENTRY_HEADER_SIZE) {
++            headSize = __c11_atomic_load((_Atomic UInt32 *)&head->size, __ATOMIC_RELAXED);
++        }
+         
+         // Check if there's enough room before the end of the queue for a header.
+         // If there is room, check if there's enough room to hold the header and
+@@ -72,9 +75,12 @@
+             // No room for the header or the data, wrap to the beginning of the queue.
+             // Note: wrapping even with the UINT32_MAX checks, as we have to support
+             // queueSize of UINT32_MAX
++            if (queueSize < DATA_QUEUE_ENTRY_HEADER_SIZE) {
++                return NULL;
++            }
+             entry = dataQueue->queue;
+             
+-            size = entry ? entry->size : 0;
++            size = __c11_atomic_load((_Atomic UInt32 *)&entry->size, __ATOMIC_RELAXED);
+             
+             if ((size > UINT32_MAX - DATA_QUEUE_ENTRY_HEADER_SIZE) ||
+                 (size + DATA_QUEUE_ENTRY_HEADER_SIZE > queueSize)) {
+@@ -137,7 +143,10 @@
+         }
+         
+         head         = (IODataQueueEntry *)((char *)dataQueue->queue + headOffset);
+-        headSize     = head->size;
++        // Without room for a header there is no size to read.
++        if (queueSize - headOffset >= DATA_QUEUE_ENTRY_HEADER_SIZE) {
++            headSize = __c11_atomic_load((_Atomic UInt32 *)&head->size, __ATOMIC_RELAXED);
++        }
+         
+         // we wrapped around to beginning, so read from there
+         // either there was not even room for the header
+@@ -148,8 +157,11 @@
+             (headOffset + headSize + DATA_QUEUE_ENTRY_HEADER_SIZE > queueSize)) {
+             // Note: we have to wrap to the beginning even with the UINT32_MAX checks
+             // because we have to support a queueSize of UINT32_MAX.
++            if (queueSize < DATA_QUEUE_ENTRY_HEADER_SIZE) {
++                return kIOReturnError;
++            }
+             entry           = dataQueue->queue;
+-            entrySize       = entry->size;
++            entrySize       = __c11_atomic_load((_Atomic UInt32 *)&entry->size, __ATOMIC_RELAXED);
+             if ((entrySize > UINT32_MAX - DATA_QUEUE_ENTRY_HEADER_SIZE) ||
+                 (entrySize + DATA_QUEUE_ENTRY_HEADER_SIZE > queueSize)) {
+                 return kIOReturnError;
+@@ -158,7 +170,7 @@
+             // else it is at the end
+         } else {
+             entry           = head;
+-            entrySize       = entry->size;
++            entrySize       = headSize;
+             if ((entrySize > UINT32_MAX - DATA_QUEUE_ENTRY_HEADER_SIZE) ||
+                 (entrySize + DATA_QUEUE_ENTRY_HEADER_SIZE > UINT32_MAX - headOffset) ||
+                 (entrySize + DATA_QUEUE_ENTRY_HEADER_SIZE + headOffset > queueSize)) {
+@@ -472,7 +484,10 @@
+         if ( appendix->msgh.msgh_remote_port == MACH_PORT_NULL )
+             return kIOReturnSuccess;  // return success if no port is declared
+         
+-        header = appendix->msgh;
++        // The other side can write the appendix too. Its header has no body to send.
++        header           = appendix->msgh;
++        header.msgh_size = sizeof(header);
++        header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+     } else {
+         header = *msgh;
+     }

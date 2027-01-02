@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a value from a binary file (-b) can have up to 2047 characters, as one from a text
+#      file; a number of eight hex digits needs eleven characters; and a file for -x that
+#      is no dictionary is refused with a message. C does not say which argument of a
+#      call is read first, so -b moves on after the call,
+#      and the file name has to be there.
+--- a/nvram/nvram.c
++++ b/nvram/nvram.c
+@@ -152,8 +152,9 @@
+               UsageMessage("missing arguments");
+             } else {
+               cnt++;
+-              if (cnt < argc && *argv[cnt] != '-') {
+-                SetVarViaBinFile(argv[cnt], argv[++cnt]);
++              if (cnt + 1 < argc && *argv[cnt] != '-') {
++                SetVarViaBinFile(argv[cnt], argv[cnt + 1]);
++                cnt++;
+               }
+             }
+             break;
+@@ -361,10 +362,12 @@
+   }
+ 
+   while ((tc = getc(fp)) != EOF) {
+-    if (vi >= kMaxStringSize) {
++    bool plain = isprint(tc) && (tc != '%');
++    // Any other byte takes the three characters of %xx, and a zero ends the string.
++    if (vi + (plain ? 1 : 3) >= kMaxStringSize) {
+       errx(1, "Value exceeded max length of %d", kMaxStringSize);
+     }
+-    if (isprint(tc) && (tc != '%')) {
++    if (plain) {
+       value[vi++] = tc;
+     } else {
+       vi += sprintf(value + vi, "%%%02x", tc);
+@@ -569,6 +572,10 @@
+ 
+   free(buffer);
+ 
++  if (CFGetTypeID(plist) != CFDictionaryGetTypeID()) {
++      errx(1, "XML file is not a dictionary of variables");
++  }
++
+   CFDictionaryApplyFunction(plist, &SetOFVariableFromFile, 0);
+ 
+   CFRelease(plist);
+@@ -1028,7 +1035,7 @@
+   CFIndex       nameLen;
+   char          *nameBuffer = 0;
+   const char    *nameString;
+-  char          numberBuffer[10];
++  char          numberBuffer[11];
+   const uint8_t *dataPtr;
+   uint8_t       dataChar;
+   char          *dataBuffer = 0;

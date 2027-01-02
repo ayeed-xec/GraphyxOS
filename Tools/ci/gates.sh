@@ -521,6 +521,17 @@ family_kext() {
         --plist "Kernel/Extensions/$1/Info.plist" \
         --out "$boot_out/${1%-kext}.kext"
 }
+# The test driver of Tests/boot/smoke-iokit.sh. No other collection carries it.
+build_iokit_test() {
+    iokit_test_out=$boot_out/iokit_test.kext
+    FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
+        --kernel-framework "$kframework" \
+        --xnu-src "$xnu_src" \
+        --private-first \
+        --src Tests/kexts/iokit \
+        --plist Tests/kexts/iokit/Info.plist \
+        --out "$iokit_test_out"
+}
 sign_disk() {
     bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
     "$FORGE" codesign --identifier org.graphyx.disk "$tc_run/disk"
@@ -648,7 +659,8 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
+# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that calls a test driver
+# (Tests/boot/smoke-iokit.sh, ADR-1275), one that runs a window server
 # (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
 # ADR-624, and smoke-usb.sh, ADR-634), one that stores variables (Tests/boot/smoke-nvram.sh,
 # ADR-770), one with the window server as launchd's job (Tests/boot/smoke-windowserver-display.sh)
@@ -872,9 +884,10 @@ FACTS
         build_apfs
         build_tmpfs
         build_disk
+        build_iokit_test
         family_kext VirtBoardPlatform
         for kext in "$platform_out" "$image4_out" "$pthread_out" "$apfs_out" "$tmpfs_out" \
-            "${disk_kexts[@]}"; do
+            "${disk_kexts[@]}" "$iokit_test_out"; do
             # A bundle of personalities alone has no code to check (ADR-624);
             # any other bundle without its executable stops the run here.
             binary=$(Tools/ci/kext-binary.sh "$kext")
@@ -1007,6 +1020,7 @@ FACTS
         build_apfs
         build_tmpfs
         build_disk
+        build_iokit_test
         family_kext ACPIPlatform
         pseudo=$(find "$xnu_run/$arch-graphyx/xnu/obj" -type d -path '*/config/System.kext/PlugIns' | head -n 1)
         [ -d "$pseudo" ] || {

@@ -117,7 +117,9 @@ extensions; types that programs declare need Launch Services.
 | --- | --- |
 | CFMachPort, CFMessagePort name registration | built from CF-Lite (ADR-180); a port with a name needs launchd to answer `bootstrap_*` |
 | CFXMLParser, CFXMLTree, CFXMLNode | headers staged from CF-Lite; implementation is a gap (ADR-180) |
-| CFNotificationCenter, CFFileDescriptor, CFURLEnumerator, CFFileSecurity, CFUserNotification, CFStringTokenizer, XPC bridge | gap (ADR-174) |
+| CFFileDescriptor | written from Apple's documentation (ADR-1286) |
+| CFNotificationCenter, CFURLEnumerator, CFFileSecurity, CFUserNotification, CFStringTokenizer | gap (ADR-174) |
+| XPC bridge: the four functions of `CFXPCBridge.h` that IOKit and `powerd` call | built, ours (ADR-1284) |
 | CFPreferences via cfprefsd | needs-daemon (ADR-175) |
 | Distributed notification centre | needs-daemon (ADR-175) |
 | ObjC bridging | built (ADR-272); the public classes, such as NSString, wait for Foundation |

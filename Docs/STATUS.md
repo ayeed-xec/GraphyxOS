@@ -2318,7 +2318,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | component | layer | tag | files | builds | wave |
 |---|---|---|---|---|---|
 | Kernel/xnu | kernel | xnu-12377.121.6 | 6023 | no | 0 |
-| Frameworks/IOKitUser | frameworks | IOKitUser-100231.120.3 | 337 | no | 1 |
+| Frameworks/IOKitUser | frameworks | IOKitUser-100231.120.3 | 337 | the core and the power parts of `IOKit.framework` for both targets (ADR-1270), `forge test IOKit`; runs in the booted system, `Tests/boot/smoke-iokit.sh` | 1 |
 | Commands/kext_tools | commands | kext_tools-779 | 148 | no | 1 |
 | Libraries/libSystem | foundation | Libsystem-1356 | 24 | no | 1 |
 | Libraries/Libc | foundation | Libc-1752.120.2 | 1500 | no | 1 |
@@ -2334,6 +2334,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Kernel/Extensions/IOHIDFamily | kernel | IOHIDFamily-2238.120.5 | 173 | builds into IOHIDFamily.kext: `smoke-input.sh` types on a virtual keyboard and moves a virtual mouse, `smoke-usb.sh` does it on USB (ADR-622 to 626, ADR-634) | 1 (imported 2026-12-31) |
 | Kernel/Extensions/IOHIDEventHeaders | kernel | IOHIDFamily-1915.140.3 | 4 | builds into IOHIDFamily.kext: `smoke-input.sh` types on a virtual keyboard and moves a virtual mouse, `smoke-usb.sh` does it on USB (ADR-622 to 626, ADR-634) | 1 (imported 2026-12-31) |
 | Kernel/Extensions/IOFireWireFamily | kernel | IOFireWireFamily-492 | 189 | IOKit.framework firewire headers staged; kext not built (ADR-96) | 1 (imported 2026-12-17) |
+| Kernel/Extensions/IOSerialFamily | kernel | IOSerialFamily-93 | 38 | IOKit.framework serial headers staged; kext not built (ADR-1274) | 1 (imported 2027-01-02) |
 | Libraries/dyld | foundation | dyld-1378 | 485 | headers staged; built as `/usr/lib/dyld` (ARM64, X86_64 `MH_DYLINKER`) by `forge build` (ADR-133, ADR-134) | 1 |
 | Libraries/libcxx | foundation | llvmorg-21.1.6 | 1933 | headers staged as `libcxx-headers`; `/usr/lib/libc++.1.dylib` with LLVM's ABI list of exports for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
 | Libraries/libcxxabi | foundation | llvmorg-21.1.6 | 41 | `/usr/lib/libc++abi.dylib` for both targets (ADR-196); dyld and libdyld keep the static archive (ADR-132) | 2 (vendored 2026-12-22, ADR-132) |
@@ -2350,6 +2351,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Commands/network_cmds | commands | network_cmds-741.100.2 | 102 | no | 1 |
 | Commands/adv_cmds | commands | adv_cmds-237 | 160 | no | 1 |
 | Commands/misc_cmds | commands | misc_cmds-45 | 89 | no | 1 |
+| Commands/IOKitTools | commands | IOKitTools-125 | 9 | `ioreg`, `ioalloccount` and `ioclasscount` build for both targets (ADR-1285) | 1 (imported 2027-01-02) |
 | Commands/diskdev_cmds | commands | diskdev_cmds-757 | 126 | no | 1 |
 
 The import tasks that resolve to something already in the tree or to nothing the

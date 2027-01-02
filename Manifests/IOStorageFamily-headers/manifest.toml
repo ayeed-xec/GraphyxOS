@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOStorageFamily installs these into IOKit.framework/Headers/storage: the classes and the
+# properties of disks and partitions.
+#
+# Headers only (ADR-96), as IOUSBFamily-headers is; installhdrs.txt says where each row
+# comes from.
+name    = "IOStorageFamily-headers"
+layer   = "foundation"
+license = "APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/Extensions/IOStorageFamily"
+install_list = "Manifests/IOStorageFamily-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["IOKitUser-headers", "CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

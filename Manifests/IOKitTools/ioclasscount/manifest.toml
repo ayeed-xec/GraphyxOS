@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/sbin/ioclasscount from apple-oss-distributions/IOKitTools-125: how many instances
+# each I/O Kit class of the kernel has. Apple signs it with
+# Commands/IOKitTools/ioclasscount-entitlements.plist; an image that carries it does too.
+name    = "ioclasscount"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Commands/IOKitTools"
+sources = ["ioclasscount.tproj/ioclasscount.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+# The kernel's own header, which Apple installs into Kernel.framework.
+[[generate]]
+outputs = ["Kernel/IOKit/IOKitDebug.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/iokit/IOKit/IOKitDebug.h", "$out"]
+
+[[generate]]
+outputs = ["Kernel/libkern/OSKextLibPrivate.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Kernel/xnu/libkern/libkern/OSKextLibPrivate.h", "$out"]
+
+[deps]
+internal = ["IOKit", "IOKitUser-headers", "CoreFoundation", "CoreFoundation-headers", "objc4-headers", "libclosure-headers", "libdispatch-headers", "AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libplatform-headers", "CarbonHeaders-headers", "libSystem-headers", "libSystem"]

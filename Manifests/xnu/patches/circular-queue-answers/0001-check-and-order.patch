@@ -1,0 +1,189 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: The circular data queue is read through this header, in the kernel and in
+#      IOKit.framework. Making one over a connection printed two lines on the
+#      program's output, went on after the kernel had said no, and checked with
+#      assert what the driver described; it now answers with an error, and
+#      accepts a description only if its entries are inside the memory. A reset
+#      wrote a state with two bits that nobody had set. The size of an entry was
+#      compared with the size that includes the entry's header. The copy of an
+#      entry was not ordered against the two looks at its state, so on arm64 a
+#      reader could take a half written entry for a whole one.
+#      Tests/images/iokit has the tests (ADR-1275).
+# fate: delete when Apple's header does these.
+--- a/iokit/IOKit/IOCircularDataQueueImplementation.h
++++ b/iokit/IOKit/IOCircularDataQueueImplementation.h
+@@ -467,6 +467,30 @@
+ {
+ 	return _isQueueMemoryCorrupted(queue) == false;
+ }
++
++/*!
++ * @function isQueueDescriptionValid
++ * Verify that the entries a description speaks of are inside the memory that was mapped.
++ * @param description The description that came with the memory.
++ * @param mapSize The size of the mapped memory.
++ * @return `true` if every entry is inside the memory and holds its header and its data, else `false`.
++ *
++ */
++
++static bool
++isQueueDescriptionValid(const IOCircularDataQueueDescription *description, mach_vm_size_t mapSize)
++{
++	if (description->allocMemSize != mapSize
++	    || description->allocMemSize < CIRCULAR_DATA_QUEUE_MEMORY_HEADER_SIZE
++	    || description->numEntries == 0 || description->dataSize == 0
++	    || description->entryDataSize % sizeof(__uint128_t) != 0
++	    || description->entryDataSize <= CIRCULAR_DATA_QUEUE_ENTRY_HEADER_SIZE) {
++		return false;
++	}
++	return description->dataSize <= description->entryDataSize - CIRCULAR_DATA_QUEUE_ENTRY_HEADER_SIZE
++	       && (uint64_t)description->numEntries * description->entryDataSize
++	       <= description->allocMemSize - CIRCULAR_DATA_QUEUE_MEMORY_HEADER_SIZE;
++}
+ #endif /* KERNEL */
+ 
+ /*!
+@@ -528,6 +552,7 @@
+ 	uint32_t newGen = (currGeneration + 1) % IOCIRCULARDATAQUEUE_STATE_GENERATION_MAX;
+ 
+ 	IOCircularDataQueueState newState;
++	newState.val = 0;
+ 	newState.fields.generation = newGen;
+ 	newState.fields.wrIndex = 0;
+ 	newState.fields.seqNum = UINT64_MAX; // since we first increment the seq num on an enqueue.
+@@ -652,6 +677,8 @@
+ 	enHeaderInfo.fields.seqNum = nextSeqNum;
+ 	enHeaderInfo.fields.dataSize = dataSize;
+ 	atomic_store_explicit(&entry->headerInfoVal, enHeaderInfo.val, memory_order_release);
++	// A reader that sees any of the new data must see that a write began.
++	atomic_thread_fence(memory_order_release);
+ 
+ 	entry->sentinel = queueHeaderShadow->sentinel;
+ 	memcpy(entry->data, data, dataSize);
+@@ -733,6 +760,9 @@
+ 		return kIOReturnBadArgument;
+ 	}
+ 
++	// What the caller read of the entry comes before the checks below.
++	atomic_thread_fence(memory_order_acquire);
++
+ 	IOCircularDataQueueState currState;
+ 	currState.val = atomic_load_explicit(&queueMemory->queueStateVal, memory_order_acquire);
+ 
+@@ -964,7 +994,7 @@
+ 		cursor->generation = entryGeneration;
+ 		cursor->sequenceNum = enHeaderInfo.fields.seqNum;
+ 
+-		if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->entryDataSize)) {
++		if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->dataSize)) {
+ 			ret = kIOReturnOverrun;
+ 			break;
+ 		}
+@@ -982,6 +1012,7 @@
+ 			// Lets re-verify after the memcpy if the buffer is/has been overwritten.
+ 
+ 			IOCircularDataQueueEntryHeaderInfo enHeaderInfoAfter;
++			atomic_thread_fence(memory_order_acquire); // the copy comes first
+ 			enHeaderInfoAfter.val = atomic_load_explicit(&entry->headerInfoVal, memory_order_acquire);
+ 			// Did something change ?
+ 			if (enHeaderInfo.val == enHeaderInfoAfter.val) {
+@@ -1156,7 +1187,7 @@
+ 	cursor->generation = entryGeneration;
+ 	cursor->sequenceNum = enHeaderInfo.fields.seqNum;
+ 
+-	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->entryDataSize)) {
++	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->dataSize)) {
+ 		return kIOReturnOverrun;
+ 	}
+ 	*size = enHeaderInfo.fields.dataSize;
+@@ -1172,6 +1203,7 @@
+ 		// Lets re-verify after the memcpy if the buffer is/has been overwritten.
+ 
+ 		IOCircularDataQueueEntryHeaderInfo enHeaderInfoAfter;
++		atomic_thread_fence(memory_order_acquire); // the copy comes first
+ 		enHeaderInfoAfter.val = atomic_load_explicit(&entry->headerInfoVal, memory_order_acquire);
+ 		// Did something change, while we were memcopying ?
+ 		if (enHeaderInfo.val == enHeaderInfoAfter.val) {
+@@ -1360,7 +1392,7 @@
+ 	cursor->generation = entryGeneration;
+ 	cursor->sequenceNum = enHeaderInfo.fields.seqNum;
+ 
+-	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->entryDataSize)) {
++	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->dataSize)) {
+ 		return kIOReturnOverrun;
+ 	}
+ 	*size = enHeaderInfo.fields.dataSize;
+@@ -1376,6 +1408,7 @@
+ 		// Lets re-verify after the memcpy if the buffer is/has been overwritten.
+ 
+ 		IOCircularDataQueueEntryHeaderInfo enHeaderInfoAfter;
++		atomic_thread_fence(memory_order_acquire); // the copy comes first
+ 		enHeaderInfoAfter.val = atomic_load_explicit(&entry->headerInfoVal, memory_order_acquire);
+ 		// Did something change, while we were memcopying ?
+ 		if (enHeaderInfo.val != enHeaderInfoAfter.val) {
+@@ -1515,7 +1548,7 @@
+ 		return kIOReturnOverrun;
+ 	}
+ 
+-	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->entryDataSize)) {
++	if (os_unlikely(enHeaderInfo.fields.dataSize > queueHeaderShadow->dataSize)) {
+ 		return kIOReturnOverrun;
+ 	}
+ 	*size = enHeaderInfo.fields.dataSize;
+@@ -1530,6 +1563,7 @@
+ 		// Lets re-verify after the memcpy if the buffer is/has been overwritten.
+ 
+ 		IOCircularDataQueueEntryHeaderInfo enHeaderInfoAfter;
++		atomic_thread_fence(memory_order_acquire); // the copy comes first
+ 		enHeaderInfoAfter.val = atomic_load_explicit(&entry->headerInfoVal, memory_order_acquire);
+ 		// Did something change, while we were memcopying ?
+ 		if (enHeaderInfo.val != enHeaderInfoAfter.val) {
+@@ -1728,8 +1762,6 @@
+ 	return kIOReturnUnsupported;
+ #endif /* defined(__arm64__) */
+ 
+-	uint64_t sentinel = 0xA5A5A5A5A5A5A5A5;
+-
+ 	IOCircularDataQueue *queue = IONew(IOCircularDataQueue, 1);
+ 	if (!queue) {
+ 		return kIOReturnNoMemory;
+@@ -1746,6 +1778,8 @@
+ 	IOReturn ret;
+ 
+ 	inband_outputCnt = sizeof(inband_output);
++	map_address = 0;
++	map_size = 0;
+ 
+ 	ret = io_connect_map_shared_memory(connect, memoryType, mach_task_self(),
+ 	    &map_address, &map_size,
+@@ -1753,16 +1787,22 @@
+ 	    (char *) kIOCircularQueueDescriptionKey,
+ 	    inband_output,
+ 	    &inband_outputCnt);
++	if (ret == kIOReturnSuccess && map_address == 0) {
++		ret = kIOReturnNoMemory;
++	}
++	if (ret != kIOReturnSuccess) {
++		IODelete(queue, IOCircularDataQueue, 1);
++		return ret;
++	}
++	queue->queueMemory = (IOCircularDataQueueMemory *) map_address;
+ 
+-	printf("%x, %lx, 0x%llx, 0x%llx\n", inband_outputCnt, sizeof(IOCircularDataQueueDescription), map_address, map_size);
+-
+-	assert(sizeof(IOCircularDataQueueDescription) == inband_outputCnt);
++	if (inband_outputCnt != sizeof(IOCircularDataQueueDescription)) {
++		IOCircularDataQueueDestroy(&queue);
++		return kIOReturnBadArgument;
++	}
+ 	memcpy(queueHeaderShadow, inband_output, sizeof(IOCircularDataQueueDescription));
+-	printf("sentinel %qx\n", queueHeaderShadow->sentinel);
+-	assert(queueHeaderShadow->allocMemSize == map_size);
+-	queue->queueMemory = (IOCircularDataQueueMemory *) map_address;
+ 
+-	if (!isQueueMemoryValid(queue)) {
++	if (!isQueueDescriptionValid(queueHeaderShadow, map_size) || !isQueueMemoryValid(queue)) {
+ 		IOCircularDataQueueDestroy(&queue);
+ 		return kIOReturnBadArgument;
+ 	}

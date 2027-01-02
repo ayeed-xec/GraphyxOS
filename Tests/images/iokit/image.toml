@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-iokit.sh: one program, as process 1 and as a second process
+# that ends with a connection open. CoreFoundation loads Foundation, whose classes stand in for its
+# types.
+volume     = "IOKit"
+compress   = true
+components = ["dyld", "Foundation", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "test-iokit"
+"/usr/sbin/ioreg" = "ioreg"
+"/usr/sbin/ioalloccount" = "ioalloccount"
+"/usr/sbin/ioclasscount" = "ioclasscount"
+"/usr/sbin/iostat" = "iostat"
+"/usr/sbin/nvram" = "nvram"
+
+[entitlements]
+"/sbin/launchd" = "Tests/images/iokit/entitlements.plist"
+
+[directories]
+"/dev" = "755"

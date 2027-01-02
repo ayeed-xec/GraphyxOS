@@ -262,6 +262,7 @@ commit     = "23a611d9d194b63465f6df2abfdda63d71c87e97"
 tree       = "a2dab73adb87e41ee99c531802624b18123048a7"
 license    = "APSL-2.0"
 provenance = "Manifests/IOKitUser/PROVENANCE"
+patches    = "Manifests/IOKitUser/patches"
 prune      = ["IOCFUnserialize.tab.c"]
 
 [[vendor]]
@@ -409,6 +410,17 @@ license    = "APSL-2.0"
 provenance = "Manifests/misc_cmds/PROVENANCE"
 
 [[vendor]]
+name       = "iokittools"
+path       = "Commands/IOKitTools"
+upstream   = "https://github.com/apple-oss-distributions/IOKitTools"
+tag        = "IOKitTools-125"
+commit     = "e6f4aac8b42e65f7e76009227de1d05057228488"
+tree       = "d4e32c1613e4e6b136dbac37479f39f7392ade4f"
+license    = "APSL-2.0"
+provenance = "Manifests/IOKitTools/PROVENANCE"
+patches    = "Manifests/IOKitTools/patches"
+
+[[vendor]]
 name       = "diskdev-cmds"
 path       = "Commands/diskdev_cmds"
 upstream   = "https://github.com/apple-oss-distributions/diskdev_cmds"
@@ -508,6 +520,16 @@ commit     = "bb910e2b458939f6b1f53c0fa6907f258b431ea4"
 tree       = "260787527188b4b361d69083cf26a44a7140b7f5"
 license    = "APSL-1.1 AND APSL-2.0"
 provenance = "Manifests/IONetworkingFamily/PROVENANCE"
+
+[[vendor]]
+name       = "ioserialfamily"
+path       = "Kernel/Extensions/IOSerialFamily"
+upstream   = "https://github.com/apple-oss-distributions/IOSerialFamily"
+tag        = "IOSerialFamily-93"
+commit     = "1c12ee3d9ec665bb53d0151644408d25e54fe012"
+tree       = "aaae573f597dd3aa23e0ff60166c45c8f33695e8"
+license    = "APSL-1.1"
+provenance = "Manifests/IOSerialFamily/PROVENANCE"
 
 [[vendor]]
 name       = "iostoragefamily"
