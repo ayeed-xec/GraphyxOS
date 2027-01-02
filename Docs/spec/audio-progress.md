@@ -54,6 +54,10 @@ break. It is updated in the same commit as the work.
 - **Phase 2, step 7**: files with packets, `audio_packets.h`: CAF, and MPEG-4 (M4A, M4B, MP4), read only;
   `Tests/host/audiofile_packets`. The files are made by the tests from the published descriptions; none
   from a Mac was read. Files in fragments (`moof`) and the track numbers of MPEG-4 files are left out.
+- **Phase 2, step 8**: MP3, its two older layers, and AAC as ADTS: where the packets are, and what LAME and
+  Fraunhofer's encoder say about the whole file; `Tests/host/audiofile_streams`. Nothing in these files
+  says for certain how many packets there are. A file whose first packet begins later than 64 KiB behind
+  its tags is not recognised.
 
 ## Next
 

@@ -5,6 +5,7 @@
 
 #include "../audiofile_flac/encoder.h"
 #include "../audiofile_packets/movie.h"
+#include "../audiofile_streams/streams.h"
 #include "audio_text.h"
 
 static bool save(const char *directory, const char *name, const void *bytes, size_t size)
@@ -88,6 +89,19 @@ int main(int count, char **words)
         "\0\0\0\0\0\0\0\0\1\x81\2\2data\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0";
     if (!save(words[1], "packets", packets, sizeof packets)) {
         return 1;
+    }
+    static struct stream streams[3];
+    stream_lame(&streams[0], 6, 576, 1000);
+    for (uint32_t i = 0; i < 8; i++) {
+        stream_adts(&streams[1], 60 + i * 9, 1 + i % 2, false);
+        stream_packet(&streams[2], 0xfffb0000, 300); // whose length has to be found
+    }
+    for (uint32_t i = 0; i < 3; i++) {
+        char name[16];
+        snprintf(name, sizeof name, "stream%u", i);
+        if (!save(words[1], name, streams[i].bytes, streams[i].at)) {
+            return 1;
+        }
     }
     return checks != 0;
 }

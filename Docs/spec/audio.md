@@ -186,11 +186,11 @@ may be called "as fast as Apple's" (as ADR-902).
 ## Files
 
 WAV (with RF64, BW64 and `WAVE_FORMAT_EXTENSIBLE`), AIFF, AIFF-C and CAF are read and written. FLAC is
-read in its own container, not in Ogg. MPEG-4 files with sound are read, but not those in fragments. The
-readers are plain C: they take a function that reads at an offset, take no memory that the file sizes,
-check every length against the file, and have limits for chunks (65,536), channels (1,024; FLAC 8),
-markers and text (16 MiB in all). The writers leave a file that is valid after each call of close, and
-after a crash one whose samples can be found.
+read in its own container, not in Ogg. MPEG-4 files with sound are read, but not those in fragments; so
+are MP3 files and AAC as ADTS. The readers are plain C: they take a function that reads at an offset,
+take no memory that the file sizes, check every length against the file, and have limits for chunks
+(65,536), channels (1,024; FLAC 8), markers and text (16 MiB in all). The writers leave a file that is
+valid after each call of close, and after a crash one whose samples can be found.
 
 Our FLAC decoder is written from F1. The CRCs of its blocks are checked, a frame with a wrong CRC is silence
 of its length and is reported, and its tests are F2.

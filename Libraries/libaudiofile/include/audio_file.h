@@ -31,6 +31,10 @@ enum {
     AUDIO_FILE_MPEG4 = AUDIO_CODE('m', 'p', '4', 'f'),
     AUDIO_FILE_M4A = AUDIO_CODE('m', '4', 'a', 'f'),
     AUDIO_FILE_M4B = AUDIO_CODE('m', '4', 'b', 'f'),
+    AUDIO_FILE_MP1 = AUDIO_CODE('M', 'P', 'G', '1'),
+    AUDIO_FILE_MP2 = AUDIO_CODE('M', 'P', 'G', '2'),
+    AUDIO_FILE_MP3 = AUDIO_CODE('M', 'P', 'G', '3'),
+    AUDIO_FILE_ADTS = AUDIO_CODE('a', 'd', 't', 's'), // AAC with a header before each packet
 };
 
 enum audio_file_error {
@@ -68,14 +72,19 @@ struct audio_chunk {
 // first `priming` and the last `remainder` are not part of the sound, which has `valid` frames.
 struct audio_packet_table {
     uint64_t count; // of packets
+    // Nothing in MP3 and ADTS files says for certain how many packets there are: `count` is then
+    // what the file claims or what its size suggests, and the packets end where the file does.
+    bool guessed;
     bool has_valid;
     uint64_t valid;
     uint64_t priming, remainder;
     struct audio_chunk cookie; // what a decoder has to know; its place is 0 when there is none
 
+    uint8_t head[8]; // of the first packet, when each has one
+
     // Where the tables are: one of numbers in CAF files, four in MPEG-4 files.
     struct audio_chunk sizes, chunks, runs, times;
-    uint32_t size;      // of every packet, or 0
+    uint32_t size;      // of every packet, or 0; in MP3 files without their padding
     uint32_t size_bits; // of an entry of `sizes`
     bool wide_chunks;   // entries with 64 bits
     uint32_t time_rate; // units of `times` in a second

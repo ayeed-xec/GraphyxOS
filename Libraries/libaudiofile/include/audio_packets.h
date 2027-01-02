@@ -10,6 +10,8 @@
 
 #define AUDIO_ID_AAC AUDIO_CODE('a', 'a', 'c', ' ')
 #define AUDIO_ID_ALAC AUDIO_CODE('a', 'l', 'a', 'c')
+#define AUDIO_ID_MP1 AUDIO_CODE('.', 'm', 'p', '1')
+#define AUDIO_ID_MP2 AUDIO_CODE('.', 'm', 'p', '2')
 #define AUDIO_ID_MP3 AUDIO_CODE('.', 'm', 'p', '3')
 
 // Bytes of a table, read ahead.
