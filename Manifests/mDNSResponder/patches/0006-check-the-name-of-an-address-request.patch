@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a request for addresses whose name is none ends with the error for it before the name
+# is used, as a request for a record does. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -4483,7 +4483,11 @@
+     mDNSBool enablesDNSSEC = mDNSfalse;
+ 
+     domainname qname;
+-    MakeDomainNameFromDNSNameString(&qname, params.hostname);
++    if (!MakeDomainNameFromDNSNameString(&qname, params.hostname))
++    {
++        err = mStatus_BadParamErr;
++        goto exit;
++    }
+     UDS_LOG_CLIENT_REQUEST_WITH_DNSSEC_INFO(MDNS_LOG_CATEGORY_DEFAULT, MDNS_LOG_DEFAULT,
+         "DNSServiceGetAddrInfo START", &qname, request, mDNSfalse, enablesDNSSEC,
+         "hostname: " PRI_DM_NAME ", protocols: %u", DM_NAME_PARAM_NONNULL(&qname), params.protocols);

@@ -12819,11 +12819,14 @@ domains, negative answers, TCP, port mapping where a router offers it. `MDNSRESP
 stays 0: it turns on code whose other half is closed. What is off is in the spec's table. A program that
 asks for it gets the error that the client library documents.
 
-### ADR-1175 — Apple's tree takes two patches
+### ADR-1175 — Apple's tree takes small patches, each with a test
 
 **Accepted (2027-01-02).** One removes two names that the published header does not declare, without
-which `uds_daemon.c` does not compile. One asks our platform layer who a new client is and whether it may
-stay. Both are in `Manifests/mDNSResponder/patches` with their reasons. A change of behaviour that can be
+which `uds_daemon.c` does not compile. Two belong to the line between the client server and our platform
+layer, which says who a new client is and whether it may stay, and reads what comes with a request. The
+others make the published code do what its next lines already do: free what a request holds when it ends,
+and read only what a message or a cache entry has. They are in `Manifests/mDNSResponder/patches` with
+their reasons, and `Tests/host/mdns_core` fails without any of them. A change of behaviour that can be
 made in the platform layer is made there.
 
 ### ADR-1176 — The daemon runs as _mdnsresponder and has no helper

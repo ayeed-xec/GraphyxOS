@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: deregistering what a younger TSR record replaces can free the old TSR record, whose
+# name the search still needs. (ADR-1175)
+
+--- a/mDNSShared/uds_daemon.c
++++ b/mDNSShared/uds_daemon.c
+@@ -1565,6 +1565,10 @@
+     }
+     else if (tsrResult == eTSRCheckLose)
+     {
++        // The TSR record can go with the records that are deregistered here, so its name is kept apart
++        domainname tsrName;
++        const mDNSu32 tsrNameHash = ourAuthTSR->resrec.namehash;
++        AssignDomainName(&tsrName, ourAuthTSR->resrec.name);
+         mDNS_Lock(m);
+         if (m->CurrentRecord)
+         {
+@@ -1581,8 +1585,8 @@
+             if (rp->resrec.rrtype != kDNSType_OPT && s1 != s2 &&
+                 ((rr && SameResourceRecordNameClassInterface(rp, rr) &&
+                  (rr->resrec.RecordType & kDNSRecordTypeUniqueMask || rp->resrec.RecordType & kDNSRecordTypeUniqueMask)) ||
+-                 (rp->resrec.namehash == ourAuthTSR->resrec.namehash &&
+-                  SameDomainName(rp->resrec.name, ourAuthTSR->resrec.name))))
++                 (rp->resrec.namehash == tsrNameHash &&
++                  SameDomainName(rp->resrec.name, &tsrName))))
+             {
+                 LogRedact(MDNS_LOG_CATEGORY_MDNS, MDNS_LOG_DEFAULT,
+                     "conflictWithAuthRecordsOrFlush - deregistering " PRI_S " InterfaceID %p",

@@ -98,7 +98,7 @@ entry point at all. Nothing answers in its place.
 | DNS over TLS and HTTPS, resolver choice by program, DNSSEC validation | on macOS the work of closed libraries (`mdns`, Network.framework) |
 | the Mach services of the job (`com.apple.dnssd.service` and the others) | their servers are not in S1. The job does not name them, so a look-up of one fails at once |
 | `mDNSResponderHelper` | does what needs root: names in preferences, keychain, sleep proxy. None of it is used here (ADR-1176) |
-| AWDL and peer-to-peer interfaces, sleep proxy, wake packets, offloaded keepalives | no such hardware or driver; the core asks the platform, which answers that it has none |
+| AWDL and peer-to-peer interfaces, sleep proxy, wake packets, offloaded keepalives | no such hardware or driver; the core asks the platform, which answers that it has none. A request that names such an interface gets `kDNSServiceErr_BadParam` |
 | address synthesis for IPv6-only networks (NAT64) | published in S2 only, over closed headers; an IPv6-only network with NAT64 is an open point |
 | wide-area registration from System Settings | its settings come from a preference pane that does not exist |
 | `ServiceRegistration/*`, `dnsextd`, `nss_mdns`, Java, Windows | other products |
@@ -232,6 +232,22 @@ In `Manifests/mDNSResponder/patches`, each with its reason:
 |---|---|
 | `0001` | removes the two names of claim 5 of "What Apple publishes", whose value is false without that interface type |
 | `0002` | asks the platform at each accepted connection who the client is and whether it may stay (claims 9 and 11) |
+| `0003` | a connection that ends gives back the buffer of a request that was not read to its end |
+| `0004` | the platform reads what comes with a request; a request has one socket for its error or none, and sending the error never waits |
+| `0005` | an error of a router may be shorter than a good answer (RFC 6886, 3.5): only what is there is read |
+| `0006` | a request for the addresses of a name that is not one is answered with "bad parameter", as the other requests are |
+| `0007` | the cached answer "there is no NSEC record" has no data, and is no answer to a question for another type |
+| `0008` | a record whose time is out of range is freed when it is refused, as with the other refusals |
+| `0009` | a record of type TSR has four bytes, and another size is refused, as with an A record |
+| `0010` | a record that lives longer than 4,500 seconds, the most that is taken from a packet, is announced as often as others |
+| `0011` | an update that waits until its record is at a DNS server is freed with the record |
+| `0012` | a record that waits for its goodbye stands for itself once its connection is gone |
+| `0013` | a record that lost its name is freed with the data of its last update |
+| `0014` | the extra records of a service without a port are taken back with it, as those of other services are |
+| `0015` | a record that only a DNS server has is not compared with what others say on the link |
+| `0016` | a service without a target has an empty name for it in the log |
+| `0017` | the SRV record of a service that has a target again does not keep what it held before |
+| `0018` | the records that a younger TSR record replaces are found by a copy of its name |
 
 ## State and formats
 
@@ -263,17 +279,18 @@ socket are read from root and the kernel, and parsed with the same care.
 
 | Part | Test | Where it runs |
 |---|---|---|
-| Core | `Tests/host/mdns_core`: messages built by hand from the RFCs; fake clock and network. Compression loops, lengths out of range, wrong id, port and server, truncation, negative answers and their lifetime, aliases, conflict of a registered name | host |
-| Client server | the same suite, over a socket pair: each request, each field cut short, split at each byte, too long, several on one connection, a client that does not read, a client that dies | host |
-| Platform layer | `Tests/host/mdns_platform`: the loop, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
+| Core | `Tests/host/mdns_core`: messages built by hand from the RFCs; fake clock and network. Compression loops, lengths out of range, wrong id and port, truncation, negative answers and their lifetime, aliases, conflict of a registered name, ports of a router | host |
+| Client server | the same suite, over UNIX sockets: each request, cut at each byte, in pieces, with each bit changed, too long, several on one connection, descriptors that come with a request, a client that does not read, a client that dies | host |
+| Platform layer | `Tests/host/mdns_platform`: the loop, answers from another server, 5,000 descriptors, signals, sockets, interface changes from recorded and damaged routing messages | host |
 | Settings | `Tests/host/mdns_settings`: each row of the table above, change and no change, and nothing leaked by 10,000 changes | host |
 | Whole program | `Tests/host/mdns_daemon`: the daemon with Apple's own client library against a DNS server in the test: found, not found, alias, truncated, silent, late, forged, search list, two servers, server changed while a question is open, `/etc/hosts`, two programs with one question, limits of a user | host |
 | On GRAPHYX | `Tests/boot/smoke-name-lookup.sh`: launchd starts the daemon at the first request; a service is registered, browsed and resolved over the loopback interface; the daemon is killed and comes back. From step 5: `getaddrinfo` of a name over `en0` with the emulator's DNS server | both architectures |
 | Fuzzing | one target for DNS messages, one for client messages, one for routing messages, one for `/etc/hosts` | 24 process-hours before the step that adds the code merges (ADR-1192) |
 | Speed | answers from the cache and through the network, in requests for each second and time for each; recorded, and CI fails on a regression | host and boot |
 
-Host suites are built with clang and gcc, our files under `-Werror`: once with the address and
-undefined behaviour sanitizers, and once optimised without them.
+Host suites are built with clang and gcc, our files under `-Werror`: with the address and undefined
+behaviour sanitizers, and optimised without them. The suite of Apple's code also runs under the memory
+sanitizer, which finds reads of memory that nobody wrote.
 
 ## What this needs from shared work
 

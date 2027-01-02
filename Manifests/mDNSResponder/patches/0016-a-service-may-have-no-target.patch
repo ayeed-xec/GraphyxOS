@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a service need not have a target, and the log says so with an empty name. (ADR-1175)
+
+--- a/mDNSCore/uDNS.c
++++ b/mDNSCore/uDNS.c
+@@ -2270,7 +2270,7 @@
+ 
+     (void)HaveZoneData; //unused
+ 
+-    LogInfo("UpdateOneSRVRecord: Resource Record %s TargetChanged %d, NewTarget %##s", ARDisplayString(m, rr), TargetChanged, nt->c);
++    LogInfo("UpdateOneSRVRecord: Resource Record %s TargetChanged %d, NewTarget %##s", ARDisplayString(m, rr), TargetChanged, newtarget->c);
+ 
+     debugf("UpdateOneSRVRecord: %##s newtarget %##s TargetChanged %d HaveZoneData %d port %d NowNeedNATMAP %d WereBehindNAT %d PortWasMapped %d NATChanged %d",
+            rr->resrec.name->c, newtarget,

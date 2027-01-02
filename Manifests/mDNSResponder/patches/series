@@ -2,3 +2,21 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # The patch series the pinned mDNSResponder tree takes, applied in order.
+0001-no-peer-to-peer-wireless-interface.patch
+0002-ask-the-platform-about-a-new-client.patch
+0003-free-a-message-with-its-connection.patch
+0004-one-socket-for-the-error-of-a-request.patch
+0005-errors-of-a-router-may-be-short.patch
+0006-check-the-name-of-an-address-request.patch
+0007-no-nsec-record-says-nothing-of-other-types.patch
+0008-free-a-record-of-an-unusable-time.patch
+0009-the-size-of-a-tsr-record.patch
+0010-a-long-time-is-no-shorter-time.patch
+0011-free-an-update-that-waited.patch
+0012-a-record-may-outlive-its-entry.patch
+0013-free-the-data-of-a-lost-record.patch
+0014-extra-records-of-a-service-without-a-port.patch
+0015-records-of-a-server-are-not-on-the-link.patch
+0016-a-service-may-have-no-target.patch
+0017-a-service-with-a-target-again.patch
+0018-keep-the-name-of-a-replaced-record.patch

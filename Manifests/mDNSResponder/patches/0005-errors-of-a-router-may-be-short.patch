@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a router may answer a request for a port with an error and nothing behind it (RFC 6886,
+# 3.5). Only what the message has is read, and an error carries no address. (ADR-1175)
+
+--- a/mDNSCore/uDNS.c
++++ b/mDNSCore/uDNS.c
+@@ -3671,15 +3671,16 @@
+     if (AddrReply->opcode == NATOp_AddrResponse)
+     {
+         if (!AddrReply->err && len < sizeof(NATAddrReply)) { LogMsg("NAT-PMP AddrResponse message too short (%d bytes)", len); return; }
+-        natTraversalHandleAddressReply(m, AddrReply->err, AddrReply->ExtAddr);
++        natTraversalHandleAddressReply(m, AddrReply->err, AddrReply->err ? zerov4Addr : AddrReply->ExtAddr);
+     }
+     else if (AddrReply->opcode == NATOp_MapUDPResponse || AddrReply->opcode == NATOp_MapTCPResponse)
+     {
+         mDNSu8 Protocol = AddrReply->opcode & 0x7F;
++        mDNSu32 lease = 0;
+         if (!PortMapReply->err)
+         {
+             if (len < sizeof(NATPortMapReply)) { LogMsg("NAT-PMP PortMapReply message too short (%d bytes)", len); return; }
+-            PortMapReply->NATRep_lease = (mDNSu32) ((mDNSu32)pkt[12] << 24 | (mDNSu32)pkt[13] << 16 | (mDNSu32)pkt[14] << 8 | pkt[15]);
++            lease = (mDNSu32) ((mDNSu32)pkt[12] << 24 | (mDNSu32)pkt[13] << 16 | (mDNSu32)pkt[14] << 8 | pkt[15]);
+         }
+ 
+         // Since some NAT-PMP server implementations don't return the requested internal port in
+@@ -3687,9 +3688,10 @@
+         // We globally keep track of the most recent error code for mappings.
+         m->LastNATMapResultCode = PortMapReply->err;
+ 
+-        for (ptr = m->NATTraversals; ptr; ptr=ptr->next)
++        // An error may come without the ports and the lease. Without the ports it is about no mapping that we know.
++        for (ptr = len < sizeof(NATPortMapReply) - sizeof(PortMapReply->NATRep_lease) ? mDNSNULL : m->NATTraversals; ptr; ptr=ptr->next)
+             if (ptr->Protocol == Protocol && mDNSSameIPPort(ptr->IntPort, PortMapReply->intport))
+-                natTraversalHandlePortMapReply(m, ptr, InterfaceID, PortMapReply->err, PortMapReply->extport, PortMapReply->NATRep_lease, NATTProtocolNATPMP);
++                natTraversalHandlePortMapReply(m, ptr, InterfaceID, PortMapReply->err, PortMapReply->extport, lease, NATTProtocolNATPMP);
+     }
+     else { LogMsg("Received NAT-PMP response with unknown opcode 0x%X", AddrReply->opcode); return; }
+ 

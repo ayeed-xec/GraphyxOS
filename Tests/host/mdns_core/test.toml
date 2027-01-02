@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# mDNSResponder's core and its server for programs, with the patch series, on a machine
+# made of a clock and a network in the test. core_check: messages by hand from RFC 1035,
+# 2308, 5452 and 6762. client_check: every request over real sockets, whole, cut, in
+# pieces and changed. Then the seeds of the two fuzzers. With ASan and UBSan, with MSan,
+# optimised, and with gcc.
+name   = "mdns_core"
+kind   = "script"
+run    = "bash run.sh"
+expect = "mdns_core: 47925 checks, 0 failed in every lane"
