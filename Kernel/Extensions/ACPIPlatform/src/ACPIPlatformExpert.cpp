@@ -298,7 +298,6 @@ void ACPIPlatformExpert::publishRTCNub(void)
 bool ACPIPlatformExpert::configure(IOService *provider)
 {
     IORegistryEntry *options;
-    EFINVRAM *nvram = NULL;
 
     if (_cpuIC) {
         IOPCIMessagedInterruptController *messaged = new IOPCIMessagedInterruptController;
@@ -319,27 +318,46 @@ bool ACPIPlatformExpert::configure(IOService *provider)
      */
     options = IORegistryEntry::fromPath("/options", gIODTPlane);
     if (options) {
-        nvram = EFINVRAM::create(options, provider);
+        _nvram = EFINVRAM::create(options, provider);
         options->release();
     }
-    if (!super::configure(provider)) {
-        OSSafeReleaseNULL(nvram);
+    /*
+     * The processors come before every device. xnu hands all device interrupts
+     * to one handler (PE_incoming_interrupt), and on x86 that handler is put in
+     * place when the boot processor is initialised (ACPICPU::initCPU). A device
+     * published before that can be started, and raise an interrupt, while there
+     * is no handler. So only the processor nubs are published here, and the
+     * device tree's nubs (IODTPlatformExpert::configure's other half) when the
+     * boot processor takes interrupts: publishDevices(), from startPhase2().
+     */
+    if (!IOPlatformExpert::configure(provider)) {
+        OSSafeReleaseNULL(_nvram);
         return false;
     }
-    if (nvram) {
+    _root = provider;
+    _root->retain();
+    for (uint32_t i = 0; i < _acpi.ncpus; i++)
+        publishCPUNub(&_acpi.cpus[i], i == 0);
+    return true;
+}
+
+/*
+ * Everything but the processors, in the order it always had: the device tree's
+ * nubs (the PCI host bridge among them), NVRAM, the clock.
+ */
+void ACPIPlatformExpert::publishDevices(void)
+{
+    processTopLevel(_root);
+    if (_nvram) {
         /* Publishes the IONVRAM resource IOKitInitializeTime waits for, and
          * the platform UUID, which on x86 may come from a variable. */
         registerNVRAMController(NULL);
-        nvram->release();
+        OSSafeReleaseNULL(_nvram);
     }
     else {
         IOLog("ACPIPlatform: no NVRAM; the kernel will wait for one and go on without\n");
     }
-
-    for (uint32_t i = 0; i < _acpi.ncpus; i++)
-        publishCPUNub(&_acpi.cpus[i], i == 0);
     publishRTCNub();
-    return true;
 }
 
 /*
@@ -421,6 +439,16 @@ void ACPIPlatformExpert::startPhase2(void)
         if (kr != KERN_SUCCESS)
             IOLog("ACPIPlatform: CPU apic %u failed to start (%d): continuing without it\n",
                   list[i]->apicID(), kr);
+        if (i == 0) {
+            /* xnu initialises the processor it runs on inside the call above
+             * (cpu_start), so the handler is there now. Devices send their
+             * messages to this processor only, and the handler is one for all
+             * processors: the others need not be up for the devices to come. */
+            if (!list[0]->isBootCPU() || !list[0]->takesInterrupts())
+                panic("ACPIPlatform: the boot processor (apic %u) did not take interrupts (%d)",
+                      list[0]->apicID(), kr);
+            publishDevices();
+        }
     }
 }
 
@@ -428,9 +456,15 @@ void ACPIPlatformExpert::timerFired(OSObject *owner, IOTimerEventSource *sender)
 {
     ACPIPlatformExpert *pe = OSDynamicCast(ACPIPlatformExpert, owner);
 
-    if (pe && !pe->_phase2)
+    if (pe && !pe->_phase2) {
+        /* No device is published before the boot processor is up, so there is
+         * nothing to go on to: after two minutes the machine stops and says why. */
+        if (++pe->_waited >= 12)
+            panic("ACPIPlatform: the processor drivers did not start (%u of %u registered)",
+                  pe->_registered, pe->_acpi.ncpus);
         IOLog("ACPIPlatform: waiting for CPU drivers (%u of %u registered)\n", pe->_registered,
               pe->_acpi.ncpus);
+    }
     sender->setTimeoutMS(10000);
 }
 
@@ -511,6 +545,8 @@ void ACPIPlatformExpert::free(void)
         _timer->release();
         _timer = NULL;
     }
+    OSSafeReleaseNULL(_root);
+    OSSafeReleaseNULL(_nvram);
     if (_cpuIC) {
         _cpuIC->release();
         _cpuIC = NULL;

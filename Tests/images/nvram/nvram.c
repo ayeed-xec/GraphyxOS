@@ -63,6 +63,9 @@
 #define ROOT_ONLY "testRootReq"
 #define USER_WRITE "testUserWrite"
 #define KERNEL_ONLY "testKernelOnly"
+/* Read and changed only with com.apple.private.security.nvram.fmm. */
+#define OWN_ENTITLEMENT "fmm-mobileme-token-FMM"
+#define ENTITLED "/bin/entitled"
 #define NEVER_DELETED "testNeverDel"
 #define RESET_ONLY "testResetOnlyDel"
 #define PLAIN "test-plain"
@@ -294,6 +297,55 @@ static int unprivileged(int unused)
     return wrong;
 }
 
+/*
+ * The program again as /bin/entitled, not root, with the entitlements of
+ * entitled.plist: to read and to write variables, and the one of a variable
+ * that has an entitlement of its own.
+ */
+static int entitled(void)
+{
+    int wrong = 0;
+
+    if (getuid() != 501 || geteuid() != 501)
+        wrong |= 0x01;
+    if (set_data(DATA, other_value, sizeof(other_value)) != KERN_SUCCESS ||
+        !is(DATA, other_value, sizeof(other_value)))
+        wrong |= 0x02; /* written without being an administrator */
+    if (!is(ROOT_ONLY, data_value, sizeof(data_value)))
+        wrong |= 0x04; /* and what only root reads is read */
+    if (set_data(OWN_ENTITLEMENT, other_value, sizeof(other_value)) != KERN_SUCCESS ||
+        !is(OWN_ENTITLEMENT, other_value, sizeof(other_value)))
+        wrong |= 0x08;
+    if (set_data(KERNEL_ONLY, other_value, sizeof(other_value)) != NOT_PRIVILEGED)
+        wrong |= 0x10; /* an entitlement does not make a program the kernel */
+#if defined(__x86_64__)
+    if (set_string("boot-args", "-v") != NOT_PRIVILEGED)
+        wrong |= 0x20;
+#endif
+    return wrong;
+}
+
+/* Runs /bin/entitled as a user who is not root; what it reports, or -1. */
+static int run_entitled(void)
+{
+    static char path[] = ENTITLED;
+    char *const arguments[] = {path, NULL};
+    int status = 0;
+    pid_t child = fork();
+
+    if (child < 0)
+        return -1;
+    if (child == 0) {
+        if (setgid(501) != 0 || setuid(501) != 0)
+            _exit(0x7e);
+        execv(path, arguments);
+        _exit(0x7d);
+    }
+    if (waitpid(child, &status, 0) != child || !WIFEXITED(status))
+        return -1;
+    return WEXITSTATUS(status);
+}
+
 /* One of several programs that set variables at the same time. */
 static int setter(int number)
 {
@@ -328,6 +380,18 @@ static void access_rules(void)
     CHECK(is(ROOT_ONLY, data_value, sizeof(data_value)));
     CHECK(is(USER_WRITE, other_value, sizeof(other_value)));
     CHECK(absent("ResetNVRam") && absent("ObliterateNVRam"));
+
+    /* Entitlements: a program that has them does what root may not, and
+     * root without them is refused the variable that asks for one. */
+    wrong = run_entitled();
+    if (wrong != 0)
+        printf("nvram: the entitled program reports 0x%x\n", wrong);
+    CHECK(wrong == 0);
+    CHECK(is(DATA, other_value, sizeof(other_value)));
+    CHECK(absent(OWN_ENTITLEMENT));
+    CHECK(set_data(OWN_ENTITLEMENT, data_value, sizeof(data_value)) == NOT_PRIVILEGED);
+    CHECK(set_string(DELETE_RESULT_KEY, OWN_ENTITLEMENT) == NOT_PRIVILEGED);
+    CHECK(set_data(DATA, data_value, sizeof(data_value)) == KERN_SUCCESS);
 
     /* Root is not the kernel. */
     CHECK(set_data(KERNEL_ONLY, other_value, sizeof(other_value)) == NOT_PRIVILEGED);
@@ -583,13 +647,15 @@ static void later_start(long clock)
     CHECK(is(LARGE, bytes, sizeof(bytes)));
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     static char args[1024];
     size_t size = sizeof(args) - 1;
     const char *plan, *clock;
     char stage = 0;
 
+    if (argc > 0 && strcmp(argv[0], ENTITLED) == 0)
+        return connect_options() ? entitled() : 0x7f;
     if (!open_console() || sysctlbyname("kern.bootargs", args, &size, NULL, 0) != 0)
         return 1;
     printf("nvram: begin\n");

@@ -841,6 +841,156 @@ static void check_names(void)
     check("the folder is empty again", call1(SYS_rmdir, VOLUME "/names"), 0);
 }
 
+/* ---- A file with several names ---- */
+
+#define LINKS VOLUME "/links"
+
+/* RETURNED_ATTRS, NAME, OBJID, FILEID and PARENTID, and of the extended ones LINKID; the options
+   are NOFOLLOW, PACK_INVAL_ATTRS and ATTR_CMN_EXTENDED */
+static const struct attribute_list identity = {5, 0, 0x86000021, 0, 0, 0, 0x10};
+#define IDENTITY_OPTIONS 0x29
+
+static struct link_answer named;
+
+static int same_text(const char *a, const char *b)
+{
+    while (*a != 0 && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+static const char *last_part(const char *name)
+{
+    const char *last = name;
+
+    for (; *name != 0; name++) {
+        if (*name == '/')
+            last = name + 1;
+    }
+    return last;
+}
+
+/* The number of the name that a file is looked up by, or 0 if anything about it is wrong. */
+static u64 link_of(const char *name, u64 file, u64 parent)
+{
+    if (trap(SYS_getattrlist, P(name), P(&identity), P(&named), sizeof(named), IDENTITY_OPTIONS,
+             0) != 0)
+        return 0;
+    if (!same_text((const char *)&named.name_at + named.name_at, last_part(name)) ||
+        named.file != file || named.parent != parent || named.object[0] != (u32)named.link)
+        return 0;
+    return named.link;
+}
+
+/* What the number of a file or of a link leads to. */
+static long path_is(u64 number, const char *want)
+{
+    static char found[1024];
+    const long got =
+        trap(SYS_fsgetpath, P(found), sizeof(found), P(volume.fsid), (long)number, 0, 0);
+
+    return got < 0 ? got : same_text(found, want);
+}
+
+static long next_link(u64 from)
+{
+    u64 number = from;
+    const long error = trap(SYS_fsctl, P(VOLUME), FSCTL_NEXT_LINK, P(&number), 0, 0, 0);
+
+    return error != 0 ? error : (long)number;
+}
+
+/* Each process comes by a name of its own, and that is the name it is told. F_GETPATH would not do:
+   the kernel answers that without the file system, with the name that was used last. */
+static long by_its_own_name(int me)
+{
+    static const char *const name[] = {LINKS "/one/first", LINKS "/two/second", LINKS "/one/third",
+                                       LINKS "/one/first"};
+    long wrong = 0;
+
+    for (int i = 0; i < 1500; i++) {
+        const long fd = open_file(name[me], O_RDONLY);
+
+        wrong += fd < 0 ||
+                 trap(SYS_fgetattrlist, fd, P(&identity), P(&named), sizeof(named),
+                      IDENTITY_OPTIONS, 0) != 0 ||
+                 !same_text((const char *)&named.name_at + named.name_at, last_part(name[me]));
+        close_file(fd);
+    }
+    return wrong;
+}
+
+static long not_the_owner(int me)
+{
+    u64 number = 2;
+
+    (void)me;
+    trap(SYS_setuid, 501, 0, 0, 0, 0, 0);
+    return trap(SYS_fsctl, P(VOLUME), FSCTL_NEXT_LINK, P(&number), 0, 0, 0) != -ACCES;
+}
+
+static void check_links(void)
+{
+    u64 file;
+    u64 one;
+    u64 two;
+    u64 link[3];
+
+    trap(SYS_statfs64, P(VOLUME), P(&volume), 0, 0, 0, 0);
+    call2(SYS_mkdir, LINKS, (void *)0755);
+    call2(SYS_mkdir, LINKS "/one", (void *)0755);
+    call2(SYS_mkdir, LINKS "/two", (void *)0755);
+    get_status(LINKS "/one");
+    one = st.ino;
+    get_status(LINKS "/two");
+    two = st.ino;
+    make_file(LINKS "/one/first", 15, 100);
+    get_status(LINKS "/one/first");
+    file = st.ino;
+    /* In the name cache it is now, which must not answer for the file once it has more names. */
+    check("the only name of a file has the file's number",
+          (long)link_of(LINKS "/one/first", file, one), (long)file);
+    check("there is no next one", next_link(file), 0);
+    call2(SYS_link, LINKS "/one/first", LINKS "/two/second");
+    call2(SYS_link, LINKS "/one/first", LINKS "/one/third");
+    link[0] = link_of(LINKS "/one/first", file, one);
+    link[1] = link_of(LINKS "/two/second", file, two);
+    link[2] = link_of(LINKS "/one/third", file, one);
+    check("three names have numbers of their own",
+          link[0] != 0 && link[0] != file && link[0] < link[1] && link[1] < link[2], 1);
+    check("the first is the same when it is asked for again",
+          link_of(LINKS "/one/first", file, one) == link[0], 1);
+    check("a number leads to the first name", path_is(link[0], LINKS "/one/first"), 1);
+    check("to the third", path_is(link[2], LINKS "/one/third"), 1);
+    check("to the second", path_is(link[1], LINKS "/two/second"), 1);
+    check("the file's own to the one it was reached by", path_is(file, LINKS "/two/second"), 1);
+    check("after the file comes the first", next_link(file), (long)link[0]);
+    check("then the second", next_link(link[0]), (long)link[1]);
+    check("then the third", next_link(link[1]), (long)link[2]);
+    check("and no more", next_link(link[2]), 0);
+    check("a folder has none", next_link(one), 0);
+    check("nothing has the number 0", next_link(0), -NOENT);
+    check("an ordinary user may not ask", in_parallel(1, not_the_owner), 0);
+    check("four processes are each told the name they used", in_parallel(4, by_its_own_name), 0);
+
+    check("a link moves", call2(SYS_rename, LINKS "/two/second", LINKS "/two/moved"), 0);
+    check("its number moves along", link_of(LINKS "/two/moved", file, two) == link[1], 1);
+    check("and leads there", path_is(link[1], LINKS "/two/moved"), 1);
+    call1(SYS_unlink, LINKS "/one/first");
+    check("the number of a name that is gone", path_is(link[0], ""), -NOENT);
+    check("nor does another come after it", next_link(link[0]), -NOENT);
+    check("the file's own still leads to a name", path_is(file, LINKS "/two/moved"), 1);
+    call1(SYS_unlink, LINKS "/two/moved");
+    check("the last name has the file's number again", (long)link_of(LINKS "/one/third", file, one),
+          (long)file);
+    check("which leads to it", path_is(file, LINKS "/one/third"), 1);
+    check("and no link comes after the file", next_link(file), 0);
+    call1(SYS_unlink, LINKS "/one/third");
+    call1(SYS_rmdir, LINKS "/one");
+    call1(SYS_rmdir, LINKS "/two");
+    check("nothing is left of them", call1(SYS_rmdir, LINKS), 0);
+}
+
 static void check_attributes(void)
 {
     static const char name[] = VOLUME "/attributes";
@@ -1306,6 +1456,20 @@ static void measure(void)
 
     /* A second lot in the same folder takes no longer than the first did. */
     call2(SYS_mkdir, VOLUME "/lots", (void *)0755);
+    /* The name cache answers for a file with one name, and the file system for one with two. */
+    for (int names = 1; names <= 2; names++) {
+        if (names == 1)
+            wrong += make_file(VOLUME "/lots/one", 51, 10) != 0;
+        else
+            wrong += call2(SYS_link, VOLUME "/lots/one", VOLUME "/lots/two") != 0;
+        start = microseconds();
+        for (int i = 0; i < 5000; i++)
+            wrong += get_status(VOLUME "/lots/one") != 0;
+        speed(names == 1 ? "look at a file" : "look at one of its two names", 5000, " a second",
+              start);
+    }
+    call1(SYS_unlink, VOLUME "/lots/one");
+    call1(SYS_unlink, VOLUME "/lots/two");
     for (u64 lot = 0; lot < 4; lot++) {
         start = microseconds();
         for (u64 i = lot * 1500; i < (lot + 1) * 1500; i++)
@@ -1510,9 +1674,8 @@ static void check_mounts(void)
     long fd;
     long at;
 
-    check("a container larger than its device, read-only", mount_device(SHORT, MNT_RDONLY),
-          -IOFAILED);
-    check("and for writing", mount_device(SHORT, 0), -IOFAILED);
+    check("a container larger than its device, read-only", mount_device(SHORT, MNT_RDONLY), -ILSEQ);
+    check("and for writing", mount_device(SHORT, 0), -ILSEQ);
     check("the volume is mounted read-only", mount_volume(MNT_RDONLY), 0);
     check("nothing can be made on it", open_file(VOLUME "/x", O_RDWR | O_CREAT), -ROFS);
     check("mount -u -w", mount_volume(MNT_UPDATE), 0);
@@ -1711,6 +1874,7 @@ int t0_main(long *stack)
         check_mounts();
         check_contents();
         check_names();
+        check_links();
         check_attributes();
         check_space();
         check_promises();

@@ -112,4 +112,5 @@ read for them.
   buffer-encoding one); a program built against Apple's SDK imports whatever that is,
   and libsystem_trace will have to export it too. Not verified: settling it needs the
   macOS 26 SDK's `libsystem_trace.tbd` (GAP-71).
-- `os_activity`, `os_signpost` and `os_trace` are separate headers, not covered here.
+- `os_activity` and `os_trace` are separate headers, not covered here; `<os/signpost.h>` is in
+  `Docs/spec/os-signpost.md`.

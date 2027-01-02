@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The random bytes and the error texts of macOS come from SecRandom.c and SecBase.cpp,
+# which stand on the C++ of the old keychain. The same functions in C are in this
+# file, for every other system; they are built here too, with the text that
+# macOS has for an error of the kernel: UNIX[...].
+--- a/OSX/sec/Security/SecBase.c
++++ b/OSX/sec/Security/SecBase.c
+@@ -40,6 +40,7 @@
+ #include <CommonCrypto/CommonRandomSPI.h>
+ #include <fcntl.h>
+ #include <sys/types.h>
++#include <string.h>
+ #include <unistd.h>
+ #include <utilities/debugging.h>
+ #include <utilities/SecCFWrappers.h>
+@@ -47,7 +48,8 @@
+ #include <inttypes.h>
+ #include <Security/SecFramework.h>
+ 
+-#if !TARGET_OS_OSX
++/* errSecErrnoBase and errSecErrnoLimit, which are in cssmapple.h */
++enum { kErrnoBase = 100000, kErrnoLimit = 100255 };
+ 
+ static CFStringRef copyErrorMessageFromBundle(OSStatus status, CFStringRef tableName);
+ 
+@@ -62,6 +64,11 @@
+     if (!result)
+         result = copyErrorMessageFromBundle(status, CFSTR("SecDebugErrorMessages"));
+ 
++    if (!result && status >= kErrnoBase && status <= kErrnoLimit)
++    {
++        result = CFStringCreateWithFormat(NULL, NULL, CFSTR("UNIX[%s]"), strerror(status - kErrnoBase));
++    }
++
+     if (!result)
+     {
+         // no error message found, so format a faked-up error message from the status
+@@ -108,5 +115,3 @@
+ int SecRandomCopyBytes(__unused SecRandomRef rnd, size_t count, void *bytes) {
+     return CCRandomCopyBytes(kCCRandomDefault, bytes, count);
+ }
+-
+-#endif // TARGET_OS_OSX

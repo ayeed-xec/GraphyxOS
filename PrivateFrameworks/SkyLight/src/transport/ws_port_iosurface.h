@@ -9,7 +9,7 @@
 
 #include "../shared/ws_table.h"
 #include "../shared/ws_wire.h"
-#include "ws_port_memory.h"
+#include "ws_port_mapping.h"
 
 // Maps the surface that `right` names, for reading only, and counts as one that uses it, so that
 // its memory cannot be given away. false when it is no surface, is not of the width, height and
