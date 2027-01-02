@@ -23,7 +23,8 @@ cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall"
 cflags = ["-std=c11", "-O2", "-ffp-contract=off", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow", "-Wconversion"]
 
 [exports]
-libs = ["libaudiocore.a"]
+headers = ["include/*.h"]
+libs    = ["libaudiocore.a"]
 
 [deps]
 internal = ["AvailabilityVersions", "TargetConditionals", "Libc-headers", "libsystem_m-headers", "xnu-headers", "libpthread-headers", "libsyscall-headers", "libSystem-headers", "libplatform-headers"]

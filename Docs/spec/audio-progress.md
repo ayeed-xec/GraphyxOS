@@ -30,10 +30,13 @@ break. It is updated in the same commit as the work.
   | max | 0.000001 dB | -144 dB | -144 dB | 330 |
 
   Rates without a small ratio run at about a third of that: 360 at medium.
+- **Phase 2, step 1**: `Libraries/libaudiofile` with WAV, RF64 and BW64;
+  `Tests/host/audiofile_wav`, and `audiofile_fuzz` for every type of file.
 
 ## Next
 
-- **Phase 2**: files.
+- **Phase 2**: AIFF; CAF; names and markers in files; FLAC; then 24 process-hours of the fuzzer over
+  all of them, before the first of these pull requests is merged.
 
 ## Rules to remember
 
