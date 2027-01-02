@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 
-# The window server: SkyLight's server half with the machine's displays (ADR-656, ADR-657) and the
-# epoch file (ADR-590). The server half is built in here alone; SkyLight.framework has the client
+# The window server: SkyLight's server half with the machine's displays (ADR-656, ADR-657),
+# keyboards and mice (ADR-663, ADR-664) and the epoch file (ADR-590). The server half is built in here alone; SkyLight.framework has the client
 # half (ADR-662).
 name    = "WindowServer"
 layer   = "server"
@@ -17,6 +17,8 @@ sources = [
     "PrivateFrameworks/SkyLight/src/shared/*.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_device.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_displays.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_input.c",
+    "PrivateFrameworks/SkyLight/src/transport/ws_port_io.c",
     "PrivateFrameworks/SkyLight/src/transport/ws_port_iosurface.c",
     "Frameworks/IOSurface/src/IOSurfaceConnection.c",
     "Frameworks/IOSurface/src/trap.S",

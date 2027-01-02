@@ -2231,3 +2231,43 @@ The next requests are for the names and versions that software looks up (ADR-840
   skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
   exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
   0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.
+
+### R500 windowserver/settings: what a user who changed nothing has for keys and pointer
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Input": the settings of the user).
+- Spec: `Docs/spec/windowserver.md`, claim 47, and claims to write when the results come
+  (`pending-probe`).
+- Probe: `Tests/probes/windowserver/settings`, which changes nothing. One run with
+  `WS_INTERACTIVE=1` answers this and R501 for the settings as they are; the defaults need a user
+  account that is new. What changes when a slider moves needs `WS_INTERACTIVE=change`, where the
+  person moves it: only in an account made for this.
+- Asks (`setting`): for the global domain the value, or that there is none, of `KeyRepeat`,
+  `InitialKeyRepeat`, `ApplePressAndHoldEnabled`, `com.apple.mouse.scaling`,
+  `com.apple.scrollwheel.scaling`, `com.apple.trackpad.scaling`, `com.apple.swipescrolldirection`
+  and `com.apple.keyboard.fnState`; beside them `HIDParameters` of `IOHIDSystem` and what
+  `NSEvent.keyRepeatDelay`, `NSEvent.keyRepeatInterval` and `NSEvent.doubleClickInterval` say.
+  Then the same after each slider of the Keyboard and Mouse settings was moved to each of its
+  ends, and whether a program that runs already sees the change.
+- State: pending-probe; the probe has not been built on a Mac yet. That the two repeat keys count
+  in steps of 15 ms is an assumption.
+
+### R501 windowserver/settings: the curve of pointer acceleration
+- Needed by: WS-23 (`Docs/design/WINDOWSERVER.md`, "Later": pointer acceleration).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: `Tests/probes/windowserver/settings`, by a person with a wired mouse and
+  `WS_INTERACTIVE=1` for the speed that is set, or `WS_INTERACTIVE=change` for all speeds.
+- Asks (`moved`, `pointer`): for each pointer event over the probe's own window the time, `deltaX`
+  and `deltaY`, the place, and the fields `kCGEventUnacceleratedPointerMovementX` and `Y` of its
+  `CGEvent`: 30 s from very slow to very fast, at the lowest, the default and the highest speed of
+  the settings, and with pointer acceleration switched off. Also the mouse's resolution and report
+  rate in the registry (`HIDPointerResolution`, `ReportInterval`).
+- State: pending-probe; the probe has not been built on a Mac yet. GRAPHYX has one point for each
+  count until then.
+
+### R502 windowserver/observe: a tablet and several displays
+- Needed by: WS-23 (ADR-665).
+- Spec: `Docs/spec/windowserver.md`, claims to write when the results come (`pending-probe`).
+- Probe: `Tests/probes/windowserver/observe`, its `event` lines, in a virtual machine of QEMU with
+  `-device usb-tablet`, or with a graphics tablet and two displays.
+- Asks: the pointer's place when the tablet says each corner and the middle, and which display
+  that is on when there are two.
+- State: pending-probe. GRAPHYX takes the main display.

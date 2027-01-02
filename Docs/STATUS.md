@@ -1356,7 +1356,9 @@ QEMU's screen, also after the server was killed (WS-22, `Tests/boot/smoke-window
 ADR-656, ADR-657). The service is a job of launchd, which brings the windows back after a kill
 (WS-24, `Services/WindowServer`, ADR-658; the same script's `service` plan).
 IOSurface has its kernel part and framework (WS-21, `Tests/boot/smoke-iosurface.sh`, ADR-660), and
-the server draws from surfaces too.
+the server draws from surfaces too. Keyboards and mice of IOHIDFamily reach the key window (WS-23,
+`Tests/boot/smoke-windowserver-input.sh`, ADR-663 to ADR-665), tablets too, with the default repeat;
+the user's settings for repeat and speed are not read yet, and the pointer has no acceleration.
 The displays are Apple's IOGraphicsFamily with two drivers of ours, for the firmware's framebuffer
 and for virtio-gpu (ADR-610 to ADR-616, `Tests/boot/smoke-display.sh`). Not yet: more than one
 display of a device, a virtio-gpu behind an IOMMU (ADR-614; it waits for a kernel of ours that
