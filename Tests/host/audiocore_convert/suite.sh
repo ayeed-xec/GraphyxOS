@@ -7,7 +7,9 @@
 # behaviour sanitizers, and for arm64 under qemu at the same time. Both have to pass, and
 # to do the same checks.
 #
-#   audiocore_suite <name> [<another library, from the root>]...
+#   audiocore_suite <name> [<another library, a source or a flag>]...
+#
+# Libraries and sources are named from the root.
 
 audiocore_suite() {
 	local name=$1 root dir library cross qemu more
@@ -20,6 +22,16 @@ audiocore_suite() {
 	local flags=(-std=gnu11 -g -Wall -Wextra -Werror -Wshadow -Wconversion -Wstrict-prototypes
 		-Wmissing-prototypes -ffp-contract=off -I"$library/include" -I"$library/src")
 	for more in "$@"; do
+		case $more in
+		-*)
+			flags+=("$more")
+			continue
+			;;
+		*.c)
+			sources+=("$root/$more")
+			continue
+			;;
+		esac
 		sources+=("$root/$more"/src/*.c)
 		flags+=(-I"$root/$more/include" -I"$root/$more/src")
 		[ "$more" != Libraries/libmp3 ] || flags+=(-isystem "$root/Libraries/minimp3")

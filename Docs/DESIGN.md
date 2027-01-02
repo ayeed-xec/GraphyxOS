@@ -214,6 +214,7 @@ graphyx/
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 │   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there
+│   ├── coreaudiod/               ours: mixes the sound of all programs (Docs/spec/audio.md)
 │   └── WindowServer/             our own, with SkyLight's server half
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
