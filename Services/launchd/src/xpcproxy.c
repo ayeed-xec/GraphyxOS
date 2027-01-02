@@ -14,7 +14,7 @@
  * Setup order (Docs/spec/launchd.md): things that need root first, the user
  * drop last:
  *   RootDirectory, WorkingDirectory, resource limits, Nice, Umask, standard
- *   streams, groups, user, then exec.
+ *   streams, groups, user, the priority of reads and writes, then exec.
  * A job of a user's domain takes on its account at once, right after the hard limits.
  * A failed step writes "JOBFAIL <step> <errno>\n" to the descriptor and exits
  * without running the job. On a successful exec the descriptor is still
@@ -263,6 +263,30 @@ static void lift_stdio(int fd, int *source, enum jobwire_step step)
     *source = moved;
 }
 
+/*
+ * Opens a stream that the property list names. The open does not wait: a pipe with nobody at
+ * its other end is an error of the step, not a proxy that stands still before launchd. The
+ * job gets the descriptor as an ordinary one that waits.
+ */
+static int open_stream(const char *path, int flags)
+{
+    int stream = open(path, flags | O_NONBLOCK | O_NOCTTY | O_CLOEXEC, 0644);
+    int status;
+    int error;
+
+    if (stream < 0) {
+        return -1;
+    }
+    status = fcntl(stream, F_GETFL);
+    if (status < 0 || fcntl(stream, F_SETFL, status & ~O_NONBLOCK) != 0) {
+        error = errno;
+        (void)close(stream);
+        errno = error;
+        return -1;
+    }
+    return stream;
+}
+
 static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_stdin,
                         int default_stdout, int default_stderr)
 {
@@ -271,21 +295,19 @@ static void apply_stdio(int fd, const struct jobwire_spec *spec, int default_std
     int err_fd = default_stderr;
 
     if (spec->stdin_path != NULL) {
-        in_fd = open(spec->stdin_path, O_RDONLY | O_NOCTTY | O_CLOEXEC);
+        in_fd = open_stream(spec->stdin_path, O_RDONLY);
         if (in_fd < 0) {
             report_failure(fd, JOBWIRE_STEP_STDIN, errno);
         }
     }
     if (spec->stdout_path != NULL) {
-        out_fd =
-            open(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
+        out_fd = open_stream(spec->stdout_path, O_WRONLY | O_CREAT | O_APPEND);
     }
     if (out_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDOUT, errno);
     }
     if (spec->stderr_path != NULL) {
-        err_fd =
-            open(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND | O_NOCTTY | O_CLOEXEC, 0644);
+        err_fd = open_stream(spec->stderr_path, O_WRONLY | O_CREAT | O_APPEND);
     }
     if (err_fd < 0) {
         report_failure(fd, JOBWIRE_STEP_STDERR, errno);
@@ -637,17 +659,65 @@ static const char *const *build_environment(int fd, const struct jobwire_spec *s
     return env.entries;
 }
 
-static void __attribute__((noreturn)) run_program(int fd, const char *program,
-                                                  const char *const *argv, const char *const *envp,
-                                                  bool only_stdio)
+/*
+ * Last, so that only the program is slow. A failure ends the job as one of Nice does: a kernel
+ * for macOS refuses neither, and the job may not take the disk from others unseen.
+ */
+static void apply_io_policy(int fd, const struct jobwire_spec *spec)
+{
+    if ((spec->low_priority_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_PROCESS, IOPOL_THROTTLE) != 0) ||
+        (spec->low_priority_background_io &&
+         setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_DARWIN_BG, IOPOL_THROTTLE) != 0)) {
+        report_failure(fd, JOBWIRE_STEP_IO, errno);
+    }
+}
+
+/*
+ * The kernel makes a new entry for the process at the exec and does not take over that it was
+ * tracked (forkproc of xnu). So libxpc turns that on, before any code of the program runs, and
+ * has to be told (Libraries/libxpc/src/transaction.h). Until then the process is as good as not
+ * tracked, and SIGTERM ends it. This is set last: nothing in a property list gets around it.
+ */
+static const char *const *with_transactions(int fd, const struct jobwire_spec *spec,
+                                            const char *const *envp)
+{
+    struct program_environment env = {NULL, 0};
+    char value[64];
+    size_t n = 0;
+
+    while (envp[n] != NULL) {
+        n++;
+    }
+    env.entries = calloc(n + 2, sizeof(*env.entries));
+    if (env.entries == NULL) {
+        report_failure(fd, JOBWIRE_STEP_EXEC, ENOMEM);
+    }
+    for (size_t i = 0; i < n; i++) {
+        set_variable(&env, envp[i]);
+    }
+    (void)snprintf(value, sizeof(value), "%d:%u:%u", (int)getpid(), (unsigned)spec->track_flags,
+                   (unsigned)spec->idle_s);
+    set_value(fd, &env, "XPC_TRANSACTIONS", value);
+    return env.entries;
+}
+
+static void __attribute__((noreturn)) run_program(int fd, const struct jobwire_spec *spec,
+                                                  const char *program, const char *const *argv,
+                                                  const char *const *envp, bool only_stdio)
 {
     posix_spawn_file_actions_t actions;
     posix_spawnattr_t attr;
     short flags = POSIX_SPAWN_SETEXEC;
     pid_t pid = 0;
-    int r = posix_spawnattr_init(&attr);
+    int r;
     int i;
 
+    apply_io_policy(fd, spec);
+    if (spec->track_flags != 0) {
+        envp = with_transactions(fd, spec, envp);
+    }
+    r = posix_spawnattr_init(&attr);
     if (r == 0 && only_stdio) {
         /* Whatever a library has left open does not reach the service. */
         flags |= POSIX_SPAWN_CLOEXEC_DEFAULT;
@@ -681,7 +751,7 @@ static void __attribute__((noreturn)) run_service(int fd, const struct jobwire_s
     drop_rights(fd, spec);
     argv[0] = bundle.program;
     argv[1] = NULL;
-    run_program(fd, bundle.program, argv, build_environment(fd, spec, &bundle), true);
+    run_program(fd, spec, bundle.program, argv, build_environment(fd, spec, &bundle), true);
 }
 
 int main(int argc, char **argv)
@@ -747,14 +817,6 @@ int main(int argc, char **argv)
             report_failure(JOBWIRE_FD, JOBWIRE_STEP_ROOT, errno);
         }
     }
-    if (spec.working_directory != NULL) {
-        if (chdir(spec.working_directory) != 0) {
-            report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
-        }
-    }
-    else if (spec.bundle_path != NULL && chdir("/") != 0) {
-        report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
-    }
     if (!spec.for_user) {
         apply_hard_limits(JOBWIRE_FD, &spec);
         apply_soft_limits(JOBWIRE_FD, &spec);
@@ -768,12 +830,29 @@ int main(int argc, char **argv)
     if (spec.umask_set) {
         (void)umask((mode_t)spec.umask_value);
     }
+    if (!spec.for_user && spec.bundle_path == NULL) {
+        /*
+         * What needs root is done: the root directory, the limits and the priority. The job
+         * is its user from here on, so the kernel checks its directory and its streams for
+         * that user, as it will check everything the job opens itself. A service of a bundle
+         * takes on its client in run_service, and has no paths of its own here.
+         */
+        apply_groups_and_user(JOBWIRE_FD, &spec);
+        if (spec.user_set) {
+            check_dropped(JOBWIRE_FD, (uid_t)spec.uid, getegid());
+        }
+    }
+    if (spec.working_directory != NULL) {
+        if (chdir(spec.working_directory) != 0) {
+            report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
+        }
+    }
+    else if (spec.bundle_path != NULL && chdir("/") != 0) {
+        report_failure(JOBWIRE_FD, JOBWIRE_STEP_WORKING, errno);
+    }
     apply_stdio(JOBWIRE_FD, &spec, default_stdin, default_stdout, default_stderr);
     if (spec.bundle_path != NULL) {
         run_service(JOBWIRE_FD, &spec);
     }
-    if (!spec.for_user) {
-        apply_groups_and_user(JOBWIRE_FD, &spec);
-    }
-    run_program(JOBWIRE_FD, spec.program, spec.argv, spec.envp, false);
+    run_program(JOBWIRE_FD, &spec, spec.program, spec.argv, spec.envp, false);
 }

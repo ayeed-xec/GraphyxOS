@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# What Tests/probes/commoncrypto/publickey printed on macOS 26.3 (25D125, SDK 26.5), a
+# Mac15,6, on 2026-12-31 (request R50). arm64, and x86_64 under Rosetta: the same.
+# Left out is what depends on the key of the run (dh-public, ec-components, the size of a
+# private key's file, a modulus cut short), number-random, which hung there, and the
+# checksum with a key not of 8 bytes, where the two architectures differ.
+library-version current=ffff0000
+divide-by-zero quotient status=0 hex=0
+divide-by-zero remainder status=0 hex=0
+modulo-zero remainder status=0 hex=0
+power-even 64 status=-4300 hex=0
+power-even 10000000000000000 status=-4300 hex=0
+power-zero 0 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+number-text-hex in="" -> number status=-4304 hex=(null)
+number-text-decimal in="" status=-4304 out=(null)
+number-text-hex in="-" -> number status=-4304 hex=(null)
+number-text-decimal in="-" status=-4304 out=(null)
+number-text-hex in="-0" -> number status=0 hex=0
+number-text-decimal in="-0" status=0 out=0
+number-text-hex in="0" -> number status=0 hex=0
+number-text-decimal in="0" status=0 out=0
+number-text-hex in="-1a" -> number status=0 hex=-1A
+number-text-decimal in="-1a" status=-4304 out=(null)
+number-text-hex in="+1a" -> number status=0 hex=1A
+number-text-decimal in="+1a" status=-4304 out=(null)
+number-text-hex in=" 1a" -> number status=-4304 hex=(null)
+number-text-decimal in=" 1a" status=-4304 out=(null)
+number-text-hex in="1A" -> number status=0 hex=1A
+number-text-decimal in="1A" status=-4304 out=(null)
+number-text-hex in="0x1a" -> number status=-4304 hex=(null)
+number-text-decimal in="0x1a" status=-4304 out=(null)
+number-text-hex in="1g" -> number status=-4304 hex=(null)
+number-text-decimal in="1g" status=-4304 out=(null)
+number-text-hex in="001a" -> number status=0 hex=1A
+number-text-decimal in="001a" status=-4304 out=(null)
+dh-peer peer=0 bytes=192 ret=-3 size=256
+dh-peer peer=1 bytes=192 ret=-3 size=256
+dh-peer peer=2 bytes=192 ret=0 size=192
+dh-peer peer=2 bytes=1 ret=0 size=192
+dh-peer peer=2 bytes=200 ret=0 size=192
+ec-compact keys=64 refused=0 refused-status=0 size=32 taken-back=64
+rsa-exponent keys=24 above-half-of-phi=0
+rsa-crypt in=1 room=255 status=-4302 size=0
+rsa-crypt in=1 room=256 status=-4302 size=0
+rsa-crypt in=1 room=257 status=-4302 size=0
+rsa-crypt in=1 room=512 status=-4302 size=0
+rsa-crypt in=255 room=255 status=-4302 size=0
+rsa-crypt in=255 room=256 status=-4302 size=0
+rsa-crypt in=255 room=257 status=-4302 size=0
+rsa-crypt in=255 room=512 status=-4302 size=0
+rsa-crypt in=256 room=255 status=-4302 size=0
+rsa-crypt in=256 room=256 status=0 size=256
+rsa-crypt in=256 room=257 status=0 size=256
+rsa-crypt in=256 room=512 status=0 size=256
+rsa-decrypt-padding padding=0 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1000 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1003 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1004 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1005 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1006 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=9999 status=0 size=128 out-written=0
+rsa-containers export=public size=140 tag=30
+rsa-containers import=spki status=0 key=1
+rsa-containers import=pkcs8 status=-4304 key=0
+rsa-from-data sizes n=128 d=128 p=64 q=64
+rsa-from-data primes=right status=0
+rsa-from-data primes=exchanged status=0
+rsa-from-data primes=of-another-key status=0
+rsa-from-data primes=one-bit-changed status=0
+checksum size=0 key=8 ret=00000000 out=0000000000000000
+checksum size=1 key=8 ret=953ac556 out=6fa0249a953ac556
+checksum size=7 key=8 ret=11f92f52 out=0636fde611f92f52
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+checksum size=9 key=8 ret=16c36434 out=f18902da16c36434
+checksum size=16 key=8 ret=b7b44239 out=17f06840b7b44239
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+rsa-generate bits=512 e=65537 status=0 keys=11
+rsa-generate bits=1023 e=65537 status=0 keys=11
+rsa-generate bits=1024 e=0 status=-4304 keys=00
+rsa-generate bits=1024 e=1 status=-4304 keys=00
+rsa-generate bits=1024 e=2 status=-4304 keys=00
+rsa-generate bits=1024 e=3 status=-4304 keys=00
+rsa-generate bits=1024 e=65536 status=-4304 keys=00
+rsa-generate bits=1025 e=65537 status=0 keys=11
+rsa-generate bits=8192 e=65537 status=-4300 keys=00
+rsa-generate bits=0 e=65537 status=-4304 keys=00

@@ -88,8 +88,8 @@ int ccdh_generate_key(ccdh_const_gp_t gp, struct ccrng_state *rng, ccdh_full_ctx
 size_t ccdh_export_pub_size(ccdh_pub_ctx_t key);
 void ccdh_export_pub(ccdh_pub_ctx_t key, void *out);
 
-/* The other way, of any length; a y outside [2, p - 2] is refused, since it
-   would make the secret one of three known values. */
+/* The other way, of any length; a y that is not below p is refused. The shared
+   secret below also refuses 0, 1 and p - 1, which would make it known. */
 int ccdh_import_pub(ccdh_const_gp_t gp, size_t in_len, const uint8_t *in, ccdh_pub_ctx_t key);
 
 /*

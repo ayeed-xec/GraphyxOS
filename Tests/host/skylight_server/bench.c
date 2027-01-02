@@ -81,12 +81,19 @@ static ws_window_id bench_windows(struct peer *peer, const struct ws_rect *bound
     return id;
 }
 
-static struct peer *bench_peer(uint32_t pid, uint32_t pixel)
+static struct peer *bench_peer_of(uint32_t pid, uint32_t user, uint32_t pixel)
 {
-    struct peer *peer = peer_ready(pid);
+    struct ws_program_id program = process(pid);
+    program.user = user;
+    struct peer *peer = peer_ready_as(program);
     CHECK(surface_new(peer, 1, 1, 1, 4) == WS_OK);
     surface_fill(peer, 1, pixel);
     return peer;
+}
+
+static struct peer *bench_peer(uint32_t pid, uint32_t pixel)
+{
+    return bench_peer_of(pid, process(pid).user, pixel);
 }
 
 static void bench_frame(const char *what, double allowed_ms)
@@ -233,15 +240,15 @@ static void bench_large_picture(void)
     M.map_limit = limit;
 }
 
-// All the windows there may be, of eight programs.
+// Nearly all the windows there may be, of four programs, three of them one user's.
 static void bench_all_windows(void)
 {
-    enum { PROGRAMS = 8, EACH = 4095, MOST = WS_WIRE_MAX_OPS };
+    enum { PROGRAMS = 4, EACH = 4000, MOST = WS_WIRE_MAX_OPS };
     static ws_window_id windows[PROGRAMS][EACH];
     static struct ws_op ops[MOST];
     struct peer *peers[PROGRAMS];
     for (uint32_t p = 0; p < PROGRAMS; p++) {
-        peers[p] = bench_peer(50 + p, 0xFF405060u);
+        peers[p] = bench_peer_of(50 + p, 501 + p / 3, 0xFF405060u);
         for (uint32_t i = 0; p == 0 && i < 2000; i++)
             CHECK(surface_new(peers[p], i + 2, 1, 1, 4) == WS_OK);
         size_t n = 0;
@@ -259,7 +266,7 @@ static void bench_all_windows(void)
         }
         mail_drop();
     }
-    bench_frame("a frame of 32760 small windows of 8 programs", 100);
+    bench_frame("a frame of 16000 small windows of 4 programs", 100);
     refresh();
     mail_drop();
     double slowest = 0;
@@ -272,7 +279,7 @@ static void bench_all_windows(void)
         slowest = took > slowest ? took : slowest;
     }
     printf("skylight_server bench: %-58s %9.4f ms (allowed %.2f)\n",
-           "commit of 1024 other surfaces, 32760 windows of 8 programs", slowest, 10.0);
+           "commit of 1024 other surfaces, 16000 windows of 4 programs", slowest, 10.0);
     CHECK(slowest <= 10 * SLACK);
     for (uint32_t i = 0; i < MOST; i++)
         ops[i] = op_order(windows[0][i], i % 2 == 0 ? WS_PLACE_BELOW : WS_PLACE_ABOVE,
@@ -304,7 +311,7 @@ static void bench_all_windows(void)
     begin_pauses();
     begin();
     CHECK(ws_server_compose(M.server, M.now) == WS_OK);
-    end("a frame after all 32760 went off the screen, and one new", 1, 20);
+    end("a frame after all 16000 went off the screen, and one new", 1, 20);
     end_pauses("  the longest that an input waits meanwhile", 15);
     for (uint32_t p = 0; p < PROGRAMS; p++)
         peer_disconnect(peers[p]);

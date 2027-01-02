@@ -221,11 +221,15 @@ static char *next_line(void)
 /* A line of the program, after what the kernel may have put before it. */
 static const char *program_line(void)
 {
-    const char *line = next_line();
+    const char *line, *ours;
 
-    if (line && strstr(line, "panic(cpu "))
-        fail(line);
-    return line ? strstr(line, "display: ") : NULL;
+    while ((line = next_line())) {
+        if (strstr(line, "panic(cpu "))
+            fail(line);
+        if ((ours = strstr(line, "display: ")))
+            return ours;
+    }
+    return NULL;
 }
 
 /* Until the program goes on. The screen may be a moment late, but not for long. */

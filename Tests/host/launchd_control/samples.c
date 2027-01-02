@@ -76,5 +76,11 @@ bool sample_request(size_t n, struct message *m, uint64_t id)
     REQUEST("op", "s", "remove", "label", "s", "a")
     REQUEST("op", "s", "start", "label", "s", "b")
     REQUEST("op", "s", "stop", "label", "s", "a")
+    REQUEST("op", "s", "activity-set", "identifier", "s", "due", "delay", "u", (uint64_t)5,
+            "grace_period", "u", (uint64_t)6, "interval", "u", (uint64_t)7, "repeating", "b", 1,
+            "unsupported", "u", (uint64_t)3)
+    REQUEST("op", "s", "activity-unset", "identifier", "s", "due")
+    REQUEST("op", "s", "activity-state", "identifier", "s", "due", "state", "u", (uint64_t)5)
+    REQUEST("op", "s", "activity-next")
     return false;
 }

@@ -38,6 +38,9 @@ enum jobwire_tag {
     TAG_SERVICE = 18,
     TAG_CLIENT = 19,
     TAG_FOR_USER = 20,
+    TAG_LOW_IO = 21,
+    TAG_LOW_BACKGROUND_IO = 22,
+    TAG_TRANSACTIONS = 23,
 };
 
 #define CLIENT_TOKEN_WORDS (sizeof(((struct jobwire_spec *)0)->client_token) / sizeof(uint32_t))
@@ -150,6 +153,14 @@ static int put_u32_frame(struct buffer *b, unsigned char tag, uint32_t v)
 
     put_u32(p, v);
     return put_frame(b, tag, p, sizeof(p));
+}
+
+/* Only a flag that is set has a frame. */
+static int put_flag(struct buffer *b, unsigned char tag, bool set)
+{
+    static const unsigned char one = 1;
+
+    return set ? put_frame(b, tag, &one, 1) : 0;
 }
 
 static int put_i32_frame(struct buffer *b, unsigned char tag, int32_t v)
@@ -270,15 +281,11 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     if (error == 0 && spec->group_set) {
         error = put_u32_frame(&b, TAG_GID, spec->gid);
     }
-    if (error == 0 && spec->init_groups) {
-        unsigned char one = 1;
-
-        error = put_frame(&b, TAG_INIT_GROUPS, &one, 1);
+    if (error == 0) {
+        error = put_flag(&b, TAG_INIT_GROUPS, spec->init_groups);
     }
-    if (error == 0 && spec->for_user) {
-        unsigned char one = 1;
-
-        error = put_frame(&b, TAG_FOR_USER, &one, 1);
+    if (error == 0) {
+        error = put_flag(&b, TAG_FOR_USER, spec->for_user);
     }
     if (error == 0) {
         error = put_string(&b, TAG_USER_NAME, spec->user_name);
@@ -299,6 +306,17 @@ int jobwire_encode(const struct jobwire_alloc *mem, const struct jobwire_spec *s
     }
     if (error == 0 && spec->nice_set) {
         error = put_i32_frame(&b, TAG_NICE, spec->nice_value);
+    }
+    if (error == 0) {
+        error = put_flag(&b, TAG_LOW_IO, spec->low_priority_io);
+    }
+    if (error == 0) {
+        error = put_flag(&b, TAG_LOW_BACKGROUND_IO, spec->low_priority_background_io);
+    }
+    if (error == 0 && spec->track_flags != 0) {
+        const uint32_t values[] = {spec->track_flags, spec->idle_s};
+
+        error = put_u32_array(&b, TAG_TRANSACTIONS, values, 2);
     }
     if (error == 0 && spec->groups_set) {
         error = put_u32_array(&b, TAG_GROUPS, spec->groups, spec->ngroups);
@@ -383,6 +401,15 @@ static int add_string(const struct jobwire_alloc *mem, const unsigned char *p, s
     return 0;
 }
 
+static int set_flag(const unsigned char *p, size_t length, bool *flag)
+{
+    if (length != 1 || p[0] != 1 || *flag) {
+        return EPROTO;
+    }
+    *flag = true;
+    return 0;
+}
+
 static int set_groups(const struct jobwire_alloc *mem, const unsigned char *p, size_t length,
                       struct jobwire_spec *spec)
 {
@@ -459,10 +486,17 @@ static int decode_frame(const struct jobwire_alloc *mem, const unsigned char *pa
         spec->init_groups = payload[0] != 0;
         return 0;
     case TAG_FOR_USER:
-        if (length != 1 || payload[0] != 1 || spec->for_user) {
+        return set_flag(payload, length, &spec->for_user);
+    case TAG_LOW_IO:
+        return set_flag(payload, length, &spec->low_priority_io);
+    case TAG_LOW_BACKGROUND_IO:
+        return set_flag(payload, length, &spec->low_priority_background_io);
+    case TAG_TRANSACTIONS:
+        if (length != 8 || spec->track_flags != 0 || get_u32(payload) == 0) {
             return EPROTO;
         }
-        spec->for_user = true;
+        spec->track_flags = get_u32(payload);
+        spec->idle_s = get_u32(payload + 4);
         return 0;
     case TAG_NICE:
         if (length != 4 || spec->nice_set) {
@@ -860,6 +894,8 @@ const char *jobwire_step_name(enum jobwire_step step)
         return "bundle";
     case JOBWIRE_STEP_SESSION:
         return "session";
+    case JOBWIRE_STEP_IO:
+        return "io";
     case JOBWIRE_STEP_EXEC:
         return "exec";
     default:

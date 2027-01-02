@@ -30,9 +30,13 @@ char *CCBigNumToDecimalString(int32_t *status, number_t bn);
 int32_t CCBigNumDiv(number_t quotient, number_t remainder, number_t a, number_t b);
 int32_t CCBigNumMod(number_t result, number_t a, number_t modulus);
 int32_t CCBigNumModExp(number_t result, number_t a, number_t power, number_t modulus);
+int32_t CCBigNumMulMod(number_t result, number_t a, number_t b, number_t modulus);
+int32_t CCBigNumModI(uint32_t *result, number_t a, uint32_t modulus);
 int32_t CCBigNumMul(number_t result, number_t a, number_t b);
 int32_t CCBigNumSub(number_t result, number_t a, number_t b);
 int32_t CCBigNumSubI(number_t result, number_t a, uint32_t b);
+int32_t CCBigNumAddI(number_t result, number_t a, uint32_t b);
+size_t CCBigNumToData(int32_t *status, number_t bn, void *to);
 int32_t CCBigNumRightShift(number_t result, number_t a, uint32_t digits);
 int CCBigNumCompare(number_t a, number_t b);
 uint32_t CCBigNumBitCount(number_t bn);
@@ -181,31 +185,65 @@ static void number_text(const char *check)
     }
 }
 
+// The published loop for these bits may never end, so each request has a child and
+// 256 numbers of it; an alarm is the answer then.
+static const int random_asked[][3] = {{64, 0, 0}, {64, 64, 0}, {64, 1, 0}, {64, 0, 1},  {64, 32, 8},
+                                      {8, 8, 8},  {8, 8, 9},   {8, 8, 32}, {64, 65, 0}, {0, 0, 0},
+                                      {-1, 0, 0}, {64, -1, 0}, {64, 8, -1}};
+static const int *random_now;
+
 static void number_random(const char *check)
 {
-    static const int asked[][3] = {{64, 0, 0},  {64, 64, 0}, {64, 1, 0}, {64, 0, 1},
-                                   {64, 32, 8}, {8, 8, 32},  {0, 0, 0},  {-1, 0, 0}};
+    const int *asked = random_now;
+    uint32_t least = UINT32_MAX, most = 0;
+    int32_t status = 0;
+    int none = 0;
 
-    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
-        uint32_t least = UINT32_MAX, most = 0;
-        int32_t status = 0;
-        int none = 0;
+    printf("%s bits=%d top=%d bottom=%d ", check, asked[0], asked[1], asked[2]);
+    fflush(stdout);
+    for (int turn = 0; turn < 256; turn++) {
+        number_t bn = CCBigNumCreateRandom(&status, asked[0], asked[1], asked[2]);
 
-        for (int turn = 0; turn < 256; turn++) {
-            number_t bn = CCBigNumCreateRandom(&status, asked[i][0], asked[i][1], asked[i][2]);
-
-            if (bn == NULL) {
-                none++;
-                continue;
-            }
-            uint32_t bits = CCBigNumBitCount(bn);
-            least = bits < least ? bits : least;
-            most = bits > most ? bits : most;
-            CCBigNumFree(bn);
+        if (bn == NULL) {
+            none++;
+            continue;
         }
-        printf("%s bits=%d top=%d bottom=%d status=%d null=%d least=%d most=%u\n", check,
-               asked[i][0], asked[i][1], asked[i][2], status, none, (int)least, most);
+        uint32_t bits = CCBigNumBitCount(bn);
+        least = bits < least ? bits : least;
+        most = bits > most ? bits : most;
+        CCBigNumFree(bn);
     }
+    printf("status=%d null=%d least=%d most=%u\n", status, none, (int)least, most);
+}
+
+// Is a result without an answer set to 0, or left as it was? It holds 77 before.
+static void no_answer(const char *check)
+{
+    static const char *const moduli[] = {"0", "-7"};
+    int32_t status = 0;
+
+    for (size_t i = 0; i < 2; i++) {
+        number_t quotient = from_hex("77"), rest = from_hex("77");
+        uint32_t small = 0x77;
+
+        printf("%s by=%s ", check, moduli[i]);
+        status = CCBigNumDiv(quotient, rest, from_hex("1234"), from_hex(moduli[i]));
+        show("divide", "quotient", status, quotient);
+        show(check, "remainder", status, rest);
+        rest = from_hex("77");
+        status = CCBigNumMod(rest, from_hex("1234"), from_hex(moduli[i]));
+        show(check, "modulo", status, rest);
+        rest = from_hex("77");
+        status = CCBigNumMulMod(rest, from_hex("12"), from_hex("34"), from_hex(moduli[i]));
+        show(check, "multiply", status, rest);
+        if (i == 0) {
+            status = CCBigNumModI(&small, from_hex("1234"), 0);
+            printf("%s small status=%d result=%x\n", check, status, small);
+        }
+    }
+    number_t result = from_hex("77");
+    status = CCBigNumModExp(result, from_hex("3"), from_hex("5"), from_hex("64"));
+    show(check, "power-even", status, result);
 }
 
 // ---- DH and EC: are leading zero bytes kept?
@@ -251,6 +289,37 @@ static void dh_peers(const char *check)
     dh_peer(check, "2", 2, 192);
     dh_peer(check, "2", 2, 1);
     dh_peer(check, "2", 2, 200);
+}
+
+// The values around the prime of RFC 3526 group 5, which starts and ends in 64 ones.
+static void dh_edge(const char *check)
+{
+    static const char prime[] = "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74"
+                                "020BBEA63B139B22514A08798E3404DDEF9519B3CD3A431B302B0A6DF25F1437"
+                                "4FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED"
+                                "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF05"
+                                "98DA48361C55D39A69163FA8FD24CF5F83655D23DCA3AD961C62F356208552BB"
+                                "9ED529077096966D670C354E4ABC9804F1746C08CA237327FFFFFFFFFFFFFFFF";
+    int32_t status = 0;
+
+    for (int away = -2; away <= 1; away++) {
+        uint8_t pub[256], peer[256] = {0}, key[256];
+        size_t pub_size = sizeof(pub), key_size = sizeof(key);
+        dh_t ref = CCDHCreate(1);
+        number_t value = from_hex(prime);
+        size_t size;
+        int rc;
+
+        must(ref != NULL && CCDHGenerateKey(ref, pub, &pub_size) != -1, "CCDHGenerateKey");
+        must((away < 0 ? CCBigNumSubI(value, value, (uint32_t)-away)
+                       : CCBigNumAddI(value, value, (uint32_t)away)) == 0,
+             "CCBigNumAddI");
+        size = CCBigNumToData(&status, value, peer);
+        rc = CCDHComputeKey(key, &key_size, peer, size, ref);
+        printf("%s peer=prime%+d bytes=%zu ret=%d room-kept=%d\n", check, away, size, rc,
+               key_size == sizeof(key));
+        CCDHRelease(ref);
+    }
 }
 
 static void ec_components(const char *check)
@@ -507,6 +576,69 @@ static void rsa_from_data(const char *check)
     printf("%s modulus=512-bits status=%d\n", check, status);
 }
 
+// A public key whose modulus is odd, even or short: is it looked at?
+static void rsa_modulus(const char *check)
+{
+    static const uint8_t e[] = {1, 0, 1};
+    static const size_t sizes[] = {8, 16, 32, 64, 128};
+
+    for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        for (int odd = 0; odd < 2; odd++) {
+            uint8_t n[128];
+            rsa_t key = NULL;
+            int32_t status;
+
+            memset(n, 0xc5, sizeof(n));
+            n[sizes[i] - 1] = (uint8_t)(0xc4 + odd);
+            status = CCRSACryptorCreateFromData(PUBLIC, n, sizes[i], e, 3, NULL, 0, NULL, 0, &key);
+            printf("%s bits=%zu odd=%d status=%d key=%d\n", check, sizes[i] * 8, odd, status,
+                   key != NULL);
+        }
+    }
+}
+
+// Two odd numbers for the primes, the second shorter by so many bits, and one even. That
+// they are prime is not looked at (R50), and CommonRSA.c has a pair 8 bits apart refused.
+static void rsa_lengths(const char *check)
+{
+    static const uint8_t e[] = {1, 0, 1};
+    static const int asked[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 64};
+
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        uint8_t p[64], q[64] = {0};
+        rsa_t key = NULL;
+        int32_t status;
+
+        memset(p, 0xc5, sizeof(p));
+        memset(q + asked[i] / 8, 0x99, sizeof(q) - (size_t)asked[i] / 8);
+        q[asked[i] / 8] = (uint8_t)(0xff >> asked[i] % 8);
+        status = CCRSACryptorCreateFromData(PRIVATE, NULL, 0, e, 3, p, 64, q, 64, &key);
+        printf("%s shorter=%d status=%d key=%d\n", check, asked[i], status, key != NULL);
+        if (i == 0) {
+            key = NULL;
+            q[63] ^= 1;
+            status = CCRSACryptorCreateFromData(PRIVATE, NULL, 0, e, 3, p, 64, q, 64, &key);
+            printf("%s even status=%d key=%d\n", check, status, key != NULL);
+        }
+    }
+}
+
+// The smallest key that is made. The size last begun is where an alarm came.
+static void rsa_size(const char *check)
+{
+    static const size_t asked[] = {511, 510, 384, 256, 255, 192, 128, 64, 32, 16};
+
+    for (size_t i = 0; i < sizeof(asked) / sizeof(asked[0]); i++) {
+        rsa_t pub = NULL, priv = NULL;
+        int32_t status;
+
+        printf("%s bits=%zu ", check, asked[i]);
+        fflush(stdout);
+        status = CCRSACryptorGeneratePair(asked[i], 65537, &pub, &priv);
+        printf("status=%d keys=%d%d\n", status, pub != NULL, priv != NULL);
+    }
+}
+
 // ---- the DES checksum
 
 static void checksum(const char *check)
@@ -548,9 +680,14 @@ int main(int argc, char **argv)
     ask("power-zero", power_zero);
     ask("power-one", power_one);
     ask("number-text", number_text);
-    ask("number-random", number_random);
+    for (size_t i = 0; i < sizeof(random_asked) / sizeof(random_asked[0]); i++) {
+        random_now = random_asked[i];
+        ask("number-random", number_random);
+    }
+    ask("no-answer", no_answer);
     ask("dh-public", dh_public);
     ask("dh-peer", dh_peers);
+    ask("dh-edge", dh_edge);
     ask("ec-components", ec_components);
     ask("ec-compact", ec_compact);
     ask("rsa-exponent", rsa_exponent);
@@ -560,5 +697,8 @@ int main(int argc, char **argv)
     ask("rsa-from-data", rsa_from_data);
     ask("checksum", checksum);
     ask("rsa-generate", rsa_generate);
+    ask("rsa-modulus", rsa_modulus);
+    ask("rsa-lengths", rsa_lengths);
+    ask("rsa-size", rsa_size);
     return 0;
 }

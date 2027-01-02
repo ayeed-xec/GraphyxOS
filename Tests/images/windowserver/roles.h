@@ -108,10 +108,16 @@ mach_port_t programs_control(void);
 // How they find the service: a send right to keep, or null. When this is NULL they ask process 1.
 extern mach_port_t (*service_find)(void);
 // A server's `seal`. Not a secret: what the tokens are worth is the epoch file's to test.
+bool admits_all(uint32_t user);
 void seal_plain(void *context, const uint8_t *bytes, size_t length, uint8_t out[32]);
 uint32_t names_count(void);
 uint64_t footprint(void);
 // Waits until there is a message for a port or a port set, which stays there.
 bool message_wait(mach_port_t port, uint32_t milliseconds);
+
+// Where every second memory of a window comes from; NULL: from ws_port_memory_create as the others.
+struct ws_port_memory;
+extern struct ws_port_memory *(*memory_other)(uint32_t width, uint32_t height, uint32_t **pixels);
+struct ws_port_memory *memory_of_surface(uint32_t width, uint32_t height, uint32_t **pixels);
 
 #endif

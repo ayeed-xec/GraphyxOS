@@ -200,12 +200,139 @@ static void no_memory()
     CHECK(n > 20 && !failed);
 }
 
+static void put32(std::vector<UInt8> &bytes, UInt8 tag, SInt32 value)
+{
+    bytes.push_back(tag);
+    for (int shift = 0; shift < 32; shift += 8)
+        bytes.push_back((UInt8)((UInt32)value >> shift));
+}
+
+/* The resolution of an X axis with these ranges and this unit exponent; `found` says whether
+   there is one. */
+static IOFixed resolution_of(SInt32 logical_min, SInt32 logical_max, SInt32 physical_min,
+                             SInt32 physical_max, UInt8 exponent, bool *found)
+{
+    std::vector<UInt8> descriptor = {0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x30};
+    IOFixed resolution = -1;
+
+    put32(descriptor, 0x17, logical_min);
+    put32(descriptor, 0x27, logical_max);
+    put32(descriptor, 0x37, physical_min);
+    put32(descriptor, 0x47, physical_max);
+    descriptor.insert(descriptor.end(), {0x55, exponent, 0x75, 0x20, 0x95, 0x01, 0x81, 0x02, 0xc0});
+
+    IOHIDElementContainer *const device = open_device(descriptor, NULL);
+
+    *found = false;
+    CHECK(device != NULL);
+    if (device) {
+        IOHIDElementPrivate *axis = NULL;
+
+        for (unsigned i = 0; i < device->getElements()->getCount(); i++) {
+            IOHIDElementPrivate *const element =
+                (IOHIDElementPrivate *)device->getElements()->getObject(i);
+
+            if (element->getType() != kIOHIDElementTypeCollection &&
+                element->getUsagePage() == kHIDPage_GenericDesktop &&
+                element->getUsage() == kHIDUsage_GD_X)
+                axis = element;
+        }
+        CHECK(axis != NULL);
+        if (axis)
+            *found = IOHIDElementResolution(axis, &resolution);
+        device->release();
+    }
+    CHECK(bytes_in_use == 0);
+    return resolution;
+}
+
+/* The same sum on numbers alone, for the ranges that no descriptor gets past the parser. */
+static IOFixed resolution_for(SInt32 logical_min, SInt32 logical_max, SInt32 physical_min,
+                              SInt32 physical_max, UInt32 exponent, bool *found)
+{
+    IOFixed resolution = -1;
+
+    *found = IOHIDResolution(logical_min, logical_max, physical_min, physical_max, exponent,
+                             &resolution);
+    return resolution;
+}
+
+static void resolution()
+{
+    bool found = false;
+
+    CHECK(resolution_of(0, 1000, 0, 10, 0, &found) == 100 << 16 && found);
+    CHECK(resolution_of(0, 1000, 0, 10, 1, &found) == 10 << 16 && found);
+    CHECK(resolution_of(0, 1000, 0, 10, 0x0f, &found) == 1000 << 16 && found);
+    CHECK(resolution_of(-500, 500, -5, 5, 0, &found) == 100 << 16 && found);
+    /* Less than one count for each unit is none, as it always was. */
+    CHECK(resolution_of(0, 10, 0, 1000, 0, &found) == 0 && found);
+    /* Ten to the exponent makes the divisor a multiple of 2^32; that is not zero. */
+    CHECK(resolution_of(0, 1000, 0, 1 << 28, 4, &found) == 0 && found);
+    /* The widest ranges there are. Only the low 32 bits of the sum are the result, here of
+       (2^32 - 1) * 10^8 * 2^16. */
+    CHECK(resolution_of(INT32_MIN, INT32_MAX, 0, 1, 8, &found) == 0x1f000000 && found);
+    CHECK(resolution_of(0, 1, INT32_MIN, INT32_MAX, 7, &found) == 0 && found);
+
+    /* Nothing to divide by: the result is left alone. */
+    CHECK(resolution_for(0, 1000, 7, 7, 0, &found) == -1 && !found);
+    CHECK(resolution_for(0, 1000, 7, 7, 0x0f, &found) == -1 && !found);
+    /* Ranges the wrong way round, and a quotient below zero. */
+    CHECK(resolution_for(INT32_MAX, INT32_MIN, 0, 1, 8, &found) == (IOFixed)0xe1000000 && found);
+    CHECK(resolution_for(INT32_MIN, INT32_MAX, 1, 0, 8, &found) == (IOFixed)0xe1000000 && found);
+    CHECK(resolution_for(INT32_MIN, INT32_MAX, INT32_MAX, INT32_MIN, 7, &found) == 0 && found);
+    CHECK(resolution_for(0, 1000, 10, 0, 0, &found) == -100 * 65536 && found);
+    /* Every exponent there is with the widest ranges: the sanitizer is the check. */
+    for (UInt32 exponent = 0; exponent < 64; exponent++) {
+        resolution_for(INT32_MIN, INT32_MAX, 0, 1, exponent, &found);
+        CHECK(found);
+        resolution_for(INT32_MAX, INT32_MIN, INT32_MIN, INT32_MAX, exponent, &found);
+        CHECK(found);
+    }
+}
+
+/* The table of pairs seen: each pair once, and without memory for it every pair as new. */
+static void usage_pairs()
+{
+    {
+        IOHIDUsagePairSet seen;
+        unsigned fresh = 0;
+
+        CHECK(seen.init(1000));
+        for (UInt32 round = 0; round < 3; round++)
+            for (UInt32 i = 0; i < 1000; i++)
+                fresh += seen.add(i % 7, i);
+        CHECK(fresh == 1000);
+        CHECK(seen.add(0, 0xffffffff) && !seen.add(0, 0xffffffff));
+        CHECK(seen.add(0xffffffff, 0) && !seen.add(0xffffffff, 0));
+    }
+    CHECK(bytes_in_use == 0);
+    {
+        IOHIDUsagePairSet seen;
+
+        allocation_to_fail = 1;
+        CHECK(!seen.init(1000));
+        allocation_to_fail = 0;
+        CHECK(seen.add(1, 2) && seen.add(1, 2));
+    }
+    CHECK(bytes_in_use == 0);
+    {
+        IOHIDUsagePairSet seen;
+
+        CHECK(!seen.init(0xffffffff)); /* more pairs than a table can have slots */
+        CHECK(seen.add(1, 2) && seen.add(1, 2));
+    }
+    CHECK(bytes_in_use == 0);
+}
+
 int main()
 {
     keys();
     queue_leaves();
     large_fields();
     no_memory();
+    resolution();
+    usage_pairs();
     printf("iohid_elements: %d checks, %d failed\n", checks, failures);
     return failures != 0;
 }

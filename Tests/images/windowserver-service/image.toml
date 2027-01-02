@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-windowserver-display.sh: launchd as process 1, the window
+# server as the job it is, and a job with windows that kills it.
+volume     = "WindowServerService"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
+# no program here names either.
+components = ["dyld", "launchd", "xpcproxy", "WindowServer", "test-windowserver-service", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "launchd"
+"/sbin/mount_tmpfs" = "mount_tmpfs"
+"/usr/libexec/xpcproxy" = "xpcproxy"
+"/usr/libexec/WindowServer" = "WindowServer"
+"/bin/windows" = "test-windowserver-service"
+
+[entitlements]
+"/usr/libexec/WindowServer" = "Services/WindowServer/entitlements.plist"
+
+[directories]
+"/dev" = "755"
+"/private/etc" = "755"
+"/private/var/run" = "755"
+
+[links]
+"/etc" = "private/etc"
+"/var" = "private/var"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"
+"/System/Library/LaunchDaemons/org.graphyx.windowserver.plist" = "WindowServer:gen/org.graphyx.windowserver.plist"
+"/System/Library/LaunchDaemons/org.graphyx.windows.plist" = "test-windowserver-service:gen/plists/org.graphyx.windows.plist"
+"/private/etc/passwd" = "test-windowserver-service:gen/etc/passwd"
+"/private/etc/master.passwd" = "test-windowserver-service:gen/etc/master.passwd"
+"/private/etc/group" = "test-windowserver-service:gen/etc/group"

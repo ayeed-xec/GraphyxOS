@@ -581,12 +581,42 @@ static bool damage_equal(const struct ws_region *a, const struct ws_region *b)
     return memcmp(a->rects, b->rects, a->count * sizeof a->rects[0]) == 0;
 }
 
+// What says where a window is must say the same everywhere.
+static void links_check(const struct ws_scene *s)
+{
+    size_t owned = 0, contents = 0, on_screen = 0;
+    for (size_t i = 0; i < s->clients.count; i++) {
+        const struct scene_client *client = s->clients.items[i];
+        size_t count = 0;
+        for (size_t at = client->first, before = NONE; at != NONE; at = s->windows[at].next) {
+            REQUIRE(at < s->window_count && count < s->window_count);
+            REQUIRE(s->windows[at].owner == client && s->windows[at].previous == before);
+            REQUIRE(s->windows[at].window.client == client->id);
+            before = at;
+            count++;
+        }
+        REQUIRE(count > 0 && count == client->window_count);
+        owned += count;
+    }
+    REQUIRE(owned == s->window_count);
+    for (size_t i = 0; i < s->window_count; i++) {
+        REQUIRE(find_index(s, s->windows[i].window.id) == i);
+        REQUIRE(!s->windows[i].noted && !s->windows[i].going);
+        contents += s->windows[i].window.surface != 0;
+        on_screen += s->windows[i].window.on_screen;
+    }
+    REQUIRE(contents == s->contents_count && on_screen == s->order_count);
+    for (size_t i = 0; i < s->order_count; i++)
+        REQUIRE(s->shown[i] < s->window_count && s->windows[s->shown[i]].shown_at == i);
+}
+
 // Checks the scene against the model. With partial set, damage is taken only some of
 // the time and visibility and release reports are popped only in part, so pending
 // work carries over between rounds.
 static void verify(struct model *m, bool partial)
 {
     struct ws_scene *s = m->s;
+    links_check(s);
     // Order and window fields.
     ws_window_id shown[MAXW];
     size_t n = 0;
@@ -884,7 +914,7 @@ static void run_rounds(uint32_t seed, int rounds)
         cur_round = round;
         cur_what = action < 12   ? "create"
                    : action < 18 ? "displays"
-                   : action < 19 ? "client_gone"
+                   : action < 21 ? "client_gone"
                    : action < 27 ? "restore"
                                  : "apply";
         if (action < 12) {
@@ -927,7 +957,7 @@ static void run_rounds(uint32_t seed, int rounds)
                     m.need[y][x] = cell_in_displays(s, x, y);
             verify(&m, true);
         }
-        else if (action < 19) {
+        else if (action < 21) {
             ws_client_id client = 1 + pick(3);
             ws_scene_client_gone(s, client);
             model_gone(&m, client);
@@ -938,9 +968,11 @@ static void run_rounds(uint32_t seed, int rounds)
             ws_window_id id = m.dead[pick((uint32_t)m.nd)];
             ws_client_id client = 1 + pick(3);
             if (mfind(&m, id) >= 0) {
-                struct ws_region before = s->damage;
+                struct ws_region before = {0};
+                REQUIRE(ws_region_copy(&before, &s->damage) == WS_OK);
                 REQUIRE(ws_scene_window_restore(s, client, id) == WS_ERR_NOT_OWNER);
                 REQUIRE(damage_equal(&before, &s->damage));
+                ws_region_free(&before);
                 verify(&m, true);
             }
             else {
@@ -963,7 +995,8 @@ static void run_rounds(uint32_t seed, int rounds)
             size_t want_failed = 0;
             bool ok = model_ops(&m2, client, ops, n, &want, &want_failed);
             size_t failed = 999;
-            struct ws_region before = s->damage;
+            struct ws_region before = {0};
+            REQUIRE(ws_region_copy(&before, &s->damage) == WS_OK);
             enum ws_status st = ws_scene_apply(s, client, ops, n, &failed);
             if (ok) {
                 REQUIRE(st == WS_OK);
@@ -992,6 +1025,7 @@ static void run_rounds(uint32_t seed, int rounds)
                     fail("failed commit changed damage", __LINE__);
                 verify(&m, true);
             }
+            ws_region_free(&before);
         }
     }
     verify(&m, false);
@@ -1161,7 +1195,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t len)
     uint32_t seed = 1;
     for (size_t i = 0; i < len && i < 4; i++)
         seed = (seed << 8) ^ data[i] ^ 0x9e3779b9u;
-    run_rounds(seed, 24);
+    run_rounds(seed, 60);
     return 0;
 }
 #endif

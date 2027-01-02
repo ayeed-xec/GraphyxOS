@@ -12,6 +12,9 @@ components = ["dyld", "objc4", "objc4-trampolines"]
 [programs]
 "/sbin/launchd" = "test-windowserver"
 
+[entitlements]
+"/sbin/launchd" = "Services/WindowServer/entitlements.plist"
+
 [directories]
 "/dev" = "755"
 

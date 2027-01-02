@@ -1,0 +1,539 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The functions that the headers declare and this source did not have: sequences
+# handed to a block, integers with a sign, and the calls that are told how large
+# the caller's object or buffer is. The older calls go through them. A sum of
+# lengths that does not fit is an error, where it used to wrap to a small number
+# and the copy ran past the buffer.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
+@@ -26,6 +26,7 @@
+  */
+  
+ #include <libDER/DER_Decode.h>
++#include <libDER/DER_CodecUtils.h>
+ #include <libDER/asn1Types.h>
+ 
+ #include <libDER/libDER_config.h>
+@@ -379,6 +380,54 @@ DERReturn DERParseInteger64(
+     return DR_Success;
+ }
+ 
++/*
++ * Given an INTEGER of either sign, in the form of its raw content bytes,
++ * obtain its value.
++ */
++DERReturn DERParseIntegerSigned(
++	const DERItem	*contents,
++	DERSignedInt	*result)		/* RETURNED */
++{
++	DERSignedLong value;
++	DERReturn drtn = DERParseInteger64Signed(contents, &value);
++	if(drtn) {
++		return drtn;
++	}
++	if(value > INT32_MAX || value < INT32_MIN) {
++		return DR_BufOverflow;
++	}
++	*result = (DERSignedInt)value;
++	return DR_Success;
++}
++
++DERReturn DERParseInteger64Signed(
++	const DERItem	*contents,
++	DERSignedLong	*result)		/* RETURNED */
++{
++	DERSize ix, length = contents->length;
++	DERLong value;
++
++	if(length == 0) {
++		return DR_DecodeError;
++	}
++	if(length > 1) {
++		/* the first nine bits are never all equal */
++		DERByte sign = (contents->data[1] & 0x80) ? 0xFF : 0;
++		if(contents->data[0] == sign) {
++			return DR_DecodeError;
++		}
++	}
++	if(length > sizeof(*result)) {
++		return DR_BufOverflow;
++	}
++	value = (contents->data[0] & 0x80) ? ~(DERLong)0 : 0;
++	for(ix = 0; ix < length; ++ix) {
++		value = (value << 8) | contents->data[ix];
++	}
++	*result = (DERSignedLong)value;
++	return DR_Success;
++}
++
+ /* Sequence/set support */
+ 
+ /* 
+@@ -452,16 +501,59 @@ DERReturn DERDecodeSeqNext(
+ 	return DR_Success;
+ }
+ 
++#if __BLOCKS__
++/*
++ * Hand each item of a sequence or set to a block, until the content is used
++ * up, the block sets stop, or the block or the decoding fails.
++ */
++DERReturn DERDecodeSequenceWithBlock(
++	const DERItem	*der,
++	DERReturn		(^operation)(DERDecodedInfo *content, bool *stop))
++{
++	DERDecodedInfo topDecode;
++	DERReturn drtn = DERDecodeItem(der, &topDecode);
++	if(drtn) {
++		return drtn;
++	}
++	if(topDecode.tag != ASN1_CONSTR_SEQUENCE && topDecode.tag != ASN1_CONSTR_SET) {
++		return DR_UnexpectedTag;
++	}
++	return DERDecodeSequenceContentWithBlock(&topDecode.content, operation);
++}
++
++DERReturn DERDecodeSequenceContentWithBlock(
++	const DERItem	*content,
++	DERReturn		(^operation)(DERDecodedInfo *content, bool *stop))
++{
++	DERSequence derSeq;
++	DERDecodedInfo item;
++	bool stop = false;
++	DERReturn drtn = DERDecodeSeqContentInit(content, &derSeq);
++
++	while(drtn == DR_Success && !stop) {
++		drtn = DERDecodeSeqNext(&derSeq, &item);
++		if(drtn == DR_EndOfSequence) {
++			return DR_Success;
++		}
++		if(drtn == DR_Success) {
++			drtn = operation(&item, &stop);
++		}
++	}
++	return drtn;
++}
++#endif	/* __BLOCKS__ */
++
+ /* 
+  * High level sequence parse, starting with top-level tag and content.
+  * Top level tag must be ASN1_CONSTR_SEQUENCE - if it's not, and that's 
+  * OK, use DERParseSequenceContent().
+  */
+-DERReturn DERParseSequence(
++DERReturn DERParseSequenceToObject(
+ 	const DERItem			*der,
+ 	DERShort				numItems,	/* size of itemSpecs[] */
+ 	const DERItemSpec		*itemSpecs,
+ 	void					*dest,		/* DERDecodedInfo(s) here RETURNED */
++	DERSize					destSize,
+ 	DERSize					sizeToZero)	/* optional */
+ {
+ 	DERReturn drtn;
+@@ -474,16 +566,29 @@ DERReturn DERParseSequence(
+ 	if(topDecode.tag != ASN1_CONSTR_SEQUENCE) {
+ 		return DR_UnexpectedTag;
+ 	}
+-	return DERParseSequenceContent(&topDecode.content,
+-		numItems, itemSpecs, dest, sizeToZero);
++	return DERParseSequenceContentToObject(&topDecode.content,
++		numItems, itemSpecs, dest, destSize, sizeToZero);
++}
++
++/* the same for a caller that does not say how large dest is */
++DERReturn DERParseSequence(
++	const DERItem			*der,
++	DERShort				numItems,	/* size of itemSpecs[] */
++	const DERItemSpec		*itemSpecs,
++	void					*dest,		/* DERDecodedInfo(s) here RETURNED */
++	DERSize					sizeToZero)	/* optional */
++{
++	return DERParseSequenceToObject(der, numItems, itemSpecs,
++		dest, DERObjectMaxSize(dest), sizeToZero);
+ }
+ 
+ /* high level sequence parse, starting with sequence's content */
+-DERReturn DERParseSequenceContent(
++DERReturn DERParseSequenceContentToObject(
+ 	const DERItem			*content,
+ 	DERShort				numItems,	/* size of itemSpecs[] */
+ 	const DERItemSpec		*itemSpecs,
+ 	void					*dest,		/* DERDecodedInfo(s) here RETURNED */
++	DERSize					destSize,
+ 	DERSize					sizeToZero)	/* optional */
+ {
+ 	DERSequence			derSeq;
+@@ -491,6 +596,9 @@ DERReturn DERParseSequenceContent(
+ 	DERShort			itemDex;
+ 	DERByte				*currDER;	/* full DER encoding of current item */
+ 	
++	if(sizeToZero > destSize) {
++		return DR_ParamErr;
++	}
+ 	if(sizeToZero) {
+ 		DERMemset(dest, 0, sizeToZero);
+ 	}
+@@ -553,6 +661,11 @@ DERReturn DERParseSequenceContent(
+ 				 */
+ 				if(!(currOptions & DER_DEC_SKIP)) {
+ 					derDecDbg1("--- MATCH at currItem %u\n", i);
++					if(!DEREndOffsetSmallerOrEqualTo(currItemSpec->offset,
++							sizeof(DERItem), destSize)) {
++						/* the caller's object has no room for this item */
++						return DR_ParamErr;
++					}
+ 					DERByte *byteDst = (DERByte *)dest + currItemSpec->offset;
+ 					DERItem *dst = (DERItem *)byteDst;
+ 					*dst = currDecoded.content;
+@@ -614,6 +727,18 @@ DERReturn DERParseSequenceContent(
+         return DR_DecodeError;
+ }
+ 
++/* the same for a caller that does not say how large dest is */
++DERReturn DERParseSequenceContent(
++	const DERItem			*content,
++	DERShort				numItems,	/* size of itemSpecs[] */
++	const DERItemSpec		*itemSpecs,
++	void					*dest,		/* DERDecodedInfo(s) here RETURNED */
++	DERSize					sizeToZero)	/* optional */
++{
++	return DERParseSequenceContentToObject(content, numItems, itemSpecs,
++		dest, DERObjectMaxSize(dest), sizeToZero);
++}
++
+ #if 0
+ /* 
+  * High level sequence parse, starting with top-level tag and content.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Digest.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Digest.c
+@@ -181,3 +181,46 @@ DERReturn DEREncodeMDDigestInfo(
+ 	*resultLen = totalLen;
+ 	return DR_Success;
+ }
++
++DERReturn DEREncodeSHA1DigestInfoSized(
++	const DERByte	*sha1Digest,
++	DERSize			sha1DigestLen,
++	DERByte			*result,		/* encoded result RETURNED here */
++	DERSize			inputLen,
++	DERSize			*resultLen)		/* OUT */
++{
++	if(resultLen == NULL) {
++		return DR_ParamErr;
++	}
++	*resultLen = inputLen;
++	return DEREncodeSHA1DigestInfo(sha1Digest, sha1DigestLen, result, resultLen);
++}
++
++DERReturn DEREncodeSHA256DigestInfoSized(
++	const DERByte	*sha256Digest,
++	DERSize			sha256DigestLen,
++	DERByte			*result,		/* encoded result RETURNED here */
++	DERSize			inputLen,
++	DERSize			*resultLen)		/* OUT */
++{
++	if(resultLen == NULL) {
++		return DR_ParamErr;
++	}
++	*resultLen = inputLen;
++	return DEREncodeSHA256DigestInfo(sha256Digest, sha256DigestLen, result, resultLen);
++}
++
++DERReturn DEREncodeMDDigestInfoSized(
++	WhichDigest		whichDigest,
++	const DERByte	*mdDigest,
++	DERSize			mdDigestLen,
++	DERByte			*result,		/* encoded result RETURNED here */
++	DERSize			inputLen,
++	DERSize			*resultLen)		/* OUT */
++{
++	if(resultLen == NULL) {
++		return DR_ParamErr;
++	}
++	*resultLen = inputLen;
++	return DEREncodeMDDigestInfo(whichDigest, mdDigest, mdDigestLen, result, resultLen);
++}
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Encode.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Encode.c
+@@ -28,6 +28,7 @@
+  */
+ 
+ #include <libDER/DER_Encode.h>
++#include <libDER/DER_CodecUtils.h>
+ #include <libDER/asn1Types.h>
+ #include <libDER/libDER_config.h>
+ #include <libDER/DER_Decode.h>
+@@ -140,6 +141,16 @@ DERReturn DEREncodeLength(
+ 	return DR_Success;
+ }
+ 
++DERReturn DEREncodeLengthSized(
++	DERSize length,
++	DERByte *buf,		/* encoded length goes here */
++	DERSize inLen,
++	DERSize *outLen)	/* OUT */
++{
++	*outLen = inLen;
++	return DEREncodeLength(length, buf, outLen);
++}
++
+ DERSize DERLengthOfItem(
+ 	DERTag tag,
+ 	DERSize length)
+@@ -158,7 +169,7 @@ DERReturn DEREncodeItem(
+ 	DERSize			itemLen;
+ 	DERByte			*currPtr = derOut;
+ 	DERSize         bytesLeft = DERLengthOfItem(tag, length);
+-	if(bytesLeft > *inOutLen) {
++	if(bytesLeft < length || bytesLeft > *inOutLen) {
+ 		return DR_BufOverflow;
+ 	}
+ 	*inOutLen = bytesLeft;
+@@ -178,7 +189,9 @@ DERReturn DEREncodeItem(
+ 	}
+ 	currPtr += itemLen;
+ 	bytesLeft -= itemLen;
+-	DERMemmove(currPtr, src, length);
++	if(length != 0) {
++		DERMemmove(currPtr, src, length);
++	}
+ 
+     // Silence unused variable warning.
+     (void) bytesLeft;
+@@ -186,16 +199,43 @@ DERReturn DEREncodeItem(
+ 	return DR_Success;
+ }
+ 
++DERReturn DEREncodeItemSized(
++	DERTag tag,
++	DERSize length,
++	const DERByte *src,
++	DERByte *derOut,	/* encoded item goes here */
++	DERSize inLen,
++	DERSize *outLen)	/* OUT */
++{
++	*outLen = inLen;
++	return DEREncodeItem(tag, length, src, derOut, outLen);
++}
++
++/* *sum += more, unless that does not fit */
++static DERReturn DERAddLength(
++	DERSize	*sum,
++	DERSize	more)
++{
++	if(more > ~(DERSize)0 - *sum) {
++		return DR_BufOverflow;
++	}
++	*sum += more;
++	return DR_Success;
++}
++
+ static /* calculate the content length of an encoded sequence */
+-DERSize DERContentLengthOfEncodedSequence(
++DERReturn DERContentLengthOfEncodedSequence(
+ 	const void			*src,		/* generally a ptr to a struct full of 
+ 									 *    DERItems */
++	DERSize				srcSize,
+ 	DERShort			numItems,	/* size of itemSpecs[] */
+-	const DERItemSpec	*itemSpecs)
++	const DERItemSpec	*itemSpecs,
++	DERSize				*result)	/* RETURNED */
+ {
+ 	DERSize contentLen = 0;
+ 	unsigned dex;
+ 	DERSize thisContentLen;
++	DERReturn drtn;
+ 	
+ 	/* find length of each item */
+ 	for(dex=0; dex<numItems; dex++) {
+@@ -204,9 +244,18 @@ DERSize DERContentLengthOfEncodedSequence(
+ 		const DERByte *byteSrc = (const DERByte *)src + currItemSpec->offset;
+ 		const DERItem *itemSrc = (const DERItem *)byteSrc;
+ 
++		if(!DEREndOffsetSmallerOrEqualTo(currItemSpec->offset,
++				sizeof(DERItem), srcSize)) {
++			/* this item is not in the caller's object */
++			return DR_ParamErr;
++		}
++
+ 		if(currOptions & DER_ENC_WRITE_DER) {
+ 			/* easy case - no encode */
+-			contentLen += itemSrc->length;
++			drtn = DERAddLength(&contentLen, itemSrc->length);
++			if(drtn) {
++				return drtn;
++			}
+ 			continue;
+ 		}
+ 		
+@@ -223,8 +272,6 @@ DERSize DERContentLengthOfEncodedSequence(
+ 		 *   content length +
+ 		 *   optional zero byte for signed integer
+ 		 */
+-		contentLen += DERLengthOfTag(currItemSpec->tag);
+-		
+ 		/* check need for pad byte before calculating lengthOfLength... */
+ 		thisContentLen = itemSrc->length;
+ 		if((currOptions & DER_ENC_SIGNED_INT) &&
+@@ -234,24 +281,32 @@ DERSize DERContentLengthOfEncodedSequence(
+ 				thisContentLen++;
+ 			}
+ 		}
+-		contentLen += DERLengthOfLength(thisContentLen);
+-		contentLen += thisContentLen;
++		drtn = DERAddLength(&contentLen, DERLengthOfTag(currItemSpec->tag) +
++			DERLengthOfLength(thisContentLen));
++		if(drtn == DR_Success) {
++			drtn = DERAddLength(&contentLen, thisContentLen);
++		}
++		if(drtn) {
++			return drtn;
++		}
+ 	}
+-	return contentLen;
++	*result = contentLen;
++	return DR_Success;
+ }
+ 
+-DERReturn DEREncodeSequence(
++DERReturn DEREncodeSequenceFromObject(
+ 	DERTag				topTag,		/* ASN1_CONSTR_SEQUENCE, ASN1_CONSTR_SET */
+ 	const void			*src,		/* generally a ptr to a struct full of 
+ 									 *    DERItems */
++	DERSize				srcSize,
+ 	DERShort			numItems,	/* size of itemSpecs[] */
+ 	const DERItemSpec	*itemSpecs,
+ 	DERByte				*derOut,	/* encoded data written here */
+-	DERSize				*inOutLen)	/* IN/OUT */
++	DERSize				inLen,
++	DERSize				*outLen)	/* OUT */
+ {
+-	const DERByte	*endPtr = derOut + *inOutLen;
+ 	DERByte			*currPtr = derOut;
+-	DERSize			bytesLeft = *inOutLen;
++	DERSize			bytesLeft = inLen;
+ 	DERSize			contentLen;
+ 	DERReturn		drtn;
+ 	DERSize			itemLen;
+@@ -265,12 +320,12 @@ DERReturn DEREncodeSequence(
+ 	}
+ 	currPtr += itemLen;
+ 	bytesLeft -= itemLen;
+-	if(currPtr >= endPtr) {	
+-		return DR_BufOverflow;
+-	}
+ 	
+ 	/* content length */
+-	contentLen = DERContentLengthOfEncodedSequence(src, numItems, itemSpecs);	
++	drtn = DERContentLengthOfEncodedSequence(src, srcSize, numItems, itemSpecs, &contentLen);
++	if(drtn) {
++		return drtn;
++	}
+ 	itemLen = bytesLeft;
+ 	drtn = DEREncodeLength(contentLen, currPtr, &itemLen);
+ 	if(drtn) {
+@@ -278,7 +333,7 @@ DERReturn DEREncodeSequence(
+ 	}
+ 	currPtr += itemLen;
+ 	bytesLeft -= itemLen;
+-	if(currPtr + contentLen > endPtr) {
++	if(contentLen > bytesLeft) {
+ 		return DR_BufOverflow;
+ 	}
+ 	/* we don't have to check for overflow any more */
+@@ -293,7 +348,9 @@ DERReturn DEREncodeSequence(
+ 		
+ 		if(currOptions & DER_ENC_WRITE_DER) {
+ 			/* easy case */
+-			DERMemmove(currPtr, itemSrc->data, itemSrc->length);
++			if(itemSrc->length != 0) {
++				DERMemmove(currPtr, itemSrc->data, itemSrc->length);
++			}
+ 			currPtr += itemSrc->length;
+ 			bytesLeft -= itemSrc->length;
+ 			continue;
+@@ -338,29 +395,71 @@ DERReturn DEREncodeSequence(
+ 			*currPtr++ = 0;
+ 			bytesLeft--;
+ 		}
+-		DERMemmove(currPtr, itemSrc->data, itemSrc->length);
++		if(itemSrc->length != 0) {
++			DERMemmove(currPtr, itemSrc->data, itemSrc->length);
++		}
+ 		currPtr += itemSrc->length;
+ 		bytesLeft -= itemSrc->length;
+ 	}
+-	*inOutLen = (DERSize)(currPtr - derOut);
++	*outLen = (DERSize)(currPtr - derOut);
+ 	return DR_Success;
+ }
+ 
++/* the same for a caller that does not say how large src is */
++DERReturn DEREncodeSequence(
++	DERTag				topTag,		/* ASN1_CONSTR_SEQUENCE, ASN1_CONSTR_SET */
++	const void			*src,		/* generally a ptr to a struct full of
++									 *    DERItems */
++	DERShort			numItems,	/* size of itemSpecs[] */
++	const DERItemSpec	*itemSpecs,
++	DERByte				*derOut,	/* encoded data written here */
++	DERSize				*inOutLen)	/* IN/OUT */
++{
++	return DEREncodeSequenceFromObject(topTag, src, DERObjectMaxSize(src),
++		numItems, itemSpecs, derOut, *inOutLen, inOutLen);
++}
++
+ /* calculate the length of an encoded sequence. */
++DERReturn DERLengthOfEncodedSequenceFromObject(
++	DERTag				topTag,
++	const void			*src,		/* generally a ptr to a struct full of
++									 *    DERItems */
++	DERSize				srcSize,
++	DERShort			numItems,	/* size of itemSpecs[] */
++	const DERItemSpec	*itemSpecs,
++	DERSize				*result)	/* RETURNED */
++{
++	DERSize contentLen;
++	DERSize total;
++	DERReturn drtn = DERContentLengthOfEncodedSequence(
++		src, srcSize, numItems, itemSpecs, &contentLen);
++	if(drtn) {
++		return drtn;
++	}
++	total = DERLengthOfTag(topTag) + DERLengthOfLength(contentLen);
++	drtn = DERAddLength(&total, contentLen);
++	if(drtn) {
++		return drtn;
++	}
++	*result = total;
++	return DR_Success;
++}
++
++/* the same without a way to report an error: 0 */
+ DERSize DERLengthOfEncodedSequence(
+-    DERTag				topTag,
+-	const void			*src,		/* generally a ptr to a struct full of 
++	DERTag				topTag,
++	const void			*src,		/* generally a ptr to a struct full of
+ 									 *    DERItems */
+ 	DERShort			numItems,	/* size of itemSpecs[] */
+ 	const DERItemSpec	*itemSpecs)
+ {
+-	DERSize contentLen = DERContentLengthOfEncodedSequence(
+-		src, numItems, itemSpecs);
+-		
+-	return DERLengthOfTag(topTag) +
+-		DERLengthOfLength(contentLen) +
+-		contentLen;
++	DERSize result;
++
++	if(DERLengthOfEncodedSequenceFromObject(topTag, src, DERObjectMaxSize(src),
++			numItems, itemSpecs, &result)) {
++		return 0;
++	}
++	return result;
+ }
+ 
+ #endif	/* DER_ENCODE_ENABLE */
+-

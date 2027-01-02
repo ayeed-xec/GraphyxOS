@@ -16,6 +16,7 @@
 
 #include "bundles.h"
 #include "internal.h"
+#include "transaction.h"
 
 XPC_EXPORT void _libxpc_initializer(void);
 XPC_EXPORT void xpc_atfork_prepare(void);
@@ -41,6 +42,7 @@ void _libxpc_initializer(void)
     if (task_get_special_port(mach_task_self(), TASK_BOOTSTRAP_PORT, &port) == KERN_SUCCESS) {
         bootstrap_port = port;
     }
+    xpc_transaction_start();
 }
 
 void xpc_atfork_prepare(void) {}
@@ -63,6 +65,7 @@ void xpc_atfork_child(void)
     }
     fork_generation++;
     xpc_bundles_fork_child();
+    xpc_transaction_fork_child();
 }
 
 /* The entitlements in the process's code signature, or NULL without any. */

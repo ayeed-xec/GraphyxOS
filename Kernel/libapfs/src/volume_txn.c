@@ -615,8 +615,9 @@ int apfs_volume_attach(struct apfs_container *c, uint64_t fs_oid, struct apfs_vo
     if (!can_write(e->sb) || vol->omap.snap_count != 0)
         rc = APFS_ERR_UNSUPPORTED;
     if (rc == APFS_ERR_OK)
-        rc = apfs_btree_open(host, bs, apfs_le64(e->sb + V(apfs_extentref_tree_oid)),
-                             APFS_TYPE_BLOCKREFTREE, &e->extents);
+        rc = apfs_btree_open(host, bs, vol->block_count,
+                             apfs_le64(e->sb + V(apfs_extentref_tree_oid)), APFS_TYPE_BLOCKREFTREE,
+                             &e->extents);
     e->extents.max_xid = vol->xid;
     if (rc == APFS_ERR_OK)
         rc = apfs_volume_survey(vol, &survey);
@@ -657,10 +658,9 @@ static void sign(struct apfs_edit *e, uint64_t time)
     apfs_put_le64(list + APFS_MODIFIED_NAMELEN + 8u, apfs_txn_xid(e->c->txn));
 }
 
-int apfs_volume_detach(struct apfs_volume *vol, uint64_t time)
+int apfs_volume_rest(struct apfs_volume *vol, uint64_t time)
 {
     struct apfs_container *c;
-    struct apfs_edit **p;
     struct apfs_edit *e;
     int rc;
 
@@ -681,10 +681,26 @@ int apfs_volume_detach(struct apfs_volume *vol, uint64_t time)
         if (rc == APFS_ERR_OK)
             rc = apfs_writer_write_block0(c->w);
         c->error = rc;
+        e->touched = 0;
     }
     /* An open transaction knows the volume's object map, so it ends here. */
     if (rc == APFS_ERR_OK && c->txn != NULL)
         rc = apfs_container_commit(c);
+    return rc;
+}
+
+int apfs_volume_detach(struct apfs_volume *vol, uint64_t time)
+{
+    struct apfs_container *c;
+    struct apfs_edit **p;
+    struct apfs_edit *e;
+    int rc;
+
+    if (vol == NULL || vol->edit == NULL)
+        return APFS_ERR_INVAL;
+    e = vol->edit;
+    c = e->c;
+    rc = apfs_volume_rest(vol, time);
     if (c->txn != NULL)
         apfs_txn_abort(c->txn);
     c->txn = NULL;

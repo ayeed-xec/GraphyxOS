@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The root volume of Tests/boot/smoke-nvram.sh: one program, as process 1, that
+# stores NVRAM variables and sets the clock, restarts the machine and looks
+# for what it left.
+volume     = "NVRAM"
+compress   = true
+# libsystem_blocks loads libobjc, and libobjc opens its trampolines while it runs, so
+# the program names neither.
+components = ["dyld", "objc4", "objc4-trampolines"]
+
+[programs]
+"/sbin/launchd" = "test-nvram"
+
+[directories]
+"/dev" = "755"
+
+[files]
+"/System/Library/CoreServices/SystemVersion.plist" = "SystemVersion:gen/SystemVersion.plist"

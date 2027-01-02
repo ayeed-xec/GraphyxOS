@@ -271,6 +271,20 @@ tree       = "92955856e3839b84533d0eae804ec3ba427a7bf7"
 license    = "APSL-2.0"
 provenance = "Manifests/kext_tools/PROVENANCE"
 
+# libDER, which the certificate code of Security.framework reads with, from the last
+# release of Security that published it (ADR-521).
+[[vendor]]
+name       = "libder"
+path       = "Libraries/libDER"
+subdirs    = ["OSX/libsecurity_keychain/libDER/libDER"]
+upstream   = "https://github.com/apple-oss-distributions/Security"
+tag        = "Security-58286.41.2"
+commit     = "2dec6616ea2306b8f9d6bbd4c371060a4390d235"
+tree       = "303039683c7c4ca57bcfa490839984bf137af225"
+license    = "APSL-2.0"
+provenance = "Manifests/libDER/PROVENANCE"
+patches    = "Manifests/libDER/patches"
+
 [[vendor]]
 name       = "security"
 path       = "Frameworks/Security"
@@ -356,6 +370,7 @@ commit     = "15832a892bdd86cf3e3f2fde9265142f714437c8"
 tree       = "9dee6df4219925ab4089d0a1842c3b99c6a5eec7"
 license    = "APSL-2.0"
 provenance = "Manifests/system_cmds/PROVENANCE"
+patches    = "Manifests/system_cmds/patches"
 prune      = ["gcore/gcore-internal.1"]
 
 [[vendor]]
@@ -425,7 +440,7 @@ name       = "iohidfamily"
 path       = "Kernel/Extensions/IOHIDFamily"
 upstream   = "https://github.com/apple-oss-distributions/IOHIDFamily"
 tag        = "IOHIDFamily-2238.120.5"
-commit     = "2365347f5147a1e2a46de21acd08d27fe0906e85"
+commit     = "e31e90a24c27ad6cbe981650d12a1a4124065b03"
 tree       = "b8cf2010c705d070c7db5d4d9c83530efeb9bf6d"
 license    = "APSL-2.0"
 provenance = "Manifests/IOHIDFamily/PROVENANCE"
@@ -437,7 +452,7 @@ name       = "iohideventheaders"
 path       = "Kernel/Extensions/IOHIDEventHeaders"
 upstream   = "https://github.com/apple-oss-distributions/IOHIDFamily"
 tag        = "IOHIDFamily-1915.140.3"
-commit     = "e31e90a24c27ad6cbe981650d12a1a4124065b03"
+commit     = "2365347f5147a1e2a46de21acd08d27fe0906e85"
 tree       = "4f03f2b6c72ebdd78c2a9f2b2b9567e2cca359b4"
 license    = "APSL-2.0"
 provenance = "Manifests/IOHIDEventHeaders/PROVENANCE"

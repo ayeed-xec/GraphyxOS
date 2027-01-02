@@ -23,11 +23,11 @@ and a header disagree about a function, the header is right and this text has a 
 | `ws_client.c`, `ws_server.c`, `ws_screen.c` | written; suites `skylight_client`, `skylight_server`, and `skylight_joined` for both |
 | the transport | written, and runs in GRAPHYX; [WINDOWSERVER-TRANSPORT.md](WINDOWSERVER-TRANSPORT.md), suite `skylight_transport`, boot test `smoke-windowserver.sh` |
 | the display | written, and runs in GRAPHYX; same document, suites `skylight_swap` and `skylight_displays`, boot test `smoke-windowserver-display.sh` |
-| the services | not written (step 4) |
+| `Services/WindowServer` | written, and runs in GRAPHYX as launchd's job (ADR-658); suite `windowserver_epoch`, the `service` plan of the same script |
 
-GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers
-(ADR-610 to ADR-616). It has no IOSurface, no HID driver and no CoreAnimation yet. So the server is
-built from the inside out: everything that is logic is plain C that runs and is tested on any
+GRAPHYX has launchd (`Services/launchd`), libxpc (`Libraries/libxpc`) and display drivers (ADR-610
+to ADR-616). It has IOSurface (ADR-660), and no HID driver and no CoreAnimation yet. So the server
+is built from the inside out: everything that is logic is plain C that runs and is tested on any
 host, and the parts that need the machine are thin and come last.
 
 ## Goals
@@ -256,7 +256,7 @@ added again (their memory lives on, claim 29); `ws_client_connected` has the ste
 `ws_client_lost` what the program is told meanwhile, so that no drag, held key or wait for a
 frame hangs. The restore takes as many commits as it needs, so a program with very many
 windows may show them in steps. Order between programs is by who comes back first, except that
-levels hold. Input under way is lost. `/var/run` keeps the last epoch; after 127 it starts again
+levels hold. Input under way is lost. `/var/run` keeps the last epoch (ADR-658); after 127 it starts again
 at 1 with a new key, and windows of the round before are then not given back.
 
 ## Security
@@ -280,7 +280,9 @@ at 1 with a new key, and windows of the round before are then not given back.
   display's size takes, the memory they read included (ADR-595), so one that piles up glass cannot
   stop the picture for the others. Opaque windows cost at most the display, however many there are
   and however they lie (ADR-596).
-- The server limits how many surfaces a client has, not their bytes: 12288 of up to 2 GB each. The
+- Only root and the console's user may connect (ADR-661). One user's programs together have limits
+  too, for connections, windows, surfaces and lists, which are below those for all (ADR-659).
+- The server limits how many surfaces a program has, not their bytes: 12288 of up to 2 GB each. The
   host counts the bytes it maps for each program, over all its connections, and refuses
   the surface that goes past its limit (WS-20).
 - A keystroke goes to the active client alone. There are no event taps.
@@ -365,6 +367,15 @@ with the same benchmark, before the fix and after:
 | A commit of 1024 other surfaces beside those | 67 ms | 4 ms |
 | A commit that orders 1024 windows beside those | 33 ms | 3.4 ms |
 | The longest that an input waits, a frame of 32760 windows | 20 to 24 ms | 16 ms |
+
+Later the limit for all became 16384 windows (ADR-659), and the benchmark uses 16000 of four programs.
+On a shared machine in the cloud (x86_64, clang 21.1.6), where numbers are larger than above, the
+commit of new contents for one window, which was a copy of the whole scene before:
+
+| Case | Before | After |
+|---|---|---|
+| With no other windows | not measured | 0.00008 ms |
+| Beside 15360 windows of 15 other programs | 1.0 ms | 0.00009 ms |
 
 The review's size reproductions, before the fixes (`e6f33890`) and after, on the same Apple
 M4, macOS 26.6.2, Apple clang 21.0.0, `-O2` (the review's Linux numbers in brackets):

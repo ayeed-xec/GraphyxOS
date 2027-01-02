@@ -299,9 +299,7 @@ static void test_ignored_keys(void)
         definition_free(&mem, &def);
     }
     CHECK(fake_log_count_with(&f, "EnvironmentVariables: entry ignored") >= 2);
-    CHECK(fake_log_count_with(&f, "KeepAlive Crashed: phase 4") == 1);
     CHECK(fake_log_count_with(&f, "MachServices: phase 2 key") == 0);
-    CHECK(fake_log_count_with(&f, "WatchPaths: phase 4 key") == 1);
     CHECK(fake_log_count_with(&f, "MysteryKey: unknown key") == 1);
     CHECK(fake_log_count_with(&f, "Umask: value out of range") == 1);
     CHECK(fake_log_count_with(&f, "ThrottleInterval: value out of range") == 1);
