@@ -704,6 +704,17 @@ provenance = "Manifests/libxo/PROVENANCE"
 prune      = [".gitignore", ".travis.yml", "INSTALL.md", "Makefile.am", "bin", "build", "configure.ac", "doc", "encoder", "libxo-config.in", "packaging", "patches", "tests", "warnings.mk", "xo", "xohtml", "xolint", "xopo"]
 
 [[vendor]]
+name       = "minimp3"
+path       = "Libraries/minimp3"
+upstream   = "https://github.com/lieff/minimp3"
+tag        = "master"
+commit     = "e73087afd1ffbdb66ae22598d419fee8ec667163"
+tree       = "43dcb89aadfff009c0b72c0e3e6c79869ea757ae"
+license    = "CC0-1.0"
+provenance = "Manifests/minimp3/PROVENANCE"
+prune      = [".gitignore", ".travis.yml", "README.md", "fuzz", "fuzzing", "huffopt", "minimp3_ex.h", "minimp3_test.c", "player", "scripts", "vectors"]
+
+[[vendor]]
 name       = "zlib"
 path       = "Libraries/zlib"
 upstream   = "https://github.com/apple-oss-distributions/zlib"

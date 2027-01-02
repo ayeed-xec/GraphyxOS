@@ -12409,3 +12409,14 @@ Apple's patents.
 
 *Alternative.* Apple's files as they are: they are C++, take memory on their own, and believe the lengths
 in a packet.
+
+### ADR-1255 — MP3 is decoded by minimp3, unchanged
+
+**Accepted (2027-01-02).** `libmp3` compiles `minimp3.h` into itself: a decoder of layers 1 to 3 in C, with vector code for
+both processors, without memory of its own, given to the public domain under CC0-1.0. It lies unchanged in
+`Libraries/minimp3`. Ours is what calls it: one packet at a time, whose length is checked against its
+header before, as minimp3 would otherwise search the bytes for packets and believe a length that it is
+given. The project has no releases, so the pin names a commit that holds the repairs of December 2026.
+
+*Alternative.* A decoder of our own: months of work for the same samples. minimp3 is within half a step of
+16 bits of the reference output in every regular recording that its project tests with.

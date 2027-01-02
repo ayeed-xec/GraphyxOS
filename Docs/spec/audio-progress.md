@@ -58,11 +58,15 @@ break. It is updated in the same commit as the work.
   Fraunhofer's encoder say about the whole file; `Tests/host/audiofile_streams`. Nothing in these files
   says for certain how many packets there are. A file whose first packet begins later than 64 KiB behind
   its tags is not recognised.
+- **Phase 2, step 9**: `Libraries/libmp3` around minimp3 (ADR-1255); `Tests/host/mp3`, `mp3_fuzz`. Besides,
+  outside the repository, the recordings that minimp3's project tests with were decoded through our
+  reader: every regular one is within half a step of 16 bits of its reference (about 101 dB). They are not
+  in the repository, as their licence is not clear. 44.1 kHz stereo at 128 kbit/s decodes at about 1,600
+  times the speed of the sound on a shared x86_64 machine.
 
 ## Next
 
-- **Phase 2**: MP3 and AAC, each in a pull request of its own, AAC
-  last; then 24 process-hours of the fuzzers over all of them, before the first of these pull requests
+- **Phase 2**: names in ID3 tags; AAC in a pull request of its own; then 24 process-hours of the fuzzers over all of them, before the first of these pull requests
   is merged.
 
 ## Rules to remember

@@ -95,6 +95,8 @@ comp  Libraries/xz
 comp  Libraries/libaudiocore
 comp  Libraries/libaudiofile
 comp  Libraries/libalac
+comp  Libraries/libmp3
+comp  Libraries/minimp3
 comp  Libraries/libDER
 comp  Libraries/libDER-headers
 comp  Libraries/libcorecrypto
