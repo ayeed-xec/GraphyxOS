@@ -69,6 +69,15 @@ static const uint8_t vendor_descriptor[] = {
     0x00, 0x25, 0x7f, 0x75, 0x08, 0x95, 0x01, 0x81, 0x02, 0xc0,
 };
 
+/* Two pens, the first in report 1 and the second in report 2: tip, barrel switch and whether it is
+   in range, and where it is. */
+#define PEN(report)                                                                                \
+    0x09, 0x20, 0xa1, 0x00, 0x85, (report), 0x05, 0x0d, 0x09, 0x42, 0x09, 0x44, 0x09, 0x32, 0x15,  \
+        0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02, 0x95, 0x05, 0x81, 0x01, 0x05, 0x01,  \
+        0x09, 0x30, 0x09, 0x31, 0x26, 0xff, 0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x02, 0x05, 0x0d,  \
+        0xc0
+static const uint8_t pen_descriptor[] = {0x05, 0x0d, 0x09, 0x02, 0xa1, 0x01, PEN(1), PEN(2), 0xc0};
+
 /* An older event (NXEvent, IOLLEvent.h) travels inside of a vendor event. */
 enum { kVendorPage = 44, kVendorUsage = 46, kVendorData = 56, kUsageOldEvent = 0x17 };
 enum { kOldType = kVendorData, kOldProcess = kVendorData + 36, kOldKey = kVendorData + 48 };
@@ -365,6 +374,65 @@ static void move_mouse(struct device *mouse)
         CHECK(u32(event, kEventType) == kTypeScroll && u32(event, kPointerX) == 0 &&
               (int32_t)u32(event, kPointerY) == turns[i] * 65536);
     }
+}
+
+static void unplug(struct device *device, uint32_t product);
+
+enum { kTip = 1, kBarrel = 2, kInRange = 4 };
+
+static void move_pen(struct device *pens, uint8_t pen, uint8_t state, uint16_t x, uint16_t y)
+{
+    const uint8_t bytes[] = {
+        pen, state, (uint8_t)x, (uint8_t)(x >> 8), (uint8_t)y, (uint8_t)(y >> 8)};
+
+    CHECK(report(pens, bytes, sizeof(bytes)) == KERN_SUCCESS);
+}
+
+/* The next event is a pointer at `x`, `y` of the range of the pens, with these buttons down. */
+static void expect_pen(struct device *pens, uint16_t x, uint16_t y, uint32_t buttons)
+{
+    uint8_t event[512];
+    const uint32_t size = next(pens, event, sizeof(event), 10000);
+    const int32_t at[] = {(int32_t)(x * 65536u / 32767), (int32_t)(y * 65536u / 32767)};
+
+    CHECK(size >= kPointerButtons + 4 && u32(event, kEventType) == kTypePointer);
+    if (size < kPointerButtons + 4)
+        return;
+    CHECK(abs((int32_t)u32(event, kPointerX) - at[0]) <= 3);
+    CHECK(abs((int32_t)u32(event, kPointerY) - at[1]) <= 3);
+    CHECK(u32(event, kPointerButtons) == buttons);
+}
+
+/* A pen lifted from the tablet with its tip down lets go of the button where it was last, and says
+   so once. The other pen, out of range all the while, ends nothing. */
+static void lift_pens(mach_port_t resource)
+{
+    struct device pens = {0};
+
+    CHECK(open_connection(resource, 0, &pens.maker) == KERN_SUCCESS);
+    CHECK(create(&pens, 6, pen_descriptor, sizeof(pen_descriptor)) == KERN_SUCCESS);
+    if (failures != 0 || !open_events(&pens, 6))
+        return;
+    move_pen(&pens, 1, kInRange, 1000, 2000);
+    expect_pen(&pens, 1000, 2000, 0);
+    move_pen(&pens, 1, kInRange | kTip | kBarrel, 3000, 4000);
+    expect_pen(&pens, 3000, 4000, 3);
+    move_pen(&pens, 2, 0, 9, 9);
+    move_pen(&pens, 1, kInRange | kTip, 5000, 6000);
+    expect_pen(&pens, 5000, 6000, 1);
+    /* What a pen says of its place when it is away is not where it was. */
+    move_pen(&pens, 1, 0, 0, 0);
+    expect_pen(&pens, 5000, 6000, 0);
+    move_pen(&pens, 1, 0, 1, 1);
+    /* Not pressed, it leaves without a word. */
+    move_pen(&pens, 2, kInRange, 7000, 8000);
+    expect_pen(&pens, 7000, 8000, 0);
+    move_pen(&pens, 2, 0, 0, 0);
+    move_pen(&pens, 1, kInRange, 9000, 10000);
+    expect_pen(&pens, 9000, 10000, 0);
+    unplug(&pens, 6);
+    if (failures == 0)
+        printf("input: a pen that leaves lets go\n");
 }
 
 /* Ask the driver for an event of this kind like the serialized one in `asked`. */
@@ -1042,6 +1110,7 @@ int main(int argc, char **argv)
         ask_mouse(&mouse);
         post_keys(system, server);
         hostile_events(&keyboard);
+        lift_pens(resource);
         unplug(&keyboard, 1);
         unplug(&mouse, 2);
     }

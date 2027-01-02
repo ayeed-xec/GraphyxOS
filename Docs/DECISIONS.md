@@ -10309,10 +10309,10 @@ four plugs, as the least of a few looks. In a set of counts a zone has grown whe
 last third is more than the most of the first. Uses come and go by a few, so that alone is no
 leak; one is a zone that grows in four sets in turn and ends each higher than the one before. A
 block of 700 bytes lost with every fourth plug is found so, with one processor and with four. The
-same is asked of opening and closing the events of a device that stays. Two zones are left out.
-`zcc_magazine_zone` is the allocator's own, for what each processor keeps of the others. `pv_list`
-is that of the pmap of x86_64: the pmap's own store of entries grows by one for a mapping while
-its reserve is exactly full, with any program that maps a page a second time.
+same is asked of opening and closing the events of a device that stays. One zone is left out,
+`zcc_magazine_zone`, the allocator's own, for what each processor keeps of the others. This count
+found that the pmap of x86_64 never used its spare entries again
+(`Manifests/xnu/patches/x86-spare-mapping-entries`).
 
 *The driver stops and starts.* `Tests/kexts/usbstop` ends the driver while a key is typed, as
 often as plugs were pulled, and has the PCI device matched again; it is in a collection of its

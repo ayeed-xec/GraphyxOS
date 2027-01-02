@@ -295,12 +295,9 @@ static uint32_t grown(const char *what)
         const bool higher = late[i] > early[i] && late[i] > late_before[i];
 
         late_before[i] = late[i];
-        /* The pmap of x86_64 keeps entries that it had for a mapping, and when its reserve for the
-           kernel is exactly full it takes a new one from this zone for the next all the same. The
-           magazines hold what each processor keeps of the other zones: the allocator alone has
+        /* The magazines hold what each processor keeps of the other zones: the allocator alone has
            them, and takes more while processors compete for a zone. */
-        if (!higher || strcmp(zone_names[i].mzn_name, "pv_list") == 0 ||
-            strcmp(zone_names[i].mzn_name, "zcc_magazine_zone") == 0) {
+        if (!higher || strcmp(zone_names[i].mzn_name, "zcc_magazine_zone") == 0) {
             grew[i] = 0;
             continue;
         }
