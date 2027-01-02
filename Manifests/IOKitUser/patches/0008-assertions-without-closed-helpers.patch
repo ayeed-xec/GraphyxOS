@@ -1,0 +1,213 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: a power assertion also tells two parts of macOS that Apple does not publish:
+# the energy trace (energytrace.h), and the App Nap state of CoreFoundation's run
+# loop. Neither exists here, and an assertion works without them, so the calls are
+# removed (ADR-1273). The request to powerd keeps all its arguments.
+# fate: local.
+
+--- a/pwr_mgt.subproj/IOPMAssertions.c
++++ b/pwr_mgt.subproj/IOPMAssertions.c
+@@ -34,7 +34,6 @@
+ #include <asl.h>
+ #include <mach/mach_time.h>
+ #if !TARGET_OS_SIMULATOR
+-#include <energytrace.h>
+ #endif
+ #include <os/log.h>
+ #include <xpc/xpc.h>
+@@ -95,45 +94,8 @@
+ 
+ static IOReturn pm_connect_init(mach_port_t *newConnection)
+ {
+-#if !TARGET_OS_IPHONE
+-    static int              disableAppSleepToken = 0;
+-    static int              enableAppSleepToken = 0;
+-#endif
+     static int              collectBackTraceToken = 0;
+ 
+-#if !TARGET_OS_IPHONE
+-    if ( !disableAppSleepToken ) {
+-        char notify_str[128];
+-
+-        snprintf(notify_str, sizeof(notify_str), "%s.%d", 
+-                 kIOPMDisableAppSleepPrefix, getpid());
+-
+-        notify_register_dispatch(
+-                                 notify_str,
+-                                 &disableAppSleepToken,
+-                                 dispatch_get_main_queue(),
+-                                 ^(int t __unused){
+-                                 __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion, 
+-                                                             CFSTR("App is holding power assertion."));
+-                                 });
+-    }
+-
+-    if ( !enableAppSleepToken ) {
+-        char notify_str[128];
+-
+-        snprintf(notify_str, sizeof(notify_str), "%s.%d", 
+-                 kIOPMEnableAppSleepPrefix, getpid());
+-
+-        notify_register_dispatch(
+-                                 notify_str,
+-                                 &enableAppSleepToken,
+-                                 dispatch_get_main_queue(),
+-                                 ^(int t __unused){
+-                                 __CFRunLoopSetOptionsReason(__CFRunLoopOptionsDropAssertion, 
+-                                                             CFSTR("App released all power assertions."));
+-                                 });
+-    }
+-#endif
+ 
+     if (!collectBackTraceToken) {
+         notify_register_dispatch(
+@@ -2429,32 +2391,9 @@
+     }
+     else {
+             return_code = kIOReturnSuccess;
+-            enTrIntensity = kEnTrQualSPKeepSystemAwake;
+-
+-    }
+-
+-#if !TARGET_OS_IPHONE
+-    if (disableAppSleep) {
+-        CFStringRef assertionName = NULL;
+-        CFStringRef appSleepString = NULL;
+-
+-        assertionName = CFDictionaryGetValue(AssertionProperties, kIOPMAssertionNameKey);
+-        appSleepString = CFStringCreateWithFormat(NULL, NULL, 
+-                                                  CFSTR("App is holding power assertion %u with name \'%@\' "),
+-                                                  *AssertionID, assertionName);
+-
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion,  appSleepString);
+-
+-        CFRelease(appSleepString);
+-    }
+-#endif
+-
+-
+-
+-        if ((enTrIntensity != kEnTrQualNone) && assertionEnabled) {
+-            entr_act_begin(kEnTrCompSysPower, kEnTrActSPPMAssertion, *AssertionID,
+-                                    enTrIntensity, kEnTrValNone);
+-        }
++    }
++
++
+ #else
+         *AssertionID = SIM_ASSERTION_ID;
+         return_code = kIOReturnSuccess;
+@@ -2548,20 +2487,6 @@
+     if(KERN_SUCCESS != kern_result) {
+         return_code = kIOReturnInternalError;
+     } else {
+-#if !TARGET_OS_IPHONE
+-        if (disableAppSleep) {
+-            CFStringRef appSleepString = NULL;
+-
+-            appSleepString = CFStringCreateWithFormat(NULL, NULL, CFSTR("App is holding power assertion %u"),
+-                                                      theAssertion);
+-            __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion,  appSleepString);
+-
+-            CFRelease(appSleepString);
+-        }
+-#endif
+-        entr_act_modify(kEnTrCompSysPower, kEnTrActSPPMAssertion,
+-                                (int)theAssertion, kEnTrModSPRetain, kEnTrValNone); 
+-
+     }
+ 
+ #else
+@@ -2624,25 +2549,6 @@
+     else {
+         return_code = kIOReturnSuccess;
+     }
+-#if !TARGET_OS_IPHONE
+-    if (enableAppSleep) {
+-        CFStringRef appSleepString = NULL;
+-
+-        appSleepString = CFStringCreateWithFormat(NULL, NULL, CFSTR("App released its last power assertion %u"),
+-                                                  AssertionID);
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsDropAssertion, appSleepString);
+-
+-        CFRelease(appSleepString);
+-    }
+-#endif
+-
+-    if (retainCnt)
+-        entr_act_modify(kEnTrCompSysPower, kEnTrActSPPMAssertion,
+-                                (int)AssertionID, kEnTrModSPRelease, kEnTrValNone);
+-    else
+-        entr_act_end(kEnTrCompSysPower, kEnTrActSPPMAssertion,
+-                                (int)AssertionID, kEnTrQualNone, kEnTrValNone);
+-
+ 
+     pm_connect_close(pm_server);
+ #else
+@@ -2735,38 +2641,7 @@
+         return_code = kIOReturnSuccess;
+     }
+ 
+-#if !TARGET_OS_IPHONE
+-    if (disableAppSleep) {
+-        CFStringRef appSleepString = NULL;
+-
+-        appSleepString = CFStringCreateWithFormat(NULL, NULL, CFSTR("App is holding power assertion %u"),
+-                                                  theAssertion);
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion,  appSleepString);
+-
+-        CFRelease(appSleepString);
+-    }
+-    else if (enableAppSleep) {
+-        CFStringRef appSleepString = NULL;
+-
+-        appSleepString = CFStringCreateWithFormat(NULL, NULL, CFSTR("App released its last power assertion %u"),
+-                                                  theAssertion);
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsDropAssertion, appSleepString);
+-
+-        CFRelease(appSleepString);
+-    }
+-#endif
+-
+-
+-    if (enTrIntensity != kEnTrQualNone) {
+-        if (assertionEnabled) {
+-            entr_act_begin(kEnTrCompSysPower, kEnTrActSPPMAssertion, theAssertion,
+-                           enTrIntensity, kEnTrValNone);
+-        }
+-        else if (assertionDisabled) {
+-            entr_act_end(kEnTrCompSysPower, kEnTrActSPPMAssertion, theAssertion,
+-                         kEnTrQualNone, kEnTrValNone);
+-        }
+-    }
++
+ #else
+     return_code = kIOReturnSuccess;
+ #endif
+@@ -3071,12 +2946,6 @@
+         return_code = kIOReturnInternalError;
+         goto exit;
+     }
+-#if !TARGET_OS_IPHONE
+-    else if (disableAppSleep) {
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion,
+-                                    CFSTR("App is holding 'DeclareUserActivity' power assertion"));
+-    }
+-#endif
+ 
+ 
+ exit:
+@@ -3152,12 +3021,6 @@
+         return_code = kIOReturnInternalError;
+         goto exit;
+     }
+-#if !TARGET_OS_IPHONE
+-    else if (disableAppSleep) {
+-        __CFRunLoopSetOptionsReason(__CFRunLoopOptionsTakeAssertion,
+-                                    CFSTR("App is holding 'DeclareNetworkClientActivity' power assertion"));
+-    }
+-#endif
+ 
+ 
+ exit:

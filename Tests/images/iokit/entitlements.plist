@@ -4,6 +4,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<!-- The kernel asks for it before a program may change a property of power management. -->
+	<key>com.apple.private.iokit.rootdomain-set-property</key>
+	<true/>
 	<!-- The test driver asks for it (Tests/kexts/iokit). -->
 	<key>org.graphyx.iokit-test</key>
 	<true/>

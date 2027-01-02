@@ -2311,7 +2311,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | component | layer | tag | files | builds | wave |
 |---|---|---|---|---|---|
 | Kernel/xnu | kernel | xnu-12377.121.6 | 6023 | no | 0 |
-| Frameworks/IOKitUser | frameworks | IOKitUser-100231.120.3 | 337 | the core of `IOKit.framework` for both targets (ADR-1270), `forge test IOKit`; runs in the booted system, `Tests/boot/smoke-iokit.sh` | 1 |
+| Frameworks/IOKitUser | frameworks | IOKitUser-100231.120.3 | 337 | the core and the power parts of `IOKit.framework` for both targets (ADR-1270), `forge test IOKit`; runs in the booted system, `Tests/boot/smoke-iokit.sh` | 1 |
 | Commands/kext_tools | commands | kext_tools-779 | 148 | no | 1 |
 | Libraries/libSystem | foundation | Libsystem-1356 | 24 | no | 1 |
 | Libraries/Libc | foundation | Libc-1752.120.2 | 1500 | no | 1 |

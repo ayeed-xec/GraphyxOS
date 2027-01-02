@@ -78,25 +78,25 @@ links_completely() {
     [ -z "$missing" ]
 }
 
-# The names between "## Exports" and the next heading.
+# The names below "## Exports", and for arm64 those below "## Exports of arm64 alone".
 expected_exports() {
     local line on=0
     while IFS= read -r line; do
         case $line in
-            '## Exports') on=1 && continue ;;
+            '## Exports' | "## Exports of $1 alone") on=1 && continue ;;
             '## '*) on=0 ;;
         esac
         [ "$on" = 1 ] || continue
         # The backtick is the list's own text.
         # shellcheck disable=SC2016
-        while [[ $line =~ '`'(_[A-Za-z0-9_]+)'`' ]]; do
+        while [[ $line =~ '`'([_\$][A-Za-z0-9_\$.]+)'`' ]]; do
             printf '%s\n' "${BASH_REMATCH[1]}"
             line=${line#*"${BASH_REMATCH[0]}"}
         done
     done <"$root/Docs/spec/IOKit-exports.md" | LC_ALL=C sort -u
 }
 export_list() {
-    diff -u <(expected_exports) <(llvm-nm -gUj "$1" | LC_ALL=C sort -u)
+    diff -u <(expected_exports "$1") <(llvm-nm -gUj "$2" | LC_ALL=C sort -u)
 }
 
 # target_flags <arch> <build-dir>: sets flags for a program of the target.
@@ -157,7 +157,7 @@ for arch in x86_64 arm64; do
     check "$arch: identity" identity "$dylib"
     check "$arch: links CoreFoundation and libSystem alone" loads "$dylib"
     check "$arch: links completely" links_completely "$dylib" "$build"
-    check "$arch: exports match Docs/spec/IOKit-exports.md" export_list "$dylib"
+    check "$arch: exports match Docs/spec/IOKit-exports.md" export_list "$arch" "$dylib"
     check "$arch: a program compiles with the headers" compiles "$arch" "$build"
     check "$arch: and links with the framework" links "$arch" "$build"
 done

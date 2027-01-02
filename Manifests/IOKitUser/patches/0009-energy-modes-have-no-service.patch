@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: IOPMSetEnergyModePreference and IOPMSetGamingEnergyModePreference send powerd
+# messages whose keys Apple does not publish, for a part of powerd it does not
+# publish either. They are not exported (ADR-1271). The second change adds a
+# parenthesis that the published source lacks; it does not compile without it.
+# fate: local.
+
+--- a/pwr_mgt.subproj/IOPMEnergyPrefs.c
++++ b/pwr_mgt.subproj/IOPMEnergyPrefs.c
+@@ -842,127 +842,6 @@
+     return (result ? kIOReturnSuccess : kIOReturnError);
+ }
+ 
+-IOReturn IOPMSetEnergyModePreference(CFStringRef energyMode, CFStringRef pwr_src)
+-{
+-    xpc_connection_t    connection = NULL;
+-    xpc_object_t        msg = NULL;
+-    char                str[32];
+-
+-    // Check valid pwr_src was provided
+-    if (!CFEqual(pwr_src, CFSTR(kIOPMACPowerKey)) && !CFEqual(pwr_src, CFSTR(kIOPMBatteryPowerKey))) {
+-        return kIOReturnBadArgument;
+-    }
+-
+-    // Check valid mode was provided
+-    if (!CFEqual(energyMode, CFSTR(kIOPMEnergyModeAutomatic)) &&
+-        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow)) &&
+-        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+-        return kIOReturnBadArgument;
+-    }
+-
+-    // Check mode is supported if LPM or HPM is requested
+-    if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow))) {
+-        bool supportsLPM = IOPMFeatureIsAvailable(CFSTR(kIOPMLowPowerModeKey), pwr_src);
+-        if (!supportsLPM) {
+-            return kIOReturnUnsupportedMode;
+-        }
+-    }
+-    else if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+-        bool supportsHPM = IOPMFeatureIsAvailable(CFSTR(kIOPMHighPowerModeKey), pwr_src);
+-        if (!supportsHPM) {
+-            return kIOReturnUnsupportedMode;
+-        }
+-    }
+-
+-    connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
+-                                                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
+-    if (!connection) {
+-        return kIOReturnError;
+-    }
+-
+-    xpc_connection_set_target_queue(connection,
+-                            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+-
+-    xpc_connection_set_event_handler(connection,
+-                                     ^(xpc_object_t e __unused) { });
+-    msg = xpc_dictionary_create(NULL, NULL, 0);
+-
+-    if (!msg) {
+-        os_log_error(OS_LOG_DEFAULT, "Failed to create dictionary to send message\n");
+-        xpc_release(connection);
+-        return kIOReturnError;
+-    }
+-    CFStringGetCString(energyMode, str, sizeof(str), kCFStringEncodingUTF8);
+-    xpc_dictionary_set_string(msg, kEnergyModeKey, str);
+-    
+-    CFStringGetCString(pwr_src, str, sizeof(str), kCFStringEncodingUTF8);
+-    xpc_dictionary_set_string(msg, kPowerSourceKey, str);
+-
+-    xpc_connection_resume(connection);
+-    xpc_connection_send_message(connection, msg);
+-    xpc_release(msg);
+-    xpc_release(connection);
+-
+-    return kIOReturnSuccess;
+-}
+-
+-IOReturn IOPMSetGamingEnergyModePreference(CFStringRef energyMode)
+-{
+-    xpc_connection_t    connection = NULL;
+-    xpc_object_t        msg = NULL;
+-    char                str[32];
+-
+-    // Check valid mode was provided
+-    if (!CFEqual(energyMode, CFSTR(kIOPMEnergyModeAutomatic)) &&
+-        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow)) &&
+-        !CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+-        return kIOReturnBadArgument;
+-    }
+-
+-    // Check mode is supported if LPM or HPM is requested
+-    if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeLow))) {
+-        bool supportsLPM = IOPMFeatureIsAvailable(CFSTR(kIOPMLowPowerModeKey), CFSTR(kIOPMBatteryPowerKey));
+-        if (!supportsLPM) {
+-            return kIOReturnUnsupportedMode;
+-        }
+-    }
+-    else if (CFEqual(energyMode, CFSTR(kIOPMEnergyModeHigh))) {
+-        bool supportsHPM = IOPMFeatureIsAvailable(CFSTR(kIOPMHighPowerModeKey), CFSTR(kIOPMBatteryPowerKey));
+-        if (!supportsHPM) {
+-            return kIOReturnUnsupportedMode;
+-        }
+-    }
+-
+-    connection = xpc_connection_create_mach_service(POWERD_XPC_ID,
+-                                                    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), 0);
+-    if (!connection) {
+-        return kIOReturnError;
+-    }
+-
+-    xpc_connection_set_target_queue(connection,
+-                            dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0));
+-
+-    xpc_connection_set_event_handler(connection,
+-                                     ^(xpc_object_t e __unused) { });
+-    msg = xpc_dictionary_create(NULL, NULL, 0);
+-
+-    if (!msg) {
+-        os_log_error(OS_LOG_DEFAULT, "Failed to create dictionary to send message\n");
+-        xpc_release(connection);
+-        return kIOReturnError;
+-    }
+-    CFStringGetCString(energyMode, str, sizeof(str), kCFStringEncodingUTF8);
+-    xpc_dictionary_set_string(msg, kGamingEnergyModeKey, str);
+-
+-    xpc_connection_resume(connection);
+-    xpc_connection_send_message(connection, msg);
+-    xpc_release(msg);
+-    xpc_release(connection);
+-
+-    return kIOReturnSuccess;
+-
+-}
+-
+ /*!
+  * @function          IOPMWriteToPrefs
+  * @abstract          Writes the specified key/value pair to appropriate PM Prefs based on the key
+@@ -1544,7 +1423,7 @@
+                             (CFStringRef)profile_keys[profile_count], _supportedCached)  &&
+                         !IOPMFeatureIsAvailableWithSupportedTable( CFSTR(kIOPMSleepServicesKey),
+                             (CFStringRef)profile_keys[profile_count], _supportedCached))
+-                         && !supportsNewPNKey
++                         && !supportsNewPNKey)
+                       )
+                    {
+                        CFDictionaryRemoveValue(this_profile, (CFStringRef)dict_keys[dict_count]);

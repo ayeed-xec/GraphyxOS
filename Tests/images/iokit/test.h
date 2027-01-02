@@ -3,6 +3,7 @@
 
 // Process 1 of Tests/boot/smoke-iokit.sh: IOKit.framework against the registry of the machine
 // (registry.c) and a driver with known answers (Tests/kexts/iokit): calls.c, queues.c, notify.c.
+// Then the command-line tools, CoreFoundation's bridge to XPC, and power.
 
 #ifndef TEST_H
 #define TEST_H
@@ -32,6 +33,9 @@ void queues(void);
 void notifications(void);
 void descriptor(void);
 void tools(void);
+void bridge(void);
+void power(void);
+void sleep_notice(void);
 int other(void); // the second process
 
 #endif

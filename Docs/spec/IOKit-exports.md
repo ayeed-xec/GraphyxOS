@@ -6,15 +6,15 @@
 Expected symbols of `IOKit.framework`, built by forge from Apple's `IOKitUser-100231.120.3`
 (`Manifests/IOKit/sources.md`). The install name is
 `/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit`, current version `275.0.0`, compatibility
-version `1.0.0`. The library exports **243** symbols on `x86_64-graphyx` and on `arm64-graphyx`, the same
-set. `Tests/userland/IOKit` compares both lists with the built library.
+version `1.0.0`. The library exports **557** symbols on `x86_64-graphyx` and **558** on
+`arm64-graphyx`. `Tests/userland/IOKit` compares both lists with the built library.
 
 Apple's project has no list of exports, so every name that its files do not hide is one. Whether macOS 26.5
 has the same names is not verified: the comparison needs a Mac (ADR-13).
 
 ## Exports
 
-From Apple's files:
+The core, from Apple's files:
 
 `_IOBSDNameMatching`, `_IOCFSerialize`, `_IOCFURLWriteDataAndPropertiesToResource`,
 `_IOCFUnserialize`, `_IOCFUnserializeBinary`, `_IOCFUnserializeWithSize`, `_IOCFUnserializeparse`,
@@ -73,6 +73,94 @@ From Apple's files:
 `_kIOMainPortDefault`, `_kIOMasterPortDefault`, `_previouslySerialized`,
 `_recordObjectInIDRefDictionary`
 
+Power and the platform, from Apple's files:
+
+`_IOAllowPowerChange`, `_IOAuthenticatedRestartSupported`, `_IOCancelPowerChange`, `_IOCopyModel`,
+`_IOCopySystemLoadAdvisoryDetailed`, `_IODeregisterApp`, `_IODeregisterForRemoteSystemPower`,
+`_IODeregisterForSystemPower`, `_IOGetSystemLoadAdvisory`, `_IONoteToSelfSupported`,
+`_IOPMActivateSystemPowerSettings`, `_IOPMAllowRemotePowerChange`, `_IOPMAllowsBackgroundTask`,
+`_IOPMAllowsPushServiceTask`, `_IOPMAssertionCopyProperties`, `_IOPMAssertionCreate`,
+`_IOPMAssertionCreateWithAutoTimeout`, `_IOPMAssertionCreateWithDescription`,
+`_IOPMAssertionCreateWithName`, `_IOPMAssertionCreateWithProperties`,
+`_IOPMAssertionCreateWithResourceList`, `_IOPMAssertionDeclareNotificationEvent`,
+`_IOPMAssertionDeclareSystemActivity`, `_IOPMAssertionDeclareSystemActivityWithProperties`,
+`_IOPMAssertionDeclareUserActivity`, `_IOPMAssertionNotify`, `_IOPMAssertionRelease`,
+`_IOPMAssertionRetain`, `_IOPMAssertionSetBTCollection`, `_IOPMAssertionSetProcessState`,
+`_IOPMAssertionSetProperty`, `_IOPMAssertionSetTimeout`, `_IOPMCancelAllRepeatingPowerEvents`,
+`_IOPMCancelAllScheduledPowerEvents`, `_IOPMCancelScheduledPowerEvent`,
+`_IOPMChangeSystemActivityAssertionBehavior`, `_IOPMClaimSystemWakeEvent`,
+`_IOPMConnectionAcknowledgeEvent`, `_IOPMConnectionAcknowledgeEventWithOptions`,
+`_IOPMConnectionCreate`, `_IOPMConnectionGetSystemCapabilities`, `_IOPMConnectionRelease`,
+`_IOPMConnectionScheduleWithRunLoop`, `_IOPMConnectionSetDispatchQueue`,
+`_IOPMConnectionSetNotification`, `_IOPMConnectionUnscheduleFromRunLoop`,
+`_IOPMCopyActiveAsyncAssertionsByProcess`, `_IOPMCopyActivePMPreferences`,
+`_IOPMCopyAssertionActivityAggregate`, `_IOPMCopyAssertionActivityAggregateWithAllocator`,
+`_IOPMCopyAssertionActivityLog`, `_IOPMCopyAssertionActivityLogWithAllocator`,
+`_IOPMCopyAssertionActivityUpdate`, `_IOPMCopyAssertionActivityUpdateWithAllocator`,
+`_IOPMCopyAssertionActivityUpdateWithCallback`, `_IOPMCopyAssertionsByProcess`,
+`_IOPMCopyAssertionsByProcessWithAllocator`, `_IOPMCopyAssertionsByType`,
+`_IOPMCopyAssertionsStatus`, `_IOPMCopyBatteryInfo`, `_IOPMCopyCPUPowerStatus`,
+`_IOPMCopyConnectionStatus`, `_IOPMCopyDefaultPreferences`, `_IOPMCopyDeviceRestartPreventers`,
+`_IOPMCopyFromPrefs`, `_IOPMCopyHIDPostEventHistory`, `_IOPMCopyInactiveAssertionsByProcess`,
+`_IOPMCopyPMPreferences`, `_IOPMCopyPMSetting`, `_IOPMCopyPowerHistory`,
+`_IOPMCopyPowerHistoryDetailed`, `_IOPMCopyPowerStateInfo`, `_IOPMCopyPreferencesOnFile`,
+`_IOPMCopyRepeatingPowerEvents`, `_IOPMCopyScheduledPowerEvents`, `_IOPMCopySleepPreventersList`,
+`_IOPMCopySleepPreventersListWithID`, `_IOPMCopySleepWakeFailure`, `_IOPMCopySystemPowerSettings`,
+`_IOPMCopyUPSShutdownLevels`, `_IOPMCopyUserActivityLevelDescription`, `_IOPMCtlAssertionType`,
+`_IOPMDeclareNetworkClientActivity`, `_IOPMDisableAsyncAssertions`, `_IOPMEnableAsyncAssertions`,
+`_IOPMFeatureIsAvailable`, `_IOPMFeatureIsAvailableWithSupportedTable`, `_IOPMFindPowerManagement`,
+`_IOPMGetActivePushConnectionState`, `_IOPMGetAggressiveness`, `_IOPMGetCapabilitiesDescription`,
+`_IOPMGetCurrentAsycnRemoteAssertion`, `_IOPMGetCurrentAsyncActiveAssertions`,
+`_IOPMGetCurrentAsyncInactiveAssertions`, `_IOPMGetCurrentAsyncReleasedAssertions`,
+`_IOPMGetCurrentAsyncTimedAssertions`, `_IOPMGetDarkWakeThermalEmergencyCount`,
+`_IOPMGetLastWakeTime`, `_IOPMGetPerformanceWarningLevel`, `_IOPMGetSleepServicesActive`,
+`_IOPMGetThermalWarningLevel`, `_IOPMGetUUID`, `_IOPMGetUserActivityLevel`, `_IOPMGetValueInt`,
+`_IOPMIsADarkWake`, `_IOPMIsASilentWake`, `_IOPMIsASleep`, `_IOPMIsAUserWake`,
+`_IOPMLogWakeProgress`, `_IOPMPerformBlockWithAssertion`, `_IOPMRegisterForRemoteSystemPower`,
+`_IOPMRegisterPrefsChangeNotification`, `_IOPMRemoveIrrelevantProperties`, `_IOPMRequestSysWake`,
+`_IOPMRevertPMPreferences`, `_IOPMScheduleAssertionExceptionNotification`,
+`_IOPMSchedulePowerEvent`, `_IOPMScheduleRepeatingPowerEvent`,
+`_IOPMScheduleUserActiveChangedNotification`, `_IOPMScheduleUserActivityLevelNotification`,
+`_IOPMScheduleUserActivityLevelNotificationWithTimeout`, `_IOPMSetActivePushConnectionState`,
+`_IOPMSetAggressiveness`, `_IOPMSetAssertionActivityAggregate`, `_IOPMSetAssertionActivityLog`,
+`_IOPMSetAssertionExceptionLimits`, `_IOPMSetBTWakeInterval`, `_IOPMSetDWLingerInterval`,
+`_IOPMSetDebugFlags`, `_IOPMSetPMPreference`, `_IOPMSetPMPreferences`, `_IOPMSetReservePowerMode`,
+`_IOPMSetSleepServicesWakeTimeCap`, `_IOPMSetSystemPowerSetting`, `_IOPMSetUPSShutdownLevels`,
+`_IOPMSetUserActivityIdleTimeout`, `_IOPMSetValueInt`, `_IOPMSleepEnabled`, `_IOPMSleepSystem`,
+`_IOPMSleepSystemWithOptions`, `_IOPMSleepWakeCopyUUID`, `_IOPMSleepWakeSetUUID`,
+`_IOPMUnregisterExceptionNotification`, `_IOPMUnregisterNotification`,
+`_IOPMUnregisterPrefsChangeNotification`, `_IOPMUserIsActive`, `_IOPMUsingDefaultPreferences`,
+`_IOPMWriteToPrefs`, `_IOPSAccCreateAttachNotification`, `_IOPSAccCreateLimitedPowerNotification`,
+`_IOPSAccNotificationCreateRunLoopSource`, `_IOPSCopyExternalPowerAdapterDetails`,
+`_IOPSCopyInternalBatteriesArray`, `_IOPSCopyPowerSourcesByType`, `_IOPSCopyPowerSourcesInfo`,
+`_IOPSCopyPowerSourcesList`, `_IOPSCopyUPSArray`, `_IOPSCreateLimitedPowerNotification`,
+`_IOPSCreatePowerSource`, `_IOPSDrawingUnlimitedPower`, `_IOPSGetActiveBattery`,
+`_IOPSGetActiveUPS`, `_IOPSGetBatteryWarningLevel`, `_IOPSGetPowerSourceDescription`,
+`_IOPSGetProvidingPowerSourceType`, `_IOPSGetSupportedPowerSources`,
+`_IOPSGetTimeRemainingEstimate`, `_IOPSNotificationCreateRunLoopSource`,
+`_IOPSPowerSourceSupported`, `_IOPSReleasePowerSource`, `_IOPSRequestBatteryUpdate`,
+`_IOPSSetPowerSourceDetails`, `_IOPlatformCopyFeatureActive`, `_IOPlatformCopyFeatureDefault`,
+`_IOPlatformGetDeviceColor`, `_IORegisterApp`, `_IORegisterForSystemPower`, `_IOSMCKeyProxyPresent`,
+`__copySleepPreventersList`, `__getPSDispatchQueue`, `__io_kSCCompAnyRegex`,
+`__io_kSCDynamicStoreDomainState`, `__pm_connect`, `__pm_disconnect`, `__releaseAsycnAssertion`,
+`__systemPowerCallback`, `_activateAsyncAssertion`, `_activeAssertions`,
+`_assertion_timer_suspended`, `_checkFeatureEnabled`, `_clearAssertionLogBuffer`,
+`_comparePrefsToDefaults`, `_convertCFNumberToCFStringRef`, `_copyPreferencesForSrc`,
+`_createAsyncAssertion`, `_decodeIOPMUserIsActive`, `_defaultSettings`,
+`_evaluateAssertionCategoryPolicies`, `_fetchAssertionCategoryPolicies`, `_gAssertionPolicyActive`,
+`_gAsyncMode`, `_gAsyncModeDisableOverride`, `_gAsyncModeSetupDone`,
+`_gCurrentRemoteAssertionIsCoalesced`, `_gIOPMUserIsActive`, `_getGenericPrefsPath`,
+`_getHostPrefsPath`, `_getMonotonicTime`, `_getPMQueue`, `_getPolicyTimeout`,
+`_getTimeoutForAssertionCategory`, `_getUserActiveValidDict`, `_handleAssertionLevel`,
+`_handleAssertionTimeout`, `_handleAsyncAssertionDisableOverride`, `_initialSetup`,
+`_insertIntoTimedList`, `_isA_GenericPref`, `_logAsyncAssertionActivity`,
+`_multipleActiveAssertionsExist`, `_offloadAssertions`, `_processAssertionTimeout`,
+`_processAssertionUpdateActivity`, `_processCheckAssertionsMsg`, `_processCurrentActiveAssertions`,
+`_processRemoteMsg`, `_processUserActivityMsg`, `_registerForAssertionPolicy`,
+`_releaseAsyncAssertion`, `_removeFromTimedList`, `_sendAsyncAssertionMsg`, `_sendAsyncReleaseMsg`,
+`_sendUserActivityMsg`, `_setAsyncAssertionProperties`, `_setDispatchQueue`,
+`_setPreferencesForSrc`, `_setupLogging`, `_undoCategoryPolicyTimers`
+
 The calls into the kernel, made by `mig`:
 
 `_io_catalog_get_data`, `_io_catalog_get_gen_count`, `_io_catalog_module_loaded`,
@@ -105,6 +193,48 @@ The calls into the kernel, made by `mig`:
 `_io_service_match_property_table_ool`, `_io_service_open_extended`, `_io_service_request_probe`,
 `_io_service_set_authorization_id`, `_io_service_wait_quiet`, `_io_service_wait_quiet_with_options`
 
+The requests to `powerd`, made by `mig`:
+
+`_io_pm_assertion_activity_aggregate`, `_io_pm_assertion_activity_log`,
+`_io_pm_assertion_copy_details`, `_io_pm_assertion_create`, `_io_pm_assertion_notify`,
+`_io_pm_assertion_retain_release`, `_io_pm_assertion_set_properties`, `_io_pm_cancel_repeat_events`,
+`_io_pm_change_sa_assertion_behavior`, `_io_pm_connection_acknowledge_event`,
+`_io_pm_connection_create`, `_io_pm_connection_release`, `_io_pm_connection_schedule_notification`,
+`_io_pm_ctl_assertion_type`, `_io_pm_declare_network_client_active`, `_io_pm_declare_system_active`,
+`_io_pm_declare_user_active`, `_io_pm_force_active_settings`, `_io_pm_get_capability_bits`,
+`_io_pm_get_uuid`, `_io_pm_get_value_int`, `_io_pm_hid_event_copy_history`,
+`_io_pm_hid_event_report_activity`, `_io_pm_last_wake_time`, `_io_pm_schedule_power_event`,
+`_io_pm_schedule_repeat_event`, `_io_pm_set_bt_wake_interval`, `_io_pm_set_debug_flags`,
+`_io_pm_set_dw_linger_interval`, `_io_pm_set_exception_limits`,
+`_io_pm_set_sleepservice_wake_time_cap`, `_io_pm_set_value_int`, `_io_ps_copy_powersources_info`,
+`_io_ps_new_pspowersource`, `_io_ps_release_pspowersource`, `_io_ps_update_pspowersource`
+
+The calls into SystemConfiguration, which `IOSystemConfiguration.c` loads when the first one is made. They
+have the names of the real functions, and the linker hides them from a program for macOS 10.7 or later:
+
+`_SCDynamicStoreAddWatchedKey`, `_SCDynamicStoreCopyMultiple`, `_SCDynamicStoreCopyValue`,
+`_SCDynamicStoreCreate`, `_SCDynamicStoreCreateRunLoopSource`, `_SCDynamicStoreKeyCreate`,
+`_SCDynamicStoreKeyCreatePreferences`, `_SCDynamicStoreNotifyValue`,
+`_SCDynamicStoreSetNotificationKeys`, `_SCDynamicStoreSetValue`, `_SCError`,
+`_SCPreferencesApplyChanges`, `_SCPreferencesCommitChanges`, `_SCPreferencesCreate`,
+`_SCPreferencesCreateWithAuthorization`, `_SCPreferencesGetValue`, `_SCPreferencesLock`,
+`_SCPreferencesRemoveValue`, `_SCPreferencesSetValue`, `_SCPreferencesUnlock`
+
+`$ld$hide$os10.7$_SCDynamicStoreAddWatchedKey`, `$ld$hide$os10.7$_SCDynamicStoreCopyMultiple`,
+`$ld$hide$os10.7$_SCDynamicStoreCopyValue`, `$ld$hide$os10.7$_SCDynamicStoreCreate`,
+`$ld$hide$os10.7$_SCDynamicStoreCreateRunLoopSource`, `$ld$hide$os10.7$_SCDynamicStoreKeyCreate`,
+`$ld$hide$os10.7$_SCDynamicStoreKeyCreatePreferences`, `$ld$hide$os10.7$_SCDynamicStoreNotifyValue`,
+`$ld$hide$os10.7$_SCDynamicStoreSetNotificationKeys`, `$ld$hide$os10.7$_SCDynamicStoreSetValue`,
+`$ld$hide$os10.7$_SCError`, `$ld$hide$os10.7$_SCPreferencesApplyChanges`,
+`$ld$hide$os10.7$_SCPreferencesCommitChanges`, `$ld$hide$os10.7$_SCPreferencesCreate`,
+`$ld$hide$os10.7$_SCPreferencesCreateWithAuthorization`, `$ld$hide$os10.7$_SCPreferencesGetValue`,
+`$ld$hide$os10.7$_SCPreferencesLock`, `$ld$hide$os10.7$_SCPreferencesRemoveValue`,
+`$ld$hide$os10.7$_SCPreferencesSetValue`, `$ld$hide$os10.7$_SCPreferencesUnlock`
+
+## Exports of arm64 alone
+
+`_platformDefaults`: a table that Apple's source has for a Mac with Apple silicon.
+
 ## Not exported
 
 A function that we cannot build yet has no symbol (ADR-1271).
@@ -114,7 +244,7 @@ A function that we cannot build yet has no symbol (ADR-1271).
 | `IOServiceOpenAsFileDescriptor` | libxpc can take a file descriptor out of a message |
 | `IOCircularDataQueueGetLatestWithBlock`, `…GetNextWithBlock`, `…GetPreviousWithBlock` | Apple declares them and publishes no code |
 | `IOCreatePlugInInterfaceForService`, `IODestroyPlugInInterface` | step 4 |
-| `IOPS…`, `IOPM…`, `IORegisterForSystemPower` and the other power functions | step 3 |
+| `IOPMSetEnergyModePreference`, `IOPMSetGamingEnergyModePreference` | Apple publishes neither the messages nor the part of `powerd` that reads them |
 | `IOHID…` | step 4 |
 | `IONetwork…`, `IODisplay…`, `IOUSB…` and the other families | step 5 |
 | `KextManager…`, `OSKext…` | step 6 |

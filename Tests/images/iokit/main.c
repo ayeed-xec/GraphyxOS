@@ -95,7 +95,13 @@ int main(int argc, char **argv)
         descriptor();
         printf("iokit: descriptor, %d checks so far\n", checks);
         tools();
+        printf("iokit: tools, %d checks so far\n", checks);
     }
+    bridge();
+    printf("iokit: bridge, %d checks so far\n", checks);
+    power();
+    printf("iokit: power, %d checks so far\n", checks);
+    sleep_notice();
     printf("iokit: %d checks, %d failed\n", checks, failures);
     printf("iokit: done\n");
     for (;;)

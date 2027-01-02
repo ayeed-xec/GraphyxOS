@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: IOPSGetSupportedPowerSources fills in nothing when notifyd does not answer, and two
+# callers read their variables all the same. Without an answer the power comes from outside,
+# as IOPSGetProvidingPowerSourceType says, and there is neither a battery nor a UPS.
+# fate: could go upstream.
+
+--- a/pwr_mgt.subproj/IOPMEnergyPrefs.c
++++ b/pwr_mgt.subproj/IOPMEnergyPrefs.c
+@@ -544,7 +544,7 @@
+     *outValue = 0;
+ 
+     if (!usePowerSource) {
+-        IOPSPowerSourceIndex activeps;
++        IOPSPowerSourceIndex activeps = kIOPSProvidedByAC;
+         IOPSGetSupportedPowerSources(&activeps, NULL, NULL);
+         if (kIOPSProvidedByExternalBattery == activeps) {
+             usePowerSource = CFSTR(kIOPMUPSPowerKey);
+@@ -1305,8 +1305,8 @@
+ 
+ static bool checkPowerSourceSupported(CFStringRef str)
+ {
+-    bool hasBatt;
+-    bool hasUPS;
++    bool hasBatt = false;
++    bool hasUPS = false;
+ 
+     if (CFEqual(str, CFSTR(kIOPMACPowerKey))) {
+         return true;

@@ -6,7 +6,8 @@
 # what keeps the others out. The list of exports is Docs/spec/IOKit-exports.md.
 #
 # Here: the registry, matching, notifications, connections, the two forms of a property
-# list that the kernel writes, and the shared data queues.
+# list that the kernel writes, the shared data queues, and power: sources, assertions,
+# settings, and sleep and wake notifications.
 name    = "IOKit"
 layer   = "frameworks"
 license = "APSL-2.0"
@@ -20,7 +21,19 @@ sources               = [
     "IOCircularDataQueue.c",
     "IODataQueueClient.c",
     "IOKitLib.c",
+    "IOSystemConfiguration.c",
     "IOTrap.s",
+    "platform.subproj/IOPlatformSupport.c",
+    "ps.subproj/IOPowerSources.c",
+    "ps.subproj/IOPowerSourcesPrivate.c",
+    "pwr_mgt.subproj/IOPMAssertions.c",
+    "pwr_mgt.subproj/IOPMAutoWake.c",
+    "pwr_mgt.subproj/IOPMEnergyPrefs.c",
+    "pwr_mgt.subproj/IOPMLib.c",
+    "pwr_mgt.subproj/IOPMLibPrivate.c",
+    "pwr_mgt.subproj/IOPMPowerNotifications.c",
+    "pwr_mgt.subproj/IOPMRepeatingPower.c",
+    "pwr_mgt.subproj/IOPMUPSPrefs.c",
 ]
 include_dirs          = ["."]
 current_version       = "275.0.0"
@@ -44,6 +57,26 @@ argv = [
     "$tree/Kernel/xnu/osfmk/device/device.defs",
 ]
 
+# The requests to powerd.
+[[generate]]
+inputs  = ["pwr_mgt.subproj/powermanagement.defs"]
+outputs = ["powermanagement.h", "powermanagement.c"]
+argv = [
+    "mig", "-arch", "x86_64", "-novouchers",
+    "-header", "$gen/powermanagement.h",
+    "-user", "$gen/powermanagement.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$in",
+]
+
+# isA_CFString() and its like, which need CoreFoundation alone.
+[[generate]]
+outputs = ["SystemConfiguration/SCValidation.h"]
+tool    = "forge"
+argv    = ["stage", "$tree/Services/configd/SystemConfiguration.fproj/SCValidation.h", "$out"]
+
 # The reader of the XML form. Apple's project runs yacc with this prefix.
 [[generate]]
 inputs  = ["IOCFUnserialize.yacc"]
@@ -61,19 +94,24 @@ outputs = ["architecture/i386/reg_help.h"]
 tool    = "forge"
 argv    = ["stage", "$tree/Kernel/xnu/EXTERNAL_HEADERS/architecture/i386/reg_help.h", "$out"]
 
+# libxpc and libcorecrypto are dependencies for their headers: <xpc/private.h>, and
+# <corecrypto/ccmode.h> in IOHibernatePrivate.h. The functions of libxpc come through
+# libSystem, and the linker drops a library that gives nothing.
 [flags.x86_64-graphyx]
 cflags = [
     "-Os", "-std=gnu99", "-fblocks", "-fconstant-cfstrings", "-DIOKIT=1", "-DAPPLE",
     "-D_ANSI_C_SOURCE", "-Dvolatile=__volatile", "-D__MigTypeCheck=1", "-DHAVE_CFURLACCESS",
-    "-Wno-deprecated-declarations",
+    "-Wno-deprecated-declarations", "-Wno-error=int-conversion", "-Wno-undef-prefix",
 ]
+ldflags = ["-dead_strip_dylibs"]
 
 [flags.arm64-graphyx]
 cflags = [
     "-Os", "-std=gnu99", "-fblocks", "-fconstant-cfstrings", "-DIOKIT=1", "-DAPPLE",
     "-D_ANSI_C_SOURCE", "-Dvolatile=__volatile", "-D__MigTypeCheck=1", "-DHAVE_CFURLACCESS",
-    "-Wno-deprecated-declarations",
+    "-Wno-deprecated-declarations", "-Wno-error=int-conversion", "-Wno-undef-prefix",
 ]
+ldflags = ["-dead_strip_dylibs"]
 
 [deps]
 internal = [
@@ -90,7 +128,12 @@ internal = [
     "libmalloc-headers",
     "libplatform-headers",
     "libsyscall-headers",
+    "libxpc",
     "libxpc-headers",
+    "libsystem_trace-headers",
+    "liblaunch-headers",
+    "libcorecrypto",
+    "AppleFeatures",
     "dyld-headers",
     "libsystem_m-headers",
     "AvailabilityVersions",

@@ -12262,7 +12262,8 @@ this source describes. We would write the same program from its reading.
 
 **Accepted (2027-01-02).** No driver of ours can put a machine to sleep or read a battery. Until one can, sleep is refused by the
 kernel and the refusal is passed on, and the list of power sources says what is true. What the drivers
-need is in `Docs/spec/IOKit.md`, phase 3.
+need is in `Docs/spec/IOKit.md`, phase 3. Step 3a found that the kernel refuses only until the system has
+said that it has started; after that the platform driver has to refuse, which is now in that list.
 
 ### ADR-1278 — The HID event system: only its public functions, over the registry
 
@@ -12300,7 +12301,7 @@ Reading the list of loaded extensions needs no right, and the kernel hides addre
 
 ### ADR-1284 — CoreFoundation gets the bridge to XPC objects
 
-**Accepted (2027-01-02).** IOKit and `powerd` turn CoreFoundation objects into XPC objects and back with three
+**Accepted (2027-01-02).** IOKit and `powerd` turn CoreFoundation objects into XPC objects and back with four
 functions of `CFXPCBridge.h` that CoreFoundation exports on macOS and its published source lacks. They
 are written in our CoreFoundation in phase 3, as a change of its own.
 
@@ -12317,3 +12318,16 @@ dispatch and a run loop source.
 
 *Alternative.* A patch to `iostat` alone: every other program that uses this public interface would
 still not build.
+
+### ADR-1287 — A machine without a platform UUID says so
+
+**Accepted (2027-01-02).** `gethostuuid(2)` waits for the kernel to publish the platform UUID, and CoreFoundation
+calls it without a time limit for each preference of this machine alone, which the power settings are. Our
+loaders publish no identity yet (`Docs/BootArgs.md`), so such a program waited without end. The patch
+`platform-uuid-settled` publishes the resource with no value once the platform has looked for a UUID and
+found none. The call then fails, and CoreFoundation files the settings under `UnknownHostID`, as its
+source does for a failure. Nothing invents an identity.
+
+*Alternative.* A random UUID kept in NVRAM: every machine would have one, but it would change when the
+firmware's storage is reset, and the settings would be lost with it. The loader should publish the UUID
+of the firmware (SMBIOS type 1); that work stays open in `Docs/BootArgs.md`.
