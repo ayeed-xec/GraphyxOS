@@ -1403,8 +1403,9 @@ IOReturn AppleUSBXHCI::SetRootHubPortFeature(UInt16 wValue, UInt16 port)
 
 IOReturn AppleUSBXHCI::ClearRootHubPortFeature(UInt16 wValue, UInt16 port)
 {
+    port &= 0xff; /* the high byte of wIndex is a selector, as in SetRootHubPortFeature */
     const uint32_t hub = hubOf(wValue), feature = wValue >> 8;
-    const uint32_t place = xhci_devices_root_port(&_devices, hub, port & 0xff);
+    const uint32_t place = xhci_devices_root_port(&_devices, hub, port);
     const uint32_t change = xhci_hub_port_change(feature);
 
     if (place == 0)
