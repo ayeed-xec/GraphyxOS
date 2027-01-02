@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Fuzzes the window scene against a simple cell model on an 8x8 grid: order, owners,
+// Fuzzes the window scene against a simple cell model on a 12x12 grid: order, owners,
 // damage that may be too large but never too small, exact visibility below the cover
 // limit, releases, displays, numbers and allocation failures.
 
@@ -46,8 +46,10 @@ static void *test_realloc(void *ptr, size_t size)
     return realloc(ptr, size);
 }
 
-#define GW 8
-#define GH 8
+// All that a display of a round can reach: a display outside the grid would show windows that the
+// model takes for hidden.
+#define GW 12
+#define GH 12
 #define MAXW 8
 #define MAXREL 128
 
@@ -950,6 +952,8 @@ static void run_rounds(uint32_t seed, int rounds)
                 }
             }
             verify(&m, false);
+            for (size_t i = 0; i < cnt; i++)
+                REQUIRE(nd[i].x + nd[i].width <= GW && nd[i].y + nd[i].height <= GH);
             REQUIRE(ws_scene_set_displays(s, nd, cnt) == WS_OK);
             memset(m.need, 0, sizeof m.need);
             for (int y = 0; y < GH; y++)
