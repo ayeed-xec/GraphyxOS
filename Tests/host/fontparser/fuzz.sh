@@ -47,7 +47,7 @@ clang "${flags[@]}" -fsanitize=fuzzer,address,undefined -o "$dir/fuzz" "$here/fu
 fuzz_entry() {
 	mkdir -p "$dir/corpus/$1" "$dir/found/$1"
 	"$dir/seeds" seeds "$dir/corpus/$1" "$1"
-	if FONTPARSER_ENTRY="$1" "$dir/fuzz" -max_total_time="$seconds" $limits \
+	if FONTPARSER_ENTRY="$1" "$dir/fuzz" -max_total_time="$seconds" $limit_flags \
 		-print_final_stats=1 \
 		-artifact_prefix="$dir/found/$1/" "$dir/corpus/$1" >"$dir/$1.log" 2>&1; then
 		echo "$1: no finding, $(grep number_of_executed_units "$dir/$1.log" | tr -dc 0-9) inputs"
@@ -58,7 +58,7 @@ fuzz_entry() {
 	fi
 }
 export -f fuzz_entry
-limits="${limits[*]}"
-export dir seconds limits
+limit_flags="${limits[*]}"
+export dir seconds limit_flags
 
 printf '%s\n' $entries | xargs -P "$jobs" -I{} bash -euc 'fuzz_entry {}'
