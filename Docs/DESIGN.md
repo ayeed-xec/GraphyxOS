@@ -202,9 +202,12 @@ graphyx/
 │   ├── QuartzCore/               Core Animation: a C core (src/model), Objective-C classes over it
 │   └── IOKitUser/                builds IOKit.framework
 │                                 (CoreFoundation-headers, Foundation-headers,
-│                                 IOSurface-headers, IOKitUser-headers and
-│                                 QuartzCore-headers stage their framework headers)
+│                                 IOSurface-headers, Security-headers,
+│                                 IOKitUser-headers and QuartzCore-headers stage
+│                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
+│   └── SkyLight/                 the window server: SkyLight.framework is its client half
+│                                 (SkyLight-headers stages its headers)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
 │   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there

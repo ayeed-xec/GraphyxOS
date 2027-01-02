@@ -97,7 +97,7 @@ cflags = ["-fexceptions"]
 [flags.x86_64-graphyx]
 cflags = [
     "-fhosted", "-fbuiltin",
-    "-Os", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
+    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
     "-fstrict-aliasing", "-momit-leaf-frame-pointer", "-fdollars-in-identifiers",
     "-fblocks", "-fobjc-exceptions", "-fobjc-legacy-dispatch",
     "-fno-objc-convert-messages-to-runtime-calls",
@@ -110,7 +110,7 @@ ldflags = ["-init_offsets", "-sectalign", "__DATA", "__objc_data", "0x1000"]
 [flags.arm64-graphyx]
 cflags = [
     "-fhosted", "-fbuiltin",
-    "-Os", "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
+    "-fvisibility=hidden", "-fvisibility-inlines-hidden", "-fno-common",
     "-fstrict-aliasing", "-momit-leaf-frame-pointer", "-fdollars-in-identifiers",
     "-fblocks", "-fobjc-exceptions",
     "-fno-objc-convert-messages-to-runtime-calls",

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!-- SPDX-License-Identifier: BSD-2-Clause -->
+<!-- Copyright (c) 2026 The GRAPHYX Authors -->
+<!DOCTYPE platform SYSTEM "../dtd/ldmlPlatform.dtd">
+<!-- A hardware map made up for the tests of keylayout_gen, in the format of CLDR's
+     keyboards/osx/_platform.xml. It is not CLDR's data. Key code 36 is Return, a fixed key,
+     to show that a layout cannot change one; key code 10 has a position no keyMap names. -->
+<platform id="fixture">
+	<hardwareMap>
+		<map keycode="0" iso="C01"/>
+		<map keycode="1" iso="C02"/>
+		<map keycode="2" iso="C03"/>
+		<map keycode="3" iso="C04"/>
+		<map keycode="10" iso="B00"/>
+		<map keycode="11" iso="B05"/>
+		<map keycode="12" iso="D01"/>
+		<map keycode="13" iso="D02"/>
+		<map keycode="14" iso="D03"/>
+		<map keycode="18" iso="E01"/>
+		<map keycode="19" iso="E02"/>
+		<map keycode="36" iso="C13"/>
+		<map keycode="49" iso="A03"/>
+		<map keycode="50" iso="E00"/>
+	</hardwareMap>
+</platform>

@@ -302,7 +302,7 @@ counts, the objects of a checkpoint are no more than its data area, and the node
 queues are at least what the size of the container gives. A writer reads the last block that the
 container counts before it makes room for the space manager, whose tables grow with that count. The
 mount, for reading too, and `fsck_apfs` compare the count with the size of the device before that.
-Such a mount gives `EIO`: an assumption, for what macOS gives has not been measured. A
+Such a mount gives `EILSEQ`, as on macOS (probes Q.6). A
 name from the disk has no `/` and no NUL, and the parent of a directory is another directory.
 
 ### Looked at, and left as it is

@@ -57,6 +57,8 @@ enum {
     SYS_lseek = 199,
     SYS_truncate = 200,
     SYS_ftruncate = 201,
+    SYS_getattrlist = 220,
+    SYS_fgetattrlist = 228,
     SYS_getxattr = 234,
     SYS_setxattr = 236,
     SYS_removexattr = 238,
@@ -68,6 +70,7 @@ enum {
     SYS_lstat64 = 340,
     SYS_getdirentries64 = 344,
     SYS_statfs64 = 345,
+    SYS_fsgetpath = 427,
     SYS_renameatx_np = 488,
 };
 
@@ -78,6 +81,7 @@ enum {
     IOFAILED = 5,
     NXIO = 6,
     BADF = 9,
+    ACCES = 13,
     FAULT = 14,
     BUSY = 16,
     EXIST = 17,
@@ -129,6 +133,7 @@ enum {
 };
 
 #define FSCTL_SYNC_VOLUME 0x80044101l /* fsctl(2) */
+#define FSCTL_NEXT_LINK 0xc0084a0al   /* as bsd/vfs/vfs_fsevents.c has it */
 
 struct times {
     long long seconds, nanoseconds;
@@ -166,6 +171,20 @@ struct entry {
     u8 type;
     char name[];
 };
+
+/* getattrlist(2): what is asked for, and the answer to just that. */
+struct attribute_list {
+    u16 count, reserved;
+    u32 common, volume, directory, file, extended;
+};
+
+struct link_answer {
+    u32 length, returned[5];
+    int name_at;
+    u32 name_length, object[2];
+    u64 file, parent, link;
+    char text[1024];
+} __attribute__((packed));
 
 struct preallocation {
     u32 flags;

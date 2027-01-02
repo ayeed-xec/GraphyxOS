@@ -209,12 +209,49 @@ static void notices_read(struct program *p)
     }
 }
 
+static bool run_loop; // programs have one, which receives for them
+static size_t taken, not_taken;
+
+// What a run loop received, in memory that is another message's the next time. NULL: nothing.
+static mach_msg_header_t *loop_receive(const struct ws_port_client *client)
+{
+    static union {
+        mach_msg_header_t header;
+        uint8_t bytes[sizeof(union ws_port_buffer) + 4096];
+    } in;
+    memset(&in, 0x5A, sizeof in);
+    mach_msg_return_t result =
+        mach_msg(&in.header, WS_PORT_RECEIVE_OPTIONS | MACH_RCV_LARGE | MACH_RCV_TIMEOUT, 0,
+                 sizeof in, ws_port_client_port(client), 0, MACH_PORT_NULL);
+    CHECK((result & ~MACH_MSG_MASK) == MACH_MSG_SUCCESS || result == MACH_RCV_TIMED_OUT ||
+          kernel_failed);
+    return result == MACH_RCV_TIMED_OUT ? NULL : &in.header;
+}
+
+// What CFRunLoop does for a source and a timer, as ws_port_client.h says to use them.
+static bool client_turn(struct ws_port_client *client)
+{
+    if (!run_loop)
+        return ws_port_client_turn(client);
+    const uint64_t wake = ws_port_client_wake_time(client);
+    if (wake != 0 && wake <= time_now() && ws_port_client_turn(client))
+        return true;
+    mach_msg_header_t *message = loop_receive(client);
+    if (message == NULL)
+        return false;
+    if (ws_port_client_take(client, message))
+        taken++;
+    else
+        not_taken++;
+    return true;
+}
+
 static bool program_turn(struct program *p)
 {
     if (p->client == NULL)
         return false;
     task_run(p->task);
-    bool more = ws_port_client_turn(p->client);
+    bool more = client_turn(p->client);
     notices_read(p);
     return more;
 }
@@ -1171,6 +1208,85 @@ static void t_client(void)
     world_stop();
 }
 
+// A program with a run loop that takes no notices for a while. What comes then is kept, in order,
+// and it is asked to come back; but not without end.
+static void t_kept(void)
+{
+    if (!run_loop)
+        return;
+    world_start();
+    struct program *a = program_start(0);
+    until_ready(a);
+    window_show(a, window_new(a), surface_new(a, 20, 20, 0), 0, 0, 20, 20);
+    frames(2);
+    pointer(4, 4);
+    quiet();
+    for (int round = 0; round < 5; round++) {
+        // To the last that has room, some more, and the server's end behind them.
+        const bool ends = round == 1;
+        const bool too_many = round == 2;
+        const bool no_memory = round == 3; // for the first that is to be kept
+        bool failed = false;
+        const int all = (int)WS_CLIENT_EVENTS_MAX + (too_many ? 400 : 200);
+        size_t ups = a->ups;
+        for (int i = 0; i < all; i += 100) {
+            for (int k = 0; k < 100 && i + k < all; k++)
+                button(k % 2 == 0);
+            server_turn();
+            task_run(a->task);
+            while (ws_port_client_wake_time(a->client) == 0 && client_turn(a->client))
+                ;
+            // Its loop goes on, whatever the timer says.
+            mach_msg_header_t *message = loop_receive(a->client);
+            for (; message != NULL; message = loop_receive(a->client)) {
+                const bool fail = no_memory && !failed && ws_port_client_wake_time(a->client) != 0;
+                alloc_failed = false;
+                alloc_countdown = fail ? 1 : -1;
+                ws_port_client_take(a->client, message);
+                failed |= alloc_failed;
+                alloc_countdown = -1;
+            }
+            server_turn();
+        }
+        CHECK(failed == no_memory);
+        alloc_failed = false;
+        if (too_many || no_memory) {
+            frames(3);
+            CHECK(a->ups - ups < (size_t)all / 2); // that connection is over
+            until_ready(a);
+            frames(70);
+            continue;
+        }
+        CHECK(ws_port_client_wake_time(a->client) != 0);
+        CHECK(ws_port_client_wake_time(a->client) <= time_now() + UINT64_C(10000000));
+        if (round == 4)
+            break; // world_stop ends the program as it is
+        if (ends) {
+            server_kill();
+            task_run(a->task);
+            mach_msg_header_t *message = loop_receive(a->client);
+            CHECK(message != NULL && !ws_port_client_take(a->client, message));
+            CHECK(ready(a)); // it has not read so far
+        }
+        CHECK(!ws_port_client_turn(a->client)); // no room yet
+        notices_read(a);
+        while (ws_port_client_turn(a->client))
+            notices_read(a);
+        notices_read(a);
+        // A press can have been the last event there was room for.
+        CHECK(a->ups - ups == (size_t)all / 2);
+        if (ends) {
+            CHECK(!ready(a));
+            server_start();
+            until_ready(a);
+            frames(2);
+            pointer(4, 4);
+            quiet();
+        }
+    }
+    world_stop();
+}
+
 // Ends at bad moments.
 static void t_ends(void)
 {
@@ -1682,13 +1798,18 @@ int main(void)
         t_hostile_former,  t_memory,         t_iosurface,
         t_client,          t_failures,       t_fuzz_server,
         t_fuzz_client,     t_ends,           t_other_version,
-        t_admitted,
+        t_admitted,        t_kept,
     };
     const char *only = getenv("ONLY"); // a test's number, to look at it alone
-    for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
-        if (only == NULL || (size_t)atoi(only) == i)
-            tests[i]();
+    for (int loop = 0; loop < 2; loop++) {
+        run_loop = loop != 0;
+        for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++) {
+            if (only == NULL || (size_t)atoi(only) == i)
+                tests[i]();
+        }
     }
+    printf("skylight_transport: %zu messages from a run loop, %zu with no room\n", taken,
+           not_taken);
     printf("skylight_transport: %lu checks, %lu failed\n", checks, failures);
     return failures != 0;
 }

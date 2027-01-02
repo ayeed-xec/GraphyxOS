@@ -16,11 +16,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-static char last_subsystem[256];
-static char last_message[4096];
-static int last_subsystem_null;
-static int sent;
-static int last_type;
+#include "harness.h"
+
+char last_subsystem[256];
+char last_message[4096];
+int last_subsystem_null;
+int sent;
+int last_type;
+int failures;
 
 void _os_log_simple_shim(uint8_t type, const char *subsystem, const char *message)
 {
@@ -31,16 +34,6 @@ void _os_log_simple_shim(uint8_t type, const char *subsystem, const char *messag
     snprintf(last_message, sizeof(last_message), "%s", message ? message : "");
 }
 
-static int failures;
-
-#define CHECK(cond)                                                                                \
-    do {                                                                                           \
-        if (!(cond)) {                                                                             \
-            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);                        \
-            failures++;                                                                            \
-        }                                                                                          \
-    } while (0)
-
 static void call_4syslog(os_log_t log, os_log_type_t type, const char *fmt, ...)
 {
     va_list ap;
@@ -50,7 +43,7 @@ static void call_4syslog(os_log_t log, os_log_type_t type, const char *fmt, ...)
     va_end(ap);
 }
 
-static void reset(void)
+void reset(void)
 {
     sent = 0;
     last_type = -1;
@@ -170,6 +163,8 @@ int main(void)
     CHECK(sent == 1 && strcmp(last_message, "sys 42 ok") == 0);
     CHECK(last_type == OS_LOG_TYPE_INFO);
     CHECK(!last_subsystem_null && strcmp(last_subsystem, "org.graphyx.test") == 0);
+
+    signposts(log);
 
     if (failures != 0) {
         fprintf(stderr, "harness: %d failures\n", failures);

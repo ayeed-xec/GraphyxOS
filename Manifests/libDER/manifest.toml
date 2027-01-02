@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # libDER.a: Apple's reader and writer of DER, from the last release that published it,
-# with five patches (ADR-521). Security.framework and trustd link it. The blocks and
+# with seven patches (ADR-521). Security.framework and trustd link it. The blocks and
 # memmove() it uses come from the program it is linked into.
 name    = "libDER"
 layer   = "foundation"
@@ -23,10 +23,10 @@ sources = [
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+cflags = ["-fblocks", "-Wall", "-Wextra", "-Werror"]
 
 [flags.arm64-graphyx]
-cflags = ["-Os", "-fblocks", "-Wall", "-Wextra", "-Werror"]
+cflags = ["-fblocks", "-Wall", "-Wextra", "-Werror"]
 
 [exports]
 libs = ["libDER.a"]

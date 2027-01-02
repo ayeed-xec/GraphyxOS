@@ -31,6 +31,12 @@ on:
       - "Manifests/libcommonCrypto/**"
       - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
+      - "Frameworks/Security/**"
+      - "Manifests/Security/**"
+      - "Libraries/libDER/**"
+      - "Manifests/libDER/**"
+      - "Tests/host/Security/**"
+      - "Tests/host/libDER/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -39,6 +45,9 @@ on:
       - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
+      - "Tools/forge/optimize-levels"
+      - "Tools/forge/src/flags.rs"
+      - "Tests/toolchain/shipped-flags/**"
       - "Tools/ci/run-host-suites.sh"
       - "Tools/ci/run-plan.sh"
       - "Kernel/libapfs/**"
@@ -80,6 +89,9 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/tools/**"
+      - "Tests/host/appkit_*/**"
       - "Frameworks/QuartzCore/src/**"
       - "Tests/host/quartzcore_*/**"
       - "Tests/probes/keymgr/**"
@@ -93,6 +105,12 @@ on:
       - "Manifests/libcommonCrypto/**"
       - "Tests/host/libcommonCrypto/**"
       - "Libraries/libcommonCrypto/**"
+      - "Frameworks/Security/**"
+      - "Manifests/Security/**"
+      - "Libraries/libDER/**"
+      - "Manifests/libDER/**"
+      - "Tests/host/Security/**"
+      - "Tests/host/libDER/**"
       - "Tools/ci/check-freestanding-link.sh"
       - "Tools/ci/check-corecrypto-contract.sh"
       - "Tools/ci/check-libcorecrypto-link.sh"
@@ -101,6 +119,9 @@ on:
       - "Tools/ci/bench-baseline.sh"
       - "Tools/ci/bench-compare.sh"
       - "Tools/ci/bench-floor.sh"
+      - "Tools/forge/optimize-levels"
+      - "Tools/forge/src/flags.rs"
+      - "Tests/toolchain/shipped-flags/**"
       - "Tools/ci/run-host-suites.sh"
       - "Tools/ci/run-plan.sh"
       - "Kernel/libapfs/**"
@@ -142,6 +163,9 @@ on:
       - "Tests/host/foundation_decimal/**"
       - "PrivateFrameworks/SkyLight/**"
       - "Tests/host/skylight_*/**"
+      - "Frameworks/AppKit/src/core/**"
+      - "Frameworks/AppKit/tools/**"
+      - "Tests/host/appkit_*/**"
       - "Frameworks/QuartzCore/src/**"
       - "Tests/host/quartzcore_*/**"
       - "Tests/probes/keymgr/**"
@@ -204,8 +228,11 @@ jobs:
             blocks_cc: clang-18
             require_tools: "1"
             # The suites of the window server and QuartzCore build with gcc-14
-            # beside clang by themselves, in the clang jobs. The kernel is built with clang alone.
+            # beside clang by themselves, in the clang jobs. The kernel is built with
+            # clang alone, and so is CoreFoundation, which has Blocks, under
+            # Security's certificates.
             skip: >-
+              Security
               iosurface_driver iosurface_layout iosurface_state
               libcc_kext_kernel_vectors
               skylight_client skylight_composite skylight_displays skylight_hid
@@ -266,7 +293,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            clang-18 gcc-14 gcc gcc-aarch64-linux-gnu gcc-14-riscv64-linux-gnu \
+            clang-18 llvm-18 gcc-14 gcc gcc-aarch64-linux-gnu gcc-14-riscv64-linux-gnu \
             libc6-dev-arm64-cross libc6-dev-riscv64-cross \
             qemu-user jq libssl-dev
 
@@ -276,6 +303,9 @@ jobs:
           mkdir -p .scratch/ci-bin
           if [ -n "${{ matrix.clang_link }}" ]; then
             ln -s "${{ matrix.clang_link }}" .scratch/ci-bin/clang
+          fi
+          if [ "$RUNNER_OS" = Linux ]; then
+            ln -s /usr/bin/llvm-ar-18 .scratch/ci-bin/llvm-ar
           fi
           echo "$PWD/.scratch/ci-bin" >> "$GITHUB_PATH"
 
@@ -404,6 +434,41 @@ jobs:
           bash Tools/ci/bench-compare.sh .scratch/bench/old .scratch/bench/new \
             .scratch/bench/old-build/bench .scratch/bench/new-build/bench
 
+      # The same comparison for the library as the kernel has it: the flags of
+      # Manifests/libcc_kext and no vector code (ADR-680, ADR-762). A process
+      # of this lane takes half a minute, so it gets fewer rounds. A baseline
+      # from before the lanes has nothing to compare and is said so.
+      - name: Benchmark the kernel lane against the last accepted commit
+        if: matrix.bench == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! grep -q BENCH_LANE .scratch/bench/parent-src/Tests/host/libcc_kext_bench/run.sh; then
+            echo "the baseline has no kernel lane: nothing to compare"
+            exit 0
+          fi
+          build_bench() { # <source tree> <side>
+            BENCH_LANE=kernel \
+              BENCH_JSON="$PWD/.scratch/bench/k$2-build.json" \
+              BUILD_DIR="$PWD/.scratch/bench/k$2-build" \
+              BENCH_TREE="$1" \
+              bash Tests/host/libcc_kext_bench/run.sh
+          }
+          build_bench "$PWD/.scratch/bench/parent-src" old
+          build_bench "$PWD" new
+          mkdir .scratch/bench/kold .scratch/bench/knew
+          for run in $(seq 11 19); do
+            order="old new"
+            [ $((run % 2)) -eq 0 ] || order="new old"
+            for side in $order; do
+              LIBCC_KEXT_BENCH_JSON="$PWD/.scratch/bench/k$side/$run.json" \
+                "$PWD/.scratch/bench/k$side-build/bench" >".scratch/bench/k$side-$run.log"
+            done
+          done
+          bash Tools/ci/bench-compare.sh .scratch/bench/kold .scratch/bench/knew \
+            .scratch/bench/kold-build/bench .scratch/bench/knew-build/bench
+
       - name: Hold the stored OpenSSL floors
         if: matrix.bench == '1'
         run: |
@@ -419,6 +484,8 @@ jobs:
           path: |
             .scratch/bench/old/
             .scratch/bench/new/
+            .scratch/bench/kold/
+            .scratch/bench/knew/
           if-no-files-found: error
 
   freestanding-gcc:

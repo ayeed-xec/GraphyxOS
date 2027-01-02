@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The program the image has under several names, each with its own signature
+# (image.toml). The IOConnect client is generated from xnu's device.defs, as for
+# test-en0.
+name    = "test-cs-helper"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images/codesign"
+sources = ["helper.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[[generate]]
+outputs = ["device.h", "deviceUser.c"]
+argv = [
+    "mig", "-DIOKIT=1", "-arch", "x86_64",
+    "-header", "$gen/device.h",
+    "-user", "$gen/deviceUser.c",
+    "-sheader", "/dev/null",
+    "-server", "/dev/null",
+    "-I$tree/Kernel/xnu/osfmk",
+    "$tree/Kernel/xnu/osfmk/device/device.defs",
+]
+
+[flags.x86_64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[flags.arm64-graphyx]
+cflags = ["-DIOKIT=1"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "Libc-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "TargetConditionals",
+    "dyld-headers",
+    "libSystem",
+]

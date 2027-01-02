@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# A marker extension that does not decode was compared with what an earlier call had left
+# on the stack, and could pass for the marker. It is no match now, and neither is a text
+# that is not UTF-8, which ended the program. Found by Tests/host/Security/fuzz.sh.
+--- a/OSX/sec/Security/SecCertificate.c
++++ b/OSX/sec/Security/SecCertificate.c
+@@ -6067,7 +6067,9 @@
+ static bool matches_expected(DERItem der, CFTypeRef expected) {
+     if (der.length > 1) {
+         DERDecodedInfo decoded;
+-        DERDecodeItem(&der, &decoded);
++        if (DERDecodeItem(&der, &decoded) != DR_Success) {
++            return false;
++        }
+         if (decoded.content.length > LONG_MAX) {
+             return false;
+         }
+@@ -6084,7 +6086,7 @@
+                     CFStringRef expectedString = (CFStringRef) expected;
+                     CFStringRef itemString = CFStringCreateWithBytesNoCopy(kCFAllocatorDefault, decoded.content.data, (CFIndex)decoded.content.length, kCFStringEncodingUTF8, false, kCFAllocatorNull);
+ 
+-                    bool result = (kCFCompareEqualTo == CFStringCompare(expectedString, itemString, 0));
++                    bool result = itemString != NULL && (kCFCompareEqualTo == CFStringCompare(expectedString, itemString, 0));
+                     CFReleaseNull(itemString);
+                     return result;
+                 }

@@ -347,7 +347,7 @@ static int fs_key_cmp(const uint8_t *ek, uint32_t el, const void *target, uint32
         if (nlh != t->offset)
             return nlh < t->offset ? -1 : 1;
     }
-    if (type == APFS_FILE_EXTENT) {
+    if (type == APFS_FILE_EXTENT || type == APFS_SIBLING_LINK) {
         uint64_t off;
 
         if (el < 16)
@@ -445,6 +445,8 @@ static int fs_walk_from(const struct apfs_volume *vol, const struct fs_key *k,
                                 &ctx);
 }
 
+#define APFS_XF_TYPE_LINK 1u /* of a directory entry */
+
 struct lookup_ctx {
     uint64_t dir_id;
     const uint8_t *name;
@@ -456,6 +458,9 @@ struct lookup_ctx {
     uint8_t *stored;
     size_t stored_cap;
 };
+
+static int xfield_find(const uint8_t *val, uint32_t val_len, uint32_t base, uint8_t want,
+                       const uint8_t **data, uint32_t *size);
 
 /* A name is a part of a path: with a '/' or a NUL in it, it would be read as another. */
 static int name_sound(const uint8_t *name, uint32_t len)
@@ -490,6 +495,7 @@ static int drec_parse(const struct apfs_volume_entry *e, struct apfs_drec *drec,
     drec->name_hash = nlh >> APFS_DREC_HASH_SHIFT;
     drec->name_len = nlen - 1;
     drec->next = 0;
+    drec->link = 0;
     *nlh_out = nlh;
     *name = e->key + 12;
     return APFS_ERR_OK;
@@ -500,6 +506,8 @@ static int fs_lookup_entry(const struct apfs_volume_entry *e, void *arg)
     struct lookup_ctx *ctx = arg;
     struct apfs_drec drec;
     const uint8_t *name;
+    const uint8_t *link;
+    uint32_t size;
     uint32_t nlh;
     int err;
 
@@ -520,6 +528,11 @@ static int fs_lookup_entry(const struct apfs_volume_entry *e, void *arg)
         for (i = 0; i < drec.name_len; i++)
             ctx->stored[i] = name[i];
     }
+    /* With damage there the name still leads to its file. */
+    if (xfield_find(e->val, e->val_len, (uint32_t)sizeof(struct apfs_drec_val), APFS_XF_TYPE_LINK,
+                    &link, &size) == APFS_ERR_OK &&
+        size == 8)
+        drec.link = apfs_le64(link);
     ctx->drec = drec;
     ctx->found = 1;
     return 1;
@@ -569,7 +582,7 @@ int apfs_volume_lookup_name(const struct apfs_volume *vol, uint64_t dir_id, cons
 }
 
 #define APFS_FILE_EXTENT_LEN_MASK 0x00ffffffffffffffull
-#define APFS_XF_TYPE_NAME 4u
+#define APFS_XF_TYPE_NAME 4u /* of an inode */
 #define APFS_XF_TYPE_DSTREAM 8u
 #define APFS_XF_TYPE_SPARSE_BYTES 13u
 #define APFS_XF_TYPE_RDEV 14u
@@ -1625,6 +1638,76 @@ int apfs_volume_name(const struct apfs_volume *vol, uint64_t ino, uint8_t *name,
     }
     fs_found_free(vol, &fd);
     return rc;
+}
+
+int apfs_volume_link_file(const struct apfs_volume *vol, uint64_t link, uint64_t *ino)
+{
+    struct fs_key k = {.id = link, .type = APFS_SIBLING_MAP};
+    struct fs_found fd;
+    int rc;
+
+    if (vol == NULL || vol->host == NULL || ino == NULL || link == 0)
+        return APFS_ERR_INVAL;
+    rc = fs_find(vol, &k, &fd);
+    if (rc != APFS_ERR_OK)
+        return rc;
+    if (fd.e.type != APFS_SIBLING_MAP || fd.e.obj_id != link)
+        rc = APFS_ERR_NOTFOUND;
+    else if (fd.e.val_len < 8)
+        rc = APFS_ERR_CORRUPT;
+    else
+        *ino = apfs_le64(fd.e.val);
+    fs_found_free(vol, &fd);
+    return rc;
+}
+
+struct link_ctx {
+    uint64_t ino;
+    struct apfs_link *out;
+    uint8_t *name;
+    size_t cap;
+    int found;
+};
+
+static int fs_link_entry(const struct apfs_volume_entry *e, void *arg)
+{
+    struct link_ctx *ctx = arg;
+    uint32_t len;
+    uint32_t i;
+
+    if (e->type != APFS_SIBLING_LINK || e->obj_id != ctx->ino)
+        return 1;
+    /* The folder, the length with the NUL, and the name. */
+    if (e->key_len < 16 || e->val_len < 12)
+        return APFS_ERR_CORRUPT;
+    len = apfs_le16(e->val + 8);
+    if (len < 2 || len > e->val_len - 10 || e->val[10 + len - 1] != 0 ||
+        !name_sound(e->val + 10, len - 1))
+        return APFS_ERR_CORRUPT;
+    if (len - 1 > ctx->cap)
+        return APFS_ERR_OVERFLOW;
+    ctx->out->id = apfs_le64(e->key + 8);
+    ctx->out->parent_id = apfs_le64(e->val);
+    ctx->out->name_len = len - 1;
+    for (i = 0; i < len - 1; i++)
+        ctx->name[i] = e->val[10 + i];
+    ctx->found = 1;
+    return 1;
+}
+
+int apfs_volume_link_from(const struct apfs_volume *vol, uint64_t ino, uint64_t from,
+                          struct apfs_link *out, uint8_t *name, size_t cap)
+{
+    struct link_ctx ctx = {.ino = ino, .out = out, .name = name, .cap = cap};
+    struct fs_key k = {.id = ino, .type = APFS_SIBLING_LINK, .offset = from};
+    int rc;
+
+    if (vol == NULL || vol->host == NULL || out == NULL || name == NULL || ino == 0)
+        return APFS_ERR_INVAL;
+    rc = fs_walk_from(vol, &k, fs_link_entry, &ctx);
+    if (rc < 0)
+        return rc;
+    return ctx.found ? APFS_ERR_OK : APFS_ERR_NOTFOUND;
 }
 
 struct listxattr_ctx {

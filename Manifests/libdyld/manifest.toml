@@ -94,7 +94,7 @@ files  = ["**.cpp"]
 cflags = ["-std=c++20", "-fno-exceptions", "-fno-rtti"]
 
 [flags.x86_64-graphyx]
-cflags = ["-Os", "-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include", "TargetConditionals.h"]
+cflags = ["-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1", "-include", "TargetConditionals.h"]
 ldflags = [
     "-no_inits", "-data_const",
     "-unexported_symbol", "__ZNSt3*",
@@ -103,7 +103,7 @@ ldflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-Xclang", "-target-feature", "-Xclang", "+mte",
+    "-Xclang", "-target-feature", "-Xclang", "+mte",
     "-DBUILDING_LIBDYLD=1", "-D_LIBCPP_NO_EXCEPTIONS=1",
     "-include", "TargetConditionals.h",
 ]

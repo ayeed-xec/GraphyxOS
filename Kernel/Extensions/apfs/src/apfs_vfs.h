@@ -115,6 +115,20 @@ struct apfs_mounted {
 #define APFS_WORK_REMOVED 0x4u /* apfs_mounted.removed has something */
 #define APFS_WORK_MAPPED 0x8u  /* a mapping that can write to a file, which nobody tells of */
 
+/* By which of its names each of the threads that came last has reached a file: newest first. A
+ * thread is only compared, and a link that is gone by now is passed over. */
+#define APFS_ORIGINS 8
+struct apfs_origins {
+    struct {
+        thread_t thread;
+        uint64_t link;
+    } last[APFS_ORIGINS];
+};
+
+/* What the events of xnu ask the root of a volume for (bsd/vfs/vfs_fsevents.c): the number of a
+ * file's next link after that of a file or a link. */
+#define APFSIOC_NEXT_LINK _IOWR('J', 10, uint64_t)
+
 struct apfs_node {
     LIST_ENTRY(apfs_node) link;
     LIST_ENTRY(apfs_node) changed_link;
@@ -128,10 +142,13 @@ struct apfs_node {
     /* Under the leaf. What the tree holds, with the changes on top that are not there yet. */
     struct apfs_file_info info;
     struct apfs_file_change pending;
-    bool invisible; /* says the Finder information */
-    bool stale;     /* the tree has something newer */
-    bool hidden;    /* the last name is gone, and the inode waits for the last user */
-    bool gone;      /* so is the inode */
+    bool invisible;               /* says the Finder information */
+    bool stale;                   /* the tree has something newer */
+    bool hidden;                  /* the last name is gone, and the inode waits for the last user */
+    bool gone;                    /* so is the inode */
+    struct apfs_origins *origins; /* NULL until a file with several names was looked up */
+
+    atomic_bool linked; /* it has several names, or had: every lookup has to come here */
 
     /* Of a directory, under core_lock. */
     uint64_t version; /* of its names */
@@ -272,6 +289,14 @@ void apfs_nodes_free(struct apfs_mounted *m);
 int apfs_node_get(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp);
 /* The vnode of an inode that was found by its number: it takes the name the inode carries. */
 int apfs_node_by_number(struct apfs_mounted *m, uint64_t ino, vnode_t *vpp);
+/* This thread has reached the file by that one of its names. */
+void apfs_node_reached(struct apfs_node *node, uint64_t link);
+/* The name that it was reached by, of a file that has several; cap is for the name. With core_lock
+ * held, and an error of the core. */
+int apfs_node_link(struct apfs_node *node, struct apfs_link *link, uint8_t *name, size_t cap);
+/* It has several names from now on. */
+void apfs_node_linked(struct apfs_node *node);
+int apfs_next_link(struct apfs_mounted *m, uint64_t *id);
 bool apfs_node_in_use(struct apfs_mounted *m, uint64_t ino);
 void apfs_node_inactive(vnode_t vp);
 void apfs_node_reclaim(vnode_t vp);
