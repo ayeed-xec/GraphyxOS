@@ -8,7 +8,7 @@
 #include "parts.h"
 
 static const struct audio_kind *const kinds[] = {&audio_kind_wave, &audio_kind_aiff,
-                                                 &audio_kind_caf};
+                                                 &audio_kind_caf, &audio_kind_flac};
 
 const struct audio_kind *audio_kind_of(uint32_t type)
 {
@@ -23,6 +23,8 @@ const struct audio_kind *audio_kind_of(uint32_t type)
         return &audio_kind_aiff;
     case AUDIO_FILE_CAF:
         return &audio_kind_caf;
+    case AUDIO_FILE_FLAC:
+        return &audio_kind_flac;
     default:
         return NULL;
     }

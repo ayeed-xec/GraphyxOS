@@ -21,7 +21,7 @@ build=(clang -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow -ffp-contract=off 
 "$dir/seed" "$dir/seeds"
 "${build[@]}" -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all "$here/fuzz.c" \
 	-o "$dir/fuzz" -lm
-"$dir/fuzz" -max_total_time="${FUZZ_SECONDS:-10}" -max_len=4096 -timeout=10 \
+"$dir/fuzz" -max_total_time="${FUZZ_SECONDS:-10}" -max_len=8192 -timeout=10 \
 	-print_final_stats=1 -artifact_prefix="$dir/" "$corpus" "$dir/seeds" >"$dir/log.txt" 2>&1 || {
 	grep -v REDUCE "$dir/log.txt" | tail -n 40
 	exit 1

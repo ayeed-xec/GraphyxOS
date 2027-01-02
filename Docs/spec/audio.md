@@ -191,7 +191,7 @@ take no memory that the file sizes, check every length against the file, and hav
 (65,536), channels (1,024; FLAC 8), markers and text (16 MiB in all). The writers leave a file that is
 valid after each call of close, and after a crash one whose samples can be found.
 
-Our FLAC decoder is written from F1. Its MD5 and CRCs are checked, a frame with a wrong CRC is silence
+Our FLAC decoder is written from F1. The CRCs of its blocks are checked, a frame with a wrong CRC is silence
 of its length and is reported, and its tests are F2.
 
 ## CoreAudio.framework
