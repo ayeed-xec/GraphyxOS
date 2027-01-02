@@ -183,14 +183,14 @@ int main(void)
         one("surrogates", "high-only", [NSString stringWithCharacters:high_only length:1]);
         one("surrogates", "low-only", [NSString stringWithCharacters:low_only length:1]);
         one("surrogates", "swapped", [NSString stringWithCharacters:swapped length:3]);
-        // The alarm of the probe ends a run that takes too long; the lines before it stay.
-        timing(10000);
-        timing(100000);
-        timing(1000000);
         if (path != NULL)
             data(path);
         else
             probe_note("data", "file=not-given");
+        // Last: the longest may take minutes where the time grows with the square.
+        timing(10000);
+        timing(100000);
+        timing(1000000);
     }
     return 0;
 }
