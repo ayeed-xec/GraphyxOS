@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "audio_convert.h"
+#include "audio_mix.h"
 #include "kernels.h"
 
 enum { SAMPLES = 1024, TIMES = 200, ROUNDS = 200 };
@@ -54,14 +55,46 @@ static void deinterleave(void)
     audio_deinterleave(floats, 2, (float *const[]){apart[0], apart[1]}, SAMPLES / 2);
 }
 
+static float other[SAMPLES];
+static struct audio_gain one, half;
+static uint32_t place;
+
+static void mix(void)
+{
+    audio_mix(floats, other, 2, SAMPLES / 2, &one);
+}
+static void mix_at(void)
+{
+    audio_mix(floats, other, 2, SAMPLES / 2, &half);
+}
+static void mix_moving(void)
+{
+    struct audio_gain gain = one;
+    audio_gain_move(&gain, 0.5f, SAMPLES / 2);
+    audio_mix(floats, other, 2, SAMPLES / 2, &gain);
+}
+static void dither(void)
+{
+    audio_dither(other, SAMPLES, 16, &place);
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
+    bool forms; // whether it has one for each kind of vector
 } rows[] = {
-    {"16 bits to float", load16},        {"24 bits to float", load24},
-    {"32 bits to float", load32},        {"float to 16 bits", store16},
-    {"float to 24 bits", store24},       {"float to 24 in 32", store32},
-    {"two channels beside", interleave}, {"two channels apart", deinterleave},
+    {"16 bits to float", load16, true},
+    {"24 bits to float", load24, true},
+    {"32 bits to float", load32, true},
+    {"float to 16 bits", store16, true},
+    {"float to 24 bits", store24, true},
+    {"float to 24 in 32", store32, true},
+    {"two channels beside", interleave, false},
+    {"two channels apart", deinterleave, false},
+    {"mix", mix, false},
+    {"mix with a volume", mix_at, false},
+    {"mix, volume moving", mix_moving, false},
+    {"dither", dither, false},
 };
 
 static double now(void)
@@ -76,6 +109,8 @@ int main(void)
     const struct audio_kernels *forms[4];
     const size_t count = audio_kernels_all(forms);
 
+    audio_gain_init(&one, 1.0f);
+    audio_gain_init(&half, 0.5f);
     printf("million samples a second  ");
     for (size_t i = 0; i < count; i++) {
         printf("%10s", forms[i]->name);
@@ -83,12 +118,13 @@ int main(void)
     printf("\n");
     for (size_t row = 0; row < sizeof rows / sizeof *rows; row++) {
         printf("%-26s", rows[row].name);
-        for (size_t i = 0; i < count; i++) {
+        for (size_t i = 0; i < (rows[row].forms ? count : 1); i++) {
             form = forms[i];
             for (size_t k = 0; k < sizeof bytes; k++) {
                 bytes[k] = (uint8_t)(k * 167);
             }
             for (size_t k = 0; k < SAMPLES; k++) {
+                other[k] = 0x1p-20f;
                 floats[k] = (float)(int)(k * 7919 % 2000) / 1000.0f - 1.0f;
             }
             double best = 1e30;

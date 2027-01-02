@@ -13,11 +13,12 @@ break. It is updated in the same commit as the work.
   `Tests/host/audiocore_convert`, `audiocore_bench`. 24-bit samples stay scalar with SSE2 alone, for
   want of a byte shuffle. Putting channels beside each other and apart is left to the compiler's own
   vectors: loops written by hand were not faster.
+- **Phase 1, step 2**: mixing, volume, tails and dither; `Tests/host/audiocore_mix`. No loops by hand:
+  the compiler's vectors add 7,000 million samples a second.
 
 ## Next
 
 - **Phase 1**, each a pull request on the one before:
-  2. mixing, volume and dither;
   3. channel layouts and matrices;
   4. rates, with the measurements of quality and speed.
 - **Phase 2**: files.
