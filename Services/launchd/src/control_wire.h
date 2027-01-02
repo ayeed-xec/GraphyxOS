@@ -49,7 +49,8 @@ int control_get_data(const struct control_view *view, const char *key, const uns
  * for what launchd keeps and hands on without reading it. Plain is: dictionary, array, string,
  * int64, uint64, double, bool, data, date, uuid, null. 0; ENOENT; EINVAL when it is no
  * dictionary, holds another value (a port, a descriptor of a file, shared memory, a connection,
- * an endpoint) or is more than depth containers deep; E2BIG when it is longer than cap.
+ * an endpoint), is more than depth containers deep, or has a key twice in one of its
+ * dictionaries, at any depth; E2BIG when it is longer than cap, or than 65535 bytes.
  */
 int control_get_plain(const struct control_view *view, const char *key, unsigned depth, size_t cap,
                       const unsigned char **bytes, size_t *length);

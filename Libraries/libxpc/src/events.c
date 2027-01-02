@@ -5,7 +5,10 @@
  * Event streams. launchd keeps the subscriptions and the events that wait (Docs/spec/launchd.md,
  * "Event streams"); the handlers are here. Each stream that has a handler, and each publisher,
  * has a thread that asks launchd and is answered once; what the answer holds is handed to the
- * handler on its queue, and the thread asks again when the handler has returned.
+ * handler on its queue, and the thread asks again when the handler has returned. Each request
+ * names the answer that the handler has taken in, the event by its id and the changes by their
+ * serial: launchd gives the same answer again until it is named, so an answer that is lost on
+ * its way is not lost, and nothing is handled that the handler did not see.
  */
 
 #include <errno.h>
@@ -20,8 +23,13 @@
 #define CONTROL_VERSION 1u
 #define PAUSE_MIN_MS 10u
 #define PAUSE_MAX_MS 10000u
-#define TRIES 6         /* of a request that somebody waits for: 0.3 s at most */
-#define WORKER_TRIES 20 /* then launchd is not there: two minutes */
+#define TRIES 6 /* of a request that somebody waits for: 0.3 s at most */
+/*
+ * Then launchd is not there: two minutes. Not for EAGAIN, with which launchd says that it is
+ * there and has no place for the request now: that is asked again for as long as it lasts,
+ * with the longest pause between.
+ */
+#define WORKER_TRIES 20
 #define VALUE_MAX 4096u /* bytes of a descriptor or a payload, as sent */
 #define VALUE_DEPTH 8u  /* containers in one another, the outer dictionary too */
 #define BUCKETS_MIN 16u
@@ -39,6 +47,7 @@ struct stream {
     struct events *all;
     char *name;
     struct target *target; /* under the lock */
+    bool renewed; /* under the lock: the target was replaced, and its thread has not seen it */
     dispatch_semaphore_t handled;
     /* The one call that is under way. */
     struct target *called;
@@ -386,6 +395,31 @@ static void unlink_stream(struct stream *s)
     pthread_mutex_unlock(&all->lock);
 }
 
+/*
+ * The thread of the stream ends. In one step with the look at the handler: one that was set
+ * since the thread last looked is either seen here, and the thread goes on for it as a new
+ * one would, or comes after this and makes a new stream. False when the thread goes on.
+ */
+static bool end_stream(struct stream *s)
+{
+    struct events *all = s->all;
+    struct stream **link;
+
+    pthread_mutex_lock(&all->lock);
+    if (s->renewed) {
+        s->renewed = false;
+        pthread_mutex_unlock(&all->lock);
+        return false;
+    }
+    link = &all->streams;
+    while (*link != s) {
+        link = &(*link)->next;
+    }
+    *link = s->next;
+    pthread_mutex_unlock(&all->lock);
+    return true;
+}
+
 /* On the handler's queue. */
 static void call_handler(void *context)
 {
@@ -404,8 +438,7 @@ static void call_handler(void *context)
 
 /*
  * What the handler gets: the payload with the name of the entry, which the event is not
- * handed out without. It waits for the memory, because asking launchd again says that the
- * event was handled.
+ * handed out without. It waits for the memory: launchd would only give the same event again.
  */
 static xpc_object_t event_create(xpc_object_t reply, const char *name)
 {
@@ -448,29 +481,65 @@ static void hand_out(struct stream *s, xpc_object_t reply, const char *name)
     dispatch_semaphore_wait(s->handled, DISPATCH_TIME_FOREVER);
 }
 
+/*
+ * Whether the thread of a stream or of a publisher asks once more after a request that
+ * failed, and pauses before it does.
+ */
+static bool try_again(bool answered, int error, unsigned *failures)
+{
+    if (refused(answered, error)) {
+        return false;
+    }
+    if (*failures == WORKER_TRIES) {
+        if (!answered || error != EAGAIN) {
+            return false;
+        }
+        /* launchd is there: as long as it says so, with the longest pause. */
+        --*failures;
+    }
+    pause_for((*failures)++);
+    return true;
+}
+
 /* The thread of a stream. When it ends, the stream has no handler any more. */
 static void *take(void *context)
 {
     struct stream *s = context;
     unsigned failures = 0;
+    uint64_t handled = 0; /* the id of the last event whose handler has returned */
 
     for (;;) {
-        /* Asking says that the event before was handled: its handler has returned. */
         xpc_object_t request = request_create("events-take", s->name);
         xpc_object_t reply = NULL;
         const char *name = NULL;
         bool answered = false;
         int error = ENOMEM;
+        uint64_t id = 0;
 
+        /* Only this says that the event was handled; without it launchd gives it again. */
+        if (request != NULL && handled != 0) {
+            xpc_dictionary_set_uint64(request, "handled", handled);
+            if (xpc_dictionary_get_count(request) != 4) {
+                xpc_release(request);
+                request = NULL;
+            }
+        }
         if (request != NULL) {
             error = send_once(request, &reply, &answered);
         }
         if (error == 0) {
             name = xpc_dictionary_get_string(reply, "name");
+            /* An event without an id could never be said to be handled. */
+            if (name == NULL || !get_number(reply, "id", &id) || id == 0) {
+                name = NULL;
+                error = EBADMSG;
+                answered = false;
+            }
         }
         if (name != NULL) {
             failures = 0;
             hand_out(s, reply, name);
+            handled = id;
         }
         xpc_release(reply);
         xpc_release(request);
@@ -478,12 +547,15 @@ static void *take(void *context)
             continue;
         }
         /* ECANCELED: another request of this process took the place of this one. */
-        if ((error != 0 && refused(answered, error)) || failures == WORKER_TRIES) {
+        if (try_again(answered, error, &failures)) {
+            continue;
+        }
+        if (end_stream(s)) {
             break;
         }
-        pause_for(failures++);
+        /* A handler that was set meanwhile is asked for as by a new thread. */
+        failures = 0;
     }
-    unlink_stream(s);
     stream_free(s);
     return NULL;
 }
@@ -535,6 +607,7 @@ void xpc_set_event_stream_handler(const char *stream, dispatch_queue_t queue, xp
         /* Its thread asks already: the next event goes to the new handler. */
         old = s->target;
         s->target = target;
+        s->renewed = true;
     }
     else {
         made->target = target;
@@ -815,6 +888,7 @@ static void *publish(void *context)
 {
     struct _xpc_event_publisher_s *p = context;
     unsigned failures = 0;
+    uint64_t after = 0; /* the serial of the last answer that the handler has taken in */
     uint32_t queued;
     bool limited;
     int error;
@@ -830,13 +904,24 @@ static void *publish(void *context)
         xpc_object_t request = request_create("events-next", p->stream);
         xpc_object_t reply = NULL;
         bool answered = false;
+        uint64_t serial = 0;
         bool news;
 
         error = ENOMEM;
+        /* Only this says that the changes were taken in; without it launchd gives them again. */
+        if (request != NULL && after != 0) {
+            xpc_dictionary_set_uint64(request, "after", after);
+            if (xpc_dictionary_get_count(request) != 4) {
+                xpc_release(request);
+                request = NULL;
+            }
+        }
         if (request != NULL) {
             error = send_once(request, &reply, &answered);
         }
-        news = error == 0 && has_news(p, reply);
+        /* Changes without a serial could never be said to be taken in. */
+        news =
+            error == 0 && has_news(p, reply) && get_number(reply, "serial", &serial) && serial != 0;
         if (news) {
             failures = 0;
             /* The changes are work until the handler has them. */
@@ -845,6 +930,7 @@ static void *publish(void *context)
             dispatch_async_f(p->queue, p, call_changes);
             dispatch_semaphore_wait(p->handled, DISPATCH_TIME_FOREVER);
             p->reply = NULL;
+            after = serial;
         }
         else if (error == 0) {
             /* launchd keeps a request that it has nothing for: this is not its answer. */
@@ -856,10 +942,9 @@ static void *publish(void *context)
         if (news) {
             continue;
         }
-        if (refused(answered, error) || failures == WORKER_TRIES) {
+        if (!try_again(answered, error, &failures)) {
             break;
         }
-        pause_for(failures++);
     }
     /* ECANCELED: another request of this process took the place of this one. */
     if (error != ECANCELED && p->error_handler != NULL) {

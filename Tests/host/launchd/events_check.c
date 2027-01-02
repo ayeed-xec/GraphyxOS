@@ -48,8 +48,48 @@ static void settle(void)
     }
 }
 
+/*
+ * What each process has taken in of each stream: the serial of its last answer with changes
+ * and the id of its last event. The requests of the tests name them as the library does,
+ * unless a test says what it names.
+ */
+struct seen {
+    pid_t pid;
+    char stream[EVENT_STREAM_NAME_MAX + 2];
+    uint64_t serial;
+    uint64_t id;
+};
+
+static struct seen all_seen[4096];
+static size_t nseen;
+
+static struct seen *seen_of(pid_t pid, const char *stream)
+{
+    struct seen *seen;
+
+    for (size_t i = nseen; i-- > 0;) {
+        if (all_seen[i].pid == pid && strcmp(all_seen[i].stream, stream) == 0) {
+            return &all_seen[i];
+        }
+    }
+    if (nseen == sizeof(all_seen) / sizeof(all_seen[0])) {
+        /* Those of processes that ended long ago. */
+        nseen = 0;
+    }
+    seen = &all_seen[nseen++];
+    memset(seen, 0, sizeof(*seen));
+    seen->pid = pid;
+    snprintf(seen->stream, sizeof(seen->stream), "%s", stream);
+    return seen;
+}
+
+/* The next answers that cannot be sent. */
+static unsigned unsent;
+
 static void open_world(void)
 {
+    nseen = 0;
+    unsent = 0;
     fake_platform_init(&f);
     f.now_ms = 1000;
     CHECK_INT(runtime_init(&rt, &f.p, NULL, 0), 0);
@@ -139,7 +179,7 @@ static void hold(const struct service *svc, bool on)
             strlen(label) >= sizeof(f.spawn_refused[0])) {
             abort();
         }
-        snprintf(f.spawn_refused[f.nspawn_refused++], sizeof(f.spawn_refused[0]), "%s", label);
+        memcpy(f.spawn_refused[f.nspawn_refused++], label, strlen(label) + 1);
     }
 }
 
@@ -351,6 +391,7 @@ struct told_change {
     bool add;
     uint64_t token;
     uid_t uid;
+    bool has_asid;
     uint32_t asid;
     size_t length;
     unsigned char bytes[32]; /* the start of the descriptor */
@@ -363,6 +404,8 @@ struct told {
     int error;
     size_t count;
     bool barrier;
+    uint64_t serial;
+    struct seen *seen; /* of the process that asked */
     struct told_change changes[EVENT_CHANGES_MAX];
 };
 
@@ -370,6 +413,8 @@ struct taken {
     struct events_subscriber_waiter waiter; /* first */
     unsigned calls;
     int error;
+    uint64_t id;
+    struct seen *seen; /* of the process that asked */
     char name[EVENT_NAME_MAX + 1];
     bool payload;
     size_t length;
@@ -386,11 +431,9 @@ static uint64_t sum_of(const unsigned char *bytes, size_t length)
     return sum;
 }
 
-/* The next answers that cannot be sent. */
-static unsigned unsent;
-
 static bool was_told(struct events_publisher_waiter *waiter, int error,
-                     const struct events_change *changes, size_t count, bool barrier)
+                     const struct events_change *changes, size_t count, bool barrier,
+                     uint64_t serial)
 {
     struct told *t = (void *)waiter;
 
@@ -403,6 +446,13 @@ static bool was_told(struct events_publisher_waiter *waiter, int error,
     t->error = error;
     t->count = count;
     t->barrier = barrier;
+    t->serial = serial;
+    /* An answer has a serial, and it has something to tell. */
+    CHECK((error == 0) == (serial != 0));
+    CHECK(error != 0 || count != 0 || barrier);
+    if (error == 0 && t->seen != NULL) {
+        t->seen->serial = serial;
+    }
     CHECK(count <= EVENT_CHANGES_MAX);
     CHECK(error == 0 || (changes == NULL && count == 0 && !barrier));
     for (size_t i = 0; i < count && i < EVENT_CHANGES_MAX; i++) {
@@ -417,6 +467,7 @@ static bool was_told(struct events_publisher_waiter *waiter, int error,
             continue;
         }
         c->uid = changes[i].uid;
+        c->has_asid = changes[i].has_asid;
         c->asid = changes[i].asid;
         c->length = changes[i].descriptor_length;
         CHECK(c->length != 0 && c->length <= EVENT_VALUE_MAX);
@@ -431,7 +482,7 @@ static bool was_told(struct events_publisher_waiter *waiter, int error,
 }
 
 static bool was_taken(struct events_subscriber_waiter *waiter, int error, const char *name,
-                      const unsigned char *payload, size_t length)
+                      const unsigned char *payload, size_t length, uint64_t id)
 {
     struct taken *t = (void *)waiter;
 
@@ -442,6 +493,11 @@ static bool was_taken(struct events_subscriber_waiter *waiter, int error, const 
         return false;
     }
     t->error = error;
+    t->id = id;
+    CHECK((error == 0) == (id != 0));
+    if (error == 0 && t->seen != NULL) {
+        t->seen->id = id;
+    }
     CHECK((error == 0) == (name != NULL));
     CHECK(length <= EVENT_VALUE_MAX);
     CHECK((payload != NULL) == (length != 0));
@@ -461,11 +517,19 @@ static struct events_caller of(const struct service *svc)
     return caller;
 }
 
-static int next_as(struct events_caller caller, const char *stream, struct told *t)
+/* A request that names what it names. */
+static int next_after(struct events_caller caller, const char *stream, uint64_t after,
+                      struct told *t)
 {
     memset(t, 0, sizeof(*t));
     t->waiter.done = was_told;
-    return events_next(&rt, &caller, stream, &t->waiter);
+    t->seen = seen_of(caller.pid, stream);
+    return events_next(&rt, &caller, stream, after, &t->waiter);
+}
+
+static int next_as(struct events_caller caller, const char *stream, struct told *t)
+{
+    return next_after(caller, stream, seen_of(caller.pid, stream)->serial, t);
 }
 
 static int next(const struct service *svc, const char *stream, struct told *t)
@@ -473,11 +537,19 @@ static int next(const struct service *svc, const char *stream, struct told *t)
     return next_as(of(svc), stream, t);
 }
 
-static int take_as(struct events_caller caller, const char *stream, struct taken *t)
+static int take_handled(struct events_caller caller, const char *stream, uint64_t handled,
+                        struct taken *t)
 {
     memset(t, 0, offsetof(struct taken, bytes));
     t->waiter.done = was_taken;
-    return events_take(&rt, &caller, stream, &t->waiter);
+    t->seen = seen_of(caller.pid, stream);
+    return events_take(&rt, &caller, stream, handled, &t->waiter);
+}
+
+/* As the library asks: the event that this process was handed before is handled. */
+static int take_as(struct events_caller caller, const char *stream, struct taken *t)
+{
+    return take_handled(caller, stream, seen_of(caller.pid, stream)->id, t);
 }
 
 static int take(const struct service *svc, const char *stream, struct taken *t)
@@ -533,7 +605,7 @@ static bool is_add(const struct told_change *c, enum plain_kind kind, uint64_t n
     unsigned char want[EVENT_VALUE_MAX + 1];
     size_t length = plain(kind, n, want);
 
-    return c->add && c->uid == uid && c->asid == 0 && c->length == length &&
+    return c->add && c->uid == uid && !c->has_asid && c->length == length &&
            c->sum == sum_of(want, length);
 }
 
@@ -912,8 +984,9 @@ static void test_publisher(void)
     CHECK_INT(t.calls, 1);
     CHECK_INT(t.count, 1);
     CHECK(!t.changes[0].add && t.changes[0].token == tokens[3] && !t.barrier);
-    CHECK_INT(unset(b, "s.one", "x"), ENOENT);
-    CHECK_INT(unset(b, "s.none", "x"), ENOENT);
+    /* What is not there is gone as well. */
+    CHECK_INT(unset(b, "s.one", "x"), 0);
+    CHECK_INT(unset(b, "s.none", "x"), 0);
     /* What was added and removed between two requests is nothing. */
     CHECK_INT(set(b, "s.one", "y", 1), 0);
     CHECK_INT(unset(b, "s.one", "y"), 0);
@@ -960,7 +1033,7 @@ static void test_publisher(void)
     start(b);
     caller = of(b);
     caller.pid_version = 2;
-    CHECK_INT(events_set(&rt, &caller, "s.one", "e", NULL, 0), ENOENT);
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", NULL, 0), 0);
     CHECK_INT(unset(b, "s.one", "e"), EPERM);
     end(b);
     start(b);
@@ -1025,7 +1098,7 @@ static void test_publisher(void)
     }
     unload(a);
     unload(p);
-    CHECK(rt.events == NULL);
+    /* The removals of the answer that nobody named are freed a few in each call. */
     close_world();
 }
 
@@ -1130,6 +1203,338 @@ static void test_unsent(void)
     CHECK(is_event(&k, "e1", 101));
     CHECK_INT(unsent, 0);
     unload(a);
+    unload(p);
+    close_world();
+}
+
+/* Only what a process names is taken in: anything else gets the same answer again. */
+static void test_acknowledged(void)
+{
+    static struct told t;
+    static struct taken k;
+    struct told_change first;
+    struct events_caller pc;
+    struct events_caller ac;
+    struct service *p;
+    struct service *a;
+    uint64_t token;
+    uint64_t id;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    start(a);
+    pc = of(p);
+    ac = of(a);
+
+    /* The first answer, and again for a request that does not name it. */
+    CHECK_INT(next_after(pc, "s.one", 0, &t), 0);
+    CHECK(t.calls == 1 && t.error == 0 && t.count == 1 && t.barrier);
+    CHECK_INT(t.serial, 1);
+    first = t.changes[0];
+    token = first.token;
+    CHECK_INT(next_after(pc, "s.one", 0, &t), 0);
+    CHECK(t.calls == 1 && t.error == 0 && t.count == 1 && t.barrier);
+    CHECK_INT(t.serial, 1);
+    CHECK(memcmp(&t.changes[0], &first, sizeof(first)) == 0);
+    CHECK_INT(next_after(pc, "s.one", 7, &t), 0);
+    CHECK(t.calls == 1 && t.count == 1 && t.barrier && t.serial == 1);
+    /* Also when what it told is gone meanwhile: the removal comes after it. */
+    CHECK_INT(set(a, "s.one", "e2", 2), 0);
+    CHECK_INT(unset(a, "s.one", "e1"), 0);
+    CHECK_INT(next_after(pc, "s.one", 0, &t), 0);
+    CHECK(t.calls == 1 && t.count == 1 && t.barrier && t.serial == 1);
+    CHECK(memcmp(&t.changes[0], &first, sizeof(first)) == 0);
+    CHECK_INT(fire(p, "s.one", token, 1), ESRCH);
+    /* Named: the next answer has what came since. */
+    CHECK_INT(next_after(pc, "s.one", 1, &t), 0);
+    CHECK(t.calls == 1 && t.count == 2 && !t.barrier);
+    CHECK_INT(t.serial, 2);
+    CHECK(!t.changes[0].add && t.changes[0].token == token);
+    CHECK(t.changes[1].add && t.changes[1].token > token);
+    token = t.changes[1].token;
+    /* A request that waits is answered with the next serial. */
+    CHECK_INT(next_after(pc, "s.one", 2, &t), 0);
+    CHECK_INT(t.calls, 0);
+    CHECK_INT(set(a, "s.one", "e3", 3), 0);
+    CHECK(t.calls == 1 && t.count == 1 && t.serial == 3);
+    /* An answer that was not sent is none: its serial comes with the next one. */
+    CHECK_INT(next_after(pc, "s.one", 3, &t), 0);
+    CHECK_INT(t.calls, 0);
+    unsent = 1;
+    CHECK_INT(set(a, "s.one", "e4", 4), 0);
+    CHECK(t.calls == 1 && t.error == ENOMEM);
+    CHECK_INT(next_after(pc, "s.one", 3, &t), 0);
+    CHECK(t.calls == 1 && t.error == 0 && t.count == 1 && t.changes[0].add);
+    CHECK_INT(t.serial, 4);
+    /* A new process starts from nothing, whatever it names. */
+    end(p);
+    start(p);
+    pc = of(p);
+    CHECK_INT(next_after(pc, "s.one", 4, &t), 0);
+    CHECK(t.calls == 1 && t.error == 0 && t.count == 3 && t.barrier);
+    CHECK_INT(t.serial, 1);
+    CHECK_INT(t.changes[0].token, token);
+
+    CHECK_INT(fire(p, "s.one", token, 10), 0);
+    CHECK_INT(fire(p, "s.one", token, 11), 0);
+    CHECK_INT(take_handled(ac, "s.one", 0, &k), 0);
+    CHECK(is_event(&k, "e2", 10));
+    id = k.id;
+    CHECK(id != 0);
+    /* Without `handled`, or with another number, the same event again. */
+    CHECK_INT(take_handled(ac, "s.one", 0, &k), 0);
+    CHECK(is_event(&k, "e2", 10));
+    CHECK_INT(k.id, id);
+    CHECK_INT(take_handled(ac, "s.one", id + 1, &k), 0);
+    CHECK(is_event(&k, "e2", 10));
+    CHECK_INT(k.id, id);
+    /* Named: the next one. */
+    CHECK_INT(take_handled(ac, "s.one", id, &k), 0);
+    CHECK(is_event(&k, "e2", 11));
+    CHECK(k.id > id);
+    /* The id of the one before, as after an answer that was lost: nothing is dropped. */
+    CHECK_INT(take_handled(ac, "s.one", id, &k), 0);
+    CHECK(is_event(&k, "e2", 11));
+    id = k.id;
+    /* An event that this process was not handed is not handled by its id. */
+    end(a);
+    start(a);
+    ac = of(a);
+    CHECK_INT(take_handled(ac, "s.one", id, &k), 0);
+    CHECK(is_event(&k, "e2", 11));
+    CHECK_INT(k.id, id);
+    CHECK_INT(take_handled(ac, "s.one", id, &k), 0);
+    CHECK_INT(k.calls, 0);
+    CHECK(!events_wanted(&rt, a));
+    /* Nor one whose answer was not sent. */
+    unsent = 1;
+    CHECK_INT(fire(p, "s.one", token, 12), 0);
+    CHECK(k.calls == 1 && k.error == ENOMEM);
+    CHECK_INT(take_handled(ac, "s.one", id + 1, &k), 0);
+    CHECK(is_event(&k, "e2", 12));
+    CHECK_INT(k.id, id + 1);
+    CHECK(events_wanted(&rt, a));
+    unload(a);
+    unload(p);
+    close_world();
+}
+
+/* The version of a job's process is kept for its run, also when launchd keeps nothing else. */
+static void test_bound(void)
+{
+    static unsigned char one[EVENT_VALUE_MAX + 1];
+    struct events_caller caller;
+    struct service *a;
+    size_t length;
+
+    open_world();
+    a = load(&rt.system, "a", "");
+    start(a);
+    caller = of(a);
+    CHECK_INT(set(a, "s.one", "e", 1), 0);
+    CHECK_INT(unset(a, "s.one", "e"), 0);
+    CHECK(a->events == NULL);
+    /* A program that the process executed later is not the job. */
+    caller.pid_version = 2;
+    length = plain(PLAIN_UINT, 1, one);
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", one, length), EPERM);
+    CHECK(a->events == NULL);
+    caller.pid_version = 1;
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", one, length), 0);
+    CHECK_INT(unset(a, "s.one", "e"), 0);
+    /* The next process is known by the version it asks with first. */
+    end(a);
+    start(a);
+    caller = of(a);
+    caller.pid_version = 2;
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", one, length), 0);
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", NULL, 0), 0);
+    CHECK(a->events == NULL);
+    caller.pid_version = 1;
+    CHECK_INT(events_set(&rt, &caller, "s.one", "e", one, length), EPERM);
+    unload(a);
+    close_world();
+}
+
+/* What a publisher set for its stream holds for its process, not for the next one. */
+static void test_limit_forgotten(void)
+{
+    struct service *p;
+    struct service *a;
+    uint64_t token;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    token = ask(p, "s.one")->changes[0].token;
+    CHECK_INT(limit(p, "s.one", 0), EINVAL);
+    CHECK_INT(limit(p, "s.one", 1), 0);
+    CHECK_INT(fire(p, "s.one", token, 1), 0);
+    CHECK_INT(fire(p, "s.one", token, 2), ENOBUFS);
+    end(p);
+    start(p);
+    CHECK_INT(fire(p, "s.one", token, 2), 0);
+    /* More than launchd's own number is that number. */
+    CHECK_INT(limit(p, "s.one", 1000), 0);
+    for (uint64_t n = 3; n <= EVENT_QUEUE_MAX; n++) {
+        CHECK_INT(fire(p, "s.one", token, n), 0);
+    }
+    CHECK_INT(fire(p, "s.one", token, 65), ENOBUFS);
+    unload(a);
+    unload(p);
+    close_world();
+}
+
+/* The events of an entry go with it, and start nothing. */
+static void test_entry_gone(void)
+{
+    static struct taken k;
+    struct service *p;
+    struct service *a;
+    struct told *now;
+    uint64_t one;
+    uint64_t two;
+
+    open_world();
+    p = load(&rt.system, "pub", PUBLISHES("s.one"));
+    a = load(&rt.system, "a", LAUNCH(STREAM("s.one", EVENT("e1", "1"))));
+    start(p);
+    start(a);
+    one = ask(p, "s.one")->changes[0].token;
+    CHECK_INT(set(a, "s.one", "e2", 2), 0);
+    two = ask(p, "s.one")->changes[0].token;
+    CHECK_INT(fire(p, "s.one", one, 10), 0);
+    CHECK_INT(fire(p, "s.one", one, 11), 0);
+    CHECK_INT(fire(p, "s.one", two, 20), 0);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e1", 10));
+    /* Removed: the one that waited is gone, the one that the process has is its own. */
+    CHECK_INT(unset(a, "s.one", "e1"), 0);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK(is_event(&k, "e2", 20));
+    /* Replaced: the event was for the entry that was there. */
+    CHECK_INT(fire(p, "s.one", two, 21), 0);
+    CHECK_INT(set(a, "s.one", "e2", 3), 0);
+    CHECK_INT(take(a, "s.one", &k), 0);
+    CHECK_INT(k.calls, 0);
+    CHECK(!events_wanted(&rt, a));
+    now = ask(p, "s.one");
+    CHECK(now->count == 3 && now->changes[2].add);
+    two = now->changes[2].token;
+    /* The process ends with an event of an entry that is gone: nothing waits for the job. */
+    CHECK_INT(fire(p, "s.one", two, 30), 0);
+    CHECK(is_event(&k, "e2", 30));
+    CHECK_INT(fire(p, "s.one", two, 31), 0);
+    CHECK_INT(unset(a, "s.one", "e2"), 0);
+    CHECK(events_wanted(&rt, a));
+    end(a);
+    CHECK(!events_wanted(&rt, a));
+    hold(a, false);
+    f.now_ms += 2 * THROTTLE;
+    settle();
+    CHECK(a->pid <= 0);
+    CHECK_INT(fake_log_count_with(&f, DROPPED), 0);
+    unload(a);
+    unload(p);
+    close_world();
+}
+
+/* What the events and the descriptors of one user may hold. */
+static void test_bytes(void)
+{
+    static struct taken k;
+    static uint64_t tokens[8][8];
+    struct service *jobs[8];
+    struct domain *user;
+    struct service *p;
+    struct service *root;
+    struct events_caller caller;
+    uint64_t root_token;
+    unsigned long fired = 0;
+    size_t n = 0;
+    int error = 0;
+    char stream[16];
+    char label[16];
+
+    open_world();
+    user = user_domain(USER);
+    add_text(&n, "<key>PublishesEvents</key><array>");
+    for (int s = 0; s < 8; s++) {
+        add_text(&n, "<string>b.%d</string>", s);
+    }
+    add_text(&n, "</array>");
+    p = load(&rt.system, "pub", keys_text);
+    n = 0;
+    add_text(&n, "<key>LaunchEvents</key><dict>");
+    for (int s = 0; s < 8; s++) {
+        add_text(&n, "<key>b.%d</key><dict><key>e</key><dict/></dict>", s);
+    }
+    add_text(&n, "</dict>");
+    for (int j = 0; j < 8; j++) {
+        snprintf(label, sizeof(label), "user%d", j);
+        jobs[j] = load(user, label, keys_text);
+        hold(jobs[j], true);
+    }
+    root = load(&rt.system, "root", LAUNCH(STREAM("b.0", EVENT("e", "1"))));
+    hold(root, true);
+    start(p);
+    for (int s = 0; s < 8; s++) {
+        struct told *now;
+
+        snprintf(stream, sizeof(stream), "b.%d", s);
+        now = ask(p, stream);
+        CHECK_INT(now->count, s == 0 ? 9 : 8);
+        /* In the order in which the jobs were loaded. */
+        for (int j = 0; j < 8; j++) {
+            tokens[j][s] = now->changes[j].token;
+            CHECK_INT(now->changes[j].uid, USER);
+        }
+        if (s == 0) {
+            root_token = now->changes[8].token;
+        }
+    }
+    /* 64 feeds of 64 events of 4096 bytes are more than one user may have. */
+    for (int j = 0; j < 8 && error == 0; j++) {
+        for (int s = 0; s < 8 && error == 0; s++) {
+            snprintf(stream, sizeof(stream), "b.%d", s);
+            for (unsigned i = 0; i < EVENT_QUEUE_MAX && error == 0; i++) {
+                error = fire_kind(p, stream, tokens[j][s], PLAIN_FULL, i);
+                fired += error == 0;
+            }
+        }
+    }
+    CHECK_INT(error, ENOBUFS);
+    CHECK(fired * EVENT_VALUE_MAX <= USER_EVENT_BYTES_MAX);
+    CHECK((fired + 1) * (EVENT_VALUE_MAX + 256) > USER_EVENT_BYTES_MAX - 64 * 256);
+    /* Not in another feed either, and no descriptor; another user is not held up by it. */
+    CHECK_INT(fire_kind(p, "b.7", tokens[7][7], PLAIN_FULL, 1), ENOBUFS);
+    start(jobs[7]);
+    caller = of(jobs[7]);
+    (void)plain(PLAIN_FULL, 1, value);
+    CHECK_INT(events_set(&rt, &caller, "b.7", "more", value, EVENT_VALUE_MAX), ENOSPC);
+    CHECK_INT(fire_kind(p, "b.0", root_token, PLAIN_FULL, 1), 0);
+    /* An event that is handled makes room for one. */
+    start(jobs[0]);
+    CHECK_INT(take(jobs[0], "b.0", &k), 0);
+    CHECK_INT(k.calls, 1);
+    CHECK_INT(fire_kind(p, "b.7", tokens[7][7], PLAIN_FULL, 1), ENOBUFS);
+    CHECK_INT(take(jobs[0], "b.0", &k), 0);
+    CHECK_INT(k.calls, 1);
+    CHECK_INT(fire_kind(p, "b.7", tokens[7][7], PLAIN_FULL, 1), 0);
+    CHECK_INT(fire_kind(p, "b.7", tokens[7][7], PLAIN_FULL, 2), ENOBUFS);
+    for (int j = 0; j < 8; j++) {
+        unload(jobs[j]);
+    }
+    /* Nothing is counted for a user who has nothing. */
+    jobs[0] = load(user, "again", keys_text);
+    hold(jobs[0], true);
+    snprintf(stream, sizeof(stream), "b.%d", 3);
+    CHECK_INT(fire_kind(p, stream, ask(p, stream)->changes[8].token, PLAIN_FULL, 1), 0);
+    unload(jobs[0]);
+    unload(root);
     unload(p);
     close_world();
 }
@@ -1447,12 +1852,10 @@ static void test_events(void)
     CHECK_INT(now->count, 1);
     CHECK_INT(fire(p, "s.two", now->changes[0].token, 300), 0);
     CHECK(is_event(&k2, "late", 300));
-    /* An event that waits goes to the job although the entry is removed then. */
+    /* An event that waits goes with its entry. */
     CHECK_INT(fire(p, "s.two", now->changes[0].token, 301), 0);
     CHECK_INT(unset(a, "s.two", "late"), 0);
     CHECK_INT(fire(p, "s.two", now->changes[0].token, 302), ESRCH);
-    CHECK_INT(take(a, "s.two", &k2), 0);
-    CHECK(is_event(&k2, "late", 301));
     CHECK_INT(take(a, "s.two", &k2), 0);
     CHECK_INT(k2.calls, 0);
     /* The stream of activities is not one of these. */
@@ -1535,10 +1938,10 @@ static void test_queue(void)
     CHECK_INT(fire(p, "s.one", ta, 70), 0);
     CHECK(is_event(&k, "e1", 70));
     CHECK_INT(fire(p, "s.one", ta, 71), ENOBUFS);
-    /* The number is the stream's as long as its publisher is loaded. */
+    /* The number is the stream's as long as the process lives that set it. */
     end(p);
     start(p);
-    CHECK_INT(fire(p, "s.one", ta, 71), ENOBUFS);
+    CHECK_INT(fire(p, "s.one", ta, 71), 0);
     unload(p);
     p = load(&rt.system, "pub", PUBLISHES("s.one"));
     start(p);
@@ -2102,9 +2505,10 @@ static void test_bounded(void)
     CHECK_INT(before - f.live, 0);
     CHECK_INT(fire(p, "s.1", tokens[1], 1), ESRCH);
     /* Removals that the publisher did not ask for go the same way when it ends. */
+    /* With the one of the answer that no request named. */
     before = f.live;
     end(p);
-    CHECK_INT(before - f.live, PUBLISHER_STREAMS_MAX - 1);
+    CHECK_INT(before - f.live, PUBLISHER_STREAMS_MAX);
     unload(a);
     unload(b);
     unload(p);
@@ -2149,6 +2553,8 @@ struct model_event {
     uint64_t n;
     unsigned runs;
     bool late;
+    uint64_t id; /* once it was handed out */
+    bool orphan; /* its entry went while the process had it */
 };
 
 struct model_entry {
@@ -2165,6 +2571,7 @@ struct model_feed {
     struct model_event events[EVENT_QUEUE_MAX];
     size_t count;
     bool handed;
+    uint64_t last_id; /* of the newest event that was handed out */
     struct taken *waiter;
 };
 
@@ -2174,6 +2581,12 @@ struct model_stream {
     bool barrier;
     struct told *waiter;
     uint64_t limit;
+    /* The last answer to the publisher's process of now, until it names the serial. */
+    uint64_t serial;
+    bool unacked;
+    struct told last;
+    uint64_t held[EVENT_CHANGES_MAX]; /* tokens of that answer which are gone since */
+    size_t nheld;
 };
 
 struct model_job {
@@ -2194,7 +2607,9 @@ static struct model {
     uint64_t counter;
     unsigned long drops;
     unsigned long delivered;
+    unsigned long handed_again;
     unsigned long told_changes;
+    unsigned long told_again;
     uint32_t seed;
 } m;
 
@@ -2272,17 +2687,51 @@ static void forget_token(uint64_t token)
     m.history[m.nhistory++ % HISTORY] = token;
 }
 
-/* The entry is no more: a removal for the publisher that was told of it. */
-static void model_remove(int s, struct model_entry *entry)
+static void model_pop_at(struct model_feed *feed, size_t at)
+{
+    memmove(&feed->events[at], &feed->events[at + 1],
+            (feed->count - at - 1) * sizeof(feed->events[0]));
+    feed->count--;
+}
+
+/*
+ * The entry is no more: a removal for the publisher that was told of it, once the publisher
+ * has taken in the answer that told it. The events that wait for the entry go with it; the
+ * one that the process has stays until the process says it is handled, or ends.
+ */
+static void model_remove(int j, int s, int n)
 {
     struct model_stream *stream = &m.streams[s];
+    struct model_feed *feed = &m.jobs[j].feeds[s];
+    struct model_entry *entry = &feed->entries[n];
+    bool held = false;
 
     if (entry->told) {
-        if (stream->ngone == GONE_MAX) {
-            abort();
+        for (size_t i = 0; stream->unacked && i < stream->last.count; i++) {
+            held = held ||
+                   (stream->last.changes[i].add && stream->last.changes[i].token == entry->token);
         }
-        stream->gone[stream->ngone++] = entry->token;
+        if (held) {
+            stream->held[stream->nheld++] = entry->token;
+        }
+        else {
+            if (stream->ngone == GONE_MAX) {
+                abort();
+            }
+            stream->gone[stream->ngone++] = entry->token;
+        }
         forget_token(entry->token);
+    }
+    for (size_t i = feed->count; i-- > 0;) {
+        if (feed->events[i].name != n || feed->events[i].orphan) {
+            continue;
+        }
+        if (i == 0 && feed->handed) {
+            feed->events[i].orphan = true;
+        }
+        else {
+            model_pop_at(feed, i);
+        }
     }
     memset(entry, 0, sizeof(*entry));
 }
@@ -2355,6 +2804,19 @@ static void model_tell(int s)
     if (t == NULL) {
         return;
     }
+    if (stream->unacked) {
+        /* The same answer again, whatever has happened since. */
+        CHECK_INT(t->calls, 1);
+        CHECK_INT(t->error, 0);
+        CHECK_INT(t->serial, stream->serial);
+        CHECK_INT(t->count, stream->last.count);
+        CHECK_INT(t->barrier, stream->last.barrier);
+        CHECK(memcmp(t->changes, stream->last.changes, sizeof(t->changes)) == 0);
+        m.told_again++;
+        free(t);
+        stream->waiter = NULL;
+        return;
+    }
     for (int j = 0; j < JOBS; j++) {
         for (int n = 0; n < NAMES; n++) {
             struct model_entry *entry = &m.jobs[j].feeds[s].entries[n];
@@ -2405,6 +2867,10 @@ static void model_tell(int s)
     m.told_changes += t->count;
     stream->ngone = 0;
     stream->barrier = true;
+    CHECK_INT(t->serial, stream->serial + 1);
+    stream->serial++;
+    stream->unacked = true;
+    stream->last = *t;
     free(t);
     stream->waiter = NULL;
 }
@@ -2426,6 +2892,17 @@ static void model_hand(int j, int s)
     CHECK(strcmp(t->name, model_names[feed->events[0].name]) == 0);
     CHECK_INT(t->length, length);
     CHECK(t->length == length && memcmp(t->bytes, want, length) == 0);
+    /* An event has one id, and no two have the same. */
+    CHECK(t->id != 0);
+    if (feed->events[0].id == 0) {
+        CHECK(t->id > feed->last_id);
+        feed->events[0].id = t->id;
+        feed->last_id = t->id;
+    }
+    else {
+        CHECK_INT(t->id, feed->events[0].id);
+        m.handed_again++;
+    }
     m.delivered++;
     feed->handed = true;
     free(t);
@@ -2434,8 +2911,7 @@ static void model_hand(int j, int s)
 
 static void model_pop(struct model_feed *feed)
 {
-    memmove(&feed->events[0], &feed->events[1], (feed->count - 1) * sizeof(feed->events[0]));
-    feed->count--;
+    model_pop_at(feed, 0);
     feed->handed = false;
 }
 
@@ -2456,9 +2932,6 @@ static void model_settle(unsigned long drops_before)
         if (job->svc != NULL) {
             CHECK_INT(job->svc->events != NULL, model_exists(j));
             CHECK_INT(events_wanted(&rt, job->svc), model_waiting(j) != 0);
-        }
-        if (!model_exists(j)) {
-            job->bound = 0;
         }
     }
     /* One line for each event that is dropped. */
@@ -2485,6 +2958,11 @@ static void model_process_ended(int j)
             expect_cancelled_told(&stream->waiter);
             stream->ngone = 0;
             stream->barrier = false;
+            stream->serial = 0;
+            stream->unacked = false;
+            stream->nheld = 0;
+            /* What it set for its stream goes with it. */
+            stream->limit = EVENT_QUEUE_MAX;
             for (int k = 0; k < JOBS; k++) {
                 for (int n = 0; n < NAMES; n++) {
                     m.jobs[k].feeds[s].entries[n].told = false;
@@ -2492,6 +2970,10 @@ static void model_process_ended(int j)
             }
         }
         expect_cancelled_taken(&feed->waiter);
+        if (feed->count != 0 && feed->events[0].orphan) {
+            /* Nobody waits for it any more. */
+            model_pop(feed);
+        }
         if (feed->count != 0) {
             bool counts = feed->handed || !feed->events[0].late;
 
@@ -2571,7 +3053,7 @@ static void op_unload(int j)
         }
         for (int n = 0; n < NAMES; n++) {
             if (feed->entries[n].alive) {
-                model_remove(s, &feed->entries[n]);
+                model_remove(j, s, n);
             }
         }
         feed->count = 0;
@@ -2600,21 +3082,14 @@ static bool model_caller(int j, enum who who, struct events_caller *caller)
                   : model_running(j)  ? job->svc->pid
                                       : 88888;
     known = model_running(j) && who != WHO_OTHER && who != WHO_NOBODY;
-    if (known && model_exists(j)) {
+    /* Also of a job that launchd keeps nothing else for. */
+    if (known) {
         if (job->bound != 0 && job->bound != caller->pid_version) {
             return false;
         }
         job->bound = caller->pid_version;
     }
     return known;
-}
-
-/* After a call that launchd took for the job's: its process is known by this version now. */
-static void model_bind(int j, const struct events_caller *caller)
-{
-    if (model_exists(j)) {
-        m.jobs[j].bound = caller->pid_version;
-    }
 }
 
 enum name_kind {
@@ -2664,33 +3139,44 @@ static void op_set(int j, enum who who, int s, enum name_kind stream_kind, int n
         want = plain_error(kind);
     }
     else if (kind == PLAIN_NONE) {
-        want = entry->alive ? 0 : ENOENT;
+        /* One that is not there is gone as well. */
+        want = 0;
         if (entry->alive) {
-            model_remove(s, entry);
+            model_remove(j, s, n);
         }
     }
     else {
         want = 0;
         if (entry->alive) {
-            model_remove(s, entry);
+            model_remove(j, s, n);
         }
         model_add(j, s, n, kind, number);
     }
     CHECK_INT(events_set(&rt, &caller, stream_arg(s, stream_kind), name,
                          kind == PLAIN_NONE ? NULL : value, length),
               want);
-    if (want != EPERM) {
-        model_bind(j, &caller);
-    }
     model_settle(drops);
 }
 
-static void op_take(int j, enum who who, int s, enum name_kind stream_kind)
+/* What a request says of the answer before it. */
+enum says {
+    SAYS_RIGHT,   /* what the process has taken in */
+    SAYS_NOTHING, /* as after an answer that was lost */
+    SAYS_OTHER,   /* a number that is not it */
+};
+
+static void op_take(int j, enum who who, int s, enum name_kind stream_kind, enum says says)
 {
     struct model_feed *feed = &m.jobs[j].feeds[s];
     unsigned long drops = m.drops;
     struct events_caller caller;
     struct taken *t = calloc(1, sizeof(*t));
+    uint64_t first = feed->count != 0 ? feed->events[0].id : 0;
+    /* The one it has, or the one it had last when the answer after that was lost. */
+    uint64_t handled = says == SAYS_NOTHING ? 0
+                       : says == SAYS_OTHER ? first + 1 + any(3)
+                       : feed->handed       ? first
+                                            : feed->last_id;
     int want;
 
     if (t == NULL) {
@@ -2698,20 +3184,21 @@ static void op_take(int j, enum who who, int s, enum name_kind stream_kind)
     }
     model_begin();
     want = !model_caller(j, who, &caller) ? EPERM : stream_error(stream_kind);
-    CHECK_INT(take_as(caller, stream_arg(s, stream_kind), t), want);
+    CHECK_INT(take_handled(caller, stream_arg(s, stream_kind), handled, t), want);
     if (want != 0) {
         CHECK_INT(t->calls, 0);
         free(t);
     }
     else {
         expect_cancelled_taken(&feed->waiter);
-        if (feed->handed) {
+        if (feed->handed && handled != 0 && handled == first) {
             model_pop(feed);
         }
+        else {
+            /* Nothing is dropped, and the first one is the answer again. */
+            feed->handed = false;
+        }
         feed->waiter = t;
-    }
-    if (want != EPERM) {
-        model_bind(j, &caller);
     }
     model_settle(drops);
 }
@@ -2721,11 +3208,15 @@ static bool model_publishes(int j, int s, enum name_kind stream_kind)
     return stream_kind == NAME_GOOD && model_publisher[s] == j;
 }
 
-static void op_next(int j, enum who who, int s, enum name_kind stream_kind)
+static void op_next(int j, enum who who, int s, enum name_kind stream_kind, enum says says)
 {
+    struct model_stream *stream = &m.streams[s];
     unsigned long drops = m.drops;
     struct events_caller caller;
     struct told *t = calloc(1, sizeof(*t));
+    uint64_t after = says == SAYS_NOTHING ? 0
+                     : says == SAYS_OTHER ? stream->serial + 1 + any(3)
+                                          : stream->serial;
     int want;
 
     if (t == NULL) {
@@ -2733,14 +3224,25 @@ static void op_next(int j, enum who who, int s, enum name_kind stream_kind)
     }
     model_begin();
     want = model_caller(j, who, &caller) && model_publishes(j, s, stream_kind) ? 0 : EPERM;
-    CHECK_INT(next_as(caller, stream_arg(s, stream_kind), t), want);
+    CHECK_INT(next_after(caller, stream_arg(s, stream_kind), after, t), want);
     if (want != 0) {
         CHECK_INT(t->calls, 0);
         free(t);
     }
     else {
-        expect_cancelled_told(&m.streams[s].waiter);
-        m.streams[s].waiter = t;
+        expect_cancelled_told(&stream->waiter);
+        if (stream->unacked && after == stream->serial) {
+            /* It has the last answer: what went since is a removal now. */
+            stream->unacked = false;
+            for (size_t i = 0; i < stream->nheld; i++) {
+                if (stream->ngone == GONE_MAX) {
+                    abort();
+                }
+                stream->gone[stream->ngone++] = stream->held[i];
+            }
+            stream->nheld = 0;
+        }
+        stream->waiter = t;
     }
     model_settle(drops);
 }
@@ -2813,6 +3315,8 @@ static void op_fire(int j, enum who who, int s, enum name_kind stream_kind, uint
         event->n = number;
         event->runs = 0;
         event->late = false;
+        event->id = 0;
+        event->orphan = false;
         for (int k = 0; k < JOBS; k++) {
             if (feed == &m.jobs[k].feeds[s]) {
                 event->late = model_running(k);
@@ -2897,37 +3401,37 @@ static void cycle(bool user)
     op_load(p);
     op_load(a);
     op_start(p);
-    op_next(p, WHO_ITSELF, s, NAME_GOOD);
+    op_next(p, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     op_start(a);
     op_set(a, WHO_ITSELF, s, NAME_GOOD, 1 + (int)any(2), NAME_GOOD,
            any(6) == 0 ? PLAIN_FULL : PLAIN_UINT);
-    op_next(p, WHO_ITSELF, s, NAME_GOOD);
+    op_next(p, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     for (int i = 0; i < fired; i++) {
         op_fire(p, WHO_ITSELF, s, NAME_GOOD, any_token(s), any(8) == 0 ? PLAIN_NONE : PLAIN_UINT);
     }
-    op_take(a, WHO_ITSELF, s, NAME_GOOD);
+    op_take(a, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     if (any(2) == 0) {
-        op_take(a, WHO_ITSELF, s, NAME_GOOD);
+        op_take(a, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     }
     /* The subscriber ends on what it was handed, and its next run gets that again. */
     op_crash(a);
     op_start(a);
-    op_take(a, WHO_ITSELF, s, NAME_GOOD);
+    op_take(a, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     if (any(4) == 0) {
         op_crash(a);
         op_start(a);
-        op_take(a, WHO_ITSELF, s, NAME_GOOD);
+        op_take(a, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
         op_crash(a);
         op_start(a);
-        op_take(a, WHO_ITSELF, s, NAME_GOOD);
+        op_take(a, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     }
     /* The publisher ends and starts from the whole list. */
-    op_next(p, WHO_ITSELF, s, NAME_GOOD);
+    op_next(p, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     op_crash(p);
     op_start(p);
-    op_next(p, WHO_ITSELF, s, NAME_GOOD);
+    op_next(p, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     op_fire(p, WHO_ITSELF, s, NAME_GOOD, any_token(s), PLAIN_UINT);
-    op_next(p, WHO_ITSELF, s, NAME_GOOD);
+    op_next(p, WHO_ITSELF, s, NAME_GOOD, SAYS_RIGHT);
     if (any(2) == 0) {
         op_unload(a);
         op_unload(p);
@@ -2999,6 +3503,13 @@ static enum plain_kind any_plain(bool none)
                          : PLAIN_UINT;
 }
 
+static enum says any_says(void)
+{
+    uint32_t r = any(8);
+
+    return r == 0 ? SAYS_NOTHING : r == 1 ? SAYS_OTHER : SAYS_RIGHT;
+}
+
 static void test_requests(void)
 {
     unsigned long answers[2] = {0, 0};
@@ -3031,12 +3542,12 @@ static void test_requests(void)
                    name_kind == NAME_ACTIVITY ? NAME_GOOD : name_kind, any_plain(true));
         }
         else if (r < 58) {
-            op_take(j, any_who(), s, stream_kind);
+            op_take(j, any_who(), s, stream_kind, any_says());
         }
         else if (r < 72) {
             /* Mostly the publisher itself. */
             op_next(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(),
-                    s, stream_kind);
+                    s, stream_kind, any_says());
         }
         else if (r < 96) {
             op_fire(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(),
@@ -3056,6 +3567,9 @@ static void test_requests(void)
     CHECK(m.delivered > EVENT_FUZZ_ROUNDS / 100);
     CHECK(m.told_changes > EVENT_FUZZ_ROUNDS / 100);
     CHECK(m.drops > 0);
+    /* Answers were given twice, to requests that did not name them. */
+    CHECK(m.handed_again > EVENT_FUZZ_ROUNDS / 1000);
+    CHECK(m.told_again > EVENT_FUZZ_ROUNDS / 1000);
     model_close();
 }
 
@@ -3065,6 +3579,11 @@ void run_events_tests(void)
     test_publisher();
     test_barrier();
     test_unsent();
+    test_acknowledged();
+    test_bound();
+    test_limit_forgotten();
+    test_entry_gone();
+    test_bytes();
     test_starts();
     test_waits();
     test_never_taken();

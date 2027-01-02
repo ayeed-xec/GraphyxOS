@@ -29,6 +29,11 @@
 #define PUBLISHER_STREAMS_MAX 8u
 #define JOB_SUBSCRIPTIONS_MAX 64u
 #define USER_SUBSCRIPTIONS_MAX 1024u
+/*
+ * Bytes that the subscriptions of one uid and the events that wait for its jobs may hold
+ * together, as launchd keeps them. The subscriptions alone cannot take more than 4.7 MiB.
+ */
+#define USER_EVENT_BYTES_MAX (16u * 1024u * 1024u)
 #define EVENT_QUEUE_MAX 64u     /* events of one stream that wait for one job */
 #define EVENT_CHANGES_MAX 64u   /* in one answer, and of one stream in one turn */
 #define EVENT_DELIVERIES_MAX 3u /* runs that may end on one event before it is dropped */
@@ -48,7 +53,8 @@ struct events_change {
     const unsigned char *descriptor;
     size_t descriptor_length;
     uid_t uid;     /* of the subscriber's domain */
-    uint32_t asid; /* its audit session */
+    bool has_asid; /* launchd knows the audit session: only of the domain of a process */
+    uint32_t asid;
 };
 
 /* An events-next that waits. Called once, and may be freed then. */
@@ -58,11 +64,15 @@ struct events_publisher_waiter {
     pid_t pid;
     /*
      * error 0: count changes, and barrier when the publisher now knows all that were there.
-     * False when the answer could not be sent: then the process was told nothing, and the
-     * next request gets the same. With an error the result is not looked at.
+     * serial is the number of this answer, never 0: the answers of a stream to one process
+     * count up from 1. launchd keeps what the answer holds until a request names the serial
+     * (events_next, after); a request that does not gets the same answer with the same
+     * serial. False when the answer could not be sent: then it is no answer, its serial is
+     * not used, and the next request gets what there is then. With an error the result is
+     * not looked at.
      */
     bool (*done)(struct events_publisher_waiter *waiter, int error,
-                 const struct events_change *changes, size_t count, bool barrier);
+                 const struct events_change *changes, size_t count, bool barrier, uint64_t serial);
 };
 
 /* An events-take that waits. Called once, and may be freed then. */
@@ -70,9 +80,13 @@ struct events_subscriber_waiter {
     struct events_subscriber_waiter *next;
     struct events_subscriber_waiter **link;
     pid_t pid;
-    /* False when the answer could not be sent: the event waits for the next request. */
+    /*
+     * id names the event, never 0 and never twice while launchd lives; the event has the
+     * same id each time it is handed out. False when the answer could not be sent: the
+     * event was not handed out and waits for the next request.
+     */
     bool (*done)(struct events_subscriber_waiter *waiter, int error, const char *name,
-                 const unsigned char *payload, size_t payload_length);
+                 const unsigned char *payload, size_t payload_length, uint64_t id);
 };
 
 /* ---- definitions (domain.c, demand.c) ---- */
@@ -111,18 +125,43 @@ void events_free(struct runtime *rt);
 /*
  * Each knows the caller's job by the audit token. EPERM: the caller is not the main process of
  * a job, or not the publisher of the stream. They take a waiter when they return 0; the older
- * waiter of the same process and stream is answered with ECANCELED.
+ * waiter of the same process and stream is answered with ECANCELED. The main process is the
+ * one with the pid that launchd started and the pid version of its first request: the
+ * version is kept with the service for as long as it has that process.
+ */
+/*
+ * after: the serial of the last answer that the process has taken in, or 0 for none. Only
+ * that acknowledges the answer; any other number gets it again.
  */
 int events_next(struct runtime *rt, const struct events_caller *caller, const char *stream,
-                struct events_publisher_waiter *waiter);
-/* ESRCH, ENOBUFS, ESHUTDOWN, ENOMEM; the payload is copied. */
+                uint64_t after, struct events_publisher_waiter *waiter);
+/*
+ * ESRCH, ESHUTDOWN, ENOMEM; ENOBUFS when the queue of the job is full or the user of the job
+ * has USER_EVENT_BYTES_MAX. The payload is copied.
+ */
 int events_fire(struct runtime *rt, const struct events_caller *caller, const char *stream,
                 uint64_t token, const unsigned char *payload, size_t payload_length);
+/*
+ * EINVAL for 0; more than EVENT_QUEUE_MAX is that. It holds until the process of the
+ * publisher ends: the next one has EVENT_QUEUE_MAX again.
+ */
 int events_limit(struct runtime *rt, const struct events_caller *caller, const char *stream,
                  uint64_t queued);
+/*
+ * handled: the id of the event that the process has handled, or 0 for none. The oldest
+ * event of the job in the stream is dropped as handled only when it has this id and was
+ * handed to this process. Any other number drops nothing, and the answer is the oldest event
+ * again.
+ */
 int events_take(struct runtime *rt, const struct events_caller *caller, const char *stream,
-                struct events_subscriber_waiter *waiter);
-/* descriptor NULL removes the entry. ENOSPC, ENOMEM; the descriptor is copied. */
+                uint64_t handled, struct events_subscriber_waiter *waiter);
+/*
+ * descriptor NULL removes the entry, and is no error when there is none. The events that
+ * wait for an entry which is removed or replaced are dropped with it, and the job is not
+ * started for them; the one that the process was handed stays its own until it names it as
+ * handled or ends. ENOSPC over a limit of the job or of its user, bytes among them; ENOMEM.
+ * The descriptor is copied.
+ */
 int events_set(struct runtime *rt, const struct events_caller *caller, const char *stream,
                const char *name, const unsigned char *descriptor, size_t descriptor_length);
 

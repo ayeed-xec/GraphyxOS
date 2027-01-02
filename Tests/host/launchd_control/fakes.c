@@ -587,8 +587,10 @@ bool service_disabled(const struct service *service)
 
 /* ---- the world ---- */
 
-static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
+static int take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, size_t length)
 {
+    int error = bytes != NULL ? world->reply_error : 0;
+
     CHECK(ctx == &world->f);
     CHECK(reply != 0 && reply < world->next_right);
     if (reply >= WORLD_REPLIES) {
@@ -603,7 +605,13 @@ static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, si
     if (bytes == NULL) {
         CHECK_INT(length, 0);
         world->ndropped++;
-        return;
+        return 0;
+    }
+    if (error != 0) {
+        /* The right is gone, and nobody got the bytes. */
+        world->reply_error = 0;
+        world->nlost++;
+        return error;
     }
     CHECK(length <= 1024u * 1024u);
     world->bytes = malloc(length);
@@ -611,6 +619,7 @@ static void take_reply(void *ctx, uint64_t reply, const unsigned char *bytes, si
         abort();
     }
     memcpy(world->bytes, bytes, length);
+    return 0;
 }
 
 static void domain_begin(struct domain *domain, enum domain_kind kind, int owner, uint64_t scope)
@@ -736,11 +745,12 @@ void world_tell(struct world *w, int error)
     changes[0].descriptor = w->plain;
     changes[0].descriptor_length = w->plain_length;
     changes[0].uid = 501;
+    changes[0].has_asid = !w->no_session;
     changes[0].asid = 100001;
     changes[1].token = 5;
     w->publisher = NULL;
-    w->events_unsent =
-        !waiter->done(waiter, error, error == 0 ? changes : NULL, error == 0 ? 2 : 0, error == 0);
+    w->events_unsent = !waiter->done(waiter, error, error == 0 ? changes : NULL, error == 0 ? 2 : 0,
+                                     error == 0, error == 0 ? 3 : 0);
 }
 
 void world_hand(struct world *w, int error)
@@ -750,15 +760,16 @@ void world_hand(struct world *w, int error)
     w->subscriber = NULL;
     w->events_unsent = !waiter->done(waiter, error, error == 0 ? "e1" : NULL,
                                      error == 0 && w->plain_length != 0 ? w->plain : NULL,
-                                     error == 0 ? w->plain_length : 0);
+                                     error == 0 ? w->plain_length : 0, error == 0 ? 11 : 0);
 }
 
 int events_next(struct runtime *rt, const struct events_caller *caller, const char *stream,
-                struct events_publisher_waiter *waiter)
+                uint64_t after, struct events_publisher_waiter *waiter)
 {
     int error = events_change("next", caller, stream);
 
     (void)rt;
+    world->event_seen = after;
     if (error != 0) {
         return error;
     }
@@ -773,11 +784,12 @@ int events_next(struct runtime *rt, const struct events_caller *caller, const ch
 }
 
 int events_take(struct runtime *rt, const struct events_caller *caller, const char *stream,
-                struct events_subscriber_waiter *waiter)
+                uint64_t handled, struct events_subscriber_waiter *waiter)
 {
     int error = events_change("take", caller, stream);
 
     (void)rt;
+    world->event_seen = handled;
     if (error != 0) {
         return error;
     }

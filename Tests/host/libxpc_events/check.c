@@ -68,9 +68,12 @@ static bool cut;            /* nobody is there */
 static unsigned exchanges;
 static unsigned lost;
 static unsigned pauses;
-static unsigned longest_ms;   /* the longest pause that was asked for */
-static bool short_of_memory;  /* the library's thread has none for the next event */
-static unsigned went_without; /* how often */
+static unsigned longest_ms;      /* the longest pause that was asked for */
+static bool short_of_memory;     /* the library's thread has none for the next event */
+static unsigned went_without;    /* how often */
+static int lose_events;          /* so many answers with an event do not arrive */
+static int lose_changes;         /* so many answers with changes */
+static void (*at_refusal)(void); /* called once, in the thread that launchd said EPERM to */
 
 xpc_pipe_t played_pipe_create(mach_port_t port, uint64_t flags);
 int played_pipe_routine(xpc_pipe_t pipe, xpc_object_t message, xpc_object_t *reply);
@@ -130,6 +133,22 @@ int played_pipe_routine(xpc_pipe_t pipe, xpc_object_t message, xpc_object_t *rep
     xpc_serialized_dispose(&request);
     if (*reply == NULL) {
         return EPIPE;
+    }
+    if (GET(at_refusal) != NULL && xpc_dictionary_get_int64(*reply, "error") == EPERM) {
+        void (*function)(void) = __atomic_exchange_n(&at_refusal, NULL, __ATOMIC_ACQ_REL);
+
+        if (function != NULL) {
+            function();
+        }
+    }
+    if ((xpc_dictionary_get_string(*reply, "name") != NULL &&
+         __atomic_sub_fetch(&lose_events, 1, __ATOMIC_ACQ_REL) >= 0) ||
+        (xpc_dictionary_get_value(*reply, "serial") != NULL &&
+         __atomic_sub_fetch(&lose_changes, 1, __ATOMIC_ACQ_REL) >= 0)) {
+        /* launchd gave it, and it is lost on its way. */
+        xpc_release(*reply);
+        *reply = NULL;
+        return EIO;
     }
     if (loses && __atomic_load_n(&lose_every, __ATOMIC_RELAXED) != 0) {
         /* launchd did it, and nobody hears. Not one that waited until the losses were over. */
@@ -352,6 +371,8 @@ static void begin(void)
     SET(cut, false);
     SET(lose_every, 0);
     SET(short_of_memory, false);
+    SET(lose_events, 0);
+    SET(lose_changes, 0);
 }
 
 /* The library has nothing any more: no block, no queue, no request, no work. */
@@ -1430,7 +1451,173 @@ static void test_lost(void)
     CHECK_INT(errors_of(&r), 0);
 }
 
+/* ---- answers are named ---- */
+
+/* An answer that is lost on its way comes again, and no other one is taken for handled. */
+static void test_named(void)
+{
+    static struct record r;
+    static struct taken t;
+    xpc_event_publisher_t publisher;
+
+    begin();
+    memset(&t, 0, sizeof(t));
+    for (int i = 0; i < 3; i++) {
+        xpc_object_t payload = payload_of(i);
+
+        side_push("s", "n", payload);
+        xpc_release(payload);
+    }
+    SET(lose_events, 2);
+    xpc_set_event_stream_handler("s", NULL, ^(xpc_object_t event) {
+      take(&t, event);
+    });
+    EVENTUALLY(GET(t.calls) == 3 && side_queued("s") == 0 && side_waiting() == 1);
+    usleep(20000);
+    /* Each one once, in its order; the first was given three times. */
+    CHECK_INT(GET(t.calls), 3);
+    CHECK_INT(GET(t.out_of_order), 0);
+    CHECK_INT(side_again("s", SIDE_TAKE), 2);
+    CHECK_INT(side_count("s", SIDE_TAKE), 6);
+
+    (void)subscribe("p", "a", 1);
+    (void)subscribe("p", "b", 2);
+    SET(lose_changes, 2);
+    publisher = publisher_of("p", NULL, &r);
+    xpc_event_publisher_activate(publisher);
+    EVENTUALLY(barriers_of(&r) == 1);
+    (void)subscribe("p", "c", 3);
+    EVENTUALLY(adds_of(&r) == 3 && side_waiting() == 2);
+    usleep(20000);
+    CHECK_INT(adds_of(&r), 3);
+    CHECK_INT(barriers_of(&r), 1);
+    CHECK_INT(count_of(&r), 4);
+    CHECK_INT(side_again("p", SIDE_NEXT), 2);
+    CHECK_INT(side_count("p", SIDE_NEXT), 5);
+    finish();
+    CHECK_INT(errors_of(&r), 0);
+}
+
+/* launchd has no place for the request now: that is no end, however long it lasts. */
+static void test_no_place(void)
+{
+    static struct record r;
+    static struct taken t;
+    xpc_event_publisher_t publisher;
+    unsigned before;
+
+    begin();
+    memset(&t, 0, sizeof(t));
+    SET(longest_ms, 0);
+    side_refuse("s", SIDE_TAKE, EAGAIN);
+    side_refuse("p", SIDE_NEXT, EAGAIN);
+    before = GET(pauses);
+    xpc_set_event_stream_handler("s", NULL, ^(xpc_object_t event) {
+      take(&t, event);
+    });
+    publisher = publisher_of("p", NULL, &r);
+    xpc_event_publisher_activate(publisher);
+    /* More often than it asks when nobody is there, and never without a pause. */
+    EVENTUALLY(side_count("s", SIDE_TAKE) >= 40 && side_count("p", SIDE_NEXT) >= 40);
+    CHECK(side_count("s", SIDE_TAKE) + side_count("p", SIDE_NEXT) <=
+          (int)(GET(pauses) - before) + 2);
+    CHECK_INT(GET(longest_ms), 10000);
+    CHECK_INT(errors_of(&r), 0);
+    side_push("s", "n", NULL);
+    (void)subscribe("p", "a", 1);
+    side_refuse("s", SIDE_TAKE, 0);
+    side_refuse("p", SIDE_NEXT, 0);
+    EVENTUALLY(GET(t.calls) == 1);
+    EVENTUALLY(adds_of(&r) == 1 && barriers_of(&r) == 1);
+    finish();
+    CHECK_INT(errors_of(&r), 0);
+}
+
+static struct taken late;
+
+static void set_late(void)
+{
+    side_refuse("s", SIDE_TAKE, 0);
+    xpc_set_event_stream_handler("s", NULL, ^(xpc_object_t event) {
+      take(&late, event);
+    });
+}
+
+/* A handler that is set while the thread of its stream is about to end is not lost. */
+static void test_replaced_at_the_end(void)
+{
+    int *counted = &checks;
+
+    begin();
+    memset(&late, 0, sizeof(late));
+    side_refuse("s", SIDE_TAKE, EPERM);
+    /* In the thread of the stream, when launchd has said no and the thread has not gone. */
+    SET(at_refusal, set_late);
+    xpc_set_event_stream_handler("s", NULL, ^(xpc_object_t event) {
+      (void)event;
+      __atomic_add_fetch(counted, 1, __ATOMIC_RELAXED);
+      CHECK(false);
+    });
+    EVENTUALLY(GET(at_refusal) == NULL);
+    side_push("s", "n", NULL);
+    EVENTUALLY(GET(late.calls) == 1);
+    EVENTUALLY(side_count("s", SIDE_TAKE) == 3 && side_waiting() == 1);
+    finish();
+}
+
 /* ---- no memory ---- */
+
+/* A message is decoded whole or not at all, and nothing of it is left. */
+static void test_decode_no_memory(void)
+{
+    static const unsigned char bytes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    xpc_object_t message = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_object_t list = xpc_array_create_empty();
+    xpc_object_t inner = descriptor_of(1);
+    xpc_object_t uuid = xpc_uuid_create(bytes);
+    struct xpc_serialized wire;
+    bool failed = true;
+    int refused = 0;
+    long live;
+
+    xpc_array_set_string(list, 0, "one");
+    xpc_array_append_value(list, inner);
+    xpc_array_set_int64(list, 2, 2);
+    xpc_array_set_string(list, 3, "four");
+    xpc_dictionary_set_string(message, "text", "a string");
+    xpc_dictionary_set_value(message, "list", list);
+    xpc_dictionary_set_value(message, "in", inner);
+    xpc_dictionary_set_data(message, "data", bytes, sizeof(bytes));
+    xpc_dictionary_set_value(message, "uuid", uuid);
+    xpc_dictionary_set_string(message, "last", "the end");
+    CHECK(xpc_serialize(message, 7, 0, &wire));
+    live = counted_live();
+    for (long at = 1; failed; at++) {
+        xpc_object_t got;
+
+        fail_allocation(at);
+        got = xpc_deserialize(wire.data + sizeof(struct xpc_wire_header),
+                              wire.length - sizeof(struct xpc_wire_header), NULL, 0);
+        failed = allocation_failed();
+        refused += failed;
+        if (failed && got != NULL) {
+            CHECK(got == NULL);
+            failed = false;
+        }
+        CHECK(failed || (got != NULL && xpc_equal(got, message)));
+        xpc_release(got);
+        if (counted_live() != live) {
+            CHECK_INT(counted_live(), live);
+            failed = false;
+        }
+    }
+    CHECK(refused > 20);
+    xpc_serialized_dispose(&wire);
+    xpc_release(uuid);
+    xpc_release(inner);
+    xpc_release(list);
+    xpc_release(message);
+}
 
 /* Each allocation of the calling thread in turn: no half request, nothing left behind. */
 static void test_no_memory(void)
@@ -1720,6 +1907,10 @@ int main(void)
     test_gone_at_work();
     test_many();
     test_lost();
+    test_named();
+    test_no_place();
+    test_replaced_at_the_end();
+    test_decode_no_memory();
     test_no_memory();
     test_fork();
     test_threads();

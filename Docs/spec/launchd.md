@@ -1430,16 +1430,17 @@ Apple's published daemons call them (`Services/Libnotify/notifyd/notifyd.c`), an
 
 - A stream has one publisher: a job of the `system` domain whose own property list names it.
   A second property list that names a taken stream is not loaded, like one that names a taken Mach
-  name. `PublishesEvents` in a property list of a user is refused with a line in the log
-  (`pending-probe` R108).
+  name. `PublishesEvents` in a property list of a user is ignored with a line in the log, and the
+  job is loaded without it (`pending-probe` R108).
 - Only the running process of that job may ask for the subscriptions of the stream or fire an
-  event, and launchd knows it by the kernel's audit token, compared with the pid and the start of
-  the job's process. Every other caller gets `EPERM`.
+  event, and launchd knows it by the kernel's audit token: the pid of the job's process, and the pid
+  version with which that process asked first. A program that it executes later has another version
+  and gets `EPERM`, like every other caller.
 - `events-take` and `events-set` are for the main process of a job only: the one that launchd
   started, known by the audit token. A child of it gets `EPERM` (`pending-probe` R111).
 - Any job of any domain may subscribe. A subscriber is told its own events and nothing of anybody
   else's; the publisher is told, for each subscription, the descriptor, the uid of the subscriber's
-  domain and its audit session, and not its label.
+  domain and its audit session when it has one of its own (a pid domain), and not its label.
 - A stream without a publisher is not an error: its subscriptions are kept and nothing happens.
   That is the case for the streams of Apple's daemons which GRAPHYX does not have.
 
@@ -1457,9 +1458,9 @@ nobody.
 
 | Request | From | Answer |
 | --- | --- | --- |
-| `events-next` (`stream`) | publisher | `changes` (array, at most 64: `add` with `token`, `descriptor`, `uid`, `asid`; or `remove` with `token`) and `barrier` (bool) |
+| `events-next` (`stream`, `after` or none) | publisher | `changes` (array, at most 64: `add` with `token`, `descriptor`, `uid` and, for a pid domain, `asid`; or `remove` with `token`), `barrier` (bool) and `serial` |
 | `events-fire` (`stream`, `token`, `payload`) | publisher | none; `ESRCH`, `ENOBUFS`, `ESHUTDOWN` |
-| `events-take` (`stream`) | subscriber | `name`, `payload` |
+| `events-take` (`stream`, `handled` or none) | subscriber | `name`, `payload`, `id` |
 | `events-set` (`stream`, `name`, `descriptor` or none) | subscriber | none; `ENOSPC` |
 | `events-limit` (`stream`, `queued`) | publisher | none |
 
@@ -1467,27 +1468,36 @@ nobody.
   is kept otherwise: one waiting request for each stream. A process that asks for the first time
   gets every subscription as `add`, in as many answers as that takes, and `barrier` true with the
   last of them: the publisher now knows all that were there before it. With no subscription the
-  first answer is empty and has the barrier.
+  first answer is empty and has the barrier. An answer is given again, unchanged, until a request
+  names its `serial` in `after`, so that one that was lost on its way loses nothing.
 - `events-fire` puts the event in the queue of the subscriber's job. When that job does not run,
-  the event is a reason to start it, through the engine of L4. `ESRCH`: no such token in a
+  the event is a reason to start it, in the next turn of the loop and through the engine of L4. The
+  job remembers that reason while it is throttled, disabled or cannot be started, and launchd asks
+  once for each time that it has no process, not in every turn. `ESRCH`: no such token in a
   stream of the caller: it was removed, or it is a token of another publisher's stream, and the
-  answer does not tell which. `ENOBUFS`: the queue of that job is full; the event is not kept, and the publisher
-  decides what that means. `ESHUTDOWN`: the system refuses new starts.
+  answer does not tell which. `ENOBUFS`: the queue of that job is full, or the user's bytes are used
+  up; the event is not kept, and the publisher decides what that means. When every answer to the
+  request is lost, the publisher can be told of a failure although the event is there: at least once
+  holds, at most once is not promised. `ESHUTDOWN`: the system refuses new starts.
 - `events-take` is answered with the next event of the caller's job for that stream, and is kept
-  when there is none. Asking again says that the one before was handled. An event that was handed
-  out and not followed by another `events-take` when the process ends is handed to the next run of
-  the job: an event is delivered at least once (`pending-probe` R109). An event whose subscriber
-  ended three times without asking for the next one is dropped, with one line in the log, so
-  that an event which kills its subscriber does not come back for ever; between the runs the
-  job's own throttle holds.
-- `events-limit` lowers how many events may wait for one subscriber of the stream. It cannot
-  raise the number above launchd's own. Events that already wait stay, also when they are more
+  when there is none. Only `handled` with the `id` of that event says that it was handled; any other
+  request gets the same event again. One that was not named as handled when the process ends is handed
+  to the next run of the job: an event is delivered at least once (`pending-probe` R109). An event
+  that three runs ended with is dropped, with one line in the log, so that an event which kills its
+  subscriber does not come back for ever. A run counts when it was handed the event, and also when
+  the event was there from its start and it never asked; not when the event came while it ran and it
+  ended before it was handed out. Between the runs the job's own throttle holds.
+- `events-set` without a `descriptor` removes the entry; one that is not there is no error.
+- `events-limit` sets how many events may wait for one subscriber of the stream, from 1 to launchd's
+  own number; a larger one counts as that, and 0 is `EINVAL`. It is forgotten when the publisher's
+  process ends. Events that already wait stay, also when they are more
   than the new number; only a new one is refused.
 
 A descriptor and a payload are dictionaries of the control protocol's own values: dictionary,
 array, string, integers, double, bool, data, date, uuid and null, at most 8 levels deep. A Mach
 port, a descriptor of a file, shared memory, a connection or an endpoint in one of them is
-refused with `EINVAL`. They are read by the bounded decoder of the control protocol (ADR-412),
+refused, and the whole request with it. A key twice in one dictionary, at any depth, is `EINVAL`: two
+readers could take a different one of the two. They are read by the bounded decoder of the control protocol (ADR-412),
 which has its fuzzer; there is no second parser.
 
 ### Limits
@@ -1504,6 +1514,8 @@ because a publisher that loops would otherwise fill launchd.
 | name of an event | 512 bytes | the same |
 | a descriptor, a payload, as sent | 4096 bytes | `E2BIG` |
 | events that wait for one job, of one stream | 64 | `ENOBUFS` to the publisher |
+| bytes of the subscriptions and waiting events of one uid | 16 MiB | `ENOBUFS` to the publisher; `ENOSPC` for a subscription |
+| requests of one uid that wait, `activity-next` with them | 512, not for root | `EAGAIN`; libxpc asks again for as long as it lasts |
 | waiting requests | one `events-next` for a stream, one `events-take` for a stream and process | the older one is answered with `ECANCELED` |
 | changes or events of one stream in one turn of the loop | 64 | the rest goes on in the next turn |
 
@@ -1516,10 +1528,11 @@ others.
 
 | What happens | What launchd does |
 | --- | --- |
-| the publisher's process ends | its waiting `events-next` goes with its send-once right. Subscriptions and events that wait stay. The next process of the job starts from the whole list and the barrier. |
+| the publisher's process ends | its waiting `events-next` goes with its send-once right. Subscriptions and events that wait stay. The next process of the job starts from the whole list and the barrier. Its `events-limit` and the answer that it had not named are forgotten. |
 | a subscription is added while no publisher runs | it is kept. The publisher is not started for it: its own start conditions start it. |
 | the subscriber's process ends | its subscriptions stay, those of `xpc_set_event` too, as long as the job is loaded (`pending-probe` R110). Events that wait stay, and the unacknowledged one comes again. |
 | the subscriber's job is unloaded, or its domain goes | each of its tokens is a `remove` for the publisher; its events are dropped. |
+| a subscription is removed or replaced | the events that wait for it are dropped, and the job is not started for them. The one that the process has in hand stays until it is handled or the process ends. |
 | the publisher's job is unloaded | the stream has no publisher. Subscriptions stay, events that wait stay, a later publisher sees the subscriptions. |
 | the system shuts down (L5) | `events-fire` gets `ESHUTDOWN` from the state that refuses new starts on. |
 

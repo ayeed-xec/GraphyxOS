@@ -143,6 +143,8 @@ static bool second_counted(struct second *s, bool text)
 /* levels: how many containers this value may be deep. */
 static bool second_value(struct second *s, unsigned levels)
 {
+    const unsigned char **keys;
+    bool good = true;
     size_t count;
     unsigned tag;
 
@@ -181,12 +183,23 @@ static bool second_value(struct second *s, unsigned levels)
         if (s->values > CONTROL_VALUES_MAX) {
             return false;
         }
-        for (size_t i = 0; i < count; i++) {
-            if ((tag == T_DICTIONARY && !second_counted(s, true)) || !second_value(s, levels - 1)) {
-                return false;
+        keys = calloc(count != 0 ? count : 1, sizeof(*keys));
+        if (keys == NULL) {
+            abort();
+        }
+        for (size_t i = 0; i < count && good; i++) {
+            keys[i] = s->at;
+            good = (tag != T_DICTIONARY || second_counted(s, true)) && second_value(s, levels - 1);
+            /* No key twice in one dictionary: each is compared with all before it. */
+            for (size_t k = 0; good && tag == T_DICTIONARY && k < i; k++) {
+                size_t size = 4 + (keys[i][0] | (size_t)keys[i][1] << 8 | (size_t)keys[i][2] << 16 |
+                                   (size_t)keys[i][3] << 24);
+
+                good = memcmp(keys[k], keys[i], 4) != 0 || memcmp(keys[k], keys[i], size) != 0;
             }
         }
-        return true;
+        free(keys);
+        return good;
     default:
         return false;
     }
@@ -365,6 +378,89 @@ static void test_refused(void)
     CHECK_INT(check(&b, 8, 4096), EINVAL);
     b.at[b.length - 6] = T_STRING;
     CHECK_INT(check(&b, 8, 4096), 0);
+}
+
+static void request_with(struct message *m, const char *key, const unsigned char *bytes,
+                         size_t length);
+
+/* No key twice in one dictionary, however deep it is; the same key in two is two keys. */
+static void test_keys_twice(void)
+{
+    static struct bytes b;
+    char key[16];
+
+    b.length = 0;
+    put_open(&b, T_DICTIONARY, 2);
+    put_key(&b, "a");
+    put_byte(&b, T_NULL);
+    put_key(&b, "a");
+    put_byte(&b, T_NULL);
+    CHECK_INT(check(&b, 8, 4096), EINVAL);
+    /* One is the start of the other, or as long as it. */
+    b.length = 0;
+    put_open(&b, T_DICTIONARY, 4);
+    put_key(&b, "a");
+    put_byte(&b, T_NULL);
+    put_key(&b, "ab");
+    put_byte(&b, T_NULL);
+    put_key(&b, "ac");
+    put_byte(&b, T_NULL);
+    put_key(&b, "");
+    put_byte(&b, T_NULL);
+    CHECK_INT(check(&b, 8, 4096), 0);
+    /* In a dictionary of an array of the dictionary. */
+    for (int twice = 0; twice < 2; twice++) {
+        b.length = 0;
+        put_open(&b, T_DICTIONARY, 2);
+        put_key(&b, "k");
+        put_open(&b, T_ARRAY, 2);
+        put_open(&b, T_DICTIONARY, 2);
+        put_key(&b, "k");
+        put_byte(&b, T_NULL);
+        put_key(&b, twice ? "k" : "x");
+        put_open(&b, T_DICTIONARY, 1);
+        put_key(&b, "k");
+        put_byte(&b, T_NULL);
+        put_open(&b, T_DICTIONARY, 1);
+        put_key(&b, "k");
+        put_byte(&b, T_NULL);
+        put_key(&b, "x");
+        put_byte(&b, T_NULL);
+        CHECK_INT(check(&b, 8, 4096), twice ? EINVAL : 0);
+    }
+    /* As many keys as 4096 bytes hold, and the last one is one of them or is not. */
+    for (int twice = 0; twice < 2; twice++) {
+        b.length = 0;
+        put_open(&b, T_DICTIONARY, 511);
+        for (int i = 0; i < 511; i++) {
+            snprintf(key, sizeof(key), "%03d", i == 510 && twice ? 7 : i);
+            put_key(&b, key);
+            put_byte(&b, T_NULL);
+        }
+        CHECK(b.length <= 4096);
+        CHECK_INT(check(&b, 8, 4096), twice ? EINVAL : 0);
+    }
+    /* In a request it is the same. */
+    {
+        struct control_view view;
+        const unsigned char *bytes;
+        struct message m;
+        size_t length;
+
+        message_init(&m);
+        b.length = 0;
+        put_open(&b, T_DICTIONARY, 1);
+        put_key(&b, "in");
+        put_open(&b, T_DICTIONARY, 2);
+        put_key(&b, "same");
+        put_byte(&b, T_NULL);
+        put_key(&b, "same");
+        put_byte(&b, T_NULL);
+        request_with(&m, "descriptor", b.at, b.length);
+        CHECK_INT(control_view_init(&view, m.bytes, m.length), 0);
+        CHECK_INT(control_get_plain(&view, "descriptor", 8, 4096, &bytes, &length), EINVAL);
+        message_free(&m);
+    }
 }
 
 static void test_depth(void)
@@ -926,6 +1022,7 @@ void run_control_plain_tests(void)
 {
     test_types();
     test_refused();
+    test_keys_twice();
     test_depth();
     test_in_request();
     test_in_reply();

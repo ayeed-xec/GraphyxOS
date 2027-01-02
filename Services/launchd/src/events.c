@@ -58,8 +58,12 @@ struct scrap {
 
 struct fired {
     struct scrap scrap; /* first */
+    uint64_t id;        /* what the process names it by when it has handled it */
+    uint64_t token;     /* of the subscription it was fired for */
+    size_t charged;     /* bytes that count for the user, 0 once they do not */
     unsigned runs;      /* that ended with it, handed out or there from their start */
     bool late;          /* it came while the job had a process, which may not have seen it */
+    bool orphan;        /* its subscription went while the process had it */
     const unsigned char *payload;
     size_t payload_length;
     char name[];
@@ -73,17 +77,38 @@ struct subscription {
     struct subscription **link;
     struct subscription *feed_next;
     struct subscription **feed_link;
-    struct feed *feed;
+    struct feed *feed; /* NULL once it is dead */
     uint64_t token;
+    /* Of its job, kept here for the publisher: a dead one has no job any more. */
+    uid_t uid;
+    bool has_asid;
+    uint32_t asid;
+    /*
+     * Removed, but in the answer that the publisher's process has not acknowledged: it
+     * stays in the row of its stream, so that the same answer can be given again.
+     */
+    bool dead;
+    size_t charged; /* bytes that count for the user */
     const unsigned char *descriptor;
     size_t descriptor_length;
     char name[];
 };
 
+/*
+ * What one user has here. The bytes are those of the subscriptions, names and descriptors
+ * with them, and of the events that wait for the user's jobs: at most USER_EVENT_BYTES_MAX,
+ * 16 MiB. The 1024 subscriptions that a user may have take 4.7 MiB of it at the most (4096
+ * bytes of descriptor, 513 of name and the record), so 11 MiB are always left for events,
+ * which is more than 2600 of the largest. Not counted, because no user can make them grow:
+ * for each feed the one event that its process has while the subscription is removed, and
+ * what waits for the publisher's next request, which is one answer of 64 changes and a
+ * removal for each subscription that the publisher was told before.
+ */
 struct user_events {
     struct map_node by_uid;
     uid_t uid;
     size_t count; /* subscriptions; it goes with the last */
+    size_t bytes;
 };
 
 struct stream {
@@ -100,6 +125,17 @@ struct stream {
     struct scrap *gone;          /* removals of tokens it was told */
     struct scrap **gone_end;
     bool barrier; /* it was told that it knows all */
+    /*
+     * The last answer, until a request names its serial: the first batch_gone of the
+     * removals, then batch_adds subscriptions from batch on, dead ones among them. A request
+     * waits only while there is no such answer.
+     */
+    uint64_t answers; /* the serial of the last one */
+    bool unacked;
+    struct subscription *batch;
+    size_t batch_adds;
+    size_t batch_gone;
+    bool batch_barrier;
     struct events_publisher_waiter *waiter;
     uint64_t limit; /* events that may wait for one job */
     char name[];
@@ -117,7 +153,8 @@ struct feed {
     struct scrap *events; /* the oldest first */
     struct scrap **end;
     size_t count;
-    bool handed; /* the oldest was the answer to the process of now */
+    size_t bytes; /* of its events that count for the user */
+    bool handed;  /* the oldest was the answer to the process of now */
     struct events_subscriber_waiter *waiter;
 };
 
@@ -129,8 +166,6 @@ struct service_events {
     bool loaded; /* by events_service_loaded: it stays until the service goes */
     pid_t pid;   /* the process of now, or 0 */
     uint64_t starts;
-    bool bound; /* that process has asked, with this version */
-    uint32_t pid_version;
     struct user_events *user; /* while it has subscriptions */
     struct feed *feeds;
     size_t nfeeds;
@@ -159,6 +194,8 @@ struct events_engine {
  * as long as launchd lives.
  */
 static uint64_t last_token;
+/* The last id of an event, for the same reason. */
+static uint64_t last_event;
 
 static void *alloc_zeroed(const struct alloc *mem, size_t size)
 {
@@ -483,11 +520,12 @@ static uid_t owner_uid(const struct service *svc)
 }
 
 /* Only the domain of a process has one that launchd knows. */
-static uint32_t owner_session(const struct service *svc)
+static bool owner_session(const struct service *svc, uint32_t *asid)
 {
     const struct domain *domain = svc->domain;
 
-    return domain->kind == DOMAIN_PID ? domain->client.token[TOKEN_AUDIT_SESSION] : 0;
+    *asid = domain->kind == DOMAIN_PID ? domain->client.token[TOKEN_AUDIT_SESSION] : 0;
+    return domain->kind == DOMAIN_PID;
 }
 
 static struct stream *find_stream(const struct events_engine *engine, const char *name)
@@ -575,6 +613,12 @@ static struct feed *make_feed(const struct alloc *mem)
     return feed;
 }
 
+/* What a subscription counts for its user. */
+static size_t subscription_bytes(const char *name, size_t length)
+{
+    return sizeof(struct subscription) + strlen(name) + 1 + length;
+}
+
 static struct subscription *make_subscription(const struct alloc *mem, const char *name,
                                               const unsigned char *descriptor, size_t length)
 {
@@ -582,12 +626,19 @@ static struct subscription *make_subscription(const struct alloc *mem, const cha
     struct subscription *sub = alloc_zeroed(mem, sizeof(*sub) + size + length);
 
     if (sub != NULL) {
+        sub->charged = subscription_bytes(name, length);
         memcpy(sub->name, name, size);
         memcpy(sub->name + size, descriptor, length);
         sub->descriptor = (const unsigned char *)sub->name + size;
         sub->descriptor_length = length;
     }
     return sub;
+}
+
+/* What an event counts for the user of its job. */
+static size_t event_bytes(const char *name, size_t length)
+{
+    return sizeof(struct fired) + strlen(name) + 1 + length;
 }
 
 static struct fired *make_event(const struct alloc *mem, const char *name,
@@ -597,6 +648,7 @@ static struct fired *make_event(const struct alloc *mem, const char *name,
     struct fired *event = alloc_zeroed(mem, sizeof(*event) + size + length);
 
     if (event != NULL) {
+        event->charged = event_bytes(name, length);
         memcpy(event->name, name, size);
         if (length != 0) {
             memcpy(event->name + size, payload, length);
@@ -668,6 +720,8 @@ static void link_subscription(struct runtime *rt, struct feed *feed, struct user
 
     sub->feed = feed;
     sub->token = ++last_token;
+    sub->uid = owner_uid(job->svc);
+    sub->has_asid = owner_session(job->svc, &sub->asid);
     map_insert(&stream->tokens, &rt->mem, &sub->by_token, sub->token);
     map_insert(&rt->events->names, &rt->mem, &sub->by_name,
                hash_string(feed->by_key.key, sub->name));
@@ -690,6 +744,7 @@ static void link_subscription(struct runtime *rt, struct feed *feed, struct user
     job->nsubscriptions++;
     job->user = user;
     user->count++;
+    user->bytes += sub->charged;
 }
 
 /* ---- freeing ---- */
@@ -778,6 +833,73 @@ static void job_settle(struct runtime *rt, struct service *svc)
     }
 }
 
+/* Out of the row of its stream. */
+static void leave_stream(struct stream *stream, struct subscription *sub)
+{
+    if (stream->cursor == sub) {
+        stream->cursor = sub->next;
+    }
+    *sub->link = sub->next;
+    if (sub->next != NULL) {
+        sub->next->link = sub->link;
+    }
+    else {
+        stream->end = sub->link;
+    }
+}
+
+/* A removal for the publisher's process, which was told the token. */
+static void tell_gone(struct stream *stream, struct subscription *sub)
+{
+    sub->scrap.next = NULL;
+    *stream->gone_end = &sub->scrap;
+    stream->gone_end = &sub->scrap.next;
+}
+
+static void count_event(struct runtime *rt, struct feed *feed, bool more);
+
+/* The event counts for nobody any more. */
+static void uncharge(struct feed *feed, struct fired *event)
+{
+    feed->bytes -= event->charged;
+    if (feed->job->user != NULL) {
+        feed->job->user->bytes -= event->charged;
+    }
+    event->charged = 0;
+}
+
+/*
+ * The events that wait for the subscription go with it: nobody asked for them any more,
+ * and the job is not started for them. The one that the process has stays until the
+ * process says that it is handled, or ends. A feed has at most EVENT_QUEUE_MAX events, and
+ * they are freed later, a few in each call.
+ */
+static void drop_events_of(struct runtime *rt, struct feed *feed, uint64_t token)
+{
+    struct scrap **link = &feed->events;
+
+    while (*link != NULL) {
+        struct fired *event = (struct fired *)(void *)*link;
+
+        if (event->token != token) {
+            link = &event->scrap.next;
+        }
+        else if (link == &feed->events && feed->handed) {
+            event->orphan = true;
+            uncharge(feed, event);
+            link = &event->scrap.next;
+        }
+        else {
+            uncharge(feed, event);
+            *link = event->scrap.next;
+            event->scrap.next = rt->events->trash;
+            rt->events->trash = &event->scrap;
+            count_event(rt, feed, false);
+        }
+    }
+    feed->end = link;
+}
+
 /*
  * The subscription is no more. The publisher's process hears of it when it was told the
  * token; until then the memory stays, so that this never needs any.
@@ -789,18 +911,10 @@ static void unlink_subscription(struct runtime *rt, struct subscription *sub)
     struct stream *stream = feed->stream;
     struct user_events *user = job->user;
 
+    /* First, while the user is there whom its events count for. */
+    drop_events_of(rt, feed, sub->token);
     map_remove(&stream->tokens, &sub->by_token);
     map_remove(&rt->events->names, &sub->by_name);
-    if (stream->cursor == sub) {
-        stream->cursor = sub->next;
-    }
-    *sub->link = sub->next;
-    if (sub->next != NULL) {
-        sub->next->link = sub->link;
-    }
-    else {
-        stream->end = sub->link;
-    }
     *sub->feed_link = sub->feed_next;
     if (sub->feed_next != NULL) {
         sub->feed_next->feed_link = sub->feed_link;
@@ -811,14 +925,21 @@ static void unlink_subscription(struct runtime *rt, struct subscription *sub)
     if (--job->nsubscriptions == 0) {
         job->user = NULL;
     }
+    user->bytes -= sub->charged;
     if (--user->count == 0) {
         map_remove(&rt->events->users, &user->by_uid);
         rt->mem.free(rt->mem.ctx, user);
     }
+    sub->feed = NULL;
+    if (stream->unacked && stream->batch != NULL && sub->token >= stream->batch->token &&
+        sub->token <= stream->seen) {
+        /* In the answer that may have to be given again: its removal follows that. */
+        sub->dead = true;
+        return;
+    }
+    leave_stream(stream, sub);
     if (stream->publisher != NULL && sub->token <= stream->seen) {
-        sub->scrap.next = NULL;
-        *stream->gone_end = &sub->scrap;
-        stream->gone_end = &sub->scrap.next;
+        tell_gone(stream, sub);
     }
     else {
         rt->mem.free(rt->mem.ctx, sub);
@@ -833,48 +954,78 @@ static void end_publisher_waiter(struct stream *stream, int error)
 
     if (waiter != NULL) {
         stream->waiter = NULL;
-        (void)waiter->done(waiter, error, NULL, 0, false);
+        (void)waiter->done(waiter, error, NULL, 0, false, 0);
     }
 }
 
 /*
- * Answers the request that waits, when there is something the process has not been told.
- * Nothing counts as told before the answer is on its way.
+ * Answers the request that waits: with the last answer again while no request has named
+ * it, else when there is something the process has not been told. Nothing counts as told
+ * before the answer is on its way, and the memory of what it told stays until a request
+ * names the answer.
  */
-static void tell(struct runtime *rt, struct stream *stream)
+static void tell(struct stream *stream)
 {
     struct events_publisher_waiter *waiter = stream->waiter;
     struct events_change changes[EVENT_CHANGES_MAX];
+    bool again = stream->unacked;
     struct scrap *gone = stream->gone;
-    struct subscription *cursor = stream->cursor;
+    struct subscription *cursor = again ? stream->batch : stream->cursor;
+    size_t gone_max = again ? stream->batch_gone : EVENT_CHANGES_MAX;
     uint64_t seen = stream->seen;
     size_t count = 0;
+    size_t ngone;
+    size_t nadds = 0;
     bool barrier;
 
-    if (waiter == NULL || (gone == NULL && cursor == NULL && stream->barrier)) {
+    if (waiter == NULL || (!again && gone == NULL && cursor == NULL && stream->barrier)) {
         return;
     }
     memset(changes, 0, sizeof(changes));
-    for (; count < EVENT_CHANGES_MAX && gone != NULL; gone = gone->next) {
+    for (; count < gone_max && gone != NULL; gone = gone->next) {
         changes[count++].token = ((const struct subscription *)(const void *)gone)->token;
     }
-    for (; count < EVENT_CHANGES_MAX && cursor != NULL; cursor = cursor->next) {
+    ngone = count;
+    for (; cursor != NULL && (again ? nadds < stream->batch_adds : count < EVENT_CHANGES_MAX);
+         cursor = cursor->next) {
         struct events_change *change = &changes[count++];
 
         change->add = true;
         change->token = cursor->token;
         change->descriptor = cursor->descriptor;
         change->descriptor_length = cursor->descriptor_length;
-        change->uid = owner_uid(cursor->feed->job->svc);
-        change->asid = owner_session(cursor->feed->job->svc);
+        change->uid = cursor->uid;
+        change->has_asid = cursor->has_asid;
+        change->asid = cursor->asid;
         seen = cursor->token;
+        nadds++;
     }
-    barrier = !stream->barrier && cursor == NULL;
+    barrier = again ? stream->batch_barrier : !stream->barrier && cursor == NULL;
     stream->waiter = NULL;
-    if (!waiter->done(waiter, 0, changes, count, barrier)) {
+    if (!waiter->done(waiter, 0, changes, count, barrier, stream->answers + (again ? 0 : 1)) ||
+        again) {
         return;
     }
-    while (stream->gone != gone) {
+    stream->answers++;
+    stream->unacked = true;
+    stream->batch = nadds != 0 ? stream->cursor : NULL;
+    stream->batch_adds = nadds;
+    stream->batch_gone = ngone;
+    stream->batch_barrier = barrier;
+    stream->cursor = cursor;
+    stream->seen = seen;
+    stream->barrier = stream->barrier || barrier;
+}
+
+/*
+ * The process has taken in the last answer. Its removals are freed, and what it added and
+ * is gone since is a removal now: at most EVENT_CHANGES_MAX of both.
+ */
+static void acknowledged(struct runtime *rt, struct stream *stream)
+{
+    struct subscription *sub = stream->batch;
+
+    for (size_t i = 0; i < stream->batch_gone; i++) {
         struct scrap *scrap = stream->gone;
 
         stream->gone = scrap->next;
@@ -883,19 +1034,52 @@ static void tell(struct runtime *rt, struct stream *stream)
     if (stream->gone == NULL) {
         stream->gone_end = &stream->gone;
     }
-    stream->cursor = cursor;
-    stream->seen = seen;
-    stream->barrier = stream->barrier || barrier;
+    for (size_t i = 0; i < stream->batch_adds; i++) {
+        struct subscription *next = sub->next;
+
+        if (sub->dead) {
+            leave_stream(stream, sub);
+            tell_gone(stream, sub);
+        }
+        sub = next;
+    }
+    stream->unacked = false;
+    stream->batch = NULL;
+    stream->batch_adds = 0;
+    stream->batch_gone = 0;
+    stream->batch_barrier = false;
 }
 
-/* No process knows anything of the stream any more. */
+/*
+ * No process knows anything of the stream any more, and what the last one set for it is
+ * forgotten.
+ */
 static void forget_told(struct runtime *rt, struct stream *stream)
 {
+    struct subscription *sub = stream->batch;
+
     end_publisher_waiter(stream, ECANCELED);
+    for (size_t i = 0; i < stream->batch_adds; i++) {
+        struct subscription *next = sub->next;
+
+        if (sub->dead) {
+            leave_stream(stream, sub);
+            sub->scrap.next = rt->events->trash;
+            rt->events->trash = &sub->scrap;
+        }
+        sub = next;
+    }
     discard(rt->events, &stream->gone, &stream->gone_end);
     stream->cursor = stream->first;
     stream->seen = 0;
     stream->barrier = false;
+    stream->answers = 0;
+    stream->unacked = false;
+    stream->batch = NULL;
+    stream->batch_adds = 0;
+    stream->batch_gone = 0;
+    stream->batch_barrier = false;
+    stream->limit = EVENT_QUEUE_MAX;
 }
 
 /* ---- the subscriber's side ---- */
@@ -970,6 +1154,7 @@ static void drop_first(struct runtime *rt, struct feed *feed)
 {
     struct scrap *scrap = feed->events;
 
+    uncharge(feed, (struct fired *)(void *)scrap);
     feed->events = scrap->next;
     if (feed->events == NULL) {
         feed->end = &feed->events;
@@ -985,7 +1170,7 @@ static void end_subscriber_waiter(struct feed *feed, int error)
 
     if (waiter != NULL) {
         feed->waiter = NULL;
-        (void)waiter->done(waiter, error, NULL, NULL, 0);
+        (void)waiter->done(waiter, error, NULL, NULL, 0, 0);
     }
 }
 
@@ -999,7 +1184,8 @@ static void hand(struct feed *feed)
         return;
     }
     feed->waiter = NULL;
-    feed->handed = waiter->done(waiter, 0, event->name, event->payload, event->payload_length);
+    feed->handed =
+        waiter->done(waiter, 0, event->name, event->payload, event->payload_length, event->id);
 }
 
 /* ---- processes ---- */
@@ -1014,6 +1200,10 @@ static void process_ended(struct runtime *rt, struct service_events *job)
     for (struct feed *feed = job->feeds; feed != NULL; feed = next) {
         next = feed->next;
         end_subscriber_waiter(feed, ECANCELED);
+        if (feed->events != NULL && ((const struct fired *)(const void *)feed->events)->orphan) {
+            /* Its subscription went while the process had it: nobody waits for it. */
+            drop_first(rt, feed);
+        }
         /*
          * A run that was handed the first event counts, and so does one that had it from
          * its start and never asked: such a job would be started for the same event for
@@ -1049,36 +1239,33 @@ static void sync(struct runtime *rt, struct service_events *job)
         }
         job->pid = pid;
         job->starts = svc->starts;
-        job->bound = false;
     }
-}
-
-static void bind(struct service_events *job, const struct events_caller *caller)
-{
-    job->bound = true;
-    job->pid_version = caller->pid_version;
 }
 
 /*
  * The job whose main process asks, or NULL. The pid is that of the process launchd started,
  * and the version is that with which this process asked first: a program it executes later
- * is not it.
+ * is not it. That is kept with the service, for as long as it has this process: what is
+ * kept here goes when the job has nothing in any stream.
  */
 static struct service *asking(struct runtime *rt, const struct events_caller *caller)
 {
     struct service *svc = caller->pid > 0 ? runtime_service_of_pid(rt, caller->pid) : NULL;
-    struct service_events *job;
 
     if (svc == NULL || svc->pid != caller->pid) {
         return NULL;
     }
-    job = svc->events;
-    if (job != NULL) {
-        sync(rt, job);
-        if (job->bound && job->pid_version != caller->pid_version) {
+    if (svc->events != NULL) {
+        sync(rt, svc->events);
+    }
+    if (svc->events_run != 0 && svc->events_run == svc->starts) {
+        if (svc->events_version != caller->pid_version) {
             return NULL;
         }
-        bind(job, caller);
+    }
+    else {
+        svc->events_run = svc->starts;
+        svc->events_version = caller->pid_version;
     }
     return svc;
 }
@@ -1190,10 +1377,21 @@ int events_service_loaded(struct runtime *rt, struct service *svc)
     struct loading l;
     size_t nsubs = 0;
     size_t npublished = 0;
+    size_t bytes = 0;
     int error;
 
     if (def == NULL || svc->events != NULL) {
         return 0;
+    }
+    for (size_t i = 0; i < def->nstreams && i < DEFINITION_STREAMS_MAX; i++) {
+        const struct stream_def *stream = &def->streams[i];
+
+        for (size_t j = 0; j < stream->nentries && j < JOB_SUBSCRIPTIONS_MAX; j++) {
+            bytes += subscription_bytes(stream->entries[j].name, stream->entries[j].length);
+        }
+    }
+    if (bytes > USER_EVENT_BYTES_MAX - (user != NULL ? user->bytes : 0)) {
+        return ENOSPC;
     }
     if (def->nstreams > DEFINITION_STREAMS_MAX || def->nentries > JOB_SUBSCRIPTIONS_MAX ||
         def->nentries > UINT64_MAX - last_token ||
@@ -1251,7 +1449,7 @@ int events_service_loaded(struct runtime *rt, struct service *svc)
         struct stream *stream = find_stream(rt->events, def->streams[i].name);
 
         if (stream != NULL) {
-            tell(rt, stream);
+            tell(stream);
         }
     }
     return 0;
@@ -1279,7 +1477,6 @@ void events_service_gone(struct runtime *rt, struct service *svc)
 
         forget_told(rt, stream);
         stream->publisher = NULL;
-        stream->limit = EVENT_QUEUE_MAX;
         /* One in which the job has a feed goes with that. */
         stream_settle(rt, stream);
     }
@@ -1289,13 +1486,19 @@ void events_service_gone(struct runtime *rt, struct service *svc)
         struct stream *stream = feed->stream;
 
         end_subscriber_waiter(feed, ECANCELED);
+        /* Its events first, all at once: they count for the user of the subscriptions. */
+        if (job->user != NULL) {
+            job->user->bytes -= feed->bytes;
+        }
+        feed->bytes = 0;
+        discard(rt->events, &feed->events, &feed->end);
+        feed->count = 0;
+        feed->handed = false;
         while (feed->first != NULL) {
             unlink_subscription(rt, feed->first);
         }
-        discard(rt->events, &feed->events, &feed->end);
-        feed->count = 0;
         /* Before the feed, with which the stream may go. */
-        tell(rt, stream);
+        tell(stream);
         free_feed(rt, feed);
     }
     job->waiting = 0;
@@ -1320,7 +1523,7 @@ void events_free(struct runtime *rt)
 /* ---- the requests ---- */
 
 int events_next(struct runtime *rt, const struct events_caller *caller, const char *name,
-                struct events_publisher_waiter *waiter)
+                uint64_t after, struct events_publisher_waiter *waiter)
 {
     struct service *svc = asking(rt, caller);
     struct stream *stream = published(rt, svc, name);
@@ -1329,9 +1532,12 @@ int events_next(struct runtime *rt, const struct events_caller *caller, const ch
         return finish(rt, svc, EPERM);
     }
     end_publisher_waiter(stream, ECANCELED);
+    if (stream->unacked && after == stream->answers) {
+        acknowledged(rt, stream);
+    }
     waiter->pid = caller->pid;
     stream->waiter = waiter;
-    tell(rt, stream);
+    tell(stream);
     return finish(rt, svc, 0);
 }
 
@@ -1341,6 +1547,7 @@ int events_fire(struct runtime *rt, const struct events_caller *caller, const ch
     struct service *svc = asking(rt, caller);
     struct stream *stream = published(rt, svc, name);
     struct subscription *sub;
+    struct user_events *user;
     struct fired *event;
     struct feed *feed;
 
@@ -1364,13 +1571,23 @@ int events_fire(struct runtime *rt, const struct events_caller *caller, const ch
     }
     feed = sub->feed;
     sync(rt, feed->job);
-    if (feed->count >= stream->limit) {
+    /* A job with a subscription has its user. */
+    user = feed->job->user;
+    if (feed->count >= stream->limit ||
+        event_bytes(sub->name, payload_length) > USER_EVENT_BYTES_MAX - user->bytes) {
         return finish(rt, svc, ENOBUFS);
     }
     event = make_event(&rt->mem, sub->name, payload, payload_length);
     if (event == NULL) {
         return finish(rt, svc, ENOMEM);
     }
+    if (++last_event == 0) {
+        last_event = 1;
+    }
+    event->id = last_event;
+    event->token = sub->token;
+    user->bytes += event->charged;
+    feed->bytes += event->charged;
     event->late = feed->job->pid != 0;
     *feed->end = &event->scrap;
     feed->end = &event->scrap.next;
@@ -1472,7 +1689,7 @@ static struct feed *feed_of(struct runtime *rt, const struct service *svc, const
 }
 
 int events_take(struct runtime *rt, const struct events_caller *caller, const char *name,
-                struct events_subscriber_waiter *waiter)
+                uint64_t handled, struct events_subscriber_waiter *waiter)
 {
     struct service *svc = asking(rt, caller);
     struct joining j;
@@ -1497,11 +1714,15 @@ int events_take(struct runtime *rt, const struct events_caller *caller, const ch
         }
         feed = joining_link(rt, svc, name, &j);
     }
-    bind(svc->events, caller);
     end_subscriber_waiter(feed, ECANCELED);
-    if (feed->handed) {
-        /* It asks for the next one: the one before was handled. */
+    if (feed->handed && handled != 0 &&
+        handled == ((const struct fired *)(const void *)feed->events)->id) {
+        /* The process names the event that it was handed: it is handled. */
         drop_first(rt, feed);
+    }
+    else {
+        /* It names nothing, or another one: the oldest is its answer, again if need be. */
+        feed->handed = false;
     }
     waiter->pid = caller->pid;
     feed->waiter = waiter;
@@ -1514,11 +1735,12 @@ static int remove_entry(struct runtime *rt, struct subscription *sub)
     struct feed *feed;
 
     if (sub == NULL) {
-        return ENOENT;
+        /* What is not there is gone as well: removing it twice is no error. */
+        return 0;
     }
     feed = sub->feed;
     unlink_subscription(rt, sub);
-    tell(rt, feed->stream);
+    tell(feed->stream);
     feed_settle(rt, feed);
     return 0;
 }
@@ -1558,7 +1780,10 @@ int events_set(struct runtime *rt, const struct events_caller *caller, const cha
     if (last_token == UINT64_MAX ||
         (old == NULL &&
          ((svc->events != NULL && svc->events->nsubscriptions >= JOB_SUBSCRIPTIONS_MAX) ||
-          (user != NULL && user->count >= USER_SUBSCRIPTIONS_MAX)))) {
+          (user != NULL && user->count >= USER_SUBSCRIPTIONS_MAX))) ||
+        (user != NULL &&
+         subscription_bytes(name, descriptor_length) >
+             USER_EVENT_BYTES_MAX - user->bytes + (old != NULL ? old->charged : 0))) {
         return finish(rt, svc, ENOSPC);
     }
     memset(&j, 0, sizeof(j));
@@ -1579,12 +1804,11 @@ int events_set(struct runtime *rt, const struct events_caller *caller, const cha
         user = j.user;
         link_user(rt, user, owner_uid(svc));
     }
-    bind(svc->events, caller);
     link_subscription(rt, feed, user, j.sub);
     if (old != NULL) {
         /* After the new one, so that the user and the feed stay. */
         unlink_subscription(rt, old);
     }
-    tell(rt, feed->stream);
+    tell(feed->stream);
     return finish(rt, svc, 0);
 }

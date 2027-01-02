@@ -22,6 +22,7 @@
 #include "endpoint.h"
 #include "events.h"
 #include "manage.h"
+#include "map.h"
 #include "platform.h"
 
 #include <errno.h>
@@ -40,6 +41,15 @@
  */
 #define NEXT_MAX 4096u
 #define NEXT_ROOT 1024u
+/*
+ * events-next and events-take wait in the same places, and nothing else bounds how many of
+ * them the jobs of one user have. So one user has a share: an eighth of all, which is six
+ * users' shares in what root leaves to them (4096 - 1024 = 6 * 512). A process has one
+ * activity-next and one request for each stream it takes part in, so 512 is more than the
+ * jobs of a user need. Root's own are bounded by NEXT_MAX alone: the system's daemons are
+ * all root's.
+ */
+#define NEXT_USER_MAX 512u
 #define OP_NAME_MAX 32
 #define SIGNAL_MAX 31
 /* What a list leaves for the fields after it, "truncated" among them. */
@@ -53,6 +63,7 @@ struct control {
     size_t nwaiting;
     struct next_request *nexts;
     size_t nnexts;
+    struct map next_users;       /* how many of them each user has, by uid */
     uint64_t unsupported_logged; /* criteria of activities */
 };
 
@@ -79,6 +90,12 @@ struct waiting {
     } on;
 };
 
+/* The requests of one user that are kept. It goes with the last. */
+struct next_user {
+    struct map_node by_uid;
+    size_t count;
+};
+
 /*
  * An activity-next, events-next or events-take. As struct waiting, it may outlive its control.
  * One of the three waiters is used.
@@ -87,6 +104,7 @@ struct next_request {
     struct next_request *next;
     struct next_request **link;
     struct control *control;
+    struct next_user *user; /* while it is in the list of its control */
     struct alloc mem;
     control_reply_t reply;
     uint64_t message_id;
@@ -167,21 +185,27 @@ static void begin(struct control_writer *w, const struct alloc *mem, int error)
     control_put_int64(w, "error", error);
 }
 
-/* Finishes the writer and sends what it has. An error is returned, and nothing sent. */
+/*
+ * Finishes the writer and sends what it has. 0 when the answer is on its way. An error
+ * with *kept when there is no answer to send: the right is still there, for another one. An
+ * error without it when the platform could not send the answer: the right went with it, and
+ * the client has nothing.
+ */
 static int send(const struct platform *platform, control_reply_t reply, uint64_t message_id,
-                struct control_writer *w)
+                struct control_writer *w, bool *kept)
 {
     struct alloc mem = w->mem;
     unsigned char *bytes;
     size_t length;
     int error = control_writer_finish(w, message_id, &bytes, &length);
 
+    *kept = error != 0;
     if (error != 0) {
         return error;
     }
-    platform->control_reply(platform->ctx, reply, bytes, length);
+    error = platform->control_reply(platform->ctx, reply, bytes, length);
     mem.free(mem.ctx, bytes);
-    return 0;
+    return error;
 }
 
 static void send_error(const struct platform *platform, control_reply_t reply, uint64_t message_id,
@@ -191,14 +215,16 @@ static void send_error(const struct platform *platform, control_reply_t reply, u
     struct alloc mem = small_memory(&small);
     struct control_writer w;
     char text[256];
+    bool kept;
 
     begin(&w, &mem, error);
     if (reason != NULL) {
         (void)snprintf(text, sizeof(text), "%s", reason);
         control_put_string(&w, "reason", text);
     }
-    if (send(platform, reply, message_id, &w) != 0) {
-        platform->control_reply(platform->ctx, reply, NULL, 0);
+    /* An error that cannot be sent is lost: the client sees that its right is gone. */
+    if (send(platform, reply, message_id, &w, &kept) != 0 && kept) {
+        (void)platform->control_reply(platform->ctx, reply, NULL, 0);
     }
 }
 
@@ -292,7 +318,8 @@ static void waiting_done(struct waiting *w, int error, pid_t pid)
         const struct platform *platform = w->control->rt->platform;
 
         waiting_unlink(w);
-        platform->control_reply(platform->ctx, w->reply, w->answer, w->length);
+        /* What was asked for is done. An answer that is lost changes nothing of it. */
+        (void)platform->control_reply(platform->ctx, w->reply, w->answer, w->length);
     }
     else if (w->control != NULL) {
         const struct platform *platform = w->control->rt->platform;
@@ -301,6 +328,7 @@ static void waiting_done(struct waiting *w, int error, pid_t pid)
         struct alloc mem = small_memory(&small);
         struct control_writer out;
         char text[64];
+        bool kept;
 
         waiting_unlink(w);
         /* The setting holds until the next restart even if it is not on the disk. */
@@ -318,8 +346,8 @@ static void waiting_done(struct waiting *w, int error, pid_t pid)
         if (w->op == OP_KICKSTART && pid > 0) {
             control_put_int64(&out, "pid", pid);
         }
-        if (send(platform, w->reply, w->message_id, &out) != 0) {
-            platform->control_reply(platform->ctx, w->reply, NULL, 0);
+        if (send(platform, w->reply, w->message_id, &out, &kept) != 0 && kept) {
+            (void)platform->control_reply(platform->ctx, w->reply, NULL, 0);
         }
     }
     w->mem.free(w->mem.ctx, w->answer);
@@ -536,7 +564,7 @@ static int answer_when_ready(struct request *r, struct service *service)
     w->answer = w->mem.alloc(w->mem.ctx, length);
     if (w->answer == NULL) {
         (void)waiting_begun(w, ENOMEM);
-        platform->control_reply(platform->ctx, r->in->reply, bytes, length);
+        (void)platform->control_reply(platform->ctx, r->in->reply, bytes, length);
         return ANSWERED_LATER;
     }
     memcpy(w->answer, bytes, length);
@@ -1153,6 +1181,11 @@ static void next_unlink(struct next_request *n)
     if (n->next != NULL) {
         n->next->link = n->link;
     }
+    if (--n->user->count == 0) {
+        map_remove(&n->control->next_users, &n->user->by_uid);
+        n->mem.free(n->mem.ctx, n->user);
+    }
+    n->user = NULL;
     n->control->nnexts--;
     n->control = NULL;
 }
@@ -1167,6 +1200,7 @@ static void next_done(struct activity_waiter *waiter, int error, const char *nam
         struct small small;
         struct alloc mem = small_memory(&small);
         struct control_writer out;
+        bool kept;
 
         next_unlink(n);
         begin(&out, &mem, error);
@@ -1174,8 +1208,12 @@ static void next_done(struct activity_waiter *waiter, int error, const char *nam
             control_put_string(&out, "identifier", name);
             control_put_uint64(&out, "state", (uint64_t)state);
         }
-        if (send(platform, n->reply, n->message_id, &out) != 0) {
-            platform->control_reply(platform->ctx, n->reply, NULL, 0);
+        /*
+         * activity.c needs no word of an answer that is lost: it gives the same activity
+         * to the next request until the process reports a state of it.
+         */
+        if (send(platform, n->reply, n->message_id, &out, &kept) != 0 && kept) {
+            (void)platform->control_reply(platform->ctx, n->reply, NULL, 0);
         }
     }
     n->mem.free(n->mem.ctx, n);
@@ -1185,16 +1223,37 @@ static void next_done(struct activity_waiter *waiter, int error, const char *nam
 static int next_new(struct request *r, struct next_request **out)
 {
     struct control *control = r->control;
+    uid_t uid = r->in->euid;
+    struct next_user *user =
+        MAP_ENTRY(map_first(&control->next_users, uid), struct next_user, by_uid);
+    struct next_user *made = NULL;
     struct next_request *n;
 
-    if (control->nnexts >= (r->in->euid == 0 ? NEXT_MAX : NEXT_MAX - NEXT_ROOT)) {
+    if (control->nnexts >= (uid == 0 ? NEXT_MAX : NEXT_MAX - NEXT_ROOT)) {
         return fail(r, EAGAIN, "too many requests wait for an answer");
     }
+    if (uid != 0 && user != NULL && user->count >= NEXT_USER_MAX) {
+        return fail(r, EAGAIN, "too many requests of this user wait for an answer");
+    }
     n = r->rt->mem.alloc(r->rt->mem.ctx, sizeof(*n));
+    if (n != NULL && user == NULL) {
+        made = r->rt->mem.alloc(r->rt->mem.ctx, sizeof(*made));
+        if (made == NULL) {
+            r->rt->mem.free(r->rt->mem.ctx, n);
+            n = NULL;
+        }
+    }
     if (n == NULL) {
         return ENOMEM;
     }
+    if (made != NULL) {
+        memset(made, 0, sizeof(*made));
+        map_insert(&control->next_users, &r->rt->mem, &made->by_uid, uid);
+        user = made;
+    }
+    user->count++;
     memset(n, 0, sizeof(*n));
+    n->user = user;
     n->control = control;
     n->mem = r->rt->mem;
     n->reply = r->in->reply;
@@ -1250,16 +1309,19 @@ static int get_stream(struct request *r, char name[EVENT_STREAM_NAME_MAX + 1])
 
 /*
  * The answer of a request that waited. It can be long, so its memory is launchd's; without
- * it the request is answered with ENOMEM and the engine is told that nothing was said.
+ * it the request is answered with ENOMEM. False when the answer is not on its way, for want
+ * of memory here or because the platform could not send it: the engine is told that nothing
+ * was said.
  */
 static bool send_waited(struct next_request *n, struct control_writer *out)
 {
     const struct platform *platform = n->control->rt->platform;
     control_reply_t reply = n->reply;
     uint64_t message_id = n->message_id;
-    bool sent = send(platform, reply, message_id, out) == 0;
+    bool kept;
+    bool sent = send(platform, reply, message_id, out, &kept) == 0;
 
-    if (!sent) {
+    if (kept) {
         control_writer_dispose(out);
         send_error(platform, reply, message_id, ENOMEM, NULL);
     }
@@ -1267,7 +1329,8 @@ static bool send_waited(struct next_request *n, struct control_writer *out)
 }
 
 static bool events_next_done(struct events_publisher_waiter *waiter, int error,
-                             const struct events_change *changes, size_t count, bool barrier)
+                             const struct events_change *changes, size_t count, bool barrier,
+                             uint64_t serial)
 {
     struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, publisher));
     bool sent = false;
@@ -1289,12 +1352,15 @@ static bool events_next_done(struct events_publisher_waiter *waiter, int error,
                     control_put_plain(&out, "descriptor", changes[i].descriptor,
                                       changes[i].descriptor_length);
                     control_put_uint64(&out, "uid", changes[i].uid);
-                    control_put_int64(&out, "asid", changes[i].asid);
+                    if (changes[i].has_asid) {
+                        control_put_int64(&out, "asid", changes[i].asid);
+                    }
                 }
                 control_close(&out);
             }
             control_close(&out);
             control_put_bool(&out, "barrier", barrier);
+            control_put_uint64(&out, "serial", serial);
             sent = send_waited(n, &out);
         }
         next_unlink(n);
@@ -1304,7 +1370,7 @@ static bool events_next_done(struct events_publisher_waiter *waiter, int error,
 }
 
 static bool events_take_done(struct events_subscriber_waiter *waiter, int error, const char *name,
-                             const unsigned char *payload, size_t payload_length)
+                             const unsigned char *payload, size_t payload_length, uint64_t id)
 {
     struct next_request *n = (void *)((char *)waiter - offsetof(struct next_request, subscriber));
     bool sent = false;
@@ -1318,6 +1384,7 @@ static bool events_take_done(struct events_subscriber_waiter *waiter, int error,
         else {
             begin(&out, &n->mem, 0);
             control_put_string(&out, "name", name);
+            control_put_uint64(&out, "id", id);
             if (payload != NULL) {
                 control_put_plain(&out, "payload", payload, payload_length);
             }
@@ -1333,9 +1400,17 @@ static int run_events_wait(struct request *r, bool publisher)
 {
     struct events_caller caller = events_caller_of(r);
     char stream[EVENT_STREAM_NAME_MAX + 1];
+    const char *key = publisher ? "after" : "handled";
     struct next_request *n;
+    uint64_t seen = 0;
     int error = get_stream(r, stream);
 
+    /* What the process has taken in of the answers before: without the key, nothing. */
+    if (error == 0 && control_get_uint64(&r->view, key, &seen) != 0 &&
+        control_get_uint64(&r->view, key, &seen) != ENOENT) {
+        return fail(r, EINVAL,
+                    publisher ? "\"after\" is no serial" : "\"handled\" is no id of an event");
+    }
     if (error == 0) {
         error = next_new(r, &n);
     }
@@ -1344,8 +1419,8 @@ static int run_events_wait(struct request *r, bool publisher)
     }
     n->publisher.done = events_next_done;
     n->subscriber.done = events_take_done;
-    error = publisher ? events_next(r->rt, &caller, stream, &n->publisher)
-                      : events_take(r->rt, &caller, stream, &n->subscriber);
+    error = publisher ? events_next(r->rt, &caller, stream, seen, &n->publisher)
+                      : events_take(r->rt, &caller, stream, seen, &n->subscriber);
     if (error == 0) {
         return ANSWERED_LATER; /* the record may be gone already */
     }
@@ -1610,10 +1685,12 @@ static int admit(struct request *r, const struct operation_entry **entry)
 static void respond(struct request *r, int error)
 {
     const struct platform *platform = r->rt->platform;
+    bool kept;
 
     if (error == 0) {
-        error = send(platform, r->in->reply, r->view.message_id, &r->out);
-        if (error == 0) {
+        error = send(platform, r->in->reply, r->view.message_id, &r->out, &kept);
+        if (error == 0 || !kept) {
+            /* Sent, or lost with its right: what was asked for is done either way. */
             return;
         }
         r->reason = NULL;
@@ -1642,7 +1719,7 @@ void control_handle(struct control *control, const struct control_request *reque
     error = control_view_init(&r.view, request->bytes, request->length);
     if (error != 0 && r.view.body == NULL) {
         /* Nobody who speaks this protocol sent it. */
-        platform->control_reply(platform->ctx, request->reply, NULL, 0);
+        (void)platform->control_reply(platform->ctx, request->reply, NULL, 0);
         return;
     }
     if (error == 0) {
@@ -1687,13 +1764,14 @@ void control_destroy(struct control *control)
         struct waiting *w = control->waiting;
 
         waiting_unlink(w);
-        platform->control_reply(platform->ctx, w->reply, NULL, 0);
+        (void)platform->control_reply(platform->ctx, w->reply, NULL, 0);
     }
     while (control->nexts != NULL) {
         struct next_request *n = control->nexts;
 
         next_unlink(n);
-        platform->control_reply(platform->ctx, n->reply, NULL, 0);
+        (void)platform->control_reply(platform->ctx, n->reply, NULL, 0);
     }
+    map_free(&control->next_users, &control->rt->mem);
     control->rt->mem.free(control->rt->mem.ctx, control);
 }

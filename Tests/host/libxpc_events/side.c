@@ -24,6 +24,7 @@ struct subscription {
 
 struct event {
     struct event *next;
+    uint64_t id;
     char *name;
     xpc_object_t payload;
 };
@@ -34,6 +35,8 @@ struct stream {
     struct subscription *subscriptions; /* the oldest first */
     /* For the publisher's process. */
     xpc_object_t changes; /* those it has not seen */
+    xpc_object_t last;    /* the answer that it has not named yet, or NULL */
+    uint64_t serial;      /* of the last answer with changes */
     bool barrier_due;
     bool barrier_always;
     bool nameless;
@@ -45,6 +48,7 @@ struct stream {
     struct event **events_end;
     struct event *handed;
     unsigned queued;
+    int again[SIDE_OPS]; /* answers that were given once more */
     uint64_t take_serial;
     int errors[SIDE_OPS];
     int counts[SIDE_OPS];
@@ -55,6 +59,7 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* launchd has one thre
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
 static struct stream *streams;
 static uint64_t tokens;
+static uint64_t events;
 static int waiting;
 static int requests;
 static int malformed;
@@ -156,6 +161,7 @@ int side_end(void)
         }
         event_free(s->handed);
         xpc_release(s->changes);
+        xpc_release(s->last);
         free(s->name);
         free(s);
     }
@@ -341,6 +347,10 @@ void side_publisher_new(const char *stream)
     s->next_serial++;
     xpc_release(s->changes);
     s->changes = must(xpc_array_create_empty());
+    /* It starts from nothing. */
+    xpc_release(s->last);
+    s->last = NULL;
+    s->serial = 0;
     for (struct subscription *subscription = s->subscriptions; subscription != NULL;
          subscription = subscription->next) {
         note_change(s, subscription, subscription->token);
@@ -401,6 +411,7 @@ static void push(struct stream *s, const char *name, xpc_object_t payload)
 {
     struct event *event = must(calloc(1, sizeof(*event)));
 
+    event->id = ++events;
     event->name = must(strdup(name));
     event->payload = payload != NULL ? must(xpc_copy(payload)) : NULL;
     *s->events_end = event;
@@ -424,6 +435,16 @@ int side_queued(const char *stream)
     pthread_mutex_lock(&lock);
     s = stream_of(stream);
     count = (int)s->queued + (s->handed != NULL);
+    pthread_mutex_unlock(&lock);
+    return count;
+}
+
+int side_again(const char *stream, enum side_op op)
+{
+    int count;
+
+    pthread_mutex_lock(&lock);
+    count = stream_of(stream)->again[op];
     pthread_mutex_unlock(&lock);
     return count;
 }
@@ -501,17 +522,42 @@ static bool has_only(xpc_object_t request, size_t count)
     return xpc_dictionary_get_count(request) == 3 + count;
 }
 
+/*
+ * What the request names of the answers before it, under this key: a number that is not 0,
+ * or nothing, and then 0. False for anything else, and for another key.
+ */
+static bool says(xpc_object_t request, const char *key, uint64_t *number)
+{
+    xpc_object_t value = xpc_dictionary_get_value(request, key);
+
+    *number = 0;
+    if (value == NULL) {
+        return has_only(request, 0);
+    }
+    if (xpc_get_type(value) != XPC_TYPE_UINT64 || xpc_uint64_get_value(value) == 0) {
+        return false;
+    }
+    *number = xpc_uint64_get_value(value);
+    return has_only(request, 1);
+}
+
 static xpc_object_t next(struct stream *s, xpc_object_t request)
 {
     uint64_t serial = ++s->next_serial;
     unsigned mine = epoch;
     xpc_object_t reply;
     xpc_object_t changes;
+    uint64_t after;
     size_t count;
 
-    if (!has_only(request, 0)) {
+    if (!says(request, "after", &after)) {
         malformed++;
         return answer(EINVAL);
+    }
+    /* Only the serial of the last answer says that the process has it. */
+    if (s->last != NULL && after == s->serial) {
+        xpc_release(s->last);
+        s->last = NULL;
     }
     /* The older one of the stream is answered with ECANCELED. */
     pthread_cond_broadcast(&changed);
@@ -533,6 +579,11 @@ static xpc_object_t next(struct stream *s, xpc_object_t request)
             xpc_dictionary_set_bool(reply, "barrier", false);
             xpc_release(changes);
             return reply;
+        }
+        if (s->last != NULL) {
+            /* The same answer again, and what came since waits. */
+            s->again[SIDE_NEXT]++;
+            return xpc_retain(s->last);
         }
         count = xpc_array_get_count(s->changes);
         if (count != 0 || s->barrier_due) {
@@ -568,6 +619,8 @@ static xpc_object_t next(struct stream *s, xpc_object_t request)
     }
     xpc_dictionary_set_value(reply, "changes", changes);
     xpc_release(changes);
+    xpc_dictionary_set_uint64(reply, "serial", ++s->serial);
+    s->last = xpc_retain(reply);
     return reply;
 }
 
@@ -577,14 +630,17 @@ static xpc_object_t take(struct stream *s, xpc_object_t request)
     unsigned mine = epoch;
     struct event *event;
     xpc_object_t reply;
+    uint64_t handled;
 
-    if (!has_only(request, 0)) {
+    if (!says(request, "handled", &handled)) {
         malformed++;
         return answer(EINVAL);
     }
-    /* Asking again says that the one before was handled. */
-    event_free(s->handed);
-    s->handed = NULL;
+    /* Only its id says that the event which was handed out is handled. */
+    if (s->handed != NULL && handled == s->handed->id) {
+        event_free(s->handed);
+        s->handed = NULL;
+    }
     pthread_cond_broadcast(&changed);
     for (;;) {
         if (!open || epoch != mine) {
@@ -600,21 +656,29 @@ static xpc_object_t take(struct stream *s, xpc_object_t request)
             s->nothing[SIDE_TAKE]--;
             return answer(0);
         }
-        if (s->events != NULL) {
+        if (s->handed != NULL || s->events != NULL) {
             break;
         }
         wait_for_change();
     }
-    event = s->events;
-    s->events = event->next;
-    if (s->events == NULL) {
-        s->events_end = &s->events;
+    if (s->handed != NULL) {
+        /* It was not said to be handled: the same one again. */
+        s->again[SIDE_TAKE]++;
+        event = s->handed;
     }
-    event->next = NULL;
-    s->queued--;
-    s->handed = event;
+    else {
+        event = s->events;
+        s->events = event->next;
+        if (s->events == NULL) {
+            s->events_end = &s->events;
+        }
+        event->next = NULL;
+        s->queued--;
+        s->handed = event;
+    }
     reply = answer(0);
     xpc_dictionary_set_string(reply, "name", event->name);
+    xpc_dictionary_set_uint64(reply, "id", event->id);
     if (event->payload != NULL) {
         xpc_dictionary_set_value(reply, "payload", event->payload);
     }

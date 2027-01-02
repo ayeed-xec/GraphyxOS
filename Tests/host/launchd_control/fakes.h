@@ -66,6 +66,8 @@ struct world {
     /* events.c: what the last request gave it, and who waits. */
     uint64_t event_token;
     uint64_t event_limit;
+    uint64_t event_seen; /* `after` or `handled` of the last request, 0 for none */
+    bool no_session;     /* the subscription that is told has no audit session */
     unsigned char plain[4200];
     size_t plain_length; /* 0: none came */
     bool events_wait;    /* the next events-next or events-take is not answered at once */
@@ -84,6 +86,8 @@ struct world {
     unsigned char answered[WORLD_REPLIES];
     size_t nanswered;
     size_t ndropped;      /* those without bytes */
+    int reply_error;      /* the next answer with bytes does not arrive, and this is why */
+    size_t nlost;         /* those that did not */
     unsigned char *bytes; /* the last one's, or NULL */
     size_t length;
 };

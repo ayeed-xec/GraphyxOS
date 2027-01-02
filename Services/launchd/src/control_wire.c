@@ -170,14 +170,31 @@ static int take_value(struct reader *r, struct field *value, uint32_t *count)
     }
 }
 
+/* What a plain value may be long, so that a place in it and a dictionary of it fit 16 bits. */
+#define PLAIN_BYTES_MAX 65535u
+
+/*
+ * The keys of a plain value, for plain_keys_twice: each as the number of its dictionary in
+ * the upper half and the place of its length in the lower one. There are no more than
+ * CONTROL_VALUES_MAX, which take_value sees to.
+ */
+struct plain_keys {
+    uint32_t *keys;
+    size_t count;
+    uint32_t dictionaries;
+};
+
 /*
  * A value with all that is in it. depth is the number of containers around it, limit how
- * many there may be with its own. plain: nothing in it but what launchd may keep.
+ * many there may be with its own. plain: nothing in it but what launchd may keep, and its
+ * keys are written down.
  */
-static int walk(struct reader *r, struct field *value, unsigned depth, unsigned limit, bool plain)
+static int walk(struct reader *r, struct field *value, unsigned depth, unsigned limit,
+                struct plain_keys *plain)
 {
     struct {
         uint32_t left;
+        uint32_t id;
         bool dictionary;
     } open[CONTROL_DEPTH_MAX];
     unsigned nopen = 0;
@@ -197,8 +214,15 @@ static int walk(struct reader *r, struct field *value, unsigned depth, unsigned 
                 return 0;
             }
             open[nopen - 1].left--;
-            if (open[nopen - 1].dictionary && !take_text(r, &key)) {
-                return EPROTO;
+            if (open[nopen - 1].dictionary) {
+                size_t at = r->offset;
+
+                if (!take_text(r, &key)) {
+                    return EPROTO;
+                }
+                if (plain != NULL) {
+                    plain->keys[plain->count++] = open[nopen - 1].id << 16 | (uint32_t)at;
+                }
             }
         }
         error = take_value(r, first ? value : &current, &count);
@@ -208,7 +232,7 @@ static int walk(struct reader *r, struct field *value, unsigned depth, unsigned 
         if (first) {
             current = *value;
         }
-        if (plain && current.tag == TAG_ERROR) {
+        if (plain != NULL && current.tag == TAG_ERROR) {
             return EINVAL;
         }
         if (current.tag == TAG_ARRAY || current.tag == TAG_DICTIONARY) {
@@ -216,6 +240,7 @@ static int walk(struct reader *r, struct field *value, unsigned depth, unsigned 
                 return EMSGSIZE;
             }
             open[nopen].left = count;
+            open[nopen].id = plain != NULL ? plain->dictionaries++ : 0;
             open[nopen].dictionary = current.tag == TAG_DICTIONARY;
             nopen++;
         }
@@ -224,8 +249,10 @@ static int walk(struct reader *r, struct field *value, unsigned depth, unsigned 
 
 static int walk_value(struct reader *r, struct field *value, unsigned depth)
 {
-    return walk(r, value, depth, CONTROL_DEPTH_MAX, false);
+    return walk(r, value, depth, CONTROL_DEPTH_MAX, NULL);
 }
+
+typedef int compare_keys_t(const unsigned char *body, uint32_t a, uint32_t b);
 
 /* By length first, so that only keys of one length are ever compared byte by byte. */
 static int compare_keys(const unsigned char *body, uint32_t a, uint32_t b)
@@ -239,7 +266,17 @@ static int compare_keys(const unsigned char *body, uint32_t a, uint32_t b)
     return memcmp(body + a + COUNT_SIZE, body + b + COUNT_SIZE, la);
 }
 
-static void sift_down(const unsigned char *body, uint32_t *keys, size_t root, size_t count)
+/* The keys of struct plain_keys: by dictionary first, so that only its own keys meet. */
+static int compare_plain_keys(const unsigned char *body, uint32_t a, uint32_t b)
+{
+    if (a >> 16 != b >> 16) {
+        return a >> 16 < b >> 16 ? -1 : 1;
+    }
+    return compare_keys(body, a & 0xffffu, b & 0xffffu);
+}
+
+static void sift_down(const unsigned char *body, compare_keys_t *compare, uint32_t *keys,
+                      size_t root, size_t count)
 {
     for (;;) {
         size_t child = 2 * root + 1;
@@ -248,10 +285,10 @@ static void sift_down(const unsigned char *body, uint32_t *keys, size_t root, si
         if (child >= count) {
             return;
         }
-        if (child + 1 < count && compare_keys(body, keys[child], keys[child + 1]) < 0) {
+        if (child + 1 < count && compare(body, keys[child], keys[child + 1]) < 0) {
             child++;
         }
-        if (compare_keys(body, keys[root], keys[child]) >= 0) {
+        if (compare(body, keys[root], keys[child]) >= 0) {
             return;
         }
         swap = keys[root];
@@ -265,22 +302,23 @@ static void sift_down(const unsigned char *body, uint32_t *keys, size_t root, si
  * Heap sort, then neighbours: n log n whatever the keys are. A hash table would
  * leave it to the sender how many keys fall together, and needs memory as well.
  */
-static bool has_equal_keys(const unsigned char *body, uint32_t *keys, size_t count)
+static bool has_equal_keys(const unsigned char *body, compare_keys_t *compare, uint32_t *keys,
+                           size_t count)
 {
     for (size_t i = count / 2; i > 0; i--) {
-        sift_down(body, keys, i - 1, count);
+        sift_down(body, compare, keys, i - 1, count);
     }
     for (size_t end = count; end > 1; end--) {
         uint32_t largest = keys[0];
 
         keys[0] = keys[end - 1];
         keys[end - 1] = largest;
-        sift_down(body, keys, 0, end - 1);
-        if (end < count && compare_keys(body, keys[end - 1], keys[end]) == 0) {
+        sift_down(body, compare, keys, 0, end - 1);
+        if (end < count && compare(body, keys[end - 1], keys[end]) == 0) {
             return true;
         }
     }
-    return count > 1 && compare_keys(body, keys[0], keys[1]) == 0;
+    return count > 1 && compare(body, keys[0], keys[1]) == 0;
 }
 
 /*
@@ -330,7 +368,7 @@ int control_view_init(struct control_view *view, const unsigned char *bytes, siz
             return error;
         }
     }
-    if (r.offset != r.length || has_equal_keys(r.bytes, keys, count)) {
+    if (r.offset != r.length || has_equal_keys(r.bytes, compare_keys, keys, count)) {
         return EPROTO;
     }
     view->length = r.length;
@@ -447,19 +485,29 @@ static unsigned plain_limit(unsigned depth)
     return depth < CONTROL_DEPTH_MAX - 1 ? depth : CONTROL_DEPTH_MAX - 1;
 }
 
+/*
+ * One walk over the bytes writes down every key with the number of its dictionary, and one
+ * heap sort brings the keys of each dictionary together: n log n for n keys, whatever they
+ * are and however deep, and no memory but the stack. A key takes five bytes at least, so
+ * the 4096 bytes of a descriptor hold 819 of them; the bounded decoder allows no more than
+ * CONTROL_VALUES_MAX in any value, which is what the 32 KB here are for, as in
+ * control_view_init.
+ */
 int control_check_plain(const unsigned char *bytes, size_t length, unsigned depth, size_t cap)
 {
+    uint32_t keys[CONTROL_VALUES_MAX];
+    struct plain_keys plain = {.keys = keys};
     struct reader r = {.bytes = bytes, .length = length};
     struct field value;
 
     if (bytes == NULL || length == 0) {
         return EINVAL;
     }
-    if (length > cap) {
+    if (length > cap || length > PLAIN_BYTES_MAX) {
         return E2BIG;
     }
-    if (walk(&r, &value, 0, plain_limit(depth), true) != 0 || value.tag != TAG_DICTIONARY ||
-        r.offset != r.length) {
+    if (walk(&r, &value, 0, plain_limit(depth), &plain) != 0 || value.tag != TAG_DICTIONARY ||
+        r.offset != r.length || has_equal_keys(bytes, compare_plain_keys, keys, plain.count)) {
         return EINVAL;
     }
     return 0;

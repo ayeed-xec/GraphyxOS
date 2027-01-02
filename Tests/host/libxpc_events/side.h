@@ -60,6 +60,9 @@ void side_nameless(const char *stream);
 void side_push(const char *stream, const char *name, xpc_object_t payload);
 /* Events that wait, and the one handed out and not yet followed by the next events-take. */
 int side_queued(const char *stream);
+/* Answers to events-next or events-take that were given once more, to a request that did not name
+ * them. */
+int side_again(const char *stream, enum side_op op);
 /* What events-limit set, or 0. */
 uint64_t side_limit(const char *stream);
 /* The job's own entry: a copy of its descriptor and its token, or NULL. */

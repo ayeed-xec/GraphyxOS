@@ -1023,16 +1023,37 @@ static void test_events(void)
     w.plain_length = plain_length;
     ASK(0, 0,
         "{version:1u error:0 changes:[{add:true token:7u descriptor:{n:42u text:\"x\"} uid:501u "
-        "asid:100001} {add:false token:5u}] barrier:true}",
+        "asid:100001} {add:false token:5u}] barrier:true serial:3u}",
         "op", "s", "events-next", STREAM);
     CHECK_CALL("next s.one of 4242.9, 0");
     CHECK(!w.events_unsent);
-    ASK(501, 1, "{version:1u error:0 name:\"e1\" payload:{n:42u text:\"x\"}}", "op", "s",
+    CHECK_INT(w.event_seen, 0);
+    /* A subscription without an audit session is told without the key, not with 0. */
+    w.no_session = true;
+    ASK(0, 0,
+        "{version:1u error:0 changes:[{add:true token:7u descriptor:{n:42u text:\"x\"} uid:501u} "
+        "{add:false token:5u}] barrier:true serial:3u}",
+        "op", "s", "events-next", STREAM, "after", "u", (uint64_t)2);
+    w.no_session = false;
+    /* What the process acknowledges reaches events.c, and is a number or is not there. */
+    CHECK_INT(w.event_seen, 2);
+    w.call[0] = '\0';
+    ASK(0, 0, "{version:1u error:22 reason:\"\"after\" is no serial\"}", "op", "s", "events-next",
+        STREAM, "after", "s", "2");
+    ASK(0, 0, "{version:1u error:22 reason:\"\"after\" is no serial\"}", "op", "s", "events-next",
+        STREAM, "after", "i", (int64_t)2);
+    ASK(501, 1, "{version:1u error:22 reason:\"\"handled\" is no id of an event\"}", "op", "s",
+        "events-take", STREAM, "handled", "b", true);
+    CHECK_CALL("");
+    ASK(501, 1, "{version:1u error:0 name:\"e1\" id:11u payload:{n:42u text:\"x\"}}", "op", "s",
         "events-take", STREAM);
     CHECK_CALL("take s.one of 4242.9, 501");
     CHECK(!w.events_unsent);
+    CHECK_INT(w.event_seen, 0);
     w.plain_length = 0;
-    ASK(501, 1, "{version:1u error:0 name:\"e1\"}", "op", "s", "events-take", STREAM);
+    ASK(501, 1, "{version:1u error:0 name:\"e1\" id:11u}", "op", "s", "events-take", STREAM,
+        "handled", "u", (uint64_t)11);
+    CHECK_INT(w.event_seen, 11);
     w.error = EPERM;
     ASK_ERROR(0, 0, EPERM, "op", "s", "events-next", STREAM);
     ASK_ERROR(0, 0, EPERM, "op", "s", "events-take", STREAM);
@@ -1076,6 +1097,31 @@ static void test_events(void)
     world_tell(&w, 0);
     w.f.fail_at = 0;
     CHECK(w.events_unsent);
+    /* An answer that launchd could not send is none: its right is gone, and nothing was said. */
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    w.reply_error = EIO;
+    world_hand(&w, 0);
+    CHECK_INT(w.nlost, 1);
+    CHECK(w.events_unsent);
+    MAKE("op", "s", "events-next", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    w.reply_error = ENOMEM;
+    world_tell(&w, 0);
+    CHECK_INT(w.nlost, 2);
+    CHECK(w.events_unsent);
+    /* An ordinary request whose answer is lost has none, and its right is not used again. */
+    w.reply_error = EIO;
+    MAKE("op", "s", "events-limit", STREAM, "queued", "u", (uint64_t)9);
+    (void)world_send(&w, m.bytes, m.length, 0, 0);
+    CHECK_INT(w.nlost, 3);
+    w.events_wait = false;
+    w.reply_error = EIO;
+    MAKE("op", "s", "events-take", STREAM);
+    (void)world_send(&w, m.bytes, m.length, 501, 1);
+    CHECK_INT(w.nlost, 4);
+    CHECK(w.events_unsent);
+    w.events_wait = true;
     /* Requests that still wait when launchd's control goes are freed by their owner. */
     MAKE("op", "s", "events-next", STREAM);
     (void)world_send(&w, m.bytes, m.length, 0, 0);

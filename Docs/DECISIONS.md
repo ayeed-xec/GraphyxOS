@@ -10831,11 +10831,13 @@ client that never reads.
 
 ### ADR-437 — An event is delivered at least once, and a full queue is the publisher's to know
 
-**Accepted.** An event that was handed out is kept until the subscriber asks for the next one, and is
-handed to the next run of the job when the process ends before that. A subscriber's queue has a limit;
+**Accepted.** An event that was handed out is kept until the subscriber names it as handled, and is
+handed to the next run of the job when the process ends before that. Asking again is no such word: an
+answer that was lost on its way would then lose the event. The changes that a publisher is told are
+kept in the same way until it names the answer. A subscriber's queue has a limit;
 over it the publisher is told so with `ENOBUFS` and the event is not kept, because only the publisher
 knows whether a later event replaces it. A token of a subscription is never given twice. An event
-whose subscriber ended three times before it asked for the next one is dropped and logged: at least
+with which three runs of its subscriber ended is dropped and logged: at least
 once must not mean for ever. A publisher that lowers the length of the queues leaves what already
 waits.
 

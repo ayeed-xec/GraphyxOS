@@ -363,7 +363,15 @@ struct service {
     int last_signal;
     unsigned runs;
     uint64_t starts; /* processes made for it, counting those that never ran the program */
-    bool set_up;     /* the program of the present process runs */
+    /*
+     * Event streams: the run (starts) whose process has asked for them, 0 for none, and the
+     * pid version it asked with first. A request from the same pid with another version is
+     * a program that the process executed later, and is refused. It is with the service and
+     * not with what events.c keeps, which goes when the job has nothing in any stream.
+     */
+    uint64_t events_run;
+    uint32_t events_version;
+    bool set_up; /* the program of the present process runs */
     enum start_reason wanted_by;
     enum start_reason because; /* of the last start */
     struct service_waiter *waiters;
