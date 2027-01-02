@@ -27,7 +27,7 @@ sources = [
 optimize = "speed"
 
 install_name = "/usr/lib/system/libcorecrypto.dylib"
-current_version = "1.0.0"
+current_version = "1922.121.1"
 compatibility_version = "1.0.0"
 
 # getentropy(2) seeds the process's generator and os_unfair_lock guards it
