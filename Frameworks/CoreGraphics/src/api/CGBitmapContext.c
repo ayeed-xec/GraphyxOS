@@ -277,7 +277,7 @@ static bool surface_format(size_t bits_per_component, CGColorSpaceRef space, CGB
         return false;
     surface->format = PIXEL_RGBA8;
     for (uint8_t channel = 0; channel < 4; channel++) // R, G, B, alpha
-        surface->position[channel] = alpha_first ? (channel + 1) % 4 : channel;
+        surface->position[channel] = (uint8_t)(alpha_first ? (channel + 1) % 4 : channel);
     if (order == kCGBitmapByteOrder32Little) {
         for (int channel = 0; channel < 4; channel++)
             surface->position[channel] = (uint8_t)(3 - surface->position[channel]);

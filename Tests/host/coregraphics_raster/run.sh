@@ -57,11 +57,13 @@ if [ -n "$fuzzer" ]; then
         exit 1
     }
 else
-    echo "coregraphics_raster: libFuzzer unavailable; running the standalone loop"
-    clang "${warn[@]}" "${san[@]}" "${inc[@]}" -DRASTER_FUZZ_STANDALONE -Wno-unused-function \
-        "$here/check.c" -lm -o "$out/fuzz"
-    "$out/fuzz"
+    echo "coregraphics_raster: libFuzzer unavailable"
 fi
+# Always, so that every machine has tried the same inputs.
+echo "coregraphics_raster: running the standalone loop"
+clang "${warn[@]}" "${san[@]}" "${inc[@]}" -DRASTER_FUZZ_STANDALONE -Wno-unused-function \
+    "$here/check.c" -lm -o "$out/fuzz"
+"$out/fuzz"
 
 echo "coregraphics_raster: building and running the benchmark"
 clang -std=gnu11 "${warn[@]:1}" -O2 "${inc[@]}" "$here/bench.c" "$source/raster/raster.c" \

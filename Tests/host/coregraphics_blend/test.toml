@@ -9,4 +9,4 @@
 name = "coregraphics_blend"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_blend: 442 checks, 0 failed"
+expect = "coregraphics_blend: 443 checks, 0 failed"

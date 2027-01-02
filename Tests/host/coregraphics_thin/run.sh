@@ -56,10 +56,12 @@ if [ -n "$fuzzer" ]; then
         exit 1
     }
 else
-    echo "coregraphics_thin: libFuzzer unavailable; running the standalone loop"
-    clang "${warn[@]}" "${san[@]}" "${inc[@]}" -DTHIN_FUZZ_STANDALONE -Wno-unused-function \
-        "${files[@]}" -lm -o "$out/fuzz"
-    "$out/fuzz"
+    echo "coregraphics_thin: libFuzzer unavailable"
 fi
+# Always, so that every machine has tried the same inputs.
+echo "coregraphics_thin: running the standalone loop"
+clang "${warn[@]}" "${san[@]}" "${inc[@]}" -DTHIN_FUZZ_STANDALONE -Wno-unused-function \
+    "${files[@]}" -lm -o "$out/fuzz"
+"$out/fuzz"
 
 printf '%s\n' "$summary"

@@ -53,11 +53,13 @@ if clang "${warn[@]}" -O1 "-fsanitize=fuzzer,address,undefined" -fno-sanitize-re
         exit 1
     }
 else
-    echo "$name: libFuzzer unavailable; running the standalone loop"
-    clang "${warn[@]}" "${san[@]}" -DFUZZ_STANDALONE -o "$out/fuzz" "$here/fuzz.c" \
-        "${engine[@]}" -lm
-    "$out/fuzz"
+    echo "$name: libFuzzer unavailable"
 fi
+# Always, so that every machine has tried the same inputs.
+echo "$name: running the standalone loop"
+clang "${warn[@]}" "${san[@]}" -DFUZZ_STANDALONE -o "$out/fuzz" "$here/fuzz.c" \
+    "${engine[@]}" -lm
+"$out/fuzz"
 
 echo "$name: building and running the benchmark"
 clang "${warn[@]}" -O2 -o "$out/bench" "$here/bench.c" "${engine[@]}" -lm

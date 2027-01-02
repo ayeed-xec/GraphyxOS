@@ -161,6 +161,8 @@ stands with its line in the code.
 - **Flattening for drawing** halves a cubic until no coordinate of its control points' second
   differences is above 0.0625 device pixel, or the state's flatness if that is larger. Its
   depth is at most 10, without recursion or allocation: lines go straight to whoever asked.
+  A part whose control points are all beyond 2^20 pixels on one side is one line: no clip box
+  reaches there, and the rule does not depend on the clip.
   **Flattening for a copy** is another rule: equal steps of the parameter, the least power of
   two that Wang's bound asks for.
 - **Tight box** from the roots of each curve's derivative. **Hit test** by the winding number

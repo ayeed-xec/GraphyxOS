@@ -69,17 +69,17 @@ enum {
     SAMPLES = 1 << SAMPLE_BITS,
 };
 
+_Static_assert((double)RASTER_MAX_SIZE <= PATH_REACH, "curves are cut wherever a clip box may be");
 _Static_assert(BITS >= 6 && BITS <= 14, "the running sum of a pixel must fit in 31 bits");
 
 // From (x0, y0) down to (x1, y0 + |height|), on the subpixel grid. The height is negative when
 // the path ran the other way. An edge is the same whichever way it was drawn, so two shapes that
 // share one get exact complements. A level one inside a row adds nothing and is kept because the
 // winding number changes across it; it goes from x0 to x1 as the path does. The chains that an
-// edge belongs to have numbers from 1 on. |x| is at most 2^36, and a number at most 2^25.
+// edge belongs to have numbers from 1 on. |x| is at most 2^36.
 struct edge {
-    int64_t x0 : 38, x_chain : 26;
-    int64_t x1 : 38, y_chain : 26;
-    int64_t y0, height;
+    int64_t x0, x1, y0, height;
+    uint32_t x_chain, y_chain;
 };
 
 // The rows that an edge right of the clip passes. Only their number in each row counts.
@@ -318,15 +318,21 @@ static bool grow_beside(struct raster *r)
 // The nearest grid line, the larger one in a tie. |v| <= LIMIT.
 static int64_t to_grid(double v)
 {
-    const double scaled = v * ONE;
+    const double scaled = v * (double)ONE;
     int64_t whole = (int64_t)scaled;
     whole -= (double)whole > scaled; // floor
     return whole + (scaled - (double)whole >= 0.5);
 }
 
+// Whether turns_add may look at it. What is not a number may not be.
+static bool in_turns(struct point p)
+{
+    return fabs(p.x) <= (double)TURNS_MAX && fabs(p.y) <= (double)TURNS_MAX;
+}
+
 static bool is_near(struct point p)
 {
-    return fabs(p.x) <= LIMIT && fabs(p.y) <= LIMIT;
+    return fabs(p.x) <= (double)LIMIT && fabs(p.y) <= (double)LIMIT;
 }
 
 static int32_t sign_of(int64_t v)
@@ -365,8 +371,8 @@ static void chain_edges(struct raster *r)
         if (c.new_y)
             c.y_chain = ++r->chains;
         c.new_x = c.new_y = false;
-        e->x_chain = (int32_t)c.x_chain;
-        e->y_chain = (int32_t)c.y_chain;
+        e->x_chain = c.x_chain;
+        e->y_chain = c.y_chain;
     }
     r->chainer = c;
 }
@@ -483,7 +489,7 @@ static bool add_far_line(struct raster *r, struct point a, struct point b)
 {
     const bool swap = a.y > b.y;
     if (a.y == b.y) {
-        if (fabs(a.y) > LIMIT)
+        if (fabs(a.y) > (double)LIMIT)
             return true;
         const int64_t y = to_grid(a.y);
         return add_edge(r, to_grid(fmin(fmax(a.x, -LIMIT), LIMIT)), y,
@@ -495,7 +501,7 @@ static bool add_far_line(struct raster *r, struct point a, struct point b)
         b = t;
     }
     // A quarter of each coordinate, so that no difference overflows.
-    const double limit = LIMIT / 4.0;
+    const double limit = (double)LIMIT / 4;
     a.x /= 4;
     a.y /= 4;
     b.x /= 4;
@@ -624,7 +630,7 @@ static void begin_subpath(struct raster *r, struct point p)
     r->subpath_beside = r->beside_count;
     chain_break(r);
     r->subpath_extent = r->extent;
-    r->turns = (struct turns){.failed = !(fabs(p.x) <= TURNS_MAX && fabs(p.y) <= TURNS_MAX)};
+    r->turns = (struct turns){.failed = !in_turns(p)};
     r->corner_count = 0;
     add_corner(r, p);
 }
@@ -648,8 +654,7 @@ static bool line_to(struct raster *r, struct point p)
     if (near) {
         const int64_t x = to_grid(p.x), y = to_grid(p.y);
         if (r->current_near) {
-            r->turns.failed =
-                r->turns.failed || !(fabs(p.x) <= TURNS_MAX && fabs(p.y) <= TURNS_MAX);
+            r->turns.failed = r->turns.failed || !in_turns(p);
             turns_add(&r->turns, p.x - r->current.x, p.y - r->current.y);
             added = add_edge(r, r->current_x, r->current_y, x, y);
         }
@@ -681,7 +686,7 @@ static bool end_subpath(struct raster *r)
         if (convex && r->antialias && r->edge_count > r->subpath_edges) {
             r->chains++;
             for (size_t i = r->subpath_edges; i < r->edge_count; i++)
-                r->edges[i].x_chain = r->edges[i].y_chain = (int32_t)r->chains;
+                r->edges[i].x_chain = r->edges[i].y_chain = r->chains;
             r->chainer.numbered = r->edge_count;
         }
         else {
@@ -1481,7 +1486,7 @@ static bool never_zero(const struct raster *r, const struct local_cell *k, int32
     if (winding == 0 || k->count > FEW_EDGES)
         return false;
     for (size_t i = 0; i < k->count; i++) {
-        const uint32_t chain = (uint32_t)r->edges[k->locals[i].edge].y_chain;
+        const uint32_t chain = r->edges[k->locals[i].edge].y_chain;
         size_t at = 0;
         while (at < count && chains[at] != chain)
             at++;
@@ -2123,8 +2128,7 @@ static void sweep_cells(struct raster *r, const struct row *row, size_t words, s
             p->chord = walk_row(w, (int64_t)y * ONE);
             p->sign = e->height < 0 ? -1 : 1;
             p->edge = (uint32_t)(e - r->edges);
-            add_chord(&(struct pen){row, p->sign, (uint32_t)e->x_chain, (uint32_t)e->y_chain},
-                      &p->chord);
+            add_chord(&(struct pen){row, p->sign, e->x_chain, e->y_chain}, &p->chord);
             if (edge_bottom(e) > (int64_t)(y + 1) * ONE) {
                 if (kept != n)
                     r->walks[kept] = *w;
@@ -2253,7 +2257,7 @@ static void rect_row_send(struct rect_row *row, int32_t from, int32_t to, span_f
 // A side goes to the nearest 1/256 of a pixel, the larger one in a tie.
 static int32_t side_to_grid(double v)
 {
-    return (int32_t)floor(fmin(fmax(v, -LIMIT), LIMIT) * RECT_ONE + 0.5);
+    return (int32_t)floor(fmin(fmax(v, -LIMIT), LIMIT) * (double)RECT_ONE + 0.5);
 }
 
 // A rectangle's bytes are 255ths of the area, rounded down, where every other shape has 256ths.

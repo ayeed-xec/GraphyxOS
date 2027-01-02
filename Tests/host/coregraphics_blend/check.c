@@ -11,6 +11,9 @@
 
 #include "blend.h"
 #include "kernels.h"
+#if defined(__aarch64__)
+#include "neon_div255.h"
+#endif
 
 static unsigned long checks;
 
@@ -159,6 +162,12 @@ static void check_mul(void)
     right = true;
     for (uint32_t x = 0; x <= 65279; x++)
         right = right && blend_div255(x) == x / 255;
+    CHECK(right);
+    right = true;
+#if defined(__aarch64__)
+    for (uint32_t x = 0; x <= 65279; x++)
+        right = right && vget_lane_u8(div255(vdupq_n_u16((uint16_t)x)), 0) == x / 255;
+#endif
     CHECK(right);
 }
 

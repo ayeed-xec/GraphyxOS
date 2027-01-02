@@ -19,7 +19,7 @@ enum {
 };
 
 // Lines are cut here, beyond every clip box. What is left is exact to 2^-30.
-#define FAR (4.0 * RASTER_MAX_SIZE)
+#define FAR (4 * (double)RASTER_MAX_SIZE)
 
 // A matrix or a division may end this much below a whole number of 256ths.
 #define ROUNDING 0x1p-20
@@ -187,7 +187,8 @@ static bool keep_line(struct thin *thin, const struct line *line)
 // The pixels lo .. hi that hold `from` .. `to` and REACH more, inside the clip's low .. high.
 static bool pixels_near(double from, double to, int32_t *low, int32_t *high)
 {
-    double lo = clamp(floor(from) - REACH, *low, *high), hi = clamp(ceil(to) + REACH, *low, *high);
+    double lo = clamp(floor(from) - (double)REACH, *low, *high),
+           hi = clamp(ceil(to) + (double)REACH, *low, *high);
     *low = (int32_t)lo;
     *high = (int32_t)hi;
     return *low < *high;
@@ -213,7 +214,7 @@ static bool add_line(struct thin *thin, struct point p, struct point q)
     double across = width_across(thin, (struct point){d.x / length, d.y / length});
     line.slope = (b1 - line.b0) / (line.a1 - line.a0);
     line.strength = across >= 1 - ROUNDING ? FULL : (int32_t)ceil(across * 255 - 0.5 - ROUNDING);
-    line.half = sqrt(1 + line.slope * line.slope) * (FULL / 2.0);
+    line.half = sqrt(1 + line.slope * line.slope) * ((double)FULL / 2);
     if (line.a0 > line.a1) {
         double a = line.a0;
         line.a0 = line.a1;
@@ -377,19 +378,19 @@ struct pieces {
 static inline void make_pieces(const struct line *line, int32_t from, int32_t count,
                                struct pieces *out)
 {
-    const double half = line->half, step = line->slope * FULL;
+    const double half = line->half, step = line->slope * (double)FULL;
     const double a0 = line->a0, b0 = line->b0, slope = line->slope;
     for (int32_t i = 0; i < count; i++) {
         double c = b0 + slope * (from + i + 0.5 - a0);
         int32_t b = floor_small(c + NEAR);
         // Over the middle pixel's lower edge, at the piece's two ends.
-        double u = (c - b) * FULL - step / 2, v = u + step;
+        double u = (c - b) * (double)FULL - step / 2, v = u + step;
         double least = u < v ? u : v, most = u < v ? v : u;
         out->b[i] = b;
         out->high[0][i] = floor_small(half - least + ROUNDING);
         out->low[0][i] = floor_small(half - most + ROUNDING);
-        out->high[1][i] = floor_small(half + most - FULL + ROUNDING);
-        out->low[1][i] = floor_small(half + least - FULL + ROUNDING);
+        out->high[1][i] = floor_small(half + most - (double)FULL + ROUNDING);
+        out->low[1][i] = floor_small(half + least - (double)FULL + ROUNDING);
     }
     const int32_t height = line->height, strength = line->strength;
     for (int32_t i = 0; i < count; i++)
@@ -422,7 +423,7 @@ static void put_odd_piece(struct thin *thin, const struct line *line, const stru
                           int32_t i, int32_t a, size_t place, ptrdiff_t up)
 {
     double begin = line->a0 > a ? line->a0 : a, end = line->a1 < a + 1 ? line->a1 : a + 1;
-    int32_t weight = (int32_t)((end - begin) * FULL + ROUNDING), rest = line->height;
+    int32_t weight = (int32_t)((end - begin) * (double)FULL + ROUNDING), rest = line->height;
     rest -= put_beyond(thin, place, -up, p->high[0][i], p->low[0][i], weight, line->strength);
     rest -= put_beyond(thin, place, up, p->high[1][i], p->low[1][i], weight, line->strength);
     put(thin, place, rest * weight / FULL * line->strength / FULL);
