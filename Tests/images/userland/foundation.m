@@ -12,6 +12,7 @@
 
 #include <execinfo.h>
 #include <signal.h>
+#include <string.h>
 #include <unistd.h>
 
 /* Subclass of the mutable cluster placeholder: a super init call must keep self. */
@@ -96,10 +97,18 @@
 
 /* A crash says where it was, in the log, before the program ends as it would have: the
    machine the tests boot in keeps no crash report. */
+const char *foundation_case;
+
 static void on_crash(int number)
 {
     void *frames[48];
     int const count = backtrace(frames, 48);
+
+    if (foundation_case != NULL) {
+        write(STDOUT_FILENO, "foundation: crashed in case ", 28);
+        write(STDOUT_FILENO, foundation_case, strlen(foundation_case));
+        write(STDOUT_FILENO, "\n", 1);
+    }
 
     backtrace_symbols_fd(frames, count, STDOUT_FILENO);
     signal(number, SIG_DFL);

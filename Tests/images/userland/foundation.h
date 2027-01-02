@@ -31,6 +31,9 @@ struct tally {
     int failures;
 };
 
+/* The case that runs now, for the line a crash prints; NULL between cases. */
+extern const char *foundation_case;
+
 struct tally string_checks(void);
 struct tally string_bridge_checks(void);
 struct tally number_checks(void);

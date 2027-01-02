@@ -3216,36 +3216,50 @@ static void disposed_classes(void)
 
 struct tally kvc_checks(void)
 {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    /* Each case has its own pool, and says its name to the crash handler while it runs and
+       while its pool is drained: an object released once too often is found by the case that
+       made it, not at the end of the part. */
+    static const struct {
+        const char *name;
+        void (*run)(void);
+    } cases[] = {{"getter-order", getter_order},
+                 {"setter-order", setter_order},
+                 {"odd-accessors", odd_accessors},
+                 {"number-types", number_types},
+                 {"struct-types", struct_types},
+                 {"struct-sizes", struct_sizes},
+                 {"nil-and-undefined", nil_and_undefined},
+                 {"key-paths", key_paths},
+                 {"validation", validation},
+                 {"dictionaries-of-values", dictionaries_of_values},
+                 {"operators", operators},
+                 {"collections", collections},
+                 {"variable-ownership", variable_ownership},
+                 {"reading-proxies", reading_proxies},
+                 {"proxy-lifetime", proxy_lifetime},
+                 {"proxy-threads", proxy_threads},
+                 {"mutable-arrays", mutable_arrays},
+                 {"mutable-sets", mutable_sets},
+                 {"mutable-ordered-sets", mutable_ordered_sets},
+                 {"measured-reading-proxies", measured_reading_proxies},
+                 {"measured-mutable-proxies", measured_mutable_proxies},
+                 {"measured-values", measured_values},
+                 {"measured-operators", measured_operators},
+                 {"measured-containers", measured_containers},
+                 {"own-string-keys", own_string_keys},
+                 {"disposed-classes", disposed_classes},
+                 {"first-use-threads", first_use_threads}};
 
-    notes = [NSMutableArray array];
-    getter_order();
-    setter_order();
-    odd_accessors();
-    number_types();
-    struct_types();
-    struct_sizes();
-    nil_and_undefined();
-    key_paths();
-    validation();
-    dictionaries_of_values();
-    operators();
-    collections();
-    variable_ownership();
-    reading_proxies();
-    proxy_lifetime();
-    proxy_threads();
-    mutable_arrays();
-    mutable_sets();
-    mutable_ordered_sets();
-    measured_reading_proxies();
-    measured_mutable_proxies();
-    measured_values();
-    measured_operators();
-    measured_containers();
-    own_string_keys();
-    disposed_classes();
-    first_use_threads();
-    [pool drain];
+    notes = [[NSMutableArray alloc] init];
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        NSAutoreleasePool *const pool = [[NSAutoreleasePool alloc] init];
+
+        foundation_case = cases[i].name;
+        cases[i].run();
+        [pool drain];
+    }
+    foundation_case = NULL;
+    [notes release];
+    notes = nil;
     return (struct tally){checks, failures};
 }
