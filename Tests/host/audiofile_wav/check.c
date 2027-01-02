@@ -96,6 +96,26 @@ static void check_by_hand(void)
           "RF64");
     free(m.bytes);
 
+    // One size for the samples: a second chunk of that name cannot use it, since it changes when
+    // the first one does. What the file is ends there, and what we add takes that place.
+    at = 0;
+    PUT("RF64\xff\xff\xff\xffWAVE");
+    PUT("ds64\x1c\0\0\0\0\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0");
+    PUT("fmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0");
+    PUT("data\0\0\0\0");
+    const size_t first = at;
+    PUT("data\xff\xff\xff\xff\x01\x02\x03\x04");
+    PUT("more\x02\0\0\0zz");
+    m = memory_copy(bytes, at);
+    CHECK(memory_open(&m, &file) == AUDIO_FILE_OK && file.data.bytes == 0 && file.end == first,
+          "RF64 with samples twice");
+    CHECK(audio_file_add_chunk(&file, 1, "123", 3) == AUDIO_FILE_OK &&
+              audio_file_finish(&file) == AUDIO_FILE_OK &&
+              memory_open(&m, &file) == AUDIO_FILE_OK && file.data.bytes == 0 &&
+              file.end == first + 8 + 3,
+          "RF64 with samples twice, written");
+    free(m.bytes);
+
     // Without that chunk it can be read, but there is no place for the sizes of a longer one. The
     // other chunks are not written over.
     at = 0;
