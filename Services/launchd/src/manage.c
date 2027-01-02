@@ -590,7 +590,7 @@ static int load(struct runtime *rt, struct domain *domain, const unsigned char *
     }
     plist = plist_parse(&rt->mem, bytes, length, why);
     if (plist == NULL) {
-        return EINVAL;
+        return *why == plist_no_memory ? ENOMEM : EINVAL;
     }
     if (domain->kind != DOMAIN_SYSTEM) {
         error = session_types_from_plist(&rt->log, plist, &types, &present);

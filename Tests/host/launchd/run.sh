@@ -7,6 +7,9 @@
 # ports, and the set-up of a job in src/posix.c against a model of kqueues. Each
 # is built twice into a fresh directory under .scratch/launchd/, once with
 # AddressSanitizer and UndefinedBehaviorSanitizer and once optimised without them.
+#
+# FUZZ_SECONDS above 0 also runs events_fuzz.c with libFuzzer, for that long. FUZZ_CC names
+# the compiler for it: GCC has no libFuzzer.
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -86,3 +89,14 @@ ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1 "$dir/setup-asan"
 	-I"$src" -I"$here" -I"$here/../launchd_control" -o "$dir/check-opt" "${core[@]}" "${tests[@]}"
 "$dir/check-opt" >/dev/null
 echo "launchd: optimised build passed"
+
+if [ "${FUZZ_SECONDS:-0}" -gt 0 ]; then
+	mkdir "$dir/corpus-events"
+	"${FUZZ_CC:-clang}" -std=gnu11 -O1 -g -Wall -Wextra -Werror -Wshadow \
+		-fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
+		-I"$src" -I"$here" -I"$here/../launchd_control" -o "$dir/fuzz-events" "${core[@]}" \
+		"$here/fake_platform.c" "$here/events_check.c" "$here/../launchd_control/message.c" \
+		"$here/events_fuzz.c"
+	(cd "$dir" && ./fuzz-events -max_total_time="$FUZZ_SECONDS" -max_len=4096 \
+		-print_final_stats=1 corpus-events)
+fi

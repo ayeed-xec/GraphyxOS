@@ -273,10 +273,17 @@ static int try_load(struct domain *domain, const char *label, const char *keys,
     const char *why = NULL;
     int error =
         manage_load(&rt, domain, (const unsigned char *)text, strlen(text), false, &svc, &why);
+    bool failed = f.failed_allocs != 0;
 
+    /* What follows is the test's own work. */
+    f.fail_at = 0;
+    f.failed_allocs = 0;
     *out = NULL;
     if (error != 0) {
-        printf("events: %s: %s\n", label, why != NULL ? why : "?");
+        CHECK(!failed || error == ENOMEM);
+        if (!failed) {
+            printf("events: %s: %s\n", label, why != NULL ? why : "?");
+        }
         return error;
     }
     error = load_events(domain, svc, text);
@@ -2423,6 +2430,12 @@ static void test_no_memory(void)
     f.fail_at = 0;
     CHECK_INT(f.live, live);
     CHECK_INT(state_of(all, 3), state);
+    /* However many: none of them counts for what the user may have waiting. */
+    for (long i = 0; i < USER_EVENT_BYTES_MAX / 16 && failures == 0; i++) {
+        f.fail_at = f.alloc_calls + 1;
+        CHECK_INT(fire(p, "s.one", token, 2), ENOMEM);
+    }
+    f.fail_at = 0;
     CHECK_INT(fire(p, "s.one", token, 3), 0);
     CHECK_INT(take(b, "s.one", &k), 0);
     CHECK(is_event(&k, "x", 1));
@@ -2546,6 +2559,8 @@ static void test_bounded(void)
 #define NO_JOB (-1)
 #define GONE_MAX 256
 #define HISTORY 32
+/* launchd counts tokens from 1, so that none gets this far. */
+#define NO_TOKEN (UINT64_MAX / 2)
 
 struct model_event {
     int name;
@@ -2610,7 +2625,13 @@ static struct model {
     unsigned long handed_again;
     unsigned long told_changes;
     unsigned long told_again;
+    bool failing; /* some calls meet an allocation that fails */
+    unsigned long refused;
+    unsigned long survived;
     uint32_t seed;
+    /* The choices come from here instead, until it ends; then each is 0. */
+    const unsigned char *input;
+    size_t input_left;
 } m;
 
 static char model_stream_names[STREAMS][EVENT_STREAM_NAME_MAX + 1] = {
@@ -2637,7 +2658,45 @@ static const struct {
 
 static uint32_t any(uint32_t below)
 {
-    return next_random(&m.seed) % below;
+    uint32_t value_of = 0;
+
+    if (m.input == NULL) {
+        return next_random(&m.seed) % below;
+    }
+    for (uint32_t most = below - 1; most != 0 && m.input_left != 0; most >>= 8) {
+        value_of = value_of << 8 | *m.input++;
+        m.input_left--;
+    }
+    return value_of % below;
+}
+
+/* One of the next allocations of launchd fails, perhaps. */
+static void may_fail(uint32_t among)
+{
+    f.failed_allocs = 0;
+    f.fail_at = m.failing && any(4) == 0 ? f.alloc_calls + 1 + (long)any(among) : 0;
+}
+
+/*
+ * Whether the call was refused for it: then launchd has as much as before. It is not when the
+ * table of a map could not grow, as that one goes on with the table it has.
+ */
+static bool has_failed(int error, int want, long live)
+{
+    bool failed = f.failed_allocs != 0;
+
+    f.fail_at = 0;
+    f.failed_allocs = 0;
+    if (error != ENOMEM) {
+        m.survived += failed;
+        return false;
+    }
+    CHECK(failed);
+    /* It looks at all that it was given before it takes memory for it. */
+    CHECK_INT(want, 0);
+    CHECK_INT(f.live, live);
+    m.refused++;
+    return true;
 }
 
 static bool model_running(int j)
@@ -2998,7 +3057,13 @@ static void op_load(int j)
     }
     model_begin();
     snprintf(label, sizeof(label), "job%d", j);
-    m.jobs[j].svc = load(model_user[j] ? m.user : &rt.system, label, model_keys[j]);
+    may_fail(64);
+    if (try_load(model_user[j] ? m.user : &rt.system, label, model_keys[j], &m.jobs[j].svc) != 0) {
+        CHECK(m.failing);
+        m.refused++;
+        model_settle(drops);
+        return;
+    }
     for (size_t i = 0; i < sizeof(model_listed) / sizeof(model_listed[0]); i++) {
         if (model_listed[i].job == j) {
             model_add(j, model_listed[i].stream, 0, PLAIN_INT, model_listed[i].n);
@@ -3123,6 +3188,8 @@ static void op_set(int j, enum who who, int s, enum name_kind stream_kind, int n
                        : name_kind == NAME_LONG ? long_name(EVENT_NAME_MAX + 1, 'y')
                                                 : model_names[n];
     size_t length = plain(kind, number, value);
+    long live;
+    int error;
     int want;
 
     model_begin();
@@ -3141,20 +3208,23 @@ static void op_set(int j, enum who who, int s, enum name_kind stream_kind, int n
     else if (kind == PLAIN_NONE) {
         /* One that is not there is gone as well. */
         want = 0;
-        if (entry->alive) {
-            model_remove(j, s, n);
-        }
     }
     else {
         want = 0;
-        if (entry->alive) {
+    }
+    live = f.live;
+    may_fail(6);
+    error = events_set(&rt, &caller, stream_arg(s, stream_kind), name,
+                       kind == PLAIN_NONE ? NULL : value, length);
+    if (!has_failed(error, want, live)) {
+        CHECK_INT(error, want);
+        if (want == 0 && entry->alive) {
             model_remove(j, s, n);
         }
-        model_add(j, s, n, kind, number);
+        if (want == 0 && kind != PLAIN_NONE) {
+            model_add(j, s, n, kind, number);
+        }
     }
-    CHECK_INT(events_set(&rt, &caller, stream_arg(s, stream_kind), name,
-                         kind == PLAIN_NONE ? NULL : value, length),
-              want);
     model_settle(drops);
 }
 
@@ -3177,6 +3247,9 @@ static void op_take(int j, enum who who, int s, enum name_kind stream_kind, enum
                        : says == SAYS_OTHER ? first + 1 + any(3)
                        : feed->handed       ? first
                                             : feed->last_id;
+    bool refused;
+    long live;
+    int error;
     int want;
 
     if (t == NULL) {
@@ -3184,8 +3257,12 @@ static void op_take(int j, enum who who, int s, enum name_kind stream_kind, enum
     }
     model_begin();
     want = !model_caller(j, who, &caller) ? EPERM : stream_error(stream_kind);
-    CHECK_INT(take_handled(caller, stream_arg(s, stream_kind), handled, t), want);
-    if (want != 0) {
+    live = f.live;
+    may_fail(4);
+    error = take_handled(caller, stream_arg(s, stream_kind), handled, t);
+    refused = has_failed(error, want, live);
+    CHECK(refused || error == want);
+    if (refused || want != 0) {
         CHECK_INT(t->calls, 0);
         free(t);
     }
@@ -3289,8 +3366,10 @@ static void op_fire(int j, enum who who, int s, enum name_kind stream_kind, uint
     uint64_t number = ++m.counter;
     struct events_caller caller;
     size_t length = plain(kind, number, value);
-    struct model_feed *feed;
+    struct model_feed *feed = NULL;
     int name = 0;
+    long live;
+    int error;
     int want;
 
     model_begin();
@@ -3307,9 +3386,20 @@ static void op_fire(int j, enum who who, int s, enum name_kind stream_kind, uint
         want = ENOBUFS;
     }
     else {
+        want = 0;
+    }
+    live = f.live;
+    may_fail(1);
+    error = events_fire(&rt, &caller, stream_arg(s, stream_kind), token,
+                        kind == PLAIN_NONE ? NULL : value, length);
+    if (has_failed(error, want, live)) {
+        model_settle(drops);
+        return;
+    }
+    CHECK_INT(error, want);
+    if (want == 0) {
         struct model_event *event = &feed->events[feed->count++];
 
-        want = 0;
         event->name = name;
         event->kind = kind;
         event->n = number;
@@ -3323,9 +3413,6 @@ static void op_fire(int j, enum who who, int s, enum name_kind stream_kind, uint
             }
         }
     }
-    CHECK_INT(events_fire(&rt, &caller, stream_arg(s, stream_kind), token,
-                          kind == PLAIN_NONE ? NULL : value, length),
-              want);
     model_settle(drops);
 }
 
@@ -3344,7 +3431,7 @@ static uint64_t any_token(int s)
     case 2:
         return m.nhistory != 0
                    ? m.history[any(HISTORY) % (m.nhistory < HISTORY ? m.nhistory : HISTORY)]
-                   : 1;
+                   : NO_TOKEN;
     default:
         break;
     }
@@ -3357,7 +3444,7 @@ static uint64_t any_token(int s)
             }
         }
     }
-    return count != 0 ? found[any((uint32_t)count)] : 12345;
+    return count != 0 ? found[any((uint32_t)count)] : NO_TOKEN;
 }
 
 static void model_open(uint32_t seed, unsigned long orders)
@@ -3510,66 +3597,85 @@ static enum says any_says(void)
     return r == 0 ? SAYS_NOTHING : r == 1 ? SAYS_OTHER : SAYS_RIGHT;
 }
 
-static void test_requests(void)
+/* One request or event of a job's life. */
+static void any_operation(void)
 {
-    unsigned long answers[2] = {0, 0};
-    int before;
+    int j = (int)any(JOBS);
+    int s = (int)any(STREAMS);
+    uint32_t r = any(100);
+    enum name_kind stream_kind = any_name();
+    enum name_kind name_kind = any_name();
 
-    model_open(0x0ddba11u, 2ul * EVENT_FUZZ_ROUNDS + 64);
+    if (r < 4) {
+        op_load(j);
+    }
+    else if (r < 6) {
+        op_unload(j);
+    }
+    else if (r < 14) {
+        op_load(j);
+        op_start(j);
+    }
+    else if (r < 17) {
+        op_crash(j);
+    }
+    else if (r < 40) {
+        op_set(j, any_who(), s, stream_kind, (int)any(NAMES),
+               name_kind == NAME_ACTIVITY ? NAME_GOOD : name_kind, any_plain(true));
+    }
+    else if (r < 58) {
+        op_take(j, any_who(), s, stream_kind, any_says());
+    }
+    else if (r < 72) {
+        /* Mostly the publisher itself. */
+        op_next(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(), s,
+                stream_kind, any_says());
+    }
+    else if (r < 96) {
+        op_fire(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(), s,
+                stream_kind, any_token(s), any_plain(true));
+    }
+    else {
+        op_limit(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(), s,
+                 stream_kind, any(4) == 0 ? any(3) : 1 + any(80));
+    }
+}
+
+static void test_requests(uint32_t seed, bool failing)
+{
+    int before = failures;
+
+    model_open(seed, 2ul * EVENT_FUZZ_ROUNDS + 64);
+    m.failing = failing;
     for (int round = 0; round < EVENT_FUZZ_ROUNDS; round++) {
-        int j = (int)any(JOBS);
-        int s = (int)any(STREAMS);
-        uint32_t r = any(100);
-        enum name_kind stream_kind = any_name();
-        enum name_kind name_kind = any_name();
-
-        before = failures;
-        if (r < 4) {
-            op_load(j);
-        }
-        else if (r < 6) {
-            op_unload(j);
-        }
-        else if (r < 14) {
-            op_load(j);
-            op_start(j);
-        }
-        else if (r < 17) {
-            op_crash(j);
-        }
-        else if (r < 40) {
-            op_set(j, any_who(), s, stream_kind, (int)any(NAMES),
-                   name_kind == NAME_ACTIVITY ? NAME_GOOD : name_kind, any_plain(true));
-        }
-        else if (r < 58) {
-            op_take(j, any_who(), s, stream_kind, any_says());
-        }
-        else if (r < 72) {
-            /* Mostly the publisher itself. */
-            op_next(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(),
-                    s, stream_kind, any_says());
-        }
-        else if (r < 96) {
-            op_fire(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j, any_who(),
-                    s, stream_kind, any_token(s), any_plain(true));
-        }
-        else {
-            op_limit(any(6) != 0 && model_publisher[s] != NO_JOB ? model_publisher[s] : j,
-                     any_who(), s, stream_kind, any(4) == 0 ? any(3) : 1 + any(80));
-        }
-        answers[failures != before]++;
+        any_operation();
         if (failures != before) {
-            printf("events: round %d, op %u of job %d in stream %d\n", round, (unsigned)r, j, s);
+            printf("events: round %d of seed %#x\n", round, (unsigned)seed);
             break;
         }
     }
-    CHECK_INT(answers[1], 0);
-    CHECK(m.delivered > EVENT_FUZZ_ROUNDS / 100);
+    CHECK(m.delivered > EVENT_FUZZ_ROUNDS / (failing ? 150 : 100));
     CHECK(m.told_changes > EVENT_FUZZ_ROUNDS / 100);
     CHECK(m.drops > 0);
     /* Answers were given twice, to requests that did not name them. */
     CHECK(m.handed_again > EVENT_FUZZ_ROUNDS / 1000);
     CHECK(m.told_again > EVENT_FUZZ_ROUNDS / 1000);
+    CHECK(failing ? m.refused > EVENT_FUZZ_ROUNDS / 100 : m.refused == 0);
+    CHECK_INT(m.survived != 0, failing);
+    model_close();
+}
+
+/* The same, with the choices of a fuzzer. */
+void run_events_input(const unsigned char *bytes, size_t length)
+{
+    model_open(1, 2 * length + 64);
+    m.failing = true;
+    m.input = bytes;
+    m.input_left = length;
+    while (m.input_left != 0 && failures == 0) {
+        any_operation();
+    }
+    m.failing = false;
     model_close();
 }
 
@@ -3595,5 +3701,6 @@ void run_events_tests(void)
     test_no_memory();
     test_bounded();
     test_cycles();
-    test_requests();
+    test_requests(0x0ddba11u, false);
+    test_requests(0x0ddba12u, true);
 }
