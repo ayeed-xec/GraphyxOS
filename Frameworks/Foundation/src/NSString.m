@@ -14,6 +14,8 @@
 #include <string.h>
 #include <xlocale.h>
 
+#include <unicode/unorm2.h>
+
 #pragma mark Strings for CoreFoundation
 
 /*
@@ -652,6 +654,126 @@ static NSComparisonResult Compare(NSString *self, SEL selector, NSString *string
     return length > 0 && length <= own &&
            [self compare:str options:NSLiteralSearch
                    range:NSMakeRange(own - length, length)] == NSOrderedSame;
+}
+
+#pragma mark Normal forms
+
+enum { FormD, FormC, FormKD, FormKC };
+
+/* ICU's normaliser for a form, or NULL when it has none (the compatibility forms read its
+   data file). */
+static const UNormalizer2 *Normalizer(int form)
+{
+    UErrorCode status = U_ZERO_ERROR;
+    const UNormalizer2 *normalizer;
+
+    switch (form) {
+    case FormD:
+        normalizer = unorm2_getNFDInstance(&status);
+        break;
+    case FormC:
+        normalizer = unorm2_getNFCInstance(&status);
+        break;
+    case FormKD:
+        normalizer = unorm2_getNFKDInstance(&status);
+        break;
+    default:
+        normalizer = unorm2_getNFKCInstance(&status);
+        break;
+    }
+    return U_SUCCESS(status) ? normalizer : NULL;
+}
+
+/* Unicode's four normal forms (documented), by ICU: its data is the Unicode version the
+   system has everywhere else, and its time grows with the length of the text, which
+   CFStringNormalize's does not (it changes the string in place, once a character). The text
+   is looked at once first; text that is in the form already, which most is, costs that look
+   and a copy. Without ICU's data CoreFoundation's normaliser answers. */
+static NSString *Normalized(NSString *self, int form)
+{
+    static const CFStringNormalizationForm forms[] = {
+        kCFStringNormalizationFormD, kCFStringNormalizationFormC, kCFStringNormalizationFormKD,
+        kCFStringNormalizationFormKC};
+    const UNormalizer2 *const normalizer = Normalizer(form);
+    NSUInteger const length = [self length];
+    UErrorCode status = U_ZERO_ERROR;
+    unichar stack[256];
+    unichar *text = stack, *result = NULL;
+    int32_t capacity, produced = 0, normal;
+    CFStringRef made;
+
+    if (length == 0)
+        return [[self copy] autorelease];
+    if (normalizer == NULL || length > INT32_MAX / 4) {
+        CFMutableStringRef const changed = CreateMutableCopy(self);
+
+        CFStringNormalize(changed, forms[form]);
+        return Finish(changed);
+    }
+    if (length > sizeof(stack) / sizeof(stack[0]))
+        text = AllocateCharacters(length);
+    [self getCharacters:text range:NSMakeRange(0, length)];
+    normal = unorm2_spanQuickCheckYes(normalizer, text, (int32_t)length, &status);
+    if (U_SUCCESS(status) && normal == (int32_t)length) {
+        if (text != stack)
+            free(text);
+        return [[self copy] autorelease];
+    }
+    /* Room for the text and half as much again; ICU says what it needs when that is short. */
+    capacity = (int32_t)(length + length / 2 + 16);
+    for (;;) {
+        unichar *const grown = realloc(result, (size_t)capacity * sizeof(unichar));
+
+        if (grown == NULL) {
+            free(result);
+            if (text != stack)
+                free(text);
+            RaiseOutOfMemory((size_t)capacity * sizeof(unichar));
+        }
+        result = grown;
+        status = U_ZERO_ERROR;
+        produced = unorm2_normalize(normalizer, text, (int32_t)length, result, capacity, &status);
+        if (status != U_BUFFER_OVERFLOW_ERROR)
+            break;
+        capacity = produced;
+    }
+    if (text != stack)
+        free(text);
+    if (U_FAILURE(status)) {
+        CFMutableStringRef const changed = CreateMutableCopy(self);
+
+        free(result);
+        CFStringNormalize(changed, forms[form]);
+        return Finish(changed);
+    }
+    /* The string takes the buffer and frees it. */
+    made = CFStringCreateWithCharactersNoCopy(kCFAllocatorDefault, result, produced,
+                                              kCFAllocatorMalloc);
+    if (made == NULL) {
+        free(result);
+        RaiseOutOfMemory((size_t)produced * sizeof(unichar));
+    }
+    return [Compact(made) autorelease];
+}
+
+- (NSString *)decomposedStringWithCanonicalMapping
+{
+    return Normalized(self, FormD);
+}
+
+- (NSString *)precomposedStringWithCanonicalMapping
+{
+    return Normalized(self, FormC);
+}
+
+- (NSString *)decomposedStringWithCompatibilityMapping
+{
+    return Normalized(self, FormKD);
+}
+
+- (NSString *)precomposedStringWithCompatibilityMapping
+{
+    return Normalized(self, FormKC);
 }
 
 #pragma mark Numbers
