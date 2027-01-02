@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: when a drive goes away, the list moves up by the entries that follow it and not by
+#      one more, and the references to the drive and its driver are given back.
+--- a/iostat/iostat.c
++++ b/iostat/iostat.c
+@@ -920,7 +920,10 @@
+ 			(CFMutableDictionaryRef *)&properties,
+ 			kCFAllocatorDefault,
+ 			kNilOptions);
+-		if (status != KERN_SUCCESS) continue;
++		if (status != KERN_SUCCESS) {
++			IOObjectRelease(drive);
++			continue;
++		}
+ 
+ 		/* get name from properties */
+ 		name = (CFStringRef)CFDictionaryGetValue(properties,
+@@ -930,8 +933,9 @@
+ 			int i;
+ 			for (i = 0; i < num_devices; ++i) {
+ 				if (strcmp(bsdname,drivestat[i].name) == 0) {
++					IOObjectRelease(drivestat[i].driver);
+ 					if (i < MAXDRIVES-1) {
+-						memmove(&drivestat[i], &drivestat[i+1], sizeof(struct drivestats)*(MAXDRIVES-i));
++						memmove(&drivestat[i], &drivestat[i+1], sizeof(struct drivestats)*(MAXDRIVES-1-i));
+ 					}
+ 					--num_devices;
+ 					phdr_flag = 1;

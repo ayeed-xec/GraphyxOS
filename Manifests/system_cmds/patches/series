@@ -7,3 +7,5 @@
 0002-shutdown-without-libbsm-and-iokit.patch
 0003-say-what-launchd-refuses.patch
 0004-shutdown-bounds.patch
+0005-nvram-lengths.patch
+0006-iostat-drive-goes.patch

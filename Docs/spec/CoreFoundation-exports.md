@@ -21,7 +21,7 @@ Tools/ci/exports.sh compares each architecture framework exports with this
 list. A built name missing from the framework, or an export not written
 here, fails the gate.
 
-Total: 2091; built 1944; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
+Total: 2100; built 1953; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
 
 ## built
 
@@ -164,11 +164,15 @@ Both targets:
 `_CFErrorCopyRecoverySuggestion`, `_CFErrorCopyUserInfo`, `_CFErrorCreate`,
 `_CFErrorCreateWithUserInfoKeysAndValues`, `_CFErrorGetCallBackBlockForDomain`,
 `_CFErrorGetCallBackForDomain`, `_CFErrorGetCode`, `_CFErrorGetDomain`, `_CFErrorGetTypeID`,
-`_CFErrorSetCallBackBlockForDomain`, `_CFErrorSetCallBackForDomain`, `_CFGetAllocator`,
-`_CFGetRetainCount`, `_CFGetSystemUptime`, `_CFGetTypeID`, `_CFGetUserName`,
-`_CFGregorianDateGetAbsoluteTime`, `_CFGregorianDateIsValid`, `_CFHash`, `_CFHashBytes`,
-`_CFLocaleCopyAvailableLocaleIdentifiers`, `_CFLocaleCopyCommonISOCurrencyCodes`,
-`_CFLocaleCopyCurrent`, `_CFLocaleCopyDisplayNameForPropertyValue`, `_CFLocaleCopyISOCountryCodes`,
+`_CFErrorSetCallBackBlockForDomain`, `_CFErrorSetCallBackForDomain`, `_CFFileDescriptorCreate`,
+`_CFFileDescriptorCreateRunLoopSource`, `_CFFileDescriptorDisableCallBacks`,
+`_CFFileDescriptorEnableCallBacks`, `_CFFileDescriptorGetContext`,
+`_CFFileDescriptorGetNativeDescriptor`, `_CFFileDescriptorGetTypeID`, `_CFFileDescriptorInvalidate`,
+`_CFFileDescriptorIsValid`, `_CFGetAllocator`, `_CFGetRetainCount`, `_CFGetSystemUptime`,
+`_CFGetTypeID`, `_CFGetUserName`, `_CFGregorianDateGetAbsoluteTime`, `_CFGregorianDateIsValid`,
+`_CFHash`, `_CFHashBytes`, `_CFLocaleCopyAvailableLocaleIdentifiers`,
+`_CFLocaleCopyCommonISOCurrencyCodes`, `_CFLocaleCopyCurrent`,
+`_CFLocaleCopyDisplayNameForPropertyValue`, `_CFLocaleCopyISOCountryCodes`,
 `_CFLocaleCopyISOCurrencyCodes`, `_CFLocaleCopyISOLanguageCodes`, `_CFLocaleCopyPreferredLanguages`,
 `_CFLocaleCreate`, `_CFLocaleCreateCanonicalLanguageIdentifierFromString`,
 `_CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes`,

@@ -205,6 +205,7 @@ comp  Commands/adv_cmds
 comp  Commands/apfs_cmds
 comp  Commands/diskdev_cmds
 comp  Commands/file_cmds
+comp  Commands/IOKitTools
 comp  Commands/kext_tools
 comp  Commands/misc_cmds
 comp  Commands/launchctl

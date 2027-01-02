@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/sbin/ioreg from apple-oss-distributions/IOKitTools-125: shows the I/O Registry.
+name    = "ioreg"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Commands/IOKitTools"
+sources = ["ioreg.tproj/ioreg.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+private_headers = true # IOKitLibPrivate.h, IOKitKeysPrivate.h
+
+[deps]
+internal = ["ncurses", "IOKit", "IOKitUser-headers", "CoreFoundation", "CoreFoundation-headers", "objc4-headers", "libclosure-headers", "libdispatch-headers", "AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libplatform-headers", "CarbonHeaders-headers", "libSystem-headers", "libSystem"]

@@ -91,6 +91,10 @@ int main(int argc, char **argv)
         queues();
         printf("iokit: queues, %d checks so far\n", checks);
         notifications();
+        printf("iokit: notifications, %d checks so far\n", checks);
+        descriptor();
+        printf("iokit: descriptor, %d checks so far\n", checks);
+        tools();
     }
     printf("iokit: %d checks, %d failed\n", checks, failures);
     printf("iokit: done\n");

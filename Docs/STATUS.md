@@ -2344,6 +2344,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Commands/network_cmds | commands | network_cmds-741.100.2 | 102 | no | 1 |
 | Commands/adv_cmds | commands | adv_cmds-237 | 160 | no | 1 |
 | Commands/misc_cmds | commands | misc_cmds-45 | 89 | no | 1 |
+| Commands/IOKitTools | commands | IOKitTools-125 | 9 | `ioreg`, `ioalloccount` and `ioclasscount` build for both targets (ADR-1285) | 1 (imported 2027-01-02) |
 | Commands/diskdev_cmds | commands | diskdev_cmds-757 | 126 | no | 1 |
 
 The import tasks that resolve to something already in the tree or to nothing the

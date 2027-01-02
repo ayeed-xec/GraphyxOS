@@ -36,6 +36,7 @@ internal = [
     "CoreFoundation-headers",
     "CoreFoundation",
     "IOKitUser-headers",
+    "IOStorageFamily-headers",
     "IOKit",
     "libSystem",
 ]

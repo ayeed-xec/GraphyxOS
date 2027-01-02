@@ -30,6 +30,8 @@ void registry(void);
 void calls(void);
 void queues(void);
 void notifications(void);
+void descriptor(void);
+void tools(void);
 int other(void); // the second process
 
 #endif

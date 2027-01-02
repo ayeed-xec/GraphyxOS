@@ -1,0 +1,424 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the tree can be deeper than the 64 entries ioreg keeps, and its lines lose the
+# marks of a sibling past 31 levels. With -f a property is read as the device tree
+# defines it; one that has another type, is too short or names an impossible number of
+# cells is now shown as the data it is, and a path that can't be found as an error.
+# What ioreg prints for every other tree and property is unchanged. (ADR-1285)
+
+--- a/ioreg.tproj/ioreg.c
++++ b/ioreg.tproj/ioreg.c
+@@ -58,6 +58,12 @@
+     UInt32 width;                                     // (-w option)
+ };
+ 
++struct objectstack
++{
++    io_registry_entry_t * objects;                    // (one for each depth)
++    UInt32                count;                      // (room in objects)
++};
++
+ struct context
+ {
+     io_registry_entry_t service;
+@@ -110,12 +116,18 @@
+ static CFMutableArrayRef archive_search( io_registry_entry_t service,
+                                          UInt32              serviceHasMatchedDepth,
+                                          UInt32              serviceDepth,
+-                                         io_registry_entry_t stackOfObjects[],
++                                         struct objectstack * stackOfObjects,
+                                          struct options      options ) CF_RETURNS_RETAINED;
+ 
+ static Boolean compare( io_registry_entry_t service,
+                         struct options      options );
+ 
++static UInt64 depthbit( UInt32 depth );
++
++static void saveobject( struct objectstack * stackOfObjects,
++                        UInt32               depth,
++                        io_registry_entry_t  service );
++
+ static void indent( Boolean isNode,
+                     UInt32  serviceDepth,
+                     UInt64  stackOfBits );
+@@ -129,7 +141,7 @@
+ static void search( io_registry_entry_t service,
+                     UInt32              serviceHasMatchedDepth,
+                     UInt32              serviceDepth,
+-                    io_registry_entry_t stackOfObjects[],
++                    struct objectstack * stackOfObjects,
+                     struct options      options );
+ 
+ static void show( io_registry_entry_t service,
+@@ -153,7 +165,7 @@
+     struct options      options;
+     CFURLRef            path     = 0; // (needs release)
+     io_registry_entry_t service  = 0; // (needs release)
+-    io_registry_entry_t stackOfObjects[64];
++    struct objectstack  stackOfObjects = { 0, 0 };
+     Boolean             success  = FALSE;
+     struct winsize      winsize;
+ 
+@@ -272,7 +284,7 @@
+             object = archive_search( /* service                */ service,
+                                      /* serviceHasMatchedDepth */ 0,
+                                      /* serviceDepth           */ 0,
+-                                     /* stackOfObjects         */ stackOfObjects,
++                                     /* stackOfObjects         */ &stackOfObjects,
+                                      /* options                */ options );
+         }
+         else
+@@ -319,7 +331,7 @@
+             search( /* service                */ service,
+                     /* serviceHasMatchedDepth */ 0,
+                     /* serviceDepth           */ 0,
+-                    /* stackOfObjects         */ stackOfObjects,
++                    /* stackOfObjects         */ &stackOfObjects,
+                     /* options                */ options );
+         }
+         else
+@@ -334,6 +346,7 @@
+ 
+     // Release resources.
+ 
++    free(stackOfObjects.objects);
+     IOObjectRelease(service);
+ 
+     // Quit.
+@@ -563,7 +576,7 @@
+ static CFMutableArrayRef archive_search( io_registry_entry_t service,
+                                          UInt32              serviceHasMatchedDepth,
+                                          UInt32              serviceDepth,
+-                                         io_registry_entry_t stackOfObjects[],
++                                         struct objectstack * stackOfObjects,
+                                          struct options      options )
+ {
+     CFMutableArrayRef      array       = 0; // (needs release)
+@@ -601,7 +614,7 @@
+ 
+             for (index = serviceDepth; index > 0; index--)
+             {
+-                dictionary2 = archive(stackOfObjects[index - 1], options);
++                dictionary2 = archive(stackOfObjects->objects[index - 1], options);
+                 assertion_fatal(dictionary2 != NULL, "can't obtain parent");
+ 
+                 CFDictionarySetValue(dictionary2, CFSTR("IORegistryEntryChildren"), dictionary);
+@@ -626,7 +639,7 @@
+ 
+     // Save service into stackOfObjects for this depth.
+ 
+-    stackOfObjects[serviceDepth] = service;
++    saveobject(stackOfObjects, serviceDepth, service);
+ 
+     // Obtain the service's children.
+ 
+@@ -799,18 +812,18 @@
+         // Save has-more-siblings state into stackOfBits for this depth.
+ 
+         if (serviceHasMoreSiblings)
+-            stackOfBits |=  (1 << serviceDepth);
++            stackOfBits |=  depthbit(serviceDepth);
+         else
+-            stackOfBits &= ~(1 << serviceDepth);
++            stackOfBits &= ~depthbit(serviceDepth);
+ 
+         // Save has-children state into stackOfBits for this depth.
+ 
+         if (options.depth == 0 || options.depth > serviceDepth + 1)
+         {
+             if (childUpNext)
+-                stackOfBits |=  (2 << serviceDepth);
++                stackOfBits |=  depthbit(serviceDepth + 1);
+             else
+-                stackOfBits &= ~(2 << serviceDepth);
++                stackOfBits &= ~depthbit(serviceDepth + 1);
+         }
+ 
+         // Print out the relevant service information.
+@@ -845,7 +858,7 @@
+ static void search( io_registry_entry_t service,
+                     UInt32              serviceHasMatchedDepth,
+                     UInt32              serviceDepth,
+-                    io_registry_entry_t stackOfObjects[],
++                    struct objectstack * stackOfObjects,
+                     struct options      options )
+ {
+     io_registry_entry_t child       = 0; // (needs release)
+@@ -871,7 +884,7 @@
+         {
+             for (index = 0; index < serviceDepth; index++)
+             {
+-                show(stackOfObjects[index], index, (2 << index), options);
++                show(stackOfObjects->objects[index], index, depthbit(index + 1), options);
+             }
+ 
+             if (options.depth)  options.depth += serviceDepth;
+@@ -898,7 +911,7 @@
+ 
+     // Save service into stackOfObjects for this depth.
+ 
+-    stackOfObjects[serviceDepth] = service;
++    saveobject(stackOfObjects, serviceDepth, service);
+ 
+     // Obtain the service's children.
+ 
+@@ -1099,6 +1112,34 @@
+ 
+ // - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
+ 
++static UInt64 depthbit(UInt32 depth)
++{
++    // The bit of stackOfBits for the given depth.  Depths past the last bit have
++    // none, their lines are drawn without the "| " of a sibling.
++
++    return (depth < 64) ? (1ULL << depth) : 0;
++}
++
++// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
++
++static void saveobject( struct objectstack * stackOfObjects,
++                        UInt32               depth,
++                        io_registry_entry_t  service )
++{
++    if (depth >= stackOfObjects->count)
++    {
++        UInt32 count = depth + 64;
++
++        stackOfObjects->objects = reallocf(stackOfObjects->objects, count * sizeof(io_registry_entry_t));
++        assertion_fatal(stackOfObjects->objects != NULL, "can't allocate stack");
++        stackOfObjects->count = count;
++    }
++
++    stackOfObjects->objects[depth] = service;
++}
++
++// - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -
++
+ static void indent(Boolean isNode, UInt32 serviceDepth, UInt64 stackOfBits)
+ {
+     // stackOfBits representation, given current zero-based depth is n:
+@@ -1110,14 +1151,14 @@
+     if (isNode)
+     {
+         for (index = 0; index < serviceDepth; index++)
+-            print( (stackOfBits & (1 << index)) ? "| " : "  " );
++            print( (stackOfBits & depthbit(index)) ? "| " : "  " );
+ 
+         print("+-o ");
+     }
+     else // if (!isNode)
+     {
+         for (index = 0; index <= serviceDepth + 1; index++)
+-            print( (stackOfBits & (1 << index)) ? "| " : "  " );
++            print( (stackOfBits & depthbit(index)) ? "| " : "  " );
+     }
+ }
+ 
+@@ -1533,7 +1574,15 @@
+     io_registry_entry_t thisObj;
+     
+     thisObj = context->service;
+-    
++
++    // The formatters below read data, a value of any other type is shown as it is.
++    if (CFGetTypeID(value) != CFDataGetTypeID())
++    {
++        cfshow(value);
++        println("");
++        return;
++    }
++
+ 	// Match "reg" property for PCI devices. 
+ 	if (CFStringCompare(key, CFSTR("reg"), 0 ) == 0)
+ 	{
+@@ -1608,15 +1657,7 @@
+     // Print the value if it doesn't have a formatter.
+     if (valueShown == FALSE)
+     {
+-        if (CFGetTypeID(value) == CFDataGetTypeID())
+-        {
+-            printData(value, context);
+-        }
+-        else
+-        {
+-            cfshow(value);
+-            println("");
+-        }
++        printData(value, context);
+     }
+ }
+ 
+@@ -1743,7 +1784,7 @@
+ static SInt32
+ getRecursivePropValue( io_registry_entry_t thisRegEntry, CFStringRef propertyNameToLookFor )
+ {
+-	SInt32		returnValue;
++	SInt32		returnValue = 0;
+ 	CFTypeRef	ptr;
+ 
+     ptr = IORegistryEntrySearchCFProperty(thisRegEntry,
+@@ -1754,7 +1795,14 @@
+     assertion( ptr != NULL, "unable to get properties", returnValue = 0 );
+     if (ptr)
+     {
+-        returnValue = *(SInt32 *)CFDataGetBytePtr( (CFDataRef) ptr );
++        if (CFGetTypeID(ptr) == CFDataGetTypeID() && CFDataGetLength((CFDataRef) ptr) >= sizeof(SInt32))
++        {
++            returnValue = *(SInt32 *)CFDataGetBytePtr( (CFDataRef) ptr );
++        }
++        else
++        {
++            assertion( FALSE, "property is not a cell", returnValue = 0 );
++        }
+         CFRelease( ptr );
+     }
+ 	return( returnValue );
+@@ -1851,6 +1899,7 @@
+ {
+     CFIndex length;
+     char * bytePtr;
++    char * endPtr;
+     UInt32 count;
+     UInt32 * avail_slots;
+     
+@@ -1868,7 +1917,14 @@
+         return;
+     }
+ 
++    if (length < sizeof(UInt32))
++    {
++        printData(value, context);
++        return;
++    }
++
+     avail_slots = (UInt32 *)CFDataGetBytePtr((CFDataRef)value);
++    endPtr = (char *)avail_slots + length;
+     bytePtr = (char *)avail_slots + sizeof(UInt32);
+ 
+     // Ignore entries that have no named slots.
+@@ -1885,11 +1941,14 @@
+ 
+     for (count = 0; count < 32; count++)
+     {
+-        if ((*avail_slots & (1 << count)) != 0)
++        if ((*avail_slots & (1U << count)) != 0)
+         {
++            size_t nameLength = strnlen(bytePtr, endPtr - bytePtr);
++
+             indent(FALSE, context->serviceDepth, context->stackOfBits);
+-            println("    %02lu: %s", (unsigned long)count, bytePtr);
+-            bytePtr += strlen(bytePtr) + 1;  // advance to next string
++            println("    %02lu: %.*s", (unsigned long)count, (int)nameLength, bytePtr);
++            bytePtr += nameLength;                 // advance to next string
++            if (bytePtr < endPtr)  bytePtr++;
+         }
+     }
+ }
+@@ -1899,7 +1958,8 @@
+     kern_return_t		   status = KERN_SUCCESS;
+     CFIndex 			   length;
+     UInt32                 *quadletPtr;
+-    SInt32				   parentACells, childACells, childSCells, elemSize;
++    SInt32				   parentACells, childACells, childSCells;
++    SInt64				   elemSize;
+     io_registry_entry_t    parentObj;   // must be released
+     UInt64                 i,j,nRanges;
+     SInt32				   counts[3];
+@@ -1932,7 +1992,15 @@
+ 	childSCells = getRecursivePropValue( context->service, CFSTR( "#size-cells"    ) );
+     
+     // ranges property is a list of [[child addr][parent addr][size]]
+-    elemSize = childACells + parentACells + childSCells;
++    elemSize = (SInt64)childACells + parentACells + childSCells;
++
++    // Without room for one entry of that size the property can't be decoded.
++    if (childACells < 0 || parentACells < 0 || childSCells < 0 ||
++        elemSize == 0 || elemSize > length / sizeof(UInt32))
++    {
++        printData(value, context);
++        return;
++    }
+ 
+     // print a title line
+     println("");
+@@ -1980,9 +2048,10 @@
+     kern_return_t status = KERN_SUCCESS;
+     
+     status = IORegistryEntryGetPath(target, kIODeviceTreePlane, path);
+-    assertion(status == KERN_SUCCESS, "unable to get path", strcpy(path, "<path error"));
++    assertion(status == KERN_SUCCESS, "unable to get path", strcpy(path, "<path error>"));
+ 
+-    memmove(path, strchr(path, ':') + 1, strlen(strchr(path, ':') + 1) + 1);
++    char * afterPlane = strchr(path, ':');
++    if (afterPlane)  memmove(path, afterPlane + 1, strlen(afterPlane + 1) + 1);
+ }
+ 
+ static Boolean lookupPHandle(UInt32 phandle, io_registry_entry_t * device)
+@@ -2027,12 +2096,12 @@
+ {
+     io_registry_entry_t		intParent;
+     io_string_t             path;
+-    SInt32					childCells, parentCells;
++    SInt64					childCells, parentCells;
+     UInt32					*position, *end;
+     CFIndex						length, count, index;
+     
+     // Get #address-cells and #interrupt-cells for owner
+-	childCells = getRecursivePropValue( context->service, CFSTR("#address-cells"   ) )
++	childCells = (SInt64)getRecursivePropValue( context->service, CFSTR("#address-cells"   ) )
+ 			   + getRecursivePropValue( context->service, CFSTR("#interrupt-cells" ) );
+ 
+     // Walk through each table entry.
+@@ -2050,15 +2119,18 @@
+         
+         // Display the child's unit interrupt specifier.
+         print("  child: ");
+-        for (index = 0; index < childCells; index++) {
++        for (index = 0; index < childCells && position < end; index++) {
+             print("%08lx ", (unsigned long)*position++);
+         }
+         println("");
+ 
++        // The table ends inside an entry.
++        if (position >= end)  break;
++
+         // Lookup the phandle and retreive needed info.
+         assertion( lookupPHandle(*position, &intParent), "error looking up phandle", intParent = MACH_PORT_NULL );
+ 
+-		parentCells = getRecursivePropValue( intParent, CFSTR( "#address-cells"   ) )
++		parentCells = (SInt64)getRecursivePropValue( intParent, CFSTR( "#address-cells"   ) )
+ 					+ getRecursivePropValue( intParent, CFSTR( "#interrupt-cells" ) );
+ 
+         *path = '\0';
+@@ -2073,7 +2145,7 @@
+         
+         indent(FALSE, context->serviceDepth, context->stackOfBits);
+         print("         parent: ");
+-        for (index = 0; index < parentCells; index++) {
++        for (index = 0; index < parentCells && position < end; index++) {
+             print("%08lx ", (unsigned long)*position++);
+         }
+         println("");
+@@ -2135,6 +2207,12 @@
+ io_string_t             path;
+ UInt32					* pHandleValue = (UInt32 *) CFDataGetBytePtr( (CFDataRef) value );
+ 
++	if ( CFDataGetLength( (CFDataRef) value ) < sizeof(UInt32) )
++	{
++		printData( value, context );
++		return;
++	}
++
+ 	if ( lookupPHandle( *pHandleValue, &parentRegEntry ) )
+ 	{
+         *path = '\0';
+@@ -2275,6 +2353,9 @@
+         // Make sure we don't overflow the work buffer (256 bytes)
+         bytesPerLine = bytesPerLine > 32 ? 32 : bytesPerLine;
+ 
++        // A line deep in the tree still shows a byte.
++        bytesPerLine = bytesPerLine < 1 ? 1 : bytesPerLine;
++
+         for ( offset = 0; offset < totalBytes; offset += bytesPerLine )
+         {
+             UInt32 offsetCopy;

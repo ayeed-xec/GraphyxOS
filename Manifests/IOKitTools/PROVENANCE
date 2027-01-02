@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOKitTools.git
+* Tag: IOKitTools-125
+* Commit: e6f4aac8b42e65f7e76009227de1d05057228488
+* Upstream URL: https://github.com/apple-oss-distributions/IOKitTools
+* Files vendored: the complete tree at the tag, into Commands/IOKitTools
+* License: APSL-2.0 (the notice of every source file, and APPLE_LICENSE at the tree
+  root, which covers the files without a notice)
+* Local patches: Manifests/IOKitTools/patches

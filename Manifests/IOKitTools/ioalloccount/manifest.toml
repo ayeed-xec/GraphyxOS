@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# /usr/sbin/ioalloccount from apple-oss-distributions/IOKitTools-125: how much memory the
+# I/O Kit of the kernel uses.
+name    = "ioalloccount"
+layer   = "commands"
+license = "APSL-2.0"
+state   = "experimental"
+kind    = "executable"
+
+source_root = "Commands/IOKitTools"
+sources = ["ioalloccount.tproj/ioalloccount.c"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[deps]
+internal = ["IOKit", "IOKitUser-headers", "CoreFoundation", "CoreFoundation-headers", "objc4-headers", "libclosure-headers", "libdispatch-headers", "AvailabilityVersions", "TargetConditionals", "Libc-headers", "xnu-headers", "libsyscall-headers", "libpthread-headers", "libmalloc-headers", "libsystem_m-headers", "libplatform-headers", "CarbonHeaders-headers", "libSystem-headers", "libSystem"]
