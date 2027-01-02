@@ -20,6 +20,7 @@ sources = [
     "fseventsd/src/saved.c",
     "fseventsd/src/saved_form.c",
     "fseventsd/src/routes.c",
+    "fseventsd/src/changes.c",
     "fseventsd/src/streams.c",
     "fseventsd/src/wire.c",
     "launchd/src/map.c",

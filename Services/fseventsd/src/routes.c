@@ -17,7 +17,7 @@
 struct route_node {
     struct map_node in_nodes; /* by the parent and the name */
     struct route_node *parent;
-    struct route *routes;
+    struct route *routes, *root_routes;
     struct route_node *children, *sibling, **link;
     size_t roots; /* routes with root, here and below */
     char name[];
@@ -99,7 +99,8 @@ static struct route_node *make(struct routes *table, struct route_node *parent, 
 /* Frees the node and those above it that nothing needs any more. */
 static void drop(struct routes *table, struct route_node *node)
 {
-    while (node != NULL && node->routes == NULL && node->children == NULL) {
+    while (node != NULL && node->routes == NULL && node->root_routes == NULL &&
+           node->children == NULL) {
         struct route_node *const parent = node->parent;
 
         if (parent != NULL) {
@@ -141,6 +142,19 @@ static bool resolved(const char *path)
     return true;
 }
 
+size_t route_cost(const char *path)
+{
+    size_t cost = 0;
+
+    if (!resolved(path)) {
+        return 0;
+    }
+    for (const char *at = path; *at != 0; at++) {
+        cost += *at == '/' ? sizeof(struct route_node) + 2 * sizeof(void *) + 1 : 1;
+    }
+    return cost;
+}
+
 static void count_root(const struct route *route, size_t by)
 {
     if (route->root) {
@@ -174,8 +188,14 @@ int route_add(struct routes *table, struct route *route, const char *path)
         node = next;
     }
     route->node = node;
-    route->next = node->routes;
-    node->routes = route;
+    if (!route->covered) {
+        route->next = node->routes;
+        node->routes = route;
+    }
+    if (route->root) {
+        route->next_root = node->root_routes;
+        node->root_routes = route;
+    }
     count_root(route, 1);
     return 0;
 }
@@ -187,13 +207,21 @@ void route_remove(struct routes *table, struct route *route)
     if (route->node == NULL) {
         return;
     }
-    for (link = &route->node->routes; *link != route; link = &(*link)->next) {
+    if (!route->covered) {
+        for (link = &route->node->routes; *link != route; link = &(*link)->next) {
+        }
+        *link = route->next;
     }
-    *link = route->next;
+    if (route->root) {
+        for (link = &route->node->root_routes; *link != route; link = &(*link)->next_root) {
+        }
+        *link = route->next_root;
+    }
     count_root(route, (size_t)-1);
     drop(table, route->node);
     route->node = NULL;
     route->next = NULL;
+    route->next_root = NULL;
 }
 
 void route_find(const struct routes *table, const char *path, size_t length,
@@ -227,10 +255,8 @@ void route_below(const struct routes *table, const char *path, size_t length,
         return;
     }
     for (node = top;;) {
-        for (struct route *route = node->routes; route != NULL; route = route->next) {
-            if (route->root) {
-                found(context, route);
-            }
+        for (struct route *route = node->root_routes; route != NULL; route = route->next_root) {
+            found(context, route);
         }
         if (node->roots != 0 && node->children != NULL) {
             node = node->children;

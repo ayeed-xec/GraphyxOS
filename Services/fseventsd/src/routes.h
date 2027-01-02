@@ -20,10 +20,12 @@ struct route_node;
 
 /* One path of one stream; it lives inside the stream. */
 struct route {
-    struct route *next;
+    struct route *next, *next_root;
     struct route_node *node; /* NULL: not in a table */
     void *stream;
-    bool root; /* also wants to hear when the path itself changes; the caller sets it first */
+    /* The caller sets these first. */
+    bool covered; /* another path of the stream has all of its events: route_find leaves it out */
+    bool root;    /* also wants to hear when the path itself changes */
 };
 
 /* All zero but mem is an empty table. */
@@ -32,6 +34,9 @@ struct routes {
     struct map nodes;
     struct route_node *root;
 };
+
+/* What a path costs in the table, at most; 0 for one that cannot be watched. */
+size_t route_cost(const char *path);
 
 /*
  * Watches a path and all below it. The path is absolute and resolved: no empty component, no "."

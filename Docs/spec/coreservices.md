@@ -157,8 +157,8 @@ parts, each with a fixed amount of memory:
 **A slow or stopped client costs only itself.** Its stream holds a fixed number of events. Over that, the
 events are replaced by one for the watched directory with `MustScanSubDirs` and `UserDropped`. The
 documentation defines these flags for exactly this case (D1), so a correct program rescans. Events that the kernel
-dropped give `KernelDropped` to every stream. Streams, paths for a stream and memory are limited for each
-user; over a limit `FSEventStreamStart` returns false, which is its documented failure.
+dropped give `KernelDropped` to every stream. Streams, paths and memory are limited for each
+user ([the list](#limits-of-fseventsd)); over a limit `FSEventStreamStart` returns false, which is its documented failure.
 
 **A flush is for everything that happened before it.** The kernel keeps an event for 10 ms before its reader
 gets it (K: `EVENT_DELAY_IN_MS`). So the daemon asks for the time of the latest event in the kernel
@@ -191,6 +191,14 @@ the user may not enter (P, `hidden`).
 
 - *When.* Just before a batch is sent, not when the event arrives. So a right that was taken away while
   events waited counts. Replayed history is checked at the same point.
+- *Which directory.* The one that the event was in. The daemon notes for each path when it last became another
+  directory or none, from the removals, renames and new directories it reads. Is such a change later than an event that waits at or below
+  the path, the directory counts as gone. The notes have a fixed size (16,384 paths); what no longer fits counts as
+  changed at the time of the latest one that was forgotten.
+- *What the kernel knows and the daemon does not yet.* The daemon looks the directories up, and then asks the kernel for the time
+  of its latest event. It sends when it has read that far. When nothing new has happened, that is at once; otherwise
+  it takes the 10 ms for which the kernel holds an event. The client's own files do not wait for it. After one second without
+  that event the directory counts as gone.
 - *As whom.* The user and group of the audit token of the client's latest message. Each answer to a batch
   brings a new token, so a program that changed its user is judged as the new one. The daemon's own root
   rights are never used: a thread takes the client's user and group (`settid`) and looks the directory up, so
@@ -244,6 +252,25 @@ Two differences, both on purpose:
 **`WatchRoot`** (P, `watch-root`). When the watched path or a directory above it is made, removed or renamed, the stream
 hears `RootChanged` at once, whatever its latency, with the event number 0. The daemon finds these streams in its
 tree of paths, and holds no file of a client open. One user may have 4096 such paths.
+
+#### Limits of fseventsd
+
+| Limit | Value | Over it |
+|---|---|---|
+| Streams in all, and of one user | 4,096 and 512 | the stream does not start |
+| Paths of one user, without those inside another path of their stream | 8,192 | the stream does not start |
+| Paths of one user that are watched with `WatchRoot` | 4,096 | the stream does not start |
+| Memory of one user: streams, their paths, and events that wait | 32 MB | the stream does not start, or its events become `MustScanSubDirs` with `UserDropped` |
+| Paths and bytes of one request | 1,024 and 128 KB | the stream does not start |
+| Events that wait for one stream, and bytes of their paths | 1,024 and 48 KB | `MustScanSubDirs` with `UserDropped` |
+| A batch | 64 KB, one on its way for each stream | the rest waits |
+| `FlushSync` calls that wait on one stream | 8 | the library asks again |
+
+- *Work for one event.* A path inside another path of the same stream, or equal to it, costs nothing for an event, as the outer one
+  has all of its events. So an event meets each stream once at most: 512 for one user. The host test holds that number, and
+  allows 250 µs for such an event; it takes about 32 µs on the build host.
+- *Memory.* What waits for a stream begins at 7 KB and grows to about 120 KB. So one user may have some 270 streams full
+  at the same time.
 
 ### Files and text (ADR-1112, C3 and C4)
 
@@ -441,6 +468,7 @@ times say nothing about a real one yet; the counts do. The Mac's are P.
 | 10,000 files in a loop, callback that does nothing | 10,000 events, nothing dropped (2 processors) | 9,362 events and `UserDropped` |
 | 100,000 files in a loop, the same | 100,000 events, nothing dropped; made in 33.1 s (4 processors) | not measured |
 | A client that stopped | 2 batches; another stream got all its events meanwhile | |
+| One event for 512 streams of one user at `/`, kept for each | 32 µs (build host) | |
 | To find the streams of one event, 1 or 10,000 of them | 0.17 µs for both (build host) | |
 
 ## Riskiest assumptions, first to be tried

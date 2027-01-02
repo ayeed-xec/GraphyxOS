@@ -53,16 +53,22 @@
 #define SINCE_NOW UINT64_MAX
 
 #define STREAMS_MAX 4096
+/* Of one user. */
 #define STREAMS_USER_MAX 512
-#define ROOTS_USER_MAX 4096 /* paths of streams with CREATE_WATCH_ROOT */
-#define STORE_EVENTS 1024   /* of one stream; a power of 2 */
-#define STORE_TEXT 49152
-#define RETRY_TIME 1000000 /* until a client whose port was full is tried again */
+#define ROUTES_USER_MAX 8192 /* paths, without those that lie in another one of their stream */
+#define ROOTS_USER_MAX 4096  /* paths of streams with CREATE_WATCH_ROOT */
+#define MEMORY_USER_MAX 0x2000000U /* bytes for streams, their paths and the events that wait */
+/* Of one stream. */
+#define STORE_EVENTS 1024   /* a power of 2 */
+#define STORE_TEXT 49152    /* bytes of their paths */
+#define CONFIRM_MAX 1000000 /* microseconds that events wait for the kernel's latest one */
+#define RETRY_TIME 1000000  /* until a client whose port was full is tried again */
 
 struct alloc;
 struct device_event;
 struct stream;
 struct store;
+struct changes;
 
 /* Who a client is, from the audit token of its latest message. */
 struct client {
@@ -82,10 +88,20 @@ struct stream_ops {
     /* Whether the client may look up names in the directory, and list it if `list`. */
     enum sight (*look)(void *context, const struct client *client, const char *directory,
                        bool list);
+    /* The time of the kernel's latest event: what happened until now is not later than it. */
+    uint64_t (*latest)(void *context);
     /* Never waits. False: the message was not taken. */
     bool (*send)(void *context, void *port, const void *batch, size_t length);
     /* Everything from before the flush is in the batches up to this number. */
     void (*flushed)(void *context, void *port, uint64_t sequence);
+};
+
+/* Those with the same user id share its limits. */
+struct user {
+    struct user *next, **link;
+    uint32_t uid;
+    uint32_t streams, routes, roots;
+    size_t memory;
 };
 
 struct streams {
@@ -95,6 +111,9 @@ struct streams {
     struct routes routes;
     struct stream *all;
     struct stream *active; /* those with something to send */
+    struct user *users;
+    struct changes *changes; /* of directories */
+    uint64_t read_time; /* the caller's: all events up to it have been given to streams_event */
     size_t count;
     unsigned char *out; /* WIRE_BATCH_MAX bytes: the batch that is being sent */
 };

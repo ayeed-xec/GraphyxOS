@@ -8,6 +8,7 @@
 
 #include "../launchd/check.h"
 #include "alloc.h"
+#include "changes.h"
 #include "device.h"
 #include "ids.h"
 #include "routes.h"
@@ -733,13 +734,14 @@ struct peer {
     bool stale[16];  /* the model: directory n changed and the client was not told */
     char path[WIRE_PATH_BYTES];
     bool disorder;
+    bool secret; /* was told a path with "secret" in it */
 };
 
 static struct {
     struct streams all;
     struct ids ids;
     char hidden[64], unlisted[64], gone[64];
-    uint64_t now;
+    uint64_t now, latest;
 } D;
 
 static bool under(const char *prefix, const char *path)
@@ -783,6 +785,7 @@ static bool host_send(void *context, void *port, const void *bytes, size_t lengt
         peer->events++;
         peer->flags |= event.flags;
         peer->last_flags = event.flags;
+        peer->secret |= strstr(path, "secret") != NULL;
         peer->last_ino = event.ino;
         if (event.id == 0) { /* a root has no number */
             peer->disorder |= event.flags != EVENT_ROOT_CHANGED;
@@ -811,8 +814,14 @@ static void host_flushed(void *context, void *port, uint64_t sequence)
     ((struct peer *)port)->flushes++;
 }
 
+static uint64_t host_latest(void *context)
+{
+    (void)context;
+    return D.latest;
+}
+
 static const struct stream_ops host_ops = {
-    .look = host_look, .send = host_send, .flushed = host_flushed};
+    .latest = host_latest, .look = host_look, .send = host_send, .flushed = host_flushed};
 
 static const struct client user = {.pid = 50, .uid = 501, .gid = 20};
 
@@ -832,6 +841,8 @@ static void streams_end(void)
     }
     CHECK_INT(D.all.count, 0);
     CHECK(D.all.active == NULL && D.all.routes.root == NULL);
+    CHECK(D.all.users == NULL);
+    free(D.all.changes);
     free(D.all.out);
 }
 
@@ -1100,6 +1111,271 @@ static void test_items(void)
     streams_end();
 }
 
+/* A change to a directory that belongs to somebody else. */
+static void folder(uint32_t type, const char *path, const char *to)
+{
+    struct device_event event = {.type = type,
+                                 .pid = 1,
+                                 .files = to != NULL ? 2 : 1,
+                                 .file[0] = {path, strlen(path), true, 9, 1, 0040700, 502}};
+
+    if (to != NULL) {
+        event.file[1] = (struct device_file){.path = to, .length = strlen(to)};
+    }
+    streams_event(&D.all, &event, D.now);
+}
+
+/* Events wait while another directory takes the name of theirs. What can be looked up now is not
+ * where they were. */
+static void test_replaced(void)
+{
+    static const struct {
+        uint32_t type;
+        const char *path, *to;
+    } ways[] = {
+        {DEVICE_DELETE, "/w/x", NULL},         {DEVICE_RENAME, "/w/x", "/w/z"},
+        {DEVICE_RENAME, "/w/new", "/w/x"},     {DEVICE_EXCHANGE, "/w/new", "/w/x"},
+        {DEVICE_CREATE_DIR, "/w/x", NULL}, /* its removal may be read after it */
+        {DEVICE_RENAME, "/w/x/y", "/w/x/old"}, {DEVICE_DELETE, "/w/x/y", NULL},
+    };
+    struct peer a, b, c;
+
+    for (size_t i = 0; i < sizeof(ways) / sizeof(ways[0]); i++) {
+        streams_begin();
+        CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS, 5000, SINCE_NOW), 0);
+        CHECK_INT(watch(&b, "/w", 3, 1, 0, 5000, SINCE_NOW), 0);
+        CHECK_INT(watch(&c, "/w/x/y", 7, 1, CREATE_FILE_EVENTS, 5000, SINCE_NOW), 0);
+        change("/w/x/y/secret", 1, 502);
+        change("/w/x/y/secret-dir/f", 1, 502);
+        folder(ways[i].type, ways[i].path, ways[i].to);
+        /* One of the same name that came later does not clear the first. */
+        change("/w/x/y/secret", 1, 502);
+        D.now += 10000;
+        streams_run(&D.all, D.now);
+        CHECK(!a.secret && !b.secret && !c.secret);
+        CHECK((a.flags & EVENT_MUST_SCAN) != 0);
+        CHECK((b.flags & EVENT_MUST_SCAN) != 0);
+        CHECK((c.flags & EVENT_MUST_SCAN) != 0);
+        streams_end();
+    }
+}
+
+/* What was looked at is told only when all from before the look was read. */
+static void test_confirm(void)
+{
+    struct peer a;
+
+    streams_begin();
+    CHECK_INT(watch(&a, "/w", 3, 1, CREATE_FILE_EVENTS, 0, SINCE_NOW), 0);
+    D.latest = 10;
+    D.all.read_time = 10;
+    change("/w/x/f", 1, 502);
+    CHECK_INT(told(&a), EVENT_CREATED); /* nothing new: at once */
+    D.latest = 20;
+    change("/w/x/mine", 1, 501);
+    CHECK_INT(told(&a), EVENT_CREATED); /* its own file does not wait */
+    change("/w/x/f", 1, 502);
+    CHECK_INT(streams_run(&D.all, D.now), D.now + CONFIRM_MAX);
+    CHECK_INT(a.last, 0);
+    change("/w/x/f", 1, 502);
+    change("/w/x/g", 1, 502);
+    D.all.read_time = 20;
+    CHECK_INT(told(&a), EVENT_CREATED);
+    CHECK_INT(a.events, 1);
+    CHECK_INT(told(&a), EVENT_CREATED); /* those that came after the look */
+    CHECK_INT(a.events, 2);
+    /* The directory was replaced before the look, and the daemon hears of it after. */
+    D.latest = 30;
+    change("/w/x/secret", 1, 502);
+    streams_run(&D.all, D.now);
+    folder(DEVICE_RENAME, "/w/x", "/w/y");
+    D.all.read_time = 30;
+    (void)told(&a);
+    CHECK(!a.secret && (a.flags & EVENT_MUST_SCAN) != 0);
+    (void)told(&a); /* the rename itself */
+    CHECK_INT(a.events, 2);
+    /* The kernel's latest event never comes: no name, but that there is something. */
+    D.latest = 40;
+    a.flags = 0;
+    change("/w/v/secret", 1, 502);
+    change("/w/v/mine", 1, 501);
+    CHECK_INT(told(&a), 0);
+    D.now += CONFIRM_MAX;
+    CHECK_INT(told(&a), EVENT_CREATED);
+    CHECK_INT(a.events, 2);
+    CHECK(!a.secret && (a.flags & EVENT_MUST_SCAN) != 0);
+    /* The client is another user when it is told than when it was looked at. */
+    change("/w/v/secret", 1, 502);
+    streams_run(&D.all, D.now);
+    snprintf(D.hidden, sizeof(D.hidden), "/w/v");
+    stream_flush(&D.all, a.stream, &(struct client){.pid = 50, .uid = 503, .gid = 20});
+    D.all.read_time = 40;
+    (void)told(&a);
+    CHECK_INT(a.events, 0);
+    CHECK(!a.disorder && D.all.active == NULL);
+    streams_end();
+}
+
+static void test_changes(void)
+{
+    static struct changes changes;
+    static uint64_t last[20000];
+    unsigned long early = 0, exact = 0;
+    char path[64] = "/a/b/c";
+    size_t top = 0;
+
+    CHECK(!changes_since(&changes, path, 6, 0, &top));
+    changes_note(&changes, "/a/b", 5);
+    CHECK(changes_since(&changes, path, 6, 4, &top));
+    CHECK_INT(top, 2);
+    CHECK(!changes_since(&changes, path, 6, 5, &top));
+    CHECK(!changes_since(&changes, path, 2, 0, &top));
+    CHECK(strcmp(path, "/a/b/c") == 0);
+    changes_note(&changes, "/a", 6);
+    CHECK(changes_since(&changes, path, 6, 4, &top));
+    CHECK_INT(top, 1);
+    /* More paths than it has room for: never an older answer than the truth. */
+    for (uint64_t id = 7; id < 100000; id++) {
+        const uint32_t n = random_below(20000), asked = random_below(20000);
+
+        snprintf(path, sizeof(path), "/p/%u", n);
+        changes_note(&changes, path, id);
+        last[n] = id;
+        snprintf(path, sizeof(path), "/p/%u", asked);
+        early +=
+            last[asked] > 10 && !changes_since(&changes, path, strlen(path), last[asked] - 1, &top);
+        exact += !changes_since(&changes, path, strlen(path), last[asked], &top);
+    }
+    CHECK_INT(early, 0);
+    CHECK(exact > 10000);
+    changes.everywhere = 100000;
+    CHECK(changes_since(&changes, path, strlen(path), 99999, &top));
+    CHECK_INT(top, 1);
+}
+
+/* Paths inside one another are one route; what the client hears is the same. */
+static void test_inside(void)
+{
+    static const char paths[] = "/w/x\0/w-a\0/w/x/y\0/w\0/w/x\0/w.b";
+    struct peer a, b;
+
+    streams_begin();
+    CHECK_INT(watch(&a, paths, sizeof(paths), 6, 0, 0, SINCE_NOW), 0);
+    CHECK_INT(D.all.users->routes, 3);
+    CHECK_INT(watch(&b, paths, sizeof(paths), 6, CREATE_WATCH_ROOT, 0, SINCE_NOW), 0);
+    CHECK_INT(D.all.users->routes, 6);
+    change("/w/x/y/f", 1, 501);
+    change("/w-a/f", 1, 501);
+    change("/w.b/f", 1, 501);
+    change("/w.c/f", 1, 501);
+    streams_run(&D.all, D.now);
+    CHECK_INT(a.events, 3);
+    CHECK_INT(b.events, 3);
+    answer(&a);
+    answer(&b);
+    folder(DEVICE_RENAME, "/w/x", "/else");
+    (void)told(&b);
+    CHECK_INT(b.roots, 3);
+    if (a.last != 0) {
+        answer(&a);
+    }
+    streams_dropped(&D.all);
+    (void)told(&a);
+    CHECK_INT(a.events, 6);
+    CHECK_INT(watch(&a, "/w\0/w/../x", 11, 2, 0, 0, SINCE_NOW), EINVAL);
+    streams_end();
+}
+
+static unsigned visits;
+
+static void visit(void *context, struct route *route)
+{
+    (void)context;
+    (void)route;
+    visits++;
+}
+
+#define WORST_EVENT_US 250 /* allowed for one event, on the build without sanitizers */
+
+/* The most that one user can ask for. */
+static void test_worst(void)
+{
+    enum { EVENTS = 2000 };
+    static struct peer many[STREAMS_USER_MAX];
+    static char paths[WIRE_PATHS_MAX * 2];
+    char path[64];
+    unsigned refused = 0, dropped = 0;
+    double begin_ms, us;
+    size_t size;
+
+    for (int i = 0; i < WIRE_PATHS_MAX; i++) {
+        memcpy(paths + (size_t)2 * i, "/", 2);
+    }
+    /* As many paths as there can be: the limit of memory comes before that of streams. */
+    streams_begin();
+    for (int i = 0; i < STREAMS_USER_MAX; i++) {
+        const int error = watch(&many[i], paths, sizeof(paths), WIRE_PATHS_MAX, 0, 1000, SINCE_NOW);
+
+        CHECK(error == 0 || error == EAGAIN);
+        refused += error != 0;
+    }
+    CHECK(refused > 0 && D.all.users->memory <= MEMORY_USER_MAX);
+    /* As many streams as there can be, each over and over at the same place. */
+    while (D.all.all != NULL) {
+        stream_remove(&D.all, D.all.all);
+    }
+    for (int i = 0; i < STREAMS_USER_MAX; i++) {
+        CHECK_INT(watch(&many[i], paths, 128, 64, CREATE_FILE_EVENTS, 1000, SINCE_NOW), 0);
+    }
+    CHECK_INT(watch(&many[0], "/", 2, 1, 0, 0, SINCE_NOW), EAGAIN);
+    visits = 0;
+    route_find(&D.all.routes, "/a/b", 4, visit, NULL);
+    CHECK_INT(visits, STREAMS_USER_MAX);
+    begin_ms = now_ms();
+    for (int i = 0; i < EVENTS; i++) {
+        snprintf(path, sizeof(path), "/Users/somebody/Library/Caches/example/%04d", i);
+        change(path, 1, 501);
+    }
+    us = (now_ms() - begin_ms) * 1e3 / EVENTS;
+    printf("fseventsd: %d streams of one user at /: %.0f us for an event\n", STREAMS_USER_MAX, us);
+#ifdef __OPTIMIZE__
+#if !__has_feature(address_sanitizer)
+    CHECK(us < WORST_EVENT_US);
+#endif
+#endif
+    /* Their memory has its limit, and who was over it hears that something is missing. */
+    CHECK(D.all.users->memory <= MEMORY_USER_MAX);
+    D.now += 10000;
+    streams_run(&D.all, D.now);
+    for (int i = 0; i < STREAMS_USER_MAX; i++) {
+        dropped += (many[i].flags & EVENT_USER_DROPPED) != 0;
+        CHECK(many[i].events > 0);
+    }
+    CHECK_INT(dropped, STREAMS_USER_MAX);
+    size = D.all.users->memory;
+    CHECK_INT(watch(&many[1], "/w", 3, 1, 0, 0, SINCE_NOW), EAGAIN);
+    CHECK_INT(D.all.users->memory, size);
+    streams_end();
+    /* The paths of one user. */
+    streams_begin();
+    {
+        static char many_paths[WIRE_PATHS_MAX * 7];
+
+        for (int i = 0; i < WIRE_PATHS_MAX; i++) {
+            snprintf(many_paths + (size_t)7 * i, 7, "/%05d", i);
+        }
+        for (int i = 0; i < ROUTES_USER_MAX / WIRE_PATHS_MAX; i++) {
+            CHECK_INT(
+                watch(&many[i], many_paths, sizeof(many_paths), WIRE_PATHS_MAX, 0, 0, SINCE_NOW),
+                0);
+        }
+        CHECK_INT(watch(&many[100], "/w", 3, 1, 0, 0, SINCE_NOW), EAGAIN);
+        stream_remove(&D.all, many[0].stream);
+        CHECK_INT(watch(&many[100], "/w", 3, 1, 0, 0, SINCE_NOW), 0);
+    }
+    streams_end();
+}
+
 static void test_roots(void)
 {
     static struct peer many[5]; /* as many paths as a user may have, and one stream more */
@@ -1317,8 +1593,9 @@ static void fuzz_streams(unsigned ms)
                 snprintf(path, sizeof(path), "/w/d%u%s%u/f", n, n < 8 ? "/" : "/x",
                          random_below(4000));
                 until_failure = random_below(50) == 0 ? 0 : -1;
-                change(path, 1, 501);
+                change(path, 1, 501 + random_below(2));
                 until_failure = -1;
+                D.latest += random_below(3) == 0;
                 for (int i = 0; i < CLIENTS; i++) {
                     peers[i].stale[n] |= peers[i].stream != NULL;
                 }
@@ -1358,8 +1635,19 @@ static void fuzz_streams(unsigned ms)
             else if (what == 77 && random_below(20) == 0) {
                 streams_dropped(&D.all);
             }
+            else if (what < 80) {
+                char path[32];
+
+                snprintf(path, sizeof(path), "/w/d%u", random_below(16));
+                folder(DEVICE_DELETE, path, NULL);
+                for (int i = 0; i < CLIENTS; i++) {
+                    peers[i].root_stale |= peers[i].stream != NULL && peers[i].wants_roots &&
+                                           strcmp(path, "/w/d3") == 0;
+                }
+            }
             else {
                 D.now += random_below(400);
+                D.all.read_time = random_below(2) == 0 ? D.latest : D.all.read_time;
                 streams_run(&D.all, D.now);
             }
         }
@@ -1368,6 +1656,7 @@ static void fuzz_streams(unsigned ms)
         }
         for (int turn = 0; turn < 20; turn++) {
             D.now += RETRY_TIME;
+            D.all.read_time = D.latest;
             for (int i = 0; i < CLIENTS; i++) {
                 if (peers[i].last != 0) {
                     answer(&peers[i]);
@@ -1411,6 +1700,11 @@ int main(int argc, char **argv)
     test_rights();
     test_items();
     test_roots();
+    test_replaced();
+    test_confirm();
+    test_changes();
+    test_inside();
+    test_worst();
     test_overflow();
     fuzz_records((unsigned)strtoul(argv[1], NULL, 10));
     fuzz_messages((unsigned)strtoul(argv[1], NULL, 10));

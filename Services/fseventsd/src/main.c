@@ -54,7 +54,6 @@ static struct {
     struct ids ids;
     uint64_t save_at;
     struct connection *flushes;
-    uint64_t read_time; /* all events up to it are in the streams */
     /* Whose rights this thread has, when known is true; else it has the daemon's own. */
     struct client as;
     bool known;
@@ -220,8 +219,14 @@ static void send_flushed(void *context, void *port, uint64_t sequence)
     }
 }
 
+static uint64_t latest_event(void *context)
+{
+    (void)context;
+    return reader_latest();
+}
+
 static const struct stream_ops operations = {
-    .look = look, .send = send_batch, .flushed = send_flushed};
+    .look = look, .latest = latest_event, .send = send_batch, .flushed = send_flushed};
 
 /* ---- connections ---- */
 
@@ -291,7 +296,7 @@ static uint64_t run_flushes(bool all)
 
     for (struct connection *c = D.flushes; c != NULL; c = after) {
         after = c->next_flush;
-        if (all || c->flush_time <= D.read_time || c->flush_by <= now) {
+        if (all || c->flush_time <= D.streams.read_time || c->flush_by <= now) {
             end_flush(c);
             stream_flush(&D.streams, c->stream, &c->flush_client);
         }
@@ -500,7 +505,7 @@ static void drain(unsigned buffers)
 {
     const uint64_t now = now_us();
     const void *records;
-    uint64_t latest = D.read_time;
+    uint64_t latest = D.streams.read_time;
     bool lost = false, more;
     size_t length;
 
@@ -525,7 +530,7 @@ static void drain(unsigned buffers)
         /* Two processors may have put their events in the queue in another order than that of
          * their times, so the queue must have been empty once. */
         if (!more) {
-            D.read_time = latest;
+            D.streams.read_time = latest;
         }
         reader_done();
         buffers--;

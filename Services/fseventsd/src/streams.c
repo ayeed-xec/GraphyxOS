@@ -4,36 +4,50 @@
 #include "streams.h"
 
 #include "alloc.h"
+#include "changes.h"
 #include "device.h"
 
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define SLOTS ((size_t)2 * STORE_EVENTS)
 #define NO_OWNER UINT32_MAX /* of several users, or not known */
 #define LATENCY_MAX ((uint64_t)1 << 50)
 
+/* What its client may hear of an event, by the rights it had when they were looked at. */
+enum verdict {
+    VERDICT_NONE, /* not looked at */
+    VERDICT_TELL,
+    VERDICT_AROUND, /* only that something happened in its directory */
+    VERDICT_HIDE,
+    VERDICT_GONE, /* the directory is not there */
+};
+
 struct stored {
     uint64_t id;
+    uint64_t first; /* the oldest event that was joined in it */
     uint64_t ino;
     uint32_t owner;
     uint32_t hash;
     uint32_t flags;
     uint32_t text; /* where its path begins; ends with 0 */
     uint32_t length;
-    uint32_t parent; /* length of the directory that must be seen; the same for a directory */
-    bool named;      /* the client named the path itself when it asked to watch it */
+    uint16_t parent; /* length of the directory that must be seen; the same for a directory */
+    uint8_t verdict;
+    bool named; /* the client named the path itself when it asked to watch it */
 };
 
-/* The events that wait, one for each directory. Only a stream that has some has one. */
+/* The events that wait, one for each path. Only a stream that has some has one. It grows. */
 struct store {
     uint32_t count;
     uint32_t used;
-    uint16_t slots[SLOTS]; /* number in events, plus 1 */
-    struct stored events[STORE_EVENTS];
-    char text[STORE_TEXT];
+    uint32_t room;   /* events; twice as many slots, and TEXT_EACH bytes of text for each */
+    uint16_t *slots; /* number in events, plus 1 */
+    char *text;
+    struct stored events[];
 };
+#define STORE_FIRST 64
+#define TEXT_EACH (STORE_TEXT / STORE_EVENTS)
 
 struct watch {
     struct route route;
@@ -46,7 +60,9 @@ struct stream {
     struct stream *next, **link;
     struct stream *next_active, **link_active; /* NULL: not active */
     struct client client;
-    uint32_t user; /* whose limit it counts for: the one that began it */
+    struct user *user; /* whose limits it counts for: the one that began it */
+    size_t size;       /* of its memory, with its routes and without the store */
+    uint32_t routes;
     void *port;
     uint32_t create_flags;
     uint64_t latency;
@@ -64,6 +80,11 @@ struct stream {
     bool history_done; /* is to be said after the scan */
     bool root_changed; /* of one or more watches */
     bool flush;
+    /* The events were looked at, and wait until all that happened before that has been read. */
+    bool confirming;
+    uint64_t confirm; /* the time of the last of it */
+    uint64_t confirm_by;
+    struct client judged_as;
     uint32_t count;
     struct watch watches[];
 };
@@ -73,7 +94,14 @@ int streams_init(struct streams *all, const struct alloc *mem, const struct stre
 {
     *all = (struct streams){.mem = mem, .ops = ops, .ids = ids, .routes.mem = mem};
     all->out = mem->alloc(mem->ctx, WIRE_BATCH_MAX);
-    return all->out == NULL ? ENOMEM : 0;
+    all->changes = mem->alloc(mem->ctx, sizeof(*all->changes));
+    if (all->out == NULL || all->changes == NULL) {
+        mem->free(mem->ctx, all->out);
+        mem->free(mem->ctx, all->changes);
+        return ENOMEM;
+    }
+    memset(all->changes, 0, sizeof(*all->changes));
+    return 0;
 }
 
 static void activate(struct streams *all, struct stream *stream)
@@ -101,10 +129,20 @@ static void deactivate(struct stream *stream)
     stream->link_active = NULL;
 }
 
+static size_t store_size(uint32_t room)
+{
+    return sizeof(struct store) +
+           room * (sizeof(struct stored) + 2 * sizeof(uint16_t) + (size_t)TEXT_EACH);
+}
+
 static void drop_store(struct streams *all, struct stream *stream)
 {
-    all->mem->free(all->mem->ctx, stream->store);
-    stream->store = NULL;
+    if (stream->store != NULL) {
+        stream->user->memory -= store_size(stream->store->room);
+        all->mem->free(all->mem->ctx, stream->store);
+        stream->store = NULL;
+    }
+    stream->confirming = false;
 }
 
 /* A scan that has not begun covers every event until it does, so nothing is stored for it. */
@@ -120,61 +158,185 @@ static void need_scan(struct streams *all, struct stream *stream, uint32_t flags
     activate(all, stream);
 }
 
+/* ---- users ---- */
+
+static struct user *user_of(struct streams *all, uint32_t uid)
+{
+    struct user *user;
+
+    for (user = all->users; user != NULL; user = user->next) {
+        if (user->uid == uid) {
+            return user;
+        }
+    }
+    user = all->mem->alloc(all->mem->ctx, sizeof(*user));
+    if (user == NULL) {
+        return NULL;
+    }
+    *user = (struct user){.next = all->users, .link = &all->users, .uid = uid};
+    if (user->next != NULL) {
+        user->next->link = &user->next;
+    }
+    all->users = user;
+    return user;
+}
+
+static void drop_user(struct streams *all, struct user *user)
+{
+    if (user->streams == 0) {
+        *user->link = user->next;
+        if (user->next != NULL) {
+            user->next->link = user->link;
+        }
+        all->mem->free(all->mem->ctx, user);
+    }
+}
+
+/* ---- streams ---- */
+
+/* What is inside a path follows it directly, as a slash comes before every other character. */
+static int by_path(const void *a, const void *b)
+{
+    const struct watch *const x = *(struct watch *const *)a, *const y = *(struct watch *const *)b;
+    const unsigned char *p = (const unsigned char *)x->path, *q = (const unsigned char *)y->path;
+
+    while (*p == *q && *p != 0) {
+        p++;
+        q++;
+    }
+    if (*p != *q) {
+        return (*p == '/' ? 1 : *p == 0 ? 0 : *p + 1) - (*q == '/' ? 1 : *q == 0 ? 0 : *q + 1);
+    }
+    return (x > y) - (x < y);
+}
+
+static bool inside(const char *path, size_t length, const char *top, size_t top_length)
+{
+    return top_length <= length && memcmp(top, path, top_length) == 0 &&
+           (top_length == 1 || top_length == length || path[top_length] == '/');
+}
+
+/*
+ * An event in a path that lies in another path of the same stream is found by the other one, which
+ * comes first, so the inner one is no work for each event. Counts the paths and their memory too.
+ */
+static int plan_routes(struct streams *all, struct stream *stream)
+{
+    struct watch **const sorted =
+        all->mem->alloc(all->mem->ctx, stream->count * sizeof(struct watch *));
+    const struct watch *top = NULL;
+
+    if (sorted == NULL) {
+        return ENOMEM;
+    }
+    for (uint32_t i = 0; i < stream->count; i++) {
+        sorted[i] = &stream->watches[i];
+    }
+    qsort(sorted, stream->count, sizeof(sorted[0]), by_path);
+    for (uint32_t i = 0; i < stream->count; i++) {
+        struct watch *const watch = sorted[i];
+
+        watch->route.covered =
+            top != NULL && inside(watch->path, watch->length, top->path, top->length);
+        if (!watch->route.covered) {
+            top = watch;
+            stream->routes++;
+        }
+        if (!watch->route.covered || watch->route.root) {
+            stream->size += route_cost(watch->path);
+        }
+    }
+    all->mem->free(all->mem->ctx, sorted);
+    return 0;
+}
+
+static int add_routes(struct streams *all, struct stream *stream)
+{
+    int error = 0;
+
+    for (uint32_t i = 0; i < stream->count && error == 0; i++) {
+        struct watch *const watch = &stream->watches[i];
+
+        if (!watch->route.covered || watch->route.root) {
+            error = route_add(&all->routes, &watch->route, watch->path);
+        }
+    }
+    for (uint32_t i = 0; i < stream->count && error != 0; i++) {
+        route_remove(&all->routes, &stream->watches[i].route);
+    }
+    return error;
+}
+
 int stream_add(struct streams *all, const struct client *client, const struct wire_request *head,
                const char *paths, void *port, uint64_t now, struct stream **out)
 {
     const struct alloc *const mem = all->mem;
     const size_t size = sizeof(struct stream) + head->path_count * sizeof(struct watch);
+    const uint32_t roots = (head->create_flags & CREATE_WATCH_ROOT) != 0 ? head->path_count : 0;
+    struct user *user;
     struct stream *stream;
-    unsigned of_user = 0;
-    uint32_t roots = head->path_count;
     char *text;
     int error = 0;
 
     if ((head->create_flags & CREATE_FULL_HISTORY) != 0) {
         return ENOTSUP;
     }
-    for (const struct stream *s = all->all; s != NULL; s = s->next) {
-        if (s->user == client->uid) {
-            of_user++;
-            roots += (s->create_flags & CREATE_WATCH_ROOT) != 0 ? s->count : 0;
-        }
+    user = user_of(all, client->uid);
+    if (user == NULL) {
+        return ENOMEM;
     }
-    if (all->count >= STREAMS_MAX || of_user >= STREAMS_USER_MAX ||
-        ((head->create_flags & CREATE_WATCH_ROOT) != 0 && roots > ROOTS_USER_MAX)) {
+    if (all->count >= STREAMS_MAX || user->streams >= STREAMS_USER_MAX ||
+        user->roots + roots > ROOTS_USER_MAX) {
+        drop_user(all, user);
         return EAGAIN;
     }
     stream = mem->alloc(mem->ctx, size + head->path_bytes);
     if (stream == NULL) {
+        drop_user(all, user);
         return ENOMEM;
     }
     memset(stream, 0, size);
     text = (char *)stream + size;
     memcpy(text, paths, head->path_bytes);
     stream->client = *client;
-    stream->user = client->uid;
+    stream->user = user;
+    stream->size = size + head->path_bytes;
     stream->port = port;
     stream->create_flags = head->create_flags;
     stream->latency = head->latency < LATENCY_MAX ? head->latency : LATENCY_MAX;
     stream->session = head->session;
     stream->count = head->path_count;
-    for (uint32_t i = 0; i < head->path_count && error == 0; i++) {
+    for (uint32_t i = 0; i < head->path_count; i++) {
         struct watch *const watch = &stream->watches[i];
 
         watch->route.stream = stream;
-        watch->route.root = (head->create_flags & CREATE_WATCH_ROOT) != 0;
+        watch->route.root = roots != 0;
         watch->path = text;
         watch->length = strlen(text);
-        error = route_add(&all->routes, &watch->route, text);
-        text += strlen(text) + 1;
+        text += watch->length + 1;
+        if (route_cost(watch->path) == 0) {
+            error = EINVAL;
+        }
+    }
+    if (error == 0) {
+        error = plan_routes(all, stream);
+    }
+    if (error == 0 && (user->routes + stream->routes > ROUTES_USER_MAX ||
+                       user->memory + stream->size > MEMORY_USER_MAX)) {
+        error = EAGAIN;
+    }
+    if (error == 0) {
+        error = add_routes(all, stream);
     }
     if (error != 0) {
-        for (uint32_t i = 0; i < head->path_count; i++) {
-            route_remove(&all->routes, &stream->watches[i].route);
-        }
         mem->free(mem->ctx, stream);
+        drop_user(all, user);
         return error;
     }
+    user->streams++;
+    user->routes += stream->routes;
+    user->roots += roots;
+    user->memory += stream->size;
     stream->next = all->all;
     stream->link = &all->all;
     if (all->all != NULL) {
@@ -197,6 +359,8 @@ int stream_add(struct streams *all, const struct client *client, const struct wi
 
 void stream_remove(struct streams *all, struct stream *stream)
 {
+    struct user *const user = stream->user;
+
     for (uint32_t i = 0; i < stream->count; i++) {
         route_remove(&all->routes, &stream->watches[i].route);
     }
@@ -207,6 +371,11 @@ void stream_remove(struct streams *all, struct stream *stream)
     }
     all->count--;
     drop_store(all, stream);
+    user->streams--;
+    user->routes -= stream->routes;
+    user->roots -= (stream->create_flags & CREATE_WATCH_ROOT) != 0 ? stream->count : 0;
+    user->memory -= stream->size;
+    drop_user(all, user);
     all->mem->free(all->mem->ctx, stream);
 }
 
@@ -246,10 +415,60 @@ static uint32_t hash_path(const char *path, size_t length)
 
 #define TYPES (EVENT_IS_FILE | EVENT_IS_DIR | EVENT_IS_SYMLINK)
 
+static size_t free_slot(const struct store *store, uint32_t hash)
+{
+    size_t slot = hash % (2 * store->room);
+
+    while (store->slots[slot] != 0) {
+        slot = (slot + 1) % (2 * store->room);
+    }
+    return slot;
+}
+
+/* After its events changed places. */
+static void find_slots(struct store *store)
+{
+    memset(store->slots, 0, 2 * store->room * sizeof(store->slots[0]));
+    for (uint32_t i = 0; i < store->count; i++) {
+        store->slots[free_slot(store, store->events[i].hash)] = (uint16_t)(i + 1);
+    }
+}
+
+/* A new one, or one with twice the room. False: it has all it may have, or there is no memory. */
+static bool grow_store(struct streams *all, struct stream *stream)
+{
+    struct store *const old = stream->store;
+    const uint32_t room = old == NULL ? STORE_FIRST : 2 * old->room;
+    const size_t size = store_size(room), had = old == NULL ? 0 : store_size(old->room);
+    struct store *store;
+
+    if (room > STORE_EVENTS || stream->user->memory - had + size > MEMORY_USER_MAX) {
+        return false;
+    }
+    store = all->mem->alloc(all->mem->ctx, size);
+    if (store == NULL) {
+        return false;
+    }
+    *store = (struct store){.room = room};
+    store->slots = (uint16_t *)&store->events[room];
+    store->text = (char *)&store->slots[2 * room];
+    if (old != NULL) {
+        store->count = old->count;
+        store->used = old->used;
+        memcpy(store->events, old->events, old->count * sizeof(old->events[0]));
+        memcpy(store->text, old->text, old->used);
+        all->mem->free(all->mem->ctx, old);
+    }
+    find_slots(store);
+    stream->user->memory += size - had;
+    stream->store = store;
+    return true;
+}
+
 /*
  * Joins it with what waits for the same path, unless that was of another type: a file, and then a
- * directory of its name. Takes all of `new` but hash and text. False when there is no room or no
- * memory.
+ * directory of its name, or has been looked at already. Takes all of `new` but hash and text. False
+ * when there is no room or no memory.
  */
 static bool store_event(struct streams *all, struct stream *stream, const char *path,
                         const struct stored *new)
@@ -261,18 +480,15 @@ static bool store_event(struct streams *all, struct stream *stream, const char *
     size_t slot;
 
     if (store == NULL) {
-        store = all->mem->alloc(all->mem->ctx, sizeof(*store));
-        if (store == NULL) {
+        if (!grow_store(all, stream)) {
             return false;
         }
-        store->count = 0;
-        store->used = 0;
-        memset(store->slots, 0, sizeof(store->slots));
-        stream->store = store;
+        store = stream->store;
     }
-    for (slot = hash % SLOTS; store->slots[slot] != 0; slot = (slot + 1) % SLOTS) {
+    for (slot = hash % (2 * store->room); store->slots[slot] != 0;
+         slot = (slot + 1) % (2 * store->room)) {
         event = &store->events[store->slots[slot] - 1];
-        if (event->hash == hash && event->length == length &&
+        if (event->hash == hash && event->length == length && event->verdict == VERDICT_NONE &&
             ((event->flags ^ new->flags) & TYPES) == 0 &&
             memcmp(store->text + event->text, path, length) == 0) {
             /* Its own only if all of it is, as a program may leave those out. */
@@ -286,8 +502,12 @@ static bool store_event(struct streams *all, struct stream *stream, const char *
             return true;
         }
     }
-    if (store->count == STORE_EVENTS || STORE_TEXT - store->used < length + 1) {
-        return false;
+    while (store->count == store->room || store->room * TEXT_EACH - store->used < length + 1) {
+        if (!grow_store(all, stream)) {
+            return false;
+        }
+        store = stream->store;
+        slot = free_slot(store, hash);
     }
     event = &store->events[store->count++];
     *event = *new;
@@ -318,7 +538,8 @@ static void found(void *context, struct route *route)
     const struct watch *const watch = (const struct watch *)(const void *)route;
     struct stream *const stream = route->stream;
     const bool own = stream->client.pid == f->pid;
-    struct stored new = {.id = f->id, .owner = f->file->known ? f->file->uid : NO_OWNER};
+    struct stored new = {
+        .id = f->id, .first = f->id, .owner = f->file->known ? f->file->uid : NO_OWNER};
     const bool idle = stream->store == NULL && stream->scan == 0 && !stream->history_done &&
                       !stream->root_changed;
 
@@ -327,14 +548,15 @@ static void found(void *context, struct route *route)
     }
     if ((stream->create_flags & CREATE_FILE_EVENTS) != 0 && f->flags == 0) {
         new.length = (uint32_t)f->file->length;
-        new.parent = (uint32_t)f->parent;
+        new.parent = (uint16_t)f->parent;
         new.named = f->file->length == watch->length;
         new.flags = f->item;
         new.ino = f->ino;
     }
     else {
         /* A change of the watched directory itself is told as one in it. */
-        new.length = new.parent = (uint32_t)(f->parent < watch->length ? watch->length : f->parent);
+        new.parent = (uint16_t)(f->parent < watch->length ? watch->length : f->parent);
+        new.length = new.parent;
         new.flags = f->flags | (f->item & EVENT_CLONED);
     }
     if ((stream->create_flags & CREATE_MARK_SELF) != 0 && own) {
@@ -449,6 +671,39 @@ static void find_roots(struct streams *all, const char *path, size_t length, siz
     }
 }
 
+/* A path may be another directory now than that of the events which wait there. */
+static void note_directories(struct streams *all, const struct device_event *event)
+{
+    const uint64_t id = all->ids->next - 1;
+    bool directory = false;
+
+    if ((event->flags & DEVICE_DROPPED_BELOW) != 0) {
+        all->changes->everywhere = id;
+        return;
+    }
+    switch (event->type) {
+    case DEVICE_DELETE:
+    case DEVICE_RENAME:
+    case DEVICE_EXCHANGE:
+    case DEVICE_CREATE_DIR: /* its removal may come after it */
+        break;
+    default:
+        return;
+    }
+    for (unsigned i = 0; i < event->files; i++) {
+        const struct device_file *const file = &event->file[i];
+
+        /* Of the new place of a rename nothing is known, but of what was moved there. */
+        directory |= file->known ? (file->mode & 0170000) == 0040000 : i == 0;
+        if (file->known && (file->mode & DEVICE_TRUNCATED) != 0) {
+            all->changes->everywhere = id;
+        }
+    }
+    for (unsigned i = 0; i < event->files && directory; i++) {
+        changes_note(all->changes, event->file[i].path, id);
+    }
+}
+
 void streams_event(struct streams *all, const struct device_event *event, uint64_t now)
 {
     for (unsigned i = 0; i < event->files; i++) {
@@ -491,6 +746,7 @@ void streams_event(struct streams *all, const struct device_event *event, uint64
         }
         route_find(&all->routes, file->path, file->length, found, &f);
     }
+    note_directories(all, event);
 }
 
 void streams_dropped(struct streams *all)
@@ -511,9 +767,7 @@ static size_t watched_by(const struct stream *stream, const char *path, size_t l
     for (uint32_t i = 0; i < stream->count; i++) {
         const struct watch *const watch = &stream->watches[i];
 
-        if (watch->length <= length && watch->length > best &&
-            memcmp(watch->path, path, watch->length) == 0 &&
-            (watch->length == 1 || watch->length == length || path[watch->length] == '/')) {
+        if (watch->length > best && inside(path, length, watch->path, watch->length)) {
             best = watch->length;
         }
     }
@@ -522,29 +776,36 @@ static size_t watched_by(const struct stream *stream, const char *path, size_t l
 
 /*
  * The directory is not there any more, so nobody can say who might see it. Shortens the path to
- * the nearest one that the client may see; it named the watched one itself.
+ * the nearest one that the client may see, from `length` on; it named the watched one itself.
  */
 static size_t nearest(const struct streams *all, const struct stream *stream, char *path,
-                      size_t length)
+                      size_t parent, size_t length)
 {
-    const size_t stop = watched_by(stream, path, length);
+    const size_t stop = watched_by(stream, path, parent);
 
     while (length > stop) {
+        path[length] = 0;
+        if (all->ops->look(all->ops->context, &stream->client, path, false) == SIGHT_YES) {
+            return length;
+        }
         do {
             length--;
         } while (length > stop && path[length] != '/');
-        path[length] = 0;
-        if (length > stop &&
-            all->ops->look(all->ops->context, &stream->client, path, false) == SIGHT_YES) {
-            break;
-        }
     }
-    return length;
+    path[stop] = 0;
+    return stop;
 }
 
 static int by_id(const void *a, const void *b)
 {
     const uint64_t x = ((const struct stored *)a)->id, y = ((const struct stored *)b)->id;
+
+    return (x > y) - (x < y);
+}
+
+static int by_text(const void *a, const void *b)
+{
+    const uint32_t x = ((const struct stored *)a)->text, y = ((const struct stored *)b)->text;
 
     return (x > y) - (x < y);
 }
@@ -574,63 +835,152 @@ static enum sight look_at(const struct streams *all, const struct stream *stream
     return last->sight[list];
 }
 
-/* Returns false if events are left for the next batch. */
-static bool put_store(const struct streams *all, const struct stream *stream, struct batch *batch)
+static enum verdict judge(const struct streams *all, const struct stream *stream,
+                          struct looked *last, const struct stored *event)
+{
+    char *const path = stream->store->text + event->text;
+    /* The name of a file is for those who may list its directory, or knew it. */
+    const bool list = event->parent < event->length && !event->named;
+
+    switch (look_at(all, stream, last, path, event->parent, list)) {
+    case SIGHT_YES:
+        return VERDICT_TELL;
+    case SIGHT_GONE:
+        return VERDICT_GONE;
+    default:
+        return list && look_at(all, stream, last, path, event->parent, false) == SIGHT_YES
+                   ? VERDICT_AROUND
+                   : VERDICT_HIDE;
+    }
+}
+
+static void forget_verdicts(struct stream *stream)
+{
+    for (uint32_t i = 0; i < stream->store->count; i++) {
+        stream->store->events[i].verdict = VERDICT_NONE;
+    }
+    stream->confirming = false;
+}
+
+/* The client's own files are told even if their directory is gone, and nothing is kept from root.
+ */
+static bool is_his(const struct stream *stream, const struct stored *event)
+{
+    return stream->client.uid == 0 || event->owner == stream->client.uid;
+}
+
+/*
+ * Looks at the directories. What was found there is about the name of a directory, which may be
+ * another one by now. So if it lets the client hear of somebody else's file, the events wait until
+ * all that the kernel had seen before the look has been read: a change of the directory is then
+ * known.
+ */
+static void judge_store(const struct streams *all, struct stream *stream, uint64_t now)
 {
     struct store *const store = stream->store;
     struct looked last = {.path = NULL};
-    uint32_t done;
+    bool somebodys = false;
 
+    for (uint32_t i = 0; i < store->count; i++) {
+        struct stored *const event = &store->events[i];
+
+        event->verdict = judge(all, stream, &last, event);
+        somebodys |= (event->verdict == VERDICT_TELL || event->verdict == VERDICT_AROUND) &&
+                     !is_his(stream, event);
+    }
+    stream->judged_as = stream->client;
+    stream->confirming = true;
+    stream->confirm = somebodys ? all->ops->latest(all->ops->context) : 0;
+    stream->confirm_by = now + CONFIRM_MAX;
+}
+
+static void put_event(const struct streams *all, const struct stream *stream, struct batch *batch,
+                      const struct stored *from, bool doubt)
+{
+    struct wire_event event = {.id = from->id, .ino = from->ino, .flags = from->flags};
+    char *const path = stream->store->text + from->text;
+    enum verdict verdict = from->verdict;
+    size_t length = from->length, end = from->parent;
+
+    if (stream->client.uid == 0 && verdict == VERDICT_TELL) {
+        batch_add(batch, &event, path, length);
+        return;
+    }
+    if (changes_since(all->changes, path, from->parent, from->first, &end) ||
+        (doubt && (verdict == VERDICT_TELL || verdict == VERDICT_AROUND))) {
+        verdict = VERDICT_GONE;
+    }
+    if (verdict == VERDICT_HIDE) {
+        return;
+    }
+    if (verdict == VERDICT_TELL || (verdict == VERDICT_GONE && from->owner == stream->client.uid)) {
+        batch_add(batch, &event, path, length);
+        return;
+    }
+    event.flags = EVENT_MUST_SCAN;
+    event.ino = 0;
+    if (verdict == VERDICT_AROUND) {
+        length = from->parent;
+    }
+    else if (!from->named) {
+        length = nearest(all, stream, path, from->parent, end);
+    }
+    batch_add(batch, &event, path, length);
+}
+
+/* What is left moves to the front, and its text too. */
+static void keep_rest(struct stream *stream, uint32_t done)
+{
+    struct store *const store = stream->store;
+
+    store->count -= done;
+    memmove(store->events, store->events + done, store->count * sizeof(store->events[0]));
+    qsort(store->events, store->count, sizeof(store->events[0]), by_text);
+    store->used = 0;
+    for (uint32_t i = 0; i < store->count; i++) {
+        struct stored *const event = &store->events[i];
+
+        memmove(store->text + store->used, store->text + event->text, event->length + 1);
+        event->text = store->used;
+        store->used += event->length + 1;
+    }
+    forget_verdicts(stream);
+    find_slots(store);
+}
+
+/* Returns false if events are left for later. */
+static bool put_store(const struct streams *all, struct stream *stream, struct batch *batch,
+                      uint64_t now)
+{
+    struct store *const store = stream->store;
+    uint32_t done;
+    bool doubt;
+
+    if (stream->confirming && (stream->judged_as.uid != stream->client.uid ||
+                               stream->judged_as.gid != stream->client.gid)) {
+        forget_verdicts(stream);
+        find_slots(store);
+    }
+    if (!stream->confirming) {
+        judge_store(all, stream, now);
+    }
+    doubt = all->read_time < stream->confirm;
+    if (doubt && now < stream->confirm_by) {
+        return false;
+    }
     qsort(store->events, store->count, sizeof(store->events[0]), by_id);
     for (done = 0; done < store->count; done++) {
-        const struct stored *const from = &store->events[done];
-        struct wire_event event = {.id = from->id, .ino = from->ino, .flags = from->flags};
-        /* The name of a file is for those who may list its directory, or knew it. */
-        const bool list = from->parent < from->length && !from->named;
-        char *const path = store->text + from->text;
-        size_t length = from->length;
-        enum sight sight;
+        const struct stored *const event = &store->events[done];
 
-        if (!batch_fits(batch, length)) {
-            break;
+        if (event->verdict == VERDICT_NONE || !batch_fits(batch, event->length)) {
+            break; /* it came after the look, or is for the next batch */
         }
-        sight = look_at(all, stream, &last, path, from->parent, list);
-        if (sight == SIGHT_NO) {
-            if (!list || look_at(all, stream, &last, path, from->parent, false) != SIGHT_YES) {
-                continue;
-            }
-            length = from->parent;
-        }
-        else if (sight == SIGHT_GONE && from->owner != stream->client.uid) {
-            last.path = NULL; /* it is made shorter */
-            if (from->parent == from->length || !from->named) {
-                path[from->parent] = 0;
-                length = nearest(all, stream, path, from->parent);
-            }
-        }
-        else {
-            batch_add(batch, &event, path, length);
-            continue;
-        }
-        event.flags = EVENT_MUST_SCAN;
-        event.ino = 0;
-        batch_add(batch, &event, path, length);
+        put_event(all, stream, batch, event, doubt && !is_his(stream, event));
     }
     if (done == store->count) {
         return true;
     }
-    /* What is left moves to the front; its paths stay where they are. */
-    store->count -= done;
-    memmove(store->events, store->events + done, store->count * sizeof(store->events[0]));
-    memset(store->slots, 0, sizeof(store->slots));
-    for (uint32_t i = 0; i < store->count; i++) {
-        size_t slot = store->events[i].hash % SLOTS;
-
-        while (store->slots[slot] != 0) {
-            slot = (slot + 1) % SLOTS;
-        }
-        store->slots[slot] = (uint16_t)(i + 1);
-    }
+    keep_rest(stream, done);
     return false;
 }
 
@@ -712,7 +1062,7 @@ static bool send_batch(struct streams *all, struct stream *stream, uint64_t now)
         }
     }
     if (all_of_it && stream->store != NULL) {
-        all_of_it = put_store(all, stream, &batch);
+        all_of_it = put_store(all, stream, &batch, now);
         if (all_of_it) {
             drop_store(all, stream);
         }
@@ -750,7 +1100,9 @@ uint64_t streams_run(struct streams *all, uint64_t now)
         }
         if (!send_batch(all, s, now)) {
             if (!s->in_flight) {
-                next = s->due < next ? s->due : next;
+                const uint64_t again = s->confirming ? s->confirm_by : s->due;
+
+                next = again < next ? again : next;
             }
             continue;
         }

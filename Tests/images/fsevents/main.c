@@ -29,6 +29,7 @@
 #define WORK "/private/tmp"
 #define SAVED "/private/var/db/fseventsd/ids"
 #define SINCE_NOW UINT64_MAX
+#define CREATE_FILE_EVENTS 0x10U
 #define SOON 20000 /* milliseconds: an emulated machine is slow */
 
 static unsigned checks, failed;
@@ -341,17 +342,26 @@ static void test_speed(mach_port_t to)
 /* As the user 1001. Its exit status is the number of failures. */
 static void user_part(const char *ready, const char *go)
 {
-    static struct peer peer;
+    static struct peer peer, late;
     const mach_port_t to = service();
     struct stat st;
 
     checks = failed = 0;
     check(geteuid() == USER, "uid %u", geteuid());
     check(peer_open(&peer, to, WORK, 0, 0, SINCE_NOW) == 0, "open as a user");
+    check(peer_open(&late, to, WORK, CREATE_FILE_EVENTS, 60000000, SINCE_NOW) == 0,
+          "open with a latency as a user");
     touch(ready);
     for (unsigned i = 0; i < 2000 && stat(go, &st) != 0; i++) {
         usleep(10000);
     }
+    /* The name is that of a directory of root's, which is gone. */
+    check(mkdir(WORK "/replaced", 0755) == 0, "mkdir: %s", strerror(errno));
+    peer_flush(&late);
+    check(strstr(late.seen, "private-name") == NULL, "a name from a replaced directory [%s]",
+          late.seen);
+    check(saw(&late, WORK "/replaced") && (late.flags & 1) != 0, "late: flags %#x [%s]", late.flags,
+          late.seen);
     peer_flush(&peer);
     printf("fsevents: a user saw [%s], flags %#x\n", peer.seen, peer.flags);
     check(saw(&peer, WORK "/open"), "no open directory");
@@ -391,6 +401,10 @@ static void test_rights(void)
     (void)unlink(WORK "/secret/hidden/f");
     (void)rmdir(WORK "/secret/hidden");
     touch(WORK "/group/f");
+    (void)mkdir(WORK "/replaced", 0700);
+    touch(WORK "/replaced/private-name");
+    (void)unlink(WORK "/replaced/private-name");
+    (void)rmdir(WORK "/replaced");
     touch(WORK "/go");
     (void)waitpid(child, &status, 0);
     check(status == 0, "the user's part: %#x", (unsigned)status);
