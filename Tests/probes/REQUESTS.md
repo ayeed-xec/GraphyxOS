@@ -420,7 +420,9 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
     either name.
 - Run: with R17, in one command, on a Mac, as your normal user and without `sudo`:
   `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`. It needs the Command Line Tools,
-  takes up to ten minutes and removes all it made when it ends. Send `launchd-probe.txt`.
+  takes up to twenty minutes and removes all it made when it ends, also when it is
+  interrupted; its last line is `launchd-probe: nothing left loaded` or the labels that stayed.
+  Send `launchd-probe.txt`.
 - State: open.
 
 ### R95 to R99 launchd/launchctl: domains, disabled jobs and the words of `launchctl`
@@ -436,8 +438,10 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
   - R97: which jobs `gui/<uid>` and `user/<uid>` take, for each `LimitLoadToSessionType`, an
     empty list, a wrong type and another case; property lists of mode 664 and 666, and a link.
   - R98: what `disable` does to a job that runs; `bootstrap`, `load` and `load -F` of a disabled
-    job; mode and owner of the files that keep it. macOS keeps the label
-    `org.graphyx.probe.disabled` as enabled afterwards; `launchctl` cannot take that back.
+    job; mode and owner of the files that keep it. The script enables the label
+    `org.graphyx.probe.disabled` again, also when it is interrupted, and says so at its end.
+    macOS keeps the label as enabled afterwards, a line that does nothing; only root could
+    take it out.
   - R99: `kickstart` of an idle and a running job, `-k` and the signal it sends, right after a
     kill; `blame`; when `bootout` returns.
 - Run: with R17 and R26, in one command: `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`
@@ -466,17 +470,77 @@ recorded as such and marked in the spec where it settles a 26.5 claim.
 ### R105 to R107 launchd: whose rights open a daemon's streams; `ExitTimeOut` and `ThrottleInterval` 0
 - Needed by: launchd L4 (`xpcproxy`, ADR-416) and L5 (shutdown).
 - Spec: `Docs/spec/launchd.md`, the order of the proxy's steps; "Shutdown".
-- Probe: not in `Tests/probes/launchd-probe.sh` yet: both need root on the Mac (a daemon in the
-  system's domain), and the script runs as an ordinary user. `pending-probe`.
+- Probe: `Tests/probes/launchd-probe-root.sh` for R105 and R106: both need root on the Mac (a
+  daemon in the system's domain). `Tests/probes/launchd-probe.sh` runs as an ordinary user,
+  says that it skips them, and has no check for R107 yet. `pending-probe`.
 - Asks:
   - R105: a daemon with `UserName` and `StandardOutPath`: the owner of a file that launchd makes
     for it; whether the job starts when the path is in a directory that only root may write;
     whether a symbolic link at the path is followed, and with whose rights; what a FIFO at the
-    path does; the same for `WorkingDirectory` in a directory closed to the user.
+    path does; the same for `WorkingDirectory` in a directory closed to the user. The script
+    keeps every path in its temporary directory, which only root may enter, and runs the jobs
+    as `nobody`: a file that appears there was opened with root's rights. It holds the FIFO
+    open itself. Not probed: a path in a directory that the user may write, and a FIFO that
+    nobody reads, because an open of it could wait for ever.
   - R106: `ExitTimeOut` 0 on a job that ignores SIGTERM: `launchd.plist(5)` says that 0 is
     infinity and can stall shutdown; whether shutdown of macOS 26.5 still waits without end.
+    The script measures how long such a job lives after `bootout`, for 40 seconds, beside one
+    with `ExitTimeOut` 2, and then kills it. Not probed: the shutdown itself; the script does
+    not shut the Mac down.
   - R107: `ThrottleInterval` 0 and 1 with `KeepAlive` on a program that ends at once: the
-    number of starts in 30 seconds. This one needs no root and goes into the script.
+    number of starts in 30 seconds. This one needs no root and goes into
+    `Tests/probes/launchd-probe.sh`.
+- Run: R105 and R106 on a Mac, as root: `sudo Tests/probes/launchd-probe-root.sh | tee
+  launchd-probe-root.txt`. It takes about two minutes. It loads seven jobs
+  `org.graphyx.probe.daemon.*` into the system's domain from a directory of its own in
+  `/private/tmp`, boots them out and removes the directory also when it is interrupted, and
+  ends with the line `launchd-probe-root: nothing left loaded` or the labels that stayed. It
+  never calls `launchctl enable` or `disable`. Send `launchd-probe-root.txt`.
+- State: open.
+
+### R108 to R111 launchd: event streams
+- Needed by: launchd L6 (`notifyd` and the other first services, which wake jobs by events);
+  `LaunchEvents` is loaded and not served until then.
+- Spec: `Docs/spec/launchd.md`, "One engine for all conditions (ADR-420)" and the row
+  `LaunchEvents` of "Property list keys". Public sources: `launchd.plist(5)`, `xpc_events(3)`,
+  `xpc_set_event_stream_handler`.
+- Probe: `Tests/probes/launchd-probe.sh`, the part "event streams", for R108 to R110. It needs
+  only `launchctl`, `/usr/bin/notifyutil` and a shell. R111 needs a compiled helper; it is not
+  probed by this script. `pending-probe`.
+- Asks:
+  - R108: a user agent whose property list has the key `PublishesEvents` with the string
+    `org.graphyx.probe.stream`: exit status and text of `bootstrap`, and the lines of
+    `launchctl print` of the job that name events.
+  - R109: an agent with `LaunchEvents` for the stream `com.apple.notifyd.matching` and the
+    notification `org.graphyx.probe.note`, whose program writes the time and exits with 0, so
+    it never takes the event. The script posts the notification once with `notifyutil -p` and
+    counts for 30 seconds: the number of starts, and the seconds from the post to the first
+    start and between the starts. This shows whether an event that nobody took starts the job
+    again, and how soon. `launchctl print` of the job before the post and after it.
+  - R110: whether `bootstrap` takes `LaunchEvents` for a stream that nobody publishes,
+    `org.graphyx.probe.nostream`, what `print` shows, and whether the job starts.
+  - R111: needs a compiled helper; not probed by this script. Whether a child of a job may call
+    `xpc_set_event_stream_handler` and gets the job's events, and whether an entry made with
+    `xpc_set_event` outlives the process. The helper to write is one small C program,
+    `Tests/probes/launchd/events/main.c`, built with `-fblocks`, that a user agent with
+    `LaunchEvents` for `com.apple.notifyd.matching` runs. Its modes, one line of output each:
+    - `take`: it calls `xpc_set_event_stream_handler("com.apple.notifyd.matching", queue,
+      handler)`, prints the `XPC_EVENT_KEY_NAME` of each event and exits after the first. This
+      is the comparison with R109: a job that takes its event must not start again.
+    - `child`: it forks; the child runs the same program in the mode `take`, the parent waits
+      and prints whether the child got the event or nothing in 10 seconds.
+    - `set`: it adds an entry of its own with `xpc_set_event("com.apple.notifyd.matching",
+      "added", descriptor)`, whose descriptor names the notification `org.graphyx.probe.added`,
+      and exits without a handler. `xpc_set_event` is in `<xpc/private.h>` of Apple's
+      published libxpc headers and not in the SDK, so the program declares it itself, finds it
+      with `dlsym` and prints `absent` when it is not there.
+    The script around it posts `org.graphyx.probe.note` for `take` and `child`. For `set` it
+    posts `org.graphyx.probe.added` after the process has ended, and once more after `bootout`
+    and a new `bootstrap`, and prints each time whether the job started and what
+    `launchctl print` shows of its events.
+- Run: R108 to R110 with R17, R26 and R95 to R104, in one command, as your normal user:
+  `Tests/probes/launchd-probe.sh | tee launchd-probe.txt`. The script posts no notification but
+  `org.graphyx.probe.note`, which no program listens to.
 - State: open.
 
 The window system (R18 to R25). The design is `Docs/design/WINDOWSERVER.md`, and the
@@ -484,6 +548,20 @@ answers so far are explained in `Tests/probes/windowserver/windowserver-study.md
 eight ran on macOS 26.6.2 (25G83), a Mac16,12 with one 60 Hz display at 2x, on battery;
 that is not the target release, so no answer is settled for 26.5. The probes look only at
 windows they open themselves, take no picture and ask for no permission.
+
+### R112 launchd: what `waitid` tells of a stopped child
+- Needed by: launchd, which finds an ended child with `waitid(P_ALL, WEXITED | WNOHANG | WNOWAIT)`
+  and reaps it after. On GRAPHYX the kernel is built without `__DARWIN_UNIX03`, where `WSTOPPED`
+  is 0177, so this call also tells of a child that a signal stopped, each time the same one.
+  launchd goes by `si_code` and asks for each child alone when a stopped one is in front.
+- Spec: `Docs/spec/launchd.md`, "When a job ends", point 2. Public sources: `waitid(2)`,
+  `bsd/sys/wait.h` and `bsd/kern/kern_exit.c` of xnu.
+- Probe: `Tests/probes/launchd-probe.sh`, the part "waitid and a stopped child". It needs the
+  developer tools for one small program, which makes two children of its own, one stopped and
+  one ended, and loads no job. `pending-probe`.
+- Asks: for both orders of making the children, what `waitid(P_ALL)` with these options answers
+  twice in a row (which child, `si_code`, `si_status`), what `waitid(P_PID)` answers for each
+  child, and what `waitid(P_ALL)` answers when only the stopped child is left.
 
 ### R18 windowserver/structure: what WindowServer is made of, which services it owns and what it links
 - Needed by: S22 graphics, wave 4 (`Docs/design/WINDOWSERVER.md`, "Processes and

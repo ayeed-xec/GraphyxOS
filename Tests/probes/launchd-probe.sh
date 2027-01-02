@@ -6,20 +6,28 @@
 #
 #   Tests/probes/launchd-probe.sh | tee launchd-probe.txt
 #
-# It answers the open questions of Docs/spec/launchd.md, R17, R26 and R95 to R104 in
-# Tests/probes/REQUESTS.md: launchctl exit statuses and text, event order,
-# throttle and ExitTimeOut timing, the environment of a launchd job, bootstrap
-# services, the XPC services of an application, what launchctl says and does with
-# domains and disabled jobs, and what times, paths and sockets start. It takes up
-# to twenty minutes. A few sockets are open meanwhile, only inside this Mac.
+# It answers the open questions of Docs/spec/launchd.md, R17, R26, R95 to R104,
+# R108 to R110 and R112 in Tests/probes/REQUESTS.md: launchctl exit statuses and text, event
+# order, throttle and ExitTimeOut timing, the environment of a launchd job,
+# bootstrap services, the XPC services of an application, what launchctl says and
+# does with domains and disabled jobs, what times, paths and sockets start, and
+# what launchd does with event streams. It takes up to twenty minutes. A few
+# sockets are open meanwhile, only inside this Mac. R105 and R106 need root and
+# are in Tests/probes/launchd-probe-root.sh. R111 needs a compiled helper that is
+# not written yet.
 #
-# It is read-only for the system. It creates only jobs whose label starts with
-# org.graphyx.probe in your own gui/<uid> (or user/<uid>) domain, and keeps their
-# files and a small application, which it builds with the Mac's own clang, in one
-# mktemp directory. On exit it ends what it started and removes the jobs and that
-# directory. It prints no serial number, user name, host name or list of apps.
-# One thing stays: macOS keeps for ever that the label org.graphyx.probe.disabled
-# is enabled, a line that does nothing, because launchctl cannot take it back.
+# It is read-only for the system. It loads only the jobs of the table all_labels
+# below, whose labels all start with org.graphyx.probe, into your own gui/<uid>
+# and user/<uid> domains, and keeps their files and a small application, which it
+# builds with the Mac's own clang, in one mktemp directory. When it ends, also by
+# Ctrl-C, SIGTERM, SIGHUP or an error, it ends what it started, boots every label
+# of the table out of both domains, whether it was loaded or not, and removes that
+# directory. A run after one that was killed with SIGKILL removes what that one
+# left. It prints no serial number, user name, host name or list of apps.
+# It posts one notification, org.graphyx.probe.note, that no program listens to.
+# One thing stays: R98 disables the label org.graphyx.probe.disabled and enables
+# it again. macOS then keeps for ever the line that this label is enabled, which
+# does nothing; only root could take it out. The last lines of the output say so.
 # Its programs end by signals that make no crash report. Only if macOS ends
 # xpc_main outside a service in a way no signal handler sees does it write one, as
 # for every program; the line "killed by signal" of xpc-main says so.
@@ -31,11 +39,14 @@ UID_NUM=$(id -u)
 ARCH=$(uname -m)
 OSVER=$(sw_vers -productVersion 2>/dev/null || echo unknown)
 LC=/bin/launchctl
-LABELS=""
 PIDS=""
 TMPDIR_PROBE=""
-DISABLED_LABEL=""
-VARIABLE=""
+DISABLED_LABEL="$PREFIX.disabled"
+DISABLE_TRIED=""
+VARIABLE=GRAPHYX_PROBE_VARIABLE
+TYPE_KINDS="none Aqua aqua Background System NoSuchType empty number"
+MODES="644 664 666"
+KEEP_MAX=40
 
 say() {
 	printf '%s\n' "$*"
@@ -73,41 +84,137 @@ now() {
 	date +%s
 }
 
-track() {
-	LABELS="$LABELS $1"
+# nap SECONDS: sleeps in steps of a second, so that a signal is seen soon.
+nap() {
+	_nap=$1
+	while [ "$_nap" -gt 0 ]; do
+		sleep 1
+		_nap=$((_nap - 1))
+	done
+}
+
+# Every label this script may load. The table is fixed: cleanup goes through all
+# of it and does not depend on what the run got to.
+all_labels() {
+	for _name in env throttle exittimeout control bad legacy idle link disabled kick \
+		calendar interval paths queue sockets hide reset keep child \
+		stream note nostream; do
+		printf '%s.%s\n' "$PREFIX" "$_name"
+	done
+	for _name in $TYPE_KINDS; do
+		printf '%s.type.%s.gui\n%s.type.%s.user\n' "$PREFIX" "$_name" "$PREFIX" "$_name"
+	done
+	for _name in $MODES; do
+		printf '%s.mode.%s\n' "$PREFIX" "$_name"
+	done
+	_count=1
+	while [ "$_count" -le "$KEEP_MAX" ]; do
+		printf '%s.keep%d\n' "$PREFIX" "$_count"
+		_count=$((_count + 1))
+	done
+}
+
+# The labels of the table that launchd knows now, as <domain>/<label> lines.
+left_jobs() {
+	for _label in $(all_labels); do
+		for _domain in "gui/$UID_NUM" "user/$UID_NUM"; do
+			if "$LC" print "$_domain/$_label" >/dev/null 2>&1 </dev/null; then
+				printf '%s/%s\n' "${_domain%%/*}" "$_label"
+			fi
+		done
+	done
+}
+
+# Boots every label of the table out of both domains, loaded or not, and waits
+# up to 15 seconds for them to go. It may run any number of times.
+remove_jobs() {
+	for _label in $(all_labels); do
+		for _domain in "gui/$UID_NUM" "user/$UID_NUM"; do
+			"$LC" bootout "$_domain/$_label" >/dev/null 2>&1 </dev/null || true
+		done
+	done
+	_since=$(now)
+	while [ -n "$(left_jobs)" ]; do
+		if [ $(($(now) - _since)) -gt 15 ]; then
+			break
+		fi
+		sleep 0.2
+	done
+}
+
+# 0 if DOMAIN keeps our label as disabled. The label itself holds that word, so
+# only the text after the arrow counts.
+override_disabled() {
+	_text=$("$LC" print-disabled "$1" 2>/dev/null </dev/null)
+	case $_text in
+	*"\"$DISABLED_LABEL\" => disabled"* | *"\"$DISABLED_LABEL\" => true"*) return 0 ;;
+	esac
+	return 1
+}
+
+# Enables our label again where it is disabled, and in the domain of R98 when
+# that check began. 0 if it had to do something.
+restore_override() {
+	_did=1
+	for _domain in "gui/$UID_NUM" "user/$UID_NUM"; do
+		if override_disabled "$_domain" ||
+			{ [ -n "$DISABLE_TRIED" ] && [ "$_domain" = "$DOMAIN" ]; }; then
+			"$LC" enable "$_domain/$DISABLED_LABEL" >/dev/null 2>&1 </dev/null || true
+			_did=0
+		fi
+	done
+	return "$_did"
+}
+
+# The last lines go to standard output, or to standard error when the reader of
+# the pipe has gone.
+last() {
+	printf '%s\n' "$*" 2>/dev/null || printf '%s\n' "$*" >&2
 }
 
 cleanup() {
 	trap - EXIT
+	# A second signal must not end the cleanup half-way, and the reader of the
+	# pipe may be gone already.
+	trap '' INT TERM HUP PIPE
 	exec 9>&-
 	for pid in $PIDS; do
 		kill "$pid" >/dev/null 2>&1 || true
 	done
-	for label in $LABELS; do
-		"$LC" bootout "$DOMAIN/$label" >/dev/null 2>&1 || true
-	done
-	for label in $LABELS; do
-		i=0
-		while "$LC" print "$DOMAIN/$label" >/dev/null 2>&1; do
-			i=$((i + 1))
-			if [ "$i" -gt 50 ]; then
-				break
-			fi
-			sleep 0.1
-		done
-	done
-	if [ -n "$DISABLED_LABEL" ]; then
-		"$LC" enable "$DOMAIN/$DISABLED_LABEL" >/dev/null 2>&1 || true
+	remove_jobs
+	_restored=no
+	if restore_override; then
+		_restored=yes
 	fi
-	if [ -n "$VARIABLE" ]; then
-		"$LC" unsetenv "$VARIABLE" >/dev/null 2>&1 || true
+	"$LC" unsetenv "$VARIABLE" >/dev/null 2>&1 </dev/null || true
+	case $TMPDIR_PROBE in
+	*/graphyx-launchd-probe.??????)
+		if [ -d "$TMPDIR_PROBE" ]; then
+			rm -rf -- "$TMPDIR_PROBE"
+		fi
+		;;
+	esac
+	_left=$(left_jobs | tr '\n' ' ')
+	last ""
+	last "launchd-probe: booted every $PREFIX.* label of its table out of gui and user"
+	if [ -n "$TMPDIR_PROBE" ] && [ ! -e "$TMPDIR_PROBE" ]; then
+		last "launchd-probe: removed its temporary directory"
+	elif [ -n "$TMPDIR_PROBE" ]; then
+		last "launchd-probe: its temporary directory is STILL THERE: $TMPDIR_PROBE"
 	fi
-	if [ -n "$TMPDIR_PROBE" ] && [ -d "$TMPDIR_PROBE" ]; then
-		rm -rf -- "$TMPDIR_PROBE"
+	if [ "$_restored" = yes ]; then
+		if override_disabled "gui/$UID_NUM" || override_disabled "user/$UID_NUM"; then
+			last "launchd-probe: $DISABLED_LABEL is STILL DISABLED; run: launchctl enable $DOMAIN/$DISABLED_LABEL"
+		else
+			last "launchd-probe: $DISABLED_LABEL is enabled again; macOS keeps that line, which does nothing"
+		fi
+	fi
+	if [ -n "$_left" ]; then
+		last "launchd-probe: STILL LOADED: $_left"
+	else
+		last "launchd-probe: nothing left loaded"
 	fi
 }
-trap cleanup EXIT
-trap 'exit 130' INT TERM HUP
 
 if [ "$(uname -s)" != "Darwin" ]; then
 	say "launchd-probe: this script runs on macOS only"
@@ -131,6 +238,36 @@ if ! "$LC" print "$DOMAIN" >/dev/null 2>&1; then
 	exit 2
 fi
 
+# Nothing is loaded or written before these traps are set.
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+trap 'exit 141' PIPE
+
+# What an earlier run left, if it was killed in a way no trap sees.
+_old=$(left_jobs | tr '\n' ' ')
+if [ -n "$_old" ]; then
+	say "launchd-probe: an earlier run left these jobs, which are booted out now: $_old"
+	remove_jobs
+	_old=$(left_jobs | tr '\n' ' ')
+	if [ -n "$_old" ]; then
+		say "launchd-probe: they do not go away: $_old"
+		exit 2
+	fi
+fi
+if restore_override; then
+	say "launchd-probe: an earlier run left $DISABLED_LABEL disabled; it is enabled again"
+fi
+
+# A directory that an earlier run left, if it was killed: our own, by name.
+for _dir in "${TMPDIR:-/tmp}"/graphyx-launchd-probe.??????; do
+	if [ -d "$_dir" ] && [ ! -L "$_dir" ] && [ -O "$_dir" ]; then
+		say "launchd-probe: an earlier run left a temporary directory, which is removed now"
+		rm -rf -- "$_dir"
+	fi
+done
+
 TMPDIR_PROBE=$(mktemp -d "${TMPDIR:-/tmp}/graphyx-launchd-probe.XXXXXX") || exit 2
 cat >"$TMPDIR_PROBE/stamp.sh" <<'EOF'
 #!/bin/sh
@@ -140,6 +277,7 @@ chmod 700 "$TMPDIR_PROBE/stamp.sh"
 
 say "GRAPHYX launchd probe"
 say "os=$OSVER build=$(sw_vers -buildVersion 2>/dev/null) model=$(sysctl -n hw.model 2>/dev/null) arch=$ARCH domain=${DOMAIN%%/*}"
+say "R105 and R106 need root: they are in Tests/probes/launchd-probe-root.sh and are skipped here"
 
 # Runs launchctl and prints its exit status and first lines of text, redacted.
 probe_lc() {
@@ -193,9 +331,6 @@ provide_plist() {
 	plist="$2"
 	out=$("$LC" bootstrap "$DOMAIN" "$plist" 2>&1)
 	rc=$?
-	if [ "$rc" -eq 0 ]; then
-		track "$label"
-	fi
 	printf 'bootstrap %s -> exit %d' "$label" "$rc"
 	if [ -n "$out" ]; then
 		printf ' text=%s' "$(printf '%s' "$out" | redact | tr '\n' ' ')"
@@ -220,8 +355,7 @@ probe_lc "list (lines=$missing_count)" list "$PREFIX.not-a-job"
 
 say ""
 say "== environment and defaults of a job =="
-env_label="$PREFIX.env.$$"
-track "$env_label"
+env_label="$PREFIX.env"
 cat >"$TMPDIR_PROBE/env-job.sh" <<EOF
 #!/bin/sh
 {
@@ -281,8 +415,7 @@ fi
 
 say ""
 say "== throttle timing (KeepAlive true, ThrottleInterval 2) =="
-thr_label="$PREFIX.throttle.$$"
-track "$thr_label"
+thr_label="$PREFIX.throttle"
 cat >"$TMPDIR_PROBE/thr-job.sh" <<EOF
 #!/bin/sh
 /bin/sh "$TMPDIR_PROBE/stamp.sh" "$TMPDIR_PROBE/throttle.log" start
@@ -329,8 +462,7 @@ fi
 
 say ""
 say "== ExitTimeOut timing (ignores SIGTERM, ExitTimeOut 2) =="
-ext_label="$PREFIX.exittimeout.$$"
-track "$ext_label"
+ext_label="$PREFIX.exittimeout"
 cat >"$TMPDIR_PROBE/ext-job.sh" <<EOF
 #!/bin/sh
 echo \$\$ >"$TMPDIR_PROBE/ext.pid"
@@ -377,8 +509,7 @@ wait_gone "$ext_label" || say "bootout exit timeout job: still present after 15s
 
 say ""
 say "== launchctl control of a test job =="
-ctl_label="$PREFIX.control.$$"
-track "$ctl_label"
+ctl_label="$PREFIX.control"
 cat >"$TMPDIR_PROBE/ctl-job.sh" <<EOF
 #!/bin/sh
 trap 'exit 0' TERM
@@ -422,14 +553,12 @@ probe_lc "kickstart missing" kickstart "$DOMAIN/$PREFIX.missing"
 probe_lc "kill missing" kill SIGTERM "$DOMAIN/$PREFIX.missing"
 probe_lc "bootstrap missing file" bootstrap "$DOMAIN" "$TMPDIR_PROBE/does-not-exist.plist"
 printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>Label</key><string>%s</string></dict></plist>\n' \
-	"$PREFIX.bad.$$" >"$TMPDIR_PROBE/bad.plist"
+	"$PREFIX.bad" >"$TMPDIR_PROBE/bad.plist"
 probe_lc "bootstrap plist without Program" bootstrap "$DOMAIN" "$TMPDIR_PROBE/bad.plist"
-track "$PREFIX.bad.$$"
 
 say ""
 say "== legacy load and unload =="
-leg_label="$PREFIX.legacy.$$"
-track "$leg_label"
+leg_label="$PREFIX.legacy"
 cat >"$TMPDIR_PROBE/leg.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -496,6 +625,9 @@ for target in "" x system/ user gui "user/" "user/x" "user/-1" "user/$OTHER" "gu
 	probe_lc "print '$target'" print "$target"
 done
 probe_lc "print system/$PREFIX.missing" print "system/$PREFIX.missing"
+# The next four ask for what an ordinary user may not do, and launchctl refuses.
+# The domain of $OTHER is not ours, ctl.plist holds a label of ours, and kickstart
+# without -k leaves a job that runs, as logd always does, alone.
 probe_lc "bootout user/$OTHER" bootout "user/$OTHER"
 probe_lc "bootstrap system, not as root" bootstrap system "$TMPDIR_PROBE/ctl.plist"
 probe_lc "kickstart of a system job, not as root" kickstart system/com.apple.logd
@@ -506,17 +638,16 @@ probe_lc "remove missing" remove "$PREFIX.missing"
 probe_lc "blame missing" blame "$DOMAIN/$PREFIX.missing"
 probe_lc "getenv of a variable that is not set" getenv GRAPHYX_PROBE_NOT_SET
 probe_lc "unsetenv of a variable that is not set" unsetenv GRAPHYX_PROBE_NOT_SET
-VARIABLE=GRAPHYX_PROBE_VARIABLE
+# Cleanup unsets it again, whatever happens here.
 probe_lc "setenv" setenv "$VARIABLE" "a b"
 probe_lc "getenv" getenv "$VARIABLE"
 probe_lc "unsetenv" unsetenv "$VARIABLE"
-VARIABLE=""
 probe_lc "limit maxfiles" limit maxfiles
 probe_lc "limit nosuch" limit nosuch
 say "the frame of print <domain> (names only of the first level, no values):"
 "$LC" print "$DOMAIN" 2>/dev/null | grep -E '^	[a-z][a-z ]* = ' | cut -d = -f 1 | sort -u | indent
 say "the frame of print <service>:"
-idle="$PREFIX.idle.$$"
+idle="$PREFIX.idle"
 job_plist "$TMPDIR_PROBE/idle.plist" "$idle" "exec sleep 60"
 provide_plist "$idle" "$TMPDIR_PROBE/idle.plist"
 "$LC" print "$DOMAIN/$idle" 2>&1 | redact | head -n 80 | indent
@@ -526,7 +657,7 @@ say "the head of list and of print-disabled (labels left out):"
 	sort | uniq -c | indent
 
 say "R97: session types"
-for kind in none Aqua aqua Background System NoSuchType empty number; do
+for kind in $TYPE_KINDS; do
 	case $kind in
 	none) xml="" ;;
 	empty) xml="<key>LimitLoadToSessionType</key><array/>" ;;
@@ -534,7 +665,7 @@ for kind in none Aqua aqua Background System NoSuchType empty number; do
 	*) xml="<key>LimitLoadToSessionType</key><string>$kind</string>" ;;
 	esac
 	for domain in "gui/$UID_NUM" "user/$UID_NUM"; do
-		label="$PREFIX.type.$kind.${domain%%/*}.$$"
+		label="$PREFIX.type.$kind.${domain%%/*}"
 		job_plist "$TMPDIR_PROBE/type.plist" "$label" "exit 0" "$xml"
 		probe_lc "bootstrap ${domain%%/*}, LimitLoadToSessionType $kind" \
 			bootstrap "$domain" "$TMPDIR_PROBE/type.plist"
@@ -545,26 +676,25 @@ for domain in "gui/$UID_NUM" "user/$UID_NUM"; do
 	say "type of ${domain%%/*}:"
 	"$LC" print "$domain" 2>/dev/null | grep -E '^	(type|session|creator|state) = ' | redact | indent
 done
-for mode in 644 664 666; do
-	label="$PREFIX.mode.$mode.$$"
-	track "$label"
+for mode in $MODES; do
+	label="$PREFIX.mode.$mode"
 	job_plist "$TMPDIR_PROBE/mode.plist" "$label" "exit 0"
 	chmod "$mode" "$TMPDIR_PROBE/mode.plist"
 	probe_lc "bootstrap a property list of mode $mode" bootstrap "$DOMAIN" "$TMPDIR_PROBE/mode.plist"
 done
-label="$PREFIX.link.$$"
-track "$label"
+label="$PREFIX.link"
 job_plist "$TMPDIR_PROBE/link-target.plist" "$label" "exit 0"
 ln -s link-target.plist "$TMPDIR_PROBE/link.plist"
 probe_lc "bootstrap a link to a property list" bootstrap "$DOMAIN" "$TMPDIR_PROBE/link.plist"
 
 say "R98: enabled and disabled"
-DISABLED_LABEL="$PREFIX.disabled"
-track "$DISABLED_LABEL"
+# R98 changes the enabled state of our own label and of nothing else. Cleanup
+# enables it again and says so.
 job_plist "$TMPDIR_PROBE/disabled.plist" "$DISABLED_LABEL" "exec sleep 60" \
 	"<key>RunAtLoad</key><true/>"
 provide_plist "$DISABLED_LABEL" "$TMPDIR_PROBE/disabled.plist"
 sleep 0.5
+DISABLE_TRIED=yes
 probe_lc "disable of a job that runs" disable "$DOMAIN/$DISABLED_LABEL"
 job_state "$DISABLED_LABEL"
 "$LC" print-disabled "$DOMAIN" 2>/dev/null | grep -F "$DISABLED_LABEL" | indent
@@ -594,7 +724,7 @@ for file in /private/var/db/com.apple.xpc.launchd \
 done
 
 say "R99: kickstart and bootout"
-kick="$PREFIX.kick.$$"
+kick="$PREFIX.kick"
 job_plist "$TMPDIR_PROBE/kick.plist" "$kick" \
 	"trap 'echo term &gt;&gt;$TMPDIR_PROBE/kick.log; sleep 2; exit 0' TERM; while :; do sleep 0.1; done" \
 	"<key>ThrottleInterval</key><integer>5</integer>"
@@ -622,6 +752,12 @@ build() {
 	_out=$1
 	_src=$2
 	shift 2
+	# Without the developer tools xcrun would open a window that offers to
+	# install them. xcode-select only looks.
+	if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+		say "build-skipped: ${_out##*/}: xcode-select -p finds no developer tools"
+		return 1
+	fi
 	if xcrun clang -std=gnu11 -fblocks -O1 -Wno-deprecated-declarations "$@" \
 		-o "$_out" "$_src" >"$TMPDIR_PROBE/build.log" 2>&1; then
 		return 0
@@ -645,7 +781,7 @@ counted() {
 
 # demand_job NAME COMMAND XML: loads a job; $demand is its label and $log what it writes.
 demand_job() {
-	demand="$PREFIX.$1.$$"
+	demand="$PREFIX.$1"
 	log="$TMPDIR_PROBE/$1.log"
 	job_plist "$TMPDIR_PROBE/$1.plist" "$demand" "$2" "$3"
 	provide_plist "$demand" "$TMPDIR_PROBE/$1.plist"
@@ -684,6 +820,10 @@ for conditions in \
 			*Path*"exit 0" | *Other*"exit 0") ;;
 			*) continue ;;
 			esac
+			if [ "$i" -ge "$KEEP_MAX" ]; then
+				say "  more than $KEEP_MAX cases; the table of labels ends there, so this one is not loaded"
+				continue
+			fi
 			i=$((i + 1))
 			demand_job "keep$i" "echo run &gt;&gt;$TMPDIR_PROBE/keep$i.log; $end" \
 				"$SHORT$load<key>KeepAlive</key><dict>$conditions</dict>"
@@ -695,14 +835,14 @@ done
 sleep 5
 while IFS='|' read -r name conditions load end; do
 	counted "$TMPDIR_PROBE/$name.log" >"$TMPDIR_PROBE/$name.first"
-	"$LC" kickstart "$DOMAIN/$PREFIX.$name.$$" >/dev/null 2>&1 </dev/null || true
+	"$LC" kickstart "$DOMAIN/$PREFIX.$name" >/dev/null 2>&1 </dev/null || true
 done <"$TMPDIR_PROBE/keep.list"
 sleep 5
 while IFS='|' read -r name conditions load end; do
 	first=$(cat "$TMPDIR_PROBE/$name.first")
 	say "  $conditions ${load:-no RunAtLoad}, $end -> $first, then $(($(counted "$TMPDIR_PROBE/$name.log") - first))" |
 		redact
-	"$LC" bootout "$DOMAIN/$PREFIX.$name.$$" >/dev/null 2>&1 </dev/null || true
+	"$LC" bootout "$DOMAIN/$PREFIX.$name" >/dev/null 2>&1 </dev/null || true
 done <"$TMPDIR_PROBE/keep.list"
 
 say "R104: paths; the number of runs after each step (3 s each)"
@@ -850,7 +990,7 @@ if build "$SOCKET_HELPER" "$TMPDIR_PROBE/socket_probe.c"; then
 fi
 
 left=$((165 - ($(now) - demand_begin)))
-[ "$left" -le 0 ] || sleep "$left"
+[ "$left" -le 0 ] || nap "$left"
 for name in calendar interval; do
 	say "R100: $name, seconds after the load: starts, then ends"
 	for file in log end; do
@@ -863,6 +1003,223 @@ for name in calendar interval; do
 done
 "$LC" bootout "$DOMAIN/$calendar" >/dev/null 2>&1 || true
 "$LC" bootout "$DOMAIN/$interval" >/dev/null 2>&1 || true
+
+say ""
+say "== event streams (R108 to R111) =="
+
+# event_lines: the lines of launchctl print that name events, and the whole of a
+# section whose first line names them.
+event_lines() {
+	_depth=0
+	_line=
+	while IFS= read -r _line || [ -n "$_line" ]; do
+		_bare=${_line%"${_line##*[![:space:]]}"}
+		if [ "$_depth" -gt 0 ]; then
+			printf '%s\n' "$_line"
+			case $_bare in
+			*"{") _depth=$((_depth + 1)) ;;
+			*"}") _depth=$((_depth - 1)) ;;
+			esac
+			continue
+		fi
+		case $_bare in
+		*[Ee][Vv][Ee][Nn][Tt]*"{")
+			_depth=1
+			printf '%s\n' "$_line"
+			;;
+		*[Ee][Vv][Ee][Nn][Tt]*) printf '%s\n' "$_line" ;;
+		esac
+	done
+}
+
+# job_events LABEL: what print says of the events of a job.
+job_events() {
+	out=$("$LC" print "$DOMAIN/$1" 2>&1 | redact | event_lines | head -n 60)
+	if [ -n "$out" ]; then
+		say "  lines of print that name events:"
+		printf '%s\n' "$out" | indent
+	else
+		say "  print of $1 has no line that names an event"
+	fi
+}
+
+# event_job_end LABEL
+event_job_end() {
+	"$LC" bootout "$DOMAIN/$1" >/dev/null 2>&1 || true
+	wait_gone "$1" || say "  still present after 15s"
+}
+
+say "R108: an agent with PublishesEvents"
+demand_job stream "exit 0" "<key>PublishesEvents</key><string>$PREFIX.stream</string>"
+job_state "$demand"
+job_events "$demand"
+event_job_end "$demand"
+
+say "R109: an event of notifyd that the job does not consume"
+NOTE="$PREFIX.note"
+if [ -x /usr/bin/notifyutil ]; then
+	demand_job note "$STAMP &gt;&gt;$TMPDIR_PROBE/note.log" \
+		"<key>LaunchEvents</key><dict><key>com.apple.notifyd.matching</key><dict><key>probe</key><dict><key>Notification</key><string>$NOTE</string></dict></dict></dict>"
+	sleep 2
+	say "  before the post: starts=$(counted "$log")"
+	job_state "$demand"
+	job_events "$demand"
+	posted=$(now)
+	out=$(/usr/bin/notifyutil -p "$NOTE" 2>&1)
+	rc=$?
+	say "  notifyutil -p $NOTE -> exit $rc $out"
+	nap 30
+	waited=$(($(now) - posted))
+	n=0
+	prev=$posted
+	gaps=""
+	if [ -f "$log" ]; then
+		while read -r stamp; do
+			case $stamp in
+			'' | *[!0-9]*) continue ;;
+			esac
+			n=$((n + 1))
+			gaps="$gaps $((stamp - prev))"
+			prev=$stamp
+		done <"$log"
+	fi
+	say "  starts=$n in the $waited s after the post (with those before it, if any)"
+	say "  seconds from the post to the first start, then from each start to the next:${gaps:- none}"
+	say "  after these $waited s:"
+	job_state "$demand"
+	job_events "$demand"
+	event_job_end "$demand"
+else
+	say "  not probed: /usr/bin/notifyutil is not there"
+fi
+
+say "R110: LaunchEvents for a stream that nobody publishes"
+demand_job nostream "$STAMP &gt;&gt;$TMPDIR_PROBE/nostream.log" \
+	"<key>LaunchEvents</key><dict><key>$PREFIX.nostream</key><dict><key>probe</key><dict><key>Key</key><string>value</string></dict></dict></dict>"
+sleep 2
+say "  starts=$(counted "$log")"
+job_state "$demand"
+job_events "$demand"
+event_job_end "$demand"
+
+say "R111: not probed by this script: it needs a compiled helper, see Tests/probes/REQUESTS.md"
+
+say ""
+say "== waitid and a stopped child (R112) =="
+# No job and no launchctl here: a program of this directory and two children of its own.
+WAIT_HELPER="$TMPDIR_PROBE/wait_probe"
+cat >"$TMPDIR_PROBE/wait_probe.c" <<'EOF'
+#include <errno.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+/* The state of a process as ps shows it: 4 is stopped, 5 has ended and is not reaped. */
+static int state_of(pid_t pid)
+{
+    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    struct kinfo_proc info;
+    size_t length = sizeof(info);
+
+    if (sysctl(mib, 4, &info, &length, NULL, 0) != 0 || length < sizeof(info)) {
+        return -1;
+    }
+    return info.kp_proc.p_stat;
+}
+
+static int wait_state(pid_t pid, int want)
+{
+    for (int i = 0; i < 500; i++) {
+        if (state_of(pid) == want) {
+            return 1;
+        }
+        usleep(10000);
+    }
+    return 0;
+}
+
+static pid_t child(int stops)
+{
+    pid_t pid = fork();
+
+    if (pid == 0) {
+        if (stops) {
+            raise(SIGSTOP);
+        }
+        _exit(7);
+    }
+    return pid;
+}
+
+static void ask(const char *what, idtype_t type, pid_t id, pid_t stopped, pid_t ended)
+{
+    siginfo_t info;
+    int result;
+
+    memset(&info, 0, sizeof(info));
+    errno = 0;
+    result = waitid(type, (id_t)id, &info, WEXITED | WNOHANG | WNOWAIT);
+    printf("  %s -> %d errno=%d child=%s si_code=%d si_status=%d\n", what, result,
+           result == 0 ? 0 : errno,
+           info.si_pid == 0 ? "none" : info.si_pid == stopped ? "stopped"
+                                   : info.si_pid == ended     ? "ended"
+                                                              : "other",
+           info.si_code, info.si_status);
+}
+
+static void round_of(int stopped_first)
+{
+    pid_t stopped;
+    pid_t ended;
+    int status;
+
+    if (stopped_first) {
+        stopped = child(1);
+        ended = child(0);
+    }
+    else {
+        ended = child(0);
+        stopped = child(1);
+    }
+    if (stopped <= 0 || ended <= 0 || !wait_state(stopped, 4) || !wait_state(ended, 5)) {
+        printf("  the children did not get there\n");
+    }
+    else {
+        printf(" the stopped child was made %s the ended one\n", stopped_first ? "before" : "after");
+        ask("waitid(P_ALL) 1", P_ALL, 0, stopped, ended);
+        ask("waitid(P_ALL) 2", P_ALL, 0, stopped, ended);
+        ask("waitid(P_PID, stopped)", P_PID, stopped, stopped, ended);
+        ask("waitid(P_PID, ended)", P_PID, ended, stopped, ended);
+        printf("  waitpid(ended, WNOHANG) -> %s\n",
+               waitpid(ended, &status, WNOHANG) == ended ? "reaped" : "not reaped");
+        ended = 0;
+        ask("waitid(P_ALL) with only the stopped one", P_ALL, 0, stopped, ended);
+    }
+    if (stopped > 0) {
+        kill(stopped, SIGKILL);
+        waitpid(stopped, &status, 0);
+    }
+    if (ended > 0) {
+        waitpid(ended, &status, 0);
+    }
+}
+
+int main(void)
+{
+    printf(" codes: CLD_EXITED=%d CLD_KILLED=%d CLD_DUMPED=%d CLD_STOPPED=%d CLD_CONTINUED=%d\n",
+           CLD_EXITED, CLD_KILLED, CLD_DUMPED, CLD_STOPPED, CLD_CONTINUED);
+    round_of(1);
+    round_of(0);
+    return 0;
+}
+EOF
+if build "$WAIT_HELPER" "$TMPDIR_PROBE/wait_probe.c"; then
+	say "R112: waitid(WEXITED | WNOHANG | WNOWAIT) of a process with a stopped and an ended child"
+	"$WAIT_HELPER" 2>&1 </dev/null | redact | head -n 40
+fi
 
 say ""
 say "== bootstrap services (R17) =="
@@ -984,7 +1341,6 @@ service_job() {
 	_label=$1
 	_key=$2
 	shift 2
-	track "$_label"
 	{
 		cat <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -1025,7 +1381,7 @@ if build "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c"; then
 	run_tool "lookup of a missing name" "$BOOT_HELPER" lookup "$PREFIX.missing.$$"
 
 	# Whether a name with HideUntilCheckIn hides again when its job has ended.
-	hide="$PREFIX.hide.$$"
+	hide="$PREFIX.hide"
 	if service_job "$hide" "<key>HideUntilCheckIn</key><true/>" "$BOOT_HELPER" checkin "$hide" 3; then
 		run_tool "HideUntilCheckIn: lookup before the check-in" "$BOOT_HELPER" lookup "$hide"
 		wait_file "$TMPDIR_PROBE/$hide.out" || say "HideUntilCheckIn: no check-in within 20s"
@@ -1045,8 +1401,8 @@ if build "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c"; then
 	# ResetAtClose.
 	for key in "<key>ResetAtClose</key><true/>" "<key>ResetAtClose</key><false/>"; do
 		case $key in
-		*true*) reset="$PREFIX.reset.$$" ;;
-		*) reset="$PREFIX.keep.$$" ;;
+		*true*) reset="$PREFIX.reset" ;;
+		*) reset="$PREFIX.keep" ;;
 		esac
 		if service_job "$reset" "$key" "$BOOT_HELPER" checkin "$reset" 0; then
 			wait_file "$TMPDIR_PROBE/$reset.out" || say "ResetAtClose: no check-in within 20s"
@@ -1068,7 +1424,7 @@ if build "$BOOT_HELPER" "$TMPDIR_PROBE/bootstrap_probe.c"; then
 
 	# A child of the job, not the job itself, checks the job's name in. The command
 	# after it keeps the shell from replacing itself with the helper.
-	child="$PREFIX.child.$$"
+	child="$PREFIX.child"
 	if service_job "$child" "" /bin/sh -c "'$BOOT_HELPER' lookup '$child'; '$BOOT_HELPER' checkin '$child' 0; echo ended"; then
 		if wait_file "$TMPDIR_PROBE/$child.out"; then
 			sleep 1
@@ -1637,4 +1993,4 @@ if xpc_build; then
 fi
 
 say ""
-say "probe finished; cleanup removes all $PREFIX.* jobs and the temporary directory"
+say "probe finished; the lines below say what the cleanup did"
