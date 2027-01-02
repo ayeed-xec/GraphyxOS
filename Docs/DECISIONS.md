@@ -10177,8 +10177,8 @@ too long, not at all, and with 1,024 port changes at once; every allocation fail
 Forty-five changed copies of the code, each with one of these rules taken out, all fail the
 suite.
 In `fuzz.c` a fuzzer chooses what the same controller says and when, also while the driver waits
-for a command; every transfer still ends once, with no more bytes than it asked for, and all
-memory comes back.
+for a command; every transfer still ends once, by an event that names it and no other, with no
+more bytes than it asked for, and all memory comes back.
 
 *Not decided here.* The kernel side (`IOUSBControllerV3`'s calls, the two root hubs of an xHCI
 controller, interrupts and the work loop) comes with the step that first boots it.

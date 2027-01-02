@@ -1530,6 +1530,21 @@ static void test_hostile_events(void)
     post((uint32_t)at + 32, 0, 4u << 24, type | 3u << 16 | slot << 24);
     xhci_poll(&c);
     CHECK(ended[3] == 1 && result_of[3] == XHCI_FAILED && ended[4] == 0);
+    /* Success of a control transfer's first two stages is not the end of it; that of the last is.
+     */
+    m.deaf = true;
+    CHECK(get(slot, 18, 5));
+    m.deaf = false;
+    const struct xhci_ring *zero = &c.slots[slot].endpoint[1]->ring;
+    at = zero->segment[0].bus + 16ull * zero->td[zero->td_head].first;
+    before = c.strays;
+    post((uint32_t)at, 0, 1u << 24, type | 1u << 16 | slot << 24);
+    post((uint32_t)at + 16, 0, 1u << 24, type | 1u << 16 | slot << 24);
+    xhci_poll(&c);
+    CHECK(ended[5] == 0 && c.strays == before + 2);
+    post((uint32_t)at + 32, 0, 1u << 24, type | 1u << 16 | slot << 24);
+    xhci_poll(&c);
+    CHECK(ended[5] == 1 && result_of[5] == XHCI_DONE && bytes_of[5] == 18);
     /* A flood of events ends: one call takes only so many. */
     for (unsigned i = 0; i < 3; i++) {
         for (unsigned n = 0; n < XHCI_SEGMENT_TRBS - 1; n++) {

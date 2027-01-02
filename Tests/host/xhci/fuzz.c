@@ -4,8 +4,8 @@
 /*
  * The xHCI core against a controller whose every lie comes from the fuzzer. It is the model of
  * check.c with its checks: whatever the input says, each transfer that was taken ends exactly
- * once and moved no more than it asked for, nothing outside of what was allocated is touched, and
- * nothing is left after xhci_stop.
+ * once, by an event that names it, and moved no more than it asked for, nothing outside of what was
+ * allocated is touched, and nothing is left after xhci_stop.
  */
 #include <stdbool.h>
 #include <stddef.h>
@@ -45,6 +45,66 @@ static struct xhci_ring *ring_of(uint32_t index)
     struct xhci_endpoint *endpoint =
         device_slot >= 1 && device_slot <= SLOTS ? c.slots[device_slot].endpoint[index] : NULL;
     return endpoint != NULL ? &endpoint->ring : NULL;
+}
+
+/* Where a transfer that was taken stands, to know it by when it ends. */
+static struct {
+    uint64_t serial, segment[XHCI_MAX_SEGMENTS];
+    uint32_t slot, index, segments, first, blocks;
+    bool control;
+} place[COOKIES];
+
+static void taken_at(uint32_t id, uint32_t index)
+{
+    struct xhci_ring *ring = ring_of(index);
+    CHECK(ring != NULL && ring->td_count != 0);
+    if (ring == NULL || ring->td_count == 0) {
+        return;
+    }
+    const struct xhci_td *td = &ring->td[(ring->td_head + ring->td_count - 1) % XHCI_MAX_TDS];
+    CHECK(td->cookie == (void *)(uintptr_t)id);
+    place[id].serial = td->serial;
+    place[id].slot = device_slot;
+    place[id].index = index;
+    place[id].segments = ring->segments;
+    for (uint32_t i = 0; i < ring->segments; i++) {
+        place[id].segment[i] = ring->segment[i].bus;
+    }
+    place[id].first = td->first;
+    place[id].blocks = td->blocks;
+    place[id].control = td->control;
+}
+
+/* The transfer `id` ended: the event that the driver has just read has to name it. */
+static void named(uint32_t id)
+{
+    if (id >= COOKIES || (result_of[id] != XHCI_DONE && result_of[id] != XHCI_STALLED &&
+                          result_of[id] != XHCI_BABBLED)) {
+        return; /* other ends need no event */
+    }
+    const struct xhci_trb *event =
+        &c.events[(c.event_dequeue + XHCI_SEGMENT_TRBS - 1) % XHCI_SEGMENT_TRBS];
+    uint64_t pointer = (uint64_t)event->parameter_hi << 32 | event->parameter_lo;
+    CHECK(XHCI_TRB_TYPE_OF(event->control) == XHCI_TRB_TRANSFER_EVENT);
+    CHECK(XHCI_TRB_SLOT(event->control) == place[id].slot);
+    CHECK(XHCI_TRB_ENDPOINT(event->control) == place[id].index);
+    if (event->control & XHCI_TRB_EVENT_DATA) {
+        CHECK(!place[id].control && pointer == place[id].serial);
+        return;
+    }
+    /* Which of its blocks: a walk over the ring, where the last one of a segment is a link. */
+    uint32_t at = place[id].first, block = 0;
+    for (; block < place[id].blocks; block++) {
+        if (place[id].segment[at / XHCI_SEGMENT_TRBS] + at % XHCI_SEGMENT_TRBS * 16 == pointer) {
+            break;
+        }
+        at++;
+        at += at % XHCI_SEGMENT_TRBS == XHCI_SEGMENT_TRBS - 1 ? 1 : 0;
+        at %= place[id].segments * XHCI_SEGMENT_TRBS;
+    }
+    CHECK(block < place[id].blocks);
+    /* The last stage of a control transfer is what says that all went well. */
+    CHECK(result_of[id] != XHCI_DONE || (place[id].control && block + 1 == place[id].blocks));
 }
 
 /* An event, true or not: most name something that is there, or is nearly there. */
@@ -238,11 +298,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     m.may_disable = true;
     if (up() && device(&device_slot)) {
         on_wait = meanwhile;
+        on_done = named;
         while (left != 0 && !xhci_failed(&c) && id < COOKIES) {
             uint32_t what = byte();
             switch (what % 4) {
             case 0:
-                taken += ask(what >> 3, id) ? 1 : 0;
+                if (ask(what >> 3, id)) {
+                    taken++;
+                    taken_at(id, (what >> 3) % 12 == 2 ? 1 : 3);
+                }
                 id++;
                 break;
             case 1:
