@@ -93,10 +93,10 @@ void cczp_reduce_to_mont(cczp_const_t zp, cc_unit *r, cc_size na, const cc_unit 
 }
 
 /* r = table[digit], reading all of it. */
-static void pick(cc_size n, cc_unit *r, const cc_unit *table, cc_unit digit)
+static void pick(cc_size n, size_t entries, cc_unit *r, const cc_unit *table, cc_unit digit)
 {
     ccn_seti(n, r, 0);
-    for (cc_unit e = 0; e < (cc_unit)1 << CCZP_WINDOW; e++) {
+    for (cc_unit e = 0; e < entries; e++) {
         const cc_unit mask = ccn_mask_zero(e ^ digit);
 
         for (cc_size i = 0; i < n; i++) {
@@ -110,12 +110,13 @@ void cczp_pow_ws(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits, co
                  cc_unit *ws)
 {
     const cc_size n = cczp_n(zp);
-    const size_t entries = (size_t)1 << CCZP_WINDOW;
+    const unsigned window = CCZP_WINDOW(n);
+    const size_t entries = (size_t)1 << window;
     cc_unit *table = ws;
     cc_unit *acc = table + entries * n;
     cc_unit *factor = acc + n;
     cc_unit *product = factor + n;
-    size_t bit = (ebits + CCZP_WINDOW - 1) / CCZP_WINDOW * CCZP_WINDOW;
+    size_t bit = (ebits + window - 1) / window * window;
 
     cczp_one(zp, table, product);
     ccn_set(n, table + n, a);
@@ -133,19 +134,19 @@ void cczp_pow_ws(cczp_const_t zp, cc_unit *r, const cc_unit *a, size_t ebits, co
         cc_size limb;
         unsigned shift;
 
-        bit -= CCZP_WINDOW;
+        bit -= window;
         limb = bit / 64;
         shift = (unsigned)(bit % 64);
         digit = bit < ebits ? e[limb] >> shift : 0;
-        if (shift > 64 - CCZP_WINDOW && (limb + 1) * 64 < ebits) {
+        if (shift > 64 - window && (limb + 1) * 64 < ebits) {
             digit |= e[limb + 1] << (64 - shift);
         }
         /* The caller's exponent may have more limbs than ebits says. */
-        digit &= ((cc_unit)1 << (ebits - bit < CCZP_WINDOW ? ebits - bit : CCZP_WINDOW)) - 1;
-        for (unsigned i = 0; i < CCZP_WINDOW; i++) {
+        digit &= ((cc_unit)1 << (ebits - bit < window ? ebits - bit : window)) - 1;
+        for (unsigned i = 0; i < window; i++) {
             cczp_sqr_ws(zp, acc, acc, product);
         }
-        pick(n, factor, table, digit);
+        pick(n, entries, factor, table, digit);
         cczp_mul_ws(zp, acc, acc, factor, product);
     }
     ccn_set(n, r, acc);

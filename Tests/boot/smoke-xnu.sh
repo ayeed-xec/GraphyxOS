@@ -85,7 +85,7 @@ for cpus in 1 4; do
 	tr -d '\000' <"$LOG" >"$OUT/serial.txt"
 	prev=0
 	for want in 'LOADER trust cache range paddr=0x[0-9a-f]+ length=0x[0-9a-f]+ modules=1' \
-		'Darwin Kernel Version 12377\.121\.6' \
+		'Darwin Kernel Version 25\.5\.0: .*; GRAPHYX:xnu-12377\.121\.6~1/RELEASE_X86_64' \
 		'Image4: Image4 and AMFI trust cache interfaces registered' \
 		"ACPIPlatform: RSDP 0x[0-9a-f]+ rev [0-9]+, MADT cpus=$cpus" \
 		"ACPIPlatform: $cpus processors" \

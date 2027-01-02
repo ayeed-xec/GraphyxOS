@@ -553,6 +553,38 @@ static void test_bad_tables(void)
     fix_checksum(b.madt);
     check(parse_fails(b.rsdp_phys, ACPI_ERR_MAP), "madt length past map");
 
+    /* A table the platform does not read does not cost it the ones it does:
+     * firmware with one wrong checksum in an SSDT still has its processors. */
+    for (int damage = 0; damage < 4; damage++) {
+        struct acpi_platform p;
+        struct table *other, *root4, *rsdp4;
+
+        b = build_std(1, 129);
+        other = add_sdt(0x60000, "SSDT", 40);
+        fix_checksum(other);
+        if (damage == 0)
+            other->data[9] ^= 0x01; /* a wrong checksum */
+        else if (damage == 1)
+            wr32(other->data + 4, 0x7fffffffu); /* a length far past what is there */
+        else if (damage == 2)
+            wr32(other->data + 4, 8); /* shorter than its own header */
+        root4 = add_root(0x70000, 1,
+                         (uint64_t[]){other->phys, b.madt->phys,
+                                      damage == 3 ? 0x900000 : other->phys, b.fadt->phys},
+                         4);
+        rsdp4 = add_rsdp(0x80000, 1, root4->phys, root4->phys);
+        memset(&p, 0, sizeof(p));
+        check(acpi_parse(fake_map, rsdp4->phys, 0, &p) == ACPI_OK && p.ncpus == 1 &&
+                  p.nioapics == 1 && p.century == 0x32,
+              damage == 0   ? "an unread table with a wrong checksum is passed over"
+              : damage == 1 ? "an unread table with an absurd length is passed over"
+              : damage == 2 ? "an unread table shorter than a header is passed over"
+                            : "an entry that points at nothing is passed over");
+    }
+    b = build_std(1, 129);
+    b.fadt->data[9] ^= 0x01;
+    check(parse_fails(b.rsdp_phys, ACPI_ERR_TABLE_CHECKSUM), "bad fadt checksum");
+
     store_reset();
     struct table *fadt = add_sdt(0x50000, "FACP", 116);
     fix_checksum(fadt);

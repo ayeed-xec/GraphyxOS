@@ -404,7 +404,7 @@ static int raw_decode_state(const uint8_t *img, uint64_t image_blocks, const uin
         bhost.read_blocks = raw_mem_read;
         bhost.alloc = mem_alloc;
         bhost.free = mem_free;
-        rc = apfs_btree_open_at(&bhost, 4096, POOL_QUEUE_OID, pqe->paddr,
+        rc = apfs_btree_open_at(&bhost, 4096, UINT64_MAX, POOL_QUEUE_OID, pqe->paddr,
                                 APFS_TYPE_SPACEMAN_FREE_QUEUE, &tree);
         if (rc != APFS_ERR_OK)
             goto out;
@@ -1530,6 +1530,139 @@ static void test_first_write_fails(const char *path)
 /* Every write since the last barrier may be lost or reordered by the device:
  * a cut at any barrier boundary must reopen at the state of an earlier
  * barrier, never a mixture of two. */
+/*
+ * A checkpoint whose maps name one object as often as two blocks have room for. Every object is
+ * in blocks of its own in the data area, so that is more than the area holds: such a checkpoint
+ * is not the newest good one, whatever the checksums say.
+ */
+static void test_map_repeats(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_nx again;
+    struct apfs_writer *w = NULL;
+    uint8_t map[4096];
+    uint8_t sb[4096];
+    const uint32_t first = 40;
+    const uint32_t each = 40;
+    const uint32_t most = (4096u - first) / each;
+    const size_t len_at = offsetof(struct apfs_nx_superblock, nx_xp_desc_len);
+    uint64_t at;
+    uint32_t i;
+    int rc;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    CHECK(fseek(base_dev.f, 0, SEEK_END) == 0);
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = mem_alloc;
+    host.free = mem_free;
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    /* One map and the superblock become two maps and the superblock, a block further on. */
+    at = nx.checkpoint_paddr - nx.xp_desc_base;
+    CHECK(nx.sb_paddr == nx.checkpoint_paddr + 1u && at + 2u < nx.xp_desc_blocks &&
+          nx.xp_data_blocks < 2u * most);
+    CHECK(log_read(&ld, nx.checkpoint_paddr, 1, map) == 0 &&
+          log_read(&ld, nx.sb_paddr, 1, sb) == 0);
+    CHECK(apfs_le32(map + 36) != 0 && apfs_le32(sb + len_at) == 2);
+    for (i = 1; i < most; i++)
+        memcpy(map + first + (size_t)i * each, map + first, each);
+    apfs_put_le32(map + 36, most);
+    for (i = 0; i < 2; i++) {
+        apfs_put_le32(map + 32, i == 0 ? 0 : APFS_CHECKPOINT_MAP_LAST);
+        apfs_put_le64(map + 8, nx.checkpoint_paddr + i);
+        apfs_put_le64(map, apfs_fletcher64(map, 4096));
+        CHECK(log_write(&ld, nx.checkpoint_paddr + i, 1, map) == 0);
+    }
+    apfs_put_le32(sb + len_at, 3);
+    apfs_put_le64(sb, apfs_fletcher64(sb, 4096));
+    CHECK(log_write(&ld, nx.sb_paddr + 1u, 1, sb) == 0);
+    rc = apfs_nx_open(&host, &again);
+    CHECK(rc != APFS_ERR_OK || again.xid < nx.xid);
+    rc = apfs_writer_open(&host, &w);
+    CHECK(rc != APFS_ERR_OK || apfs_writer_nx(w)->xid < nx.xid);
+    if (w != NULL)
+        apfs_writer_close(w);
+    free(ld.ev);
+    fclose(base_dev.f);
+}
+
+static size_t g_asked;
+
+static void *counting_alloc(size_t n)
+{
+    g_asked += n;
+    return malloc(n);
+}
+
+/*
+ * A superblock counts far more blocks than the device has. What a writer keeps in memory for the
+ * space manager grows with that count, so it asks the device for the last of them first, and
+ * makes no room for the rest when the device has no such block.
+ */
+static void test_count_beyond_device(const char *path)
+{
+    struct file_dev base_dev;
+    struct log_dev ld;
+    struct apfs_host host;
+    struct apfs_nx nx;
+    struct apfs_writer *w = NULL;
+    uint8_t sb[4096];
+    const size_t count_at = offsetof(struct apfs_nx_superblock, nx_block_count);
+    int rc;
+
+    memset(&ld, 0, sizeof(ld));
+    memset(&base_dev, 0, sizeof(base_dev));
+    base_dev.f = fopen(path, "rb");
+    CHECK(base_dev.f != NULL);
+    if (base_dev.f == NULL)
+        return;
+    CHECK(fseek(base_dev.f, 0, SEEK_END) == 0);
+    base_dev.block_size = 4096;
+    base_dev.blocks = (uint64_t)ftell(base_dev.f) / 4096u;
+    ld.base = base_dev;
+    memset(&host, 0, sizeof(host));
+    host.dev = &ld;
+    host.block_size = 4096;
+    host.read_blocks = log_read;
+    host.write_blocks = log_write;
+    host.barrier = log_barrier;
+    host.alloc = counting_alloc;
+    host.free = mem_free;
+    CHECK(apfs_nx_open(&host, &nx) == APFS_ERR_OK);
+    ld.base.data_base = nx.xp_data_base;
+    ld.base.data_len = nx.xp_data_blocks;
+    CHECK(nx.block_count == base_dev.blocks);
+    CHECK(log_read(&ld, nx.sb_paddr, 1, sb) == 0);
+    apfs_put_le64(sb + count_at, (uint64_t)1 << 37);
+    apfs_put_le64(sb, apfs_fletcher64(sb, 4096));
+    CHECK(log_write(&ld, nx.sb_paddr, 1, sb) == 0);
+    g_asked = 0;
+    rc = apfs_writer_open(&host, &w);
+    CHECK(rc == APFS_ERR_IO && w == NULL);
+    CHECK(g_asked < ((size_t)16 << 20));
+    if (w != NULL)
+        apfs_writer_close(w);
+    free(ld.ev);
+    fclose(base_dev.f);
+}
+
 static void test_reorder_cuts(const char *path)
 {
     uint64_t oid2 = 0;
@@ -2197,6 +2330,8 @@ int main(int argc, char **argv)
         test_barrier1_fails(argv[1]);
         test_barrier2_fails(argv[1]);
         test_first_write_fails(argv[1]);
+        test_map_repeats(argv[1]);
+        test_count_beyond_device(argv[1]);
         test_reorder_cuts(argv[1]);
     }
 

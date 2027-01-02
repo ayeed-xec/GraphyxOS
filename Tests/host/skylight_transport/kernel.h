@@ -12,6 +12,8 @@
 
 #include <mach/mach.h>
 
+#include "IOSurfaceShared.h"
+
 void kernel_start(void);
 void kernel_stop(void); // everything goes; a CHECK fails for whatever the tests left
 
@@ -33,6 +35,11 @@ size_t port_messages(int task, mach_port_t name); // in its queue
 mach_port_t object_new(uint32_t type); // a kernel object
 mach_port_t memory_new(size_t size, bool file, bool purgeable);
 mach_port_t memory_new_in_pieces(size_t size); // a region for each page of it
+
+// An IOSurface that lives as long as its right or whoever looked it up. `info` has its layout, and
+// its number is given here. It is full of `pixel`.
+mach_port_t iosurface_new(struct IOSurfaceInfo *info, uint32_t pixel, bool purgeable);
+size_t iosurface_count(void);
 
 // ---- failures and time ----
 

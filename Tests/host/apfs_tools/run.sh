@@ -309,6 +309,15 @@ while read -r what code; do
 	done
 	damaged+=("$what")
 done < <("$dir/damage")
+# What no sound image has, and a check must not trip over: it says so, and ends as after damage.
+status=0
+spoil "$dir/aged.raw" field-pool-offset 8 &&
+	grep -q "sm: invalid internal pool" "$dir/damaged-aged-field-pool-offset.ours" || status=1
+result "an offset in the space manager that wraps" "$status"
+status=0
+spoil "$dir/blocks16384.raw" long-keys 8 &&
+	grep -q "btn: invalid key of entry" "$dir/damaged-blocks16384-long-keys.ours" || status=1
+result "keys longer than any key" "$status"
 
 fuzz() { "$dir/fuzz" "$dir/$1.raw" "${FUZZ_ROUNDS:-1500}" "${FUZZ_SEED:-1}"; }
 fuzz_aged() { fuzz aged; }

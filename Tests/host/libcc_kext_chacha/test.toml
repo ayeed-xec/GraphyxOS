@@ -7,4 +7,4 @@
 name = "libcc_kext_chacha"
 kind   = "script"
 run    = "bash run.sh"
-expect = "libcc_kext_chacha: 9640 passed, 0 failed"
+expect = "libcc_kext_chacha: 9646 passed, 0 failed"

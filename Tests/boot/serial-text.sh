@@ -40,6 +40,9 @@ messages+="|Image4: cdhash [0-9a-f]{40} is in the static trust cache: platform b
 messages+="|Failed to send exception EXC_CORPSE_NOTIFY\. error code: [0-9]+ for pid [0-9]+"
 messages+="|ERROR: \[[^][]*:[0-9]+\] (EXC_GUARD AST|FATAL exception): [a-z]+=$hex [a-z]+=$hex [a-z]+=$hex [a-z]+=$hex( [a-z]+=$hex)?"
 messages+="|\[[^][]*: killed\] exiting with signal [0-9]+, force exiting the process"
+messages+="|Process\[[0-9]+\] crashed: .*\. Too many corpses being created\."
+messages+="|Process\[[0-9]+\] has been terminated before it could be converted to a corpse\."
+messages+="|Process\[[0-9]+\] was destined to be corpse\. But corpse is disabled by config\."
 whole="^($messages)\$"
 cut="^(.*[^[:space:]].*)($messages)\$"
 

@@ -8,6 +8,7 @@
 #include "IOHIDElementContainer.h"
 #include "IOHIDElementPrivate.h"
 #include "IOHIDEventQueue.h"
+#include "IOHIDUsagePairSet.h"
 
 /* The elements of a descriptor, each of which puts its values in `queue`; NULL if refused. */
 IOHIDElementContainer *open_device(const std::vector<UInt8> &descriptor, IOHIDEventQueue *queue);

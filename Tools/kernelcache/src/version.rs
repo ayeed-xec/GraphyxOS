@@ -60,13 +60,6 @@ pub fn parse(version: &str) -> Option<u64> {
     parse_with_digits(version, 4)
 }
 
-/// Parses a Darwin kernel version string such as `12377.121.6`, which the
-/// kernel embeds in its own `com.apple.kpi.*` symbol sets. Its components can
-/// have more than the four digits an OSKext version allows.
-pub fn parse_kernel_version(version: &str) -> Option<u64> {
-    parse_with_digits(version, 12)
-}
-
 fn parse_with_digits(version: &str, max_digits: usize) -> Option<u64> {
     let bytes = version.as_bytes();
     if bytes.is_empty() || !bytes[0].is_ascii_digit() {
@@ -223,13 +216,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_darwin_kernel_versions_for_symbol_sets() {
-        let expected =
-            12377 * MAJOR_MULT + 121 * MINOR_MULT + 6 * REVISION_MULT + STAGE_RELEASE * STAGE_MULT;
+    fn refuses_a_major_of_five_digits_as_the_kernel_does() {
+        // libkern/OSKextVersion.c allows four. The kernel's own symbol sets
+        // carry the Darwin release (25.5.0), never the xnu source version.
         assert_eq!(parse("12377.121.6"), None);
-        assert_eq!(parse_kernel_version("12377.121.6"), Some(expected));
-        assert_eq!(parse_kernel_version("8.0.0b1"), parse("8.0.0b1"));
-        assert_eq!(parse_kernel_version("12377.121.6.5"), None);
+        assert_eq!(
+            parse("25.5.0"),
+            Some(25 * MAJOR_MULT + 5 * MINOR_MULT + STAGE_RELEASE * STAGE_MULT)
+        );
     }
 
     #[test]

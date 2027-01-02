@@ -19,11 +19,12 @@
  *   RC_XBS, RC_ProjectNameAndSourceVersion, RC_ProjectBuildVersion
  *   KERNEL_BUILD_DATE           replaces the current date
  *   KERNEL_BUILD_OBJROOT        replaces the derived build path
+ *   KERNEL_BUILDER              replaces the name of the user (ours, below)
  *
  * This is our replacement for xnu's config/newvers.pl (perl is not a tool
  * this build may use) and gives the same file contents for the same inputs.
  * Where the script's result depends on perl's rules, the rule is kept and
- * named below. It differs from the script in four places, all deliberate:
+ * named below. It differs from the script in five places, all deliberate:
  *
  *  - it never asks git for a tag. The script puts "git describe" output into
  *    the build path when the checkout is tagged xnu-<version>; a GRAPHYX
@@ -34,7 +35,11 @@
  *  - a version whose third component holds no digit is refused, where the
  *    script stamps whatever its previous pattern match left behind;
  *  - messages are prefixed "newvers:", and a file is replaced only when
- *    every marker has been substituted, by renaming a finished copy over it.
+ *    every marker has been substituted, by renaming a finished copy over it;
+ *  - KERNEL_BUILDER, when set and true to perl, is the builder instead of the
+ *    user's name, as KERNEL_BUILD_DATE and KERNEL_BUILD_OBJROOT replace their
+ *    values in the script: a version string must not depend on the account
+ *    that ran the build, and ours says which project built the kernel.
  */
 
 #include <errno.h>
@@ -399,7 +404,8 @@ int main(int argc, char *argv[])
     if (!is_false(objroot_override)) {
         build_objroot = objroot_override;
     }
-    const char *builder = current_user();
+    const char *builder_env = getenv("KERNEL_BUILDER");
+    const char *builder = is_false(builder_env) ? current_user() : builder_env;
 
     /* In the script's order, which matters when a value holds a marker. */
     const struct {

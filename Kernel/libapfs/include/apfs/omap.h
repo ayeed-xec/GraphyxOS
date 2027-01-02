@@ -13,6 +13,7 @@ struct apfs_omap_val;
 struct apfs_omap {
     struct apfs_host *host;
     uint32_t block_size;
+    uint64_t blocks;
     uint64_t oid;
     uint64_t xid; /* of the transaction that wrote the map object */
     uint64_t tree_oid;
@@ -28,7 +29,8 @@ struct apfs_omap {
     int tree_open;
 };
 
-int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t oid,
+/* `blocks` is how many blocks the container has (btree.h). */
+int apfs_omap_open(struct apfs_host *host, uint32_t block_size, uint64_t blocks, uint64_t oid,
                    struct apfs_omap *omap);
 int apfs_omap_lookup(const struct apfs_omap *omap, uint64_t oid, uint64_t xid,
                      struct apfs_omap_val *out);

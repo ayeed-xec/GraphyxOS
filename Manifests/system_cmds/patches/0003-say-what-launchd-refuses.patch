@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: when launchd refused, reboot ended with status 1 and no word, and shutdown with
+#      status 0 and a line in the log. Both now print the reason and fail. launchd takes
+#      no order to leave the disks unwritten, so -n is refused at once and not after the
+#      wait. reboot -q -n stays, as it calls the kernel itself.
+--- a/reboot/reboot.c
++++ b/reboot/reboot.c
+@@ -171,6 +171,10 @@ main(int argc, char *argv[])
+ #endif
+ 	if (Nflag && (howto & RB_NOSYNC) != 0)
+ 		errx(1, "-N cannot be used with -n");
++#ifdef __APPLE__
++	if ((howto & RB_NOSYNC) != 0 && !qflag)
++		errx(1, "-n is not supported without -q: launchd always writes the disks");
++#endif
+ #ifndef __APPLE__
+ 	if ((howto & RB_POWEROFF) && (howto & RB_POWERCYCLE))
+ 		errx(1, "-c and -p cannot be used together");
+@@ -316,7 +320,9 @@ main(int argc, char *argv[])
+ 
+ #ifdef __APPLE__
+ 	// launchd(8) handles reboot.  This call returns NULL on success.
+-	exit(reboot3(howto) == 0 ? EXIT_SUCCESS : EXIT_FAILURE);
++	if (reboot3(howto) != 0)
++		err(EXIT_FAILURE, "launchd reboot failed");
++	exit(EXIT_SUCCESS);
+ #else /* !__APPLE__ */
+ 	reboot(howto);
+ 	/* FALLTHROUGH */
+--- a/shutdown/shutdown.c
++++ b/shutdown/shutdown.c
+@@ -207,6 +207,9 @@ main(int argc, char **argv)
+ 			killflg = 1;
+ 			break;
+ 		case 'n':
++#ifdef __APPLE__
++			errx(1, "-n is not supported: launchd always writes the disks");
++#endif
+ 			nosync = "-n";
+ 			break;
+ 		case 'o':
+@@ -546,7 +549,13 @@ die_you_gravy_sucking_pig_dog(void)
+ 
+ 		// launchd(8) handles reboot.  This call returns NULL on success.
+ 		if (reboot3(howto)) {
+-			syslog(LOG_ERR, "shutdown: launchd reboot failed.");
++			int error = errno;
++
++			syslog(LOG_ERR, "shutdown: launchd reboot failed: %s.",
++			    strerror(error));
++			(void)unlink(_PATH_NOLOGIN);
++			errno = error;
++			err(1, "launchd reboot failed");
+ 		}
+ 	}
+ #else /* !__APPLE__ */

@@ -4,7 +4,7 @@
 /*
  * Timing benchmark for ws_region: 28 adds of rectangles already inside a 40x40
  * rectangle, the case the review showed turning a small area into a redraw 50 times
- * larger. It reports numbers and never fails the test.
+ * larger. It reports numbers, and fails only when something that it times does.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -46,14 +46,14 @@ int main(void)
         struct ws_rect big = {10, 10, 40, 40};
         if (ws_region_add(&r, big) != WS_OK) {
             printf("bench: add failed\n");
-            return 0;
+            return 1;
         }
         double start = now_ms();
         for (int i = 0; i < 28; i++) {
             struct ws_rect small = {12 + i, 11 + i, 4, 3};
             if (ws_region_add(&r, small) != WS_OK) {
                 printf("bench: add failed\n");
-                return 0;
+                return 1;
             }
         }
         double end = now_ms();

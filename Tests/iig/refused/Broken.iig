@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 The GRAPHYX Authors
+
+// Not C++: a method whose list of arguments has no end.
+
+#include <DriverKit/IOService.iig>
+
+class KERNEL BrokenDevice : public IOService
+{
+public:
+	virtual kern_return_t
+	getReport(uint32_t length, OSAction * action LOCALONLY;
+};

@@ -108,6 +108,7 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
     uint32_t desc_index;
     uint32_t desc_len;
     uint32_t total = 0;
+    uint32_t blocks = 0; /* of the objects so far */
     uint64_t first_map = 0;
     size_t base = offsetof(struct apfs_checkpoint_map_phys, cpm_flags) + 8u;
     struct apfs_nx parsed;
@@ -179,6 +180,17 @@ static int checkpoint_validate(struct apfs_nx *nx, uint64_t sb_paddr, uint64_t x
             if (storage != APFS_OBJ_PHYSICAL && storage != APFS_OBJ_EPHEMERAL)
                 return APFS_ERR_TYPE;
             obj_blocks = emsize / block_size;
+            /*
+             * The objects of a checkpoint are in its data area, each in blocks of its own, so
+             * together they are no more than the area. A map that names more names one of them
+             * again and again, and each is read and summed to be checked.
+             */
+            if (obj_blocks > nx->xp_data_blocks - blocks)
+                return APFS_ERR_CORRUPT;
+            blocks += obj_blocks;
+            if (storage == APFS_OBJ_EPHEMERAL &&
+                (empaddr < nx->xp_data_base || empaddr - nx->xp_data_base >= nx->xp_data_blocks))
+                return APFS_ERR_CORRUPT;
             if (obj_blocks == 1) {
                 rc = read_checked(nx->host, block_size, parsed.block_count, empaddr, objbuf);
             }
@@ -258,11 +270,13 @@ int apfs_nx_open_before(struct apfs_host *host, uint64_t before, struct apfs_nx 
         return APFS_ERR_NOMEM;
     host->block_size = 4096;
     rc = host->read_blocks(host->dev, 0, 1, buf);
+    if (rc != 0) {
+        host->free(buf, 4096);
+        return APFS_ERR_IO;
+    }
     block_size = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_block_size));
     type = apfs_le32(buf + offsetof(struct apfs_nx_superblock, nx_magic));
     host->free(buf, 4096);
-    if (rc != 0)
-        return APFS_ERR_IO;
     if (type != APFS_NX_MAGIC_DISK)
         return APFS_ERR_MAGIC;
     if (!pow2_block(block_size))

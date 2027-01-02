@@ -121,14 +121,11 @@ void apfs_write_failed(struct apfs_mounted *m, int error)
     lck_mtx_unlock(m->gate_lock);
 }
 
-uint64_t apfs_write_failures(struct apfs_mounted *m)
+void apfs_write_lost(struct apfs_mounted *m, int error)
 {
-    uint64_t count;
-
     lck_mtx_lock(m->gate_lock);
-    count = m->write_failures;
+    m->write_lost = error;
     lck_mtx_unlock(m->gate_lock);
-    return count;
 }
 
 /* The node may be gone as soon as the lock is let go of. */
@@ -152,6 +149,16 @@ void apfs_write_end(struct apfs_node *node, int error)
         apfs_node_queue(node); /* the pages are dirty still, and the next sync tries again */
     lck_mtx_lock(m->gate_lock);
     write_end_locked(node, error);
+    lck_mtx_unlock(m->gate_lock);
+}
+
+void apfs_write_again(struct apfs_node *node)
+{
+    struct apfs_mounted *m = node->mounted;
+
+    /* With the lock, whoever fails has said both or neither: the error, and that all is dirty. */
+    lck_mtx_lock(m->gate_lock);
+    atomic_store(&node->write_error, 0);
     lck_mtx_unlock(m->gate_lock);
 }
 
@@ -272,8 +279,10 @@ static void flush_all(struct apfs_mounted *m)
                 }
             }
             error = apfs_node_settle(node);
-            if (error != 0 && !node->gone)
+            if (error != 0 && !node->gone) {
                 apfs_write_failed(m, error);
+                apfs_node_queue(node); /* it has the change still */
+            }
             vnode_put(vp);
         }
         lck_mtx_lock(m->node_lock);
@@ -286,24 +295,54 @@ int apfs_sync_all(struct apfs_mounted *m)
 {
     if (m->writer == NULL)
         return 0;
-    for (unsigned round = 0; round < APFS_PUSH_ROUNDS; round++) {
+    for (;;) {
         const unsigned away = atomic_load(&m->turned_away);
-        const uint64_t failures = apfs_write_failures(m);
+        uint64_t failures;
         int error;
 
+        lck_mtx_lock(m->gate_lock);
+        failures = m->write_failures;
+        lck_mtx_unlock(m->gate_lock);
         flush_all(m);
         error = apfs_commit(m, true);
         lck_mtx_lock(m->gate_lock);
         if (error == 0 && m->write_failures != failures)
             error = m->write_failure;
         lck_mtx_unlock(m->gate_lock);
-        /* Pages that were turned away are nobody's failure, but they are not on the disk. */
+        /* Pages that were turned away are nobody's failure, but they are not on the disk. What
+         * turned them away ends by itself, as for one file. */
         if (error != 0 || atomic_load(&m->turned_away) == away)
             return error;
         if (vfs_isrdonly(m->mp))
             IOSleep(APFS_PUSH_SLEEP);
     }
-    return EIO;
+}
+
+int apfs_sync_volume(struct apfs_mounted *m)
+{
+    const int error = apfs_sync_all(m);
+    int lost;
+
+    if (m->writer == NULL)
+        return 0;
+    lck_mtx_lock(m->gate_lock);
+    lost = m->write_lost;
+    m->write_lost = 0;
+    lck_mtx_unlock(m->gate_lock);
+    return error != 0 ? error : lost;
+}
+
+int apfs_commit_last(struct apfs_mounted *m)
+{
+    int rc = APFS_ERR_OK;
+
+    lck_mtx_lock(m->core_lock);
+    if (m->writer != NULL) {
+        rc = apfs_volume_rest(&m->volume, apfs_now());
+        stop_check(m);
+    }
+    lck_mtx_unlock(m->core_lock);
+    return rc != APFS_ERR_OK || atomic_load(&m->stopped) ? EIO : 0;
 }
 
 bool apfs_room_make(struct apfs_mounted *m, int error, unsigned *round)

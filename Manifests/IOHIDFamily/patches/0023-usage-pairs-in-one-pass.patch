@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 # why: every collection was compared with all pairs found before it, by the device and again by the
 #      driver of its events. A descriptor of 64 KB kept a processor busy for more than ten seconds.
-#      A table of the pairs seen makes it one pass in both.
+#      A table of the pairs seen makes it one pass in both. Without memory for the table the list is
+#      made all the same, and says so: it may name a pair twice.
 --- a/IOHIDFamily/IOHIDDevice.cpp
 +++ b/IOHIDFamily/IOHIDDevice.cpp
 @@ -1641,10 +1641,14 @@
@@ -15,7 +16,7 @@
          return NULL;
  
 +    if ( !seen.init(elements->getCount()) )
-+        return NULL;
++        HIDLogError("no memory to tell %u usage pairs apart", elements->getCount());
 +
      functions = OSArray::withCapacity(2);
      if ( !functions )
@@ -50,29 +51,26 @@
      }
 --- a/IOHIDFamily/IOHIDEventService.cpp
 +++ b/IOHIDFamily/IOHIDEventService.cpp
-@@ -649,6 +649,8 @@
+@@ -649,6 +649,7 @@
      bool                doNotDisturbSupported = false;
      IOHIDElement *      keyboardLayoutElement = nullptr;
      IOHIDReportType     reportType;
 +    IOHIDUsagePairSet   seen;
-+    bool                canList             = false;
      
      switch ( bootProtocol )
      {
-@@ -663,6 +665,7 @@
+@@ -663,6 +664,8 @@
      if ( elementArray )
      {
          count = elementArray->getCount();
-+        canList = seen.init(count);
++        if ( !seen.init(count) )
++            HIDServiceLogError("no memory to tell %u usage pairs apart", (unsigned int)count);
  
          for ( index = 0; index < count; index++ )
          {
-@@ -790,9 +793,10 @@
-             }
- 
+@@ -792,7 +795,8 @@
              // Cache device functions
--            if ((element->getType() == kIOHIDElementTypeCollection) &&
-+            if (canList && (element->getType() == kIOHIDElementTypeCollection) &&
+             if ((element->getType() == kIOHIDElementTypeCollection) &&
                  ((element->getCollectionType() == kIOHIDElementCollectionTypeApplication) ||
 -                (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)))
 +                (element->getCollectionType() == kIOHIDElementCollectionTypePhysical)) &&
@@ -104,12 +102,31 @@
                  usageRef->release();
 --- a/IOHIDFamily/IOHIDFamilyPrivate.h
 +++ b/IOHIDFamily/IOHIDFamilyPrivate.h
-@@ -30,6 +30,55 @@
+@@ -30,6 +30,10 @@
  
  #include <pexpert/pexpert.h>
  
 +#ifdef KERNEL
++#include "IOHIDUsagePairSet.h"
++#endif
++
+ __BEGIN_DECLS
+ 
+ #ifdef KERNEL
+--- /dev/null
++++ b/IOHIDFamily/IOHIDUsagePairSet.h
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: APSL-2.0
++// Copyright (c) 2026 The GRAPHYX Authors
++
++#ifndef _IOKIT_HID_IOHIDUSAGEPAIRSET_H
++#define _IOKIT_HID_IOHIDUSAGEPAIRSET_H
++
++#include <IOKit/IOLib.h>
++
 +// The pairs of usage page and usage that a loop has seen. Open addressing, at most half full.
++// Without memory for the table every pair counts as new: a list made with it can then name a
++// pair twice, and leaves none out.
 +class IOHIDUsagePairSet
 +{
 +    struct Slot {
@@ -126,7 +143,7 @@
 +        IOSafeDeleteNULL(_slots, Slot, _count);
 +    }
 +
-+    // Room for this many pairs.
++    // Room for this many pairs. False when there is no table.
 +    bool init(uint32_t pairs)
 +    {
 +        while (_count / 2 < pairs) {
@@ -142,6 +159,10 @@
 +    // Whether the pair is new.
 +    bool add(uint32_t page, uint32_t usage)
 +    {
++        if (!_slots) {
++            return true;
++        }
++
 +        uint64_t key  = ((uint64_t)page << 32 | usage) * 0x9e3779b97f4a7c15ULL;
 +        uint32_t slot = (uint32_t)(key >> 32) & (_count - 1);
 +
@@ -155,8 +176,5 @@
 +        return true;
 +    }
 +};
-+#endif
 +
- __BEGIN_DECLS
- 
- #ifdef KERNEL
++#endif /* !_IOKIT_HID_IOHIDUSAGEPAIRSET_H */

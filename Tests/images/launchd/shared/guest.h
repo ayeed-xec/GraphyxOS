@@ -10,6 +10,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Where the markers are, and nothing else that comes and goes. */
+#define MARKER_DIR "/private/tmp"
+
 /* A marker is the file done-<tag>: one job tells the others that it got there. */
 void mark_done(const char *tag);
 /* The same with a line of text in it, which a reader sees whole or not at all. */
