@@ -8,7 +8,6 @@
 
 #include <fcntl.h>
 #include <sys/attr.h>
-#include <sys/fsctl.h>
 #include <sys/fsgetpath.h>
 #include <sys/ioccom.h>
 #include <sys/mount.h>

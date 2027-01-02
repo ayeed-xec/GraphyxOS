@@ -211,6 +211,10 @@ clang -std=gnu11 -O1 -o links "$root/Tests/probes/syscall/links/main.c" && mkdir
 echo "== a container larger than its device"
 attach long 64
 run /sbin/newfs_apfs -v Long "$disk"
+mkdir short.mnt
+# The same mount with all of the device there, to compare with.
+run /sbin/mount_apfs -o rdonly "$disk" short.mnt
+/sbin/umount short.mnt 2>/dev/null
 detach
 head -c 33554432 long.raw >short.raw
 run hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount short.raw >short.devices
@@ -222,12 +226,13 @@ while read -r word type _; do
 done <short.devices
 if [ -n "$disk" ]; then
 	run /sbin/fsck_apfs -n "$disk"
-	mkdir short.mnt
 	# Without a container of its own, the device itself is what a mount is asked for.
 	for options in rdonly rw; do
 		run /sbin/mount_apfs -o "$options" "${volume:-$disk}" short.mnt
 		/sbin/umount short.mnt 2>/dev/null
 	done
+	run /usr/bin/log show --last 1m --style compact --predicate \
+		'process == "kernel" AND eventMessage CONTAINS "apfs"' | tail -n 60
 	detach
 fi
 
