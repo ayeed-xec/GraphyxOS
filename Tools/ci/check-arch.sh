@@ -24,6 +24,8 @@
 # IOSurface is left out, by name: it is calls to the kernel and to CoreFoundation's runtime from
 # end to end, so no stand-in for the system can hold it. forge builds and links it for both
 # Mach-O targets against the real one, and Tests/boot/smoke-iosurface.sh runs it (ADR-660).
+# CoreAudioTypes is left out too: its one source holds the sizes of its structures against the
+# system's own headers, which are not here. forge builds it for both Mach-O targets.
 #
 # CC names the compiler for the Mach-O targets (default clang), as in
 # Tests/apps/ui-runtime/run-host.sh.
@@ -203,7 +205,7 @@ shopt -s nullglob
 sources=()
 for source in "$root"/Frameworks/*/src/*.c; do
     case $source in
-        "$root"/Frameworks/IOSurface/src/*) ;;
+        "$root"/Frameworks/CoreAudioTypes/src/* | "$root"/Frameworks/IOSurface/src/*) ;;
         *) sources+=("$source") ;;
     esac
 done
