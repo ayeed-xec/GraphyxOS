@@ -21,7 +21,7 @@ Tools/ci/exports.sh compares each architecture framework exports with this
 list. A built name missing from the framework, or an export not written
 here, fails the gate.
 
-Total: 2100; built 1953; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
+Total: 2104; built 1957; gap-icu 12; gap-objc4 1; gap-daemon 45; gap-other 89
 
 ## built
 
@@ -536,7 +536,9 @@ Both targets:
 `__CFURLInitAbsoluteURLWithBytes`, `__CFURLInitWithFileSystemPathRelativeToBase`,
 `__CFURLInitWithURLString`, `__CFURLIsFileReferenceURL`, `__CFURLIsFileURL`,
 `__CFWriteStreamCreateFromFileDescriptor`, `__CFWriteStreamDeallocate`, `__CFWriteStreamGetClient`,
-`__CFWriteStreamInitialize`, `__CFWriteStreamSignalEventDelayed`, `___CFArgStuff`,
+`__CFWriteStreamInitialize`, `__CFWriteStreamSignalEventDelayed`,
+`__CFXPCCreateCFObjectFromXPCMessage`, `__CFXPCCreateCFObjectFromXPCObject`,
+`__CFXPCCreateXPCMessageWithCFObject`, `__CFXPCCreateXPCObjectFromCFObject`, `___CFArgStuff`,
 `___CFAttributedStringCreateMutableWithSubstring`, `___CFBinaryPlistCreateObject`,
 `___CFBinaryPlistGetOffsetForValueFromArray2`, `___CFBinaryPlistGetOffsetForValueFromDictionary3`,
 `___CFBinaryPlistGetTopLevelInfo`, `___CFBinaryPlistWrite`, `___CFBinaryPlistWriteToStream`,

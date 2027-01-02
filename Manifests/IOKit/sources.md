@@ -7,7 +7,7 @@
 `Manifests/IOKitUser/PROVENANCE`). The target `IOKit` of its Xcode project, the one for macOS, compiles
 110 files. Each is here.
 
-## In the library: 7
+## In the library: 20
 
 | File | How |
 |---|---|
@@ -17,6 +17,16 @@
 | `IODataQueueClient.c` | patch 0006 |
 | `IOCircularDataQueue.c` | as published; its code is xnu's `IOCircularDataQueueImplementation.h`, with the patch `circular-queue-answers` of `Manifests/xnu/patches` |
 | `IOCFURLAccess.c`, `IOTrap.s` | as published |
+| `IOSystemConfiguration.c` | as published, with patch 0007 to its header |
+| `platform.subproj/IOPlatformSupport.c` | as published |
+| `ps.subproj/IOPowerSourcesPrivate.c` | patch 0010 |
+| `pwr_mgt.subproj/IOPMAssertions.c` | patch 0008 |
+| `pwr_mgt.subproj/IOPMEnergyPrefs.c` | patches 0009 and 0011 |
+| `pwr_mgt.subproj/IOPMLib.c` | patch 0007 |
+| `pwr_mgt.subproj/IOPMLibPrivate.c` | patch 0010 |
+| `pwr_mgt.subproj/IOPMPowerNotifications.c` | patch 0007 |
+| `ps.subproj/IOPowerSources.c`, `pwr_mgt.subproj/IOPMAutoWake.c`, `pwr_mgt.subproj/IOPMRepeatingPower.c`, `pwr_mgt.subproj/IOPMUPSPrefs.c` | as published |
+| `pwr_mgt.subproj/powermanagement.defs` | `mig` makes the client side of the requests to `powerd` |
 
 `mig` makes `iokitmig64.c` from xnu's `osfmk/device/device.defs`, which Apple's project does in its target
 `DeviceMIG`.
@@ -33,16 +43,18 @@
 | 0004 | the XML form: the same | `Tests/host/iokit_serialize` |
 | 0005 | writing: counts of sets, lengths that do not fit, a leak | `Tests/host/iokit_serialize` |
 | 0006 | data queues: a size in shared memory is read once | `Tests/host/iokit_messages` |
+| 0007 | the few declarations of SystemConfiguration that are used stand in our copy, because that framework links this one | the build |
+| 0008 | assertions without three closed helpers: energytrace, app sleep and the record of back traces | `Tests/images/iokit` |
+| 0009 | two functions for energy modes that nothing published answers are left out | the list of exports |
+| 0010 | includes that Apple's build gets another way | the build |
+| 0011 | no answer about power sources means none | `Tests/images/iokit` |
 
-## Not in the library yet: 103
+## Not in the library yet: 90
 
 The step is the one of `Docs/spec/IOKit.md`. A function of these files is not exported (ADR-1271).
 
 | Step | Files | Why | Which |
 |---|---|---|---|
-| 3 | 1 | SystemConfiguration for the power preferences | `IOSystemConfiguration.c` |
-| 3 | 1 | only the power parts use it | `platform.subproj/IOPlatformSupport.c` |
-| 3 | 11 | power | `ps.subproj/IOPowerSources.c`, `ps.subproj/IOPowerSourcesPrivate.c`, `pwr_mgt.subproj/IOPMAssertions.c`, `pwr_mgt.subproj/IOPMAutoWake.c`, `pwr_mgt.subproj/IOPMEnergyPrefs.c`, `pwr_mgt.subproj/IOPMLib.c`, `pwr_mgt.subproj/IOPMLibPrivate.c`, `pwr_mgt.subproj/IOPMPowerNotifications.c`, `pwr_mgt.subproj/IOPMRepeatingPower.c`, `pwr_mgt.subproj/IOPMUPSPrefs.c`, `pwr_mgt.subproj/powermanagement.defs` |
 | 4 | 31 | HID devices | `hid.subproj/HIDConnectionBase.m`, `hid.subproj/HIDDeviceBase.m`, `hid.subproj/HIDElementBase.m`, `hid.subproj/HIDEventBase.m`, `hid.subproj/HIDServiceBase.m`, `hid.subproj/HIDServiceClientBase.m`, `hid.subproj/HIDSessionBase.m`, `hid.subproj/IOHIDAnalytics.c`, `hid.subproj/IOHIDConnectionFilter.c`, `hid.subproj/IOHIDConnectionObjc.m`, `hid.subproj/IOHIDDevice.c`, `hid.subproj/IOHIDDeviceObjc.m`, `hid.subproj/IOHIDElement.c`, `hid.subproj/IOHIDElementObjc.m`, `hid.subproj/IOHIDEvent.c`, `hid.subproj/IOHIDEventLegacySupport.c`, `hid.subproj/IOHIDEventObjc.m`, `hid.subproj/IOHIDHelpersPrivate.c`, `hid.subproj/IOHIDLibPrivate.c`, `hid.subproj/IOHIDManager.c`, `hid.subproj/IOHIDPlugins.c`, `hid.subproj/IOHIDPreferences.c`, `hid.subproj/IOHIDQueue.c`, `hid.subproj/IOHIDServiceClientObjc.m`, `hid.subproj/IOHIDServiceObjc.m`, `hid.subproj/IOHIDSessionObjc.m`, `hid.subproj/IOHIDTransaction.c`, `hid.subproj/IOHIDUserDevice.c`, `hid.subproj/IOHIDValue.c`, `hidsystem.subproj/IOEventStatusAPI.c`, `hidsystem.subproj/IOHIDLib.c` |
 | 4 | 1 | it finds plug-ins through `OSKext.c` | `IOCFPlugIn.c` |
 | 4 | 1 | only the HID classes use it | `IOMIGMachPort.c` |

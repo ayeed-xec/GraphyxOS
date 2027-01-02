@@ -277,6 +277,7 @@ static void firmware_variables(void)
         IORegistryEntryFromPath(kIOMainPortDefault, kIODeviceTreePlane ":/options");
     struct ran ran = RUN("/usr/sbin/nvram", "-p");
 
+    printf("iokit: firmware variables: %s\n", options != IO_OBJECT_NULL ? "yes" : "none");
     if (options == IO_OBJECT_NULL) {
         CHECK_IS(ran.status, 1);
         CHECK(strstr(ran.out, "nvram is not supported on this system") != NULL);

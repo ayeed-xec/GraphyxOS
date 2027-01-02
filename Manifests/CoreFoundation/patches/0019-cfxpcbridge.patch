@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The private header of the bridge between CoreFoundation and XPC objects, which macOS
+# has and the published source lacks; Manifests/CoreFoundation/src/CFXPCBridge.m has the
+# code (ADR-1284).
+--- /dev/null
++++ b/Sources/CoreFoundation/internalInclude/CFXPCBridge.h
+@@ -0,0 +1,40 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++/* Copyright (c) 2026 The GRAPHYX Authors */
++
++/*
++ * XPC objects of CoreFoundation objects, and back. macOS has these functions in
++ * CoreFoundation; its published source does not. The names are the ones that the
++ * published IOKitUser, PowerManagement and Security call (ADR-1284).
++ */
++
++#if !defined(__COREFOUNDATION_CFXPCBRIDGE__)
++#define __COREFOUNDATION_CFXPCBRIDGE__ 1
++
++#include <CoreFoundation/CFBase.h>
++#include <xpc/xpc.h>
++
++CF_ASSUME_NONNULL_BEGIN
++CF_EXTERN_C_BEGIN
++
++/*
++ * A dictionary with string keys, an array, a string, a number, a Boolean, data, a date,
++ * a UUID or null becomes the XPC object of that kind. NULL if the object or anything in
++ * it is of another kind, or has a value that the XPC kind cannot hold. The caller
++ * releases the result.
++ */
++CF_EXPORT xpc_object_t _Nullable _CFXPCCreateXPCObjectFromCFObject(CFTypeRef _Nullable object);
++
++/*
++ * The way back. Collections are mutable. NULL for an object without a counterpart, such
++ * as a connection, a file descriptor or an error.
++ */
++CF_EXPORT CFTypeRef _Nullable _CFXPCCreateCFObjectFromXPCObject(xpc_object_t _Nullable object) CF_RETURNS_RETAINED;
++
++/* The same for a dictionary that is sent as a message, or as a part of one. */
++CF_EXPORT xpc_object_t _Nullable _CFXPCCreateXPCMessageWithCFObject(CFTypeRef _Nullable object);
++CF_EXPORT CFTypeRef _Nullable _CFXPCCreateCFObjectFromXPCMessage(xpc_object_t _Nullable message) CF_RETURNS_RETAINED;
++
++CF_EXTERN_C_END
++CF_ASSUME_NONNULL_END
++
++#endif /* ! __COREFOUNDATION_CFXPCBRIDGE__ */

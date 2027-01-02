@@ -153,7 +153,7 @@ bring the same file are an error of the build, so one file has one owner.
 | 1a | the core: registry, properties, matching, calls, memory, notifications, data queues, family headers | CoreFoundation, libxpc |
 | 1b | a test driver, boot tests on both architectures, the circular data queue | 1a |
 | 2 | `ioreg`, `ioalloccount`, `ioclasscount`; then `iostat`, `zprint`, `nvram`, `iosim`, `shutdown`, `reboot`, `edt_fstab` | 1a |
-| 3a | power sources, assertions, sleep and wake clients | 1a, SystemConfiguration for the preferences |
+| 3a | power sources, assertions, sleep and wake clients | 1a; the thermal and battery warnings answer once SystemConfiguration exists |
 | 3b | `powerd`, then `pmset` and `caffeinate` | 3a |
 | 4 | the plug-in loader, HID manager and devices, `IOHIDLib.plugin` | 1a, and the parts of `OSKext.c` that find a bundle |
 | 5 | USB, storage, network, serial, graphics, audio | 1a, the families' drivers |
@@ -219,10 +219,15 @@ platform driver of ours can put the machine to sleep, and nothing publishes a ba
 
 | Missing in the kernel | Where it belongs | Without it |
 |---|---|---|
-| Sleep state S3 or S0 idle on a PC: `_S3`, `_S4` and `_PTS` objects of ACPI, which need an AML interpreter | `ACPIPlatform` | `pmset sleepnow` is refused by the root domain. The reason is passed on |
+| Sleep state S3 or S0 idle on a PC: `_S3`, `_S4` and `_PTS` objects of ACPI, which need an AML interpreter | `ACPIPlatform` | Once the system has said that it has started, the root domain takes a request to sleep and tells the programs, which `smoke-iokit` tests. No machine has gone to sleep and come back |
 | Battery and power adapter: `_BST`, `_BIF`, `_PSR` | a driver over `ACPIPlatform` that publishes `IOPMPowerSource` | `IOPSCopyPowerSourcesInfo` says AC power and no battery, which is the truth on a desktop |
 | Lid and power button events | `ACPIPlatform` | no clamshell sleep |
-| Sleep on arm64 (`VirtBoard`): PSCI `SYSTEM_SUSPEND` | `VirtBoardPlatform` | the same refusal |
+| Sleep on arm64 (`VirtBoard`): PSCI `SYSTEM_SUSPEND` | `VirtBoardPlatform` | the same |
+
+Until a driver can do that, it has to say so: the root domain asks the platform with the function
+`IOPMSetSleepSupported`, and an error for an answer makes it refuse every sleep. Today no driver of ours
+knows the function, which the root domain takes for a yes. Nothing sets "System Boot Complete" yet, and
+before that the kernel never sleeps, so no machine is lost by it now.
 
 Phase 3 writes this out as a request for the owners of those drivers. It does not write the drivers.
 
@@ -247,7 +252,7 @@ Who may ask what:
 - Assertions of a process end when it ends; `powerd` watches it. The number for each process has a limit.
 
 `powerd` is started by launchd on demand of its Mach service and at boot. Preferences are written in the
-format of `com.apple.PowerManagement.plist`, through SystemConfiguration once that exists.
+format of `com.apple.PowerManagement.plist`, through CFPreferences, as the client side does.
 
 ## Phase 4: input devices
 

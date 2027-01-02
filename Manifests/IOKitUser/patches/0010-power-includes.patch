@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: two files use Block_copy and MIN without the headers that define them. Apple's
+# build gets them through other headers.
+# fate: could go upstream.
+
+--- a/pwr_mgt.subproj/IOPMLibPrivate.c
++++ b/pwr_mgt.subproj/IOPMLibPrivate.c
+@@ -40,6 +40,7 @@
+ #include "IOPMLibPrivate.h"
+ #include "powermanagement.h"
+ #include <asl.h>
++#include <Block.h>
+ #include <os/lock_private.h>
+ #include <xpc/xpc.h>
+ 
+--- a/ps.subproj/IOPowerSourcesPrivate.c
++++ b/ps.subproj/IOPowerSourcesPrivate.c
+@@ -33,6 +33,7 @@
+ #include <bootstrap_priv.h>
+ #include <notify.h>
+ #include <asl.h>
++#include <sys/param.h>
+ #include <os/log.h>
+ 
+ #include "IOSystemConfiguration.h"

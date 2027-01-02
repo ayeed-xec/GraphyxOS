@@ -128,6 +128,12 @@ outputs = ["CFFileDescriptor.m"]
 tool    = "forge"
 argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFFileDescriptor.m", "$out"]
 
+# XPC objects of CoreFoundation objects, and back: on macOS, and not in the pin (ADR-1284).
+[[generate]]
+outputs = ["CFXPCBridge.m"]
+tool    = "forge"
+argv    = ["stage", "$tree/Manifests/CoreFoundation/src/CFXPCBridge.m", "$out"]
+
 # CoreFoundation's side of the Objective-C runtime (ADR-272).
 [[generate]]
 outputs = ["CFBridgedClasses.h"]

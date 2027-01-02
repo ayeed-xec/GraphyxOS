@@ -20,6 +20,7 @@ cflags = ["-std=gnu11", "-fblocks", "-Wall", "-Wextra", "-Werror"]
 
 [deps]
 internal = [
+    "AppleFeatures",
     "AvailabilityVersions",
     "TargetConditionals",
     "Libc-headers",
@@ -38,5 +39,7 @@ internal = [
     "IOKitUser-headers",
     "IOStorageFamily-headers",
     "IOKit",
+    "libxpc-headers",
+    "liblaunch-headers",
     "libSystem",
 ]

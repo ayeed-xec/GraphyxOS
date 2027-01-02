@@ -8,3 +8,8 @@
 0004-xml-form-limits.patch
 0005-serialize-counts-and-lengths.patch
 0006-data-queue-reads-a-size-once.patch
+0007-system-configuration-is-declared-here.patch
+0008-assertions-without-closed-helpers.patch
+0009-energy-modes-have-no-service.patch
+0010-power-includes.patch
+0011-no-answer-about-power-sources.patch
