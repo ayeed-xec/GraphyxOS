@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 The GRAPHYX Authors
 #
-# The lines in which our CoreGraphics is not as macOS 26.3: <probe> <check> <lines> <kind>
+# The lines in which our CoreGraphics is not as macOS: <probe> <check> <lines> <kind>
 # <pattern>, as compare.c explains. An entry without a comment of its own has the one above it.
 
 # ---- geometry ----
@@ -99,7 +99,7 @@ image tiled 24 later *
 
 # ---- clip ----
 
-# Of macOS 27.3.1. One step, as in fills.
+# One step, as in fills.
 clip product 2 bytes:1 case=slanted-*
 clip path 4 bytes:1 case=circle-r5-*
 clip nest 2 bytes:1 *
@@ -107,8 +107,79 @@ clip nest 2 bytes:1 *
 clip box 3 digits:1e-14 case=16x16-rotate-*
 # The mask of CGContextClipToMask needs the scaling of images.
 clip mask 32 later case=*-rect-*
-# Asked for after that run.
 clip mask-alpha 16 later *
+# The arm64 library of macOS 26.6.2 ends the program here (signal 11). Its x86_64 library and both
+# of macOS 27.3.1 answer, and ours answers as they do: the clip stays as it was.
+clip@arm64 empty 5 other case=clip-no-path *
+clip@arm64 empty 5 other case=eo-clip-no-path *
+clip@arm64 empty 5 other case=clip-to-rects-null-count-0 *
+clip@arm64 mask 5 other *
+
+# ---- dashes ----
+
+# A line of 100,000 dashes that folds back on itself row by row: after thousands of additions the
+# place of a change differs in its last digits, and with it which of two pixels gets a byte.
+dashes stroke 1 other case=folded-100000 *
+dashes stroke 1 other case=folded-1000000 *
+# More than 1,000,000 dashes in one subpath: the rest is solid here.
+dashes stroke 1 other case=folded-10000000 *
+# One dash more on the Mac, of no length, at the very end of the line: last digits again.
+dashes copy 1 other case=copy-100000 *
+
+# ---- gradient ----
+
+# The numbers a function is given: the last digits of single precision.
+gradient@x86_64 function 34 digits:2e-7 case=* when=*
+gradient@arm64 function 6 digits:2e-7 case=* when=*
+# The thresholds of dithering are our own (ADR-907): one step in a byte.
+# A start that is exactly on a border between two pixels' parts.
+gradient steps 1 bytes:255 case=rise-in-1/65536 *hex=*
+gradient steps 1 digits:0.02 case=rise-in-1/65536 *
+# Two stops at 0: on the Mac there is nothing before the start, here the first stop's colour.
+gradient stops 2 other case=0-0-1-1-options3 *
+# Pixels exactly at an end, where single precision decides on the Mac.
+gradient ends 115 bytes:255 case=slanted-* *hex=*
+gradient ends 5 digits:0.01 case=slanted-* *
+gradient matrix 11 bytes:255 case=linear-rotated *hex=*
+gradient matrix 1 digits:0.02 case=linear-rotated *
+# The smaller circle touches the larger one from inside: no circle leaves the larger one, and the
+# Mac, in single precision, has some of its pixels painted outside and some inside missing.
+gradient circles 40 bytes:255 case=inside-touching-* *hex=*
+gradient circles 2 digits:0.05 case=inside-touching-* *
+# Without a space the colours are mixed in one that is not sRGB: generic spaces, phase 6.
+gradient colors 8 bytes:7 case=*-no-space *hex=*
+gradient colors 8 digits:0.01 case=*-no-space *
+# Around a point the Mac's colours are up to five steps off and its opaque pixels have alpha 254.
+gradient conic 16 bytes:255 case=centre7.5,8.5-* *hex=*
+gradient conic 128 bytes:5 case=* *hex=*
+gradient conic 9 digits:0.005 case=* pixels=*
+gradient matrix 72 bytes:6 case=conic-* *hex=*
+gradient matrix 3 digits:0.005 case=conic-* *
+# The edge of a round clip, in eight pixels of the first and last row.
+gradient state 36 bytes:6 case=*-clipped* *hex=*
+# One step, and the sums of such bytes.
+gradient alpha 8 bytes:1 *hex=*
+gradient alpha 8 digits:2e-3 *pixels=*
+gradient circles 382 bytes:1 *hex=*
+gradient circles 20 digits:2e-3 *pixels=*
+gradient colors 8 bytes:1 *hex=*
+gradient colors 7 digits:2e-3 *pixels=*
+gradient ends 431 bytes:1 *hex=*
+gradient ends 20 digits:2e-3 *pixels=*
+gradient function 26 bytes:1 *hex=*
+gradient function 10 digits:2e-3 *pixels=*
+gradient matrix 66 bytes:1 *hex=*
+gradient matrix 5 digits:2e-3 *pixels=*
+gradient space 17 bytes:1 *hex=*
+gradient space 17 digits:2e-3 *pixels=*
+gradient state 72 bytes:1 *hex=*
+gradient state 5 digits:2e-3 *pixels=*
+gradient steps 184 bytes:1 *hex=*
+gradient steps 23 digits:2e-3 *pixels=*
+gradient stops 12 bytes:1 *hex=*
+gradient stops 12 digits:2e-3 *pixels=*
+gradient wrong 20 bytes:1 *hex=*
+gradient wrong 1 digits:2e-3 *pixels=*
 
 # ---- fill ----
 
@@ -144,8 +215,6 @@ stroke curve 39 bytes:17 case=cubic-cusp-w3-*
 stroke curve 14 bytes:39 case=stroke-ellipse-r8-centre-12,12-w1 *
 # Slopes below a width of 1: 44 pixels and 24 where the Mac has 47 and 25. R313 asks.
 stroke replace 1 other case=diagonal-w0.5 *
-# Dashes and gaps of 1/1000 pixel: solid on the Mac, half covered here, which is their area.
-stroke dash 1 other case=1e-3-1e-3 *
 
 # ---- gstate ----
 

@@ -47,6 +47,7 @@ Apple source that is not published under an open licence, or from the old deskto
 | I3 | `Docs/spec/census/firefox-seed.md`: what Firefox calls |
 | M1 | `Tests/probes/results/20261229T174502Z-Mac16,12-25G83-disk.txt`: what the libraries on a Mac with macOS 26.5 say of themselves |
 | M2 | `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt`: the probes R300 to R312 and R318 (`Tests/probes/REQUESTS.md`) on a Mac15,6 (Apple M3 Pro) with macOS 26.3 (25D125), built with the SDK 26.5 (25F70). Cited with probe and check. Its x86_64 lines ran under Rosetta on the same Mac |
+| M3 | `Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`: R309, R313, R319 and R329 on a Mac16,12 (Apple M4) with macOS 26.6.2 (25G83), both architectures |
 | O- | open: R309, `coregraphics/clip`, and R313, `coregraphics/hairline`, which have no lines yet |
 
 ## What Apple ships
@@ -323,7 +324,10 @@ some results differ between the two in the last digit (M2, `coregraphics/geometr
       path comes back as it was. When all are 0 the copy has no elements. The places of dashes on
       a curve are those of its length along lines; the last dash of `cubic-1-1` ends up to 0.19
       away in ours. Deliberate difference: ours makes at most 1,000,000 dashes of a subpath and
-      leaves the rest solid.
+      leaves the rest solid; macOS made all of 10,000,000. A stroke whose dash and gap are
+      each 1/200 pixel or less is a solid line on macOS, caps included, and takes no longer than one;
+      ours does so for patterns of at most 1/100 pixel. Where between that and a dash of one pixel macOS
+      changes is not measured (`coregraphics/dashes:stroke`, M3).
     - **Stroked copies** (`stroke`). An open subpath gives one closed outline, its left side
       forwards and its right side backwards; a closed one gives two. Joins and caps are claim 65.
       Each side of a curve is a cubic. The sign of the width does not count; a width of 0 gives an
@@ -546,9 +550,10 @@ matched by geometry: the cuts that macOS makes in them are not all known.
     used as coverage. A clip only shrinks until the state is restored; `CGContextResetClip`
     sets it back to the whole context. (D1)
 67. `CGContextGetClipBoundingBox` returns a box of the clip in user space. (D1)
-68. **Probable.** What follows was measured by `coregraphics/clip` (R309) on macOS 27.3.1 (26C91),
-    not on 26. Nothing measured on 26.3 speaks against it: no clip there has an edge inside a pixel.
-    Pending-probe: the same lines on macOS 26.
+68. What follows was measured by `coregraphics/clip` (R309) on macOS 26.6.2 (M3). macOS 27.3.1 printed
+    the same lines, and nothing measured on 26.3 speaks against them. Where it says so below, the
+    arm64 library of 26.6.2 ends the program with signal 11; its x86_64 library and both of 27.3.1
+    answer. Ours gives their answer on every processor and does not copy the crash.
     - Clip edges are smoothed when anti-aliasing is on while the clip is set; its state at the
       fill does not change them. Without it a rectangle grows to whole pixels (`rect`). A shape
       clipped to and then filled over gives the bytes of a direct fill (`path`, `ctm`).
@@ -565,11 +570,15 @@ matched by geometry: the cuts that macOS makes in them are not all known.
       `CGRectNull` when two rectangles do not meet (`box`, `empty`). With curves: not measured beyond
       circles.
     - A null rectangle, one with a NaN and no rectangle at all leave the clip as it is (`empty`,
-      `rects`).
+      `rects`). So do `CGContextClip` and `CGContextEOClip` without a path, and `CGContextClipToRects`
+      with NULL and a count of 0; those three are the signals on arm64.
     - `CGContextClipToMask` at 1:1: a grey image gives its samples, an image mask 255 minus them,
-      an image with alpha its alpha; but the last of four pixels, with alpha 0, gave 128 in the RGBA
-      image, which is not explained. Scaled masks are smoothed, and edges inside a pixel too. NULL
-      leaves the clip as it is (`mask`).
+      an image with alpha its alpha, whatever its colours are (`mask-alpha`). In one layout,
+      premultiplied RGBA, the last of four pixels got the value of the third, in both orders of the
+      alphas; straight RGBA and grey with alpha, in the same probe, did not. That is a fault of that
+      path in macOS; ours takes the pixel's own alpha. Scaled masks are smoothed, and edges inside a
+      pixel too. NULL leaves the clip as it is (`mask`). On arm64 the masks made from a whole grey,
+      RGBA or grey-with-alpha image are signals.
 
 ## Compositing
 
@@ -697,10 +706,39 @@ phase.
     more than 800000, so bytes are rounded to the nearest, or close to it.
   - The linear sum is the same on arm64 and x86_64; the radial one differs by 1.
 
-  The sums do not tell in which space and with which alpha colours are mixed, how finely the place
-  is divided, or what the ends and odd stops do. Pending-probe: R319 `coregraphics/gradient`.
-  Ours paints the same pixels, and its bytes together are exactly 510 for each, so some of them
-  differ from macOS's.
+  `coregraphics/gradient` (R319, M3) gives the rest. Both processors print the same bytes but for the
+  case `inside-touching`.
+  - **Table** (`steps`, `function`). A gradient has a table of `n` colours: its length in pixels and two
+    more, rounded up to a multiple of 16, at most 4096. Colour `i` is that of the place
+    `(i - 1/2) / (n - 2)` in single precision, and a pixel at place `t` has the colour
+    `ceil(t (n - 2))`. The first and the last colour are those beyond the ends. The length between two
+    circles is the distance of their centres and the difference of their radii together. Under a
+    matrix that turns or slants, `n` was 144 for a length below 14, as for 128 pixels (`matrix`); ours takes
+    the longer of 128 and the length. How lengths count under a matrix that only scales: not measured
+    for circles.
+  - The table stays in the `CGGradient` or `CGShading` and is used again when it is long enough, also for
+    a shorter gradient. So a function is called `n` times by the first drawing and not at all by the
+    second.
+  - **Dithering** (`steps`). Along a line and between circles a value is not rounded: a threshold is
+    added that depends on the column and row, each modulo 16, and is the same for all channels of the
+    pixel, and the fraction is dropped. 0 and 255 stay. Ours has thresholds of its own (ADR-907), so a
+    byte can be one step from macOS's.
+  - **Colours** (`alpha`, `space`). Components are limited to the space, then mixed in the gradient's
+    space with the alpha as one more number, not multiplied in, then converted. Without a space,
+    `CGGradientCreateWithColors` mixes in one that is not sRGB: open, phase 6.
+  - **Stops** (`stops`). They are sorted, those at one place keep their order, and of these the first has
+    the place. A place outside 0 to 1 gives NULL, as does one colour without a place. A place that is
+    NaN is taken, and the gradient paints nothing (`wrong`).
+  - **Ends** (`ends`, `circles`). A pixel whose middle is at an end is painted. A line without a length is
+    as one that ends one unit further right. Two equal circles part the plane into before the start,
+    inside, and after the end. The sign of a radius does not count. Where several circles pass a
+    pixel the last one is on top.
+  - **Around a point** (`conic`). From the x axis towards the y axis, without dithering. On the last
+    1/142 of the turn the last colour goes over into the first. macOS's colours are up to 5 steps
+    from those of the exact angle, and its opaque pixels have alpha 254; ours are exact, with 255.
+  - **State** (`state`). Clip, alpha and blend mode count, the current path does not and stays.
+  - **Functions** (`function`). The place is mapped to the domain and limited to it; without a domain
+    it goes from just below 0 to just above 1. A function may leave out the alpha, which is then 1.
 - **Patterns** (D1, S1 8.7.3): coloured and stencil patterns, tiling modes, pattern phase in
   device space. Planned: R320 `coregraphics/pattern`.
 - **Transparency layers, shadows, layers** (D1, D2): a transparency layer is painted as one
@@ -736,9 +774,10 @@ phase.
 
 What is marked pending-probe above, or open, and what it waits for:
 
-1. `coregraphics/clip` (claim 68): its lines on macOS 26. Ours follows those of macOS 27.
+1. Gradients: a shorter line after a longer one under each kind of matrix, circles under a matrix that
+   scales, and the space that colours are mixed in when none is given: a changed probe.
 2. `coregraphics/hairline` (claim 65): strokes narrower than 1 pixel on a slope, their corners, and
-   where macOS cuts curves with a cusp or a loop.
+   where macOS cuts curves with a cusp or a loop. Measured (M3), not yet followed.
 3. Conversions to and from CMYK (claim 44): the probe ended with a signal. They belong to phase 6.
 4. The filter that enlarges images (claim 75) and images on a provider that only reads at a
    position (claim 77): a changed probe, before phase 5.

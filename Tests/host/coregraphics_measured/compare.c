@@ -17,6 +17,8 @@
 //     digits:E   the same but for numbers that are at most E apart, relative to the larger one
 //     other      anything; the comment above the line has to say why
 //     later      anything; it waits for a later phase
+// What a case took, ns=, is not compared. Some probes leave out a row of pixels that is as the row
+// above it; where only one side has a row, it is held against the other's last row before it.
 // The first line of the list that matches counts. <probe>@<processor> is for that processor alone:
 // macOS itself prints some lines differently on x86_64 and on arm64.
 
@@ -93,8 +95,16 @@ static bool is_answer(const char *text)
     return field > check + 1 && text[field] == '=';
 }
 
-static void add(struct lines *lines, const char *text)
+static void add(struct lines *lines, char *text)
 {
+    char *taken = strstr(text, " ns=");
+
+    if (taken != NULL) {
+        taken += strlen(" ns=");
+        memmove(taken, taken + strspn(taken, "0123456789"),
+                strlen(taken + strspn(taken, "0123456789")) + 1);
+    }
+
     struct line line = {.text = must(strdup(text)), .key = key_of(text)};
 
     for (size_t i = 0; i < lines->count; i++)
@@ -251,6 +261,31 @@ static bool is_allowed(struct difference *all, size_t count, const char *mac, co
     return false;
 }
 
+// The line that `lines` would have for the row of `text` if it were as the one above: the last line
+// of the case with a smaller row, with the number of this row. NULL when there is none.
+static char *row_from_above(const struct lines *lines, const char *text)
+{
+    const char *row = strstr(text, " row="), *best = NULL;
+    size_t same = row != NULL ? (size_t)(row - text) + strlen(" row=") : 0;
+    long number = row != NULL ? strtol(text + same, NULL, 10) : 0, last = -1;
+    char *line;
+
+    for (size_t i = 0; row != NULL && i < lines->count; i++) {
+        const char *other = lines->at[i].text;
+
+        if (strncmp(other, text, same) == 0 && strtol(other + same, NULL, 10) > last &&
+            strtol(other + same, NULL, 10) < number) {
+            last = strtol(other + same, NULL, 10);
+            best = other + same + strspn(other + same, "0123456789");
+        }
+    }
+    if (best == NULL)
+        return NULL;
+    line = must(malloc(same + 24 + strlen(best)));
+    sprintf(line, "%.*s%ld%s", (int)same, text, number, best);
+    return line;
+}
+
 int main(int count, char **arguments)
 {
     char first[256];
@@ -276,18 +311,31 @@ int main(int count, char **arguments)
                 match = &ours.at[j];
         if (match != NULL)
             match->used = true;
-        if (match != NULL && strcmp(match->text, mac.at[i].text) == 0)
+
+        char *above = match == NULL ? row_from_above(&ours, mac.at[i].text) : NULL;
+        const char *text = match != NULL ? match->text : above;
+
+        if (text != NULL && strcmp(text, mac.at[i].text) == 0)
             same++;
-        else if (!is_allowed(all, differences, mac.at[i].text, match ? match->text : NULL)) {
+        else if (!is_allowed(all, differences, mac.at[i].text, text)) {
             wrong++;
-            printf("mac:  %s\nours: %s\n", mac.at[i].text, match ? match->text : "(no line)");
+            printf("mac:  %s\nours: %s\n", mac.at[i].text, text ? text : "(no line)");
         }
+        free(above);
     }
-    for (size_t j = 0; j < ours.count; j++)
-        if (!ours.at[j].used && !is_allowed(all, differences, NULL, ours.at[j].text)) {
+    for (size_t j = 0; j < ours.count; j++) {
+        if (ours.at[j].used)
+            continue;
+
+        char *above = row_from_above(&mac, ours.at[j].text);
+
+        if ((above == NULL || strcmp(above, ours.at[j].text) != 0) &&
+            !is_allowed(all, differences, above, ours.at[j].text)) {
             wrong++;
-            printf("mac:  (no line)\nours: %s\n", ours.at[j].text);
+            printf("mac:  %s\nours: %s\n", above ? above : "(no line)", ours.at[j].text);
         }
+        free(above);
+    }
     for (size_t i = 0; i < differences; i++) {
         *(strcmp(all[i].kind, "later") == 0 ? &later : &known) += all[i].seen;
         if (all[i].seen != all[i].lines) {

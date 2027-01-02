@@ -30,6 +30,16 @@
 #include <time.h>
 #include <unistd.h>
 
+// The clock that macOS has and POSIX does not.
+#define CLOCK_UPTIME_RAW CLOCK_MONOTONIC
+static inline uint64_t clock_gettime_nsec_np(clockid_t clock)
+{
+    struct timespec now;
+
+    clock_gettime(clock, &now);
+    return (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
+}
+
 #define __APPLE__ 1
 #define __asm__(...) // the frameworks that the linker should add
 
