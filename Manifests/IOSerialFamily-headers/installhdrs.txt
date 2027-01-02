@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IOSerialFamily installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the copy-files phases
+# of Kernel/Extensions/IOSerialFamily/IOSerialFamily.xcodeproj whose dstPath is in
+# IOKit.framework; the phases into Kernel.framework are the kext SDK and are left out.
+# A copy-files phase copies, so every row is a plain copy.
+
+# dstPath = IOKit.framework/Versions/A/Headers/serial
+* - System/Library/Frameworks/IOKit.framework/Headers/serial/IOSerialKeys.h IOSerialFamily.kmodproj/IOSerialKeys.h
+* - System/Library/Frameworks/IOKit.framework/Headers/serial/ioss.h IOSerialFamily.kmodproj/ioss.h

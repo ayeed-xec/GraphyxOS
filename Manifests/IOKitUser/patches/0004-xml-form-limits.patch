@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the reader of the XML form read behind the end of text that stops inside
+# an attribute or a processing instruction, overflowed signed numbers, and used
+# memory it had not been given. Nesting has a limit of 256 levels, as in the
+# binary form. The grammar is unchanged. (ADR-1275)
+
+--- a/IOCFUnserialize.yacc
++++ b/IOCFUnserialize.yacc
+@@ -99,10 +99,14 @@
+ 	CFMutableDictionaryRef tags;		// used to remember "ID" tags
+ 	CFStringRef 	*errorString;		// parse error with line
+ 	CFTypeRef	parsedObject;		// resultant object of parsed text
++	int		depth;			// containers that are open
+ } parser_state_t;
+ 
+ #define STATE		((parser_state_t *)state)
+ 
++// As deep as containers may be nested. Releasing and comparing them calls itself once per level.
++#define MAX_DEPTH	256
++
+ #undef yyerror 	
+ #define yyerror(s)	IOCFUnserializeerror(STATE, (s))
+ static int		IOCFUnserializeerror(parser_state_t *state, const char *s);
+@@ -319,7 +323,7 @@
+ 
+ 	// <? Processing Instructions  ?>
+         if (c == '?') {
+-                while ((c = nextChar()) != 0) {
++                while (c && (c = nextChar()) != 0) {
+                         if (c == '\n') state->lineNumber++;
+ 		if (c != '?') continue;
+ 			c = nextChar();
+@@ -374,6 +378,7 @@
+ 		c = nextChar();
+ 		length = 0;
+ 		while (c != '"') {
++			if (c == 0) return TAG_BAD;
+ 			values[*attributeCount][length++] = c;
+ 			if (length >= (TAG_MAX_LENGTH - 1)) return TAG_BAD;
+ 			c = nextChar();
+@@ -498,7 +503,7 @@
+ 			c = nextChar();
+ 		}
+ 		if (negate) {
+-			n = (unsigned long long)((long long)n * (long long)-1);
++			n = 0 - n;
+ 		}
+ 	} else {
+ 		while(isHexDigit(c)) {
+@@ -540,12 +545,14 @@
+ static void *
+ getCFEncodedData(parser_state_t *state, unsigned int *size)
+ {
+-    int numeq = 0, acc = 0, cntr = 0;
+-    int tmpbufpos = 0, tmpbuflen = 0;
++    int numeq = 0, cntr = 0;
++    unsigned int acc = 0;
++    int tmpbufpos = 0, tmpbuflen = DATA_ALLOC_SIZE;
+     unsigned char *tmpbuf = (unsigned char *)malloc(DATA_ALLOC_SIZE);
+ 
+     int c = currentChar();
+     *size = 0;
++    if (!tmpbuf) return 0;
+ 	
+     while (c != '<') {
+         c &= 0x7f;
+@@ -564,8 +571,9 @@
+         acc += __CFPLDataDecodeTable[c];
+         if (0 == (cntr & 0x3)) {
+             if (tmpbuflen <= tmpbufpos + 2) {
+-                tmpbuflen += DATA_ALLOC_SIZE;
+-		tmpbuf = (unsigned char *)realloc(tmpbuf, tmpbuflen);
++                tmpbuflen += tmpbuflen;
++		tmpbuf = (unsigned char *)reallocf(tmpbuf, tmpbuflen);
++		if (!tmpbuf) return 0;
+             }
+             tmpbuf[tmpbufpos++] = (acc >> 16) & 0xff;
+             if (numeq < 2)
+@@ -584,6 +592,18 @@
+ }
+ 
+ static int
++openOrClose(parser_state_t *state, int tagType, int open, int close)
++{
++	if (tagType != TAG_START) {
++		state->depth--;
++		return close;
++	}
++	if (state->depth >= MAX_DEPTH) return SYNTAX_ERROR;
++	state->depth++;
++	return open;
++}
++
++static int
+ yylex(YYSTYPE *lvalp, parser_state_t *state)
+ {
+ 	int c, i;
+@@ -616,6 +636,7 @@
+ 
+ 	// handle allocation and check for "ID" and "IDREF" tags up front
+ 	*lvalp = object = newObject(STATE);
++	if (!object) return SYNTAX_ERROR;
+ 	object->idref = -1;
+ 	for (i=0; i < attributeCount; i++) {
+ 	    if (attributes[i][0] == 'I' && attributes[i][1] == 'D') {
+@@ -644,7 +665,7 @@
+ 				object->elements = NULL;
+ 				return ARRAY;
+ 			}
+-			return (tagType == TAG_START) ? '(' : ')';
++			return openOrClose(STATE, tagType, '(', ')');
+ 		}
+ 		break;
+ 	case 'd':
+@@ -653,7 +674,7 @@
+ 				object->elements = NULL;
+ 				return DICTIONARY;
+ 			}
+-			return (tagType == TAG_START) ? '{' : '}';
++			return openOrClose(STATE, tagType, '{', '}');
+ 		}
+ 		if (!strcmp(tag, "data")) {
+ 			unsigned int size;
+@@ -720,8 +741,8 @@
+ 	case 's':
+ 		if (!strcmp(tag, "string")) {
+ 			if (tagType == TAG_EMPTY) {
+-			    	object->string = (char *)malloc(1);
+-			    	object->string[0] = 0;
++			    	object->string = (char *)calloc(1, 1);
++			    	if (!object->string) return SYNTAX_ERROR;
+ 				return STRING;
+ 			}
+ 			object->string = getString(STATE);
+@@ -739,11 +760,7 @@
+ 				object->elements = NULL;
+ 				return SET;;
+ 			}
+-			if (tagType == TAG_START) {
+-				return '[';
+-			} else {
+-				return ']';
+-			}
++			return openOrClose(STATE, tagType, '[', ']');
+ 		}
+ 		break;
+ 	case 't':
+@@ -779,6 +796,7 @@
+ 		state->freeObjects = state->freeObjects->next;
+ 	} else {
+ 		o = (object_t *)malloc(sizeof(object_t));
++		if (!o) return 0;
+ //		object_count++;
+ 		memset(o, 0, sizeof(object_t));
+ 		o->free = state->objects;
+@@ -850,6 +868,7 @@
+ 	if (!ref) return 0;
+ 
+ 	o = newObject(state);
++	if (!o) return 0;
+ 	o->object = ref;
+ 	return o;
+ }
+@@ -1073,6 +1092,7 @@
+ 						&kCFTypeDictionaryValueCallBacks);
+ 	state->errorString = errorString;
+ 	state->parsedObject = 0;
++	state->depth = 0;
+ 
+ 	(void)yyparse((void *)state);
+ 

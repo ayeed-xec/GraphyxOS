@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+* Imported from GitHub: apple-oss-distributions/IOSerialFamily.git
+* Tag: IOSerialFamily-93
+* Commit: 1c12ee3d9ec665bb53d0151644408d25e54fe012
+* Upstream URL: https://github.com/apple-oss-distributions/IOSerialFamily
+* Files vendored: the complete tree at the tag, into Kernel/Extensions/IOSerialFamily
+* License: APSL-1.1 (the notice of the source and header files, and APPLE_LICENSE at the
+  tree root, which covers the files without a notice; ADR-22 accepts APSL-1.x)
+* Local patches: none
+* Built from it: only the headers it installs into IOKit.framework, by
+  IOSerialFamily-headers (ADR-96); the kext itself is not built yet. Apple's list for
+  macOS 26.5 does not name this project.

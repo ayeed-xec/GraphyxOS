@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOSerialFamily installs these into IOKit.framework/Headers/serial: the properties and the
+# ioctls of a serial port.
+#
+# Headers only (ADR-96), as IOUSBFamily-headers is; installhdrs.txt says where each row
+# comes from.
+name    = "IOSerialFamily-headers"
+layer   = "foundation"
+license = "APSL-1.1"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/Extensions/IOSerialFamily"
+install_list = "Manifests/IOSerialFamily-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["IOKitUser-headers", "CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

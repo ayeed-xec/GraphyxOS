@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IONetworkingFamily installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the copy-files phases of the InstallHeaders target
+# of Kernel/Extensions/IONetworkingFamily/IONetworkingFamily.xcodeproj whose dstPath is in
+# IOKit.framework; the phases into Kernel.framework are the kext SDK and are left out.
+# Its script phase runs each public one through `unifdef -UKERNEL`.
+
+set user -UKERNEL
+
+# dstPath = IOKit.framework/Versions/A/Headers/network
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IOEthernetController.h IOEthernetController.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IOEthernetInterface.h IOEthernetInterface.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IOEthernetStats.h IOEthernetStats.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkController.h IONetworkController.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkData.h IONetworkData.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkInterface.h IONetworkInterface.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkMedium.h IONetworkMedium.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkStack.h IONetworkStack.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkStats.h IONetworkStats.h
+* user System/Library/Frameworks/IOKit.framework/Headers/network/IONetworkUserClient.h IONetworkUserClient.h
+
+# dstPath = IOKit.framework/Versions/A/PrivateHeaders/network
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/network/IONetworkControllerPrivate.h IONetworkControllerPrivate.h
+* - System/Library/Frameworks/IOKit.framework/PrivateHeaders/network/IONetworkTypesPrivate.h IONetworkTypesPrivate.h

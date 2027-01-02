@@ -12201,7 +12201,7 @@ window server says which application is in front; LaunchServices says which are 
 
 ### ADR-1270 — IOKit.framework is Apple's published source, file by file
 
-**Accepted (2027-01-02).** `Frameworks/IOKitUser` is the source of the macOS 26.5 library. `Manifests/IOKitUser` builds the 110
+**Accepted (2027-01-02).** `Frameworks/IOKitUser` is the source of the macOS 26.5 library. `Manifests/IOKit` builds the 110
 files of its macOS target, each listed as in, patched or out with the reason. Design:
 `Docs/spec/IOKit.md`.
 
@@ -12241,8 +12241,9 @@ the list for 26.5, which the manifest says.
 ### ADR-1275 — The readers keep Apple's code and get limits, tests and a fuzzer
 
 **Accepted (2027-01-02).** Everything that reads data from a driver or another program follows ADR-1116's rules of limits
-and sanitizers. It stays in Apple's files and uses CoreFoundation. It is compiled for Linux with
-CoreFoundation for the host tests. A fix is a patch with a test. Each reader gets 24 process-hours under
+and sanitizers. It stays in Apple's files and uses CoreFoundation. For the host tests it is compiled
+for Linux with a small, strict stand-in for the part of CoreFoundation it calls, which stops at a use
+after release, a leak or a wrong type. A fix is a patch with a test. Each reader gets 24 process-hours under
 ASan and UBSan before it is merged.
 
 *Alternative.* New parsers in plain C: clean, but two forms with many corners would be ours to get right
