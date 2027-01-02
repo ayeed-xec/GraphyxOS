@@ -6,6 +6,7 @@
 
 #include <string.h>
 
+#include "audio_bits.h"
 #include "audio_flac.h"
 #include "flac.h"
 #include "parts.h"
@@ -74,94 +75,11 @@ static uint32_t check16(const uint8_t *bytes, size_t count)
     return sum;
 }
 
-// Bits, the highest of each byte first. `cache` has `have` of them at its top. What is below is
-// zeros, or the bits that come next, which fill() puts there again. Behind the end come zeros, and
-// `over` is set once one of them was taken.
-struct bits {
-    const uint8_t *next;
-    const uint8_t *end;
-    uint64_t cache;
-    uint32_t have;
-    bool over;
-};
-
-// At least 56 bits, unless the end is near.
-static inline void fill(struct bits *b)
-{
-    if (b->end - b->next >= 8) {
-        uint64_t more;
-        memcpy(&more, b->next, sizeof more);
-        b->cache |= __builtin_bswap64(more) >> b->have;
-        b->next += (63 - b->have) >> 3;
-        b->have |= 56;
-        return;
-    }
-    while (b->have <= 56 && b->next < b->end) {
-        b->cache |= (uint64_t)*b->next++ << (56 - b->have);
-        b->have += 8;
-    }
-}
-
-static inline void drop(struct bits *b, uint32_t count)
-{
-    if (count > b->have) {
-        b->over = true;
-        b->cache = 0;
-        b->have = 0;
-        return;
-    }
-    b->cache = count < 64 ? b->cache << count : 0;
-    b->have -= count;
-}
-
-// 0 to 56 bits
-static inline uint64_t take(struct bits *b, uint32_t count)
-{
-    if (count == 0) {
-        return 0;
-    }
-    if (b->have < count) {
-        fill(b);
-    }
-    const uint64_t value = b->cache >> (64 - count);
-    drop(b, count);
-    return value;
-}
-
-static inline int64_t take_signed(struct bits *b, uint32_t count)
-{
-    const uint64_t value = take(b, count);
-    const uint64_t sign = count == 0 ? 0 : 1ull << (count - 1);
-    return (int64_t)((value ^ sign) - sign);
-}
-
-// How many zeros come before a one, which is taken as well.
-static inline uint32_t take_zeros(struct bits *b)
-{
-    uint32_t zeros = 0;
-    for (;;) {
-        if (b->have < 32) {
-            fill(b);
-        }
-        if (b->have == 0) {
-            b->over = true;
-            return zeros;
-        }
-        const uint32_t some = b->cache == 0 ? 64 : (uint32_t)__builtin_clzll(b->cache);
-        if (some < b->have) {
-            drop(b, some + 1);
-            return zeros + some;
-        }
-        zeros += b->have;
-        drop(b, b->have);
-    }
-}
-
 // What prediction left over: `count` numbers, the first `order` of the block being without one.
 static bool read_residual(struct bits *b, uint32_t frames, uint32_t order, int32_t *out)
 {
-    const uint64_t method = take(b, 2);
-    const uint32_t partitions = 1u << take(b, 4);
+    const uint64_t method = bits_take(b, 2);
+    const uint32_t partitions = 1u << bits_take(b, 4);
     if (method > 1 || frames % partitions != 0 || frames / partitions < order) {
         return false;
     }
@@ -169,20 +87,20 @@ static bool read_residual(struct bits *b, uint32_t frames, uint32_t order, int32
     uint32_t i = order;
     for (uint32_t p = 1; p <= partitions; p++) {
         const uint32_t end = frames / partitions * p;
-        const uint32_t low = (uint32_t)take(b, wide);
+        const uint32_t low = (uint32_t)bits_take(b, wide);
         if (low == (1u << wide) - 1) { // plain numbers
-            const uint32_t size = (uint32_t)take(b, 5);
+            const uint32_t size = (uint32_t)bits_take(b, 5);
             for (; i < end; i++) {
-                out[i] = (int32_t)take_signed(b, size);
+                out[i] = (int32_t)bits_take_signed(b, size);
             }
         }
         else {
             const uint32_t most = UINT32_MAX >> low;
             uint32_t excess = 0;
             for (; i < end; i++) {
-                const uint32_t high = take_zeros(b);
+                const uint32_t high = bits_take_zeros(b);
                 excess |= high > most;
-                const uint32_t value = high << low | (uint32_t)take(b, low);
+                const uint32_t value = high << low | (uint32_t)bits_take(b, low);
                 out[i] = (int32_t)(value >> 1 ^ (0 - (value & 1)));
             }
             if (excess != 0) {
@@ -254,9 +172,9 @@ RESTORE(restore_wide, int64_t, int64_t, uint64_t)
 static bool read_subframe(struct bits *b, uint32_t frames, uint32_t bits, int32_t *out,
                           int64_t *wide)
 {
-    const uint32_t head = (uint32_t)take(b, 8);
+    const uint32_t head = (uint32_t)bits_take(b, 8);
     const uint32_t type = head >> 1 & 63;
-    const uint32_t wasted = head & 1 ? take_zeros(b) + 1 : 0;
+    const uint32_t wasted = head & 1 ? bits_take_zeros(b) + 1 : 0;
     if (head >> 7 != 0 || b->over || wasted >= bits) {
         return false;
     }
@@ -267,7 +185,7 @@ static bool read_subframe(struct bits *b, uint32_t frames, uint32_t bits, int32_
         int64_t value = 0;
         for (uint32_t i = 0; i < frames; i++) {
             if (i == 0 || type == 1) {
-                value = take_signed(b, bits);
+                value = bits_take_signed(b, bits);
             }
             if (is_wide) {
                 wide[i] = value;
@@ -295,7 +213,7 @@ static bool read_subframe(struct bits *b, uint32_t frames, uint32_t bits, int32_
             return false;
         }
         for (uint32_t i = 0; i < order; i++) {
-            const int64_t value = take_signed(b, bits);
+            const int64_t value = bits_take_signed(b, bits);
             if (is_wide) {
                 wide[i] = value;
             }
@@ -304,14 +222,14 @@ static bool read_subframe(struct bits *b, uint32_t frames, uint32_t bits, int32_
             }
         }
         if (type >= 32) {
-            precision = (uint32_t)take(b, 4) + 1;
-            const int64_t signed_shift = take_signed(b, 5);
+            precision = (uint32_t)bits_take(b, 4) + 1;
+            const int64_t signed_shift = bits_take_signed(b, 5);
             if (precision == 16 || signed_shift < 0) {
                 return false;
             }
             shift = (uint32_t)signed_shift;
             for (uint32_t i = 0; i < order; i++) {
-                factors[i] = (int32_t)take_signed(b, precision);
+                factors[i] = (int32_t)bits_take_signed(b, precision);
             }
         }
         if (!read_residual(b, frames, order, out)) {
@@ -448,7 +366,7 @@ enum audio_flac_result audio_flac_decode(const struct audio_flac_info *info, con
         return result;
     }
     const uint32_t frames = head.frames, channels = info->channels;
-    struct bits b = {.next = bytes + head.bytes, .end = bytes + count};
+    struct bits b = bits_of(bytes + head.bytes, count - head.bytes);
     // The channel that is the difference of two has one bit more.
     const uint32_t side = head.channels == 9 ? 0 : head.channels >= 8 ? 1 : channels;
     int64_t *wide = (int64_t *)(void *)(work);
@@ -462,7 +380,7 @@ enum audio_flac_result audio_flac_decode(const struct audio_flac_info *info, con
     }
     // The rest of the last byte is zeros, and then there is a checksum of everything.
     const uint32_t pad = b.have % 8;
-    if (take(&b, pad) != 0) {
+    if (bits_take(&b, pad) != 0) {
         return AUDIO_FLAC_DAMAGED;
     }
     const size_t size = (size_t)(b.next - bytes) - b.have / 8;

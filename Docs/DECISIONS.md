@@ -12398,3 +12398,14 @@ played: every frame, the pitch and the level. So "it plays" is a comparison of n
 architectures, not a line in a log.
 
 *Limit.* QEMU's card keeps time as its host lets it. Delay on real hardware is not proven by it.
+
+### ADR-1254 — Each codec is a library of its own, with its own licence
+
+**Accepted (2027-01-02), by the owner.** After the report of ADR-1243 the owner allowed MP3, AAC and Apple Lossless. Each is a
+static library of its own, decodes only, and is linked by AudioToolbox alone, so one can be left out of a
+build without a change to the others. Opening a file whose codec is left out fails as ADR-1243 says.
+Apple Lossless is derived from the code that Apple published under Apache-2.0, whose section 3 grants
+Apple's patents.
+
+*Alternative.* Apple's files as they are: they are C++, take memory on their own, and believe the lengths
+in a packet.
