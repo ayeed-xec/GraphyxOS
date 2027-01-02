@@ -12254,8 +12254,8 @@ documents each started a full run of about 380 machine minutes in `ci.yml`.
 
 *Decided.* `Tools/ci/run-mode.sh`, in the `plan` job after `run-plan.sh`, answers `full` or
 `documents`. A documents run does the checks part of the gates alone (about 11 minutes): the other
-nine gates parts are left out of the matrix, no boot test runs, and the job "light run: documents
-only, the checks part alone" runs so that the commit's checks say which kind of run it had
+nine gates parts are left out of the matrix, no boot test runs, and the job "light run: the checks
+part alone" runs so that the commit's checks say which kind of run it had
 (`Tools/ci/run-kind.sh <commit>` prints `full`, `light` or `none`). The answer is `documents` only
 when the run is the push of a `wp/**` branch, the commit has all of main, and every file in its
 difference from main is added or changed, is markdown in `Docs/`, and is read by no build and no
@@ -12360,3 +12360,21 @@ macOS runner for the minutes it compiles, only when a probe changed. Beside `apf
 that job starts after the gates and the boot tests, about 90 minutes in.
 
 *Open.* The mode is not run on bash 3.2 or a real SDK until its first CI run.
+
+### ADR-880 — Probes that a suite reads are no probes alone
+
+*Found.* The search for readers of ADR-877, turned on `Tests/probes`, shows that the folder is not
+only for a Mac: `Tests/host/libcommonCrypto` compiles two probe sources, `Tests/host/iohid_events`
+compares with a stored result, and the key manager's probes belong to a host suite. ADR-875 as
+first written let a change to any probe outside `keymgr` skip the host suites of `corecrypto.yml`;
+for the two commonCrypto probes that would have skipped the suite that compiles them.
+
+*Decided.* `Tools/ci/doc-readers.sh` searches for either folder (`doc_use`), with the same rules
+and the same list of exempt files. `Tools/ci/changed-jobs.sh` runs the host suites for a changed
+probe that a pattern covers. `Tools/ci/run-mode.sh` has a third answer, `probes`: the whole
+difference from main is documents and probes that nothing reads. `ci.yml` then does the checks
+part alone, as for documents, and `corecrypto.yml` compiles the probes on the Mac. The job that
+marks such a run is named "light run: the checks part alone" for both kinds.
+`Tools/ci/check-doc-readers.sh` holds the list for both folders.
+
+*Checked by.* `Tests/gates/run-mode-test.sh` and `Tests/gates/changed-jobs-test.sh`.

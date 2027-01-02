@@ -50,6 +50,12 @@ snapshots=$root/Docs/spec/parity
 printf 'see Docs/spec/formatted-%d.md\n' 7
 clang -I"$root/Docs/design/archive/headers" x.c
 SUITE
+mkdir -p "$repo/Tests/probes/screen" "$repo/Tests/probes/crypto/modes" "$repo/Tests/probes/results" "$repo/Tests/host"
+echo 'int main(void) { return 0; }' >"$repo/Tests/probes/screen/main.c"
+echo 'int main(void) { return 0; }' >"$repo/Tests/probes/crypto/modes/main.c"
+echo 'result' >"$repo/Tests/probes/results/run-1.txt"
+printf '#!/usr/bin/env bash\nclang -o "$dir/modes" "$root/Tests/probes/crypto/modes/main.c"\nresults=$root/Tests/probes/results\n' \
+	>"$repo/Tests/host/run.sh"
 printf 'static int offset = 8; /* Docs/spec/wire.md, the format */\n' >"$repo/Source/wire.c"
 printf 'spec = "${ROOT}/Docs/DESIGN.md"\n' >"$repo/Tests/suite/test.toml"
 printf 'About the project, see Docs/STATUS.md.\n' >"$repo/NOTICE"
@@ -111,13 +117,13 @@ mode "a file a manifest names is read" full "DESIGN.md is read" "${push[@]}" \
 	"modified Docs/DESIGN.md"
 mode "markdown in a folder of headers is read" full "note.md is read" "${push[@]}" \
 	"modified Docs/design/archive/headers/note.md"
-mode "one code file among documents is full" full "run.sh is not a markdown file" "${push[@]}" \
+mode "one code file among documents is full" full "run.sh is neither a markdown file" "${push[@]}" \
 	"modified Docs/DECISIONS.md" "modified Tests/suite/run.sh"
-mode "markdown outside the folder is full" full "README.md is not a markdown file" "${push[@]}" \
+mode "markdown outside the folder is full" full "README.md is neither a markdown file" "${push[@]}" \
 	"modified README.md"
-mode "a file of another kind in the folder is full" full "tools.c is not a markdown file" "${push[@]}" \
+mode "a file of another kind in the folder is full" full "tools.c is neither a markdown file" "${push[@]}" \
 	"added Docs/tools.c"
-mode "the list of exempt files is no document" full "doc-exempt.txt is not a markdown file" "${push[@]}" \
+mode "the list of exempt files is no document" full "doc-exempt.txt is neither a markdown file" "${push[@]}" \
 	"modified Docs/DECISIONS.md" "modified Tools/ci/doc-exempt.txt"
 mode "a removed document is full" full "is removed" "${push[@]}" "removed Docs/spec/plain.md"
 mode "a renamed document is full" full "is renamed" "${push[@]}" "renamed Docs/spec/plain2.md"
@@ -131,6 +137,17 @@ mode "a pull request is full" full "a run by pull_request" 0 pull_request refs/p
 mode "a push to main is full" full "refs/heads/main" 0 push refs/heads/main "modified Docs/DECISIONS.md"
 mode "a run that stage1-llvm started is full" full "a run by workflow_run" 0 workflow_run refs/heads/main \
 	"modified Docs/DECISIONS.md"
+mode "a probe nothing reads is a probes run" probes "all 1 files" "${push[@]}" \
+	"modified Tests/probes/screen/main.c"
+mode "a probe and a document are a probes run" probes "all 2 files" "${push[@]}" \
+	"added Tests/probes/new/main.m" "modified Docs/DECISIONS.md"
+mode "a probe a host suite compiles is full" full "crypto/modes/main.c is read" "${push[@]}" \
+	"modified Tests/probes/crypto/modes/main.c"
+mode "a stored result a suite compares with is full" full "is read" "${push[@]}" \
+	"added Tests/probes/results/run-2.txt"
+mode "a removed probe is full" full "is removed" "${push[@]}" "removed Tests/probes/screen/main.c"
+mode "a folder that only starts like the probes is full" full "neither a markdown file" "${push[@]}" \
+	"modified Tests/probes-old/main.c"
 many=()
 for ((i = 0; i < 300; i++)); do many+=("added Docs/spec/many-$i.md"); done
 mode "as many files as one answer holds is full" full "300 files differ" "${push[@]}" "${many[@]}"
@@ -240,17 +257,17 @@ kind() { # kind NAME WANT LINES...
 }
 tab=$'\t'
 kind "the marker passed and only the checks part ran: light" light \
-	"success${tab}light run: documents only, the checks part alone" \
+	"success${tab}light run: the checks part alone" \
 	"success${tab}gates in the pinned image (checks)" \
 	"skipped${tab}boot smokes in the pinned image (QEMU TCG, \${{ matrix.group }})"
 kind "the marker skipped and the parts ran: full" full \
-	"skipped${tab}light run: documents only, the checks part alone" \
+	"skipped${tab}light run: the checks part alone" \
 	"success${tab}gates in the pinned image (checks)" "success${tab}gates in the pinned image (tree)"
 kind "both a light and a later full run: full" full \
-	"success${tab}light run: documents only, the checks part alone" \
+	"success${tab}light run: the checks part alone" \
 	"success${tab}gates in the pinned image (tests:0/6)"
 kind "no ci check at all: none" none "success${tab}linux-x86_64-clang"
-kind "the marker failed: none" none "failure${tab}light run: documents only, the checks part alone"
+kind "the marker failed: none" none "failure${tab}light run: the checks part alone"
 
 echo "run-mode-test: $passed passed, $failed failed"
 [ "$failed" -eq 0 ]

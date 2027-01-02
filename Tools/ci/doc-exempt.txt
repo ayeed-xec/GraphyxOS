@@ -20,3 +20,15 @@ Tests/gates/planted.sh Docs/DESIGN.md
 Tests/gates/bench-baseline-test.sh
 # The checks part: the test of this search, with made-up readers of every kind.
 Tests/gates/run-mode-test.sh
+
+# The probes that only a Mac runs (ADR-875) are searched for in the same way.
+# The checks part: the tests of the probe runner and of the choice of jobs
+# build made-up trees with the folder's name in them.
+Tests/gates/probes-compile-test.sh
+Tests/gates/changed-jobs-test.sh
+# It sorts changed files by their folder; the key manager's probes are what a
+# host suite compares with.
+Tools/ci/changed-jobs.sh Tests/probes/keymgr
+# The workflow names the folder as a trigger and starts the probe runner in
+# its own job; it builds and tests nothing with a probe otherwise.
+.github/workflows/corecrypto.yml

@@ -82,8 +82,9 @@ jobs:
           PLAN_RERUN_SHA: ${{ github.event.workflow_run.head_sha }}
         run: bash Tools/ci/run-plan.sh
 
-      # A branch whose whole difference from main is documents that no build
-      # and no test reads runs the checks part alone (ADR-877).
+      # A branch whose whole difference from main is documents, or probes for
+      # a Mac, that no build and no test reads runs the checks part alone
+      # (ADR-877).
       - name: Tools/ci/run-mode.sh
         id: mode
         if: steps.plan.outputs.run == 'true'
@@ -91,16 +92,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash Tools/ci/run-mode.sh
 
-  # Runs only in a documents run, so that its check says which kind the run
+  # Runs only in a light run, so that its check says which kind the run
   # was: success here means the checks part alone, skipped means a full run
   # (Tools/ci/run-kind.sh reads it).
   light:
-    name: "light run: documents only, the checks part alone"
+    name: "light run: the checks part alone"
     needs: plan
-    if: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.mode == 'documents' }}
+    if: ${{ needs.plan.outputs.run == 'true' && (needs.plan.outputs.mode == 'documents' || needs.plan.outputs.mode == 'probes') }}
     runs-on: ubuntu-latest
     steps:
-      - run: echo "This run tests documents only; gates runs its checks part, and no boot test runs."
+      - run: echo "This run (${{ needs.plan.outputs.mode }}) does the checks part of the gates alone; no boot test runs."
 
   # The one cache this workflow fills for the branches is the two images, which the
   # ci-image action saves on main only. A push to main that tests nothing again
@@ -167,7 +168,7 @@ jobs:
   # One job a part of Tools/ci/gates.sh. The list is on one line:
   # Tools/ci/check-ci-parts.sh reads it and fails when a part of gates.sh or a
   # shard of the tests is missing from it. A part that fails does not stop the
-  # others, so one run shows every failure. A documents run (ADR-877) leaves
+  # others, so one run shows every failure. A light run (ADR-877) leaves
   # out every part but checks: `skip` is then the other parts, and else empty.
   gates:
     name: gates in the pinned image (${{ matrix.part }})
@@ -274,7 +275,7 @@ jobs:
   boot:
     name: boot smokes in the pinned image (QEMU TCG, ${{ matrix.group }})
     needs: [plan, llvm, gates]
-    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' && needs.plan.outputs.mode != 'documents' }}
+    if: ${{ !cancelled() && needs.llvm.result == 'success' && needs.gates.result == 'success' && needs.plan.outputs.mode != 'documents' && needs.plan.outputs.mode != 'probes' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

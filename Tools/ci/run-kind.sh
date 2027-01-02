@@ -3,7 +3,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Say which kind of ci run a commit had (ADR-877): `full`, `light` (documents
-# only: the checks part of the gates alone, no boot test) or `none`. A merge
+# or Mac probes only: the checks part of the gates alone, no boot test) or `none`. A merge
 # script asks this before it takes a green commit for a fully tested one.
 #
 #   Tools/ci/run-kind.sh <commit>     prints one word; exit 0
@@ -19,7 +19,7 @@
 set -euo pipefail
 
 sha=${1:?usage: run-kind.sh <commit>}
-marker='light run: documents only, the checks part alone'
+marker='light run: the checks part alone'
 gates='gates in the pinned image ('
 
 if [ -n "${KIND_CHECKS_FILE:-}" ]; then

@@ -3,22 +3,26 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 #
 # Say how much of ci.yml a run has to do (ADR-877): `mode=full`, or
-# `mode=documents` for a branch whose whole difference from main is documents.
-# A documents run does the checks part of Tools/ci/gates.sh alone. The answer
+# `mode=documents` for a branch whose whole difference from main is documents,
+# or `mode=probes` when it is documents and probes that only a Mac runs
+# (Tests/probes, which corecrypto.yml compiles on a Mac: ADR-875). A documents
+# or probes run does the checks part of Tools/ci/gates.sh alone. The answer
 # goes to GITHUB_OUTPUT with `skip`, the gates parts the run leaves out, as the
 # JSON list of a matrix `exclude`, and with a line that says why.
 #
-# The answer is `documents` only when all of this holds, and `full` otherwise:
+# The answer is not `full` only when all of this holds:
 #
 #   - the run is the push of a branch wp/** of this repository;
 #   - GitHub compares the commit with main, and the commit has all of main: the
 #     difference is then what a fast-forward brings, the whole branch and never
 #     the last push alone;
 #   - the difference has files, fewer than GitHub's limit for one answer;
-#   - each file is added or changed (not removed, not renamed), lies in the
-#     documents folder and is markdown;
+#   - each file is added or changed (not removed, not renamed), and is either
+#     markdown in the documents folder or a file in the probes folder;
 #   - no build and no test reads it: Tools/ci/doc-readers.sh finds the paths
-#     that scripts, manifests and sources name, in the tree of this commit.
+#     that scripts, manifests and sources name, in the tree of this commit. Two
+#     host suites compile a probe and one compares with a stored result: those
+#     files are read, and a change to them is full.
 #
 # Whatever is unsure is full: more is run, never less.
 #
@@ -58,9 +62,9 @@ skip_list() {
 	return 1
 }
 
-answer() { # answer <full|documents> <why>
+answer() { # answer <full|documents|probes> <why>
 	local skip='[]'
-	if [ "$1" = documents ]; then
+	if [ "$1" != full ]; then
 		# Without the list of parts nothing can be left out.
 		skip=$(skip_list) || {
 			echo "run-mode: mode=full: $workflow has no 'part: [...]' line"
@@ -101,8 +105,12 @@ fi
 [[ ${behind:-} =~ ^[0-9]+$ ]] || answer full "GitHub did not say whether $sha has all of main"
 [ "$behind" -eq 0 ] || answer full "$sha lacks $behind commits of main, so its difference is not what a merge brings"
 
-DOC_PATTERNS=$(doc_patterns "$root") || answer full "the search for readers of $doc_dir/ failed"
+doc_use "$doc_docs"
+doc_patterns_docs=$(doc_patterns "$root") || answer full "the search for readers of $doc_docs/ failed"
+doc_use "$doc_probes"
+doc_patterns_probes=$(doc_patterns "$root") || answer full "the search for readers of $doc_probes/ failed"
 count=0
+probes=0
 while IFS= read -r line; do
 	[ -n "$line" ] || continue
 	count=$((count + 1))
@@ -113,8 +121,12 @@ while IFS= read -r line; do
 	*) answer full "$path is $status, not added or changed" ;;
 	esac
 	case $path in
-	"$doc_dir"/*.md) ;;
-	*) answer full "$path is not a markdown file in $doc_dir/" ;;
+	"$doc_docs"/*.md) DOC_PATTERNS=$doc_patterns_docs ;;
+	"$doc_probes"/*)
+		DOC_PATTERNS=$doc_patterns_probes
+		probes=$((probes + 1))
+		;;
+	*) answer full "$path is neither a markdown file in $doc_docs/ nor a probe in $doc_probes/" ;;
 	esac
 	if doc_read "$path"; then
 		answer full "$path is read by a build or a test (it is named as $doc_read_by)"
@@ -122,4 +134,6 @@ while IFS= read -r line; do
 done <<<"$files"
 [ "$count" -gt 0 ] || answer full "$sha does not differ from main"
 [ "$count" -lt "$limit" ] || answer full "$count files differ, GitHub's limit for one answer"
+[ "$probes" -eq 0 ] ||
+	answer probes "all $count files that differ from main are documents and probes that no build and no test reads"
 answer documents "all $count files that differ from main are documents that no build and no test reads"

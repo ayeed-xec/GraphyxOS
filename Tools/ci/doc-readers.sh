@@ -22,16 +22,25 @@
 # Tools/ci/check-doc-readers.sh holds that list to its word.
 #
 #   . Tools/ci/doc-readers.sh
+#   doc_use FOLDER            the folder to search for: "$doc_docs" or "$doc_probes"
 #   doc_patterns ROOT         print the patterns, one a line
 #   doc_sources ROOT PATTERN  print `file:line` of what gave a pattern
 #   doc_read PATH             true when a pattern of DOC_PATTERNS covers PATH
 #
-#   Tools/ci/doc-readers.sh [ROOT]   print the patterns
+#   Tools/ci/doc-readers.sh [ROOT [probes]]   print the patterns
 set -euo pipefail
 
-# The folder, written so that this file names no path into it.
-doc_dir=Docs
-doc_token="(^|[^A-Za-z0-9_.-])$doc_dir/[^][:space:]\"'\`()<>|;,&=[\\\\]*"
+# doc_use FOLDER: search for paths into this folder from now on. The documents
+# folder is the first; the probes that only a Mac runs are searched the same
+# way (ADR-875). The names are put together here so that this file names no
+# path into either.
+doc_use() {
+	doc_dir=$1
+	doc_token="(^|[^A-Za-z0-9_.-])$doc_dir/[^][:space:]\"'\`()<>|;,&=[\\\\]*"
+}
+doc_docs=Docs
+doc_probes=Tests/probes # a path into Tests, which is not searched for
+doc_use "$doc_docs"
 
 # doc_exempt ROOT: the pathspecs that leave the exempt files out.
 doc_exempt() {
@@ -51,7 +60,9 @@ doc_exempt_patterns() {
 	while IFS= read -r line || [ -n "$line" ]; do
 		line=${line%%#*}
 		read -r -a words <<<"$line"
-		for word in "${words[@]:1}"; do printf '%s\n' "$word"; done
+		for word in "${words[@]:1}"; do
+			[[ $word != "$doc_dir"/* ]] || printf '%s\n' "$word"
+		done
 	done <"$1/Tools/ci/doc-exempt.txt"
 }
 
@@ -68,7 +79,8 @@ doc_found() {
 			printf '%s:%s\n' "$where" "$doc_dir/${BASH_REMATCH[0]#*"$doc_dir"/}"
 			text=${text#*"${BASH_REMATCH[0]}"}
 		done
-	done < <(git -C "$root" grep -I -nE -e "$doc_token" -- . ':(exclude)*.md' ":(exclude)$doc_dir" "${exempt[@]}")
+	done < <(git -C "$root" grep -I -nE -e "$doc_token" -- . ':(exclude)*.md' ":(exclude)$doc_docs" \
+		":(exclude)$doc_dir" "${exempt[@]}")
 }
 
 # doc_pattern TOKEN: the pattern of one path as it stands in a file.
@@ -121,5 +133,6 @@ doc_read() {
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+	[ "${2:-}" != probes ] || doc_use "$doc_probes"
 	doc_patterns "${1:-$(CDPATH="" cd -- "$(dirname -- "$0")/../.." && pwd)}"
 fi

@@ -41,7 +41,14 @@ expect() {
 
 expect false true "a probe alone compiles the probes and runs no suite" push \
 	Tests/probes/coregraphics/clip/main.c
-expect false true "the runner of the probes is a probe" pull_request Tests/probes/run.sh Tests/probes/probe.h
+expect false true "the header of the probes is a probe" pull_request Tests/probes/probe.h
+expect true true "a probe that a host suite compiles runs the suites" push \
+	Tests/probes/commoncrypto/modes/main.c
+expect true true "so does the other one" push Tests/probes/commoncrypto/publickey/main.c
+expect true true "a stored result that a host suite compares with runs the suites" push \
+	"Tests/probes/results/20261231T105334Z-Mac15,6-25D125-disk.txt"
+expect true true "the runner of the probes, which the gates lint, runs the suites" push Tests/probes/run.sh
+expect false true "a new probe nothing names is a probe alone" push Tests/probes/new/thing/main.c
 expect true false "a suite alone runs the suites" push Kernel/libcc_kext/src/aes.c
 expect true true "a probe and a suite run both" pull_request \
 	Tests/probes/syscall/open-close/main.c Tests/host/libcc_kext_aes_kat/run.sh

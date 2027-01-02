@@ -68,8 +68,8 @@ if [ -f "$list" ]; then
 			continue
 		fi
 		for word in "${words[@]:1}"; do
-			[[ $word == "$doc_dir"/?* ]] ||
-				fault "$list: $file: '$word' is not a path into $doc_dir/"
+			[[ $word == "$doc_docs"/?* ]] || [[ $word == "$doc_probes"/?* ]] ||
+				fault "$list: $file: '$word' is not a path into $doc_docs/ or $doc_probes/"
 		done
 		[ "${#words[@]}" -eq 1 ] || continue
 		case $file in
@@ -88,23 +88,27 @@ if [ -f "$list" ]; then
 fi
 
 mapfile -t exempt < <(doc_exempt "$root")
-alone="(^|[^A-Za-z0-9_./-])[\"']${doc_dir}[\"']"
+alone="(^|[^A-Za-z0-9_./-])[\"']${doc_docs}[\"']"
 while IFS= read -r where; do
-	[ -z "$where" ] || fault "${where%%:*}:$(cut -d: -f2 <<<"$where"): names $doc_dir alone; write the path in one piece, so that the light run knows what is read"
-done < <(git -C "$root" grep -I -nE -e "$alone" -- . ':(exclude)*.md' ":(exclude)$doc_dir" "${exempt[@]}" || true)
+	[ -z "$where" ] || fault "${where%%:*}:$(cut -d: -f2 <<<"$where"): names $doc_docs alone; write the path in one piece, so that the light run knows what is read"
+done < <(git -C "$root" grep -I -nE -e "$alone" -- . ':(exclude)*.md' ":(exclude)$doc_docs" "${exempt[@]}" || true)
 
-patterns=$(doc_patterns "$root")
 total=0
-while IFS= read -r pattern; do
-	[ -n "$pattern" ] || continue
-	total=$((total + 1))
-	case $pattern in
-	"$doc_dir" | "$doc_dir"/\* | "$doc_dir"\* | \*)
-		fault "the pattern '$pattern' covers all of $doc_dir/, so no change would be a document; it comes from:"
-		doc_sources "$root" "$pattern" >&2
-		;;
-	esac
-done <<<"$patterns"
+for folder in "$doc_docs" "$doc_probes"; do
+	doc_use "$folder"
+	patterns=$(doc_patterns "$root")
+	while IFS= read -r pattern; do
+		[ -n "$pattern" ] || continue
+		total=$((total + 1))
+		case $pattern in
+		"$doc_dir" | "$doc_dir"/\* | "$doc_dir"\* | \*)
+			fault "the pattern '$pattern' covers all of $doc_dir/, so no change there would get a light run; it comes from:"
+			doc_sources "$root" "$pattern" >&2
+			;;
+		esac
+	done <<<"$patterns"
+done
+doc_use "$doc_docs"
 
 if [ "$faults" -ne 0 ]; then
 	echo "check-doc-readers: $faults faults" >&2

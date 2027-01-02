@@ -9,9 +9,11 @@
 # changed, as `suites=true|false` and `probes=true|false` in GITHUB_OUTPUT:
 #
 #   probes  when a file under Tests/probes/ changed;
-#   suites  when a file changed that is not under Tests/probes/, or is under
-#           Tests/probes/keymgr/, which started the suites before the probes
-#           were compiled here and still does.
+#   suites  when a file changed that is not under Tests/probes/, or is a probe
+#           that a build or a test reads: Tools/ci/doc-readers.sh finds those
+#           in the tree (two host suites compile a probe, one compares with a
+#           stored result), and Tests/probes/keymgr/ started the suites before
+#           the probes were compiled here and still does.
 #
 # The workflow's own path filter has already decided that the run starts; this
 # only divides it. When the changed files are not known (a run by hand, a new
@@ -23,7 +25,12 @@
 #                               for a pull request its base and its head
 #   CHANGED_FILES               for tests: a file with the changed paths, one a
 #                               line, in place of asking git
+#   CHANGED_ROOT                for tests: the tree to search for readers
 set -euo pipefail
+
+here=$(CDPATH="" cd -- "$(dirname -- "$0")" && pwd)
+# shellcheck source=Tools/ci/doc-readers.sh
+. "$here/doc-readers.sh"
 
 answer() { # answer <suites> <probes> <why>
 	echo "changed-jobs: suites=$1 probes=$2: $3"
@@ -63,17 +70,23 @@ else
 fi
 [ -n "$files" ] || answer true true "no changed file is known"
 
+doc_use "$doc_probes"
+DOC_PATTERNS=$(doc_patterns "${CHANGED_ROOT:-$(CDPATH="" cd -- "$here/../.." && pwd)}") ||
+	answer true true "the search for readers of the probes failed"
 suites=false
 probes=false
+why="by the changed files"
 while IFS= read -r path; do
 	[ -n "$path" ] || continue
 	case $path in
-	Tests/probes/keymgr/*)
+	"$doc_probes"/*)
 		probes=true
-		suites=true
+		if doc_read "$path"; then
+			suites=true
+			why="$path is read by a build or a test (it is named as $doc_read_by)"
+		fi
 		;;
-	Tests/probes/*) probes=true ;;
 	*) suites=true ;;
 	esac
 done <<<"$files"
-answer "$suites" "$probes" "by the changed files"
+answer "$suites" "$probes" "$why"
