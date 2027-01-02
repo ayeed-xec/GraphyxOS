@@ -672,6 +672,43 @@ build_test_roots() {
     done
 }
 
+# The root of Tests/boot/smoke-programs.sh (ADR-1091): open-source programs that Homebrew
+# built, from the directory REAL_PROGRAMS names, which Tests/programs/install.py wrote. They
+# are not ours to store, so without the variable there is no such root. No program is run
+# here. The signatures they came with stay; an unsigned one gets an ad hoc one. Sets
+# programs_cdhashes.
+build_programs() {
+    local report image out state file hash from=${REAL_PROGRAMS:-}/$arch _
+    programs_cdhashes=()
+    [ -n "${REAL_PROGRAMS:-}" ] || return 0
+    [ -f "$from/files" ] || {
+        echo "error: no $from/files: REAL_PROGRAMS is a directory of Tests/programs/install.py" >&2
+        exit 1
+    }
+    report=$("$FORGE" image -t "$arch-graphyx" programs 2>&1) || {
+        printf '%s\n' "$report" >&2
+        exit 1
+    }
+    report=$(tail -n 1 <<<"$report")
+    printf '%s\n' "$report"
+    image=${report##* Mach-O files, }
+    image=${image%/root.img}
+    while read -r hash _; do
+        programs_cdhashes+=("$hash")
+    done <"$image/cdhashes"
+    out=$tc_run/programs
+    mkdir "$out"
+    cp -a "$image/root" "$out/root"
+    cp -a "$from/root/." "$out/root/"
+    while read -r state file; do
+        file=$out/root/$file
+        [ "$state" = signed ] || "$FORGE" codesign --identifier "$(basename "$file")" "$file"
+        programs_cdhashes+=("$("$FORGE" codesign --cdhash "$file")")
+    done <"$from/files"
+    "$image/mkapfs" -z -n Programs "$out/root" "$boot_out/programs.img"
+    find "$out/root/cases" -name '*.run' | wc -l >"$boot_out/programs.cases"
+}
+
 # tcsign refuses a list that names one cdhash twice, and the userland, launchd
 # and test images share dyld and the system libraries, so each hash both carry
 # is listed once. Sets cdhash_args to the --cdhash options for the hashes given.
@@ -831,9 +868,11 @@ FACTS
         sign_disk
         build_userland
         build_test_roots
+        build_programs
         build_objc_suite
         trustcache_args "$cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}" \
+            "${programs_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -957,9 +996,11 @@ FACTS
         sign_disk
         build_userland
         build_test_roots
+        build_programs
         build_objc_suite
         trustcache_args "$cdhash" "$machipc_cdhash" "$apfsroot_cdhash" "$apfswrite_cdhash" "$disk_cdhash" \
-            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}"
+            "${userland_cdhashes[@]}" "${launchd_cdhashes[@]}" "${test_cdhashes[@]}" \
+            "${programs_cdhashes[@]}"
         "$tc_run/tcsign" build --out "$tc_run/trustcache.img" \
             --key-header "$tc_run/key/tc_build_key.h" "${cdhash_args[@]}" "${user_cdhash_args[@]}"
         cp "$tc_run/trustcache.img" "$boot_out/launchd-trustcache.img"
@@ -1014,8 +1055,7 @@ bash Tools/iig/build.sh --out "$build_root/host/bin/iig" >/dev/null
 IIG="$build_root/host/bin/iig" FORGE="$FORGE" bash Tests/iig/golden.sh
 
 step "iig: it refuses what it cannot generate from, with a reason and no output"
-IIG="$build_root/host/bin/iig" FORGE="$FORGE" BUILD_DIR="$build_root/host/iig-refused" \
-    bash Tests/iig/refused.sh
+IIG="$build_root/host/bin/iig" FORGE="$FORGE" bash Tests/iig/refused.sh
 fi # part
 
 if part tree; then

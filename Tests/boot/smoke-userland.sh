@@ -130,6 +130,8 @@ for arch in "$@"; do
 		"${vectors[@]}" \
 		'^threads: 16 checks, 0 failed$' \
 		'^init: threads exited with 0$' \
+		'^stack-probe: 21 checks, 0 failed$' \
+		'^init: stack-probe exited with 0$' \
 		'^queues: 10 checks, 0 failed$' \
 		'^init: queues exited with 0$' \
 		'^images: 12 checks, 0 failed$' \
