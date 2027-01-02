@@ -13,6 +13,7 @@
 #include "../paint/dither.h"
 #include "../paint/ramp.h"
 #include "context.h"
+#include "tiles.h"
 
 // The pixels, counted, because an image may share them with the context.
 struct pixels {
@@ -103,20 +104,6 @@ static bool bitmap_make_writable(struct bitmap *bitmap)
     return false;
 }
 
-// One operation: its colour, and the clip on the way to the pixels.
-struct painting {
-    struct blend_paint blend;
-    const struct clip *clip;
-    uint8_t *scratch;
-};
-
-static void paint_clipped(void *context, const struct span *span)
-{
-    struct painting *painting = context;
-
-    clip_span(painting->clip, span, painting->scratch, blend_span, &painting->blend);
-}
-
 static enum blend_mode mode_of(const struct state *state)
 {
     return state->blend_mode == kCGBlendModeClear  ? BLEND_CLEAR
@@ -124,88 +111,208 @@ static enum blend_mode mode_of(const struct state *state)
                                                    : BLEND_NORMAL;
 }
 
-// `paint` NULL: clears.
-static struct painting painting_start(CGContextRef context, const struct paint *paint)
+struct blend_source bitmap_source(CGContextRef context, const struct paint *paint, double alpha)
+{
+    const struct bitmap *bitmap = context->kind;
+    double color[COLOR_MAX_COMPONENTS] = {0};
+
+    if (bitmap->space != NULL)
+        color_convert(paint->space->space, paint->components, bitmap->space->space, color);
+    return blend_source_make(&bitmap->surface, color,
+                             paint->components[color_component_count(paint->space->space)] * alpha);
+}
+
+// One operation: its colour or its tiles, and the clip on the way to the pixels.
+struct painting {
+    struct blend_paint blend;
+    struct tiles *tiles; // instead of blend.source, or NULL
+    struct clip *clip;   // retained
+    uint8_t *scratch;
+};
+
+// What gives a shape to a span_function. It may be asked more than once.
+typedef bool (*shape_function)(const void *shape, span_function function, void *context);
+
+enum { TAKEN_MOST = 256 }; // pixels of tiles that are made at once
+
+static void paint_tiled(void *context, const struct span *span)
+{
+    const struct painting *painting = context;
+    uint8_t pixels[TAKEN_MOST * 4], alpha[TAKEN_MOST];
+    const struct blend_row row = {pixels, alpha, painting->tiles->opaque};
+
+    for (int32_t at = 0; at < span->length; at += TAKEN_MOST) {
+        struct span part = *span;
+
+        part.x += at;
+        part.length = span->length - at < TAKEN_MOST ? span->length - at : TAKEN_MOST;
+        if (span->mask != NULL)
+            part.mask += at;
+        tiles_take(painting->tiles, part.y, part.x, part.length, pixels, alpha);
+        blend_row(painting->blend.surface, painting->blend.mode, &part, &row);
+    }
+}
+
+static void paint_clipped(void *context, const struct span *span)
+{
+    struct painting *painting = context;
+
+    if (painting->tiles != NULL)
+        clip_span(painting->clip, span, painting->scratch, paint_tiled, painting);
+    else
+        clip_span(painting->clip, span, painting->scratch, blend_span, &painting->blend);
+}
+
+static void box_add(void *context, const struct span *span)
+{
+    struct pixel_box *box = context;
+
+    box->x0 = span->x < box->x0 ? span->x : box->x0;
+    box->x1 = span->x + span->length > box->x1 ? span->x + span->length : box->x1;
+    box->y0 = span->y < box->y0 ? span->y : box->y0;
+    box->y1 = span->y + 1 > box->y1 ? span->y + 1 : box->y1;
+}
+
+// The tiles for a shape. The pattern's code may draw into this very context, so it gets other
+// rasters than those that hold the shape.
+static struct tiles *shape_tiles(CGContextRef context, const struct paint *paint, double alpha,
+                                 shape_function shape, const void *of)
+{
+    struct pixel_box box = {INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
+    struct raster *raster = context->raster;
+    struct thin *thin = context->thin;
+    struct paint held = *paint;
+    struct tiles *tiles = NULL;
+
+    if (!shape(of, box_add, &box) || pixel_box_is_empty(box))
+        return NULL;
+    context->raster = raster_create();
+    context->thin = NULL;
+    if (context->raster != NULL) {
+        // The code may also set another paint.
+        CGColorSpaceRetain(held.space);
+        CGPatternRetain(held.pattern);
+        tiles = tiles_create(context, &held, alpha, box);
+        CGPatternRelease(held.pattern);
+        CGColorSpaceRelease(held.space);
+    }
+    raster_destroy(context->raster);
+    thin_destroy(context->thin);
+    context->raster = raster;
+    context->thin = thin;
+    return tiles;
+}
+
+// Paints a shape. `paint` NULL: clears. False without memory for the shape. The caller holds the
+// context.
+static bool paint_shape(CGContextRef context, const struct paint *paint, shape_function shape,
+                        const void *of)
 {
     struct bitmap *bitmap = context->kind;
     const struct state *state = context->state;
     struct painting painting = {
-        .blend = {.surface = &bitmap->surface, .mode = BLEND_CLEAR},
+        .blend = {.surface = &bitmap->surface,
+                  .mode = paint != NULL ? mode_of(state) : BLEND_CLEAR},
         .clip = state->clip,
         .scratch = bitmap->scratch,
     };
-    double color[COLOR_MAX_COMPONENTS] = {0};
+    span_function function = blend_span;
+    void *to = &painting.blend;
+    bool drawn = true;
 
-    if (paint == NULL)
-        return painting;
-    painting.blend.mode = mode_of(state);
-    if (bitmap->space != NULL)
-        color_convert(paint->space->space, paint->components, bitmap->space->space, color);
-    painting.blend.source = blend_source_make(
-        &bitmap->surface, color,
-        paint->components[color_component_count(paint->space->space)] * state->alpha);
-    return painting;
+    if (paint != NULL && paint->space->is_pattern) {
+        if (paint->pattern == NULL)
+            return true;
+        clip_retain(painting.clip);
+        painting.tiles = shape_tiles(context, paint, state->alpha, shape, of);
+        if (painting.tiles == NULL) {
+            clip_release(painting.clip);
+            return true;
+        }
+        function = paint_tiled;
+        to = &painting;
+    }
+    else if (paint != NULL) {
+        painting.blend.source = bitmap_source(context, paint, state->alpha);
+    }
+    if (!clip_is_box(painting.clip)) {
+        function = paint_clipped;
+        to = &painting;
+    }
+    // After the pattern's code, which may have made an image of these pixels.
+    if (bitmap_make_writable(bitmap))
+        drawn = shape(of, function, to);
+    if (painting.tiles != NULL) {
+        tiles_destroy(painting.tiles);
+        clip_release(painting.clip);
+    }
+    return drawn;
 }
 
-static void bitmap_sweep(CGContextRef context, enum fill_rule rule, const struct paint *paint)
-{
-    struct painting painting;
-    bool drawn;
+struct raster_shape {
+    struct raster *raster;
+    enum fill_rule rule;
+};
 
-    if (!bitmap_make_writable(context->kind))
-        return;
-    painting = painting_start(context, paint);
-    if (clip_is_box(painting.clip))
-        drawn = raster_sweep(context->raster, rule, blend_span, &painting.blend);
-    else
-        drawn = raster_sweep(context->raster, rule, paint_clipped, &painting);
-    if (!drawn)
-        REPORT_MISUSE("no memory to draw the shape");
+static bool raster_shape(const void *shape, span_function function, void *context)
+{
+    const struct raster_shape *of = shape;
+
+    return raster_sweep(of->raster, of->rule, function, context);
+}
+
+static bool thin_shape(const void *shape, span_function function, void *context)
+{
+    struct thin *const *of = shape;
+
+    return thin_sweep(*of, function, context);
+}
+
+struct box_shape {
+    struct box box;
+    struct pixel_box limits;
+    bool antialias;
+};
+
+static bool box_shape(const void *shape, span_function function, void *context)
+{
+    const struct box_shape *of = shape;
+
+    raster_rect(of->box, of->limits, of->antialias, function, context);
+    return true;
 }
 
 static void bitmap_paint_raster(CGContextRef context, enum fill_rule rule,
                                 const struct paint *paint)
 {
-    bitmap_sweep(context, rule, paint);
+    const struct raster_shape shape = {context->raster, rule};
+
+    if (!paint_shape(context, paint, raster_shape, &shape))
+        REPORT_MISUSE("no memory to draw the shape");
 }
 
 static void bitmap_paint_thin(CGContextRef context, const struct paint *paint)
 {
-    struct painting painting;
-    bool drawn;
+    struct thin *thin = context->thin;
 
-    if (!bitmap_make_writable(context->kind))
-        return;
-    painting = painting_start(context, paint);
-    if (clip_is_box(painting.clip))
-        drawn = thin_sweep(context->thin, blend_span, &painting.blend);
-    else
-        drawn = thin_sweep(context->thin, paint_clipped, &painting);
-    if (!drawn)
+    if (!paint_shape(context, paint, thin_shape, &thin))
         REPORT_MISUSE("no memory to draw the stroke");
 }
 
 static void bitmap_clear_raster(CGContextRef context)
 {
-    bitmap_sweep(context, FILL_WINDING, NULL);
+    bitmap_paint_raster(context, FILL_WINDING, NULL);
 }
 
 static void bitmap_paint_box(CGContextRef context, struct box box, const struct paint *paint,
                              bool clear)
 {
-    struct painting painting;
-    struct pixel_box limits = clip_box(context->state->clip);
+    struct box_shape shape = {box, clip_box(context->state->clip), context_antialiases(context)};
 
     // Without anti-aliasing it is not measured how a part of the clip is painted.
-    if (context_antialiases(context) && !clip_cut_rect(context->state->clip, &box))
+    if (shape.antialias && !clip_cut_rect(context->state->clip, &shape.box))
         return;
-    if (!bitmap_make_writable(context->kind))
-        return;
-    painting = painting_start(context, clear ? NULL : paint);
-    if (clip_is_box(painting.clip))
-        raster_rect(box, limits, context_antialiases(context), blend_span, &painting.blend);
-    else
-        raster_rect(box, limits, context_antialiases(context), paint_clipped, &painting);
+    (void)paint_shape(context, clear ? NULL : paint, box_shape, &shape);
 }
 
 enum { SHADED_MOST = 256 }; // pixels of a row that are made at once
@@ -513,6 +620,29 @@ CGContextRef CGBitmapContextCreate(void *data, size_t width, size_t height, size
 {
     return CGBitmapContextCreateWithData(data, width, height, bitsPerComponent, bytesPerRow, space,
                                          bitmapInfo, NULL, NULL);
+}
+
+CGContextRef bitmap_canvas(CGContextRef like, bool stencil, int32_t width, int32_t height)
+{
+    const struct bitmap *bitmap = like->kind;
+    CGColorSpaceRef space = bitmap->space;
+    CGBitmapInfo info = bitmap->info;
+
+    if (stencil || bitmap->surface.format == PIXEL_ALPHA8) {
+        space = NULL;
+        info = (CGBitmapInfo)kCGImageAlphaOnly;
+    }
+    else if (bitmap->surface.format == PIXEL_GRAY8) {
+        info = (CGBitmapInfo)kCGImageAlphaPremultipliedLast;
+    }
+    return CGBitmapContextCreate(NULL, (size_t)width, (size_t)height, 8, 0, space, info);
+}
+
+const struct surface *bitmap_surface(CGContextRef context)
+{
+    struct bitmap *bitmap = context_bitmap(context);
+
+    return bitmap != NULL && bitmap_make_writable(bitmap) ? &bitmap->surface : NULL;
 }
 
 // ---- asking ----

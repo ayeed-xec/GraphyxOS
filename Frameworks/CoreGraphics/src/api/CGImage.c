@@ -260,8 +260,8 @@ CGImageRef CGImageCreate(size_t width, size_t height, size_t bitsPerComponent, s
                          CGDataProviderRef provider, const CGFloat *decode, bool shouldInterpolate,
                          CGColorRenderingIntent intent)
 {
-    if (space == NULL) {
-        REPORT_MISUSE("the color space is NULL");
+    if (color_space_is_pattern(space)) {
+        REPORT_MISUSE("the color space is NULL or for patterns");
         return NULL;
     }
     if ((bitmapInfo & kCGBitmapAlphaInfoMask) == (CGBitmapInfo)kCGImageAlphaOnly) {
@@ -308,7 +308,7 @@ CGImageRef CGImageCreateCopyWithColorSpace(CGImageRef image, CGColorSpaceRef spa
 {
     CGImageRef copy;
 
-    if (image == NULL || space == NULL || image->is_mask ||
+    if (image == NULL || color_space_is_pattern(space) || image->is_mask ||
         CGColorSpaceGetNumberOfComponents(space) != image->component_count)
         return NULL;
     if (space == image->space)

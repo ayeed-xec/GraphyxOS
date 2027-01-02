@@ -59,6 +59,21 @@ static size_t current_elements(CGContextRef context)
     return count;
 }
 
+// The code of a cell: two shapes, and sometimes one in the context that is painted, with this very
+// pattern.
+static void draw_cell(void *outer, CGContextRef c)
+{
+    static unsigned calls;
+
+    CGContextSetRGBFillColor(c, 1, 0.5, 0, 0.5);
+    CGContextFillRect(c, CGRectMake(1, 1, 3, 2));
+    CGContextFillEllipseInRect(c, CGRectInset(CGContextGetClipBoundingBox(c), 1, 1));
+    if (++calls % 64 == 0) {
+        CGContextFillRect(outer, CGRectMake(0, 0, 5, 5));
+        CGContextRestoreGState(outer);
+    }
+}
+
 // The longest path, in elements, that an outline is made of.
 enum { MAX_OUTLINED = 1000 };
 
@@ -81,7 +96,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
         double a = 0, b = 0, d = 0, e = 0;
         CGImageRef image;
 
-        switch (next_byte(&in) % 34) {
+        switch (next_byte(&in) % 36) {
         case 0:
             CGContextSaveGState(c);
             break;
@@ -238,6 +253,34 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
             CGGradientRelease(gradient);
             break;
         }
+        case 34: {
+            CGAffineTransform m = CGAffineTransformIdentity;
+            CGFloat values[4];
+            CGRect bounds = next_rect(&in);
+            uint8_t kind = next_byte(&in);
+            CGColorSpaceRef patterns = CGColorSpaceCreatePattern(kind & 1 ? space : NULL);
+            CGPatternRef pattern;
+
+            if (kind & 2)
+                m = CGAffineTransformMake(next_number(&in), next_number(&in), next_number(&in),
+                                          next_number(&in), next_number(&in), next_number(&in));
+            a = next_number(&in), b = next_number(&in);
+            for (int i = 0; i < 4; i++)
+                values[i] = next_number(&in);
+            pattern = CGPatternCreate(c, bounds, m, a, b, (CGPatternTiling)(kind >> 2 & 3),
+                                      !(kind & 1), &(CGPatternCallbacks){0, draw_cell, NULL});
+            CGContextSetFillColorSpace(c, patterns);
+            CGContextSetFillPattern(c, pattern, values);
+            CGContextSetStrokeColorSpace(c, patterns);
+            CGContextSetStrokePattern(c, pattern, values);
+            CGPatternRelease(pattern);
+            CGColorSpaceRelease(patterns);
+            break;
+        }
+        case 35:
+            a = next_number(&in);
+            CGContextSetPatternPhase(c, CGSizeMake(a, next_number(&in)));
+            break;
         }
     }
     CGContextRelease(c);

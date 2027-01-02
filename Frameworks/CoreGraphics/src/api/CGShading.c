@@ -53,7 +53,7 @@ static struct CGShading *shading_create(float headroom, CGColorSpaceRef space,
 {
     struct CGShading *shading;
 
-    if (space == NULL || function == NULL || !headroom_is_valid(headroom) ||
+    if (color_space_is_pattern(space) || function == NULL || !headroom_is_valid(headroom) ||
         (!function_maps(function, 1, CGColorSpaceGetNumberOfComponents(space) + 1) &&
          !function_maps(function, 1, CGColorSpaceGetNumberOfComponents(space))))
         return NULL;

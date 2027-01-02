@@ -3,7 +3,7 @@
 
 // Fuzzer for src/paint: whatever the numbers are, a place is between 0 and 1, beyond an end
 // that goes on, or NaN; its colour is inside the table; and a part of a row is the same as the
-// whole.
+// whole. Of a tiling, steps are whole where they should be, and its range is not too large.
 
 #include <math.h>
 #include <stdlib.h>
@@ -11,8 +11,30 @@
 
 #include "paint/place.h"
 #include "paint/ramp.h"
+#include "paint/tiling.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
+
+static void tile(const double *n, bool distort)
+{
+    const struct affine matrix = {n[0], n[1], n[2], n[3], n[4], n[5]};
+    const struct box bounds = {n[6], n[7], n[8], n[9]};
+    const struct pixel_box box = {0, 0, 100, 80};
+    struct tile_range range;
+    struct tiling t;
+
+    if (!tiling_make(&t, &matrix, bounds, n[10], n[11], distort))
+        return;
+    if (!(t.bounds.x1 >= t.bounds.x0 && t.bounds.y1 >= t.bounds.y0))
+        abort();
+    if (t.constant && !(t.straight && t.across.x >= 1 && t.up.y >= 1 &&
+                        t.across.x == floor(t.across.x) && t.up.y == floor(t.up.y)))
+        abort();
+    if (tiling_range(&t, box, 40000, &range) &&
+        (range.i1 <= range.i0 || range.j1 <= range.j0 ||
+         (range.i1 - range.i0) * (range.j1 - range.j0) > 40000))
+        abort();
+}
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
@@ -30,6 +52,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     for (int i = 0; i < 13; i++)
         if (data[2] >> (i % 8) & 1) // numbers of a usual size, often whole
             n[i] = (double)(int8_t)data[12 + 8 * i] / (1 + (data[3] & 3));
+    tile(n, data[1] & 4);
     if (x > INT32_MAX - COUNT)
         x -= COUNT;
 

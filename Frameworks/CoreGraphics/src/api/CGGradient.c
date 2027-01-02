@@ -63,7 +63,7 @@ static struct CGGradient *gradient_create(float headroom, CGColorSpaceRef space,
     size_t parts = CGColorSpaceGetNumberOfComponents(space) + 1;
     struct CGGradient *gradient;
 
-    if (space == NULL || count == 0 || !headroom_is_valid(headroom) ||
+    if (color_space_is_pattern(space) || count == 0 || !headroom_is_valid(headroom) ||
         count > (SIZE_MAX / 2 - sizeof(*gradient)) / ((parts + 1) * sizeof(CGFloat)))
         return NULL;
     if (places == NULL && count == 1)

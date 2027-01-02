@@ -12,6 +12,7 @@
 #include "paint/dither.h"
 #include "paint/place.h"
 #include "paint/ramp.h"
+#include "paint/tiling.h"
 
 static unsigned long checks;
 
@@ -517,8 +518,104 @@ static void check_dither(void)
     CHECK(dither_byte(100 * 256 + 128, DITHER_NEAREST) == 101);
 }
 
+// ---- tiling ----
+
+static struct tiling tiling_of(struct affine m, struct box bounds, double x, double y, bool distort)
+{
+    struct tiling t;
+
+    CHECK(tiling_make(&t, &m, bounds, x, y, distort));
+    return t;
+}
+
+static void check_tiling_known(void)
+{
+    const struct box ten = {0, 0, 10, 10};
+    struct tiling t = tiling_of((struct affine){1, 0, 0, -1, 3, 50}, ten, 10, 12, false);
+
+    CHECK(t.straight && t.constant && t.across.x == 10 && t.up.y == 12);
+    CHECK(t.bounds.x0 == 3 && t.bounds.y0 == 40 && t.bounds.x1 == 13 && t.bounds.y1 == 50);
+    // The left and lower side go to the nearest pixel.
+    t = tiling_of((struct affine){1, 0, 0, -1, 3.4, 50.6}, ten, 10, 10, false);
+    CHECK(t.bounds.x0 == 3 && t.bounds.y1 == 51 && t.cell.tx == 3 && t.cell.ty == 51);
+    // 10.4 pixels apart: the cell is stretched to 10, or each goes to its own nearest pixel.
+    t = tiling_of((struct affine){1.04, 0, 0, -1, 0, 50}, ten, 10, 10, true);
+    CHECK(t.constant && t.across.x == 10 && fabs(t.cell.a - 1) < 1e-12 &&
+          fabs(t.bounds.x1 - 10) < 1e-9);
+    t = tiling_of((struct affine){1.04, 0, 0, -1, 0, 50}, ten, 10, 10, false);
+    CHECK(t.straight && !t.constant && t.cell.a == 1.04);
+    CHECK(tiling_offset(&t, 1, 0).x == 10 && tiling_offset(&t, 2, 0).x == 21 &&
+          tiling_offset(&t, -1, 3).x == -10 && tiling_offset(&t, -1, 3).y == 30);
+    // A quarter turn: the steps change places.
+    t = tiling_of((struct affine){0, 1, 1, 0, 0, 0}, ten, 10, 20, false);
+    CHECK(t.straight && t.constant && t.across.x == 20 && t.up.y == 10);
+    // Steps below a pixel become one, or every n-th cell.
+    t = tiling_of((struct affine){0.01, 0, 0, 0.01, 0, 0}, ten, 10, 10, false);
+    CHECK(t.constant && t.across.x == 1 && t.up.y == 1);
+    t = tiling_of((struct affine){0.01, 0.01, -0.01, 0.01, 5, 6}, ten, 10, 10, false);
+    CHECK(!t.straight && hypot(t.across.x, t.across.y) >= 1 && hypot(t.across.x, t.across.y) < 2);
+    CHECK(t.cell.tx == 5 && t.cell.ty == 6 && fabs(t.cell.a - 0.08) < 1e-12);
+}
+
+static void check_tiling_wrong(void)
+{
+    const struct box ten = {0, 0, 10, 10};
+    const struct affine one = affine_identity, flat = {1, 1, 1, 1, 0, 0}, no = {NAN, 0, 0, 1, 0, 0};
+    struct tiling t;
+
+    CHECK(!tiling_make(&t, &one, ten, 0, 10, true));
+    CHECK(!tiling_make(&t, &one, ten, 10, NAN, true));
+    CHECK(!tiling_make(&t, &one, ten, INFINITY, 10, true));
+    CHECK(!tiling_make(&t, &one, (struct box){0, 0, 0, 10}, 10, 10, true));
+    CHECK(!tiling_make(&t, &one, (struct box){0, 0, 1e300, 10}, 10, 10, true));
+    CHECK(!tiling_make(&t, &flat, ten, 10, 10, true));
+    CHECK(!tiling_make(&t, &no, ten, 10, 10, true));
+}
+
+static bool touches(const struct tiling *t, struct pixel_box box, int64_t i, int64_t j)
+{
+    struct point by = tiling_offset(t, i, j);
+
+    return t->bounds.x0 + by.x < box.x1 && t->bounds.x1 + by.x > box.x0 &&
+           t->bounds.y0 + by.y < box.y1 && t->bounds.y1 + by.y > box.y0;
+}
+
+// Every cell that touches the box is in the range.
+static void check_tiling_range(void)
+{
+    const struct pixel_box box = {-7, 3, 25, 30};
+
+    for (int round = 0; round < 300; round++) {
+        struct affine m = {next_random(-3, 3), next_random(-3, 3),   next_random(-3, 3),
+                           next_random(-3, 3), next_random(-20, 20), next_random(-20, 20)};
+        struct box bounds = {next_random(-5, 0), next_random(-5, 0), next_random(1, 9),
+                             next_random(1, 9)};
+        struct tile_range range;
+        struct tiling t;
+        bool whole = true;
+
+        if (round % 3 == 0)
+            m.b = m.c = 0;
+        if (round % 3 == 1)
+            m.a = m.d = 0;
+        if (fabs(m.a * m.d - m.b * m.c) < 0.5)
+            continue;
+        t = tiling_of(m, bounds, next_random(1, 9), next_random(1, 9), round % 2 == 0);
+        CHECK(tiling_range(&t, box, 1 << 20, &range));
+        for (int64_t i = -150; i < 150; i++)
+            for (int64_t j = -150; j < 150; j++)
+                if (touches(&t, box, i, j))
+                    whole = whole && i >= range.i0 && i < range.i1 && j >= range.j0 && j < range.j1;
+        CHECK(whole);
+        CHECK(!tiling_range(&t, box, 1, &range));
+    }
+}
+
 int main(void)
 {
+    check_tiling_known();
+    check_tiling_wrong();
+    check_tiling_range();
     check_ramp();
     check_store();
     check_dither();

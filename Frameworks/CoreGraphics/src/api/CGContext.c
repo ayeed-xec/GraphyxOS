@@ -23,6 +23,8 @@ static void state_clear(struct state *state)
     clip_release(state->clip);
     CGColorSpaceRelease(state->fill.space);
     CGColorSpaceRelease(state->stroke.space);
+    CGPatternRelease(state->fill.pattern);
+    CGPatternRelease(state->stroke.pattern);
     dash_release(state->dash);
 }
 
@@ -89,7 +91,29 @@ void CGContextRelease(CGContextRef c)
 
 static struct paint paint_black(void)
 {
-    return (struct paint){CGColorSpaceRetain(color_space_shared(COLOR_DEVICE_GRAY)), {0, 1}};
+    return (struct paint){CGColorSpaceRetain(color_space_shared(COLOR_DEVICE_GRAY)), NULL, {0, 1}};
+}
+
+// The default values, in a state that holds nothing. False without memory for the clip.
+static bool state_start(struct state *state, struct pixel_box bounds)
+{
+    *state = (struct state){
+        .next = state->next,
+        .ctm = affine_identity,
+        .clip = clip_create(bounds),
+        .fill = paint_black(),
+        .stroke = paint_black(),
+        .line_width = 1,
+        .miter_limit = 10,
+        .alpha = 1,
+        .cap = kCGLineCapButt,
+        .join = kCGLineJoinMiter,
+        .blend_mode = kCGBlendModeNormal,
+        .interpolation = kCGInterpolationDefault,
+        .intent = kCGRenderingIntentDefault,
+        .should_antialias = true,
+    };
+    return state->clip != NULL && state->fill.space != NULL && state->stroke.space != NULL;
 }
 
 CGContextRef context_create(const struct context_ops *ops, void *kind, int32_t width,
@@ -111,24 +135,9 @@ CGContextRef context_create(const struct context_ops *ops, void *kind, int32_t w
     context->allows_antialiasing = true;
     context->raster = raster_create();
     context->state = state;
+    context->pattern_space = affine_identity;
     path_init(&context->path);
-    if (state != NULL) {
-        state->ctm = affine_identity;
-        state->clip = clip_create(context->bounds);
-        state->fill = paint_black();
-        state->stroke = paint_black();
-        state->line_width = 1;
-        state->miter_limit = 10;
-        state->alpha = 1;
-        state->cap = kCGLineCapButt;
-        state->join = kCGLineJoinMiter;
-        state->blend_mode = kCGBlendModeNormal;
-        state->interpolation = kCGInterpolationDefault;
-        state->intent = kCGRenderingIntentDefault;
-        state->should_antialias = true;
-    }
-    if (state == NULL || state->clip == NULL || state->fill.space == NULL ||
-        state->stroke.space == NULL || context->raster == NULL) {
+    if (state == NULL || !state_start(state, context->bounds) || context->raster == NULL) {
         CFRelease(context);
         return NULL;
     }
@@ -147,6 +156,36 @@ static bool missing_context(const char *function)
 }
 
 // ---- graphics states ----
+
+static void clip_set(CGContextRef c, struct clip *clip);
+
+// Gives the state on top back.
+static void state_pop(CGContextRef c)
+{
+    struct state *state = c->state;
+
+    c->state = state->next;
+    state_clear(state);
+    state->next = c->free_states;
+    c->free_states = state;
+}
+
+void context_restart(CGContextRef c, struct affine m)
+{
+    struct state old;
+
+    path_reset(&c->path);
+    c->has_empty_path = false;
+    c->allows_antialiasing = true;
+    while (c->state->next != NULL)
+        state_pop(c);
+    old = *c->state;
+    if (!state_start(c->state, c->bounds))
+        clip_set(c, NULL);
+    c->state->ctm = m;
+    c->pattern_space = m;
+    state_clear(&old); // last: giving back a pattern may run the program's code
+}
 
 void CGContextSaveGState(CGContextRef c)
 {
@@ -169,6 +208,8 @@ void CGContextSaveGState(CGContextRef c)
     clip_retain(state->clip);
     CGColorSpaceRetain(state->fill.space);
     CGColorSpaceRetain(state->stroke.space);
+    CGPatternRetain(state->fill.pattern);
+    CGPatternRetain(state->stroke.pattern);
     if (state->dash != NULL)
         atomic_fetch_add_explicit(&state->dash->references, 1, memory_order_relaxed);
     c->state = state;
@@ -176,19 +217,13 @@ void CGContextSaveGState(CGContextRef c)
 
 void CGContextRestoreGState(CGContextRef c)
 {
-    struct state *state;
-
     if (!HAS_CONTEXT(c))
         return;
-    state = c->state;
-    if (state->next == NULL) {
+    if (c->state->next == NULL) {
         REPORT_MISUSE("no graphics state was saved");
         return;
     }
-    c->state = state->next;
-    state_clear(state);
-    state->next = c->free_states;
-    c->free_states = state;
+    state_pop(c);
 }
 
 // ---- the transform ----
@@ -394,10 +429,13 @@ void CGContextSetAllowsAntialiasing(CGContextRef c, bool allowsAntialiasing)
 
 // ---- colours ----
 
-// `components` is NULL for the first colour of a space: black, or what is nearest to it.
-static void paint_set(struct paint *paint, CGColorSpaceRef space, const CGFloat *components)
+// `components` is NULL for the first colour of a space: black, or what is nearest to it. A pattern
+// space has none, and nothing is painted until it gets a pattern.
+static void paint_set_with(struct paint *paint, CGColorSpaceRef space, CGPatternRef pattern,
+                           const CGFloat *components)
 {
     size_t count = CGColorSpaceGetNumberOfComponents(space);
+    CGPatternRef old = paint->pattern;
 
     if (space == NULL) {
         REPORT_MISUSE("the color space is NULL");
@@ -416,18 +454,58 @@ static void paint_set(struct paint *paint, CGColorSpaceRef space, const CGFloat 
         if (CGColorSpaceGetModel(space) == kCGColorSpaceModelCMYK)
             paint->components[3] = 1;
     }
+    paint->pattern = CGPatternRetain(pattern);
+    CGPatternRelease(old); // may run the program's code
+}
+
+static void paint_set(struct paint *paint, CGColorSpaceRef space, const CGFloat *components)
+{
+    paint_set_with(paint, space, NULL, components);
+}
+
+static void paint_set_color(struct paint *paint, CGColorRef color)
+{
+    paint_set_with(paint, color->space, color->pattern, color->components);
+}
+
+// In the space that was set before, which must be one for such a pattern.
+static void paint_set_pattern(struct paint *paint, CGPatternRef pattern, const CGFloat *components)
+{
+    if (!pattern_fits(pattern, paint->space) || components == NULL) {
+        REPORT_MISUSE("the color space is not one for this pattern, or something is NULL");
+        return;
+    }
+    paint_set_with(paint, paint->space, pattern, components);
+}
+
+void CGContextSetFillPattern(CGContextRef c, CGPatternRef pattern, const CGFloat *components)
+{
+    if (HAS_CONTEXT(c))
+        paint_set_pattern(&c->state->fill, pattern, components);
+}
+
+void CGContextSetStrokePattern(CGContextRef c, CGPatternRef pattern, const CGFloat *components)
+{
+    if (HAS_CONTEXT(c))
+        paint_set_pattern(&c->state->stroke, pattern, components);
+}
+
+void CGContextSetPatternPhase(CGContextRef c, CGSize phase)
+{
+    if (HAS_CONTEXT(c))
+        c->state->pattern_phase = phase;
 }
 
 void CGContextSetFillColorWithColor(CGContextRef c, CGColorRef color)
 {
     if (HAS_CONTEXT(c) && color != NULL)
-        paint_set(&c->state->fill, color->space, color->components);
+        paint_set_color(&c->state->fill, color);
 }
 
 void CGContextSetStrokeColorWithColor(CGContextRef c, CGColorRef color)
 {
     if (HAS_CONTEXT(c) && color != NULL)
-        paint_set(&c->state->stroke, color->space, color->components);
+        paint_set_color(&c->state->stroke, color);
 }
 
 void CGContextSetFillColorSpace(CGContextRef c, CGColorSpaceRef space)
@@ -442,15 +520,24 @@ void CGContextSetStrokeColorSpace(CGContextRef c, CGColorSpaceRef space)
         paint_set(&c->state->stroke, space, NULL);
 }
 
+// Numbers alone are no colour there.
+static bool has_pattern_space(const struct paint *paint)
+{
+    if (!paint->space->is_pattern)
+        return false;
+    REPORT_MISUSE("the color space needs a pattern");
+    return true;
+}
+
 void CGContextSetFillColor(CGContextRef c, const CGFloat *components)
 {
-    if (HAS_CONTEXT(c) && components != NULL)
+    if (HAS_CONTEXT(c) && components != NULL && !has_pattern_space(&c->state->fill))
         paint_set(&c->state->fill, c->state->fill.space, components);
 }
 
 void CGContextSetStrokeColor(CGContextRef c, const CGFloat *components)
 {
-    if (HAS_CONTEXT(c) && components != NULL)
+    if (HAS_CONTEXT(c) && components != NULL && !has_pattern_space(&c->state->stroke))
         paint_set(&c->state->stroke, c->state->stroke.space, components);
 }
 
@@ -727,10 +814,20 @@ static void paint_stroke(CGContextRef c, double width)
         c->ops->paint_raster(c, FILL_WINDING, &c->state->stroke);
 }
 
+// A pattern's code may give back what the caller holds of the context. NULL when none can run.
+static CGContextRef hold(CGContextRef c)
+{
+    return c->state->fill.pattern != NULL || c->state->stroke.pattern != NULL ? CGContextRetain(c)
+                                                                              : NULL;
+}
+
 void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode)
 {
+    CGContextRef held;
+
     if (!HAS_CONTEXT(c))
         return;
+    held = hold(c);
     if (mode == kCGPathFill || mode == kCGPathFillStroke)
         paint_fill(c, &c->path, NULL, FILL_WINDING);
     else if (mode == kCGPathEOFill || mode == kCGPathEOFillStroke)
@@ -738,6 +835,7 @@ void CGContextDrawPath(CGContextRef c, CGPathDrawingMode mode)
     if (mode == kCGPathStroke || mode == kCGPathFillStroke || mode == kCGPathEOFillStroke)
         paint_stroke(c, c->state->line_width);
     current_path_reset(c);
+    CGContextRelease(held);
 }
 
 void CGContextFillPath(CGContextRef c)
@@ -842,6 +940,7 @@ static bool rect_to_box(CGContextRef c, CGRect rect, struct box *box)
 
 void CGContextFillRects(CGContextRef c, const CGRect *rects, size_t count)
 {
+    CGContextRef held;
     struct box box;
 
     if (!HAS_CONTEXT(c))
@@ -850,7 +949,9 @@ void CGContextFillRects(CGContextRef c, const CGRect *rects, size_t count)
     if (rects == NULL || count == 0)
         return;
     if (count == 1 && !CGRectIsNull(rects[0]) && rect_to_box(c, rects[0], &box)) {
+        held = hold(c);
         c->ops->paint_box(c, box, &c->state->fill, false);
+        CGContextRelease(held);
         return;
     }
     // One shape: where two of the rectangles overlap the colour is painted once. Ours:
@@ -863,8 +964,10 @@ void CGContextFillRects(CGContextRef c, const CGRect *rects, size_t count)
         }
         add_rect(&c->path, &c->state->ctm, rects[i]);
     }
+    held = hold(c);
     paint_fill(c, &c->path, NULL, FILL_WINDING);
     current_path_reset(c);
+    CGContextRelease(held);
 }
 
 void CGContextFillRect(CGContextRef c, CGRect rect)
@@ -874,12 +977,16 @@ void CGContextFillRect(CGContextRef c, CGRect rect)
 
 void CGContextStrokeRectWithWidth(CGContextRef c, CGRect rect, CGFloat width)
 {
+    CGContextRef held;
+
     if (!HAS_CONTEXT(c))
         return;
+    held = hold(c);
     current_path_reset(c);
     add_rect(&c->path, &c->state->ctm, rect);
     paint_stroke(c, width);
     current_path_reset(c);
+    CGContextRelease(held);
 }
 
 void CGContextStrokeRect(CGContextRef c, CGRect rect)

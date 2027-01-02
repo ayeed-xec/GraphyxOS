@@ -466,34 +466,43 @@ inside the targets.
 
 ## Phase 3: patterns
 
-One pull request: the 10 names of phase 3. What is marked R320 waits for the lines of
-`coregraphics/pattern`.
+One pull request: the 10 names of phase 3. The rules that wait for the lines of
+`coregraphics/pattern` (R320) are listed in `Docs/spec/CoreGraphics.md`; all that concern places are
+in `src/paint/tiling.c`.
 
-- **Objects.** `CGPattern` keeps its bounds, matrix, steps, tiling, whether it is coloured, and the
-  callbacks; `releaseInfo` is called once. A pattern colour space keeps its base space, NULL for
-  coloured patterns. A `CGColor` of such a space holds the pattern and the components of the base
-  colour, and two are equal when both are.
-- **State.** `struct paint` gets a pattern, which it retains, and its phase. The matrix of a pattern
-  goes to the context's base space and not to the user space of the moment (S1 8.7.3.1), so that
-  tiles of two shapes meet. The phase moves the tiles in that space.
-- **Cell.** One cell is drawn once for a drawing call, before the first pixel of it is painted,
-  because the callback is the program's code and may draw into the same context or change it. It is
-  drawn by the callback into a bitmap context of our own: of the destination's format for a coloured
-  pattern; of coverage alone for a stencil, which takes its colour afterwards. The callback sees a
-  fresh state with the pattern's matrix and a clip of its bounds.
-- **Tiling.** The steps in pixels are rounded, or not, as the tiling says; which, and how a cell
-  between pixels is placed, is R320 `tiling`. With steps on whole pixels and no rotation a row of the
-  destination is made of copied pieces of cell rows and goes to `blend_row`, as a gradient's does.
-  Everything else, which is a rotated matrix, or a cell larger than its steps so that cells overlap,
-  draws the cell again for each tile through the clip: slower, and right.
-- **Painting.** `context_ops` needs no new entry: `struct paint` names the pattern, and the bitmap
-  context turns spans into rows. Fills, strokes, rectangles and thin strokes get patterns that way.
-- **Untrusted input.** Bounds and steps can be anything. Nothing is painted for a step of 0 or one
-  that is not finite, and for a matrix without an inverse. The bitmap of a cell is never larger than
-  the clip's box: of a larger cell only the part in it is drawn. Tiles are counted before they are
-  drawn; cells far below a pixel are drawn into one tile of whole pixels first, so that the work
-  is bounded by the pixels of the clip. A pattern whose callback fills with the same pattern stops at
-  a fixed depth, where nothing is painted.
+- **Objects** (`src/api/CGPattern.c`). `CGPattern` keeps its bounds, matrix, steps, tiling, whether
+  it is coloured, and the callbacks; `releaseInfo` is called once. A pattern colour space keeps its
+  base space, NULL for coloured patterns. A `CGColor` of such a space holds the pattern and the
+  components of the base colour, and two are equal when both are.
+- **State.** `struct paint` has a pattern, which it retains; the phase is in the state. The matrix of
+  a pattern goes to the context's `pattern_space` and not to the user space of the moment (S1
+  8.7.3.1), so that tiles of two shapes meet. In a cell that is the space of the cell.
+- **Places** (`src/paint/tiling.c`). From the matrix, the bounds, the steps and the tiling: where the
+  first cell lies, how far the others are from it, and which of them can touch a box. Cells along the
+  rows and columns are whole pixels apart.
+- **Pixels** (`src/api/tiles.c`, ADR-908). A bitmap context of our own, the canvas, has the
+  destination's format with an alpha, or coverage alone for a stencil. It is made in one of three ways:
+
+  | Cells | Canvas | Calls of the code |
+  |---|---|---|
+  | along the rows, the same distance apart | one step, which repeats | 1 |
+  | along the rows, distances that differ | the box of the shape; a picture of the cell at each place | 1 |
+  | turned, or much larger than the shape | the box of the shape | 1 for each cell in it |
+
+- **Painting.** The colour of a stencil and the alpha go into the canvas once; then each span takes a
+  row of pixels and gives it to `blend_row`, as a gradient does. Fills, strokes, rectangles and thin
+  strokes get patterns that way, through `paint_shape` in `CGBitmapContext.c`.
+- **The program's code** may draw into the context that is being painted. So the shape is measured
+  first, the context gets other rasters while the code runs, and clip, alpha and blend mode are those
+  of the call. After each cell the canvas's states are made new.
+- **Untrusted input.** Nothing is painted for a step of 0, for numbers that are not finite or beyond
+  10^12 pixels, and for a matrix without an inverse. A canvas never has more
+  pixels than four times the shape's box and 65536. Steps below a pixel become one pixel, or of turned cells every n-th is drawn n
+  times as large, and more than four cells for each pixel are refused. A pattern whose code
+  paints with that pattern stops there, and patterns in cells of patterns stop at the eighth.
+- **Speed.** A million pixels (`coregraphics/speed:pattern` and `pattern-turned`, cells of 16 by 16)
+  take 1.0 ms with cells along the rows and 55 ms with turned ones, where the program's code runs 4000
+  times, on the machine of the phase 2 numbers. macOS's times are not measured yet.
 
 ## Clipping to a mask
 

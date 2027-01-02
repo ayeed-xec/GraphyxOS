@@ -21,11 +21,11 @@ geometry@x86_64 transform-make 2 digits:1e-15 *1e20*
 
 # Spaces of phase 6.
 color color 5 later case=generic-*
-color space-made 24 later *
-color space 24 later *
-color space-flags 24 later *
+color space-made 23 later *
+color space 23 later *
+color space-flags 23 later *
 # ICC data, phase 6.
-color space-icc 36 later *
+color space-icc 35 later *
 color match 26 later *-ITUR_*
 color match 13 later *-ROMMRGB-*
 color match 13 later *-AdobeRGB1998-*

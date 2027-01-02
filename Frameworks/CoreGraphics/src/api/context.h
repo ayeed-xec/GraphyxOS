@@ -8,6 +8,7 @@
 #ifndef API_CONTEXT_H
 #define API_CONTEXT_H
 
+#include "../blend/blend.h"
 #include "../paint/place.h"
 #include "../raster/clip.h"
 #include "../raster/raster.h"
@@ -18,6 +19,7 @@
 // makes no object.
 struct paint {
     CGColorSpaceRef space; // retained
+    CGPatternRef pattern;  // retained; NULL in a pattern space: nothing is painted
     CGFloat components[COLOR_MAX_COMPONENTS + 1];
 };
 
@@ -42,7 +44,10 @@ struct state {
     CGInterpolationQuality interpolation;
     CGColorRenderingIntent intent;
     bool should_antialias;
+    CGSize pattern_phase; // in device space
 };
+
+struct pattern_frame;
 
 // A colour for each place along a gradient.
 struct shader {
@@ -81,12 +86,18 @@ struct CGContext {
     struct thin *thin;       // NULL until there is a thin stroke
     struct pixel_box bounds; // the whole context
     bool allows_antialiasing;
+    struct affine pattern_space;          // from the space that patterns lie in to device space
+    const struct pattern_frame *patterns; // that are being drawn into it, or for it
 };
 
 // A context of a kind with its first state: the default values of claim 58. Takes over `kind`,
 // which ops->destroy frees, also when this fails.
 CGContextRef context_create(const struct context_ops *ops, void *kind, int32_t width,
                             int32_t height);
+
+// Forgets the path and all states but one, which gets the default values and `m` as its matrix and
+// as the space of patterns.
+void context_restart(CGContextRef context, struct affine m);
 
 // What ops->... need to ask.
 static inline bool context_antialiases(CGContextRef context)
@@ -103,5 +114,13 @@ static inline struct affine context_rows(CGContextRef context)
 // The bitmap behind a context, or NULL when it is of another kind.
 struct bitmap;
 struct bitmap *context_bitmap(CGContextRef context);
+
+// An empty bitmap of the same colours that always keeps an alpha, or for a stencil one of alpha
+// alone. NULL without memory.
+CGContextRef bitmap_canvas(CGContextRef like, bool stencil, int32_t width, int32_t height);
+// Its pixels, to write to. NULL for NULL and without memory.
+const struct surface *bitmap_surface(CGContextRef context);
+// The colour of a paint and its alpha times `alpha`, for the context's pixels.
+struct blend_source bitmap_source(CGContextRef context, const struct paint *paint, double alpha);
 
 #endif

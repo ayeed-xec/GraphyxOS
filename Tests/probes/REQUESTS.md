@@ -1394,7 +1394,7 @@ windows they open themselves, take no picture and ask for no permission.
 - Needed by: CoreGraphics, the benchmark comparison (ADR-902).
 - Spec: `Docs/spec/CoreGraphics.md`
 - Probe: `Tests/probes/coregraphics/speed`
-- Asks: `machine`; `scene` (33 scenes: best time, pixels and a checksum of the picture). Run it on
+- Asks: `machine`; `scene` (35 scenes, of which `pattern` and `pattern-turned` are new and open: best time, pixels and a checksum of the picture). Run it on
   an idle machine on mains power; the times differ from run to run.
 - State: observed in `results/20270101T193152Z-Mac15,6-25D125-disk.txt`, macOS 26.3
 
@@ -1407,6 +1407,18 @@ windows they open themselves, take no picture and ask for no permission.
   mixed where), `circles` (two circles in 13 positions), `conic`, `matrix`, `state` (alpha, blend mode,
   clip), `function` (when a CGFunction is called and with what), `wrong` (arguments that are not valid).
 - State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt`, macOS 26.6.2
+
+### R320 coregraphics/pattern: how patterns become pixels
+- Needed by: CoreGraphics, phase 3.
+- Spec: `Docs/spec/CoreGraphics.md`
+- Probe: `Tests/probes/coregraphics/pattern`
+- Asks: `create` (steps, bounds and callbacks that are not valid), `space` and `color` (pattern spaces
+  and the colours in them), `set` (spaces, patterns and numbers that do not belong together), `called`
+  (how often the code of a cell runs, and in what context), `nested` (a pattern in a pattern),
+  `matrix` (in which space cells and phase lie), `tiling` (the three tilings with steps that are not
+  whole, moved cells, gaps and overlaps), `turned`, `stencil`, `painted` (alpha, blend modes, shapes),
+  `formats` (gray and alpha alone).
+- State: open
 
 ### R329 coregraphics/dashes: what one stroke with very many dashes paints, and how long it takes
 - Needed by: CoreGraphics, phase 2.

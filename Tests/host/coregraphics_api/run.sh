@@ -48,6 +48,8 @@ library thread -fsanitize=thread
 clang "${warn[@]}" "${memory[@]}" "$root/Tests/images/userland/coregraphics.c" "$out"/memory/*.o \
     -lm -lpthread -o "$out/program"
 clang "${warn[@]}" "${memory[@]}" "$here/check.c" "$out"/memory/*.o -lm -lpthread -o "$out/check"
+clang "${warn[@]}" "${memory[@]}" "$here/patterns.c" "$out"/memory/*.o -lm -lpthread \
+    -o "$out/patterns"
 clang "${warn[@]}" "${memory[@]}" "$here/measured.c" "$out"/memory/*.o -lm -lpthread \
     -o "$out/measured"
 # The same objects but one.
@@ -64,6 +66,7 @@ clang "${warn[@]}" -fsanitize=thread "$here/check.c" "$out"/thread/*.o -lm -lpth
     -o "$out/check-thread"
 
 "$out/program"
+"$out/patterns"
 "$out/measured" "$out"
 echo "$name: with the affine functions of arm64"
 "$out/measured-fused" "$out"

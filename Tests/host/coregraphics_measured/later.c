@@ -32,7 +32,6 @@ LATER(CGColorSpaceRef, CGColorSpaceCreateIndexed, CGColorSpaceRef base, size_t l
       const unsigned char *table)
 LATER(CGColorSpaceRef, CGColorSpaceCreateLab, const CGFloat white[3], const CGFloat black[3],
       const CGFloat range[4])
-LATER(CGColorSpaceRef, CGColorSpaceCreatePattern, CGColorSpaceRef base)
 LATER(bool, CGColorSpaceIsHDR, CGColorSpaceRef space)
 LATER(bool, CGColorSpaceIsHLGBased, CGColorSpaceRef space)
 LATER(bool, CGColorSpaceIsPQBased, CGColorSpaceRef space)

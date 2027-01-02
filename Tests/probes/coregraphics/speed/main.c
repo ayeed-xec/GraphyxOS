@@ -409,6 +409,41 @@ static void gradient_radial(CGContextRef c)
                                 0);
 }
 
+// Two shapes in a cell of 16 by 16, over the whole canvas.
+static void pattern_cell(void *info, CGContextRef c)
+{
+    (void)info;
+    CGContextSetRGBFillColor(c, 0.9, 0.3, 0.2, 1);
+    CGContextFillEllipseInRect(c, CGRectMake(1, 1, 12, 12));
+    CGContextSetRGBFillColor(c, 0.2, 0.3, 0.8, 0.8);
+    CGContextFillRect(c, CGRectMake(9, 9, 7, 7));
+}
+
+static void fill_with_pattern(CGContextRef c, CGAffineTransform m)
+{
+    static const CGPatternCallbacks callbacks = {0, pattern_cell, NULL};
+    const CGFloat one = 1;
+    CGColorSpaceRef space = CGColorSpaceCreatePattern(NULL);
+    CGPatternRef cells = CGPatternCreate(NULL, CGRectMake(0, 0, 16, 16), m, 16, 16,
+                                         kCGPatternTilingConstantSpacing, true, &callbacks);
+    must(space != NULL && cells != NULL, "pattern");
+    CGContextSetFillColorSpace(c, space);
+    CGContextSetFillPattern(c, cells, &one);
+    CGContextFillRect(c, CGRectMake(0, 0, SIDE, SIDE));
+    CGPatternRelease(cells);
+    CGColorSpaceRelease(space);
+}
+
+static void pattern(CGContextRef c)
+{
+    fill_with_pattern(c, CGAffineTransformIdentity);
+}
+
+static void pattern_turned(CGContextRef c)
+{
+    fill_with_pattern(c, CGAffineTransformMake(0.8, 0.6, -0.6, 0.8, 0, 0));
+}
+
 #ifndef SPEED_WITHOUT_LATER_PHASES
 static void layer_alpha(CGContextRef c)
 {
@@ -583,6 +618,8 @@ int main(int argc, char **argv)
 #endif
     run("gradient-linear", gradient_linear, AREA, full);
     run("gradient-radial", gradient_radial, COVERED, 0);
+    run("pattern", pattern, COVERED, 0);
+    run("pattern-turned", pattern_turned, COVERED, 0);
 #ifndef SPEED_WITHOUT_LATER_PHASES
     run("layer-alpha", layer_alpha, AREA, 100.0 * 100 * 100);
     run("shadow-rect", shadow_rect, AREA, 20.0 * 200 * 200);

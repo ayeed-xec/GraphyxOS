@@ -9,7 +9,7 @@ that programs link as
 public names, binary interface, object behavior and drawing results.
 
 This document says what macOS does and where each statement comes from. How GRAPHYX builds
-it is in [../design/COREGRAPHICS.md](../design/COREGRAPHICS.md); why, in ADR-890 to ADR-906.
+it is in [../design/COREGRAPHICS.md](../design/COREGRAPHICS.md); why, in ADR-890 to ADR-908.
 The names are listed in [CoreGraphics-exports.md](CoreGraphics-exports.md).
 
 Every probe of the `coregraphics` group but `clip` has run on a Mac with macOS 26.3 (M2), and the
@@ -761,8 +761,21 @@ phase.
   - **State** (`state`). Clip, alpha and blend mode count, the current path does not and stays.
   - **Functions** (`function`). The place is mapped to the domain and limited to it; without a domain
     it goes from just below 0 to just above 1. A function may leave out the alpha, which is then 1.
-- **Patterns** (D1, S1 8.7.3): coloured and stencil patterns, tiling modes, pattern phase in
-  device space. Planned: R320 `coregraphics/pattern`.
+- **Patterns** (D1, S1 8.7.3). Documented: a coloured pattern brings its own colours and takes one
+  number, the alpha; a stencil takes the numbers of its base space and an alpha; the pattern's matrix
+  does not follow the matrix of the moment; no distortion lets the space between cells differ by up
+  to a pixel, constant spacing stretches the cell instead. Measured (M2): a
+  pattern space without a base is a new object each time, has the model `Pattern`, no components and the name
+  `kCGColorSpaceColoredPattern`, and is not for output (`coregraphics/color:space`, `space-made`,
+  `space-flags`); a pattern describes itself as `<CGPattern 0x...>` (`coregraphics/types:description`).
+  Pending-probe: R320 `coregraphics/pattern`. Until it has run, these are choices of ours and not claims about macOS:
+  - which patterns, spaces and colours are refused, and that two pattern spaces with the same base
+    are equal;
+  - how often the code of a cell is called, and what it sees of its context;
+  - that the phase is in device space;
+  - that the left and lower side of a cell go to the nearest whole pixel, that both constant
+    spacings are the same, and that turned cells are not moved (`src/paint/tiling.h`);
+  - how colour and alpha are rounded in a stencil and in a pattern with an alpha below 1.
 - **Transparency layers, shadows, layers** (D1, D2): a transparency layer is painted as one
   object with the state's alpha, blend mode and shadow; a shadow's offset is in base space
   and is not changed by the matrix. Not measured: what blur a given radius is. Planned: R321

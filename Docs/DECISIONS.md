@@ -11941,6 +11941,26 @@ absence of bands are the same.
 The thresholds of macOS: they can be estimated from the probe's bytes, but only half of the rows are
 fixed closely, and the table is data of Apple's, which ADR-890's rules keep out unless the owner decides otherwise.
 
+### ADR-908 — A pattern is made into pixels before its shape is painted
+
+**Accepted (2027-01-02).** When a shape is painted with a pattern, the cell is drawn into a bitmap of its
+own first, and the shape's spans then take their pixels from there as they do from a gradient. Cells
+along the rows and columns are drawn once and copied at whole-pixel distances; turned cells are drawn
+one by one.
+
+*Context.* The cell is drawn by the program's code. It may draw into the context that is being
+painted, change its state, paint with the same pattern again, or give the context back.
+
+*Consequences.* The shape, the clip, the alpha and the blend mode are those of the call, whatever that
+code does, because they are set aside before it runs. A pattern painted with itself ends at once, and the
+number of cells is limited by the pixels of the shape. Cells that lie on each other are put together first and
+then painted as one picture. What macOS does between whole pixels is asked by R320; the answer
+changes `src/paint/tiling.c` and not this decision.
+
+*Alternatives.* Calling the code for every cell, clipped to the shape: thousands of calls, and seams
+where two cells touch. Keeping the cell between calls: faster for many small shapes, but it needs a rule for when
+the program's picture has changed; R320 `called` shows whether macOS does it.
+
 ### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
 
 **Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.

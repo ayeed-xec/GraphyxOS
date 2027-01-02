@@ -15,14 +15,17 @@ const CFStringRef kCGColorClear = CFSTR("kCGColorClear");
 
 static void color_finalize(CFTypeRef cf)
 {
-    CGColorSpaceRelease(((const struct CGColor *)cf)->space);
+    const struct CGColor *color = cf;
+
+    CGPatternRelease(color->pattern);
+    CGColorSpaceRelease(color->space);
 }
 
 static Boolean color_equal(CFTypeRef cf1, CFTypeRef cf2)
 {
     const struct CGColor *a = cf1, *b = cf2;
 
-    if (a->space != b->space || a->count != b->count)
+    if (!color_space_equal(a->space, b->space) || a->pattern != b->pattern || a->count != b->count)
         return false;
     for (size_t i = 0; i < a->count; i++)
         if (a->components[i] != b->components[i])
@@ -33,7 +36,7 @@ static Boolean color_equal(CFTypeRef cf1, CFTypeRef cf2)
 static CFHashCode color_hash(CFTypeRef cf)
 {
     const struct CGColor *color = cf;
-    CFHashCode hash = color->space->which;
+    CFHashCode hash = CFHash(color->space);
 
     for (size_t i = 0; i < color->count; i++)
         hash = hash_double(hash, color->components[i]);
@@ -93,7 +96,8 @@ void CGColorRelease(CGColorRef color)
         CFRelease(color);
 }
 
-static CGColorRef color_create(CGColorSpaceRef space, const CGFloat *components)
+static CGColorRef color_create(CGColorSpaceRef space, CGPatternRef pattern,
+                               const CGFloat *components)
 {
     size_t count = CGColorSpaceGetNumberOfComponents(space) + 1;
     CGColorRef color;
@@ -102,6 +106,7 @@ static CGColorRef color_create(CGColorSpaceRef space, const CGFloat *components)
     if (color == NULL)
         return NULL;
     color->space = CGColorSpaceRetain(space);
+    color->pattern = CGPatternRetain(pattern);
     color->count = count;
     memcpy(color->components, components, count * sizeof(CGFloat));
     return color;
@@ -114,18 +119,33 @@ static CGFloat limit_to_one(CGFloat value)
 }
 
 // Components are limited to 0 to 1 unless the space is extended; the alpha always is.
-CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components)
+static CGColorRef color_create_limited(CGColorSpaceRef space, CGPatternRef pattern,
+                                       const CGFloat *components)
 {
     CGFloat limited[COLOR_MAX_COMPONENTS + 1];
     size_t alpha = CGColorSpaceGetNumberOfComponents(space);
 
-    if (space == NULL || components == NULL)
-        return NULL;
     memcpy(limited, components, (alpha + 1) * sizeof(CGFloat));
     for (size_t i = 0; i <= alpha; i++)
         if (i == alpha || !CGColorSpaceUsesExtendedRange(space))
             limited[i] = limit_to_one(limited[i]);
-    return color_create(space, limited);
+    return color_create(space, pattern, limited);
+}
+
+// A pattern space needs its pattern.
+CGColorRef CGColorCreate(CGColorSpaceRef space, const CGFloat *components)
+{
+    if (color_space_is_pattern(space) || components == NULL)
+        return NULL;
+    return color_create_limited(space, NULL, components);
+}
+
+CGColorRef CGColorCreateWithPattern(CGColorSpaceRef space, CGPatternRef pattern,
+                                    const CGFloat *components)
+{
+    if (!pattern_fits(pattern, space) || components == NULL)
+        return NULL;
+    return color_create_limited(space, pattern, components);
 }
 
 CGColorRef CGColorCreateGenericGrayGamma2_2(CGFloat gray, CGFloat alpha)
@@ -184,7 +204,7 @@ CGColorRef CGColorCreateCopyWithAlpha(CGColorRef color, CGFloat alpha)
         return CGColorRetain(color);
     memcpy(components, color->components, color->count * sizeof(CGFloat));
     components[color->count - 1] = alpha;
-    return color_create(color->space, components);
+    return color_create(color->space, color->pattern, components);
 }
 
 // Without profiles that have a table for each rendering intent, all intents are one conversion
@@ -201,8 +221,10 @@ CGColorRef CGColorCreateCopyByMatchingToColorSpace(CGColorSpaceRef space,
     (void)options;
     if (space == NULL || color == NULL)
         return NULL;
-    if (space == color->space)
+    if (color_space_equal(space, color->space))
         return CGColorRetain(color);
+    if (color_space_is_pattern(space) || color_space_is_pattern(color->space))
+        return NULL;
     color_convert(color->space->space, color->components, space->space, components);
     if (!color_space_numbers_same(color->space->space, space->space))
         for (size_t i = 0; i < count; i++)
@@ -234,4 +256,9 @@ CGFloat CGColorGetAlpha(CGColorRef color)
 CGColorSpaceRef CGColorGetColorSpace(CGColorRef color)
 {
     return color != NULL ? color->space : NULL;
+}
+
+CGPatternRef CGColorGetPattern(CGColorRef color)
+{
+    return color != NULL ? color->pattern : NULL;
 }

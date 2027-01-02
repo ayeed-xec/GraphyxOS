@@ -709,6 +709,43 @@ static uint32_t blends(void)
     return checksum(c);
 }
 
+static void draw_cell(void *info, CGContextRef c)
+{
+    ++*(int *)info;
+    CGContextSetRGBFillColor(c, 0.9, 0.3, 0.2, 1);
+    CGContextFillEllipseInRect(c, CGRectMake(0.5, 0.5, 6, 5));
+    CGContextSetRGBFillColor(c, 0.2, 0.3, 0.8, 0.6);
+    CGContextFillRect(c, CGRectMake(4, 3, 4, 4));
+}
+
+/* Cells on whole pixels, cells that are moved and lie on each other, and a turned stencil. */
+static uint32_t patterns(void)
+{
+    static const CGPatternCallbacks callbacks = {0, draw_cell, NULL};
+    static const CGAffineTransform places[3] = {
+        {1, 0, 0, 1, 0, 0}, {1.3, 0, 0, 1.3, 2, 1}, {0.8, 0.6, -0.6, 0.8, 0, 0}};
+    CGContextRef c = create_window(NULL, 64, 64);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    int calls = 0;
+
+    for (int i = 0; i < 3; i++) {
+        CGColorSpaceRef space = CGColorSpaceCreatePattern(i == 2 ? rgb : NULL);
+        CGPatternRef pattern =
+            CGPatternCreate(&calls, CGRectMake(0, 0, 8, 7), places[i], i == 1 ? 7 : 8, 7,
+                            (CGPatternTiling)i, i != 2, &callbacks);
+
+        CGContextSetFillColorSpace(c, space);
+        CGContextSetFillPattern(c, pattern,
+                                i == 2 ? (CGFloat[]){0.1, 0.5, 0.2, 0.7} : (CGFloat[]){1});
+        CGContextFillEllipseInRect(c, CGRectMake(i * 10 + 1, i * 12 + 1, 40, 36));
+        CGPatternRelease(pattern);
+        CGColorSpaceRelease(space);
+    }
+    CGColorSpaceRelease(rgb);
+    CHECK(calls > 3);
+    return checksum(c);
+}
+
 /*
  * A picture with every kind of operation in it. Its checksum has no source but this code: it is
  * there to be the same on both architectures, with and without SIMD, and from one change to the
@@ -760,6 +797,7 @@ static void pictures(void)
         {"thin strokes", thin_strokes, 0xc3e39780},
         {"dashes", dashes, 0x5bddafb5},
         {"blends", blends, 0xe3b61575},
+        {"patterns", patterns, 0xdc9e14bb},
         {"everything", picture, 0x5f4f737a},
     };
 

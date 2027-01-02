@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 The GRAPHYX Authors
 
-// Colour spaces. There is one object for each space of phase 1, made on first use and never
-// released for the last time. Claims 42 to 49 of Docs/spec/CoreGraphics.md.
+// Colour spaces. There is one object for each named and device space, made on first use and never
+// released for the last time. Pattern spaces are made for each call. Claims 42 to 49 of
+// Docs/spec/CoreGraphics.md.
 
 #include "objects.h"
 
@@ -58,15 +59,40 @@ static const struct form {
     [COLOR_DEVICE_CMYK] = {NULL, COLOR_NAME_COUNT, COLOR_NAME_COUNT, COLOR_DEVICE_CMYK},
 };
 
-// Two spaces are equal when they are the same object, because each exists once.
+static void space_finalize(CFTypeRef cf)
+{
+    CGColorSpaceRelease(((const struct CGColorSpace *)cf)->under);
+}
+
+// Two spaces are equal when they are the same object, because each exists once; pattern spaces
+// when what is under them is equal, which is a choice: not measured.
+static Boolean space_equal(CFTypeRef cf1, CFTypeRef cf2)
+{
+    const struct CGColorSpace *a = cf1, *b = cf2;
+
+    return a == b || (a->is_pattern && b->is_pattern && a->under == b->under);
+}
+
+bool color_space_equal(CGColorSpaceRef a, CGColorSpaceRef b)
+{
+    return a != NULL && b != NULL && space_equal(a, b);
+}
+
 static CFHashCode space_hash(CFTypeRef cf)
 {
-    return ((const struct CGColorSpace *)cf)->which;
+    const struct CGColorSpace *space = cf;
+
+    if (!space->is_pattern)
+        return space->which;
+    return COLOR_NAME_COUNT + 1 + (space->under != NULL ? space->under->which : COLOR_NAME_COUNT);
 }
 
 // A device space has no constant, but it answers with a name.
 static CFStringRef space_name(const struct CGColorSpace *space)
 {
+    // Measured without a base space only (coregraphics/color:space, Pattern).
+    if (space->is_pattern)
+        return space->under == NULL ? CFSTR("kCGColorSpaceColoredPattern") : NULL;
     switch (space->which) {
     case COLOR_DEVICE_RGB:
         return CFSTR("kCGColorSpaceDeviceRGB");
@@ -86,6 +112,10 @@ static CFStringRef space_describe(CFTypeRef cf)
     const struct CGColorSpace *space = cf;
     CFStringRef title = space->which == COLOR_SRGB ? CFSTR("sRGB IEC61966-2.1") : space_name(space);
 
+    // The words are ours: not measured.
+    if (space->is_pattern)
+        return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGColorSpace %p> (%s)"), cf,
+                                        "kCGColorSpaceModelPattern");
     if (space->space->device)
         return CFStringCreateWithFormat(NULL, NULL, CFSTR("<CGColorSpace %p> (%@)"), cf, title);
     return CFStringCreateWithFormat(
@@ -97,6 +127,8 @@ static CFStringRef space_describe(CFTypeRef cf)
 
 static const CFRuntimeClass space_class = {
     .className = "CGColorSpace",
+    .finalize = space_finalize,
+    .equal = space_equal,
     .hash = space_hash,
     .copyDebugDesc = space_describe,
 };
@@ -180,6 +212,23 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name)
     return NULL;
 }
 
+// `baseSpace` is never a pattern space itself (S1 8.7.3.3).
+CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef baseSpace)
+{
+    CGColorSpaceRef space;
+
+    if (baseSpace != NULL && baseSpace->is_pattern)
+        return NULL;
+    space = object_create(CGColorSpaceGetTypeID(), sizeof(*space));
+    if (space == NULL)
+        return NULL;
+    space->which = COLOR_NAME_COUNT;
+    space->is_pattern = true;
+    space->under = CGColorSpaceRetain(baseSpace);
+    space->space = baseSpace != NULL ? baseSpace->space : NULL;
+    return space;
+}
+
 CFStringRef CGColorSpaceGetName(CGColorSpaceRef space)
 {
     return space != NULL ? space_name(space) : NULL;
@@ -187,13 +236,17 @@ CFStringRef CGColorSpaceGetName(CGColorSpaceRef space)
 
 CFStringRef CGColorSpaceCopyName(CGColorSpaceRef space)
 {
-    return space != NULL ? CFRetain(space_name(space)) : NULL;
+    CFStringRef name = CGColorSpaceGetName(space);
+
+    return name != NULL ? CFRetain(name) : NULL;
 }
 
 CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef space)
 {
     if (space == NULL)
         return kCGColorSpaceModelUnknown;
+    if (space->is_pattern)
+        return kCGColorSpaceModelPattern;
     switch (space->space->model) {
     case COLOR_GRAY:
         return kCGColorSpaceModelMonochrome;
@@ -205,16 +258,16 @@ CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef space)
     return kCGColorSpaceModelUnknown;
 }
 
+// Of a pattern space, those of the colour under a stencil.
 size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef space)
 {
-    return space != NULL ? color_component_count(space->space) : 0;
+    return space != NULL && space->space != NULL ? color_component_count(space->space) : 0;
 }
 
-// Only pattern and indexed spaces have one, and those come in phases 3 and 6.
+// Only pattern and indexed spaces have one, and the latter come in phase 6.
 CGColorSpaceRef CGColorSpaceGetBaseColorSpace(CGColorSpaceRef space)
 {
-    (void)space;
-    return NULL;
+    return space != NULL ? space->under : NULL;
 }
 
 // The extended forms of sRGB, which hold every colour of P3, are wide as well
@@ -238,30 +291,32 @@ bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space)
 
 bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef space)
 {
-    return space != NULL && space->space->extended;
+    return space != NULL && space->space != NULL && space->space->extended;
 }
 
-// Every space of phase 1 converts in both directions.
+// Every other space converts in both directions.
 bool CGColorSpaceSupportsOutput(CGColorSpaceRef space)
 {
-    return space != NULL;
+    return !color_space_is_pattern(space);
 }
+
+// A pattern space has no other forms: a choice, not measured.
 
 CGColorSpaceRef CGColorSpaceCreateExtended(CGColorSpaceRef space)
 {
-    return space != NULL ? space_create(forms[space->which].extended) : NULL;
+    return !color_space_is_pattern(space) ? space_create(forms[space->which].extended) : NULL;
 }
 
 CGColorSpaceRef CGColorSpaceCreateLinearized(CGColorSpaceRef space)
 {
-    return space != NULL ? space_create(forms[space->which].linear) : NULL;
+    return !color_space_is_pattern(space) ? space_create(forms[space->which].linear) : NULL;
 }
 
 CGColorSpaceRef CGColorSpaceCreateExtendedLinearized(CGColorSpaceRef space)
 {
     enum color_name linear;
 
-    if (space == NULL)
+    if (color_space_is_pattern(space))
         return NULL;
     linear = forms[space->which].linear;
     return linear < COLOR_NAME_COUNT ? space_create(forms[linear].extended) : NULL;
@@ -269,5 +324,5 @@ CGColorSpaceRef CGColorSpaceCreateExtendedLinearized(CGColorSpaceRef space)
 
 CGColorSpaceRef CGColorSpaceCreateCopyWithStandardRange(CGColorSpaceRef space)
 {
-    return space != NULL ? space_create(forms[space->which].standard) : NULL;
+    return !color_space_is_pattern(space) ? space_create(forms[space->which].standard) : NULL;
 }

@@ -63,18 +63,45 @@ enum { COLOR_MAX_COMPONENTS = 4 };
 struct CGColorSpace {
     CFRuntimeBase base;
     enum color_name which;
-    const struct color_space *space;
+    const struct color_space *space; // of a pattern space, that of `under`, or NULL
+    bool is_pattern;
+    CGColorSpaceRef under; // the base space of a pattern space, or NULL
 };
 
 struct CGColor {
     CFRuntimeBase base;
     CGColorSpaceRef space;
-    size_t count; // with alpha, which is the last one
+    CGPatternRef pattern; // retained; NULL unless the space is a pattern space
+    size_t count;         // with alpha, which is the last one
     CGFloat components[];
 };
 
 // The one object of a space, not retained. NULL without memory.
 CGColorSpaceRef color_space_shared(enum color_name which);
+
+// The object of a space or an equal one. NULL is equal to nothing.
+bool color_space_equal(CGColorSpaceRef a, CGColorSpaceRef b);
+// True for NULL too: colours cannot be converted from and to such a space.
+static inline bool color_space_is_pattern(CGColorSpaceRef space)
+{
+    return space == NULL || space->is_pattern;
+}
+
+// ---- patterns ----
+
+struct CGPattern {
+    CFRuntimeBase base;
+    void *info;
+    CGRect bounds; // no side is negative
+    struct affine matrix;
+    double x_step, y_step;
+    CGPatternTiling tiling;
+    bool colored;
+    CGPatternCallbacks callbacks;
+};
+
+// True when colours of `space` can have this pattern: one with a base space is for stencils.
+bool pattern_fits(const struct CGPattern *pattern, CGColorSpaceRef space);
 
 // ---- gradients ----
 

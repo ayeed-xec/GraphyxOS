@@ -5,4 +5,4 @@
 name = "coregraphics_bench"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_bench: 24 scenes, 0 drew nothing"
+expect = "coregraphics_bench: 26 scenes, 0 drew nothing"
