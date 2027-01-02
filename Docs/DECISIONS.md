@@ -12286,3 +12286,24 @@ the checks part, which the light run runs.
 
 *Checked by.* `Tests/gates/run-mode-test.sh`, run by the gates, in a made-up repository with a
 reader of each kind.
+
+### ADR-878 — The host suites that only compute run three at a time
+
+*Measured.* The three Linux jobs of `corecrypto.yml` take 55, 54 and 38 machine minutes. They are
+no copies of the gates' tests: the gates build the host suites with the stage-1 clang, these jobs
+with Ubuntu's clang 18 (with libFuzzer and UBSan), with gcc 14 and on arm64. So none is dropped.
+In the clang job the 150 suites take 39 of the 55 minutes, one after the other on a runner with
+four processors; the `libcc_kext` suites alone take 24.
+
+*Decided.* `Tools/ci/run-host-suites.sh` starts the suites of `SUITE_TOGETHER` first, `SUITE_JOBS`
+at a time, each in its own build directory as before, and then runs every other suite alone. The
+ones that run together are those that build and compute only: `libcc_kext*` without its benchmark,
+`libcommonCrypto`, the APFS codec, core, read and tools suites, `mkapfs`, `libkeymgr_behaviour` and
+`foundation_decimal`. Suites that measure time, bind a port, act as another user or start every
+processor themselves (launchd, launchctl, libxpc, the window server, the APFS power-cut suites)
+stay alone; so does every suite added later until it is named. The report comes in the order of
+the list, and each suite is judged by the same rules, so the count line and `summary.tsv` are the
+same as before. The Linux jobs set `SUITE_JOBS` to 3; the macOS job, whose bash has no `wait -n`,
+runs one at a time.
+
+*Expected.* About 20 minutes less for each of the three jobs. *Not verified* before the first run.
