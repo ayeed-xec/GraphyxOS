@@ -12420,3 +12420,14 @@ given. The project has no releases, so the pin names a commit that holds the rep
 
 *Alternative.* A decoder of our own: months of work for the same samples. minimp3 is within half a step of
 16 bits of the reference output in every regular recording that its project tests with.
+
+### ADR-1256 — AAC is decoded by code of our own, in a library that can be left out
+
+**Accepted (2027-01-02).** The owner allowed AAC (ADR-1254). `libaac` decodes its "low complexity" kind in floats, with
+code written from ISO 14496-3; only the tables of the standard are taken, from VisualOn's encoder and
+PacketVideo's decoder, both under Apache-2.0. AAC is licensed for a fee by Via LA, and no licence of code
+changes that, so nothing but AudioToolbox links the library and a build without it is whole.
+
+*Alternatives.* PacketVideo's decoder, which gives 16 bits in fixed point and trusts what it reads;
+Fraunhofer's, whose licence is not one that we accept (Tools/ci/licence-policy.txt); FFmpeg's and FAAD2,
+which are LGPL and GPL.

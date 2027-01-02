@@ -17,6 +17,7 @@
 LICENSE
 Libraries/libhello/LICENSE
 Libraries/libalac/LICENSE
+Libraries/libaac/LICENSE
 Kernel/libcc_kext/LICENSE
 Kernel/libapfs/LICENSE
 # libplatform's tag ships no licence file, so the licence its headers name is
