@@ -12198,3 +12198,281 @@ and never waits for it.
 **Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
 has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
 window server says which application is in front; LaunchServices says which are running.
+
+### ADR-1140 — Network settings are built in five steps from one design
+
+**Accepted (2027-01-02).** Design in `Docs/spec/system-configuration.md`, for ADR-1140 to ADR-1169.
+
+*Decision.* Step 0 is the design. Step 1 is `SystemConfiguration.framework`, step 2 is `configd` as a
+launchd service, step 3 is an address for `en0` with routes and DNS settings, step 4 is `scutil` and the
+boot tests. Each step is a branch `wp/system-configuration-<step>` and a pull request; a step that is too
+large to review is split into pull requests with a letter after the number. A step merges when every
+check on its last commit is green.
+
+*Alternatives.* One pull request: nobody can review a framework, a daemon and a DHCP client at once. The
+daemon before the framework: the daemon links the framework.
+
+### ADR-1141 — Two Apple trees are pinned: configd and bootp
+
+**Accepted (2027-01-02).** `Services/configd` stays at `configd-1405.120.5`. Apple's bootp project comes
+into `Services/bootp` at `bootp-534.120.2` (commit `25029796948a368f40ded4f5a47a7945c13c4621`) in step 3,
+with a `VENDORS` entry, a provenance file and a fingerprint of each licence-bearing file. Both tags are
+the ones `release.json` of `distribution-macOS` at `macos-265` names.
+
+*Alternatives.* Fetching bootp at build time: the tree is 286 files, and a pinned tree in the repository
+is what the licence gate reads. Only the two directories we build: a component folder is the project
+root (`Docs/DESIGN.md` 3.2).
+
+### ADR-1142 — The DHCP client is Apple's IPConfiguration
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple publishes the client macOS uses, in bootp: `IPConfiguration.bundle` and the static
+library `bootplib`. Every source of the bundle and of the library carries the APSL 2.0 header, except
+`bootplib/symbol_scope.h`, which has no header and falls under the project's `APPLE_LICENSE` (APSL 2.0).
+APSL 2.0 is an accepted licence (`Docs/DESIGN.md` section 5).
+
+*Decision.* We build Apple's client. We do not write one.
+
+*Alternatives.* Our own client from RFC 2131 and the others: it would publish other store keys at other
+moments than the programs written for macOS expect, and each difference would have to be found by a
+probe. A client from another BSD: the same problem, and a second code style for the same job.
+
+*Trade-off.* The bundle also holds IPv6 and parts for Wi-Fi; ADR-1162 says what is built.
+
+### ADR-1143 — The framework has Apple's path and versions
+
+**Accepted (2027-01-02).** Install name
+`/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration`, which is the
+image name a Mac loads (probe results in `Tests/probes/results`). Current version `1405.120.5` and
+compatibility version `1.0.0`, from the project's build settings at the pinned tag. Bundle version
+`1.21`, from its `Info.plist`. Request R511 compares the two library versions on a Mac.
+
+### ADR-1144 — The export list is measured from our build and compared by name on a Mac
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple publishes no export list for the framework. Its sources hide a symbol with
+`__private_extern__` or `static` and export the rest.
+
+*Decision.* We compile with the same visibility, measure the exports of both targets and record them in
+`Docs/spec/SystemConfiguration-exports.md`; a gate fails when the build and the list differ. Request R510
+compares names with a Mac, as ADR-13 allows. A name the Mac has and we lack is recorded as a gap with the
+file it would come from.
+
+*Alternatives.* A list written from the headers: a header declares names that a cut file defines, and
+misses exported names no header declares.
+
+### ADR-1145 — The framework is Apple's sources, file by file
+
+**Accepted (2027-01-02).** The macOS target's source list in the project file is the start. A file is
+built unchanged or not at all, except for a patch that ADR-1147 allows. The store (`SCD*.c`), the
+preferences (`SCP*.c`), keys, schema and validation, the network configuration objects
+(`SCNetworkConfiguration*`, `SCNetworkInterface.c`, `SCNetworkService.c`, `SCNetworkSet.c`,
+`SCNetworkProtocol.c`), bond, bridge and VLAN configuration, `DHCP.c`, `SCProxies.c`, `SCLocation.c` and
+`SCNetwork.c` are built. The messages come from `config.defs` through the pinned `mig` at build time
+(ADR-1150).
+
+### ADR-1146 — A cut part has no symbol
+
+**Accepted (2027-01-02).** What is cut is in the spec's table with the reason for each file: VPN and
+dial-up connections, Wi-Fi categories, network signatures, keychain access, and Apple's reachability
+file. A program that imports a cut symbol stops in dyld with the symbol's name.
+
+*Alternatives.* Functions that return an error for everything: a program would go on and report a broken
+network. That is allowed only where the documented error is the true answer here.
+
+### ADR-1147 — A closed header is handled in a fixed order
+
+**Accepted (2027-01-02).**
+
+*Context.* Files we build include headers of projects Apple does not publish.
+
+*Decision.* In this order: first, a compile-time switch the source already has, set as Apple sets it for
+a platform without that part. Second, when the source shows the whole contract and the owner of the
+header on macOS is a component of ours that nobody else is changing, a header and a working
+implementation there, written from the use in the open source. Third, a patch in
+`Manifests/<component>/patches` that removes the use, with the reason in the patch. A patch never changes
+what a remaining function answers. Each header and the way chosen is listed in the component's
+`sources.md`.
+
+*Alternatives.* Empty headers with functions that do nothing: the program would believe it has a
+watchdog or a state dump that does not exist.
+
+### ADR-1148 — Reachability is written here from the public header
+
+**Accepted (2027-01-02).**
+
+*Context.* Apple's `SCNetworkReachability.c` is a layer over the path evaluator of libnetwork, which is
+closed. The 12 functions of `SCNetworkReachability.h` and their flags are documented.
+
+*Decision.* Our own `SCNetworkReachability` in C, under Apple's names, from the header's documentation:
+an address is judged against the routing table and the interface flags, read through the routing socket;
+a name is resolved through the system resolver first, so a name has no answer until name resolution
+exists. A target watches the routing socket and the store's global network keys and calls back when its
+flags change. Request R513 records the flags a Mac gives for each kind of target.
+
+*Alternatives.* Writing the path evaluator's private interface so that Apple's file compiles: the
+interface is not documented, and it is larger than what it would serve.
+
+*Riskiest assumption first.* That the documented flags are enough to match a Mac. R513 shows it.
+
+### ADR-1149 — libsystem_configuration builds all four client sources
+
+**Accepted (2027-01-02).** Corrects the scope in ADR-145. The pinned tree has `dnsinfo/dnsinfo_copy.c`,
+`nwi/network_information.c` and `config-agent-info/config_agent_info.c`; the project file lists them,
+with `libSystemConfiguration_client.c`, as the four sources of the library. ADR-145 looked for
+directories named like the project's groups and found none. Step 1 builds the four and records the new
+export list in `Docs/spec/libsystem_configuration-exports.md`.
+
+### ADR-1150 — Message stubs are generated at build time
+
+**Accepted (2027-01-02).** `config.defs`, `helper.defs` and `ipconfig.defs` go through the pinned `mig`
+in the component's build, client and server side from the same file. No generated file is committed.
+
+### ADR-1151 — configd is one process with Apple's built-in plug-ins
+
+**Accepted (2027-01-02).** `/usr/libexec/configd` is built from `configd.tproj` with KernelEventMonitor,
+InterfaceNamer, LinkConfiguration, PreferencesMonitor and IPMonitor linked in, as Apple links them.
+QoSMarking is cut (ADR-1146). IPConfiguration is loaded as a bundle from
+`/System/Library/SystemConfiguration`, as on macOS. `configd.m` is compiled as Objective-C; it uses the
+runtime and no class of Foundation once the closed parts are switched off.
+
+*Alternatives.* A daemon for each plug-in: they share the store's session inside the process, and Apple's
+sources assume it.
+
+### ADR-1152 — configd runs from Apple's launchd job
+
+**Accepted (2027-01-02).** `com.apple.configd.plist` is installed unchanged in
+`/System/Library/LaunchDaemons`. The store's service is `com.apple.SystemConfiguration.configd`. A key of
+the job that launchd here does not implement yet is named in the pull request of step 2; the job file is
+not edited to fit.
+
+### ADR-1153 — Who may write the store is Apple's rule
+
+**Accepted (2027-01-02).** configd itself, a caller with effective user id 0, or a caller with the
+entitlement `com.apple.SystemConfiguration.SCDynamicStore-write-access`; a write-protected key needs the
+entitlement for that key from everyone. The caller is known by its audit token, which the kernel puts in
+the message. Nothing is added and nothing is relaxed.
+
+### ADR-1154 — Who may read the store is Apple's rule
+
+**Accepted (2027-01-02).** A key without access controls is readable by all. A key with controls follows
+`checkReadAccess` of the pinned source. The parts of that check that need closed libraries are off by
+Apple's own switches, and then the check denies where it cannot tell.
+
+### ADR-1155 — configd asks Security for a caller's entitlements
+
+**Proposed (2027-01-02); awaiting the project owner.**
+
+*Context.* The access checks call four `SecTask` functions of Security.framework. Security is pinned and
+not built, and is the work of `wp/security-*`. The kernel already answers the question behind them:
+`csops_audittoken` returns a process's entitlement blob and signing status.
+
+*Decision proposed.* configd calls the `SecTask` functions, as the source does, and links
+Security.framework. Step 2 waits for Security to export them.
+
+*Alternative.* The four functions, written here from their public documentation over `csops_audittoken`,
+in a static library that only configd links until Security has them. It unblocks step 2, at the cost of
+a second reader of entitlements that has to agree with Security's later one.
+
+### ADR-1156 — Preferences are written by root; the helper waits for Security
+
+**Accepted (2027-01-02).** A process with effective user id 0 reads and writes the preferences files
+itself, as in Apple's source. For other users Apple's path is `SCHelper`, which needs `Authorization` of
+Security; it is built when Security has it. Until then `SCPreferencesCreateWithAuthorization` fails for
+such a caller with the access error, which is the true answer.
+
+### ADR-1157 — Notifications are Apple's three kinds and nothing polls
+
+**Accepted (2027-01-02).** A Mach port, a file descriptor, and a callback on a run loop or a dispatch
+queue. The tests wait on each kind; none sleeps and reads again.
+
+### ADR-1158 — The store lives in configd's memory and clients reconnect
+
+**Accepted (2027-01-02).** After a restart the store is empty until the plug-ins publish again. The
+framework opens a new session, registers the client's keys again and calls its disconnect callback, as
+the pinned source does. The boot test of step 4 restarts configd under a waiting client.
+
+*Alternatives.* Saving the store to disk: Apple does not, and stale state about a link would be shown as
+current.
+
+### ADR-1159 — IOKit.framework's library is built first
+
+**Accepted (2027-01-02).**
+
+*Context.* The network configuration objects, InterfaceNamer and IPConfiguration call `IOKitLib`.
+`Frameworks/IOKitUser` is pinned and nothing of it is built.
+
+*Decision.* Step 1 starts with a pull request that builds IOKit.framework from the pinned tree: the
+registry, matching, notifications, connections and the serializer, with its install name and version,
+its export list and tests. Families' libraries are not part of it.
+
+*Alternatives.* The device messages inside SystemConfiguration, as the test program `en0` has them: every
+later user of IOKit would do the same again.
+
+### ADR-1160 — configd names en0, with one entitlement
+
+**Accepted (2027-01-02).** InterfaceNamer names interfaces through the `IONetworkStack` user client.
+configd is signed with the entitlements of Apple's list that something in this system checks; today that
+is `com.apple.networking.ionetworkstack.user-client`. The others are added when their checker exists. The
+test program `/bin/en0` stays a test of the driver.
+
+### ADR-1161 — Link and address changes come from kernel events
+
+**Accepted (2027-01-02).** KernelEventMonitor is built unchanged over the kernel event socket. A lost
+link reaches the store as a change of the interface's link key, and IPConfiguration and IPMonitor act on
+that key.
+
+### ADR-1162 — IPConfiguration is built whole, without Wi-Fi and reports
+
+**Accepted (2027-01-02).** Built: DHCP for IPv4, ARP, link-local, manual and failover addresses, router
+advertisements, DHCP for IPv6, and the `ipconfig` server. Cut: `wireless.c` (IO80211),
+`report_symptoms.c` and `IPv6AWDReport.m` (closed reporting), and the uses of MobileGestalt and of private
+user notifications, each by ADR-1147.
+
+*Alternatives.* IPv4 only: the sources are not divided that way, and the cut would be a long patch.
+
+*Trade-off.* More readers of network data to test and fuzz (ADR-1168).
+
+### ADR-1163 — Raw frames go through the kernel's packet filter devices
+
+**Accepted (2027-01-02).** IPConfiguration opens `/dev/bpf` devices, as its source does. Only root opens
+them. Step 3 first proves that the devices exist in the booted system.
+
+### ADR-1164 — Routes and DNS settings are IPMonitor's
+
+**Accepted (2027-01-02).** IPMonitor chooses the primary service, sets routes through the routing socket,
+serves the DNS configuration and the network information to `libsystem_configuration` clients, and
+writes `/var/run/resolv.conf`. Its agents, NAT64 and SMB parts are cut (spec table).
+
+### ADR-1165 — Name resolution is not part of this work
+
+**Accepted (2027-01-02).** mDNSResponder is a later task. This work ends at a published DNS
+configuration. Tests use addresses, and a test of a name waits for that task.
+
+### ADR-1166 — scutil is Apple's, without the VPN commands
+
+**Accepted (2027-01-02).** `/usr/sbin/scutil` from `scutil.tproj` with libedit. `nc.c` and its commands
+are cut with the connection API.
+
+### ADR-1167 — The boot test uses the emulator's own DHCP server
+
+**Accepted (2027-01-02).** `Tests/boot/smoke-system-configuration.sh` boots both architectures on QEMU's
+user network and checks four things: the address, route and DNS server received; a changed setting
+reported to a waiting program; the link lost and back; configd restarted. Expected values are the ones
+the emulator's network is configured with, never read back from the system under test.
+
+### ADR-1168 — Readers of network data have host tests and 24 process-hours of fuzzing
+
+**Accepted (2027-01-02).** Every function that reads a packet or an option has a host suite with expected
+values from the RFCs, built with two compilers under ASan and UBSan, and a fuzz target. Before step 3
+merges, the targets run for 24 process-hours in total under both sanitizers; the pull request records
+the command, the hours for each target and the result. A finding is fixed and becomes a test. The MIG and
+XPC servers get the same for messages from other processes.
+
+### ADR-1169 — Questions for a Mac are R510 to R519
+
+**Accepted (2027-01-02).** The ten requests are listed in the spec. Each is written into
+`Tests/probes/REQUESTS.md` with its probe in the step that needs it. Until a request has run, the
+behaviour it asks about is marked as not observed.
