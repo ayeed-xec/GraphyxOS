@@ -1250,6 +1250,17 @@ windows they open themselves, take no picture and ask for no permission.
   the very most.
 - State: open
 
+### R379 appkit/layoutlink: how Foundation and CoreAutoLayout name each other, and when the second is loaded
+- Needed by: S25 AppKit phase A7 and Foundation, which hands out the layout classes (ADR-1005).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/appkit/layoutlink`
+- Asks: in a program that links Foundation alone: `loaded` (whether `CoreAutoLayout`, `UIFoundation`
+  and AppKit are loaded in `main`, after the classes are asked for by name, and after their symbols
+  are looked up), `link` and `link-count` (the kind and flags of the load command by which
+  Foundation names `CoreAutoLayout`, and the other way), `class` (the image of the three layout
+  classes), `symbol` (whether Foundation gives their symbols). Nothing is shown or changed.
+- State: open
+
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
 - Needed by: S24 Core Animation, phase 1 (`Docs/spec/QuartzCore.md`, "Census"): the export
   list of the framework's stub, and the class table.

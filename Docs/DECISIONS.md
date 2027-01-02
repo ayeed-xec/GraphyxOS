@@ -12225,11 +12225,18 @@ Who hands the classes on, from the macOS 26.5 SDK's stubs (`sdk/tbd` in
 and `CoreAutoLayout` is not one of the libraries Foundation re-exports. So programs bind these three
 from Foundation. `NSLayoutGuide` is AppKit's own.
 
-*Open.* How our Foundation hands out the three, to be agreed with Foundation before either side builds
-it. Proposed: `CoreAutoLayout` defines them and links Foundation upward, as CoreFoundation does
-(ADR-327), and Foundation re-exports these symbols alone. `ld64.lld` 18 cannot do that: it takes
-`-reexported_symbols_list` with a warning only and leaves the symbols out, so that link needs Apple's
-`ld64`, and a check of Foundation's exports.
+Ours do the same, as agreed with Foundation on 2027-01-02: `CoreAutoLayout` defines the three and links
+Foundation upward, as CoreFoundation does (ADR-327); Foundation re-exports these names alone, from a
+list AppKit keeps. It is the mechanism Foundation needs for CFNetwork's names (ADR-313, ADR-530), built
+once, by whoever needs it first. `ld64.lld` 18 takes `-reexported_symbols_list` with a warning only and
+leaves the symbols out, so the new field of the manifest selects Apple's `ld64`, and a test reads
+Foundation's export trie. Foundation gets the link and the names in its stub only when `CoreAutoLayout`
+exists (A7): an unused library costs every program start-up time, and a stub must not promise what the
+image lacks.
+
+*Open.* Whether a program that links only Foundation has `CoreAutoLayout` loaded before `main` decides
+between a normal link and a delayed one (probe `appkit/layoutlink`, R379). The link with `ld64` has not
+been tried.
 
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
