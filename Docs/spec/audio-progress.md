@@ -15,11 +15,13 @@ break. It is updated in the same commit as the work.
   vectors: loops written by hand were not faster.
 - **Phase 1, step 2**: mixing, volume, tails and dither; `Tests/host/audiocore_mix`. No loops by hand:
   the compiler's vectors add 7,000 million samples a second.
+- **Phase 1, step 3**: channel layouts and matrices; `Tests/host/audiocore_layout`. Tags 100 to 146 have
+  the numbers of Apple's published Core Audio Format Specification. Later ones have published names and
+  orders but no published numbers, so they are refused until R540 has printed them.
 
 ## Next
 
 - **Phase 1**, each a pull request on the one before:
-  3. channel layouts and matrices;
   4. rates, with the measurements of quality and speed.
 - **Phase 2**: files.
 
@@ -35,6 +37,9 @@ break. It is updated in the same commit as the work.
 ## Not verified
 
 - Every claim of `audio.md` about run time, delay and cost of the service and the driver: neither is built.
+- How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
+- The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
+  document that was found (R540).
 - Every claim about macOS marked `pending-probe`. No probe of R540 to R555 is written or has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.

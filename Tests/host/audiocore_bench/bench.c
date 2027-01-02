@@ -9,6 +9,7 @@
 #include <time.h>
 
 #include "audio_convert.h"
+#include "audio_layout.h"
 #include "audio_mix.h"
 #include "kernels.h"
 
@@ -55,7 +56,7 @@ static void deinterleave(void)
     audio_deinterleave(floats, 2, (float *const[]){apart[0], apart[1]}, SAMPLES / 2);
 }
 
-static float other[SAMPLES];
+static float other[SAMPLES * 3];
 static struct audio_gain one, half;
 static uint32_t place;
 
@@ -78,6 +79,16 @@ static void dither(void)
     audio_dither(other, SAMPLES, 16, &place);
 }
 
+static const float matrix[12] = {1, 0, .7f, 0, .7f, 0, 0, 1, .7f, 0, 0, .7f};
+static void one_to_two(void)
+{
+    audio_matrix_apply(matrix, other, 1, floats, 2, SAMPLES / 2);
+}
+static void six_to_two(void)
+{
+    audio_matrix_apply(matrix, other, 6, floats, 2, SAMPLES / 2);
+}
+
 static const struct {
     const char *name;
     void (*run)(void);
@@ -95,6 +106,8 @@ static const struct {
     {"mix with a volume", mix_at, false},
     {"mix, volume moving", mix_moving, false},
     {"dither", dither, false},
+    {"1 channel to 2", one_to_two, false},
+    {"6 channels to 2", six_to_two, false},
 };
 
 static double now(void)
@@ -123,8 +136,10 @@ int main(void)
             for (size_t k = 0; k < sizeof bytes; k++) {
                 bytes[k] = (uint8_t)(k * 167);
             }
-            for (size_t k = 0; k < SAMPLES; k++) {
+            for (size_t k = 0; k < SAMPLES * 3; k++) {
                 other[k] = 0x1p-20f;
+            }
+            for (size_t k = 0; k < SAMPLES; k++) {
                 floats[k] = (float)(int)(k * 7919 % 2000) / 1000.0f - 1.0f;
             }
             double best = 1e30;

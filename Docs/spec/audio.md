@@ -317,7 +317,7 @@ behaviour sanitizers without a finding before it is merged, and 60 seconds in CI
 | R545 `audio/latency` | latency, safety offset, range and default of the buffer size for the built-in output |
 | R546 `audio/overload` | what a program hears that overruns its time once, and always |
 | R547 `audio/input-denied` | what starting input gives when the user has refused the microphone: errors, and the contents of buffers |
-| R548 `audio/converter` | formats and errors of `AudioConverter`, packets and priming, and the response, noise and speed of each quality |
+| R548 `audio/converter` | formats and errors of `AudioConverter`, packets and priming, and the response, noise and speed of each quality, and the matrices between layouts |
 | R549 `audio/speed` | processor time of `coreaudiod` and of a program with 1, 8 and 32 streams |
 | R550 `audio/files` | types, chunks and properties that `AudioFile` writes and accepts |
 | R551 `audio/queue` | order of callbacks, priming, stop at once and at the end, times |
