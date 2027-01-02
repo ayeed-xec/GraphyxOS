@@ -12331,3 +12331,15 @@ source does for a failure. Nothing invents an identity.
 *Alternative.* A random UUID kept in NVRAM: every machine would have one, but it would change when the
 firmware's storage is reset, and the settings would be lost with it. The loader should publish the UUID
 of the firmware (SMBIOS type 1); that work stays open in `Docs/BootArgs.md`.
+
+### ADR-1288 — powerd runs without the frameworks that come later
+
+**Accepted (2027-01-02).** `powerd` and `pmset` use SystemConfiguration for settings and for the live state, and Security
+to read entitlements. Neither framework can be linked yet. Both are opened when a function is first
+called, as IOKit.framework does it (ADR-1283), and a function of a framework that is absent answers as
+the real one does when its service cannot be reached. Without Security no program has an entitlement,
+so what needs one is refused and never allowed. What a program sends is checked for the types that
+`powerd` reads, once, where it comes in, and refused otherwise.
+
+*Alternative.* Waiting for both: nothing could hold the system awake until then. Linking them later
+changes two source files and no behaviour.
