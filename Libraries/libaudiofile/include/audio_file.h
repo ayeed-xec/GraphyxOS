@@ -26,6 +26,7 @@ enum {
     AUDIO_FILE_AIFF = AUDIO_CODE('A', 'I', 'F', 'F'),
     AUDIO_FILE_AIFC = AUDIO_CODE('A', 'I', 'F', 'C'),
     AUDIO_FILE_CAF = AUDIO_CODE('c', 'a', 'f', 'f'),
+    AUDIO_FILE_FLAC = AUDIO_CODE('f', 'l', 'a', 'c'), // is read and not written
 };
 
 enum audio_file_error {

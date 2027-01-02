@@ -3,7 +3,15 @@
 
 // Writes a small file of every type into a directory, for the fuzzer to begin with.
 
-#include "../audiofile_wav/memory.h"
+#include "../audiofile_flac/encoder.h"
+
+static bool save(const char *directory, const char *name, const void *bytes, size_t size)
+{
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", directory, name);
+    FILE *out = fopen(path, "wb");
+    return out != NULL && fwrite(bytes, 1, size, out) == size && fclose(out) == 0;
+}
 
 int main(int count, char **words)
 {
@@ -37,13 +45,19 @@ int main(int count, char **words)
             audio_file_write(&file, 0, "twelve bytes", 12) != 0 || audio_file_finish(&file) != 0) {
             return 1;
         }
-        char path[1024];
-        snprintf(path, sizeof path, "%s/%s", words[1], files[i].name);
-        FILE *out = fopen(path, "wb");
-        if (out == NULL || fwrite(m.bytes, 1, m.size, out) != m.size || fclose(out) != 0) {
+        if (!save(words[1], files[i].name, m.bytes, m.size)) {
             return 1;
         }
         free(m.bytes);
+    }
+    for (uint32_t i = 0; i < 24; i++) {
+        struct made m = make(1 + i % 3, i % 4 ? 16 : 32, 1 + i % 2, i % 5 == 0, 0);
+        char name[16];
+        snprintf(name, sizeof name, "flac%u", i);
+        if (!save(words[1], name, m.w.bytes, m.w.bits / 8)) {
+            return 1;
+        }
+        drop_made(&m);
     }
     return checks != 0;
 }

@@ -2,9 +2,12 @@
 // Copyright (c) 2026 The GRAPHYX Authors
 
 // Any bytes as a sound file. What is read has to lie in the file, and a file that can be read is
-// then made longer by our writer, after which it has to read back as the same one.
+// then made longer by our writer, after which it has to read back as the same one. FLAC files are
+// decoded instead, from the beginning and from a place in the middle; the checksums of their blocks
+// are not looked at in this build, as a fuzzer does not guess them.
 
 #include "../audiofile_wav/memory.h"
+#include "audio_flac.h"
 
 #define HAVE(condition)                                                                            \
     do {                                                                                           \
@@ -36,12 +39,49 @@ static void look(const struct audio_file *file)
     HAVE(done == (file->data.bytes < sizeof bytes ? file->data.bytes : sizeof bytes));
 }
 
+static void decode(const struct audio_file *file)
+{
+    const size_t size = audio_flac_size(file);
+    HAVE(size > 0);
+    void *memory = aligned_alloc(64, size);
+    HAVE(memory != NULL);
+    struct audio_flac *flac = audio_flac_init(memory, file);
+    HAVE(flac != NULL);
+    const uint32_t channels = file->description.channels_per_frame;
+    uint64_t at = 0;
+    int64_t sum = 0;
+    for (int round = 0; round < 2; round++) {
+        // Silence in place of lost blocks can be long, so this ends after some parts.
+        for (int i = 0; i < 40; i++) {
+            struct audio_flac_part part;
+            HAVE(audio_flac_next(flac, &part) == AUDIO_FILE_OK);
+            if (part.frames == 0) {
+                break;
+            }
+            HAVE(part.first == at);
+            at += part.frames;
+            sum += part.samples[0];
+            sum += part.samples[(size_t)part.frames * channels - 1];
+        }
+        at /= 2;
+        HAVE(audio_flac_seek(flac, at) == AUDIO_FILE_OK);
+    }
+    static volatile int64_t kept;
+    kept = sum;
+    (void)kept;
+    free(memory);
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
 {
     struct memory m = memory_copy(bytes, size);
     struct audio_file file, back;
-    if (memory_open(&m, &file) == AUDIO_FILE_OK) {
+    const enum audio_file_error opened = memory_open(&m, &file);
+    if (opened == AUDIO_FILE_OK && file.type == AUDIO_FILE_FLAC) {
+        decode(&file);
+    }
+    else if (opened == AUDIO_FILE_OK) {
         look(&file);
         static const uint8_t frame[AUDIO_MAX_CHANNELS * 8];
         const size_t count = file.description.bytes_per_frame;

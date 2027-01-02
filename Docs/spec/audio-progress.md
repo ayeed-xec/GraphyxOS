@@ -36,11 +36,18 @@ break. It is updated in the same commit as the work.
   written: how macOS stores another one in these files is not published (R550).
 - **Phase 2, step 3**: CAF with linear, mu-law and A-law samples; `Tests/host/audiofile_caf`. Packets of
   compressed formats are refused until there is a decoder for one.
+- **Phase 2, step 4**: FLAC, read only; `Tests/host/audiofile_flac` with an encoder of its own, which
+  draws every choice of the format by lot. Lost or damaged blocks are silence of the right length. Run
+  by hand with `check <files>` over F2 (439 MB, so not in this repository): all 64 files of its subset
+  folder, and the five of `uncommon` that keep one format, give the samples that their MD5 asks for.
+  Files that change their format in the middle stop giving sound there. 44.1 kHz stereo with 16 bits
+  decodes at about 900 times the speed of the sound, 192 kHz stereo with 24 bits at 150, on a shared
+  x86_64 machine.
 
 ## Next
 
-- **Phase 2**: names and markers in files; FLAC; then 24 process-hours of the fuzzer over
-  all of them, before the first of these pull requests is merged.
+- **Phase 2**: names and markers in files; Apple Lossless, MP3 and AAC, each in a pull request of its
+  own, AAC last; then 24 process-hours of the fuzzer over all of them, before the first of these pull requests is merged.
 
 ## Rules to remember
 
@@ -49,7 +56,8 @@ break. It is updated in the same commit as the work.
 - Before a push: `Tools/ci/check-format.sh`, `check-spdx.sh`, `check-layout.sh`,
   `check-commit-subjects.sh origin/main..HEAD` and `Tests/gates/planted.sh`.
 - Readers of files, messages and card data: 24 process-hours of fuzzing before the merge.
-- MP3, AAC and Apple Lossless: only after the owner has answered the report (ADR-1243).
+- MP3, AAC and Apple Lossless: the owner has read the report and allowed all three (ADR-1243). AAC stays
+  separate, so that it can be held back while its patents are looked at.
 
 ## Not verified
 
