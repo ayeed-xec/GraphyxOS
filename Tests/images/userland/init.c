@@ -100,13 +100,16 @@ int main(void)
         failed += run("/bin/stress", "stress", stress_arguments);
     }
     else {
-        /* The system's launchd will do this from SystemVersion.plist. */
-        if (sysctlbyname("kern.osproductversion", NULL, NULL, version, sizeof(version)) != 0) {
-            printf("init: kern.osproductversion: %s\n", strerror(errno));
-            failed++;
+        /* What the system's launchd does. In the launchd image this program is an ordinary job:
+         * the kernel takes the version from process 1 only, and /var/run is launchd's. */
+        if (getpid() == 1) {
+            if (sysctlbyname("kern.osproductversion", NULL, NULL, version, sizeof(version)) != 0) {
+                printf("init: kern.osproductversion: %s\n", strerror(errno));
+                failed++;
+            }
+            failed += run("/sbin/mount_tmpfs", "mount_tmpfs", run_arguments);
         }
         failed += run("/sbin/mount_tmpfs", "mount_tmpfs", mount_arguments);
-        failed += run("/sbin/mount_tmpfs", "mount_tmpfs", run_arguments);
     }
     for (size_t i = 0; !stress && i < count; i++) {
         char path[64];
