@@ -4,7 +4,7 @@
 // What macOS lets a program do that no one but its author signed: its flags, the
 // memory it may make executable, which entitlement keys stop it or reach it, which
 // libraries it may load, and what a set-user-ID copy and a script get.
-// Spec: Docs/design/CODESIGN-ENFORCEMENT.md (R263 to R268).
+// Spec: Docs/design/CODESIGN-ENFORCEMENT.md (R263 to R269).
 //
 // The probe copies its own file, signs the copies with codesign(1) in several ways
 // and starts each with a question. It needs no password and changes no setting.
@@ -26,6 +26,7 @@
 #include <sys/types.h>
 
 #include "../../probe.h"
+#include "sign.h"
 
 #define CS_OPS_STATUS 0
 #define CS_OPS_ENTITLEMENTS_BLOB 7
@@ -40,7 +41,7 @@ extern char **environ;
 #endif
 
 // The names of what the probe made, so that leaving removes each.
-#define MOST_MADE 128
+#define MOST_MADE 192
 static char made[MOST_MADE][64];
 static int made_count;
 
@@ -819,6 +820,63 @@ static void pages(const char *self)
     ask("changed", "changed", "changed.page", "");
 }
 
+// R269: entitlements in one form alone, as older signers wrote them, and in two forms
+// that differ. "form-none" and "form-both" show that the signer here is in order.
+static void forms(void)
+{
+#define FREE_KEY "com.apple.security.get-task-allow"
+#define OTHER_KEY "org.graphyx.probe.key"
+    static const struct {
+        const char *program, *xml_key, *der_key;
+        int der_value;
+    } cases[] = {
+        {"form-none", NULL, NULL, 0},
+        {"form-both", FREE_KEY, FREE_KEY, 1},
+        {"form-xml", FREE_KEY, NULL, 0},
+        {"form-der", NULL, FREE_KEY, 1},
+        {"form-xml-other", OTHER_KEY, NULL, 0},
+        {"form-der-other", NULL, OTHER_KEY, 1},
+        {"form-differ-der", FREE_KEY, OTHER_KEY, 1},
+        {"form-differ-xml", OTHER_KEY, FREE_KEY, 1},
+        {"form-differ-value", FREE_KEY, FREE_KEY, 0},
+    };
+    static unsigned char file[1 << 20];
+    int in = open("adhoc", O_RDONLY);
+    ssize_t size = in >= 0 ? read(in, file, sizeof(file)) : -1;
+
+    must(size > 0 && (size_t)size < sizeof(file), "read the signed copy");
+    close(in);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        unsigned char der[128], *result;
+        size_t der_length = 0, length = 0;
+        char xml[256], check[96];
+        int out;
+
+        if (cases[i].xml_key != NULL)
+            snprintf(xml, sizeof(xml),
+                     "<plist version=\"1.0\"><dict><key>%s</key><true/></dict></plist>\n",
+                     cases[i].xml_key);
+        if (cases[i].der_key != NULL)
+            der_length = der_boolean(der, sizeof(der), cases[i].der_key, cases[i].der_value);
+        result = resign(file, (size_t)size, cases[i].xml_key != NULL ? xml : NULL,
+                        der_length != 0 ? der : NULL, der_length, &length);
+        probe_note(cases[i].program, "signed=%d", result != NULL);
+        if (result == NULL)
+            continue;
+        out = open(remember(cases[i].program), O_WRONLY | O_CREAT | O_EXCL, 0700);
+        must(out >= 0 && write(out, result, length) == (ssize_t)length, "write a signed copy");
+        close(out);
+        free(result);
+        snprintf(check, sizeof(check), "%s.flags", cases[i].program);
+        ask(cases[i].program, "flags", check, "");
+        snprintf(check, sizeof(check), "%s.entitlements", cases[i].program);
+        ask(cases[i].program, "entitlements", check,
+            cases[i].xml_key != NULL   ? cases[i].xml_key
+            : cases[i].der_key != NULL ? cases[i].der_key
+                                       : FREE_KEY);
+    }
+}
+
 int main(int argc, char **argv)
 {
     static const int signals[] = {SIGINT,  SIGTERM, SIGHUP, SIGQUIT, SIGPIPE,
@@ -854,5 +912,6 @@ int main(int argc, char **argv)
     values(self);
     other_programs(self);
     pages(self);
+    forms();
     return 0;
 }

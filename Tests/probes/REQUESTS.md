@@ -1192,6 +1192,16 @@ windows they open themselves, take no picture and ask for no permission.
   was signed ad hoc: whether it runs, and the flags after).
 - State: open
 
+### R269 security/local-code: entitlements in XML only, in DER only, and in two forms that differ
+- Needed by: ADR-800.
+- Spec: `Docs/design/CODESIGN-ENFORCEMENT.md`.
+- Probe: `Tests/probes/security/local-code` (the same run as R263)
+- Asks: `form-*` (ad hoc programs that the probe signs itself): whether each starts, its flags, and
+  the entitlements the kernel hands out. `form-none` and `form-both` are as `codesign` makes them;
+  `form-xml` and `form-der` have one form, with a key anyone may sign with; the `-other` ones have
+  a key that is not; in the `form-differ-*` ones the two forms name other keys or values.
+- State: open
+
 ### R370 appkit/classes: AppKit's image, the classes it defines, and who owns the classes its headers declare
 - Needed by: S25 AppKit, every phase (`Docs/spec/AppKit.md`, "What Apple ships"; ADR-990).
 - Spec: `Docs/spec/AppKit.md`
