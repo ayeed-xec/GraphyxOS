@@ -28,7 +28,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libunwind.dylib"
-current_version       = "21.1.6"
+current_version       = "2100.2.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
@@ -68,14 +68,14 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
     "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
     "-Wno-availability", "-Wno-deprecated-declarations",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
+    "-fexceptions", "-funwind-tables", "-fno-rtti", "-fno-exceptions",
     "-nostdinc++", "-D_LIBUNWIND_IS_NATIVE_ONLY",
     "-Wno-availability", "-Wno-deprecated-declarations",
 ]

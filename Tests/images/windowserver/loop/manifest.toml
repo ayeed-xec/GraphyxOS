@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# A program that SkyLight.framework and a CFRunLoop join to the window server (ADR-662).
+name    = "test-windowserver-loop"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests"
+sources = ["images/windowserver/loop/main.c", "images/windowserver/shared.c"]
+include_dirs = ["images/windowserver", "host/skylight_server"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-std=c11", "-fblocks", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[flags.arm64-graphyx]
+cflags = ["-std=c11", "-fblocks", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "CarbonHeaders-headers",
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "SkyLight-headers",
+    "SkyLight",
+    "libSystem",
+]

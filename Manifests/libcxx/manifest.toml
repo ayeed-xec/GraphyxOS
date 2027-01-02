@@ -82,7 +82,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/libc++.1.dylib"
-current_version       = "2000.67.0"
+current_version       = "2100.43.0"
 compatibility_version = "1.0.0"
 reexports             = ["libcxxabi"]
 unexported_symbols    = ["Manifests/libcxx/unexports"]
@@ -91,14 +91,14 @@ targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
+    "-std=c++23", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
     "-DLIBCXX_BUILDING_LIBCXXABI",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-std=c++23", "-Os", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
+    "-std=c++23", "-fexceptions", "-funwind-tables", "-fvisibility-inlines-hidden", "-fvisibility=hidden",
     "-D_LIBCPP_BUILDING_LIBRARY", "-D_LIBCPP_REMOVE_TRANSITIVE_INCLUDES",
     "-DLIBCXX_BUILDING_LIBCXXABI",
 ]

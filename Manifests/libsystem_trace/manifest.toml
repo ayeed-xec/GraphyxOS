@@ -14,11 +14,11 @@ kind    = "dylib"
 
 source_root = "Libraries/libsystem_trace"
 
-sources = ["src/trace.c"]
+sources = ["src/trace.c", "src/signpost.c"]
 
 stub                  = "libsystem_trace.tbd"
 install_name          = "/usr/lib/system/libsystem_trace.dylib"
-current_version       = "1.0.0"
+current_version       = "1861.120.4"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
@@ -48,12 +48,12 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
 ]
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fno-builtin", "-fno-common", "-fno-stack-protector",
+    "-fno-builtin", "-fno-common", "-fno-stack-protector",
     "-fvisibility=hidden", "-Wno-availability", "-Wno-unused-parameter",
 ]

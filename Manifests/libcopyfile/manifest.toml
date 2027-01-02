@@ -21,7 +21,7 @@ sources = [
 ]
 
 install_name          = "/usr/lib/system/libcopyfile.dylib"
-current_version       = "240.0.0"
+current_version       = "1.0.0"
 compatibility_version = "1.0.0"
 umbrella              = "System"
 
@@ -82,7 +82,7 @@ internal = [
 
 [flags.x86_64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-fexceptions", "-fno-builtin", "-fblocks",
     "-DCOPYFILE_NO_QUARANTINE", "-include", "stdbool.h", "-DPRIVATE",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format",
@@ -90,7 +90,7 @@ cflags = [
 
 [flags.arm64-graphyx]
 cflags = [
-    "-Os", "-fexceptions", "-fno-builtin", "-fblocks",
+    "-fexceptions", "-fno-builtin", "-fblocks",
     "-DCOPYFILE_NO_QUARANTINE", "-include", "stdbool.h", "-DPRIVATE",
     "-Wno-availability", "-Wno-deprecated-declarations",
     "-Wno-unused-function", "-Wno-format",

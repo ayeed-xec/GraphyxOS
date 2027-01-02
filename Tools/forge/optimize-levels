@@ -1,0 +1,3 @@
+size -Os
+speed -O2
+fastest -O3

@@ -83,7 +83,13 @@ boot() {
 clang -std=gnu17 -O2 -Wall -Wextra -Werror -o "$BUILD/image" "$ROOT/Tests/boot/disk/image.c"
 for arch in "$@"; do
 	"$BUILD/image" create "$BUILD/$arch.raw"
+	# On x86_64 the platform publishes no device before the boot processor
+	# takes interrupts (ACPIPlatformExpert::configure). Only one processor is
+	# asked for the two lines: several can print at once and mix them.
+	order=()
+	[[ $arch != x86_64 || ${BOOT_CPUS:-1} -ne 1 ]] || order=('^ACPICPU: cpu 0 apic [0-9]+ up$' '^ECAMHostBridge: ')
 	boot "$arch" first 'initproc failed to start' \
+		"${order[@]}" \
 		'^IONVMeController: .* KiB a transfer$' \
 		'^disk: begin$' \
 		'^disk: the first start$' \

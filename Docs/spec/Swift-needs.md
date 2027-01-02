@@ -16,7 +16,7 @@ libc++, because inline functions come from the headers. The link in CI is the fi
 
 ## libSystem.B.dylib
 
-179 names. **5 are missing.**
+179 names. None is missing.
 
 | Name | Used by | Architectures | Import | Provided by |
 |---|---|---|---|---|
@@ -45,7 +45,7 @@ libc++, because inline functions come from the headers. The link in CI is the fi
 | `__dispatch_main_q` | _Concurrency | both | strong | libdispatch |
 | `__dispatch_source_type_timer` | _Concurrency | both | strong | libdispatch |
 | `__dyld_is_objc_constant` | Core | both | weak | libdyld |
-| `__os_signpost_emit_with_name_impl` | Core, _Concurrency | both | strong | **missing** |
+| `__os_signpost_emit_with_name_impl` | Core, _Concurrency | both | strong | libsystem_trace |
 | `_abort` | Core, _Concurrency | both | strong | libsystem_c |
 | `_arc4random_buf` | Core | both | strong | libsystem_c |
 | `_asl_log` | Core, _Concurrency | both | strong | libsystem_asl |
@@ -139,10 +139,10 @@ libc++, because inline functions come from the headers. The link in CI is the fi
 | `_nearbyintl` | Core | x86_64 | strong | libsystem_m |
 | `_os_log_create` | Core, _Concurrency | both | strong | libsystem_trace |
 | `_os_release` | _Concurrency | both | strong | libdispatch |
-| `_os_signpost_enabled` | Core, _Concurrency | both | strong | **missing** |
-| `_os_signpost_id_generate` | Core, _Concurrency | both | strong | **missing** |
-| `_os_signpost_id_make_with_pointer` | _Concurrency | both | strong | **missing** |
-| `_os_system_version_get_current_version` | Core | both | weak | **missing** |
+| `_os_signpost_enabled` | Core, _Concurrency | both | strong | libsystem_trace |
+| `_os_signpost_id_generate` | Core, _Concurrency | both | strong | libsystem_trace |
+| `_os_signpost_id_make_with_pointer` | _Concurrency | both | strong | libsystem_trace |
+| `_os_system_version_get_current_version` | Core | both | weak | libsystem_darwin |
 | `_os_unfair_lock_lock` | Core, _Concurrency, Observation | both | strong | libsystem_platform |
 | `_os_unfair_lock_unlock` | Core, _Concurrency, Observation | both | strong | libsystem_platform |
 | `_os_unfair_recursive_lock_lock_with_options` | _Concurrency | both | strong | libsystem_platform |

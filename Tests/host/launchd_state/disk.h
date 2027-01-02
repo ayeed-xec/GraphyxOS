@@ -110,6 +110,8 @@ struct state_files disk_files(struct disk *disk);
 int disk_put(struct disk *disk, const char *name, mode_t mode, const char *text);
 /* What the program sees under the name, or NO_NODE. */
 int disk_find(const struct disk *disk, const char *name);
+/* What a sync has put under the name, or NO_NODE. */
+int disk_synced(const struct disk *disk, const char *name);
 size_t disk_count(const struct disk *disk, const char *part);
 bool disk_open_files(const struct disk *disk);
 /* The disk after a power cut, in the index-th way; false when there are not so many. */

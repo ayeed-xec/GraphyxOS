@@ -10,7 +10,7 @@ mark `LIBINFO_EXPORT` is visible; the build uses `-fvisibility=hidden` so the
 rest stay private. Mach-O names carry a leading underscore. The built dylib
 exports **422** symbols on `x86_64-graphyx` and **422** on
 `arm64-graphyx`, the same set on both targets. Install name
-`/usr/lib/system/libsystem_info.dylib`, current version `600.0.0`,
+`/usr/lib/system/libsystem_info.dylib`, current version `1.0.0`,
 compatibility version `1.0.0`, umbrella `System`.
 
 ## Exports

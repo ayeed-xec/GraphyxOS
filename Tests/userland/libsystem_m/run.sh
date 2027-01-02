@@ -5,7 +5,7 @@
 # Builds the libsystem_m component for x86_64 and arm64 and, for each, checks
 # that libsystem_m.dylib:
 #
-#   1. has install name /usr/lib/system/libsystem_m.dylib, version 1.0.0,
+#   1. has install name /usr/lib/system/libsystem_m.dylib, version 3312.100.1,
 #      compatibility version 1.0.0 and umbrella System (MH_DYLIB);
 #   2. links only the declared sibling libsystem_platform.dylib;
 #   3. passes forge check-links: every undefined symbol is exported by a declared
@@ -49,7 +49,7 @@ identity() {
     headers=$(llvm-objdump --macho --private-headers "$1") || return 1
     dylib_id=$(grep -A5 'cmd LC_ID_DYLIB' <<<"$headers") &&
         grep -q 'name /usr/lib/system/libsystem_m.dylib ' <<<"$dylib_id" &&
-        grep -q 'current version 1.0.0' <<<"$headers" &&
+        grep -q 'current version 3312.100.1' <<<"$headers" &&
         grep -q 'compatibility version 1.0.0' <<<"$headers" &&
         umbrella=$(grep -A5 'cmd LC_SUB_FRAMEWORK' <<<"$headers") &&
         grep -q 'umbrella System ' <<<"$umbrella"

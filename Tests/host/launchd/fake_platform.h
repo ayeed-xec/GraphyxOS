@@ -258,6 +258,7 @@ struct fake_platform {
     bool state_killed;
     bool state_write;
     bool state_aside;
+    bool state_previous; /* the read is that of the previous copy */
     char state_name[64];
     char state_bytes[FAKE_STATE_BYTES]; /* of the write */
     struct state_result state_result;
