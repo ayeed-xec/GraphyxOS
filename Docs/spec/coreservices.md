@@ -471,9 +471,11 @@ times say nothing about a real one yet; the counts do. The Mac's are P.
 | One event for 512 streams of one user at `/`, kept for each | 32 µs (build host) | |
 | To find the streams of one event, 1 or 10,000 of them | 0.17 µs for both (build host) | |
 
-The reader of a client's request, with the stream that is made of it, ran under libFuzzer with ASan and UBSan for 24.2
-process-hours (2027-01-02, `Tests/host/fseventsd/fuzz.sh request`): four rounds of four processes, each on the corpus of the
-one before, 7.28 billion inputs, no finding. CI runs all three readers for 20 s each.
+The readers are the target `fseventsd` of `Tests/host/fuzz-targets.txt` (ADR-881), which counts processor time: `request`,
+what any program sends, with the stream that is made of it; `records`, what the kernel writes; `batch`, what fseventsd sends
+to the library. Before that, `request` ran here on 2027-01-02 under ASan and UBSan, four rounds of four processes, each round
+on the corpus of the one before: 7.28 billion inputs, no finding. That was 24.2 hours of running time on processors that
+other work shared, so less processor time, which was not measured.
 
 ## Riskiest assumptions, first to be tried
 

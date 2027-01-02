@@ -8,7 +8,8 @@
 #   fuzz.sh [request|records|batch]...      (all three without an argument)
 #
 # FUZZ_TIME (20) is the seconds of each, FUZZ_JOBS (1) its processes, and FUZZ_DIR a
-# folder whose corpus a later run goes on with. A missing libFuzzer is a failure.
+# folder whose corpus a later run goes on with. A missing libFuzzer is a failure. With
+# FUZZ_OUT set it only builds, for Tools/ci/fuzz-run.sh (ADR-881).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -48,6 +49,12 @@ for name in "$@"; do
 		printf '\1\0\0\0\1\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\1\1\0\3\0\0\0/w\0\0\0\0\0\0' >"$dir/seed-$name/one"
 		;;
 	esac
+	if [[ -n ${FUZZ_OUT:-} ]]; then
+		cp "$dir/$name" "$FUZZ_OUT/$name"
+		cp -R "$dir/seed-$name" "$FUZZ_OUT/$name.seeds"
+		echo "-max_len=4096 -timeout=20 -rss_limit_mb=1024" >"$FUZZ_OUT/$name.flags"
+		continue
+	fi
 	for job in $(seq "${FUZZ_JOBS:-1}"); do
 		"$dir/$name" -max_total_time="${FUZZ_TIME:-20}" -max_len=4096 -rss_limit_mb=1024 \
 			-timeout=20 -print_final_stats=1 -artifact_prefix="$dir/$name-$job-" \

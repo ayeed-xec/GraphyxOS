@@ -30,6 +30,7 @@
 libder    libder    Libraries/libDER,Manifests/libDER,Tests/host/libDER,Kernel/xnu/EXTERNAL_HEADERS/libDER    BUILD_DIR="$FUZZ_OUT/libder.build" bash Tests/host/libDER/fuzz.sh
 security  security  Frameworks/Security,Manifests/Security,Tests/host/Security,Libraries/libDER,Manifests/libDER,Tests/host/libDER,Tests/host/libcommonCrypto,Kernel/libcc_kext,Frameworks/CoreFoundation  BUILD_DIR="$FUZZ_OUT/security.build" bash Tests/host/Security/fuzz.sh
 apfs      apfs_core,apfs_patch  Kernel/libapfs,Tests/host/apfs_core,Tests/fixtures/apfs  BUILD_DIR="$FUZZ_OUT/apfs.build" bash Tests/host/apfs_core/fuzz.sh
+fseventsd  request,records,batch  Services/fseventsd/src,Services/launchd/src/map.c,Services/launchd/src/map.h,Services/launchd/src/hash.c,Services/launchd/src/hash.h,Services/launchd/src/alloc.h,Tests/host/fseventsd/fuzz.c,Tests/host/fseventsd/fuzz.sh  bash Tests/host/fseventsd/fuzz.sh
 
 # Not a reader: a program that fails on purpose, to try on the runner that a
 # finding reaches neither the log nor an artifact and comes back in a replay.
