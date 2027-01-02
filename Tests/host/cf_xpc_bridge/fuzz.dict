@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+"AssertType"
+"AssertName"
+"AssertLevel"
+"AssertStartWhen"
+"ActivityTime"
+"Action"
+"Process Name"
+"Current Capacity"
+"Power Source State"
+"Is Charging"
+"eventtype"
+"time"
