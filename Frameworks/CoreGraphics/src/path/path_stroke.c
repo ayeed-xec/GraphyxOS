@@ -480,6 +480,30 @@ static bool stroke_end(void *context)
            send_close(s);
 }
 
+// A pattern that begins again after this many pixels or fewer is painted as a solid line: dashes
+// and gaps of 1/200 pixel and less are on macOS (coregraphics/dashes:stroke, fine). Where between
+// that and a whole pixel it ends there is not measured.
+static const double fine_period = 0.01;
+
+// The dashes of a line that is painted through `m`. Without a matrix nothing says how large a pixel
+// is, and the pattern stays; so it does in a dashed copy of a path.
+static enum dash_kind pattern_on(const struct affine *m, const struct stroke_style *style,
+                                 struct dash_pattern *pattern)
+{
+    enum dash_kind kind =
+        dash_pattern_init(pattern, style->dash, style->dash_count, style->dash_phase);
+
+    if (kind != DASH_PATTERN || m == NULL)
+        return kind;
+
+    double scale = fmax(sqrt(m->a * m->a + m->b * m->b), sqrt(m->c * m->c + m->d * m->d));
+    double period = 0;
+
+    for (size_t i = 0; i < pattern->count; i++)
+        period += fabs(pattern->lengths[i]) * scale;
+    return period <= fine_period * (1 + 1e-9) ? DASH_SOLID : kind;
+}
+
 bool path_stroke(const struct path *path, const struct stroke_style *style, const struct affine *m,
                  double tolerance, const struct path_sink *sink)
 {
@@ -498,8 +522,7 @@ bool path_stroke(const struct path *path, const struct stroke_style *style, cons
     s.right_capacity = FIRST_CAPACITY;
 
     struct dash_pattern pattern;
-    enum dash_kind kind =
-        dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase);
+    enum dash_kind kind = pattern_on(m, style, &pattern);
     struct path_pen pen = {&s, stroke_begin, stroke_piece, stroke_end, stroke_dot};
     bool sent =
         kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
@@ -557,8 +580,7 @@ bool path_stroke_center(const struct path *path, const struct stroke_style *styl
 {
     struct follower f = {.m = m, .sink = sink, .tolerance = tolerance};
     struct dash_pattern pattern;
-    enum dash_kind kind =
-        dash_pattern_init(&pattern, style->dash, style->dash_count, style->dash_phase);
+    enum dash_kind kind = pattern_on(m, style, &pattern);
     struct path_pen pen = {&f, follow_begin, follow_piece, follow_end, follow_dot};
     return kind == DASH_NOTHING || path_trace(path, kind == DASH_PATTERN ? &pattern : NULL, &pen);
 }

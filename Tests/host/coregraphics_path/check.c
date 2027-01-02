@@ -486,6 +486,24 @@ static void test_center(void)
     style.dash_count = 2;
     CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
     CHECK(seen.moves == 3 && seen.lines == 3 && seen.last.x == 15);
+    // A pattern of 1/100 pixel, in pixels and not in units, is a solid line; a coarser one is not,
+    // and a dashed copy always has its dashes (coregraphics/dashes).
+    struct path dashed;
+    path_init(&dashed);
+    for (int fine = 0; fine < 2; fine++) {
+        dash[0] = dash[1] = fine ? 0.0025 : 0.0026;
+        seen = (struct seen_line){0};
+        CHECK(path_stroke_center(&p, &style, &twice, 0.1, &sink));
+        CHECK(fine ? seen.moves == 1 && seen.lines == 1 && seen.last.x == 15 : seen.moves > 1000);
+        path_reset(&dashed);
+        CHECK(path_stroke(
+            &p, &style, &twice, 0.1,
+            &(struct path_sink){
+                .context = &seen, .move = seen_move, .line = seen_line, .close = seen_close}));
+        CHECK(fine ? seen.closes == 1 : seen.closes > 1000);
+        CHECK(path_dash(&dashed, &p, dash, 2, 0, NULL) && dashed.element_count > 2000);
+    }
+    path_destroy(&dashed);
     style.dash_count = 0;
     path_reset(&p);
     seen = (struct seen_line){0};

@@ -6,4 +6,4 @@
 name = "coregraphics_path"
 kind = "script"
 run = "bash run.sh"
-expect = "coregraphics_path: 2523 checks, 0 failed"
+expect = "coregraphics_path: 2533 checks, 0 failed"
