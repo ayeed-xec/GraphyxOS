@@ -1873,3 +1873,211 @@ The next requests are for the names and versions that software looks up (ADR-840
   `os_system_version_get_current_version` beside `kern.osproductversion`), `identifiers` (what
   the identifier functions give for a created, the default and a disabled log).
 - State: open
+
+### R200 foundation/difference: NSOrderedCollectionDifference, NSOrderedCollectionChange and the difference methods
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "F1d ordered differences").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/difference`
+- Asks: `diff` (plain, infer moves, omit inserted/removed, duplicates, custom equivalence,
+  numbers, same identity, descriptions), `shape` (classes, copying, coding, fast
+  enumeration, inverse, transform, hasChanges, instance size), `manual` (initWithChanges:,
+  index sets and objects in other orders, mismatched counts, additional changes),
+  `apply` and `omit-apply` (out of range, wrong or nil object, wrong order, mutable apply),
+  `set` (ordered-set difference and apply, duplicate member, invalid apply).
+- State: observed in `results/20261231T154718Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R201 foundation/purgeable: NSPurgeableData and NSDiscardableContent
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSPurgeableData").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/purgeable`
+- Asks: `class` and `protocol` (superclass, size, method types, conformance), `create`
+  and `responds`, `counts` (access counts, discard while held or after the last end),
+  `discard` (fresh discard, copies, after discard, append, mutate without access), `proxy`
+  (`autoContentAccessingProxy` class, `isProxy`, calls before and after discard, plain
+  `NSObject`), `big` (sizes up to 16 MiB, discard, bytes).
+- State: observed in `results/20261231T155234Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R202 foundation/simple-string: NSSimpleCString's existence and behaviour on macOS
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSSimpleCString").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/simple-string`
+- Asks: `make` (the class returned by each string constructor with a short plain string
+  and operations on it), `alloc init` (the class of an empty alloc/init).
+- State: observed in `results/20261231T155408Z-Mac15,6-25D125-disk.txt`, macOS 26.3
+  (25D125), arm64 `translated=0`. Open: the same on 26.5, and every x86_64 claim.
+
+### R240 foundation/invocation-frame: the frame of a method signature on x86_64
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSMethodSignature`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `processor`; `frame` (for each type string: `frameLength`, `methodReturnLength`,
+  or the exception) and `layout` (each row of `debugDescription`), run as x86_64
+  (`arch -x86_64` under Rosetta, and a native x86_64 Mac if there is one) and as arm64:
+  `Tests/probes/run.sh foundation/invocation-frame`.
+- State: open. The x86_64 offsets in `MethodFrame.c` are this project's own until then.
+
+### R241 foundation/invocation-frame: what an invocation holds after -retainArguments
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSInvocation`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-frame`
+- Asks: `retain` (retain counts after each step: arguments set, retained, an argument
+  replaced, the target replaced, invoked, the return value set, invoked three times).
+  Settles whether a replaced argument and target are released, whether `setTarget:`
+  retains once arguments are retained, and whether results pile up.
+- State: open. The code retains the target like an argument and holds one reference for
+  each argument and the result.
+
+### R242 foundation/hot-paths: what the hot paths of the runtime services cost on macOS
+- Needed by: Foundation F2, the rule that speed claims are measured.
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/hot-paths` (`paths.h` is the work, and is also built into
+  the `foundation` image program, which prints the same lines for GRAPHYX)
+- Asks: `hot-path` (nanoseconds for one round of: a post with no observer, with one, with
+  one among 1001; adding and removing an observer; key-value get and set of an object and
+  of a `long`, and a key path; a signature for a type string; an invocation invoked, and
+  made and invoked; a message forwarded to a target, and through `forwardInvocation:`).
+  Run natively on arm64 and as x86_64: `Tests/probes/run.sh foundation/hot-paths`.
+- State: open. No speed of these paths is claimed until a Mac and GRAPHYX have run it on
+  the same hardware.
+
+### R243 foundation/purgeable-zero: NSPurgeableData at access count 0, its memory and its proxy
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "NSPurgeableData").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/purgeable-zero`
+- Asks: `memory` (for sizes 16 B to 16 MiB: the purgeable state of `[data bytes]` at count 1,
+  at count 0 and after the kernel's purge, `isContentDiscarded`, the result of
+  `beginContentAccess` and `length` after a refused begin); `zero` (`setLength:` above
+  LONG_MAX; at count 0: `isContentDiscarded`, the exception of `length`, `bytes`,
+  `mutableBytes`, `setLength:`, `appendBytes:length:` and `endContentAccess`, what
+  `discardContentIfPossible` does and `beginContentAccess` and `length` after it); `proxy`
+  (what the proxy answers itself: `isEqual:`, `hash`, `description`, `class`,
+  `isMemberOfClass:`; `length` through it once the owner's count is 0 and after it is gone;
+  the proxy of discarded content; the proxy and the access count of a program's own class).
+  Every case runs in a child process: `Tests/probes/run.sh foundation/purgeable-zero`.
+- State: open. The code raises NSGenericException for data methods at count 0, refuses a
+  length above LONG_MAX, keeps all sizes in purgeable memory and answers nil for the proxy of
+  discarded content, as the documentation reads, until then.
+
+### R244 foundation/difference-open: differences that do not fit, -hash, and the time for unlike arrays
+- Needed by: Foundation F1d (`Docs/spec/Foundation.md`, "F1d ordered differences").
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/difference-open`
+- Asks: `init` (plain `-init`; `initWithChanges:` with an element that is not a change, two
+  insertions or two removals at one index, a move without its partner; a change with an
+  unknown type); `hash` (whether `differenceFromArray:` calls `-hash`, and what it does with
+  objects that are equal with different hashes); `time` (milliseconds for two arrays of 12500
+  to 100000 objects with nothing in common: linear or quadratic); `apply` (for a removal or an
+  insertion past the end, at the end, with a nil or a wrong object, of a member, and two
+  changes of one kind at one index: the result or the exception of
+  `arrayByApplyingDifference:`, `-[NSMutableArray applyDifference:]`,
+  `orderedSetByApplyingDifference:` and `-[NSMutableOrderedSet applyDifference:]`, and the
+  mutable receiver after an exception). Every case runs in a child process:
+  `Tests/probes/run.sh foundation/difference-open`.
+- State: open. The code follows R200 where it measured and takes objects with different
+  hashes as different, until then.
+
+### R245 foundation/notifications-open: the block token, odd observers and the edges of the queue
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/notifications-open`
+- Asks: `token-protocol` (class and superclass of the block token, whether it conforms to
+  `NSObject`); `post-name-funnel` (whether a post by name sends `-postNotification:` to self,
+  also with no observer); `unweak-observer` and `unweak-observer-own-count` (an observer whose
+  class refuses weak references, without and with its own `-retain` and `-release`: registered
+  and called?); `add-in-dealloc` (adding and removing the observer from its own `-dealloc`);
+  `queue-reenqueue-forever` (an ASAP observer that enqueues again: posts and run loop passes
+  before a pending timer fires); `queue-exception` (an observer raises during a queued post:
+  does it leave the run loop, is the next notification posted, does the queue still work);
+  `queue-thread-exit` (a thread enqueues and ends: is the notification's object released);
+  `queue-released-after-post` (after which run loop pass a released queue is deallocated);
+  `default-queue-subclass` (the class of `[Sub defaultQueue]` on a fresh thread). Every check
+  runs in a child process: `Tests/probes/run.sh foundation/notifications-open`.
+- State: open. The code keeps an unretained reference to an observer that refuses weak
+  references, as the 10.11 release notes say, frees a released queue in the pass after the one
+  that posted, and always answers an NSNotificationQueue as default queue, until then.
+
+### R246 foundation/signature-open: type strings at the edge of what NSMethodSignature takes
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, `NSMethodSignature`; ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/signature-open`
+- Asks: `depth` (255 to 100000 nested pointers, structs and arrays: a limit, the exception
+  or a signal); `struct-size` (a struct whose size wraps or does not fit: the exception, or
+  `methodReturnLength`); `array-size` (a pointer to an array too large to exist, and its row
+  in `debugDescription`); `name-at-end` (a member name as the last thing in the string);
+  `qualifiers` (nine qualifiers: `isOneway`, `methodReturnType`, equality with and without a
+  class name); `not-utf8` (the same object for the same bytes that are not UTF-8);
+  `bitfield-invoke` (invoking a method with a bit-field struct before a `long`: raised, or
+  the value received); `description-size` (length and lines of the `debugDescription` of
+  `^[300[300c]]`). Every case runs in a child process, on arm64 and as x86_64:
+  `Tests/probes/run.sh foundation/signature-open`.
+- State: open. The code raises NSInvalidArgumentException past 256 levels and for a struct
+  that is too large or not closed, keeps every qualifier, and prints every element of a
+  nested array up to 2^18 types, until then.
+
+### R247 foundation/undo-open: nested groups, groups by event and calls from inside an action
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/undo-open`
+- Asks: `count`; `attributes-nested` and `attributes-closed-below-open` (name, user info and
+  discardability with nested open groups); `remove-nested`; `description`; `modes-changed`;
+  `redo-cleared`; `by-event-unasked` and `canRedo-by-event` (which call posts each
+  Checkpoint when the run loop groups); `begin-by-event`, `begin-while-undoing` and `undo-redo-by-event` (the
+  notifications posted); `attributes-by-event`; `nil-target-undone`;
+  `undo-in-undo-by-event`; `nested-empty-open` and `undoNestedGroup-in-undo`;
+  `clear-in-undo`; `redo-in-redo`; `switched-on-late` and `switched-off-late`;
+  `redo-by-event-open`; `disabled-by-event`; `levels-redo`; `recorded-with-result`;
+  `handler-both-nil` and `handler-nil-while-disabled`; `raise-or-checkpoint-first`. Each
+  line lists what happened in order and the state of the manager. Every case runs in a child
+  process: `Tests/probes/run.sh foundation/undo-open`.
+- State: open. The code does what the comment at each of these words in `NSUndoManager.m`
+  says (every nested group counts, the outermost open group answers for the attributes, an
+  action with a nil target or a NULL selector does nothing) until then.
+
+### R248 foundation/kvc-open: late methods, values of another size and the mutable proxies at their edges
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/kvc-open`
+- Asks: `cache-invalidation` (a method added or exchanged after the first use of its key);
+  `struct-size` (an NSValue smaller or larger than the property); `validate-empty-key`;
+  `void-getter-called`; `operator-by-category` (`@mine` from a category on NSArray);
+  `at-name-without-path` (`@lastObject`, `@anyObject`, `@description` as a key);
+  `empty-bounds-text` (the reason of a remove, insert and replace on an empty Fast proxy);
+  `ordered-counts` (accessor calls of the many-object methods of a Fast ordered-set proxy);
+  `ivar-proxy-weak`; `ivar-proxy-with-getter`; `slow-set-read`; `slow-nil-value`;
+  `proxy-owner-freed`. Each line gives the value or the exception and the accessors called.
+  Every question runs in a child process: `Tests/probes/run.sh foundation/kvc-open`.
+- State: open. The code does what the comment at each of these words in `NSKeyValueCoding.m`
+  and `NSKeyValueProxy.m` says (a key found once keeps what was found, a larger value raises
+  and stores nothing, a mutable proxy keeps its object alive) until then.
+
+### R249 foundation/invocation-odd: a structure where the receiver is, a struct without a name and with floats, a disposed class
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`, ADR-722).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/invocation-odd`
+- Asks: `word-slots` (for type strings whose argument 0 or 1 is a structure or a double: what
+  `target`, `selector`, `setTarget:`, `setSelector:` and `invoke` do, step by step, and
+  whether memory beside the variable is written); `nameless-float` (`{dd}` and `{if}` written
+  without a name: the signature's description and the values the method receives);
+  `class-disposed` (key-value coding for a class made again at the address of a disposed
+  one). Every case runs in a child process: `Tests/probes/run.sh foundation/invocation-odd`.
+- State: open. Until then `target`, `selector` and their setters raise
+  NSInvalidArgumentException when the slot is not one pointer in a general register, a struct
+  without a name is called only when no floating type is among its characters, and the
+  entries key-value coding keeps for a class go when the class is disposed of.
+
+### R250 foundation/string-number: the numbers NSString reads from its start
+- Needed by: Foundation F2 (`Docs/spec/Foundation.md`): key-value coding asks a string for
+  `intValue` and the like (R68, type-set-string).
+- Spec: `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/foundation/string-number`
+- Asks: `values` (for each text, given as its UTF-16 units: `intValue`, `integerValue`,
+  `longLongValue`, `floatValue`, `doubleValue` and `boolValue`; the texts cover which
+  characters are skipped as white space, signs, digits that are not ASCII, hexadecimal, `inf`
+  and `nan`, the ends of each width, underflow, and what `boolValue` takes for yes).
+  `Tests/probes/run.sh foundation/string-number`.
+- State: open. Until then the documented behaviour is implemented: the white space set is
+  skipped (not line breaks), one sign, ASCII digits, a full stop as the decimal separator, an
+  exponent; no hexadecimal, `inf` or `nan`; a width's end beyond it, HUGE_VAL on overflow and
+  0 on underflow; `boolValue` is YES for Y, y, T, t or 1 to 9 after a sign and zeros.

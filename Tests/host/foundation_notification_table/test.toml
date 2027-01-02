@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# The name/object table of NSNotificationCenter against a flat list, on any host: random
+# registrations, wildcard removals and posts, every allocation failing in turn, the cost of a
+# post beside 5000 other observers, and posts beside inserts and removals on five threads.
+name    = "foundation_notification_table"
+kind    = "script"
+run     = "bash run.sh"
+timeout = 600
+expect  = "foundation_notification_table: 1452946 checks, 0 failed"

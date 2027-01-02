@@ -698,7 +698,11 @@ CF_EXPORT void _CFNumberGetContents(CFTypeRef number, _CFNumberContents *content
         contents->type = kCFNumberSInt8Type;
         contents->integer = number == (CFTypeRef)kCFBooleanTrue;
     }
-    else if (CF_IS_OBJC(_kCFRuntimeIDCFNumber, number)) {
+    else if (CF_IS_OBJC(_kCFRuntimeIDCFNumber, number) ||
+             CFGetTypeID(number) != _kCFRuntimeIDCFNumber) {
+        /* Also an object of another CoreFoundation type, a string for one: it is no number to
+           read the fields of. It is asked for its objCType as any object is, and raises there
+           when it has none (measured, R68: operator-numbers/max-mixed). */
         getContentsOfSubclass((NSNumber *)number, contents);
     }
     else {
@@ -1028,6 +1032,14 @@ CF_NSCF_LIFECYCLE(CFBooleanGetTypeID())
 - (CFTypeID)_cfTypeID
 {
     return _kCFRuntimeIDCFNull;
+}
+
+/* Key-value coding treats NSNull as standing for a property that holds nil: it answers every
+   key with itself rather than raising for keys it does not have. */
+- (id)valueForKey:(NSString *)key
+{
+    (void)key;
+    return self;
 }
 
 - (NSString *)description
