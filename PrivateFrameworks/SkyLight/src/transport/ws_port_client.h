@@ -37,9 +37,9 @@ uint64_t ws_port_client_wake_time(const struct ws_port_client *client); // ws_po
 // call again whether or not the port has something.
 bool ws_port_client_turn(struct ws_port_client *client);
 
-// Why the server does not take this program now: WS_ERR_LIMIT or WS_ERR_NO_MEMORY, after which it
-// is tried again later, WS_ERR_VERSION for good, WS_ERR_OFFLINE while there is no server, or
-// WS_OK.
+// Why the server does not take this program now: WS_ERR_LIMIT, WS_ERR_NO_MEMORY, or
+// WS_ERR_NOT_OWNER when the screen is not its user's, after which it is tried again later,
+// WS_ERR_VERSION for good, WS_ERR_OFFLINE while there is no server, or WS_OK.
 enum ws_status ws_port_client_status(const struct ws_port_client *client);
 
 #endif

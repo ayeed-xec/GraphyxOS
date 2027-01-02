@@ -103,7 +103,6 @@ struct source {
     bool optional;  /* not an error when it is not there */
     bool root_only; /* a directory of the system: its lists are root's */
     bool as_user;   /* read with the rights of user, by root */
-    bool for_user;  /* read by the caller; the lists may be user's too */
     uid_t user;
 };
 

@@ -144,6 +144,7 @@ bool ws_port_map(mach_port_t right, uint64_t size, struct ws_port_mapping *out)
         ws_port_unmap(&mapping);
         return false;
     }
+    mapping.pixels = mapping.address;
     *out = mapping;
     return true;
 }

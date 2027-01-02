@@ -203,12 +203,39 @@ static int same_but_d(EVP_PKEY *key, ccrsa_full_ctx_t fk, ccrsa_full_ctx_t other
 
 /* ---- the same key on both sides ----------------------------------------- */
 
+/*
+ * The next odd multiple of 3 above an odd number, with e still invertible modulo
+ * that number less 1: a factor of e there is what ccrsa_make_priv() refuses, and
+ * the exponent of 256 bits is a multiple of 19.
+ */
+static void make_multiple_of_3(size_t size, uint8_t *bytes, size_t ne, const uint8_t *e)
+{
+    BIGNUM *number = BN_bin2bn(bytes, (int)size, NULL);
+    BIGNUM *exponent = BN_bin2bn(e, (int)ne, NULL);
+    BIGNUM *less = BN_new();
+    BIGNUM *common = BN_new();
+    BN_CTX *ctx = BN_CTX_new();
+
+    MUST(number != NULL && exponent != NULL && less != NULL && common != NULL && ctx != NULL);
+    do {
+        MUST(BN_add_word(number, 2) == 1 && BN_sub(less, number, BN_value_one()) == 1 &&
+             BN_gcd(common, exponent, less, ctx) == 1);
+    } while (BN_mod_word(number, 3) != 0 || !BN_is_one(common));
+    MUST(BN_bn2binpad(number, bytes, (int)size) == (int)size);
+    BN_clear_free(number);
+    BN_free(exponent);
+    BN_clear_free(less);
+    BN_clear_free(common);
+    BN_CTX_free(ctx);
+}
+
 static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
 {
     uint8_t *der = NULL;
     uint8_t mine[8192];
     uint8_t m[MAX], e[MAX], d[MAX], p[MAX], q[MAX];
     uint8_t out[4][MAX];
+    cc_unit three[CCZP_MAX_N];
     size_t len[4] = {MAX, MAX, MAX, MAX};
     size_t nm = number(key, OSSL_PKEY_PARAM_RSA_N, m);
     size_t ne = number(key, OSSL_PKEY_PARAM_RSA_E, e);
@@ -245,6 +272,13 @@ static void check_forms(EVP_PKEY *key, ccrsa_full_ctx_t fk)
     p[np - 1] ^= 1;
     ccrsa_ctx_n(other) = ccn_nof_size(nm);
     CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) != 0);
+    p[np - 1] ^= 1;
+    /* An odd p that is no prime is taken, and the key fails when it is used. */
+    make_multiple_of_3(np, p, ne, e);
+    ccrsa_ctx_n(other) = ccn_nof_size(nm);
+    CHECK(ccrsa_make_priv(other, ne, e, np, p, nq, q) == 0);
+    ccn_seti(ccrsa_ctx_n(other), three, 3);
+    CHECK(ccrsa_priv_crypt(other, three, three) == CCERR_INTEGRITY);
     free(other);
     other = new_full(MAX); /* more room than the key needs, as in the kernel */
     CHECK(ccrsa_recover_priv(other, nm, m, ne, e, nd, d, rng) == 0);
@@ -919,9 +953,10 @@ int main(int argc, char **argv)
         const uint8_t *e;
         int all;
     } ours[] = {
-        {4096, 3, f4, 0},    {3072, 3, f4, 0}, {2048, 3, f4, 1},   {1026, 3, f4, 1},
-        {1090, 32, wide, 1}, {1024, 3, f4, 1}, {2047, 3, f4, 1},   {1025, 3, f4, 1},
-        {513, 3, f4, 1},     {512, 3, f4, 1},  {577, 32, wide, 1},
+        {4096, 3, f4, 0},    {3072, 3, f4, 0}, {2048, 3, f4, 1}, {1026, 3, f4, 1},
+        {1090, 32, wide, 1}, {1024, 3, f4, 1}, {512, 3, f4, 1},  {513, 3, f4, 1},
+        {577, 32, wide, 1},  {767, 3, f4, 1},  {1023, 3, f4, 1}, {1025, 3, f4, 1},
+        {2047, 3, f4, 1},    {2049, 3, f4, 0},
     };
     const int part = argc > 2 ? atoi(argv[1]) : 0;
     const int parts = argc > 2 ? atoi(argv[2]) : 1;

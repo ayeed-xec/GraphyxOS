@@ -669,7 +669,18 @@ struct binary {
     uint64_t objects;
     /* Objects that may still be made. */
     uint64_t budget;
+    /*
+     * A value that is no container, by its number, once it is made. Such a value cannot be
+     * changed, so every place that names it holds the one object: a list that names a long
+     * string a thousand times takes the room of one string.
+     */
+    xpc_object_t *made;
+    /* Bytes of keys that dictionaries may still copy. A dictionary has its own copy of a key. */
+    uint64_t key_budget;
 };
+
+/* Keys of all dictionaries together, for each byte of the list. */
+#define BINARY_KEY_FACTOR 16
 
 static uint64_t big_endian(const unsigned char *bytes, size_t size)
 {
@@ -813,8 +824,13 @@ static xpc_object_t binary_dictionary(struct binary *plist, size_t at, int depth
             key = binary_string(plist, key_at);
         }
         if (key != NULL) {
-            value = binary_object(plist, big_endian(plist->bytes + at + (count + i) * size, size),
-                                  depth + 1);
+            size_t length = strlen(key) + 1;
+
+            if (length <= plist->key_budget) {
+                plist->key_budget -= length;
+                value = binary_object(
+                    plist, big_endian(plist->bytes + at + (count + i) * size, size), depth + 1);
+            }
         }
         if (value == NULL) {
             free(key);
@@ -890,43 +906,57 @@ static xpc_object_t binary_object(struct binary *plist, uint64_t reference, int 
         return NULL;
     }
     plist->budget--;
+    if (plist->made[reference] != NULL) {
+        return xpc_retain(plist->made[reference]);
+    }
     switch (plist->bytes[at] >> 4) {
     case 0x0:
-        return plist->bytes[at] == 0x08   ? xpc_bool_create(false)
-               : plist->bytes[at] == 0x09 ? xpc_bool_create(true)
-                                          : NULL;
+        value = plist->bytes[at] == 0x08   ? xpc_bool_create(false)
+                : plist->bytes[at] == 0x09 ? xpc_bool_create(true)
+                                           : NULL;
+        break;
     case 0x1:
-        return binary_integer(plist, at);
+        value = binary_integer(plist, at);
+        break;
     case 0x2:
-        return binary_real(plist, at, &real) ? xpc_double_create(real) : NULL;
+        value = binary_real(plist, at, &real) ? xpc_double_create(real) : NULL;
+        break;
     case 0x3:
-        return plist->bytes[at] == 0x33 && binary_real(plist, at, &real) &&
-                       date_from_seconds(real, &value)
-                   ? value
-                   : NULL;
+        if (plist->bytes[at] != 0x33 || !binary_real(plist, at, &real) ||
+            !date_from_seconds(real, &value)) {
+            value = NULL;
+        }
+        break;
     case 0x4:
-        return binary_count(plist, &at, 1, &count) ? xpc_data_create(plist->bytes + at, count)
-                                                   : NULL;
+        value =
+            binary_count(plist, &at, 1, &count) ? xpc_data_create(plist->bytes + at, count) : NULL;
+        break;
     case 0x5:
     case 0x6:
     case 0x7:
         string = binary_string(plist, at);
         value = string != NULL ? xpc_string_create(string) : NULL;
         free(string);
-        return value;
+        break;
     case 0xa:
+        /* A container is made for each place that names it: its holder may change it. */
         return binary_array(plist, at, depth);
     case 0xd:
         return binary_dictionary(plist, at, depth);
     default:
         return NULL;
     }
+    if (value != NULL) {
+        plist->made[reference] = xpc_retain(value);
+    }
+    return value;
 }
 
 static xpc_object_t binary_parse(const unsigned char *bytes, size_t length)
 {
     const unsigned char *trailer;
     struct binary plist = {.bytes = bytes};
+    xpc_object_t top;
     uint64_t table;
 
     if (length < BINARY_HEADER + BINARY_TRAILER) {
@@ -946,7 +976,18 @@ static xpc_object_t binary_parse(const unsigned char *bytes, size_t length)
     /* A list written without sharing has fewer objects than bytes; sharing
      * that expands to more than this is an attack, not a property list. */
     plist.budget = (uint64_t)length * 4;
-    return binary_object(&plist, big_endian(trailer + 16, 8), 0);
+    plist.key_budget = (uint64_t)length * BINARY_KEY_FACTOR;
+    /* No more objects than the table has offsets, which is fewer than the list has bytes. */
+    plist.made = calloc((size_t)plist.objects + 1, sizeof(*plist.made));
+    if (plist.made == NULL) {
+        return NULL;
+    }
+    top = binary_object(&plist, big_endian(trailer + 16, 8), 0);
+    for (uint64_t i = 0; i < plist.objects; i++) {
+        xpc_release(plist.made[i]);
+    }
+    free(plist.made);
+    return top;
 }
 
 xpc_object_t xpc_create_from_plist(const void *data, size_t length)

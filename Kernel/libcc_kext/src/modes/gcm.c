@@ -570,7 +570,19 @@ static int gcm_encrypt_finalize(const struct ccmode_gcm *mode, void *ctx, size_t
     return CCERR_OK;
 }
 
-/* A tag of no bytes would match every message, so decryption refuses it. */
+/*
+ * The shortest tag that decryption compares. A tag of t bits matches a changed
+ * message once in 2^t tries, and the length is the caller's number, which may
+ * come from the message itself. 64 bits is the shortest ICV of RFC 4106 and the
+ * shortest tag CommonCrypto's CCCryptorGCMFinalize() passes on.
+ *
+ * Under that length nothing is compared and the result is CCERR_PARAMETER, but
+ * the computed tag is still put in the caller's buffer: CommonCrypto's
+ * deprecated CCCryptorGCMFinal() takes any length, does not look at this
+ * result, and gives its caller the computed tag to compare.
+ */
+#define GCM_MIN_VERIFIED_TAG_SIZE 8
+
 static int gcm_decrypt_finalize(const struct ccmode_gcm *mode, void *ctx, size_t tag_len, void *tag)
 {
     unsigned char full[CCGCM_TAG_SIZE];
@@ -587,6 +599,9 @@ static int gcm_decrypt_finalize(const struct ccmode_gcm *mode, void *ctx, size_t
     differ = cc_cmp_safe(tag_len, full, tag);
     memcpy(tag, full, tag_len);
     cc_clear(sizeof(full), full);
+    if (tag_len < GCM_MIN_VERIFIED_TAG_SIZE) {
+        return CCERR_PARAMETER;
+    }
     return differ != 0 ? CCMODE_INTEGRITY_FAILURE : CCERR_OK;
 }
 
@@ -635,7 +650,7 @@ int ccgcm_one_shot(const struct ccmode_gcm *mode, size_t key_len, const void *ke
 
     /* The caller's tag is only read, so `finalize` gets a copy to replace. */
     if (decrypt) {
-        if (tag == NULL || tag_len > sizeof(received)) {
+        if (tag == NULL || tag_len < GCM_MIN_VERIFIED_TAG_SIZE || tag_len > sizeof(received)) {
             return CCERR_PARAMETER;
         }
         memcpy(received, tag, tag_len);

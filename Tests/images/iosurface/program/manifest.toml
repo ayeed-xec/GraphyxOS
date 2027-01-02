@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IOSurface.framework and IOSurface.kext in a booted system (ADR-660).
+name    = "test-iosurface"
+layer   = "test"
+license = "BSD-2-Clause"
+state   = "working"
+kind    = "executable"
+source_root = "Tests/images"
+sources = ["iosurface/*.m"]
+include_dirs = ["iosurface", "userland"]
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+
+[flags.x86_64-graphyx]
+cflags = ["-fblocks", "-fexceptions", "-Wall", "-Wextra", "-Werror"]
+
+[flags.arm64-graphyx]
+cflags = ["-fblocks", "-fexceptions", "-Wall", "-Wextra", "-Werror"]
+
+[deps]
+internal = [
+    "AvailabilityVersions",
+    "TargetConditionals",
+    "Libc-headers",
+    "libsystem_m-headers",
+    "xnu-headers",
+    "libpthread-headers",
+    "libplatform-headers",
+    "libsyscall-headers",
+    "libmalloc-headers",
+    "libdispatch-headers",
+    "libclosure-headers",
+    "dyld-headers",
+    "libSystem-headers",
+    "objc4-headers",
+    "objc4",
+    "CarbonHeaders-headers",
+    "CoreFoundation-headers",
+    "CoreFoundation",
+    "Foundation-headers",
+    "Foundation",
+    "IOSurface-headers",
+    "IOSurface",
+    "libSystem",
+]

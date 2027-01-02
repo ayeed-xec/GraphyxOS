@@ -11,6 +11,11 @@ components = ["dyld", "objc4", "objc4-trampolines"]
 
 [programs]
 "/sbin/launchd" = "test-display"
+# The same program without the entitlement, to be refused.
+"/bin/display-without-right" = "test-display"
+
+[entitlements]
+"/sbin/launchd" = "Tests/images/display/swap.plist"
 
 [directories]
 "/dev" = "755"

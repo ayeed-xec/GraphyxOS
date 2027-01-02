@@ -500,12 +500,13 @@ static void rest(void)
     while (turn(true) && turns < 1000)
         turns++;
     CHECK(turns < 1000);
-    size_t on = 0;
+    size_t on = 0, swapped = 0;
     for (size_t i = 0; i < DEVICES; i++) {
         struct ws_device *d = &T.devices[i];
         if (!d->opened || d->picture.count == 0)
             continue;
         on++;
+        swapped += !d->copies;
         CHECK(d->glass != -1 && d->way == -1);
         if (d->glass == -1)
             continue;
@@ -526,6 +527,7 @@ static void rest(void)
         }
     }
     CHECK(ws_port_displays_count(T.displays) == on);
+    CHECK(ws_port_displays_swapped(T.displays) == swapped);
     if (T.peer != NULL)
         CHECK(T.peer->commits_done == T.peer->commits_presented);
 }

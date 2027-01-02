@@ -31,6 +31,7 @@ extern int failures;
 
 void run_hash_tests(void);
 void run_log_tests(void);
+void run_console_tests(void);
 void run_map_tests(void);
 void run_plist_tests(void);
 void run_definition_tests(void);
@@ -42,5 +43,6 @@ void run_process_tests(void);
 void run_manage_tests(void);
 void run_model_tests(void);
 void run_whole_tests(void);
+void run_activity_tests(void);
 
 #endif

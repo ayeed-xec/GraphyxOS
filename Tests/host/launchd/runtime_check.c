@@ -308,12 +308,12 @@ static void test_domain_load(void)
     CHECK(fake_log_count_with(&f, "big.plist: file size") == 1);
     CHECK(fake_log_count_with(&f, "notes.txt") == 0);
 
-    /* The crash of b is throttled for 5 s, then restarted by the timer. */
+    /* A crash of b is throttled for 5 s, then restarted by the timer. */
     {
         pid_t bpid = b->pid;
         uint64_t deadline;
 
-        fake_exit_child(&f, bpid, WSTATUS_EXIT(3));
+        fake_exit_child(&f, bpid, SIGSEGV);
         runtime_turn(&rt, 0);
         CHECK(b->state == STATE_THROTTLED);
         CHECK_INT(b->crashes, 1);
@@ -344,6 +344,8 @@ static void test_domain_load(void)
         CHECK_INT(a->crashes, 0);
         CHECK_INT(a->pid, 0);
         CHECK(fake_kill_count(&f, SIGKILL, true) >= 1);
+        /* While the number was still the job's: once reaped, it can be another's group. */
+        CHECK_INT(f.late_group_kills, 0);
     }
 
     /* Remove a loaded job: d exits cleanly first, then is removed. */

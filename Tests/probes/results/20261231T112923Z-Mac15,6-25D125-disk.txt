@@ -1,0 +1,208 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+format: graphyx-probe-results 1
+date: 2026-12-31T11:29:25Z
+commit: 28c032b2893a712382ece14974eaa82539da1a06
+macos.product: macOS
+macos.version: 26.3
+macos.target: 26.5
+macos.target-match: no
+macos.build: 25D125
+uname: Darwin 25.3.0 Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:22 PST 2026; root:xnu-12377.81.4~5/RELEASE_ARM64_T6030 arm64
+hw.model: Mac15,6
+hardware.arch: arm64
+runner.translated: 0
+cpu: Apple M3 Pro
+hw.ncpu: 11
+hw.memsize: 19327352832
+hw.pagesize: 16384
+sdk.version: 26.5
+sdk.build: 25F70
+clang: Apple clang version 21.0.0 (clang-2100.1.1.101)
+swiftc: Apple Swift version 6.3.3 (swiftlang-6.3.3.1.3 clang-2100.1.1.101)
+== probe commoncrypto/publickey arch=arm64 translated=0
+library-version current=ffff0000
+divide-by-zero quotient status=0 hex=0
+divide-by-zero remainder status=0 hex=0
+modulo-zero remainder status=0 hex=0
+power-even 64 status=-4300 hex=0
+power-even 10000000000000000 status=-4300 hex=0
+power-zero 0 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+number-text-hex in="" -> number status=-4304 hex=(null)
+number-text-decimal in="" status=-4304 out=(null)
+number-text-hex in="-" -> number status=-4304 hex=(null)
+number-text-decimal in="-" status=-4304 out=(null)
+number-text-hex in="-0" -> number status=0 hex=0
+number-text-decimal in="-0" status=0 out=0
+number-text-hex in="0" -> number status=0 hex=0
+number-text-decimal in="0" status=0 out=0
+number-text-hex in="-1a" -> number status=0 hex=-1A
+number-text-decimal in="-1a" status=-4304 out=(null)
+number-text-hex in="+1a" -> number status=0 hex=1A
+number-text-decimal in="+1a" status=-4304 out=(null)
+number-text-hex in=" 1a" -> number status=-4304 hex=(null)
+number-text-decimal in=" 1a" status=-4304 out=(null)
+number-text-hex in="1A" -> number status=0 hex=1A
+number-text-decimal in="1A" status=-4304 out=(null)
+number-text-hex in="0x1a" -> number status=-4304 hex=(null)
+number-text-decimal in="0x1a" status=-4304 out=(null)
+number-text-hex in="1g" -> number status=-4304 hex=(null)
+number-text-decimal in="1g" status=-4304 out=(null)
+number-text-hex in="001a" -> number status=0 hex=1A
+number-text-decimal in="001a" status=-4304 out=(null)
+number-random signal=14
+dh-public keys=1200 shortest=192 longest=192 first-byte-zero=3
+dh-peer peer=0 bytes=192 ret=-3 size=256
+dh-peer peer=1 bytes=192 ret=-3 size=256
+dh-peer peer=2 bytes=192 ret=0 size=192
+dh-peer peer=2 bytes=1 ret=0 size=192
+dh-peer peer=2 bytes=200 ret=0 size=192
+ec-components keys=1500 x=31..32 y=31..32 d=31..32
+ec-compact keys=64 refused=0 refused-status=0 size=32 taken-back=64
+rsa-exponent keys=24 above-half-of-phi=0
+rsa-crypt in=1 room=255 status=-4302 size=0
+rsa-crypt in=1 room=256 status=-4302 size=0
+rsa-crypt in=1 room=257 status=-4302 size=0
+rsa-crypt in=1 room=512 status=-4302 size=0
+rsa-crypt in=255 room=255 status=-4302 size=0
+rsa-crypt in=255 room=256 status=-4302 size=0
+rsa-crypt in=255 room=257 status=-4302 size=0
+rsa-crypt in=255 room=512 status=-4302 size=0
+rsa-crypt in=256 room=255 status=-4302 size=0
+rsa-crypt in=256 room=256 status=0 size=256
+rsa-crypt in=256 room=257 status=0 size=256
+rsa-crypt in=256 room=512 status=0 size=256
+rsa-decrypt-padding padding=0 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1000 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1003 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1004 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1005 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1006 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=9999 status=0 size=128 out-written=0
+rsa-containers export=public size=140 tag=30
+rsa-containers import=spki status=0 key=1
+rsa-containers export=private size=608 tag=30
+rsa-containers import=pkcs8 status=-4304 key=0
+rsa-from-data sizes n=128 d=128 p=64 q=64
+rsa-from-data primes=right status=0
+rsa-from-data primes=exchanged status=0
+rsa-from-data primes=of-another-key status=0
+rsa-from-data primes=one-bit-changed status=0
+rsa-from-data modulus=512-bits status=0
+checksum size=0 key=8 ret=00000000 out=0000000000000000
+checksum size=1 key=8 ret=953ac556 out=6fa0249a953ac556
+checksum size=7 key=8 ret=11f92f52 out=0636fde611f92f52
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+checksum size=9 key=8 ret=16c36434 out=f18902da16c36434
+checksum size=16 key=8 ret=b7b44239 out=17f06840b7b44239
+checksum size=8 key=0 ret=a3e1a741 out=c682cf3ca3e1a741
+checksum size=8 key=7 ret=aab5aa26 out=e59abd62aab5aa26
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+checksum size=8 key=9 ret=48b374b3 out=18ddc21348b374b3
+checksum size=8 key=16 ret=b36a8616 out=0e55965cb36a8616
+rsa-generate bits=512 e=65537 status=0 keys=11
+rsa-generate bits=1023 e=65537 status=0 keys=11
+rsa-generate bits=1024 e=0 status=-4304 keys=00
+rsa-generate bits=1024 e=1 status=-4304 keys=00
+rsa-generate bits=1024 e=2 status=-4304 keys=00
+rsa-generate bits=1024 e=3 status=-4304 keys=00
+rsa-generate bits=1024 e=65536 status=-4304 keys=00
+rsa-generate bits=1025 e=65537 status=0 keys=11
+rsa-generate bits=8192 e=65537 status=-4300 keys=00
+rsa-generate bits=0 e=65537 status=-4304 keys=00
+== exit 0
+== probe commoncrypto/publickey arch=x86_64 translated=1
+library-version current=ffff0000
+divide-by-zero quotient status=0 hex=0
+divide-by-zero remainder status=0 hex=0
+modulo-zero remainder status=0 hex=0
+power-even 64 status=-4300 hex=0
+power-even 10000000000000000 status=-4300 hex=0
+power-zero 0 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+power-one 1 status=-4300 hex=0
+number-text-hex in="" -> number status=-4304 hex=(null)
+number-text-decimal in="" status=-4304 out=(null)
+number-text-hex in="-" -> number status=-4304 hex=(null)
+number-text-decimal in="-" status=-4304 out=(null)
+number-text-hex in="-0" -> number status=0 hex=0
+number-text-decimal in="-0" status=0 out=0
+number-text-hex in="0" -> number status=0 hex=0
+number-text-decimal in="0" status=0 out=0
+number-text-hex in="-1a" -> number status=0 hex=-1A
+number-text-decimal in="-1a" status=-4304 out=(null)
+number-text-hex in="+1a" -> number status=0 hex=1A
+number-text-decimal in="+1a" status=-4304 out=(null)
+number-text-hex in=" 1a" -> number status=-4304 hex=(null)
+number-text-decimal in=" 1a" status=-4304 out=(null)
+number-text-hex in="1A" -> number status=0 hex=1A
+number-text-decimal in="1A" status=-4304 out=(null)
+number-text-hex in="0x1a" -> number status=-4304 hex=(null)
+number-text-decimal in="0x1a" status=-4304 out=(null)
+number-text-hex in="1g" -> number status=-4304 hex=(null)
+number-text-decimal in="1g" status=-4304 out=(null)
+number-text-hex in="001a" -> number status=0 hex=1A
+number-text-decimal in="001a" status=-4304 out=(null)
+number-random signal=14
+dh-public keys=1200 shortest=192 longest=192 first-byte-zero=5
+dh-peer peer=0 bytes=192 ret=-3 size=256
+dh-peer peer=1 bytes=192 ret=-3 size=256
+dh-peer peer=2 bytes=192 ret=0 size=192
+dh-peer peer=2 bytes=1 ret=0 size=192
+dh-peer peer=2 bytes=200 ret=0 size=192
+ec-components keys=1500 x=31..32 y=31..32 d=31..32
+ec-compact keys=64 refused=0 refused-status=0 size=32 taken-back=64
+rsa-exponent keys=24 above-half-of-phi=0
+rsa-crypt in=1 room=255 status=-4302 size=0
+rsa-crypt in=1 room=256 status=-4302 size=0
+rsa-crypt in=1 room=257 status=-4302 size=0
+rsa-crypt in=1 room=512 status=-4302 size=0
+rsa-crypt in=255 room=255 status=-4302 size=0
+rsa-crypt in=255 room=256 status=-4302 size=0
+rsa-crypt in=255 room=257 status=-4302 size=0
+rsa-crypt in=255 room=512 status=-4302 size=0
+rsa-crypt in=256 room=255 status=-4302 size=0
+rsa-crypt in=256 room=256 status=0 size=256
+rsa-crypt in=256 room=257 status=0 size=256
+rsa-crypt in=256 room=512 status=0 size=256
+rsa-decrypt-padding padding=0 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1000 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1003 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1004 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1005 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=1006 status=0 size=128 out-written=0
+rsa-decrypt-padding padding=9999 status=0 size=128 out-written=0
+rsa-containers export=public size=140 tag=30
+rsa-containers import=spki status=0 key=1
+rsa-containers export=private size=610 tag=30
+rsa-containers import=pkcs8 status=-4304 key=0
+rsa-from-data sizes n=128 d=128 p=64 q=64
+rsa-from-data primes=right status=0
+rsa-from-data primes=exchanged status=0
+rsa-from-data primes=of-another-key status=0
+rsa-from-data primes=one-bit-changed status=0
+rsa-from-data modulus=512-bits status=0
+checksum size=0 key=8 ret=00000000 out=0000000000000000
+checksum size=1 key=8 ret=953ac556 out=6fa0249a953ac556
+checksum size=7 key=8 ret=11f92f52 out=0636fde611f92f52
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+checksum size=9 key=8 ret=16c36434 out=f18902da16c36434
+checksum size=16 key=8 ret=b7b44239 out=17f06840b7b44239
+checksum size=8 key=0 ret=3d98d096 out=ae6c71ee3d98d096
+checksum size=8 key=7 ret=f1907211 out=3ea6613ef1907211
+checksum size=8 key=8 ret=286986b6 out=85df4ba4286986b6
+checksum size=8 key=9 ret=fe9d57da out=0925625ffe9d57da
+checksum size=8 key=16 ret=82c7fcdc out=056fdaa582c7fcdc
+rsa-generate bits=512 e=65537 status=0 keys=11
+rsa-generate bits=1023 e=65537 status=0 keys=11
+rsa-generate bits=1024 e=0 status=-4304 keys=00
+rsa-generate bits=1024 e=1 status=-4304 keys=00
+rsa-generate bits=1024 e=2 status=-4304 keys=00
+rsa-generate bits=1024 e=3 status=-4304 keys=00
+rsa-generate bits=1024 e=65536 status=-4304 keys=00
+rsa-generate bits=1025 e=65537 status=0 keys=11
+rsa-generate bits=8192 e=65537 status=-4300 keys=00
+rsa-generate bits=0 e=65537 status=-4304 keys=00
+== exit 0

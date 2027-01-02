@@ -18,6 +18,11 @@
  * when the two differ. The kernel's ESP input accepts a packet on that result
  * alone (`bsd/netinet6/esp_input.c`), and CommonCrypto's deprecated
  * `CCCryptorGCMFinal()` ignores it and hands the computed tag to its caller.
+ *
+ * Decryption accepts no tag under 8 bytes: the result for one is
+ * CCERR_PARAMETER, never 0, whatever the bytes are. The computed tag is still
+ * put in the buffer, for `CCCryptorGCMFinal()`. `ccgcm_one_shot()` refuses such
+ * a length before it decrypts anything.
  */
 
 #ifndef _CORECRYPTO_CCGCM_H_

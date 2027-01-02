@@ -35,6 +35,13 @@ bool ed25519_verify(const uint8_t signature[64], const uint8_t *message, size_t 
  */
 void ed25519_sign(const uint8_t seed[32], const uint8_t *message, size_t message_length,
                   uint8_t signature[64], uint8_t public_key[32]);
+
+/*
+ * Zeroes `length` bytes so that the compiler cannot leave the stores out, for
+ * the seed and whatever was made from it. ed25519_sign() and the hash under it
+ * clear their own working values this way before they return.
+ */
+void ed25519_wipe(void *memory, size_t length);
 #endif
 
 #ifdef __cplusplus

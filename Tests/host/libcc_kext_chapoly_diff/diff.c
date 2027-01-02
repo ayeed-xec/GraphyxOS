@@ -80,11 +80,13 @@ static int one_length(size_t len)
     bad |= memcmp(tag, tag2, sizeof(tag)) != 0;
 
     memcpy(back + 3, cipher + out_off, len);
+    memcpy(tag3, tag, sizeof(tag3)); /* decryption compares the tag it is given */
     bad |= chunked(dec, key, nonce, aad, aad_len, back + 3, len, back + 3, tag3) != 0;
     bad |= memcmp(back + 3, plain + in_off, len) != 0;
     bad |= memcmp(tag, tag3, sizeof(tag)) != 0;
 
     memcpy(again + 2, cipher + out_off, len);
+    memcpy(tag2, tag, sizeof(tag2));
     bad |= ccchacha20poly1305_one_shot(dec, key, sizeof(key), nonce, aad, aad_len, again + 2, len,
                                        again + 2, tag2, sizeof(tag2)) != 0;
     bad |= memcmp(again + 2, plain + in_off, len) != 0;

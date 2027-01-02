@@ -49,9 +49,7 @@
 #define APFS_PRIVATE_INODE 3ull
 #define APFS_DECMPFS_XATTR "com.apple.decmpfs"
 #define APFS_SYMLINK_XATTR "com.apple.fs.symlink"
-/* How often pages that were turned away are sent again, and the ms between when that is due to
- * `mount -u`. */
-#define APFS_PUSH_ROUNDS 64u
+/* The ms before pages that `mount -u` turned away are sent again. */
 #define APFS_PUSH_SLEEP 10u
 #define APFS_SPAN 1048576u /* the most contents that one call to the pages covers */
 /* The last block of a file ends where an extent can still reach. */
@@ -64,6 +62,7 @@ struct apfs_mounted {
     vnode_t device;
     dev_t dev;
     uint32_t device_block; /* the size the device counts in */
+    uint64_t device_bytes;
     uint32_t block_size;
     uint64_t block_count;
     uint64_t fs_oid;
@@ -86,6 +85,7 @@ struct apfs_mounted {
     uint64_t commit_failed;  /* the last of them that did not get everything to the disk */
     uint64_t write_failures; /* of contents and attributes of files, since the mount */
     int write_failure;       /* the last of them */
+    int write_lost;          /* of a file that left memory with it, until somebody hears of it */
     atomic_uint turned_away; /* counts what apfs_node.turned_away does, for all files */
 
     lck_mtx_t *node_lock;
@@ -223,6 +223,9 @@ void apfs_gate_leave(struct apfs_mounted *m);
 /* Pages of a file on their way, whether they hold the gate at this moment or not. */
 void apfs_write_begin(struct apfs_node *node);
 void apfs_write_end(struct apfs_node *node, int error);
+/* Before all of a file is sent once more: its error is that of the newest try alone, for a page
+ * that did not get there is dirty still. */
+void apfs_write_again(struct apfs_node *node);
 /* One transfer of them, begun by somebody inside the gate, which it keeps open until its end. */
 void apfs_transfer_begin(struct apfs_node *node);
 void apfs_transfer_end(struct apfs_node *node, int error);
@@ -234,9 +237,14 @@ void apfs_write_wait(struct apfs_node *node);
 int apfs_commit(struct apfs_mounted *m, bool barrier);
 /* Everything that is in memory only, of all files. An error if any of it did not get there. */
 int apfs_sync_all(struct apfs_mounted *m);
-/* What a file had in memory did not get to the disk. */
+/* The same for a caller who hears the answer. Files that left memory with an error have nobody
+ * else to tell of it, so this does, once. */
+int apfs_sync_volume(struct apfs_mounted *m);
+/* What an unmount leaves on the disk, while the volume can still stay if that fails. */
+int apfs_commit_last(struct apfs_mounted *m);
+/* What a file had in memory did not get to the disk: it is tried again, or the file is leaving. */
 void apfs_write_failed(struct apfs_mounted *m, int error);
-uint64_t apfs_write_failures(struct apfs_mounted *m);
+void apfs_write_lost(struct apfs_mounted *m, int error);
 /*
  * Whether an operation that ended with this error is worth another try. What is promised to files
  * is held against more than it will take, so ENOSPC is not said before the promises are kept.
