@@ -49,12 +49,15 @@ break. It is updated in the same commit as the work.
 - **Phase 2, step 6**: `Libraries/libalac`, the decoder of Apple Lossless; `Tests/host/alac`, `alac_fuzz`.
   Besides, outside the repository, packets that Apple's published encoder made of eight files of F2 (1 to
   8 channels, 16 to 32 bits) came back bit for bit. 44.1 kHz stereo with 16 bits decodes at about 530
-  times the speed of the sound on a shared x86_64 machine; Apple's decoder runs at 320 there. Files with
-  packets (CAF, MPEG-4) are not read yet, so nothing plays it so far.
+  times the speed of the sound on a shared x86_64 machine; Apple's decoder runs at 320 there. Nothing joins it
+  to the files of step 7 yet; AudioToolbox does (phase 5).
+- **Phase 2, step 7**: files with packets, `audio_packets.h`: CAF, and MPEG-4 (M4A, M4B, MP4), read only;
+  `Tests/host/audiofile_packets`. The files are made by the tests from the published descriptions; none
+  from a Mac was read. Files in fragments (`moof`) and the track numbers of MPEG-4 files are left out.
 
 ## Next
 
-- **Phase 2**: files with packets (CAF, MPEG-4); MP3 and AAC, each in a pull request of its own, AAC
+- **Phase 2**: MP3 and AAC, each in a pull request of its own, AAC
   last; then 24 process-hours of the fuzzers over all of them, before the first of these pull requests
   is merged.
 

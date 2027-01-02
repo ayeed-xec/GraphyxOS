@@ -8,6 +8,7 @@
 
 #include "../audiofile_wav/memory.h"
 #include "audio_flac.h"
+#include "audio_packets.h"
 #include "audio_text.h"
 
 #define HAVE(condition)                                                                            \
@@ -113,6 +114,32 @@ static void decode(const struct audio_file *file)
     free(memory);
 }
 
+static uint64_t read_packets(const struct audio_file *file)
+{
+    struct audio_packet packet = {0};
+    uint64_t count = 0;
+    while (audio_file_next_packet(file, &packet)) {
+        HAVE(packet.place <= file->size && packet.bytes <= file->size - packet.place);
+        HAVE(packet.index == count++);
+    }
+    HAVE(file->packets.cookie.place <= file->size &&
+         file->packets.cookie.bytes <= file->size - file->packets.cookie.place);
+    return count;
+}
+
+// Packets are only read, but the texts of a CAF file can be written.
+static void check_packets(struct memory *m, struct audio_file *file)
+{
+    const uint64_t count = read_packets(file);
+    read_words(file);
+    if (file->type == AUDIO_FILE_CAF) {
+        struct audio_file back;
+        write_words(file);
+        HAVE(audio_file_finish(file) == AUDIO_FILE_OK && memory_open(m, &back) == AUDIO_FILE_OK);
+        HAVE(back.data.bytes == file->data.bytes && read_packets(&back) == count);
+    }
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
 {
@@ -122,6 +149,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *bytes, size_t size)
     if (opened == AUDIO_FILE_OK && file.type == AUDIO_FILE_FLAC) {
         read_words(&file);
         decode(&file);
+    }
+    else if (opened == AUDIO_FILE_OK && file.description.bytes_per_frame == 0) {
+        check_packets(&m, &file);
     }
     else if (opened == AUDIO_FILE_OK) {
         look(&file);

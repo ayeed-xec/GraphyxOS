@@ -35,7 +35,7 @@ enum {
     CAF_STRING = 12,
 };
 
-enum family { WAVE, AIFF, CAF, FLAC, NO_FAMILY };
+enum family { WAVE, AIFF, CAF, FLAC, MPEG4, NO_FAMILY };
 
 static enum family family_of(uint32_t type)
 {
@@ -51,6 +51,10 @@ static enum family family_of(uint32_t type)
         return CAF;
     case AUDIO_FILE_FLAC:
         return FLAC;
+    case AUDIO_FILE_MPEG4:
+    case AUDIO_FILE_M4A:
+    case AUDIO_FILE_M4B:
+        return MPEG4;
     default:
         return NO_FAMILY;
     }
@@ -61,27 +65,33 @@ static const struct word {
     const char *key;
     uint32_t wave, aiff;
     const char *vorbis;
+    uint32_t mpeg4;
 } words[] = {
-    {"title", AUDIO_CODE('I', 'N', 'A', 'M'), AUDIO_CODE('N', 'A', 'M', 'E'), "TITLE"},
-    {"artist", AUDIO_CODE('I', 'A', 'R', 'T'), AUDIO_CODE('A', 'U', 'T', 'H'), "ARTIST"},
-    {"album", AUDIO_CODE('I', 'P', 'R', 'D'), 0, "ALBUM"},
-    {"comments", AUDIO_CODE('I', 'C', 'M', 'T'), AUDIO_CODE('A', 'N', 'N', 'O'), "COMMENT"},
-    {"copyright", AUDIO_CODE('I', 'C', 'O', 'P'), AUDIO_CODE('(', 'c', ')', ' '), "COPYRIGHT"},
-    {"recorded date", AUDIO_CODE('I', 'C', 'R', 'D'), 0, "DATE"},
-    {"genre", AUDIO_CODE('I', 'G', 'N', 'R'), 0, "GENRE"},
-    {"track number", AUDIO_CODE('I', 'T', 'R', 'K'), 0, "TRACKNUMBER"},
-    {"encoding application", AUDIO_CODE('I', 'S', 'F', 'T'), 0, "ENCODER"},
-    {"composer", 0, 0, "COMPOSER"},
-    {"lyricist", 0, 0, "LYRICIST"},
-    {"comments", 0, 0, "DESCRIPTION"},
-    {"ISRC", 0, 0, "ISRC"},
-    {"year", 0, 0, NULL},
-    {"tempo", 0, 0, NULL},
-    {"key signature", 0, 0, NULL},
-    {"time signature", 0, 0, NULL},
-    {"source encoder", 0, 0, NULL},
-    {"nominal bit rate", 0, 0, NULL},
-    {"channel layout", 0, 0, NULL},
+    {"title", AUDIO_CODE('I', 'N', 'A', 'M'), AUDIO_CODE('N', 'A', 'M', 'E'), "TITLE",
+     AUDIO_CODE(0xa9, 'n', 'a', 'm')},
+    {"artist", AUDIO_CODE('I', 'A', 'R', 'T'), AUDIO_CODE('A', 'U', 'T', 'H'), "ARTIST",
+     AUDIO_CODE(0xa9, 'A', 'R', 'T')},
+    {"album", AUDIO_CODE('I', 'P', 'R', 'D'), 0, "ALBUM", AUDIO_CODE(0xa9, 'a', 'l', 'b')},
+    {"comments", AUDIO_CODE('I', 'C', 'M', 'T'), AUDIO_CODE('A', 'N', 'N', 'O'), "COMMENT",
+     AUDIO_CODE(0xa9, 'c', 'm', 't')},
+    {"copyright", AUDIO_CODE('I', 'C', 'O', 'P'), AUDIO_CODE('(', 'c', ')', ' '), "COPYRIGHT",
+     AUDIO_CODE('c', 'p', 'r', 't')},
+    {"recorded date", AUDIO_CODE('I', 'C', 'R', 'D'), 0, "DATE", AUDIO_CODE(0xa9, 'd', 'a', 'y')},
+    {"genre", AUDIO_CODE('I', 'G', 'N', 'R'), 0, "GENRE", AUDIO_CODE(0xa9, 'g', 'e', 'n')},
+    {"track number", AUDIO_CODE('I', 'T', 'R', 'K'), 0, "TRACKNUMBER", 0},
+    {"encoding application", AUDIO_CODE('I', 'S', 'F', 'T'), 0, "ENCODER",
+     AUDIO_CODE(0xa9, 't', 'o', 'o')},
+    {"composer", 0, 0, "COMPOSER", AUDIO_CODE(0xa9, 'w', 'r', 't')},
+    {"lyricist", 0, 0, "LYRICIST", 0},
+    {"comments", 0, 0, "DESCRIPTION", 0},
+    {"ISRC", 0, 0, "ISRC", 0},
+    {"year", 0, 0, NULL, 0},
+    {"tempo", 0, 0, NULL, 0},
+    {"key signature", 0, 0, NULL, 0},
+    {"time signature", 0, 0, NULL, 0},
+    {"source encoder", 0, 0, NULL, 0},
+    {"nominal bit rate", 0, 0, NULL, 0},
+    {"channel layout", 0, 0, NULL, 0},
 };
 #define WORDS (sizeof words / sizeof *words)
 
@@ -99,7 +109,10 @@ static bool same_letters(const char *a, const char *b) // but for their case, as
 
 static uint32_t code_of(const struct word *word, enum family family)
 {
-    return family == WAVE ? word->wave : family == AIFF ? word->aiff : 0;
+    return family == WAVE    ? word->wave
+           : family == AIFF  ? word->aiff
+           : family == MPEG4 ? word->mpeg4
+                             : 0;
 }
 
 static const char *key_of_code(uint32_t code, enum family family)
@@ -312,6 +325,43 @@ static bool next_flac_text(const struct audio_file *file, struct audio_text *tex
     return true;
 }
 
+// Every text is an atom, and its letters are in another one inside it, behind what kind of data
+// they are and a language. Numbers and pictures are left out. A text of a program has the name
+// ----, and its own name inside.
+static bool next_mpeg4_text(const struct audio_file *file, struct audio_text *text)
+{
+    enum { HEAD = 8, IS_UTF8 = 1 };
+    struct audio_walk *walk = &text->walk;
+    const uint64_t end = file->tags.place + file->tags.bytes;
+    struct audio_chunk atom, part;
+    while (walk->left++ < AUDIO_FILE_CHUNKS &&
+           audio_atom_at(file, file->tags.place + walk->at, end, &atom)) {
+        uint8_t kind[4];
+        walk->at = atom.place + atom.bytes - file->tags.place;
+        if (!audio_atom_find(file, &atom, 0, AUDIO_CODE('d', 'a', 't', 'a'), &part) ||
+            part.bytes < HEAD || !audio_get(file, part.place, kind, sizeof kind) ||
+            big32(kind) != IS_UTF8) {
+            continue;
+        }
+        if (part.bytes - HEAD > AUDIO_TEXT_MOST - walk->total) {
+            return false;
+        }
+        text->code = atom.id;
+        text->key = key_of_code(atom.id, MPEG4);
+        text->place = part.place + HEAD;
+        text->bytes = (uint32_t)(part.bytes - HEAD);
+        walk->total += text->bytes;
+        if (atom.id == AUDIO_CODE('-', '-', '-', '-') &&
+            audio_atom_find(file, &atom, 0, AUDIO_CODE('n', 'a', 'm', 'e'), &part) &&
+            part.bytes >= 4 && part.bytes - 4 <= AUDIO_NAME_MOST) {
+            text->name_place = part.place + 4;
+            text->name_bytes = (uint32_t)(part.bytes - 4);
+        }
+        return true;
+    }
+    return false;
+}
+
 bool audio_file_next_text(const struct audio_file *file, struct audio_text *text)
 {
     *text = (struct audio_text){.walk = text->walk};
@@ -326,6 +376,9 @@ bool audio_file_next_text(const struct audio_file *file, struct audio_text *text
     case FLAC:
         text->utf8 = true;
         return next_flac_text(file, text);
+    case MPEG4:
+        text->utf8 = true;
+        return next_mpeg4_text(file, text);
     default:
         return false;
     }
@@ -558,7 +611,7 @@ enum audio_file_error audio_file_set_texts(struct audio_file *file,
                                            const struct audio_text_item *items, size_t count)
 {
     const enum family family = family_of(file->type);
-    if (family == FLAC || family == NO_FAMILY) {
+    if (family >= FLAC) {
         return AUDIO_FILE_BAD_FORMAT;
     }
     uint64_t bytes = 4, total = 0; // the count, or what the list is one of
@@ -732,7 +785,7 @@ enum audio_file_error audio_file_set_markers(struct audio_file *file,
                                              const struct audio_marker_item *items, size_t count)
 {
     const enum family family = family_of(file->type);
-    if (family == FLAC || family == NO_FAMILY) {
+    if (family >= FLAC) {
         return AUDIO_FILE_BAD_FORMAT;
     }
     if (count > (family == AIFF ? UINT16_MAX : AUDIO_TEXT_MOST / CAF_MARKER)) {

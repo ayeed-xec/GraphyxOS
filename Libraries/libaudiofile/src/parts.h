@@ -36,6 +36,7 @@ extern const struct audio_kind audio_kind_wave64; // RF64 and BW64
 extern const struct audio_kind audio_kind_aiff;
 extern const struct audio_kind audio_kind_caf;
 extern const struct audio_kind audio_kind_flac;
+extern const struct audio_kind audio_kind_mpeg4;
 
 // Exactly `count` bytes, or false.
 bool audio_get(const struct audio_file *file, uint64_t place, void *bytes, size_t count);
@@ -50,6 +51,13 @@ void audio_chunk_end(struct audio_file *file, uint64_t end);
 // The next chunk that begins before `end`, which is the size of the file while it is opened. Later
 // what is behind the last chunk is not looked at: it goes away when the file is finished.
 bool audio_chunk_next(const struct audio_file *file, uint64_t end, struct audio_chunk *chunk);
+
+// An atom of an MPEG-4 file that begins at `place`, which has to end before `end`.
+bool audio_atom_at(const struct audio_file *file, uint64_t place, uint64_t end,
+                   struct audio_chunk *atom);
+// The first atom with this name inside another one, behind its first `skip` bytes.
+bool audio_atom_find(const struct audio_file *file, const struct audio_chunk *parent, uint32_t skip,
+                     uint32_t id, struct audio_chunk *atom);
 
 // The layout that a mask of WAV files names: its lowest bits belong to the first channels, and
 // channels without a bit have no label.
@@ -73,9 +81,17 @@ static inline uint64_t little64(const uint8_t *p)
 {
     return little32(p) | (uint64_t)little32(p + 4) << 32;
 }
+static inline uint16_t big16(const uint8_t *p)
+{
+    return (uint16_t)(p[0] << 8 | p[1]);
+}
 static inline uint32_t big32(const uint8_t *p)
 {
     return AUDIO_CODE(p[0], p[1], p[2], p[3]);
+}
+static inline uint64_t big64(const uint8_t *p)
+{
+    return (uint64_t)big32(p) << 32 | big32(p + 4);
 }
 static inline void put_little(uint8_t *p, uint64_t value, size_t bytes)
 {

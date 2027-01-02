@@ -4,6 +4,7 @@
 // Writes a small file of every type into a directory, for the fuzzer to begin with.
 
 #include "../audiofile_flac/encoder.h"
+#include "../audiofile_packets/movie.h"
 #include "audio_text.h"
 
 static bool save(const char *directory, const char *name, const void *bytes, size_t size)
@@ -63,6 +64,30 @@ int main(int count, char **words)
             return 1;
         }
         drop_made(&m);
+    }
+    static const struct plan plans[] = {
+        {"M4A ", "mp4a", 0x40, 0, 32, false, false, true, true, false},
+        {"M4B ", "mp4a", 0x40, 1, 16, true, true, true, false, true},
+        {"isom", "mp4a", 0x69, 2, 4, true, false, false, false, false},
+        {"M4A ", "alac", 0, 0, 0, false, true, false, false, false},
+    };
+    for (uint32_t i = 0; i < sizeof plans / sizeof *plans; i++) {
+        static struct movie movie;
+        char name[16];
+        make_movie(&movie, &plans[i]);
+        snprintf(name, sizeof name, "movie%u", i);
+        if (!save(words[1], name, movie.bytes, movie.at)) {
+            return 1;
+        }
+    }
+    // 1, 130 and 2 bytes of AAC
+    static const uint8_t packets[300] =
+        "caff\0\1\0\0desc\0\0\0\0\0\0\0\x20\x40\xe5\x88\x80\0\0\0\0"
+        "aac \0\0\0\0\0\0\0\0\0\0\4\0\0\0\0\2\0\0\0\0kuki\0\0\0\0\0\0\0\5cooki"
+        "pakt\0\0\0\0\0\0\0\x1c\0\0\0\0\0\0\0\3\0\0\0\0\0\0\4\0"
+        "\0\0\0\0\0\0\0\0\1\x81\2\2data\xff\xff\xff\xff\xff\xff\xff\xff\0\0\0\0";
+    if (!save(words[1], "packets", packets, sizeof packets)) {
+        return 1;
     }
     return checks != 0;
 }
