@@ -467,7 +467,7 @@ static void check_dither(void)
     uint8_t pixels[4 * 200];
 
     for (size_t i = 0; i < 4 * 200; i++)
-        values[i] = (uint16_t)next_random(0, DITHER_ONE + 0.9);
+        values[i] = (uint16_t)next_random(0, (double)DITHER_ONE + 0.9);
     for (size_t x = 0; x < 20; x++) {
         size_t count = 200 - 7 * x;
 
