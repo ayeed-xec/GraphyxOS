@@ -43,6 +43,7 @@ notice	Libraries/zlib/zlib/examples/	3:5de7550f71ebcb6a2a22927f0994cdd788fc50eec
 notice	Libraries/zlib/zlib/os400/	2:61a15c55ceebb4a5f405611e5a8beeb2fd4e3f1fdc87abd3dd12e73d5056855a	part of zlib; the README of zlib has the zlib licence
 notice	Libraries/zlib/zlib/old/os2/zlib.def	1:1e6bf351b13e2fdaf87502c87270fe7062459ad9e954764c63a5dcc92ede2426	list of the names zlib exports; the README of zlib has the zlib licence
 notice	Libraries/zlib/zlib/win32/zlib.def	1:b784583e5de5b1258644bf887ba0c5a3e442623b952ca995a601b19ade21736d	list of the names zlib exports; the README of zlib has the zlib licence
+notice	Libraries/libDER/OSX/libsecurity_keychain/libDER/libDER/module.modulemap	1:f94f021049c309d338c405d139a2980451abb575ba8fdbb3bcd85cbe2a7ab672	three lines that name a header; every source file beside it has the APSL notice
 
 wording	Kernel/xnu/bsd/net/bpf.h	4441c6c265ebd4f635fd4ffbca5067644ff3473e96b84d161aea8f37f1f3fd76	a link type number reserved for a "proprietary link-layer"
 wording	Kernel/xnu/bsd/net/if_types.h	d9dc8475578808d475f73858f6f98e8e6e0531cb401bcb356a7d43208c734c4d	names of interface types, such as "Proprietary PTP serial"

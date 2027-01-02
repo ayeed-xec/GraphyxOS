@@ -83,10 +83,11 @@ static int tmpfs_vnop_inactive(struct vnop_inactive_args *ap)
         if (unnamed) {
             tmpfs_file_discard(node, ap->a_vp);
         }
-        else if (tmpfs_store_end(&node->store) > node->size) {
+        else {
             /* Space that was set aside past the end is for as long as the file is open. */
             lck_mtx_lock(node->leaf);
-            tmpfs_store_truncate(&node->store, node->size);
+            if (tmpfs_store_end(&node->store) > node->size)
+                tmpfs_store_truncate(&node->store, node->size);
             lck_mtx_unlock(node->leaf);
         }
         lck_rw_unlock_exclusive(node->lock);

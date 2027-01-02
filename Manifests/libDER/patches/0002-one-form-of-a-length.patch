@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# 81 05 was read as the length 5. X.690 10.1 wants the shortest form, 05, so two
+# different certificates could read the same. Refused at every level.
+--- a/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
++++ b/OSX/libsecurity_keychain/libDER/libDER/DER_Decode.c
+@@ -151,6 +151,10 @@ DERReturn DERDecodeItemPartialBuffer(
+             longLen |= *derPtr++;
+             derLen--;
+         }
++        if(longLen < 0x80) {
++            /* DER has one form for a length, and here it is the short one */
++            return DR_DecodeError;
++        }
+         if(longLen > derLen && !allowPartialBuffer) {
+             /* not enough data left for this encoding */
+             return DR_DecodeError;
+@@ -247,6 +251,10 @@ DERReturn DERDecodeItemPartialBufferGetLength(
+             longLen |= *derPtr++;
+             derLen--;
+         }
++        if(longLen < 0x80) {
++            /* DER has one form for a length, and here it is the short one */
++            return DR_DecodeError;
++        }
+         if(longLen > derLen && !encodedLength) {
+             /* not enough data left for this encoding */
+             return DR_DecodeError;

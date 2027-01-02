@@ -10,8 +10,11 @@
 
 #include "process.h"
 
+#include "activity.h"
+
 #include "manage.h"
 #include "platform.h"
+#include "sockets.h"
 #include "usage.h"
 
 #include <errno.h>
@@ -79,6 +82,18 @@ static void close_domain(struct runtime *rt, struct domain *domain, uint64_t now
     }
 }
 
+void process_gone(struct runtime *rt, pid_t pid, uint64_t now_ms)
+{
+    struct domain *domain = find_client(rt, pid);
+
+    if (domain != NULL) {
+        close_domain(rt, domain, now_ms);
+    }
+    activity_process_gone(rt, pid);
+    /* An end that is still in the queue must not be taken for that of the next process. */
+    rt->platform->client_unwatch(rt->platform->ctx, pid);
+}
+
 /*
  * The domain of the process that sent the request. When the pid has another
  * version now, the process that had the domain is gone.
@@ -89,8 +104,7 @@ static struct domain *domain_of(struct runtime *rt, const struct endpoint_reques
     struct domain *domain = find_client(rt, req->pid);
 
     if (domain != NULL && domain->client.pid_version != req->token[TOKEN_PID_VERSION]) {
-        p->client_unwatch(p->ctx, req->pid);
-        close_domain(rt, domain, p->clock_monotonic_ms(p->ctx));
+        process_gone(rt, req->pid, p->clock_monotonic_ms(p->ctx));
         domain = NULL;
     }
     return domain;
@@ -281,8 +295,8 @@ static int create_service(struct runtime *rt, struct domain *domain,
     }
     error = p->client_watch(p->ctx, &ps->client);
     if (error != 0) {
-        if (error == ESRCH && new_domain == NULL) {
-            close_domain(rt, domain, p->clock_monotonic_ms(p->ctx));
+        if (error == ESRCH) {
+            process_gone(rt, req->pid, p->clock_monotonic_ms(p->ctx));
         }
         if (error != ENOMEM) {
             result = error == ESRCH ? BOOTSTRAP_NOT_PRIVILEGED : ENDPOINT_KERN_FAILURE;
@@ -304,7 +318,7 @@ static int create_service(struct runtime *rt, struct domain *domain,
     }
     if (result != 0) {
         endpoint_remove_owner(rt->endpoints, id);
-        if (new_domain != NULL) {
+        if (new_domain != NULL && !activity_watches(rt, req->pid)) {
             p->client_unwatch(p->ctx, req->pid);
         }
         goto fail;
@@ -357,10 +371,30 @@ static int look_up_bundle(void *ctx, const struct endpoint_request *req, uint64_
     return 0;
 }
 
+_Static_assert(JOB_SOCKETS_MAX <= ENDPOINT_SOCKETS_MAX, "one answer has all sockets of a job");
+
+static int activate_socket(void *ctx, const struct endpoint_request *req,
+                           bootstrap_port_t ports[ENDPOINT_SOCKETS_MAX], size_t *count)
+{
+    switch (sockets_activate(ctx, req->pid, req->name, ports, count)) {
+    case 0:
+        return 0;
+    case ENOENT:
+        return BOOTSTRAP_UNKNOWN_SERVICE;
+    case EALREADY:
+        return BOOTSTRAP_SERVICE_ACTIVE;
+    case ENOMEM:
+        return BOOTSTRAP_NO_MEMORY;
+    default:
+        return BOOTSTRAP_NOT_PRIVILEGED;
+    }
+}
+
 void process_attach(struct runtime *rt)
 {
     struct endpoint_clients clients = {
         .ctx = rt,
+        .activate_socket = activate_socket,
     };
 
     manage_set_callbacks(&clients);
@@ -380,15 +414,11 @@ bool process_client_ends(struct runtime *rt, uint64_t now_ms)
     }
     for (unsigned n = 0; n < CLIENT_TURN_BUDGET; n++) {
         pid_t pid = 0;
-        struct domain *domain;
 
         if (p->next_client_end(p->ctx, &pid) <= 0) {
             return false;
         }
-        domain = find_client(rt, pid);
-        if (domain != NULL) {
-            close_domain(rt, domain, now_ms);
-        }
+        process_gone(rt, pid, now_ms);
     }
     return true;
 }

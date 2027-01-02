@@ -520,6 +520,16 @@ static void check_der(ccec_full_ctx_t key, EC_KEY *theirs, int rounds)
           ccec_verify(pub, 32, digest, len, sig, NULL) != 0);
 }
 
+/* Whether `part` is the number of `whole` without its leading zeros. */
+static int short_form(const uint8_t *part, size_t size, const uint8_t *whole, size_t whole_size)
+{
+    while (whole_size != 0 && *whole == 0) {
+        whole++;
+        whole_size--;
+    }
+    return size == whole_size && memcmp(part, whole, size) == 0;
+}
+
 static void check_files(ccec_full_ctx_t key)
 {
     ccec_pub_ctx_t pub = ccec_ctx_public(key);
@@ -528,7 +538,7 @@ static void check_files(ccec_full_ctx_t key)
     const size_t pub_len = 1 + 2 * bytes, full_len = 1 + 3 * bytes;
     uint8_t *file = malloc(full_len);
     uint8_t x[BYTES + 9] = {0}, y[BYTES + 9] = {0}, k[BYTES];
-    size_t x_len = bytes, y_len = bytes, k_len = bytes, nbits = 0;
+    size_t x_len = bytes, y_len = bytes, k_len = bytes, x_short, k_short, nbits = 0;
 
     MUST(file != NULL);
     CHECK(ccec_x963_export_size(1, pub) == full_len && ccec_x963_export_size(0, pub) == pub_len);
@@ -542,11 +552,16 @@ static void check_files(ccec_full_ctx_t key)
     CHECK(same_point(full, key) && ccn_cmp(ccec_cp_n(cp), ccec_ctx_k(full), ccec_ctx_k(key)) == 0);
     CHECK(ccec_x963_import_pub(cp, pub_len, file, copy) == 0 && same_point(copy, key));
 
-    /* The parts, with leading zeros as well. */
+    /* The parts come without leading zeros, and are taken with them. */
     CHECK(ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, &k_len) == 0);
-    CHECK(nbits == now_bits && x_len == bytes && y_len == bytes && k_len == bytes);
-    CHECK(memcmp(x, file + 1, bytes) == 0 && memcmp(y, file + 1 + bytes, bytes) == 0 &&
-          memcmp(k, file + 1 + 2 * bytes, bytes) == 0);
+    CHECK(nbits == now_bits && short_form(x, x_len, file + 1, bytes) &&
+          short_form(y, y_len, file + 1 + bytes, bytes) &&
+          short_form(k, k_len, file + 1 + 2 * bytes, bytes));
+    CHECK(ccec_make_pub(now_bits, x_len, x, y_len, y, copy) == 0 && same_point(copy, key));
+    x_short = x_len;
+    k_short = k_len;
+    memcpy(x, file + 1, bytes);
+    memcpy(y, file + 1 + bytes, bytes);
     CHECK(ccec_make_pub(now_bits, bytes, x, bytes, y, copy) == 0 && same_point(copy, key));
     memmove(x + 9, x, bytes);
     memset(x, 0, 9);
@@ -556,14 +571,14 @@ static void check_files(ccec_full_ctx_t key)
     CHECK(ccec_make_pub(now_bits, bytes, x + 9, bytes - 1, y, copy) != 0);
     CHECK(ccec_make_pub(now_bits, 0, x, 0, y, copy) != 0);
     CHECK(ccec_make_pub(now_bits + 1, bytes, x + 9, bytes, y, copy) != 0);
-    x_len = bytes - 1;
+    x_len = x_short - 1;
     y_len = bytes;
     CHECK(ccec_get_pubkey_components(pub, &nbits, x, &x_len, y, &y_len) == CCERR_BUFFER_TOO_SMALL &&
-          x_len == bytes);
+          x_len == x_short);
     k_len = 0;
     CHECK(ccec_get_fullkey_components(key, &nbits, x, &x_len, y, &y_len, k, &k_len) ==
               CCERR_BUFFER_TOO_SMALL &&
-          k_len == bytes);
+          k_len == k_short);
     CHECK(ccec_get_pubkey_components(pub, NULL, x, &x_len, y, &y_len) != 0 &&
           ccec_get_pubkey_components(NULL, &nbits, x, &x_len, y, &y_len) != 0);
 

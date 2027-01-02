@@ -11,8 +11,12 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/../../.." && pwd)
-mkdir -p "$root/.scratch/launchd_bundle"
-dir=$(mktemp -d "$root/.scratch/launchd_bundle/run.XXXXXX")
+dir=${BUILD_DIR:-}
+if [ -z "$dir" ]; then
+	mkdir -p "$root/.scratch/launchd_bundle"
+	dir=$(mktemp -d "$root/.scratch/launchd_bundle/run.XXXXXX")
+fi
+mkdir -p "$dir"
 cc=${CC:-clang}
 fuzz_ms=$((${FUZZ_SECONDS:-3} * 1000))
 fuzz_seed=${FUZZ_SEED:-1}

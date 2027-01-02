@@ -116,6 +116,7 @@ graphyx/
 │       ├── IOPCIFamily/          Apple's, APSL, pinned: PCI bus, bridges, MSI (ADR-201)
 │       ├── ECAMHostBridge/       PCI host bridge the loader describes (ADR-201)
 │       ├── IONVMeFamily/         NVMe controllers and their namespaces (ADR-201)
+│       ├── IOSurface-kext/       pixels that processes and drivers share (ADR-660)
 │       ├── IONetworkingFamily/   Apple's, APSL, pinned: IONetworkController, IOEthernetController (ADR-380)
 │       ├── IO82574L/              Intel 82574L ethernet controller, ours (ADR-380)
 │       ├── IOGraphicsFamily/     Apple's, APSL, pinned: framebuffers and displays (ADR-610);
@@ -166,7 +167,7 @@ graphyx/
 │   │                             libSystem-headers, libsystem_trace-headers,
 │   │                             libsystem_coreservices-headers, libmacho-headers,
 │   │                             libxpc-headers, libunwind-headers,
-│   │                             libcommonCrypto-headers)
+│   │                             libcommonCrypto-headers, libDER-headers)
 │   │                             (objc4-trampolines is a second library from objc4's tree)
 │   ├── libsystem_trace/          os/log.h and the clean-room logger, ours (Docs/spec/libsystem_trace.md)
 │   ├── libcache/                 clean-room cache library, ours (Docs/spec/libcache.md)
@@ -178,6 +179,7 @@ graphyx/
 │   ├── bzip2/                    Apple's bzip2-49, libbz2.1.0.dylib
 │   ├── xz/                       XZ Utils v5.8.1, 0BSD parts only, liblzma.5.dylib
 │   ├── libcommonCrypto/          Apple's CommonCrypto, vendored
+│   ├── libDER/                   Apple's DER reader of 2018 and our patches, libDER.a (ADR-521)
 │   ├── libcopyfile/              Apple's copyfile, vendored
 │   ├── libmacho/                 clean-room libmacho, ours (Docs/spec/libmacho.md)
 │   ├── libremovefile/            Apple's removefile, vendored
@@ -196,13 +198,16 @@ graphyx/
 │   ├── AppKit/                   Objective-C (CFNetwork joins it when written)
 │   ├── Foundation/               Objective-C root classes (include/Foundation, src)
 │   ├── CoreFoundation/  CoreGraphics/  CoreText/  Security/    C
+│   ├── IOSurface/                pixels that processes share (ADR-660)
 │   └── IOKitUser/                builds IOKit.framework
-│                                 (CoreFoundation-headers, Foundation-headers and
-│                                 IOKitUser-headers stage their framework headers)
+│                                 (CoreFoundation-headers, Foundation-headers,
+│                                 IOSurface-headers and IOKitUser-headers stage
+│                                 their framework headers)
 ├── PrivateFrameworks/            → /System/Library/PrivateFrameworks (SkyLight)
 ├── Services/                     launchd, WindowServer, cfprefsd, notifyd, configd
 │   ├── configd/  launchd/  Libnotify/  mDNSResponder/   the ones the 26.5 release publishes
-│   └── kernelmanagerd/           ours: tells the kernel that every driver personality is there
+│   ├── kernelmanagerd/           ours: tells the kernel that every driver personality is there
+│   └── WindowServer/             our own, with SkyLight's server half
 ├── Commands/                     → /bin, /sbin, /usr/bin, /usr/sbin, /usr/libexec
 │   └── adv_cmds/  apfs_cmds/  diskdev_cmds/  file_cmds/  kext_tools/  misc_cmds/
 │       launchctl/  mount_tmpfs/  network_cmds/  shell_cmds/  system_cmds/  text_cmds/

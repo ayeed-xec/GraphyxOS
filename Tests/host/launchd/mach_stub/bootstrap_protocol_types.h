@@ -6,5 +6,7 @@
 
 typedef char service_name_t[128];
 typedef char bundle_path_t[1024];
+#define SOCKET_PORTS_MAX 64
+typedef unsigned int socket_ports_t[SOCKET_PORTS_MAX];
 
 #endif

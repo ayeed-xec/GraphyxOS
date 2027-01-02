@@ -58,7 +58,7 @@ static uid_t owner_of(const struct context *c, const struct source *source)
     if (source->root_only) {
         return 0;
     }
-    return source->for_user ? source->user : reader_of(c, source);
+    return reader_of(c, source);
 }
 
 static bool switches_user(const struct context *c, const struct source *source)

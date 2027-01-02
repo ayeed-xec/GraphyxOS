@@ -99,7 +99,7 @@ static void t_create(void)
     machine_start(EPOCH);
     struct ws_server_config config;
     struct ws_server_host host;
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         machine_config(&config, &host);
         switch (i) {
         case 0:
@@ -121,6 +121,9 @@ static void t_create(void)
             host.unmap_surface = NULL;
             break;
         case 6:
+            host.replaced = NULL;
+            break;
+        case 7:
             host.begin_frame = NULL;
             break;
         default:
@@ -220,7 +223,7 @@ static void t_claims(void)
     CHECK(ask(wrong_token, claim(former, bad)).type == WS_MSG_WELCOME);
     struct peer *wrong_pid = peer_connect(11);
     CHECK(ask(wrong_pid, claim(former, former->token)).type == WS_MSG_WELCOME);
-    CHECK(window_exists(former, window));
+    CHECK(window_exists(former, window) && !former->replaced);
     // Neither is the window theirs, nor another process's that has the ticket.
     CHECK(ask_status(wrong_token, restore(window, ticket)) == WS_ERR_NOT_OWNER);
     CHECK(ask_status(wrong_pid, restore(window, ticket)) == WS_ERR_NOT_OWNER);
@@ -229,7 +232,7 @@ static void t_claims(void)
     struct peer *next = peer_connect(10);
     former->told = true;
     CHECK(ask(next, claim(&former_copy, former_copy.token)).type == WS_MSG_WELCOME);
-    CHECK(!window_exists(next, window));
+    CHECK(!window_exists(next, window) && former->replaced);
     uint8_t byte = 0;
     CHECK(ws_server_receive(M.server, former_copy.id, &byte, 1, M.now) != WS_OK);
     ws_server_disconnect(M.server, former_copy.id, M.now);
@@ -316,6 +319,91 @@ static void t_connections(void)
     CHECK(ws_server_connect(M.server, last_one, &id) == WS_ERR_LIMIT);
     ws_server_disconnect(M.server, theirs, M.now);
     CHECK(ws_server_connect(M.server, last_one, &id) == WS_OK);
+    machine_stop();
+}
+
+static struct peer *of_user(uint32_t pid, uint32_t user)
+{
+    struct ws_program_id program = process(pid);
+    program.user = user;
+    return peer_ready_as(program);
+}
+
+static enum ws_status windows_more(struct peer *peer, size_t count)
+{
+    enum ws_status status = WS_OK;
+    for (size_t i = 0; i < count && status == WS_OK; i++) {
+        struct ws_message answer = ask(peer, request(WS_MSG_CREATE_WINDOW));
+        if (answer.type != WS_MSG_WINDOW_CREATED)
+            status = (enum ws_status)answer.u.reply.status;
+        mail_drop();
+    }
+    return status;
+}
+
+static enum ws_status surfaces_more(struct peer *peer, uint32_t first, uint32_t count)
+{
+    enum ws_status status = WS_OK;
+    for (uint32_t i = 0; i < count && status == WS_OK; i++)
+        status = surface_new(peer, first + i, 1, 1, 4);
+    mail_drop();
+    return status;
+}
+
+// What a user may have with however many programs, and all users together (ADR-659).
+static void t_user_limits(void)
+{
+    enum { EACH = WS_SCENE_MAX_WINDOWS_PER_CLIENT };
+    machine_start(EPOCH);
+    struct peer *first[4], *second[2];
+    for (uint32_t i = 0; i < 4; i++)
+        first[i] = of_user(20 + i, 501);
+    for (uint32_t i = 0; i < 2; i++)
+        second[i] = of_user(30 + i, 502);
+    for (size_t i = 0; i < WS_SERVER_USER_WINDOWS_MAX / EACH; i++)
+        CHECK(windows_more(first[i], EACH) == WS_OK);
+    CHECK(windows_more(first[3], 1) == WS_ERR_LIMIT);
+    CHECK(windows_more(second[0], WS_SERVER_WINDOWS_MAX - WS_SERVER_USER_WINDOWS_MAX) == WS_OK);
+    CHECK(windows_more(second[1], 1) == WS_ERR_LIMIT);
+
+    // Lists that nobody reads: what the server keeps of them is bounded.
+    struct ws_message list = request(WS_MSG_LIST_WINDOWS);
+    list.u.list.all = 1;
+    struct peer *readers[17];
+    for (uint32_t i = 0; i < 17; i++) {
+        readers[i] = of_user(40 + i / 4, 501);
+        peer_reads(readers[i], 0);
+        ask(readers[i], list);
+    }
+    peer_reads(readers[16], -1);
+    struct ws_message answer = answer_take(readers[16], readers[16]->serial);
+    CHECK(answer.type == WS_MSG_REPLY && answer.u.reply.status == WS_ERR_LIMIT);
+    CHECK(ask(second[0], list).u.reply.status == WS_OK);
+    mail_drop();
+    peer_disconnect(readers[3]);
+    CHECK(ask(readers[16], list).u.reply.status == WS_OK);
+
+    // What goes makes room.
+    peer_disconnect(first[0]);
+    CHECK(windows_more(first[3], 1) == WS_OK);
+    machine_stop();
+
+    machine_start(EPOCH);
+    for (uint32_t i = 0; i < 4; i++)
+        first[i] = of_user(20 + i / 2, 501); // two connections each
+    struct peer *other = of_user(30, 502);
+    CHECK(surfaces_more(first[0], 1, WS_SURFACES_MAX - 1) == WS_OK);
+    CHECK(surfaces_more(first[1], 1, 1) == WS_OK);
+    CHECK(surfaces_more(first[1], 2, 1) == WS_ERR_LIMIT); // the program's
+    CHECK(surfaces_more(first[2], 1, WS_SERVER_USER_SURFACES_MAX - WS_SURFACES_MAX) == WS_OK);
+    struct peer *third = of_user(22, 501);
+    CHECK(surfaces_more(third, 1, 1) == WS_ERR_LIMIT); // the user's
+    CHECK(surfaces_more(other, 1, WS_SERVER_SURFACES_MAX - WS_SERVER_USER_SURFACES_MAX) == WS_OK);
+    CHECK(surfaces_more(other, 50000, 1) == WS_ERR_LIMIT); // all of them
+    CHECK(surface_remove(other, 1) == WS_OK);
+    CHECK(surfaces_more(other, 50000, 1) == WS_OK);
+    peer_disconnect(first[0]);
+    CHECK(surfaces_more(third, 1, 1) == WS_OK);
     machine_stop();
 }
 
@@ -1914,13 +2002,22 @@ static void t_during_frame(void)
 int main(void)
 {
     static void (*const tests[])(void) = {
-        t_create,          t_hello,       t_claims,           t_connections, t_program_versions,
-        t_window_limit,    t_lists,       t_displays,         t_surfaces,    t_release,
-        t_release_waiting, t_presented,   t_slow_clients,     t_cursor,      t_presented_displays,
-        t_visibility,      t_input,       t_activation,       t_drawing,     t_allocations,
-        t_no_memory,       t_garbage,     t_no_memory_window, t_frame_names, t_input_refused,
-        t_glass,           t_glass_share, t_during_frame,     t_glass_far,   t_glass_memory,
-        t_no_memory_cover,
+        t_create,       t_hello,
+        t_claims,       t_connections,
+        t_user_limits,  t_program_versions,
+        t_window_limit, t_lists,
+        t_displays,     t_surfaces,
+        t_release,      t_release_waiting,
+        t_presented,    t_slow_clients,
+        t_cursor,       t_presented_displays,
+        t_visibility,   t_input,
+        t_activation,   t_drawing,
+        t_allocations,  t_no_memory,
+        t_garbage,      t_no_memory_window,
+        t_frame_names,  t_input_refused,
+        t_glass,        t_glass_share,
+        t_during_frame, t_glass_far,
+        t_glass_memory, t_no_memory_cover,
     };
     for (size_t i = 0; i < sizeof tests / sizeof tests[0]; i++)
         tests[i]();

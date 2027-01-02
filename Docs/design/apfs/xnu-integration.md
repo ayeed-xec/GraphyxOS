@@ -443,10 +443,9 @@ with `-mkernel -fapple-kext -Wall -Wextra -Werror`, include paths
   headers), with a thin platform layer for allocation, locking and I/O.
 - The kext sits under `Kernel/Extensions/` (README there), and links
   against `Kernel/libcc_kext` for crypto (milestone 5).
-- The bundle id `org.graphyx.driver.apfs` is fixed by the script; Apple's is
-  `com.apple.filesystems.apfs`. SPEC-SILENT whether anything in userland
-  keys on the bundle id; DiskArbitration keys on the `.fs` bundle and fs
-  name instead.
+- The bundle id is Apple's, `com.apple.filesystems.apfs` (ADR-840): it is a
+  name other software may look up. SPEC-SILENT whether anything in userland
+  keys on it; DiskArbitration keys on the `.fs` bundle and fs name instead.
 
 ## 12. Open questions for testing on macOS 26.5
 
