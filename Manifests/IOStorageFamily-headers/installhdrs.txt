@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# The headers IOStorageFamily installs for user space on macOS, as `forge` stages them
+# (Tools/forge/src/install.rs has the format). Written from the copy-files phases of the "IOStorageFamily Headers" target
+# of Kernel/Extensions/IOStorageFamily/IOStorageFamily.xcodeproj whose dstPath is in
+# IOKit.framework; the phases into Kernel.framework are the kext SDK and are left out.
+# Its script phase runs each public one through `unifdef -UKERNEL`.
+
+set user -UKERNEL
+
+# dstPath = IOKit.framework/Versions/A/Headers/storage
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOAppleLabelScheme.h IOAppleLabelScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOApplePartitionScheme.h IOApplePartitionScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOBlockStorageDevice.h IOBlockStorageDevice.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOBlockStorageDriver.h IOBlockStorageDriver.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOFDiskPartitionScheme.h IOFDiskPartitionScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOFilterScheme.h IOFilterScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOGUIDPartitionScheme.h IOGUIDPartitionScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOMedia.h IOMedia.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOMediaBSDClient.h IOMediaBSDClient.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOPartitionScheme.h IOPartitionScheme.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOStorage.h IOStorage.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOStorageCardCharacteristics.h IOStorageCardCharacteristics.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOStorageControllerCharacteristics.h IOStorageControllerCharacteristics.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOStorageDeviceCharacteristics.h IOStorageDeviceCharacteristics.h
+* user System/Library/Frameworks/IOKit.framework/Headers/storage/IOStorageProtocolCharacteristics.h IOStorageProtocolCharacteristics.h

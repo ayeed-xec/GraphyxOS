@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+
+# IONetworkingFamily installs these into IOKit.framework/Headers/network: the classes and
+# the properties of a network interface, which SystemConfiguration and ifconfig read.
+#
+# Headers only (ADR-96), as IOUSBFamily-headers is; installhdrs.txt says where each row
+# comes from.
+name    = "IONetworkingFamily-headers"
+layer   = "foundation"
+license = "APSL-1.1 AND APSL-2.0"
+state   = "working"
+kind    = "data"
+sources = []
+source_root  = "Kernel/Extensions/IONetworkingFamily"
+install_list = "Manifests/IONetworkingFamily-headers/installhdrs.txt"
+targets = ["x86_64-graphyx", "arm64-graphyx"]
+deps.internal = ["IOKitUser-headers", "CoreFoundation-headers", "xnu-headers", "Libc-headers", "AvailabilityVersions", "TargetConditionals"]

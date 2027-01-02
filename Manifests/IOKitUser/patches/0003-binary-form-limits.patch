@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: the reader of the binary form of property lists took some things for
+# granted: memory for the index, a number aligned for a long long, a mark on the
+# outermost collection, text with a zero at its end, and collections that do not
+# contain themselves. Nesting has a limit of 256 levels now, and the capacity a
+# collection asks for is no more than the data left could fill. What the kernel
+# and IOCFSerialize write is read as before. (ADR-1275)
+
+--- a/IOCFSerialize.c
++++ b/IOCFSerialize.c
+@@ -32,6 +32,9 @@
+ #endif /* IOKIT_SERVER_VERSION >= 20140421 */
+ 
+ #include <assert.h>
++#include <limits.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <syslog.h>
+ 
+ typedef struct {
+@@ -1167,13 +1170,16 @@
+ 
+ /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
+ 
++/* As deep as containers may be nested. Releasing and comparing them calls itself once per level. */
++#define kIOCFUnserializeMaxDepth	256
++
+ #define setAtIndex(v, idx, o)													    \
+ 	if (idx >= v##Capacity)														    \
+ 	{																			    \
+         if (v##Capacity >= v##CapacityMax) ok = false;                              \
+         else																		\
+         {																			\
+-            uint32_t ncap = v##Capacity + 64;										\
++            uint32_t ncap = v##Capacity ? (2 * v##Capacity) : 64;					\
+             typeof(v##Array) nbuf = (typeof(v##Array)) malloc(ncap * sizeof(o));	\
+             if (!nbuf) ok = false;													\
+             else																	\
+@@ -1210,6 +1216,10 @@
+ 	enum      { stackCapacityMax = 64*1024 };
+ 	uint32_t    stackIdx;
+ 
++	CFTypeRef   openArray[kIOCFUnserializeMaxDepth];	// the collections that are not complete
++	bool        openIsLast[kIOCFUnserializeMaxDepth];	// this one was the last member of the one around it
++	uint32_t    openCount, openIdx;
++
+     CFTypeRef              result;
+     CFTypeRef              parent;
+     CFMutableDictionaryRef dict;
+@@ -1221,10 +1231,11 @@
+     CFTypeRef              o;
+     CFStringRef            sym;
+ 
+-    size_t           bufferPos, objectIndex, indexCount;
++    size_t           bufferPos, objectIndex, indexCount, capacity;
+     const uint32_t * next;
+     CFTypeRef      * indexData;
+     uint32_t         key, len, wordLen, length;
++    uint64_t         number[1];
+     bool             end, newCollect, isRef;
+     bool             ok, hasLength;
+ 
+@@ -1239,6 +1250,7 @@
+ 	if (kOSSerializeIndexedBinarySignature == (((const uint8_t *) buffer)[0])) {
+ 		indexCount = (bufferSize / sizeof(uint32_t));
+ 		indexData  = calloc(indexCount, sizeof(CFTypeRef));
++		if (!indexData) return (NULL);
+ 	} else if (0 != strcmp(kOSSerializeBinarySignature, buffer)) {
+ 		return NULL;
+ 	}
+@@ -1250,6 +1262,7 @@
+ 	objsArray = stackArray    = NULL;
+ 	objsIdx   = objsCapacity  = 0;
+ 	stackIdx  = stackCapacity = 0;
++	openCount = 0;
+ 
+     result   = 0;
+     parent   = 0;
+@@ -1274,23 +1287,26 @@
+ 
+         newCollect = isRef = hasLength = false;
+ 		o = 0; newDict = 0; newArray = 0; newSet = 0;
++		// each member takes a word at least, so this is all a collection can hold
++		capacity = (bufferSize - bufferPos) / sizeof(*next);
++		if (capacity > len) capacity = len;
+ 
+ 		switch (kOSSerializeTypeMask & key)
+ 		{
+ 		    case kOSSerializeDictionary:
+-				o = newDict = CFDictionaryCreateMutable(allocator, len,
++				o = newDict = CFDictionaryCreateMutable(allocator, capacity,
+ 														&kCFTypeDictionaryKeyCallBacks,
+ 														&kCFTypeDictionaryValueCallBacks);
+ 				newCollect = (len != 0);
+ 				hasLength  = (indexData != NULL);
+ 		        break;
+ 		    case kOSSerializeArray:
+-				o = newArray = CFArrayCreateMutable(allocator, len, &kCFTypeArrayCallBacks);
++				o = newArray = CFArrayCreateMutable(allocator, capacity, &kCFTypeArrayCallBacks);
+ 				newCollect = (len != 0);
+ 				hasLength  = (indexData != NULL);
+ 		        break;
+ 		    case kOSSerializeSet:
+-				o = newSet = CFSetCreateMutable(allocator, len, &kCFTypeSetCallBacks);
++				o = newSet = CFSetCreateMutable(allocator, capacity, &kCFTypeSetCallBacks);
+ 				newCollect = (len != 0);
+ 				hasLength  = (indexData != NULL);
+ 		        break;
+@@ -1304,14 +1320,20 @@
+ 					o = objsArray[len];
+ 				}
+ 				isRef = true;
++				// a collection inside itself could never be released
++				for (openIdx = 0; o && (openIdx < openCount); openIdx++) {
++					if ((o == openArray[openIdx]) && (o != dict)) o = 0;
++				}
+ 				break;
+ 
+ 		    case kOSSerializeNumber:
+ 				bufferPos += sizeof(long long);
+ 				if (bufferPos > bufferSize) break;
+-				bytes = (const UInt8 *) &next[0];
++				memcpy(number, next, sizeof(number));		// next is aligned for a word only
++				bytes = (const UInt8 *) &number[0];
+ 				if (len == 31) {
+-					double doubleValue = *((const double *) bytes);
++					double doubleValue;
++					memcpy(&doubleValue, bytes, sizeof(doubleValue));
+ 					float floatValue = (float) doubleValue;
+ 					o = CFNumberCreate(allocator, kCFNumberFloat32Type, &floatValue);
+ 				} else if (len == 63) {
+@@ -1337,8 +1359,8 @@
+ 				if (!o)
+ 				{
+ 					o = CFStringCreateWithBytes(allocator, (const UInt8 *) next, len, kCFStringEncodingMacRoman, false);
+-					syslog(LOG_ERR, "FIXME: IOUnserialize has detected a string that is not valid UTF-8, \"%s\".",
+-									CFStringGetCStringPtr(o, kCFStringEncodingMacRoman));
++					syslog(LOG_ERR, "FIXME: IOUnserialize has detected a string that is not valid UTF-8, \"%.*s\".",
++									(int) len, (const char *) next);
+ 				}
+ 		        next += wordLen;
+ 		        break;
+@@ -1405,6 +1427,10 @@
+ 
+ 		if (newCollect)
+ 		{
++			if (!(ok = (openCount < kIOCFUnserializeMaxDepth))) break;
++			openArray[openCount]  = o;
++			openIsLast[openCount] = end;
++			openCount++;
+ 			if (!end)
+ 			{
+ 				stackIdx++;
+@@ -1421,10 +1447,14 @@
+ 
+ 		if (end)
+ 		{
++			// the collection is complete, and with it those it was the last member of
++			while (openCount && openIsLast[openCount - 1]) openCount--;
++			if (openCount) openCount--;
+ 			if (!stackIdx) break;
+ 			parent = stackArray[stackIdx];
+ 			DEBG("--stack[%d] %p\n", stackIdx, parent);
+ 			stackIdx--;
++			if (!parent) break;		// the outermost one, without the mark of a last member
+ 
+ 			type = CFGetTypeID(parent);
+ 			set   = NULL;
+@@ -1477,5 +1507,16 @@
+     if (!bufferSize) return (0);
+ #endif /* IOKIT_SERVER_VERSION >= 20140421 */
+ 
+-	return (IOCFUnserialize(buffer, allocator, options, errorString));
++	if (bufferSize > INT_MAX) return (0);		// positions in the text are ints
++	if (memchr(buffer, 0, bufferSize)) return (IOCFUnserialize(buffer, allocator, options, errorString));
++
++	// the parser stops at a zero, and there is none
++	CFTypeRef result;
++	char    * text = malloc(bufferSize + 1);
++	if (!text) return (0);
++	memcpy(text, buffer, bufferSize);
++	text[bufferSize] = 0;
++	result = IOCFUnserialize(text, allocator, options, errorString);
++	free(text);
++	return (result);
+ }

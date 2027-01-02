@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+#
+# Patches for Frameworks/IOKitUser, in the order they apply.
+0001-open-as-descriptor-needs-libxpc.patch
+0002-iokitlib-checks-what-it-reads.patch
+0003-binary-form-limits.patch
+0004-xml-form-limits.patch
+0005-serialize-counts-and-lengths.patch
+0006-data-queue-reads-a-size-once.patch

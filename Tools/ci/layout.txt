@@ -63,12 +63,16 @@ comp  Kernel/Extensions/IOHIDEventHeaders
 comp  Kernel/Extensions/IOUSBFamily
 comp  Kernel/Extensions/IOUSBFamily-headers
 comp  Kernel/Extensions/IONetworkingFamily
+comp  Kernel/Extensions/IONetworkingFamily-headers
 comp  Kernel/Extensions/IO82574L
 comp  Kernel/Extensions/IOGraphicsFamily
 comp  Kernel/Extensions/IOGraphicsFamily-support
 comp  Kernel/Extensions/GOPFramebuffer
 comp  Kernel/Extensions/VirtIOGPU
+comp  Kernel/Extensions/IOSerialFamily
+comp  Kernel/Extensions/IOSerialFamily-headers
 comp  Kernel/Extensions/IOStorageFamily
+comp  Kernel/Extensions/IOStorageFamily-headers
 comp  Kernel/Extensions/IOPCIFamily
 comp  Kernel/Extensions/IOSurface-kext
 comp  Kernel/Extensions/IOFireWireFamily
@@ -182,6 +186,7 @@ comp  Frameworks/Foundation-headers
 comp  Frameworks/IOSurface
 comp  Frameworks/IOSurface-headers
 comp  Frameworks/CoreText
+comp  Frameworks/IOKit
 comp  Frameworks/IOKitUser
 comp  Frameworks/IOKitUser-headers
 comp  Frameworks/Security

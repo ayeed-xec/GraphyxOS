@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: APSL-2.0
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: some paths used a value that a failed call had not set, lost a port
+# right, or read past what was there: the class name of an object that did not
+# answer, a class name longer than io_name_t, a path of exactly the in-line
+# size, an mmap that failed, and a notification shorter than its own parts say.
+# A notification that does not hold together is now destroyed and calls nobody;
+# the ones the kernel sends are read as before. One address is cast to the type
+# that vm_deallocate takes, as the other calls do. (ADR-1275)
+
+--- a/IOKitLib.c
++++ b/IOKitLib.c
+@@ -303,7 +303,8 @@
+     if (!object)
+ 	return my_str;
+     
+-    _IOObjectGetClass( object, options, my_name );
++    if (kIOReturnSuccess != _IOObjectGetClass( object, options, my_name ))
++	return my_str;
+     my_str = CFStringCreateWithCString (kCFAllocatorDefault, my_name, kCFStringEncodingUTF8);
+ 
+     return my_str;
+@@ -323,8 +324,14 @@
+     }
+ 
+     my_cstr = malloc(sizeof(io_name_t));
+-    bzero(my_cstr, sizeof(io_name_t));
+-    CFStringGetCString (classname, my_cstr, sizeof(io_name_t), kCFStringEncodingUTF8);
++    if (my_cstr == NULL) {
++	return my_str;
++    }
++    // no class has a name that does not fit
++    if (!CFStringGetCString (classname, my_cstr, sizeof(io_name_t), kCFStringEncodingUTF8)) {
++	free(my_cstr);
++	return my_str;
++    }
+ 
+     strncpy(orig_name, my_cstr, sizeof(io_name_t));
+ 
+@@ -357,7 +364,14 @@
+     }
+ 
+     my_cstr = malloc(sizeof(io_name_t));
+-    CFStringGetCString (classname, my_cstr, sizeof(io_name_t), kCFStringEncodingUTF8);
++    if (my_cstr == NULL) {
++	return my_str;
++    }
++    // no class has a name that does not fit
++    if (!CFStringGetCString (classname, my_cstr, sizeof(io_name_t), kCFStringEncodingUTF8)) {
++	free(my_cstr);
++	return my_str;
++    }
+ 
+     strncpy(orig_name, my_cstr, sizeof(io_name_t));
+ 
+@@ -833,12 +847,14 @@
+ 
+     notify = calloc( 1, sizeof( IONotificationPort));
+     if (!notify) {
++        mach_port_deallocate(mach_task_self(), masterPort);
+         return( 0 );
+     }
+     notify->masterPort = masterPort;
+ 
+     kr = IOCreateReceivePort(kOSNotificationMessageID, &notify->wakePort);
+     if( kr != kIOReturnSuccess) {
++        mach_port_deallocate(mach_task_self(), masterPort);
+         free( notify );
+         return( 0 );
+     }
+@@ -1143,6 +1159,7 @@
+ {
+     // The kernel handles the downcast of the reference vector for 32bit tasks
+     NotificationHeader *	header;
++    vm_size_t			contentSize;
+ 
+     if( msg->msgh_id != kOSNotificationMessageID)
+ 	return( kIOReturnBadMessageID );
+@@ -1159,8 +1176,11 @@
+         *type = (kIOKitNoticationTypeMask & header->type);
+     if( reference)
+         *reference = (uintptr_t) header->reference[0];
++    contentSize = msg->msgh_size - sizeof( mach_msg_header_t) - sizeof( NotificationHeader);
++    if( header->size < contentSize)	// for some types the kernel writes the largest size there can be
++	contentSize = header->size;
+     if( size)
+-        *size = header->size;
++        *size = contentSize;
+     if( content) {
+ 	if( header->size)
+             *content = &header->content[0];
+@@ -1179,6 +1199,60 @@
+     return( IODispatchCalloutFromCFMessage( cfPort, msg, -1, info ));
+ }
+ 
++/*
++ * The header of a notification, and how many bytes follow it. NULL if the
++ * message is not as long as its parts say, or carries anything but ports.
++ */
++static NotificationHeader *
++NotificationHeaderOfMessage(mach_msg_header_t * msg, uint32_t * contentSize)
++{
++    size_t	offset = sizeof(mach_msg_header_t);
++    uint32_t	idx, count, adjust;
++
++    if( MACH_MSGH_BITS_COMPLEX & msg->msgh_bits) {
++	const mach_msg_port_descriptor_t * ports;
++
++	if( msg->msgh_size < offset + sizeof(mach_msg_body_t))
++	    return( NULL );
++	count   = ((mach_msg_body_t *) (msg + 1))->msgh_descriptor_count;
++	offset += sizeof(mach_msg_body_t);
++	if( count > (msg->msgh_size - offset) / sizeof(mach_msg_port_descriptor_t))
++	    return( NULL );
++	ports = (const mach_msg_port_descriptor_t *) (((uintptr_t) msg) + offset);
++	for( idx = 0; idx < count; idx++) {
++	    if( MACH_MSG_PORT_DESCRIPTOR != ports[idx].type)
++		return( NULL );
++	}
++	offset += count * sizeof(mach_msg_port_descriptor_t);
++    }
++
++    if( (msg->msgh_size < offset) || ((msg->msgh_size - offset) < sizeof(NotificationHeader)))
++	return( NULL );
++
++    NotificationHeader * header = (NotificationHeader *) (((uintptr_t) msg) + offset);
++    *contentSize = (uint32_t) (msg->msgh_size - offset - sizeof(NotificationHeader));
++
++    // the kernel rounds the content up, and says by how much
++    adjust = (kIOKitNoticationMsgSizeMask & (header->type >> kIOKitNoticationTypeSizeAdjShift));
++    if( adjust > *contentSize)
++	return( NULL );
++    *contentSize -= adjust;
++
++    switch( kIOKitNoticationTypeMask & header->type )
++    {
++	case kIOAsyncCompletionNotificationType:
++	    if( *contentSize < sizeof(IOAsyncCompletionContent))
++		return( NULL );
++	    break;
++	case kIOServiceMessageNotificationType:
++	    if( *contentSize < offsetof(IOServiceInterestContent, messageArgument))
++		return( NULL );
++	    break;
++    }
++
++    return( header );
++}
++
+ void
+ IODispatchCalloutFromCFMessage(CFMachPortRef port __unused,
+ 			void *_msg, CFIndex size __unused, void *info __unused)
+@@ -1198,18 +1272,19 @@
+     if( msg->msgh_id != kOSNotificationMessageID)
+ 	return;
+ 
++    header = NotificationHeaderOfMessage( msg, &leftOver );
++    if( !header) {
++	mach_msg_destroy( msg );
++	return;
++    }
++
+     if( MACH_MSGH_BITS_COMPLEX & msg->msgh_bits) {
+ 
+ 	complexMsg = (struct ComplexMsg *)_msg;
+ 
+ 	if( complexMsg->msgBody.msgh_descriptor_count)
+ 	    service = complexMsg->ports[0].name;
+-	header = (NotificationHeader *) &complexMsg->ports[complexMsg->msgBody.msgh_descriptor_count];
+-    
+-    } else
+-	header = (NotificationHeader *) (msg + 1);
+-
+-    leftOver = msg->msgh_size - (((vm_address_t) (header + 1)) - ((vm_address_t) msg));
++    }
+ 
+     // remote port is the notification (an iterator_t) that fired
+     notifier = msg->msgh_remote_port;
+@@ -1227,8 +1302,6 @@
+ 
+     if(deliver)
+     {
+-      leftOver -= (kIOKitNoticationMsgSizeMask & (header->type >> kIOKitNoticationTypeSizeAdjShift));
+-
+       switch( kIOKitNoticationTypeMask & header->type )
+       {
+ 	case kIOAsyncCompletionNotificationType:
+@@ -1264,8 +1337,13 @@
+ 	    void * arg;
+ 	    
+ 	    interestHdr = (IOServiceInterestContent *)(header + 1);
+-	    leftOver = (leftOver - sizeof(*interestHdr) + sizeof(interestHdr->messageArgument)) / sizeof(void *);
+-	    if (leftOver <= 1)
++	    leftOver -= offsetof(IOServiceInterestContent, messageArgument);
++	    if (leftOver < sizeof(void *)) {
++		// a short argument: what is missing is zero, not the bytes behind the message
++		arg = NULL;
++		memcpy(&arg, &interestHdr->messageArgument[0], leftOver);
++	    }
++	    else if (leftOver < 2 * sizeof(void *))
+ 		arg = interestHdr->messageArgument[0];
+ 	    else
+ 		arg = &interestHdr->messageArgument[0];
+@@ -2268,8 +2346,8 @@
+ #else
+ 
+     kern_return_t	   kr;
+-    kern_return_t          result;
+-    io_registry_entry_t	   entry;
++    kern_return_t          result = kIOReturnSuccess;
++    io_registry_entry_t	   entry = 0;
+     mach_port_t		   masterPort;
+     io_buf_ptr_t           path_ool;
+     mach_msg_type_number_t path_oolCnt;
+@@ -2299,7 +2377,7 @@
+     else
+     {
+  	pathLen = strlen(path);
+- 	if (pathLen > sizeof(io_string_inband_t))
++ 	if (pathLen >= sizeof(io_string_inband_t))	// with its terminator it must fit
+ 	{
+ 	    path_ool = path;
+ 	    path_oolCnt = pathLen + 1;
+@@ -2373,7 +2451,7 @@
+     if (path_ool && path_oolCnt)
+     {
+         result = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *) path_ool, path_oolCnt, kCFStringEncodingUTF8, false);
+-	kr = vm_deallocate(mach_task_self(), path_ool, path_oolCnt);
++	kr = vm_deallocate(mach_task_self(), (vm_address_t) path_ool, path_oolCnt);
+     }
+     else
+     {
+@@ -3330,7 +3408,7 @@
+ 	    err = errno;
+ 	    continue;
+ 	}
+-        if (0 == (stat_buf.st_mode & S_IFREG)) 
++        if (!S_ISREG(stat_buf.st_mode) || (0 == stat_buf.st_size)) 
+         {
+             *objAddr = 0;
+             *objSize = 0;
+@@ -3340,7 +3418,8 @@
+ 	*objSize = stat_buf.st_size;
+ 
+ 	*objAddr = (vm_address_t) mmap(NULL, round_page(stat_buf.st_size), PROT_READ, MAP_FILE|MAP_PRIVATE, fd, 0);
+-	if(!*objAddr) {
++	if(MAP_FAILED == (void *) *objAddr) {
++            *objAddr = 0;
+             *objSize = 0;
+ 	    err = errno;
+ 	    continue;

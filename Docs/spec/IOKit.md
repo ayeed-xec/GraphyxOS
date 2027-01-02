@@ -115,8 +115,8 @@ No file is GPL or LGPL. Nothing comes from a closed part of macOS or from its SD
 
 ### The library
 
-One component, `IOKitUser`, builds the framework from Apple's files, file by file, with Apple's flags
-from the Xcode project (`-DIOKIT -D__MigTypeCheck=1 -ObjC` and the rest). `Manifests/IOKitUser/sources.md`
+One component, `IOKit`, builds the framework from Apple's files, file by file, with Apple's flags
+from the Xcode project (`-DIOKIT -D__MigTypeCheck=1 -ObjC` and the rest). `Manifests/IOKit/sources.md`
 lists each of the 110 files as in, patched or out, with the reason. Changes are patches in
 `Manifests/IOKitUser/patches`; the vendored tree stays as Apple published it.
 
@@ -150,12 +150,12 @@ bring the same file are an error of the build, so one file has one owner.
 
 | Step | What | Depends on |
 |---|---|---|
-| 1a | the core: registry, properties, matching, calls, memory, notifications, plug-in loader, family headers | CoreFoundation, libxpc |
-| 1b | a test driver, boot tests on both architectures, host tests of the readers | 1a |
+| 1a | the core: registry, properties, matching, calls, memory, notifications, data queues, family headers | CoreFoundation, libxpc |
+| 1b | a test driver, boot tests on both architectures, the circular data queue | 1a |
 | 2 | `ioreg`, `ioalloccount`, `ioclasscount`; then `iostat`, `zprint`, `nvram`, `iosim`, `shutdown`, `reboot`, `edt_fstab` | 1a |
 | 3a | power sources, assertions, sleep and wake clients | 1a, SystemConfiguration for the preferences |
 | 3b | `powerd`, then `pmset` and `caffeinate` | 3a |
-| 4 | HID manager and devices, `IOHIDLib.plugin` | 1a |
+| 4 | the plug-in loader, HID manager and devices, `IOHIDLib.plugin` | 1a, and the parts of `OSKext.c` that find a bundle |
 | 5 | USB, storage, network, serial, graphics, audio | 1a, the families' drivers |
 | 6 | `KextManager`, `OSKext` | 1a, `kernelmanagerd` |
 | 7 | speed, and the fuzzing of every reader | grows with each step |
@@ -200,7 +200,7 @@ Rules for all of them:
 - What does not parse gives the documented error. No partial object leaves the function.
 
 Errors found in Apple's files are fixed by patches with a test for each. The list of patches is in
-`Manifests/IOKitUser/sources.md`.
+`Manifests/IOKit/sources.md`.
 
 ### Calls and entitlements
 
