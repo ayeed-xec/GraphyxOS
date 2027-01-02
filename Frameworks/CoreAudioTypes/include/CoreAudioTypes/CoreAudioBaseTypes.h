@@ -27,7 +27,7 @@
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
-CF_ENUM(OSStatus) {
+CF_ENUM(OSStatus){
     kAudio_NoError = 0,
     kAudio_UnimplementedError = -4,
     kAudio_FileNotFoundError = -43,
@@ -87,7 +87,7 @@ typedef struct AudioStreamBasicDescription AudioStreamBasicDescription;
 
 static const Float64 kAudioStreamAnyRate = 0.0;
 
-CF_ENUM(AudioFormatID) {
+CF_ENUM(AudioFormatID){
     kAudioFormatLinearPCM = 'lpcm',
     kAudioFormatAC3 = 'ac-3',
     kAudioFormat60958AC3 = 'cac3',
@@ -133,7 +133,7 @@ CF_ENUM(AudioFormatID) {
 
 // kAudioFormatFlagsAreAllClear says that no flag is meant, because 0 in a description means that
 // none was given.
-CF_ENUM(AudioFormatFlags) {
+CF_ENUM(AudioFormatFlags){
     kAudioFormatFlagIsFloat = 1U << 0,
     kAudioFormatFlagIsBigEndian = 1U << 1,
     kAudioFormatFlagIsSignedInteger = 1U << 2,
@@ -170,7 +170,7 @@ typedef Float32 AudioSampleType;
 typedef Float32 AudioUnitSampleType;
 
 // Our processors store the low byte first.
-#define TestAudioFormatNativeEndian(f) \
+#define TestAudioFormatNativeEndian(f)                                                             \
     ((f).mFormatID == kAudioFormatLinearPCM && !((f).mFormatFlags & kAudioFormatFlagIsBigEndian))
 
 // Where a packet begins in its buffer. mVariableFramesInPacket is 0 when all have the same number.
@@ -233,7 +233,8 @@ typedef CF_OPTIONS(UInt32, AudioTimeStampFlags) {
     kAudioTimeStampRateScalarValid = 1U << 2,
     kAudioTimeStampWordClockTimeValid = 1U << 3,
     kAudioTimeStampSMPTETimeValid = 1U << 4,
-    kAudioTimeStampSampleHostTimeValid = kAudioTimeStampSampleTimeValid | kAudioTimeStampHostTimeValid,
+    kAudioTimeStampSampleHostTimeValid = kAudioTimeStampSampleTimeValid |
+                                         kAudioTimeStampHostTimeValid,
 };
 
 struct AudioTimeStamp {
@@ -258,7 +259,7 @@ typedef UInt32 AudioChannelLabel;
 typedef UInt32 AudioChannelLayoutTag;
 
 // Where one channel is meant to be heard.
-CF_ENUM(AudioChannelLabel) {
+CF_ENUM(AudioChannelLabel){
     kAudioChannelLabel_Unknown = 0xffffffffU,
     kAudioChannelLabel_Unused = 0,
     kAudioChannelLabel_UseCoordinates = 100,
@@ -420,7 +421,7 @@ typedef CF_ENUM(UInt32, AudioChannelCoordinateIndex) {
 };
 
 // Layouts with a name. The low 16 bits are the number of channels.
-CF_ENUM(AudioChannelLayoutTag) {
+CF_ENUM(AudioChannelLayoutTag){
     kAudioChannelLayoutTag_UseChannelDescriptions = (0U << 16) | 0,
     kAudioChannelLayoutTag_UseChannelBitmap = (1U << 16) | 0,
     kAudioChannelLayoutTag_Mono = (100U << 16) | 1,
@@ -638,8 +639,9 @@ struct AudioChannelDescription {
 };
 typedef struct AudioChannelDescription AudioChannelDescription;
 
-// Has as many descriptions as it says. They count only with kAudioChannelLayoutTag_UseChannelDescriptions, and the
-// bitmap only with kAudioChannelLayoutTag_UseChannelBitmap.
+// Has as many descriptions as it says. They count only with
+// kAudioChannelLayoutTag_UseChannelDescriptions, and the bitmap only with
+// kAudioChannelLayoutTag_UseChannelBitmap.
 struct AudioChannelLayout {
     AudioChannelLayoutTag mChannelLayoutTag;
     AudioChannelBitmap mChannelBitmap;

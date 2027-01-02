@@ -15,7 +15,7 @@
 CF_EXTERN_C_BEGIN
 CF_ASSUME_NONNULL_BEGIN
 
-CF_ENUM(AudioObjectID) {
+CF_ENUM(AudioObjectID){
     kAudioObjectSystemObject = 1,
 };
 
@@ -29,7 +29,7 @@ typedef void (^AudioObjectPropertyListenerBlock)(UInt32 inNumberAddresses,
                                                  const AudioObjectPropertyAddress *inAddresses);
 #endif
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioObjectPropertyCreator = 'oplg',
     kAudioObjectPropertyListenerAdded = 'lisa',
     kAudioObjectPropertyListenerRemoved = 'lisr',
@@ -79,7 +79,7 @@ OSStatus AudioObjectRemovePropertyListenerBlock(AudioObjectID inObjectID,
                                                 AudioObjectPropertyListenerBlock inListener);
 #endif
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioSystemObjectClassID = 'asys',
 };
 
@@ -89,7 +89,7 @@ typedef CF_ENUM(UInt32, AudioHardwarePowerHint) {
 };
 
 // Of the system.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioHardwarePropertyDevices = 'dev#',
     kAudioHardwarePropertyDefaultInputDevice = 'dIn ',
     kAudioHardwarePropertyDefaultOutputDevice = 'dOut',
@@ -127,7 +127,7 @@ OSStatus AudioHardwareCreateAggregateDevice(CFDictionaryRef inDescription,
                                             AudioObjectID *outDeviceID);
 OSStatus AudioHardwareDestroyAggregateDevice(AudioObjectID inDeviceID);
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioPlugInCreateAggregateDevice = 'cagg',
     kAudioPlugInDestroyAggregateDevice = 'dagg',
     kAudioTransportManagerCreateEndPointDevice = 'cdev',
@@ -135,8 +135,8 @@ CF_ENUM(AudioObjectPropertySelector) {
 };
 
 // Called once for each buffer on a thread that must not wait: no locks, no memory, no files. inNow
-// is the time of the call, inInputTime when the first frame of inInputData was heard, and inOutputTime when
-// the first frame of outOutputData will be. outOutputData comes with zeros.
+// is the time of the call, inInputTime when the first frame of inInputData was heard, and
+// inOutputTime when the first frame of outOutputData will be. outOutputData comes with zeros.
 typedef OSStatus (*AudioDeviceIOProc)(AudioObjectID inDevice, const AudioTimeStamp *inNow,
                                       const AudioBufferList *inInputData,
                                       const AudioTimeStamp *inInputTime,
@@ -159,14 +159,14 @@ struct AudioHardwareIOProcStreamUsage {
 };
 typedef struct AudioHardwareIOProcStreamUsage AudioHardwareIOProcStreamUsage;
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioDeviceStartTimeIsInputFlag = 1U << 0,
     kAudioDeviceStartTimeDontConsultDeviceFlag = 1U << 1,
     kAudioDeviceStartTimeDontConsultHALFlag = 1U << 2,
 };
 
 // Of a device, on top of those in AudioHardwareBase.h.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioDevicePropertyPlugIn = 'plug',
     kAudioDevicePropertyDeviceHasChanged = 'diff',
     kAudioDevicePropertyDeviceIsRunningSomewhere = 'gone',
@@ -190,7 +190,7 @@ CF_ENUM(AudioObjectPropertySelector) {
 };
 
 // The controls of a device, for programs that do not want to look for them.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioDevicePropertyJackIsConnected = 'jack',
     kAudioDevicePropertyVolumeScalar = 'volm',
     kAudioDevicePropertyVolumeDecibels = 'vold',
@@ -266,7 +266,7 @@ OSStatus AudioDeviceTranslateTime(AudioObjectID inDevice, const AudioTimeStamp *
 OSStatus AudioDeviceGetNearestStartTime(AudioObjectID inDevice,
                                         AudioTimeStamp *ioRequestedStartTime, UInt32 inFlags);
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioAggregateDeviceClassID = 'aagg',
 };
 
@@ -282,7 +282,7 @@ CF_ENUM(AudioClassID) {
 #define kAudioAggregateDeviceTapAutoStartKey "tapautostart"
 #define kAudioAggregateDeviceMasterSubDeviceKey "master"
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioAggregateDevicePropertyFullSubDeviceList = 'grup',
     kAudioAggregateDevicePropertyActiveSubDeviceList = 'agrp',
     kAudioAggregateDevicePropertyComposition = 'acom',
@@ -292,7 +292,7 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioAggregateDevicePropertySubTapList = 'atap',
 };
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioAggregateDriftCompensationMinQuality = 0,
     kAudioAggregateDriftCompensationLowQuality = 0x20,
     kAudioAggregateDriftCompensationMediumQuality = 0x40,
@@ -300,7 +300,7 @@ CF_ENUM(UInt32) {
     kAudioAggregateDriftCompensationMaxQuality = 0x7F,
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioSubDeviceClassID = 'asub',
 };
 
@@ -314,13 +314,13 @@ CF_ENUM(AudioClassID) {
 #define kAudioSubDeviceDriftCompensationKey "drift"
 #define kAudioSubDeviceDriftCompensationQualityKey "drift quality"
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioSubDevicePropertyExtraLatency = 'xltc',
     kAudioSubDevicePropertyDriftCompensation = 'drft',
     kAudioSubDevicePropertyDriftCompensationQuality = 'drfq',
 };
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioSubDeviceDriftCompensationMinQuality = 0,
     kAudioSubDeviceDriftCompensationLowQuality = 0x20,
     kAudioSubDeviceDriftCompensationMediumQuality = 0x40,
@@ -328,7 +328,7 @@ CF_ENUM(UInt32) {
     kAudioSubDeviceDriftCompensationMaxQuality = 0x7F,
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioSubTapClassID = 'stap',
 };
 
@@ -339,7 +339,7 @@ CF_ENUM(AudioClassID) {
 #define kAudioSubTapDriftCompensationKey "drift"
 #define kAudioSubTapDriftCompensationQualityKey "drift quality"
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioSubTapPropertyExtraLatency = 'xltc',
     kAudioSubTapPropertyDriftCompensation = 'drft',
     kAudioSubTapPropertyDriftCompensationQuality = 'drfq',
@@ -357,12 +357,12 @@ CF_ENUM(AudioObjectPropertySelector) {
 #define kAudioEndPointInputChannelsKey "channels-in"
 #define kAudioEndPointOutputChannelsKey "channels-out"
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioProcessClassID = 'clnt',
 };
 
 // Of a program that uses sound.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioProcessPropertyPID = 'ppid',
     kAudioProcessPropertyBundleID = 'pbid',
     kAudioProcessPropertyDevices = 'pdv#',
@@ -371,12 +371,12 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioProcessPropertyIsRunningOutput = 'piro',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioTapClassID = 'tcls',
 };
 
 // Of a tap, which hears what programs play.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioTapPropertyUID = 'tuid',
     kAudioTapPropertyDescription = 'tdsc',
     kAudioTapPropertyFormat = 'tfmt',

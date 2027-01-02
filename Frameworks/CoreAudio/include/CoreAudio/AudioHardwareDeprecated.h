@@ -19,19 +19,19 @@ typedef AudioObjectID AudioStreamID;
 typedef AudioObjectPropertySelector AudioHardwarePropertyID;
 typedef AudioObjectPropertySelector AudioDevicePropertyID;
 
-CF_ENUM(AudioObjectID) {
+CF_ENUM(AudioObjectID){
     kAudioDeviceUnknown = kAudioObjectUnknown,
     kAudioStreamUnknown = kAudioObjectUnknown,
 };
 
-CF_ENUM(AudioObjectPropertyScope) {
+CF_ENUM(AudioObjectPropertyScope){
     kAudioDevicePropertyScopeInput = kAudioObjectPropertyScopeInput,
     kAudioDevicePropertyScopeOutput = kAudioObjectPropertyScopeOutput,
     kAudioDevicePropertyScopePlayThrough = kAudioObjectPropertyScopePlayThrough,
 };
 
 // The section was one byte then: 0 for output, 1 for input.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioPropertyWildcardPropertyID = kAudioObjectPropertySelectorWildcard,
     kAudioPropertyWildcardSection = 0xFF,
     kAudioPropertyWildcardChannel = kAudioObjectPropertyElementWildcard,
@@ -40,7 +40,7 @@ CF_ENUM(AudioObjectPropertySelector) {
 // The mode of the run loop in which listeners were called.
 #define kAudioHardwareRunLoopMode "com.apple.audio.CoreAudio"
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioHardwarePropertyRunLoop = 'rnlp',
     kAudioHardwarePropertyDeviceForUID = 'duid',
     kAudioHardwarePropertyPlugInForBundleID = 'pibi',
@@ -52,11 +52,11 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioHardwarePropertyBootChimeVolumeDecibelsToScalar = 'bd2v',
 };
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioDeviceTransportTypeAutoAggregate = 'fgrp',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioDevicePropertyVolumeDecibelsToScalarTransferFunction = 'vctf',
     kAudioDevicePropertyDriverShouldOwniSub = 'isub',
     kAudioDevicePropertyDeviceName = 'name',
@@ -84,23 +84,23 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioDevicePropertyHighPassFilterSettingNameForID = 'chip',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioAggregateDevicePropertyMasterSubDevice = kAudioAggregateDevicePropertyMainSubDevice,
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioStreamPropertyOwningDevice = kAudioObjectPropertyOwner,
     kAudioStreamPropertyPhysicalFormats = 'pft#',
     kAudioStreamPropertyPhysicalFormatSupported = 'pft?',
     kAudioStreamPropertyPhysicalFormatMatch = 'pftm',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioISubOwnerControlClassID = 'atch',
     kAudioBootChimeVolumeControlClassID = 'pram',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioLevelControlPropertyDecibelsToScalarTransferFunction = 'lctf',
     kAudioControlPropertyVariant = 'cvar',
     kAudioClockSourceControlPropertyItemKind = kAudioSelectorControlPropertyItemKind,

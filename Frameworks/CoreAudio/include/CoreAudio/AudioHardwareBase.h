@@ -25,7 +25,7 @@ struct AudioObjectPropertyAddress {
 };
 typedef struct AudioObjectPropertyAddress AudioObjectPropertyAddress;
 
-CF_ENUM(OSStatus) {
+CF_ENUM(OSStatus){
     kAudioHardwareNoError = 0,
     kAudioHardwareNotRunningError = 'stop',
     kAudioHardwareUnspecifiedError = 'what',
@@ -41,42 +41,42 @@ CF_ENUM(OSStatus) {
     kAudioDevicePermissionsError = '!hog',
 };
 
-CF_ENUM(AudioObjectID) {
+CF_ENUM(AudioObjectID){
     kAudioObjectUnknown = 0,
 };
 
-CF_ENUM(AudioObjectPropertyScope) {
+CF_ENUM(AudioObjectPropertyScope){
     kAudioObjectPropertyScopeGlobal = 'glob',
     kAudioObjectPropertyScopeInput = 'inpt',
     kAudioObjectPropertyScopeOutput = 'outp',
     kAudioObjectPropertyScopePlayThrough = 'ptru',
 };
 
-CF_ENUM(AudioObjectPropertyElement) {
+CF_ENUM(AudioObjectPropertyElement){
     kAudioObjectPropertyElementMain = 0,
     kAudioObjectPropertyElementMaster = kAudioObjectPropertyElementMain,
 };
 
 // These stand for any, in what a listener asks for.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioObjectPropertySelectorWildcard = '****',
 };
 
-CF_ENUM(AudioObjectPropertyScope) {
+CF_ENUM(AudioObjectPropertyScope){
     kAudioObjectPropertyScopeWildcard = '****',
 };
 
-CF_ENUM(AudioObjectPropertyElement) {
+CF_ENUM(AudioObjectPropertyElement){
     kAudioObjectPropertyElementWildcard = 0xffffffffU,
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioObjectClassIDWildcard = '****',
     kAudioObjectClassID = 'aobj',
 };
 
 // Of every object.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioObjectPropertyBaseClass = 'bcls',
     kAudioObjectPropertyClass = 'clas',
     kAudioObjectPropertyOwner = 'stdv',
@@ -92,12 +92,12 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioObjectPropertyFirmwareVersion = 'fwvn',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioPlugInClassID = 'aplg',
 };
 
 // Of a plug-in, which adds devices to the service.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioPlugInPropertyBundleID = 'piid',
     kAudioPlugInPropertyDeviceList = 'dev#',
     kAudioPlugInPropertyTranslateUIDToDevice = 'uidd',
@@ -107,40 +107,35 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioPlugInPropertyTranslateUIDToClockDevice = 'uidc',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioTransportManagerClassID = 'trpm',
 };
 
 // Of a plug-in that looks after a way of transport.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioTransportManagerPropertyEndPointList = 'end#',
     kAudioTransportManagerPropertyTranslateUIDToEndPoint = 'uide',
     kAudioTransportManagerPropertyTransportType = 'tran',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioBoxClassID = 'abox',
 };
 
 // Of a box, which may hold several devices.
-CF_ENUM(AudioObjectPropertySelector) {
-    kAudioBoxPropertyBoxUID = 'buid',
-    kAudioBoxPropertyTransportType = 'tran',
-    kAudioBoxPropertyHasAudio = 'bhau',
-    kAudioBoxPropertyHasVideo = 'bhvi',
-    kAudioBoxPropertyHasMIDI = 'bhmi',
-    kAudioBoxPropertyIsProtected = 'bpro',
-    kAudioBoxPropertyAcquired = 'bxon',
-    kAudioBoxPropertyAcquisitionFailed = 'bxof',
-    kAudioBoxPropertyDeviceList = 'bdv#',
-    kAudioBoxPropertyClockDeviceList = 'bcl#',
+CF_ENUM(AudioObjectPropertySelector){
+    kAudioBoxPropertyBoxUID = 'buid',     kAudioBoxPropertyTransportType = 'tran',
+    kAudioBoxPropertyHasAudio = 'bhau',   kAudioBoxPropertyHasVideo = 'bhvi',
+    kAudioBoxPropertyHasMIDI = 'bhmi',    kAudioBoxPropertyIsProtected = 'bpro',
+    kAudioBoxPropertyAcquired = 'bxon',   kAudioBoxPropertyAcquisitionFailed = 'bxof',
+    kAudioBoxPropertyDeviceList = 'bdv#', kAudioBoxPropertyClockDeviceList = 'bcl#',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioDeviceClassID = 'adev',
 };
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioDeviceTransportTypeUnknown = 0,
     kAudioDeviceTransportTypeBuiltIn = 'bltn',
     kAudioDeviceTransportTypeAggregate = 'grup',
@@ -161,7 +156,7 @@ CF_ENUM(UInt32) {
 };
 
 // Of a device.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioDevicePropertyConfigurationApplication = 'capp',
     kAudioDevicePropertyDeviceUID = 'uid ',
     kAudioDevicePropertyModelUID = 'muid',
@@ -184,12 +179,12 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioDevicePropertyPreferredChannelLayout = 'srnd',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioClockDeviceClassID = 'aclk',
 };
 
 // Of a clock that devices can follow.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioClockDevicePropertyDeviceUID = 'cuid',
     kAudioClockDevicePropertyTransportType = 'tran',
     kAudioClockDevicePropertyClockDomain = 'clkd',
@@ -201,24 +196,24 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioClockDevicePropertyAvailableNominalSampleRates = 'nsr#',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioEndPointDeviceClassID = 'edev',
 };
 
 // Of a device made of end points.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioEndPointDevicePropertyComposition = 'acom',
     kAudioEndPointDevicePropertyEndPointList = 'agrp',
     kAudioEndPointDevicePropertyIsPrivate = 'priv',
 };
 
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioEndPointClassID = 'endp',
     kAudioStreamClassID = 'astr',
 };
 
 // What a stream ends in.
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioStreamTerminalTypeUnknown = 0,
     kAudioStreamTerminalTypeLine = 'line',
     kAudioStreamTerminalTypeDigitalAudioInterface = 'spdf',
@@ -235,7 +230,7 @@ CF_ENUM(UInt32) {
 };
 
 // Of a stream. The virtual format is what programs see, the physical one what the card gets.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioStreamPropertyIsActive = 'sact',
     kAudioStreamPropertyDirection = 'sdir',
     kAudioStreamPropertyTerminalType = 'term',
@@ -254,7 +249,7 @@ struct AudioStreamRangedDescription {
 typedef struct AudioStreamRangedDescription AudioStreamRangedDescription;
 
 // Controls.
-CF_ENUM(AudioClassID) {
+CF_ENUM(AudioClassID){
     kAudioControlClassID = 'actl',
     kAudioSliderControlClassID = 'sldr',
     kAudioLevelControlClassID = 'levl',
@@ -279,18 +274,18 @@ CF_ENUM(AudioClassID) {
     kAudioStereoPanControlClassID = 'span',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioControlPropertyScope = 'cscp',
     kAudioControlPropertyElement = 'celm',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioSliderControlPropertyValue = 'sdrv',
     kAudioSliderControlPropertyRange = 'sdrr',
 };
 
 // The scalar runs from 0 to 1, as a slider on the screen.
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioLevelControlPropertyScalarValue = 'lcsv',
     kAudioLevelControlPropertyDecibelValue = 'lcdv',
     kAudioLevelControlPropertyDecibelRange = 'lcdr',
@@ -298,23 +293,23 @@ CF_ENUM(AudioObjectPropertySelector) {
     kAudioLevelControlPropertyConvertDecibelsToScalar = 'lcds',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioBooleanControlPropertyValue = 'bcvl',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioSelectorControlPropertyCurrentItem = 'scci',
     kAudioSelectorControlPropertyAvailableItems = 'scai',
     kAudioSelectorControlPropertyItemName = 'scin',
     kAudioSelectorControlPropertyItemKind = 'clkk',
 };
 
-CF_ENUM(UInt32) {
+CF_ENUM(UInt32){
     kAudioSelectorControlItemKindSpacer = 'spcr',
     kAudioClockSourceItemKindInternal = 'int ',
 };
 
-CF_ENUM(AudioObjectPropertySelector) {
+CF_ENUM(AudioObjectPropertySelector){
     kAudioStereoPanControlPropertyValue = 'spcv',
     kAudioStereoPanControlPropertyPanningChannels = 'spcc',
 };
