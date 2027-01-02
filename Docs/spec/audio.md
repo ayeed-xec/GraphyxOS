@@ -5,7 +5,7 @@
 
 This spec covers sound in GRAPHYX: the frameworks CoreAudioTypes, CoreAudio, AudioToolbox and
 AudioUnit, the service `coreaudiod`, the driver for Intel High Definition Audio, and the C code they
-share. The decisions are ADR-1230 to ADR-1258 in [../DECISIONS.md](../DECISIONS.md). What is
+share. The decisions are ADR-1230 to ADR-1259 in [../DECISIONS.md](../DECISIONS.md). What is
 finished, what is next and what is not verified is in [audio-progress.md](audio-progress.md).
 
 Target: macOS 26.5, x86_64 and arm64. Nothing below has run yet. A claim about what macOS does is
@@ -214,6 +214,11 @@ works (as ADR-900).
 
 The numbers behind the names, which the web pages do not show, come from N1 (ADR-1257). Probe R540
 prints them on a Mac; until it has run, each is `pending-probe`, except those that D2 shows.
+
+One thread for each device calls the callbacks, and one thread for all tells listeners, unless the program
+names a run loop for that. When a stop returns, the callback is over (ADR-1259). A callback that comes after
+its time is told as `kAudioDeviceProcessorOverload`, and the next one begins where there is time again. Streams
+of input are in the lists of a callback without data, like those that it does not use.
 
 When the service restarts, the framework connects again, makes the program's streams anew, goes on
 calling the callbacks, and tells listeners of `kAudioHardwarePropertyServiceRestarted`.

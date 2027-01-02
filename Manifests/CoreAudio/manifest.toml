@@ -2,7 +2,8 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 
 # CoreAudio.framework: devices, their properties and the callbacks of programs
-# (Docs/spec/audio.md). It exports what works (ADR-1252); so far that is the host time.
+# (Docs/spec/audio.md). It exports what works (ADR-1252). Until phase 4 puts the
+# service behind it, every question is answered with kAudioHardwareNotRunningError.
 name    = "CoreAudio"
 layer   = "frameworks"
 license = "BSD-2-Clause"
@@ -20,13 +21,15 @@ exported_symbols      = ["Manifests/CoreAudio/exports.txt"]
 targets = ["x86_64-graphyx", "arm64-graphyx"]
 
 [flags.x86_64-graphyx]
-cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [flags.arm64-graphyx]
-cflags = ["-std=gnu11", "-Os", "-fblocks", "-fvisibility=hidden", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
+cflags = ["-std=gnu11", "-O2", "-fblocks", "-ffp-contract=off", "-Wall", "-Wextra", "-Werror", "-Wshadow"]
 
 [deps]
 internal = [
+    "libaudiocore",
+    "CoreFoundation",
     "CoreAudio-headers",
     "CoreAudioTypes-headers",
     "CoreFoundation-headers",

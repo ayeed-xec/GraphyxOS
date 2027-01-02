@@ -80,14 +80,19 @@ break. It is updated in the same commit as the work.
 - **Phase 3, step 4**: the mixer, `Services/coreaudiod/src/core/mixer.c`; `Tests/host/coreaudiod_mixer` runs it between
   programs and a card on a clock that the test turns: forty programs are summed exactly, one that hangs
   or is late leaves the others untouched, and no gap, stop or volume makes a step.
+- **Phase 3, step 5**: the functions of CoreAudio.framework, 44 exports: objects, properties, listeners,
+  callbacks by function and by block, times, and the names from before objects. `Tests/host/coreaudio_framework` plays
+  through the service's core on a clock that the test turns; `coreaudio_threads` runs the real threads under the
+  thread sanitizer while cards are pulled out; `Tests/userland/CoreAudio` compares the exports. Until phase 4
+  every question on GRAPHYX is answered with `kAudioHardwareNotRunningError`. Not there: `AudioDeviceRead`, the
+  two functions for sources of a run loop, aggregate devices, and going on after the service restarted.
 
 ## Next
 
 - **Phase 2**: 24 process-hours of the fuzzers over all files and codecs, before the first of these pull
   requests is merged.
-- **Phase 3**: step 5, the framework: properties, listeners and callbacks, against the hub and the mixer in
-  the same process.
-- **Phase 4**: the messages travel in Mach messages; the real-time threads; settings on disk.
+- **Phase 4**: the messages travel in Mach messages; the real-time threads; settings on disk; the framework
+  connects again when the service was restarted.
 
 ## Rules to remember
 
@@ -105,6 +110,8 @@ break. It is updated in the same commit as the work.
 - How loud macOS plays one channel on two loudspeakers, and two on one: we use 1 and 0.707 (R548).
 - The numbers of the tags 147 (in order) and 0xffff (unknown), and of label 45: not in a published
   document that was found (R540).
+- What macOS does when a callback is stopped while it runs, and on which threads listeners run (R543, R544).
+- `Frameworks/CoreAudio/src/system.c` compiles and links, but has not run: no GRAPHYX system has started it yet.
 - Every claim about macOS marked `pending-probe`. R540 is written; none of R540 to R555 has run.
 - Intel's specification was read only in parts so far; the driver's section is checked against it in
   phase 6.

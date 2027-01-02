@@ -27,6 +27,20 @@ uint64_t audio_line_ticks(const struct audio_line *line, double frame);
 // Which frame is played then; below 0 when that was before the device began.
 double audio_line_frame(const struct audio_line *line, uint64_t ticks);
 
+// Programs give their sound in cycles that begin at multiples of their length, and the service
+// takes it at places on this grid (Docs/spec/audio.md, M). `safety` is how long before a frame is
+// played the service may come for it: M, and what the card needs.
+#define AUDIO_GRID 32u
+
+// When the program has to wake to have a whole cycle of time for the one that begins at `frame`.
+uint64_t audio_cycle_wake(const struct audio_line *line, uint64_t frame, uint32_t cycle,
+                          uint32_t safety);
+// When that cycle has to be there.
+uint64_t audio_cycle_due(const struct audio_line *line, uint64_t frame, uint32_t safety);
+// The first cycle whose wake is not over yet, and that does not begin before `from`.
+uint64_t audio_cycle_first(const struct audio_line *line, uint64_t now, uint64_t from,
+                           uint32_t cycle, uint32_t safety);
+
 // The filter.
 struct audio_clock {
     struct audio_line line;

@@ -19,7 +19,6 @@
 
 #define MIXER_STREAMS 256u
 #define MIXER_CHANNELS 64u
-#define MIXER_GRID 32u   // frames: wakes lie on multiples of it
 #define MIXER_BLOCK 256u // frames that are mixed at once
 #define MIXER_REST 512u  // from wake to wake when nobody plays
 
@@ -71,14 +70,5 @@ void mixer_set_gain(struct mixer *mixer, float gain, uint32_t frames); // over s
 
 // Writes everything that is due at `now`. Returns when to call again, in ticks.
 uint64_t mixer_cycle(struct mixer *mixer, const struct audio_line *line, uint64_t now);
-
-// For a program: when its thread has to wake so that the cycle which begins at `frame` is there in
-// time, with a whole cycle to work.
-uint64_t mixer_program_wake(const struct audio_line *line, uint64_t frame, uint32_t cycle,
-                            uint32_t margin);
-// The first cycle for which that is not over yet, and that does not begin before `from`, which is
-// what mixer_add returned.
-uint64_t mixer_program_first(const struct audio_line *line, uint64_t now, uint64_t from,
-                             uint32_t cycle, uint32_t margin);
 
 #endif

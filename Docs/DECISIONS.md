@@ -12441,3 +12441,13 @@ mixes programs and not callbacks, its work does not grow with what one program d
 plain numbers: 32 devices, 256 programs. This replaces the limits of 64 streams and 32 MiB for a program.
 
 *Alternative.* A stream for each callback: more rings to read, and a program could slow the others down.
+
+### ADR-1259 — When a stop returns, the callback is over
+
+**Accepted (2027-01-02).** `AudioDeviceStop` and `AudioDeviceDestroyIOProcID` return when the callback does not run
+and will not be called again, so a program can free its data then. Two cannot wait and do not: the
+callback itself, and a block that runs on a queue, as its caller may be on that queue. The thread of the sound takes
+no lock: it says which callback it calls, and who stops one looks there. A listener that was removed is not
+called either, except that one which runs already ends. What macOS does is `pending-probe` (R543, R544).
+
+*Alternative.* Return at once: then every program needs its own way to know when its memory is free.
