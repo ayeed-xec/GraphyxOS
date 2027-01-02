@@ -27,6 +27,12 @@ static unsigned long checks, failures;
         }                                                                                          \
     } while (0)
 
+/* What the driver leaves for a controller that answers truly. fuzz.c, whose controller lies about
+   commands, asks for it only until then. */
+#ifndef CHECK_LEFT
+#define CHECK_LEFT(x) CHECK(x)
+#endif
+
 /* Memory the controller can reach: the model finds a page by its bus address. */
 #define PAGES 4096
 static struct {
@@ -223,7 +229,7 @@ static struct xhci_trb *take(uint64_t *at, uint32_t *cycle, uint64_t *where)
         }
         if (XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_LINK) {
             /* It belongs to the descriptor of the block before it, or to none. */
-            CHECK((trb->control & XHCI_TRB_CHAIN) == (trb[-1].control & XHCI_TRB_CHAIN));
+            CHECK_LEFT((trb->control & XHCI_TRB_CHAIN) == (trb[-1].control & XHCI_TRB_CHAIN));
         }
         else {
             *where = *at;
@@ -254,7 +260,7 @@ static void read_endpoint(uint32_t slot, uint32_t index, uint64_t input)
 static void read_slot(uint32_t slot, uint64_t input)
 {
     uint32_t *words = mem(input + m.context_size, 12);
-    CHECK(words != NULL);
+    CHECK_LEFT(words != NULL);
     if (words != NULL) {
         memcpy(m.context[slot], words, sizeof(m.context[slot]));
     }
@@ -346,7 +352,7 @@ static void run_commands(void)
                     code = XHCI_CC_TRANSACTION;
                 }
                 m.addressed[slot] = code == XHCI_CC_SUCCESS;
-                CHECK(behind_a_hub(slot));
+                CHECK_LEFT(behind_a_hub(slot));
                 read_endpoint(slot, 1, parameter);
             }
             break;
@@ -432,8 +438,8 @@ static void run_endpoint(uint32_t slot, uint32_t index)
             return;
         }
         if (index == 1) {
-            CHECK(XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_SETUP);
-            CHECK((trb->control & XHCI_TRB_IDT) != 0 && trb->status == 8);
+            CHECK_LEFT(XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_SETUP);
+            CHECK_LEFT((trb->control & XHCI_TRB_IDT) != 0 && trb->status == 8);
             uint32_t asked = trb->parameter_hi >> 16;
             if (m.stall_control != 0) {
                 m.stall_control--;
@@ -450,8 +456,8 @@ static void run_endpoint(uint32_t slot, uint32_t index)
                     uint32_t length = trb->status & 0x1ffffu;
                     uint64_t bus = (uint64_t)trb->parameter_hi << 32 | trb->parameter_lo;
                     uint8_t *data = mem(bus, length);
-                    CHECK(data != NULL && (trb->control & XHCI_TRB_ISP) != 0);
-                    CHECK(i == 0 || XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_NORMAL);
+                    CHECK_LEFT(data != NULL && (trb->control & XHCI_TRB_ISP) != 0);
+                    CHECK_LEFT(i == 0 || XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_NORMAL);
                     sum += length;
                     uint32_t moves = over ? 0 : gives < length ? gives : length;
                     if (data != NULL && in) {
@@ -468,9 +474,9 @@ static void run_endpoint(uint32_t slot, uint32_t index)
                     more = (trb->control & XHCI_TRB_CHAIN) != 0;
                     trb = take(&at, &cycle, &where);
                 }
-                CHECK(!more && sum == asked);
+                CHECK_LEFT(!more && sum == asked);
             }
-            CHECK(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_STATUS);
+            CHECK_LEFT(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_STATUS);
             post((uint32_t)where, (uint32_t)(where >> 32), XHCI_CC_SUCCESS << 24,
                  XHCI_TRB_TYPE(XHCI_TRB_TRANSFER_EVENT) | target);
         }
@@ -493,7 +499,7 @@ static void run_endpoint(uint32_t slot, uint32_t index)
                 }
                 m.blocks++;
                 uint8_t *data = mem((uint64_t)trb->parameter_hi << 32 | trb->parameter_lo, length);
-                CHECK((trb->control & XHCI_TRB_CHAIN) != 0 && (length == 0 || data != NULL));
+                CHECK_LEFT((trb->control & XHCI_TRB_CHAIN) != 0 && (length == 0 || data != NULL));
                 if (!gave && data != NULL && length >= 4) {
                     memcpy(data, &report, 4);
                     moved = 4;
@@ -503,7 +509,7 @@ static void run_endpoint(uint32_t slot, uint32_t index)
                 trb = take(&at, &cycle, &where);
             }
             (void)last;
-            CHECK(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_EVENT_DATA_TRB);
+            CHECK_LEFT(trb != NULL && XHCI_TRB_TYPE_OF(trb->control) == XHCI_TRB_EVENT_DATA_TRB);
             if (trb == NULL) {
                 return;
             }
@@ -618,7 +624,7 @@ static void model_write(void *context, uint32_t offset, uint32_t value)
     }
     if (offset >= DOORBELL && offset < DOORBELL + 4 * (SLOTS + 1)) {
         m.doorbells++;
-        CHECK(offset != DOORBELL || m.still_runs == 0); /* it would be lost */
+        CHECK_LEFT(offset != DOORBELL || m.still_runs == 0); /* it would be lost */
         if (m.deaf || (m.usbcmd & XHCI_CMD_RUN) == 0) {
             return;
         }
