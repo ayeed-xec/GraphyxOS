@@ -1571,8 +1571,8 @@ The next requests are for the names and versions that software looks up (ADR-840
   `next-from-third`, `next-from-file`, `next-from-directory`, `next-from-nothing`,
   `path-removed`, `next-from-removed`, `path-file-after`, `second-after`, `last`,
   `next-from-last`.
-- State: the ids and paths are answered on 15.8.3 by CI. Every `next-from` gives an ordinary
-  user EACCES, so CI asks again as root.
+- State: answered on 15.8.3 by CI, as a user and as root (`Docs/design/apfs/probes.md`, Q.6). Open
+  on 26.x.
 
 ### R480 coreservices/library: what the umbrella and its parts are, and where each name lives
 - Needed by: CoreServices C1, and the order of all phases.

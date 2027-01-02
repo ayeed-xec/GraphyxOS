@@ -174,13 +174,17 @@ static int look_entry(const uint8_t *name, uint32_t len, const struct apfs_drec 
     struct look *l = arg;
     struct apfs_file_info info;
     struct apfs_extent x;
-    struct apfs_drec again;
+    struct apfs_drec again = {0};
+    struct apfs_link link;
+    uint64_t file;
     size_t got = 0;
 
     if (l->left-- <= 0)
         return 1;
     (void)apfs_volume_lookup_name(l->vol, l->dir, name, len, &again, stored, sizeof(stored));
     (void)apfs_volume_name(l->vol, d->file_id, stored, sizeof(stored), &got);
+    (void)apfs_volume_link_from(l->vol, d->file_id, 0, &link, stored, sizeof(stored));
+    (void)apfs_volume_link_file(l->vol, again.link, &file);
     if (apfs_volume_stat(l->vol, d->file_id, &info) != APFS_ERR_OK)
         return 0;
     l->ino = d->file_id;

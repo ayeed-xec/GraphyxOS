@@ -75,7 +75,7 @@ static void name_publish(vnode_t dvp, vnode_t vp, const struct componentname *cn
     as_stored.cn_namelen = (int)length;
     as_stored.cn_hash = 0;
     vnode_update_identity(vp, dvp, name, (int)length, 0, VNODE_UPDATE_PARENT | VNODE_UPDATE_NAME);
-    if (cnp->cn_flags & MAKEENTRY)
+    if ((cnp->cn_flags & MAKEENTRY) && !apfs_node_of(vp)->linked)
         cache_enter(dvp, vp, &as_stored);
 }
 
@@ -144,8 +144,11 @@ static int lookup_name(vnode_t dvp, struct componentname *cnp, vnode_t *vpp)
     IOFreeData(stored, APFS_NAME_BYTES + 1);
     if (error != 0 && vp != NULLVP)
         vnode_put(vp);
-    else if (error == 0)
+    else if (error == 0) {
+        if (record.link != 0)
+            apfs_node_reached(apfs_node_of(vp), record.link);
         *vpp = vp;
+    }
     return error;
 }
 
@@ -190,8 +193,14 @@ int apfs_vnop_lookup(struct vnop_lookup_args *ap)
         return error;
     }
     error = cache_lookup(dvp, ap->a_vpp, cnp);
-    if (error == -1)
-        return 0;
+    if (error == -1) {
+        if (!apfs_node_of(*ap->a_vpp)->linked)
+            return 0;
+        /* By which of its names it is reached, only the directory says. */
+        vnode_put(*ap->a_vpp);
+        *ap->a_vpp = NULLVP;
+        error = 0;
+    }
     if (error == 0)
         error = lookup_name(dvp, cnp, ap->a_vpp);
     /* The caller goes on to create it. */
@@ -351,6 +360,7 @@ int apfs_vnop_link(struct vnop_link_args *ap)
     if (rc == APFS_ERR_OK) {
         directory_changed(ap->a_tdvp, true);
         apfs_node_stale(node);
+        apfs_node_linked(node);
     }
     error = apfs_change_end(m, rc);
     return rc == APFS_ERR_INVAL ? EILSEQ : error;
