@@ -11877,6 +11877,9 @@ AppKit's screen coordinates count from the bottom left of the primary screen wit
 fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
 frame to whole points of the server; nothing else in AppKit knows the server's direction.
 
+Each edge is rounded to the nearest point, a half upwards and to the right, and not the origin and
+the size, so that two windows that share an edge still share it.
+
 *Open.* How macOS rounds a fractional window frame is not measured.
 
 ### ADR-995 — Views are layer-backed by default, and a window owns its surfaces
@@ -12838,11 +12841,49 @@ framework of that name under `PrivateFrameworks/`, which AppKit links and re-exp
 that archives or looks up a class by name, or checks a class's image, so finds what it finds on
 macOS. `UIFoundation` is made in phase A2 with the fonts, `CoreAutoLayout` in A7.
 
-*Assumes.* AppKit re-exports these frameworks on macOS; the probe showed the owners, not the
-re-export, and the link test of a program that uses `NSFont` with AppKit alone decides it.
+Who hands the classes on, from the macOS 26.5 SDK's stubs (`sdk/tbd` in
+`Tests/probes/results/20270102T053538Z-Mac16,12-25G83-disk.txt`): AppKit re-exports `UIFoundation` and
+`CollectionViewCore` whole, beside Foundation and ApplicationServices. It does not list
+`NSLayoutConstraint`, `NSLayoutAnchor` or `NSLayoutDimension`: Foundation does, among its own exports,
+and `CoreAutoLayout` is not one of the libraries Foundation re-exports. So programs bind these three
+from Foundation. `NSLayoutGuide` is AppKit's own.
+
+Ours do the same, as agreed with Foundation on 2027-01-02: `CoreAutoLayout` defines the three and links
+Foundation upward, as CoreFoundation does (ADR-327); Foundation re-exports these names alone, from a
+list AppKit keeps. It is the mechanism Foundation needs for CFNetwork's names (ADR-313, ADR-530), built
+once, by whoever needs it first. `ld64.lld` 18 takes `-reexported_symbols_list` with a warning only and
+leaves the symbols out, so the new field of the manifest selects Apple's `ld64`, and a test reads
+Foundation's export trie. Foundation gets the link and the names in its stub only when `CoreAutoLayout`
+exists (A7): an unused library costs every program start-up time, and a stub must not promise what the
+image lacks.
+
+*Open.* Whether a program that links only Foundation has `CoreAutoLayout` loaded before `main` decides
+between a normal link and a delayed one (probe `appkit/layoutlink`, R379). The link with `ld64` has not
+been tried.
 
 *Alternatives.* Everything in AppKit's image: simpler, and wrong for a program that asks the
 runtime where a class is, and for the frameworks on macOS that link `UIFoundation` without AppKit.
+
+### ADR-1006 — A program's exception does not stop AppKit's own callbacks
+
+**Accepted (changed on 2027-01-02, after the measurement).** macOS 26.6.2 does three things
+(`Tests/probes/results/20270102T054741Z-Mac16,12-25G83-disk.txt`, `appkit/exceptions`). An exception from an
+event, a timer, a delayed perform or an observer reaches `-run`, which calls `reportException:` and
+goes on; the timer or observer that raised is not called again. One from a view's `layout` or from a
+block on the main queue ends the program. `sendAction:to:from:` lets it through. We do the same.
+
+CoreFoundation keeps an observer marked as firing when its callback does not return. For a program's
+observer that is what macOS shows; for AppKit's own it would stop every later commit. So each run
+loop callback of AppKit that can reach program code has one guard, a function in one file: an
+exception from event handling is reported and the callback returns; one from layout or display ends the
+program.
+
+*Open.* The layout case ended by a trap and without a report line. That the exception is the cause is
+likely and not proved: the probe now has the same case without the exception beside it.
+
+*Alternatives.* Replacing the observer after an exception, as QuartzCore does for its own: right
+for a library that must let the exception go on to its caller; AppKit is the caller that macOS
+documents as the one that reports it.
 
 ### ADR-1170 — Name lookup is built in six steps from one design
 

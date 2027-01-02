@@ -14,7 +14,7 @@
 //
 // Crash reports: a child takes its own fatal signals and exits, so macOS should write none.
 // If a case ends a child in a way that handler does not see, that is one report for the
-// case: sixteen at the very most.
+// case: eighteen at the very most.
 
 #include "../ak.h"
 
@@ -36,6 +36,7 @@ static void raise_once(void)
         return;
     }
     raised++;
+    probe_note("raise", "kind=%s", kind); // seen even when the raise ends the process
     [NSException raise:@"ProbeException" format:@"raised by the probe"];
 }
 
@@ -79,6 +80,10 @@ static void uncaught(NSException *exception)
 - (void)layout
 {
     [super layout];
+    if (strcmp(kind, "layout-control") == 0) {
+        raised++; // the same window and the same pass, and nothing raised
+        return;
+    }
     raise_once();
 }
 @end
@@ -183,7 +188,7 @@ static int child(const char *name)
           }
         });
     }
-    else if (strcmp(name, "layout") == 0) {
+    else if (strncmp(name, "layout", 6) == 0) {
         window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 120, 80)
                                              styleMask:NSWindowStyleMaskBorderless
                                                backing:NSBackingStoreBuffered
@@ -208,7 +213,7 @@ static int child(const char *name)
     for (int i = 1; i <= 8; i++)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, i * 100 * (int64_t)NSEC_PER_MSEC),
                        dispatch_get_main_queue(), ^{
-                         if (strcmp(kind, "layout") == 0 && i < 4)
+                         if (strncmp(kind, "layout", 6) == 0 && i < 4)
                              window.contentView.needsLayout = YES;
                        });
     [target performSelector:@selector(end:) withObject:nil afterDelay:1.0];
@@ -239,8 +244,9 @@ int main(int argc, char **argv)
         probe_note("case", "self=not-found");
         return 0;
     }
-    static const char *const kinds[] = {"event",  "timer",  "repeating-timer", "perform",
-                                        "action", "layout", "main-queue",      "observer"};
+    static const char *const kinds[] = {"event",          "timer",      "repeating-timer",
+                                        "perform",        "action",     "layout",
+                                        "layout-control", "main-queue", "observer"};
     for (int crash = 0; crash < 2; crash++) {
         for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
             char *const arguments[] = {self,

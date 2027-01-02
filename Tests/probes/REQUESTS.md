@@ -1258,7 +1258,9 @@ windows they open themselves, take no picture and ask for no permission.
   widths of a push button, checkbox, label, pop-up and one segment; added after the first run),
   `font` (point size and line metrics of the fonts the system chooses;
   no face name, no glyph), `text-style`, `font-size`, `scroller`. Nothing is drawn.
-- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), and on 26.3 in
+  `results/20270101T193152Z-Mac15,6-25D125-disk.txt`.
 
 ### R372 appkit/colors: the system colours as numbers, for each appearance
 - Needed by: S25 AppKit, phases A1 and A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992).
@@ -1269,7 +1271,9 @@ windows they open themselves, take no picture and ask for no permission.
   57 colours of `NSColor` and the alternating row colours, under aqua, dark aqua and their
   high-contrast forms), `derived` (the accent colour's highlight, shadow, pressed, deep
   pressed, disabled and rollover forms).
-- State: observed in `Tests/probes/results/20270101T193152Z-Mac15,6-25D125-disk.txt` (macOS 26.3; 26.5 open)
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), and on 26.3 in
+  `results/20270101T193152Z-Mac15,6-25D125-disk.txt`.
 
 ### R373 appkit/frames: window frames, title bar buttons, levels and screens
 - Needed by: S25 AppKit, phases A1 and A3 (`Docs/spec/AppKit.md`, "Windows and screens").
@@ -1294,8 +1298,8 @@ windows they open themselves, take no picture and ask for no permission.
   `font`, `bar` (the menu bar's height asked of a loose menu, of the same menu as this
   program's main menu, and as what the main screen keeps free at its top; the status bar's
   thickness), `pop-up` (a pop-up button's menu for each control size). No menu is opened.
-- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
-  lead only; its `bar` line asked a loose menu and read 0, so the question was changed after it.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures).
 
 ### R375 appkit/render: the drawn edge, corner radius and fill colours of standard controls
 - Needed by: S25 AppKit, phase A4 (`Docs/spec/AppKit.md`, "The look"; ADR-992, ADR-1001).
@@ -1311,7 +1315,9 @@ windows they open themselves, take no picture and ask for no permission.
   its own argument domain). The control is drawn into a bitmap in memory, with empty titles, in
   a window that is never ordered in: no picture, no pixel and no file leaves the process, no
   screen is captured and no setting is changed.
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures), but for the accent setting -1
+  (graphite): its argument was not taken. Changed after that run; open for that one value.
 
 ### R376 appkit/fontbridge: the class of a CTFont before and after AppKit is loaded, and of NSFont's objects
 - Needed by: S25 AppKit phase A2 and CoreText (`Docs/spec/AppKit.md`, "Drawing"; ADR-1005; the
@@ -1325,9 +1331,13 @@ windows they open themselves, take no picture and ask for no permission.
   system and named fonts and a descriptor), `cast` (CoreText's calls on an `NSFont`), `size`,
   `subclass` (asked for by CoreText: a subclass of `NSFont` made in the probe whose `pointSize`
   and `ascender` answer 77.25 and 33.5; its class chain, and what `CTFontGetSize` and
-  `CTFontGetAscent` return for it with the count of calls each override saw, each in a process
+  `CTFontGetAscent` return for it, and `CTFontGetGlyphsForCharacters` and
+  `CTFontCopyPostScriptName` since the second version, with the count of calls each override saw, each in a process
   of its own with that process's exit status and signal).
-- State: open
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures) up to `systemFontOfSize:`, which ends the
+  program when CoreText made a font before AppKit was loaded. `NSFont` and `cast` are now asked in
+  a child that loads AppKit first (`appkit-first`): open.
 
 ### R377 appkit/imports: the AppKit names that installed programs import, and what AppKit re-exports
 - Needed by: S25 AppKit, the order of classes in every phase (`Docs/spec/AppKit.md`, "Phases";
@@ -1344,8 +1354,8 @@ windows they open themselves, take no picture and ask for no permission.
   list of undefined symbols through the Mac's `nm` and names no program and no path. It may run
   for some minutes.
 - Run: `Tests/probes/run.sh appkit/imports`
-- State: open. A run on macOS 27.3.1 (`results/20270101T203131Z-Mac15,6-26C91-disk.txt`) is a
-  lead only, written as such into the census; a run on macOS 26 is needed.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures).
 
 ### R378 appkit/exceptions: what an application does with an exception raised inside its event loop
 - Needed by: S25 AppKit, phase A1 (`Docs/spec/AppKit.md`, "Application and the event loop";
@@ -1362,8 +1372,21 @@ windows they open themselves, take no picture and ask for no permission.
   signal). The layout case orders in one borderless, fully transparent window of 120 by 80
   points for a second; nothing else is shown and no setting is changed. It needs a session
   with a window server and takes about half a minute; a child ends by itself after eight
-  seconds. A child takes its own fatal signals, so no crash report is expected; sixteen at
+  seconds. A child takes its own fatal signals, so no crash report is expected; eighteen at
   the very most.
+- State: observed in `results/20270102T054741Z-Mac16,12-25G83-disk.txt` (macOS 26.6.2, both
+  architectures). The case `layout-control` (the same
+  window and pass, nothing raised) was added after that run: open.
+
+### R379 appkit/layoutlink: how Foundation and CoreAutoLayout name each other, and when the second is loaded
+- Needed by: S25 AppKit phase A7 and Foundation, which hands out the layout classes (ADR-1005).
+- Spec: `Docs/spec/AppKit.md`, `Docs/spec/Foundation.md`
+- Probe: `Tests/probes/appkit/layoutlink`
+- Asks: in a program that links Foundation alone: `loaded` (whether `CoreAutoLayout`, `UIFoundation`
+  and AppKit are loaded in `main`, after the classes are asked for by name, and after their symbols
+  are looked up), `link` and `link-count` (the kind and flags of the load command by which
+  Foundation names `CoreAutoLayout`, and the other way), `class` (the image of the three layout
+  classes), `symbol` (whether Foundation gives their symbols). Nothing is shown or changed.
 - State: open
 
 ### R350 quartzcore/census: what QuartzCore exports, and which classes it has
