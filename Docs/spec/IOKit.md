@@ -262,6 +262,7 @@ Who may ask what:
   token.
 - Assertions of a process end when it ends; `powerd` watches it. The number for each process has a limit.
 - The sources that power the machine come from root. Any program may tell of an accessory (ADR-1289).
+- A connection for sleep notifications is released by the process that created it (ADR-1291).
 
 The types of the values in a request are checked where it comes in (ADR-1288).
 

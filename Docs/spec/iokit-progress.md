@@ -15,7 +15,7 @@ ADR-1270 to ADR-1309. Probes: R560 to R579. Branches: `wp/iokit-<step>`, each on
 | 1b | `wp/iokit-1b` | the test driver, `smoke-iokit`, the circular data queue, the probe `iokit/core` |
 | 2 | `wp/iokit-2` | `ioreg`, `ioalloccount`, `ioclasscount`, `nvram`, `iostat`; `CFFileDescriptor`, which `iostat` needs |
 | 3a | `wp/iokit-3a` | the power parts of the library: power sources, assertions, settings, sleep notifications, `powerd`'s protocol; the bridge between CoreFoundation and XPC objects (ADR-1284); `gethostuuid(2)` answers on a machine without a UUID (ADR-1287) |
-| 3b | `wp/iokit-3b` | `powerd`, `pmset` and `caffeinate`, `smoke-power`; a fuzz target for messages of XPC on their way into CoreFoundation, and for `powerd`'s checks of them; the sources of `powerd` on the host, with a fuzz target for its request handlers (ADR-1290); what powers the machine comes from root (ADR-1289) |
+| 3b | `wp/iokit-3b` | `powerd`, `pmset` and `caffeinate`, `smoke-power`; a fuzz target for messages of XPC on their way into CoreFoundation, and for `powerd`'s checks of them; the sources of `powerd` on the host, with a fuzz target for its request handlers (ADR-1290); what powers the machine comes from root (ADR-1289); a connection for sleep notifications is released by its owner (ADR-1291) |
 
 ## Next
 
@@ -50,8 +50,8 @@ Each reader needs 24 process-hours under ASan and UBSan before it is merged.
 | notifications | `Tests/host/iokit_messages`, `fuzz_messages` | 2.2, goes on in GitHub's runners |
 | data queues | `Tests/host/iokit_messages`, `fuzz_queue` | 2.2, goes on in GitHub's runners |
 | circular data queues | `Tests/host/iokit_circular` | 1.1, goes on in GitHub's runners |
-| messages of XPC, their CoreFoundation objects, `powerd`'s checks of them | `Tests/host/cf_xpc_bridge` | 1.4 |
-| the request handlers of `powerd` | `Tests/userland/powerd` | 1.2 |
+| messages of XPC, their CoreFoundation objects, `powerd`'s checks of them | `Tests/host/cf_xpc_bridge` | 1.5; the long run is to come |
+| the request handlers of `powerd` | `Tests/userland/powerd` | 0.1 since the last change, 1.4 before; the long run is to come |
 
 ## Not verified
 

@@ -2337,7 +2337,7 @@ user headers are staged by `xnu-headers` ("Userland core" at the end of this fil
 | Services/configd | server | configd-1405.120.5 | 412 | no | 1 |
 | Services/Libnotify | server | Libnotify-348.120.4 | 102 | no | 1 |
 | Services/mDNSResponder | server | mDNSResponder-2881.120.11 | 550 | no | 1 |
-| Services/PowerManagement | server | PowerManagement-1846.120.8.0.1 | 226 | `powerd`, `pmset` and `caffeinate` build for both targets (ADR-1276, ADR-1288, ADR-1289; 7 patches, `Manifests/PowerManagement/sources.md`); they run in the booted system, `Tests/boot/smoke-power.sh`, and the request handlers of `powerd` under sanitizers, `Tests/userland/powerd` (ADR-1290) | 1 (imported 2027-01-02) |
+| Services/PowerManagement | server | PowerManagement-1846.120.8.0.1 | 226 | `powerd`, `pmset` and `caffeinate` build for both targets (ADR-1276, ADR-1288, ADR-1289, ADR-1291; 8 patches, `Manifests/PowerManagement/sources.md`); they run in the booted system, `Tests/boot/smoke-power.sh`, and the request handlers of `powerd` under sanitizers, `Tests/userland/powerd` (ADR-1290) | 1 (imported 2027-01-02) |
 | Commands/shell_cmds | commands | shell_cmds-329 | 977 | no | 1 |
 | Commands/file_cmds | commands | file_cmds-479 | 234 | no | 1 |
 | Commands/text_cmds | commands | text_cmds-199 | 1150 | no | 1 |

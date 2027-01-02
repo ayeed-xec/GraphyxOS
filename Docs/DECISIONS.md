@@ -12364,3 +12364,13 @@ documentation of each function has it. What depends on the real kernel, on launc
 with `smoke-power`.
 
 *Alternative.* Fuzzing in the booted system: some hundred messages a second, and no sanitizers there.
+
+### ADR-1291 — A connection for sleep notifications is released by its owner
+
+**Accepted (2027-01-02).** `powerd` releases such a connection for the process that created it, and answers
+another one with `kIOReturnNotPermitted`, as scheduling a notification already goes by the process. The
+request then has to come with its sender. `src/powerd.defs` adds that to the definition that `powerd` is built
+from and takes everything else from IOKit.framework's, so the message and the library stay as they are.
+
+*Alternative.* A change to the definition in IOKitUser: the library would be built from a changed file
+for something that only `powerd` needs.
