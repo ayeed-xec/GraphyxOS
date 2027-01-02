@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 The GRAPHYX Authors
+# why: gethostuuid(2) waits for the resource IOPlatformUUID, and CoreFoundation
+#      waits without end when a program reads a preference of this machine. A
+#      machine whose firmware names no UUID, such as a virtual one, never
+#      published the resource. Now it is published once the platform has looked,
+#      and the call fails with an error, which CoreFoundation handles (ADR-1287).
+# fate: permanent
+--- a/iokit/Kernel/IOPlatformExpert.cpp
++++ b/iokit/Kernel/IOPlatformExpert.cpp
+@@ -1471,6 +1471,9 @@
+ 
+ 	if (gIOPlatformUUIDAndSerialDone) {
+ 		publishResource(kIOPlatformUUIDKey, getProvider()->getProperty(kIOPlatformUUIDKey));
++	} else {
++		// Nothing else will make one. Who waits for it hears that there is none.
++		publishResource(kIOPlatformUUIDKey, kOSBooleanFalse);
+ 	}
+ }
+ 
