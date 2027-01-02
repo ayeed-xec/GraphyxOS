@@ -1543,6 +1543,20 @@ The next requests are for the names and versions that software looks up (ADR-840
   copyright line and the build's identifier are reported as present and not copied.
 - State: open
 
+### R283 sdk/tbd: what the macOS 26.5 SDK says about single libraries and symbols
+- Needed by: ADR-840 (install names and versions), AppKit's imports, and the programs that ask for
+  `___chkstk_darwin`. The Mac that runs the probes has macOS 27 now and still has the 26.5 SDK,
+  whose text stubs state what a program built for 26.5 links against.
+- Spec: `Docs/spec/mac-names.md`
+- Probe: `Tests/probes/sdk/tbd`
+- Asks: `sdk` (its version and build, and whether it is 26.5); `library` (current and compatibility
+  version, or that it is not in the SDK); `reexport` (the libraries it re-exports); `symbol`
+  (whether the SDK lists it, in which library, whether the library has it itself or re-exports it,
+  and for which targets). Only what the two lists in the probe name; add lines there.
+- Run: `Tests/probes/run.sh --arch arm64 sdk/tbd`. The answer is the same for both architectures.
+  It reads the SDK's files and asks `xcrun` where they are, and changes nothing.
+- State: open
+
 ### R290 vfs/tmpfs-limit: what macOS's tmpfs does with a hole at the limit of a volume
 - Needed by: tmpfs, ADR-860.
 - Spec: `Docs/spec/tmpfs.md`, Behavior 9.

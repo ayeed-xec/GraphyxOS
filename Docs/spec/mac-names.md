@@ -43,7 +43,7 @@ the manifests (`Manifests/*/manifest.toml`) and `forge sdk` implement it, and
     `pending-probe`, `kernel/kexts:kext`.
 11. Current and compatibility versions of the dynamic libraries: the `current=` and
     `compatibility=` fields of the results (O1, O2). A library without a `kind=id` line is
-    `pending-probe`, `libsystem/dylib-ids:link`.
+    `pending-probe`, `libsystem/dylib-ids:link`, and `sdk/tbd:library` for what the 26.5 SDK states.
 12. CoreFoundation and Foundation are `4302.0.0` on 26.3 and `5026.6.7` on 26.6.2; libc++ is
     `2000.67.0` and `2100.43.0` (O1, O2). Their values on 26.5: `pending-probe`,
     `libsystem/dylib-ids:link`.
@@ -89,4 +89,4 @@ patterns of `Tests/boot/smoke-xnu.sh`, `smoke-xnu-arm64.sh` and `smoke-acpiplatf
 
 ## Open points
 
-Claims 1, 7 to 12 and 15 to 17, by requests R280, R281 and R282 of `Tests/probes/REQUESTS.md`.
+Claims 1, 7 to 12 and 15 to 17, by requests R280 to R283 of `Tests/probes/REQUESTS.md`.
