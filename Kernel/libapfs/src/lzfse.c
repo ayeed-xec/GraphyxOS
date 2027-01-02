@@ -106,11 +106,12 @@ static int bits_flush(struct bitin *in, const uint8_t **p, const uint8_t *start)
     int32_t nbits = (63 - in->nbits) & -8;
 
     if (nbits) {
-        const uint8_t *q = *p - (nbits >> 3);
+        const uint8_t *q;
         uint64_t incoming;
 
-        if (q < start)
+        if (*p - start < (nbits >> 3))
             return APFS_ERR_CORRUPT;
+        q = *p - (nbits >> 3);
         *p = q;
         incoming = rd64(q);
         in->accum = (in->accum << nbits) | (incoming & ((1ull << nbits) - 1));

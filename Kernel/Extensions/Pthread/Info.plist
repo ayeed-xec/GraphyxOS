@@ -5,11 +5,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>org.graphyx.kec.Pthread</string>
+	<string>com.apple.kec.pthread</string>
 	<key>CFBundleName</key>
 	<string>Pthread</string>
 	<key>CFBundleExecutable</key>
 	<string>Pthread</string>
+	<key>CFBundleGetInfoString</key>
+	<string>The kernel side of Apple's open-source libpthread (APSL-2.0), built by the GRAPHYX project; not an Apple build</string>
 	<key>CFBundlePackageType</key>
 	<string>KEXT</string>
 	<key>CFBundleVersion</key>

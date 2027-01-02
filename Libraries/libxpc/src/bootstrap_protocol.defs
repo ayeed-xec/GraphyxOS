@@ -19,6 +19,8 @@ serverprefix bootstrap_handle_;
 
 type service_name_t = c_string[128];
 type bundle_path_t = c_string[1024];
+/* All of them inside the message; what is not used is MACH_PORT_NULL. */
+type socket_ports_t = array[*:64] of mach_port_move_send_t;
 
 import <mach/message.h>;
 import "bootstrap_protocol_types.h";
@@ -73,3 +75,14 @@ routine look_up_bundle(
 	out	service		: mach_port_move_send_t;
 		name		: service_name_t;
 		path		: bundle_path_t);
+
+skip; /* 408 */
+
+/* Fileports of the sockets that the caller's job has under the name. Each process gets
+ * a socket once: BOOTSTRAP_NOT_PRIVILEGED when the caller is no process of a job,
+ * BOOTSTRAP_UNKNOWN_SERVICE when there is no socket, BOOTSTRAP_SERVICE_ACTIVE when it has
+ * them already, BOOTSTRAP_NO_MEMORY when it may ask again. */
+routine activate_socket(
+		requestport	bootstrap	: mach_port_t;
+		name		: service_name_t;
+	out	sockets		: socket_ports_t);

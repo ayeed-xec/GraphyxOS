@@ -2859,6 +2859,11 @@ and the `Tests/host/apfs_core` suite), which the gates already accept.
 
 **Accepted (2026-12-21, by the owner in the session that wrote it).**
 
+**Superseded in part by ADR-840:** the last alternative below, which calls an identifier
+under `com.apple.kec.` impersonation of Apple's namespace, no longer holds. An identifier
+that other software looks up is Apple's; what says who made the kext is ours. The rest of
+this entry stands.
+
 - **Context.** `trust_cache_runtime_init()` (`Kernel/xnu/osfmk/kern/startup.c:867`)
   panics unless `img4if` and the AMFI trust-cache interface are registered first:
   `Kernel/xnu/bsd/kern/kern_trustcache.c:583-591` checks `img4if != NULL`,
@@ -5375,8 +5380,9 @@ them.
   that is refused, what waits is written first and it is tried again: `write` says `ENOSPC`, no later
   step (`read-write.md`, section 6).
 
-*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine four times with one disk: the third
-time after a power cut, the fourth with a disk that fails every flush. Apple's tools judge the
+*Tests.* `Tests/boot/smoke-apfs-write.sh` starts a machine five times with one disk: the third
+time after a power cut, the fourth with a disk that does not take the last block of an unmount,
+the fifth with one that fails every flush. Apple's tools judge the
 volumes on macOS CI. `Tests/host/apfs_ranges` tests the ranges.
 
 *Alternatives considered.* A lock for each directory: renames need an order between any two
@@ -5569,18 +5575,14 @@ wait deaf to signals would hold up a handler for as long as the lock is held.
 
 ### ADR-250 — launchd is ours: a new C daemon, BSD-2-Clause
 
-**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's
-launchd-842. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
-`Services/launchd`, to the specification in `Docs/spec/launchd.md`. launchd-842 is
-from about 2013, has no service domains, and its job execution depends on private Apple
-parts (systemstats, sandbox, quarantine, responsibility) that GRAPHYX does not have and
-does not want to grow.
+**Accepted.** This replaces the part of ADR-06 that seeded launchd from Apple's old
+launchd source. `/sbin/launchd` is written from scratch in C under BSD-2-Clause in
+`Services/launchd`, to the specification in `Docs/spec/launchd.md`.
 
-- `apple-oss-distributions/launchd`, tag `launchd-842.92.1` (Apache-2.0), and its manual
-  pages are a reference for behaviour only, next to public documentation and what macOS
-  does when observed. No code from it is copied into a file of ours. If code is ever
-  copied, it lives in its own file with its Apache-2.0 header, and this ADR records
-  which file and why.
+- Apple's old launchd source, launchd-842, is not used and not read: no code comes from
+  it, and it is no source of behaviour. This ADR first allowed it as a reference for
+  behaviour; the user's rule "nothing from launchd-842" ended that. The sources are the
+  manual pages, public documentation and what macOS does when observed.
 - No Apple internal-use code and no disassembly of Apple binaries. Runtime behaviour
   macOS documents poorly is recorded by the read-only probe
   `Tests/probes/launchd-probe.sh`, run by the user on a Mac, and the claims stay
@@ -7696,6 +7698,38 @@ value is as long as the prime. X25519 leaves the `ccdh` names: it is `ccx25519`.
 *Riskiest assumption.* That no member of libSystem below it needs it at start-up. Checked by
 linking, and by booting both architectures.
 
+### ADR-357 — CommonCrypto answers as macOS 26.3 does, weak keys included
+
+*Context.* Request R50 ran on macOS 26.3. Eight of our choices in ADR-351, ADR-353, ADR-354
+and ADR-355 were different from what it shows. A program written for macOS depends on the
+status it gets, so parity decides, and each difference was changed in the library itself.
+
+*Decision.*
+
+- Numbers: a power needs an odd modulus above 1, a division by zero is a success with the
+  result 0, hexadecimal is written in capitals, a `+` is read and no digits are refused. This
+  replaces the powers to an even modulus of ADR-351, whose time showed the exponent.
+- EC components have no leading zero bytes. The length of a private scalar shows with it, once
+  in 256 keys and only to who asks for the scalar.
+- RSA keys are made from 512 to 4096 bits, odd sizes included: `p` then has one bit more than
+  `q`. **512 bits is weak**: such a key can be factored at small cost, and 1024 bits is below
+  what SP 800-131A allows. We match macOS because a program that asks for one gets it there;
+  the choice is the caller's, and `ccrsa_priv.h` says so. Sizes that FIPS 186-5 has are made
+  as ADR-353 says, unchanged.
+- `ccrsa_make_priv()` no longer tests whether `p` and `q` are prime, since macOS takes a `p`
+  with a changed bit. No key leaks by it: the private operation raises its result to the
+  public exponent and compares before it lets it go, so such a key gives `CCERR_INTEGRITY`.
+  Lengths a byte or more apart are refused, as Apple's `CommonRSA.c` needs.
+- A DH peer value of 0, 1 or `p - 1` is refused where the secret is computed and no longer
+  where it is read. No caller gets a secret from it, and only the status differs.
+
+*Not copied.* `CCBigNumCreateRandom` for more significant bits than the number has, where the
+published loop has no end: ours is an error. The DES checksum with a key not of 8 bytes, whose
+answer on macOS differs between the architectures: ours is 0.
+
+*Alternative considered.* Refusing 512-bit keys as before: safer for a new program, but an old
+one that makes them would fail here only.
+
 ### ADR-380 — Network: IONetworkingFamily, the stack configuration and the 82574L driver
 
 **Accepted (2026-12-29).** The disk stack (ADR-201) showed the shape: vendor Apple's family
@@ -8162,6 +8196,33 @@ libDER's names: another model, an adapter for every template.
 *Riskiest assumption first.* That the 2018 code reads certificates as macOS 26 does. Phase S2 compares
 accept and reject with the Mac for randomly changed certificates. Whether macOS accepts other length forms
 inside a certificate has not been measured.
+
+### ADR-690 — What importing libDER changed in ADR-521
+
+**Accepted** as the execution of ADR-521; it changes numbers and adds one fault, not the decision.
+
+*Counted again from the object file.* `oids.h` of the pinned xnu declares 173 identifiers and the source of
+2018 defines 133 of them, so 40 were missing and not 55. We add 38. No published source gives the value of
+`oidAppleCertExtTrustCacheSigning` and `oidAppleCertExtTrustCacheSigningTest`; nothing in the tree uses
+them, and they stay undefined.
+
+*Functions.* Besides the five, the headers declare eight more that were missing: `DERParseSequenceToObject`,
+the two integers with a sign, and the calls ending in `Sized` for lengths, items and digests are written too,
+so that every function the headers declare can be linked. The older calls go through the new ones.
+
+*A fault of the published source.* The arc 132 of Certicom was one byte. `oidAnsip384r1` and `oidAnsip521r1`
+therefore matched no certificate with a key on P-384 or P-521. OpenSSL and Apple's own `oidsbase.h` have the
+two bytes `81 04`, and so have we now. All 171 values are in the test, not only ours, because of this.
+`oidApplePushServiceClient` is odd too, it has the bytes of another identifier; nothing uses it and the value
+on macOS is unknown, so it is as published.
+
+*Sums.* A length near the largest `DERSize` wrapped in `DEREncodeItem` and `DEREncodeSequence`, passed the
+check of the buffer and was then copied. It is `DR_BufOverflow` now.
+
+*Headers.* Those of the pinned xnu are the only ones a build sees, as the component `libDER-headers`.
+
+*Not known.* The error numbers for an object that is too small (`DR_ParamErr`) are our choice; the headers do
+not say.
 
 ### ADR-522 — Trust is evaluated in trustd, never in the calling program
 
@@ -8979,6 +9040,60 @@ types made for one build of its shared cache. The runtime asks dyld for the tabl
 No public tool that makes the table was found, so GRAPHYX does not have it. The cost is some start time in programs that use many generic types; step 1
 measures it.
 
+### ADR-564 — Swift's build uses a pinned CMake from Kitware
+
+**Accepted.** Upstream's projects under `Runtimes/` require CMake 3.29; they rely on how that
+version compiles Swift. The CI image has 3.28.3, from Ubuntu 24.04. `Tools/toolchain/swift`
+downloads Kitware's `cmake-3.30.2-linux-x86_64.tar.gz` from the project's releases on
+GitHub, refuses it unless its SHA-256 is
+`cdd7fb352605cee3ae53b0e18b5929b642900e33d6b0173e19f6d4f2067ebf16`, and runs it for Swift
+only. CMake is BSD-3-Clause. It is a host tool: nothing of it goes into the system.
+
+*Alternatives considered.* A newer CMake in the image: the image is an input of the LLVM
+key, so LLVM would be rebuilt and verified for a tool LLVM does not need. Lowering the
+version the projects ask for: they ask for it because of behavior, not by habit. Building
+CMake from source: it needs a CMake or its own long bootstrap.
+
+### ADR-565 — forge builds a target component by a recipe, with declared outputs
+
+**Accepted.** Amends ADR-552, which took this for granted. Today a `recipe` builds a host
+tool only, forge refuses `.swift` files, and an image takes one library from a component.
+forge gets one addition: a component for a target whose manifest names a recipe and the
+files it installs. forge runs the recipe once for each target after the component's
+dependencies are staged, gives it the target, the staged SDK and an empty output directory,
+and fails if a declared file is absent or an undeclared one appears. Each declared
+library is then staged, signed, put in the trust cache and found by its install name like
+a library forge linked itself. The recipe's inputs are declared, so the build graph knows
+when to run it again.
+
+*Alternatives considered.* Building Swift outside forge and adding the files to an image
+with `--add`: the image would not know which component a program's library comes from, and
+the link check would not see it. Teaching forge to compile the standard library itself:
+ADR-552 says why not.
+
+### ADR-566 — The Swift libraries are restored where the images are built
+
+**Accepted.** Amends ADR-562 in two places.
+
+- The userland images are built in the gate parts `kernel-x86_64` and `kernel-arm64`, and the
+  boot jobs receive them as artifacts. So those two parts restore the Swift libraries, and
+  fail if the entry is missing. The boot jobs restore nothing of Swift.
+- The compiler archive is downloaded and checked by the job that builds the libraries, and
+  is not cached: only that job uses it, and it runs when the key changes. If the first
+  runs show the download to be slow or unreliable, the pruned compiler gets a cache entry as
+  ADR-562 describes.
+
+`stage1-swift.yml` has one job for each architecture. The key is a hash over the pins, the
+patch series, the scripts of `Tools/toolchain/swift`, the hashes of the compiler and of
+CMake, and the headers and import libraries the build reads. The workflow adds no `part`
+and no `group` to `ci.yml`.
+
+| Item | Size or time | Source |
+|---|---|---|
+| All compile steps of `libswiftCore`, arm64 | about 7 minutes, 4 processors | trial, `Docs/spec/Swift.md`, "The first build" |
+| Its build tree | 120 MB | the same |
+| Linked libraries, each architecture | unknown | not linked yet |
+
 ### ADR-610 — IOGraphicsFamily is Apple's, without the files that are not clearly licensed
 
 **Accepted.** `Kernel/Extensions/IOGraphicsFamily` is Apple's IOGraphics-600 (commit `7628538`),
@@ -9113,8 +9228,8 @@ the display of the machines that run us now.
 - The modes are the display's preferred size, then the usual sizes that fit in it or in
   1920 x 1200: a larger one costs memory that no display asked for. The driver makes
   the memory of a new mode before it lets the old one go, so a failed change leaves the old picture.
-- A picture has at most a sixteenth of the machine's memory, so that the framebuffer and the
-  three buffers of a swap client have a quarter. A device may ask for 16384 x 16384, which is a
+- A picture has at most a sixteenth of the machine's memory, so that the framebuffer, the
+  device's copy of it and the three buffers of a swap client have less than a third. A device may ask for 16384 x 16384, which is a
   gigabyte. A size that cannot be allocated when the driver starts is no mode either.
 - A frame that the device refuses half way leaves its screen unknown. The driver shows the
   picture of before again, and tells the client only then.
@@ -9131,8 +9246,17 @@ the display of the machines that run us now.
 | The program closes it, or dies | the kernel's console | it takes the screen again |
 | A panic | the kernel's console | it takes the screen from anybody |
 
-- `virtio-gpu` has no memory the console could draw in. The driver shows a buffer in RAM and
-  sends it to the device 60 times a second while the kernel or a program draws in it directly.
+- `virtio-gpu` has no memory the console could draw in. The driver gives it a buffer in RAM.
+  Nobody says when the kernel or a program draws there, so the driver compares the buffer with
+  a copy, 60 times a second, and sends the rows from the first to the last that changed. After
+  half a second without a change it looks 10 times a second until there is one.
+- The device reads the copy, never the buffer itself. So the copy is what the device has, and a
+  pixel that changes and changes back while a frame is on its way is not missed. A sum over each
+  row would save the memory and miss that.
+- *Measured* in QEMU, one run each, 20 seconds of a console where nothing happens: 1200 pictures
+  before, none now. The processor time of QEMU, before and now, in milliseconds: 1570 and 830
+  on arm64 and 1550 and 520 on x86_64 with 1280 x 800; 4210 and 2670 on arm64 and 3940 and
+  1550 on x86_64 with 2560 x 1600.
 - The driver gives the console its first screen as: pause, release, the new screen, acquire.
   xnu's console makes the buffers it scrolls with only when it acquires a screen, and counts
   "no video" as one it has. With pause and go on alone, a full screen did not scroll, and each
@@ -9183,9 +9307,12 @@ type of connection to an `IOFramebuffer`, beside Apple's server and shared types
 - IOKit finds a program's mapping by the framebuffer of now. A program therefore unmaps the
   framebuffer before it changes the mode; one that does not keeps the old memory until its
   connection closes. It never sees memory that is used for something else.
-- One connection at a time, for a process with the right to be an administrator. When it closes
-  or its process dies, the console's buffer is shown again, and a call of it that comes later is
-  refused.
+- One connection at a time, for a process that was signed with `org.graphyx.iographics.swap` as
+  true (`kIOFBSwapEntitlement`). Root without it is refused, and any other value counts as none.
+  The window server runs as `_windowserver` and opens displays that come later, so it is no
+  administrator then; and what is on the screen is no more root's than a program's private windows.
+  When the connection closes or its process dies, the console's buffer is shown again, and a call of
+  it that comes later is refused.
 - A frame with more rectangles than the device's queue takes is sent as one around them all.
 - A driver with one buffer refuses this type, and the client draws in the memory of Apple's
   server connection instead.
@@ -9648,6 +9775,12 @@ stand-ins for the headers that are missing. The numbers are the same on both.
 - Without a notice and needed: `IOHIDElementContainer`, `IOHIDDeviceElementContainer` (the
   elements of a device and its reports), `IOHIDDebug.h`, `IOHIDWorkLoop` and
   `IOHIDPointingEventDevice.h`: eight files, 1,259 lines. They compile unchanged.
+- The five property lists of the bundles (`Info-IOHIDFamily`, `Info-IOHIDEventDriver`,
+  `Info-IOHIDEventDriverSafeBoot`, `Info-IOHIDUserClient` and `Info-IOHIDSystem`) have no
+  notice either and were read: they hold bundle names, versions and the personalities that
+  match drivers, and no words about their use. The same decision covers them. The gate of
+  ADR-620 reads source files and no property lists, in this tree as in every other, so they
+  have no line in `licence-notices.txt`.
 - `IOHIDEventService.cpp` names `IOHIDEventServiceFastPathUserClient` in one place. Its
   header is not in the release. The user client is left out by a patch.
 
@@ -9731,7 +9864,8 @@ change what a descriptor can do to the kernel by patch:
   them was read outside the report (patch 0018).
 - The resolution of a pointer is computed with 64 bits and never divided by zero. A physical
   range of 2^28 with the exponent 7 is zero in 32 bits, and on x86_64 the division stopped the
-  kernel (patch 0015).
+  kernel (patch 0015). The device and the driver of its events share one function for it, and no
+  step of that overflows for any ranges and exponent (patch 0030).
 - The selectors of an array are compared in one pass. Each was compared with every other, up to
   65,536 of them for one report, with the input lock held. One report of 16,000 selectors took
   10.5 s in QEMU and takes 8 ms now (patch 0016).
@@ -9743,6 +9877,8 @@ change what a descriptor can do to the kernel by patch:
   events (patch 0023). Each collection was compared with all before it: a device with 10,880
   collections took 103 s to make in QEMU. With the device's half alone its driver still kept a
   processor busy for 14 s; with both, device and driver are there after 1.6 s.
+  Without memory for the table of pairs the list is not left empty: every pair counts as new,
+  a pair can then be named twice, and the log says so.
 - A game pad without a button that the driver knows has an empty list and not none. 34 bytes
   stopped the kernel (patch 0027).
 
@@ -10139,6 +10275,33 @@ their distance, the number of candidates and the size of the exponents.
 
 *Riskiest assumption first.* None.
 
+### ADR-649 — A generator of the kernel PRNG is held masked, for 4 KiB
+
+**Proposed.** Built with this change; the owner has not decided yet.
+
+*Context.* xnu calls `generate` from any context, with `cpu_number()` as a hint and without turning
+preemption off (`osfmk/prng/prng_random.c`), for up to 1 MiB in one call; ADR-163 allows callers that hold a
+spinlock. The PRNG has one generator for each CPU and a caller takes a free one without waiting. A holder
+that kept interrupts on could lose its CPU with the generator taken; with every generator taken like that, a
+caller that cannot be preempted found none. The entropy source, which takes a mutex, was called with a
+generator held.
+
+*Decision.* A generator is held with interrupts masked, so that its holder keeps its CPU; then at most one
+is held for each running CPU and a caller finds a free one in bounded time. One hold gives 4 KiB at most; a
+longer request lets go and takes a generator again for each piece. The entropy source is called before a
+generator is taken. `initgen` does not wait for a generator in use.
+
+*Consequences.* Interrupts are off for the time of 4 KiB of AES-256 in counter mode: 0.74 microseconds
+measured with the AES instructions, some tens without them. Requests up to 4 KiB cost what they did; 1 MiB
+in one call goes from 8.0 to 5.3 GB/s. The bytes of a request over 4 KiB are other bytes than before.
+
+*Alternatives considered.* 64 KiB for one hold, the DRBG's limit: near a millisecond with interrupts off
+where AES is in software. 16 KiB: 12 % off the 1 MiB rate for four times the masked time. Turning preemption
+off instead of interrupts: the library has no call for that, and an interrupt handler that asks for random
+bytes would still meet a taken generator.
+
+*Riskiest assumption first.* That no caller needs more than 5 GB/s in requests over 4 KiB.
+
 ### ADR-680 — The kernel's crypto library uses no vector registers
 
 **Accepted (2026-12-31).**
@@ -10358,6 +10521,103 @@ so every order of events runs on a host.
   points of more than one pixel come with the display functions of WS-25.
 - **Nothing runs when nothing changes.** The timer is only set while a frame or a commit waits.
 
+### ADR-658 — Window server: a launchd job, whose state is one small file
+
+**Accepted.** `Services/WindowServer` is `/usr/libexec/WindowServer`, the job
+`org.graphyx.windowserver`, run as `_windowserver` (88), as on macOS. launchd owns the port of the
+service, so what programs send while there is no server waits for the next one.
+
+- **The epoch file** is `/private/var/run/windowserver/epoch`: a magic number, a version, the epoch,
+  the key of ADR-590 and an HMAC-SHA-256 of all that under the key. It is written beside the old
+  one, synchronized, and put in its place at once, before the first program hears of the epoch. So a
+  crash at any moment leaves the old file or the new one, and no epoch is used twice.
+- **A file that is damaged, has another owner or a second name, or that others may read is not
+  believed.** The epochs then start again at 1 with a new key.
+- **An epoch that cannot be saved is served all the same**, under a key that is written nowhere: a
+  screen without restarts is better than none. The next server may take the same epoch, and nothing
+  that this one gave out is worth anything there. Programs then make their windows anew.
+- **When the numbers for windows run out the server ends**, with success, while one program may still
+  make as many windows as its limit allows (ADR-403). launchd starts the next one, which has all of
+  them, and the windows come back as after a crash. That is better than refusing every new window.
+- **launchd waits a second between two starts at the least** (`ThrottleInterval` 1, not the usual 10):
+  a server that dies at once every time must not take the machine, and a user must not look at a
+  dead screen for ten.
+- **Standard error is the console.** The server says there which epoch it has, which displays, and
+  why it ends. Never a key, and nothing about a program.
+
+*Not yet.* Nobody makes the directory: the boot test's image does. That belongs to the system's
+first-boot setup, with the user's entry in the directory service.
+
+### ADR-659 — Window server: a user has limits for windows and surfaces, below those for all
+
+**Accepted.** ADR-652 limits the connections of a user. What the connections have was limited for a
+program only, and surfaces for a connection only.
+
+- **Windows:** 4096 for a program as before, 12288 for a user, 16384 in all. Every one on screen
+  costs something in each frame, so this also bounds a frame.
+- **Surfaces:** 12288 for a program, now over all its connections, 24576 for a user, 32768 in all:
+  two for each window, which is what drawing into one while the other is shown takes.
+- **Lists:** an answer to LIST_WINDOWS that is not read yet is memory of the server. Together those
+  of a user hold at most 262144 windows, sixteen lists of all there may be.
+- **One user never reaches what is for all.** So root and a user who comes to the console after
+  another still get windows.
+- **A connection whose place a HELLO takes (ADR-401) ends in the transport as well.** `ws_server`
+  forgets it and says so with `replaced`.
+
+Bytes stay limited for a program (half of the memory) and not for a user. The memory is the
+programs' own, and the kernel counts it for them; the server only maps it. A limit for a user would
+have to be more than one program may have, so it would be all of the memory, which says nothing.
+
+Numbers for windows are not limited for a user either, only for a program (ADR-403). They come back
+with the next server, which starts in time (ADR-658) and gives every window back. A user's share
+would not come back, so a long session with many programs would one day get no window any more.
+
+### ADR-660 — IOSurface: the kernel makes the memory, a send right gives it
+
+**Accepted.** `Docs/design/IOSURFACE.md` has the whole. IOSurface.kext makes each surface and is the
+judge of its size, planes and rows; IOSurface.framework has Apple's public names for it. Both are our
+own, from the public documentation and what the probes saw (claims 25 to 33).
+
+- **The memory is the kernel's from the start**, not a program's that it lends. So no program can take
+  it back, cut it or put other pages in its place while the window server or a driver reads it.
+- **A surface's number gives nothing.** A send right does, to an object of a class of ours, which no
+  program can make and no other driver's port passes for.
+- **What is done for each frame sends no message**: locks and use counts are traps, and the seed is read
+  from a page that only the kernel writes.
+- **A process has one object for a surface**, and its use count is its own.
+- **The kext's folder is `IOSurface-kext`**, as the framework is the component `IOSurface`. In the
+  system it is `IOSurface.kext`.
+
+*Not chosen.* (a) Named memory entries that programs make: the server asks the kernel about each
+(ADR-653), and a driver cannot be given one. (b) The seed in memory that clients write: a program could
+hide that it drew. (c) One message for each lock: 12 times as long on arm64, 4 times on x86_64 (QEMU).
+
+*Not yet.* XPC objects of surfaces, components, ownership (`Docs/design/IOSURFACE.md`).
+
+### ADR-661 — Window server: the console's user may connect, and root
+
+**Accepted.** The name of the service is there for every process of the system, so the server has to
+decide by itself whose programs may use the screen.
+
+It lets in root, for the programs that the system shows itself, and the owner of `/dev/console`. That
+is how macOS says who is at the screen: login gives the device to the user, and logout back to root.
+The user is the effective one of the CONNECT's audit token. It is asked at each connection, and who
+is refused hears WS_ERR_NOT_OWNER and asks again later, so a program that starts a little before the
+login is over gets in.
+
+Who is let in may ask for the place, level and owner of every window (LIST_WINDOWS, QUERY_WINDOW),
+as any program of the session may on macOS through CGWindowListCopyWindowInfo: screenshot tools and
+window managers need it. The answer has no title and no pixels.
+
+Alternatives. (a) Mode or owner of something in the file system: there is no file to open. (b) A
+domain of launchd for the session, so that only its processes find the name. That is right as well,
+and comes with sessions (ADR-410); but a name can be handed on, so the server asks all the same.
+
+*Not yet.* No login program gives the device away in GRAPHYX, so until there is one, the programs of
+ordinary users get in only where something else does, as in the boot test. Connections that are open
+when the owner changes stay; ending them is for the session's end. Which programs may take the focus
+by themselves, and secure entry of passwords, are open points of `Docs/design/WINDOWSERVER.md`.
+
 ### ADR-410 — A process is in the domain whose bootstrap port it holds
 
 **Accepted.** Each of `system`, `user/<uid>` and `gui/<uid>` has a bootstrap port. Jobs get the one
@@ -10403,13 +10663,21 @@ answer to the command waits for its result, so `launchctl` can say whether the s
 limit of open files or processes on launchd itself would stop process 1 from starting anything,
 and nothing could raise a hard limit again but root's rights in that same process.
 
-### ADR-416 — A user's job takes on its account before any path is opened
+### ADR-416 — A job takes on its account before any path is opened
 
 **Accepted.** `xpcproxy` starts as root. For a job of `user/<uid>` or `gui/<uid>` it sets the hard
 limits, then the account's groups, gid, login name and uid, then the soft limits, and only then opens
 the files, the directory and the program that the property list names. The kernel then checks every
 path for the user. Opening first would let a user read or create files as root through a link. Soft
 limits set by root would let a user have as many processes as root.
+
+A job of the system with `UserName` or `GroupName` follows the same rule for its own paths. The proxy
+does what needs root (`RootDirectory`, the limits, `Nice`), sets `Umask`, becomes the job's group and
+user and checks that no way back is left, and only then enters `WorkingDirectory` and opens
+`StandardInPath`, `StandardOutPath` and `StandardErrorPath`. The order is the one of a program that
+gives up its rights before it touches a name that another account may have made. No step stays root
+to reach a directory of root for the job: what macOS does there is asked in R105, and nothing is
+built on a guess. The streams are opened without waiting, so a pipe cannot hold the proxy.
 
 ### ADR-417 — One user can take only a part of launchd
 
@@ -10459,6 +10727,545 @@ Every answer but `KERN_INVALID_ARGUMENT` refuses the registration.
 
 *Alternatives.* Trusting root's jobs: a faulty one would end the machine. Trying to send the right to
 itself first: that attempt is what ends launchd.
+
+### ADR-420 — One engine turns every start condition into the events of the state table
+
+**Accepted.** `demand.c` holds the conditions of a job and reports moments and levels
+(Docs/spec/launchd.md, "Starting on demand"). It starts nothing, so the throttle, the limits of a
+user, `Disabled` and the shutdown hold for every kind of start, and several conditions at once are
+one start. A key that cannot be honoured is logged as unsupported and never silently accepted.
+
+### ADR-421 — Deadlines of jobs run on uptime, `StartInterval` on continuous time
+
+**Accepted.** A time-out that went on in sleep would kill a job that had no time to end. An interval
+is a grid from the load, and a firing that falls into sleep is missed, as `launchd.plist(5)` says.
+Calendar times are looked at again at least once an hour and when the kernel says that the clock
+was changed.
+
+### ADR-422 — launchd computes local time from the TZif bytes itself
+
+**Accepted.** `localtime` reads files, which process 1 must not wait for, and says nothing about
+gaps and hours that come twice. `calendar.c` reads the rules of the zone (RFC 9636) from bytes that
+the watcher delivers. An entry with an hour that does not exist is due right after the gap, and one
+in an hour that comes twice is due once, so a daily job runs once on every day.
+
+### ADR-423 — A program with the user's rights watches paths
+
+**Accepted.** `launchd_watch` runs once for each uid that has watched paths. Opening a path as root in
+process 1 could wait for a dead disk and would tell a user about files that the user may not see. It
+reports what a path is, not that something happened, so nothing is lost when it is started again.
+
+### ADR-424 — A program makes the sockets, and jobs ask for them as fileports
+
+**Accepted.** `launchd_sockets` resolves names and binds with the rights of the domain's owner.
+launchd keeps the descriptors as long as the job is loaded. `launch_activate_socket` asks over the
+bootstrap port and gets fileports; the audit token says which job asks. Handing them down at the
+spawn would make xpcproxy and the job carry descriptors they did not ask for.
+
+### ADR-426 — launchd keeps the time of XPC activities, and clients ask for the next one
+
+**Accepted.** A client waits with a request that launchd answers when an activity is due. launchd
+never sends to a port that a client chose, so one that does not read holds up nothing.
+
+### ADR-427 — launchd raises its own descriptor limit and jobs keep the old one
+
+**Accepted.** Sockets of all jobs stay open in launchd, more than its soft limit of 256. The limits
+from before are what `launchctl limit` shows and what every job gets.
+
+### ADR-430 — Shutdown is a state machine with one deadline for the whole and one for each state
+
+**Accepted.** `shutdown.c` asks all jobs of the users to end, then those of the system, then what is left,
+and goes on at each deadline whatever is still there (Docs/spec/launchd.md, "Shutdown"). A shutdown that
+waits for one process or disk without a limit never ends, and the user takes the power away.
+
+*Alternatives.* One service after the other needs an order that property lists do not have, and the
+time-outs add up. Leaving it all to `reboot(2)` gives every process 3 seconds and knows no `ExitTimeOut`.
+
+### ADR-431 — A program unmounts the disks, and the kernel is told when they hang
+
+**Accepted.** `unmount(2)` and `sync(2)` can wait for ever, and process 1 must not. `launchd_unmount` has
+20 s. After that `reboot(2)` is called without writing, because it would wait for the same disk. Volumes on
+the disk of `/` are made read-only and not forced away: process 1 may have files there mapped.
+
+### ADR-432 — The kernel keeps which jobs are busy
+
+**Accepted.** xnu tracks for each process whether it is busy and has `proc_terminate`, which looks and sends
+the signal in one step. A count in launchd would need a message for each change and would be late:
+a job could be killed right after it had said that it was busy. The tracking does not outlive an exec, so
+`libxpc` turns it on in its initialiser, before any code of the program runs.
+
+*Alternative.* The program can start stopped until launchd has turned the tracking on. That costs each
+start another turn of launchd, and a lost SIGCONT leaves a job that never runs.
+
+### ADR-433 — Each run of a job has a resource coalition, and its exit is read before it is reaped
+
+**Accepted.** Processes that leave the process group of a job still belong to its coalition, so what a job
+uses is counted together. None runs in launchd's own coalition, which is privileged. The kernel's reason for an exit is gone once the process is reaped.
+
+### ADR-770 — x86_64 NVRAM is the firmware's variable store, through an `IODTNVRAM` subclass
+
+**Accepted (2027-01-01).** Follows ADR-P6. Design: `Docs/design/platform-nvram.md`.
+
+*Context.* Measured on `main`: the first program of an x86_64 boot starts 31.8 s after the kernel,
+because `IOKitInitializeTime` waits 30 s for the resource `IONVRAM`, which nothing published. No
+variable outlasted a boot. xnu's `IODTNVRAM` steps aside when a subclass does not call its `init`
+("to allow AppleEFIRuntime to proceed and take over operation"), and exports only what a subclass
+needs.
+
+*Decision.* `EFINVRAM` in `ACPIPlatform.kext` is that subclass. A plain name is a variable of
+Apple's NVRAM GUID in the firmware's store, `GUID:name` any other; they are read and written with
+the UEFI runtime services `GetVariable`, `SetVariable` and `GetNextVariableName`, one call at a
+time. The plain names are read once at start; a write goes to the firmware first. The platform
+expert creates it before `IODTPlatformExpert::configure` and then calls
+`registerNVRAMController`, which publishes `IONVRAM`. xnu is not patched.
+
+*Consequences.* The first program starts 1.8 s after the kernel. `nvram`-style reads and writes
+work and outlast a restart and power off. The firmware frees replaced values only when it starts,
+so many large rewrites in one boot can end in "no space" until the restart. The system partition,
+entitlements beyond the administrator privilege and a platform UUID for every machine are not part
+of this.
+
+*Alternatives considered.* A format handler for EFI variables inside xnu: several hundred patched
+lines in a class xnu keeps private. The arm64 way on x86: `IONVRAMController` is not built there,
+and the firmware owns the whole flash. A driver that only publishes the name: it ends the wait and
+stores nothing; refused.
+
+### ADR-771 — arm64 NVRAM is a V3 store in the board's NOR flash, as on Apple silicon
+
+**Accepted (2027-01-01).**
+
+*Context.* arm64 xnu has no EFI runtime and refuses new executable kernel mappings after lockdown,
+so the firmware's variable services cannot be called. Its own path is the one of Apple silicon: the
+boot loader passes the store in `/chosen`, `IODTNVRAM` with `IONVRAMV3Handler` holds the variables,
+and an `IONVRAMController` writes them to NOR flash. On `main` the loader passed a blank image and
+there was no controller: a sync failed with "No _nvramController".
+
+*Decision.* The store is the last two erase blocks (256 KiB each) of the board's second flash unit,
+one V3 bank per block, with `nvram-raw` set. The firmware keeps its own variables in the first
+blocks of that unit and never writes the last two; the kernel never calls the firmware.
+`NORNVRAMController` in `VirtBoardPlatform.kext` drives the flash (CFI, Intel command set) and
+registers with `registerService()`. The `/arm-io` window starts at the flash unit.
+
+*Consequences.* Variables outlast a restart and power off, and a power cut leaves one whole bank.
+UEFI's own variables (`Boot####`) are not `nvram` variables, as on a Mac with Apple silicon. A
+board without this flash starts without a store and says so.
+
+*Alternatives considered.* EFI runtime services in arm64 xnu: a large patch against the kernel's
+design. A file or partition on the boot disk: a store of our own invention that needs a disk driver
+first.
+
+### ADR-772 — The loader chooses the NVRAM bank as the kernel does, and only reads the flash
+
+**Accepted (2027-01-01).**
+
+*Decision.* The arm64 loader picks the bank with the V3 signature and the highest generation, the
+later one on a tie, exactly as `findCurrentBank` does, and passes that whole bank. With no such
+bank it passes a fresh empty store, which the kernel writes to flash when the controller registers.
+A bank whose header sizes do not hold is passed with the sizes mended, so its variables are kept.
+Flash that is not the expected kind is refused and the machine starts without a store.
+
+*Alternatives considered.* Throwing a bank with bad sizes away: every boot would lose the
+variables until something rewrote the header. Writing a fresh store from the loader: a second
+writer to the flash, with its own flash code in the loader.
+
+### ADR-773 — Code that reads firmware or device data is plain C with a hostile host suite
+
+**Accepted (2027-01-01).**
+
+*Decision.* The handling of EFI variable names, sizes and lists (`efi_variables.c`), of the flash's
+query table and status (`cfi_flash.c`) and of the store image in the loader (`nvram.c`) is C with
+no kernel headers, reached through function pointers. Each has a host suite under ASan and UBSan
+that plays a lying firmware, a failing flash and a hostile image. The C++ drivers hold no parsing.
+
+
+### ADR-774 — The NVRAM controller programs a bank's first word last and clears it first
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's V3 handler writes a new bank as one write from offset 0. In that order a power
+cut leaves a sound header with the higher generation over variables that are only half there.
+
+*Decision.* `NORNVRAMController` programs everything behind the first word of a bank first and
+the first word, the store's signature, last. Before a bank is erased its first word is programmed
+to zero. A bank is a store only with its signature, so at every instant one bank holds a whole
+store. The order is plain C (`nvram_flash.c`) and the host suite cuts the power after every step.
+
+*Rejected.* Patching xnu's handler to write the header last: the fix belongs to the device, which
+is ours, and leaves xnu as published.
+
+### ADR-775 — The loader splits the firmware's runtime code regions by the memory attributes table
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu maps `EfiRuntimeServicesCode` regions read-and-execute. edk2 firmware reports its
+runtime images, data sections included, as one code region (measured: 0x100 pages, of which 0x11
+are code; Docs/design/platform-nvram.md 5.1).
+
+*Decision.* Before the hand-off the x86_64 loader rewrites each runtime code descriptor by the
+firmware's `EFI_MEMORY_ATTRIBUTES_TABLE`: pages the table holds read-only and executable stay
+code, all other pages become runtime data. Without a table that covers every page of every code
+region, the loader withholds the runtime services from the kernel and says so on the console; the
+machine then starts without NVRAM.
+
+*Rejected.* Mapping runtime code writable in xnu (a patch, and pages both written and executed);
+treating every code region as data (the firmware could not run); going on without a table and
+hoping the calls used do not write.
+
+### ADR-776 — `EFINVRAM` applies xnu's NVRAM access rules from a mirrored table, tested against xnu
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu's rules for who may read, write, delete and reset which variable are static in
+`IONVRAM.cpp`. A platform whose store is the firmware's replaces `IODTNVRAM` and cannot call them.
+
+*Decision.* `nvram_rules.c` holds the same tables and the same decision in plain C.
+`Tests/host/nvram-rules` parses xnu's tables out of its source at every run and fails on any
+difference. `ResetNVRam` and `ObliterateNVRam` clear Apple's GUID only. One rule is added:
+`csr-active-config`, `csr-data` and `boot-args` are changed by the kernel or where
+`csr_check(CSR_ALLOW_UNRESTRICTED_NVRAM)` allows.
+
+*Rejected.* An xnu patch that exports the rules: it would have to be carried over every xnu
+update, and the drift test gives the same assurance without touching the vendored tree.
+
+### ADR-777 — A program's NVRAM write on x86_64 leaves a reserve for the kernel
+
+**Accepted (2027-01-01).**
+
+*Decision.* A write that does not come from the kernel is refused with "no space" when it would
+leave less than min(16 KiB, store/8) free by `QueryVariableInfo`. Deletes are never refused.
+Firmware that cannot answer the query holds nothing back.
+
+*Why 16 KiB.* Eight of the kernel's largest single writes known today (sleep image keys, about
+1.9 KiB each) on a 256 KiB store, at a cost of 6 % of it.
+
+### ADR-778 — Without the firmware's runtime services, x86_64 NVRAM is a declared memory-only store
+
+**Accepted (2027-01-01), decided by the user.**
+
+*Context.* When the loader withholds the runtime services (ADR-775, or `efi-runtime=0`), the first
+version left the machine without an NVRAM object of ours: the kernel waited 30 s for `IONVRAM`
+and xnu's own object held `/options` without the guard of ADR-776.
+
+*Decision.* `EFINVRAM` then runs over a store in memory that answers the firmware's four variable
+calls. The rules are unchanged, `IONVRAM` is published, and the store says what it is: a log line
+and the property `IONVRAMVolatile` on `/options`. Nothing set there outlasts a restart.
+
+*Rejected.* Publishing `IONVRAM` with no object behind it (a name without a driver); leaving the
+30 s and the unguarded object; a file or disk store written by the kernel (needs a device and a
+format of its own, later work).
+
+### ADR-840 — A name that software looks up is macOS's; what says who made it is ours
+
+**Accepted (2027-01-01, by the owner).** Supersedes the "impersonates Apple's namespace"
+alternative of ADR-127 and the `org.graphyx` rule for kexts in `Docs/CONTRIBUTING.md`.
+
+*Context.* GRAPHYX is to run software built for macOS 26.5 unchanged, as ReactOS does for
+Windows and Wine for its programs. Such software finds the system by names and numbers: a
+kext names the kexts it links against, a program reads `uname -r`, a framework compares the
+version of a library it loaded. Where ours differed (`org.graphyx.kec.Pthread`, Darwin
+`12377.121.6`, libc++ `1.0.0`, SDK platform `graphyx`), that software would take
+another path or refuse to run, and xnu needed two patches only to accept our own spelling.
+
+*Decision.* For everything that stands in for a counterpart of macOS:
+
+| Kind | Whose | Examples |
+|---|---|---|
+| Looked up by other software | Apple's, exactly | bundle identifiers of kexts that others link against or match, service names, paths, framework names, the versions of dynamic libraries, the Darwin version, the SDK's platform name |
+| Says who made it | Ours | `CFBundleGetInfoString` ("GRAPHYX implementation of ..."), copyright "The GRAPHYX Authors", vendor fields, the builder in the kernel's version string |
+| Identity and branding | Never Apple's | signing identities, team identifiers, logos, Apple's copyright on our code, the product names macOS and Mac as our name |
+
+A driver that macOS has no counterpart of keeps an identifier of ours (`VirtIOGPU`,
+`ECAMHostBridge`, `VirtBoardPlatform`, `GOPFramebuffer`). The target names
+`x86_64-graphyx` and `arm64-graphyx` stay (ADR-03, ADR-45): the vendor field of a triple
+says who made the toolchain and changes no byte.
+
+A value comes from Apple's open-source releases, other public sources, or a measurement on
+a Mac (`Tests/probes/results`). A value nobody measured is not guessed: it keeps ours, is
+listed as open, and a probe asks for it.
+
+*What this changes now.*
+
+- Kexts: `Pthread` is `com.apple.kec.pthread` (the name in Apple's libpthread,
+  `xcodescripts/kext.xcconfig`), `apfs` is `com.apple.filesystems.apfs`, `IONVMeFamily` is
+  `com.apple.iokit.IONVMeFamily` (seen in the 26.3 results). Each says in
+  `CFBundleGetInfoString` that GRAPHYX made or built it. `Tools/ci/mac-kext-ids.txt` lists
+  every kext we wrote as `apple`, `ours` or `open`, and `Tools/ci/check-kext-ids.sh`
+  holds the tree to it.
+- Still open, waiting for probe R280 (`Tests/probes/kernel/kexts`): `Image4`, `tmpfs`,
+  `ACPIPlatform`, `IO82574L`, and Apple's version numbers of all of them. `ACPIPlatform`
+  and `IO82574L` take Apple's identifier only if the probe shows a counterpart in macOS 26
+  that other software would name and ours fills the same role; otherwise they stay ours.
+  `Image4` is the hard one. xnu loads early only identifiers that begin with `com.apple.kec.`
+  (`libsa/bootstrap.cpp:605-651`), Apple's Image4 is `com.apple.security.AppleImage4`, and
+  our kext also has the interface of a second kext of macOS (AMFI). The patch
+  `kec-project-prefix` stays until R280 shows how macOS gets AppleImage4 loaded before
+  the trust caches; then `Image4` takes Apple's identifier and the patch goes. Decided
+  with the code signing work: that work splits the kext into AppleMobileFileIntegrity
+  (`com.apple.driver.AppleMobileFileIntegrity`, MAC policy name `AMFI`) and AppleImage4
+  (`com.apple.security.AppleImage4`, the format only). The split closes this item; until
+  then the identifier of `Image4` and the patch stay as they are.
+- Darwin version: the kernel is built as Darwin `25.5.0`, so `uname -r` and
+  `kern.osrelease` say what macOS 26.5 says. Measured: 26.3 is `25.3.0` and 26.6.2 is
+  `25.6.0`; `25.5.0` for 26.5 is inferred from these and is to be measured on a Mac
+  with 26.5. The version
+  string reads `Darwin Kernel Version 25.5.0: <date>; GRAPHYX:xnu-12377.121.6~1/<config>`:
+  the version of Apple's source is in the build root, where a Mac has it, and the builder
+  in front of it is GRAPHYX where a Mac says `root`. The kernel's `com.apple.kpi.*` sets
+  carry `25.5.0`, which xnu's own parser accepts, so the patch
+  `kext-version-five-digit-major` is deleted and `Tools/kernelcache` refuses a five-digit
+  major again, as the kernel does. `Tests/images/userland/kernel-version.c` checks
+  `uname` and the sysctls on both architectures.
+- Dynamic libraries: libc++'s current version is `2000.67.0`, as the load commands of
+  programs on 26.3 have it. The host suite `manifest_versions` (Foundation work) compares
+  every manifest with the results; probe R281 (`Tests/probes/libsystem/dylib-ids`) asks
+  for the libraries no result has yet. The Macs of the project run 26.3 and 26.6.2, not
+  26.5, and 26.6.2 differs (CoreFoundation `5026.6.7`, libc++ `2100.43.0`), so these are
+  to be measured again on 26.5.
+- Telling the systems apart: the version string (`kern.version`, `uname -v`) has
+  `; GRAPHYX:` where macOS has `; root:`. That is the documented way; there is no extra
+  sysctl, which would have needed one more patch to xnu.
+- SDK: `SDKSettings.json` says `PlatformName` `macosx` and `CanonicalName` `macosx26.5`
+  (ADR-02); `DisplayName` stays `GRAPHYX 26.5`.
+- `NOTICE` at the root says that GRAPHYX is not affiliated with or endorsed by Apple, that
+  Apple's names are used only to state compatibility, and where each licence is.
+
+*Kept as ours, after an audit of the strings with our name.* Each of these says who made
+a thing, and nothing of macOS looks it up:
+
+- the device-tree names `graphyx,vm`, `graphyx,virtboard` and `graphyx,virtboard-io`
+  (`Boot/loader`, `VirtBoardPlatform`): they name our own virtual boards, and the first
+  part of such a name says who defined the board. Apple's model names are the identity of
+  Apple's hardware, which the third row forbids us to take;
+- the trust cache format `TCHE` and its file `\system\trustcache.img`: our own format,
+  which a Mac does not have;
+- `firmware-vendor` `GRAPHYX` in the loader's device tree;
+- `apfs.kext (GRAPHYX)` and `newfs_apfs (GRAPHYX)`, which APFS records as who changed and
+  who formatted a volume, and the default volume name `GRAPHYX` of `Boot/mkapfs`. No
+  result in the tree shows the name macOS's `newfs_apfs` gives by default;
+- the name of the MAC policy in `Image4Policy.c`;
+- the domain-separation strings of `Kernel/libcc_kext` (random generators, `ckg`,
+  `sigma`): changing one changes every output derived with it;
+- the test service names `org.graphyx.*` under `Tests/images/launchd`.
+
+*Open.*
+
+- The SDK is written to `build/sdk/graphyx-26.5.sdk`. A tool that gets no target and no
+  usable `SDKSettings.json` derives the platform from the directory name, and for that
+  tool only `MacOSX26.5.sdk` reads as macOS; clang and forge read the settings file, and
+  every build here passes the target. Renaming it would break the scripts and documents
+  that name the path, and a `MacOSX*.sdk` directory reads as Apple's SDK to a person.
+  Not renamed until a tool that needs the name is found.
+- To measure on a Mac with macOS 26.5: `uname -r`, and the versions of CoreFoundation,
+  Foundation and libc++.
+
+*Alternatives.* Keeping `org.graphyx.*` and teaching each consumer both names: every
+kext, tool and program of others would need a change we cannot make, and the kernel kept
+two patches for it. Taking Apple's names everywhere, also where nothing looks them up:
+that would claim Apple made our code, which is false and is what the third row forbids.
+
+*Legal.* Nobody who wrote this is a lawyer. Using a name so that software can find an
+interface is the practice of Wine, ReactOS and Darling, and the rule keeps every statement
+of origin true. A legal check is advised before GRAPHYX is distributed commercially.
+
+### ADR-810 — The loader proves what it loads, and has no other way to load
+
+**Proposed (2027-01-01).** Design: `Docs/design/BOOT-TRUST.md`.
+
+The loader starts a kernel only after a signed manifest has named the kernel collection, the
+static trust cache, the RAM disk and the command line, and each was compared with it. There is no
+unverified path, for test kernels either: every image `Boot/image.sh` makes carries a manifest.
+The loader itself is proved by UEFI Secure Boot when the firmware has it on, and reports whether
+it is. *Alternative considered:* a switch that turns verification off for development. A switch
+is one more thing to get wrong in a release; a per-build key (ADR-812) gives development the same
+freedom with the check still running.
+
+### ADR-811 — The boot manifest: fixed layout, SHA-384, Ed25519, verified before it is parsed
+
+**Proposed (2027-01-01).**
+
+`\system\boot.manifest` is at most 4096 bytes, little-endian, with fixed offsets: magic, version,
+size, key id, architecture, epoch, policy, build id, up to three objects (tag, size, SHA-384) and
+the command line, then an Ed25519 signature over all bytes before it. Objects have fixed file
+names; the manifest holds no path. The loader compares four fields with constants before the
+signature check and reads the rest after it. *Alternatives considered:* DER as in Image4 (a
+parser in front of the signature check); a separate hashed `boot.cfg` (one more file, and a gap
+between check and use); SHA-256 (SHA-384 shares its code with the SHA-512 inside Ed25519).
+
+### ADR-812 — Boot keys: production and per-build, apart from the trust cache keys
+
+**Proposed (2027-01-01).**
+
+Key id 1 is production, key id 2 is made by the build and its private half is never written. A
+loader accepts only the keys it was built with. Boot keys sign manifests only; the trust cache
+keeps its own keys (one key, one purpose, NIST SP 800-57). No production key exists: all keys in
+the tree's tests and in CI are test keys, and the loader reports `test-keys`.
+
+### ADR-813 — Policy comes from the manifest, not from the command line
+
+**Proposed (2027-01-01).**
+
+A 64-bit policy word in the manifest decides debugger access, operator arguments, a fixed kernel
+address, an unsealed root and the integrity (CSR) mask. The loader derives `/chosen/asmb`,
+`debug-enabled` and the x86_64 `boot_args` fields from it. Without the developer bit the kernel
+gets only the signed line, each word of which must be in an allow list, and `\boot.cfg` and the
+load options are ignored. The loader has no built-in command line. This replaces the reading of
+`authenticated-root=0` and `debug=` in `Boot/loader/main.c`.
+
+### ADR-814 — Developer mode is a signed state that shows itself
+
+**Proposed (2027-01-01).**
+
+Developer mode is policy bit 0 in a manifest signed by a per-build key. A manifest signed by the
+production key with any policy bit is refused. The mode is shown on serial, on the screen and in
+`/chosen/boot-policy/developer`. CI images are developer images.
+
+### ADR-815 — The epoch: a floor in the loader and a variable the running system cannot reach
+
+**Proposed (2027-01-01).**
+
+A manifest carries a 64-bit epoch. The loader accepts it when it is not below the loader's own
+floor and not below the value in a non-volatile UEFI variable with boot-services access only, and
+a chain signed by the production key raises the variable before `ExitBootServices`; a per-build
+chain never writes it. Under the production key a store that fails refuses the boot. The static
+trust cache is bound to the manifest by digest and so shares the epoch; for caches loaded later
+the loader publishes the epoch in the device tree, and Image4 is asked to compare (TCHE
+version 2). *Alternative considered:* raising the variable only after the system reports a good
+boot; that needs a writer at run time, which is what the variable's attributes rule out.
+
+### ADR-816 — The loader's cryptography is libcc_kext's
+
+**Proposed (2027-01-01).**
+
+The loader compiles the Ed25519, SHA-2 and CPU probe units of `Kernel/libcc_kext` freestanding
+and links verification only. The loader may use vector registers (UEFI allows it), so the
+accelerated SHA-512 paths are on there, unlike in the kernel (ADR-680). No second copy of either
+algorithm is added.
+
+### ADR-817 — KASLR: the collection carries chained fixups
+
+**Proposed (2027-01-01).** Amends ADR-85.
+
+`Tools/kernelcache` writes `LC_DYLD_CHAINED_FIXUPS`. On arm64 the loader picks the slide and xnu
+rebases itself; on x86_64 the loader also moves the physical placement, rebases the kernel proper
+and sets `kslide`. Slide 0 needs policy bit 3. Ranges and steps are recorded when the stage lands.
+
+### ADR-818 — What the loader tells the kernel about the chain
+
+**Proposed (2027-01-01).**
+
+`/chosen/boot-manifest-hash` (SHA-384 of the manifest, the property xnu's
+`IOGetBootManifestHash` reads) and a node `/chosen/boot-policy` with `epoch`, `policy`, `key-id`,
+`build-id`, `developer`, `test-keys` and `secure-boot`.
+
+### ADR-819 — Typed allocation without Apple's type builtins: say only what is known
+
+**Proposed (2027-01-01).** Checked on x86_64 on 2027-01-01: `Kernel/make.sh x86_64`
+compiles 1065 units with 0 failed, and that kernel starts under QEMU, sets up its zones
+and runs until IOKit finds no platform driver, which is where a kernel without kexts
+stops. `Kernel/make.sh arm64` compiles 1080 units with 0 failed. Not verified: an arm64
+boot, and a boot with the kexts and a user process on either architecture.
+
+*What was wrong.* `kalloc-type-host-clang` gave `__builtin_xnu_type_summary` the value 0. In
+`kalloc.h` a summary is a set of granule kinds, and an empty set passes the test for "data only",
+so every `kalloc_type` allocation came from the data heap and no typed zone existed. The patch's
+comment said the opposite. Two more patches (`kalloc-type-empty-budget`,
+`kalloc-type-empty-iterators`) kept the kernel from stopping over the empty zone lists.
+
+*Decision.* The fallback reports data for a scalar that is not a pointer
+(`__builtin_classify_type`), and pointer and data for every other type. A type whose layout the
+compiler cannot describe is then never data-only and never a pointer array; it gets a typed zone
+chosen by its signature, which stays the type's spelling. `OSData`'s compile-time check that a
+copied value is data-only stands only where the summary is exact; what `OSData` allocates does
+not change. The two guard patches are deleted, as their `fate:` lines say.
+
+*Cost.* Structures made only of data now live in typed zones and not in the data heap. That is
+the safe side of the error. *Alternative considered:* the builtins in the stage-1 clang, from
+the description in `kalloc.h`. That is the full answer and a toolchain work package of its own.
+
+### ADR-860 — tmpfs: the limit of a volume is a limit of kernel memory
+
+**Accepted (2027-01-01).** The byte limit of a tmpfs volume (`-s`, by default half of the memory of
+the machine) bounds what the volume takes from the kernel: the pages of its files, what keeps track
+of them, and the kernel's own address space. ADR-200 charged a page when it was first written; this
+decision says what else is charged, where the contents are, and when the charge is taken.
+
+- *Where the contents are.* A page that leaves the page cache goes to the chunk of its file, 64
+  pages with one object of the VM system for their contents. The object is anonymous, pageable
+  memory in no address space, made as `shm_open` makes its memory in `bsd/kern/posix_shm.c`
+  (`mach_make_memory_entry_64` without a map). A page that comes back to the page cache is copied
+  from the page of the object to the page of the cache, with the first held busy and nothing
+  mapped. A page that the system has compressed or swapped is not there to copy from, and a page
+  that is stored needs a place to be written to: for these the kernel maps the part that it
+  copies, for as long as the copy takes. So a volume holds no part of the kernel's map whatever
+  its size and however its files are laid out. A part is at most the pages of one chunk.
+- *What a chunk costs.* A chunk is charged `TMPFS_CHUNK_COST`, 1024 bytes, on top of its pages: the
+  chunk, and the object, port and pager that the VM system keeps for it. A file of pages far apart
+  pays for each chunk it starts, and a file in one piece pays a quarter of a page for every 64.
+- *Memory goes when the charge goes.* An object gives its memory back only as a whole. When a file
+  gives up some of the stored pages of a chunk, the pages that stay move to a new object and the
+  old one is freed. If the kernel has no memory for that, the pages that went stay charged as
+  *spent* until the object can go, so the volume is never charged less than it holds.
+- *A range is charged as a whole.* `write(2)`, `F_PREALLOCATE` with `F_ALLOCATEALL` and the
+  resource fork count what a range still needs, take it from the volume in one step, and change
+  nothing when it does not fit. A call that fails with ENOSPC leaves the file, its holes and the
+  free space as they were.
+- *The page cache has no page that is not charged.* `write(2)` charges before it copies. The pager
+  charges a page of a hole before it gives it out, for any mapping, and a full volume refuses the
+  page: the program gets SIGBUS, as on a full disk with no block left. xnu does not tell a file
+  system when a page that was read is first written, so the time to charge is when the page
+  arrives. Pageout stores a page that is charged, and asks the volume like any writer for one that
+  is not; it never passes the limit. What macOS's own tmpfs does here is not measured:
+  `Tests/probes/vfs/tmpfs-limit` asks it (R290), and this point is open until a Mac has answered.
+- *A hole is punched in the store and then in the cache, twice.* After the first step the pager
+  sees a hole, and the second drops what the cache had. Until then the cache could still store
+  pages of before: the third step takes that back, and the fourth drops the pages whose charge
+  went with it.
+
+The write and read paths through the page cache do not touch the store, and are as before; a write
+takes its charge with one atomic step for the range where it took one for each page.
+
+Measured in the guest under QEMU without KVM, 32 MiB, the middle of five, before and after, in ms:
+
+| | x86_64 | arm64 |
+|---|---|---|
+| `write(2)` | 43.8, 44.4 | 36.2, 39.4 |
+| `read(2)` | 22.0, 22.7 | 16.2, 15.0 |
+| from a mapping to the store | 411.4, 449.9 | 118.3, 126.7 |
+| back from the store | 594.0, 489.8 | 124.8, 103.3 |
+| removed from the store | 15.0, 9.7 | 8.0, 5.5 |
+
+Storing is slower by a tenth and reading back faster by a sixth; the three together take 949 ms
+where they took 1020 on x86_64, and 235 where they took 251 on arm64. What storing gives up is
+the unmapping of a chunk once it is written: with the object left mapped until its file goes,
+storing took 414.7 ms on x86_64, the time of before, and that mapping is the part of the
+kernel's map that this decision does not let a volume keep. With a mapping for every copy back,
+as this decision first had it, reading back took 153.0 ms on arm64 against 131.5 before.
+
+`Tests/host/tmpfs_core` holds the store to this against a model, with a host that runs out of
+memory at each step: the charge equals what the chunks hold, no object has memory that is not
+charged, and nothing is mapped between two calls. `Tests/images/userland/tmpfs.c` checks on both
+architectures that a file of a thousand pages far apart, all out of the cache, leaves the kernel's
+map as it was, and that a hole larger than the volume cannot be filled through mappings.
+
+*Alternatives.* Charging 64 pages for a chunk with one page would make the old layout honest and
+sparse files 64 times as expensive. One large object for the volume, with a table of free runs,
+needs fewer objects, but a part of an object can only be released by advice that the VM system may
+decline for a page it is busy with, so the charge could not follow the memory. One object for each
+file cannot grow, and the compressor's table for it is sized for the whole file. A page of a hole
+could be lent without a charge to a file that no mapping may write to, and taken back when such a
+mapping is made: reading a hole would then never fail, but `VNOP_MMAP` runs with the address space
+of the caller locked and cannot wait for pages, and xnu does not pass its error on either. A read
+of a hole cannot be served from one page of zeros that all holes share, and charged when it is
+written: a vnode pager answers a fault with a page of the file's own object or with an error, and
+once a page is in the object a write to it sets a bit in the page table and calls nobody, so
+there is no time between the read and pageout at which a charge could be taken or refused.
+
+*Open.* A write that fails part way for another reason than space (EFAULT) keeps the charge of the
+pages it had set aside below the end of the file; they read as zeros and are data for `SEEK_DATA`.
+A page that is wired stays in the cache when a hole is punched over it. It is charged again if it
+is ever stored, and pageout fails for it while the volume is full. Storing a page for the first
+time maps its chunk and unmaps it, which is the tenth that storing lost: a way to put a page into
+an object without a mapping would take it back, and xnu exports none to an extension today.
 
 ### ADR-870 — CI tests a commit once
 
@@ -10566,6 +11373,831 @@ a stage of a directory above it copied each earlier run into the next.
 set, as forge writes them there; before, it read `build/` whatever `BUILD_DIR` said. The scripts in
 `Boot/` give `QEMU_DATA_DIR`, when set, to QEMU as `-L`: a QEMU run from its build tree does not
 find its ROMs (`efi-virtio.rom`) otherwise.
+
+### ADR-990 — AppKit is written by us in Objective-C, from documentation and measurement
+
+**Accepted.** `Frameworks/AppKit` is Objective-C with ARC in every file, against the objc4 runtime,
+and its install name is Apple's. Apple publishes no source for it, so all of it is ours: headers
+written from the public documentation by the rule of ADR-310, behaviour from the documentation and
+from probes run on a Mac. A probe may use the runtime's public introspection for names,
+superclasses and images. Nothing comes from Apple's compiled code, from extracted private
+interfaces, from the old desktop tree, from Cocotron-lineage code (ADR-161) or from GNUstep, which
+is not read at all. `Docs/spec/AppKit.md` is the design.
+
+*Alternatives.* Adopting an open implementation: the only ones are LGPL or of a lineage ADR-161
+rules out. Writing it in Swift: programs subclass these classes from Objective-C and archive them by
+Objective-C class name, and the binary interface is objc4's.
+
+### ADR-991 — AppKit's phases follow what programs use, and a declared method is implemented
+
+**Accepted.** The order of classes is the census's (`Docs/spec/census/appkit-demand.md`), not the
+alphabet and not the documentation's chapters. A header declares only what its phase implements: a
+class or method that waits is absent, never present and empty, so a program that links gets either
+the behaviour or a missing symbol that the census can count. A class is done by the five points of
+the spec's "What done means for a class".
+
+*Alternatives.* Declaring the whole interface first and filling it in: it makes every program link
+and then fail at run time in ways nobody can count, which DESIGN.md 1 names as the core failure.
+
+*Open.* The rank in use is a judgement until probe request R377 gives counts by name.
+
+### ADR-992 — The look: measured numbers are matched, every picture is original
+
+**Accepted.** So that an application laid out for macOS looks right, AppKit equals macOS 26 in what
+can be written as numbers and was measured by a probe: sizes, insets, spacing, alignment rectangles,
+baselines, corner radii, window and menu geometry, system colours as components, the font sizes and
+line metrics chosen for each use, behaviour and animation timing. Everything that is a picture or a
+design is our own work: the system font's glyphs, symbol images, named images, window buttons,
+cursors, icons, wallpapers, sounds, and the drawing code of every control. Apple's images, icons,
+symbols, fonts, cursors, sounds and wallpapers are never copied and never traced, and no picture of
+them is committed: a probe commits numbers and hashes only. A point that is legally unclear stops
+the work on it until the coordinating session answers.
+
+*Alternatives.* An own look with own metrics: applications built for macOS clip, overlap and
+misalign, because their layouts hold macOS's numbers. Copying assets: not ours to copy.
+
+*Open.* Whether a key layout's Option layers and a typeface's advance widths are numbers in this
+sense is asked and not decided; until then neither is taken.
+
+### ADR-993 — One seam between AppKit and the window server
+
+**Accepted.** Only `Frameworks/AppKit/src/server` includes SkyLight's headers. It owns the
+connection (SkyLight's client half and its transport), makes `NSEvent`s from the server's events,
+gathers window changes, and sends them as one commit in a run-loop observer before the loop waits.
+The connection's port is a source of the main run loop. Every other part of AppKit speaks to this
+part in AppKit's terms and does not know the protocol, which is private and may change with any
+release (ADR-400). A server restart is handled here and in SkyLight (ADR-594) and is not seen by
+the classes above.
+
+*Assumes.* SkyLight is built for the GRAPHYX targets with its client transport, and the transport
+can take a message that the run loop received.
+
+*Alternatives.* Calling private `SLS` and `CGS` names as Apple's AppKit is believed to: their
+behaviour is not documented and WINDOWSERVER.md adds such a name only when a program needs it.
+
+### ADR-994 — AppKit's coordinates are converted at the seam
+
+**Accepted.** The server counts whole points from the top left of the main display with y down.
+AppKit's screen coordinates count from the bottom left of the primary screen with y up and may have
+fractions. `src/server` converts both ways with the primary screen's height and rounds a window's
+frame to whole points of the server; nothing else in AppKit knows the server's direction.
+
+*Open.* How macOS rounds a fractional window frame is not measured.
+
+### ADR-995 — Views are layer-backed by default, and a window owns its surfaces
+
+**Accepted.** Every view in a window has a QuartzCore layer unless the program is linked on an SDK
+older than 10.14, and the window's contents are its root layer rendered into the window's surfaces.
+`NSWindow` owns those surfaces (two or three, alternating as the server releases them). Phase A1,
+before QuartzCore, fills them with the window's background colour through the same ownership, so
+the later change is inside `NSWindow` and no interface moves.
+
+*Alternatives.* A drawing model without layers first: it is a second display path to write, test
+and then keep for old programs only.
+
+### ADR-996 — Characters are made in the program from a key layout of ours
+
+**Accepted.** The server sends key codes and modifiers (`Docs/spec/windowserver.md`, claim 45). A C
+core in AppKit turns a key code, the modifiers of that event and the dead-key state into UTF-16,
+from a layout table. The tables are data files of ours. The first is US with the unmodified, Shift,
+Caps Lock and Control layers, which follow public standards (ANSI INCITS 154, ISO/IEC 9995, and
+ASCII's control codes).
+
+*Open.* Option layers, other layouts and dead keys wait for the legal answer of ADR-992 and for the
+text input phase. The file format of Apple's layouts is documented in public headers; whether ours
+uses it is decided when `UCKeyTranslate` is first needed by a program.
+
+### ADR-997 — TextKit 1 first, TextKit 2 second, on one storage and one typesetting core
+
+**Proposed.** `NSLayoutManager` and its classes are built first: string drawing, cells, the field
+editor and every older program use them, and `NSTextView` must answer a program that asks for its
+`layoutManager`. `NSTextLayoutManager` and its classes follow on the same `NSTextStorage` and the
+same CoreText line breaking, and become the default of a new `NSTextView` then, as on macOS 12 and
+later.
+
+*Open.* Which of the two programs use most is not measured (R377); the order is confirmed or turned
+round by that count.
+
+### ADR-998 — Menus belong to the program, the bar to the menu bar program
+
+**Proposed.** `NSMenu` and its items live in the program, and every opened menu is a window of that
+program, drawn and tracked by AppKit: item views, delegates and validation need no second process.
+The strip at the top is drawn by the menu bar program. The active program tells it the titles of its
+top-level items over a Mach service carried by libxpc; the bar tells the program which title was
+pressed and where, and the program opens the menu there. A program that hangs leaves its titles
+standing and cannot stop the bar.
+
+*Alternatives.* The bar program draws the menus too: item views and lazy menus would have to cross
+a process. Each program draws the bar itself: a hung program freezes the bar for everybody.
+
+*Open.* What macOS does is not measured (R374, not written yet).
+
+### ADR-999 — The pasteboard is a daemon; its client is a C core with a store behind it
+
+**Accepted.** Named pasteboards that programs share are held by a pasteboard daemon: change count,
+owner, items, types, with data fetched from the owner when it is first read. `NSPasteboard` is a
+thin class over a C core that keeps types, items and promises and speaks to a store through one
+interface. Two stores exist: in the process, for a pasteboard with a unique name that one program
+made for itself, and the daemon. Phase A1 has the first; the daemon is phase A11.
+
+*Open.* The daemon's service name and protocol are designed in A11. What macOS limits a program to
+read of the general pasteboard is not measured.
+
+### ADR-1000 — Nib contents are learned from archives of our own files
+
+**Accepted.** A compiled nib is read with `NSKeyedUnarchiver` and each class's `initWithCoder:`. The
+keys that Interface Builder writes for a class are learned by a probe that compiles xib files
+written by us with the tool on the Mac and prints the archive's classes and keys; the compact
+container that current tools also write is learned the same way and described in the spec before a
+reader exists. No key is taken from Apple's compiled code.
+
+### ADR-1001 — One theme draws every standard part
+
+**Accepted.** No control draws a standard look itself. One internal part, the theme, answers for a
+part, its state, control size, appearance and scale with metrics and with drawing. The metrics are
+tables of measured numbers that name their results file; the drawing is original code (ADR-992).
+So the look is in one place, a new appearance is one more table and drawing set, and parts are
+tested by rendering them on the host.
+
+### ADR-1002 — The menu bar, the Dock and loginwindow are programs, each its own phase
+
+**Accepted.** None of them is part of AppKit or of the window server (WINDOWSERVER.md, "Processes").
+They are AppKit programs started by launchd, in this order: the menu bar after AppKit's menus, the
+Dock after panels and the launch service, loginwindow last, because it needs Security, a directory
+service, secure input and the rule for who owns the console.
+
+*Open.* What each needs of the window server (reserved screen space, who may activate, a list of
+programs, secure input, a level for the login and lock screens) is listed in the spec and is not
+designed in the server yet.
+
+### ADR-1003 — The main thread owns the user interface
+
+**Accepted.** The connection to the server, windows, views and the responder chain are used on the
+main thread only, as macOS asks of programs. What Apple documents as safe on any thread takes its
+own lock. AppKit does not check the thread on every call in release builds; a debug build traps on
+a window or view touched from another thread.
+
+### ADR-1004 — Logic without objects is C, tested on the host
+
+**Accepted.** Key translation, colour conversion, the constraint solver, rectangle arithmetic, the
+pasteboard's type store, the theme's metrics tables and the readers of outside data are plain C
+under `Frameworks/AppKit/src`, with no system header beyond C11's, as SkyLight's logic is. Each has
+a suite under `Tests/host/appkit_<name>` with sanitizers, and a fuzzer where it reads outside data.
+The repository has no Objective-C runtime for the host, so the classes over these cores are tested
+by programs in GRAPHYX images.
+
+*Alternatives.* A host Objective-C runtime for tests: the free ones have another binary interface
+than objc4, so they would test classes on a runtime no program here runs on.
+### ADR-960 — QuartzCore: Objective-C classes over a C core, in one framework
+
+**Accepted.** `Frameworks/QuartzCore` builds `QuartzCore.framework`. The classes programs name
+(`CALayer`, `CAAnimation`, `CATransaction` and the rest of `Docs/spec/QuartzCore.md`, "Census") are
+Objective-C and thin. Values, timing, interpolation, the layer model, the commit format, the render
+tree and the drawing are C11 with no system header, no clock and no global state, as ADR-400 did for
+the window server. One table of properties (`properties.def`) makes the accessors, key-value coding,
+the encoder, the decoder and the render node.
+
+*Why.* The numbers that must match a Mac (a curve at a time, a matrix, a pixel) can then be tested
+with exact values on any host, where there is no objc4, and fuzzed. The render half can run in
+another process, which has no use for the program's objects.
+
+*Alternatives.* C++ for the core: the tree has no C++ of ours, every
+host suite and gate is built for C, and nothing here needs what C++ adds. All in Objective-C: nothing
+could be tested before the runtime runs, and the render server would carry a second object model.
+
+### ADR-961 — QuartzCore: a commit is bytes for a render server, drawn in the program at first
+
+**Accepted.** macOS sends layers to a render server in the window server's process
+(`Docs/spec/windowserver.md`, claim 4). GRAPHYX does that. A commit is a message of our own fixed
+layout (ADR-07), decoded as untrusted bytes, applied whole or not at all; pictures go as IOSurface
+ports, never in the message. Until the window server can host it (phase 6 of the spec), the same
+render core runs in the program as a local context and draws into the window's surface.
+
+*Why a server.* Animations go on while a program is busy or stopped. The server draws layers
+straight into the display's buffer, so a window costs no copy of its own each frame. Layers of one
+process can be shown in another's window, which Chromium needs. A program cannot make the server
+draw more than its share, because the server sees the tree and not a finished picture.
+
+*Why in the program first.* It needs no change to the window server's protocol, which another work
+package owns and is still building, and drawing a tree in the program is needed for good for
+`renderInContext:` and `CARenderer`. The bytes are the same in both, so phase 6 moves the decoder
+and does not rewrite it.
+
+*Trade-off.* Until phase 6 a stopped program's animations stop with it. That differs from a Mac and
+the spec says so.
+
+### ADR-962 — QuartzCore: the software backend is the reference, behind a list of draw commands
+
+**Accepted.** The render side turns a tree into a flat list of commands (fill, image, rounded
+rectangle, border, gradient, path coverage, shadow, group). A backend only executes the list. The
+first backend is in software, because QEMU gives no GPU today, and stays as the reference: a GPU
+backend must give the same picture within a tolerance that its ADR states. Pixels and blending are
+those of `ws_composite.h`, to the bit.
+
+*Alternatives.* A renderer that walks the tree and draws as it goes: every later backend would
+repeat the walk, the culling and the animation, and they would drift apart.
+
+### ADR-963 — QuartzCore: the render side animates from time; the program stamps the begin
+
+**Accepted.** An animation crosses in the commit as data. Each frame's values are computed on the
+render side from the frame's time by the same C functions that give the program its
+`presentationLayer`. An animation whose begin time is 0 gets the time of its commit from the
+program. So both sides agree without messages, and the program times `animationDidStop:` and
+completion blocks with its own clock.
+
+*Open.* Whether macOS takes the commit's time or the first frame's is not measured (R353). If it is
+the frame's, the render side will report the begin once and this ADR is replaced.
+
+### ADR-964 — QuartzCore: what is not measured is written from public standards, and marked
+
+**Accepted.** Where Apple's documentation gives no formula, the first code follows a public
+standard: the cubic Bézier easing of CSS Easing Functions, the matrix decomposition of CSS
+Transforms Level 2, Kochanek and Bartels' splines, the closed form of a damped spring. Each such
+place is a `pending-probe` claim in the spec with a request (R350 to R357). The Bézier is solved in
+`double` by Newton steps with bisection as the fallback, to within 1e-9 of the input.
+
+*Why.* The standards are public and describe the same mathematics. A probe result then changes a
+value and its test, not a design.
+
+### ADR-965 — QuartzCore: geometry types from an internal header until CoreGraphics has them
+
+**Accepted.** Phase 1 needs `CGFloat`, `CGPoint`, `CGSize`, `CGRect` and `CGAffineTransform`.
+CoreGraphics' headers are being written by another work package. Until its first pull request is
+in `main`, QuartzCore's core has one internal header with these five types, laid out as the public
+documentation gives them, and the public headers include CoreGraphics' once they exist. The internal
+header is then removed in the same change.
+
+### ADR-966 — QuartzCore: which layer classes, and when
+
+**Accepted.** In the order of the spec's phases: `CALayer` first; then shape, gradient, text,
+scroll, transform, replicator and tiled layers; then remote layers with the render server; then
+emitter and Metal layers. `CAOpenGLLayer` exists as a class and draws nothing: Apple has deprecated
+OpenGL and GRAPHYX plans none. `CAMetalLayer` exists and gives no drawable until there is Metal.
+Core Image filters are kept as values and not drawn.
+
+*Why.* The order follows what AppKit, the Dock and the menu bar need first, and what each class
+needs from others (CoreText, the render server, a GPU).
+
+### ADR-967 — QuartzCore: frames are drawn only when something changes, for the next refresh
+
+**Accepted.** A context draws when its tree changed or an animation runs, for the time of the next
+refresh, and hands the frame over before the window server's pacer composes. `CADisplayLink` is a
+state machine in C without a clock, fed with the window server's PRESENTED times. The goals for each
+step at 60 and 120 Hz are in the spec's "Performance"; CI holds counts of work, and times are
+printed by benchmarks beside the goals.
+### ADR-890 — CoreGraphics is written new, and the prototype leaves the component
+
+**Accepted (2027-01-01).** `Frameworks/CoreGraphics` holds four files of the C prototype of the UI
+runtime (DESIGN.md 2). Their names look like Apple's and their interface is not: a program built
+for macOS cannot call them. CoreGraphics is written new, in C, from Apple's public documentation,
+public standards and our probes (`Docs/spec/CoreGraphics.md`, `Docs/design/COREGRAPHICS.md`).
+
+- PR 1 moves the four files to `Docs/design/archive/c-prototype/`, where the rest of that prototype
+  is, and points `Tests/apps/cf-string/run-host.sh`, `Tools/ci/check-quality.sh` and the seam of
+  `Tools/ci/check-arch.sh` at them there. Those gates measure the prototype and go on doing so.
+- The component becomes a framework that forge builds for `x86_64-graphyx` and `arm64-graphyx`,
+  as Foundation is. `check-arch.sh` compiles sources through the prototype's seam, which has no
+  CoreFoundation and no `<math.h>`; CoreGraphics's sources leave its list, and
+  `Tests/userland/CoreGraphics` reads the architecture of what forge built instead.
+- `Frameworks/CoreText/src/CTFont.c` includes the prototype's header. It keeps compiling against
+  the archived copy until the CoreText work replaces it.
+
+*Alternatives.* Growing the prototype into the real interface: every signature changes, so nothing
+of it would remain but the file names. Keeping both under one include path: two headers named
+`CoreGraphics.h`.
+
+### ADR-891 — CoreGraphics draws, SkyLight talks to the window server, ImageIO reads files
+
+**Accepted (2027-01-01).** macOS ships displays, windows and events under CoreGraphics's name
+beside Quartz 2D. Here Quartz 2D is CoreGraphics proper and needs CoreFoundation and libSystem
+only. The window functions are a thin part of CoreGraphics (`src/window`) that calls SkyLight's
+client half; SkyLight never calls CoreGraphics. Image files are ImageIO's (ADR-904).
+
+*Why.* The window server must not load a rasteriser, a PDF reader and a font parser in order to
+move a window, and a program that only draws into memory must not need a window server. One
+direction of linking keeps both true.
+
+*Open.* `coregraphics/library:owner` and `link` (R300) say which library holds the window
+functions on macOS and how the two link. If CoreGraphics passes SkyLight's functions on, so do we,
+under the same names.
+
+### ADR-892 — Apple's names outside, plain names inside, Core Foundation objects
+
+**Accepted (2027-01-01).** Every public type of CoreGraphics that macOS documents as a Core
+Foundation type is a class registered with `_CFRuntimeRegisterClass`, so that `CFRetain`,
+`CFEqual`, collections and the Objective-C bridge treat it as on macOS. The base geometry types
+stay in `CoreFoundation/CFCGTypes.h` (ADR-328). Internal functions and types have plain names
+with the module first (`path_flatten`, `struct color_space`) and no prefix of the project
+(ADR-161).
+
+*Alternatives.* Objects with a reference count of our own: `CFRetain` on a `CGColorRef` is in
+every program.
+
+### ADR-893 — The engine is plain C and is proved on the host
+
+**Accepted (2027-01-01).** Everything under `Frameworks/CoreGraphics/src` except `api/` and
+`window/` is C11 with `<math.h>` and no other header, as SkyLight's logic is (ADR-400). It is
+built, run under sanitizers, fuzzed and benchmarked on any host. `api/` alone uses CoreFoundation.
+A stand-in for the Core Foundation runtime, kept with the tests, lets the public interface run on
+the host as well; what it cannot run is tested on GRAPHYX.
+
+*Alternatives.* (a) Building the adopted CoreFoundation for the Linux host: it needs ICU,
+libdispatch and a blocks runtime there, and a second build of it to keep alive. Right if several
+frameworks need it; the coordinating session decides. (b) Testing only on GRAPHYX: a boot for
+each run, no sanitizers, no fuzzing, and CI time that the project does not have.
+
+*Risk.* The stand-in differs from the real runtime. The boot program repeats the object tests
+against the real one.
+
+### ADR-894 — The rasteriser adds exact areas, in integers, a band at a time
+
+**Accepted (2027-01-01).** Coverage is the signed area that a path's edges leave in each pixel,
+accumulated in fixed point and summed along the row (the method of FreeType's smooth rasteriser
+and of Blend2D), in bands of 16 rows, with a bit for each group of cells that was touched.
+
+Options. (a) Sample points, 4 by 4 or 8 by 8 for each pixel. Rejected: 17 or 65 levels of
+coverage, where a rectangle at a fractional position has an exact answer. (b) Sub-scanlines with
+exact horizontal coverage. Rejected: exact one way only, and more work for each row. (c) Exact
+area. Chosen: exact for every shape whose edges do not overlap within a pixel, fastest of the
+three, and the running sum is one SIMD instruction for each four cells. (d) A polygon clipper that
+forms the true union first. Rejected as the general path: many times the cost for a difference
+in single pixels at self-intersections.
+
+*Assumes.* That macOS does not resolve two edges in one pixel exactly. `coregraphics/fill:overlap`
+(R306) measures it. If it does, cells touched by more than two edges take their coverage from
+the winding at 16 by 16 points; the bands, spans and everything after them stay.
+
+*Integers.* Coordinates have 8 fractional bits, as one constant, which `fill:sweep-fine` may
+change. Floating-point accumulation was rejected: the sum along a row drifts, and differs between
+machines unless every compiler option is held.
+
+### ADR-895 — Blending is premultiplied, in the context's encoding, and SIMD equals scalar
+
+**Accepted (2027-01-01).** Pixels are premultiplied while they are worked on. Values are blended
+as the context's colour space encodes them, not as linear light. 8-bit contexts are blended in 8
+bits in their own byte order; deeper ones and the non-separable modes in 32-bit float.
+
+Each kernel's scalar form is its definition. The NEON, SSE2 and AVX2 forms must give the same
+bytes for every input, and a test proves it. A faster form that rounds differently is a bug.
+
+*Why.* Two results for one drawing, by machine or by how a span was cut into SIMD and leftover
+pixels, would make every pixel test depend on the width of a rectangle.
+
+*Open.* The rounding of the 8-bit products and the blending space are ours until R308 runs.
+
+### ADR-896 — A clip is rows of runs
+
+**Accepted (2027-01-01).** A clip is a box, and beyond that a list of rows of `(length, coverage)`
+runs, with equal rows stored once. It is immutable and counted, so a saved state shares it.
+
+*Alternatives.* A byte for each pixel of the box: 16 MB for a rounded clip of a 4K window, read
+in full by every fill. A list of rectangles: no anti-aliased edge. The path itself, clipped
+geometrically against each shape drawn: exact, and far too slow for a clip that every view sets.
+
+### ADR-897 — A stroke is an outline, one side after the other
+
+**Accepted (2027-01-01).** The stroker flattens in user space and emits for each subpath one
+closed outline, left side forwards and right side backwards, with joins and caps between, into a
+sink that either rasterises it or records it as a path.
+
+*Why.* A quadrilateral for each segment with a patch for each join overlaps itself along every
+curve, and with summed coverage (ADR-894) each overlap shows as a darker pixel. One outline
+overlaps itself only on the inner side of sharp corners.
+
+### ADR-898 — Colour is converted by our own engine, from published numbers
+
+**Accepted (2027-01-01).** `src/color` converts between colour spaces through CIE XYZ at D50 as
+ICC.1:2010 defines it. The numbers of each named space come from its standard (IEC 61966-2-1,
+SMPTE EG 432-1, ITU-R BT.709, BT.2020, BT.2100, Adobe RGB (1998), ISO 22028-2). No Apple profile
+is shipped or read. `CGColorSpaceCopyICCData` returns a profile that we write from those numbers.
+The module uses none of CoreGraphics's objects, so it can become `ColorSync.framework` when a
+program links that.
+
+*Trade-off.* A profile of ours is not Apple's byte for byte, and a program that compares profile
+bytes sees it. Converted values are compared with macOS by probe (R304); 8-bit results may differ
+by one where the two engines round tables differently, and the spec will say where.
+
+*Not decided.* Calibrated CMYK needs characterisation data under an open licence; until phase 6
+device CMYK converts by the formulas of ISO 32000-1, 10.3.
+
+### ADR-899 — The same bytes on every machine
+
+**Accepted (2027-01-01).** For one input CoreGraphics stores the same bytes on arm64 and x86_64.
+The rasteriser works in integers. Floating-point code is compiled with contraction off
+(`-ffp-contract=off`), uses no fast-math option, and calls no library function whose last bit
+differs between the two libm builds in a place that reaches a pixel: transfer functions reach
+pixels through tables that are made of correctly rounded values.
+
+*Why.* A test recorded on one architecture is valid on the other, and a picture drawn by a
+program is the same on every GRAPHYX machine.
+
+### ADR-900 — All headers first, and a function is exported when it works
+
+**Accepted (2027-01-01).** PR 1 installs the public headers of the whole of Quartz 2D, written
+from the documentation (ADR-310), so that CoreText, QuartzCore and AppKit compile against the
+final types from the start. The library exports a function only from the phase that implements
+and tests it; `Docs/spec/CoreGraphics-exports.md` lists each name with its phase, and
+`Tests/userland/CoreGraphics` fails when the exports and the list differ.
+
+*Alternatives.* Stubs that return nothing: a program would link and then draw nothing, which is
+the failure DESIGN.md 1 names. Headers that grow with the phases: each phase would change what
+three other branches compile against.
+
+### ADR-901 — Bytes from outside are parsed with limits and fuzzed
+
+**Accepted (2027-01-01).** ICC profiles, fonts, PDF files and image files come from anywhere. Each
+parser reads through a cursor that checks every length, computes every size with overflow-checked
+arithmetic (`src/base`), has written limits (dimensions, nesting depth, object count, expanded
+size), and fails the whole object on the first violation. Each has a fuzzer in its host suite
+that runs in CI, and a corpus under `Tests/fixtures/coregraphics`. Geometry is outside input too:
+NaN, infinity and huge coordinates have defined results, and the path and rasteriser fuzzers
+check them. A parser is not exported before its fuzzer exists.
+
+### ADR-902 — Speed is measured against macOS on the same Mac, and guarded in CI
+
+**Accepted (2027-01-01).** `coregraphics/speed` (R318) times macOS's renderer on fixed scenes and
+prints a checksum of each picture. `Tests/host/coregraphics_bench` draws the same scenes with the
+engine; it builds on macOS, so both run on the owner's Mac, one after the other. That comparison
+is the claim "as fast as Apple's", scene by scene, and nothing else is. In CI the bench runs on
+Linux and is compared with the last accepted commit (`Tools/ci/bench-compare.sh`).
+
+Rules that follow: no allocation while spans are drawn; special loops only for cases a benchmark
+shows; several cores only above a size that a benchmark sets.
+
+### ADR-903 — One font parser below CoreGraphics and CoreText; CoreGraphics draws the glyph
+
+**Proposed (2027-01-01); agreed in outline with the CoreText work, accepted when both sides have
+the headers.** Font data is parsed once, by a C library below both frameworks
+(`PrivateFrameworks/FontServices`, `libFontParser`, built by the CoreText work): bytes in, plain
+structs out, outlines through callbacks, no Core Foundation and no CoreGraphics types.
+
+- CoreGraphics owns the `CGFont` object and every public `CGFont` function, on that parser; the
+  context's text state; the glyph drawing functions; rasterising outlines; the glyph cache;
+  anti-aliasing and subpixel positions; fonts in PDF output.
+- CoreText owns the parser, glyph lookup, shaping, layout, its own objects and the shipped fonts.
+  It draws only through public CoreGraphics functions.
+- A `CGFont` wraps one parser face. `CoreGraphics/private/CGFontPrivate.h` has two functions:
+  make a `CGFont` from a face, and get the face of a `CGFont`.
+
+*Conditions on the parser.* The same results on arm64 and x86_64 (ADR-899); outlines as doubles
+in font units with no allocation for each glyph; limits and a fuzzer (ADR-901).
+
+*Why.* CoreGraphics cannot link CoreText, and two parsers of untrusted font data would be two
+places to get it wrong. An earlier draft put the parser inside CoreGraphics; a library of its
+own lets CoreText use it without CoreGraphics's objects.
+
+### ADR-904 — ImageIO is a framework of its own, built with CoreGraphics's work
+
+**Proposed (2027-01-01); accepted when the coordinating session confirms who builds it.**
+`Frameworks/ImageIO` holds `CGImageSource`, `CGImageDestination` and the codecs, and is built in
+phase 6 of the CoreGraphics work. CoreGraphics's `CGImageCreateWithPNGDataProvider` and
+`CGImageCreateWithJPEGDataProvider` reach it by an upward link (as ADR-327). Whether a codec is
+written here or adopted under a permissive licence is decided, with a VENDORS entry, in that
+phase.
+
+### ADR-905 — QuartzCore gets display lists through a private header
+
+**Proposed (2027-01-01); accepted when the QuartzCore work agrees.** A display list is a context
+kind that records drawing calls with their state, and can be replayed into any other context.
+QuartzCore uses it to keep a layer's contents without pixels. The interface is a private header
+of CoreGraphics, agreed before phase 9.
+### ADR-930 — Font files are read by one library below CoreGraphics and CoreText
+
+**Accepted (2027-01-01)** by the CoreGraphics work and, for the directory, by the coordinator.
+CoreGraphics' conditions are in `Docs/spec/CoreText.md`, "Boundaries": the same result bytes on
+arm64 and x86_64, doubles in font units, no allocation per glyph, and the list of what `CGFont` needs.
+
+*Context.* `CGFont` needs tables, metrics, advances and outlines. CoreText needs the same and more.
+CoreGraphics is below CoreText and may not reach into it (DESIGN 3.1). Two parsers of the same
+untrusted bytes would be two places to be wrong.
+
+*Decision.* One C library, `libFontParser`, reads font files. It knows no CF type and no CG type:
+bytes in, plain structures out, outlines through a sink of callbacks. Its proposed home is
+`PrivateFrameworks/FontServices`. Its install path on macOS is asked by probe R330; until that
+answers, ours is a private path that no program names. A face is immutable, reference counted, safe
+on any thread, and has a 64-bit identity for cache keys. The CoreText work owns the library.
+
+*Alternatives.* The parser inside CoreGraphics: then shaping tables and the registry's scan live in
+the drawing library. The parser inside CoreText with CoreGraphics calling up: against the layering.
+
+### ADR-931 — Where CoreText ends and CoreGraphics begins
+
+**Accepted (2027-01-01)** by the CoreGraphics work. The two SPI calls are
+`CGFontCreateWithParserFace` and `CGFontGetParserFace` in its `CGFontPrivate.h`.
+
+*Decision.* CoreGraphics owns `CGFont`, `CGPath`, the text state of a context, the glyph drawing
+calls, rasterising, the cache of rasterised glyphs and pixel quantisation. CoreText owns glyph
+lookup policy, shaping, layout, every `CT` object, the registry, the cascade and colour glyph
+composition. A `CGFont` wraps one parser face; CoreGraphics offers two SPI calls, face to `CGFont`
+and back, so `CTFontCopyGraphicsFont` and `CTFontCreateWithGraphicsFont` never parse twice.
+CoreText draws only through public CoreGraphics calls and passes fractional positions.
+
+*Why.* It is the split that Apple's public headers show: `CGFont` has metrics and tables but no
+layout; CoreText has layout and takes a `CGContext`.
+
+*Open.* Whether macOS draws colour glyphs from `CGContextShowGlyphsAtPositions` is not measured.
+
+### ADR-932 — A font file is hostile input: one bounded reader, a table of limits, fuzzing
+
+**Proposed (2027-01-01).**
+
+*Decision.* Every byte of a font is read through one reader that checks the range first. Offsets and
+counts are computed in 64 bits with overflow checks. Nothing is allocated by a size the file
+chooses unless a limit from one table in the source caps it; each limit has a test at it and one
+above it. Recursion that a file can deepen carries a depth, and work is bounded as well as memory.
+A table that fails is absent; a face without sound `head`, `hhea`, `maxp`, `cmap` and `hmtx` is
+refused. Each entry has a fuzz target under ASan and UBSan, run as ADR-539 says: 24 hours without a
+finding before the merge, 60 seconds on each push, every night. The vendored shaper is fuzzed
+through our entry under the same rule. The limits are in `Docs/spec/CoreText.md`.
+
+*Trade-off.* A font that a Mac opens and that exceeds a limit is refused here. Limits move only
+with a font that shows the need.
+
+### ADR-933 — Shaping is HarfBuzz, vendored, behind our own interface
+
+**Proposed (2027-01-01).**
+
+*Context.* Shaping needs an engine for `GSUB` and `GPOS`, rules for each complex script, and an AAT
+engine for `morx` and `kerx`. The choice is to write them or to take HarfBuzz.
+
+*Licence.* HarfBuzz 12.3.0's `COPYING` says it is under the "Old MIT" licence: use, copy, modify
+and distribute "without written agreement and without license or royalty fees", provided the
+copyright notice and two disclaimer paragraphs stay in all copies. No copyleft term. `src/ms-use`
+is MIT. The Unicode data is under the Unicode licence. No file under `src` names the GPL or LGPL.
+The rule (no GPL or LGPL; permissive code with an ADR, a VENDORS entry and its licence) is met. The
+SPDX id for the policy file is fixed in the pull request that vendors the tree.
+
+*Measured* (clang 18, x86-64 Linux, Xeon 2.1 GHz, one thread). 168 207 lines of C++. One
+translation unit builds in 34 s. 1 160 472 bytes of code at `-O2` with everything; 585 156 bytes at
+`-Os` without what we do not use. It needs libc, libm and pthread mutexes only: no C++ runtime
+library. Latin with kerning and ligatures: 92 ns a glyph. Arabic: 734 ns a glyph. Urdu Nastaliq:
+837 ns a glyph. A shaper of ours has no numbers; it does not exist.
+
+*Decision.* Vendor HarfBuzz at a pinned tag, build it without exceptions and RTTI with hidden
+symbols, and link it statically into CoreText, so no `hb_` name is exported. It reads no file: our
+parser hands it table bytes, and our font functions answer glyph and advance questions. Layout
+calls one interface of ours, which can be given another engine later without touching layout.
+
+*Why.* A shaper that is wrong for one script makes that language unreadable, and only years of real
+fonts find the errors. HarfBuzz has had them. Our time goes where nobody else's code fits:
+CoreText's objects, matching, the cascade and parity with the probes.
+
+*Trade-off.* Results are HarfBuzz's where macOS differs. A difference a probe shows is corrected in
+what we pass in or in our layer; a patch to the vendored tree goes through `Manifests/` and needs a
+probe result. 0.6 to 1.2 MB of code. C++ in a C framework.
+
+### ADR-934 — No hinting: instructions are never run and advances scale linearly
+
+**Proposed (2027-01-01).**
+
+*Decision.* TrueType instructions (`fpgm`, `prep`, `cvt `, glyph programs) are never executed and
+CFF hints are dropped. An outline is the font's points scaled by size over units per em. Advances
+are not rounded. Device tables (`hdmx`, `LTSH`, `VDMX`, `gasp`) are not read.
+
+*Why.* We take macOS to do the same (not measured, see below), and it removes an interpreter of
+untrusted programs from every process that shows text.
+
+*Riskiest assumption first.* That macOS 26.5 does the same for every outline font. Probe R332 draws
+the test font at quarter-pixel offsets and prints paths at fractional sizes; R331 prints advances
+at fractional sizes. If they show grid fitting, this ADR is replaced before phase 1 draws anything.
+
+### ADR-935 — Unicode data: ICU for text structure, HarfBuzz's own tables for shaping
+
+**Proposed (2027-01-01).**
+
+*Decision.* Bidi levels (`ubidi`), line, word and cluster breaks (`ubrk`), script codes and locale
+matching come from libicucore (ADR-197). Inside the shaper, HarfBuzz uses its built-in Unicode
+tables. Both are at Unicode 17 today; the vendoring check compares the two versions and fails when
+they differ.
+
+*Why.* HarfBuzz's script rules are tested against its own tables. CoreFoundation already uses ICU
+for the same strings, so breaks agree between `CFString` and CoreText.
+
+### ADR-936 — The fonts we ship are openly licensed, and their metrics are their own
+
+**Proposed (2027-01-01).** Applies ADR-16.
+
+*Decision.* We ship fonts under the SIL Open Font License 1.1 or Apache 2.0 only, each with a
+VENDORS entry and its licence file, unmodified. Candidates: Inter for the system font, Liberation
+for the Helvetica, Times and Courier names, a monospace and a serif to be chosen, STIX Two for
+mathematics, Noto for every other script, Noto Color Emoji in its `COLR` build, and Unicode's Last
+Resort Font. The set is fixed in phase 4 with a measured table. No Apple font is shipped, fetched
+or read, and no metric of an Apple font is copied into ours.
+
+*What it means.* For text in our fonts, line breaks, truncation and pixels differ from a Mac. For
+text in a font the program or document supplies, the bytes are the same and results must match.
+Parity is claimed and tested for the second case only. `Docs/spec/CoreText.md` says so in plain words.
+
+### ADR-937 — A font reached by an Apple name answers to that name
+
+**Proposed (2027-01-01).**
+
+*Decision.* A property list maps the PostScript, family and display names that programs ask for to
+faces of ours. A font found through it reports the asked name from the name calls and descriptor
+attributes. The font's file, its tables and its URL are reported as they are.
+
+*Why.* Programs store PostScript names in documents and compare them. A document saved here must
+open on a Mac with the font its author chose.
+
+*Trade-off.* A program sees "Helvetica" and gets other outlines. This is what the map is for, and
+the file's own name table stays readable. A font of that real name installed by the user wins.
+
+### ADR-938 — Layout is a pipeline over parallel arrays; no allocation for a glyph
+
+**Proposed (2027-01-01).**
+
+*Decision.* A typesetter cuts the string by attributes, paragraphs, bidi levels, scripts and
+fallback fonts, shapes each run once, and keeps glyph ids, advances, positions and string indices
+in parallel arrays inside one arena. A `CTRun` is a window into the arrays, and a `CTLine` an
+array of runs in visual order. All objects are immutable. Each rule that documentation leaves open
+(line metrics, caret offsets, hit testing, justification, frame origins) is one function, so a
+probe result replaces one function.
+
+*Why.* The `...Ptr` calls of `CTRun` promise direct pointers, and per-glyph objects are where text
+layout loses its speed.
+
+### ADR-939 — Lines break at ICU's opportunities and reshape only where the shaper says it must
+
+**Proposed (2027-01-01).**
+
+*Decision.* Break opportunities are ICU's (Unicode annex 14). Widths come from the glyphs shaped
+for the whole paragraph. When a break falls inside a shaped run, the two sides are reshaped only
+if the glyph at the break carries the shaper's unsafe-to-break flag.
+
+*Why.* Shaping each candidate line again is the simple design and the slow one.
+
+*Open.* What `CTTypesetterSuggestLineBreak` counts (trailing spaces, newlines, nothing fits) is
+asked by R334.
+
+### ADR-940 — The system's fonts are indexed by a daemon; a process maps the index
+
+**Proposed (2027-01-01).**
+
+*Decision.* `fontd` scans the font directories, checks each file with the parser in its own
+process, and publishes one read-only index: names, traits, coverage summary, path and scope of each
+face. Processes map it. Session and user registrations go to the daemon; process registrations
+stay in the library. The registered-fonts notification follows what R338 measures.
+
+*Why.* Starting a program must not parse hundreds of fonts, and a bad font file should fail in one
+small process.
+
+*Trade-off.* A daemon to write and a message protocol to keep. Until it exists (phase 4), a process
+knows only the fonts it opens by data or URL.
+
+### ADR-941 — Fallback is a data table by script and language
+
+**Proposed (2027-01-01).**
+
+*Decision.* The cascade is a property list of ours: for each generic class, script and language, an
+ordered list of families, ending in a last-resort font. `CTFontCopyDefaultCascadeListForLanguages`
+and fallback during layout read the same table. Han is ordered by the language list. A descriptor's
+`kCTFontCascadeListAttribute` goes first.
+
+*Why.* Which font shows a character is policy that changes with the fonts installed, not code.
+
+*Open.* Apple's choices by script are asked by R337, as names only.
+
+### ADR-942 — Caches have a size, a key and a benchmark row
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText keeps: a lazy character-to-glyph table per face, advance deltas per variable
+instance, shape plans, a shaping cache for short words bounded in bytes, a fallback cache, and the
+mapped registry index. Rasterised glyphs are CoreGraphics'. Each cache is named in
+`Docs/spec/CoreText.md` with its key, and each benchmark row there gets a floor in the bench gate
+once measured. Our layer over the shaper may cost at most 10 % of a direct call.
+
+*Why.* "Fast" is a number in the tree, or it is a wish.
+
+*Open.* Apple's own speed is asked by R339; no claim against it before that.
+
+### ADR-943 — Colour glyphs: `COLR`, `CPAL` and `sbix`, composed in CoreText
+
+**Proposed (2027-01-01).**
+
+*Decision.* CoreText draws `COLR` version 0 and 1 glyphs as fills through CoreGraphics with `CPAL`
+colours, and `sbix` strikes as PNG images through `CGImage`. The paint graph of version 1 is
+walked with a depth limit and a visited set. `SVG `, `CBDT` and `EBDT` are not drawn.
+
+*Why.* These are the formats named in the goal, and the emoji font we can ship has a `COLR` build.
+
+*Open.* Which formats macOS 26.5 draws is not measured.
+
+### ADR-944 — CoreText's headers are written from documentation; the placeholder goes
+
+**Proposed (2027-01-01).** Extends ADR-310 to CoreText.
+
+*Decision.* One header per type, named as Apple's (`CTFont.h`, `CTLine.h`, and so on) under the
+umbrella `CoreText.h`, written by us from the public documentation: names, types and constant
+values match, no SDK text is copied. A constant whose value is not certain stays out until a probe
+(R330 prints the exported string constants) or documentation gives it. The 5x7 bitmap face in
+`Frameworks/CoreText/src/CTFont.c` and its header are removed in phase 1b.
+
+### ADR-945 — One test font, built from a definition, for the Mac and for us
+
+**Proposed (2027-01-01).**
+
+*Decision.* `Tests/probes/coretext/testfont.h` builds a small TrueType font in memory from a
+written definition: its glyphs, advances, outlines, kerning and one ligature are in the header.
+The probes give these bytes to macOS; the host suites and the boot test give the same bytes to our
+code. Expected values come from the definition, the standards and the Mac's answers.
+
+*Why.* It makes "the same result as macOS" exact without touching a font of Apple's, and it keeps
+expected values from being copies of our own output.
+
+*Trade-off.* A simple font does not exercise complex scripts. Those are tested with openly
+licensed fonts and the shaper's own tests; their results on a Mac are compared by later requests.
+
+### ADR-1110 — CoreServices is an umbrella without code over one library for each part
+
+**Accepted (2027-01-01).** Design in `Docs/spec/coreservices.md`, for ADR-1110 to ADR-1117.
+
+*Context.* On macOS 26.3 the umbrella has 12 links, 11 of them re-exports. Programs bind the umbrella's
+name, and dyld finds the symbol in a part.
+
+*Decision.* Each part is a component in `Frameworks/CoreServices/<part>` with its macOS install name. The
+umbrella re-exports the parts that exist. A function is exported when it works; a missing one stops the
+program in dyld with its name. A function may come earlier only when its documented error is the true
+answer here.
+
+*Alternatives.* One library with everything: a program or a library that links a part by its own path would
+not find it. Empty parts or functions that return success: programs would go on with wrong answers.
+
+*Riskiest assumption first.* That a framework inside a framework stages, links and loads. C1 shows it.
+
+### ADR-1111 — One daemon reads the kernel's file events, and a slow client costs only itself
+
+**Accepted (2027-01-01).**
+
+*Context.* xnu lets only root open `/dev/fsevents`, has 8 readers at most, and holds 4096 events.
+
+*Decision.* `fseventsd`, a launchd service, reads the device and serves all streams over Mach messages. One batch
+is in flight for each stream; what a stream cannot hold becomes `MustScanSubDirs` with `UserDropped`. Event
+ids are reserved on disk in blocks before use, and a session starts no lower than the clock says, so they do
+not repeat even when the disk cannot be written. The right to see an event is checked when its batch is
+sent, as the client's user, by the kernel. Live events come first, history second; until then a
+request for the past is answered with "scan". History is ours, outside `.fseventsd`.
+
+*Alternatives.* kqueue in the library: one descriptor for each file, and no events below a directory. libxpc
+connections: batches need an answer before the next one and fixed limits for each user, which the
+service has to count itself. Apple's `.fseventsd` format: not published. The owner agreed that the log on
+a disk from a Mac is never touched, at the cost that backup tools there may miss our changes.
+
+*Riskiest assumption first.* That our kernel delivers events and accepts the daemon's entitlement.
+
+### ADR-1112 — An FSRef is a file system id and a file id
+
+**Accepted (2027-01-01).** `fsgetpath(2)` turns it into a path, so it follows a renamed file. Only the File Manager calls
+that measured programs bind are built. The Text Encoding Converter uses ICU's converters.
+
+*Alternatives.* A path inside the `FSRef`: does not fit into 80 bytes and breaks on a rename. A table in the
+process: an `FSRef` is copied as bytes, and nobody would know when to free an entry.
+
+### ADR-1113 — System types are a table in the library
+
+**Accepted (2027-01-01).** Types of the system are constant data, from Apple's
+public documentation and from the names and details a Mac gives through public calls. The owner agreed to keep
+those answers in the public repository; no file of Apple is copied. Types of applications come from
+the registry and cannot replace a system type. The C functions and the class `UTType` read one source.
+
+*Alternatives.* All types in the registry: a command-line program would need a service to learn that JPEG is
+an image.
+
+### ADR-1114 — The application registry is a file that one process writes and clients copy
+
+**Accepted (2027-01-01)**; AppKit and launchd agree with the boundaries. `lsd`, one for each user, builds the file from the
+bundles and renames it into place; a client reads it once into its own memory. It is a cache. The user's
+choices are in a property list beside it. A newly seen application never takes over an existing default by
+itself. Applications are started by launchd as submitted jobs of `gui/<uid>`, one label for each instance.
+`UniformTypeIdentifiers.framework` is built here too, so that types have one owner.
+
+*Alternatives.* Mapping the file: any program of the user can change or cut it under the reader. SQLite: not in the
+tree, and locks for data with one writer that can be rebuilt. A message for
+every query: every program would depend on `lsd` being quick. Starting applications with `posix_spawn`
+from the caller: the application would be a child of whoever opened it and would inherit from it.
+
+*Riskiest assumption first.* That launchd can run an application as a submitted job.
+
+### ADR-1115 — Apple events: data first, then four events, then the census
+
+**Accepted (2027-01-01).** `AEDesc` and its coercions need no other process and come first. Then open application, open
+documents, open URL and quit, sent by `lsd`. Until a consent service exists, other events between
+programs fail with `errAEEventNotPermitted`. This limit is the owner's word.
+
+*Alternatives.* Delivering all events without asking: one program could control every other one.
+
+### ADR-1116 — Parsers of CoreServices are plain C with limits and a fuzz target
+
+**Accepted (2027-01-01).** Messages, the registry file, `uchr` tables, flattened descriptors and property lists of bundles
+are untrusted. Each parser is a file without CoreFoundation that also runs on Linux under ASan, UBSan and
+a fuzzer. Limits are checked before memory is taken. A service identifies a client by its audit token
+and never waits for it.
+
+### ADR-1117 — Parts that others build enter the umbrella when they exist
+
+**Accepted (2027-01-01).** CFNetwork's library is ADR-530's; the umbrella re-exports it once it is in the tree, and until then
+has no link for it. `NSUserActivity` is Foundation's, and we add the re-export under the name programs bind. The
+window server says which application is in front; LaunchServices says which are running.
 
 ### ADR-874 — Shards by measured time, the SMP boots by architecture
 

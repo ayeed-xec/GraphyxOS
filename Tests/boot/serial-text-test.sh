@@ -40,6 +40,19 @@ is inside-the-end "${wrong:0:79}\r$region\r\n\r\nnext\r\r\n" "$region\n${wrong:0
 is no-newline-at-the-end "one\r\r\ntwo" "one\ntwo\n"
 is cut-at-the-end "${wrong:0:80}$region\r\n" "$region\n${wrong:0:80}\n"
 is empty '' ''
+crashed='Process[41] crashed: launchd-service. Too many corpses being created.'
+is too-many-corpses "${wrong:0:80}$crashed\r\n${wrong:80}\r\r\n" "$crashed\n$wrong\n"
+ended='Process[41] has been terminated before it could be converted to a corpse.'
+is ended-before-the-corpse "${wrong:0:80}$ended\r\n${wrong:80}\r\r\n" "$ended\n$wrong\n"
+none='Process[41] was destined to be corpse. But corpse is disabled by config.'
+is no-corpses "${wrong:0:80}$none\r\n${wrong:80}\r\r\n" "$none\n$wrong\n"
+# Bytes of two boots of smoke-launchd on arm64 with 4 processors that failed.
+is seen-1 \
+	"xpc-hand: xpc_main without a name: aborted after [xpc_main: XPC_SERVICE_NAME is Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 64\r\nnot set: launchd did not start this program]\r\r\nshared_region: 0xb07460ad4669872d [71(launchd-service)] check_np(0x16b4e38b0) vm_shared_region_start_address() returned 0x1\r\n" \
+	"Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 64\nxpc-hand: xpc_main without a name: aborted after [xpc_main: XPC_SERVICE_NAME is not set: launchd did not start this program]\nshared_region: 0xb07460ad4669872d [71(launchd-service)] check_np(0x16b4e38b0) vm_shared_region_start_address() returned 0x1\n"
+is seen-2 \
+	"xpc-hand: xpc_main with the name of others: aborted after [xpc_main: org.graphyxFailed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 72\r\n.bundle.echo: launchd refused the check-in: Unknown service name]\r\r\n[N] launchd: org.graphyx.xpc-hand: exited with status 0\r\r\n" \
+	"Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 72\nxpc-hand: xpc_main with the name of others: aborted after [xpc_main: org.graphyx.bundle.echo: launchd refused the check-in: Unknown service name]\n[N] launchd: org.graphyx.xpc-hand: exited with status 0\n"
 # What must stay as it is: a message that is not known or not whole, and a
 # program that prints such a text itself.
 is unknown "${wrong:0:80}something else\r\n${wrong:80}\r\r\n" \

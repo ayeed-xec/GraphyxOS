@@ -64,6 +64,7 @@ static inline const char *probe_errno_name(int e)
         PROBE_ERRNO(EINVAL);
         PROBE_ERRNO(ENXIO);
         PROBE_ERRNO(ESPIPE);
+        PROBE_ERRNO(ENOSPC);
         PROBE_ERRNO(EROFS);
         PROBE_ERRNO(ENAMETOOLONG);
         PROBE_ERRNO(ENOTEMPTY);

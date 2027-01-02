@@ -2,7 +2,7 @@
 # Copyright (c) 2026 The GRAPHYX Authors
 * Imported from GitHub: apple-oss-distributions/IOHIDFamily.git
 * Tag: IOHIDFamily-2238.120.5
-* Commit: 2365347f5147a1e2a46de21acd08d27fe0906e85
+* Commit: e31e90a24c27ad6cbe981650d12a1a4124065b03
 * Upstream URL: https://github.com/apple-oss-distributions/IOHIDFamily
 * Files vendored: the kernel part, folders IOHIDFamily, IOHIDSystem and HIDDriverKit, into
   Kernel/Extensions/IOHIDFamily. Left out: the files that call themselves confidential, the

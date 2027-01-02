@@ -23,29 +23,41 @@ static const uint8_t zeros[4096];
 
 /*
  * Gives pages of a UPL that nobody else can see yet their contents: those of the store, or zeros.
- * The range is of whole pages, and of none that is valid.
+ * The range is of whole pages, and of none that is valid. A page that the store has in memory is
+ * copied from where it is to where it goes; only for one that is not is anything mapped.
  */
-static int pages_fill(struct tmpfs_node *node, upl_t upl, upl_offset_t at, uint64_t offset,
-                      uint32_t length)
+static int pages_fill(struct tmpfs_node *node, upl_t upl, upl_page_info_t *pages, upl_offset_t at,
+                      uint64_t offset, uint32_t length)
 {
     vm_offset_t address = 0;
-    bool stored;
-    int error = 0;
+    uint32_t done = 0;
+    int error;
 
     lck_mtx_lock(node->leaf);
-    stored = tmpfs_store_holds(&node->store, offset, length);
-    lck_mtx_unlock(node->leaf);
-    if (!stored) {
-        /* They stay so: a page gets to the store from the page cache, and this is where it is. */
-        cluster_zero(upl, at, (int)length, NULL);
-        return 0;
+    for (; done < length; done += PAGE_SIZE) {
+        size_t where = 0;
+        void *backing = tmpfs_store_page(&node->store, offset + done, &where);
+
+        /* A hole stays one: a page gets to the store from the page cache, and this is where it is.
+         */
+        if (backing == NULL)
+            cluster_zero(upl, at + done, PAGE_SIZE, NULL);
+        else if (!tmpfs_backing_page_out(backing, where,
+                                         UPL_PHYS_PAGE(pages, (at + done) / PAGE_SIZE)))
+            break;
     }
+    lck_mtx_unlock(node->leaf);
+    if (done == length)
+        return 0;
+    at += done;
+    offset += done;
+    length -= done;
     if (ubc_upl_map_range(upl, at, length, VM_PROT_READ | VM_PROT_WRITE, &address) != KERN_SUCCESS)
         return ENOMEM;
     lck_mtx_lock(node->leaf);
-    tmpfs_store_read(&node->store, offset, (void *)address, length);
+    error = tmpfs_store_read(&node->store, offset, (void *)address, length);
     lck_mtx_unlock(node->leaf);
-    if (ubc_upl_unmap_range(upl, at, length) != KERN_SUCCESS)
+    if (ubc_upl_unmap_range(upl, at, length) != KERN_SUCCESS && error == 0)
         error = EIO;
     return error;
 }
@@ -104,10 +116,18 @@ int tmpfs_file_set_size(struct tmpfs_node *node, vnode_t vp, uint64_t size)
         return 0;
     }
     /*
-     * The size comes first: the pager stores nothing past it. Then the cache lets go of its
-     * pages, and waits for those the pager has. What the store got until then goes last.
+     * The size comes first: the pager stores nothing past it. What the store has of the last page
+     * ends with it, in the same step, so that the pager adds to that and never brings it back.
+     * Then the cache lets go of its pages, and waits for those the pager has. What the store got
+     * until then goes last.
      */
-    size_record(node, size);
+    lck_mtx_lock(node->leaf);
+    error = tmpfs_store_zero(&node->store, size, round_page_64(size) - size);
+    if (error == 0)
+        node->size = size;
+    lck_mtx_unlock(node->leaf);
+    if (error != 0)
+        return error;
     ubc_setsize(vp, (off_t)size);
     lck_mtx_lock(node->leaf);
     tmpfs_store_truncate(&node->store, size);
@@ -209,7 +229,7 @@ static int read_some(struct tmpfs_node *node, vnode_t vp, uio_t uio, uint32_t le
 
         n = pages_run(pages, i, count, &valid);
         if (!valid)
-            error = pages_fill(node, upl, i * PAGE_SIZE, first + (uint64_t)i * PAGE_SIZE,
+            error = pages_fill(node, upl, pages, i * PAGE_SIZE, first + (uint64_t)i * PAGE_SIZE,
                                n * PAGE_SIZE);
     }
     if (error == 0) {
@@ -302,10 +322,10 @@ static int write_some(struct tmpfs_node *node, vnode_t vp, uio_t uio, uint32_t l
     /* The first page and the last keep what the write leaves of them. */
     error = 0;
     if (from != 0 && !upl_valid_page(pages, 0))
-        error = pages_fill(node, upl, 0, first, PAGE_SIZE);
+        error = pages_fill(node, upl, pages, 0, first, PAGE_SIZE);
     if (error == 0 && ((from + length) & PAGE_MASK) != 0 && (count > 1 || from == 0) &&
         !upl_valid_page(pages, count - 1))
-        error = pages_fill(node, upl, (count - 1) * PAGE_SIZE,
+        error = pages_fill(node, upl, pages, (count - 1) * PAGE_SIZE,
                            first + (uint64_t)(count - 1) * PAGE_SIZE, PAGE_SIZE);
     if (error != 0) {
         ubc_upl_abort_range(upl, 0, bytes, UPL_ABORT_FREE_ON_EMPTY);
@@ -373,10 +393,8 @@ int tmpfs_vnop_write(struct vnop_write_args *ap)
     if (error == 0) {
         /* All of the space or none, and before anything is written. */
         lck_mtx_lock(node->leaf);
-        if (tmpfs_store_reserve(&node->store, start, (uint64_t)asked) != (uint64_t)asked) {
+        if (!tmpfs_store_reserve(&node->store, start, (uint64_t)asked))
             error = ENOSPC;
-            tmpfs_store_truncate(&node->store, before);
-        }
         lck_mtx_unlock(node->leaf);
     }
     if (error == 0 && start > before)
@@ -427,6 +445,19 @@ int tmpfs_vnop_write(struct vnop_write_args *ap)
 
 /* ---- The pager ---- */
 
+/*
+ * Charges the pages of a range that the cache is about to get, and that are busy. A page of a
+ * hole takes memory from here on, and a mapping may write to it without anybody asking again. So
+ * a full volume refuses it now, as a full disk would, whoever asks and whatever for: the kernel
+ * does not say when a page that was read is first written. The leaf is held.
+ */
+static int pages_admit(struct tmpfs_node *node, uint64_t offset, uint64_t end)
+{
+    if (offset >= end)
+        return 0;
+    return tmpfs_store_reserve(&node->store, offset, end - offset) ? 0 : ENOSPC;
+}
+
 int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
 {
     struct tmpfs_node *node = tmpfs_node_of(ap->a_vp);
@@ -438,6 +469,7 @@ int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
     upl_t upl = ap->a_pl;
     uint64_t size;
     uint32_t count;
+    bool ours = false;
     int error = 0;
 
     if (upl == NULL) {
@@ -463,16 +495,9 @@ int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
                 offset = hole + PAGE_SIZE;
         }
         else {
-            /*
-             * The page takes memory from here on, and may be written without anybody asking
-             * again. A full volume is refused now, as a full disk would be, unless the mapping is
-             * one that only reads.
-             */
+            /* A page of a hole, alone: those around it may never be asked for. */
             offset = wanted;
             end = wanted + PAGE_SIZE;
-            if (tmpfs_store_reserve(&node->store, wanted, PAGE_SIZE) == 0 &&
-                ubc_is_mapped_writable(ap->a_vp))
-                error = ENOSPC;
         }
         lck_mtx_unlock(node->leaf);
         bytes = (uint32_t)(end - offset);
@@ -480,21 +505,28 @@ int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
                            UPL_UBC_PAGEIN | UPL_RET_ONLY_ABSENT) != KERN_SUCCESS)
             return EINVAL;
         ubc_upl_range_needed(upl, (int)((wanted - offset) / PAGE_SIZE), 1);
-        if (error != 0) {
-            /* The page is busy, and whoever waits for it does until it is let go with the error. */
-            ubc_upl_abort_range(upl, 0, bytes, UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
-            return error;
-        }
         base = 0;
+        ours = true;
     }
     else {
         pages = ubc_upl_pageinfo(upl);
     }
 
-    /* A file that has shrunk since has let go of its pages already, and wants none of them back. */
+    /*
+     * The pages are busy now, and what the store says of them is what the cache gets. A file that
+     * has shrunk since has let go of its pages already, and wants none of them back.
+     */
     lck_mtx_lock(node->leaf);
     size = node->size;
+    if (error == 0)
+        error = pages_admit(node, offset, MIN(offset + bytes, round_page_64(size)));
     lck_mtx_unlock(node->leaf);
+    if (error != 0) {
+        /* Whoever waits for a page does until it is let go with the error. */
+        if (ours || commit)
+            ubc_upl_abort_range(upl, base, bytes, UPL_ABORT_FREE_ON_EMPTY | UPL_ABORT_ERROR);
+        return error;
+    }
     count = bytes / PAGE_SIZE;
     while (count > 0 && !upl_page_present(pages, base / PAGE_SIZE + count - 1)) {
         /* With its last page the UPL is gone, so those that are not there go first. */
@@ -514,7 +546,8 @@ int tmpfs_vnop_pagein(struct vnop_pagein_args *ap)
                 break;
         }
         if (present && !past)
-            failed = pages_fill(node, upl, at, offset + (uint64_t)i * PAGE_SIZE, n * PAGE_SIZE);
+            failed =
+                pages_fill(node, upl, pages, at, offset + (uint64_t)i * PAGE_SIZE, n * PAGE_SIZE);
         else if (present)
             failed = EINVAL;
         if (failed != 0)
@@ -619,10 +652,11 @@ int tmpfs_vnop_allocate(struct vnop_allocate_args *ap)
         /* A walk of pages that can not fit is not worth starting. */
         if (length > free_bytes)
             length = (ap->a_flags & ALLOCATEALL) ? 0 : trunc_page_64(free_bytes);
-        got = tmpfs_store_reserve(&node->store, start, length);
-        if (length == 0 || got == 0 || ((ap->a_flags & ALLOCATEALL) && got != length)) {
-            if (got != 0 && start >= node->size)
-                tmpfs_store_truncate(&node->store, start);
+        if (ap->a_flags & ALLOCATEALL)
+            got = tmpfs_store_reserve(&node->store, start, length) ? length : 0;
+        else
+            got = tmpfs_store_reserve_some(&node->store, start, length);
+        if (length == 0 || got == 0) {
             error = ENOSPC;
         }
         else {
@@ -647,10 +681,19 @@ static int punch(struct tmpfs_node *node, vnode_t vp, const struct fpunchhole *h
     lck_rw_lock_exclusive(node->lock);
     if (offset < node->size) {
         length = MIN(length, round_page_64(node->size) - offset);
-        /* The cache first, so that nothing of it is stored after. */
-        ubc_msync(vp, (off_t)offset, (off_t)(offset + length), NULL, UBC_INVALIDATE);
+        /*
+         * The store and then the cache, twice. After the first step the pager finds a hole, so
+         * the cache gets nothing more of what was there; the second drops what it had. Until
+         * then the pager could still store pages of before, and charge them: the third step takes
+         * that back, and the fourth drops the pages whose charge went with it.
+         */
+        for (int turn = 0; turn < 2; turn++) {
+            lck_mtx_lock(node->leaf);
+            tmpfs_store_punch(&node->store, offset, length);
+            lck_mtx_unlock(node->leaf);
+            ubc_msync(vp, (off_t)offset, (off_t)(offset + length), NULL, UBC_INVALIDATE);
+        }
         lck_mtx_lock(node->leaf);
-        tmpfs_store_punch(&node->store, offset, length);
         tmpfs_node_touch_locked(node, TMPFS_MODIFIED);
         lck_mtx_unlock(node->leaf);
     }

@@ -4,7 +4,7 @@
 /*
  * Timing benchmark for the input router: ws_router_windows_gone with a queue holding
  * 3900 events of one window, the case the review found quadratic in the queue. It
- * reports numbers and never fails the test.
+ * reports numbers, and fails only when something that it times does.
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -68,16 +68,16 @@ int main(void)
         struct ws_router *r = ws_router_create(NULL);
         if (r == NULL) {
             printf("bench: out of memory\n");
-            return 0;
+            return 1;
         }
         if (ws_router_activate(r, 1, 1) != WS_OK) {
             printf("bench: activate failed\n");
-            return 0;
+            return 1;
         }
         struct ws_input in = ptr(10, 10, 10, 10, 1000);
         if (ws_router_input(r, &in, ts, 1) != WS_OK) {
             printf("bench: input failed\n");
-            return 0;
+            return 1;
         }
         while (ws_router_next(r, 1, &ev[0]))
             ;
@@ -85,12 +85,12 @@ int main(void)
             in = ptr(500, 500, 490, 490, ms(10 + (uint64_t)i * 2));
             if (ws_router_input(r, &in, ts, 1) != WS_OK) {
                 printf("bench: input failed\n");
-                return 0;
+                return 1;
             }
             in = ptr(10, 10, -490, -490, ms(11 + (uint64_t)i * 2));
             if (ws_router_input(r, &in, ts, 1) != WS_OK) {
                 printf("bench: input failed\n");
-                return 0;
+                return 1;
             }
         }
         pending = ws_router_pending(r, 1);

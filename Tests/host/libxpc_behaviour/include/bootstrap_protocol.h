@@ -23,5 +23,8 @@ kern_return_t bootstrap_send_switch_session(mach_port_t bootstrap, mach_port_t *
                                             service_name_t name);
 kern_return_t bootstrap_send_look_up_bundle(mach_port_t bootstrap, mach_port_t *service,
                                             service_name_t name, bundle_path_t path);
+kern_return_t bootstrap_send_activate_socket(mach_port_t bootstrap, service_name_t name,
+                                             socket_ports_t sockets,
+                                             mach_msg_type_number_t *socketsCnt);
 
 #endif

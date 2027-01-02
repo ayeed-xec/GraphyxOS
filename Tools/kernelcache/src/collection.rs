@@ -152,20 +152,17 @@ fn pseudo_kext(plist: Plist, path: &Path) -> Result<(String, Pseudo), String> {
         .ok_or_else(|| fail(&format!("pseudo-kext {id}: missing CFBundleVersion")))?
         .to_string();
     // Codeless pseudo kexts such as AppleNMI carry no
-    // OSBundleCompatibleVersion, and the kernel's own carry a Darwin
-    // version string.
+    // OSBundleCompatibleVersion.
     let compat_str = plist
         .get_str("OSBundleCompatibleVersion")
         .unwrap_or(&version_str)
         .to_string();
     let pseudo_version = |value: &str, what: &str| {
-        version::parse(value)
-            .or_else(|| version::parse_kernel_version(value))
-            .ok_or_else(|| {
-                fail(&format!(
-                    "pseudo-kext {id} {what}: version '{value}' is not a valid OSKext or kernel version"
-                ))
-            })
+        version::parse(value).ok_or_else(|| {
+            fail(&format!(
+                "pseudo-kext {id} {what}: version '{value}' is not a valid OSKext version"
+            ))
+        })
     };
     let version = pseudo_version(&version_str, "CFBundleVersion")?;
     let compat = match plist.get_str("OSBundleCompatibleVersion") {
@@ -260,9 +257,9 @@ fn parse_symbol_sets(
             })?
             .to_string();
         let kernel_set_version = |value: &str, what: &str| {
-            version::parse(value).or_else(|| version::parse_kernel_version(value)).ok_or_else(|| {
+            version::parse(value).ok_or_else(|| {
                 fail(&format!(
-                    "symbol set {id} {what}: version '{value}' is not a valid OSKext or kernel version"
+                    "symbol set {id} {what}: version '{value}' is not a valid OSKext version"
                 ))
             })
         };
@@ -481,7 +478,6 @@ fn codeless_plist(path: &Path) -> Result<Option<Plist>, String> {
             "kext {id}: has no code and no IOKitPersonalities, so it does nothing"
         )));
     }
-    // The kernel's own entries may have a Darwin version, and only they.
     for key in ["CFBundleVersion", "OSBundleCompatibleVersion"] {
         if let Some(value) = plist.get_str(key) {
             parse_version_field(value, &format!("kext {id} {key}"))?;

@@ -133,10 +133,10 @@ step "lint the CI and boot scripts"
 step "byacc's skeleton survives a three-argument realloc macro (S02)"
 Tests/toolchain/byacc-realloc/run.sh
 
-for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
+for f in Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh; do
     bash -n "$f"
 done
-shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
+shellcheck Tools/ci/*.sh Tools/toolchain/*.sh Tools/toolchain/*/*.sh Tests/gates/*.sh Tests/tools/run.sh Tests/tools/*/*.sh Tests/forge/*/*.sh Tests/probes/run.sh Tests/boot/*.sh Tests/boot/t0/run.sh Tests/boot/disk/build.sh Tests/boot/apfswrite/*.sh Tools/tcsign/*.sh Tools/objctest/*.sh Tests/host/tcsign/*.sh Tests/host/efi-variables/*.sh Tests/host/cfi-flash/*.sh Tests/host/nvram-rules/*.sh Tests/host/objctest/*.sh Tests/toolchain/*/*.sh Tests/iig/*.sh Tests/kexts/*/*.sh Manifests/mig/tests/*.sh Manifests/libfirehose_kernel/*.sh Tools/xnu-setup/*.sh Manifests/xnu-headers/*.sh Manifests/Libc-headers/*.sh Tests/userland/*/*.sh Boot/*.sh Kernel/make.sh Kernel/kext.sh Kernel/families.sh
 
 step "the parts of this script and the boot groups are all run by CI (ADR-871)"
 Tools/ci/check-ci-parts.sh
@@ -150,6 +150,7 @@ Tools/ci/check-host-tools.sh
 Tools/ci/check-spdx.sh
 Tools/ci/check-format.sh
 Tools/ci/check-layout.sh
+Tools/ci/check-kext-ids.sh
 Tools/ci/check-crate-licenses.sh
 Tools/ci/check-vendored-licenses.sh
 Tools/ci/check-licence-notices.sh
@@ -192,6 +193,9 @@ Tests/boot/cmdline.sh
 step "boot loader: only a well-formed ACPI MCFG names the PCI window"
 Tests/boot/acpi-mcfg.sh
 Tests/boot/pci-host.sh
+
+step "boot loader: the arm64 board's NVRAM store is chosen as the kernel chooses it"
+Tests/boot/nvram-store.sh
 
 step "boot loader: boot_args.Video is the firmware's GOP mode (S04)"
 Tests/boot/video.sh
@@ -499,13 +503,15 @@ build_families() {
 family_kext() {
     local extra=()
     [ "$1" = IO82574L ] && extra=(--cflag -D__PRIVATE_SPI__)
+    # What a kext and its framework both read.
+    [ -d "Kernel/Extensions/$1/include" ] && extra+=(--include "Kernel/Extensions/$1/include")
     FORGE="$FORGE" bash Kernel/kext.sh --arch "$arch" \
         --kernel-framework "$kframework" \
         --xnu-src "$xnu_src" \
         --families "$families/include" --private-first "${extra[@]}" \
         --src "Kernel/Extensions/$1/src" \
         --plist "Kernel/Extensions/$1/Info.plist" \
-        --out "$boot_out/$1.kext"
+        --out "$boot_out/${1%-kext}.kext"
 }
 sign_disk() {
     bash Tests/boot/disk/build.sh program "$arch" "$tc_run/disk"
@@ -519,11 +525,13 @@ build_disk() {
     family_kext IO82574L
     family_kext GOPFramebuffer
     family_kext VirtIOGPU
+    family_kext IOSurface-kext # its framework has the name (ADR-660)
     disk_kexts=("$families/IOPCIFamily.kext" "$families/IOStorageFamily.kext"
         "$families/IONetworkingFamily.kext"
         "$boot_out/ECAMHostBridge.kext" "$boot_out/IONVMeFamily.kext"
         "$boot_out/IO82574L.kext" "$families/IOGraphicsFamily.kext"
         "$boot_out/GOPFramebuffer.kext" "$boot_out/VirtIOGPU.kext"
+        "$boot_out/IOSurface.kext"
         "$families/IOHIDFamily.kext" "$families/IOHIDEventDriver.kext"
         "$families/IOHIDEventDriverSafeBoot.kext")
     # The root that Tests/boot/smoke-disk.sh starts. It needs the mkapfs of build_apfs.
@@ -613,12 +621,15 @@ build_userland() {
 }
 
 # The roots whose process 1 is a test: one that draws (Tests/boot/smoke-display.sh, ADR-616), one
-# that runs a window server (Tests/boot/smoke-windowserver.sh, ADR-655) and one that types
-# (Tests/boot/smoke-input.sh, ADR-624). Sets test_cdhashes.
+# that shares surfaces (Tests/boot/smoke-iosurface.sh, ADR-660), one that runs a window server
+# (Tests/boot/smoke-windowserver.sh, ADR-655), one that types (Tests/boot/smoke-input.sh,
+# ADR-624), one that stores variables (Tests/boot/smoke-nvram.sh, ADR-770) and one with the
+# window server as launchd's job
+# (Tests/boot/smoke-windowserver-display.sh). Sets test_cdhashes.
 build_test_roots() {
     local name report root hash _
     test_cdhashes=()
-    for name in display windowserver input; do
+    for name in display iosurface windowserver windowserver-service input nvram; do
         report=$("$FORGE" image -t "$arch-graphyx" "$name" 2>&1) || {
             printf '%s\n' "$report" >&2
             exit 1
@@ -746,7 +757,7 @@ while read -r arch floor; do
 ^filetype MH_MAGIC_64[[:space:]]+ARM64[[:space:]]+ALL[[:space:]]+0x00[[:space:]]+EXECUTE([[:space:]]|$)
 ^segment __TEXT 0xfffffe0007004000$
 ^undefined 0$
-^version Darwin Kernel Version 12377\.121\.6$
+^version Darwin Kernel Version 25\.5\.0$
 FACTS
         unstripped=""
         while read -r key value; do
@@ -866,7 +877,7 @@ FACTS
 ^segment __HIB 0xffffff8000100000$
 ^segment __TEXT 0xffffff8000200000$
 ^undefined 0$
-^version Darwin Kernel Version 12377\.121\.6$
+^version Darwin Kernel Version 25\.5\.0$
 FACTS
         unstripped=""
         while read -r key value; do
@@ -973,6 +984,10 @@ if part kernel-x86_64; then
 step "iig: the headers it writes are the checked-in ones, byte for byte"
 bash Tools/iig/build.sh --out "$build_root/host/bin/iig" >/dev/null
 IIG="$build_root/host/bin/iig" FORGE="$FORGE" bash Tests/iig/golden.sh
+
+step "iig: it refuses what it cannot generate from, with a reason and no output"
+IIG="$build_root/host/bin/iig" FORGE="$FORGE" BUILD_DIR="$build_root/host/iig-refused" \
+    bash Tests/iig/refused.sh
 fi # part
 
 if part tree; then

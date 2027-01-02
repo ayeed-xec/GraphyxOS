@@ -101,7 +101,7 @@ boot() {
 
 boot boot-xnu-arm64 "$TRUSTCACHE" 'exit status 42 )' \
 	'LOADER trust cache range paddr=0x[0-9a-f]+ length=0x[0-9a-f]+ modules=1' \
-	'Darwin Kernel Version 12377\.121\.6' \
+	'Darwin Kernel Version 25\.5\.0: .*; GRAPHYX:xnu-12377\.121\.6~1/DEVELOPMENT_ARM64_VIRTBOARD' \
 	'Image4: Image4 and AMFI trust cache interfaces registered' \
 	'attempting to load 1 external trust cache modules' \
 	"Image4: static trust cache loaded: $ENTRIES entries, key id 2, uuid [0-9a-f]{32}" \
