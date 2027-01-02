@@ -51,8 +51,9 @@ while IFS= read -r line || [ -n "$line" ]; do
 	[[ $name =~ ^[a-z0-9_-]+$ ]] || die "$where: '$name' is not a target's name"
 	case $names in *" $name "*) die "$where: target '$name' is there twice" ;; esac
 	names+="$name "
-	[ -n "$entries" ] && [ -n "$sources" ] && [ -n "$command" ] ||
+	if [ -z "$entries" ] || [ -z "$sources" ] || [ -z "$command" ]; then
 		die "$where: a line is: target, entries, sources, command"
+	fi
 	IFS=, read -r -a entry_list <<<"$entries"
 	for entry in "${entry_list[@]}"; do
 		[[ $entry =~ ^[a-z0-9_-]+$ ]] || die "$where: '$entry' is not an entry's name"
