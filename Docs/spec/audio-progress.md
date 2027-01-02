@@ -69,6 +69,10 @@ break. It is updated in the same commit as the work.
 - **Phase 3, step 1**: the public headers of CoreAudioTypes and CoreAudio, 885 constants with their numbers
   (ADR-1257), and probe R540, which prints them on a Mac; `Tests/host/coreaudio_headers`. Not declared yet:
   `AudioServerPlugIn.h`, `AudioDriverPlugIn.h`, `CATapDescription.h` and the two functions for taps.
+- **Phase 3, step 2**: the line through the times of a card, the page that shows it to programs, and the ring in
+  which a program leaves its sound: `audio_clock.h`, `audio_ring.h`; `Tests/host/audiocore_clock`. With times that
+  are up to 20 microseconds wrong, the line is less than 10 off after ten seconds, and the rate less than
+  10 in a million. Half a ring can be read, as the program writes in the other half.
 
 ## Next
 
